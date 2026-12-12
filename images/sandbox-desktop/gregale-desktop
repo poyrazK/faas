@@ -50,6 +50,15 @@ operation with an argv, never shell text:
   choose-file -- PATH                            types PATH into the open
                                                  file dialog and confirms,
                                                  one JSON line (amendment 26)
+  request-help                                   asks a person for help: holds
+                                                 mouse and keyboard actions
+                                                 while one is in the
+                                                 interactive view, one JSON
+                                                 line (amendment 27)
+  type-secret --name N --site HOST...            types standard input into
+                                                 Chromium's focused field on
+                                                 one of the sites, one JSON
+                                                 line (amendment 27)
   clipboard get / clipboard set -- TEXT          the desktop's clipboard
   view --listen PORT --vnc PORT [--view-only]    one live view port's server
                                                  (amendment 8), run by start
@@ -133,7 +142,8 @@ SETTLE_BEFORE_TIMEOUT_S = 0.2
 SETTLE_POINTER_IDLE_S = {"click": 0.45, "click-text": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
 ACT_JPEG_QUALITY = 70
 ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
-                "launch", "open", "windows", "window", "cursor", "tree", "element", "find-text", "click-text", "choose-file"}
+                "launch", "open", "windows", "window", "cursor", "tree", "element", "find-text", "click-text", "choose-file",
+                "request-help", "type-secret"}
 # x11vnc serves VNC on loopback; `view`, websockify's proxy, serves the page
 # and noVNC and bridges to it.
 # 6080 takes input, 6081 is view only (ADR-20261124075005 §5).
@@ -1202,9 +1212,10 @@ class HandbackWatch:
     its last client, the desktop's counterpart of a browser's control lease
     ending. It marks it for profile-handback, which vmmd asks every 15 s."""
 
-    def __init__(self, connected=None, marker=None, every=1.0, now=time.monotonic):
+    def __init__(self, connected=None, marker=None, every=1.0, now=time.monotonic, help_marker=None):
         self.connected = connected or vnc_client_connected
         self.marker, self.every, self.now = marker or HANDBACK_MARKER, every, now
+        self.help_marker = help_marker or HELP_MARKER
         self.held, self.last = False, None
 
     def check(self):
@@ -1217,6 +1228,8 @@ class HandbackWatch:
             os.makedirs(os.path.dirname(self.marker), exist_ok=True)
             with open(self.marker, "w", encoding="ascii"):
                 pass
+            # The person who was asked for help handed back (amendment 27).
+            remove_path(self.help_marker)
         self.held = held
 
 
@@ -1550,6 +1563,10 @@ def cmd_record_loop(_args):
             rec = Recorder(area)
             record_event("started", {}, area)
         started = time.monotonic()
+        if os.path.exists(TYPING_MARKER):
+            # type-secret is typing a credential (amendment 27): no frame.
+            time.sleep(0.05)
+            continue
         try:
             rec.tick()
             if started - window_at >= 1:
@@ -2546,6 +2563,12 @@ def parser():
     s.add_argument("text", nargs=argparse.REMAINDER)
     s = sub.add_parser("choose-file")
     s.add_argument("path", nargs=argparse.REMAINDER)
+    sub.add_parser("request-help")
+    s = sub.add_parser("type-secret")
+    s.add_argument("--name", required=True)
+    s.add_argument("--site", action="append")
+    # Only the local eval harness's pages are plain http; vmmd never passes it.
+    s.add_argument("--allow-http", action="store_true")
     s = sub.add_parser("clipboard")
     s.add_argument("action", choices=["get", "set"])
     s.add_argument("text", nargs="?")
@@ -2588,6 +2611,9 @@ def cmd_act(args):
         code = 0
     except UsageError:
         code = 2
+        raise
+    except HeldError:
+        code = HELD_EXIT
         raise
     finally:
         if args.action_id:
@@ -3034,6 +3060,208 @@ def cmd_click_text(args, words=None, xdo=run):
     width, height = screen_size() if words is None else (0, 0)
     print(json.dumps({"query": q, "screen": f"{width}x{height}", "clicked": m}, ensure_ascii=False))
 
+# ---- Help from a person and typed secrets (ADR-20261124075005 amendment
+# 27). ----
+
+# request-help writes HELP_MARKER; while it is there and a person is in the
+# interactive view, commands that use the mouse or keyboard are refused with
+# HELD_EXIT, until start's hand-back watch removes it or it is HELP_HOLD_S
+# old (pkg/api SandboxDesktopHelpHoldSec). type-secret marks TYPING_MARKER
+# while it types, and the recorder keeps no frame meanwhile.
+HELP_MARKER = os.path.join(LOG_DIR, "help.json")
+TYPING_MARKER = os.path.join(LOG_DIR, "typing")
+HELP_HOLD_S = 1800
+HELD_EXIT = 75
+HELD_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key", "launch", "open", "element",
+                 "click-text", "choose-file", "type-secret"}
+HELD_MESSAGE = "a person is using this desktop in its live view; take a screenshot after they hand back"
+# The bounds match pkg/api SandboxTypedCredentialValueMaxBytes.
+SECRET_MAX_BYTES = 4096
+SECRET_FIELD_ROLES = {"entry": "text", "password text": "password", "text": "text"}
+SECRET_VISIT_MAX = 20000
+
+
+class HeldError(Exception):
+    """A person holds the desktop after a help request."""
+
+
+def help_held(marker=None, connected=None, now=time.time):
+    """Whether a help request holds the agent's mouse and keyboard: asked,
+    not too long ago, and a person is in the interactive view."""
+    marker = marker or HELP_MARKER
+    asked = read_json(marker, None)
+    if not isinstance(asked, dict):
+        return False
+    if now() - float(asked.get("since") or 0) > HELP_HOLD_S:
+        remove_path(marker)
+        return False
+    return (connected or vnc_client_connected)()
+
+
+def chromium_app(at):
+    """The focused window's program when it is Chromium, else None."""
+    pid = focused_window_pid()
+    for app_pid, name, node in a11y_apps(at):
+        if app_pid == pid and "chromium" in name.lower():
+            return node
+    return None
+
+
+def chromium_active_window(app):
+    """app's active window: Chromium is one program for all its windows, and
+    an inactive one keeps its own focused element, which must not be taken
+    for the field the person sees. app itself when no window says it is
+    active."""
+    try:
+        for i in range(min(app.child_count(), TREE_CHILDREN_MAX)):
+            child = app.child(i)
+            if child is not None and "active" in safe_states(child):
+                return child
+    except Exception:  # noqa: BLE001 - a program that left mid-read
+        pass
+    return app
+
+
+def walk_focused(root, at, visit_max=SECRET_VISIT_MAX):
+    """The deepest focused element under root, read depth first, at most
+    visit_max elements, skipping subtrees that are not showing."""
+    stack, found, seen = [(root, 0)], None, 0
+    while stack and seen < visit_max:
+        node, depth = stack.pop()
+        seen += 1
+        try:
+            ss = node.acc.get_state_set()
+            if depth > 1 and not ss.contains(at.StateType.SHOWING):
+                continue
+            if ss.contains(at.StateType.FOCUSED):
+                found = node
+            n = min(node.child_count(), TREE_CHILDREN_MAX)
+        except Exception:  # noqa: BLE001 - an element its program will not describe
+            continue
+        for i in range(n - 1, -1, -1):
+            try:
+                c = node.child(i)
+            except Exception:  # noqa: BLE001
+                continue
+            if c is not None:
+                stack.append((c, depth + 1))
+    return found
+
+
+def page_urls(node, at):
+    """The URLs of the pages around node, its own frame first."""
+    urls, acc = [], node.acc
+    for _ in range(200):
+        if acc is None:
+            break
+        try:
+            if acc.get_role() == at.Role.DOCUMENT_WEB:
+                urls.append(at.Document.get_document_attribute_value(acc, "URI") or "")
+            acc = acc.get_parent()
+        except Exception:  # noqa: BLE001
+            break
+    return urls
+
+
+def url_origin(url):
+    u = urllib.parse.urlsplit(url)
+    return f"{u.scheme}://{u.netloc}" if u.scheme and u.netloc else ""
+
+
+def site_matches(host, sites):
+    """Whether host is one of sites: a name matches itself, *.name every
+    name below it (ADR-20261208174206 §1)."""
+    host = (host or "").lower().rstrip(".")
+    for site in sites:
+        if site.startswith("*."):
+            if host.endswith("." + site[2:]):
+                return True
+        elif host == site:
+            return True
+    return False
+
+
+def secret_target_problem(urls, sites, allow_http=False):
+    """Why typing into a field on these pages is refused, or ""."""
+    if not urls:
+        return "the focused field is on no page"
+    for url in urls:
+        u = urllib.parse.urlsplit(url)
+        if u.scheme != "https" and not (allow_http and u.scheme == "http"):
+            return f"the page {url_origin(url) or 'with no address'} is not https"
+        if not site_matches(u.hostname, sites):
+            return f"the page on {u.hostname or 'no host'} is not one of the credential's sites ({', '.join(sites)})"
+    return ""
+
+
+def cmd_request_help(_args, marker=None, connected=None, now=time.time):
+    """Asks a person for help: marks the request and prints the focused
+    page's origin. vmmd's action end tells agentd, which notifies."""
+    marker = marker or HELP_MARKER
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    write_json_atomic(marker, {"since": now()})
+    origin = ""
+    try:
+        at = atspi()
+        app = chromium_app(at)
+        focused = walk_focused(chromium_active_window(app), at) if app is not None else None
+        urls = page_urls(focused, at) if focused is not None else []
+        origin = url_origin(urls[-1]) if urls else ""
+    except (RuntimeError, OSError):
+        pass
+    controlled = (connected or vnc_client_connected)()
+    print(json.dumps({"asked": True, "origin": origin, "controlled": controlled}, separators=(",", ":")))
+
+
+def read_secret(stream):
+    data = stream.buffer.read(SECRET_MAX_BYTES + 1) if hasattr(stream, "buffer") else stream.read(SECRET_MAX_BYTES + 1)
+    if isinstance(data, str):
+        data = data.encode()
+    if not data or len(data) > SECRET_MAX_BYTES or any(b < 0x20 or b > 0x7E for b in data):
+        raise UsageError(f"type-secret reads 1 to {SECRET_MAX_BYTES} bytes of printable ASCII on standard input")
+    return data
+
+
+def cmd_type_secret(args, stdin=None, at=None, typer=None):
+    """Types the value on standard input into Chromium's focused field when
+    it is a text or password field on pages of the given sites. The value
+    is never printed, logged or passed in argv."""
+    sites = [s.lower() for s in (args.site or [])]
+    if not sites or not args.name:
+        raise UsageError("type-secret needs --name and at least one --site")
+    value = read_secret(stdin or sys.stdin)
+    at = at or atspi()
+    app = chromium_app(at)
+    if app is None:
+        raise RuntimeError("the focused window is not Chromium; click the field on the sign-in page first")
+    field = walk_focused(chromium_active_window(app), at)
+    role = field.role() if field is not None else ""
+    if field is None or role not in SECRET_FIELD_ROLES or "editable" not in safe_states(field):
+        raise RuntimeError(f"the focused element is {'a ' + role if role else 'nothing'}, not a text or password field; "
+                           "click the field first")
+    urls = page_urls(field, at)
+    problem = secret_target_problem(urls, sites, args.allow_http)
+    if problem:
+        raise RuntimeError(f"{problem}; {args.name} was not typed")
+    os.makedirs(os.path.dirname(TYPING_MARKER), exist_ok=True)
+    with open(TYPING_MARKER, "w", encoding="ascii"):
+        pass
+    try:
+        (typer or type_value)(value)
+    finally:
+        remove_path(TYPING_MARKER)
+    site = urllib.parse.urlsplit(urls[0]).hostname
+    print(json.dumps({"typed": True, "name": args.name, "site": site, "field": SECRET_FIELD_ROLES[role]},
+                     separators=(",", ":")))
+
+
+def type_value(value):
+    """xdotool types value read from its standard input: never argv."""
+    done = subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "12", "--file", "-"], input=value,
+                          env=x_env(), capture_output=True, timeout=60, check=False)
+    if done.returncode != 0:
+        raise RuntimeError("xdotool could not type the value")
+
 
 INPUT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key"}
 COMMANDS = {
@@ -3042,7 +3270,7 @@ COMMANDS = {
     "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
     "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
     "view": cmd_view, "tree": cmd_tree, "element": cmd_element, "find-text": cmd_find_text, "click-text": cmd_click_text,
-    "choose-file": cmd_choose_file,
+    "choose-file": cmd_choose_file, "request-help": cmd_request_help, "type-secret": cmd_type_secret,
     "profile-save": cmd_profile_save, "profile-save-clear": cmd_profile_save_clear,
     "profile-load": cmd_profile_load, "profile-handback": cmd_profile_handback, "serve": cmd_serve,
 }
@@ -3050,6 +3278,8 @@ COMMANDS = {
 
 def dispatch(args):
     """Runs one parsed command."""
+    if args.cmd in HELD_COMMANDS and help_held():
+        raise HeldError(HELD_MESSAGE)
     if args.cmd in INPUT_COMMANDS:
         if args.cmd == "up" and args.button == "left" and not args.at:
             args.at = list(pointer())
@@ -3078,6 +3308,9 @@ def main(argv):
     except UsageError as e:
         print(f"gregale-desktop: {e}", file=sys.stderr)
         return 2
+    except HeldError as e:
+        print(f"gregale-desktop: {e}", file=sys.stderr)
+        return HELD_EXIT
     except (RuntimeError, OSError) as e:
         print(f"gregale-desktop: {e}", file=sys.stderr)
         return 1

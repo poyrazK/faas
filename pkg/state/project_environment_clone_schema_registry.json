@@ -26214,10 +26214,12 @@
       "created_at",
       "finished_at",
       "id",
+      "kind",
       "last_error",
       "lease_until",
       "page_origin",
       "provider",
+      "reason",
       "sandbox_id",
       "state"
     ],

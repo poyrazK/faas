@@ -53,6 +53,9 @@ type actionSession struct {
 	send     func(*scheddpb.SandboxRunRequest) error
 	running  string
 	deadline time.Time
+	// helpReason is the running action's reason when it is a desktop's
+	// request_help (ADR-20261124075005 amendment 27 §1).
+	helpReason string
 	// extract is the running extract action's arguments; extracting is
 	// set once its page is with outboundd (ADR-20261210083758 §3).
 	extract    *api.SandboxBrowserExtract
@@ -246,6 +249,10 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	}
 	s.actions.mu.Lock()
 	as.running, as.deadline = a.ID, s.now().Add(timeout+sandboxActionSlack)
+	as.helpReason = ""
+	if a.Kind == api.SandboxDesktopActionRequestHelp {
+		as.helpReason = a.Args.Text
+	}
 	as.extract, as.extracting = nil, false
 	if a.Kind == api.SandboxBrowserActionExtract {
 		as.extract = a.Args.Extract
@@ -383,13 +390,18 @@ func (s *Sandboxes) endAction(ctx context.Context, as *actionSession, id string,
 		return
 	}
 	as.running = ""
+	helpReason := as.helpReason
+	as.helpReason = ""
 	s.actions.mu.Unlock()
 	if store := s.actionStore(); store != nil {
 		if err := store.FinishSandboxAction(context.WithoutCancel(ctx), id, as.ss.claim.LeaseToken, code, output, kept); err != nil {
 			s.log.Warn("agentd: finish sandbox action", "sandbox_id", as.ss.claim.ID, "action_id", id, "err", err)
 		}
 		s.actions.actionEnded(s.now())
-		if code != nil && *code == 0 {
+		switch {
+		case code != nil && *code == 0 && helpReason != "":
+			s.recordDesktopHelp(ctx, store, as.ss.claim, helpReason, output)
+		case code != nil && *code == 0:
 			s.recordChallenge(ctx, store, as.ss.claim, output)
 		}
 	}
@@ -415,6 +427,50 @@ func (s *Sandboxes) recordChallenge(ctx context.Context, store SandboxActionStor
 	if asked && s.metrics != nil {
 		s.metrics.browserChallenges.WithLabelValues(provider).Inc()
 	}
+}
+
+// sandboxDesktopHelpRecorder records a desktop agent's help request
+// (ADR-20261124075005 amendment 27 §1); *agentstore.Store implements it.
+type sandboxDesktopHelpRecorder interface {
+	RecordSandboxDesktopHelp(ctx context.Context, sandboxID, token, reason, pageOrigin string, interval time.Duration) (bool, error)
+}
+
+// recordDesktopHelp asks a person to help a desktop session's agent, with
+// the page origin the guest printed.
+func (s *Sandboxes) recordDesktopHelp(ctx context.Context, store SandboxActionStore, claim agentstore.SandboxClaim, reason string, output []byte) {
+	rec, ok := store.(sandboxDesktopHelpRecorder)
+	if !ok || !slices.Contains(api.SandboxDesktopHelpReasons, reason) {
+		return
+	}
+	asked, err := rec.RecordSandboxDesktopHelp(context.WithoutCancel(ctx), claim.ID, claim.LeaseToken, reason, desktopHelpOrigin(output),
+		time.Duration(api.SandboxBrowserChallengeNotifyIntervalSec)*time.Second)
+	if err != nil {
+		s.log.Warn("agentd: record desktop help", "sandbox_id", claim.ID, "err", err)
+		return
+	}
+	if asked && s.metrics != nil {
+		s.metrics.desktopHelp.WithLabelValues(reason).Inc()
+	}
+}
+
+// desktopHelpOrigin is the page origin request-help printed: scheme and
+// host only, or empty.
+func desktopHelpOrigin(output []byte) string {
+	var out struct {
+		Origin string `json:"origin"`
+	}
+	if json.Unmarshal(output, &out) != nil {
+		return ""
+	}
+	u, err := url.Parse(out.Origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	origin := u.Scheme + "://" + u.Host
+	if len(origin) > 512 {
+		return ""
+	}
+	return origin
 }
 
 // actionChallenge reads the challenge an action's snapshot reports: its
