@@ -68,3 +68,33 @@ func TestCreateAppTaskRequestRefusesDatabaseTaskSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestCreatePostgresDatabaseTaskRequestResolve(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	read, problem := CreatePostgresDatabaseTaskRequest{Mode: PostgresTaskSQLRead, ScriptSHA256: sum, ScriptBytes: 10}.Resolve()
+	if problem != nil || read.MaxRows != PostgresDatabaseTaskDefaultRows || read.TimeoutSeconds != PostgresDatabaseTaskReadTimeoutSeconds {
+		t.Fatalf("read defaults = %+v, %v", read, problem)
+	}
+	write, problem := CreatePostgresDatabaseTaskRequest{Mode: PostgresTaskSQLWrite, ScriptSHA256: sum, ScriptBytes: 10}.Resolve()
+	if problem != nil || write.TimeoutSeconds != PostgresSchemaRunDefaultTimeoutSeconds {
+		t.Fatalf("write defaults = %+v, %v", write, problem)
+	}
+	for name, request := range map[string]CreatePostgresDatabaseTaskRequest{
+		"no mode":          {ScriptSHA256: sum, ScriptBytes: 10},
+		"upper-case hex":   {Mode: PostgresTaskSQLRead, ScriptSHA256: strings.ToUpper(sum), ScriptBytes: 10},
+		"short digest":     {Mode: PostgresTaskSQLRead, ScriptSHA256: sum[:62], ScriptBytes: 10},
+		"empty script":     {Mode: PostgresTaskSQLRead, ScriptSHA256: sum},
+		"script too large": {Mode: PostgresTaskSQLRead, ScriptSHA256: sum, ScriptBytes: PostgresSchemaRunMaxBytes + 1},
+		"too many rows":    {Mode: PostgresTaskSQLRead, ScriptSHA256: sum, ScriptBytes: 10, MaxRows: PostgresDatabaseTaskMaxRows + 1},
+		"negative rows":    {Mode: PostgresTaskSQLRead, ScriptSHA256: sum, ScriptBytes: 10, MaxRows: -1},
+		"timeout too long": {Mode: PostgresTaskSQLWrite, ScriptSHA256: sum, ScriptBytes: 10, TimeoutSeconds: PostgresSchemaRunMaxTimeoutSeconds + 1},
+	} {
+		if _, problem := request.Resolve(); problem == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	_, problem = CreatePostgresDatabaseTaskRequest{Mode: PostgresTaskSQLRead, ScriptSHA256: sum, ScriptBytes: 10, MaxRows: PostgresDatabaseTaskMaxRows + 1}.Resolve()
+	if !strings.Contains(problem.Detail, strconv.Itoa(PostgresDatabaseTaskMaxRows)) || !strings.Contains(problem.Detail, PostgresDatabaseTaskDocsURL) {
+		t.Fatalf("limit problem must name the limit, the value and the docs: %q", problem.Detail)
+	}
+}

@@ -1082,6 +1082,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/imports/{operation_id}":                                       "GetOrgManagedPostgresImport",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/sessions":                                                     "ListOrgManagedPostgresSessions",
 	"POST /v1/orgs/{organization}/postgres/databases/{id}/cancel-query":                                                "CancelOrgManagedPostgresQuery",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/tasks":                                                       "CreateOrgPostgresDatabaseTask", // ADR-20261204214006
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}":                                              "GetOrgPostgresDatabaseTask",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/autovacuum":                                                   "GetOrgManagedPostgresAutovacuum",
 	"PUT /v1/orgs/{organization}/postgres/databases/{id}/autovacuum":                                                   "SetOrgManagedPostgresAutovacuum",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/errors":                                                       "GetManagedPostgresErrorHistory",
@@ -2160,6 +2162,8 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/data-api-inspections":                                                           "CreateDataAPIInspection",
 	"GET /v1/apps/{slug}/data-api-inspections/{id}":                                                       "GetDataAPIInspection",
 	"POST /v1/postgres/databases/{id}/query":                                                              "QueryManagedPostgresDatabase", // ADR-20261117215858
+	"POST /v1/postgres/databases/{id}/tasks":                                                              "CreatePostgresDatabaseTask",   // ADR-20261204214006
+	"GET /v1/postgres/databases/{id}/tasks/{task_id}":                                                     "GetPostgresDatabaseTask",
 	"DELETE /v1/postgres/databases/{id}":                                                                  "DeleteManagedPostgresDatabase",
 	"PUT /v1/postgres/databases/{id}/recovery-region":                                                     "SetManagedPostgresRecoveryRegion",
 	"POST /v1/postgres/databases/{id}/restore":                                                            "RestoreManagedPostgresDatabase",

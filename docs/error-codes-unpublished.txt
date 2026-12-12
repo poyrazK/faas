@@ -200,3 +200,8 @@ public_source_fetch_rate_limited
 
 # Private gateway candidate-start reply translated by the customer API.
 cache_preflight_plan_changed
+
+# ADR-20261204214006 database tasks: preview, dark behind postgres_database_tasks.
+postgres_database_bound
+postgres_database_task_active
+postgres_database_not_ready
