@@ -22966,6 +22966,15 @@ const (
 	PostgresSchemaRunMaxTimeoutSeconds     = 1800
 )
 
+// Migration tunnels (ADR-20261201151132 amendment 1, `gregale data-api move`
+// and `data-api import`): a tunnel task runs
+// PostgresMigrationTunnelDefaultTimeoutSeconds unless the caller asks for up
+// to PostgresMigrationTunnelMaxTimeoutSeconds, on every plan.
+const (
+	PostgresMigrationTunnelDefaultTimeoutSeconds = 1800
+	PostgresMigrationTunnelMaxTimeoutSeconds     = 3600
+)
+
 // Database tasks (ADR-20261204214006): SQL on a database no app is bound to
 // runs in a task VM of PostgresDatabaseTaskRAMMB, on every plan that has
 // managed PostgreSQL. Each result keeps PostgresDatabaseTaskDefaultRows rows
