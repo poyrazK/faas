@@ -2936,8 +2936,9 @@ type Querier interface {
 	// Cost-control review 2026-11-19 (N10): the always-on cost the key's changes
 	// keep running. It never resets.
 	GetAgentBudgetStanding(ctx context.Context, db DBTX, keyID pgtype.UUID) (int64, error)
-	// ADR-20261211105719: the trust the OIDC exchange verifies a run against.
-	GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (AgentGithubActionsTrust, error)
+	// ADR-20261211105719: the trust the OIDC exchange verifies a run against, and
+	// its key's scopes, which a run may narrow (amendment 1).
+	GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (GetAgentGitHubActionsTrustRow, error)
 	// ADR-20261111114059: the key's own budget; no row means the plan default.
 	GetAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) (pgtype.Int8, error)
 	// ADR-20261209153953 §3: the key's measured sandbox use in month, counted
@@ -3147,7 +3148,8 @@ type Querier interface {
 	// layer so the pg contract is "WHERE expires_at > NOW()". The
 	// MemStore mirror in pkg/state/memstore.go lazy-deletes instead.
 	// A keyless CI run token (ADR-20261211105719) also returns its agent key's
-	// stored hash, which the store authenticates the key by.
+	// stored hash, which the store authenticates the key by, and the scopes the run
+	// narrowed itself to (amendment 1; NULL for all of the key's).
 	GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, tokenHash []byte) (GetOIDCExchangedTokenByHashRow, error)
 	// ─── OIDC / keyless deploy auth (ADR-101, issue #270) ───────────────────
 	//

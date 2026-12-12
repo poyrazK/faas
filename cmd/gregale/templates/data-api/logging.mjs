@@ -49,7 +49,35 @@ function outcome(code, status) {
   return status >= 400 ? 'rejected' : 'completed'
 }
 
-function writeLog(record) { process.stderr.write(JSON.stringify(record) + '\n') }
+function writeLog(record) { process.stderr.write(logLine(record) + '\n') }
+
+// Data API settings are sealed app variables, and guest-init masks every
+// sealed value of 8 bytes or more wherever it appears in the app's output. A
+// setting such as DATA_API_PUBLIC_READ=api.notes or DATA_API_SCHEMAS=analytics
+// therefore masked the operation (or a column) of matching requests, also as
+// part of a longer name, and `data-api insights` dropped the line. A catalog
+// name (the operation or a shape column) that contains an environment value is
+// written with every character as a JSON escape: the same string, but not the
+// masked bytes. Only these catalog names are escaped, so other fields stay
+// subject to redaction.
+const redactedMinBytes = 8
+let environmentValues = null
+function maskedEnvironmentValues() {
+  environmentValues ??= Object.values(process.env).filter(value => typeof value === 'string' && Buffer.byteLength(value) >= redactedMinBytes)
+  return environmentValues
+}
+function catalogNames(record) {
+  const shape = record.query_shape
+  return [record.operation, ...(shape?.projection ?? []), ...(shape?.filters ?? []).map(f => f?.column), ...(shape?.order ?? []).map(o => o?.column)]
+    .filter(name => typeof name === 'string' && /^[A-Za-z0-9_.]+$/.test(name))
+}
+const escapeAll = name => '"' + [...name].map(c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '"'
+export function logLine(record, values = maskedEnvironmentValues()) {
+  const text = JSON.stringify(record)
+  const exposed = new Set(catalogNames(record).filter(name => values.some(value => name.includes(value))))
+  if (!exposed.size) return text
+  return text.replace(/"([A-Za-z0-9_.]+)"/g, (match, name) => exposed.has(name) ? escapeAll(name) : match)
+}
 
 // DATA_API_SLOW_QUERY_MS (ADR-20261130200000): a request whose database
 // transaction took at least this long also logs a data_api_slow_query line,

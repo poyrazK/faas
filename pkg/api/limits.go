@@ -23116,6 +23116,10 @@ const (
 	SandboxActionArgsMaxBytes = 8192
 )
 
+// AgentRunScopesMax bounds the scopes one keyless CI run may narrow its token
+// to (ADR-20261211105719 amendment 1); the spec's maxItems matches.
+const AgentRunScopesMax = 64
+
 // Customer 360 (ADR-20261209093623) bounds one owner report: the issues it
 // lists, the deployments it puts on the timeline and the timeline itself.
 // Each read covers at most one UTC month.

@@ -1,6 +1,7 @@
 package mcpmanagement
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -272,26 +273,40 @@ func (m *management) callDataFunction(ctx context.Context, a dataFunctionArgs) (
 }
 
 // dataFunctionQuery turns named arguments into the query string a GET RPC
-// takes. Only scalar values fit; objects and arrays need the write function.
+// takes. Scalars go as they are; an object goes as its JSON text, which
+// PostgREST passes to a json or jsonb parameter (a history function's
+// row_key). Numbers and objects keep their raw JSON text, so a bigint beyond
+// 2^53 is not rounded through float64. Arrays need the write function: a GET
+// RPC reads an array parameter as a PostgreSQL array literal, not JSON.
 func dataFunctionQuery(arguments json.RawMessage) (string, error) {
 	if len(arguments) == 0 {
 		return "", nil
 	}
-	var named map[string]any
+	var named map[string]json.RawMessage
 	if json.Unmarshal(arguments, &named) != nil {
 		return "", invalid("invalid_argument", "arguments must be a JSON object")
 	}
 	values := url.Values{}
-	for name, value := range named {
-		switch v := value.(type) {
-		case string:
+	for name, raw := range named {
+		raw = bytes.TrimSpace(raw)
+		switch {
+		case bytes.Equal(raw, []byte("null")):
+		case raw[0] == '"':
+			var v string
+			if json.Unmarshal(raw, &v) != nil {
+				return "", invalid("invalid_argument", "arguments must be a JSON object")
+			}
 			values.Set(name, v)
-		case float64, bool:
-			encoded, _ := json.Marshal(v)
-			values.Set(name, string(encoded))
-		case nil:
-		default:
-			return "", invalid("invalid_argument", "read-only function arguments must be strings, numbers or booleans; use gregale_call_data_write_function for JSON arguments")
+		case raw[0] == '{':
+			var compact bytes.Buffer
+			if json.Compact(&compact, raw) != nil {
+				return "", invalid("invalid_argument", "arguments must be a JSON object")
+			}
+			values.Set(name, compact.String())
+		case raw[0] == '[':
+			return "", invalid("invalid_argument", "read-only function arguments must be strings, numbers, booleans or JSON objects; use gregale_call_data_write_function for arrays")
+		default: // a number, true or false: its JSON text as written
+			values.Set(name, string(raw))
 		}
 	}
 	return values.Encode(), nil
