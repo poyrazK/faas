@@ -110,8 +110,8 @@ with no suspend and no later start counts no time in a notice.
 
 - Coverage follows the idle-tail queue: a window the sweep skips (another
   window of the same database replaced it before a pass reached it) leaves a
-  gap, and environment-branch databases, held computes and a restore's second
-  compute are not read. The API reports the covered period; gaps are visible,
+  gap, and held computes are not read (environment-branch databases and a
+  restore's second compute were not either, until amendment 2). The API reports the covered period; gaps are visible,
   not filled with guesses.
 - A start whose suspend was never read (its window skipped) ends at the
   database's next recorded start; only the latest open start counts to now.
@@ -151,3 +151,24 @@ The owner chose a separate cause (2026-12-05) over folding these into
   cause CHECK (expand). Rows recorded before stay `external` until they are
   pruned. An older CLI prints the new cause as is; the never-published
   Python SDK model rejects it until regenerated.
+
+## Amendment 2 (2026-12-08): shared projects keep their starts
+
+On prod, `pitr-demo-app-postgres` woke on 2026-12-08 and nothing was
+recorded: its Neon project also holds a restore's branch (`pitr-demo-restored`)
+with its own read-write compute, and the reader returned no events for a
+project with two computes, nor for any database on a branch.
+
+The idle tail of such a project still cannot be priced (its usage covers both
+computes, with different settings), so the window stays `unsupported`. But
+the reader now returns the database's own compute's starts and suspends with
+that result, and the sweep records them as for any other window:
+
+- A database on a branch (a restore, an environment branch) uses the
+  read-write compute on its branch.
+- A database that is the whole project uses its only compute; with more than
+  one, the one on the project's default branch, found with one more request
+  inside the read's four-request ceiling. A branch list longer than one page,
+  or two computes on one branch, stays unsupported without events.
+
+No schema or API change; apid picks it up on its next release.
