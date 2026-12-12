@@ -49,7 +49,7 @@ func (c *Client) Dial(ctx context.Context, _, _ string) (net.Conn, error) {
 // Close stops accepting streams and waits for the relay to end once the
 // peer's stream does. The caller closes the session to end that stream.
 func (c *Client) Close() error {
-	c.listener.Close()
+	_ = c.listener.Close()
 	<-c.done
 	return c.err
 }
