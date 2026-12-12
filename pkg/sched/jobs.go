@@ -370,8 +370,10 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 	}
 	prefixEnv, err := e.jobPrefixDispatchEnv(ctx, run.ID, taskIndex, instanceID, string(tok))
 	if err != nil {
-		e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, 0, "job_prefix_context_unavailable",
-			"the prefix run's task context is unavailable; retry the run")
+		// A transient lookup failure spends one attempt of the job's retry
+		// budget, not the task: prefix runs cannot be replayed.
+		e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, effectiveJobRetryMax(job, run), "job_prefix_context_unavailable",
+			"the prefix run's task context was unavailable; the task is retried while it has retries left")
 		return JobWakeResult{}, fmt.Errorf("sched: WakeJob prefix env: %w", err)
 	}
 	for key, value := range prefixEnv {

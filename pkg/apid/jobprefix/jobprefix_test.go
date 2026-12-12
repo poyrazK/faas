@@ -197,3 +197,18 @@ func TestSelectBoundsAndCheckpoint(t *testing.T) {
 		t.Fatalf("cancelled listing: %v", err)
 	}
 }
+
+// A run over a prefix that contains its output prefix never takes its own
+// outputs as inputs, with or without a skip_if_exists template.
+func TestSelectExcludesOutputPrefix(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	src := &fakeSource{objects: objects(t0, "a.json", "out/a.json", "out/b.json", "z.json")}
+	sel, err := jobprefix.Select(context.Background(), src, state.JobPrefixSpec{OutputPrefix: "out/", PerTask: 1}, time.Time{},
+		jobprefix.Limits{MaxObjects: 10, MaxTasks: 10}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sel.Objects) != 2 || sel.Objects[0].Key != "a.json" || sel.Objects[1].Key != "z.json" {
+		t.Fatalf("selection %+v", sel.Objects)
+	}
+}

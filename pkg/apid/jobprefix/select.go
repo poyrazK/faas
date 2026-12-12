@@ -149,7 +149,7 @@ func accept(spec state.JobPrefixSpec, globs []Glob, since time.Time, o Object) b
 	if !strings.HasPrefix(o.Key, spec.Prefix) || o.Key == spec.Prefix || strings.HasSuffix(o.Key, "/") && o.Size == 0 {
 		return false // the prefix itself and folder markers are not inputs
 	}
-	if spec.OutputPrefix != "" && spec.SkipIfExists != "" && strings.HasPrefix(o.Key, spec.OutputPrefix) {
+	if spec.OutputPrefix != "" && strings.HasPrefix(o.Key, spec.OutputPrefix) {
 		return false // a run never takes its own outputs as inputs
 	}
 	if len(globs) > 0 {

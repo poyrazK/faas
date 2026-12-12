@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -54,6 +55,15 @@ func (s *Service) IssueJobTaskCredential(ctx context.Context, req JobTaskCredent
 	if !ok || !s.ObjectStorageEnabled() || !s.ObjectStorageSecretSealReady() {
 		return JobTaskCredential{}, objectstorage.ErrUnavailable
 	}
+	// AWS SDKs refresh container credentials that expire within minutes on
+	// nearly every call, and a task's credential expires with its lease, so
+	// the attempt's live credential is reused rather than minting a row (and
+	// an audit event) per call. The gateway still resolves it only while the
+	// attempt holds its lease.
+	key := req.cacheKey()
+	if c, ok := s.jobTaskCredentials.get(key, now); ok {
+		return c, nil
+	}
 	live, err := store.CountLiveObjectWorkloadCredentials(ctx, req.InstanceID, req.Bucket.ID)
 	if err != nil {
 		return JobTaskCredential{}, objectstorage.ErrUnavailable
@@ -99,8 +109,51 @@ func (s *Service) IssueJobTaskCredential(ctx context.Context, req JobTaskCredent
 		"credential_id": credential.ID, "access_key_id": accessKeyID, "permission": permission,
 		"key_prefix": req.ReadPrefix, "write_key_prefix": req.WritePrefix, "expires_at": expires,
 	})
-	return JobTaskCredential{AccessKeyID: accessKeyID, SecretAccessKey: secretAccessKey, Token: credential.ID, ExpiresAt: expires,
-		Endpoint: s.Host.ObjectStorage().PublicEndpoint, Region: s.Host.ObjectStorage().PublicRegion}, nil
+	issued := JobTaskCredential{AccessKeyID: accessKeyID, SecretAccessKey: secretAccessKey, Token: credential.ID, ExpiresAt: expires,
+		Endpoint: s.Host.ObjectStorage().PublicEndpoint, Region: s.Host.ObjectStorage().PublicRegion}
+	s.jobTaskCredentials.put(key, issued, now)
+	return issued, nil
+}
+
+func (r JobTaskCredentialRequest) cacheKey() string {
+	return strings.Join([]string{r.RunID, strconv.Itoa(r.TaskIndex), r.InstanceID, r.Bucket.ID, r.ReadPrefix, r.WritePrefix,
+		strconv.FormatInt(r.LeaseExpiresAt.UnixNano(), 10)}, "\x00")
+}
+
+// jobTaskCredentialReuseMargin is how long before expiry a cached task
+// credential is replaced by a new one.
+const jobTaskCredentialReuseMargin = time.Minute
+
+// jobTaskCredentialCache holds issued task credentials by attempt. It lives
+// in one apid's memory: another replica mints its own, so an attempt holds
+// at most one live credential per replica serving it.
+type jobTaskCredentialCache struct {
+	mu      sync.Mutex
+	entries map[string]JobTaskCredential
+}
+
+func (c *jobTaskCredentialCache) get(key string, now time.Time) (JobTaskCredential, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cred, ok := c.entries[key]
+	if !ok || !cred.ExpiresAt.After(now.Add(jobTaskCredentialReuseMargin)) {
+		return JobTaskCredential{}, false
+	}
+	return cred, true
+}
+
+func (c *jobTaskCredentialCache) put(key string, cred JobTaskCredential, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]JobTaskCredential{}
+	}
+	for k, v := range c.entries {
+		if !v.ExpiresAt.After(now) {
+			delete(c.entries, k)
+		}
+	}
+	c.entries[key] = cred
 }
 
 // PresignJobTaskGet signs a path-style GET of bucket/key (at versionID when
@@ -131,7 +184,10 @@ func PresignJobTaskGet(ctx context.Context, c JobTaskCredential, bucket, key, ve
 	if err != nil {
 		return "", time.Time{}, objectstorage.ErrUnavailable
 	}
-	signed, _, err := v4.NewSigner().PresignHTTP(ctx, aws.Credentials{AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey},
+	// The gateway verifies S3 signatures over the path as sent (S3 does not
+	// escape the URI path twice), like every other presigner here.
+	signer := v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true })
+	signed, _, err := signer.PresignHTTP(ctx, aws.Credentials{AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey},
 		req, "UNSIGNED-PAYLOAD", "s3", c.Region, now.UTC())
 	if err != nil {
 		return "", time.Time{}, objectstorage.ErrUnavailable

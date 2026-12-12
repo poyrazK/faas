@@ -106,6 +106,13 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 		credential.Token == "" || time.Until(credential.Expiration) > 10*time.Minute {
 		t.Fatalf("task credential = %d %s", rec.Code, rec.Body.String())
 	}
+	// AWS SDKs fetch the credential again on nearly every call: the attempt
+	// gets the same live credential back rather than a new one each time.
+	rec = e.Do(t, http.MethodGet, runtime+"object-credentials", nil, map[string]string{"Authorization": capability})
+	var again api.JobPrefixTaskCredentialResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &again) != nil || again.AccessKeyID != credential.AccessKeyID {
+		t.Fatalf("second credential fetch = %d %s, want %s again", rec.Code, rec.Body.String(), credential.AccessKeyID)
+	}
 	resolved, resolvedBucket, err := store.ResolveObjectS3Credential(ctx, credential.AccessKeyID)
 	if err != nil {
 		t.Fatal(err)

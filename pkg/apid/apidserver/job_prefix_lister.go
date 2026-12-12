@@ -131,6 +131,14 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 	if err != nil {
 		return err
 	}
+	// A run created by an earlier attempt that stopped before marking the
+	// listing listed keeps the objects that attempt recorded: listing again
+	// would renumber them under a run whose tasks are already fixed.
+	if _, err := s.store.JobRunGetByID(ctx, l.RunID); err == nil {
+		return s.finishJobPrefixRun(ctx, st, l)
+	} else if !errors.Is(err, state.ErrNotFound) {
+		return fmt.Errorf("check run: %w", err)
+	}
 	versioned := s.jobPrefixBucketVersioned(ctx, bucket)
 	var src jobprefix.Source = providerListing{provider: provider, physical: bucket.PhysicalName, before: s.object.CustomerObjectRequestRecorder(bucket)}
 	if versioned {
@@ -279,8 +287,13 @@ func (s *server) createJobPrefixRun(ctx context.Context, st state.JobPrefixRunSt
 	}
 	run, _, err := s.store.JobRunCreate(ctx, j.ID, l.AccountID, l.TriggerKind, req.Parallelism, req.RetryMax, req.TaskTimeoutSec,
 		envOverrides, sel.Tasks, opts)
-	if errors.Is(err, state.ErrConflict) {
+	switch {
+	case errors.Is(err, state.ErrConflict):
 		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the job's image is unavailable; update image_ref and run again")
+	case errors.Is(err, state.ErrNotFound):
+		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the job was deleted")
+	case errors.Is(err, state.ErrInvalidArgument):
+		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the run request is no longer valid for this job")
 	}
 	if err != nil {
 		return fmt.Errorf("create run: %w", err)
