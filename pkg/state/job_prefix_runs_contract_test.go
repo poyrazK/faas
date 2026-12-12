@@ -1,0 +1,278 @@
+package state_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+type jobPrefixTestStore = contractTestStore
+
+func TestJobPrefixRunsMem(t *testing.T) {
+	jobPrefixRunsSuite(t, state.NewMemStore(), state.DefaultLocalNodeName)
+}
+func TestJobPrefixRunsPG(t *testing.T) {
+	st, ctx := pgStore(t)
+	jobPrefixRunsSuite(t, st, resolveDefaultLocal(t, ctx, st))
+}
+
+// The prefix run store (ADR-20261211103408): a listing reserves a run,
+// is leased to one lister, records its objects and result, and a task of
+// its run holds a credential only while its attempt holds the lease.
+func jobPrefixRunsSuite(t *testing.T, st jobPrefixTestStore, nodeID string) {
+	ctx := context.Background()
+	b := seedRecoveryBucket(t, st)
+	if _, err := st.ClaimObjectBucket(ctx, b.AccountID, b.AppID, b.ID, "create", "provisioning"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishObjectBucket(ctx, b.ID, "create", "ready"); err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.JobCreate(ctx, b.AccountID, "prefix-"+uuid.NewString()[:8], "batch", "registry.example/worker@sha256:"+strings.Repeat("a", 64),
+		[]string{"/bin/true"}, 512, 300, 10, 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := state.JobPrefixSpec{AppID: b.AppID, BucketID: b.ID, Prefix: "in/", PerTask: 2, OutputPrefix: "out/"}
+
+	// The job's stored prefix.
+	if _, err := st.JobInputPrefix(ctx, b.AccountID, job.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("missing prefix = %v", err)
+	}
+	if err := st.UpsertJobInputPrefix(ctx, state.JobInputPrefix{JobID: job.ID, AccountID: b.AccountID, Spec: spec, Incremental: true}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.JobInputPrefix(ctx, b.AccountID, job.ID)
+	if err != nil || !stored.Incremental || stored.Spec.Prefix != "in/" || stored.Spec.OutputPrefix != "out/" {
+		t.Fatalf("stored prefix = %+v, %v", stored, err)
+	}
+	if _, err := st.JobInputPrefix(ctx, uuid.NewString(), job.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("cross-account prefix = %v", err)
+	}
+	if err := st.ResetJobPrefixCheckpoint(ctx, b.AccountID, job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// A listing is leased to one lister at a time.
+	listing := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "manual", Spec: spec, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, listing); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateJobPrefixListing(ctx, listing); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("duplicate listing = %v", err)
+	}
+	claimed, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != listing.RunID || claimed.LeaseToken == "" || claimed.Attempts != 1 || claimed.Spec.PerTask != 2 {
+		t.Fatalf("claim = %+v %v %v", claimed, ok, err)
+	}
+	if _, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute); err != nil || ok {
+		t.Fatalf("second claim while leased = %v %v", ok, err)
+	}
+	if held, err := st.HoldJobPrefixListing(ctx, listing.RunID, claimed.LeaseToken, time.Minute); err != nil || !held {
+		t.Fatalf("held = %v %v", held, err)
+	}
+	if held, _ := st.HoldJobPrefixListing(ctx, listing.RunID, uuid.NewString(), time.Minute); held {
+		t.Fatal("a stale lease holds the listing")
+	}
+	if dispatch, err := st.JobPrefixListingForDispatch(ctx, listing.RunID); err != nil || dispatch.Status != state.JobPrefixListingListing {
+		t.Fatalf("dispatch view of a listing still listing = %+v, %v", dispatch, err)
+	}
+
+	// Objects, result and run.
+	modified := time.Now().UTC().Truncate(time.Second)
+	objects := []state.JobRunObject{
+		{Ordinal: 0, TaskIndex: 0, Key: "in/a.txt", Size: 1, ETag: "e1", LastModified: &modified},
+		{Ordinal: 1, TaskIndex: 0, Key: "in/b.txt", Size: 2, VersionID: "v2"},
+		{Ordinal: 2, TaskIndex: 1, Key: "in/c.txt", Size: 3},
+	}
+	stale := uuid.NewString()
+	if err := st.ResetJobRunObjects(ctx, listing.RunID, stale); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("reset under a stale lease = %v", err)
+	}
+	if err := st.InsertJobRunObjects(ctx, listing.RunID, stale, objects); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("insert under a stale lease = %v", err)
+	}
+	if err := st.ResetJobRunObjects(ctx, listing.RunID, claimed.LeaseToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertJobRunObjects(ctx, listing.RunID, claimed.LeaseToken, objects); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.JobRunObjectsForTask(ctx, listing.RunID, 1); len(got) != 1 {
+		t.Fatalf("a stale lease wrote objects: %+v", got)
+	}
+	first, err := st.JobRunObjectsForTask(ctx, listing.RunID, 0)
+	if err != nil || len(first) != 2 || first[0].Key != "in/a.txt" || first[1].VersionID != "v2" || first[0].LastModified == nil || !first[0].LastModified.Equal(modified) {
+		t.Fatalf("task 0 objects = %+v, %v", first, err)
+	}
+	listedAt := time.Now().UTC().Truncate(time.Microsecond)
+	if err := st.RecordJobPrefixListingResult(ctx, listing.RunID, uuid.NewString(), state.JobPrefixListingResult{Listed: 5, ListedAt: time.Now()}); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("result under a stale lease = %v", err)
+	}
+	if err := st.RecordJobPrefixListingResult(ctx, listing.RunID, claimed.LeaseToken, state.JobPrefixListingResult{
+		Listed: 5, Selected: 3, SkippedExisting: 1, Tasks: 2, BucketName: b.Name, Endpoint: "https://s3.example.test", Region: "us-east-1", ListedAt: listedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := st.JobRunCreate(ctx, job.ID, b.AccountID, "manual", nil, nil, nil, nil, 2, state.JobRunOptions{ID: listing.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishJobPrefixListing(ctx, listing.RunID, claimed.LeaseToken, state.JobPrefixListingListed); err != nil {
+		t.Fatal(err)
+	}
+	dispatch, err := st.JobPrefixListingForDispatch(ctx, run.ID)
+	if err != nil || dispatch.Status != state.JobPrefixListingListed || dispatch.Endpoint != "https://s3.example.test" || dispatch.BucketName != b.Name ||
+		dispatch.Spec.OutputPrefix != "out/" {
+		t.Fatalf("dispatch listing = %+v, %v", dispatch, err)
+	}
+	if cancelled, err := st.CancelJobPrefixListing(ctx, b.AccountID, run.ID); err != nil || cancelled {
+		t.Fatalf("cancel of a listed run = %v %v", cancelled, err)
+	}
+
+	// A task's credential lives with its attempt.
+	instanceID, lease := uuid.NewString(), uuid.NewString()
+	if _, err := st.CreateAndClaimJobInstance(ctx, instanceID, job.ID, run.ID, 0, "cold_booting", 512, nodeID, instanceID, lease,
+		time.Now().Add(10*time.Minute), nodeID); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := st.JobTaskRuntime(ctx, run.ID, 0)
+	if err != nil || !rt.Live(time.Now()) || rt.InstanceID != instanceID || rt.AccountID != b.AccountID || rt.JobID != job.ID {
+		t.Fatalf("task runtime = %+v, %v", rt, err)
+	}
+	capability := state.JobPrefixTaskCapability(run.ID, 0, instanceID, lease)
+	if !state.JobPrefixTaskCapabilityMatches(rt, capability) || state.JobPrefixTaskCapabilityMatches(rt, state.JobPrefixTaskCapability(run.ID, 1, instanceID, lease)) {
+		t.Fatal("capability does not bind the task")
+	}
+	workload := st.(state.ObjectWorkloadCredentialStore)
+	now := time.Now().UTC().Truncate(time.Second)
+	credential := state.ObjectWorkloadCredential{ID: uuid.NewString(), AccountID: b.AccountID, BucketID: b.ID, InstanceID: instanceID,
+		AccessKeyID:  state.ObjectWorkloadCredentialAccessKeyPrefix + strings.Repeat("J", 20-len(state.ObjectWorkloadCredentialAccessKeyPrefix)),
+		SecretSealed: []byte("seal"), KID: "age1", Permission: state.ObjectBucketPermissionReadWrite, KeyPrefix: "in/",
+		JobRunID: run.ID, TaskIndex: 0, WriteKeyPrefix: "out/", CreatedAt: now, ExpiresAt: now.Add(api.WorkloadObjectCredentialTTL)}
+	if err := workload.CreateObjectWorkloadCredential(ctx, credential); err != nil {
+		t.Fatal(err)
+	}
+	resolved, bucket, err := st.ResolveObjectS3Credential(ctx, credential.AccessKeyID)
+	if err != nil || bucket.ID != b.ID || resolved.KeyPrefix != "in/" || resolved.WriteKeyPrefix != "out/" ||
+		resolved.Permission != state.ObjectBucketPermissionReadWrite || resolved.ManagedAppID != b.AppID {
+		t.Fatalf("job credential = %+v on %s, %v", resolved, bucket.ID, err)
+	}
+	if err := st.JobTaskCompleteClaimedWithLogs(ctx, run.ID, 0, instanceID, lease, "succeeded", 0, "", "", "", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.ResolveObjectS3Credential(ctx, credential.AccessKeyID); err == nil {
+		t.Fatal("job credential outlived its attempt")
+	}
+	if rt, err := st.JobTaskRuntime(ctx, run.ID, 0); err != nil || rt.Live(time.Now()) {
+		t.Fatalf("finished task runtime = %+v, %v", rt, err)
+	}
+
+	// An empty listing moves the incremental checkpoint; a cancelled one
+	// is never claimed; a retried one waits for its time.
+	empty := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "scheduled", Spec: spec, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, empty); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err = st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != empty.RunID {
+		t.Fatalf("claim empty = %+v %v %v", claimed, ok, err)
+	}
+	emptyAt := time.Now().UTC().Truncate(time.Microsecond)
+	if err := st.RecordJobPrefixListingResult(ctx, empty.RunID, claimed.LeaseToken, state.JobPrefixListingResult{Listed: 4, ListedAt: emptyAt}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishJobPrefixListing(ctx, empty.RunID, claimed.LeaseToken, state.JobPrefixListingEmpty); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := st.JobPrefixCheckpoint(ctx, job.ID); err != nil || !checkpoint.Equal(emptyAt) {
+		t.Fatalf("checkpoint = %v, %v; want %v", checkpoint, err, emptyAt)
+	}
+	if listings, err := st.JobPrefixListingsForJob(ctx, b.AccountID, job.ID, 10); err != nil || len(listings) != 2 || listings[0].RunID != empty.RunID {
+		t.Fatalf("listings for job = %+v, %v", listings, err)
+	}
+
+	// A listing of another prefix does not move the stored prefix's
+	// checkpoint; re-storing the same prefix keeps it, a new prefix resets it.
+	other := spec
+	other.Prefix = "other/"
+	elsewhere := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "manual", Spec: other, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err = st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != elsewhere.RunID {
+		t.Fatalf("claim other prefix = %+v %v %v", claimed, ok, err)
+	}
+	if err := st.RecordJobPrefixListingResult(ctx, elsewhere.RunID, claimed.LeaseToken, state.JobPrefixListingResult{Listed: 1, ListedAt: emptyAt.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishJobPrefixListing(ctx, elsewhere.RunID, claimed.LeaseToken, state.JobPrefixListingEmpty); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := st.JobPrefixCheckpoint(ctx, job.ID); err != nil || !checkpoint.Equal(emptyAt) {
+		t.Fatalf("checkpoint after another prefix's run = %v, %v; want %v", checkpoint, err, emptyAt)
+	}
+	if err := st.UpsertJobInputPrefix(ctx, state.JobInputPrefix{JobID: job.ID, AccountID: b.AccountID, Spec: spec, Incremental: true}); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := st.JobPrefixCheckpoint(ctx, job.ID); err != nil || !checkpoint.Equal(emptyAt) {
+		t.Fatalf("checkpoint after re-storing the prefix = %v, %v; want %v", checkpoint, err, emptyAt)
+	}
+	third := spec
+	third.Prefix = "third/"
+	if err := st.UpsertJobInputPrefix(ctx, state.JobInputPrefix{JobID: job.ID, AccountID: b.AccountID, Spec: third, Incremental: true}); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint, err := st.JobPrefixCheckpoint(ctx, job.ID); err != nil || !checkpoint.IsZero() {
+		t.Fatalf("checkpoint after a new prefix = %v, %v; want none", checkpoint, err)
+	}
+
+	cancelled := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "manual", Spec: spec, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.CancelJobPrefixListing(ctx, b.AccountID, cancelled.RunID); err != nil || !ok {
+		t.Fatalf("cancel listing = %v %v", ok, err)
+	}
+	if dispatch, err := st.JobPrefixListingForDispatch(ctx, cancelled.RunID); err != nil || dispatch.Status != state.JobPrefixListingCancelled {
+		t.Fatalf("dispatch view of a cancelled listing = %+v, %v", dispatch, err)
+	}
+	if _, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute); err != nil || ok {
+		t.Fatalf("claimed a cancelled listing: %v %v", ok, err)
+	}
+
+	retried := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "manual", Spec: spec, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, retried); err != nil {
+		t.Fatal(err)
+	}
+	claimed, _, _ = st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err := st.RetryJobPrefixListing(ctx, retried.RunID, claimed.LeaseToken, time.Now().Add(time.Hour), "provider unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute); err != nil || ok {
+		t.Fatalf("claimed a listing before its retry time: %v %v", ok, err)
+	}
+	failed := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: b.AccountID, TriggerKind: "manual", Spec: spec, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	claimed, _, _ = st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err := st.FailJobPrefixListing(ctx, failed.RunID, claimed.LeaseToken, api.CodeJobPrefixTooLarge, "too many"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.JobPrefixListing(ctx, b.AccountID, failed.RunID)
+	if err != nil || got.Status != state.JobPrefixListingFailed || got.ErrorCode != api.CodeJobPrefixTooLarge || got.FinishedAt == nil {
+		t.Fatalf("failed listing = %+v, %v", got, err)
+	}
+	if err := st.DeleteJobInputPrefix(ctx, b.AccountID, job.ID); err != nil {
+		t.Fatal(err)
+	}
+}

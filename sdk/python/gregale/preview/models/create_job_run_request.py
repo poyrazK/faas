@@ -20,6 +20,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.create_job_run_request_env_overrides import CreateJobRunRequestEnvOverrides
     from ..models.failure_rules import FailureRules
+    from ..models.job_prefix_input import JobPrefixInput
     from ..models.job_run_input import JobRunInput
 
 
@@ -49,6 +50,8 @@ class CreateJobRunRequest:
     """obj://<app-id>/<bucket-id>/<key> for a JSON array of inputs, up to 16 MiB. Mutually exclusive with inputs."""
     input_manifest_sha256: str | Unset = UNSET
     """SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."""
+    input_prefix: JobPrefixInput | Unset = UNSET
+    """A bucket prefix a run, or a job's runs, list."""
     execution_class: CreateJobRunRequestExecutionClass | Unset = "standard"
     failure_policy: CreateJobRunRequestFailurePolicy | Unset = "continue"
     eligible_at: datetime.datetime | Unset = UNSET
@@ -81,6 +84,10 @@ class CreateJobRunRequest:
         input_manifest_uri = self.input_manifest_uri
 
         input_manifest_sha256 = self.input_manifest_sha256
+
+        input_prefix: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.input_prefix, Unset):
+            input_prefix = self.input_prefix.to_dict()
 
         execution_class: str | Unset = UNSET
         if not isinstance(self.execution_class, Unset):
@@ -125,6 +132,8 @@ class CreateJobRunRequest:
             field_dict["input_manifest_uri"] = input_manifest_uri
         if input_manifest_sha256 is not UNSET:
             field_dict["input_manifest_sha256"] = input_manifest_sha256
+        if input_prefix is not UNSET:
+            field_dict["input_prefix"] = input_prefix
         if execution_class is not UNSET:
             field_dict["execution_class"] = execution_class
         if failure_policy is not UNSET:
@@ -150,6 +159,7 @@ class CreateJobRunRequest:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.create_job_run_request_env_overrides import CreateJobRunRequestEnvOverrides
         from ..models.failure_rules import FailureRules
+        from ..models.job_prefix_input import JobPrefixInput
         from ..models.job_run_input import JobRunInput
 
         d = dict(src_dict)
@@ -174,6 +184,13 @@ class CreateJobRunRequest:
         input_manifest_uri = d.pop("input_manifest_uri", UNSET)
 
         input_manifest_sha256 = d.pop("input_manifest_sha256", UNSET)
+
+        _input_prefix = d.pop("input_prefix", UNSET)
+        input_prefix: JobPrefixInput | Unset
+        if isinstance(_input_prefix, Unset):
+            input_prefix = UNSET
+        else:
+            input_prefix = JobPrefixInput.from_dict(_input_prefix)
 
         _execution_class = d.pop("execution_class", UNSET)
         execution_class: CreateJobRunRequestExecutionClass | Unset
@@ -224,6 +241,7 @@ class CreateJobRunRequest:
             inputs=inputs,
             input_manifest_uri=input_manifest_uri,
             input_manifest_sha256=input_manifest_sha256,
+            input_prefix=input_prefix,
             execution_class=execution_class,
             failure_policy=failure_policy,
             eligible_at=eligible_at,

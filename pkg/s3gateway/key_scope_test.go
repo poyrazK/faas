@@ -101,3 +101,55 @@ func TestBucketSettingsExcludeRotationStagesAndScopedKeys(t *testing.T) {
 		t.Fatal("a rotation stage lost object writes")
 	}
 }
+
+// ADR-20261211103408 §7: a job task's run-scoped credential reads its run's
+// prefix and its own outputs, and writes or deletes only under its output
+// prefix.
+func TestKeyScopeWritePrefixSplitsReadsAndWrites(t *testing.T) {
+	bucket := state.ObjectBucket{Name: "media"}
+	scoped := state.ObjectS3Credential{Permission: state.ObjectBucketPermissionReadWrite, ManagedAppID: "app", KeyPrefix: "photos/", WriteKeyPrefix: "thumbs/"}
+	whole := state.ObjectS3Credential{Permission: state.ObjectBucketPermissionReadWrite, ManagedAppID: "app", WriteKeyPrefix: "thumbs/"}
+	request := func(method, target string, header map[string]string) *http.Request {
+		r := httptest.NewRequest(method, target, nil)
+		for k, v := range header {
+			r.Header.Set(k, v)
+		}
+		return r
+	}
+	for name, tc := range map[string]struct {
+		c    state.ObjectS3Credential
+		r    *http.Request
+		want bool
+	}{
+		"read input":                   {scoped, request(http.MethodGet, "/media/photos/a.png", nil), true},
+		"head input":                   {scoped, request(http.MethodHead, "/media/photos/a.png", nil), true},
+		"read own output":              {scoped, request(http.MethodGet, "/media/thumbs/a.webp", nil), true},
+		"write input":                  {scoped, request(http.MethodPut, "/media/photos/a.png", nil), false},
+		"delete input":                 {scoped, request(http.MethodDelete, "/media/photos/a.png", nil), false},
+		"write output":                 {scoped, request(http.MethodPut, "/media/thumbs/a.webp", nil), true},
+		"multipart initiate output":    {scoped, request(http.MethodPost, "/media/thumbs/big?uploads", nil), true},
+		"multipart initiate input":     {scoped, request(http.MethodPost, "/media/photos/big?uploads", nil), false},
+		"read elsewhere":               {scoped, request(http.MethodGet, "/media/private/x", nil), false},
+		"copy input to output":         {scoped, request(http.MethodPut, "/media/thumbs/a", map[string]string{"x-amz-copy-source": "/media/photos/a.png"}), true},
+		"copy output over input":       {scoped, request(http.MethodPut, "/media/photos/a", map[string]string{"x-amz-copy-source": "/media/thumbs/a"}), false},
+		"list input":                   {scoped, request(http.MethodGet, "/media?list-type=2&prefix=photos/2024/", nil), true},
+		"list outputs":                 {scoped, request(http.MethodGet, "/media?list-type=2&prefix=thumbs/", nil), true},
+		"list bucket":                  {scoped, request(http.MethodGet, "/media?list-type=2", nil), false},
+		"whole bucket: read anything":  {whole, request(http.MethodGet, "/media/private/x", nil), true},
+		"whole bucket: list bucket":    {whole, request(http.MethodGet, "/media?list-type=2", nil), true},
+		"whole bucket: write outside":  {whole, request(http.MethodPut, "/media/photos/a.png", nil), false},
+		"whole bucket: write output":   {whole, request(http.MethodPut, "/media/thumbs/a.webp", nil), true},
+		"whole bucket: delete outside": {whole, request(http.MethodDelete, "/media/private/x", nil), false},
+	} {
+		if got := keyScopeAllows(tc.r, tc.c, bucket); got != tc.want {
+			t.Errorf("%s: allowed = %v, want %v", name, got, tc.want)
+		}
+	}
+	bulk := deleteObjectsRequest{Objects: []deleteObjectTarget{{Key: "thumbs/a"}, {Key: "photos/a"}}}
+	if deleteTargetsInScope(scoped, bulk) {
+		t.Error("a bulk delete reached an input key")
+	}
+	if !deleteTargetsInScope(scoped, deleteObjectsRequest{Objects: []deleteObjectTarget{{Key: "thumbs/a"}}}) {
+		t.Error("a bulk delete of outputs was refused")
+	}
+}
