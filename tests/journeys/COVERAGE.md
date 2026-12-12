@@ -188,7 +188,14 @@ and starts two sessions from the checkpoint that each hold its file outside
 version as it closes and a reader mounts it read-only and cannot write it; a
 version asked of a running writer reaches a new reader while the first keeps
 its pinned one; a volume made `from_version` holds the data once its copy is
-stored; a fork of a reader mounts the same version. Both skip when switched
+stored; a fork of a reader mounts the same version. The same flow runs
+through the CLI (`gregale sandbox volume|checkpoint|session`): a second
+read-write attach, a checkpoint of the writer and a delete of the written
+volume are refused (`sandbox_volume_in_use`, `sandbox_volume_rw_attached`);
+`volume publish` stores a version `volume version list` shows; a checkpoint
+of a read-only reader carries its version into sessions from both
+`checkpoint start` (no token printed) and `session create --checkpoint`; and
+`checkpoint delete` and `volume delete` clean up. All skip when switched
 off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
 `SandboxNamedVolumesMax`). The OpenAI Agents SDK client
 and the E2B shim are not driven here yet. `TestSandboxBrowserAccess`
