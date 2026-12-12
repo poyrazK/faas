@@ -1579,6 +1579,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/operations/{id}/artifacts/{artifact}":                         "DownloadOperationArtifact",
 	"POST /v1/runtime/operations/{id}/progress":                                        "ReportOperationProgress",
 	"GET /v1/runtime/operations/{id}/control":                                          "GetOperationExecutionControl",
+	"GET /v1/runtime/job-runs/{run}/tasks/{index}/objects":                             "GetJobPrefixTaskObjects",    // literal hyphen; operationId getJobPrefixTaskObjects (ADR-20261211103408)
+	"GET /v1/runtime/job-runs/{run}/tasks/{index}/object-credentials":                  "GetJobPrefixTaskCredential", // operationId getJobPrefixTaskCredential
 	"GET /v1/runtime/job-operations/{id}/control":                                      "GetJobOperationExecutionControl",
 	"POST /v1/runtime/job-operations/{id}/progress":                                    "ReportJobOperationProgress",
 	"POST /v1/runtime/job-operations/{id}/result":                                      "PrepareJobOperationResult",
@@ -1787,6 +1789,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"PUT /v1/agent-connections/{id}/github-actions":                      "SetAgentConnectionGitHubActions", // literal hyphen; operationId setAgentConnectionGitHubActions
 	"GET /v1/agent-connections/{id}/approvals":                           "AgentConnectionApprovals",
 	"PUT /v1/agent-connections/{id}/approvals":                           "SetAgentConnectionApprovals",
 	"DELETE /v1/agent-connections/{id}/approvals":                        "ResetAgentConnectionApprovals",

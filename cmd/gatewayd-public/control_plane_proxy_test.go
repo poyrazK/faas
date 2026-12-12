@@ -347,6 +347,48 @@ func TestControlPlaneProxyScopesMetricsByHost(t *testing.T) {
 	}
 }
 
+func TestControlPlaneProxyServesAPIHostRobots(t *testing.T) {
+	t.Setenv("FAAS_APPS_DOMAIN", "gregale.dev")
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Fatal("API host robots.txt must not reach apid")
+	}))
+	t.Cleanup(controlPlane.Close)
+	app := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "User-agent: *\nAllow: /\n")
+	})
+	handler, err := newControlPlaneProxy(controlPlane.URL, app, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, method, host string
+		wantStatus         int
+		wantBody           string
+	}{
+		{name: "API host GET", method: http.MethodGet, host: "api.gregale.dev", wantStatus: http.StatusOK, wantBody: "User-agent: *\nDisallow: /\n"},
+		{name: "API host with port", method: http.MethodGet, host: "api.gregale.dev:443", wantStatus: http.StatusOK, wantBody: "User-agent: *\nDisallow: /\n"},
+		{name: "API host HEAD", method: http.MethodHead, host: "api.gregale.dev", wantStatus: http.StatusOK, wantBody: ""},
+		{name: "API host POST", method: http.MethodPost, host: "api.gregale.dev", wantStatus: http.StatusMethodNotAllowed},
+		{name: "app host keeps its own", method: http.MethodGet, host: "demo.gregale.dev", wantStatus: http.StatusOK, wantBody: "User-agent: *\nAllow: /\n"},
+		{name: "custom domain keeps its own", method: http.MethodGet, host: "customer.example", wantStatus: http.StatusOK, wantBody: "User-agent: *\nAllow: /\n"},
+		{name: "apex is not the API host", method: http.MethodGet, host: "gregale.dev", wantStatus: http.StatusOK, wantBody: "User-agent: *\nAllow: /\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "https://"+tc.host+"/robots.txt", nil)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusOK && rec.Body.String() != tc.wantBody {
+				t.Fatalf("body = %q, want %q", rec.Body.String(), tc.wantBody)
+			}
+		})
+	}
+}
+
 func TestControlPlaneProxyReportsUnavailableAPI(t *testing.T) {
 	t.Setenv("FAAS_APPS_DOMAIN", "gregale.dev")
 	handler, err := newControlPlaneProxy("http://127.0.0.1:1", http.NotFoundHandler(), slog.Default())

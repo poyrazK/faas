@@ -80,7 +80,7 @@ type mcpConnectSummary struct {
 	SandboxHint string `json:"sandbox_hint,omitempty"`
 }
 
-const mcpConnectUsage = "usage: gregale mcp connect [--client claude-code|codex|cursor|vscode|windsurf|antigravity|claude-desktop]... [--project] [--toolsets LIST] [--headless] [--force] [--dry-run] [--yes] | --check | --ci [--repo OWNER/NAME] [--toolsets LIST] [--scopes LIST] [--approvals LIST] [--force] [--dry-run]"
+const mcpConnectUsage = "usage: gregale mcp connect [--client claude-code|codex|cursor|vscode|windsurf|antigravity|claude-desktop]... [--project] [--toolsets LIST] [--headless] [--force] [--dry-run] [--yes] | --check | --ci [--repo OWNER/NAME] [--branch NAME | --key] [--toolsets LIST] [--scopes LIST] [--approvals LIST] [--force] [--dry-run]"
 
 func cmdMCPConnect(args []string) int {
 	fs := newFlagSet("mcp connect", flag.ContinueOnError)
@@ -93,17 +93,25 @@ func cmdMCPConnect(args []string) int {
 	dryRun := fs.Bool("dry-run", false, "print what would be written without changing anything")
 	yes := fs.Bool("yes", false, "connect every detected client without asking")
 	check := fs.Bool("check", false, "only check why an agent does not see Gregale; changes nothing")
-	ci := fs.Bool("ci", false, "set up an agent in GitHub Actions: mint an agent key, store it as a repository secret with gh, write a workflow")
+	ci := fs.Bool("ci", false, "set up an agent in GitHub Actions: a keyless agent connection its workflow acts as through GitHub's OIDC token, and the workflow")
+	keyMode := fs.Bool("key", false, "with --ci, store an agent key as the repository secret "+ciSecretName+" instead of a keyless connection")
+	branch := fs.String("branch", "", "with --ci, the branch the keyless workflow runs on (default: the repository's default branch)")
 	repo := fs.String("repo", "", "GitHub repository for --ci, OWNER/NAME (default: the current clone's)")
 	scopes := fs.String("scopes", "", "agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core)")
 	approvals := fs.String("approvals", "", "kinds of action the --ci key needs approval for (default: the account's, billing only unless changed; all; none)")
-	flags, positional := splitArgsForFlags(args, "project", "headless", "force", "dry-run", "yes", "check", "ci")
+	flags, positional := splitArgsForFlags(args, "project", "headless", "force", "dry-run", "yes", "check", "ci", "key")
 	if err := fs.Parse(flags); err != nil || len(positional) != 0 {
 		PrintUsage(os.Stderr, mcpConnectUsage, "mcp")
 		return 1
 	}
 	if *check {
 		return runMCPConnectCheck()
+	}
+	if !*ci && (*keyMode || *branch != "") {
+		return printErr("Invalid flags", errors.New("--key and --branch go with --ci"))
+	}
+	if *ci && *keyMode && *branch != "" {
+		return printErr("Invalid flags", errors.New("--branch pins a keyless connection's workflow; a --key workflow runs on any branch"))
 	}
 	if *ci {
 		cats, err := approvalsFlag(fs, *approvals)
@@ -119,7 +127,8 @@ func cmdMCPConnect(args []string) int {
 		}
 		return runMCPConnectCI(mcpConnectCIOptions{Repo: strings.TrimSpace(*repo), Scopes: ciScopes, Approvals: cats,
 			ScopesFlag: strings.TrimSpace(*scopes), ApprovalsFlag: strings.TrimSpace(*approvals),
-			Toolsets: strings.TrimSpace(*toolsets), Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp"})
+			Toolsets: strings.TrimSpace(*toolsets), Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp",
+			Key: *keyMode, Branch: strings.TrimSpace(*branch), APIBase: apiBase()})
 	}
 	opts := mcpConnectOptions{URL: strings.TrimRight(apiBase(), "/") + "/mcp", Toolsets: strings.TrimSpace(*toolsets),
 		Project: *project, Headless: *headless, Force: *force, DryRun: *dryRun}

@@ -115,6 +115,10 @@ type Handler struct {
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
 	BrowserActions bool
+	// BrowserExtract is FAAS_SANDBOX_BROWSER_EXTRACT: the extract action
+	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
+	// Off, extract is sandbox_extract_unavailable.
+	BrowserExtract bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -197,6 +201,12 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// TypeSecrets is FAAS_AGENT_DESKTOP_TYPE_SECRET: typed credentials and
+	// the type_secret action on desktops (ADR-20261124075005 amendment 27).
+	TypeSecrets bool
+	// DesktopHelp is FAAS_AGENT_DESKTOP_HELP: the request_help action on
+	// desktops (amendment 27 §1).
+	DesktopHelp bool
 
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}

@@ -349,7 +349,9 @@
       "docs_url": "/docs/adr/744-anomaly-alerts",
       "operator_flag": "FAAS_ANOMALY_ALERTS_ENABLED",
       "acceptance_test": "pkg/alerts/anomaly_test.go::TestAnomalyRuleFiresAboveBaseline",
-      "routes": ["=/v1/apps/{}/alerts/anomaly-preview"],
+      "routes": [
+        "=/v1/apps/{}/alerts/anomaly-preview"
+      ],
       "parent": "alerts"
     },
     {
@@ -1310,6 +1312,27 @@
       "cli": [
         "slos",
         "slo"
+      ]
+    },
+    {
+      "id": "customer-360",
+      "name": "Customer 360",
+      "category": "account",
+      "description": "See one customer's identity, billing, usage, estimated cost and margin, issues and timeline in one place.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/report_test.go::TestBuildCostMarginAndTimeline",
+      "parent": "platform-tenants",
+      "routes": [
+        "/v1/account/customers",
+        "/v1/apps/{}/auth-customers",
+        "/v1/apps/{}/issues/{}/customers"
+      ],
+      "cli": [
+        "platform-tenants overview",
+        "platform-tenants ranking",
+        "issues customers"
       ]
     },
     {
@@ -3208,6 +3231,30 @@
       ],
       "cli": [
         "issues"
+      ]
+    },
+    {
+      "id": "job-object-prefix-runs",
+      "name": "Jobs over a bucket prefix",
+      "category": "async",
+      "description": "Run a job over the objects under a bucket prefix, with filters, objects per task, skipped outputs, incremental cron runs and a run-scoped storage credential.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/jobs",
+      "acceptance_test": "pkg/apid/apidserver/job_prefix_runs_test.go::TestJobPrefixRunListsDispatchesAndIssuesCredential",
+      "parent": "workflows-and-jobs",
+      "consumers": [
+        "schedd"
+      ],
+      "routes": [
+        "/v1/runtime/job-runs"
+      ],
+      "cli": [
+        "job run"
       ]
     },
     {

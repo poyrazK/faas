@@ -68,6 +68,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// vmmd, schedd and agentd carry its kinds.
 		BrowserActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
 			strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_ACTIONS_API")) == "1",
+		// ADR-20261210083758 §7: extract actions are on once outboundd runs
+		// its extraction worker.
+		BrowserExtract: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_EXTRACT")) == "1",
 		// ADR-20261128180713 rollout: the live view is on once vmmd starts
 		// the browser's live server and gateways name the preview mode.
 		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
@@ -103,6 +106,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261208174206 rollout: brokered credentials are on once
 		// agentproxyd, vmmd, schedd and agentd carry them.
 		Credentials: strings.TrimSpace(getenv("FAAS_SANDBOX_CREDENTIALS")) == "1",
+		// ADR-20261124075005 amendment 27: typed credentials and
+		// type_secret, and request_help, once meterd, agentd, vmmd and the
+		// desktop image carry them.
+		TypeSecrets: strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_TYPE_SECRET")) == "1",
+		DesktopHelp: strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_HELP")) == "1",
 		// Sealed to the fleet recipient, which every vmmd opens.
 		SealCredentials: func(namespace string, plain []byte) ([]byte, error) {
 			if outboundCredentialRecipient == nil {
@@ -179,6 +187,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261117065818 §3: gregale_browser opens its sessions the
 		// same way.
 		s.agentAPI.BrowserOpen = h.AdmitBrowserSession
+		// ADR-20261210083758: its extract action, under the same switch.
+		s.agentAPI.BrowserExtract = h.BrowserExtract
 		// ADR-20261124075005 amendment 4: gregale_desktop, once desktops
 		// are on.
 		if h.DesktopBase {
@@ -189,6 +199,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			s.agentAPI.DesktopText = strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_TEXT")) == "1"
 			// Amendment 26: choose_file, likewise.
 			s.agentAPI.DesktopChooseFile = strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_CHOOSE_FILE")) == "1"
+			// Amendment 27: request_help and type_secret, likewise.
+			s.agentAPI.DesktopHelp, s.agentAPI.DesktopTypeSecret = h.DesktopHelp, h.TypeSecrets
 		}
 		// ADR-20261207200000: gregale_sandbox, once its switch is on.
 		if strings.TrimSpace(getenv("FAAS_AGENT_SANDBOX_TOOL")) == "1" {

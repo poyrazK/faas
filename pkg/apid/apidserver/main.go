@@ -807,8 +807,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	deps.store = func() state.Store {
-		return state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
+		store := state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
 			state.WithTrafficScopedBindingGuard(scopedBinding), state.WithBackgroundPool(backgroundPool))
+		// Customer-user digest keys are account values only apid opens
+		// (ADR-20261209093623); the sealer reads the seal domains lazily.
+		store.SetSubjectKeySealer(subjectKeySealer{})
+		return store
 	}
 	// The first start of a release that knows the object storage timeline
 	// fence accepts the database's current timeline, so every later backup
@@ -851,6 +855,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// pool; the loops below start staggered so they do not tick together.
 		ctx = state.WithBackgroundWork(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })

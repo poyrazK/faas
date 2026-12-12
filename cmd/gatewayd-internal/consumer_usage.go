@@ -91,6 +91,7 @@ func deliverConsumerUsage(ctx context.Context, q *usageoutbox.Outbox, target str
 					ComputeMs:              event.ComputeMS,
 					MeterUnits:             event.MeterUnits,
 					ResponseBytes:          event.ResponseBytes,
+					SubjectHash:            event.SubjectHash,
 				})
 				cancel()
 				if err == nil && receipt == nil {

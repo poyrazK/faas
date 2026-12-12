@@ -103,4 +103,11 @@ func TestPostgresAIMediaPricesAndRollup(t *testing.T) {
 	if media["dall-e-3"].Images != 2 || media["whisper-1"].AudioSeconds != 90 || media["tts-1"].Characters != 11 {
 		t.Fatalf("media rollups = %+v", media)
 	}
+	// adr: 20261210083758 §3 — the usage caller CHECK takes sandbox
+	// extractions' calls.
+	if err := backend.RecordAIUsage(ctx, outbound.AIUsageRecord{IntegrationID: offer.ID, Caller: outbound.AIUsageCallerSandboxExtract,
+		Outcome: outbound.AIUsageOutcomeKnown, Usage: outbound.AIUsage{Model: "gpt-4o-mini", Known: true, InputTokens: 100, OutputTokens: 7},
+		CostMillicents: 1}); err != nil {
+		t.Fatal(err)
+	}
 }

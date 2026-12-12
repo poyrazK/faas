@@ -1,0 +1,20 @@
+name: issue-resolved-notify-customers
+trigger:
+  type: event
+  source: gregale.issues
+  event_type: issue.resolved
+steps:
+  - name: notify
+    for_each:
+      items: input.data.linked_customers
+      on_item_failure: continue
+      action:
+        when: {ref: input.item.auth_org_id, op: exists, value: true}
+        outbound:
+          integration_id: 00000000-0000-0000-0000-000000000001
+          method: POST
+          path: "/admin/v1/orgs/{{input.item.auth_org_id}}/notify"
+        input:
+          title: "A problem affecting your organization is fixed"
+          body: "We fixed a problem that affected your organization. Reference: {{input.input.data.issue_id}}."
+          idempotency_key: "{{input.input.id}}-{{input.item.id}}"

@@ -38,6 +38,21 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_github_actions_trusts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key_id",
+      "ref",
+      "repository",
+      "repository_id",
+      "repository_owner_id",
+      "updated_at",
+      "workflow_path"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",
@@ -10576,7 +10591,8 @@
       "payload_hash",
       "received_at",
       "verified_consumer_id",
-      "verified_platform_tenant_id"
+      "verified_platform_tenant_id",
+      "verified_subject_digest"
     ],
     "kind": "operational"
   },
@@ -11225,6 +11241,69 @@
       "tasks_running",
       "tasks_succeeded",
       "trigger_kind"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_input_prefixes",
+    "columns": [
+      "account_id",
+      "checkpoint_reset_at",
+      "created_at",
+      "incremental",
+      "job_id",
+      "spec",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "job_prefix_listings",
+    "columns": [
+      "account_id",
+      "attempts",
+      "bucket_name",
+      "created_at",
+      "endpoint",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "job_id",
+      "lease_expires_at",
+      "lease_token",
+      "listed_at",
+      "listed_count",
+      "listing_started_at",
+      "next_attempt_at",
+      "region",
+      "run_id",
+      "run_request",
+      "selected_count",
+      "skipped_existing",
+      "spec",
+      "status",
+      "tasks",
+      "trigger_kind",
+      "versioned"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_run_objects",
+    "columns": [
+      "etag",
+      "key",
+      "last_modified",
+      "ordinal",
+      "run_id",
+      "size",
+      "task_index",
+      "version_id"
     ],
     "kind": "operational"
   },
@@ -15259,6 +15338,8 @@
     "table": "oidc_exchanged_tokens",
     "columns": [
       "account_id",
+      "agent_key_id",
+      "agent_scopes",
       "app_id",
       "audience",
       "created_at",
@@ -20913,6 +20994,7 @@
       "request_id",
       "route_template",
       "source_ip",
+      "subject_digest",
       "trace_id"
     ],
     "kind": "operational"
@@ -21064,6 +21146,7 @@
       "route",
       "spans_summary",
       "status",
+      "subject_digest",
       "trace_id",
       "trace_inferred",
       "ua_family",
@@ -24173,6 +24256,34 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_extractions",
+    "columns": [
+      "account_id",
+      "action_id",
+      "ai_request_id",
+      "calls",
+      "claimed_at",
+      "created_at",
+      "data",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "input_tokens",
+      "instruction",
+      "integration_id",
+      "model",
+      "output_tokens",
+      "page_text",
+      "page_title",
+      "page_truncated",
+      "page_url",
+      "schema",
+      "session_id",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_run_ai_spend",
     "columns": [
       "account_id",
@@ -26022,10 +26133,13 @@
       "expires_at",
       "id",
       "instance_id",
+      "job_run_id",
       "key_prefix",
       "kid",
       "permission",
-      "secret_sealed"
+      "secret_sealed",
+      "task_index",
+      "write_key_prefix"
     ],
     "kind": "operational"
   },
@@ -26105,10 +26219,12 @@
       "created_at",
       "finished_at",
       "id",
+      "kind",
       "last_error",
       "lease_until",
       "page_origin",
       "provider",
+      "reason",
       "sandbox_id",
       "state"
     ],
@@ -26822,5 +26938,63 @@
       "updated_at"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "account_subject_keys",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key_sealed"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "auth_customer_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "auth_customer_orgs",
+    "columns": [
+      "account_id",
+      "app_id",
+      "org_id",
+      "platform_tenant_id",
+      "slug",
+      "status",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "issue_customer_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "issue_id",
+      "linked_by_account_id",
+      "platform_tenant_id",
+      "source"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_user_minutes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "error_count",
+      "platform_tenant_id",
+      "request_count",
+      "subject_digest",
+      "updated_at",
+      "window_start"
+    ],
+    "kind": "operational"
   }
 ]

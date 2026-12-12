@@ -132,6 +132,21 @@ func composeDeployWarnings(deploy, resources, limits map[string]any) []string {
 	return warnings
 }
 
+// composeScaledToZero reports deploy.replicas (or scale) 0: Compose builds the
+// service and starts nothing.
+func composeScaledToZero(s composeCandidate) bool {
+	deploy, err := composeMapping(s.Deploy, "deploy")
+	if err != nil {
+		return false
+	}
+	replicas := deploy["replicas"]
+	if replicas == nil {
+		replicas = s.Scale
+	}
+	n, err := composeCount(replicas)
+	return replicas != nil && err == nil && n == 0
+}
+
 // composeCount reads a non-negative whole number, as YAML decodes it or as
 // interpolation leaves it.
 func composeCount(raw any) (int, error) {

@@ -86,6 +86,8 @@ export type { AgentConnectionResponse } from './models/AgentConnectionResponse.j
 export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse.js';
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
 export type { AgentExecutionFileGrant } from './models/AgentExecutionFileGrant.js';
+export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
+export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
@@ -1695,11 +1697,18 @@ export type { IssueTrackerProviderStatus } from './models/IssueTrackerProviderSt
 export type { JobArtifactDownloadResponse } from './models/JobArtifactDownloadResponse.js';
 export type { JobDeletedResponse } from './models/JobDeletedResponse.js';
 export type { JobFinishedWebhookPayload } from './models/JobFinishedWebhookPayload.js';
+export type { JobPrefixInput } from './models/JobPrefixInput.js';
+export type { JobPrefixRunId } from './models/JobPrefixRunId.js';
+export type { JobPrefixTaskCredentialResponse } from './models/JobPrefixTaskCredentialResponse.js';
+export type { JobPrefixTaskIndex } from './models/JobPrefixTaskIndex.js';
+export type { JobPrefixTaskObject } from './models/JobPrefixTaskObject.js';
+export type { JobPrefixTaskObjectsResponse } from './models/JobPrefixTaskObjectsResponse.js';
 export type { JobRegistryCredentialListResponse } from './models/JobRegistryCredentialListResponse.js';
 export type { JobRegistryCredentialResponse } from './models/JobRegistryCredentialResponse.js';
 export type { JobResponse } from './models/JobResponse.js';
 export type { JobRunCancelledResponse } from './models/JobRunCancelledResponse.js';
 export type { JobRunInput } from './models/JobRunInput.js';
+export type { JobRunInputListing } from './models/JobRunInputListing.js';
 export type { JobRunResponse } from './models/JobRunResponse.js';
 export type { JobTaskAttemptResponse } from './models/JobTaskAttemptResponse.js';
 export type { JobTaskLogResponse } from './models/JobTaskLogResponse.js';

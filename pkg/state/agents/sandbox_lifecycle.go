@@ -239,10 +239,11 @@ type SandboxPlacement struct {
 
 // ClaimDetachedSandbox takes over a running persistent session whose
 // replica stopped renewing, within grace of its lease (ADR-20261122132055
-// §7): the claim reattaches to its VM.
+// §7): the claim reattaches to its VM. With WithSandboxEphemeralDetach, an
+// ephemeral session without a task too.
 func (s *Store) ClaimDetachedSandbox(ctx context.Context, owner, token string, ttl, grace time.Duration) (SandboxClaim, bool, error) {
 	row, err := s.q.ClaimDetachedSandboxSession(ctx, s.pool, sqlc.ClaimDetachedSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
-		TtlSeconds: ttl.Seconds(), GraceSeconds: grace.Seconds()})
+		TtlSeconds: ttl.Seconds(), EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace.Seconds()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxClaim{}, false, nil
 	}
@@ -538,7 +539,8 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, 0, 0, fmt.Errorf("pause expired persistent sessions: %w", err)
 	}
 	requeued += paused
-	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, grace); err != nil {
+	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, sqlc.FailExpiredLiveSandboxSessionsParams{
+		EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace}); err != nil {
 		return requeued, 0, 0, fmt.Errorf("fail expired sessions: %w", err)
 	}
 	if expired, err = s.q.ExpireQueuedSandboxSessions(ctx, s.pool); err != nil {

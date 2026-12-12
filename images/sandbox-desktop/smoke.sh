@@ -120,6 +120,17 @@ for _ in $(seq 1 60); do
 done
 gd windows --app chromium | grep -q . || { echo "chromium has no window" >&2; exit 1; }
 
+# open on a URL goes to Chromium (helpers.rc), not to Xfce's "Choose
+# Preferred Application" dialog. Nothing listens on port 9, so Chromium's
+# error page takes the host as its title.
+gd open http://127.0.0.1:9/smoke-open >/dev/null
+for _ in $(seq 1 40); do
+  if gd windows | grep -qi 'preferred application'; then echo "open asked for a preferred application:" >&2; gd windows >&2; exit 1; fi
+  if gd windows --app chromium | grep -q '127\.0\.0\.1'; then break; fi
+  sleep 0.25
+done
+gd windows --app chromium | grep -q '127\.0\.0\.1' || { echo "open did not show the URL in chromium:" >&2; gd windows >&2; exit 1; }
+
 sleep 2
 take=$(gd recording-take --final)
 segments=$(python3 -c 'import json,sys; t=json.load(sys.stdin); assert t["recording"], t; print(" ".join(str(s["n"]) for s in t["segments"])); print(sum(s["frames"] for s in t["segments"]), file=sys.stderr)' <<<"${take}" 2>"${out}/frames")

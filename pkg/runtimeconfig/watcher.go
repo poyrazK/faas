@@ -45,6 +45,15 @@ const (
 	// coordinator. Daemons start with it on and apply the durable value at
 	// their first reconcile; turn it on fleet-wide before admitting clones.
 	KeyFullEnvironmentClones = "full_environment_clones_enabled"
+	// KeyOperationsGeneralAdmission opens Operations admission to every
+	// account whose operations capability flag is on, without a preview
+	// cohort (ADR-20261017102231 amendment 2). apid and gatewayd-internal
+	// read it; off falls back to each node's cohort file.
+	KeyOperationsGeneralAdmission = "operations_general_admission"
+	// KeyOperationsGeneralAdmissionKinds lists the execution families general
+	// admission opens ("http,workflow,job" by default), so one family can be
+	// closed in beta without closing the others.
+	KeyOperationsGeneralAdmissionKinds = "operations_general_admission_kinds"
 
 	// Retired CPU shape keys (ADR-20261109172421): every app's CPU follows
 	// its instance size, so no daemon reads them. apid keeps them as

@@ -300,12 +300,21 @@ func countLoaderCalls(f *ast.File) int {
 
 var createTableRe = regexp.MustCompile(`^CREATE TABLE (?:public\.)?([a-z0-9_]+) \(`)
 var byteaColumnRe = regexp.MustCompile(`^\s+([a-z0-9_]+) bytea\b`)
+var attachPartitionRe = regexp.MustCompile(`^ALTER TABLE ONLY (?:public\.)?[a-z0-9_]+ ATTACH PARTITION (?:public\.)?([a-z0-9_]+) `)
 
-// scanPlainColumns lists bytea columns that no domain owns.
+// scanPlainColumns lists bytea columns that no domain owns. A partition
+// has its parent's columns, so only the parent is listed: a new monthly
+// partition in a schema dump is no new column to review.
 func scanPlainColumns(schemaPath string) ([]string, error) {
 	body, err := os.ReadFile(schemaPath)
 	if err != nil {
 		return nil, err
+	}
+	partitions := map[string]bool{}
+	for _, line := range strings.Split(string(body), "\n") {
+		if m := attachPartitionRe.FindStringSubmatch(line); m != nil {
+			partitions[m[1]] = true
+		}
 	}
 	known := map[string]bool{}
 	for _, c := range slices.Concat(
@@ -331,7 +340,7 @@ func scanPlainColumns(schemaPath string) ([]string, error) {
 			continue
 		}
 		m := byteaColumnRe.FindStringSubmatch(line)
-		if table == "" || m == nil {
+		if table == "" || m == nil || partitions[table] {
 			continue
 		}
 		col := table + "." + m[1]

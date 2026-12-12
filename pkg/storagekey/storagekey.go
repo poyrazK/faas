@@ -87,6 +87,13 @@ func AppLayer(slug, deploymentID string) string {
 	return "apps/" + slug + "/" + deploymentID + ".ext4"
 }
 
+// AppBuildImage is the key of the OCI image archive a build keeps for the
+// services that read it as a service:<name> context (ADR-20261209221722):
+// apps/<slug>/<deploymentID>.oci.tar, beside the app layer.
+func AppBuildImage(slug, deploymentID string) string {
+	return "apps/" + slug + "/" + deploymentID + ".oci.tar"
+}
+
 // AppSidecarLayer is the key of one sidecar's ext4 layer (issue #463 /
 // ADR-069), next to the app layer: apps/<slug>/<deploymentID>-<name>.ext4.
 // Sidecar names are validated to a portable charset without slashes

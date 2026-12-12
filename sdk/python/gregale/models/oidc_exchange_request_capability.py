@@ -1,6 +1,7 @@
 from typing import Literal
 
 OIDCExchangeRequestCapability = Literal[
+    "agent",
     "environment-preflight",
     "preview-browser-check",
     "preview-read",
@@ -10,6 +11,7 @@ OIDCExchangeRequestCapability = Literal[
 ]
 
 OIDC_EXCHANGE_REQUEST_CAPABILITY_VALUES: set[OIDCExchangeRequestCapability] = {
+    "agent",
     "environment-preflight",
     "preview-browser-check",
     "preview-read",

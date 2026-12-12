@@ -133,6 +133,8 @@ from .agent_connection_response_kind import AgentConnectionResponseKind
 from .agent_connections_response import AgentConnectionsResponse
 from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResponse
 from .agent_execution_file_grant import AgentExecutionFileGrant
+from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
+from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -1799,6 +1801,7 @@ from .deployment_cron_staging_snapshot import DeploymentCronStagingSnapshot
 from .deployment_dependency_gate import DeploymentDependencyGate
 from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
+from .deployment_dependency_pin_kind import DeploymentDependencyPinKind
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
 from .deployment_failure_evidence import DeploymentFailureEvidence
@@ -2036,6 +2039,7 @@ from .edge_rule_hit_stats_response import EdgeRuleHitStatsResponse
 from .edge_rule_ip_action import EdgeRuleIPAction
 from .edge_rule_jwt_action import EdgeRuleJWTAction
 from .edge_rule_jwt_action_algorithms_item import EdgeRuleJWTActionAlgorithmsItem
+from .edge_rule_jwt_action_platform_tenant_unresolved import EdgeRuleJWTActionPlatformTenantUnresolved
 from .edge_rule_jwt_action_required_claims import EdgeRuleJWTActionRequiredClaims
 from .edge_rule_limit_action import EdgeRuleLimitAction
 from .edge_rule_list_response import EdgeRuleListResponse
@@ -3244,6 +3248,10 @@ from .issue_tracker_provider_status_state import IssueTrackerProviderStatusState
 from .job_artifact_download_response import JobArtifactDownloadResponse
 from .job_deleted_response import JobDeletedResponse
 from .job_finished_webhook_payload import JobFinishedWebhookPayload
+from .job_prefix_input import JobPrefixInput
+from .job_prefix_task_credential_response import JobPrefixTaskCredentialResponse
+from .job_prefix_task_object import JobPrefixTaskObject
+from .job_prefix_task_objects_response import JobPrefixTaskObjectsResponse
 from .job_registry_credential_list_response import JobRegistryCredentialListResponse
 from .job_registry_credential_response import JobRegistryCredentialResponse
 from .job_response import JobResponse
@@ -3253,6 +3261,9 @@ from .job_response_kind import JobResponseKind
 from .job_response_status import JobResponseStatus
 from .job_run_cancelled_response import JobRunCancelledResponse
 from .job_run_input import JobRunInput
+from .job_run_input_listing import JobRunInputListing
+from .job_run_input_listing_error_code import JobRunInputListingErrorCode
+from .job_run_input_listing_status import JobRunInputListingStatus
 from .job_run_response import JobRunResponse
 from .job_run_response_aggregate_status import JobRunResponseAggregateStatus
 from .job_run_response_effective_env_snapshot import JobRunResponseEffectiveEnvSnapshot
@@ -9041,6 +9052,8 @@ __all__ = (
     "AgentConnectionsResponse",
     "AgentConnectionsRevokeAllResponse",
     "AgentExecutionFileGrant",
+    "AgentGitHubActionsTrustRequest",
+    "AgentGitHubActionsTrustResponse",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -10664,6 +10677,7 @@ __all__ = (
     "DeploymentDependencyGate",
     "DeploymentDependencyGateStatus",
     "DeploymentDependencyPin",
+    "DeploymentDependencyPinKind",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
     "DeploymentFailureEvidence",
@@ -10898,6 +10912,7 @@ __all__ = (
     "EdgeRuleIPAction",
     "EdgeRuleJWTAction",
     "EdgeRuleJWTActionAlgorithmsItem",
+    "EdgeRuleJWTActionPlatformTenantUnresolved",
     "EdgeRuleJWTActionRequiredClaims",
     "EdgeRuleLimitAction",
     "EdgeRuleListResponse",
@@ -12064,6 +12079,10 @@ __all__ = (
     "JobArtifactDownloadResponse",
     "JobDeletedResponse",
     "JobFinishedWebhookPayload",
+    "JobPrefixInput",
+    "JobPrefixTaskCredentialResponse",
+    "JobPrefixTaskObject",
+    "JobPrefixTaskObjectsResponse",
     "JobRegistryCredentialListResponse",
     "JobRegistryCredentialResponse",
     "JobResponse",
@@ -12073,6 +12092,9 @@ __all__ = (
     "JobResponseStatus",
     "JobRunCancelledResponse",
     "JobRunInput",
+    "JobRunInputListing",
+    "JobRunInputListingErrorCode",
+    "JobRunInputListingStatus",
     "JobRunResponse",
     "JobRunResponseAggregateStatus",
     "JobRunResponseEffectiveEnvSnapshot",

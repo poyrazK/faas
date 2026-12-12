@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -38,7 +39,14 @@ class OIDCExchangeRequest:
     app: str | Unset = UNSET
     """Optional app slug for audit attribution. Empty skips the audit app attribution."""
     capability: OIDCExchangeRequestCapability | Unset = UNSET
-    """Optional closed OIDC capability profile. Omitting it requests a deploy bearer."""
+    """Optional closed OIDC capability profile. Omitting it requests a deploy bearer. `agent` exchanges a GitHub
+    Actions token for an hour's `fp_run_` token acting as the agent connection named by `connection`."""
+    connection: UUID | Unset = UNSET
+    """The agent connection (its API key id) the `agent` capability exchanges for. Only with capability `agent`."""
+    scopes: list[str] | Unset = UNSET
+    """Narrows the `agent` run token to these of the connection's scopes. Each must be one the connection has; the
+    token always keeps `agent` and `apps:read`. Omit to keep all of the connection's scopes. Only with capability
+    `agent`."""
     browser_check: PreviewBrowserCheckRequest | Unset = UNSET
     """Select a PR preview or staged production release from its GitHub deployment status. Omit outcome to start
     the check."""
@@ -64,6 +72,14 @@ class OIDCExchangeRequest:
         capability: str | Unset = UNSET
         if not isinstance(self.capability, Unset):
             capability = self.capability
+
+        connection: str | Unset = UNSET
+        if not isinstance(self.connection, Unset):
+            connection = str(self.connection)
+
+        scopes: list[str] | Unset = UNSET
+        if not isinstance(self.scopes, Unset):
+            scopes = self.scopes
 
         browser_check: dict[str, Any] | Unset = UNSET
         if not isinstance(self.browser_check, Unset):
@@ -92,6 +108,10 @@ class OIDCExchangeRequest:
             field_dict["app"] = app
         if capability is not UNSET:
             field_dict["capability"] = capability
+        if connection is not UNSET:
+            field_dict["connection"] = connection
+        if scopes is not UNSET:
+            field_dict["scopes"] = scopes
         if browser_check is not UNSET:
             field_dict["browser_check"] = browser_check
         if production_smoke is not UNSET:
@@ -131,6 +151,15 @@ class OIDCExchangeRequest:
         else:
             capability = check_oidc_exchange_request_capability(_capability)
 
+        _connection = d.pop("connection", UNSET)
+        connection: UUID | Unset
+        if isinstance(_connection, Unset):
+            connection = UNSET
+        else:
+            connection = UUID(_connection)
+
+        scopes = cast(list[str], d.pop("scopes", UNSET))
+
         _browser_check = d.pop("browser_check", UNSET)
         browser_check: PreviewBrowserCheckRequest | Unset
         if isinstance(_browser_check, Unset):
@@ -159,6 +188,8 @@ class OIDCExchangeRequest:
             github_ci=github_ci,
             app=app,
             capability=capability,
+            connection=connection,
+            scopes=scopes,
             browser_check=browser_check,
             production_smoke=production_smoke,
             deployment_check=deployment_check,

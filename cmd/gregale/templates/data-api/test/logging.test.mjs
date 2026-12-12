@@ -171,3 +171,24 @@ test('search, embedding and storage maintenance failures keep their code in the 
     assert.equal(records[0].outcome, outcome, code)
   }
 })
+
+test('catalog names that contain an environment value are written so log redaction cannot mask them', async () => {
+  const { logLine } = await import('../logging.mjs')
+  const values = ['api.notes', 'analytics', 'customer', 'https://issuer.example']
+  const cases = [
+    { operation: 'api.notes', hidden: 'api.notes' },
+    { operation: 'api.notes_archive', hidden: 'api.notes' },
+    { operation: 'myapi.notes', hidden: 'api.notes' },
+    { operation: 'analytics.orders', hidden: 'analytics' },
+    { operation: 'api.orders', query_shape: { projection: ['*', 'customer_id'], filters: [{ column: 'customer_id', operator: 'eq' }], order: [{ column: 'customer_name', ascending: true, nulls_first: false }] }, hidden: 'customer' },
+  ]
+  for (const { hidden, ...record } of cases) {
+    record.event = 'data_api_request'
+    const text = logLine(record, values)
+    assert.ok(!text.includes(hidden), text)
+    assert.deepEqual(JSON.parse(text), record)
+  }
+  const plain = { event: 'data_api_request', operation: 'api.orders', code: 'api.notes', query_shape: { projection: ['id'], filters: [], order: [] } }
+  assert.equal(logLine(plain, values), JSON.stringify(plain), 'names without a value, and fields other than catalog names, are left alone')
+  assert.equal(logLine({ operation: 'api.notes' }, []), '{"operation":"api.notes"}')
+})

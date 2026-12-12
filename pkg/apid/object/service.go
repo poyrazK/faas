@@ -80,6 +80,9 @@ type Service struct {
 	// inventoryDrift counts quiet buckets whose verification listing changed
 	// (ADR-20261110151628 §2); RunObjectStorageAccounting sets it.
 	inventoryDrift atomic.Pointer[prometheus.CounterVec]
+	// jobTaskCredentials reuses a job task attempt's run-scoped credential
+	// (ADR-20261211103408 §5) until it nears expiry.
+	jobTaskCredentials jobTaskCredentialCache
 }
 
 // wakeObjectInventory asks the inventory sweep to run now. Admission needs a

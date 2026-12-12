@@ -118,6 +118,9 @@ func (s *Service) observeOperationDoctor(ctx context.Context, acct state.Account
 	r.Checks = append(r.Checks, s.ObserveOperationPending(ctx, acct.ID, int64(limits.PendingPerAccount)))
 	p := s.Preview.ObserveCohort(acct.ID, dep.AppID, dep.Scope, tenant.ID)
 	preview := operationDoctorFact("preview", p.Allowed, p.Code, p.Code, "Selected tenant is in the currently observed preview window.", "Have the platform operator inspect the bounded cohort and UTC window; this report grants no admission.")
+	if p.Code == "general_admission" {
+		preview.Message = "General admission is open to this account; no preview cohort is needed."
+	}
 	r.Checks = append(r.Checks, preview)
 	r.Checks = append(r.Checks, operationDoctorConfiguration("workload_trust", s.WorkloadVerifier != nil, "Configure valid Operations workload trust on the API node."), operationDoctorConfiguration("result_storage", s.ArtifactStorage != nil, "Configure private retained-result storage on the API node."))
 	if len(definitions) == 0 {
@@ -181,6 +184,12 @@ func operationDoctorBlockerMessage(code string) string {
 		return "The selected deployment metadata is not live."
 	case "pending_capacity_exhausted":
 		return "The account-wide pending Operations limit is exhausted."
+	case "general_admission_flag_off":
+		return "General admission is on, but the operations flag is off for the account that owns this app."
+	case "general_admission_owner_inactive":
+		return "General admission is on, but the account that owns this app is suspended, held or deleted, or the app is deleted."
+	case "general_admission_unavailable":
+		return "General admission is on, but the app's owner could not be read; admission fails closed until the read succeeds."
 	case "preview_not_configured":
 		return "No preview policy is configured on this API node."
 	case "preview_policy_unavailable":
