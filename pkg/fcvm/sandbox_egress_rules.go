@@ -211,15 +211,6 @@ func (m *Manager) cutConntrackRange(ctx context.Context, namespace string, c ran
 	return m.cutConntrack(ctx, namespace, filter)
 }
 
-// cutConntrackPair deletes flows to one address on one TCP port.
-func (m *Manager) cutConntrackPair(ctx context.Context, namespace string, p netns.SandboxRulePair) error {
-	family := "ipv4"
-	if p.Addr.Is6() {
-		family = "ipv6"
-	}
-	return m.cutConntrack(ctx, namespace, []string{"-f", family, "-d", p.Addr.String(), "-p", "tcp", "--dport", strconv.Itoa(int(p.Port))})
-}
-
 // prefixMask is a prefix's netmask as an address.
 func prefixMask(p netip.Prefix) (netip.Addr, error) {
 	n := p.Addr().BitLen() / 8
