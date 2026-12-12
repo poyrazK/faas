@@ -6,10 +6,13 @@
 # rc.401 (faas#8592) put agent runs and published VM charges on every
 # compute node. The first converge with this file replaces that drop-in
 # (60-agents.conf) with the same settings.
-# The node list defaults to every compute node in the inventory (today
-# bhs-2.faas and bhs-3.faas, the hand drop-in's list), so a fleet converged
-# from these group_vars never points schedd at another fleet's nodes.
 faas_schedd_agent_runs: true
+# Add a node here only once it has joined (vmmd_agent_runs on, charges
+# published). The role drops names that are not compute nodes of the
+# inventory it converges, so another fleet never points at these.
+faas_schedd_agent_run_nodes:
+  - bhs-3.faas
+  - bhs-2.faas
 faas_schedd_sandboxes: true
 faas_schedd_sandbox_measured_charge: true
 # Stays off until a release with #8722 is every node's rollback floor

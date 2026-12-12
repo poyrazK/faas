@@ -236,10 +236,13 @@ faas_sales_stale_days: 14
 # still carries the 2026-12-04 hand drop-in (60-agents.conf) keeps it; on
 # replaces that drop-in, and refuses to when it holds a setting the managed
 # drop-in does not render. faas_schedd_agent_run_nodes lists schedd node names
-# (<host>.faas); by default every compute node in this inventory
-# (faas_node_name), since compute join turns vmmd_agent_runs on everywhere.
+# (<host>.faas). Add a node only once it has joined with vmmd_agent_runs and
+# publishes its charges, never before. The role keeps only the names of
+# compute nodes in the inventory it converges (their faas_node_name), so
+# another fleet's names never reach this schedd; none left keeps agent runs
+# off.
 faas_schedd_agent_runs: false
-faas_schedd_agent_run_nodes: "{{ groups['compute_nodes'] | default([]) | map('extract', hostvars) | map(attribute='faas_node_name', default='') | reject('equalto', '') | list }}"
+faas_schedd_agent_run_nodes: []
 faas_schedd_sandboxes: false
 # ADR-20261205174347 §4 amendment 1: admit sessions by the charges the listed
 # nodes publish. Turn on only once every listed node publishes them.

@@ -58,8 +58,7 @@ in `group_vars/control_plane/agent_runs.yml`):
 
 ```yaml
 faas_schedd_agent_runs: true
-# faas_schedd_agent_run_nodes defaults to every compute node in the
-# inventory (their faas_node_name); set it to narrow the pool.
+faas_schedd_agent_run_nodes: [bhs-3.faas, bhs-2.faas]   # schedd node names
 faas_schedd_sandboxes: true
 faas_schedd_sandbox_measured_charge: true
 faas_schedd_sandbox_ephemeral_detach: false
@@ -81,7 +80,8 @@ With `faas_schedd_agent_runs` on, the role deletes the 2026-12-04 hand
 drop-in `/etc/systemd/system/faas-schedd.service.d/60-agents.conf`, and
 refuses to while that file sets anything the managed drop-in does not render
 (move such settings, e.g. `FAAS_SCHEDD_AGENT_STEPS`, to their own drop-in
-first). Off, or with no compute node in the inventory, it renders nothing and
+first). Names that are not compute nodes of the converged inventory are dropped.
+Off, or with none of the listed nodes in the inventory, it renders nothing and
 leaves a hand drop-in alone.
 
 ## 3. agentd on the control plane
