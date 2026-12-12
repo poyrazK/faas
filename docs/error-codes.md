@@ -1580,6 +1580,10 @@ HTTP 413 Request Entity Too Large · Webhook body too large
 
 The response's `title` and `detail` describe the failure.
 
+### `input_listing_failed`
+
+The response's `title` and `detail` describe the failure.
+
 ### `insights_query_timeout`
 
 HTTP 503 Service Unavailable · Analytics query timed out
@@ -1880,6 +1884,26 @@ HTTP 422 Unprocessable Entity · Job image not found
 
 See [Jobs](jobs.md).
 
+### `job_prefix_invalid`
+
+HTTP 400 Bad Request · Invalid input_prefix; No input prefix; Prefix jobs cannot be exclusive
+
+### `job_prefix_replay_unsupported`
+
+HTTP 409 Conflict · Replay unsupported
+
+### `job_prefix_too_large`
+
+The response's `title` and `detail` describe the failure.
+
+### `job_prefix_too_many_tasks`
+
+The response's `title` and `detail` describe the failure.
+
+### `job_prefix_unavailable`
+
+Prefix runs unavailable
+
 ### `job_quota_exceeded`
 
 HTTP 403 Forbidden · Job limit reached; Job setting over plan limit
@@ -1915,6 +1939,10 @@ See [Jobs](jobs.md).
 HTTP 409 Conflict · Job task cannot be retried
 
 See [Jobs](jobs.md).
+
+### `job_task_runtime_refused`
+
+HTTP 403 Forbidden · Task not live
 
 ### `jobs_not_allowed`
 
@@ -5240,7 +5268,7 @@ HTTP 503 Service Unavailable · Workload caller check unavailable
 
 ### `workload_credential_limit`
 
-HTTP 429 Too Many Requests · Too many workload credentials
+HTTP 429 Too Many Requests · Too many task credentials; Too many workload credentials
 
 ### `workload_not_production`
 

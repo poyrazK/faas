@@ -9844,6 +9844,46 @@ type Job struct {
 	EnvironmentGitSourceID            pgtype.UUID
 }
 
+// A job's stored bucket prefix (ADR-20261211103408); written by apid.
+type JobInputPrefix struct {
+	JobID             pgtype.UUID
+	AccountID         pgtype.UUID
+	Spec              []byte
+	Incremental       bool
+	CheckpointResetAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
+// Prefix runs being listed or listed (ADR-20261211103408); written by apid (all) and schedd (cron inserts).
+type JobPrefixListing struct {
+	RunID            pgtype.UUID
+	JobID            pgtype.UUID
+	AccountID        pgtype.UUID
+	TriggerKind      string
+	Spec             []byte
+	RunRequest       []byte
+	Status           string
+	Attempts         int32
+	NextAttemptAt    pgtype.Timestamptz
+	LeaseToken       pgtype.UUID
+	LeaseExpiresAt   pgtype.Timestamptz
+	ListedCount      int32
+	SelectedCount    int32
+	SkippedExisting  int32
+	Tasks            int32
+	ListingStartedAt pgtype.Timestamptz
+	ListedAt         pgtype.Timestamptz
+	BucketName       pgtype.Text
+	Endpoint         pgtype.Text
+	Region           pgtype.Text
+	Versioned        bool
+	ErrorCode        pgtype.Text
+	ErrorDetail      pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+}
+
 type JobRegistryCredential struct {
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID
@@ -9907,6 +9947,18 @@ type JobRunAttachSession struct {
 	AttachTokenSha256 []byte
 	AttachTimeoutS    int32
 	CreatedAt         pgtype.Timestamptz
+}
+
+// Objects selected by a prefix run (ADR-20261211103408); written by apid, read by apid and schedd.
+type JobRunObject struct {
+	RunID        pgtype.UUID
+	Ordinal      int32
+	TaskIndex    int32
+	Key          string
+	VersionID    pgtype.Text
+	Size         int64
+	Etag         pgtype.Text
+	LastModified pgtype.Timestamptz
 }
 
 type JobTask struct {
@@ -13176,19 +13228,22 @@ type ObjectStorageVersionInventoryEntry struct {
 
 // Short-lived per-instance S3 credentials for buckets granted by gregale.yaml uses:; written by apid, resolved by s3-gatewayd, swept by apid after expiry (ADR-20261122191423).
 type ObjectStorageWorkloadCredential struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	BucketID     pgtype.UUID
-	CallerAppID  pgtype.UUID
-	InstanceID   string
-	AccessKeyID  string
-	SecretSealed []byte
-	Kid          string
-	Permission   string
-	KeyPrefix    pgtype.Text
-	CreatedAt    pgtype.Timestamptz
-	ExpiresAt    pgtype.Timestamptz
-	BindingID    pgtype.UUID
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	BucketID       pgtype.UUID
+	CallerAppID    pgtype.UUID
+	InstanceID     string
+	AccessKeyID    string
+	SecretSealed   []byte
+	Kid            string
+	Permission     string
+	KeyPrefix      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	BindingID      pgtype.UUID
+	JobRunID       pgtype.UUID
+	TaskIndex      pgtype.Int4
+	WriteKeyPrefix pgtype.Text
 }
 
 type ObjectStorageWriteAdmission struct {

@@ -879,6 +879,7 @@ type MemStore struct {
 	jobs                     map[string]Job
 	jobRuns                  map[string]JobRun
 	jobTasks                 map[string]map[int]JobTask // run_id → task_index → task
+	jobPrefix                *memJobPrefixState         // ADR-20261211103408, lazily created
 	jobTaskAttempts          map[string]map[int]map[int]JobTaskAttempt
 	scheduleOccurrences      map[string]ScheduleOccurrence
 	jobMaterializationClaims map[string]jobMaterializationClaim

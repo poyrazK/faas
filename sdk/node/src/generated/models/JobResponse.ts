@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FailureRules } from './FailureRules.js';
+import type { JobPrefixInput } from './JobPrefixInput.js';
 import type { SchedulePolicy } from './SchedulePolicy.js';
 /**
  * Wire projection of state.Job.
@@ -20,6 +21,7 @@ export type JobResponse = {
    * IANA timezone used to evaluate the recurring schedule.
    */
   timezone?: string;
+  input_prefix?: JobPrefixInput;
   /**
    * Most recent scheduled occurrence that created a run.
    */

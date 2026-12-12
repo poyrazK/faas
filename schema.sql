@@ -55416,6 +55416,87 @@ CREATE TABLE public.issue_tracker_sync_triage_activity (
 
 
 --
+-- Name: job_input_prefixes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_input_prefixes (
+    job_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    spec jsonb NOT NULL,
+    incremental boolean DEFAULT false NOT NULL,
+    checkpoint_reset_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT job_input_prefixes_spec_check CHECK (((jsonb_typeof(spec) = 'object'::text) AND (octet_length((spec)::text) <= 16384)))
+);
+
+
+--
+-- Name: TABLE job_input_prefixes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_input_prefixes IS 'A job''s stored bucket prefix (ADR-20261211103408); written by apid.';
+
+
+--
+-- Name: job_prefix_listings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_prefix_listings (
+    run_id uuid NOT NULL,
+    job_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    trigger_kind text NOT NULL,
+    spec jsonb NOT NULL,
+    run_request jsonb NOT NULL,
+    status text DEFAULT 'listing'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_token uuid,
+    lease_expires_at timestamp with time zone,
+    listed_count integer DEFAULT 0 NOT NULL,
+    selected_count integer DEFAULT 0 NOT NULL,
+    skipped_existing integer DEFAULT 0 NOT NULL,
+    tasks integer DEFAULT 0 NOT NULL,
+    listing_started_at timestamp with time zone,
+    listed_at timestamp with time zone,
+    bucket_name text,
+    endpoint text,
+    region text,
+    versioned boolean DEFAULT false NOT NULL,
+    error_code text,
+    error_detail text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT job_prefix_listings_attempts_check CHECK (((attempts >= 0) AND (attempts <= 1000))),
+    CONSTRAINT job_prefix_listings_bucket_name_check CHECK (((bucket_name IS NULL) OR ((octet_length(bucket_name) >= 1) AND (octet_length(bucket_name) <= 255)))),
+    CONSTRAINT job_prefix_listings_check CHECK (((lease_token IS NULL) = (lease_expires_at IS NULL))),
+    CONSTRAINT job_prefix_listings_check1 CHECK (((status = 'listing'::text) = (finished_at IS NULL))),
+    CONSTRAINT job_prefix_listings_check2 CHECK (((status <> 'failed'::text) OR (error_code IS NOT NULL))),
+    CONSTRAINT job_prefix_listings_check3 CHECK (((status <> ALL (ARRAY['listed'::text, 'empty'::text])) OR (listed_at IS NOT NULL))),
+    CONSTRAINT job_prefix_listings_endpoint_check CHECK (((endpoint IS NULL) OR ((octet_length(endpoint) >= 1) AND (octet_length(endpoint) <= 2048)))),
+    CONSTRAINT job_prefix_listings_error_code_check CHECK (((error_code IS NULL) OR (error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
+    CONSTRAINT job_prefix_listings_error_detail_check CHECK (((error_detail IS NULL) OR (octet_length(error_detail) <= 2048))),
+    CONSTRAINT job_prefix_listings_listed_count_check CHECK ((listed_count >= 0)),
+    CONSTRAINT job_prefix_listings_region_check CHECK (((region IS NULL) OR ((octet_length(region) >= 1) AND (octet_length(region) <= 128)))),
+    CONSTRAINT job_prefix_listings_run_request_check CHECK (((jsonb_typeof(run_request) = 'object'::text) AND (octet_length((run_request)::text) <= 262144))),
+    CONSTRAINT job_prefix_listings_selected_count_check CHECK (((selected_count >= 0) AND (selected_count <= 1000000))),
+    CONSTRAINT job_prefix_listings_skipped_existing_check CHECK ((skipped_existing >= 0)),
+    CONSTRAINT job_prefix_listings_spec_check CHECK (((jsonb_typeof(spec) = 'object'::text) AND (octet_length((spec)::text) <= 16384))),
+    CONSTRAINT job_prefix_listings_status_check CHECK ((status = ANY (ARRAY['listing'::text, 'listed'::text, 'empty'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT job_prefix_listings_tasks_check CHECK (((tasks >= 0) AND (tasks <= 100000))),
+    CONSTRAINT job_prefix_listings_trigger_kind_check CHECK ((trigger_kind = ANY (ARRAY['manual'::text, 'scheduled'::text])))
+);
+
+
+--
+-- Name: TABLE job_prefix_listings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_prefix_listings IS 'Prefix runs being listed or listed (ADR-20261211103408); written by apid (all) and schedd (cron inserts).';
+
+
+--
 -- Name: job_registry_credentials; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -55448,6 +55529,35 @@ CREATE TABLE public.job_run_attach_sessions (
     CONSTRAINT job_run_attach_sessions_timeout_chk CHECK (((attach_timeout_s >= 1) AND (attach_timeout_s <= 300))),
     CONSTRAINT job_run_attach_sessions_token_credhash_chk CHECK ((octet_length(attach_token_sha256) = ANY (ARRAY[32, 33])))
 );
+
+
+--
+-- Name: job_run_objects; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.job_run_objects (
+    run_id uuid NOT NULL,
+    ordinal integer NOT NULL,
+    task_index integer NOT NULL,
+    key text NOT NULL,
+    version_id text,
+    size bigint NOT NULL,
+    etag text,
+    last_modified timestamp with time zone,
+    CONSTRAINT job_run_objects_etag_check CHECK (((etag IS NULL) OR (octet_length(etag) <= 256))),
+    CONSTRAINT job_run_objects_key_check CHECK (((octet_length(key) >= 1) AND (octet_length(key) <= 1024))),
+    CONSTRAINT job_run_objects_ordinal_check CHECK (((ordinal >= 0) AND (ordinal < 1000000))),
+    CONSTRAINT job_run_objects_size_check CHECK ((size >= 0)),
+    CONSTRAINT job_run_objects_task_index_check CHECK (((task_index >= 0) AND (task_index < 100000))),
+    CONSTRAINT job_run_objects_version_id_check CHECK (((version_id IS NULL) OR ((octet_length(version_id) >= 1) AND (octet_length(version_id) <= 1024))))
+);
+
+
+--
+-- Name: TABLE job_run_objects; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.job_run_objects IS 'Objects selected by a prefix run (ADR-20261211103408); written by apid, read by apid and schedd.';
 
 
 --
@@ -61326,7 +61436,7 @@ CREATE TABLE public.object_storage_workload_credentials (
     id uuid NOT NULL,
     account_id uuid NOT NULL,
     bucket_id uuid NOT NULL,
-    caller_app_id uuid NOT NULL,
+    caller_app_id uuid,
     instance_id text NOT NULL,
     access_key_id text NOT NULL,
     secret_sealed bytea NOT NULL,
@@ -61336,9 +61446,14 @@ CREATE TABLE public.object_storage_workload_credentials (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     binding_id uuid,
+    job_run_id uuid,
+    task_index integer,
+    write_key_prefix text,
     CONSTRAINT object_storage_workload_credentials_access_key_id_check CHECK ((access_key_id ~ '^GRGW[A-Z2-7]{16}$'::text)),
+    CONSTRAINT object_storage_workload_credentials_caller_check CHECK ((((caller_app_id IS NOT NULL) AND (job_run_id IS NULL) AND (task_index IS NULL) AND (write_key_prefix IS NULL)) OR ((caller_app_id IS NULL) AND (job_run_id IS NOT NULL) AND (task_index IS NOT NULL) AND (binding_id IS NULL)))),
     CONSTRAINT object_storage_workload_credentials_check CHECK (((expires_at > created_at) AND (expires_at <= (created_at + '01:05:00'::interval)))),
     CONSTRAINT object_storage_workload_credentials_instance_id_check CHECK (((octet_length(instance_id) >= 1) AND (octet_length(instance_id) <= 128))),
+    CONSTRAINT object_storage_workload_credentials_job_scope_check CHECK ((((task_index IS NULL) OR (task_index >= 0)) AND ((write_key_prefix IS NULL) OR (((octet_length(write_key_prefix) >= 1) AND (octet_length(write_key_prefix) <= 512)) AND ("left"(write_key_prefix, 1) <> '/'::text))))),
     CONSTRAINT object_storage_workload_credentials_key_prefix_check CHECK (((key_prefix IS NULL) OR (((octet_length(key_prefix) >= 1) AND (octet_length(key_prefix) <= 512)) AND ("left"(key_prefix, 1) <> '/'::text)))),
     CONSTRAINT object_storage_workload_credentials_kid_check CHECK (((length(kid) >= 1) AND (length(kid) <= 255))),
     CONSTRAINT object_storage_workload_credentials_permission_check CHECK ((permission = ANY (ARRAY['read'::text, 'write'::text, 'read_write'::text]))),
@@ -85114,6 +85229,22 @@ ALTER TABLE ONLY public.issue_tracker_sync_triage
 
 
 --
+-- Name: job_input_prefixes job_input_prefixes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_input_prefixes
+    ADD CONSTRAINT job_input_prefixes_pkey PRIMARY KEY (job_id);
+
+
+--
+-- Name: job_prefix_listings job_prefix_listings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_prefix_listings
+    ADD CONSTRAINT job_prefix_listings_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: job_registry_credentials job_registry_credentials_job_registry_uq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -85135,6 +85266,14 @@ ALTER TABLE ONLY public.job_registry_credentials
 
 ALTER TABLE ONLY public.job_run_attach_sessions
     ADD CONSTRAINT job_run_attach_sessions_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: job_run_objects job_run_objects_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_objects
+    ADD CONSTRAINT job_run_objects_pkey PRIMARY KEY (run_id, ordinal);
 
 
 --
@@ -101159,10 +101298,31 @@ CREATE INDEX issue_tracker_sync_triage_link_idx ON public.issue_tracker_sync_tri
 
 
 --
+-- Name: job_prefix_listings_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_prefix_listings_due_idx ON public.job_prefix_listings USING btree (next_attempt_at) WHERE (status = 'listing'::text);
+
+
+--
+-- Name: job_prefix_listings_job_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_prefix_listings_job_idx ON public.job_prefix_listings USING btree (job_id, created_at DESC);
+
+
+--
 -- Name: job_registry_credentials_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX job_registry_credentials_account_idx ON public.job_registry_credentials USING btree (account_id);
+
+
+--
+-- Name: job_run_objects_task_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX job_run_objects_task_idx ON public.job_run_objects USING btree (run_id, task_index, ordinal);
 
 
 --
@@ -103319,6 +103479,13 @@ CREATE INDEX object_storage_workload_credentials_expires_idx ON public.object_st
 --
 
 CREATE INDEX object_storage_workload_credentials_instance_idx ON public.object_storage_workload_credentials USING btree (instance_id, bucket_id);
+
+
+--
+-- Name: object_storage_workload_credentials_job_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_storage_workload_credentials_job_idx ON public.object_storage_workload_credentials USING btree (job_run_id, task_index) WHERE (job_run_id IS NOT NULL);
 
 
 --
@@ -127717,6 +127884,22 @@ ALTER TABLE ONLY public.issue_tracker_sync_triage
 
 
 --
+-- Name: job_input_prefixes job_input_prefixes_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_input_prefixes
+    ADD CONSTRAINT job_input_prefixes_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_prefix_listings job_prefix_listings_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_prefix_listings
+    ADD CONSTRAINT job_prefix_listings_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.jobs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: job_registry_credentials job_registry_credentials_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -127738,6 +127921,14 @@ ALTER TABLE ONLY public.job_registry_credentials
 
 ALTER TABLE ONLY public.job_run_attach_sessions
     ADD CONSTRAINT job_run_attach_sessions_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: job_run_objects job_run_objects_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.job_run_objects
+    ADD CONSTRAINT job_run_objects_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.job_prefix_listings(run_id) ON DELETE CASCADE;
 
 
 --
