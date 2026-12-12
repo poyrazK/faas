@@ -219,6 +219,7 @@ from ._work_inbox_protocol import WORK_INBOX_SCHEMA
 from ._wrapper import FaaSClient as FaaSClient
 from .ai_gateway import (
     AI_CALL_HEADER,
+    AI_CUSTOMER_HEADER,
     AI_PROMPT_VERSION_HEADER,
     AI_SESSION_HEADER,
     AI_TAGS_HEADER,
@@ -231,6 +232,7 @@ from .ai_gateway import (
     ai_gateway_headers,
     ai_gateway_url,
     ai_prompt,
+    is_valid_ai_customer,
     is_valid_ai_user_id,
     opaque_ai_user_id,
 )
@@ -1171,6 +1173,7 @@ __all__ = (
     'FILE_PIPELINE_SCHEMA', 'FileCreatedEvent', 'FileDelivery', 'FilePipeline', 'FilePipelineError', 'FilePipelineInput', 'FilePipelineIntent', 'FilePipelineOptions', 'FilePipelineOutcome', 'FilePipelineOwner', 'FilePipelineReceipt', 'FilePipelineScope', 'FilePipelineStore', 'NativeFileVerifier', 'PostgresFilePipelineStore', 'file_event_invocation_id', 'file_pipeline_identity', 'parse_file_created_event',
     *_PACKAGE_ALL,
     "AI_CALL_HEADER",
+    "AI_CUSTOMER_HEADER",
     "AI_PROMPT_VERSION_HEADER",
     "AI_SESSION_HEADER",
     "AI_TAGS_HEADER",
@@ -1183,6 +1186,7 @@ __all__ = (
     "AIPrompt",
     "AIPromptResult",
     "ai_prompt",
+    "is_valid_ai_customer",
     "is_valid_ai_user_id",
     "opaque_ai_user_id",
     "IssueReporter",

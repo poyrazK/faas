@@ -1013,6 +1013,15 @@ customer a call serves with `X-Gregale-AI-Customer` (ADR-20261212122309):
 - Only the account's own integrations attribute calls. On a Gregale-managed
   integration the header is ignored.
 - The gateway never forwards it to the provider.
+- The SDKs add it automatically (ADR-20261212122309 slice 2). Inside a
+  request whose verified customer Gregale stamped in
+  `X-Faas-Platform-Tenant-Id`, Node's `createGregaleFetch` and
+  `withAIGatewayHeaders`, Python's `GregaleReleaseTransport` and Go's
+  `NewGregaleReleaseTransport` set it on calls to `$GREGALE_OUTBOUND_URL/i/`,
+  `/r/` and `/p/` that do not set it, and on no other destination. Request
+  context comes from the function adapters, `withGregaleRequestContext`,
+  `GregaleReleaseMiddleware` (Python ASGI and Go) or
+  `with_gregale_request_context`.
 - outboundd caches a resolved value for 30 seconds, so a tenant suspended
   just now can still be attributed for up to 30 seconds.
 

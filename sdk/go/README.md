@@ -461,6 +461,13 @@ redirect hop, since `http.Client` calls the transport again for every hop.
 `faas.GregaleRequestDeadlineFromContext(ctx)` returns it; never edit its bytes.
 See [the deadline contract](../../docs/ops/traffic-total-deadline.md).
 
+The middleware also keeps the request's verified customer
+(`X-Faas-Platform-Tenant-Id`, which only Gregale can set). The transport then
+names that customer in `X-Gregale-AI-Customer` on AI gateway calls
+(`$GREGALE_OUTBOUND_URL/i/`, `/r/` and `/p/`), so their tokens and cost count
+toward the customer; a header you set wins. `faas.GregaleCustomerFromContext(ctx)`
+returns it.
+
 The middleware also captures `X-Faas-Deadline-Ms`, the time Gregale gives the
 request to run, and the transport sends the time still left on each managed
 call, so the service proxy ends a downstream call when the caller's request

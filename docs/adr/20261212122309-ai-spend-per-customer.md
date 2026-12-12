@@ -183,3 +183,14 @@ Each slice ships dark behind the AI gateway's existing release gate and the
    Gregale-managed (operator) integration the header is ignored, because its
    account is not the caller's. A failed tenant lookup answers `503
    outbound_ai_customer_unavailable`.
+2. **2026-12-12, slice 2.** The SDKs fill the header from the request
+   context they already keep for releases and deadlines: Node's
+   `withGregaleRequestContext` (which function adapters call), Python's
+   `with_gregale_request_context` and ASGI `GregaleReleaseMiddleware`, and
+   Go's `GregaleReleaseMiddleware` capture a UUID-shaped
+   `X-Faas-Platform-Tenant-Id`. Node's `createGregaleFetch` and
+   `withAIGatewayHeaders`, Python's `GregaleReleaseTransport` and Go's
+   `NewGregaleReleaseTransport` then set the header on `/i/`, `/r/` and `/p/`
+   calls under `GREGALE_OUTBOUND_URL` only. A durable or async invocation is
+   attributed only when its delivery carries `X-Faas-Platform-Tenant-Id` into
+   that context; slice 2 adds no separate path for them.

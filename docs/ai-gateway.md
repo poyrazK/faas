@@ -251,7 +251,11 @@ not an e-mail address) to get per-user usage and limits.
 
 If you resell to your own customers, name the customer a call serves with
 `X-Gregale-AI-Customer: ref:<external-ref>` (or the tenant's UUID) and see AI
-spend per customer:
+spend per customer. The Node, Python and Go SDKs fill the header in for you
+when your app handles a signed-in customer's request: use `createGregaleFetch`
+or `withAIGatewayHeaders` (Node), `GregaleReleaseTransport` (Python) or
+`NewGregaleReleaseTransport` (Go) for the AI client's HTTP calls. A header you
+set yourself wins.
 
 ```sh
 gregale ai customers <id>
