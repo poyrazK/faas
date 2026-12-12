@@ -115,6 +115,9 @@ func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRun
 			s.log.Error("cancel run of a failed prefix listing failed", "run", l.RunID, "err", err)
 		}
 	}
+	if err := s.recordJobPrefixOccurrence(ctx, st, l, "failed", code+": "+detail); err != nil {
+		s.log.Error("record failed prefix occurrence failed", "run", l.RunID, "err", err)
+	}
 	s.audit.Emit(ctx, "job.run.input_listing_failed", &l.AccountID, map[string]any{"job_id": l.JobID, "run_id": l.RunID, "code": code})
 	s.notifyJobRun(ctx, "run_finished", l)
 }
@@ -172,6 +175,9 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 		return err
 	}
 	if sel.Tasks == 0 {
+		if err := s.recordJobPrefixOccurrence(ctx, st, l, "succeeded", "no objects to process"); err != nil {
+			return err
+		}
 		if err := st.FinishJobPrefixListing(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingEmpty); err != nil {
 			return err
 		}
@@ -307,6 +313,11 @@ func (s *server) createJobPrefixRun(ctx context.Context, st state.JobPrefixRunSt
 // finishJobPrefixRun marks the listing listed. A listing cancelled while
 // the run was created cancels the run.
 func (s *server) finishJobPrefixRun(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) error {
+	// The occurrence is recorded first: dispatch holds the run's tasks until
+	// the listing is listed, so the run can't move before it's linked.
+	if err := s.recordJobPrefixOccurrence(ctx, st, l, "queued", ""); err != nil {
+		return err
+	}
 	err := st.FinishJobPrefixListing(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingListed)
 	if errors.Is(err, state.ErrConflict) {
 		if cur, gerr := st.JobPrefixListing(ctx, l.AccountID, l.RunID); gerr == nil && cur.Status == state.JobPrefixListingCancelled {
@@ -396,4 +407,21 @@ func (v versionListing) List(ctx context.Context, prefix, cursor string) (jobpre
 		out.Next = string(next)
 	}
 	return out, nil
+}
+
+// recordJobPrefixOccurrence records a scheduled listing's occurrence
+// (ADR-20261211103408 amendment 1) under the job's schedule policy; a
+// listing that isn't scheduled has none.
+func (s *server) recordJobPrefixOccurrence(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, status, reason string) error {
+	if l.ScheduledFor == nil {
+		return nil
+	}
+	o := state.JobPrefixOccurrence{Listing: l, Status: status, Reason: reason}
+	if j, err := s.store.JobGetByID(ctx, l.JobID); err == nil {
+		o.Policy = j.SchedulePolicy
+	}
+	if err := st.RecordJobPrefixOccurrence(ctx, o); err != nil {
+		return fmt.Errorf("record occurrence: %w", err)
+	}
+	return nil
 }

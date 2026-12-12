@@ -12,7 +12,7 @@ func (e *Engine) validateEnvironmentGitOpsSourceJob(ctx context.Context, job sta
 		return nil
 	}
 	id, ok := state.EnvironmentGitOpsJobSourceDeployment(job)
-	if !ok || !environmentGitOpsJobBindingIntentMatches(job, run, job.AccountID, intent) {
+	if !ok || !environmentGitOpsJobBindingIntentMatches(job, run, job.AccountID, intent, e.environmentGitOpsPrefixRun(ctx, job, run, intent)) {
 		return state.ErrConflict
 	}
 	dep, err := e.store.DeploymentByID(ctx, id)

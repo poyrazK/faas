@@ -410,7 +410,8 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 			return JobWakeResult{}, state.ErrConflict
 		}
 		if intentErr == nil {
-			if !environmentGitOpsJobBindingIntentMatches(job, run, accountID, intent) || e.validateEnvironmentGitOpsSourceJob(ctx, job, run, intent) != nil {
+			if !environmentGitOpsJobBindingIntentMatches(job, run, accountID, intent, e.environmentGitOpsPrefixRun(ctx, job, run, intent)) ||
+				e.validateEnvironmentGitOpsSourceJob(ctx, job, run, intent) != nil {
 				e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt,
 					effectiveJobRetryMax(job, run), "job_gitops_binding_contract_mismatch",
 					"managed job service bindings no longer match the reviewed workload; reconcile the environment")

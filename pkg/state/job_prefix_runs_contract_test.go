@@ -272,7 +272,58 @@ func jobPrefixRunsSuite(t *testing.T, st jobPrefixTestStore, nodeID string) {
 	if err != nil || got.Status != state.JobPrefixListingFailed || got.ErrorCode != api.CodeJobPrefixTooLarge || got.FinishedAt == nil {
 		t.Fatalf("failed listing = %+v, %v", got, err)
 	}
+	jobPrefixOccurrenceSuite(t, st, job, b.AccountID, spec)
 	if err := st.DeleteJobInputPrefix(ctx, b.AccountID, job.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A scheduled listing records its occurrence once, linked to its run
+// (ADR-20261211103408 amendment 1).
+func jobPrefixOccurrenceSuite(t *testing.T, st jobPrefixTestStore, job state.Job, accountID string, spec state.JobPrefixSpec) {
+	ctx := context.Background()
+	scheduledFor := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	manual := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: accountID, TriggerKind: "manual", Spec: spec,
+		ScheduledFor: &scheduledFor, ScheduleRevision: 1}
+	if err := st.CreateJobPrefixListing(ctx, manual); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("a manual listing with an occurrence = %v", err)
+	}
+	listing := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: accountID, TriggerKind: "scheduled", Spec: spec,
+		ScheduledFor: &scheduledFor, ScheduleRevision: 1}
+	if err := st.CreateJobPrefixListing(ctx, listing); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != listing.RunID || claimed.ScheduledFor == nil || !claimed.ScheduledFor.Equal(scheduledFor) || claimed.ScheduleRevision != 1 {
+		t.Fatalf("claimed scheduled listing = %+v %v %v", claimed, ok, err)
+	}
+	run, _, err := st.JobRunCreate(ctx, job.ID, accountID, "scheduled", nil, nil, nil, nil, 1, state.JobRunOptions{ID: listing.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := st.RecordJobPrefixOccurrence(ctx, state.JobPrefixOccurrence{Listing: claimed, Status: "queued"}); err != nil {
+			t.Fatalf("record occurrence %d: %v", i, err)
+		}
+	}
+	occurrences, err := st.ScheduleOccurrenceListByJob(ctx, job.ID, 10, "")
+	if err != nil || len(occurrences) != 1 || occurrences[0].JobRunID != run.ID || !occurrences[0].ScheduledFor.Equal(scheduledFor) ||
+		occurrences[0].Status != "queued" || occurrences[0].ScheduleRevision != 1 {
+		t.Fatalf("occurrences = %+v, %v", occurrences, err)
+	}
+	linked, err := st.JobRunGetByID(ctx, run.ID)
+	if err != nil || linked.OccurrenceID != occurrences[0].ID {
+		t.Fatalf("run occurrence = %q, want %q (%v)", linked.OccurrenceID, occurrences[0].ID, err)
+	}
+
+	later := scheduledFor.Add(time.Minute)
+	empty := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: accountID, TriggerKind: "scheduled", Spec: spec,
+		ScheduledFor: &later, ScheduleRevision: 1}
+	if err := st.RecordJobPrefixOccurrence(ctx, state.JobPrefixOccurrence{Listing: empty, Status: "succeeded", Reason: "no objects to process"}); err != nil {
+		t.Fatal(err)
+	}
+	occurrences, err = st.ScheduleOccurrenceListByJob(ctx, job.ID, 10, "")
+	if err != nil || len(occurrences) != 2 || occurrences[0].Status != "succeeded" || occurrences[0].JobRunID != "" || occurrences[0].FinishedAt == nil {
+		t.Fatalf("empty occurrence = %+v, %v", occurrences, err)
 	}
 }

@@ -295,6 +295,13 @@ Job's image artifact, command, resources, retry and timeout policy, and
 environment. This also accepts an empty command snapshot when the image
 supplies its own entrypoint. An unrelated or pre-activation public `JobRun`
 therefore cannot prove GitOps execution.
+A schedule may also name `input_prefix` (preview; see
+[jobs over a bucket prefix](jobs.md#a-prefix-in-an-environment-definition)).
+Gregale stores the Job's prefix when the bucket resolves, resolves it
+again during activation, and doesn't activate the release until the stored
+prefix matches the reviewed one. For such a Job, the listed run of a
+scheduled occurrence over that prefix proves serving, even with several
+tasks and per-object inputs; input manifests never do.
 Job workloads without a schedule remain blocked by
 `environment_job_production_adapter_missing` until Gregale links their reviewed
 workload to a production Job execution path. GitOps planning also blocks an

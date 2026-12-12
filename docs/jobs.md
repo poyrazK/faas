@@ -378,7 +378,38 @@ stored prefix.
 Scheduled runs of such a job follow its schedule policy: with
 `overlap: skip`, an occurrence is skipped while an earlier scheduled run
 is still listing or running. A job whose schedule is bound to an exclusive
-operation policy cannot store a prefix.
+operation policy cannot store a prefix. Each scheduled occurrence appears
+in the schedule's history: an occurrence with nothing to process is
+recorded as succeeded without a run.
+
+### A prefix in an environment definition
+
+A scheduled workload of a GitOps environment definition can name the
+prefix under `schedule.input_prefix`, by bucket name rather than by ID:
+
+```yaml
+workloads:
+  thumbs:
+    runtime: { execution_mode: job }
+    schedule:
+      cron: "*/15 * * * *"
+      input_prefix:
+        workload: web        # the workload whose app owns the bucket; default: this one
+        bucket: uploads
+        prefix: incoming/
+        include: ["**/*.jpg"]
+        skip_if_exists: thumbs/{key}
+        output_prefix: thumbs/
+        incremental: true
+```
+
+It takes the same fields as `--prefix` and the stored prefix, plus
+`workload` and `scope` (the bucket's scope, `default` unless set).
+Gregale resolves the bucket when the environment's workloads have
+deployed. The release doesn't activate until the bucket resolves. It
+reports serving after a scheduled prefix run succeeds, so a schedule
+whose bucket stays empty doesn't reach serving. See
+[environment GitOps](environment-gitops.md).
 
 ## Flexible start windows
 

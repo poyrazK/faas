@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
@@ -134,6 +135,31 @@ type EnvironmentJobSchedule struct {
 	Timezone       string                     `json:"timezone"`
 	SchedulePolicy *workpolicy.SchedulePolicy `json:"schedule_policy,omitempty"`
 	FailureRules   *workpolicy.FailureRules   `json:"failure_rules,omitempty"`
+	// InputPrefix makes every scheduled run list a bucket prefix
+	// (ADR-20261211103408 amendment 1). Gregale resolves the bucket when it
+	// creates or updates the managed Job.
+	InputPrefix *EnvironmentJobInputPrefix `json:"input_prefix,omitempty"`
+}
+
+// EnvironmentJobInputPrefix names a bucket of this environment by name and
+// carries the filters of api.JobPrefixInput.
+type EnvironmentJobInputPrefix struct {
+	// Bucket is the bucket's name in this environment.
+	Bucket string `json:"bucket"`
+	// Workload owns the bucket; empty means the scheduled workload itself.
+	Workload string `json:"workload,omitempty"`
+	// Scope is the bucket's scope within its app; empty means "default".
+	Scope         string     `json:"scope,omitempty"`
+	Prefix        string     `json:"prefix,omitempty"`
+	Include       []string   `json:"include,omitempty"`
+	MinSize       *int64     `json:"min_size,omitempty"`
+	MaxSize       *int64     `json:"max_size,omitempty"`
+	ModifiedAfter *time.Time `json:"modified_after,omitempty"`
+	SkipIfExists  string     `json:"skip_if_exists,omitempty"`
+	PerTask       int        `json:"per_task,omitempty"`
+	OutputPrefix  string     `json:"output_prefix,omitempty"`
+	Presign       bool       `json:"presign,omitempty"`
+	Incremental   bool       `json:"incremental,omitempty"`
 }
 
 type EnvironmentServiceBinding struct {

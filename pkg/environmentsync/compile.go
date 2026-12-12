@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/cronexpr"
+	"github.com/onebox-faas/faas/pkg/prefixmatch"
 	"github.com/onebox-faas/faas/pkg/sourcecontext"
 )
 
@@ -344,6 +345,49 @@ func normalizeJobSchedule(schedule *api.EnvironmentJobSchedule) error {
 		if err := schedule.FailureRules.Validate(); err != nil {
 			return err
 		}
+	}
+	if schedule.InputPrefix != nil {
+		if err := normalizeJobInputPrefix(schedule.InputPrefix); err != nil {
+			return fmt.Errorf("input_prefix: %w", err)
+		}
+	}
+	return nil
+}
+
+var bucketNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
+// normalizeJobInputPrefix applies the API's prefix rules
+// (ADR-20261211103408 amendment 1) and canonicalizes defaults, so an
+// omitted per_task and per_task: 1 plan the same.
+func normalizeJobInputPrefix(in *api.EnvironmentJobInputPrefix) error {
+	if !bucketNamePattern.MatchString(in.Bucket) {
+		return fmt.Errorf("bucket must name a bucket (lowercase letters, digits and -, starting with a letter)")
+	}
+	if in.Workload != "" && !api.ValidAppSlug(in.Workload) {
+		return fmt.Errorf("workload must name a workload of this environment")
+	}
+	if in.Scope == "" {
+		in.Scope = api.DefaultEnvScope
+	}
+	if api.ValidateScope(in.Scope) != nil {
+		return fmt.Errorf("scope must be a valid bucket scope")
+	}
+	if err := prefixmatch.ValidPrefix("prefix", in.Prefix); err != nil {
+		return err
+	}
+	perTask, err := prefixmatch.Validate(prefixmatch.Fields{Include: in.Include, MinSize: in.MinSize, MaxSize: in.MaxSize,
+		SkipIfExists: in.SkipIfExists, PerTask: in.PerTask, OutputPrefix: in.OutputPrefix})
+	if err != nil {
+		return err
+	}
+	in.PerTask = perTask
+	in.Include = slices.Clone(in.Include)
+	if len(in.Include) == 0 {
+		in.Include = nil
+	}
+	if in.ModifiedAfter != nil {
+		t := in.ModifiedAfter.UTC()
+		in.ModifiedAfter = &t
 	}
 	return nil
 }

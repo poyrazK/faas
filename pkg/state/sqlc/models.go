@@ -9850,6 +9850,8 @@ type JobPrefixListing struct {
 	ErrorDetail      pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 type JobRegistryCredential struct {
