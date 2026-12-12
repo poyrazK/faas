@@ -230,3 +230,24 @@ faas_sales_intake_timezone: UTC
 
 # Open leads become stalled after this many days without recorded contact.
 faas_sales_stale_days: 14
+
+# ADR-20261027090010, ADR-20261027090013: schedd's agent runs and sandbox
+# sessions (60-faas-schedd-agents.conf). Off renders nothing, so a host that
+# still carries the 2026-12-04 hand drop-in (60-agents.conf) keeps it; on
+# replaces that drop-in, and refuses to when it holds a setting the managed
+# drop-in does not render. faas_schedd_agent_run_nodes lists schedd node names
+# (<host>.faas). Add a node only once it has joined with vmmd_agent_runs and
+# publishes its charges, never before. The role keeps only the names of
+# compute nodes in the inventory it converges (their faas_node_name), so
+# another fleet's names never reach this schedd; none left keeps agent runs
+# off.
+faas_schedd_agent_runs: false
+faas_schedd_agent_run_nodes: []
+faas_schedd_sandboxes: false
+# ADR-20261205174347 §4 amendment 1: admit sessions by the charges the listed
+# nodes publish. Turn on only once every listed node publishes them.
+faas_schedd_sandbox_measured_charge: false
+# ADR-20261122132055 amendment "adoption across a vmmd restart", step 3:
+# ephemeral sessions survive a lost stream. Turn on together with agentd's
+# faas_agentd_sandbox_ephemeral_detach, after a release with both binaries.
+faas_schedd_sandbox_ephemeral_detach: false
