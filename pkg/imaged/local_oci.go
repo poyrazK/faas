@@ -12,6 +12,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -138,7 +139,7 @@ func loadLocalOCIArchiveWithProvenance(ctx context.Context, archivePath string, 
 // the account republishes that layer (ADR-20261112170911) without reading
 // the image's layers. Otherwise the layers are extracted and verified, split
 // at the shared runner base when runtime names one, and built.
-func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, source *sourceBuildRootfsBinding, runtime string, manifest api.AppManifest, in rootfs.BuildInput) (rootfs.BuildResult, error) {
+func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state.Deployment, acct state.Account, source *sourceBuildRootfsBinding, runtime string, upstream *upstreamMatch, manifest api.AppManifest, in rootfs.BuildInput) (rootfs.BuildResult, error) {
 	var baseDiffIDs []string
 	if runtime != "" {
 		ids, err := h.sharedRuntimeBaseDiffIDs(ctx, runtime, dep)
@@ -150,10 +151,37 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 	release := sharedRuntimeSplit{
 		keepsToolchain: runtime != "" && sharedruntime.ReleaseNeedsPackageManager(runtime, dep.ReleaseCommand, dep.ReleaseCommandShell),
 		keepsApp:       runtime != "" && len(dep.ReleaseCommand) > 0,
+		plan:           in.Plan,
+		releaseCommand: sharedruntime.CommandLine(dep.ReleaseCommand),
+	}
+	if release.keepsToolchain && !sharedruntime.PythonRuntime(runtime) {
+		// ADR-20261130205742 amendment 1: `npx <bin>` runs the app's own
+		// binary through the npx shim; the toolchain stays only when a bin
+		// is not installed.
+		if bins, ok := sharedruntime.ReleaseNpxBins(dep.ReleaseCommand); ok {
+			release.keepsToolchain, release.npxBins = false, bins
+		}
+	}
+	if info, err := os.Stat(h.guestInitPath); err == nil {
+		release.guestInitBytes = info.Size()
+	} else {
+		// Count a typical guest-init rather than none, so the estimate
+		// does not call a too-large /app one that fits.
+		release.guestInitBytes = sharedruntime.NextInitBytesDefault
+		if h.log != nil {
+			h.log.Warn("imaged: guest-init size for the app layer estimate", "err", err)
+		}
 	}
 	reuseKey := ""
 	if source == nil {
-		reuseKey = h.appLayerReuseKey(app, acct, dep.ImageDigest, runtime, baseDiffIDs, manifest, release)
+		keyRuntime, keyBase := runtime, baseDiffIDs
+		if upstream != nil {
+			// A layer over an upstream base is its own reuse entry: keyed by
+			// the base it was split over, so it never stands in for the full
+			// rootfs or a layer over another base.
+			keyRuntime, keyBase = upstream.Runtime, upstream.Entry.DiffIDs
+		}
+		reuseKey = h.appLayerReuseKey(app, acct, dep.ImageDigest, keyRuntime, keyBase, manifest, release)
 	}
 	in.Manifest = manifest
 	var prepareErr error
@@ -165,6 +193,20 @@ func (h *Handler) localOCIAppLayer(ctx context.Context, app state.App, dep state
 		}
 		markLayerPhase(ctx, "load")
 		build.Layers = layersAsReaders(layers)
+		if upstream != nil {
+			// ADR-20261205152258 amendment 2: drive1 holds only the layers
+			// above the upstream base, which boots as drive0. The match read
+			// these DiffIDs from this archive's config.
+			n := len(upstream.Entry.DiffIDs)
+			if len(config.DiffIDs) != len(layers) || n > len(layers) || !slices.Equal(config.DiffIDs[:n], upstream.Entry.DiffIDs) {
+				cleanup()
+				prepareErr = fmt.Errorf("%w: built OCI image no longer starts with %s", errUpstreamSplit, upstream.Runtime)
+				return nil, prepareErr
+			}
+			build.Layers = layersAsReaders(layers[n:])
+			markLayerPhase(ctx, "split")
+			return cleanup, nil
+		}
 		if runtime == "" {
 			return cleanup, nil
 		}
@@ -390,6 +432,34 @@ type appLayerReport struct {
 	// YarnPnP records Yarn Plug'n'Play's loader at the root of /app
 	// (ADR-20261125170000): the app runs only through yarn.
 	YarnPnP bool
+	// NitroServer records a Nitro server at /app/.output/server/index.mjs
+	// and NitroJSON the output's nitro.json (ADR-20261129100000).
+	NitroServer bool
+	NitroJSON   []byte
+	// NodeTraceList is the builder's dependency list (ADR-20261130205742).
+	NodeTraceList []byte
+	// NodeBins names the entries of /app/node_modules/.bin the layers keep:
+	// the binaries the npx shim can run.
+	NodeBins map[string]bool
+	// trackSizes fills keptSizes: the size of every file the filtered layers
+	// keep, by name, with later layers, whiteouts and hardlinks applied, as
+	// the staged tree will hold them. Only the Nitro choice reads it.
+	trackSizes bool
+	keptSizes  map[string]keptFile
+	// inodes numbers the files keptSizes records; the last number given.
+	inodes int
+	// layer is the index of the layer being filtered.
+	layer int
+}
+
+// keptFile is a kept file's size, the layer that wrote it, and the file it
+// is: a hard link shares its target's inode, and a later layer's file at a
+// name is a new inode, so a link made before the name was replaced still
+// holds the old file.
+type keptFile struct {
+	size  int64
+	layer int
+	inode int
 }
 
 // keepName returns the name a kept entry has in the filtered layer: an /app
@@ -413,13 +483,23 @@ func (r *appLayerReport) noteKept(hdr *tar.Header) {
 	if r == nil {
 		return
 	}
+	r.noteSize(hdr)
 	switch {
 	case hdr.Name == sharedruntime.NextStandaloneMarker && hdr.Typeflag == tar.TypeReg:
 		r.NextStandalone = true
 	case sharedruntime.YarnPnPLoader(hdr.Name):
 		r.YarnPnP = true
+	case hdr.Name == sharedruntime.NitroServer && hdr.Typeflag == tar.TypeReg:
+		r.NitroServer = true
 	case r.KeepBun && r.BunBinDir == "" && (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink):
 		r.BunBinDir = sharedruntime.BunBinDir(hdr.Name)
+	}
+	if bin, ok := strings.CutPrefix(hdr.Name, "app/node_modules/.bin/"); ok && bin != "" && !strings.Contains(bin, "/") &&
+		hdr.Typeflag != tar.TypeDir && !strings.HasPrefix(bin, ".wh.") {
+		if r.NodeBins == nil {
+			r.NodeBins = map[string]bool{}
+		}
+		r.NodeBins[bin] = true
 	}
 }
 
@@ -589,6 +669,9 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 			}
 			copyHeader := *hdr
 			copyHeader.Name = name
+			if report != nil {
+				report.layer = i
+			}
 			report.noteKept(&copyHeader)
 			var content io.Reader = tr
 			if report != nil && report.PythonInterpreter != "" {
@@ -628,7 +711,8 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				return fail(fmt.Errorf("write function layer %d header: %w", i, err))
 			}
 			var packageJSON bytes.Buffer
-			capture := report != nil && name == "app/package.json" && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20
+			capture := report != nil && (name == "app/package.json" || name == sharedruntime.NitroBuildInfo) && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= 1<<20 ||
+				report != nil && name == sharedruntime.NodeTraceList && copyHeader.Typeflag == tar.TypeReg && copyHeader.Size <= sharedruntime.NodeTraceMaxListBytes
 			if capture {
 				content = io.TeeReader(content, &packageJSON)
 			}
@@ -645,7 +729,11 @@ func filterAppLayers(layers []io.ReadCloser, report *appLayerReport) ([]io.Reade
 				_ = zr.Close()
 				return fail(fmt.Errorf("write function layer %d content: %w", i, err))
 			}
-			if capture {
+			if capture && name == sharedruntime.NitroBuildInfo {
+				report.NitroJSON = packageJSON.Bytes()
+			} else if capture && name == sharedruntime.NodeTraceList {
+				report.NodeTraceList = packageJSON.Bytes()
+			} else if capture {
 				report.PackageJSON = packageJSON.Bytes()
 			}
 			if inlineScan != nil {
@@ -863,6 +951,9 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return fmt.Errorf("imaged: Compose healthcheck: %w", err)
 	}
 	config = applySourceBuildProcess(config, *dep)
+	if config, err = applyUploadedImageCommand(config, *dep); err != nil {
+		return fmt.Errorf("imaged: frozen image command: %w", err)
+	}
 	if app.SandboxTemplate && len(config.Entrypoint) == 0 && len(config.Cmd) == 0 {
 		// A template image never runs its own command: sessions run
 		// guest-init's sandbox server, and their commands need a shell.
@@ -933,6 +1024,14 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		}
 		runtime = unsigned
 	}
+	// ADR-20261205152258 amendment 2: an image (uploaded, or built by
+	// builderd from a Dockerfile) on no runner base may sit on an upstream
+	// base. Signed builder exports bind their base at signing and keep the
+	// full rootfs.
+	upstream, waitUpstream, err := h.localUpstreamBase(ctx, app, dep, acct, source, runtime, config)
+	if err != nil {
+		return err
+	}
 	// schedd boots the runner base as drive0, so it must be staged before the
 	// deployment is recorded against it. Staging depends only on the runtime,
 	// not on the app layer, so it runs while the layer is built and is
@@ -944,14 +1043,50 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return h.ensureDeploymentRuntimeBase(ctx, selected)
 	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
-	result, err := h.localOCIAppLayer(ctx, app, *dep, acct, source, runtime, manifest, rootfs.BuildInput{
+	// ADR-20261204195146: a developer layer built on its owner's node is
+	// written to this node's cache only and uploaded after the hand-off.
+	buildCtx, devLayerNode := h.devLayerBuildContext(ctx, be, app, *dep, appsKey)
+	devLayerHeld := false
+	if devLayerNode != "" {
+		// A layer written node-first and never recorded pending would stay
+		// pinned with no upload: leave it to the cache's eviction.
+		defer func() {
+			if !devLayerHeld {
+				h.releaseDevLayer(be, dep.ID, appsKey)
+			}
+		}()
+	}
+	buildInput := rootfs.BuildInput{
 		GuestInitPath:  h.guestInitPath,
 		Plan:           acct.Plan,
 		Storage:        be,
 		StorageKey:     appsKey,
 		SBOMRun:        h.syftRun,
 		SBOMStorageKey: h.sbomStorageKeyForDeployment(ctx, dep.ID),
-	})
+	}
+	result, err := h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, upstream, manifest, buildInput)
+	if upstream != nil {
+		// As on the registry path, only the base itself (staging) or the
+		// split falls back to the full rootfs; a failed build fails the
+		// deploy. The recorded base is cleared first so the full layer never
+		// boots over it.
+		var fallback error
+		switch {
+		case err == nil:
+			fallback = waitUpstream()
+		case errors.Is(err, errUpstreamSplit) && ctx.Err() == nil:
+			fallback = err
+		}
+		if fallback != nil {
+			h.log.Warn("imaged: upstream base unavailable; using full rootfs",
+				"app", app.Slug, "deployment", dep.ID, "base", upstream.Runtime, "err", fallback)
+			if clearErr := h.stampUpstreamRuntimeBase(ctx, *dep, ""); clearErr != nil {
+				return errors.Join(fallback, clearErr)
+			}
+			dep.RuntimeBase, upstream = "", nil
+			result, err = h.localOCIAppLayer(buildCtx, app, *dep, acct, source, runtime, nil, manifest, buildInput)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -976,14 +1111,28 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 			return fmt.Errorf("imaged: stamp runtime base: %w", err)
 		}
 	}
+	// The pending record goes before the rootfs stamp, so no boot of the
+	// deployment can be placed without it.
+	pendingLayer, err := h.holdDevLayerUpload(ctx, be, dep.ID, devLayerNode, appsKey)
+	if err != nil {
+		return err
+	}
+	devLayerHeld = pendingLayer
 	if err := h.publishSourceRootfs(ctx, app, *dep, appsKey, result, source); err != nil {
 		return fmt.Errorf("imaged: stamp local OCI rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
-		return err
+	if !pendingLayer {
+		// A pending layer is replicated after its upload.
+		if err := h.replicateLayer(ctx, appsKey); err != nil {
+			return err
+		}
 	}
 	markLayerPhase(ctx, "publish_rootfs")
-	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes)
+	upstreamRuntime := ""
+	if upstream != nil {
+		upstreamRuntime = upstream.Runtime
+	}
+	h.log.Info("imaged: build local OCI app layer", "app", app.Slug, "bytes", result.ContentBytes, "upstream_base", upstreamRuntime)
 	// Source deployments with companions need the same build and secret-scan
 	// gate as registry-image deployments before snapshot prime can consume them.
 	scFindings, err := h.buildSidecarLayers(ctx, app, *dep, acct)
@@ -1002,6 +1151,51 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 		return errImageSecretDetected
 	}
 	return nil
+}
+
+// errUpstreamSplit marks a local OCI image whose layers no longer split over
+// the upstream base it matched; the caller builds the full rootfs instead.
+var errUpstreamSplit = errors.New("imaged: upstream base split")
+
+// localUpstreamBase picks and records the upstream base a local OCI image
+// (uploaded, or an unsigned builderd export) is split over, or nil for the
+// full rootfs, and starts staging it alongside the layer build; wait joins
+// the staging. It records runtime_base before the layer is built, as the
+// registry path does, so upstream base GC keeps the staged base; a stale
+// upstream runtime_base from an earlier attempt is cleared when this one
+// takes the full rootfs. Only a failure to change runtime_base is an error.
+func (h *Handler) localUpstreamBase(ctx context.Context, app state.App, dep *state.Deployment, acct state.Account,
+	source *sourceBuildRootfsBinding, runtime string, config oci.Config) (*upstreamMatch, func() error, error) {
+	var picked *upstreamMatch
+	// schedd boots a runtime_base only for a container app with no runtime
+	// (sched.deploymentBaseKey).
+	if source == nil && runtime == "" && app.Type != state.AppTypeFunction && strings.TrimSpace(app.Runtime) == "" &&
+		!app.SandboxTemplate && dep.FullRootfsOverride == nil {
+		if match, ok := h.upstreamBaseForChain(ctx, app, *dep, acct, config.DiffIDs); ok {
+			picked = &match
+		}
+	}
+	if picked != nil {
+		err := h.stampUpstreamRuntimeBase(ctx, *dep, picked.Runtime)
+		if err == nil {
+			dep.RuntimeBase = picked.Runtime
+			match := *picked
+			wait := stageRuntimeBaseAsync(ctx, match.Runtime, func(ctx context.Context) error {
+				_, err := h.EnsureUpstreamBase(ctx, match.Runtime, match.Entry.Reference, oci.ImageArchitecture)
+				return err
+			})
+			return picked, wait, nil
+		}
+		h.log.Warn("imaged: upstream base unavailable; using full rootfs",
+			"app", app.Slug, "deployment", dep.ID, "base", picked.Runtime, "err", err)
+	}
+	if api.IsUpstreamBaseRuntime(dep.RuntimeBase) {
+		if err := h.stampUpstreamRuntimeBase(ctx, *dep, ""); err != nil {
+			return nil, nil, err
+		}
+		dep.RuntimeBase = ""
+	}
+	return nil, nil, nil
 }
 
 // stageRuntimeBaseAsync starts staging the runner base an app layer boots on

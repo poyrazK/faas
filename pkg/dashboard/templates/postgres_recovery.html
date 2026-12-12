@@ -1,0 +1,197 @@
+{{define "postgres-recovery-inbox"}}
+{{$inbox := .}}
+<section aria-labelledby="recovery-inbox-title">
+  <h2 id="recovery-inbox-title">Recovery inbox</h2>
+  {{if .Unavailable}}
+    <p role="status">PostgreSQL recovery status is temporarily unavailable.</p>
+  {{else if .Report.Items}}
+    <p>
+      {{if eq .Report.NeedsAttentionCount 1}}1 database needs restore drill attention.
+      {{else}}{{.Report.NeedsAttentionCount}} databases need restore drill attention.{{end}}
+      <span class="muted">Checked {{template "postgres-recovery-time" .Report.EvaluatedAt}}</span>
+    </p>
+    {{if .BriefUnavailable}}
+      <p id="recovery-brief" role="status">This recovery brief is unavailable.</p>
+    {{end}}
+    {{if .Selected}}{{template "postgres-recovery-brief" .}}{{end}}
+    <div class="recovery-table">
+      <table aria-labelledby="recovery-inbox-title">
+        <thead>
+          <tr>
+            <th scope="col">Database</th>
+            <th scope="col">Restore drill</th>
+            {{if $inbox.Bindings}}<th scope="col">App bindings</th>{{end}}
+            <th scope="col">Last passing check</th>
+            {{if $inbox.HasPortableBackups}}<th scope="col">Portable backup</th>{{end}}
+            <th scope="col">Next drill</th>
+            <th scope="col">Alert email</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Report.Items}}
+          <tr>
+            <th scope="row">
+              <a href="{{$inbox.Path}}?recovery={{.DatabaseID}}#recovery-brief" aria-label="View recovery brief for {{.Name}}">{{.Name}}</a>
+            </th>
+            <td>
+              <strong>{{template "postgres-recovery-verdict" .Status}}</strong>{{if .NeedsAttention}}<br><code>{{.Code}}</code>{{end}}
+              {{if $inbox.Bindings}}{{with .Evidence}}{{with .LatestAttempt}}<br>Run <code>{{.RunID}}</code>{{end}}{{end}}{{end}}
+            </td>
+            {{if $inbox.Bindings}}
+              <td>{{template "postgres-recovery-bindings" (index $inbox.Bindings .DatabaseID)}}</td>
+            {{end}}
+            <td>{{template "postgres-recovery-last-pass" .}}</td>
+            {{if $inbox.HasPortableBackups}}
+              <td>{{with .PortableBackup}}{{template "postgres-recovery-backup-state" .State}}{{if .VerificationPending}} · Verification queued{{end}}{{else}}None recorded{{end}}</td>
+            {{end}}
+            <td>{{template "postgres-recovery-next-drill" .Schedule}}</td>
+            <td>
+              {{if .Alerts}}
+                {{with index .Alerts 0}}{{if .ResolvedAt}}Resolved{{else}}Open{{end}} · {{.EmailStatus}}{{end}}
+              {{else if .AlertPolicy}}Enabled{{else}}Off{{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  {{else}}
+    {{if .BriefUnavailable}}
+      <p id="recovery-brief" role="status">This recovery brief is unavailable.</p>
+    {{else}}<p>No databases with recovery records yet.</p>{{end}}
+  {{end}}
+</section>
+{{end}}
+
+{{define "postgres-recovery-brief"}}
+<section id="recovery-brief" class="recovery-brief" aria-labelledby="recovery-brief-title">
+  {{$inbox := .}}
+  {{with .Selected}}
+  <h3 id="recovery-brief-title">Recovery brief for {{.Name}}</h3>
+  {{if and .Evidence (eq .Status .Evidence.Status) .Evidence.Detail}}<p>{{.Evidence.Detail}}</p>{{end}}
+  <dl>
+    <dt>Recovery verdict</dt>
+    <dd>{{template "postgres-recovery-verdict" .Status}} · <code>{{.Code}}</code></dd>
+    {{with .Evidence}}
+      <dt>Latest drill</dt>
+      <dd>
+        {{with .LatestAttempt}}
+          {{template "postgres-recovery-verdict" .Status}} · {{.Step}} · Run <code>{{.RunID}}</code>
+          {{if .Code}}· <code>{{.Code}}</code>{{end}}
+        {{else}}No drill recorded{{end}}
+      </dd>
+    {{end}}
+    <dt>Last passing check</dt>
+    <dd>{{template "postgres-recovery-last-pass" .}}{{with .Evidence}}{{with .LastSuccess}} · Run <code>{{.RunID}}</code>{{end}}{{end}}</dd>
+    {{if $inbox.Bindings}}
+      <dt>App bindings</dt>
+      <dd>{{template "postgres-recovery-bindings" (index $inbox.Bindings .DatabaseID)}}</dd>
+    {{end}}
+    <dt>Scheduled drill</dt>
+    <dd>
+      {{template "postgres-recovery-next-drill" .Schedule}}
+      {{with .Schedule}}{{with .RetryAt}}<br>Retry {{template "postgres-recovery-time" .}}{{end}}{{end}}
+    </dd>
+    {{with $backup := .PortableBackup}}
+      <dt>Portable backup</dt>
+      <dd>{{template "postgres-recovery-backup-state" .State}}</dd>
+      {{if .VerifyAfterDelivery}}
+        <dt>Verify after delivery</dt>
+        <dd>On{{if .VerificationPending}} · Verification queued{{end}}{{if eq .VerificationBlocker "previous_verification_active"}} · Waiting for the previous run{{end}}</dd>
+      {{end}}
+      {{with .LastDeliveredAt}}
+        <dt>Latest delivery</dt>
+        <dd>{{template "postgres-recovery-time" .}}{{with $backup.LatestArchiveID}} · Archive <code>{{.}}</code>{{end}} · {{if $backup.VerifiedLatest}}Verified{{else}}Awaiting a passing check{{end}}</dd>
+      {{end}}
+      {{with .LastPassed}}
+        <dt>Last verified backup</dt>
+        <dd>{{with .CheckedAt}}{{template "postgres-recovery-time" .}} · {{end}}Archive <code>{{.ArchiveID}}</code> · Run <code>{{.RunID}}</code></dd>
+      {{end}}
+      {{with .LatestRun}}
+        <dt>Latest verification run</dt>
+        <dd>{{.State}} · Run <code>{{.RunID}}</code>{{if .ErrorCode}} · <code>{{.ErrorCode}}</code>{{end}}{{if .CleanupCode}} · <code>{{.CleanupCode}}</code>{{end}}</dd>
+      {{end}}
+      {{with $inbox.BackupFollowUp}}
+        <dt>Backup status command</dt>
+        <dd><code>{{.}}</code></dd>
+      {{end}}
+    {{end}}
+    <dt>Alert email policy</dt>
+    <dd>{{with .AlertPolicy}}Enabled{{if .BackupGraceSeconds}} · Portable backup alerts on{{end}}{{else}}Off{{end}}</dd>
+  </dl>
+  {{end}}
+  {{with .FollowUp}}
+    <h4>Suggested follow-up</h4>
+    <pre class="recovery-command"><code id="recovery-command">{{.}}</code></pre>
+    <button type="button" id="copy-recovery-command" hidden>Copy command</button>
+    <span id="recovery-copy-status" role="status"></span>
+  {{end}}
+  <h4 id="recovery-alert-history-title">Alert history</h4>
+  {{with .Selected.Alerts}}
+    <div class="recovery-table">
+      <table aria-labelledby="recovery-alert-history-title">
+        <thead>
+          <tr><th scope="col">Reason</th><th scope="col">Opened</th><th scope="col">Resolution</th><th scope="col">Email</th></tr>
+        </thead>
+        <tbody>
+          {{range .}}
+          <tr>
+            <td><code>{{.Code}}</code>{{if .ArchiveID}}<br>Archive <code>{{.ArchiveID}}</code>{{end}}{{if .RunID}}<br>Run <code>{{.RunID}}</code>{{end}}{{with .Action}}<br><code>{{range $i, $arg := .CommandArgs}}{{if $i}} {{end}}{{$arg}}{{end}}</code>{{end}}</td>
+            <td>{{template "postgres-recovery-time" .OpenedAt}}</td>
+            <td>{{with .ResolvedAt}}Resolved {{template "postgres-recovery-time" .}}{{else}}Open{{end}}{{if .Resolution}}<br><code>{{.Resolution}}</code>{{end}}</td>
+            <td>{{.EmailStatus}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  {{else}}<p>No recovery alerts recorded.</p>{{end}}
+</section>
+{{end}}
+
+{{define "postgres-recovery-bindings"}}
+  {{if .Unavailable}}<span class="muted">Binding status unavailable</span>
+  {{else if .Locations}}
+    {{range .Locations}}<div><code>{{.App}}</code> · {{.Scope}}</div>{{end}}
+  {{else}}<span class="muted">No app bindings</span>{{end}}
+{{end}}
+
+{{define "postgres-recovery-last-pass"}}
+  {{if and .Evidence .Evidence.LastSuccess .Evidence.LastSuccess.CheckedAt}}
+    {{template "postgres-recovery-time" .Evidence.LastSuccess.CheckedAt}}
+  {{else}}None recorded{{end}}
+{{end}}
+
+{{define "postgres-recovery-next-drill"}}
+  {{if .}}
+    {{template "postgres-recovery-time" .NextDueAt}}
+    {{if eq .Status "blocked"}}<br>Blocked · <code>{{.Code}}</code>{{end}}
+  {{else}}No schedule{{end}}
+{{end}}
+
+{{define "postgres-recovery-time"}}
+  <time datetime="{{.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.UTC.Format "2006-01-02 15:04 UTC"}}</time>
+{{end}}
+
+{{define "postgres-recovery-verdict"}}
+  {{- if eq . "passed"}}Passed
+  {{- else if or (eq . "pending") (eq . "running")}}Running
+  {{- else if eq . "failed"}}Failed
+  {{- else if eq . "stale"}}Evidence stale
+  {{- else if eq . "missing"}}Evidence missing
+  {{- else if eq . "blocked"}}Schedule blocked
+  {{- else if eq . "not_applicable"}}Not applicable
+  {{- else}}Unavailable
+  {{- end}}
+{{- end}}
+
+{{define "postgres-recovery-backup-state"}}
+  {{- if eq . "verified"}}Latest delivery verified
+  {{- else if eq . "delivered_unverified"}}Delivery awaiting verification
+  {{- else if eq . "delivery_unverifiable"}}Delivery checksum unavailable
+  {{- else if eq . "verification_running"}}Verification in progress
+  {{- else if eq . "verification_failed"}}Verification failed
+  {{- else if eq . "cleanup_pending"}}Cleanup pending
+  {{- else}}No delivery recorded
+  {{- end}}
+{{- end}}

@@ -80,6 +80,11 @@ type Authenticated struct {
 	// the stable attribution dimension.
 	ConsumerKeyID string
 
+	// ProductionConsumer marks a preview request verified with its
+	// production app's consumer key rather than one minted on the preview
+	// itself (a developer or scenario-test environment's own consumers).
+	ProductionConsumer bool
+
 	// PlatformTenantID is the account-level customer resolved from a verified
 	// consumer key or an authoritative tenant-surface route, never a client header.
 	PlatformTenantID string
@@ -89,6 +94,10 @@ type Authenticated struct {
 	// PlatformTenantJWTAuthorizationRuleID is set only when an opted-in,
 	// verified JWT rule supplied the sole platform-tenant attribution.
 	PlatformTenantJWTAuthorizationRuleID string
+	// SubjectHash is hex SHA-256 of the verified token's sub, set only when
+	// a JWT rule attributed the request to a tenant (ADR-20261209093623).
+	// The raw sub is never kept.
+	SubjectHash string
 
 	// CredentialWithheld marks a preview request whose Authorization a
 	// platform gate verified and the gateway removed before the app

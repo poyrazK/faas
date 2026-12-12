@@ -3185,6 +3185,65 @@ to the notice in one transaction, so a notice is mailed at most once. Maild
 re-checks the account at submission and cancels the email if the account is no
 longer active or is being deleted.
 
+## Managed PostgreSQL awake notices
+
+`FAAS_INTERNAL_MAIL_MANAGED_POSTGRES_AWAKE_OUTBOX_ENABLED=0` independently
+gates the weekly awake emails of
+[ADR-20261125231222](../adr/20261125231222-managed-postgres-activity.md) in
+apid, maild and private reconciliation. Units and examples keep it off. Apply
+[`20261126134203100_managed_postgres_activity.sql`](../../migrations/20261126134203100_managed_postgres_activity.sql)
+and
+[`20261130152843100_platform_mail_managed_postgres_awake.sql`](../../migrations/20261130152843100_platform_mail_managed_postgres_awake.sql)
+before opting in. It has the same gate, transport and reader requirements as
+the compute cap notices above. With the gate off apid still records notices but
+mails none; turning it on mails those recorded within the email's lifetime.
+
+At most once an hour the usage sweep looks at the last complete UTC week
+(Monday to Monday), once `api.ManagedPostgresAwakeNoticeSettle` has passed
+since it ended so its last idle-tail windows are read, and records one notice for each ready scale-to-zero database
+that was awake at least `api.ManagedPostgresAwakeNoticeHoursPerDay` hours a day
+on average while one cause held at least
+`api.ManagedPostgresAwakeNoticeCauseSharePercent`% of its starts. Requests are
+the app's real traffic and are never noticed. A start whose suspend was not
+read counts only up to the database's next start. A notice whose cause names
+an app that no longer exists is not mailed. A database is noticed at most
+once per week. apid mails every notice that is unmailed and under
+`api.InternalMailManagedPostgresAwakeTTL` old to the account that owns the
+database. It encrypts a frozen snapshot (database name, hours a day, starts,
+cause, app slug, cron path) and marks the notice mailed in the transaction that
+queues it, so a notice is mailed at most once. Maild re-checks the account at
+submission and cancels the email if the account is no longer active or is being
+deleted.
+
+## Secret rotation digests
+
+`FAAS_INTERNAL_MAIL_SECRET_ROTATION_DUE_OUTBOX_ENABLED=0` independently gates
+the weekly secret rotation digest of
+[ADR-20261205144951](../adr/20261205144951-secret-rotation-hygiene.md) §5 in
+apid, maild and private reconciliation. Units and examples keep it off. Apply
+[`20261206193658400_secret_rotation_digest_notices.sql`](../../migrations/20261206193658400_secret_rotation_digest_notices.sql)
+and
+[`20261206193658500_platform_mail_secret_rotation_due.sql`](../../migrations/20261206193658500_platform_mail_secret_rotation_due.sql)
+before opting in. It has the same gate, transport and reader requirements as
+the compute cap notices above.
+
+The sweep itself runs only while the runtime flag
+`secret_rotation_digest_enabled` is on (default off; see
+[runtime configuration](runtime-configuration.md)). Each apid looks once an
+hour, from Monday 00:00 UTC, at every account with a rotation policy and
+builds a digest of its sealed keys that are overdue or due within
+`api.SecretRotationDueSoonDays` days, overdue first, naming at most
+`api.SecretRotationDigestItemsMax` (fewer if the snapshot would exceed
+`api.InternalMailSecretRotationDueMaxBytes`) and counting the rest. A personal
+account gets its own digest; an organization's goes to each of its current
+owners. apid encrypts the snapshot (key names, targets, due dates, never a
+value) and records the digest per owner, recipient and ISO week in
+`secret_rotation_digest_notices` in the transaction that queues it, so a
+second pass or a second apid never mails it twice. An owner with nothing due
+gets nothing. The email is useful for `api.InternalMailSecretRotationDueTTL`.
+Maild re-checks the recipient at submission and cancels the email if the
+account is no longer active or is being deleted.
+
 ## Durable overdue-account suspension notices
 
 `FAAS_INTERNAL_MAIL_ACCOUNT_SUSPENDED_OUTBOX_ENABLED=0` independently gates

@@ -365,8 +365,9 @@ func (b *Builder) Build(ctx context.Context, in BuildInput) (BuildResult, error)
 	if err != nil {
 		return BuildResult{}, err
 	}
-	if _, err := CheckCapForStaging(limits, stats); err != nil {
-		return BuildResult{}, err // *api.Problem naming cap + observed size
+	if sizeMB, err := CheckCapForStaging(limits, stats); err != nil {
+		// *api.Problem naming cap + observed size, with what fills the layer.
+		return BuildResult{}, withLayerBreakdown(err, limits, staging, sizeMB, stats.ContentBytes, false)
 	}
 	in.phase("stage")
 	// The public ephemeral_disk_max_mb contract is the logical capacity of
@@ -700,6 +701,22 @@ func InjectManifest(staging string, m api.AppManifest) error {
 	if _, err := writeStagingFile(staging, api.AppManifestPath, buf.Bytes(), 0o644); err != nil {
 		return fmt.Errorf("rootfs: write manifest: %w", err)
 	}
+	return injectConfigFiles(staging, m.ConfigFiles)
+}
+
+// injectConfigFiles writes the manifest's Compose configs at their targets
+// (ADR-20261206120000), replacing a file the image holds there, as Compose's
+// mount would hide it. Snapshots of the layer carry them, so a changed config
+// is a new layer.
+func injectConfigFiles(staging string, files []api.ConfigFile) error {
+	if err := api.ValidateConfigFiles(files); err != nil {
+		return fmt.Errorf("rootfs: %w", err)
+	}
+	for _, file := range files {
+		if _, err := writeStagingFile(staging, file.Target, file.Content, os.FileMode(file.EffectiveMode())); err != nil {
+			return fmt.Errorf("rootfs: write config %s: %w", file.Target, err)
+		}
+	}
 	return nil
 }
 
@@ -943,6 +960,13 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	target := clean
 	if _, info, err := lstatStaging(staging, target); err == nil {
 		if info.IsDir() {
+			// Only Python's target is the customer's own file (handler.py is
+			// both source and manifest path). Node's target is the runner's
+			// node22.js, which the customer never wrote, so naming it in a
+			// customer-facing problem would point at the wrong file.
+			if filepath.Ext(target) == ".py" {
+				return api.ErrFunctionHandlerNotFound(target)
+			}
 			return fmt.Errorf("rootfs: function handler path %q is a directory", handlerPath)
 		}
 		// Python functions use /app/handler.py as both the public source
@@ -976,14 +1000,25 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	}
 	source := filepath.Join(filepath.Dir(target), sourceName)
 	if source == target {
+		// Python's handler.py is both the source and the manifest path, so
+		// the stat above already found no customer file there.
+		if customerHandlerFile(target) {
+			return api.ErrFunctionHandlerNotFound(target)
+		}
 		return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 	}
 	if _, sourceInfo, err := lstatStaging(staging, source); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if customerHandlerFile(source) {
+				return api.ErrFunctionHandlerNotFound(source)
+			}
 			return fmt.Errorf("rootfs: function handler %q not found", handlerPath)
 		}
 		return fmt.Errorf("rootfs: stat function source %q: %w", source, err)
 	} else if sourceInfo.IsDir() {
+		if customerHandlerFile(source) {
+			return api.ErrFunctionHandlerNotFound(source)
+		}
 		return fmt.Errorf("rootfs: function source %q is a directory", source)
 	}
 	if clean == "/app/handler" {
@@ -1010,6 +1045,20 @@ func NormalizeFunctionHandler(staging, handlerPath string) error {
 	return nil
 }
 
+// customerHandlerFile reports whether a function handler path names a file
+// the customer writes: a Node (.js, .mjs) or Python (.py) handler, the
+// extensions api.FunctionHandlerFile accepts. A Go or binary function's
+// handler is /app/server, the build's own output, so a miss there is not the
+// customer's and keeps deploy_failed rather than the customer-caused
+// function_handler_not_found.
+func customerHandlerFile(handlerPath string) bool {
+	switch filepath.Ext(handlerPath) {
+	case ".js", ".mjs", ".py":
+		return true
+	}
+	return false
+}
+
 // NormalizeFunctionHandlerFrom makes an already-built handler agree with the
 // runtime runner's manifest path. Unlike NormalizeFunctionHandler, the source
 // and its dependencies have already been applied from an OCI build artifact;
@@ -1030,11 +1079,21 @@ func NormalizeFunctionHandlerFrom(staging, sourcePath, handlerPath string) error
 	_, info, err := lstatStaging(staging, sourceClean)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if customerHandlerFile(sourceClean) {
+				// The customer's source decides this, so it carries a
+				// stable code imaged keeps, not a raw rootfs error under
+				// deploy_failed. The detail names the cleaned guest path
+				// the build actually looked at.
+				return api.ErrFunctionHandlerNotFound(sourceClean)
+			}
 			return fmt.Errorf("rootfs: function handler source %q not found", sourcePath)
 		}
 		return fmt.Errorf("rootfs: stat function handler source %q: %w", sourcePath, err)
 	}
 	if info.IsDir() {
+		if customerHandlerFile(sourceClean) {
+			return api.ErrFunctionHandlerNotFound(sourceClean)
+		}
 		return fmt.Errorf("rootfs: function handler source %q is a directory", sourcePath)
 	}
 	if sourceClean == targetClean {

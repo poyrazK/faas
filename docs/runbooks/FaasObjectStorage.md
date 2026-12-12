@@ -1,7 +1,8 @@
 # FaasObjectStorage
 
 Alerts: `FaasObjectStorageProviderRefusingCredentials`,
-`FaasObjectStorageBucketOperationsStalled`, `FaasObjectStorageInventoryFailing`,
+`FaasObjectStorageBucketOperationsStalled`, `FaasObjectStorageMultipartRecoveryBacklog`,
+`FaasObjectStorageMultipartRecoveryObservationStale`, `FaasObjectStorageInventoryFailing`,
 `FaasObjectStorageInventorySweepStopped`, `FaasObjectStorageInventoryBacklog`,
 `FaasObjectStorageInventoryQuietBacklog`, `FaasObjectStorageInventoryDrift`,
 `FaasS3GatewayErrorRateHigh`,
@@ -46,6 +47,93 @@ Decision records: [ADR 20261023223000](../adr/20261023223000-object-storage-buck
 [ADR 20261030075301](../adr/20261030075301-object-storage-reads-off-the-database.md) (cached read admission),
 [ADR 20261031122757](../adr/20261031122757-s3-gateway-on-compute-nodes.md) (gateway on compute nodes, port share).
 Severity: warn, except `FaasComputeObjectGatewayUnavailable`, which pages.
+
+## Roll out signed part downloads
+
+Keep `FAAS_OBJECT_STORAGE_SIGNED_PART_DOWNLOADS_ENABLED` at its default of
+`0` during a mixed-version rollout. Once every S3 gateway serving the public
+endpoint and any owned nodes serving part reads are upgraded, set it to `1`
+in an apid systemd drop-in on each API host and restart apid.
+The download plan, single-part signing, and batch signing endpoints then
+accept requests for eligible placements. Ordinary object downloads work while
+the flag is off.
+
+Before rolling a gateway back to a version that predates signed part downloads,
+turn the flag off on every apid host and restart apid. Allow up to 15 minutes for
+issued URLs to expire before the rollback.
+
+## Multipart recovery backlog
+
+Use the alert's `backend` label to filter the recorded metrics.
+
+- `faas_object_storage_multipart_recovery:backend_due_uploads` counts uploads
+  eligible for recovery.
+- `faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads`
+  counts due uploads waiting behind a live backend slot lease.
+- `faas_object_storage_multipart_recovery:backend_slot_busy` reports whether
+  the shared slot has a live lease.
+- `faas_object_storage_multipart_recovery:backend_oldest_due_seconds` reports
+  the oldest eligible upload's wait.
+
+An old queue behind a busy slot points to slow or repeated recovery attempts.
+For an old queue without an active worker, check the backend cooldown in the
+operator queue and look for scheduling or claim failures in apid logs. The
+backlog alert fires after the oldest wait exceeds five minutes for five
+consecutive minutes.
+
+The rules use the newest successful observation per backend across apid
+replicas and omit samples older than two minutes. The stale observation alert
+fires when the backend has no fresh observation for two consecutive minutes.
+Check apid for `multipart recovery backlog observation failed` and verify its
+PostgreSQL connection and database pool.
+
+`FaasObjectStorageMultipartRecoveryRetryStalled` warns when the oldest
+unresolved failure on a backend is over 15 minutes old for two consecutive
+minutes. The age includes scheduled backoff and time spent in a retry. It is
+measured from the current operation's first recorded failure. For uploads
+already in backoff at rollout, the latest recorded failure supplies the
+starting time.
+
+The alert includes the operation and latest error code. Check apid logs for
+`object storage multipart operation deferred` or
+`object storage multipart completion deferred` and compare their error codes
+and retry intervals. For `configuration`, check the backend registration and
+provider configuration. For `cleanup_pending`, check whether outstanding
+part transfers are still draining. The recorded
+`faas_object_storage_multipart_recovery:backend_oldest_failure_seconds`
+metric includes the same operation and error code.
+
+Use an enrolled operator session to inspect the backend named in the alert.
+The queue shows the Gregale upload ID, operation, first failure, next attempt,
+and current upload lease. Use `--offset` with the returned `next_offset`
+to see another page.
+
+```sh
+gregalectl object-storage multipart-recovery --backend "$BACKEND_ID"
+```
+
+After fixing a configuration or temporary provider failure, use the
+operation and exact retry time from that output to advance one retry. Refresh
+operator MFA step-up before making the change.
+
+```sh
+gregalectl object-storage retry-multipart --upload-id "$UPLOAD_ID" \
+  --operation "$OPERATION" --expected-retry-at "$RETRY_AT" \
+  --reason provider_config_repaired --yes
+```
+
+The worker takes the upload through its normal lease and settlement checks.
+A changed retry schedule, an active upload lease, or outstanding part
+transfers prevent the change. The successful schedule change records the
+operator and reason in the audit log.
+
+When a native S3 backend answers multipart recovery with `SlowDown`, the
+queue shows `cooldown_until` and `cooldown_reason=provider_throttled`.
+The recovery worker uses a 30-second cooldown when the response supplies no
+usable retry interval and caps provider intervals at two minutes. The
+deadline is shared across replicas. Advancing an individual upload's retry
+time leaves the backend deadline in force. Once it expires, one worker can
+claim the shared slot and try again.
 
 ## Symptom
 
@@ -193,6 +281,20 @@ Severity: warn, except `FaasComputeObjectGatewayUnavailable`, which pages.
    connector reported `inactive (dead)` with an unmet condition has no token
    at `/etc/faas/secrets/cloudflared/s3-tunnel-token`.
 
+### Bucket placement headroom
+
+Run `gregalectl object-storage headroom --db-env /etc/faas/sealed.env --json`
+on the control plane using the same registry and DB connection as
+`object-storage reconcile`. It reads the catalog and shows the configured limit,
+used slots and remaining slots for each backend that receives new buckets.
+A null limit means the registry has no cap. Compare the configured limit with
+the provider quota before adding capacity. The provider can include buckets
+outside Gregale's catalog. See [the restore and reconciliation runbook](ObjectStorageRestoreReconcile.md)
+if the counts disagree.
+
+For a provider loss or accidental deletion exercise, see the
+[object backup and recovery pilot](S3BucketRecovery.md).
+
 ## Recover
 
 0. Provider refusal: fix the account (credentials, billing link, project),
@@ -262,3 +364,54 @@ Severity: warn, except `FaasComputeObjectGatewayUnavailable`, which pages.
    not need that: its capacity still bounds admitted writes, and only its
    bill lags by up to a day. Leave the switch `on` while you find the writer,
    and step back to `shadow` at a quiet hour only for widespread drift.
+
+
+## Enroll a backend for guarded dashboard multipart uploads
+
+Apply the fixed multipart conditions migration and upgrade the management API
+and recovery workers. Before enabling `conditional_multipart` in a backend
+entry of the object-storage registry, run the provider checks against an
+isolated account for that backend. The qualification fixture creates and
+cleans up disposable buckets.
+
+```sh
+FAAS_OBJECT_STORAGE_LIVE_TEST=1 \
+FAAS_OBJECT_STORAGE_CONFIG=/path/to/qualification-object-storage.json \
+go test ./pkg/objectstorage \
+  -run '^TestLiveProviderQualification$/^conditional_writes$/^multipart_completion$' -count=1 -v
+```
+
+Check that the multipart subtest ran and passed. It verifies that existing data
+survives create collisions and stale replacements, and that an absent key and
+a matching ETag accept their respective guarded writes. Enroll the backend
+only after those checks pass. Verify that its buckets report
+`conditional_multipart: true` in the management bucket catalog.
+
+## Workload credentials failing
+
+`FaasWorkloadObjectCredentialsFailing` fires when apid could not answer more
+than 5% of the `POST /v1/workload/object-storage/credentials` requests it
+should have answered, for 10 minutes (ADR-20261210085843 amendment 1). The
+ratio is `unavailable` over `issued` plus `unavailable`. These requests serve keyless bucket bindings and
+`uses:` grants. An app keeps its current 30-minute credential, so nothing
+breaks right away, but apps lose bucket access as their credentials expire.
+
+Check:
+
+- `sum by (grant, result) (rate(apid_workload_object_credentials_total[10m]))`.
+  `unavailable` with grant `none` means apid could not read the store to
+  check the calling instance (those requests answer 503
+  `workload_caller_unavailable`); with grant `keyless` or `uses` it means
+  apid could not store or seal the credential.
+- apid logs for `workload` and `object storage` errors, and Postgres health.
+  Issuing writes an `object_storage_workload_credentials` row.
+- `canceled` is a client that gave up within 5 seconds; a hung store shows
+  as `unavailable` once guest-init's 10-second wait runs past 5 seconds.
+- `not_granted`, `bucket_required`, `bucket_not_found`, `limit` (which with
+  grant `none` is the account's API request budget), `caller_refused` and
+  `canceled` are customer state or callers going away.
+  They are left out of the alert. A sudden jump in them after a release
+  points at a binding, manifest or token regression rather than at storage.
+
+Recover: fix the store or object-storage outage. Apps fetch a new credential
+on their next refresh; nothing needs restarting.

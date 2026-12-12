@@ -511,6 +511,15 @@ func applyProjectImage(manifest *state.AppManifest, w reposcan.Workload) {
 	// Compose secrets become files for built and prebuilt images alike
 	// (ADR-20261023090000).
 	manifest.ProjectSecretFiles = api.CloneSecretFiles(w.SecretFiles)
+	// Compose configs are baked into the app layer for built and prebuilt
+	// images alike (ADR-20261206120000).
+	manifest.ProjectConfigFiles = api.CloneConfigFiles(w.ConfigFiles)
+	// The guest applies the Compose hostname and extra_hosts at boot
+	// (ADR-20261208090000).
+	manifest.ProjectHostname = w.Hostname
+	manifest.ProjectExtraHosts = api.CloneHostEntries(w.ExtraHosts)
+	// And sets the Compose ulimits on the app process (ADR-20261208170000).
+	manifest.ProjectUlimits = api.CloneUlimits(w.Ulimits)
 	// A Compose service run to completion is this app's release command
 	// (ADR-20261102192943); every deploy path reads it from here.
 	manifest.ProjectReleaseCommand, manifest.ProjectReleaseCommandShell = composeReleaseCommand(w)

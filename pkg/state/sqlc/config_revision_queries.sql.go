@@ -20,11 +20,11 @@ WITH scoped AS (
       AND d.created_at <= $3::timestamptz
 ), rows AS (
     SELECT t.count::bigint AS weight, t.status,
-        (t.received_at >= date_trunc('minute', $4::timestamptz) AND (
+        (t.received_at >= date_trunc('minute', $3::timestamptz) AND (
             NULLIF(t.instance_id, '') IS NULL
-            OR (i.id IS NOT NULL AND (i.started_at IS NULL OR i.started_at >= $4::timestamptz)))) AS fresh,
-        (t.received_at >= $5::timestamptz
-            AND t.received_at < date_trunc('minute', $3::timestamptz)) AS old
+            OR (i.id IS NOT NULL AND (i.started_at IS NULL OR i.started_at >= $3::timestamptz)))) AS fresh,
+        (t.received_at >= $4::timestamptz
+            AND t.received_at < date_trunc('minute', $5::timestamptz)) AS old
     FROM request_telemetry t
     LEFT JOIN instances i ON i.id = CASE WHEN t.instance_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
         THEN t.instance_id::uuid END
@@ -37,7 +37,7 @@ WITH scoped AS (
            -- only the default scope's guard counts it.
            OR (t.deployment_id = '00000000-0000-0000-0000-000000000000'::uuid
                AND NOT t.platform_refusal AND $2::text = 'default'))
-      AND t.received_at >= $5::timestamptz AND t.received_at < $6::timestamptz
+      AND t.received_at >= $4::timestamptz AND t.received_at < $6::timestamptz
 )
 SELECT
     COALESCE(SUM(weight) FILTER (WHERE fresh), 0)::bigint AS new_requests,
@@ -50,9 +50,9 @@ FROM rows
 type AppConfigGuardTelemetryParams struct {
 	AppID        pgtype.UUID
 	Scope        string
-	OpenedAt     pgtype.Timestamptz
 	ChangedAt    pgtype.Timestamptz
 	BaselineFrom pgtype.Timestamptz
+	OpenedAt     pgtype.Timestamptz
 	Until        pgtype.Timestamptz
 }
 
@@ -68,18 +68,21 @@ type AppConfigGuardTelemetryRow struct {
 // (those carry no deployment; see the WHERE clause).
 // Old config: requests in the baseline window before the guard opened.
 // Telemetry is minute-bucketed, so instance start time attributes the change
-// minute. Only deployments that existed when the guard opened count: a
-// release deployed during the guard is judged by its own rollout, not
-// blamed on the config. Uses request_telemetry_app_dep_received_idx.
+// minute. Only deployments that existed at the latest change count: a
+// release deployed after it is judged by its own rollout, not blamed on the
+// config. One deployed between an earlier write and a later one that joined
+// the guard serves the new config, so it counts (prod hunt r85: the guard
+// skipped it, closed clean, and the first-wake rollback reverted the code
+// instead). Uses request_telemetry_app_dep_received_idx.
 // A default-scope value overlays every environment, so its guard also judges
 // the project production lane (ADR-1451 amendment 1).
 func (q *Queries) AppConfigGuardTelemetry(ctx context.Context, db DBTX, arg AppConfigGuardTelemetryParams) (AppConfigGuardTelemetryRow, error) {
 	row := db.QueryRow(ctx, appConfigGuardTelemetry,
 		arg.AppID,
 		arg.Scope,
-		arg.OpenedAt,
 		arg.ChangedAt,
 		arg.BaselineFrom,
+		arg.OpenedAt,
 		arg.Until,
 	)
 	var i AppConfigGuardTelemetryRow
@@ -474,6 +477,71 @@ func (q *Queries) ListAppConfigRevisions(ctx context.Context, db DBTX, arg ListA
 	return items, nil
 }
 
+const listAppSecretVersions = `-- name: ListAppSecretVersions :many
+SELECT id, scope, key, ciphertext, coalesce(kid,'')::text AS kid, coalesce(value_hash,'')::text AS value_hash,
+       secret_class, replaced_by, replaced_at
+  FROM app_secret_versions
+ WHERE account_id=$1::uuid AND app_id=$2::uuid
+   AND scope=$3::text AND key=$4::text
+   AND replaced_at > clock_timestamp() - interval '30 days'
+ ORDER BY id DESC
+`
+
+type ListAppSecretVersionsParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	Key       string
+}
+
+type ListAppSecretVersionsRow struct {
+	ID          int64
+	Scope       string
+	Key         string
+	Ciphertext  []byte
+	Kid         string
+	ValueHash   string
+	SecretClass string
+	ReplacedBy  string
+	ReplacedAt  pgtype.Timestamptz
+}
+
+// Retained previous sealed values of one key, newest first.
+func (q *Queries) ListAppSecretVersions(ctx context.Context, db DBTX, arg ListAppSecretVersionsParams) ([]ListAppSecretVersionsRow, error) {
+	rows, err := db.Query(ctx, listAppSecretVersions,
+		arg.AccountID,
+		arg.AppID,
+		arg.Scope,
+		arg.Key,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAppSecretVersionsRow{}
+	for rows.Next() {
+		var i ListAppSecretVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.Key,
+			&i.Ciphertext,
+			&i.Kid,
+			&i.ValueHash,
+			&i.SecretClass,
+			&i.ReplacedBy,
+			&i.ReplacedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWatchingAppConfigGuards = `-- name: ListWatchingAppConfigGuards :many
 SELECT id, account_id, app_id, scope, base_revision, head_revision, status, restorable, opened_at, last_change_at, window_ends_at, closed_at, decision FROM app_config_guards WHERE status = 'watching'
 AND ($1::timestamptz IS NULL
@@ -651,6 +719,65 @@ func (q *Queries) PruneAppConfigRevisions(ctx context.Context, db DBTX, arg Prun
 	return err
 }
 
+const purgeAppSecretVersions = `-- name: PurgeAppSecretVersions :execrows
+DELETE FROM app_secret_versions
+ WHERE account_id=$1::uuid AND app_id=$2::uuid
+   AND scope=$3::text AND key=$4::text
+`
+
+type PurgeAppSecretVersionsParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	Key       string
+}
+
+func (q *Queries) PurgeAppSecretVersions(ctx context.Context, db DBTX, arg PurgeAppSecretVersionsParams) (int64, error) {
+	result, err := db.Exec(ctx, purgeAppSecretVersions,
+		arg.AccountID,
+		arg.AppID,
+		arg.Scope,
+		arg.Key,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const purgeEnvironmentAppSecretVersions = `-- name: PurgeEnvironmentAppSecretVersions :exec
+DELETE FROM app_secret_versions v USING apps a
+ WHERE v.app_id = a.id AND a.project_id = $1::uuid
+   AND v.scope = $2::text
+`
+
+type PurgeEnvironmentAppSecretVersionsParams struct {
+	ProjectID   pgtype.UUID
+	Environment string
+}
+
+// An environment's teardown takes its apps' retained sealed values with it
+// (ADR-20261128195037 §2.5): removal must not keep leaked values.
+func (q *Queries) PurgeEnvironmentAppSecretVersions(ctx context.Context, db DBTX, arg PurgeEnvironmentAppSecretVersionsParams) error {
+	_, err := db.Exec(ctx, purgeEnvironmentAppSecretVersions, arg.ProjectID, arg.Environment)
+	return err
+}
+
+const purgeProjectEnvironmentSecretVersions = `-- name: PurgeProjectEnvironmentSecretVersions :exec
+DELETE FROM project_environment_secret_versions
+ WHERE project_id = $1::uuid AND environment_slug = $2::text
+`
+
+type PurgeProjectEnvironmentSecretVersionsParams struct {
+	ProjectID   pgtype.UUID
+	Environment string
+}
+
+func (q *Queries) PurgeProjectEnvironmentSecretVersions(ctx context.Context, db DBTX, arg PurgeProjectEnvironmentSecretVersionsParams) error {
+	_, err := db.Exec(ctx, purgeProjectEnvironmentSecretVersions, arg.ProjectID, arg.Environment)
+	return err
+}
+
 const readAppConfigSecretFingerprints = `-- name: ReadAppConfigSecretFingerprints :many
 SELECT key, COALESCE(secret_version, 0)::bigint AS secret_version, COALESCE(value_hash, '')::text AS value_hash
 FROM app_secrets
@@ -757,37 +884,41 @@ func (q *Queries) RecordAppConfigGuardChange(ctx context.Context, db DBTX, arg R
 }
 
 const restoreAppConfigSecret = `-- name: RestoreAppConfigSecret :execrows
-UPDATE app_secrets SET ciphertext=$1::bytea, kid=$2::text,
-value_hash=nullif($3::text, ''), secret_class=$4::text,
-updated_at=clock_timestamp(), secret_version=coalesce(secret_version,0)+1,
-delivery_version=delivery_version+1, delivery_status='pending',
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_class, secret_version)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::text,
+        $5::bytea, $6::text, nullif($7::text, ''), $8::text, 1)
+ON CONFLICT (app_id, scope, key) DO UPDATE SET ciphertext=excluded.ciphertext, kid=excluded.kid,
+value_hash=excluded.value_hash, secret_class=excluded.secret_class,
+updated_at=clock_timestamp(), secret_version=coalesce(app_secrets.secret_version,0)+1,
+delivery_version=app_secrets.delivery_version+1, delivery_status='pending',
 last_delivery_attempt_at=NULL, last_delivery_error_code=NULL
-WHERE account_id=$5::uuid AND app_id=$6::uuid
-AND scope=$7::text AND key=$8::text
-AND managed_postgres_binding_id IS NULL AND managed_object_storage_credential_id IS NULL
+WHERE app_secrets.account_id=excluded.account_id
+AND app_secrets.managed_postgres_binding_id IS NULL AND app_secrets.managed_object_storage_credential_id IS NULL
 `
 
 type RestoreAppConfigSecretParams struct {
-	Ciphertext  []byte
-	Kid         string
-	ValueHash   string
-	SecretClass string
 	AccountID   pgtype.UUID
 	AppID       pgtype.UUID
 	Scope       string
 	Key         string
+	Ciphertext  []byte
+	Kid         string
+	ValueHash   string
+	SecretClass string
 }
 
+// Restores a retained sealed value, re-creating a key that was removed since
+// (ADR-20261128195037 §2). A platform-managed row is never overwritten.
 func (q *Queries) RestoreAppConfigSecret(ctx context.Context, db DBTX, arg RestoreAppConfigSecretParams) (int64, error) {
 	result, err := db.Exec(ctx, restoreAppConfigSecret,
-		arg.Ciphertext,
-		arg.Kid,
-		arg.ValueHash,
-		arg.SecretClass,
 		arg.AccountID,
 		arg.AppID,
 		arg.Scope,
 		arg.Key,
+		arg.Ciphertext,
+		arg.Kid,
+		arg.ValueHash,
+		arg.SecretClass,
 	)
 	if err != nil {
 		return 0, err
@@ -858,4 +989,30 @@ ON CONFLICT(app_id) DO UPDATE SET changed_at=greatest(app_runtime_config_changes
 func (q *Queries) StampConfigRestoreRuntimeChange(ctx context.Context, db DBTX, appID pgtype.UUID) error {
 	_, err := db.Exec(ctx, stampConfigRestoreRuntimeChange, appID)
 	return err
+}
+
+const sweepAppSecretVersions = `-- name: SweepAppSecretVersions :execrows
+DELETE FROM app_secret_versions WHERE id IN (
+  SELECT id FROM app_secret_versions WHERE replaced_at < $1::timestamptz LIMIT 1000)
+`
+
+func (q *Queries) SweepAppSecretVersions(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
+	result, err := db.Exec(ctx, sweepAppSecretVersions, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sweepProjectEnvironmentSecretVersions = `-- name: SweepProjectEnvironmentSecretVersions :execrows
+DELETE FROM project_environment_secret_versions WHERE id IN (
+  SELECT id FROM project_environment_secret_versions WHERE replaced_at < $1::timestamptz LIMIT 1000)
+`
+
+func (q *Queries) SweepProjectEnvironmentSecretVersions(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
+	result, err := db.Exec(ctx, sweepProjectEnvironmentSecretVersions, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

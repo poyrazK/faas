@@ -40,7 +40,9 @@ func (s *server) firingRulesOnChannel(r *http.Request, acct state.Account, chann
 	}
 	var firing []string
 	for _, rule := range rules {
-		if !rule.Enabled || rule.State != state.AlertStateFiring {
+		// Anomaly rules check for open episodes and pending resolves under
+		// the same state-store lock as the rotation.
+		if !rule.Enabled || rule.State != state.AlertStateFiring || api.IsAnomalyAlertComparison(string(rule.Comparison)) {
 			continue
 		}
 		chans, err := bindings.ListAlertRuleChannels(r.Context(), rule.ID)

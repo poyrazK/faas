@@ -34,7 +34,10 @@ type Metrics struct {
 	// (ADR-20261027090016 amendment 3).
 	deadlineCredit prometheus.Counter
 	// Persistent session pauses and resumes (ADR-20261122132055, Metrics).
-	sandboxPause       prometheus.Histogram
+	sandboxPause prometheus.Histogram
+	// sandboxDeltaDepth is each pause capture's place in its memory delta
+	// chain, 0 for a whole image (memory delta amendment).
+	sandboxDeltaDepth  prometheus.Histogram
 	sandboxResume      *prometheus.HistogramVec
 	sandboxResumedCold *prometheus.CounterVec
 	// Workspace volume backups taken while sessions run
@@ -43,7 +46,18 @@ type Metrics struct {
 	volumeBackupBytes   prometheus.Histogram
 	// Forks (ADR-20261122132055 §3, Metrics).
 	forkSeconds *prometheus.HistogramVec
-	forks       *prometheus.CounterVec
+	// sandboxStart is a fresh sandbox session's start, by stage, source and
+	// boot method (ADR-20261128180407 amendment 1).
+	sandboxStart *prometheus.HistogramVec
+	forks        *prometheus.CounterVec
+	// browserChallenges counts CAPTCHAs a person was asked to solve, by
+	// provider (ADR-20261202083459 §3).
+	browserChallenges *prometheus.CounterVec
+	// desktopHelp counts desktop help requests a person was asked about,
+	// by reason (ADR-20261124075005 amendment 27 §1).
+	desktopHelp *prometheus.CounterVec
+	// Checkpoints (ADR-20261209094558).
+	checkpoints *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -166,6 +180,11 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Help:    "Time vmmd took to capture a persistent sandbox session and end its VM (ADR-20261122132055 §2).",
 			Buckets: []float64{.25, .5, 1, 2, 5, 10, 30, 60, 120},
 		}),
+		sandboxDeltaDepth: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "sandbox_capture_delta_depth",
+			Help:    "Place of each persistent sandbox pause capture in its memory delta chain, 0 for a whole image (ADR-20261122132055 memory delta amendment).",
+			Buckets: []float64{0, 1, 2, 3, 4, 5, 6, 7, 8},
+		}),
 		sandboxResume: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "sandbox_session_resume_seconds",
 			Help:    "Time from a paused sandbox session's claim to its VM up, by source: node (its capture on its own node), remote (another node) or cold (no capture restored).",
@@ -195,11 +214,31 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Name: "sandbox_forks_total",
 		Help: "Sandbox fork starts by outcome: node (restored on its capture's node), remote (from the shared store), cold (cold-booted), refused_node (refused on the capture's node, waits for the upload) or orphaned (its source ended before the capture) (ADR-20261122132055 §3).",
 	}, []string{"outcome"})
+	m.sandboxStart = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "sandbox_session_start_seconds",
+		Help:    "Time a fresh sandbox session spent in one start stage (queue: create to claim; place: claim to placement; relay: placement to booted less vmm; vmm: vmmd's prepare and boot; total: create to ready), by source (preset, base, image, template, browser, fork, checkpoint) and method (restore, cold).",
+		Buckets: []float64{.05, .1, .25, .35, .5, .75, 1, 1.5, 2, 3, 5, 10, 30, 60, 120},
+	}, []string{"stage", "source", "method"})
+	m.browserChallenges = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_browser_challenges_total",
+		Help: "CAPTCHAs sandbox browser sessions reached that a person was asked to solve, by provider (at most one per session per notify interval). ADR-20261202083459.",
+	}, []string{"provider"})
+	m.desktopHelp = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_desktop_help_requests_total",
+		Help: "Help requests sandbox desktop agents made that a person was asked about, by reason (at most one per session per notify interval). ADR-20261124075005 amendment 27.",
+	}, []string{"reason"})
 	for _, b := range []string{"1", "2-4", "5+"} {
 		m.forkSeconds.WithLabelValues(b)
 	}
 	for _, o := range []string{forkNode, forkRemote, forkCold, forkRefused, forkOrphaned} {
 		m.forks.WithLabelValues(o)
+	}
+	m.checkpoints = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_checkpoints_total",
+		Help: "Sandbox checkpoints by outcome: captured (vmmd captured the source), refused (vmmd refused for good, e.g. session_env_set) or orphaned (the source ended or the checkpoint timed out) (ADR-20261209094558).",
+	}, []string{"outcome"})
+	for _, o := range []string{checkpointCaptured, checkpointRefusedOutcome, checkpointOrphaned} {
+		m.checkpoints.WithLabelValues(o)
 	}
 	for _, source := range []string{resumeNode, resumeRemote, resumeCold} {
 		m.sandboxResume.WithLabelValues(source)
@@ -209,8 +248,8 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
-		m.sandboxPause, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks} {
+		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.checkpoints} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -337,6 +376,14 @@ func (m *Metrics) sandboxPausedIn(took time.Duration) {
 	m.sandboxPause.Observe(took.Seconds())
 }
 
+// sandboxCaptureDepth records a pause capture's memory delta chain depth.
+func (m *Metrics) sandboxCaptureDepth(depth int) {
+	if m == nil {
+		return
+	}
+	m.sandboxDeltaDepth.Observe(float64(depth))
+}
+
 // volumeBackedUp records one backup of a running session's volume.
 func (m *Metrics) volumeBackedUp(took time.Duration, uploaded int64) {
 	if m == nil {
@@ -359,6 +406,45 @@ func (m *Metrics) sandboxResumed(source, coldReason string, took time.Duration) 
 	}
 }
 
+// Stages of sandbox_session_start_seconds.
+const (
+	sandboxStageQueue = "queue"
+	sandboxStagePlace = "place"
+	sandboxStageRelay = "relay"
+	sandboxStageVMM   = "vmm"
+	sandboxStageTotal = "total"
+)
+
+// sandboxStartTimes are one fresh session's start instants; vmm is the
+// boot time vmmd reported.
+type sandboxStartTimes struct {
+	created, claimed, placed, booted time.Time
+	vmm                              time.Duration
+}
+
+// sandboxStarted records a fresh session's start stages. A stage whose
+// instants are missing or out of order (clock skew between apid's row and
+// this replica) is skipped rather than recorded negative.
+func (m *Metrics) sandboxStarted(source, method string, t sandboxStartTimes) {
+	if m == nil {
+		return
+	}
+	observe := func(stage string, d time.Duration) {
+		if d >= 0 {
+			m.sandboxStart.WithLabelValues(stage, source, method).Observe(d.Seconds())
+		}
+	}
+	if !t.created.IsZero() {
+		observe(sandboxStageQueue, t.claimed.Sub(t.created))
+		observe(sandboxStageTotal, t.booted.Sub(t.created))
+	}
+	if !t.placed.IsZero() {
+		observe(sandboxStagePlace, t.placed.Sub(t.claimed))
+		observe(sandboxStageRelay, max(t.booted.Sub(t.placed)-t.vmm, 0))
+	}
+	observe(sandboxStageVMM, t.vmm)
+}
+
 // sandboxForked records one fork capture serving forks.
 func (m *Metrics) sandboxForked(forks int, took time.Duration) {
 	if m == nil || took < 0 {
@@ -373,6 +459,13 @@ func (m *Metrics) forkOutcome(outcome string, n int) {
 		return
 	}
 	m.forks.WithLabelValues(outcome).Add(float64(n))
+}
+
+func (m *Metrics) checkpointSaved(outcome string, n int) {
+	if m == nil || n <= 0 {
+		return
+	}
+	m.checkpoints.WithLabelValues(outcome).Add(float64(n))
 }
 
 func (m *Metrics) creditGranted(d time.Duration) {

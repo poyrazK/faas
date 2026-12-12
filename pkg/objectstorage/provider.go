@@ -21,6 +21,7 @@ import (
 
 var (
 	ErrWriteRejected       = errors.New("object storage write was rejected")
+	ErrPartWritesClosed    = errors.New("object storage multipart part writes are closed")
 	ErrDeletionRejected    = errors.New("object storage deletion was rejected")
 	ErrPreconditionFailed  = errors.New("object storage precondition failed")
 	ErrConditionalConflict = errors.New("object storage conditional completion requires a new upload")
@@ -64,6 +65,11 @@ type ObjectReadPresigner interface {
 // Successful version reads must return the selected native version header.
 type VersionReadPresigner interface {
 	PresignVersionRead(context.Context, string, string, string, string, bool, int64) (SignedRequest, error)
+}
+
+// ObjectPartReadPresigner signs a completed part of the current or selected native revision.
+type ObjectPartReadPresigner interface {
+	PresignObjectPartRead(context.Context, string, string, string, string, int32, bool, int64) (SignedRequest, error)
 }
 
 type ObjectVersionListRequest struct {
@@ -172,6 +178,7 @@ type TrackedObjectWriter interface {
 
 type UploadResult struct {
 	Checksum           objectchecksum.Digest `json:"-"`
+	ChecksumSHA256     string                `json:"-"`
 	VerifiedProtection string                `json:"-"`
 	Encryption         api.ObjectEncryption  `json:"encryption,omitzero"`
 	ETag               string
@@ -207,6 +214,7 @@ type ObjectVersionInventoryEntry struct {
 	ProviderVersionID string `json:"-"`
 	SizeBytes         int64
 	DeleteMarker      bool
+	IsLatest          *bool
 }
 
 type ObjectVersionsPage struct {
@@ -294,6 +302,19 @@ func CompleteMultipart(ctx context.Context, p Provider, bucket string, r Multipa
 	return completer.CompleteConditionalMultipartUpload(ctx, bucket, r, c)
 }
 
+func MultipartCompletionFailure(code string) error {
+	switch code {
+	case "precondition_failed":
+		return ErrPreconditionFailed
+	case "conditional_conflict":
+		return ErrConditionalConflict
+	case "conditional_not_found":
+		return ErrConditionalNotFound
+	default:
+		return nil
+	}
+}
+
 func MultipartCompletionFailureCode(err error) string {
 	switch {
 	case errors.Is(err, ErrPreconditionFailed):
@@ -366,10 +387,20 @@ type CopySourceSnapshot struct {
 	// A non-null native version is immutable. It remains private and binds
 	// both metadata admission and the provider copy to the inspected object.
 	ProviderVersionID string `json:"-"`
+	// Owned nodes expose the immutable blob identity only to the copy adapter.
+	OwnedObjectID string `json:"-"`
+	// OwnedPlacement pins both physical bucket generations for a granted
+	// cross-bucket copy. Same-bucket and external copy snapshots leave it empty.
+	OwnedPlacement OwnedCopyPlacement `json:"-"`
 	// GCS metadata can change independently of immutable object data. These
 	// private observations preserve metadata and date predicates during copy.
 	ProviderMetadataVersion string    `json:"-"`
 	LastModified            time.Time `json:"-"`
+}
+
+type OwnedCopyPlacement struct {
+	SourceBucket, SourceGeneration           string
+	DestinationBucket, DestinationGeneration string
 }
 
 // TrackedObjectCopier must issue one copy with a fresh private receipt and the
@@ -424,6 +455,7 @@ type MultipartPartCopyRequest struct {
 	Checksum                         objectchecksum.Policy `json:"-"`
 	SourceKey, Key, ProviderUploadID string
 	SourceProviderVersionID          string `json:"-"`
+	OwnedAttemptID                   string `json:"-"`
 	PartNumber                       int32
 	Range                            *CopySourceRange
 	Conditions                       CopySourceConditions
@@ -472,7 +504,18 @@ type SignRequest api.ObjectSignRequest
 
 func (r SignRequest) Validate(maxBytes int64) error {
 	conditions := ObjectWriteConditions{IfMatch: r.IfMatch, IfNoneMatch: r.IfNoneMatch}
-	if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+	if r.PartNumber != nil || r.PartResumeRange != nil {
+		if !api.ObjectSignRequest(r).ValidSignedPartRead() {
+			return ErrInvalid
+		}
+	} else if r.ChecksumMode != "" || r.VerifyMultipart || r.ResumeRange != nil {
+		if !api.ObjectSignRequest(r).ValidSignedChecksumRead() {
+			return ErrInvalid
+		}
+	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+		return ErrInvalid
+	}
+	if r.ChecksumSHA256 != "" && (r.Method != http.MethodPut || !objectchecksum.ValidPart("SHA256", r.ChecksumSHA256)) {
 		return ErrInvalid
 	}
 	if r.VersionID != "" && (r.Method != http.MethodGet && r.Method != http.MethodHead || r.VersionID == "null" || !state.ValidObjectVersionID(r.VersionID)) {
@@ -544,6 +587,7 @@ type MultipartPartRequest struct {
 	PartNumber       int32
 	SizeBytes        int64
 	ExpiresIn        int64
+	OwnedAttemptID   string `json:"-"`
 }
 
 // MultipartListPartsRequest asks a provider for the parts that have actually
@@ -575,16 +619,17 @@ type CompletedPart struct {
 }
 
 type MultipartCompleteRequest struct {
-	Checksum         objectchecksum.Snapshot     `json:"-"`
-	Encryption       *ResolvedObjectEncryption   `json:"-"`
-	Recovering       bool                        `json:"-"`
-	RecoveryCursor   string                      `json:"-"`
-	BeforeRequest    func(context.Context) error `json:"-"`
-	SessionID        string
-	Key              string
-	ProviderUploadID string
-	SizeBytes        int64
-	Parts            []CompletedPart
+	Checksum                objectchecksum.Snapshot     `json:"-"`
+	Encryption              *ResolvedObjectEncryption   `json:"-"`
+	Recovering              bool                        `json:"-"`
+	RecoveryCursor          string                      `json:"-"`
+	AllowPreFreezeRejection bool                        `json:"-"`
+	BeforeRequest           func(context.Context) error `json:"-"`
+	SessionID               string
+	Key                     string
+	ProviderUploadID        string
+	SizeBytes               int64
+	Parts                   []CompletedPart
 }
 
 type MultipartAbortRequest struct {
@@ -624,6 +669,18 @@ const (
 	ReservedObjectEncryptionMetadataKey = "gregale-encryption-proof"
 )
 
+// IsReservedObjectMetadataKey reports provider-private metadata that cannot
+// be supplied by customers or inherited by a new object.
+func IsReservedObjectMetadataKey(key string) bool {
+	for _, reserved := range []string{ReservedObjectTagsMetadataKey, ReservedMultipartSessionMetadataKey, ReservedUploadReceiptMetadataKey,
+		ReservedObjectProtectionMetadataKey, ReservedObjectEncryptionMetadataKey} {
+		if strings.EqualFold(key, reserved) {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateObjectMetadata applies the portable S3 metadata/tag limits before
 // a provider-specific request is built. Values are intentionally kept to
 // printable UTF-8 strings because they become signed HTTP headers or XML.
@@ -637,7 +694,7 @@ func ValidateObjectMetadata(metadata ObjectMetadata) error {
 		return ErrInvalid
 	}
 	for key, value := range metadata.Metadata {
-		if key == "" || len(key) > maxObjectMetadataKey || len(value) > maxObjectMetadataValue || !utf8.ValidString(key) || !utf8.ValidString(value) || strings.ContainsAny(key, "\r\n") || strings.ContainsAny(value, "\r\n") || strings.EqualFold(key, ReservedObjectTagsMetadataKey) || strings.EqualFold(key, ReservedMultipartSessionMetadataKey) || strings.EqualFold(key, ReservedUploadReceiptMetadataKey) || strings.EqualFold(key, ReservedObjectProtectionMetadataKey) || strings.EqualFold(key, ReservedObjectEncryptionMetadataKey) {
+		if key == "" || len(key) > maxObjectMetadataKey || len(value) > maxObjectMetadataValue || !utf8.ValidString(key) || !utf8.ValidString(value) || strings.ContainsAny(key, "\r\n") || strings.ContainsAny(value, "\r\n") || IsReservedObjectMetadataKey(key) {
 			return ErrInvalid
 		}
 	}
@@ -658,16 +715,27 @@ func ValidateObjectMetadata(metadata ObjectMetadata) error {
 }
 
 type Backend struct {
-	ObjectLock       ObjectLockConfig
-	Encryption       EncryptionConfig
-	AllowedOrigins   []string
-	ID               string
-	Region           string
-	Namespace        string
-	Fingerprint      string
-	Provider         Provider
-	UsageReportsPath string
-	Usage            UsageConfig
+	// ConditionalMultipart enrolls this placement for guarded management uploads.
+	ConditionalMultipart bool
+	// MultipartChecksumSHA256 enrolls a placement after native checksum qualification.
+	MultipartChecksumSHA256 bool
+	// SignedPutChecksumSHA256 enrolls a placement after verifying PUT and receipt recovery.
+	SignedPutChecksumSHA256 bool
+	// VerifiedDownloadSHA256 enrolls a placement for full-object checksummed reads.
+	VerifiedDownloadSHA256 bool
+	// VerifiedMultipartDownloadSHA256 enrolls a placement for composite SHA-256 reads.
+	VerifiedMultipartDownloadSHA256 bool
+	ResumableVerifiedDownloads      bool
+	ObjectLock                      ObjectLockConfig
+	Encryption                      EncryptionConfig
+	AllowedOrigins                  []string
+	ID                              string
+	Region                          string
+	Namespace                       string
+	Fingerprint                     string
+	Provider                        Provider
+	UsageReportsPath                string
+	Usage                           UsageConfig
 	// MaxBuckets is the backend's placement ceiling; 0 is none.
 	MaxBuckets int64
 	// GatewayCredential reports that Provider holds the backend's gateway

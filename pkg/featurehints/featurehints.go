@@ -94,8 +94,13 @@ func isPublic(wl api.PlanWorkload) bool {
 }
 
 // declaredCheck reports a Compose healthcheck that runs a command, as
-// opposed to timing-only overrides (which inherit the image's test) or NONE.
+// opposed to timing-only overrides (which inherit the image's test) or NONE,
+// or an HTTP or gRPC check the scan turned into the deployment's probes (a
+// curl or wget healthcheck becomes one and leaves Test ["NONE"]).
 func declaredCheck(wl api.PlanWorkload) bool {
+	if wl.ReadinessCheck != nil {
+		return true
+	}
 	h := wl.ImageHealthcheck
 	return h != nil && len(h.Test) > 0 && h.Test[0] != "NONE"
 }
@@ -113,7 +118,7 @@ func healthcheck(_ Input, ws []api.PlanWorkload) *api.FeatureHint {
 	return &api.FeatureHint{
 		ID:        IDHealthcheck,
 		Workloads: names(hit),
-		Applied: fmt.Sprintf("%s: the Compose healthcheck runs inside each instance before it takes traffic and while it serves; "+
+		Applied: fmt.Sprintf("%s: the Compose healthcheck checks each instance before it takes traffic and while it serves; "+
 			"it replaces the default %s probe. Nothing to configure.", list(names(hit)), defaultHealthzPath),
 		Change: "Edit healthcheck: in the Compose file.",
 	}
@@ -317,7 +322,7 @@ func managedNoun(kind string) string {
 	case "bucket":
 		return "bucket"
 	case "redis":
-		return "managed Redis cache"
+		return "Redis-compatible cache"
 	default:
 		return "managed PostgreSQL database"
 	}
@@ -478,7 +483,7 @@ func containsFold(items []string, want string) bool {
 func datastoreChange(kind string) string {
 	change := fmt.Sprintf("Point the services at a hosted %s", kind)
 	if hosted, ok := statefuldenylist.Set[kind]; ok {
-		change += " (" + hosted + ")"
+		change += ": " + hosted
 	}
 	return change + ". Gregale will not run it as an app either: apps park to snapshots and keep no data."
 }

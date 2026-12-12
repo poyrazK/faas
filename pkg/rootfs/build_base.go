@@ -51,6 +51,14 @@ type BaseBuildInput struct {
 	// the produced base artifact. Optional for legacy callers and tests;
 	// production imaged supplies the arch-matched guest-init binary.
 	GuestInitPath string
+	// SetuidPaths are absolute guest paths that get their setuid bit back
+	// after the layers are applied. Layer extraction masks every mode to
+	// its permission bits (layer.go), which strips setuid from customer and
+	// platform images alike; only a platform base names paths here, and
+	// each must be a root-owned regular file that only root can write
+	// (applyBaseSetuid). The agent base names /usr/bin/sudo
+	// (ADR-20261027090013 §10).
+	SetuidPaths []string
 }
 
 // BaseBuildResult reports the produced base image.
@@ -138,6 +146,9 @@ func (b *Builder) BuildBase(ctx context.Context, in BaseBuildInput) (BaseBuildRe
 	if err := injectBaseGuestInit(staging, in.GuestInitPath); err != nil {
 		return BaseBuildResult{}, err
 	}
+	if err := applyBaseSetuid(staging, in.SetuidPaths, 0); err != nil {
+		return BaseBuildResult{}, err
+	}
 	if err := ensureBaseMountpoints(staging); err != nil {
 		return BaseBuildResult{}, err
 	}
@@ -174,6 +185,9 @@ func (b *Builder) BuildBaseFromStaging(ctx context.Context, staging string, in B
 		return BaseBuildResult{}, fmt.Errorf("rootfs: BuildBaseFromStaging: stat staging: %w", err)
 	}
 	if err := injectBaseGuestInit(staging, in.GuestInitPath); err != nil {
+		return BaseBuildResult{}, err
+	}
+	if err := applyBaseSetuid(staging, in.SetuidPaths, 0); err != nil {
 		return BaseBuildResult{}, err
 	}
 	if err := ensureBaseMountpoints(staging); err != nil {
@@ -420,8 +434,8 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	if err != nil {
 		return BuildResult{}, err
 	}
-	if _, err := CheckCapForStaging(limits, stats); err != nil {
-		return BuildResult{}, err
+	if sizeMB, err := CheckCapForFullRootfsStaging(limits, stats); err != nil {
+		return BuildResult{}, withLayerBreakdown(err, limits, staging, sizeMB, stats.ContentBytes, true)
 	}
 	// Full-rootfs workloads use the image itself as their writable root.
 	// Give them the same total logical capacity promised by
@@ -436,7 +450,8 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	// the dispatch site can map it via api.SentinelToCode.
 	if maxBytes, ok := api.MaxFullRootfsLayerBytes[in.Plan]; ok && maxBytes > 0 {
 		if stats.ContentBytes > maxBytes {
-			return BuildResult{}, api.ErrAppLayerTooLarge(limits, stats.ContentBytes)
+			sizeMB, _ := CheckCapForFullRootfsStaging(limits, stats)
+			return BuildResult{}, withCeilingBreakdown(api.ErrAppLayerTooLarge(limits, stats.ContentBytes), limits, staging, sizeMB, stats.ContentBytes, maxBytes)
 		}
 	}
 
@@ -454,6 +469,12 @@ func (b *Builder) BuildFullRootfs(ctx context.Context, in BuildFullRootfsInput) 
 	// sees drive0 as root directly; no overlayfs assembly.
 	identity, err := b.publishExt4FullRootfs(ctx, in, staging, sizeMB)
 	if err != nil {
+		if mkfsOutOfSpace(err) {
+			// The estimate admitted an image the filesystem could not
+			// hold; it is still the image's size, not a platform fault.
+			requiredMB := max(sizeMB+1, BlockSizeMB(stats, sizeMB, 0))
+			return BuildResult{}, withLayerBreakdown(api.ErrAppLayerTooLarge(limits, int64(requiredMB)*mib), limits, staging, requiredMB, stats.ContentBytes, true)
+		}
 		return BuildResult{}, err
 	}
 
@@ -724,7 +745,7 @@ func (b *Builder) publishExt4FullRootfs(ctx context.Context, in BuildFullRootfsI
 		if err := os.MkdirAll(filepath.Dir(in.OutImage), 0o755); err != nil {
 			return ArtifactIdentity{}, fmt.Errorf("rootfs: mkdir full-rootfs out dir: %w", err)
 		}
-		if err := b.run.Run(ctx, MkfsCommand(staging, in.OutImage, sizeMB)); err != nil {
+		if err := b.run.Run(ctx, FullRootfsMkfsCommand(staging, in.OutImage, sizeMB)); err != nil {
 			return ArtifactIdentity{}, fmt.Errorf("rootfs: full-rootfs mkfs: %w", err)
 		}
 		return artifactIdentityFromPath(ctx, in.OutImage)
@@ -742,7 +763,7 @@ func (b *Builder) publishExt4FullRootfs(ctx context.Context, in BuildFullRootfsI
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: close full-rootfs tmp ext4: %w", err)
 	}
 	defer func() { _ = os.Remove(tmpPath) }()
-	if err := b.run.Run(ctx, MkfsCommand(staging, tmpPath, sizeMB)); err != nil {
+	if err := b.run.Run(ctx, FullRootfsMkfsCommand(staging, tmpPath, sizeMB)); err != nil {
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: full-rootfs mkfs: %w", err)
 	}
 	// tmpPath was created in the builder-owned temporary directory above;
@@ -812,10 +833,10 @@ func ensureBaseMountpoints(staging string) error {
 // /usr/share/zoneinfo/*. The 10 % slack PaddedSizeMB adds is far too
 // tight for that shape; the previous formula left imaged's
 // base-debian-parent staging ENOSPC-failing inside mkfs.ext4 -d (EX44
-// run 30656504195, 2026-07-31). InspectStaging walks the tree once;
+// run 30656504195, 2026-07-31). inspectBaseStaging walks the tree once;
 // the cost is dwarfed by the mkfs that follows.
 func (b *Builder) buildBaseFromStaging(ctx context.Context, staging string, in BaseBuildInput) (BaseBuildResult, error) {
-	stats, err := InspectStaging(staging)
+	stats, err := inspectBaseStaging(staging)
 	if err != nil {
 		return BaseBuildResult{}, err
 	}

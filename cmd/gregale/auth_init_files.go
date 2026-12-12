@@ -173,7 +173,7 @@ export const config = { matcher: ['/dashboard/:path*'] }
 const nextSignIn = `'use client'
 // Signs people in on the Auth app's hosted pages, which return here with a
 // session (written by gregale auth init).
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { auth, syncSession } from '../../lib/gregale-auth'
 
 const nextKey = 'gregale-auth-next'
@@ -181,20 +181,28 @@ const bounceKey = 'gregale-auth-bounce'
 
 export default function SignInPage() {
   const [signInURL, setSignInURL] = useState«<string | null>»(null)
+  const started = useRef(false)
   useEffect(() => {
+    // Strict Mode runs effects twice in development; a second run would undo
+    // the first one's bounce record.
+    if (started.current) return
+    started.current = true
     const next = new URLSearchParams(location.search).get('next')
     if (next && /^\/(?![\/\\])/.test(next)) sessionStorage.setItem(nextKey, next)
     void (async () => {
-      await auth.sessionFromUrl().catch(() => null)
+      const fresh = await auth.sessionFromUrl().catch(() => null)
       if (await syncSession()) {
-        // A session the server refused moments ago is not sent back again,
-        // so the two pages cannot redirect each other in a loop.
-        if (Date.now() - Number(sessionStorage.getItem(bounceKey)) < 10_000) {
+        // A session the server refused moments ago is not sent back again, so
+        // the two pages cannot redirect each other in a loop. One just
+        // returned by the hosted pages is new and goes through, but only once
+        // in that window: if the server refuses it too, the Sign in link shows.
+        const [at, wasFresh] = (sessionStorage.getItem(bounceKey) ?? '').split(':')
+        if (Date.now() - Number(at) < 10_000 && (!fresh || wasFresh === '1')) {
           sessionStorage.removeItem(bounceKey)
         } else {
           const target = sessionStorage.getItem(nextKey) ?? '/dashboard'
           sessionStorage.removeItem(nextKey)
-          sessionStorage.setItem(bounceKey, String(Date.now()))
+          sessionStorage.setItem(bounceKey, Date.now() + (fresh ? ':1' : ':0'))
           location.replace(target)
           return
         }
@@ -321,7 +329,10 @@ const nodeVerifier = `// Verifies Gregale Auth access tokens (written by gregale
 // Clients send them as "Authorization: Bearer <token>"; claims.sub is the user ID.
 import { AuthError, bearerToken, createVerifier«, type VerifiedClaims» } from '@gregale/auth/server'
 
-export const verifier = createVerifier({ url: process.env.GREGALE_AUTH_URL«!» })
+const authURL = process.env.GREGALE_AUTH_URL
+if (!authURL) throw new Error('GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (node --env-file on Node 20.6+, or import/require "dotenv/config" first in your entry file) or set it in the environment')
+
+export const verifier = createVerifier({ url: authURL })
 
 /**
  * The verified claims of a fetch-style Request. Throws AuthError: status 401
@@ -345,15 +356,18 @@ export async function requireUser(req«: any», res«: any», next«: (err?: unk
 
 const pythonVerifier = `"""Verifies Gregale Auth access tokens (written by gregale auth init).
 
-Clients send them as "Authorization: Bearer <token>"; claims.sub is the user ID.
+Clients send them as "Authorization: Bearer <token>"; claims.subject is the user ID.
 """
 from __future__ import annotations
 
 import os
 
-from faas_sdk.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token
+from gregale.preview.auth import AuthClient, AuthUnavailableError, InvalidTokenError, NoTokenError, bearer_token
 
-auth = AuthClient(os.environ["GREGALE_AUTH_URL"])
+_url = os.environ.get("GREGALE_AUTH_URL")
+if not _url:
+    raise RuntimeError("GREGALE_AUTH_URL is not set: load the env file gregale auth init wrote (python-dotenv's load_dotenv(), or uvicorn --env-file for FastAPI) or set it in the environment")
+auth = AuthClient(_url)
 
 
 class Unauthorized(Exception):

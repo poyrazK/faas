@@ -13,10 +13,11 @@
 # A code whose call sites link only to unpublished docs pages is left out
 # without an entry here.
 
-# Agent runs, sandboxes and their browser sessions (internal).
+# Agent runs, sandboxes and their browser and desktop sessions (internal).
 agent_*
 sandbox_*
 browser_*
+desktop_profile_*
 
 # API monetization, API consumers, tenant surfaces and platform tenants
 # (internal, or preview with unpublished docs).
@@ -71,10 +72,12 @@ support_*
 labels_changed
 slo_*
 
-# The AI gateway and agent runs (preview; docs unpublished). Outbound
-# integration codes are published with the integrations page.
-outbound_ai_*
+# AI access tokens and agent runs (preview; docs unpublished). The AI
+# gateway's codes are published with its page (ADR-20261208115402), and
+# outbound integration codes with the integrations page.
 outbound_access_token_*
+outbound_ai_access_token_*
+# Managed prompts stay preview too.
 outbound_agent_run_*
 
 # Postgres change workers, preview databases and production forks (preview;
@@ -194,3 +197,6 @@ verification_contract_changed
 # Public repository deploys (ADR-20261126164847): behind the public_source_deploys
 # platform flag, unpublished until the owner has tested it on production.
 public_source_fetch_rate_limited
+
+# Private gateway candidate-start reply translated by the customer API.
+cache_preflight_plan_changed

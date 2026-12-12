@@ -43,11 +43,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -74,26 +72,18 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bridgecompletion"
-	"github.com/onebox-faas/faas/pkg/extension"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 	"github.com/onebox-faas/faas/pkg/netns"
-	"github.com/onebox-faas/faas/pkg/safetext"
 )
-
-// invocationMetadataMaxBytes bounds the HTTP method, request URI and header
-// values copied into invocation extension metadata. This runs on every
-// forwarded request, and the values are attacker-influenced, so the cut uses
-// safetext.Truncate: a byte slice would hand downstream consumers invalid
-// UTF-8 whenever a long header carried multi-byte text.
-const invocationMetadataMaxBytes = 1024
 
 // ForwardStreamMaxBodyBytes is the per-request body cap on the
 // streaming path (ADR-047 PR-B + PR-C, PR-D). Mirrors the
 // Hobby/Pro/Scale 100 MB cap in pkg/api.MaxResponseBodyBytes. The
 // pre-PR-D legacy unary path was capped at 25 MiB; PR-D removes
 // that path so this is the only body cap.
-const ForwardStreamMaxBodyBytes = 100 * 1024 * 1024
+const ForwardStreamMaxBodyBytes = forwardstream.HTTPMaxBodyBytes
 
 // ForwardStreamResponseTimeout is the bridge-side response timeout
 // on the streaming path (ADR-047 PR-B + PR-C, PR-D). Mirrors the
@@ -106,41 +96,14 @@ func invocationExtensionMetadata(req *vmmdpb.ForwardHTTPRequestInit) map[string]
 	if req == nil {
 		return nil
 	}
-	metadata := make(map[string]string, 5)
+	headers := make([][2]string, 0, len(req.GetHeaders()))
 	for _, header := range req.GetHeaders() {
-		if header == nil {
-			continue
-		}
-		value := safetext.Truncate(header.GetValue(), invocationMetadataMaxBytes)
-		switch strings.ToLower(header.GetName()) {
-		case "x-faas-invocation-id":
-			if value != "" {
-				metadata["invocation_id"] = value
-			}
-		case "x-faas-invocation-source":
-			if value != "" {
-				metadata["source"] = value
-			}
-		case "traceparent":
-			if value != "" {
-				metadata["traceparent"] = value
-			}
+		if header != nil {
+			headers = append(headers, [2]string{header.GetName(), header.GetValue()})
 		}
 	}
-	if _, ok := metadata["invocation_id"]; !ok {
-		if _, ok := metadata["source"]; !ok {
-			return nil
-		}
-	}
-	method := safetext.Truncate(req.GetMethod(), invocationMetadataMaxBytes)
-	uri := safetext.Truncate(req.GetRequestUri(), invocationMetadataMaxBytes)
-	if method != "" {
-		metadata["method"] = method
-	}
-	if uri != "" {
-		metadata["uri"] = uri
-	}
-	return metadata
+	// The bridge reports forwardd's invocations with the same rules.
+	return instancebridge.InvocationMetadata(req.GetMethod(), req.GetRequestUri(), headers)
 }
 
 // streamBridgeSessionDeadline is the wall-clock ceiling for a
@@ -241,20 +204,7 @@ func (s *Server) ForwardHTTPStream(stream grpc.BidiStreamingServer[vmmdpb.Forwar
 	// absent extension must never add latency to the customer request path,
 	// and with invoke_hook_backoff on, an instance without one gets no events
 	// for a while (ADR-20261025150000).
-	if hooker, ok := s.vmm.(extensionHookVMM); ok && s.invokeHookAllowed(reqInit.GetInstance(), time.Now()) {
-		if metadata := invocationExtensionMetadata(reqInit); len(metadata) > 0 {
-			instance := reqInit.GetInstance()
-			go func() {
-				hookCtx, cancel := context.WithTimeout(context.Background(), extension.DefaultTimeout)
-				defer cancel()
-				err := hooker.TriggerExtensionHook(hookCtx, instance, string(extension.PhaseInvoke), metadata)
-				s.recordInvokeHook(instance, err, time.Now())
-				if err != nil {
-					s.log.Debug("invocation extension hook unavailable", "instance", instance, "err", err)
-				}
-			}()
-		}
-	}
+	s.triggerInvokeHook(reqInit.GetInstance(), func() map[string]string { return invocationExtensionMetadata(reqInit) })
 	// Cap-lift (ADR-047 PR-B + PR-C, PR-D finalization): the
 	// streaming RPC is the only bridge today, so the base
 	// is the streaming cap (100 MiB / 900 s). The legacy
@@ -288,6 +238,7 @@ func (s *Server) ForwardHTTPStream(stream grpc.BidiStreamingServer[vmmdpb.Forwar
 	if err != nil {
 		return err
 	}
+	defer s.consumerTickets.finish(edgeSecretTickets(added))
 	reqInit.Headers = withEdgeSecretHeaders(reqInit.GetHeaders(), added)
 	reqInit.EdgeSecretHeaders = nil
 
@@ -820,6 +771,7 @@ func (s *Server) ForwardRawStream(stream grpc.BidiStreamingServer[vmmdpb.Forward
 	if err != nil {
 		return err
 	}
+	defer s.consumerTickets.finish(edgeSecretTickets(added))
 	if len(added) > 0 {
 		stream = &edgeSecretHeadStream{BidiStreamingServer: stream, add: added}
 	}
@@ -963,314 +915,27 @@ func rawBridgeCommand(ctx context.Context, id bridgeIdentity, instancePID int, b
 	return namespaceOrPublicCommand(ctx, id, instancePID, bridgePath, dialPort)
 }
 
-// rawBridgeBodyLoop copies inbound body_chunks → bridge stdin.
-// The goroutine owns stdinW (closes it on exit — the EOF signal
-// that lets the bridge's stdin read loop return). The byte
-// counter enforces maxBody; past the cap the goroutine stops
-// reading and surfaces ResourceExhausted via the returned
-// channel.
-//
-// The caller's maxRequestBytes is clamped DOWN to
-// api.RawStreamMaxRequestBytes — the vmmd side is authoritative
-// on the cap. A caller that sets max_request_bytes to
-// math.MaxInt64 still gets the 100 MiB ceiling, so the
-// pkg/api/limits.go invariant ("never inline a limit; the table
-// is the source of truth") survives a misconfigured gatewayd-internal.
-//
-// Returns the body-error channel AND a *sync.WaitGroup that
-// signals when the goroutine has actually exited. rawBridgeFinish
-// MUST wait on the WaitGroup (not just probe the channel): a
-// client disconnect mid-response leaves the goroutine blocked
-// in stream.Recv() until the stream context cancels — probing
-// the channel while it is still blocked reads the zero value
-// (nil) and surfaces OK for a truncated response. The
-// combination WaitGroup + stream.Context() makes the disconnect
-// detection deterministic.
-// guestStoppedReadingBody reports a request-body write that failed because the
-// bridge stopped reading: the guest answered without consuming the whole upload
-// (a handler that ignores the body, or a 413 from its own size cap) and the
-// bridge closed its end. That is not a client error, so the body loop ends as
-// if the body were complete and the RPC finishes with the guest's answer; the
-// gateway discards the rest of the client's upload (#7917). Reporting it
-// instead returned InvalidArgument "body stream: io: read/write on closed pipe"
-// after the response was committed, the gateway aborted the stream, and
-// clients saw HTTP/2 INTERNAL_ERROR for uploads of about 512 KiB and up (prod
-// 2026-11-23). The loop never waits for the rest of the upload, so a client
-// that keeps its stream open cannot hold the RPC. A guest that died mid-upload
-// is still reported: the bridge's exit status or the response read fails.
-func guestStoppedReadingBody(err error) bool {
-	return errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed)
+// guestStoppedReadingBody is pkg/forwardstream's, which forwardd shares.
+func guestStoppedReadingBody(err error) bool { return forwardstream.GuestStoppedReadingBody(err) }
+
+// The raw pumps are pkg/forwardstream's, which forwardd shares.
+func rawBridgeBodyLoop(stream forwardstream.RawStream, stdinW io.WriteCloser, maxRequestBytes int64) (chan error, *sync.WaitGroup) {
+	return forwardstream.RawBodyLoop(stream, stdinW, maxRequestBytes)
 }
 
-func rawBridgeBodyLoop(stream grpc.BidiStreamingServer[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse], stdinW io.WriteCloser, maxRequestBytes int64) (chan error, *sync.WaitGroup) {
-	maxBody := api.RawStreamMaxRequestBytes
-	if maxRequestBytes > 0 && maxRequestBytes < maxBody {
-		maxBody = maxRequestBytes
-	}
-	bodyErrCh := make(chan error, 1)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer func() { _ = stdinW.Close() }()
-		var written int64
-		for {
-			f, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				bodyErrCh <- nil
-				return
-			}
-			if err != nil {
-				bodyErrCh <- err
-				return
-			}
-			chunk := f.GetBodyChunk()
-			if len(chunk) == 0 {
-				continue
-			}
-			if written+int64(len(chunk)) > maxBody {
-				bodyErrCh <- status.Errorf(codes.ResourceExhausted,
-					"raw bridge request body exceeded %d bytes", maxBody)
-				return
-			}
-			if _, err := stdinW.Write(chunk); err != nil {
-				bodyErrCh <- err
-				return
-			}
-			written += int64(len(chunk))
-		}
-	}()
-	return bodyErrCh, &wg
-}
-
-// rawBridgeReadHead reads the response head from the bridge's
-// stdout, parses it via parseBridgeOutput, and returns the
-// status + headers + initial body buffer for the caller to ship
-// in the ForwardRawResponseInit frame.
-//
-// On failure the returned error carries an informational
-// message; the caller is responsible for sending the
-// ForwardRawResponseInit frame with Error populated (so PR-2
-// gateway code that reads init.error != ” works) and for
-// draining bodyErrCh + cmd.Wait. Body-goroutine drain is the
-// caller's job because the caller decides whether to attempt
-// the Error-frame send first (the proto's "before the body even
-// started" failure signal).
 func rawBridgeReadHead(r *bufio.Reader, stderr string) (*parsedBridgeResponse, error) {
-	head, err := readUntilBlankLine(r)
-	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "raw bridge head read: %v (stderr=%q)", err, stderr)
-	}
-	// The splitter consumes the blank line and returns the preceding LF.
-	// Restore that separator for the parser; body bytes stay on r unchanged.
-	parsed, err := parseBridgeOutput(append(head, '\n'))
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "raw bridge head parse: %v", err)
-	}
-	return parsed, nil
+	return forwardstream.RawReadHead(r, stderr)
 }
 
-// rawBridgePumpBody streams the guest's response body to the
-// client. The first body buffer (parsed.Body) arrives inside
-// the head read; subsequent bytes are read from the same
-// bufio.Reader (which the bridge is feeding in 8 KiB-friendly
-// chunks). The 8 KiB chunk is hoisted out of the loop so the
-// hot path doesn't allocate per iteration.
-//
-// On any send error the function drains the body goroutine and
-// surfaces Internal — the bidi stream is already half-closed by
-// the guest at that point.
-// rawBridgePumpBody pipes bytes from the bridge's stdout into the
-// gRPC response stream. The rx cap (issue #676 / ADR-080 follow-up,
-// PR-C) is clamped DOWN to ForwardRawStreamMaxResponseBytes — a
-// misconfigured gatewayd-internal cannot grow the cap past the
-// limit. The init frame's existing max_request_bytes field is
-// reused as the rx-cap source for now (a separate
-// max_response_bytes field is a wire change deferred to a follow-up
-// ADR; PR-C ships memory-safety without a wire bump). When the cap
-// fires the function returns ResourceExhausted, which surfaces as a
-// 502 + body="raw bridge response cap exceeded" at the gateway's
-// rawStreamOnceWithEvents (mirrors the inbound cap's behaviour at
-// rawBridgeBodyLoop).
-func rawBridgePumpBody(stream grpc.BidiStreamingServer[vmmdpb.ForwardRawRequest, vmmdpb.ForwardRawResponse], r *bufio.Reader, initialBody []byte, maxResponseBytes int64) error {
-	const respChunkSize = 8 * 1024
-	// Clamp DOWN: callers may ask for less, never more. The default
-	// (maxResponseBytes == 0) is the api.RawStreamMaxResponseBytes
-	// ceiling — a zero init field means "use the platform default",
-	// matching the inbound cap's behaviour at rawBridgeBodyLoop:781-784.
-	maxBody := ForwardRawStreamMaxResponseBytes
-	if maxResponseBytes > 0 && maxResponseBytes < maxBody {
-		maxBody = maxResponseBytes
-	}
-	if len(initialBody) > 0 {
-		// The initial body was already counted in parsed.Body by
-		// rawBridgeReadHead; if it alone exceeds the cap, surface
-		// the cap error immediately so the gateway's
-		// rawStreamOnceWithEvents emits a deterministic 502 rather
-		// than streaming a partial response.
-		if int64(len(initialBody)) > maxBody {
-			return status.Errorf(codes.ResourceExhausted,
-				"raw bridge response cap exceeded: %d > %d", len(initialBody), maxBody)
-		}
-		if err := stream.Send(&vmmdpb.ForwardRawResponse{
-			Frame: &vmmdpb.ForwardRawResponse_BodyChunk{
-				BodyChunk: append([]byte(nil), initialBody...),
-			},
-		}); err != nil {
-			return status.Errorf(codes.Internal, "raw bridge body send: %v", err)
-		}
-	}
-	buf := make([]byte, respChunkSize)
-	var totalRx int64
-	for {
-		n, rerr := r.Read(buf)
-		if n > 0 {
-			totalRx += int64(n)
-			if totalRx > maxBody {
-				return status.Errorf(codes.ResourceExhausted,
-					"raw bridge response cap exceeded: >%d bytes (initial + body)", maxBody)
-			}
-			if err := stream.Send(&vmmdpb.ForwardRawResponse{
-				Frame: &vmmdpb.ForwardRawResponse_BodyChunk{
-					BodyChunk: append([]byte(nil), buf[:n]...),
-				},
-			}); err != nil {
-				return status.Errorf(codes.Internal, "raw bridge body send: %v", err)
-			}
-		}
-		if errors.Is(rerr, io.EOF) {
-			return nil
-		}
-		if rerr != nil {
-			return status.Errorf(codes.Internal, "raw bridge body read: %v", rerr)
-		}
-	}
+func rawBridgePumpBody(stream forwardstream.RawStream, r *bufio.Reader, initialBody []byte, maxResponseBytes int64) error {
+	return forwardstream.RawPumpBody(stream, r, initialBody, maxResponseBytes)
 }
 
-// rawBridgeFinish waits on the bridge process AND the body
-// goroutine, then maps the combined result to a gRPC error.
-//
-// Coordination contract (issue #676 review fix): the body
-// goroutine can be blocked in stream.Recv() when the bridge
-// exits — probing bodyErrCh at that moment reads the zero
-// value (nil) from the buffered channel and the handler
-// returns OK on a truncated response. The fix is to wait on
-// the WaitGroup so the goroutine has actually exited, and
-// fall back to the stream context if the wait would block
-// indefinitely (the goroutine's stream.Recv will unblock when
-// the client disconnects, but only after the gRPC server
-// processes the RST_STREAM — for a hung gateway we cap the
-// wait at stream.Context().Done() and derive the body error
-// from the context cancellation).
-//
-// cmd.Wait is load-bearing — without it the child becomes a
-// zombie and the captured stderr is unavailable when the
-// bridge crashes. ResourceExhausted from the body-loop's
-// cap-enforcement branch is the customer-facing signal; any
-// other body error is Internal. A clean EOF on both sides
-// returns nil.
 func rawBridgeFinish(run bridgeWaiter, bodyErrCh <-chan error, bodyWG *sync.WaitGroup, streamCtx context.Context, stderr func() string) error {
-	waitErr := run.Wait()
-	if instanceStopped(streamCtx) {
-		// vmmd tore the instance down and the session context killed the
-		// bridge; the gateway closes the client connection on Unavailable.
-		return status.Error(codes.Unavailable, "raw bridge: instance stopped")
-	}
-
-	// Wait for the body goroutine to actually exit. If it
-	// doesn't exit within the stream-context deadline, the
-	// client disconnect path is the cause — surface the
-	// context error so the gateway sees Canceled instead of
-	// OK on a truncated response.
-	var bodyErr error
-	doneCh := make(chan struct{})
-	go func() { bodyWG.Wait(); close(doneCh) }()
-	select {
-	case <-doneCh:
-		// Goroutine exited; drain the buffered error if any.
-		select {
-		case bodyErr = <-bodyErrCh:
-		default:
-		}
-	case <-streamCtx.Done():
-		if instanceStopped(streamCtx) {
-			return status.Error(codes.Unavailable, "raw bridge: instance stopped")
-		}
-		// Client disconnected (or stream context cancelled
-		// for any other reason). Surface as Canceled so the
-		// gateway knows the response was truncated. The
-		// goroutine will exit when stream.Recv() unblocks
-		// from the context cancellation — but we don't wait
-		// for it; the handler is returning now and the
-		// goroutine will be cleaned up by the gRPC server's
-		// stream teardown.
-		bodyErr = status.Errorf(codes.Canceled, "raw bridge body: client disconnected before request body complete: %v", streamCtx.Err())
-	}
-
-	if bodyErr != nil {
-		if st, ok := status.FromError(bodyErr); ok && st.Code() == codes.ResourceExhausted {
-			return bodyErr
-		}
-		if st, ok := status.FromError(bodyErr); ok && st.Code() == codes.Canceled {
-			return bodyErr
-		}
-		// Bridge crash (non-zero exit, or a failed session end) —
-		// surface stderr so the gateway can log the bridge's last words.
-		if bridgeFailed(waitErr) || bridgeFailed(bodyErr) {
-			return status.Errorf(codes.Internal, "raw bridge body: %v wait=%v (stderr=%q)", bodyErr, waitErr, stderr())
-		}
-	}
-	if bridgeFailed(waitErr) {
-		return status.Errorf(codes.Internal, "raw bridge exited: %v (stderr=%q)", waitErr, stderr())
-	}
-	return nil
+	return forwardstream.RawFinish(run, bodyErrCh, bodyWG, streamCtx, stderr, instanceStopped)
 }
 
-// readUntilBlankLine reads from r until it sees the HTTP/1.1
-// head terminator ("\n\n") or EOF. Returns the head bytes WITH
-// each line's trailing "\n" intact (parseBridgeOutput's
-// contract — see the legacy ForwardHTTPStream head-read at
-// line 294-313) and the terminator line itself dropped. The
-// body bytes that arrived inside the same read as the head
-// remain on the bufio.Reader for the body loop below.
-//
-// Mirrors the legacy pattern: line-by-line ReadString('\n')
-// + a 64 KiB cap. The cap is the load-bearing piece: a
-// malicious or buggy guest that never sends the terminator
-// must not OOM the server. In practice HTTP/1.1 heads are
-// <8 KiB; 64 KiB is the same budget ForwardHTTPStream uses.
-//
-// Returns the partial bytes + io.EOF when the bridge closes the
-// stream mid-head — the caller decides whether the partial
-// bytes are a valid head (they almost never are) and surfaces
-// a Unavailable to the gateway.
-func readUntilBlankLine(r *bufio.Reader) ([]byte, error) {
-	const headCap = 64 * 1024
-	var out []byte
-	for {
-		// ReadSlice returns at most a buffer's worth, so one endless line
-		// is refused at the cap instead of being read whole first.
-		lineStart := len(out) == 0 || out[len(out)-1] == '\n'
-		frag, err := r.ReadSlice('\n')
-		if lineStart && len(frag) == 1 && frag[0] == '\n' {
-			// terminator line — return everything before it.
-			return out, nil
-		}
-		if len(out)+len(frag) > headCap {
-			return nil, fmt.Errorf("bridge head exceeds %d bytes", headCap)
-		}
-		out = append(out, frag...)
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		if errors.Is(err, io.EOF) {
-			return out, io.EOF
-		}
-		if err != nil {
-			return out, err
-		}
-	}
-}
+func readUntilBlankLine(r *bufio.Reader) ([]byte, error) { return forwardstream.ReadUntilBlankLine(r) }
 
 // buildStreamingBridgeScript (issue #471 PR-B + PR-C / ADR-047)
 // is the streaming-only bridge script. Differences from the
@@ -1397,65 +1062,8 @@ func responseIsChunked(headers []*vmmdpb.Header) bool {
 	return false
 }
 
-// parseBridgeOutput splits "<status>\n<header lines>\n\n<body bytes>"
-// back into proto types. The script prints bytes verbatim for the body,
-// so binary payloads (image/jpeg, etc.) survive. The return shape
-// mirrors the proto envelope minus the wire-only types removed in
-// PR-D (the legacy unary ForwardHTTPRequest/ForwardHTTPResponse
-// envelopes were torn out — the streaming RPC surfaces the headers
-// via ForwardHTTPResponseInit instead).
 func parseBridgeOutput(raw []byte) (*parsedBridgeResponse, error) {
-	// Split on the first \n\n that marks end-of-headers.
-	sep := []byte("\n\n")
-	idx := bytes.Index(raw, sep)
-	if idx < 0 {
-		return nil, fmt.Errorf("bridge: malformed output (no header terminator)")
-	}
-	head, body := raw[:idx], raw[idx+len(sep):]
-
-	lines := bytes.Split(head, []byte("\n"))
-	if len(lines) == 0 {
-		return nil, fmt.Errorf("bridge: empty status line")
-	}
-	statusLine := strings.TrimSpace(string(lines[0]))
-	// "HTTP/1.1 200 OK" — take the middle token.
-	parts := strings.SplitN(statusLine, " ", 3)
-	if len(parts) < 2 {
-		return nil, fmt.Errorf("bridge: bad status line %q", statusLine)
-	}
-	code, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return nil, fmt.Errorf("bridge: bad status code %q", parts[1])
-	}
-	// Bound check before the int32 cast: a guest app emitting a
-	// synthetic status line with a multi-digit code (e.g.
-	// "HTTP/1.1 9999") would otherwise wrap to negative in proto's
-	// int32 and look like an Unavailable at the gateway.
-	if code < 100 || code > 599 {
-		return nil, fmt.Errorf("bridge: out-of-range status code %d", code)
-	}
-
-	resp := &parsedBridgeResponse{
-		Status: int32(code), //nolint:gosec // Bounded above to a valid HTTP status range.
-		Body:   body,
-	}
-	for _, h := range lines[1:] {
-		h := string(h)
-		if h == "" {
-			continue
-		}
-		colon := strings.IndexByte(h, ':')
-		if colon < 0 {
-			continue
-		}
-		name := strings.TrimSpace(h[:colon])
-		value := strings.TrimSpace(h[colon+1:])
-		if name == "" {
-			continue
-		}
-		resp.Headers = append(resp.Headers, &vmmdpb.Header{Name: name, Value: value})
-	}
-	return resp, nil
+	return forwardstream.ParseBridgeOutput(raw)
 }
 
 // shellQuote wraps s in single quotes and escapes any embedded single
@@ -1476,11 +1084,7 @@ func shellQuote(s string) string {
 // its own ForwardHTTPResponseInit frame without holding a
 // removed proto type. Tests reach the value via
 // ParseBridgeOutputForTest.
-type parsedBridgeResponse struct {
-	Status  int32
-	Headers []*vmmdpb.Header
-	Body    []byte
-}
+type parsedBridgeResponse = forwardstream.ParsedResponse
 
 // ParseBridgeOutputForTest exposes the package's response parser so
 // unit tests can drive the pure piece without standing up the full
@@ -1804,42 +1408,8 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 		}
 	}
 
-	// 6. Body goroutine: stream gRPC body_chunks → H2C request
-	// body. Mirrors the v1 body goroutine (forward.go:257-288).
-	bodyErrCh := make(chan error, 1)
-	go func() {
-		var written int64
-		defer func() { _ = bodyPw.Close() }()
-		for {
-			f, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				bodyErrCh <- nil
-				return
-			}
-			if err != nil {
-				bodyErrCh <- err
-				return
-			}
-			chunk := f.GetBodyChunk()
-			if len(chunk) == 0 {
-				continue
-			}
-			written += int64(len(chunk))
-			if written > maxBody {
-				bodyErrCh <- status.Errorf(codes.InvalidArgument,
-					"streaming body exceeds %d bytes", maxBody)
-				return
-			}
-			if _, err := bodyPw.Write(chunk); err != nil {
-				if guestStoppedReadingBody(err) {
-					bodyErrCh <- nil
-					return
-				}
-				bodyErrCh <- err
-				return
-			}
-		}
-	}()
+	// 6. Stream gRPC body_chunks into the H2C request body.
+	bodyErrCh := forwardstream.HTTPBodyLoop(stream, bodyPw, maxBody)
 
 	// 7. Issue the bridge request and read the response head. This phase is
 	// intentionally measured separately from the full RPC: it captures the
@@ -1923,30 +1493,6 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 		}
 	}
 
-	// 8. Mirror guest response headers into the gRPC init frame.
-	initHeaders := make([]*vmmdpb.Header, 0, len(httpResp.Header))
-	for k, vs := range httpResp.Header {
-		// Bridge-side control-plane header (ADR-127 §D3 Layer 7).
-		// The bridge frames its own framing decision here so vmmd
-		// can compute match/mismatch for vmmd_bridge_framing_total.
-		// Stripped from the gRPC init frame — this is a vmmd↔bridge
-		// signal, not a guest response header.
-		if strings.EqualFold(k, "X-Faas-Bridge-Framing") || strings.EqualFold(k, bridgecompletion.RetainedHeader) || strings.EqualFold(k, bridgecompletion.RefusedHeader) ||
-			strings.EqualFold(k, bridgecompletion.GuestErrorHeader) {
-			continue
-		}
-		if strings.EqualFold(k, "Transfer-Encoding") {
-			continue
-		}
-		// Multi-value headers are flattened to one Header entry per
-		// value (the proto's Header.Value is single-value; the v1
-		// path expands via parseBridgeOutput which produces one
-		// entry per value line).
-		for _, v := range vs {
-			initHeaders = append(initHeaders, &vmmdpb.Header{Name: k, Value: v})
-		}
-	}
-
 	// 8a. Bridge framing telemetry (ADR-127 §D3 Layer 7). The
 	// bridge writes X-Faas-Bridge-Framing into the response head
 	// (cmd/vmmd-stream-bridge/main.go::newHandler); we read it here
@@ -1974,68 +1520,11 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 	if s.ops != nil {
 		s.ops.BridgeFramingTotal(appProtocol, bridgeProtocol, framingLabel).Inc()
 	}
-	// 8b. Trailers (ADR-126 / G19). For the H1+chunked bridge path
-	// (app_protocol=http1), the guest's H1 `Trailer:` headers arrive
-	// in httpResp.Trailer after body EOF. Stdlib populates this map
-	// when the guest declares a `Trailer:` response header naming the
-	// trailer fields; for H2C terminator paths (app_protocol in
-	// {http2, grpc}), this map is empty because trailers ride HTTP/2
-	// HEADERS frames instead — the bridge's H2C terminator forwards
-	// those frames verbatim and a future bridge-side revision will
-	// populate httpResp.Trailer from the trailer HEADERS frame. For
-	// now (PR-A, this commit), the H1+chunked path is the only
-	// populated branch; legacy callers (no Tra proto field) observe
-	// byte-identical behavior because Trailers defaults to nil.
-	//
-	// We only forward trailers once the body has been fully read,
-	// which is true by the time we reach this code path — the
-	// bridge's H1+chunked reader (httputil.NewChunkedReader) blocks
-	// on httpResp.Body until EOF before unblocking
-	// httpResp.Body.Close() above, and httpResp.Trailer is populated
-	// at that EOF.
-	declaredTrailers := make([]*vmmdpb.Header, 0, len(httpResp.Trailer))
-	for k := range httpResp.Trailer {
-		declaredTrailers = append(declaredTrailers, &vmmdpb.Header{Name: k})
-	}
-	if err := stream.Send(&vmmdpb.ForwardHTTPStreamResponse{
-		Frame: &vmmdpb.ForwardHTTPStreamResponse_Init{
-			Init: &vmmdpb.ForwardHTTPResponseInit{
-				Status:   int32(httpResp.StatusCode),
-				Headers:  initHeaders,
-				Trailers: declaredTrailers,
-			},
-		},
-	}); err != nil {
-		return status.Errorf(codes.Internal, "send init: %v", err)
-	}
-
-	// 9. Stream the response body. Mirrors v1 (forward.go:359-388).
-	streamErrCh := make(chan error, 1)
-	go func() {
-		defer close(streamErrCh)
-		streamErrCh <- sendForwardResponseBody(stream, httpResp.Body)
-	}()
-
-	// 10. Wait for the body goroutine, then the response reader.
-	// Order mirrors v1 (forward.go:391-432).
-	bodyErr := <-bodyErrCh
-	streamErr := <-streamErrCh
+	// 8b–10. Relay the guest's response (private bridge headers left out),
+	// its body and trailers, waiting for the request body before the
+	// trailers (forwardstream.RelayHTTPResponse).
+	bodyErr, streamErr := forwardstream.RelayHTTPResponse(stream, httpResp, bodyErrCh)
 	bridgeStreamEnded = streamErr == nil
-	if streamErr == nil && len(httpResp.Trailer) > 0 {
-		finalTrailers := make([]*vmmdpb.Header, 0, len(httpResp.Trailer))
-		for k, vs := range httpResp.Trailer {
-			for _, v := range vs {
-				finalTrailers = append(finalTrailers, &vmmdpb.Header{Name: k, Value: v})
-			}
-		}
-		if err := stream.Send(&vmmdpb.ForwardHTTPStreamResponse{
-			Frame: &vmmdpb.ForwardHTTPStreamResponse_Init{
-				Init: &vmmdpb.ForwardHTTPResponseInit{Trailers: finalTrailers},
-			},
-		}); err != nil {
-			streamErr = status.Errorf(codes.Internal, "send response trailers: %v", err)
-		}
-	}
 
 	// The rollback bridge is a long-running HTTP server, so it must be
 	// explicitly stopped after the response. Persistent mode releases the
@@ -2068,41 +1557,14 @@ func (s *Server) forwardHTTPStreamV2(stream grpc.BidiStreamingServer[vmmdpb.Forw
 	return nil
 }
 
-// newForwardHTTPRequest preserves the gateway's request-body framing across
-// the gRPC hop. In particular, http.NoBody closes the H2 stream in its initial
-// headers so the bridge can pass a known-empty body to the guest transport.
+// newForwardHTTPRequest: see forwardstream.NewForwardHTTPRequest.
 func newForwardHTTPRequest(ctx context.Context, init *vmmdpb.ForwardHTTPRequestInit, body io.Reader) (*http.Request, error) {
-	method := init.GetMethod()
-	if method == "" {
-		method = "POST"
-	}
-	if init.GetContentLengthKnown() && init.GetContentLength() < 0 {
-		return nil, fmt.Errorf("known content length cannot be negative")
-	}
-	requestBody := body
-	if init.GetContentLengthKnown() && init.GetContentLength() == 0 {
-		requestBody = http.NoBody
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://unix"+init.GetRequestUri(), requestBody)
-	if err != nil {
-		return nil, err
-	}
-	if init.GetContentLengthKnown() {
-		req.ContentLength = init.GetContentLength()
-	}
-	return req, nil
+	return forwardstream.NewForwardHTTPRequest(ctx, init, body)
 }
 
-// newGuestHTTPClient returns guest redirects to the customer unchanged.
-// Following Location inside the microVM changes both status and destination
-// before public ingress can deliver the guest response.
+// newGuestHTTPClient: see forwardstream.GuestHTTPClient.
 func newGuestHTTPClient(transport http.RoundTripper) *http.Client {
-	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return forwardstream.GuestHTTPClient(transport)
 }
 
 // streamBridgePathEnv lets the test suite point at an alternate
@@ -2289,123 +1751,25 @@ func streamBridgeStaticEnv(reqInit *vmmdpb.ForwardHTTPRequestInit) []string {
 	}
 }
 
-// streamBridgeProtocol applies the operator's vmmd-wide framing override
-// before the per-app protocol translation. This keeps the documented
-// FAAS_BRIDGE_PROTOCOL=h1 surgical rollback effective for both bridge
-// lifecycles; unknown override values intentionally fall back to h1.
+// streamBridgeProtocol applies the operator's FAAS_BRIDGE_PROTOCOL override
+// (the documented h1 rollback) before the per-app translation; see
+// forwardstream.BridgeProtocol.
 func streamBridgeProtocol(reqInit *vmmdpb.ForwardHTTPRequestInit) string {
-	if override := strings.TrimSpace(os.Getenv("FAAS_BRIDGE_PROTOCOL")); override != "" {
-		switch override {
-		case "h1", "h2c":
-			return override
-		default:
-			return "h1"
-		}
-	}
-	return appProtocolToBridgeProtocol(reqInit.GetAppProtocol())
+	return forwardstream.BridgeProtocol(reqInit)
 }
 
-// appProtocolToBridgeProtocol translates the customer's app_protocol
-// (PR #1023 / ADR-124 closed-set `{http1, http2, grpc}`) into the
-// per-stream bridge framing selector (ADR-126 closed-set `{h1, h2c}`).
-// Unknown / empty values fall back to `h1` so legacy callers (no
-// AppProtocol field set) keep working — the H1+chunked path is
-// the default and the load-bearing zero-behavior-change baseline.
-//
-// Closed-set validation belongs here, not in the bridge — the bridge
-// is a stand-alone binary with no DB / no app row access; the
-// authoritative closed-set check is at apid (pkg/api/limits.go
-// AppProtocol validator) + the column-level CHECK constraint
-// `apps_app_protocol_chk` (migrations/00382_apps_app_protocol.sql).
-// This function is the per-request translate, not a validator.
+// appProtocolToBridgeProtocol: see forwardstream.AppProtocolToBridgeProtocol.
 func appProtocolToBridgeProtocol(appProtocol string) string {
-	switch appProtocol {
-	case "http2", "grpc":
-		return "h2c"
-	case "http1", "":
-		return "h1"
-	default:
-		// Unknown value (should never reach here — apid rejects
-		// out-of-set values with 400 app_protocol_invalid before
-		// the gRPC frame leaves apid). Fall back to h1 so a
-		// misconfigured operator gets the legacy path instead of
-		// a crash. The unknown value is logged here as a Warn
-		// (CLAUDE.md mandates slog JSON; the package convention
-		// is slog.Default() for free functions in this file).
-		slog.Warn("vmmdgrpc: unknown app_protocol from ForwardHTTPRequestInit; falling back to legacy h1+chunked bridge path",
-			"app_protocol", appProtocol,
-			"fallback", "h1",
-		)
-		return "h1"
-	}
+	return forwardstream.AppProtocolToBridgeProtocol(appProtocol)
 }
 
-// sanitizeHeaderValue strips CR and LF bytes from a string destined
-// for the bridge's env (FAAS_BRIDGE_HOST, FAAS_BRIDGE_HEADERS,
-// FAAS_BRIDGE_METHOD, FAAS_BRIDGE_URL). The bridge writes these
-// verbatim to the guest TCP socket; CR/LF in a value would let a
-// caller smuggle a complete header line into the trusted inner
-// envelope. v1's shellQuote() closed this hole at the vmmd-side
-// build step (forward.go:1046); v2 must match. The function is
-// deliberately idempotent (any combination of CR/LF collapses to
-// nothing) and rejects NUL too — NUL in an env var truncates at
-// the OS level and the bridge would see only the prefix.
-func sanitizeHeaderValue(s string) string {
-	if s == "" {
-		return ""
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\r' || c == '\n' || c == 0 {
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
+// sanitizeHeaderValue: see forwardstream.SanitizeHeaderValue.
+func sanitizeHeaderValue(s string) string { return forwardstream.SanitizeHeaderValue(s) }
 
-// newStreamBridgeH2CTransport creates an HTTP/2 client transport
-// that speaks H2C (cleartext HTTP/2) over a unix socket. Mirrors
-// newInternalProxyH2CTransport (pkg/gateway/internal_proxy.go:181-230)
-// but is local to this package so the vmmd bridge has no
-// dependency on pkg/gateway.
-//
-// Why x/net/http2 and not stdlib http.Transport: stdlib's
-// ForceAttemptHTTP2 is a no-op for plaintext (memory
-// h2c-transport-over-unix-socket lines 10-12). x/net/http2 with
-// AllowHTTP=true is the canonical Go client for H2C over a
-// non-TLS dialer.
+// newStreamBridgeH2CTransport is an H2C client transport to a bridge socket
+// that checks the bridge's peer identity; see forwardstream.BridgeH2CTransport.
 func newStreamBridgeH2CTransport(sockPath string, id bridgeIdentity) *http2.Transport {
-	return &http2.Transport{
-		AllowHTTP: true,
-		DialTLSContext: func(ctx context.Context, _, _ string, _ *tls.Config) (net.Conn, error) {
-			var d net.Dialer
-			conn, err := d.DialContext(ctx, "unix", sockPath)
-			if err != nil {
-				return nil, err
-			}
-			if err := id.verifyBridgePeer(conn); err != nil {
-				_ = conn.Close()
-				return nil, err
-			}
-			return conn, nil
-		},
-		IdleConnTimeout: 5 * time.Minute,
-		ReadIdleTimeout: 30 * time.Second,
-		PingTimeout:     15 * time.Second,
-		// ADR-127 §D2 (Layer 9) — outbound H2C client transport
-		// pins. Mirrors the same pins on the other two H2C
-		// transports (newGuestH2CTransport in
-		// cmd/vmmd-stream-bridge/h2c_terminator.go and
-		// newInternalProxyH2CTransport in
-		// pkg/gateway/internal_proxy.go). See those sites for
-		// per-field rationale.
-		MaxReadFrameSize:           1 << 20, // 1 MiB
-		MaxHeaderListSize:          1 << 20, // 1 MiB
-		StrictMaxConcurrentStreams: true,
-	}
+	return forwardstream.BridgeH2CTransport(sockPath, id.verifyBridgePeer)
 }
 
 // bridgeWait drains cmd (the spawned bridge), preserving the
@@ -2491,43 +1855,10 @@ func waitForUnixSock(path string, cap time.Duration) error {
 	}
 }
 
-// forwardResponseBodyBuffers holds the 8 KiB read buffers of response-body
-// pumps. A buffer per response was vmmd's largest allocation per request
-// (2026-11-06 allocs profile), mostly for bodies of a few bytes.
-var forwardResponseBodyBuffers = sync.Pool{New: func() any {
-	buf := make([]byte, 8*1024)
-	return &buf
-}}
-
 // forwardResponseSender is the response half of a ForwardHTTPStream.
-type forwardResponseSender interface {
-	Send(*vmmdpb.ForwardHTTPStreamResponse) error
-}
+type forwardResponseSender = forwardstream.ResponseSender
 
-// sendForwardResponseBody streams body to the gateway in chunks of at most
-// 8 KiB, as each read returns them, and reports nil at EOF. Each chunk is a
-// copy: gRPC may still hold a sent message, so the read buffer is reused only
-// for the next read.
+// sendForwardResponseBody: see forwardstream.SendResponseBody.
 func sendForwardResponseBody(stream forwardResponseSender, body io.Reader) error {
-	pooled := forwardResponseBodyBuffers.Get().(*[]byte)
-	defer forwardResponseBodyBuffers.Put(pooled)
-	buf := *pooled
-	for {
-		n, rerr := body.Read(buf)
-		if n > 0 {
-			if serr := stream.Send(&vmmdpb.ForwardHTTPStreamResponse{
-				Frame: &vmmdpb.ForwardHTTPStreamResponse_BodyChunk{
-					BodyChunk: append([]byte(nil), buf[:n]...),
-				},
-			}); serr != nil {
-				return status.Errorf(codes.Internal, "send body chunk: %v", serr)
-			}
-		}
-		if errors.Is(rerr, io.EOF) {
-			return nil
-		}
-		if rerr != nil {
-			return status.Errorf(codes.Internal, "read body: %v", rerr)
-		}
-	}
+	return forwardstream.SendResponseBody(stream, body)
 }

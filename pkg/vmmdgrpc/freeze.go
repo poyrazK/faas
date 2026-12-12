@@ -12,6 +12,7 @@ import (
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -149,9 +150,13 @@ func (s *Server) refuseFrozen(ctx context.Context, instanceID string) error {
 	if !frozen {
 		return nil
 	}
-	return grpcerr.ToStatus(api.NewProblem(503, api.CodeInstanceFrozen,
-		"Instance frozen", "the instance is frozen; schedd thaws it on the next wake"))
+	return frozenStatus()
 }
+
+// frozenStatus fails a forward to a frozen instance: Unavailable with code
+// instance_frozen, which the gateway answers with a wake. forwardd answers
+// a frozen bridge gate the same way.
+func frozenStatus() error { return forwardstream.FrozenStatus() }
 
 // addFrozenState fills InstanceStats.frozen(_since) (ADR-1151).
 func (s *Server) addFrozenState(row *vmmdpb.InstanceStats) {

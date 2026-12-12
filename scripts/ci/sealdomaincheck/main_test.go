@@ -104,9 +104,21 @@ CREATE TABLE public.github_webhook_secrets (
     secret_value bytea NOT NULL,
     secret_sealed bytea
 );
+CREATE TABLE public.object_download_batch_receipts (
+    fingerprint bytea NOT NULL,
+    request_id bytea NOT NULL,
+    sealed_parts bytea[]
+);
+CREATE TABLE public.object_download_batch_releases (
+    request_id bytea NOT NULL
+);
 CREATE TABLE public.new_feature_tokens (
     token_sealed bytea NOT NULL
 );
+CREATE TABLE public.new_feature_tokens_202612 (
+    token_sealed bytea NOT NULL
+);
+ALTER TABLE ONLY public.new_feature_tokens ATTACH PARTITION public.new_feature_tokens_202612 FOR VALUES FROM ('2026-12-01') TO ('2027-01-01');
 `
 	if err := os.WriteFile(schema, []byte(body), 0o644); err != nil {
 		t.Fatal(err)

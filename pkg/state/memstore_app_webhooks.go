@@ -39,19 +39,26 @@ func (m *MemStore) enqueueDeploymentLifecycleWebhooksLocked(dep Deployment) {
 		event = AppWebhookEventDeploymentLive
 		payload = api.DeploymentLiveWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployLive),
+			Environment: api.DeploymentWebhookEnvironment(dep.Scope),
 		}
 	case DeployFailed:
 		event = AppWebhookEventDeploymentFailed
 		payload = api.DeploymentFailedWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployFailed),
-			ErrorCode: dep.ErrorCode, ErrorHint: dep.ErrorHint,
+			Environment: api.DeploymentWebhookEnvironment(dep.Scope),
+			ErrorCode:   dep.ErrorCode, ErrorHint: dep.ErrorHint,
 			ErrorWhy: dep.ErrorWhy, ErrorFix: dep.ErrorFix,
 		}
 	default:
 		return
 	}
-	body, _ := json.Marshal(payload) // fixed DTOs contain only JSON-safe fields
 	now := time.Now().UTC()
+	platform := api.DeploymentPlatformEvent{Status: string(dep.Status)}
+	if dep.Status == DeployFailed {
+		platform.ErrorCode = dep.ErrorCode
+	}
+	m.publishDeploymentPlatformEventLocked(app, dep, "deployment."+string(dep.Status), platform, now)
+	body, _ := json.Marshal(payload) // fixed DTOs contain only JSON-safe fields
 	for _, hook := range m.appWebhooks {
 		if !releaseWebhookMatchesSource(hook, app, event) || hook.Scope == AppWebhookScopeAccount && !m.accountMaySeeOrgLocked(hook.AccountID, app.OrgID) {
 			continue
@@ -116,6 +123,9 @@ func (m *MemStore) enqueueRolloutOutcomeWebhooksLocked(before, after Deployment)
 	default:
 		return
 	}
+	traffic := after.TrafficPercent
+	m.publishDeploymentPlatformEventLocked(app, after, string(event),
+		api.DeploymentPlatformEvent{RolloutState: after.RolloutState, TrafficPercent: &traffic}, now)
 	body, _ := json.Marshal(payload) // fixed DTOs contain only JSON-safe fields
 	for _, hook := range m.appWebhooks {
 		if !releaseWebhookMatchesSource(hook, app, event) || hook.Scope == AppWebhookScopeAccount && !m.accountMaySeeOrgLocked(hook.AccountID, app.OrgID) {
@@ -151,7 +161,7 @@ func releaseWebhookMatchesSource(hook AppWebhook, app App, event AppWebhookEvent
 
 func appWebhookMatches(filter []string, event AppWebhookEvent) bool {
 	if len(filter) == 0 {
-		return event != AppWebhookEventAppHealthChanged
+		return event != AppWebhookEventAppHealthChanged && event != AppWebhookEventDataAPIChange
 	}
 	for _, candidate := range filter {
 		if candidate == string(event) {
@@ -354,6 +364,12 @@ func (m *MemStore) UpdateAppWebhook(_ context.Context, id string, p UpdateAppWeb
 	if p.Enabled != nil {
 		w.Enabled = *p.Enabled
 	}
+	if p.DataChange != nil {
+		w.DataChange = p.DataChange
+	}
+	if p.ClearDataChange {
+		w.DataChange = nil
+	}
 	if p.WebhookSecretSealed != nil {
 		cp := make([]byte, len(*p.WebhookSecretSealed))
 		copy(cp, *p.WebhookSecretSealed)
@@ -448,6 +464,13 @@ func (m *MemStore) RecordAppWebhookDelivery(_ context.Context, in AppWebhookDeli
 	defer m.mu.Unlock()
 	if _, ok := m.appWebhooks[in.WebhookID]; !ok {
 		return AppWebhookDelivery{}, ErrNotFound
+	}
+	if in.SourceEventID != "" {
+		for _, d := range m.appWebhookDeliveries {
+			if d.SourceEventID == in.SourceEventID && d.WebhookID == in.WebhookID {
+				return AppWebhookDelivery{}, ErrAppWebhookDeliveryRecorded
+			}
+		}
 	}
 	if in.AdmissionMaxPending > 0 || in.AdmissionMaxBacklogBytes > 0 {
 		// Mirrors checkAppWebhookOutboxAdmissionTx; m.mu is the lock.

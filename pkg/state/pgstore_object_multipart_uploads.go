@@ -6,13 +6,14 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-var _ ObjectMultipartUploadStore = (*PgStore)(nil)
+var _ ObjectMultipartRecoveryStore = (*PgStore)(nil)
 var _ ObjectFixedMultipartAdmissionStore = (*PgStore)(nil)
 
 func objectMultipartFromSQL(row sqlc.ObjectStorageMultipartUpload) (ObjectMultipartUpload, error) {
@@ -22,7 +23,7 @@ func objectMultipartFromSQL(row sqlc.ObjectStorageMultipartUpload) (ObjectMultip
 		ContentType: row.ContentType, ProviderUploadID: row.ProviderUploadID, State: row.State,
 		ExpiresAt: row.ExpiresAt.Time, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		LeaseToken: row.LeaseToken.String, LeaseUntil: row.LeaseUntil.Time, RetryAt: row.RetryAt.Time,
-		AttemptCount: row.AttemptCount, LastErrorCode: row.LastErrorCode,
+		AttemptCount: row.AttemptCount, LastErrorCode: row.LastErrorCode, recoveryFirstFailedAt: row.RecoveryFirstFailedAt.Time,
 		CompletionConditions: api.ObjectWriteConditions{IfMatch: row.CompletionIfMatch, IfNoneMatch: row.CompletionIfNoneMatch}, CompletionErrorCode: row.CompletionErrorCode,
 		CompletionETag: row.CompletionEtag, CompletionVersionID: row.CompletionVersionID,
 		CompletionRecoveryCursor: row.CompletionRecoveryCursor, CompletionVersionsObserved: row.CompletionVersionsObserved, CompletionDispatched: row.CompletionDispatched,
@@ -76,7 +77,8 @@ func (s *PgStore) ReserveAdmittedObjectMultipartUpload(ctx context.Context, uplo
 }
 
 func (s *PgStore) reserveObjectMultipart(ctx context.Context, upload ObjectMultipartUpload, limit int, policy *api.ObjectStoragePolicy) (ObjectMultipartUpload, error) {
-	if !validNodeSettlementEnrollment(upload.ID, upload.QueueNodeSettlement) {
+	if !validNodeSettlementEnrollment(upload.ID, upload.QueueNodeSettlement) ||
+		policy == nil && (upload.Metadata.ResumeFingerprint != "" || !upload.Metadata.WriteConditions().Empty()) {
 		return ObjectMultipartUpload{}, ErrConflict
 	}
 	unknownSize := upload.SizeBytes == 0 && upload.PartSizeBytes == 0 && upload.PartCount == 0
@@ -111,6 +113,9 @@ func (s *PgStore) reserveObjectMultipart(ctx context.Context, upload ObjectMulti
 		out, convertErr := objectMultipartFromSQL(old)
 		if convertErr != nil {
 			return ObjectMultipartUpload{}, convertErr
+		}
+		if out.Metadata.ResumeFingerprint != upload.Metadata.ResumeFingerprint {
+			return ObjectMultipartUpload{}, ErrObjectMultipartResumeMismatch
 		}
 		if out.Checksum.Policy != upload.Checksum.Policy || out.SizeBytes != upload.SizeBytes || out.ContentType != upload.ContentType || !equalObjectMultipartMetadata(out.Metadata, upload.Metadata) || !sameMultipartProtectionRequest(out, upload.Protection) || !sameMultipartEncryptionRequest(out, upload.Encryption) {
 			return ObjectMultipartUpload{}, ErrConflict
@@ -221,6 +226,18 @@ func (s *PgStore) ListObjectMultipartUploads(ctx context.Context, account, app, 
 }
 
 func (s *PgStore) ClaimObjectMultipartUpload(ctx context.Context, account, app, bucket, id, token, operation string, parts []api.ObjectMultipartCompletedPart, recovery bool) (ObjectMultipartUpload, error) {
+	return s.claimObjectMultipartUpload(ctx, account, app, bucket, id, token, operation, parts, recovery, "")
+}
+
+func (s *PgStore) ClaimObjectMultipartRecovery(ctx context.Context, candidate ObjectMultipartRecoveryCandidate, token string) (ObjectMultipartUpload, error) {
+	if candidate.BackendID == "" || token == "" || len(token) > 128 {
+		return ObjectMultipartUpload{}, ErrConflict
+	}
+	u := candidate.Upload
+	return s.claimObjectMultipartUpload(ctx, u.AccountID, u.AppID, u.BucketID, u.ID, token, candidate.operation(), u.Parts, true, candidate.BackendID)
+}
+
+func (s *PgStore) claimObjectMultipartUpload(ctx context.Context, account, app, bucket, id, token, operation string, parts []api.ObjectMultipartCompletedPart, recovery bool, backendID string) (ObjectMultipartUpload, error) {
 	if token == "" || !validObjectMultipartOperation(operation) {
 		return ObjectMultipartUpload{}, ErrConflict
 	}
@@ -256,10 +273,47 @@ func (s *PgStore) ClaimObjectMultipartUpload(ctx context.Context, account, app, 
 	if err != nil {
 		return ObjectMultipartUpload{}, mapErr(err)
 	}
+	if backendID != "" {
+		n, err := q.ObjectMultipartAcquireRecoverySlot(ctx, tx, sqlc.ObjectMultipartAcquireRecoverySlotParams{
+			BucketID: row.BucketID, BackendID: backendID, LeaseToken: token, LeaseUntil: row.LeaseUntil,
+		})
+		if err != nil {
+			return ObjectMultipartUpload{}, mapErr(err)
+		}
+		if n == 0 {
+			return ObjectMultipartUpload{}, ErrObjectMultipartBackendBusy
+		}
+	}
+	upload, err := objectMultipartFromSQL(row)
+	if err != nil {
+		return ObjectMultipartUpload{}, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return ObjectMultipartUpload{}, err
 	}
-	return objectMultipartFromSQL(row)
+	return upload, nil
+}
+
+func (s *PgStore) ReleaseObjectMultipartRecoverySlot(ctx context.Context, backendID, token string) error {
+	return mapErr(sqlc.New().ObjectMultipartReleaseRecoverySlot(ctx, s.pool, sqlc.ObjectMultipartReleaseRecoverySlotParams{
+		BackendID: backendID, LeaseToken: token,
+	}))
+}
+
+func (s *PgStore) DeferObjectMultipartRecoverySlot(ctx context.Context, backendID, token string, delay time.Duration) error {
+	if !validMultipartRecoveryCooldown(delay) {
+		return ErrInvalidArgument
+	}
+	n, err := sqlc.New().ObjectMultipartDeferRecoverySlot(ctx, s.pool, sqlc.ObjectMultipartDeferRecoverySlotParams{
+		BackendID: backendID, LeaseToken: token, CooldownToken: uuid.NewString(), DelaySeconds: int32(delay / time.Second),
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (s *PgStore) ActivateObjectMultipartUpload(ctx context.Context, id, token, providerID string) error {
@@ -330,17 +384,60 @@ func (s *PgStore) DueObjectMultipartUploads(ctx context.Context, limit int32) ([
 	if limit < 1 || limit > 100 {
 		return nil, ErrConflict
 	}
-	rows, err := sqlc.New().ObjectMultipartDue(ctx, s.pool, limit)
+	rows, err := sqlc.New().ObjectMultipartDue(ctx, s.pool, sqlc.ObjectMultipartDueParams{BatchLimit: limit})
 	if err != nil {
 		return nil, mapErr(err)
 	}
 	out := make([]ObjectMultipartUpload, 0, len(rows))
 	for _, row := range rows {
-		upload, convertErr := objectMultipartFromSQL(row)
+		upload, convertErr := objectMultipartFromSQL(row.ObjectStorageMultipartUpload)
 		if convertErr != nil {
 			return nil, convertErr
 		}
 		out = append(out, upload)
 	}
 	return out, nil
+}
+
+func (s *PgStore) NextObjectMultipartRecovery(ctx context.Context, excludedBackends, skippedUploads []string, pauseInitiation bool) (ObjectMultipartRecoveryCandidate, error) {
+	skipped := make([]pgtype.UUID, len(skippedUploads))
+	for i, id := range skippedUploads {
+		skipped[i] = mustPgUUID(id)
+	}
+	rows, err := sqlc.New().ObjectMultipartDue(ctx, s.pool, sqlc.ObjectMultipartDueParams{
+		BatchLimit: 1, ExcludedBackends: excludedBackends, SkippedUploads: skipped, PauseInitiation: pauseInitiation, FreeBackendOnly: true,
+	})
+	if err != nil {
+		return ObjectMultipartRecoveryCandidate{}, mapErr(err)
+	}
+	if len(rows) == 0 {
+		return ObjectMultipartRecoveryCandidate{}, ErrNotFound
+	}
+	upload, err := objectMultipartFromSQL(rows[0].ObjectStorageMultipartUpload)
+	if err != nil {
+		return ObjectMultipartRecoveryCandidate{}, err
+	}
+	return ObjectMultipartRecoveryCandidate{Upload: upload, BackendID: rows[0].BackendID}, nil
+}
+
+func (s *PgStore) OldestDueObjectMultipartRecovery(ctx context.Context, pauseInitiation bool) (time.Time, error) {
+	backlog, err := s.ObjectMultipartRecoveryBacklog(ctx, pauseInitiation)
+	return backlog.OldestDueAt(), err
+}
+
+func (s *PgStore) ObjectMultipartRecoveryBacklog(ctx context.Context, pauseInitiation bool) (ObjectMultipartRecoveryBacklog, error) {
+	rows, err := sqlc.New().ObjectMultipartRecoveryBacklog(ctx, s.pool, pauseInitiation)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	backlog := make(ObjectMultipartRecoveryBacklog, len(rows))
+	for _, row := range rows {
+		backlog[row.BackendID] = ObjectMultipartBackendBacklog{
+			DueUploads: row.DueUploads, OldestDueAt: row.OldestDueAt.Time, SlotBusy: row.SlotBusy,
+			OldestFailure: ObjectMultipartRecoveryFailure{
+				FirstFailedAt: row.FirstFailedAt.Time, Operation: row.FailedOperation, ErrorCode: row.FailureCode,
+			},
+		}
+	}
+	return backlog, nil
 }

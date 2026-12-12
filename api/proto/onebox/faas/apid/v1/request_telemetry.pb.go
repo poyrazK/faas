@@ -504,8 +504,14 @@ type ConsumerUsageEvent struct {
 	// (ADR-20261104120000). Empty from older gateways, which count as
 	// production.
 	DiscoveredDeploymentId string `protobuf:"bytes,19,opt,name=discovered_deployment_id,json=discoveredDeploymentId,proto3" json:"discovered_deployment_id,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Hex SHA-256 of the verified JWT's sub, set only when a JWT rule
+	// attributed the request to platform_tenant_id. The raw sub never leaves
+	// the gateway; apid stores an HMAC of this hash under a per-account key
+	// (ADR-20261209093623). An older apid ignores it, which loses only the
+	// user count, so no receipt field holds the event for it.
+	SubjectHash   string `protobuf:"bytes,20,opt,name=subject_hash,json=subjectHash,proto3" json:"subject_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ConsumerUsageEvent) Reset() {
@@ -667,6 +673,13 @@ func (x *ConsumerUsageEvent) GetMeterUnits() map[string]int64 {
 func (x *ConsumerUsageEvent) GetDiscoveredDeploymentId() string {
 	if x != nil {
 		return x.DiscoveredDeploymentId
+	}
+	return ""
+}
+
+func (x *ConsumerUsageEvent) GetSubjectHash() string {
+	if x != nil {
+		return x.SubjectHash
 	}
 	return ""
 }
@@ -1037,8 +1050,31 @@ type IncrementRequestTelemetryRequest struct {
 	// An apid that predates the field counts it, and its gateway's rollup
 	// batches answer Unimplemented, so a request is counted once either way.
 	AnalyticsCounted bool `protobuf:"varint,42,opt,name=analytics_counted,json=analyticsCounted,proto3" json:"analytics_counted,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Request-scoped execution evidence. Empty indicates unknown or legacy.
+	ExecutionPath   string `protobuf:"bytes,43,opt,name=execution_path,json=executionPath,proto3" json:"execution_path,omitempty"`
+	ExecutionWakeId string `protobuf:"bytes,44,opt,name=execution_wake_id,json=executionWakeId,proto3" json:"execution_wake_id,omitempty"`
+	// Per-request admission wait. Collapsed rows carry the bucket upper bound.
+	WakeWaitMs int32 `protobuf:"varint,45,opt,name=wake_wait_ms,json=wakeWaitMs,proto3" json:"wake_wait_ms,omitempty"`
+	// The exact latency of the requests this row stands for: their sum and
+	// their maximum. latency_ms on a collapsed row is its bucket's upper
+	// bound, so analytics request time and max latency read from it ran up to
+	// one bucket high per request (prod 2026-11-30: a 4 ms-mean service read
+	// 10 ms). Unset from an older gateway: apid then uses latency_ms.
+	LatencySumMs *int64 `protobuf:"varint,46,opt,name=latency_sum_ms,json=latencySumMs,proto3,oneof" json:"latency_sum_ms,omitempty"`
+	LatencyMaxMs *int32 `protobuf:"varint,47,opt,name=latency_max_ms,json=latencyMaxMs,proto3,oneof" json:"latency_max_ms,omitempty"`
+	// UTC minute of request admission for release comparisons. The raw
+	// telemetry clock stays in received_at_unix_ms. Unset by older gateways.
+	AdmittedMinuteUnixMs int64 `protobuf:"varint,48,opt,name=admitted_minute_unix_ms,json=admittedMinuteUnixMs,proto3" json:"admitted_minute_unix_ms,omitempty"`
+	// Gateway-minted ID for an exact preview request sample. Empty on
+	// collapsed observations and with older gateways.
+	PublicRequestId string `protobuf:"bytes,49,opt,name=public_request_id,json=publicRequestId,proto3" json:"public_request_id,omitempty"`
+	// Hex SHA-256 of the verified JWT's sub, on exact rows with
+	// platform_tenant_id only (ADR-20261209093623). apid keeps an HMAC of it
+	// under the account's key so an issue matched by trace ID counts its
+	// user. Empty on collapsed rows and from older gateways.
+	SubjectHash   string `protobuf:"bytes,50,opt,name=subject_hash,json=subjectHash,proto3" json:"subject_hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *IncrementRequestTelemetryRequest) Reset() {
@@ -1365,6 +1401,62 @@ func (x *IncrementRequestTelemetryRequest) GetAnalyticsCounted() bool {
 	return false
 }
 
+func (x *IncrementRequestTelemetryRequest) GetExecutionPath() string {
+	if x != nil {
+		return x.ExecutionPath
+	}
+	return ""
+}
+
+func (x *IncrementRequestTelemetryRequest) GetExecutionWakeId() string {
+	if x != nil {
+		return x.ExecutionWakeId
+	}
+	return ""
+}
+
+func (x *IncrementRequestTelemetryRequest) GetWakeWaitMs() int32 {
+	if x != nil {
+		return x.WakeWaitMs
+	}
+	return 0
+}
+
+func (x *IncrementRequestTelemetryRequest) GetLatencySumMs() int64 {
+	if x != nil && x.LatencySumMs != nil {
+		return *x.LatencySumMs
+	}
+	return 0
+}
+
+func (x *IncrementRequestTelemetryRequest) GetLatencyMaxMs() int32 {
+	if x != nil && x.LatencyMaxMs != nil {
+		return *x.LatencyMaxMs
+	}
+	return 0
+}
+
+func (x *IncrementRequestTelemetryRequest) GetAdmittedMinuteUnixMs() int64 {
+	if x != nil {
+		return x.AdmittedMinuteUnixMs
+	}
+	return 0
+}
+
+func (x *IncrementRequestTelemetryRequest) GetPublicRequestId() string {
+	if x != nil {
+		return x.PublicRequestId
+	}
+	return ""
+}
+
+func (x *IncrementRequestTelemetryRequest) GetSubjectHash() string {
+	if x != nil {
+		return x.SubjectHash
+	}
+	return ""
+}
+
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway
 // folded (ADR-20261103113952 amendment 5); the fields mirror
 // request_analytics_minutes.
@@ -1524,12 +1616,14 @@ func (x *RequestAnalyticsRollupRow) GetLatencyHist() []int64 {
 // resends a batch with the same batch_id until apid acknowledges it; apid
 // applies a batch_id once.
 type AddRequestAnalyticsRollupsRequest struct {
-	state         protoimpl.MessageState       `protogen:"open.v1"`
-	BatchId       string                       `protobuf:"bytes,1,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
-	NodeId        string                       `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	Rows          []*RequestAnalyticsRollupRow `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState       `protogen:"open.v1"`
+	BatchId string                       `protobuf:"bytes,1,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
+	NodeId  string                       `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Rows    []*RequestAnalyticsRollupRow `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
+	// Kept separate so an older apid can still store the ordinary rollups.
+	ExecutionPathRows []*RequestAnalyticsRollupRow `protobuf:"bytes,4,rep,name=execution_path_rows,json=executionPathRows,proto3" json:"execution_path_rows,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *AddRequestAnalyticsRollupsRequest) Reset() {
@@ -1579,6 +1673,13 @@ func (x *AddRequestAnalyticsRollupsRequest) GetNodeId() string {
 func (x *AddRequestAnalyticsRollupsRequest) GetRows() []*RequestAnalyticsRollupRow {
 	if x != nil {
 		return x.Rows
+	}
+	return nil
+}
+
+func (x *AddRequestAnalyticsRollupsRequest) GetExecutionPathRows() []*RequestAnalyticsRollupRow {
+	if x != nil {
+		return x.ExecutionPathRows
 	}
 	return nil
 }
@@ -2303,7 +2404,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"#RecordRequestIDJournalBatchResponse\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\x05R\brecorded\x12!\n" +
 	"\fnot_entitled\x18\x02 \x01(\x05R\vnotEntitled\x12\x1a\n" +
-	"\brejected\x18\x03 \x01(\x05R\brejected\"\xc5\a\n" +
+	"\brejected\x18\x03 \x01(\x05R\brejected\"\xe8\a\n" +
 	"\x12ConsumerUsageEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2329,7 +2430,8 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\x0eresponse_bytes\x18\x11 \x01(\x03R\rresponseBytes\x12X\n" +
 	"\vmeter_units\x18\x12 \x03(\v27.onebox.faas.apid.v1.ConsumerUsageEvent.MeterUnitsEntryR\n" +
 	"meterUnits\x128\n" +
-	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x1a=\n" +
+	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x12!\n" +
+	"\fsubject_hash\x18\x14 \x01(\tR\vsubjectHash\x1a=\n" +
 	"\x0fMeterUnitsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xfd\x02\n" +
@@ -2356,7 +2458,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\t \x01(\tR\trequestId\x12\x1b\n" +
 	"\tsource_ip\x18\n" +
-	" \x01(\tR\bsourceIp\"\xe3\f\n" +
+	" \x01(\tR\bsourceIp\"\xda\x0f\n" +
 	" IncrementRequestTelemetryRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -2407,7 +2509,18 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\x11deployment_pinned\x18( \x01(\bR\x10deploymentPinned\x12\x1d\n" +
 	"\n" +
 	"long_lived\x18) \x01(\bR\tlongLived\x12+\n" +
-	"\x11analytics_counted\x18* \x01(\bR\x10analyticsCounted\"\xea\x03\n" +
+	"\x11analytics_counted\x18* \x01(\bR\x10analyticsCounted\x12%\n" +
+	"\x0eexecution_path\x18+ \x01(\tR\rexecutionPath\x12*\n" +
+	"\x11execution_wake_id\x18, \x01(\tR\x0fexecutionWakeId\x12 \n" +
+	"\fwake_wait_ms\x18- \x01(\x05R\n" +
+	"wakeWaitMs\x12)\n" +
+	"\x0elatency_sum_ms\x18. \x01(\x03H\x00R\flatencySumMs\x88\x01\x01\x12)\n" +
+	"\x0elatency_max_ms\x18/ \x01(\x05H\x01R\flatencyMaxMs\x88\x01\x01\x125\n" +
+	"\x17admitted_minute_unix_ms\x180 \x01(\x03R\x14admittedMinuteUnixMs\x12*\n" +
+	"\x11public_request_id\x181 \x01(\tR\x0fpublicRequestId\x12!\n" +
+	"\fsubject_hash\x182 \x01(\tR\vsubjectHashB\x11\n" +
+	"\x0f_latency_sum_msB\x11\n" +
+	"\x0f_latency_max_ms\"\xea\x03\n" +
 	"\x19RequestAnalyticsRollupRow\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -2425,11 +2538,12 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"cold_boots\x18\v \x01(\x03R\tcoldBoots\x12&\n" +
 	"\x0frequest_time_ms\x18\f \x01(\x03R\rrequestTimeMs\x12$\n" +
 	"\x0elatency_max_ms\x18\r \x01(\x05R\flatencyMaxMs\x12!\n" +
-	"\flatency_hist\x18\x0e \x03(\x03R\vlatencyHist\"\x9b\x01\n" +
+	"\flatency_hist\x18\x0e \x03(\x03R\vlatencyHist\"\xfb\x01\n" +
 	"!AddRequestAnalyticsRollupsRequest\x12\x19\n" +
 	"\bbatch_id\x18\x01 \x01(\tR\abatchId\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12B\n" +
-	"\x04rows\x18\x03 \x03(\v2..onebox.faas.apid.v1.RequestAnalyticsRollupRowR\x04rows\"\x7f\n" +
+	"\x04rows\x18\x03 \x03(\v2..onebox.faas.apid.v1.RequestAnalyticsRollupRowR\x04rows\x12^\n" +
+	"\x13execution_path_rows\x18\x04 \x03(\v2..onebox.faas.apid.v1.RequestAnalyticsRollupRowR\x11executionPathRows\"\x7f\n" +
 	"\"AddRequestAnalyticsRollupsResponse\x12\x1a\n" +
 	"\breplayed\x18\x01 \x01(\bR\breplayed\x12!\n" +
 	"\fnot_retained\x18\x02 \x01(\x05R\vnotRetained\x12\x1a\n" +
@@ -2538,30 +2652,31 @@ var file_onebox_faas_apid_v1_request_telemetry_proto_depIdxs = []int32{
 	8,  // 1: onebox.faas.apid.v1.ConsumerUsageEvent.audit:type_name -> onebox.faas.apid.v1.RequestAuditEvidence
 	21, // 2: onebox.faas.apid.v1.ConsumerUsageEvent.meter_units:type_name -> onebox.faas.apid.v1.ConsumerUsageEvent.MeterUnitsEntry
 	10, // 3: onebox.faas.apid.v1.AddRequestAnalyticsRollupsRequest.rows:type_name -> onebox.faas.apid.v1.RequestAnalyticsRollupRow
-	16, // 4: onebox.faas.apid.v1.TelemetryCoverage.app_gaps:type_name -> onebox.faas.apid.v1.TelemetryAppGap
-	15, // 5: onebox.faas.apid.v1.TelemetryCoverage.analytics:type_name -> onebox.faas.apid.v1.AnalyticsCoverage
-	18, // 6: onebox.faas.apid.v1.AddInstanceRouteMinutesRequest.rows:type_name -> onebox.faas.apid.v1.InstanceRouteMinute
-	14, // 7: onebox.faas.apid.v1.RequestTelemetry.RecordTelemetryCoverage:input_type -> onebox.faas.apid.v1.TelemetryCoverage
-	9,  // 8: onebox.faas.apid.v1.RequestTelemetry.IncrementRequestTelemetry:input_type -> onebox.faas.apid.v1.IncrementRequestTelemetryRequest
-	6,  // 9: onebox.faas.apid.v1.RequestTelemetry.RecordConsumerUsage:input_type -> onebox.faas.apid.v1.ConsumerUsageEvent
-	2,  // 10: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournal:input_type -> onebox.faas.apid.v1.RecordRequestIDJournalRequest
-	4,  // 11: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournalBatch:input_type -> onebox.faas.apid.v1.RecordRequestIDJournalBatchRequest
-	11, // 12: onebox.faas.apid.v1.RequestTelemetry.AddRequestAnalyticsRollups:input_type -> onebox.faas.apid.v1.AddRequestAnalyticsRollupsRequest
-	19, // 13: onebox.faas.apid.v1.RequestTelemetry.AddInstanceRouteMinutes:input_type -> onebox.faas.apid.v1.AddInstanceRouteMinutesRequest
-	1,  // 14: onebox.faas.apid.v1.RequestIDLookups.Serve:input_type -> onebox.faas.apid.v1.RequestIDLookupAnswer
-	17, // 15: onebox.faas.apid.v1.RequestTelemetry.RecordTelemetryCoverage:output_type -> onebox.faas.apid.v1.TelemetryCoverageReceipt
-	13, // 16: onebox.faas.apid.v1.RequestTelemetry.IncrementRequestTelemetry:output_type -> onebox.faas.apid.v1.IncrementRequestTelemetryResponse
-	7,  // 17: onebox.faas.apid.v1.RequestTelemetry.RecordConsumerUsage:output_type -> onebox.faas.apid.v1.ConsumerUsageReceipt
-	3,  // 18: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournal:output_type -> onebox.faas.apid.v1.RecordRequestIDJournalResponse
-	5,  // 19: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournalBatch:output_type -> onebox.faas.apid.v1.RecordRequestIDJournalBatchResponse
-	12, // 20: onebox.faas.apid.v1.RequestTelemetry.AddRequestAnalyticsRollups:output_type -> onebox.faas.apid.v1.AddRequestAnalyticsRollupsResponse
-	20, // 21: onebox.faas.apid.v1.RequestTelemetry.AddInstanceRouteMinutes:output_type -> onebox.faas.apid.v1.AddInstanceRouteMinutesResponse
-	0,  // 22: onebox.faas.apid.v1.RequestIDLookups.Serve:output_type -> onebox.faas.apid.v1.RequestIDLookupQuestion
-	15, // [15:23] is the sub-list for method output_type
-	7,  // [7:15] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	10, // 4: onebox.faas.apid.v1.AddRequestAnalyticsRollupsRequest.execution_path_rows:type_name -> onebox.faas.apid.v1.RequestAnalyticsRollupRow
+	16, // 5: onebox.faas.apid.v1.TelemetryCoverage.app_gaps:type_name -> onebox.faas.apid.v1.TelemetryAppGap
+	15, // 6: onebox.faas.apid.v1.TelemetryCoverage.analytics:type_name -> onebox.faas.apid.v1.AnalyticsCoverage
+	18, // 7: onebox.faas.apid.v1.AddInstanceRouteMinutesRequest.rows:type_name -> onebox.faas.apid.v1.InstanceRouteMinute
+	14, // 8: onebox.faas.apid.v1.RequestTelemetry.RecordTelemetryCoverage:input_type -> onebox.faas.apid.v1.TelemetryCoverage
+	9,  // 9: onebox.faas.apid.v1.RequestTelemetry.IncrementRequestTelemetry:input_type -> onebox.faas.apid.v1.IncrementRequestTelemetryRequest
+	6,  // 10: onebox.faas.apid.v1.RequestTelemetry.RecordConsumerUsage:input_type -> onebox.faas.apid.v1.ConsumerUsageEvent
+	2,  // 11: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournal:input_type -> onebox.faas.apid.v1.RecordRequestIDJournalRequest
+	4,  // 12: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournalBatch:input_type -> onebox.faas.apid.v1.RecordRequestIDJournalBatchRequest
+	11, // 13: onebox.faas.apid.v1.RequestTelemetry.AddRequestAnalyticsRollups:input_type -> onebox.faas.apid.v1.AddRequestAnalyticsRollupsRequest
+	19, // 14: onebox.faas.apid.v1.RequestTelemetry.AddInstanceRouteMinutes:input_type -> onebox.faas.apid.v1.AddInstanceRouteMinutesRequest
+	1,  // 15: onebox.faas.apid.v1.RequestIDLookups.Serve:input_type -> onebox.faas.apid.v1.RequestIDLookupAnswer
+	17, // 16: onebox.faas.apid.v1.RequestTelemetry.RecordTelemetryCoverage:output_type -> onebox.faas.apid.v1.TelemetryCoverageReceipt
+	13, // 17: onebox.faas.apid.v1.RequestTelemetry.IncrementRequestTelemetry:output_type -> onebox.faas.apid.v1.IncrementRequestTelemetryResponse
+	7,  // 18: onebox.faas.apid.v1.RequestTelemetry.RecordConsumerUsage:output_type -> onebox.faas.apid.v1.ConsumerUsageReceipt
+	3,  // 19: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournal:output_type -> onebox.faas.apid.v1.RecordRequestIDJournalResponse
+	5,  // 20: onebox.faas.apid.v1.RequestTelemetry.RecordRequestIDJournalBatch:output_type -> onebox.faas.apid.v1.RecordRequestIDJournalBatchResponse
+	12, // 21: onebox.faas.apid.v1.RequestTelemetry.AddRequestAnalyticsRollups:output_type -> onebox.faas.apid.v1.AddRequestAnalyticsRollupsResponse
+	20, // 22: onebox.faas.apid.v1.RequestTelemetry.AddInstanceRouteMinutes:output_type -> onebox.faas.apid.v1.AddInstanceRouteMinutesResponse
+	0,  // 23: onebox.faas.apid.v1.RequestIDLookups.Serve:output_type -> onebox.faas.apid.v1.RequestIDLookupQuestion
+	16, // [16:24] is the sub-list for method output_type
+	8,  // [8:16] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_onebox_faas_apid_v1_request_telemetry_proto_init() }
@@ -2569,6 +2684,7 @@ func file_onebox_faas_apid_v1_request_telemetry_proto_init() {
 	if File_onebox_faas_apid_v1_request_telemetry_proto != nil {
 		return
 	}
+	file_onebox_faas_apid_v1_request_telemetry_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

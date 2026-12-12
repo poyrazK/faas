@@ -41,7 +41,7 @@ func (r PutAppSecretRequest) Validate(maxBytes int) *Problem {
 //
 // ADR-092 PR-B: scope is selected via ?scope= on the URL path,
 // NOT in the body — the body stays byte-equivalent to pre-PR-B
-// callers. Mirrors Python sdk/python/faas_sdk/models/rotate_app_secret_request.py
+// callers. Mirrors Python sdk/python/gregale/models/rotate_app_secret_request.py
 // and Node sdk/node/src/generated/models/RotateAppSecretRequest.ts.
 type RotateAppSecretRequest struct {
 	Value string `json:"value"`
@@ -55,7 +55,7 @@ type RotateAppSecretRequest struct {
 // rotated but the kid was not stampable (rare — happens only if apid
 // started without host.age.pub, which the handler 503s for instead).
 //
-// Mirrors Python sdk/python/faas_sdk/models/rotate_app_secret_response.py
+// Mirrors Python sdk/python/gregale/models/rotate_app_secret_response.py
 // and Node sdk/node/src/generated/models/RotateAppSecretResponse.ts.
 type RotateAppSecretResponse struct {
 	Key       string `json:"key"`
@@ -124,7 +124,7 @@ type AppSecretListResponse struct {
 	Count          int                 `json:"count"`
 }
 
-// ValidateSecretKey returns nil when key matches ^[A-Z][A-Z0-9_]*$ and is
+// ValidateSecretKey returns nil when key matches ^[A-Za-z][A-Za-z0-9_]*$ and is
 // within MaxSecretKeyLen bytes; otherwise it returns the api.Problem-shaped
 // CodeSecretInvalidKey. Returns *Problem directly (not error) so call sites
 // can pass it straight to api.WriteProblem without an AsProblem unwrap — the
@@ -141,7 +141,7 @@ func ValidateSecretKey(key string) *Problem {
 	}
 	re := regexp.MustCompile(SecretKeyPattern)
 	if !re.MatchString(key) {
-		return ErrSecretInvalidKey("must start with a letter and contain only A-Z, 0-9, underscore")
+		return ErrSecretInvalidKey("must start with a letter and contain only letters, digits and underscore")
 	}
 	return nil
 }

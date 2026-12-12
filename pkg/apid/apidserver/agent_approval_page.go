@@ -66,8 +66,8 @@ func (h *cliAuthHandlers) staleApprover(w http.ResponseWriter, r *http.Request, 
 	return true
 }
 
-// decidableApproval loads a request the signed-in person may decide.
-func (h *cliAuthHandlers) decidableApproval(r *http.Request, id string) (state.AgentApproval, state.Account, string) {
+// authorizedApproval loads a request the signed-in person may review.
+func (h *cliAuthHandlers) authorizedApproval(r *http.Request, id string) (state.AgentApproval, state.Account, string) {
 	acct, ok := AccountFrom(r.Context())
 	if !ok || acct.ID == "" {
 		return state.AgentApproval{}, acct, "Sign in to Gregale to review this request."
@@ -84,20 +84,29 @@ func (h *cliAuthHandlers) decidableApproval(r *http.Request, id string) (state.A
 	if err != nil || !may {
 		return state.AgentApproval{}, acct, "This request is unavailable for the signed-in account."
 	}
-	if approval.EffectiveStatus(time.Now()) != api.AgentApprovalPending {
-		return state.AgentApproval{}, acct, "This request was already decided or has expired."
-	}
 	return approval, acct, ""
 }
 
 func (h *cliAuthHandlers) renderAgentApprovalPage(w http.ResponseWriter, r *http.Request) {
 	h.promotionReviewHeaders(w)
 	id := r.URL.Query().Get("agent_approval")
-	approval, acct, problem := h.decidableApproval(r, id)
+	approval, acct, problem := h.authorizedApproval(r, id)
 	if problem != "" {
 		h.renderAgentApproval(w, r, map[string]any{"Error": problem})
 		return
 	}
+	if approval.ComparisonAdvance != nil {
+		h.renderComparisonApproval(w, r, approval, acct, h.comparisonApproval(r.Context(), approval))
+		return
+	}
+	if approval.EffectiveStatus(time.Now()) != api.AgentApprovalPending {
+		h.renderAgentApproval(w, r, map[string]any{"Error": "This request was already decided or has expired."})
+		return
+	}
+	h.renderPendingAgentApproval(w, r, approval, acct, nil)
+}
+
+func (h *cliAuthHandlers) renderPendingAgentApproval(w http.ResponseWriter, r *http.Request, approval state.AgentApproval, acct state.Account, comparison *comparisonApprovalView) {
 	if h.staleApprover(w, r, acct, approval) {
 		return
 	}
@@ -116,30 +125,65 @@ func (h *cliAuthHandlers) renderAgentApprovalPage(w http.ResponseWriter, r *http
 		"Agent": agentconnections.AgentName(r.Context(), h.srv.store, approval), "ConnectedBy": connectedBy,
 		"CategoryLabel": approvalCategoryLabels[approval.Category], "Method": approval.Method, "Path": approval.Path,
 		"BodyBound": approval.BodySHA256 != nil, "ExpiresAt": approval.ExpiresAt.UTC().Format(time.RFC1123),
-		"Reason": approval.Reason, "BudgetCost": budgetCostText(approval),
+		"Reason": approval.Reason, "BudgetCost": budgetCostText(approval), "Comparison": comparison,
 	})
 }
 
 func (h *cliAuthHandlers) postAgentApprovalPage(w http.ResponseWriter, r *http.Request) {
 	h.promotionReviewHeaders(w)
 	id := r.PostForm.Get("agent_approval")
-	approval, acct, problem := h.decidableApproval(r, id)
+	decision := r.PostForm.Get("decision")
+	queueAdvance := decision == "approve_advance"
+	approval, acct, problem := h.authorizedApproval(r, id)
 	if problem == "" && middleware.VerifyAuthenticated(h.srv.sessions, r, agentApprovalPurpose, acct.ID+":"+approval.ID) != nil {
 		problem = "The review form is invalid or expired. Reload the review link."
+	}
+	if problem == "" && queueAdvance && approval.ComparisonExecution.Status != "" {
+		h.renderComparisonApproval(w, r, approval, acct, h.comparisonApproval(r.Context(), approval))
+		return
+	}
+	if problem == "" && approval.EffectiveStatus(time.Now()) != api.AgentApprovalPending {
+		problem = "This request was already decided or has expired."
 	}
 	if problem != "" {
 		w.WriteHeader(http.StatusForbidden)
 		h.renderAgentApproval(w, r, map[string]any{"Error": problem})
 		return
 	}
-	approve := r.PostForm.Get("decision") == "approve"
+	approve := queueAdvance || decision == "approve"
 	if approve && h.staleApprover(w, r, acct, approval) {
 		return
 	}
+	if approve && approval.ComparisonAdvance != nil {
+		view := h.comparisonApproval(r.Context(), approval)
+		if !view.CanDecide {
+			w.WriteHeader(http.StatusConflict)
+			h.renderComparisonApproval(w, r, approval, acct, view)
+			return
+		}
+	}
 	store := h.srv.store.(state.AgentApprovalStore)
 	note := r.PostForm.Get("note") // shown to the agent on a denial (ADR-20261107140000 §6)
-	if err := store.DecideAgentApproval(r.Context(), approval.ID, approve, acct.ID, note); err != nil {
+	var err error
+	if queueAdvance {
+		execution, ok := h.srv.store.(state.ComparisonApprovalExecutionStore)
+		if !ok || approval.ComparisonAdvance == nil {
+			w.WriteHeader(http.StatusConflict)
+			h.renderAgentApproval(w, r, map[string]any{"Error": "This canary advance is unavailable. Reload the review link."})
+			return
+		}
+		err = execution.QueueApprovedComparisonAdvance(r.Context(), approval.ID, acct.ID)
+	} else {
+		err = store.DecideAgentApproval(r.Context(), approval.ID, approve, acct.ID, note)
+	}
+	if err != nil {
 		w.WriteHeader(http.StatusConflict)
+		if approval.ComparisonAdvance != nil && (errors.Is(err, state.ErrComparisonCanaryStageChanged) || errors.Is(err, state.ErrComparisonCanaryHeld)) {
+			view := h.comparisonApproval(r.Context(), approval)
+			view.CanDecide = false
+			h.renderComparisonApproval(w, r, approval, acct, view)
+			return
+		}
 		message := "This request was already decided or has expired."
 		if !errors.Is(err, state.ErrNotFound) {
 			message = "Gregale could not record the decision. Reload the review link and try again."
@@ -156,6 +200,13 @@ func (h *cliAuthHandlers) postAgentApprovalPage(w http.ResponseWriter, r *http.R
 		"method": approval.Method, "path": approval.Path, "connected_by": approval.AccountID,
 		"note_given": !approve && strings.TrimSpace(note) != "",
 	})
+	if approval.ComparisonAdvance != nil {
+		saved, err := store.AgentApproval(r.Context(), approval.ID)
+		if err == nil {
+			h.renderComparisonApproval(w, r, saved, acct, h.comparisonApproval(r.Context(), saved))
+			return
+		}
+	}
 	if approve {
 		h.renderAgentApproval(w, r, map[string]any{"Approved": true, "ExpiresAt": approval.ExpiresAt.UTC().Format(time.RFC1123)})
 		return

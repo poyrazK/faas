@@ -4,15 +4,19 @@
 /* eslint-disable */
 import type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 import type { BindingCheckReport } from './BindingCheckReport.js';
+import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
+import type { ProjectPromotionBackupGate } from './ProjectPromotionBackupGate.js';
+import type { ProjectPromotionPostgresSchemaObservation } from './ProjectPromotionPostgresSchemaObservation.js';
 import type { ReleaseApprovalStatus } from './ReleaseApprovalStatus.js';
 import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
 import type { SecretFinding } from './SecretFinding.js';
+import type { SourceConfigurationPreflight } from './SourceConfigurationPreflight.js';
 /**
  * RFC 9457 problem+json envelope. The `code` field is the stable
  * machine-readable identifier; clients branch on it. `limit` and
@@ -35,6 +39,13 @@ import type { SecretFinding } from './SecretFinding.js';
  *
  */
 export type Problem = {
+  configuration_preflight?: SourceConfigurationPreflight;
+  promotion_backup_gate?: ProjectPromotionBackupGate;
+  promotion_schema_check?: ProjectPromotionPostgresSchemaObservation;
+  /**
+   * Retained-event evidence for a rejected guarded promotion.
+   */
+  event_loss_promotion?: EventLossPromotionReport;
   /**
    * The running project rollback identified by a project rollback start conflict.
    */
@@ -85,6 +96,10 @@ export type Problem = {
   detail?: string;
   limit?: number | null;
   observed?: number | null;
+  /**
+   * Machine-readable quota identifier for the limit and observed fields.
+   */
+  limit_kind?: string;
   /**
    * Explicit byte limit for request-body and other byte-oriented errors.
    */
@@ -219,5 +234,18 @@ export type Problem = {
    *
    */
   retryable?: boolean;
+  /**
+   * The hosted page where the consumer saves the missing upstream
+   * credential. Set on 428 `consumer_credential_required` when the
+   * gateway could link one.
+   *
+   */
+  setup_url?: string;
+  /**
+   * The credential field the request is missing. Set on 428
+   * `consumer_credential_required`.
+   *
+   */
+  credential?: string;
 };
 

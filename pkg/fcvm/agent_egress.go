@@ -122,6 +122,11 @@ func agentEgressVM(req WakeRequest) bool {
 // its rules before the boot. The returned func undoes it when the wake fails.
 func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, lease Lease) (func(), error) {
 	if !agentEgressVM(req) || !m.agentEgressOn() {
+		if req.sandboxEgressProxy != "" || req.sandboxBroker != nil {
+			// Never leave from Gregale's addresses in its place, nor without
+			// the broker (ADR-20261208174206 §6).
+			return nil, ErrEgressProxyUnavailable
+		}
 		return func() {}, nil
 	}
 	cfg := m.agentEgress.cfg
@@ -158,8 +163,15 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 		m.mu.Unlock()
 		_ = m.renderHostSMTPAllowlistRules(context.WithoutCancel(ctx), false)
 	}
-	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID); err != nil {
+	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID, req.sandboxEgressProxy,
+		req.sandboxBroker); err != nil {
 		undo()
+		if req.sandboxBroker != nil {
+			// A gateway that cannot take the broker (one from before it, or
+			// a body over its cap) is the broker's refusal, not a lost
+			// tunnel (ADR-20261208174206 §6).
+			return nil, fmt.Errorf("%w: %w: %w", ErrCredentialBrokerUnsupported, errAgentEgressUnavailable, err)
+		}
 		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
 	}
 	if err := m.renderHostSMTPAllowlistRules(ctx, false); err != nil {

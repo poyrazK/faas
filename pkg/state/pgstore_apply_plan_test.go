@@ -5,7 +5,7 @@
 // branch matters:
 //   - happy path (project + apps + crons in one Tx)
 //   - over-quota apps (apps QuotaError)
-//   - Free-plan crons not allowed (crons NotAllowed QuotaError)
+//   - Free-plan cron more often than hourly (crons TooFrequent QuotaError)
 //   - over-quota crons on paid plan (crons QuotaError)
 //   - len(crons)==0 skip (PR #454 review F2 finding)
 //   - deferred cron (empty AppID) is skipped inside Tx
@@ -127,7 +127,7 @@ func TestPg_ApplyProjectPlan_OverQuotaApps(t *testing.T) {
 	}
 }
 
-func TestPg_ApplyProjectPlan_FreePlanCronsNotAllowed(t *testing.T) {
+func TestPg_ApplyProjectPlan_FreePlanCronTooFrequent(t *testing.T) {
 	s, ctx := pgStore(t)
 	acct, err := s.CreateAccount(ctx, "phase3-free-cron@example.test", api.PlanFree)
 	if err != nil {
@@ -141,8 +141,10 @@ func TestPg_ApplyProjectPlan_FreePlanCronsNotAllowed(t *testing.T) {
 	if !errors.As(err, &qe) {
 		t.Fatalf("ApplyProjectPlan Free+cron = %v, want *QuotaError", err)
 	}
-	if qe.Kind != state.QuotaErrorKindCrons || !qe.NotAllowed {
-		t.Errorf("QuotaError = %+v, want Kind=crons NotAllowed=true", qe)
+	// The fixture's cron runs every five minutes; Free allows one run an
+	// hour (ADR-20261130160000).
+	if qe.Kind != state.QuotaErrorKindCrons || !qe.TooFrequent || qe.Limit != 1 || qe.Observed != 12 {
+		t.Errorf("QuotaError = %+v, want Kind=crons TooFrequent limit 1 observed 12", qe)
 	}
 }
 

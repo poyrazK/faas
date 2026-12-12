@@ -19,6 +19,7 @@ const (
 	ReleasePhaseHeld             = "held"
 	ReleasePhaseRollingOut       = "rolling_out"
 	ReleasePhaseWatching         = "watching"
+	ReleasePhaseStaged           = "staged"
 	ReleasePhaseReleased         = "released"
 )
 
@@ -44,21 +45,38 @@ const (
 	ReleaseEventWatchPassed       = "watch_passed"
 	// ReleaseEventWatchRegressed: the post-release watch found a regression
 	// but did not roll back (its decision carries rollback_skipped).
-	ReleaseEventWatchRegressed = "watch_regressed"
-	ReleaseEventSuperseded     = "superseded"
-	ReleaseEventNote           = "note"
+	ReleaseEventWatchRegressed                 = "watch_regressed"
+	ReleaseEventEventLossDetected              = "event_loss_detected"
+	ReleaseEventEventExecutionFailed           = "event_execution_failed"
+	ReleaseEventEventExecutionRollbackBlocked  = "event_execution_rollback_blocked"
+	ReleaseEventEventExecutionRollbackFailed   = "event_execution_rollback_failed"
+	ReleaseEventEventLossRollbackBlocked       = "event_loss_rollback_blocked"
+	ReleaseEventEventLossRollbackFailed        = "event_loss_rollback_failed"
+	ReleaseEventEventRecoveryBackfillApproved  = "event_recovery_backfill_approved"
+	ReleaseEventEventRecoveryBackfillVerified  = "event_recovery_backfill_verified"
+	ReleaseEventEventRecoveryExecutionApproved = "event_recovery_execution_approved"
+	ReleaseEventEventRecoveryExecutionFinished = "event_recovery_execution_finished"
+	ReleaseEventHandlerCheckStarted            = "event_handler_check_started"
+	ReleaseEventRoutingDriftDetected           = "event_routing_drift_detected"
+	ReleaseEventRoutingRestored                = "event_routing_restored"
+	ReleaseEventRoutingReceiptWatchStarted     = "event_routing_receipt_watch_started"
+	ReleaseEventRoutingReceiptWatchFinished    = "event_routing_receipt_watch_finished"
+	ReleaseEventHandlerCheckFinished           = "event_handler_check_finished"
+	ReleaseEventSuperseded                     = "superseded"
+	ReleaseEventNote                           = "note"
 )
 
 // ReleaseTimeline is GET /v1/deployments/{id}/timeline: one release's phase
 // and what happened to it, oldest event first (ADR-20261022120744).
 type ReleaseTimeline struct {
-	DeploymentID string `json:"deployment_id"`
-	App          string `json:"app"`
-	Revision     int    `json:"revision,omitempty"`
-	Scope        string `json:"scope,omitempty"`
-	Status       string `json:"status"`
-	Phase        string `json:"phase"`
-	Summary      string `json:"summary"`
+	CanaryCachePreparation *CanaryCachePreparation `json:"canary_cache_preparation,omitempty"`
+	DeploymentID           string                  `json:"deployment_id"`
+	App                    string                  `json:"app"`
+	Revision               int                     `json:"revision,omitempty"`
+	Scope                  string                  `json:"scope,omitempty"`
+	Status                 string                  `json:"status"`
+	Phase                  string                  `json:"phase"`
+	Summary                string                  `json:"summary"`
 	// TrafficPercent is the release's share of traffic now; CanaryStep is
 	// zero-based, as on the deployment.
 	TrafficPercent   int    `json:"traffic_percent"`
@@ -77,9 +95,14 @@ type ReleaseTimeline struct {
 	ReplacedByDeploymentID string `json:"replaced_by_deployment_id,omitempty"`
 	ReplacedByRevision     int    `json:"replaced_by_revision,omitempty"`
 	// WatchUntil is when the post-release watch stops judging the release.
-	WatchUntil string `json:"watch_until,omitempty"`
+	WatchUntil          string                      `json:"watch_until,omitempty"`
+	EventLossWatch      *ReleaseEventLossWatch      `json:"event_loss_watch,omitempty"`
+	EventExecutionWatch *ReleaseEventExecutionWatch `json:"event_execution_watch,omitempty"`
+	EventHandlerCheck   *ReleaseEventHandlerCheck   `json:"event_handler_check,omitempty"`
+	EventRecovery       *ReleaseEventRecoveryStatus `json:"event_recovery,omitempty"`
 	// Approval is present when an approval policy gates this release.
 	Approval *ReleaseApprovalStatus `json:"approval,omitempty"`
+	Evidence *ReleaseEvidence       `json:"release_evidence,omitempty"`
 	// Schedule is the release's latest schedule, if it had one.
 	Schedule *ScheduledRelease `json:"schedule,omitempty"`
 	// Gates are the results of the newest decision that judged gates.
@@ -95,8 +118,10 @@ type ReleaseTimelineEvent struct {
 	Kind    string `json:"kind"`
 	Summary string `json:"summary"`
 	// Actor is a person's email, or "Gregale" for automatic steps.
-	Actor          string `json:"actor,omitempty"`
-	TrafficPercent *int   `json:"traffic_percent,omitempty"`
+	Actor               string                           `json:"actor,omitempty"`
+	TrafficPercent      *int                             `json:"traffic_percent,omitempty"`
+	RoutingIncidentID   string                           `json:"routing_incident_id,omitempty"`
+	RoutingReceiptWatch *ReleaseEventRoutingReceiptWatch `json:"routing_receipt_watch,omitempty"`
 	// Repeats counts the further holds with the same rule this event
 	// stands for.
 	Repeats  int              `json:"repeats,omitempty"`
@@ -108,3 +133,6 @@ func (c *Client) GetReleaseTimeline(ctx context.Context, deploymentID string) (R
 	var out ReleaseTimeline
 	return out, c.do(ctx, http.MethodGet, "/v1/deployments/"+url.PathEscape(deploymentID)+"/timeline", nil, &out)
 }
+
+// ReleaseEventHandlerRoutingDrift identifies a promotion hold in release audit history.
+const ReleaseEventHandlerRoutingDrift = "event_handler_routing_drift"

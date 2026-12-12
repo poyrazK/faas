@@ -98,7 +98,42 @@ type Handler struct {
 	// without both the tool answers that browser sessions are off.
 	BrowserOpen     BrowserOpener
 	BrowserSessions BrowserSessionStore
-	callbackLimits  callbackLimiter
+	// BrowserExtract offers gregale_browser's extract action
+	// (ADR-20261210083758), FAAS_SANDBOX_BROWSER_EXTRACT. Unset, the tool
+	// neither lists nor takes it.
+	BrowserExtract bool
+	// SandboxActionInterval is how often ended actions are looked for
+	// besides agentd's end notifications; 250 ms when zero.
+	SandboxActionInterval time.Duration
+	// DesktopOpen admits gregale_desktop's sessions (desktop_tool.go),
+	// whose actions BrowserSessions records too; nil leaves the tool
+	// unlisted (ADR-20261124075005 amendment 4).
+	DesktopOpen DesktopOpener
+	// DesktopSteps offers gregale_desktop's steps action (ADR-20261124075005
+	// amendment 23), FAAS_AGENT_DESKTOP_STEPS; set once schedd, agentd and
+	// vmmd run them. Unset, the tool neither lists nor takes steps.
+	DesktopSteps bool
+	// DesktopText offers gregale_desktop's find_text action and clicks by
+	// text (ADR-20261124075005 amendment 25), FAAS_AGENT_DESKTOP_TEXT; set
+	// once schedd, agentd and vmmd run them and the desktop image has
+	// Tesseract. Unset, the tool neither lists nor takes them.
+	DesktopText bool
+	// DesktopChooseFile offers gregale_desktop's choose_file action
+	// (ADR-20261124075005 amendment 26), FAAS_AGENT_DESKTOP_CHOOSE_FILE; set
+	// once schedd, agentd and vmmd run it and the desktop image has
+	// gregale-desktop choose-file. Unset, the tool neither lists nor takes it.
+	DesktopChooseFile bool
+	// DesktopHelp and DesktopTypeSecret offer gregale_desktop's request_help
+	// and type_secret actions, and typed credentials in open
+	// (ADR-20261124075005 amendment 27), FAAS_AGENT_DESKTOP_HELP and
+	// FAAS_AGENT_DESKTOP_TYPE_SECRET. Unset, the tool neither lists nor
+	// takes them.
+	DesktopHelp, DesktopTypeSecret bool
+	// ExecOpen admits gregale_sandbox's sessions (sandbox_tool.go), whose
+	// actions BrowserSessions records too; nil leaves the tool unlisted
+	// (ADR-20261207200000).
+	ExecOpen       ExecOpener
+	callbackLimits callbackLimiter
 }
 
 // CreateAgent handles POST /v1/agents.

@@ -51,31 +51,35 @@ type AppBindingInventoryItem struct {
 	QueueCanarySupported      bool                            `json:"queue_canary_supported"`
 	ServiceTargetDeploymentID string                          `json:"service_target_deployment_id,omitempty"`
 	Type                      string                          `json:"type"`
-	Name                      string                          `json:"name"`
-	Binding                   string                          `json:"binding"`
-	Scope                     string                          `json:"scope"`
-	Access                    string                          `json:"access"`
-	State                     string                          `json:"state"`
-	RuntimeStatus             string                          `json:"runtime_status"`
-	VerificationStatus        string                          `json:"verification_status"`
-	Verification              *BindingVerification            `json:"verification,omitempty"`
-	Refresh                   *BindingRefresh                 `json:"refresh,omitempty"`
-	ApplicationAdoption       *BindingApplicationAdoption     `json:"application_adoption,omitempty"`
-	ObservedAt                *time.Time                      `json:"observed_at,omitempty"`
-	HTTPURL                   string                          `json:"http_url,omitempty"`
-	HTTPSEnv                  string                          `json:"https_env,omitempty"`
-	HTTPSURL                  string                          `json:"https_url,omitempty"`
-	Transport                 string                          `json:"transport,omitempty"`
-	CredentialGeneration      *int64                          `json:"credential_generation,omitempty"`
-	RotationPending           *bool                           `json:"rotation_pending,omitempty"`
-	ConsumerState             string                          `json:"consumer_state,omitempty"`
-	QueueEnvironment          *string                         `json:"queue_environment,omitempty"`
-	ConsumerStateReason       string                          `json:"consumer_state_reason,omitempty"`
-	ConsumerLiveness          string                          `json:"consumer_liveness,omitempty"`
-	CredentialConfigured      *bool                           `json:"credential_configured,omitempty"`
-	OutboundProbe             *OutboundBindingProbePolicy     `json:"outbound_probe,omitempty"`
-	AllowedMethods            []string                        `json:"allowed_methods,omitempty"`
-	AllowedPathPrefixes       []string                        `json:"allowed_path_prefixes,omitempty"`
+	// Keyless marks an object-storage binding without a stored key
+	// (ADR-20261208152756).
+	Keyless                    bool                        `json:"keyless,omitempty"`
+	Name                       string                      `json:"name"`
+	Binding                    string                      `json:"binding"`
+	Scope                      string                      `json:"scope"`
+	Access                     string                      `json:"access"`
+	State                      string                      `json:"state"`
+	RuntimeStatus              string                      `json:"runtime_status"`
+	VerificationStatus         string                      `json:"verification_status"`
+	Verification               *BindingVerification        `json:"verification,omitempty"`
+	RestoredObjectVerification *BindingVerification        `json:"restored_object_verification,omitempty"`
+	Refresh                    *BindingRefresh             `json:"refresh,omitempty"`
+	ApplicationAdoption        *BindingApplicationAdoption `json:"application_adoption,omitempty"`
+	ObservedAt                 *time.Time                  `json:"observed_at,omitempty"`
+	HTTPURL                    string                      `json:"http_url,omitempty"`
+	HTTPSEnv                   string                      `json:"https_env,omitempty"`
+	HTTPSURL                   string                      `json:"https_url,omitempty"`
+	Transport                  string                      `json:"transport,omitempty"`
+	CredentialGeneration       *int64                      `json:"credential_generation,omitempty"`
+	RotationPending            *bool                       `json:"rotation_pending,omitempty"`
+	ConsumerState              string                      `json:"consumer_state,omitempty"`
+	QueueEnvironment           *string                     `json:"queue_environment,omitempty"`
+	ConsumerStateReason        string                      `json:"consumer_state_reason,omitempty"`
+	ConsumerLiveness           string                      `json:"consumer_liveness,omitempty"`
+	CredentialConfigured       *bool                       `json:"credential_configured,omitempty"`
+	OutboundProbe              *OutboundBindingProbePolicy `json:"outbound_probe,omitempty"`
+	AllowedMethods             []string                    `json:"allowed_methods,omitempty"`
+	AllowedPathPrefixes        []string                    `json:"allowed_path_prefixes,omitempty"`
 }
 
 // ServiceBindingInventoryContext describes a managed deployment's frozen edge.
@@ -107,18 +111,19 @@ func ServiceBindingVerificationUnsupported(item AppBindingInventoryItem) bool {
 // resident application's acknowledgement. Check details contain stable status
 // values only; task output, provider errors and credential material are absent.
 type BindingVerification struct {
-	ManagedService       *ManagedServiceProbeSpec   `json:"managed_service,omitempty"`
-	TaskID               string                     `json:"task_id,omitempty"`
-	TargetDeploymentID   string                     `json:"target_deployment_id,omitempty"`
-	ObjectStorageMode    string                     `json:"object_storage_mode,omitempty"`
-	Result               string                     `json:"result"`
-	Reason               string                     `json:"reason,omitempty"`
-	Source               string                     `json:"source"`
-	DeploymentID         string                     `json:"deployment_id"`
-	Scope                string                     `json:"scope"`
-	CheckedAt            *time.Time                 `json:"checked_at,omitempty"`
-	CredentialGeneration *int64                     `json:"credential_generation,omitempty"`
-	Checks               []BindingVerificationCheck `json:"checks,omitempty"`
+	ManagedService            *ManagedServiceProbeSpec   `json:"managed_service,omitempty"`
+	TaskID                    string                     `json:"task_id,omitempty"`
+	TargetDeploymentID        string                     `json:"target_deployment_id,omitempty"`
+	ObjectStorageMode         string                     `json:"object_storage_mode,omitempty"`
+	RestoredObjectFingerprint string                     `json:"restored_object_fingerprint,omitempty"`
+	Result                    string                     `json:"result"`
+	Reason                    string                     `json:"reason,omitempty"`
+	Source                    string                     `json:"source"`
+	DeploymentID              string                     `json:"deployment_id"`
+	Scope                     string                     `json:"scope"`
+	CheckedAt                 *time.Time                 `json:"checked_at,omitempty"`
+	CredentialGeneration      *int64                     `json:"credential_generation,omitempty"`
+	Checks                    []BindingVerificationCheck `json:"checks,omitempty"`
 }
 
 type BindingVerificationCheck struct {
@@ -275,10 +280,12 @@ type BindingCheckReport struct {
 // BindingPromotionRequest requires passed binding evidence for this promotion.
 // The dedicated route prevents an older server from silently ignoring the gate.
 type BindingPromotionRequest struct {
-	ExpectedServingDeploymentID *string `json:"expected_serving_deployment_id,omitempty"`
-	MaxVerificationAge          string  `json:"max_verification_age,omitempty"`
-	AllowUnsupported            bool    `json:"allow_unsupported,omitempty"`
-	RequireApplicationAck       bool    `json:"require_application_ack,omitempty"`
+	EventLossPolicy             *EventLossPromotionPolicy `json:"event_loss_policy,omitempty"`
+	UseRegularCacheRefresh      bool                      `json:"use_regular_cache_refresh,omitempty"`
+	ExpectedServingDeploymentID *string                   `json:"expected_serving_deployment_id,omitempty"`
+	MaxVerificationAge          string                    `json:"max_verification_age,omitempty"`
+	AllowUnsupported            bool                      `json:"allow_unsupported,omitempty"`
+	RequireApplicationAck       bool                      `json:"require_application_ack,omitempty"`
 }
 
 type BindingPromotionResponse struct {

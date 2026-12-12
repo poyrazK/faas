@@ -107,6 +107,7 @@ func (i *Inspector) inlineWAF(strict bool) (coraza.WAF, error) {
 // down; the caller lets the request through and counts the skip. Seconds is
 // the latency the check added, including any wait for a slot.
 func (i *Inspector) CheckInline(s gateway.WAFSample) gateway.WAFInlineResult {
+	s = graphqlValues(s)
 	if s.Strict {
 		// The gateway already cut the body; bound it again so no caller can
 		// make one check cost more than the prefix.
@@ -157,7 +158,7 @@ func (i *Inspector) CheckInline(s gateway.WAFSample) gateway.WAFInlineResult {
 		out.Outcome = gateway.WAFInlineError
 	case res.Detected:
 		out.Outcome, out.RuleIDs, out.Categories, out.Score = gateway.WAFInlineDetected, res.RuleIDs, res.Categories, res.Score
-		out.CookiesOnly, out.Oversized = res.CookiesOnly, res.Oversized
+		out.CookiesOnly, out.Oversized, out.Locations = res.CookiesOnly, res.Oversized, res.Locations
 	default:
 		out.Outcome = gateway.WAFInlineClean
 	}
@@ -175,6 +176,16 @@ func inlineTenant(s gateway.WAFSample) string {
 
 // InlineSlots is how many in-path checks may run at once.
 func (i *Inspector) InlineSlots() int { return i.inlineSlots.size }
+
+// AdmitInlineDecode implements gateway.WAFInlineDecodeBudget: a body is
+// decoded while the app's kind=waf budget has a balance, and the decode is
+// charged to it (ADR-20261202210153 amendment 10).
+func (i *Inspector) AdmitInlineDecode(appID string) (bool, func(time.Duration)) {
+	if !i.admitInline(appID, 0) {
+		return false, nil
+	}
+	return true, func(took time.Duration) { i.settleInline(appID, 0, took) }
+}
 
 func (i *Inspector) admitInline(appID string, estimateMs float64) bool {
 	i.inlineMu.Lock()

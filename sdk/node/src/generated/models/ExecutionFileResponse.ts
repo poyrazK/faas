@@ -11,7 +11,7 @@ export type ExecutionFileResponse = {
   size_bytes: number;
   sha256?: string;
   /**
-   * Relative authenticated content endpoint
+   * Relative authenticated content endpoint, never a signed object URL.
    */
   content_url: string;
   expires_at?: string;

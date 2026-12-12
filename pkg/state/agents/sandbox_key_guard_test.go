@@ -1,0 +1,147 @@
+// adr: 20261209153953 §1–§3 — a session records its creator key and lists by
+// it; closing a key's sessions closes queued ones and asks agentd to close
+// live ones; dead keys with open sessions are listed; measured use of agent
+// keys' sessions is charged once per change, by month. Amendment 1: a live or
+// paused session closed for its key ends with the key's reason.
+package agents_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+const (
+	agentKey  = "aaaaaaaa-0000-0000-0000-000000000001"
+	plainKey  = "aaaaaaaa-0000-0000-0000-000000000002"
+	loginKey  = "aaaaaaaa-0000-0000-0000-000000000003"
+	agentRate = 5000 // api.OverageMillicentsPerGBHour
+	// gbHourMBMs is one GB-hour in MB-ms.
+	gbHourMBMs = 3686400000
+)
+
+func TestSandboxCreatorKey(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO api_keys (id, account_id, org_id, scopes, label) VALUES
+		($1, $4, $4, '{agent,sandboxes:write}', NULL), ($2, $4, $4, '{deploy:write}', NULL), ($3, $4, $4, '{deploy:write}', 'mcp-login')`,
+		agentKey, plainKey, loginKey, account); err != nil {
+		t.Fatal(err)
+	}
+	live := admitSandbox(t, s, agents.SandboxAdmission{CreatedByKeyID: agentKey})
+	if claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5)); err != nil || !found || claim.ID != live.ID {
+		t.Fatalf("claim = %+v, %v, %v", claim, found, err)
+	}
+	if err := s.MarkSandboxReady(ctx, live.ID, "tok", "node-a", "vm"); err != nil {
+		t.Fatal(err)
+	}
+	queued := admitSandbox(t, s, agents.SandboxAdmission{CreatedByKeyID: agentKey})
+	plain := admitSandbox(t, s, agents.SandboxAdmission{CreatedByKeyID: plainKey})
+	signedIn := admitSandbox(t, s, agents.SandboxAdmission{})
+	if got, _ := s.Sandbox(ctx, account, queued.ID); got.CreatedByKeyID != agentKey {
+		t.Fatalf("creator = %q, want %q", got.CreatedByKeyID, agentKey)
+	}
+	if got, _ := s.Sandbox(ctx, account, signedIn.ID); got.CreatedByKeyID != "" {
+		t.Fatalf("signed-in session records key %q", got.CreatedByKeyID)
+	}
+	byKey, err := s.Sandboxes(ctx, account, agents.SandboxFilter{CreatedByKey: agentKey, Limit: 10})
+	if err != nil || len(byKey) != 2 {
+		t.Fatalf("sessions by key = %d, %v; want 2", len(byKey), err)
+	}
+
+	// Measured use: 1 GB-hour on the live session costs agentRate.
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_session_usage (sandbox_id, account_id, method, samples, expected_samples,
+		measured_ms, paused_ms, frozen_ms, private_mb_ms, unpaused_private_mb_ms, billable_mb_ms, peak_private_mb, cold_boot)
+		VALUES ($1, $3, 1, 1, 1, 1000, 0, 0, $4, $4, $4, 1024, true), ($2, $3, 1, 1, 1, 1000, 0, 0, $4, $4, $4, 1024, true)`,
+		live.ID, plain.ID, account, gbHourMBMs); err != nil {
+		t.Fatal(err)
+	}
+	charges, err := s.ChargeSandboxBudgets(ctx, agentRate, "agent", "mcp-login")
+	if err != nil || len(charges) != 1 || charges[0].KeyID != agentKey || charges[0].AccountID != account {
+		t.Fatalf("charges = %+v, %v; want the agent key only", charges, err)
+	}
+	if got := sandboxSpend(t, pool, agentKey); got != agentRate {
+		t.Fatalf("spend = %d, want %d", got, agentRate)
+	}
+	// Unchanged use is not charged again; more use adds only the difference.
+	if charges, err := s.ChargeSandboxBudgets(ctx, agentRate, "agent", "mcp-login"); err != nil || len(charges) != 0 {
+		t.Fatalf("recharge = %+v, %v", charges, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_session_usage SET measured_ms=2000, private_mb_ms=$2, unpaused_private_mb_ms=$2, billable_mb_ms=$2
+		WHERE sandbox_id=$1`, live.ID, 3*gbHourMBMs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChargeSandboxBudgets(ctx, agentRate, "agent", "mcp-login"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sandboxSpend(t, pool, agentKey); got != 3*agentRate {
+		t.Fatalf("spend = %d, want %d", got, 3*agentRate)
+	}
+
+	// No dead keys yet; revoking the agent key makes it one.
+	if dead, err := s.DeadKeysWithOpenSandboxes(ctx, 10); err != nil || len(dead) != 0 {
+		t.Fatalf("dead = %v, %v", dead, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE api_keys SET status='revoked' WHERE id=$1`, agentKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE api_keys SET expires_at=now() - interval '1 second' WHERE id=$1`, plainKey); err != nil {
+		t.Fatal(err)
+	}
+	dead, err := s.DeadKeysWithOpenSandboxes(ctx, 10)
+	if err != nil || len(dead) != 2 {
+		t.Fatalf("dead = %v, %v; want the revoked and the expired key", dead, err)
+	}
+
+	refs, err := s.CloseSandboxesCreatedByKey(ctx, agentKey, agents.SandboxOutcomeKeyRevoked, "revoked")
+	if err != nil || len(refs) != 2 {
+		t.Fatalf("closed = %+v, %v; want both of the key's sessions", refs, err)
+	}
+	if got, _ := s.Sandbox(ctx, account, queued.ID); got.State != agents.SandboxClosed {
+		t.Fatalf("queued session state %s, want closed", got.State)
+	}
+	got, _ := s.Sandbox(ctx, account, live.ID)
+	if got.State != agents.SandboxReady {
+		t.Fatalf("live session state %s; apid must leave it to agentd", got.State)
+	}
+	if lease, err := s.RenewSandbox(ctx, live.ID, "tok", ttl, time.Now()); err != nil || !lease.CloseRequested ||
+		lease.CloseCode != agents.SandboxOutcomeKeyRevoked || lease.CloseMessage != "revoked" {
+		t.Fatalf("renew = %+v, %v; want the close requested with the key's reason", lease, err)
+	}
+	if again, err := s.CloseSandboxesCreatedByKey(ctx, agentKey, agents.SandboxOutcomeKeyRevoked, "revoked"); err != nil || len(again) != 0 {
+		t.Fatalf("second close = %+v, %v; want nothing left", again, err)
+	}
+	if got, _ := s.Sandbox(ctx, account, signedIn.ID); got.State != agents.SandboxQueued {
+		t.Fatalf("a session without a key was closed: %s", got.State)
+	}
+
+	// A paused session has no VM: the sweep ends it with the reason.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='paused', kind='persistent', paused_at=now() WHERE id=$1`, plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	if refs, err := s.CloseSandboxesCreatedByKey(ctx, plainKey, agents.SandboxOutcomeBudgetExceeded, "over budget"); err != nil || len(refs) != 1 {
+		t.Fatalf("close paused = %+v, %v", refs, err)
+	}
+	if _, _, _, err := s.ExpireSandboxLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Sandbox(ctx, account, plain.ID); got.State != agents.SandboxClosed ||
+		got.OutcomeCode != agents.SandboxOutcomeBudgetExceeded || got.OutcomeMessage != "over budget" {
+		t.Fatalf("paused session = %s %q %q; want closed with the budget reason", got.State, got.OutcomeCode, got.OutcomeMessage)
+	}
+}
+
+// sandboxSpend is keyID's sandbox spend this UTC month.
+func sandboxSpend(t *testing.T, pool *pgxpool.Pool, keyID string) int64 {
+	t.Helper()
+	var spent int64
+	if err := pool.QueryRow(context.Background(), `SELECT coalesce(sum(spent_millicents), 0)::bigint FROM agent_sandbox_spend
+		WHERE key_id=$1 AND month=date_trunc('month', now() AT TIME ZONE 'UTC')::date`, keyID).Scan(&spent); err != nil {
+		t.Fatal(err)
+	}
+	return spent
+}

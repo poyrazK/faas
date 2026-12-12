@@ -66,6 +66,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/snapshothipd"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/storagegrant/secretdgrant"
 	"github.com/onebox-faas/faas/pkg/storagekey"
@@ -724,8 +725,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// empty and let the rest of startup proceed — every snapshot will
 	// be marked stale and every wake will cold-boot, which is the
 	// correct cold-boot-always-works behaviour (ADR-005).
+	//
+	// With kernel_digest set (ADR-20261112030000 amendment 1) the key is
+	// content-addressed, kernel/<fc_version>-<digest>, so a release that
+	// changes the kernel's bytes publishes a new object instead of
+	// colliding with the old one. Snapshots captured on another kernel are
+	// refused by the backing check (ADR-510) and cold-boot.
 	if cfg.KernelKey == "" && fcVersion != "" {
 		cfg.KernelKey = storagekey.Kernel(fcVersion)
+		if cfg.KernelDigest != "" {
+			cfg.KernelKey = storagekey.KernelForDigest(fcVersion, cfg.KernelDigest)
+		}
 	}
 
 	// ADR-20261024225612: every guest boots with cfg.CPUTemplate, which
@@ -980,6 +990,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				ops.StorageCacheStaleFallback().Inc()
 			}),
 		})
+		// ADR-20261122132055 memory delta amendment: capture upload bytes
+		// and delta rebuild times.
+		cacheBE.SetDeltaObserver(fcvm.NewCaptureDeltaMetrics(ops.Registry()))
 	}
 	// Issue #1054: vmmd is the node-local worker host in the current
 	// compute-only topology. Unlike schedd, vmmd is installed on every
@@ -1097,8 +1110,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithRestoreConcurrency(cfg.RestoreConcurrency).
 		WithRestorePrefetch(!cfg.DisableRestorePrefetch).
 		WithFreePageReporting(freePageReporting).
+		// The squeeze inflates the free-page-reporting balloon.
+		WithSandboxBalloonSqueeze(cfg.SandboxFreezeReclaim && freePageReporting).
 		WithRestoreClockRealtime(restoreClockRealtime).
 		WithSandboxDiffSnapshots(cfg.SandboxDiffSnapshots, fcVersion).
+		WithSandboxCaptureDeltas(cfg.SandboxCaptureDeltas).
 		WithCPUTemplate(cfg.CPUTemplate).
 		WithPmemBase(pmemBaseDir).
 		WithRestoreReseedThread(cfg.RestoreReseedThread).
@@ -1200,6 +1216,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// must not own either background activity.
 	mgr.WithLifecycleContext(ctx)
 	mgr.WithFlatTenantCgroups(cfg.FlatTenantCgroups)
+	// ADR-20261205174347 amendment 2: sessions yield CPU to apps.
+	mgr.WithSandboxCPUSlice(cfg.SandboxCPUSlice)
 	mgr.WithPrivateNetworkMembers(privateNetworkMemberSource(store, identityNodeID), privateNetworkMemberRelease(store, identityNodeID))
 	mgr.WithPrivateNetworkTransportIdentitySource(func(ctx context.Context, account, network, region string) (uint32, error) {
 		source, ok := store.(state.PrivateNetworkTransportStore)
@@ -1377,7 +1395,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			}
 			if cfg.AdoptRunningVMs {
 				jailer.WithListenerStore(fdStore)
-				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes)
+				mgr.WithAdoptAdmittedRuntimes(cfg.AdoptAdmittedRuntimes).WithSandboxAdoption(cfg.AdoptSandboxSessions)
 			}
 			mgr.WithAdoptionDriveBase(cfg.AdoptionDriveBase)
 			adoptionReport, err = startAdoption(ctx, mgr, cfg.AdoptionRecord, cfg.AdoptRunningVMs, claimEpoch, newAdoptionMetrics(ops.Registry()), log)
@@ -1836,6 +1854,22 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	defer closeTraceReceiver()
 	guestReceiverHealth := newGuestVsockReceiverHealth(ops.Registry())
+	if pool != nil && nodeID != "" {
+		if err := mgr.RegisterSandboxCLIReceiver(ctx, jailer, nodeID, agentstore.New(pool), store); err != nil {
+			return fmt.Errorf("register sandbox CLI receiver: %w", err)
+		}
+	}
+	// ADR-20261207161113 §6: Docker sessions pull Docker Hub through a
+	// node-local cache on their vsock.
+	dockerHubCache, err := sandboxRegistryCacheFromEnv(os.Getenv, jailer.SandboxMinFreeDiskBytes, ops.Registry(), log)
+	if err != nil {
+		return err
+	}
+	if dockerHubCache != nil {
+		if err := mgr.RegisterSandboxDockerMirror(jailer, dockerHubCache); err != nil {
+			return fmt.Errorf("register sandbox Docker Hub cache: %w", err)
+		}
+	}
 	jailer.WithGuestVsockTransportObserver(guestReceiverHealth.Observe)
 	if functionlifetime.NativeQualificationBuild {
 		if err := mgr.RegisterFunctionExecutionReceiver(jailer); err != nil {
@@ -2213,6 +2247,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithStreamBridgeGoRuntime(cfg.StreamBridgeGOMAXPROCS, cfg.StreamBridgeGOGC).
 		// ADR-20261027090010 §1: agent runs stay off unless this node opts in.
 		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
+		// ADR-20261205174347 §5: squeeze and compress idle sandbox sessions.
+		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
+		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.
 		WithExecutionFileStorage(storageBackend).
@@ -2223,6 +2260,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// left on this node alone reach the shared store.
 	go impl.PublishPendingSandboxCaptures(ctx)
 	go impl.PublishPendingSandboxVolumeBackups(ctx)
+	// ADR-20261209094558 §2.4: named volume read copies the last process
+	// left are removed before any session can take one.
+	impl.RemoveStaleNamedVolumeReads()
 	// ADR-20261118154632: builders on borrowed slots, and vmmd's forced
 	// give-back of their memory to tenants.
 	borrowedBuilders := vmmdgrpc.NewBorrowedBuilders(builderslots.NewReader(), ops.Registry(), log)
@@ -2233,6 +2273,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	})
 	if store != nil && pool != nil {
 		startBorrowedBuilderWatcher(ctx, store, pool, borrowedBuilders, log)
+		startSandboxDiskFloorWatcher(ctx, store, pool, jailer, log)
 	}
 	// ADR-20261022184531: Ping tells schedd whether this vmmd can adopt each
 	// configured base generation, so a node that cannot is marked degraded.
@@ -2247,21 +2288,46 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	defer closeEdgeHeaderSecrets()
 	if edgeHeaderSecrets != nil {
 		impl.WithEdgeHeaderSecrets(edgeHeaderSecrets)
+		// ADR-20261206150000 §5: forwards issue fetch-mode tickets and the
+		// guest metadata receiver redeems them, through the same secretd.
+		if opener, ok := edgeHeaderSecrets.(vmmdgrpc.ConsumerCredentialOpener); ok {
+			tickets := vmmdgrpc.NewConsumerCredentialTickets()
+			impl.WithConsumerCredentialTickets(tickets)
+			runtimeConfigRecv.WithConsumerCredentials(tickets, opener)
+		}
 	}
 	if err := vmmdgrpc.FenceStaleStreamBridges(ctx); err != nil {
 		return fmt.Errorf("vmmd: fence previous HTTP forwarding owner: %w", err)
 	}
 	if cfg.AdoptRunningVMs {
 		impl.WithAdoptionReport(adoptionReport)
+		// Before serving: an adopted session waits detached for its owner's
+		// reattach, which its first stream to this vmmd is.
+		impl.AdoptSandboxes(ctx)
 	}
 	// Bridge units (connection-survival ADR 1c): keep the adopted instances'
 	// proven ones, stop the rest; leave them running at a planned stop
 	// whose successor adopts the guests.
 	impl.WithInstanceBridgeHandoff(cfg.AdoptRunningVMs && cfg.AdoptionRecord)
+	// Quiet pause through the bridges' gates (connection-survival ADR P1d
+	// slice 2): nil unless FAAS_INSTANCE_BRIDGE_GATE=1. Set before the
+	// reconcile so adopted bridges get their resume watchers.
+	if gate := impl.InstanceBridgeGate(); gate != nil {
+		mgr.SetQuietBridgeGate(gate)
+		log.Info("vmmd: quiet pause uses instance bridge gates (connection-survival ADR P1d)")
+	}
 	impl.ReconcileInstanceBridgeUnits(ctx)
 	// Bridge activity counters in shadow (connection-survival ADR P1d):
-	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1.
+	// returns at once unless FAAS_INSTANCE_BRIDGE_CONTROL=1. The counter goes
+	// on the ops registry: /metrics serves only vmmd's own registries. It is
+	// diagnostic only, so a failure is logged rather than stopping vmmd.
+	if err := vmmdgrpc.RegisterInstanceBridgeMetrics(ops.Registry()); err != nil {
+		log.Warn("vmmd: instance bridge activity metric not registered", "err", err)
+	}
 	go impl.RunInstanceBridgeActivityShadow(ctx)
+	// The bridge registry forwardd will read (connection-survival ADR P1d
+	// slice 4): returns at once unless FAAS_INSTANCE_BRIDGE_REGISTRY=1.
+	go impl.RunInstanceBridgeRegistry(ctx)
 	if err := enableDatabaseVMs(ctx, impl, cfg.DatabaseVMs, mgr.JailLeases(), log); err != nil {
 		return err
 	}
@@ -2662,9 +2728,10 @@ heartbeat:
 	// we don't want to drop before its replacement lease is acquired.
 	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// ADR-20261122132055 §7: sandbox sessions are not adopted; their owners
-	// pause persistent ones (kept on this node) and end the others while
-	// vmmd still serves their streams.
+	// ADR-20261122132055 §7: sandbox sessions the successor does not adopt
+	// are evacuated: their owners pause persistent ones (kept on this node)
+	// and end the others while vmmd still serves their streams. With
+	// adopt_sandbox_sessions, adoptable ones are handed off first (below).
 	// The planned-restart notice goes out before the wait, so wakes during
 	// it are retried, and again after it, since the wait can outlast the
 	// notice.
@@ -2672,6 +2739,10 @@ heartbeat:
 		// The caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
+	// Adoptable sessions go to the successor; only the others are evacuated
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart").
+	//nolint:contextcheck // the caller ctx is already done; the handoff is shutdown work.
+	impl.HandOffSandboxes(context.WithoutCancel(ctx))
 	evacuateStarted := time.Now()
 	//nolint:contextcheck // the caller ctx is already done; evacuation is shutdown work.
 	impl.EvacuateSandboxes(context.WithoutCancel(ctx), vmmdgrpc.SandboxEvacuateWait, log)
@@ -2679,8 +2750,10 @@ heartbeat:
 		//nolint:contextcheck // the caller ctx is already done; the notice is shutdown work.
 		announceRestart(context.WithoutCancel(ctx), store, adoptionReport.NodeID, log)
 	}
-	// Streams the stop cuts from here on end their VMs: the successor
-	// adopts no session, so none is kept for a reattach.
+	// Streams the stop cuts from here on end their VMs, and VMs kept for a
+	// reattach are destroyed: the successor adopts only the sessions handed
+	// off above, which this must therefore follow (HandOffSandboxes takes
+	// them out of the detached set and detachSandbox keeps them).
 	//nolint:contextcheck // the caller ctx is already done; this is shutdown work.
 	impl.StopDetachingSandboxes(context.WithoutCancel(ctx))
 	localDataStopped := localData.stop(cfg.AdoptRunningVMs, log)

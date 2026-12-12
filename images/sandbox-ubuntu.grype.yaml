@@ -1,0 +1,19 @@
+# Accepted npm findings for sandbox-ubuntu (ADR 20261024132405).
+#
+# scan-oci-image.sh applies this file to the publication gate pass and
+# scan-published-images.sh to the nightly CVE monitor (ADR-131); the full
+# image report stays unfiltered. sandbox-ubuntu copies node and npm from the
+# pinned node:22 image; these packages are npm's own bundled dependencies.
+#
+# Reviewed 2026-12-02 for the npm the pinned node:22-bookworm-slim bundles.
+# Each rule pins the exact bundled version and lapses when npm moves past it.
+ignore:
+  - vulnerability: GHSA-ghv9-86vm-4v8m
+    reason: >-
+      Command injection when cross-spawn runs a batch file on Windows
+      (published 2026-12-01). The sandbox is Linux; cross-spawn's Windows
+      path never runs, and npm runs only inside the session's own microVM.
+    package:
+      name: cross-spawn
+      version: 7.0.6
+      type: npm

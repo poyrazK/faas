@@ -40,6 +40,7 @@ import (
 	"sync"
 	"time"
 
+	forwardpb "github.com/onebox-faas/faas/api/proto/onebox/faas/forward/v1"
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	evts "github.com/onebox-faas/faas/pkg/events"
@@ -47,6 +48,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/gateway/egresssink"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/wire"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -80,10 +82,13 @@ func WithSyntheticInvocation(ctx context.Context) context.Context {
 // SDKs take a request carrying it for a broker batch (prod hunt r80). The
 // send() completion header was not dropped either, so any caller could post
 // a forged "succeeded" completion to a function (async assessment
-// 2026-11-28).
+// 2026-11-28). The async hop count is platform-stamped too: a caller who set
+// it high could get the app's own async work dead-lettered
+// (ADR-20261201020000).
 func isPlatformDeliveryHeader(name string) bool {
 	return api.IsReservedOperationHeader(name) || api.HasLowerPrefix(name, "x-gregale-event-") || api.HasLowerPrefix(name, "x-gregale-webhook-") ||
-		strings.EqualFold(name, api.TriggerBatchSizeHeader) || strings.EqualFold(name, api.InvocationCompletionHeader)
+		strings.EqualFold(name, api.TriggerBatchSizeHeader) || strings.EqualFold(name, api.InvocationCompletionHeader) ||
+		strings.EqualFold(name, api.AsyncHopHeader)
 }
 
 func isSyntheticInvocation(ctx context.Context) bool {
@@ -407,6 +412,28 @@ func fwdStreamOnce(w http.ResponseWriter, r *http.Request, cli vmmdpb.VmmdClient
 	fwdStreamOnceWithEvents(w, r, cli, log, t, nil)
 }
 
+// recordForwardResponseAbort carries a classified failure to the observer
+// while net/http tears down the already-started wire response.
+func recordForwardResponseAbort(w http.ResponseWriter, status int) {
+	for w != nil {
+		switch writer := w.(type) {
+		case *serviceProxyResponseWriter:
+			writer.abortStatus = status
+			return
+		case *serviceProxyUpgradeProbeWriter:
+			writer.abortStatus = status
+			return
+		case *statusRecorder:
+			writer.forwardAbortStatus = status
+			return
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = writer.Unwrap()
+		default:
+			return
+		}
+	}
+}
+
 // fwdStreamOnceWithEvents (issue #517 / PR-C / ADR-064) is the
 // events-aware variant of fwdStreamOnce. wake.proxy_first_byte is
 // emitted on the first downstream byte (the Response Init
@@ -437,7 +464,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			"app_protocol", logsanitize.Field(protocol))
 	}
 
-	stream, err := cli.ForwardHTTPStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(ctx))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
+	stream, err := cli.ForwardHTTPStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(withForwarddRoute(ctx, routingWake(t), len(edgeSecretHeadersFrom(r.Context())) > 0)))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
 	if err != nil {
 		if handleForwardRequestCancellation(w, r, true) {
 			return
@@ -487,6 +514,8 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		ContentLengthKnown: r.ContentLength >= 0 && len(r.TransferEncoding) == 0,
 		// ADR-20261110210000 slice 3i: sealed rule headers vmmd adds.
 		EdgeSecretHeaders: edgeSecretHeadersFrom(r.Context()),
+		// forwardd resolves the instance's bridge by wake; vmmd ignores it.
+		WakeId: routingWake(t),
 	}
 	// The gRPC client handler propagates the current span to vmmd, but
 	// the guest request is a new HTTP carrier assembled from this init
@@ -577,7 +606,11 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		bodyErrCh <- nil
 		close(bodyErrCh)
 	} else {
-		go pumpForwardRequestBody(ctx, r.Body, stream, touch, bodyErrCh)
+		body := r.Body
+		if isGRPCRequest(r) {
+			body = &grpcSessionBody{ReadCloser: body, ctx: r.Context()}
+		}
+		go pumpForwardRequestBody(ctx, body, stream, touch, bodyErrCh)
 	}
 
 	// ADR-696: join the body pump even if the response writer or receiver
@@ -592,6 +625,8 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 	// intercepts to fire maybeFlush → onFlush).
 	wroteHeader := false
 	budgetDetached := false
+	var grpcResponse bool
+	var responseMessages grpcSessionMessages
 	for {
 		frame, err := stream.Recv()
 		touch()
@@ -610,9 +645,13 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			if wroteHeader && trafficRevocationCause(r.Context()) != nil {
 				panic(http.ErrAbortHandler)
 			}
-			if wroteHeader && !budgetDetached && (streamErr != nil || requestBudgetExpired(r.Context())) {
+			budgetExpired := requestBudgetExpired(r.Context())
+			if wroteHeader && !budgetDetached && (streamErr != nil || budgetExpired) {
 				// A partial ordinary response must be visibly truncated,
 				// never terminated as a complete short body.
+				if budgetExpired && !errors.Is(r.Context().Err(), context.Canceled) {
+					recordForwardResponseAbort(w, http.StatusGatewayTimeout)
+				}
 				panic(http.ErrAbortHandler)
 			}
 			if streamErr != nil && wroteHeader {
@@ -634,6 +673,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				}
 				log.Warn("gateway: forwarder stream failed after response commit; aborting",
 					"node", t.NodeID, "err", err.Error())
+				recordForwardResponseAbort(w, http.StatusBadGateway)
 				panic(http.ErrAbortHandler)
 			}
 			if writeNodeAdmissionRefusal(w, r, err) {
@@ -672,12 +712,14 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				<-bodyErrCh
 				return
 			}
+			recordGuestResponse(r.Context(), t.DeploymentID)
 			recordForwardedFirstByte(r.Context())
 			// The session context drops only the handshake budget after a
 			// successful long response. Its lifetime fence still interrupts writes.
 			stopWriteGuard := sync.OnceFunc(guardResponseWrites(ctx, w))
 			defer stopWriteGuard()
 			stampDeploymentSmokeResponse(r.Context(), w.Header())
+			stampPreviewBrowserResponse(r.Context(), w.Header())
 			// Connection can nominate headers appearing anywhere in the
 			// frame, so filter the complete block before forwarding fields.
 			responseHeaders := make(http.Header, len(init.GetHeaders()))
@@ -699,8 +741,16 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			}
 			// H2 gRPC can carry trailers that are unknown at header time.
 			// Its HTTP/1 translation must remain eligible for chunked framing.
-			if strings.HasPrefix(strings.ToLower(w.Header().Get("Content-Type")), "application/grpc") {
+			contentType := w.Header().Get("Content-Type")
+			grpcResponse = isGRPCContentType(contentType)
+			if strings.HasPrefix(strings.ToLower(contentType), "application/grpc") {
 				w.Header().Del("Content-Length")
+			}
+			success := init.GetStatus() >= http.StatusOK && init.GetStatus() < http.StatusBadRequest
+			budgetDetached = success && isLongLivedForward(r)
+			eventStream := budgetDetached && isEventStream(w.Header())
+			if eventStream {
+				recordTrafficLongLivedSession(r.Context())
 			}
 			w.WriteHeader(int(init.GetStatus()))
 			wroteHeader = true
@@ -711,15 +761,11 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			}
 			// Only an explicit long-lived response may detach its handshake
 			// budget. Ordinary HTTP uses the same RPC framing but stays bounded.
-			if init.GetStatus() >= http.StatusOK && init.GetStatus() < http.StatusBadRequest {
+			if success {
 				detachBudget()
-				budgetDetached = isLongLivedForward(r)
 				if budgetDetached {
 					recordTrafficStreamDetached(r.Context())
-					if isEventStream(w.Header()) || r.Header.Get("X-Faas-Protocol") == "grpc" {
-						recordTrafficLongLivedSession(r.Context())
-					}
-					if isEventStream(w.Header()) {
+					if eventStream {
 						// An EventSource reconnects with Last-Event-ID, so a
 						// gateway restart ends it cleanly below rather than
 						// holding the drain open. Ordinary responses keep
@@ -784,6 +830,9 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			continue
 		}
 		if chunk := frame.GetBodyChunk(); len(chunk) > 0 {
+			if grpcResponse && responseMessages.observe(chunk) {
+				recordTrafficLongLivedSession(r.Context())
+			}
 			if _, werr := w.Write(chunk); werr != nil {
 				if wroteHeader && errors.Is(werr, errResponseCapExceeded) {
 					// The body passed the plan's response cap after the
@@ -795,6 +844,7 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 					<-bodyErrCh
 					log.Warn("gateway: streamed response exceeded its body cap after commit; aborting",
 						"node", t.NodeID, "instance", t.InstanceID)
+					recordForwardResponseAbort(w, http.StatusBadGateway)
 					panic(http.ErrAbortHandler)
 				}
 				// Client disconnect mid-stream. The
@@ -809,7 +859,13 @@ func fwdStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 					"node", t.NodeID, "err", werr.Error())
 				cancel()
 				<-bodyErrCh
-				if trafficRevocationCause(r.Context()) != nil || (!budgetDetached && requestBudgetExpired(r.Context())) {
+				if trafficRevocationCause(r.Context()) != nil {
+					panic(http.ErrAbortHandler)
+				}
+				if !budgetDetached && requestBudgetExpired(r.Context()) {
+					if !errors.Is(r.Context().Err(), context.Canceled) {
+						recordForwardResponseAbort(w, http.StatusGatewayTimeout)
+					}
 					panic(http.ErrAbortHandler)
 				}
 				return
@@ -965,7 +1021,7 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		metrics.ObserveWSSessionDuration(string(plan), wsOutcome, time.Since(sessionStart))
 	}()
 
-	stream, err := cli.ForwardRawStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(ctx))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
+	stream, err := cli.ForwardRawStream(grpcStreamContext{wire.ForwardContext(wire.WithRequestCorrelationOutgoing(withForwarddRoute(ctx, routingWake(t), len(edgeSecretHeadersFrom(r.Context())) > 0)))}) //nolint:contextcheck // authenticated private-hop and correlation metadata; preserve cancellation and hide only grpc-timeout.
 	if err != nil {
 		if handleForwardRequestCancellation(w, r, true) {
 			return
@@ -1002,6 +1058,8 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		// ADR-20261110210000 slice 3i: sealed rule headers vmmd adds to
 		// the request head below.
 		EdgeSecretHeaders: edgeSecretHeadersFrom(r.Context()),
+		// forwardd resolves the instance's bridge by wake; vmmd ignores it.
+		WakeId: routingWake(t),
 	}
 	if err := stream.Send(&vmmdpb.ForwardRawRequest{
 		Frame: &vmmdpb.ForwardRawRequest_Init{Init: init},
@@ -1105,7 +1163,12 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 		frame, err := stream.Recv()
 		touch()
 		if errors.Is(err, io.EOF) {
-			break
+			if refusalRemaining <= 0 && (refusalChunked == nil || refusalChunked.done) {
+				break
+			}
+			// The raw RPC can finish cleanly when the guest closes its socket
+			// before sending the complete HTTP response body.
+			err = io.ErrUnexpectedEOF
 		}
 		if err != nil {
 			streamErr := ctx.Err()
@@ -1117,19 +1180,35 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			if errors.As(bodyErr, &sendErr) {
 				wsOutcome = WSOutcomeUpstreamUnavailable
 			}
-			if wroteHeader && !upgradeEstablished && (streamErr != nil || requestBudgetExpired(r.Context())) {
-				panic(http.ErrAbortHandler)
-			}
-			if streamErr != nil && wroteHeader {
-				// A detached upgrade ended because its client canceled or
-				// its independent idle/ceiling safety bound fired. The
-				// handshake is already committed, so close cleanly.
+			if wroteHeader {
+				budgetExpired := requestBudgetExpired(r.Context())
+				upstreamFailed := streamErr == nil && !budgetExpired
+				if upstreamFailed {
+					wsOutcome = WSOutcomeUpstreamUnavailable
+					if st, ok := status.FromError(err); ok && (st.Code() == codes.Unavailable || st.Code() == codes.NotFound) {
+						markStaleTargetErr(r.Context(), err)
+					}
+				}
+				if !upgradeEstablished {
+					if trafficRevocationCause(r.Context()) == nil {
+						switch {
+						case budgetExpired && !errors.Is(r.Context().Err(), context.Canceled):
+							recordForwardResponseAbort(w, http.StatusGatewayTimeout)
+						case upstreamFailed:
+							log.Warn("gateway: raw forwarder failed after response commit; aborting", "node", t.NodeID, "err", err.Error())
+							recordForwardResponseAbort(w, http.StatusBadGateway)
+						}
+					}
+					panic(http.ErrAbortHandler)
+				}
+				// Once a session starts, its transport closes without
+				// writing a new HTTP response.
 				return
 			}
-			if handleForwardRequestCancellation(w, r, !wroteHeader) {
+			if handleForwardRequestCancellation(w, r, true) {
 				return
 			}
-			if !wroteHeader && writeNodeAdmissionRefusal(w, r, err) {
+			if writeNodeAdmissionRefusal(w, r, err) {
 				wsOutcome = WSOutcomeUpstreamUnavailable
 				return
 			}
@@ -1162,8 +1241,8 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				<-bodyErrCh
 				return
 			}
-			recordForwardedFirstByte(r.Context())
 			if init.GetStatus() != http.StatusSwitchingProtocols {
+				recordForwardedFirstByte(r.Context())
 				stopResponseWrites = guardResponseWrites(ctx, w)
 			}
 			for _, h := range init.GetHeaders() {
@@ -1171,27 +1250,43 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			}
 			stampInstanceNode(r.Context(), w.Header(), t.NodeID)
 			if init.GetStatus() == http.StatusSwitchingProtocols {
-				conn, reader, err := beginRawUpgrade(w)
+				conn, reader, responseStarted, err := beginRawUpgrade(w)
 				if err != nil {
 					cancel()
 					<-bodyErrCh
 					wsOutcome = WSOutcomeInitFailed
+					if errors.Is(err, errUsageNotDurable) {
+						recordTrafficRefusal(r.Context(), "usage_unavailable")
+						return
+					}
 					log.Error("gateway: raw upgrade failed", "err", err)
-					w.Header().Del("Connection")
-					w.Header().Del("Upgrade")
+					recordTrafficRefusal(r.Context(), "upgrade_handoff_failed")
+					if responseStarted {
+						recordForwardResponseAbort(w, http.StatusBadGateway)
+						panic(http.ErrAbortHandler)
+					}
+					for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Accept", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
+						w.Header().Del(name)
+					}
 					writeForwarderProblem(w, http.StatusBadGateway)
 					return
 				}
 				defer func() { _ = conn.Close() }()
+				recordForwardedFirstByte(r.Context())
 				rawOutput, upgraded = &rawUpgradeOutput{Conn: conn, response: w}, true
 				upgradeReader <- reader
 			} else {
 				w.WriteHeader(int(init.GetStatus()))
 				upgradeReader <- nil
 				if isUpgradeRequest(r) && init.Error == "" {
-					refusalRemaining = rawResponseContentLength(init.GetHeaders())
-					if refusalRemaining < 0 && rawResponseChunked(init.GetHeaders()) {
-						refusalChunked = &chunkedRefusal{}
+					switch {
+					case r.Method == http.MethodHead, init.GetStatus() == http.StatusNoContent, init.GetStatus() == http.StatusNotModified:
+						refusalRemaining = 0
+					case init.GetStatus() >= http.StatusOK:
+						refusalRemaining = rawResponseContentLength(init.GetHeaders())
+						if refusalRemaining < 0 && rawResponseChunked(init.GetHeaders()) {
+							refusalChunked = &chunkedRefusal{}
+						}
 					}
 				}
 			}
@@ -1204,6 +1299,7 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 				recordTrafficStreamDetached(r.Context())
 				if upgraded {
 					recordTrafficLongLivedSession(r.Context())
+					observeRawUpgrade(r)
 				}
 				upgradeEstablished = true
 			}
@@ -1277,9 +1373,11 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 			if refusalChunked != nil {
 				decoded, derr := refusalChunked.feed(chunk)
 				if derr != nil {
-					log.Debug("gateway: malformed chunked upgrade refusal from the guest; ending the response",
+					log.Debug("gateway: malformed chunked upgrade refusal from the guest; aborting",
 						"node", t.NodeID, "err", derr.Error())
-					break
+					wsOutcome = WSOutcomeUpstreamUnavailable
+					recordForwardResponseAbort(w, http.StatusBadGateway)
+					panic(http.ErrAbortHandler)
 				}
 				chunk = decoded
 			}
@@ -1311,6 +1409,12 @@ func rawStreamOnceWithEvents(w http.ResponseWriter, r *http.Request, cli vmmdpb.
 					"node", t.NodeID, "err", werr.Error())
 				cancel()
 				<-bodyErrCh
+				if wroteHeader && !upgradeEstablished {
+					if trafficRevocationCause(r.Context()) == nil && requestBudgetExpired(r.Context()) && !errors.Is(r.Context().Err(), context.Canceled) {
+						recordForwardResponseAbort(w, http.StatusGatewayTimeout)
+					}
+					panic(http.ErrAbortHandler)
+				}
 				return
 			}
 			// Egress ring: every raw-stream byte the gateway
@@ -1651,6 +1755,12 @@ type NodeClientCache struct {
 	// restartNotices, when set, holds stream opens through a node's planned
 	// vmmd restart (vmmd_restart_hold.go).
 	restartNotices *restartNotices
+	// forwardTarget and dialForward, set by WithForwarders, give a node that
+	// runs forwardd a second connection its forwards prefer
+	// (forwardd_route.go).
+	forwardTarget func(ctx context.Context, nodeID string) (target, name string, ok bool)
+	dialForward   func(ctx context.Context, target, name string) (*grpc.ClientConn, error)
+	forwardRoutes *prometheus.CounterVec
 }
 
 // nodeConn is one dialed connection and the leases on it. Leases are counted
@@ -1660,7 +1770,9 @@ type NodeClientCache struct {
 // until an eviction closed it under live requests (bug hunt 2026-10-28 B17).
 // Guarded by NodeClientCache.mu.
 type nodeConn struct {
-	conn   *grpc.ClientConn
+	conn *grpc.ClientConn
+	// fwd is the node's forwardd connection, nil when it runs none.
+	fwd    *grpc.ClientConn
 	target string
 	refs   int
 	// retired is set once the conn left the cache; the last lease closes it.
@@ -1674,6 +1786,50 @@ func (c *NodeClientCache) WithRestartNotices(store RestartNoticeReader) *NodeCli
 		c.restartNotices = &restartNotices{store: store, now: time.Now}
 	}
 	return c
+}
+
+// WithForwarders makes forwards to a node that runs forwardd prefer it
+// (connection-survival ADR §1, slice 7). target resolves a node's forwardd
+// dial target and the name its leaf must carry; dial opens it. routes, if
+// set, counts each forward by the daemon that carried it. Startup only.
+func (c *NodeClientCache) WithForwarders(target func(ctx context.Context, nodeID string) (string, string, bool), dial func(ctx context.Context, target, name string) (*grpc.ClientConn, error), routes *prometheus.CounterVec) *NodeClientCache {
+	if c != nil && target != nil && dial != nil {
+		c.forwardTarget, c.dialForward, c.forwardRoutes = target, dial, routes
+	}
+	return c
+}
+
+// dialForwarder opens nodeID's forwardd connection, or returns nil when the
+// node runs none or the dial fails: its forwards then go to vmmd alone.
+func (c *NodeClientCache) dialForwarder(ctx context.Context, nodeID string) *grpc.ClientConn {
+	if c.forwardTarget == nil {
+		return nil
+	}
+	target, name, ok := c.forwardTarget(ctx, nodeID)
+	if !ok || target == "" {
+		return nil
+	}
+	conn, err := c.dialForward(ctx, target, name)
+	if err != nil {
+		if c.log != nil {
+			c.log.Warn("gateway: forwardd dial failed; forwarding through vmmd",
+				"node", nodeID, "target", target, "err", err.Error())
+		}
+		return nil
+	}
+	return conn
+}
+
+// close closes the node's connections.
+func (n *nodeConn) close() error {
+	var errs []error
+	if n.conn != nil {
+		errs = append(errs, n.conn.Close())
+	}
+	if n.fwd != nil {
+		errs = append(errs, n.fwd.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // WithNodeBinding makes every dial name the node it is for: name resolves a
@@ -1705,19 +1861,22 @@ func (c *NodeClientCache) dialFor(ctx context.Context, nodeID, target string) (*
 	return c.dial(ctx, target)
 }
 
-// client is the VmmdClient a lease of conn hands out.
-func (c *NodeClientCache) client(nodeID string, conn *grpc.ClientConn) vmmdpb.VmmdClient {
-	cli := vmmdpb.NewVmmdClient(conn)
-	if c.restartNotices == nil {
-		return cli
+// client is the VmmdClient a lease of entry hands out.
+func (c *NodeClientCache) client(nodeID string, entry *nodeConn) vmmdpb.VmmdClient {
+	cli := vmmdpb.VmmdClient(vmmdpb.NewVmmdClient(entry.conn))
+	if c.restartNotices != nil {
+		cli = restartHoldClient{VmmdClient: cli, conn: entry.conn, node: nodeID, notices: c.restartNotices, log: c.log}
 	}
-	return restartHoldClient{VmmdClient: cli, conn: conn, node: nodeID, notices: c.restartNotices, log: c.log}
+	if entry.fwd != nil {
+		cli = forwarddClient{VmmdClient: cli, fwd: forwardpb.NewForwarderClient(entry.fwd), node: nodeID, routes: c.forwardRoutes, log: c.log}
+	}
+	return cli
 }
 
 // leaseLocked takes a lease on entry. Caller holds c.mu.
 func (c *NodeClientCache) leaseLocked(nodeID string, entry *nodeConn) (vmmdpb.VmmdClient, io.Closer) {
 	entry.refs++
-	return c.client(nodeID, entry.conn), &leaseCloser{c: c, entry: entry}
+	return c.client(nodeID, entry), &leaseCloser{c: c, entry: entry}
 }
 
 type nodeDialCall struct {
@@ -1789,11 +1948,11 @@ func (c *NodeClientCache) ClientFor(ctx context.Context, nodeID string) (vmmdpb.
 	// must not block hits for other nodes.
 	target, ok := c.resolveTarget(ctx, nodeID)
 	if !ok {
-		c.finishNodeDial(nodeID, call, nil, "")
+		c.finishNodeDial(nodeID, call, nil, nil, "")
 		return nil, nil, false
 	}
 	if c.dial == nil && c.dialNode == nil {
-		c.finishNodeDial(nodeID, call, nil, "")
+		c.finishNodeDial(nodeID, call, nil, nil, "")
 		return nil, nil, false
 	}
 	conn, err := c.dialFor(ctx, nodeID, target)
@@ -1802,17 +1961,16 @@ func (c *NodeClientCache) ClientFor(ctx context.Context, nodeID string) (vmmdpb.
 			c.log.Warn("gateway: vmmd dial failed",
 				"node", nodeID, "target", target, "err", err.Error())
 		}
-		c.finishNodeDial(nodeID, call, nil, "")
+		c.finishNodeDial(nodeID, call, nil, nil, "")
 		return nil, nil, false
 	}
-	cli, lease, ok := c.finishNodeDial(nodeID, call, conn, target)
+	fwd := c.dialForwarder(ctx, nodeID)
+	cli, lease, ok := c.finishNodeDial(nodeID, call, conn, fwd, target)
 	if !ok {
 		// The node was evicted or the cache was closed while the dial
 		// was in flight. The dial result was not published and is now
 		// owned by this caller.
-		if conn != nil {
-			_ = conn.Close()
-		}
+		_ = (&nodeConn{conn: conn, fwd: fwd}).close()
 		return nil, nil, false
 	}
 	return cli, lease, true
@@ -1821,7 +1979,7 @@ func (c *NodeClientCache) ClientFor(ctx context.Context, nodeID string) (vmmdpb.
 // finishNodeDial publishes a successful connection with the leader's lease
 // and wakes all waiters. It returns ok=false when an eviction/close
 // invalidated the in-flight dial.
-func (c *NodeClientCache) finishNodeDial(nodeID string, call *nodeDialCall, conn *grpc.ClientConn, target string) (vmmdpb.VmmdClient, io.Closer, bool) {
+func (c *NodeClientCache) finishNodeDial(nodeID string, call *nodeDialCall, conn, fwd *grpc.ClientConn, target string) (vmmdpb.VmmdClient, io.Closer, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.dialing != nil {
@@ -1834,7 +1992,7 @@ func (c *NodeClientCache) finishNodeDial(nodeID string, call *nodeDialCall, conn
 	if c.clients == nil {
 		c.clients = map[string]*nodeConn{}
 	}
-	entry := &nodeConn{conn: conn, target: target}
+	entry := &nodeConn{conn: conn, fwd: fwd, target: target}
 	c.clients[nodeID] = entry
 	cli, lease := c.leaseLocked(nodeID, entry)
 	close(call.done)
@@ -1888,8 +2046,8 @@ func (c *NodeClientCache) evict(nodeID string) bool {
 	entry.retired = true
 	idle := entry.refs == 0
 	c.mu.Unlock()
-	if idle && entry.conn != nil {
-		_ = entry.conn.Close()
+	if idle {
+		_ = entry.close()
 	}
 	return true
 }
@@ -1929,10 +2087,7 @@ func (c *NodeClientCache) Close() error {
 	c.mu.Unlock()
 	var errs []error
 	for _, entry := range entries {
-		if entry.conn == nil {
-			continue
-		}
-		if err := entry.conn.Close(); err != nil {
+		if err := entry.close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1958,8 +2113,8 @@ func (l *leaseCloser) Close() error {
 	l.entry.refs--
 	closeConn := l.entry.retired && l.entry.refs == 0
 	l.c.mu.Unlock()
-	if closeConn && l.entry.conn != nil {
-		return l.entry.conn.Close()
+	if closeConn {
+		return l.entry.close()
 	}
 	return nil
 }

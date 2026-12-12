@@ -91,7 +91,7 @@ func TestRegistry(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	r := testRegistry(&now)
 	node, vm := netip.MustParseAddr("10.78.8.1"), netip.MustParseAddr("10.78.8.9")
-	if _, err := r.Register(node, vm, "acct", "sb"); err != nil {
+	if _, err := r.Register(node, vm, "acct", "sb", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if reg, ok := r.Lookup(vm); !ok || reg.AccountID != "acct" || reg.Node != node {
@@ -104,7 +104,7 @@ func TestRegistry(t *testing.T) {
 		"the gateway's slice":  {"10.78.0.1", "10.78.0.5"},
 		"outside the tunnel":   {"10.79.8.1", "10.79.8.9"},
 	} {
-		if _, err := r.Register(netip.MustParseAddr(tc[0]), netip.MustParseAddr(tc[1]), "acct", "sb"); err == nil {
+		if _, err := r.Register(netip.MustParseAddr(tc[0]), netip.MustParseAddr(tc[1]), "acct", "sb", nil, nil); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -401,13 +401,13 @@ func TestClientRegistersThroughTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm := netip.MustParseAddr("10.78.8.2")
-	if err := c.Register(t.Context(), vm, "acct", "sb-1"); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := reg.Lookup(vm); !ok || got.AccountID != "acct" || got.SandboxID != "sb-1" {
 		t.Fatalf("registration = %+v, %v", got, ok)
 	}
-	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.12.2"), "acct", "sb-1"); err == nil ||
+	if err := c.Register(t.Context(), netip.MustParseAddr("10.78.12.2"), "acct", "sb-1", "", nil); err == nil ||
 		!strings.Contains(err.Error(), "403") {
 		t.Fatalf("another node's slice: %v", err)
 	}

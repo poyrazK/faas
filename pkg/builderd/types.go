@@ -94,21 +94,31 @@ type VMRequest struct {
 	GoCommand             string                      // cmd/<name> a Go module build compiles (ADR-20261025134512)
 	// BuildSecrets is the ciphertext of the app secrets the build mounts
 	// (ADR-20261022185329); vmmd opens it into the builder VM.
-	BuildSecrets    []SealedBuildSecret
-	BuildID         string
-	TenantID        string
-	DeploymentID    string
-	SourcePath      string // tarball or dockerfile source on disk
-	SourceSHA256    string // digest already verified by the orchestrator
-	SourceRoot      string // repository-relative build root inside the archive; empty = archive root
-	DockerfilePath  string // relative to SourceRoot; empty selects Dockerfile
-	Framework       Framework
-	Runtime         string // app runtime id (node22, python312, go124-alpine, ...)
-	RuntimeBaseRef  string // resolved OCI ref used by Railpack for this build
-	IssueSourceMaps *api.IssueSourceMapBuildConfig
-	Function        bool // handler build; allows markerless Node/Python sources
-	SharedRuntime   bool // container app built on a shared runner base (H10-140)
-	NextStandalone  bool // build Next.js apps with standalone output (ADR-20261124160000)
+	BuildSecrets []SealedBuildSecret
+	BuildID      string
+	TenantID     string
+	DeploymentID string
+	SourcePath   string // tarball or dockerfile source on disk
+	// ServiceContextArchives are host paths of the service:<name> context
+	// images (ADR-20261209221722) by context index; the drive stages each at
+	// api.DockerfileBuildServiceContextArchive.
+	ServiceContextArchives map[int]string
+	SourceSHA256           string // digest already verified by the orchestrator
+	SourceRoot             string // repository-relative build root inside the archive; empty = archive root
+	DockerfilePath         string // relative to SourceRoot; empty selects Dockerfile
+	Framework              Framework
+	Runtime                string // app runtime id (node22, python312, go124-alpine, ...)
+	RuntimeBaseRef         string // resolved OCI ref used by Railpack for this build
+	IssueSourceMaps        *api.IssueSourceMapBuildConfig
+	Function               bool // handler build; allows markerless Node/Python sources
+	SharedRuntime          bool // container app built on a shared runner base (H10-140)
+	NextStandalone         bool // build Next.js apps with standalone output (ADR-20261124160000)
+	// NodeTrace lists the node_modules files a Node app's StartCommand
+	// (the app's own, "" for Railpack's) and ReleaseCommand load
+	// (ADR-20261130205742).
+	NodeTrace      bool
+	StartCommand   string
+	ReleaseCommand string
 	// DevWatchCommand builds a watch-mode developer image (ADR-1170).
 	DevWatchCommand string
 	// DevWatchHost is the developer app's public hostname for that image.
@@ -117,6 +127,7 @@ type VMRequest struct {
 	// keeps the builder fully ephemeral; developer sessions set it so matching
 	// BuildKit layers can cross otherwise-isolated builder VM lifetimes.
 	DependencyCacheKey string
+	BypassBuildCache   bool
 	// DependencyCacheSeedKey names the account's cache family
 	// (dependencyCacheFamilyKey). When DependencyCacheKey has no cache yet,
 	// the build starts from the family's latest published cache instead of

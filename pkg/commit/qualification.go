@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -102,10 +103,17 @@ func qualifyOutboxTable(ctx context.Context, pool *pgxpool.Pool, table string, r
 // QualifySource requires the database owner's fixed source binding. Another
 // source, even using another credential or hostname for this database, must
 // not claim its events. Installing and binding the schema is an owner action.
-func QualifySource(ctx context.Context, pool *pgxpool.Pool, sourceID string) error {
+func QualifySource(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, sourceID string, captureID ...*string) error {
+	var capture *string
+	if len(captureID) > 0 {
+		capture = captureID[0]
+	}
 	var matches bool
-	err := pool.QueryRow(ctx, `SELECT count(*)=1 AND COALESCE(bool_and(singleton AND source_id=$1::uuid),false)
- FROM public.gregale_commit_binding`, sourceID).Scan(&matches)
+	err := db.QueryRow(ctx, `SELECT count(*)=1 AND COALESCE(bool_and(singleton AND source_id=$1::uuid
+ AND ($2::text IS NULL OR COALESCE(to_jsonb(b)->>'changes_capture_id','')=$2)),false)
+ FROM public.gregale_commit_binding b`, sourceID, capture).Scan(&matches)
 	if err != nil || !matches {
 		return qualificationQueryError(err, "commit: database source binding is not qualified")
 	}

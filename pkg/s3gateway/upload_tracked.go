@@ -20,23 +20,30 @@ func validGatewayETag(etag string) bool {
 	return strings.TrimSpace(etag) != "" && len(etag) <= api.MaxObjectWriteETagBytes && !strings.ContainsAny(etag, "\r\n")
 }
 
-func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Request, req requestContext, key string, file *os.File, metadata objectstorage.ObjectMetadata) {
+func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Request, req requestContext, key string, upload *stagedUpload, metadata objectstorage.ObjectMetadata) {
+	// A backup PUT owns a prepared receipt before admission rechecks the URL.
+	ctx := r.Context()
+	abort := upload.abort
+	defer func() {
+		if abort != nil {
+			abort(ctx, "dispatch_failed")
+		}
+	}()
 	st, c, ok := h.admitGatewayPut(w, r, req, key, metadata.ContentType)
 	if !ok {
 		return
 	}
 	w.Header().Set("X-Gregale-Upload-ID", c.ID)
-	dispatched := false
-	defer func(parent context.Context) {
-		if !dispatched {
+	if abort != nil {
+		c.RecoveryToken = req.requestID
+	} else {
+		abort = func(ctx context.Context, errorCode string) {
 			c.Status = "failed"
-			c.ErrorCode = "dispatch_failed"
-			_, _ = h.finishGatewayPut(parent, st, c, req.credential.URL != nil)
+			c.ErrorCode = errorCode
+			_, _ = h.finishGatewayPut(ctx, st, c, req.credential.URL != nil)
 		}
-	}(r.Context())
-	ctx, cancel := context.WithTimeout(r.Context(), h.transferTimeout)
-	defer cancel()
-	upstream, err := h.gatewayPutRequest(ctx, r, req, key, file, metadata, c)
+	}
+	upstream, err := h.gatewayPutRequest(ctx, r, req, key, upload.file, metadata, c)
 	if err != nil {
 		if errors.Is(err, state.ErrObjectBudget) || errors.Is(err, state.ErrObjectCapacity) || errors.Is(err, state.ErrObjectUsageStale) || errors.Is(err, state.ErrConflict) {
 			h.writeAdmissionError(w, r, req, err)
@@ -50,9 +57,9 @@ func (h *Handler) performTrackedGatewayPut(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	c = intent
-	dispatched = true
+	abort = nil
 	// Disable redirects even when an injected client permits them. No replayable body.
-	client := *h.client
+	client := *h.transferClient(req.credential)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := objectstorageactivity.ExecuteUpload(ctx, h.store, req.bucket, c, func(context.Context) (*http.Response, error) {
 		response, err := client.Do(upstream)
@@ -83,6 +90,11 @@ func (h *Handler) completeGatewayPut(w http.ResponseWriter, r *http.Request, req
 	ack, err := objectstorage.VerifyProviderObjectWriteAcknowledgment(req.provider, response.Header)
 	if err != nil {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, c.Key)
+		return
+	}
+	c.VerifiedChecksumSHA256, err = objectstorage.VerifyObjectPutSHA256(response.Header, c.ChecksumSHA256)
+	if err != nil {
+		h.providerError(w, r, req, err, c.Key)
 		return
 	}
 	c.ETag = ack.ETag
@@ -126,6 +138,9 @@ func (h *Handler) completeGatewayPut(w http.ResponseWriter, r *http.Request, req
 	}
 	writeEncryptionHeaders(w.Header(), done.Encryption.Selection)
 	w.Header().Set("ETag", done.ETag)
+	if done.ChecksumVerified {
+		w.Header().Set("X-Amz-Checksum-Sha256", done.ChecksumSHA256)
+	}
 	if done.VersionID != "" {
 		w.Header().Set("X-Amz-Version-Id", done.VersionID)
 	}
@@ -169,7 +184,7 @@ func (h *Handler) gatewayPutRequest(ctx context.Context, r *http.Request, req re
 		}
 		ctx = objectstorage.WithObjectWriteChecksum(ctx, base64.StdEncoding.EncodeToString(checksum.Sum(nil)))
 	}
-	sign := objectstorage.SignRequest{Method: http.MethodPut, Key: key, SizeBytes: &r.ContentLength, ContentType: metadata.ContentType, ExpiresIn: int64(api.ObjectGatewayPutURLTTL.Seconds()), CacheControl: metadata.CacheControl, ContentDisposition: metadata.ContentDisposition, ContentEncoding: metadata.ContentEncoding, ContentLanguage: metadata.ContentLanguage, Metadata: metadata.Metadata, Tags: metadata.Tags}
+	sign := objectstorage.SignRequest{Method: http.MethodPut, Key: key, SizeBytes: &r.ContentLength, ContentType: metadata.ContentType, ChecksumSHA256: c.ChecksumSHA256, ExpiresIn: int64(api.ObjectGatewayPutURLTTL.Seconds()), CacheControl: metadata.CacheControl, ContentDisposition: metadata.ContentDisposition, ContentEncoding: metadata.ContentEncoding, ContentLanguage: metadata.ContentLanguage, Metadata: metadata.Metadata, Tags: metadata.Tags}
 	var signed objectstorage.SignedRequest
 	if !c.Encryption.Empty() {
 		signer, ok := req.provider.(objectstorage.ObjectEncryptionProvider)
@@ -238,7 +253,7 @@ func (h *Handler) dispatchURLPut(w http.ResponseWriter, r *http.Request, req req
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, c.Key)
 		return c, false
 	}
-	intent, err := st.DispatchObjectURLUpload(r.Context(), c.AccountID, c.BucketID, c.ID)
+	intent, err := st.DispatchObjectURLUpload(r.Context(), c.AccountID, c.BucketID, c.ID, c.RecoveryToken)
 	if errors.Is(err, state.ErrConflict) {
 		writeS3Error(w, http.StatusConflict, "OperationAborted", "The signed URL's write is already dispatched, expired or revoked.", r.URL.Path, req.requestID)
 		return c, false

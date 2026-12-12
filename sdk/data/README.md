@@ -28,7 +28,7 @@ from the database. Refresh the serving schema cache after migrations with
 
 ### Public data without a session
 
-When the owner enables [public reads or public RPCs](../../docs/data-api.md#public-reads),
+When the owner enables [public reads or public RPCs](../../docs/data-api-reference.md#public-reads),
 create the client with `anonymous: true`. Requests then go out without an
 `Authorization` header whenever there is no token:
 
@@ -61,7 +61,7 @@ contract-pinned path, so the Data API does not mark them for the edge cache.
 
 ### File storage
 
-When the owner turns on [file storage](../../docs/data-api.md#file-storage),
+When the owner turns on [file storage](../../docs/data-api-reference.md#file-storage),
 `createStorageClient` takes the same options as `createDataClient`. The
 owner's policies on `storage_objects` decide each upload, download and
 removal:
@@ -73,8 +73,14 @@ const files = createStorageClient({ url: 'https://my-data.gregale.dev', accessTo
 const stored = await files.upload(`${userId}/report.pdf`, file)   // { bucket, name, owner, size, content_type, ... }
 const response = await files.download(`${userId}/report.pdf`, { range: { start: 0, end: 1023 } })
 const { url, expiresAt } = await files.signedUrl(`${userId}/report.pdf`)
+const shared = await files.signedUrl(`${userId}/report.pdf`, { expiresIn: 86400, download: 'Q4 report.pdf' })
 await files.remove(`${userId}/report.pdf`)
 ```
+
+Signed links work without a token for 60 seconds by default; `expiresIn`
+asks for up to 604800 seconds (7 days). Replacing or removing the file ends
+its links early. `download: true` makes browsers save the file instead of
+showing it, and a string saves it under that name.
 
 Refusals throw `StorageError` with the Data API's `code`, such as
 `storage_forbidden` or `storage_not_found`. List files by querying
@@ -114,7 +120,7 @@ See [round-trip examples](../../docs/data-api/workflows.md#exact-numeric-round-t
 A live read is a Data API read whose result stays current: it arrives once,
 then changes as rows are written. Row-level security decides each row, as it
 does for REST reads. Set it up once with
-[`gregale data-api live enable`](../../docs/data-api.md#live-reads), which
+[`gregale data-api live enable`](../../docs/data-api-reference.md#live-reads), which
 prints the WebSocket URL and the database ID:
 
 ```ts
@@ -204,7 +210,7 @@ Owners can enable selected older client fingerprints using a serving-bound
 `gregale data-api diff --baseline old.json --current new.json --accept-contract accepted.json`.
 The command requires zero structural breaking changes, including approved breaks.
 Clients keep the same option; authentication and RLS still apply. See the
-[rollout guide](../../docs/data-api.md#accept-older-clients-during-a-compatible-rollout)
+[rollout guide](../../docs/data-api-reference.md#accept-older-clients-during-a-compatible-rollout)
 for review, deployment and revocation.
 
 Generated files also export `Tables<'notes'>`, `TablesInsert<'notes'>`,
@@ -659,7 +665,7 @@ automatically replace its key or expected version. Updates/deletes share a key
 namespace, independent of creation; changing action, target, version or patch for
 a successful key returns a payload conflict. The fixed v2 expiry/cleanup contract
 also applies. Full setup and maintenance are documented in
-[Data API recovery](../../docs/data-api.md#versioned-update-and-delete-recovery).
+[Data API recovery](../../docs/data-api-reference.md#versioned-update-and-delete-recovery).
 
 ### Bulk mutations with partial results
 
@@ -981,7 +987,7 @@ The explicit RPC commits 1–100 distinct note updates/deletes atomically and
 stores one receipt; SDK `bulkMutations` retains its separate-request semantics.
 Retain the original API, identity, key, contract and ordered operation array for
 read-only recovery. Expiry, absence and conflicts cannot alone resolve an earlier
-uncertain request. See the [batch contract and example](../../docs/data-api.md#atomic-note-batch-recovery).
+uncertain request. See the [batch contract and example](../../docs/data-api-reference.md#atomic-note-batch-recovery).
 
 ### Durable mutation journals
 
@@ -1029,4 +1035,4 @@ localStorage reads/writes do not provide that guarantee.
 Errors use `MutationJournalError.code` with curated messages: storage_unavailable,
 storage_full, conflict, invalid_record, invalid_operation, context_mismatch,
 invalid_entry, not_prepared and not_confirmed. Original storage/parser exceptions
-and rejected payloads are omitted. See the [generated v2 integration](../../docs/data-api.md#durable-pending-operation-recovery).
+and rejected payloads are omitted. See the [generated v2 integration](../../docs/data-api-reference.md#durable-pending-operation-recovery).

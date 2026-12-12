@@ -67,6 +67,19 @@ func TestEdgeRuleEventWAFSummary(t *testing.T) {
 	if got, want := e.WAFSummary(), "sqli, xss · CRS 942100, 941100 · score 10"; got != want {
 		t.Errorf("summary = %q, want %q", got, want)
 	}
+	gm := EdgeRuleEventResponse{RuleID: EdgeWAFEmergencyRuleUUID("GM-0001"), Outcome: "detected", WAFRuleIDs: []int{10001}}
+	if got, want := gm.WAFSummary(), "Gregale emergency rule GM-0001"; got != want {
+		t.Errorf("emergency summary = %q, want %q", got, want)
+	}
+	// ADR-831 amendment 27: where it matched follows the summary.
+	e.WAFLocations = []string{"ARGS:q", "REQUEST_HEADERS:referer"}
+	if got, want := e.WAFSummary(), "sqli, xss · CRS 942100, 941100 · score 10 · in ARGS:q, REQUEST_HEADERS:referer"; got != want {
+		t.Errorf("summary = %q, want %q", got, want)
+	}
+	gm.WAFLocations = []string{"REQUEST_BODY"}
+	if got, want := gm.WAFSummary(), "Gregale emergency rule GM-0001 · in REQUEST_BODY"; got != want {
+		t.Errorf("emergency summary = %q, want %q", got, want)
+	}
 }
 
 // adr: 831 amendment 12 — one in-path check slot per processor but one,
@@ -75,6 +88,16 @@ func TestEdgeWAFInlineSlots(t *testing.T) {
 	for procs, want := range map[int]int{0: 2, 1: 2, 2: 2, 3: 2, 4: 3, 8: 7, 17: 16, 64: 16} {
 		if got := EdgeWAFInlineSlots(procs); got != want {
 			t.Errorf("EdgeWAFInlineSlots(%d) = %d, want %d", procs, got, want)
+		}
+	}
+}
+
+// adr: 20261202210153 decision 5, amendment 1 — a pool of their own, half
+// the kind=waf in-path slots rounded up, at least two.
+func TestEdgeWAFEmergencySlots(t *testing.T) {
+	for procs, want := range map[int]int{1: 2, 4: 2, 8: 4, 16: 8, 64: 8} {
+		if got := EdgeWAFEmergencySlots(procs); got != want {
+			t.Errorf("EdgeWAFEmergencySlots(%d) = %d, want %d", procs, got, want)
 		}
 	}
 }

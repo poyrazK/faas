@@ -35,6 +35,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/resumetimingproto"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/runtimepolicyproto"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/startupprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
@@ -77,6 +79,9 @@ type JailerVMM struct {
 	tcpReadinessDial func(string, string, time.Duration) (net.Conn, error)
 	destroyWait      time.Duration // cap for DestroyWithExport's wait-for-exit; 0 => 10m
 	exportMaxBytes   int64         // cap for build-artifact copy-out; 0 => api.MaxExportedLayerBytes
+	// sandboxMinFreeDisk is sandbox_node_min_free_disk_gb in bytes: staging
+	// refuses to extend a sandbox drive1 on a filesystem with less free.
+	sandboxMinFreeDisk sandboxDiskFloor
 	// restoreSlots bounds the expensive Firecracker snapshot-load window. A
 	// small gate prevents admitted wake bursts from making every restore miss
 	// its latency SLO through CPU and mount contention. nil preserves the
@@ -89,6 +94,9 @@ type JailerVMM struct {
 	// freePageReporting attaches a free-page-reporting balloon to every cold
 	// boot (ADR-907).
 	freePageReporting bool
+	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
+	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
+	sandboxBalloonSqueeze bool
 	// cpuTemplate is the Firecracker CPU template every boot uses
 	// (ADR-20261024225612). Empty boots with the host's CPUID.
 	cpuTemplate string
@@ -101,6 +109,8 @@ type JailerVMM struct {
 	// sandboxDiff takes persistent sandbox sessions' captures as merged
 	// diffs (ADR-20261122132055).
 	sandboxDiff sandboxDiffSnapshots
+	// captureDeltas is the sandbox_capture_deltas switch (sandbox_capture_delta.go).
+	captureDeltas sandboxCaptureDeltas
 	// restoreReseedThread boots app VMs with the thread-mode reseed barrier
 	// client (ADR-20261024105607).
 	restoreReseedThread bool
@@ -186,7 +196,7 @@ type JailerVMM struct {
 	// bind VMADDR_CID_HOST, so daemon-wide AF_VSOCK listeners are not a valid
 	// transport on the supported nested-virtualization topology.
 	guestVsockStreamHandlers map[uint32]GuestVsockStreamHandler
-	guestVsockLeaseHandlers  map[uint32]func(Lease, net.Conn) (string, error)
+	guestVsockLeaseHandlers  map[uint32]guestVsockLeaseReceiver
 	functionPauseBarrier     func(string) error
 	guestVsockObserver       GuestVsockTransportObserver
 	// characterizationReceipts coordinate the receiver started during boot
@@ -1319,7 +1329,8 @@ func (v *JailerVMM) resolveDriveImage(instance string) (string, error) {
 	}
 	var found string
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName || entry.Name() == sandboxVolumeImageName {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName || entry.Name() == sandboxVolumeImageName ||
+			isNamedVolumeDrive(entry.Name()) {
 			continue
 		}
 		if found != "" {
@@ -1489,6 +1500,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	_ = v.registerLeaseRing(ctx, l)
 
 	cfg = v.withBalloon(cfg)
+	cfg = v.withSandboxBalloonStats(l, cfg)
 	cfg = v.withCPUTemplate(cfg)
 	cfg = v.withPmemBase(l, cfg)
 	cfg = v.withRestoreReseedMode(l, cfg)
@@ -1513,6 +1525,16 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	if len(l.SandboxManifest) > 0 {
 		if err := v.stageSandboxManifestForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxManifest)); err != nil {
 			return fmt.Errorf("vmm: stage sandbox manifest: %w", err)
+		}
+	}
+	if len(l.SandboxEgressTrustBoot) > 0 {
+		if err := v.stageSandboxEgressTrustBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxEgressTrustBoot)); err != nil {
+			return fmt.Errorf("vmm: stage sandbox egress trust: %w", err)
+		}
+	}
+	if len(l.SandboxDockerBoot) > 0 {
+		if err := v.stageSandboxDockerBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxDockerBoot)); err != nil {
+			return fmt.Errorf("vmm: stage sandbox docker boot: %w", err)
 		}
 	}
 	if len(l.cacheExportManifest) > 0 {
@@ -1947,6 +1969,14 @@ func (v *JailerVMM) applyPreBootCgroupFence(l Lease, workloads []WorkloadSpec) e
 	if err := writeLeaseCgroup(l, l.MemoryMaxMiB); err != nil {
 		return err
 	}
+	// Disk writes through the host page cache must throttle, not OOM-kill
+	// the VM (vmMemoryHighGapMB). A native producer's capture allowance
+	// widens only memory.max, so native nodes keep memory.high unset.
+	if v.nativeRecovery == nil {
+		if err := setVMMemoryHigh(l); err != nil {
+			return err
+		}
+	}
 	if err := v.trackCgroupFence(l); err != nil {
 		return err
 	}
@@ -2340,6 +2370,11 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		} else if _, err := v.stageWritableAsForOwner(ctx, stagingOwner, root, layerSrc, layerImageName, l.UID, l.GID, l.Instance); err != nil {
 			return fmt.Errorf("vmm: stage layer: %w", err)
 		}
+		// An ephemeral sandbox session's drive1 is its workspace: the restored
+		// guest grows its filesystem once WakeSandbox has it rescan the drive.
+		if _, err := growStagedDrive(root, layerImageName, spec.SandboxLayerBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
+			return fmt.Errorf("vmm: grow layer for %s: %w", l.Instance, err)
+		}
 	}
 	tStageWritable := time.Now()
 	if spec.AgentInput {
@@ -2360,6 +2395,21 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		// is bound in again (ADR-20261122132055 §4).
 		if _, err := v.stageEphemeralWritableAsForOwner(ctx, stagingOwner, root, spec.SandboxVolume, sandboxVolumeImageName, l.UID, l.GID, l.Instance); err != nil {
 			return fmt.Errorf("vmm: stage sandbox volume: %w", err)
+		}
+	}
+	// Named volumes, under the jail names the capture recorded
+	// (ADR-20261209094558 §2.5): a reader's version shared read-only, a
+	// resumed writer's file bound in as the workspace volume is.
+	for i, nv := range spec.SandboxNamedVolumes {
+		name := namedVolumeImageName(namedVolumeDriveID(i))
+		var err error
+		if nv.ReadOnly {
+			_, err = v.stageReadOnlyAsForOwner(ctx, stagingOwner, root, nv.Path, name, l.Instance)
+		} else {
+			_, err = v.stageEphemeralWritableAsForOwner(ctx, stagingOwner, root, nv.Path, name, l.UID, l.GID, l.Instance)
+		}
+		if err != nil {
+			return fmt.Errorf("vmm: stage named volume %d: %w", i, err)
 		}
 	}
 	// PR-B: stage each sidecar drive as read-only (the upper/writable
@@ -2694,6 +2744,16 @@ const (
 // from the bounded transport set consumed by vmmd metrics.
 type GuestVsockStreamHandler func(instance string, conn net.Conn) (failureKind string, err error)
 
+type guestVsockLeaseReceiver struct {
+	handle      func(Lease, net.Conn) (string, error)
+	workerSlots chan struct{}
+}
+
+type guestVsockStreamReceiver struct {
+	handle      GuestVsockStreamHandler
+	workerSlots chan struct{}
+}
+
 // GuestVsockTransportObserver receives capability and I/O state changes. An
 // empty failureKind and nil err means the receiver is available. vmmd uses the
 // closed failure kinds to update readiness and bounded Prometheus labels.
@@ -2721,7 +2781,7 @@ func (v *JailerVMM) RegisterGuestVsockStreamHandler(port uint32, handler GuestVs
 	if v.guestVsockStreamHandlers == nil {
 		v.guestVsockStreamHandlers = make(map[uint32]GuestVsockStreamHandler)
 	}
-	if _, exists := v.guestVsockStreamHandlers[port]; exists || v.guestVsockLeaseHandlers[port] != nil {
+	if _, exists := v.guestVsockStreamHandlers[port]; exists || v.guestVsockLeaseHandlers[port].handle != nil {
 		v.mu.Unlock()
 		return fmt.Errorf("guest vsock handler already registered on port %d", port)
 	}
@@ -2736,20 +2796,25 @@ func (v *JailerVMM) RegisterGuestVsockStreamHandler(port uint32, handler GuestVs
 
 // Lease-scoped receivers capture the boot/restore process generation before
 // accepting traffic. A delayed connection cannot bind to a later VM with the
-// same allocator slot and instance ID.
-func (v *JailerVMM) registerGuestVsockLeaseHandler(port uint32, handler func(Lease, net.Conn) (string, error)) error {
-	if v == nil || port == 0 || handler == nil {
+// same allocator slot and instance ID. A positive workerLimit bounds the port
+// across all VM listeners in addition to the per-listener limit.
+func (v *JailerVMM) registerGuestVsockLeaseHandler(port uint32, workerLimit int, handler func(Lease, net.Conn) (string, error)) error {
+	if v == nil || port == 0 || workerLimit < 0 || handler == nil {
 		return errors.New("invalid lease-scoped guest receiver")
 	}
 	v.mu.Lock()
-	if v.guestVsockStreamHandlers[port] != nil || v.guestVsockLeaseHandlers[port] != nil {
+	if v.guestVsockStreamHandlers[port] != nil || v.guestVsockLeaseHandlers[port].handle != nil {
 		v.mu.Unlock()
 		return errors.New("guest receiver port already registered")
 	}
 	if v.guestVsockLeaseHandlers == nil {
-		v.guestVsockLeaseHandlers = make(map[uint32]func(Lease, net.Conn) (string, error))
+		v.guestVsockLeaseHandlers = make(map[uint32]guestVsockLeaseReceiver)
 	}
-	v.guestVsockLeaseHandlers[port] = handler
+	receiver := guestVsockLeaseReceiver{handle: handler}
+	if workerLimit > 0 {
+		receiver.workerSlots = make(chan struct{}, workerLimit)
+	}
+	v.guestVsockLeaseHandlers[port] = receiver
 	observer := v.guestVsockObserver
 	v.mu.Unlock()
 	if observer != nil {
@@ -2808,15 +2873,24 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		}
 	}
 	v.mu.Lock()
-	handlers := make(map[uint32]GuestVsockStreamHandler, len(v.guestVsockStreamHandlers))
+	receivers := make(map[uint32]guestVsockStreamReceiver, len(v.guestVsockStreamHandlers)+len(v.guestVsockLeaseHandlers))
 	for port, handler := range v.guestVsockStreamHandlers {
-		handlers[port] = handler
+		receivers[port] = guestVsockStreamReceiver{handle: handler}
 	}
-	for port, handler := range v.guestVsockLeaseHandlers {
-		handlers[port] = func(_ string, conn net.Conn) (string, error) { return handler(l, conn) }
+	for port, receiver := range v.guestVsockLeaseHandlers {
+		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
+			continue
+		}
+		if port == sandboxproto.DockerMirrorHostPort && !l.sandboxDocker {
+			continue
+		}
+		receivers[port] = guestVsockStreamReceiver{
+			handle:      func(_ string, conn net.Conn) (string, error) { return receiver.handle(l, conn) },
+			workerSlots: receiver.workerSlots,
+		}
 	}
 	v.mu.Unlock()
-	for port, handler := range handlers {
+	for port, receiver := range receivers {
 		if err := v.prepareGuestVsockListener(l, port); err != nil {
 			v.notifyGuestVsockTransport(port, "prepare", err)
 			return fmt.Errorf("prepare guest vsock receiver port %d: %w", port, err)
@@ -2829,17 +2903,17 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		}
 		v.notifyGuestVsockTransport(port, "", nil)
 		if len(origins) > 0 {
-			origin, original := origins[0], handler
-			handler = func(instance string, conn net.Conn) (string, error) {
+			origin, original := origins[0], receiver.handle
+			receiver.handle = func(instance string, conn net.Conn) (string, error) {
 				return original(instance, &guestVsockOriginConn{Conn: conn, origin: origin})
 			}
 		}
-		go v.serveGuestVsockStreams(l.Instance, port, ln, handler)
+		go v.serveGuestVsockStreams(l.Instance, port, ln, receiver)
 	}
 	return nil
 }
 
-func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net.UnixListener, handler GuestVsockStreamHandler) {
+func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net.UnixListener, receiver guestVsockStreamReceiver) {
 	const maxConcurrentStreams = 64
 	sem := make(chan struct{}, maxConcurrentStreams)
 	for {
@@ -2852,22 +2926,35 @@ func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net
 		}
 		select {
 		case sem <- struct{}{}:
-			go func() {
-				defer func() {
-					_ = conn.Close()
-					<-sem
-				}()
-				failureKind, handleErr := handler(instance, conn)
-				if handleErr != nil {
-					v.notifyGuestVsockTransport(port, failureKind, handleErr)
-					return
-				}
-				v.notifyGuestVsockTransport(port, "", nil)
-			}()
 		default:
 			_ = conn.Close()
 			v.notifyGuestVsockTransport(port, "overload", fmt.Errorf("more than %d concurrent streams", maxConcurrentStreams))
+			continue
 		}
+		if receiver.workerSlots != nil {
+			select {
+			case receiver.workerSlots <- struct{}{}:
+			default:
+				_ = conn.Close()
+				<-sem
+				v.notifyGuestVsockTransport(port, "overload", fmt.Errorf("worker has %d concurrent streams on this port", cap(receiver.workerSlots)))
+				continue
+			}
+		}
+		go func() {
+			defer func() {
+				_ = conn.Close()
+				if receiver.workerSlots != nil {
+					<-receiver.workerSlots
+				}
+				<-sem
+			}()
+			failureKind, handleErr := receiver.handle(instance, conn)
+			if handleErr == nil {
+				failureKind = ""
+			}
+			v.notifyGuestVsockTransport(port, failureKind, handleErr)
+		}()
 	}
 }
 
@@ -3900,6 +3987,8 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		}
 	}()
 	memSrc := filepath.Join(root, memName)
+	// diffBytes is a merged Diff capture's dirty bytes, -1 for a Full one.
+	diffBytes := int64(-1)
 	snapshotType := "Full"
 	if diffParent != nil {
 		snapshotType = "Diff"
@@ -3919,7 +4008,7 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	}
 	timer.mark("create")
 	if diffParent != nil {
-		merged, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
+		merged, mergedDiff, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
 		if mergeErr != nil {
 			// The guest is still paused: a Full capture of it matches the
 			// drive frozen below exactly, whatever the bitmap holds.
@@ -3933,6 +4022,7 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 			}
 		} else {
 			memSrc = merged
+			diffBytes = mergedDiff
 			defer func() { _ = os.Remove(merged) }()
 		}
 		timer.mark("merge_diff")
@@ -4111,7 +4201,14 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		if oerr != nil {
 			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot mem for publish: %w", oerr)
 		} else {
-			if perr := store.Put(ctx, spec.StorageKey, f); perr != nil {
+			var mem io.Reader = f
+			if base := v.memDeltaBaseFor(spec, diffBytes, memBytes); base != "" {
+				mem = storage.WithMemoryDeltaBase(f, base)
+				if spec.memDeltaUsed != nil {
+					*spec.memDeltaUsed = base
+				}
+			}
+			if perr := store.Put(ctx, spec.StorageKey, mem); perr != nil {
 				_ = f.Close()
 				return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot mem: %w", perr)
 			}
@@ -6108,6 +6205,14 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 			// A session's volume is its own and outlives the VM: bound in,
 			// never copied (ADR-20261122132055 §4).
 			name, err = v.stageEphemeralWritableAsForOwner(ctx, owner, root, d.PathOnHost, sandboxVolumeImageName, uid, gid, instanceID)
+		} else if isNamedVolumeDrive(d.DriveID) && !d.IsReadOnly {
+			// A writer's named volume is bound in as the workspace volume is
+			// (ADR-20261209094558 §2.4).
+			name, err = v.stageEphemeralWritableAsForOwner(ctx, owner, root, d.PathOnHost, namedVolumeImageName(d.DriveID), uid, gid, instanceID)
+		} else if isNamedVolumeDrive(d.DriveID) {
+			// A reader's version is shared by every reader on the node:
+			// read-only, under its own jail name.
+			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, namedVolumeImageName(d.DriveID), instanceID)
 		} else if d.IsReadOnly {
 			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, coldBootReadOnlyDriveName(i, d), instanceID)
 		} else if cfg.EphemeralWritable {
@@ -6120,6 +6225,11 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		}
 		if err != nil {
 			return out, err
+		}
+		if !d.IsReadOnly && d.DriveID != DriveSandboxVolume && !isNamedVolumeDrive(d.DriveID) {
+			if _, err := growStagedDrive(root, name, d.GrowToBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
+				return out, fmt.Errorf("vmm: grow drive %s for %s: %w", d.DriveID, instanceID, err)
+			}
 		}
 		d.PathOnHost = name
 		out.Drives[j] = d
@@ -7135,14 +7245,15 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 			return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, readyTimeout)
 		}
 		probeCount++
-		if status, transportErr, probeErr := healthcheckProbeResult(ctx, client, addr, healthcheckPath); probeErr == nil {
+		if status, initialStatus, transportErr, probeErr := healthcheckProbeHTTPResult(ctx, client, addr, healthcheckPath); probeErr == nil {
 			switch {
 			case status/100 == 2:
 				v.emitReadiness200(ctx, l, healthcheckPath, probeCount, readinessStartedAt)
 				return nil
-			case status > 0:
+			case initialStatus > 0:
 				seen.responses++
 				seen.lastStatus = status
+				seen.initialStatus = initialStatus
 			case isConnRefusedErr(transportErr):
 				seen.connRefused++
 			case isNonHTTPReply(transportErr):
@@ -7773,7 +7884,7 @@ func (v *JailerVMM) notReadyProblem(l Lease, healthcheckPath string, connRefused
 // bytes that are not HTTP. A transport failure is never an answer (H4-21: a
 // crashed app was reported as "answered 348 readiness probes without a 2xx").
 type readinessObservation struct {
-	responses, lastStatus, connRefused, nonHTTP int
+	responses, lastStatus, initialStatus, connRefused, nonHTTP int
 	// delay is the current wait between probes (nextProbeDelay).
 	delay time.Duration
 }
@@ -7790,11 +7901,21 @@ func isNonHTTPReply(err error) bool {
 // unhealthy status from an app that never listened and from a guest/network
 // path that never answered at all.
 func (v *JailerVMM) healthcheckNotReadyProblem(l Lease, healthcheckPath string, seen readinessObservation, readyTimeout time.Duration) *api.Problem {
+	healthcheckPath = startupprobe.DiagnosticPath(healthcheckPath)
+	if healthcheckPath == "" {
+		healthcheckPath = "<unavailable>"
+	}
 	if seen.responses > 0 {
-		return api.NewProblem(422, api.CodeAppStartupTimeout,
-			"app healthcheck did not become ready in time",
-			fmt.Sprintf("startup_phase=handler_healthcheck: guest %s answered %d readiness probes at %s without a 2xx response (last status %d) before %s",
-				l.Instance, seen.responses, healthcheckPath, seen.lastStatus, readyTimeout))
+		outcome := fmt.Sprintf("last status %d", seen.lastStatus)
+		if seen.lastStatus == 0 {
+			outcome = "no final HTTP response"
+		}
+		detail := fmt.Sprintf("startup_phase=handler_healthcheck: guest %s answered %d readiness probes at %s without a 2xx response (%s) before %s",
+			l.Instance, seen.responses, healthcheckPath, outcome, readyTimeout)
+		if seen.initialStatus != 0 {
+			detail += fmt.Sprintf("; initial probe status %d", seen.initialStatus)
+		}
+		return api.NewProblem(422, api.CodeAppStartupTimeout, "app healthcheck did not become ready in time", detail)
 	}
 	// Checked before connRefused: the refusals came before the app bound
 	// its port, so "never listened" would be false.
@@ -8045,15 +8166,34 @@ func healthcheckProbe(ctx context.Context, client *http.Client, addr, healthchec
 // healthcheckProbeResult is one readiness GET. status is 0 when no HTTP
 // response arrived, and transportErr then says why; err aborts the loop.
 func healthcheckProbeResult(ctx context.Context, client *http.Client, addr, healthcheckPath string) (status int, transportErr, err error) {
+	status, _, transportErr, err = healthcheckProbeHTTPResult(ctx, client, addr, healthcheckPath)
+	return
+}
+
+// healthcheckProbeHTTPResult keeps the final response for the existing readiness
+// decision, and the response to the original request for path/status evidence.
+// A redirect's status must not be attributed to its destination or vice versa.
+func healthcheckProbeHTTPResult(ctx context.Context, client *http.Client, addr, healthcheckPath string) (status, initialStatus int, transportErr, err error) {
 	if err := ctx.Err(); err != nil {
-		return 0, nil, err
+		return 0, 0, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+healthcheckPath, nil)
 	if err != nil {
-		return 0, nil, err
+		return 0, 0, nil, err
 	}
 	applyProbeHost(req)
-	resp, err := client.Do(req)
+	// Capture the first response before net/http follows a redirect. The call
+	// can later fail without a response, even though the original URL replied.
+	// Copy the client per call; its transport, timeout and redirect policy remain
+	// the same and concurrent readiness probes never share captured state.
+	probeClient := *client
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	recorder := startupProbeTransport{next: transport}
+	probeClient.Transport = &recorder
+	resp, err := probeClient.Do(req)
 	if err != nil {
 		// Transport error (connection refused, dial timeout,
 		// EOF) — the waitReady loop treats (false, nil) as
@@ -8063,7 +8203,7 @@ func healthcheckProbeResult(ctx context.Context, client *http.Client, addr, heal
 		// work" stance (a guest that hasn't bound its port
 		// yet looks identical to a guest whose netns blew
 		// away mid-probe — both must be retried).
-		return 0, err, nil
+		return 0, recorder.initialStatus, err, nil
 	}
 	// Drain the body (capped) before close so the app finishes its
 	// response and closes the connection itself (the readiness
@@ -8074,7 +8214,20 @@ func healthcheckProbeResult(ctx context.Context, client *http.Client, addr, heal
 	// streams a 1 GB body can't OOM the host.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
-	return resp.StatusCode, nil, nil
+	return resp.StatusCode, recorder.initialStatus, nil, nil
+}
+
+type startupProbeTransport struct {
+	next          http.RoundTripper
+	initialStatus int
+}
+
+func (p *startupProbeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := p.next.RoundTrip(req)
+	if p.initialStatus == 0 && err == nil && resp != nil {
+		p.initialStatus = resp.StatusCode
+	}
+	return resp, err
 }
 
 // healthcheckClient returns the per-VMM *http.Client used by the
@@ -8382,10 +8535,15 @@ func normalizeCharacterizationReport(report *api.CharacterizationReport, executi
 	return nil
 }
 
-// fcClient returns an HTTP client bound to the instance's Firecracker API socket.
-// Clients are cached per instance because http.Transport's connection pool is
-// the expensive part; rebuilding per request would re-resolve the socket every
-// time.
+// fcClient returns an HTTP client bound to the instance's Firecracker API socket,
+// cached per instance.
+//
+// Keep-alives are off: every request dials the unix socket afresh (a few
+// microseconds). apiCallWithClient resends only a request whose dial failed
+// (fcDialFailed), because Firecracker may have run any request it received. A
+// pooled connection Firecracker had closed would fail a request mid-write with
+// a reset or EOF that is not a dial error, and so fail the call outright; with
+// no pool every failure to reach Firecracker is a dial failure.
 func (v *JailerVMM) fcClient(instance string) *http.Client {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -8399,6 +8557,7 @@ func (v *JailerVMM) fcClient(instance string) *http.Client {
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 			},
+			DisableKeepAlives: true,
 		},
 	}
 	v.clients[instance] = c
@@ -8470,7 +8629,35 @@ func (v *JailerVMM) apiCall(ctx context.Context, method, instance, path string, 
 			}
 		}
 	}
-	return v.apiCallWithClient(ctx, v.fcClient(instance), method, path, body)
+	return v.apiCallWithClient(ctx, v.fcClientFor(instance, path), method, path, body)
+}
+
+// fcSnapshotAPITimeout bounds /snapshot/create and /snapshot/load.
+// Firecracker answers them only once the whole guest memory is written or
+// mapped: a 2 GB guest on a 125 MB/s volume takes about 16 s, past the 10 s
+// every other call gets.
+const fcSnapshotAPITimeout = 10 * time.Minute
+
+// fcClientFor is fcClient with the snapshot calls' longer timeout. The copy
+// shares the cached client's transport.
+func (v *JailerVMM) fcClientFor(instance, path string) *http.Client {
+	client := v.fcClient(instance)
+	if path != "/snapshot/create" && path != "/snapshot/load" {
+		return client
+	}
+	slow := *client
+	slow.Timeout = fcSnapshotAPITimeout
+	return &slow
+}
+
+// fcDialFailed reports a request that never reached Firecracker: its socket
+// was not there yet or refused the connection. Only those are retried; a
+// request Firecracker received may have run, and its API serves one request
+// at a time, so sending it again would run it again (a snapshot rewrites the
+// whole memory file each time).
+func fcDialFailed(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // apiCallWithClient is the seam that drives a single Firecracker API request.
@@ -8490,7 +8677,8 @@ func (v *JailerVMM) apiCallWithClient(ctx context.Context, client *http.Client, 
 	// Firecracker API socket is created by firecracker itself a few ms
 	// later. On a slow nested-KVM guest (Lima arm64) the first POST
 	// races the socket creation; retry briefly before giving up so the
-	// snapshot-restore path isn't held hostage to the boot timing.
+	// snapshot-restore path isn't held hostage to the boot timing. Only a
+	// failed dial is retried (fcDialFailed).
 	const maxAttempts = 100
 	var lastErr error
 	for i := 0; i < maxAttempts; i++ {
@@ -8515,6 +8703,9 @@ func (v *JailerVMM) apiCallWithClient(ctx context.Context, client *http.Client, 
 				}
 			}
 			return nil
+		}
+		if !fcDialFailed(err) {
+			return err
 		}
 		lastErr = err
 		// Short backoff: 5ms × 20 = 100ms total. The socket appears in

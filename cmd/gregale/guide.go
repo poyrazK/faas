@@ -75,7 +75,7 @@ var guidePages = []guidePage{
 			"A browser-facing service declares `x-gregale-access: public` on its Compose service (or `access: public` under project.services.<name> in gregale.yaml): its URL needs no Gregale API key, and every production deploy keeps it so. Removing the key makes the URL need a key again. Use this instead of `gregale app update <app> --no-require-authn`, which the next deploy undoes for a service that declares access.",
 			"Too many files: each service's .dockerignore applies inside its build context; list directories no service builds from (k8s, docs) in .gregaleignore.",
 			"Code that dials a Compose name (redis, db) must read $GREGALE_SERVICE_<NAME>_HOST (raw TCP) or $GREGALE_SERVICE_<NAME>_URL (HTTP); the caller lists the service in depends_on. The dry run names each place.",
-			"A postgres service becomes a managed database bound as DATABASE_URL, and a redis service a managed Redis cache bound as REDIS_URL where managed Redis is on for the account (`gregale feature list`). Gregale does not run other datastores (mysql, mongo): an app parks to a snapshot and keeps no data. Point the code at a hosted one (PlanetScale, Atlas) with an env URL.",
+			"A postgres service becomes a managed database bound as DATABASE_URL, and a redis service a Redis-compatible cache bound as REDIS_URL where Redis-compatible caches are on for the account (`gregale feature list`). Gregale does not run other datastores (mysql, mongo): an app parks to a snapshot and keeps no data. Point the code at a hosted one (PlanetScale, Atlas) with an env URL.",
 			"A build target or command for development (target: dev, nodemon, --reload) is deployed as written.",
 			"A gRPC address (PRODUCT_SERVICE_ADDR: products:3550) is rewritten to products.svc.gregale:10081. Set x-gregale-streaming and x-gregale-wake-ahead on a service instead of later app commands.",
 			"Every x-gregale-* key, RAM and migrations in Compose: see `gregale guide compose-keys`.",
@@ -191,6 +191,24 @@ var guidePages = []guidePage{
 			"app_startup_timeout: the app did not answer readiness in 30 s; see `gregale guide health-checks`.",
 			"liveness_exhausted: the app kept failing its health check while serving and was parked.",
 			"app_runtime_oom: raise memory with `gregale app <app> --ram <MB>`.",
+			"For a failed private PR preview check, see `gregale guide fix-preview`.",
+		},
+	},
+	{
+		Task: "fix-preview", Title: "Fix a failed preview",
+		Summary: "Repair a failed HTTP check or supported npm build on a private GitHub PR preview and share proof from both releases.",
+		Steps: []guideStep{
+			{Do: "Prepare a separate checkout and reproduce the failed release", Command: "gregale preview checkout '<failed-release-url>' --path ../preview-repair --fetch --reproduce --json"},
+			{Do: "For an HTTP failure, edit the app and check the fix before pushing. For an npm build failure, use the returned check_fix_command", Command: "gregale dev --local --from-preview '<failed-release-url>' --path ../preview-repair --check-fix --json"},
+			{Do: "Commit the fix, review its PR submission, and run the returned apply_command", Command: "gregale preview fix submit '<failed-release-url>' --path ../preview-repair --json"},
+			{Do: "Reopen the selected fix from the returned tracking_url", Command: "gregale preview fix track '<tracking-url>' --json"},
+		},
+		Notes: []string{
+			"Use the signed-in failed deployment or failed-request link. If the commit is missing locally, --fetch uses your local Git HTTPS credentials to fetch it from GitHub. For a blocked check, use resume_command to continue from the prepared checkout. Supply local test values with --env-file or in the shell.",
+			"To find when a check first failed, use `gregale preview regression <preview> --failed-deployment <failed-id> --changes --json`.",
+			"Local reproduction matches the recorded status, including a failure. The local fix check requires HTTP 2xx and the original verification contract. A contract change requires review.",
+			"Gregale pins the first preview deployment of the selected fix commit. The tracking link works after the CLI exits and after the PR advances.",
+			"Hosted MCP offers gregale_prepare_preview_fix_submission to hand off to the CLI. Pass tracking_url as fix_verification.review_url in gregale_get_preview to reopen the fix.",
 		},
 	},
 }

@@ -288,6 +288,10 @@ type PGBackend struct {
 	// X-Faas-Flag-Cohorts value (ADR 20261119102741 §4); nil until
 	// WithFlagCohortLoader.
 	flagCohorts *FlagCohortCache
+	// consumerCredentials drops the handler's consumer credential cache
+	// for an app ("" for all) on consumer_credentials_changed
+	// (ADR-20261206150000); nil until SetConsumerCredentialInvalidator.
+	consumerCredentials atomic.Pointer[func(appID string)]
 	// boots tracks other gateways' boots in progress (at-capacity waits).
 	boots   bootTracker
 	router  Router
@@ -1188,10 +1192,23 @@ const RouteCacheCap = 10_000
 // per-gateway budget; a read past the budget is errRouteLookupShed
 // (route_miss_guard.go).
 func (b *PGBackend) LookupHostPolicy(ctx context.Context, host string) (App, bool, error) {
+	resolve := b.lookup
 	if b.requiresFreshHostPolicy() {
-		return b.router.ResolveHost(ctx, host)
+		resolve = b.router.ResolveHost
 	}
-	return b.lookup(ctx, host)
+	app, found, err := resolve(ctx, host)
+	// The route cache pins this preview, not the production app it depends
+	// on. A stale binding must refuse traffic even with a warm guest.
+	if err == nil && found && app.IsPreview {
+		if guard, ok := b.router.(interface {
+			CheckSupabasePreviewRoute(context.Context, App) error
+		}); ok {
+			if err := guard.CheckSupabasePreviewRoute(ctx, app); err != nil {
+				return App{}, false, err
+			}
+		}
+	}
+	return app, found, err
 }
 
 func (b *PGBackend) requiresFreshHostPolicy() bool {
@@ -1202,7 +1219,7 @@ func (b *PGBackend) requiresFreshHostPolicy() bool {
 // Lookup is LookupHostPolicy for callers without an error path: a shed or
 // failed read is a miss there.
 func (b *PGBackend) Lookup(ctx context.Context, host string) (App, bool) {
-	app, found, _ := b.lookup(ctx, host)
+	app, found, _ := b.LookupHostPolicy(ctx, host)
 	return app, found
 }
 
@@ -3396,6 +3413,16 @@ func (b *PGBackend) InvalidateResponseCacheByApp(appID string) {
 		return
 	}
 	b.responseCache.InvalidateByApp(appID)
+	b.refreshResponseCacheMetrics()
+}
+
+// InvalidateResponseCacheForDeploymentChange keeps staged groups private
+// until the newly committed routing view proves which one can serve.
+func (b *PGBackend) InvalidateResponseCacheForDeploymentChange(appID string) {
+	if b == nil || b.responseCache == nil {
+		return
+	}
+	_ = b.responseCache.invalidateByApp(appID, true)
 	b.refreshResponseCacheMetrics()
 }
 

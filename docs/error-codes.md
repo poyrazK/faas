@@ -84,9 +84,29 @@ HTTP 400 Bad Request · Invalid alert rule
 
 See [Alerts](alerts.md).
 
+### `analytics_archive_unavailable`
+
+HTTP 503 Service Unavailable · Analytics archive unavailable
+
 ### `analytics_cohort_limit`
 
 HTTP 409 Conflict · Cohort limit reached
+
+### `analytics_export_destination_limit`
+
+HTTP 409 Conflict · Export destination limit reached
+
+### `analytics_ingest_key_limit`
+
+HTTP 409 Conflict · Ingest key limit reached
+
+### `analytics_range_archived`
+
+HTTP 422 Unprocessable Entity · Analytics range archived
+
+### `another_canary_active`
+
+HTTP 409 Conflict · Another canary is receiving traffic
 
 ### `api_key_expired`
 
@@ -108,7 +128,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached
+HTTP 429 Too Many Requests · API rate limit reached; Too many event batches
 
 See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
@@ -132,7 +152,7 @@ See [Plans and pricing](plans.md#at-a-glance).
 
 HTTP 410 Gone · App deleted; App was deleted while wake was in flight
 
-See [Alerts](alerts.md), [Crons](crons.md).
+See [Verify and handle alert webhooks](alerts-webhooks.md), [Alerts](alerts.md), [Crons](crons.md).
 
 ### `app_has_borrowed_bucket_bindings`
 
@@ -178,7 +198,7 @@ HTTP 403 Forbidden · App too large
 
 The built app is larger than your plan's app filesystem
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Next.js app](deploy-nextjs.md), [Troubleshooting](troubleshooting.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md), [Deploy a Next.js app](deploy-nextjs.md).
 
 ### `app_log_drain_invalid`
 
@@ -296,11 +316,15 @@ HTTP 403 Forbidden · Approval denied
 
 ### `approval_expired`
 
-HTTP 410 Gone · Approval expired
+HTTP 410 Gone · Approval expired; Approved advance expired
 
 ### `approval_required`
 
-HTTP 428 Precondition Required or 429 Too Many Requests · Approval required; Too many requests awaiting approval
+HTTP 428 Precondition Required or 429 Too Many Requests · Approval required; Canary advance already approved; Too many requests awaiting approval
+
+### `auth_app_binding_required`
+
+HTTP 409 Conflict · Auth database binding required
 
 ### `auth_rate_limited`
 
@@ -308,11 +332,33 @@ HTTP 429 Too Many Requests · Too many codes; Too many failed authentication att
 
 See [Authentication](auth.md), [Errors](errors.md).
 
+### `automatic_promotion_changed`
+
+HTTP 409 Conflict · The reviewed production release changed
+
+### `automatic_promotion_ineligible`
+
+HTTP 409 Conflict · Automatic promotion is unavailable for this app
+
 ## B
+
+### `backup_policy_disabled`
+
+HTTP 409 Conflict · Backup policy disabled
+
+See [Environment promotion](environment-promotion.md).
+
+### `backup_schedule_first_run_wait_timeout`
+
+HTTP 408 Request Timeout · PostgreSQL backup wait timed out
+
+Run the same check again to read the latest status or resume waiting.
+
+See [Environment promotion](environment-promotion.md).
 
 ### `bad_gateway`
 
-HTTP 503 Service Unavailable · App connection failed; Edge rule compile error
+HTTP 503 Service Unavailable · App connection failed; Cache check unavailable; Edge rule compile error
 
 Retry the request; if it still fails, check the app logs.
 
@@ -381,6 +427,8 @@ HTTP 501 Not Implemented · Billing provider not initialised; State store not in
 ### `binding_not_granted`
 
 HTTP 403 Forbidden · Binding not granted
+
+Bind the bucket keyless in this environment: gregale add bucket BUCKET --app APP --env ENV --keyless.
 
 ### `binding_verification_budget_full`
 
@@ -480,6 +528,30 @@ See [Troubleshooting](troubleshooting.md).
 
 ## C
 
+### `cache_candidate_start_capacity`
+
+HTTP 503 Service Unavailable · Candidate start delayed
+
+### `cache_candidate_start_failed`
+
+HTTP 503 Service Unavailable · Candidate could not start
+
+### `cache_candidate_start_timeout`
+
+HTTP 503 Service Unavailable · Candidate start timed out
+
+### `cache_preparation_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `cache_prepared_promotion_blocked`
+
+HTTP 409 Conflict · Cache preparation paused promotion
+
+### `cache_saved_check_limit`
+
+HTTP 409 Conflict · Saved cache check limit reached
+
 ### `cache_shrink_needs_evict`
 
 HTTP 409 Conflict · Shrinking needs --evict
@@ -488,11 +560,29 @@ HTTP 409 Conflict · Shrinking needs --evict
 
 HTTP 503 Service Unavailable · Redis cache is waking
 
+### `canary_cache_held`
+
+HTTP 409 Conflict · Canary held for cache preparation
+
+Open the rollout to retry cache preparation or choose regular refresh for this release.
+
+### `canary_cache_hold_changed`
+
+HTTP 409 Conflict · The cache hold changed
+
+### `canary_cache_preparing`
+
+HTTP 409 Conflict · Preparing cache for 100% traffic
+
 ### `canary_step_conflict`
 
 HTTP 409 Conflict · Canary step changed
 
 See [Progressive rollouts](rollouts.md#how-a-rollout-proceeds).
+
+### `canary_worker_unavailable`
+
+HTTP 503 Service Unavailable · Waiting for the canary worker
 
 ### `capability_not_released`
 
@@ -504,11 +594,15 @@ See [Plans and pricing](plans.md), [Edge rules](edge-rules.md).
 
 HTTP status varies by operation · Many operations send this code; the response's `title` and `detail` name the failure.
 
+### `capture_binding_required`
+
+HTTP 409 Conflict · No PostgreSQL capture binding selected
+
 ### `challenge_required`
 
 HTTP 403 Forbidden · Challenge required
 
-See [Edge rules](edge-rules.md), [Security](security.md).
+See [Block bots and scrapers with a browser challenge](browser-challenge.md), [Edge rules](edge-rules.md), [Security](security.md).
 
 ### `cli_auth_code_pending`
 
@@ -527,6 +621,10 @@ HTTP 429 Too Many Requests · Too many app wakes
 HTTP 503 Service Unavailable · Companion preset unavailable
 
 See [Application companions](companions.md).
+
+### `comparison_canary_held`
+
+HTTP 409 Conflict · Comparison canary held
 
 ### `concurrency_queue_full`
 
@@ -577,6 +675,10 @@ HTTP 403 Forbidden · CORS origin not allowed
 HTTP 422 Unprocessable Entity · CORS preset too large
 
 See [Plans and pricing](plans.md).
+
+### `credential_broker_unsupported`
+
+HTTP 409 Conflict · Credential broker unavailable
 
 ### `cron_fire_now_busy`
 
@@ -694,9 +796,21 @@ HTTP 409 Conflict · Deployment is not in a cancellable state
 
 See [Deploys](deploys.md#cancel).
 
+### `deployment_check_policy_changed`
+
+HTTP 409 Conflict · Deployment check policy changed; Deployment check settings changed
+
+### `deployment_check_retry_stale`
+
+HTTP 409 Conflict · The deployment check retry is stale
+
+### `deployment_check_staging_required`
+
+HTTP 409 Conflict · Production requires a staged deployment
+
 ### `deployment_check_target_changed`
 
-HTTP 409 Conflict · Deployment target unavailable
+HTTP 409 Conflict · Deployment target unavailable; Preview target changed
 
 ### `deployment_cron_conflict`
 
@@ -729,6 +843,10 @@ HTTP 409 Conflict · Promotion attempt conflict
 The response's `title` and `detail` describe the failure.
 
 See [Builds and framework detection](build.md), [Deploys](deploys.md).
+
+### `deployment_rebuild_stale`
+
+HTTP 409 Conflict · Deployment rebuild needs a new review
 
 ### `deployment_reorder_not_pending`
 
@@ -783,6 +901,24 @@ HTTP 429 Too Many Requests · Too many debugger sessions
 HTTP 409 Conflict · A database variable is already set in this developer environment
 
 See [`gregale dev`](gregale-dev.md).
+
+### `dev_postgres_local_login_limit`
+
+HTTP 409 Conflict · Local database login limit reached
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_postgres_not_provisioned`
+
+HTTP 404 Not Found · No developer database
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
+
+### `dev_session_lease_ended`
+
+HTTP 409 Conflict · Developer session expired
+
+See [`gregale dev`](gregale-dev.md#the-sessions-data-for-a-compose-project).
 
 ### `dev_session_tearing_down`
 
@@ -844,7 +980,7 @@ HTTP 405 Method Not Allowed · Dry-run is POST-only; use POST /v1/apps/{slug}/op
 
 HTTP 422 Unprocessable Entity · Edge feature not released
 
-See [Security](security.md).
+See [Block bots and scrapers with a browser challenge](browser-challenge.md), [Security](security.md), [Add a web application firewall (WAF) to your app](waf.md).
 
 ### `edge_overloaded`
 
@@ -870,7 +1006,7 @@ HTTP 404 Not Found · Edge rule list not found
 
 HTTP 503 Service Unavailable · Endpoint in maintenance
 
-See [Edge rules](edge-rules.md).
+See [Show a maintenance response for part of an app](edge-maintenance.md), [Edge rules](edge-rules.md).
 
 ### `edge_rule_not_found`
 
@@ -879,6 +1015,12 @@ HTTP 404 Not Found · Edge rule not found
 ### `edge_rules_version_mismatch`
 
 HTTP 412 Precondition Failed · Edge rules changed
+
+### `edge_waf_emergency_exclusion_limit`
+
+HTTP 409 Conflict · WAF emergency rule exclusion limit reached
+
+See [Security](security.md#gregale-emergency-rules).
 
 ### `egress_allowlist_too_long`
 
@@ -891,6 +1033,10 @@ See [Networking](networking.md#outbound-connections).
 HTTP 400 Bad Request · Too many egress ports
 
 See [Networking](networking.md#outbound-connections).
+
+### `egress_proxy_unavailable`
+
+HTTP 409 Conflict · Egress proxy unavailable
 
 ### `email_missing`
 
@@ -919,6 +1065,48 @@ HTTP 409 Conflict · Request ID already used
 ### `env_batch_revision_conflict`
 
 HTTP 409 Conflict · Configuration changed
+
+### `env_exec_mfa_code_required`
+
+HTTP 403 Forbidden · Authenticator code required
+
+Run `gregale env exec` in a terminal; it asks for the code. Set up an authenticator with `gregale account mfa enroll` first.
+
+See [Environment variables](env.md).
+
+### `env_exec_production_refused`
+
+HTTP 403 Forbidden · Production values stay on the platform
+
+Run against a development or staging environment: `gregale env exec --env staging -- <command>`.
+
+See [Environment variables](env.md).
+
+### `env_exec_rate_limited`
+
+HTTP 429 Too Many Requests · Too many env exec opens
+
+See [Environment variables](env.md).
+
+### `env_exec_session_required`
+
+HTTP 403 Forbidden · Sign in to open values
+
+Run `gregale login` in a terminal, then retry.
+
+See [Environment variables](env.md).
+
+### `env_exec_unavailable`
+
+HTTP 503 Service Unavailable · Env exec is not enabled
+
+See [Environment variables](env.md).
+
+### `env_key_kind_conflict`
+
+HTTP 409 Conflict · Key exists as another kind
+
+See [Environment variables](env.md).
 
 ### `env_scope_invalid`
 
@@ -955,6 +1143,26 @@ Your code references an env var we haven't been given
 HTTP 400 Bad Request · Env var not set
 
 See [Environment variables](env.md).
+
+### `environment_change_held`
+
+HTTP 409 Conflict · Release waits for approval; Release was not approved
+
+Deploy it again to ask for approval, or ask an owner or admin to give it traffic.
+
+### `environment_change_not_pending`
+
+HTTP 409 Conflict · Change is not pending
+
+### `environment_change_self_approval`
+
+HTTP 403 Forbidden · Cannot decide your own change
+
+### `environment_change_session_required`
+
+HTTP 403 Forbidden · Sign in to decide
+
+Decide with your own `gregale login`, or open the change's page.
 
 ### `environment_cleanup_pending`
 
@@ -1082,9 +1290,21 @@ HTTP 422 Unprocessable Entity · Strict compute activation unavailable; Job comp
 
 HTTP 503 Service Unavailable · Compute admission unavailable
 
+### `first_run_webhook_unavailable`
+
+HTTP 409 Conflict · First-run webhook unavailable
+
 ### `forged`
 
 HTTP 403 Forbidden · GitHub installation could not be verified
+
+### `function_handler_not_found`
+
+HTTP 422 Unprocessable Entity · Function handler not found
+
+This app is a function, and its source has no handler file
+
+See [Functions and runtimes](functions.md), [Errors](errors.md).
 
 ### `function_init_failed`
 
@@ -1116,13 +1336,17 @@ HTTP 503 Service Unavailable · Gateway overloaded
 
 HTTP 403 Forbidden · Country not allowed; Country denied
 
-See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Block or allow countries](edge-geo-blocking.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ### `github_account_conflict`
 
 HTTP 409 Conflict · GitHub deployment connection could not be saved
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
+
+### `github_actions_write_required`
+
+HTTP 403 Forbidden · GitHub Actions write access required
 
 ### `github_app_not_installed`
 
@@ -1131,6 +1355,10 @@ HTTP 404 Not Found · Gregale GitHub App not installed
 Install the Gregale GitHub App on your account or organization, then connect again.
 
 See [Deploys](deploys.md).
+
+### `github_deploy_policy_changed`
+
+HTTP 409 Conflict · GitHub deployment policy changed
 
 ### `github_install_ambiguous`
 
@@ -1166,13 +1394,13 @@ HTTP 403 Forbidden · Only the owner can connect this installation
 
 Sign in to GitHub as that user, or install the Gregale GitHub App on your own account.
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_installation_required`
 
 HTTP 409 Conflict · Choose a GitHub installation
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_integration_unavailable`
 
@@ -1188,7 +1416,7 @@ HTTP 403 Forbidden · Organization admin required
 
 Ask an organization admin to connect GitHub, or to make you an admin.
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_permission_pending`
 
@@ -1196,13 +1424,21 @@ HTTP 403 Forbidden · GitHub permission not accepted
 
 Ask an organization owner to review the pending permission request in the organization's GitHub App settings.
 
-See [Deploys](deploys.md).
+See [Deploys](deploys.md), [Troubleshoot GitHub deploys](github-troubleshooting.md).
+
+### `github_pull_request_write_required`
+
+HTTP 403 Forbidden · GitHub draft permission required
+
+### `github_repair_write_required`
+
+HTTP 403 Forbidden · GitHub repair permission required
 
 ### `github_repo_not_accessible`
 
 HTTP 403 Forbidden · Repository is not accessible
 
-See [Deploys](deploys.md).
+See [Troubleshoot GitHub deploys](github-troubleshooting.md).
 
 ### `github_unreachable`
 
@@ -1244,6 +1480,14 @@ HTTP 400 Bad Request · Handler required
 
 See [Functions and runtimes](functions.md).
 
+### `handler_retry_selection_key_conflict`
+
+HTTP 409 Conflict · Handler selection key already used
+
+### `handler_retry_target_changed`
+
+HTTP 409 Conflict · Subscriber release changed
+
 ### `header_mutation_forbidden`
 
 HTTP 422 Unprocessable Entity · Header mutation forbidden
@@ -1264,7 +1508,7 @@ HTTP 409 Conflict · Idempotency key conflict
 
 ### `idempotency_key_reused`
 
-HTTP 422 Unprocessable Entity · Idempotency key reused; Idempotency-Key reused
+HTTP 422 Unprocessable Entity · Idempotency-Key reused; Idempotency key reused
 
 See [Errors](errors.md).
 
@@ -1272,7 +1516,13 @@ See [Errors](errors.md).
 
 The response's `title` and `detail` describe the failure.
 
-See [Security](security.md).
+See [Block deploys that fail security checks](deploy-security-guard.md), [Security](security.md).
+
+### `image_base_changed`
+
+HTTP 409 Conflict · Image base changed
+
+See [Container compatibility](container-compatibility.md).
 
 ### `image_egress_denied`
 
@@ -1282,7 +1532,7 @@ HTTP 403 Forbidden · Egress denied
 
 HTTP 422 Unprocessable Entity
 
-See [Container compatibility](container-compatibility.md).
+See [Container compatibility](container-compatibility.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md).
 
 ### `image_not_found`
 
@@ -1306,7 +1556,7 @@ See [Event-driven workloads](event-driven.md#inbound-webhook-backlog).
 
 ### `inbound_webhook_bad_signature`
 
-HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook timestamp; Webhook timestamp outside the window
+HTTP 400 Bad Request · Invalid webhook signature; Invalid webhook delivery; Invalid webhook timestamp
 
 ### `inbound_webhook_invalid`
 
@@ -1327,6 +1577,10 @@ HTTP 409 Conflict · Endpoint already routed
 HTTP 413 Request Entity Too Large · Webhook body too large
 
 ### `init_sidecar_failed`
+
+The response's `title` and `detail` describe the failure.
+
+### `input_listing_failed`
 
 The response's `title` and `detail` describe the failure.
 
@@ -1357,6 +1611,10 @@ HTTP 500 Internal Server Error or 503 Service Unavailable · Many operations sen
 HTTP 422 Unprocessable Entity · Invalid activity period
 
 See [Managed PostgreSQL](postgres.md#why-is-my-database-awake).
+
+### `invalid_argument`
+
+Invalid report path
 
 ### `invalid_autoscale_target_cpu_pct`
 
@@ -1474,6 +1732,14 @@ HTTP 422 Unprocessable Entity · Invalid recover_rollout action
 
 See [Progressive rollouts](rollouts.md#why-a-rollout-advanced-waits-or-stopped).
 
+### `invalid_recovery_ci_check_arguments`
+
+HTTP 400 Bad Request · Could not check the recovery handoff
+
+### `invalid_recovery_ci_check_wait`
+
+HTTP 400 Bad Request · Could not check the recovery handoff
+
 ### `invalid_ref`
 
 HTTP 400 Bad Request · Invalid ref
@@ -1586,9 +1852,13 @@ See [CLI guide](cli-setup.md).
 
 HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
-See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ## J
+
+### `job_artifact_verification_limit`
+
+HTTP 422 Unprocessable Entity · Artifact exceeds verification limit
 
 ### `job_command_invalid`
 
@@ -1613,6 +1883,26 @@ See [Jobs](jobs.md).
 HTTP 422 Unprocessable Entity · Job image not found
 
 See [Jobs](jobs.md).
+
+### `job_prefix_invalid`
+
+HTTP 400 Bad Request · Invalid input_prefix; No input prefix; Prefix jobs cannot be exclusive
+
+### `job_prefix_replay_unsupported`
+
+HTTP 409 Conflict · Replay unsupported
+
+### `job_prefix_too_large`
+
+The response's `title` and `detail` describe the failure.
+
+### `job_prefix_too_many_tasks`
+
+The response's `title` and `detail` describe the failure.
+
+### `job_prefix_unavailable`
+
+Prefix runs unavailable
 
 ### `job_quota_exceeded`
 
@@ -1650,11 +1940,15 @@ HTTP 409 Conflict · Job task cannot be retried
 
 See [Jobs](jobs.md).
 
+### `job_task_runtime_refused`
+
+HTTP 403 Forbidden · Task not live
+
 ### `jobs_not_allowed`
 
 HTTP 402 Payment Required · Jobs unavailable on this plan
 
-See [Plans and pricing](plans.md).
+See [Plans and pricing](plans.md), [Image runs](image-runs.md).
 
 ### `json_error`
 
@@ -1677,6 +1971,10 @@ HTTP 401 Unauthorized · JWT bearer token required
 HTTP 401 Unauthorized · JWT signature invalid
 
 ## L
+
+### `layer_lost`
+
+HTTP 409 Conflict · App layer lost before upload
 
 ### `log_archive_degraded`
 
@@ -1732,6 +2030,10 @@ See [Event-driven workloads](event-driven.md).
 
 ## M
 
+### `managed_cache_app`
+
+HTTP 409 Conflict · Redis-compatible cache
+
 ### `managed_postgres_ambiguous`
 
 HTTP 409 Conflict · Managed PostgreSQL database reference is ambiguous
@@ -1782,7 +2084,7 @@ HTTP 422 Unprocessable Entity · Managed PostgreSQL plan unknown
 
 ### `managed_postgres_quota_exceeded`
 
-HTTP 403 Forbidden · Managed PostgreSQL quota exceeded
+HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in plan; Database limit reached
 
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
@@ -1804,11 +2106,11 @@ HTTP 409 Conflict · Cache missing
 
 ### `managed_redis_limit`
 
-HTTP 403 Forbidden · Managed Redis cache limit reached
+HTTP 403 Forbidden · Redis cache limit reached
 
 ### `managed_redis_not_in_plan`
 
-HTTP 403 Forbidden · Managed Redis is not included in this plan
+HTTP 403 Forbidden · Redis-compatible caches are not included in this plan
 
 ### `max_min_instances_exceeded`
 
@@ -1835,6 +2137,12 @@ HTTP 409 Conflict · Last recovery code
 ### `mfa_required`
 
 HTTP 403 Forbidden or 409 Conflict · MFA required; MFA setup incomplete; Session required
+
+### `migration_database_changed`
+
+HTTP 409 Conflict · Migration database differs from restore source
+
+Review the recorded binding in the release diff before choosing a database to restore.
 
 ### `migration_recovery_blocked`
 
@@ -1903,6 +2211,10 @@ See [Deploys](deploys.md#revisions).
 ### `not_found`
 
 HTTP 404 Not Found or 410 Gone · Many operations send this code; the response's `title` and `detail` name the failure.
+
+### `not_implemented`
+
+HTTP 501 Not Implemented or 503 Service Unavailable · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `notification_channel_in_use`
 
@@ -2000,9 +2312,15 @@ See [Account and organization management](account.md#member-limits).
 
 ### `org_invitation_cap_exceeded`
 
-HTTP 403 Forbidden · Organization invitation limit reached; Organization plan has no member seats
+HTTP 403 Forbidden · No free seat for another invitation; Organization invitation limit reached; Organization plan has no member seats
 
 See [Account and organization management](account.md#member-limits).
+
+### `org_invitation_email_mismatch`
+
+HTTP 403 Forbidden · Invitation is for another email
+
+See [Account and organization management](account.md#invitations).
 
 ### `org_invitation_expired`
 
@@ -2018,7 +2336,7 @@ See [Account and organization management](account.md#invitations).
 
 ### `org_last_owner`
 
-HTTP 409 Conflict · Cannot remove the last owner; Owner cannot leave
+HTTP 409 Conflict · Cannot remove the last owner
 
 See [Account and organization management](account.md#changing-roles-removing-members-and-ownership).
 
@@ -2074,6 +2392,192 @@ The account is suspended
 
 Outbound admission is temporarily unavailable
 
+### `outbound_ai_account_rate_limited`
+
+The account's AI calls per second are at the plan limit
+
+### `outbound_ai_batch_too_large`
+
+HTTP 413 Request Entity Too Large · The batch is larger than the gateway can size against the integration's caps
+
+### `outbound_ai_batch_unavailable`
+
+AI batches are unavailable; The batch could not be reserved
+
+### `outbound_ai_batch_unreadable`
+
+HTTP 400 Bad Request · The gateway could not read the batch's requests to size them against the integration's caps
+
+### `outbound_ai_call_not_found`
+
+No logged call of this app on this integration has that ID; feedback needs the integration's request log
+
+### `outbound_ai_content_blocked`
+
+HTTP 400 Bad Request
+
+### `outbound_ai_content_flagged`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_content_unreadable`
+
+HTTP 400 Bad Request · The gateway could not read the AI request body to apply the content policy
+
+### `outbound_ai_endpoint_unmetered`
+
+HTTP 403 Forbidden · The gateway cannot meter this AI call against the integration's caps; set allow_unmetered in the AI policy to let such calls through
+
+### `outbound_ai_evaluation_limit`
+
+HTTP 429 Too Many Requests · AI evaluation limit reached
+
+See [CLI guide](cli-setup.md).
+
+### `outbound_ai_feedback_invalid`
+
+Feedback is {"call_id": "&lt;X-Gregale-AI-Call>", "rating": "good"|"bad", "label": optional}; a label is up to 32 lowercase letters, digits, _ . or - starting with a letter
+
+### `outbound_ai_feedback_not_authorized`
+
+Only an app can rate its AI calls
+
+### `outbound_ai_feedback_unavailable`
+
+AI feedback is unavailable
+
+### `outbound_ai_gateway_disabled`
+
+The AI gateway is not enabled on this platform
+
+### `outbound_ai_gateway_unavailable`
+
+HTTP 403 Forbidden · AI gateway unavailable; AI access tokens unavailable; The AI gateway is not enabled for this account
+
+### `outbound_ai_max_tokens_exceeded`
+
+HTTP 400 Bad Request · The answers asked for exceed this app's output-token ceiling; The requested output tokens, times the answers asked for, exceed this app's ceiling
+
+### `outbound_ai_max_tokens_unenforceable`
+
+HTTP 400 Bad Request · The gateway cannot apply this app's output-token ceiling to the request
+
+### `outbound_ai_model_not_allowed`
+
+HTTP 403 Forbidden · The model is not allowed for this app
+
+### `outbound_ai_model_unpriced`
+
+HTTP 403 Forbidden · The model has no price, so the integration's cost caps cannot count it; add it to the integration's price list or allow unmetered calls
+
+### `outbound_ai_moderation_unavailable`
+
+The request could not be checked against the moderation policy
+
+### `outbound_ai_prompt_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_prompt_not_found`
+
+AI prompt not found; AI prompt version not found
+
+### `outbound_ai_prompt_request_invalid`
+
+The prompt request is invalid
+
+### `outbound_ai_prompt_target_unavailable`
+
+The prompt version's target is unavailable
+
+### `outbound_ai_prompt_unavailable`
+
+AI prompt is temporarily unavailable
+
+### `outbound_ai_prompt_variable_missing`
+
+A prompt variable is missing
+
+### `outbound_ai_prompts_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_realtime_policy_unenforceable`
+
+HTTP 403 Forbidden · The integration's content policy cannot check realtime sessions; turn its request, moderation and response checks off to use them
+
+### `outbound_ai_realtime_unavailable`
+
+The gateway cannot carry a realtime session on this connection
+
+### `outbound_ai_realtime_unreadable`
+
+The provider's realtime session cannot be metered
+
+### `outbound_ai_replay_limit`
+
+HTTP 429 Too Many Requests · AI replay limit reached
+
+See [CLI guide](cli-setup.md).
+
+### `outbound_ai_replay_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_request_too_large`
+
+HTTP 413 Request Entity Too Large · AI request body exceeds the size the gateway can check against the content policy; AI request body exceeds the size the gateway can check or sign
+
+### `outbound_ai_reservation_exceeds_budget`
+
+The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), since a call that names none reserves its model's longest response
+
+See [AI gateway](ai-gateway.md).
+
+### `outbound_ai_response_blocked`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_response_flagged`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_response_unchecked`
+
+The gateway could not check the AI response against the content policy
+
+### `outbound_ai_route_limit`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_route_realtime_unsupported`
+
+HTTP 400 Bad Request · Routes cannot carry realtime sessions; call an integration directly
+
+### `outbound_ai_routes_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_tags_invalid`
+
+X-Gregale-AI-Tags must be one header of at most 5 key=value tags with distinct keys: keys of 1 to 32 lowercase letters, digits, _ . or - starting with a letter, values of 1 to 64 letters, digits or . _ : @ + / -
+
+### `outbound_ai_trace_invalid`
+
+X-Gregale-AI-Trace must be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
+
+### `outbound_ai_translation_unsupported`
+
+HTTP 400 Bad Request · OpenAI-format routes accept buffered chat completions, Responses and embeddings requests only; The request cannot be translated for this route's targets
+
+### `outbound_ai_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_user_invalid`
+
+X-Gregale-AI-User and X-Gregale-AI-Session must each be one ID of 1 to 64 letters, digits or . _ : @ + = / | -
+
 ### `outbound_app_not_attached`
 
 The app is not attached to this outbound integration
@@ -2087,6 +2591,8 @@ The response's `title` and `detail` describe the failure.
 ### `outbound_budget_exhausted`
 
 Outbound integration budget is exhausted
+
+See [AI gateway](ai-gateway.md).
 
 ### `outbound_budget_unavailable`
 
@@ -2374,6 +2880,12 @@ HTTP 403 Forbidden · Cron limit reached; Cron over plan limit
 
 See [Crons](crons.md).
 
+### `plan_cron_too_frequent`
+
+HTTP 402 Payment Required · Cron runs too often for this plan
+
+See [Crons](crons.md).
+
 ### `plan_crons_not_allowed`
 
 HTTP 402 Payment Required · Crons unavailable on this plan
@@ -2496,7 +3008,7 @@ See [Apps](apps.md#task-history).
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
 
 ### `plan_limit_build_minutes`
 
@@ -2563,6 +3075,24 @@ See [Secrets](secrets.md#project-environment-secrets).
 HTTP 403 Forbidden · RAM over plan limit
 
 See [Plans and pricing](plans.md#at-a-glance).
+
+### `plan_limit_secret_group_keys`
+
+HTTP 403 Forbidden · Secret group key limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_group_links`
+
+HTTP 403 Forbidden · Secret group link limit reached
+
+See [Secrets](secrets.md#secret-groups).
+
+### `plan_limit_secret_groups`
+
+HTTP 403 Forbidden · Secret group limit reached
+
+See [Secrets](secrets.md#secret-groups).
 
 ### `plan_limit_secrets`
 
@@ -2642,11 +3172,17 @@ HTTP 402 Payment Required · Plan does not unlock private network attachments
 
 See [Networking](networking.md).
 
+### `plan_project_registry_credential_quota`
+
+HTTP 413 Request Entity Too Large · Per-project registry credential quota reached
+
+See [Registry credentials](registry-credentials.md).
+
 ### `plan_public_auth_basic_not_allowed`
 
 HTTP 402 Payment Required · Basic public-URL auth is not available on this plan
 
-See [Authentication](auth.md#app-access-control).
+See [Authentication](auth.md#app-access-control), [Make an app private: API key, password or IP allowlist](app-access-control.md).
 
 ### `plan_public_auth_bearer_not_allowed`
 
@@ -2658,17 +3194,17 @@ See [Authentication](auth.md#app-access-control).
 
 HTTP 403 Forbidden · Plan doesn't allow a public-auth IP allowlist
 
-See [Authentication](auth.md#app-access-control).
+See [Authentication](auth.md#app-access-control), [Make an app private: API key, password or IP allowlist](app-access-control.md).
 
 ### `plan_queue_backlog_bytes`
 
-HTTP 403 Forbidden · Account queue backlog full
+HTTP 429 Too Many Requests · Account queue backlog full
 
 See [Event-driven workloads](event-driven.md#queue-backlog).
 
 ### `plan_queue_depth`
 
-HTTP 403 Forbidden · Per-app queue depth exceeded
+HTTP 429 Too Many Requests · Per-app queue depth exceeded
 
 See [Event-driven workloads](event-driven.md#queue-depth).
 
@@ -2715,6 +3251,12 @@ See [Plans and pricing](plans.md).
 HTTP 413 Request Entity Too Large · Invocation payload too large
 
 See [Event-driven workloads](event-driven.md).
+
+### `plan_stale`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
 
 ### `plan_static_egress_ip_not_allowed`
 
@@ -2804,6 +3346,38 @@ HTTP 503 Service Unavailable · Releases are paused
 
 See [Release approvals, freezes and schedules](release-controls.md).
 
+### `postgres_backup_batch_no_work`
+
+HTTP 409 Conflict · No backup refresh is eligible
+
+### `postgres_backup_delivery_unpinned`
+
+HTTP 409 Conflict · Delivery record needs a manifest checksum
+
+### `postgres_backup_not_delivered`
+
+HTTP 409 Conflict · No portable backup has been delivered
+
+### `postgres_backup_refresh_busy`
+
+HTTP 409 Conflict · Backup refresh busy
+
+### `postgres_backup_refresh_plan_changed`
+
+HTTP 409 Conflict · Backup refresh plan changed
+
+### `postgres_backup_verification_busy`
+
+HTTP 409 Conflict · PostgreSQL backup verification is busy
+
+### `postgres_backup_wait_interrupted`
+
+HTTP 400 Bad Request
+
+### `postgres_backup_wait_timeout`
+
+HTTP 408 Request Timeout
+
 ### `postgres_bypass_rls_conflict`
 
 HTTP 409 Conflict · BYPASSRLS conflicts with Data API or Auth
@@ -2850,6 +3424,10 @@ The statement runs read-only as a login that can read the public schema, for at 
 
 HTTP 501 Not Implemented · Queries unsupported
 
+### `postgres_schema_catalog_limit_exceeded`
+
+The response's `title` and `detail` describe the failure.
+
 ### `pr_preview_resource_unsupported`
 
 HTTP 409 Conflict
@@ -2886,6 +3464,38 @@ Repository too large
 
 GitHub is rate limiting us
 
+### `preview_browser_access_denied`
+
+HTTP 403 Forbidden · Preview browser access unavailable
+
+### `preview_browser_check_not_found`
+
+HTTP 404 Not Found · Browser check not found
+
+### `preview_browser_check_superseded`
+
+HTTP 409 Conflict · Preview browser check superseded
+
+### `preview_browser_proof_changed`
+
+HTTP 409 Conflict · A current passing browser check is required
+
+### `preview_browser_retry_stale`
+
+HTTP 409 Conflict · The reviewed browser retry is unavailable
+
+### `preview_browser_retry_workflow`
+
+HTTP 409 Conflict · Browser workflow is ineligible for retry
+
+### `preview_browser_unavailable`
+
+HTTP 409 Conflict · Browser access unavailable; Preview browser access unavailable
+
+### `preview_configuration_retry_conflict`
+
+HTTP 409 Conflict · Preview configuration retry unavailable
+
 ### `preview_environment_not_found`
 
 HTTP 404 Not Found · Preview environment not found
@@ -2893,6 +3503,18 @@ HTTP 404 Not Found · Preview environment not found
 ### `preview_expired`
 
 HTTP 410 Gone · Review source again; Review this project again; Preview source expired
+
+### `preview_feedback_target_changed`
+
+HTTP 409 Conflict · Feedback target changed
+
+### `preview_fix_publish_unavailable`
+
+HTTP 409 Conflict · Preview comparison cannot be published
+
+### `preview_fix_tracking_unavailable`
+
+HTTP 409 Conflict · Cannot track this preview fix
 
 ### `preview_full`
 
@@ -2910,11 +3532,19 @@ HTTP 404 Not Found · Preview not offered
 
 See [CLI guide](cli-setup.md).
 
+### `preview_not_ready`
+
+HTTP 409 Conflict · Preview is not ready
+
 ### `preview_org_unsupported`
 
 HTTP 409 Conflict · Preview cannot be joined by an organization
 
 See [CLI guide](cli-setup.md).
+
+### `preview_path_unapproved`
+
+HTTP 403 Forbidden · Preview path needs verification
 
 ### `preview_plan_not_eligible`
 
@@ -2922,11 +3552,51 @@ HTTP 403 Forbidden · Plan not eligible for this preview
 
 See [CLI guide](cli-setup.md).
 
+### `preview_production_candidate_unavailable`
+
+HTTP 409 Conflict · Production candidate unavailable
+
+### `preview_production_checks_pending`
+
+HTTP 409 Conflict · Production promotion is blocked
+
 ### `preview_production_dependency_denied`
 
 HTTP 403 Forbidden · Preview dependency denied
 
-See [Internal services](internal-services.md), [PR preview environments](preview-environments.md).
+See [Internal services](internal-services.md), [Reach other services from a PR preview](pr-preview-service-calls.md).
+
+### `preview_production_predecessor_unavailable`
+
+HTTP 409 Conflict · Production is not ready for guarded promotion
+
+### `preview_request_unavailable`
+
+HTTP 409 Conflict · Preview deployment unavailable
+
+### `preview_review_link_unavailable`
+
+HTTP 404 Not Found · Preview review link unavailable
+
+### `preview_review_unverified`
+
+HTTP 409 Conflict · Verified preview required
+
+### `preview_route_comparison_unavailable`
+
+HTTP 409 Conflict · Preview request comparison unavailable
+
+### `preview_route_publication_unavailable`
+
+HTTP 409 Conflict · Route comparison cannot be published
+
+### `preview_verification_requires_root`
+
+HTTP 409 Conflict · GitHub Actions verification requires the preview root
+
+### `preview_verification_target_changed`
+
+HTTP 409 Conflict · Preview target changed
 
 ### `private_invocation_disabled`
 
@@ -2964,6 +3634,34 @@ HTTP 503 Service Unavailable · Private publication unavailable
 
 HTTP 409 Conflict · Production branch does not match the existing project
 
+### `production_repair_unavailable`
+
+HTTP 409 Conflict · Local repair unavailable
+
+### `production_replay_comparison_id_conflict`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_gap_changed`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_id_conflict`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_pair_changed`
+
+HTTP 409 Conflict · Production replay unavailable
+
+### `production_replay_repair_unavailable`
+
+HTTP 409 Conflict · Replay repair unavailable
+
+### `production_replay_unsupported`
+
+HTTP 409 Conflict · Production replay unavailable
+
 ### `project_apply_stale`
 
 HTTP 409 Conflict · Project changed during apply
@@ -2980,9 +3678,13 @@ HTTP 409 Conflict · Many operations send this code; the response's `title` and 
 
 HTTP 409 Conflict · Protected environment; Protected environment approval required
 
-Change it in the source environment and promote, or run `gregale project apply` and approve the plan. Deleting or rotating a secret stays open for incident response.
+See [Release approvals, freezes and schedules](release-controls.md#protected-environments).
 
-Run `gregale project apply` or `gregale project promote` and approve the plan, or deploy with no traffic to stage the release.
+### `project_environment_config_changed`
+
+HTTP 409 Conflict · Environment configuration changed
+
+Retry the command; it reads the latest configuration first.
 
 ### `project_promotion_queue_full`
 
@@ -3002,9 +3704,11 @@ HTTP 409 Conflict · Deployment control conflicted
 
 ### `project_release_rollback_required`
 
-HTTP 409 Conflict · Project release owns traffic; Project release rollback required
+HTTP 409 Conflict · Project release needs alert-only event watches; Project release owns traffic; Project release rollback required
 
 Roll back the project environment release, then retry this app rollback if needed.
+
+Stage a release with on_breach: alert or omit on_breach before publishing the project release.
 
 ### `project_release_secrets_pinned`
 
@@ -3108,7 +3812,7 @@ HTTP 409 Conflict · Rollback undo unavailable
 
 HTTP 409 Conflict · No workloads selected
 
-See [Deploy a multi-service app](multi-service-apps.md).
+See [Deploy a Docker Compose project or monorepo](compose-deploy.md).
 
 ### `project_services_call_each_other`
 
@@ -3123,6 +3827,58 @@ HTTP 409 Conflict · Project submission already registered
 ### `project_submission_mismatch`
 
 HTTP 409 Conflict · Project submission intent changed
+
+### `promotion_backup_evidence_unavailable`
+
+HTTP 503 Service Unavailable · Promotion backup evidence unavailable
+
+### `promotion_backup_policy_changed`
+
+HTTP 409 Conflict · Promotion backup policy changed
+
+### `promotion_backup_required`
+
+HTTP 409 Conflict · Promotion requires a fresh verified backup
+
+### `promotion_failure_unavailable`
+
+Production diagnosis unavailable
+
+### `promotion_postgres_schema_needs_review`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_schema_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_writer_access_required`
+
+HTTP 403 Forbidden · Writer evidence unavailable
+
+### `promotion_postgres_writer_needs_review`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_postgres_writer_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+### `promotion_receipt_mismatch`
+
+Production diagnosis unavailable
+
+### `promotion_request_evidence_mismatch`
+
+Production diagnosis unavailable
+
+### `promotion_request_evidence_unavailable`
+
+Production diagnosis unavailable
+
+### `promotion_request_not_captured`
+
+Production diagnosis unavailable
 
 ### `promotion_rolled_back`
 
@@ -3198,7 +3954,7 @@ HTTP 503 Service Unavailable · Request admission unavailable
 
 HTTP 429 Too Many Requests · Rate limit exceeded; Pre-auth rate limit exceeded
 
-See [Edge rules](edge-rules.md).
+See [Rate limit an API without changing code](edge-rate-limits.md), [Edge rules](edge-rules.md), [Limit failed login attempts](login-rate-limits.md).
 
 ### `realtime_connection_limit`
 
@@ -3232,9 +3988,63 @@ HTTP 403 Forbidden · Sign in again
 
 See [Authentication](auth.md), [Account and organization management](account.md).
 
+### `recovery_already_started`
+
+HTTP 409 Conflict · Backup schedule recovery already started
+
+See [Environment promotion](environment-promotion.md).
+
+### `recovery_ci_dispatch_receipt_write_failed`
+
+HTTP 409 Conflict · PostgreSQL recovery CI dispatch
+
+### `recovery_ci_report_unavailable`
+
+HTTP 503 Service Unavailable · PostgreSQL recovery CI report
+
+### `recovery_ci_run_pending`
+
+HTTP 409 Conflict · PostgreSQL recovery CI report
+
+### `recovery_webhook_changed`
+
+HTTP 409 Conflict · Recovery webhook changed
+
+### `recovery_webhook_unavailable`
+
+HTTP 409 Conflict · Recovery webhook unavailable
+
+### `redis_binding_env_exists`
+
+HTTP 409 Conflict · Variable already set
+
+### `redis_bound_other_environment`
+
+HTTP 409 Conflict · Cache bound to another environment
+
 ### `redis_cache_bound`
 
 HTTP 409 Conflict · Cache is still bound
+
+### `redis_cache_exceeds_plan`
+
+HTTP 409 Conflict · Redis cache is larger than the plan allows
+
+### `redis_change_in_progress`
+
+HTTP 409 Conflict · Redis cache change in progress
+
+### `redis_not_bound`
+
+HTTP 409 Conflict · Cache not bound
+
+### `redis_read_only_unavailable`
+
+HTTP 409 Conflict · Read-only sessions not available
+
+Connect without --read-only using a key with deploy:write.
+
+See [Redis-compatible caches (Valkey)](redis.md).
 
 ### `registry_credential_not_found`
 
@@ -3242,9 +4052,25 @@ HTTP 400 Bad Request · Registry credential not set
 
 See [Registry credentials](registry-credentials.md).
 
+### `registry_image_unavailable`
+
+HTTP 422 Unprocessable Entity · An image cannot be pulled
+
+See [Registry credentials](registry-credentials.md).
+
 ### `regression_changed`
 
 HTTP 409 Conflict · Regression changed
+
+### `regression_webhook_unavailable`
+
+HTTP 409 Conflict · Promotion regression webhook unavailable
+
+### `rehearsal_not_enabled`
+
+HTTP 501 Not Implemented · Rehearsal capability not enabled
+
+See [Application scenario tests](scenario-tests.md).
 
 ### `release_approval_canary_required`
 
@@ -3296,6 +4122,14 @@ Approve the promotion signed in as yourself, not with an API key or token, then 
 
 See [Release approvals, freezes and schedules](release-controls.md#release-approvals).
 
+### `release_automation_changed`
+
+HTTP 409 Conflict · Release automation changed
+
+### `release_automation_rollback_pending`
+
+HTTP 409 Conflict · Production rollback in progress
+
 ### `release_command_failed`
 
 HTTP 422 Unprocessable Entity
@@ -3303,6 +4137,40 @@ HTTP 422 Unprocessable Entity
 Your release command exited non-zero or timed out; the previous release keeps serving
 
 See [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
+
+### `release_comparison_window_expired`
+
+HTTP 409 Conflict · Saved telemetry has expired
+
+### `release_comparison_window_unaligned`
+
+HTTP 409 Conflict · Saved window cuts through telemetry minutes
+
+### `release_cutover_telemetry_pending`
+
+HTTP 409 Conflict · Target window is settling
+
+### `release_cutover_unavailable`
+
+HTTP 409 Conflict · Recorded cutover unavailable
+
+### `release_event_handler_check_required`
+
+HTTP 409 Conflict · Event handler check required; Event routing changed since rehearsal
+
+Restore the tested subscriber deployment and subscription routes, or stage a release with a fresh rehearsal.
+
+### `release_event_handler_check_unavailable`
+
+HTTP 409 Conflict · Event handler check unavailable
+
+### `release_event_recovery_changed`
+
+HTTP 409 Conflict · Routing attempt changed; Event acceptance changed; Receipt evidence changed
+
+### `release_event_recovery_unavailable`
+
+HTTP 409 Conflict · Delivery expired; Receipt expired; Receipt unavailable
 
 ### `release_freeze_limit`
 
@@ -3366,13 +4234,15 @@ HTTP 409 Conflict · Release cannot be scheduled
 
 ### `release_outcome_uncertain`
 
-HTTP 422 Unprocessable Entity
+HTTP 409 Conflict · Release outcome unknown
 
 See [Safe releases](releases.md).
 
 ### `release_phase_unavailable`
 
 HTTP 422 Unprocessable Entity · Release commands unavailable
+
+See [Application scenario tests](scenario-tests.md).
 
 ### `release_scheduled`
 
@@ -3398,11 +4268,7 @@ See [Edge rules](edge-rules.md), [Errors](errors.md), [Host an MCP server](mcp-h
 
 ### `request_too_large`
 
-HTTP 413 Request Entity Too Large · Event too large; MCP instance probe failed; Request body too large
-
-For larger uploads, use a bucket signed URL (gregale storage ... signed-url).
-
-See [Event-driven workloads](event-driven.md), [Plans and pricing](plans.md), [Storage](storage.md), [Edge rules](edge-rules.md).
+HTTP 413 Request Entity Too Large · Many operations send this code; the response's `title` and `detail` name the failure.
 
 ### `request_upload_timeout`
 
@@ -3416,7 +4282,7 @@ See [Functions and runtimes](functions.md).
 
 HTTP 422 Unprocessable Entity · Invalid request
 
-See [Edge rules](edge-rules.md).
+See [Validate request bodies with JSON Schema at the edge](edge-request-validation.md), [Edge rules](edge-rules.md).
 
 ### `reset_token_expired`
 
@@ -3433,6 +4299,32 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 ### `response_too_large`
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
+
+### `restore_drill_schedule_requires_regular_credential`
+
+HTTP 403 Forbidden · A regular credential is required
+
+### `restored_object_policy_expired`
+
+HTTP 422 Unprocessable Entity · Restore probe expired
+
+### `restored_object_probe_mismatch`
+
+HTTP 422 Unprocessable Entity · Restore probe does not match the policy
+
+### `retry_batch_handler_unavailable`
+
+HTTP 409 Conflict · Handler retry unavailable
+
+### `retry_batch_key_conflict`
+
+HTTP 409 Conflict · Retry batch key already used
+
+### `reviewed_environment_changed`
+
+HTTP 409 Conflict · Reviewed environment changed
+
+See [Environment promotion](environment-promotion.md).
 
 ### `rollback_attempt_accepted`
 
@@ -3522,6 +4414,10 @@ HTTP 409 Conflict · Rule conflicts with a route split
 
 HTTP 409 Conflict or 422 Unprocessable Entity · Split not supported for this app; Binding not ready; No live build
 
+### `routing_receipt_watch_limit`
+
+HTTP 429 Too Many Requests · Active receipt watch limit reached
+
 ### `run_artifact_destination_limit`
 
 HTTP 413 Request Entity Too Large · Artifact exceeds destination limit
@@ -3537,6 +4433,10 @@ HTTP 403 Forbidden · Run attribution refused
 ### `run_control_revision_conflict`
 
 HTTP 409 Conflict · Run control changed
+
+### `runtime_logs_unavailable`
+
+HTTP 404 Not Found · No retained runtime logs
 
 ## S
 
@@ -3566,6 +4466,28 @@ See [Scaling policy](scaling-policy.md).
 
 HTTP 503 Service Unavailable · Many operations send this code; the response's `title` and `detail` name the failure.
 
+### `schedule_busy`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
+
+### `schedule_headroom_insufficient`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_notification_not_requested`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_overdue_webhook_changed`
+
+HTTP 409 Conflict · Backup schedule review required
+
+### `schedule_webhook_changed`
+
+HTTP 409 Conflict · Backup schedule review required
+
 ### `scheduled_release_not_found`
 
 HTTP 404 Not Found · No scheduled release
@@ -3574,15 +4496,39 @@ HTTP 404 Not Found · No scheduled release
 
 HTTP 404 Not Found · No persisted exclusion matches
 
+### `scope_incomplete`
+
+HTTP 409 Conflict · Backup schedule review required
+
+See [Environment promotion](environment-promotion.md).
+
 ### `secret_entry_unavailable`
 
 HTTP 410 Gone · Secret entry unavailable
+
+### `secret_group_key_conflict`
+
+HTTP 409 Conflict · Secret group key conflict
+
+See [Share one secret across several apps](secret-groups.md), [Secrets](secrets.md).
+
+### `secret_group_linked`
+
+HTTP 409 Conflict · Secret group is linked
+
+### `secret_group_ownership_required`
+
+HTTP 409 Conflict · Organization billing adoption required
+
+### `secret_group_value_not_found`
+
+HTTP 404 Not Found · Secret group value not found
 
 ### `secret_invalid_key`
 
 HTTP 400 Bad Request · Invalid secret key
 
-See [Secrets](secrets.md).
+See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
 
 ### `secret_not_found`
 
@@ -3600,6 +4546,12 @@ HTTP 403 Forbidden · Suppression limit reached
 
 See [Environment variables](env.md).
 
+### `secret_rotation_policy_limit`
+
+HTTP 403 Forbidden · Rotation policy limit reached
+
+See [Secrets](secrets.md#rotation).
+
 ### `secret_scan_strict`
 
 HTTP 422 Unprocessable Entity · Secret-shaped values found in uploaded source
@@ -3616,11 +4568,19 @@ HTTP 413 Request Entity Too Large · Secret value too large
 
 See [Secrets](secrets.md).
 
+### `secret_version_not_retained`
+
+HTTP 404 Not Found · No earlier value retained
+
+Set the value again with `gregale env set`.
+
+See [Secrets](secrets.md).
+
 ### `security_posture_blocked`
 
 HTTP 403 Forbidden or 409 Conflict or 503 Service Unavailable · App is security quarantined; Security posture blocks this deploy
 
-See [Security](security.md#app-deploy-guard).
+See [Security](security.md#app-deploy-guard), [Block deploys that fail security checks](deploy-security-guard.md).
 
 ### `security_quarantine_recovery_blocked`
 
@@ -3710,6 +4670,14 @@ HTTP 503 Service Unavailable · Snapshot temporarily unavailable
 
 HTTP 410 Gone · Snapshot unavailable
 
+### `source_configuration_blocked`
+
+HTTP 409 Conflict · Release configuration is incomplete
+
+### `source_configuration_unknown`
+
+HTTP 503 Service Unavailable · Could not check release configuration
+
 ### `source_invalid`
 
 HTTP 400 Bad Request or 409 Conflict · Many operations send this code; the response's `title` and `detail` name the failure.
@@ -3730,7 +4698,7 @@ See [Deploy from a GitHub source ref](source-ref.md#failure-modes).
 
 HTTP 413 Request Entity Too Large · Source too large; Entry too large; Image too large
 
-See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md).
+See [Builds and framework detection](build.md#limits), [Container compatibility](container-compatibility.md), [Deploy a Docker image](container-deploy-image.md), [Fix a container that runs in Docker but not on Gregale](container-troubleshooting.md).
 
 ### `stage_dependency_restore_failed`
 
@@ -3773,6 +4741,30 @@ The snapshot_prepare stage exceeded the scheduler's wall-clock ceiling
 Source download failed
 
 The build VM could not fetch your repository tarball
+
+### `staged_browser_check_required`
+
+HTTP 409 Conflict · Staged release needs a passing browser check
+
+### `staged_browser_check_target_changed`
+
+HTTP 409 Conflict · Staged browser check target changed
+
+### `staged_deployment_check_target_changed`
+
+HTTP 409 Conflict · Staged deployment check target unavailable
+
+### `staged_github_check_required`
+
+HTTP 409 Conflict · Staged release needs a passing GitHub Actions job
+
+### `staged_preview_route_required`
+
+HTTP 409 Conflict · Staged preview route check
+
+### `staged_response_not_verified`
+
+HTTP 409 Conflict · Staged release has no passing response; The repair candidate did not pass staging; Waiting for a verified staged response
 
 ### `stateless_only_violation`
 
@@ -3832,6 +4824,34 @@ HTTP 409 Conflict · Stored workflow changed; Suite target changed; Verification
 
 HTTP 413 Request Entity Too Large · Streaming response exceeded plan cap
 
+### `supabase_parent_unavailable`
+
+HTTP 409 Conflict · Production configuration unavailable
+
+### `supabase_preview_binding_path`
+
+HTTP 409 Conflict · Use the preview binding flow
+
+### `supabase_preview_changed`
+
+HTTP 409 Conflict · Preview selection changed
+
+### `supabase_preview_shadowed`
+
+HTTP 409 Conflict · Preview configuration conflicts
+
+### `supabase_preview_unavailable`
+
+HTTP 409 Conflict · Preview binding unavailable
+
+### `supabase_production_unknown`
+
+HTTP 409 Conflict · Production project not identified
+
+### `supabase_target_is_production`
+
+HTTP 409 Conflict · Production project blocked
+
 ### `suspend_timeout_always_on`
 
 HTTP 409 Conflict · Database is always-on
@@ -3849,6 +4869,10 @@ HTTP 422 Unprocessable Entity · Synthetic check limit reached
 See [Synthetic checks](synthetic-checks.md).
 
 ## T
+
+### `temporarily_unavailable`
+
+HTTP 503 Service Unavailable · Automatic capture is waiting
 
 ### `traffic_change_during_canary`
 
@@ -3994,7 +5018,7 @@ HTTP 422 Unprocessable Entity · Too many changes
 
 ### `unsupported_by_cli`
 
-HTTP 400 Bad Request or 403 Forbidden · --org does not apply to personal API keys; --org does not apply to this command; Endpoint requires the dashboard session cookie
+HTTP 400 Bad Request or 403 Forbidden · --org does not apply to a filtered app list; --org does not apply to personal API keys; --org does not apply to this command
 
 See [CLI guide](cli-setup.md), [Account and organization management](account.md).
 
@@ -4062,13 +5086,27 @@ Request a new verification email, then open the latest link.
 
 See [Authentication](auth.md#email-verification), [Errors](errors.md).
 
+### `verification_link_other_server`
+
+HTTP 409 Conflict · Verification link from another Gregale
+
+Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.
+
+See [Authentication](auth.md#email-verification), [Errors](errors.md).
+
 ## W
 
 ### `waf_blocked`
 
 HTTP 403 Forbidden · Request blocked
 
-See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md), [Add a web application firewall (WAF) to your app](waf.md).
+
+### `waf_emergency_network_limited`
+
+HTTP 429 Too Many Requests · Too many requests from this network
+
+See [Security](security.md#gregale-emergency-rules).
 
 ### `wait_for_warm`
 
@@ -4224,9 +5262,13 @@ HTTP 404 Not Found · Granted bucket not found
 
 HTTP 400 Bad Request · Bucket required
 
+### `workload_caller_unavailable`
+
+HTTP 503 Service Unavailable · Workload caller check unavailable
+
 ### `workload_credential_limit`
 
-HTTP 429 Too Many Requests · Too many workload credentials
+HTTP 429 Too Many Requests · Too many task credentials; Too many workload credentials
 
 ### `workload_not_production`
 

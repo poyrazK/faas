@@ -7,6 +7,26 @@ does not mirror this list; customer-facing maturity belongs in the generated
 release or acceptance state changes, and keep older milestone notes clearly
 historical.
 
+## Image runs on in production — 2026-12-10 (preview, Hobby/Pro/Scale)
+
+`gregale run --image` ([ADR-1161](adr/1161-image-runs.md)) is a preview
+capability for Hobby, Pro and Scale (#8698): `faas_image_runs_enabled`
+defaults to true and the `image_runs` platform flag defaults on. Interactive
+`-it` ([ADR-1330](adr/1330-interactive-image-runs.md)) follows with
+`faas_interactive_image_runs_enabled` (this change). Free answers 402
+`jobs_not_allowed`. The customer page `docs/image-runs.md` is published at
+`/docs/image-runs`.
+
+- Evidence: `TestImageRunsMetal` 3/3 and `TestInteractiveImageRunMetal` on the
+  AWS nested-KVM box (functional only: release qualification needs bare
+  metal); journey `TestImageRuns` 4/4 on production 2026-12-10.
+- Journeys `TestImageRunsPrivateRegistry` (needs the private-image fixture)
+  and `TestRunsFreePlanRefused` (daily in `free-plan-journeys`) cover
+  registry credentials and the Free refusal.
+- Code runs (ADR-171, `FAAS_EXECUTION_API_ENABLED`) stay off until native
+  run-lifecycle qualification passes on bare metal
+  ([evidence](ops/evidence/20261210-run-lifecycle-functional/README.md)).
+
 ## Object storage GA on OVH — 2026-11-21 (live: v0.1.18-rc.369, flags on 2026-11-22)
 
 [ADR-20261121230052](adr/20261121230052-object-storage-ga.md) moves
@@ -1052,8 +1072,8 @@ that are off for the account (help, completion, man pages, suggestions) from
 `hidden_capabilities` in `GET /v1/capabilities`, and logged-out CLIs follow
 tier defaults. The anonymous OpenAPI spec and `/docs` publish only what every
 account gets, and the SDKs are generated from `sdk/openapi.yaml` (GA and beta):
-`@gregale/sdk-node`, `faas_sdk` and `faas.Client` cover GA and beta, and
-`@gregale/sdk-node/preview`, `faas_sdk.preview` and `sdk/go/preview` add the
+`@gregale/sdk-node`, `gregale` and `faas.Client` cover GA and beta, and
+`@gregale/sdk-node/preview`, `gregale.preview` and `sdk/go/preview` add the
 preview capabilities, their helpers included. 236 of 246 flags are enforced; the rest are VM behavior
 or CLI-side.
 
@@ -1460,7 +1480,8 @@ The Postgres and MemStore conformance cases and the apidserver watch tests pass.
 
 [ADR-1451](adr/1451-guarded-reversible-config-changes.md): every customer env
 or secret write records a revision of the scope's config (`gregale env
-history`), and `gregale env rollback <revision>` restores its variables. A
+history`), and `gregale env rollback <revision>` restores its variables and
+removes secrets added since. A
 change to a scope with a live deployment opens a config guard. The guard judges
 the first traffic served with the new config against the old config and, when
 the new config fails, restores the previous variables and replaced secrets

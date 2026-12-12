@@ -1,0 +1,28 @@
+package agents
+
+import "fmt"
+
+// RunSandboxActionCallbacks is the action delivery loop, for its test.
+var RunSandboxActionCallbacks = (*Handler).runSandboxActionCallbacks
+
+// DesktopToolSchema is gregale_desktop's description and input schema with
+// steps and text on or off, for its test.
+func DesktopToolSchema(steps, text bool) string {
+	t := desktopTool(desktopToolOptions{Steps: steps, Text: text})
+	return t.Description + fmt.Sprint(t.InputSchema)
+}
+
+// DesktopToolSchemaChooseFile is gregale_desktop's description and input
+// schema with steps on and choose_file on or off, for its test.
+func DesktopToolSchemaChooseFile(chooseFile bool) string {
+	t := desktopTool(desktopToolOptions{Steps: true, ChooseFile: chooseFile})
+	return t.Description + fmt.Sprint(t.InputSchema)
+}
+
+// DesktopToolSchemaHelp is gregale_desktop's description and input schema
+// with request_help and type_secret on or off (ADR-20261124075005
+// amendment 27).
+func DesktopToolSchemaHelp(on bool) string {
+	t := desktopTool(desktopToolOptions{Steps: true, Help: on, TypeSecret: on})
+	return t.Description + fmt.Sprint(t.InputSchema)
+}

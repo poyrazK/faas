@@ -5,6 +5,7 @@ Inspect the effective network contract for an app:
 ```bash
 gregale app APP_ID network show
 gregale app APP_ID network doctor
+gregale app APP_ID network blocked [--since 24h]
 gregale app APP_ID network attach NETWORK_ID --region REGION --cidrs CIDR[,CIDR...]
 gregale app APP_ID network detach
 ```
@@ -25,7 +26,9 @@ never looked up is refused.
 
 An egress allowlist (Hobby and up; 8, 16 or 64 entries by plan) changes both
 rules: the listed ranges are reachable without a lookup, on any TCP port but
-25, and every other destination is refused, hostnames included. Use it to pin
+the ones closed on every plan (25, remote administration such as 22 and 3389,
+SMB, IRC and common mining ports), and every other destination is refused,
+hostnames included. Use it to pin
 an app to the services it calls, or to reach fixed addresses, and list every
 destination the app needs:
 
@@ -39,6 +42,29 @@ Always refused: private ranges (`10.0.0.0/8`, `100.64.0.0/10`,
 and 587 reach allowlisted destinations only. DNS always goes to Gregale's
 resolver, so DNS over HTTPS or TLS does not work. New connections are
 rate-limited per plan.
+
+### See what was blocked
+
+List the destinations your app tried to reach and Gregale refused, with the
+reason and the setting that would allow each:
+
+```bash
+gregale app APP_ID network blocked            # last 24 hours
+gregale app APP_ID network blocked --since 7d
+```
+
+```
+tcp 198.51.100.25:25  mail_port  attempts=3  last=2026-11-29T11:59:00Z
+  why: Port 25 (SMTP) is closed on every plan.
+  fix: Send mail through your provider's submission port 465 or 587 and allowlist the provider, or use its HTTP API.
+  run: gregale app APP_ID egress-allowlist add <provider-cidr>
+```
+
+`network doctor` warns when anything was blocked in the last 24 hours. The
+API is `GET /v1/apps/{slug}/egress/blocked`. Gregale records the destination
+of a blocked attempt, not the rule that refused it, so the reason is worked
+out from the destination and the app's current settings. Repeats from one
+instance within 10 minutes count once, and ICMP is not recorded.
 
 ## Public WebSockets
 
@@ -60,13 +86,17 @@ stays open.
 
 ## Public gRPC
 
-The Gregale gateways preserve gRPC trailers. The hosting front also needs to
-support them: Cloudflare's public Tunnel hostnames do not support gRPC.
-On Gregale's current Tunnel app front, successful calls can deliver messages
-without the final `grpc-status`, causing standard clients to fail. Enabling
-the zone gRPC toggle alone does not establish support. Ask the operator for a
-verified direct-origin route before relying on public gRPC through this front.
-gRPC-Web requests are not translated.
+An app serves gRPC on its public URL. Deploy it with `--app-protocol grpc`
+(`x-gregale-app-protocol: grpc` in Compose) and have the server listen on
+`$PORT` with HTTP/2 without TLS (h2c). Gregale ends TLS at its edge, so
+clients connect with TLS on port 443. Unary and streaming calls work, a
+call to a parked app wakes it, and streamed messages reach the client as the
+app sends them. gRPC needs the Hobby plan or above.
+
+A CDN or proxy you put in front of your own domain must support gRPC
+itself; one that drops trailers delivers messages without the final
+`grpc-status`, and standard clients then fail the call. gRPC-Web requests are
+not translated.
 
 When Gregale itself refuses a gRPC call, before it reaches your app, the
 client receives a gRPC status, not an HTTP error page. Examples are a missing
@@ -90,8 +120,7 @@ carries the reason and the stable problem code, for example
 | anything else | `UNKNOWN` |
 
 Your app's own gRPC responses, including their `grpc-status` trailers, pass
-through the Gregale gateways unchanged; the front limitation above still
-applies.
+through the Gregale gateways unchanged.
 
 ## Long-lived streams
 

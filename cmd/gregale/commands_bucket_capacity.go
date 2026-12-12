@@ -17,6 +17,12 @@ func cmdBucket(args []string) int {
 	if len(args) > 0 && args[0] == "list" {
 		return cmdBucketList(args[1:])
 	}
+	if len(args) > 0 && args[0] == "objects" {
+		return cmdBucketObjects(args[1:])
+	}
+	if len(args) > 0 && args[0] == "sync" {
+		return cmdBucketSync(args[1:])
+	}
 	if len(args) > 0 && args[0] == "delete" {
 		return cmdBucketDelete(args[1:])
 	}
@@ -53,11 +59,17 @@ func cmdBucket(args []string) int {
 	if len(args) > 0 && args[0] == "cors" {
 		return cmdBucketCORS(args[1:])
 	}
+	if len(args) > 0 && args[0] == "derive" {
+		return cmdBucketDerive(args[1:])
+	}
 	if len(args) > 0 && args[0] == "lifecycle" {
 		return cmdBucketLifecycle(args[1:])
 	}
 	if len(args) > 0 && args[0] == "tags" {
 		return cmdBucketTags(args[1:])
+	}
+	if len(args) > 0 && args[0] == "purge" {
+		return cmdBucketEmpty(args[1:])
 	}
 	if len(args) > 0 && args[0] == "deletions" {
 		return cmdBucketDeletions(args[1:])

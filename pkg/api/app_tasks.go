@@ -8,17 +8,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/dataapiinspectioncommand"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
 
 // AppTaskKind identifies why a deployment-attached command runs. Direct API
-// admission creates manual tasks; release and cron tasks are scheduler-owned.
+// admission creates manual tasks, and schema tasks for the reserved SQL
+// built-in (ADR-20261201151132); release and cron tasks are scheduler-owned.
 type AppTaskKind string
 
 const (
 	AppTaskKindManual  AppTaskKind = "manual"
 	AppTaskKindRelease AppTaskKind = "release"
 	AppTaskKindCron    AppTaskKind = "cron"
+	AppTaskKindSchema  AppTaskKind = "schema"
 )
 
 // AppTaskStatus is the customer-visible lifecycle for a deployment-attached
@@ -66,7 +69,7 @@ const (
 	AppTaskDataAPIWriteInspectionCommand = dataapiinspectioncommand.Command
 	// AppTaskObjectStorageBindingProbeCommand runs a bounded, read-only S3
 	// canary using the selected binding's six injected environment variables.
-	AppTaskObjectStorageBindingProbeCommand = "__gregale_object_storage_binding_probe_v1__"
+	AppTaskObjectStorageBindingProbeCommand = objectreadprobe.Command
 	// V2 opts into a tiny disposable object and carries the selected permission.
 	AppTaskObjectStorageWriteProbeCommand = "__gregale_object_storage_binding_probe_v2__"
 	AppTaskOutboundBindingProbeCommand    = "__gregale_outbound_binding_probe_v1__"
@@ -102,6 +105,9 @@ type CreateAppTaskRequest struct {
 	// process's stdin and output. TTY allocates a pseudo-terminal.
 	Interactive bool `json:"interactive,omitempty"`
 	TTY         bool `json:"tty,omitempty"`
+	// Environment runs the task on the deployment serving that project
+	// environment ("staging"); empty means production (prod hunt r89).
+	Environment string `json:"environment,omitempty"`
 }
 
 // ResolvedCreateAppTaskRequest contains validated limits and defensive copies
@@ -115,6 +121,7 @@ type ResolvedCreateAppTaskRequest struct {
 	MaxOutputBytes           int
 	Interactive              bool
 	TTY                      bool
+	Environment              string
 }
 
 // Resolve validates all caller-controlled fields and fills bounded defaults.
@@ -126,6 +133,20 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 	}
 	if r.TTY && !r.Interactive {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("tty requires interactive")
+	}
+	if IsPostgresTaskSQLCommand(r.Command) {
+		return ResolvedCreateAppTaskRequest{}, appTaskInvalid(PostgresTaskSQLCommand + " runs only as a database task, never as an app task")
+	}
+	if IsAppTaskSQLCommand(r.Command) {
+		if !ValidAppTaskSQLCommand(r.Command, r.CommandShell, r.Interactive, r.TTY) || r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("schema runs require an interactive, non-tty request: __gregale_sql_v1__ ENV_KEY SHA256_HEX BYTES")
+		}
+		if r.TimeoutSeconds == 0 {
+			r.TimeoutSeconds = PostgresSchemaRunDefaultTimeoutSeconds
+		}
+		if r.TimeoutSeconds > PostgresSchemaRunMaxTimeoutSeconds {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid(fmt.Sprintf("schema runs time out after at most %d seconds", PostgresSchemaRunMaxTimeoutSeconds))
+		}
 	}
 	if r.Interactive {
 		if r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
@@ -147,8 +168,8 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 	smokeDeploymentID := r.SmokeDeploymentID
 	if smokeDeploymentID != "" {
 		parsed, err := uuid.Parse(smokeDeploymentID)
-		if err != nil || parsed == uuid.Nil || !IsServiceBindingSmokeCommand(r.Command, r.CommandShell) {
-			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("smoke_deployment_id requires a deployment UUID and a reserved service binding smoke command")
+		if err != nil || parsed == uuid.Nil || !IsServiceBindingSmokeCommand(r.Command, r.CommandShell) && !IsObjectStorageReadProbeCommand(r.Command, r.CommandShell) {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("smoke_deployment_id requires a deployment UUID and a reserved binding smoke command")
 		}
 		smokeDeploymentID = parsed.String()
 	}
@@ -157,6 +178,9 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 	}
 	if len(r.Command) > 0 && r.Command[0] == AppTaskObjectStorageWriteProbeCommand && !IsObjectStorageWriteProbeCommand(r.Command, r.CommandShell) {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("invalid object-storage write probe command")
+	}
+	if objectreadprobe.IsCommand(r.Command) && (smokeDeploymentID == "" || !IsObjectStorageReadProbeCommand(r.Command, r.CommandShell)) {
+		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("object-storage read probe requires an exact deployment, expected destination, key, and SHA-256")
 	}
 	if len(r.Command) > 0 && r.Command[0] == AppTaskServiceBindingTargetProbeCommand && (r.VerificationDeploymentID == "" || !IsServiceBindingTargetProbeCommand(r.Command, r.CommandShell)) {
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("target service probe requires an exact caller deployment and a canonical target UUID")
@@ -214,6 +238,15 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 		return ResolvedCreateAppTaskRequest{}, appTaskInvalid("command_shell requires exactly one command string")
 	}
 
+	environment := strings.TrimSpace(r.Environment)
+	if environment != "" {
+		if r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("environment cannot be combined with a verification or smoke deployment")
+		}
+		if problem := ValidateScope(environment); problem != nil {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("environment: " + problem.Detail)
+		}
+	}
 	timeoutSeconds := r.TimeoutSeconds
 	if timeoutSeconds == 0 {
 		timeoutSeconds = AppTaskDefaultTimeoutSeconds
@@ -238,6 +271,7 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 		MaxOutputBytes:           maxOutputBytes,
 		Interactive:              r.Interactive,
 		TTY:                      r.TTY,
+		Environment:              environment,
 	}, nil
 }
 
@@ -276,6 +310,11 @@ func IsServiceBindingTargetProbeCommand(command []string, shell bool) bool {
 func IsObjectStorageWriteProbeCommand(command []string, shell bool) bool {
 	return !shell && len(command) == 3 && command[0] == AppTaskObjectStorageWriteProbeCommand &&
 		ValidObjectStorageBindingPrefix(command[1]) && ValidObjectStorageWriteProbeMode(command[2])
+}
+
+func IsObjectStorageReadProbeCommand(command []string, shell bool) bool {
+	spec, ok := objectreadprobe.Parse(command, shell)
+	return ok && ValidObjectStorageBindingPrefix(spec.Prefix)
 }
 
 // IsServiceBindingSmokeCommand admits only a bounded platform GET with an exact

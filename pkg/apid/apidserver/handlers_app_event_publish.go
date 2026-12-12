@@ -60,6 +60,10 @@ func (s *server) publishAppEvent(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	envelope.Producer = eventcontract.AppProducer(appID)
+	// An event published while handling an async delivery is one hop past
+	// it, as on /v1/events:publish. Duplicates compare type, schema version
+	// and data only, so a retry from another hop is still a duplicate.
+	envelope.AsyncHop = api.NextAsyncHop(r.Header.Get(api.AsyncHopHeader))
 	trace := pkgtrace.InjectHeaders(ctx)
 	envelope.Traceparent, envelope.Tracestate, envelope.Baggage = trace["traceparent"], trace["tracestate"], trace["baggage"]
 	payload, err := json.Marshal(envelope)
@@ -88,6 +92,13 @@ func (s *server) publishAppEvent(w http.ResponseWriter, r *http.Request, acct st
 	}
 	if errors.Is(err, state.ErrNotFound) {
 		if !s.appEvents.ValidateEventSchemaForIngress(w, r, acct.ID, envelope) {
+			return
+		}
+		// A linked Auth app's organization changes its tenants first, so
+		// a failure leaves the event unaccepted and the app retries it
+		// with the same key (ADR-20261209093623 slice 2).
+		if problem := s.authCustomers.ApplyEvent(ctx, acct, app, req.Type, req.Data); problem != nil {
+			api.WriteProblem(w, problem)
 			return
 		}
 		accepted, err = store.AcceptPublishedEvent(ctx, "apid", acct.ID, payload)

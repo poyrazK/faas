@@ -40,7 +40,7 @@ func TestSandboxActions(t *testing.T) {
 	}
 
 	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5))
-	if err != nil || !found || claim.ID != sb.ID {
+	if err != nil || !found || claim.ID != sb.ID || claim.Exec {
 		t.Fatalf("claim = %+v, %v, %v", claim, found, err)
 	}
 	next, err := s.NextSandboxActions(ctx, []string{sb.ID})
@@ -58,7 +58,7 @@ func TestSandboxActions(t *testing.T) {
 		t.Fatalf("a session running an action was given another: %+v, %v", next, err)
 	}
 	code := 0
-	if err := s.FinishSandboxAction(ctx, first.ID, "tok", &code, []byte(`{"title":"Example"}`), agents.SandboxScreenshot{}); err != nil {
+	if err := s.FinishSandboxAction(ctx, first.ID, "tok", &code, []byte(`{"title":"Example"}`), agents.SandboxActionKept{}); err != nil {
 		t.Fatal(err)
 	}
 	var state string
@@ -133,7 +133,7 @@ func TestBrowserSessions(t *testing.T) {
 	}
 	code := 0
 	shot := agents.SandboxScreenshot{Key: "sandbox-screenshots/" + account + "/" + sb.ID + "/" + next[0].ID + ".jpg", Bytes: 1234}
-	if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, []byte(`{"title":"E"}`), shot); err != nil {
+	if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, []byte(`{"title":"E"}`), agents.SandboxActionKept{Screenshot: shot}); err != nil {
 		t.Fatal(err)
 	}
 	ends, err := s.UndeliveredSandboxActions(ctx, 10)

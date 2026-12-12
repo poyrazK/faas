@@ -56,18 +56,23 @@ func postgresTestDatabase(accountID, name string, at time.Time) Database {
 
 func postgresReadyDatabase(t *testing.T, store *PostgresStore, accountID, name string, at time.Time) Database {
 	t.Helper()
-	database, created, err := store.Reserve(context.Background(), postgresTestDatabase(accountID, name, at), 100)
+	return postgresReadyDatabaseCtx(context.Background(), t, store, accountID, name, at)
+}
+
+func postgresReadyDatabaseCtx(ctx context.Context, t *testing.T, store *PostgresStore, accountID, name string, at time.Time) Database {
+	t.Helper()
+	database, created, err := store.Reserve(ctx, postgresTestDatabase(accountID, name, at), 100)
 	if err != nil || !created {
 		t.Fatalf("reserve ready database: created=%v database=%+v err=%v", created, database, err)
 	}
-	claimed, err := store.Claim(context.Background(), accountID, database.ID, uuid.NewString(), StateProvisioning, at, at.Add(time.Minute))
+	claimed, err := store.Claim(ctx, accountID, database.ID, uuid.NewString(), StateProvisioning, at, at.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("claim ready database: %v", err)
 	}
-	if err := store.RecordProviderResource(context.Background(), database.ID, claimed.LeaseToken, "provider-"+database.ID, at.Add(time.Second)); err != nil {
+	if err := store.RecordProviderResource(ctx, database.ID, claimed.LeaseToken, "provider-"+database.ID, at.Add(time.Second)); err != nil {
 		t.Fatalf("record ready database: %v", err)
 	}
-	database, err = store.FinishProvision(context.Background(), database.ID, claimed.LeaseToken, at.Add(2*time.Second))
+	database, err = store.FinishProvision(ctx, database.ID, claimed.LeaseToken, at.Add(2*time.Second))
 	if err != nil {
 		t.Fatalf("finish ready database: %v", err)
 	}

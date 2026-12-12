@@ -85,10 +85,16 @@ func (s *server) getAppRoutes(w http.ResponseWriter, r *http.Request, acct state
 		Slug:               app.Slug,
 		AppID:              app.ID,
 		Routes:             snapshot.Routes,
+		RetainedOnlyRoutes: snapshot.RetainedOnlyRoutes,
 		Source:             snapshot.Source,
+		Coverage:           snapshot.Coverage,
+		WindowStart:        snapshot.WindowStart,
+		WindowEnd:          snapshot.WindowEnd,
 		CollectorsExpected: snapshot.CollectorsExpected,
 		CollectorsHealthy:  snapshot.CollectorsHealthy,
-		CapHit:             snapshot.CapHit,
+		CapHit:             snapshot.capHit(),
+		ObservedCapHit:     snapshot.CapHit,
+		RetainedCapHit:     snapshot.InventoryCapHit,
 	})
 }
 

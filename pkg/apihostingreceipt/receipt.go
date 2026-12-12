@@ -68,9 +68,29 @@ type SmokeResult struct {
 	// candidate (ADR-20261122220000); absent when the app has no contract or
 	// the capability is not released to it.
 	VerificationContract *verifycontract.Report `json:"verification_contract,omitempty"`
+	PreviewResponseCheck *PreviewResponseCheck  `json:"preview_response_check,omitempty"`
 	// MCPContract is the tool contract gate's check of a listed MCP
 	// server's candidate (ADR-20261127191645); absent for other apps.
 	MCPContract *MCPContractReport `json:"mcp_contract,omitempty"`
+}
+
+// PreviewResponseCheck identifies the chosen GET in the verification report.
+// Only the app-relative path without a query is retained.
+type PreviewResponseCheck struct {
+	Name      string                  `json:"name"`
+	Path      string                  `json:"path,omitempty"`
+	CheckedAt time.Time               `json:"checked_at"`
+	Failure   *PreviewResponseFailure `json:"failure,omitempty"`
+}
+
+// PreviewResponseFailure contains the correlation metadata for a proven
+// failed response. The parent identity prevents a recreated app from
+// gaining access to a previous app's request evidence.
+type PreviewResponseFailure struct {
+	ParentAppID string `json:"parent_app_id"`
+	RequestID   string `json:"request_id"`
+	TraceID     string `json:"trace_id"`
+	LatencyMS   int    `json:"latency_ms"`
 }
 
 // MCPContractReport is a candidate's comparison with the MCP tool contract
@@ -84,6 +104,29 @@ type MCPContractReport struct {
 	// ToolScan summarizes the candidate's tool safety scan
 	// (ADR-20261128135329); nil when its catalog could not be listed.
 	ToolScan *MCPToolScanReport `json:"tool_scan,omitempty"`
+	// Behavior is the run of the listing's behavior checks
+	// (ADR-20261129075023); nil when the listing has none or the catalog
+	// could not be listed.
+	Behavior *MCPBehaviorReport `json:"behavior,omitempty"`
+}
+
+// MCPBehaviorReport is the receipt's view of a behavior check run.
+type MCPBehaviorReport struct {
+	ChecksSHA256 string              `json:"checks_sha256"`
+	Passed       int                 `json:"passed"`
+	Failed       int                 `json:"failed"`
+	Overridden   bool                `json:"overridden,omitempty"`
+	Results      []MCPBehaviorResult `json:"results"`
+}
+
+// MCPBehaviorResult is one mcphosting.BehaviorResult (same JSON shape).
+type MCPBehaviorResult struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Target string `json:"target,omitempty"`
+	Status string `json:"status"`
+	Code   string `json:"code,omitempty"`
+	Path   string `json:"path,omitempty"`
 }
 
 // MCPToolScanReport is the receipt's view of a tool safety scan: counts, and

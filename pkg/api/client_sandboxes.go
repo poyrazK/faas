@@ -35,6 +35,20 @@ func (c *Client) GetSandbox(ctx context.Context, id string) (Sandbox, error) {
 	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id), nil, &out)
 }
 
+// GetSandboxEgress reads the session's effective egress policy and domain history.
+func (c *Client) GetSandboxEgress(ctx context.Context, id string) (SandboxEgress, error) {
+	var out SandboxEgress
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/egress", nil, &out)
+}
+
+// UpdateSandboxNetwork replaces a session's domain policy and/or its
+// brokered credentials while it runs (ADR-20261210094342), and waits for its
+// VM to apply the change.
+func (c *Client) UpdateSandboxNetwork(ctx context.Context, id string, req UpdateSandboxNetworkRequest) (UpdateSandboxNetworkResponse, error) {
+	var out UpdateSandboxNetworkResponse
+	return out, c.do(ctx, "PATCH", "/v1/sandboxes/"+url.PathEscape(id)+"/network", req, &out)
+}
+
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
@@ -46,6 +60,19 @@ func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
 func (c *Client) ResumeSandbox(ctx context.Context, id string) (Sandbox, error) {
 	var out Sandbox
 	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/resume", struct{}{}, &out)
+}
+
+// CreateSandbox queues one session (ADR-20261027090013 §3).
+func (c *Client) CreateSandbox(ctx context.Context, req CreateSandboxRequest) (Sandbox, error) {
+	var out Sandbox
+	return out, c.do(ctx, "POST", "/v1/sandboxes", req, &out)
+}
+
+// CreateSandboxes queues req.Count sessions alike in one request, admitted
+// whole or not at all (ADR-20261027090013 item 16).
+func (c *Client) CreateSandboxes(ctx context.Context, req CreateSandboxesRequest) (CreateSandboxesResponse, error) {
+	var out CreateSandboxesResponse
+	return out, c.do(ctx, "POST", "/v1/sandboxes:batch_create", req, &out)
 }
 
 // ForkSandbox starts sessions from a running or paused session's memory

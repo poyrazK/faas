@@ -28,17 +28,28 @@ type PullRequestBranchClient interface {
 	ClosePullRequestBranch(ctx context.Context, in *githubdpb.ClosePullRequestBranchRequest) (*githubdpb.ClosePullRequestBranchResponse, error)
 }
 
-const branchPreviewUnavailable = "Branch previews are unavailable on this Gregale, so this pull request gets an app preview."
+// branchPreviewUnavailable is logged, not shown: branch mode is a new
+// project's default (ADR-20261113121342 amendment 2026-12-03), so a
+// Gregale without the apid bridge keeps plain app previews.
+const branchPreviewUnavailable = "branch previews are unavailable on this Gregale"
 
 // branchPreview previews the pull request as an environment branch when its
 // project chose them. handled=false leaves the event to the app preview
-// path, with fallback saying why when the project chose branch previews.
+// path, with fallback saying why when the reason is the pull request's own
+// (a branch limit, a branch the user made); a platform or account without
+// branches answers no reason.
 func (s *Service) branchPreview(ctx context.Context, ev PullRequestEvent, target pullRequestTarget) (result reconcile.Result, handled bool, fallback string, err error) {
+	if retry, ok := previewConfigurationRetry(ctx); ok {
+		// Configuration retry targets the recorded app preview, including an
+		// app that the project's branch policy originally fell back to.
+		return reconcile.Result{}, false, retry.branchFallback, nil
+	}
 	if target.parent.ProjectID == "" || target.policy.PreviewMode != state.PreviewModeBranch {
 		return reconcile.Result{}, false, "", nil
 	}
 	if s.PullRequestBranches == nil {
-		return reconcile.Result{}, false, branchPreviewUnavailable, nil
+		s.logBranchPreviewUnavailable(ev)
+		return reconcile.Result{}, false, "", nil
 	}
 	if ev.Action == PullRequestActionClosed {
 		// The app path still closes an app preview a fallback left.
@@ -54,7 +65,8 @@ func (s *Service) branchPreview(ctx context.Context, ev PullRequestEvent, target
 	})
 	switch {
 	case status.Code(err) == codes.Unimplemented:
-		return reconcile.Result{}, false, branchPreviewUnavailable, nil
+		s.logBranchPreviewUnavailable(ev)
+		return reconcile.Result{}, false, "", nil
 	case err != nil:
 		return reconcile.Result{}, true, "", fmt.Errorf("githubd: ensure PR branch: %w", err)
 	case !branch.GetReady():
@@ -62,6 +74,12 @@ func (s *Service) branchPreview(ctx context.Context, ev PullRequestEvent, target
 	}
 	result, err = s.buildBranchPreview(ctx, ev, target, branch)
 	return result, true, "", err
+}
+
+func (s *Service) logBranchPreviewUnavailable(ev PullRequestEvent) {
+	if s.Log != nil {
+		s.Log.Debug("githubd: pull request gets an app preview", "repo", ev.Repository.FullName, "pr", ev.Number, "reason", branchPreviewUnavailable)
+	}
 }
 
 // branchPreviewURL is the parent app's stable URL in the branch, or the

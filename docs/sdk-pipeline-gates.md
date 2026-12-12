@@ -29,7 +29,7 @@ const pipeline = defineJobPipeline(rootContract, {
 ```
 
 ```python
-# faas_sdk.preview; generated review_contract retains Review/Reply types
+# gregale.preview; generated review_contract retains Review/Reply types
 decision = await wf.approval(
     "review", review_contract, review,
     options=PipelineGateOptions(timeout=60, required_roles=("reviewer",)),

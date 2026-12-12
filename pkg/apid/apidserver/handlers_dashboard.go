@@ -31,6 +31,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/dashboard"
 	"github.com/onebox-faas/faas/pkg/dashboard/stages"
@@ -117,6 +118,8 @@ func (s *server) dashboardHandler(log *slog.Logger) http.HandlerFunc {
 			s.renderAsyncInvocationDetail(w, r, log, acct, id)
 		case path == "/dashboard/failed-events":
 			s.renderFailedEvents(w, r, log, acct)
+		case path == dashboardEventDetailPath:
+			s.renderEventDetail(w, r, log, acct)
 		case path == "/dashboard/apps/new":
 			// Issue #961 / Mega-B PR-3 — thin dashboard deploy
 			// wizard. The CLI's `gregale connect repo <owner>/<name>`
@@ -378,6 +381,10 @@ func (s *server) dashboardHandler(log *slog.Logger) http.HandlerFunc {
 			// posture as /dashboard/ handling; PR-8 review
 			// found trailing-slash 404 otherwise).
 			s.renderOrgsList(w, r, log, acct)
+		case strings.HasPrefix(path, "/dashboard/orgs/") && strings.HasSuffix(path, orgUsageSuffix) &&
+			len(path) > len("/dashboard/orgs/")+len(orgUsageSuffix):
+			// ADR-20261203075738: the organization's usage by project and member.
+			s.renderOrgUsage(w, r, log, acct, strings.TrimSuffix(strings.TrimPrefix(path, "/dashboard/orgs/"), orgUsageSuffix))
 		case len(path) > len("/dashboard/orgs/") &&
 			path[:len("/dashboard/orgs/")] == "/dashboard/orgs/":
 			slug := path[len("/dashboard/orgs/"):]
@@ -934,8 +941,23 @@ func (s *server) renderAppDetail(w http.ResponseWriter, r *http.Request, log *sl
 	analyticsGroupBy, _ := parseRequestAnalyticsGroupBy(r.URL.Query().Get("analytics_by"), "route")
 	costMonth, costMonthNotice := dashboardCostMonth(r.URL.Query(), time.Now().UTC())
 	githubConnection := s.dashboardGitHubConnection(ctx, log, w, acct, app, githubDashboardFlash(r))
+	var deploymentChecks *dashboard.DeploymentCheckPolicyView
+	if githubConnection != nil && githubConnection.Connected {
+		deploymentChecks = s.dashboardDeploymentChecks(w, r, acct, app)
+	}
 	operational := s.appOperationalSummary(ctx, acct, app)
 	appCosts := s.dashboardAppCosts(ctx, log, acct, app, costMonth, costMonthNotice)
+	productionRollout, rolloutErr := s.activeProductionRollout(ctx, app)
+	var activeRollout *api.ActiveProductionRollout
+	if rolloutErr == nil && (productionRollout.InProgress() || productionRollout.LastOutcome != nil) {
+		activeRollout = &productionRollout
+	} else if rolloutErr != nil {
+		log.Warn("dashboard: read active production rollout", "app_id", app.ID, "err", rolloutErr)
+	}
+	var rolloutHistoryURL string
+	if supportsComparisonRolloutHistory(app) {
+		rolloutHistoryURL = dashboardRolloutHistoryPath(app.Slug, url.Values{"rollout_history": {"1"}})
+	}
 	page := dashboard.Page{Title: app.Slug, Body: "app_detail", Account: dashboardAccountView(view, appCount), Data: dashboard.AppDetailData{
 		AnnouncedCaptures:  s.announcedProfileCaptures(ctx, log, acct, app),
 		ProductControlURL:  s.productControlConsoleURL(app.Slug),
@@ -952,17 +974,22 @@ func (s *server) renderAppDetail(w http.ResponseWriter, r *http.Request, log *sl
 		AnalyticsMethod:  analyticsMethod,
 		Manifest:         dashboardManifestView(app),
 		GitHubConnection: githubConnection,
+		DeploymentChecks: deploymentChecks,
 		EffectiveLimits:  appEffectiveLimits(app, acct.Plan),
 		ConfiguredResources: api.AppConfiguredResources{
 			MemoryMB: app.RAMMB, CPUMillicores: effectiveAppCPUMillicores(app, acct.Plan),
 		},
-		Deployments:        deps,
-		Crons:              cronItems,
-		Workflows:          workflowItems,
-		Previews:           previews,
-		PreviewEnvironment: s.dashboardPreviewEnvironment(ctx, log, acct, app),
-		Domains:            domainItems,
-		RecentInstances:    recentItems,
+		Deployments:                 deps,
+		ProductionRollout:           activeRollout,
+		ProductionRolloutReadFailed: rolloutErr != nil,
+		ProductionRolloutHistory:    s.dashboardProductionRolloutHistory(w, r, app),
+		ProductionRolloutHistoryURL: rolloutHistoryURL,
+		Crons:                       cronItems,
+		Workflows:                   workflowItems,
+		Previews:                    previews,
+		PreviewEnvironment:          s.dashboardPreviewEnvironment(ctx, log, acct, app),
+		Domains:                     domainItems,
+		RecentInstances:             recentItems,
 		// Issue #791 PR-E / ADR-090 closure — cron fire-now
 		// post-redirect banner. Reads ?fired=1 / ?fired=error and
 		// forwards through to the template's flash block.
@@ -2600,6 +2627,8 @@ func dashboardOrgItem(ctx context.Context, log *slog.Logger, store state.Store, 
 		Plan:     string(org.Plan),
 		Role:     string(callerRole),
 		Personal: org.Personal,
+
+		OwnsResources: org.ResourceOwnershipEnabled,
 	}
 	if org.Personal {
 		return item // SeatUsed/SeatLimit stay zero on personal orgs
@@ -2742,7 +2771,11 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 	data := dashboard.OrgDetailData{
 		Org:         dashboardOrgItem(r.Context(), log, s.store, org, callerRole),
 		CallersRole: string(callerRole),
+		PostgresRecovery: s.managedPostgres != nil && !org.Personal && org.ResourceOwnershipEnabled &&
+			!org.DeletedPending && org.Status != state.OrgStatusDeletedPending &&
+			authz.Can(callerRole, authz.OrgActionReadPostgres),
 	}
+	data.MultipleOwners = callerRole == state.OrgRoleOwner && s.multipleOwnersOn(acct.ID, org)
 
 	// Members (best-effort — log + continue on failure).
 	members, err := s.store.ListOrgMembers(r.Context(), org.ID)
@@ -2777,13 +2810,18 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 			}
 		}
 		items := make([]dashboard.OrgMemberItem, 0, len(members))
+		owners := 0
 		for _, m := range members {
 			if m.RemovedAt != nil {
 				continue
 			}
+			if m.Role == state.OrgRoleOwner {
+				owners++
+			}
 			items = append(items, dashboardMembershipProjection(m, accts))
 		}
 		data.Members = items
+		data.RemovableOwners = data.MultipleOwners && owners > 1
 	}
 
 	// Invitations: cap at the first page (25 rows) — the full
@@ -2990,6 +3028,7 @@ func parseDeployDetailPath(rest string) (string, string, bool) {
 // pkg/api imports (the same isolation rule that drove the
 // AppListItem vs pkg/api.App split).
 func (s *server) renderDeploymentDetail(w http.ResponseWriter, r *http.Request, log *slog.Logger, acct state.Account, slug, deploymentID string) {
+	actor := acct
 	ctx := r.Context()
 	app, err := s.store.AppBySlug(ctx, slug)
 	if err != nil || !dashboardAppOwner(r, &acct, app) {
@@ -3001,10 +3040,18 @@ func (s *server) renderDeploymentDetail(w http.ResponseWriter, r *http.Request, 
 		http.NotFound(w, r)
 		return
 	}
+	previewResponse, ok := s.dashboardPreviewResponse(w, r, actor, app, dep)
+	if !ok {
+		return
+	}
 
+	_, canRebuild := rebuildRepository(app, dep)
+	_, rebuildsAvailable := s.store.(state.DeploymentRebuildStore)
 	data := dashboard.DeploymentDetailData{
-		App:        dashboard.AppListItem{Slug: app.Slug},
-		Deployment: dashboardDeploymentItem(dep),
+		ShowRebuild:     canRebuild && rebuildsAvailable && acct.Plan.TrafficSplitAllowed(),
+		App:             dashboard.AppListItem{Slug: app.Slug},
+		Deployment:      dashboardDeploymentItem(dep),
+		PreviewResponse: previewResponse,
 	}
 	if dep.ErrorCode == api.CodeAppRuntimeOOM {
 		data.OOMCaptureURL = s.oomProfileCaptureURL(r.Context(), acct, app, dep)

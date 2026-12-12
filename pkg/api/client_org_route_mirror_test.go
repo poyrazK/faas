@@ -1,6 +1,8 @@
 package api
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -56,7 +58,10 @@ var orgRouteShapeExceptions = map[string]string{
 // it is a reviewed exception above.
 func TestOrgRouteMappedHandlersMatch(t *testing.T) {
 	handlers := apidHandlers(t)
-	routes := apidRoutes(t)
+	mux := http.NewServeMux()
+	for route := range handlers {
+		mux.Handle(route, http.NotFoundHandler())
+	}
 	c := NewClient("https://api.example", "").WithProjectOrganization("acme")
 	for route, personalHandler := range handlers {
 		method, pattern, _ := strings.Cut(route, " ")
@@ -68,14 +73,12 @@ func TestOrgRouteMappedHandlersMatch(t *testing.T) {
 		if _, ok := orgRouteShapeExceptions[route]; ok {
 			continue
 		}
-		for _, orgRoute := range routes {
-			if !routeMatches(orgRoute, method, got) {
-				continue
-			}
-			if orgHandler := handlers[orgRoute]; orgHandler != personalHandler {
-				t.Errorf("--org maps %s (handler %s) to %s (handler %s): confirm the response shape matches and list it in orgRouteShapeExceptions",
-					route, personalHandler, orgRoute, orgHandler)
-			}
+		// Use the same specificity rules as apid. A literal plan or
+		// check route takes precedence over the run-ID pattern.
+		_, orgRoute := mux.Handler(httptest.NewRequest(method, got, nil))
+		if orgHandler := handlers[orgRoute]; orgRoute != "" && orgHandler != personalHandler {
+			t.Errorf("--org maps %s (handler %s) to %s (handler %s): confirm the response shape matches and list it in orgRouteShapeExceptions",
+				route, personalHandler, orgRoute, orgHandler)
 		}
 	}
 }

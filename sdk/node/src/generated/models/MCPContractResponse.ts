@@ -19,6 +19,11 @@ export type MCPContractResponse = {
   tools: Array<string>;
   probe_secret?: string;
   baseline_tool_scan?: MCPToolScan;
+  /**
+   * How many behavior checks each production candidate runs.
+   */
+  behavior_checks?: number;
+  behavior_checks_sha256?: string;
   checks: Array<MCPContractCheck>;
   overrides: Array<MCPContractOverride>;
 };

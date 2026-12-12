@@ -596,7 +596,7 @@ func (m *MemStore) bindJobRunImageLocked(job Job) {
 		}
 		run.ImageResolvedDigestSnapshot = job.ImageResolvedDigest
 		run.ImageStorageKeySnapshot = job.ImageStorageKey
-		m.jobRuns[id] = run
+		m.putJobRunLocked(id, run)
 	}
 }
 
@@ -667,7 +667,7 @@ func (m *MemStore) settleJobImageFailureLocked(jobID, reason string) {
 			changed = true
 		}
 		if changed {
-			m.jobRuns[runID] = recomputeJobRun(run, tasks, now)
+			m.putJobRunLocked(runID, recomputeJobRun(run, tasks, now))
 		}
 	}
 }
@@ -935,7 +935,7 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 	if opts.FailureRules != nil {
 		run.FailureRules = workpolicy.Clone(opts.FailureRules)
 	}
-	m.jobRuns[run.ID] = run
+	m.putJobRunLocked(run.ID, run)
 
 	// Fan out the task rows.
 	fanned := make([]JobTask, 0, tasks)
@@ -1054,7 +1054,7 @@ func (m *MemStore) JobRunReplayFailed(_ context.Context, sourceRunID, accountID 
 		fanned = append(fanned, created)
 		tasks[i] = created
 	}
-	m.jobRuns[run.ID] = run
+	m.putJobRunLocked(run.ID, run)
 	m.jobTasks[run.ID] = tasks
 	return run, fanned, nil
 }
@@ -1100,7 +1100,9 @@ func (m *MemStore) JobRunCreateScheduledOccurrence(_ context.Context, jobID, sch
 	deadline := policy.Deadline(scheduledFor)
 	status, reason, blocker := "queued", "", ""
 	if options.Disposition != "" {
-		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" {
+		// skipped_overlap is decided by the caller for prefix jobs, whose
+		// listings the store's overlap check cannot see (ADR-20261211103408).
+		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" && options.Disposition != "skipped_overlap" {
 			return JobRun{}, false, ErrInvalidArgument
 		}
 		status, reason = options.Disposition, options.Reason
@@ -1171,7 +1173,7 @@ func (m *MemStore) JobRunCreateScheduledOccurrence(_ context.Context, jobID, sch
 	occurrence.Status = "queued"
 	occurrence.UpdatedAt = now
 	m.scheduleOccurrences[occurrence.ID] = occurrence
-	m.jobRuns[run.ID] = run
+	m.putJobRunLocked(run.ID, run)
 	task := JobTask{RunID: run.ID, TaskIndex: 0, Status: "queued", Attempt: 1, CreatedAt: firedAt}
 	m.jobTasks[run.ID] = map[int]JobTask{0: task}
 	return run, true, nil
@@ -1423,7 +1425,7 @@ func (m *MemStore) JobRunRecompute(_ context.Context, runID string) (JobRun, err
 		m.jobTasks[runID] = tasks
 	}
 	run = recomputeJobRun(run, tasks, time.Now().UTC())
-	m.jobRuns[runID] = run
+	m.putJobRunLocked(runID, run)
 	m.syncJobOccurrenceLocked(run, time.Now().UTC())
 	if err := m.syncOperationJobLocked(runID); err != nil {
 		return JobRun{}, err
@@ -1480,7 +1482,7 @@ func (m *MemStore) JobRunCancel(_ context.Context, runID string) (JobRun, error)
 	} else {
 		run.AggregateStatus = originalStatus
 	}
-	m.jobRuns[runID] = run
+	m.putJobRunLocked(runID, run)
 	m.syncJobOccurrenceLocked(run, now)
 	if err := m.syncOperationJobLocked(runID); err != nil {
 		return JobRun{}, err
@@ -1497,7 +1499,7 @@ func (m *MemStore) JobRunIncrementDeadLetter(_ context.Context, runID string) er
 		return ErrNotFound
 	}
 	r.DeadLetterCount++
-	m.jobRuns[runID] = r
+	m.putJobRunLocked(runID, r)
 	return nil
 }
 
@@ -1511,7 +1513,7 @@ func (m *MemStore) JobRunReopenDeadLetter(_ context.Context, runID string) error
 	r.DeadLetterCount--
 	r.AggregateStatus = "running"
 	r.FinishedAt = nil
-	m.jobRuns[runID] = r
+	m.putJobRunLocked(runID, r)
 	m.syncJobOccurrenceLocked(r, time.Now().UTC())
 	return nil
 }
@@ -1932,7 +1934,7 @@ func (m *MemStore) JobTaskRetry(_ context.Context, runID string, taskIndex int, 
 	// Reopen the run with the task, as PgStore.JobTaskRetry does.
 	now := time.Now().UTC()
 	run := recomputeJobRun(m.jobRuns[runID], tasks, now)
-	m.jobRuns[runID] = run
+	m.putJobRunLocked(runID, run)
 	m.syncJobOccurrenceLocked(run, now)
 	return nil
 }
@@ -2087,6 +2089,42 @@ func (m *MemStore) JobTaskCancel(_ context.Context, runID string, taskIndex int)
 	return m.syncOperationJobLocked(runID)
 }
 
+// JobTaskListClaimedLive mirrors PgStore.JobTaskListClaimedLive.
+func (m *MemStore) JobTaskListClaimedLive(_ context.Context, limit int) ([]JobTask, error) {
+	if limit <= 0 {
+		limit = 64
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	var out []JobTask
+	for _, tasks := range m.jobTasks {
+		for _, t := range tasks {
+			if t.Status != "claimed" || t.LeaseToken == nil || t.InstanceID == nil || t.LeaseExpiresAt == nil || t.LeaseExpiresAt.Before(now) {
+				continue
+			}
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool {
+		a, b := out[i], out[k]
+		if (a.StartedAt == nil) != (b.StartedAt == nil) {
+			return a.StartedAt != nil
+		}
+		if a.StartedAt != nil && !a.StartedAt.Equal(*b.StartedAt) {
+			return a.StartedAt.Before(*b.StartedAt)
+		}
+		if a.RunID != b.RunID {
+			return a.RunID < b.RunID
+		}
+		return a.TaskIndex < b.TaskIndex
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // JobTaskFindStuck returns claimed tasks whose lease_expires_at is
 // older than now()-ttl. The reaper loops over this set and reclaims
 // each row via JobTaskRetry.
@@ -2192,7 +2230,7 @@ func (m *MemStore) JobTaskReapClaimed(_ context.Context, runID string, taskIndex
 		run.DeadLetterCount++
 		run = recomputeJobRun(run, tasks, time.Now().UTC())
 	}
-	m.jobRuns[runID] = run
+	m.putJobRunLocked(runID, run)
 	if err := m.syncOperationJobLocked(runID); err != nil {
 		return false, err
 	}
@@ -2334,6 +2372,6 @@ func (m *MemStore) SettleRefusedJobTaskRetry(_ context.Context, runID string, ta
 		m.jobTaskAttempts[runID][taskIndex][attempt] = journal
 	}
 	run.DeadLetterCount++
-	m.jobRuns[runID] = run
+	m.putJobRunLocked(runID, run)
 	return true, nil
 }

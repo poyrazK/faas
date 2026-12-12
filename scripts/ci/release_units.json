@@ -1,5 +1,5 @@
 {
-  "_comment": "Per-unit release lanes (docs/adr/1650-per-unit-control-plane-releases.md). Every release binary (Makefile DAEMONS + CLIS) appears here. lane: control-plane = runs only on the control plane and deploys alone through cd-controlplane's unit lane; edge = the gateways, deployed after the control plane by cd-edge-units.yml one host at a time (services name the host role they run on); shared = also runs on compute hosts; compute = compute hosts only (and database nodes, ADR-1027: pgproxyd, dbbackupd and vmmd there wait for the full release; and the agent egress gateway host, ADR-20261117185346: agentproxyd, installed by its ansible role). shared and compute binaries ride the unit lane only as compute_lane below says (ADR 20261123122457), and list the services each host role restarts; tool = operator/customer CLI, never restarted. pkg/daemonunitspec/release_units_lane_test.go keeps lanes, services and readiness URLs in lockstep with the daemon registry; scripts/ci/affected_units_test.py keeps the binary set in lockstep with the Makefile.",
+  "_comment": "Per-unit release lanes (docs/adr/1650-per-unit-control-plane-releases.md). Every release binary (Makefile DAEMONS + CLIS) appears here. lane: control-plane = runs only on the control plane and deploys alone through cd-controlplane's unit lane; edge = the gateways, deployed after the control plane by cd-edge-units.yml one host at a time (services name the host role they run on); shared = also runs on compute hosts; compute = compute hosts only (and database nodes, ADR-1027: pgproxyd, dbbackupd and vmmd there wait for the full release; and the agent egress gateway host, ADR-20261117185346: agentproxyd, installed by its ansible role; and forwardd, connection-survival ADR P2, installed by forwardd_service). shared and compute binaries ride the unit lane only as compute_lane below says (ADR 20261123122457), and list the services each host role restarts; tool = operator/customer CLI, never restarted. pkg/daemonunitspec/release_units_lane_test.go keeps lanes, services and readiness URLs in lockstep with the daemon registry; scripts/ci/affected_units_test.py keeps the binary set in lockstep with the Makefile.",
   "binaries": {
     "apid": {
       "lane": "control-plane",
@@ -89,6 +89,7 @@
     },
     "pgproxyd": {"lane": "compute"},
     "agentproxyd": {"lane": "compute"},
+    "forwardd": {"lane": "compute"},
     "dbbackupd": {"lane": "compute"},
     "vmmd-jail-helper": {"lane": "compute"},
     "vmmd-guestdisk": {"lane": "compute"},
@@ -122,10 +123,10 @@
     "parallel": 4
   },
   "compute_lane": {
-    "_comment": "Compute unit lane (docs/adr/20261123122457-compute-unit-lane.md). The shared and compute binaries ride the unit lane when the range has a commit that changes code only they read (needs_compute): the control-plane lane restarts their control-plane services (schedd, s3-gatewayd), and the edge lane's per-node job restarts their compute-only services, vmmd behind its adoption proof. A range that changes them only through a package every lane reads leaves them at base, as before, so a control-plane commit keeps its four-minute path and vmmd restarts only for a change of its own. helpers have no unit: the overlay replaces them and nothing restarts (vmmd starts the bridges per guest from /opt/faas/current/bin; the jail helper and guest-disk tool sit beside vmmd's executable). held run on hosts the lane does not deploy (database nodes, ADR-1027; the agent egress host; hostage-gen is an operator tool its role installs) and wait for the full release without blocking a commit (owner decision 2026-11-23). enabled: on since 2026-11-24 (owner decision, after the metal run and the bhs-2 canary proved the adoption guard). Off, the lane behaves as before it (compute binaries at base, a crossing commit blocks); a dispatch with compute_lane=true turns it on for one run.",
+    "_comment": "Compute unit lane (docs/adr/20261123122457-compute-unit-lane.md). The shared and compute binaries ride the unit lane when the range has a commit that changes code only they read (needs_compute): the control-plane lane restarts their control-plane services (schedd, s3-gatewayd), and the edge lane's per-node job restarts their compute-only services, vmmd behind its adoption proof. A range that changes them only through a package every lane reads leaves them at base, as before, so a control-plane commit keeps its four-minute path and vmmd restarts only for a change of its own. helpers have no unit: the overlay replaces them and nothing restarts (vmmd starts the bridges per guest from /opt/faas/current/bin; the jail helper and guest-disk tool sit beside vmmd's executable). held run on hosts the lane does not deploy (database nodes, ADR-1027; the agent egress host; forwardd, which forwardd_service installs and no caller uses yet; hostage-gen is an operator tool its role installs) and wait for the full release without blocking a commit (owner decision 2026-11-23). enabled: on since 2026-11-24 (owner decision, after the metal run and the bhs-2 canary proved the adoption guard). Off, the lane behaves as before it (compute binaries at base, a crossing commit blocks); a dispatch with compute_lane=true turns it on for one run.",
     "enabled": true,
     "helpers": ["vmmd-jail-helper", "vmmd-guestdisk", "vmmd-raw-bridge", "vmmd-tcp-bridge", "vmmd-udp-bridge", "vmmd-stream-bridge"],
-    "held": ["pgproxyd", "dbbackupd", "agentproxyd", "hostage-gen"]
+    "held": ["pgproxyd", "dbbackupd", "agentproxyd", "forwardd", "hostage-gen"]
   },
   "gates": {
     "_comment": "SLO gate per host (scripts/ci/slo_gate.py --duration/--max-hold). The canary is the first host of a lane: the control plane in the control-plane lane, the designated compute node in the edge lane (the control plane when no compute node restarts a gateway). Every later host gets the follower gate, long enough to catch crash loops and immediate error spikes. scripts/ci/plan_edge_rollout.py checks these against the 30-minute budget (ADR-1650).",
@@ -202,7 +203,8 @@
     "compute_only": [
       "deploy/ansible/node_join.yml",
       "deploy/ansible/node_join_accept_release.yml",
-      "deploy/ansible/node_join_contract_probe.yml"
+      "deploy/ansible/node_join_contract_probe.yml",
+      "deploy/ansible/roles/_shared/tasks/node_join_withdraw_edge.yml"
     ],
     "blocking": [
       "deploy/ansible/control_plane_converge.yml",
@@ -213,6 +215,7 @@
       "deploy/ansible/metal-h2c-acceptance.yml",
       "deploy/ansible/native-acceptance-host.yml",
       "deploy/ansible/node_join_control_plane.yml",
+      "deploy/ansible/object_storage_follower_monitoring.yml",
       "deploy/ansible/object_storage_reconcile.yml",
       "deploy/ansible/pki_renew.yml",
       "deploy/ansible/postgres_promote.yml",
@@ -223,6 +226,8 @@
       "deploy/ansible/standby_takeover.yml",
       "deploy/ansible/tenant_egress_gateway.yml",
       "deploy/ansible/agent_egress_gateway.yml",
+      "deploy/ansible/gateway_observability.yml",
+      "deploy/ansible/vars/gateway_obs.yml",
       "deploy/ansible/verify.yml",
       "deploy/ansible/inventory/hosts.ini",
       "deploy/ansible/roles/control_plane_peer_access/",
@@ -235,10 +240,12 @@
       "deploy/ansible/roles/_shared/files/faas-reload-or-restart",
       "deploy/ansible/roles/metal-h2c-acceptance/",
       "deploy/ansible/roles/native_acceptance_host/",
+      "deploy/ansible/roles/object_storage_follower_monitoring/",
       "deploy/ansible/roles/pgproxyd_service/",
       "deploy/ansible/roles/postgres_standby/",
       "deploy/ansible/roles/tenant_egress_gateway/",
       "deploy/ansible/roles/agent_egress_gateway/",
+      "deploy/ansible/roles/egress_gateway_obs/",
       "deploy/controlplane/",
       "deploy/etc/",
       "deploy/firecracker/",

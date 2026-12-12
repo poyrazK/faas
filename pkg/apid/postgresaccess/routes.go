@@ -1,18 +1,31 @@
 package postgresaccess
 
 import (
-	"github.com/onebox-faas/faas/pkg/authz"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/authz"
 )
 
+// OrganizationDashboardPattern uses the same read permission as the org recovery API.
+const OrganizationDashboardPattern = "GET /dashboard/orgs/{organization}/postgres"
+
 var actions = map[string]authz.OrgAction{
+	OrganizationDashboardPattern:                                         authz.OrgActionReadPostgres,
 	"POST /v1/postgres/databases/{id}/imports/{operation_id}/archive":    authz.OrgActionManagePostgres,
+	"POST /v1/postgres/databases/{id}/backup-verifications":              authz.OrgActionManagePostgres,
+	"GET /v1/postgres/databases/{id}/backup-verifications":               authz.OrgActionReadPostgres,
+	"GET /v1/postgres/databases/{id}/backup-verifications/{run_id}":      authz.OrgActionReadPostgres,
+	"GET /v1/postgres/databases/{id}/backup-verifications/check":         authz.OrgActionReadPostgres,
+	"GET /v1/postgres/databases/{id}/backup-refreshes/plan":              authz.OrgActionManagePostgres,
+	"POST /v1/postgres/databases/{id}/backup-refreshes/{operation_id}":   authz.OrgActionManagePostgres,
+	"GET /v1/postgres/databases/{id}/backup-refreshes/{operation_id}":    authz.OrgActionReadPostgres,
 	"GET /v1/postgres/databases/{id}/backup-schedule":                    authz.OrgActionManagePostgres,
 	"PUT /v1/postgres/databases/{id}/backup-schedule":                    authz.OrgActionManagePostgres,
 	"DELETE /v1/postgres/databases/{id}/backup-schedule":                 authz.OrgActionManagePostgres,
 	"POST /v1/postgres/databases/{id}/exports":                           authz.OrgActionManagePostgres,
 	"GET /v1/postgres/databases/{id}/exports/{export_id}":                authz.OrgActionManagePostgres,
 	"GET /v1/postgres/databases/{id}/exports/{export_id}/download":       authz.OrgActionManagePostgres,
+	"GET /v1/postgres/recovery":                                          authz.OrgActionReadPostgres,
 	"GET /v1/postgres/databases":                                         authz.OrgActionReadPostgres,
 	"GET /v1/postgres/capabilities":                                      authz.OrgActionReadPostgres,
 	"GET /v1/postgres/databases/{id}":                                    authz.OrgActionReadPostgres,
@@ -49,6 +62,18 @@ var actions = map[string]authz.OrgAction{
 	"PUT /v1/postgres/databases/{id}/autovacuum":                         authz.OrgActionManagePostgres,
 	"POST /v1/postgres/databases/{id}/restore":                           authz.OrgActionManagePostgres,
 	"POST /v1/postgres/databases/{id}/masked-branches":                   authz.OrgActionManagePostgres,
+	"POST /v1/postgres/databases/{id}/restore-drill-runs":                authz.OrgActionManagePostgres,
+	"GET /v1/postgres/databases/{id}/restore-drill-runs":                 authz.OrgActionReadPostgres,
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/{run_id}":        authz.OrgActionReadPostgres,
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/check":           authz.OrgActionReadPostgres,
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/alerts":          authz.OrgActionReadPostgres,
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/recovery-status": authz.OrgActionReadPostgres,
+	"PUT /v1/postgres/databases/{id}/restore-drill-runs/alerts":          authz.OrgActionManagePostgres,
+	"DELETE /v1/postgres/databases/{id}/restore-drill-runs/alerts":       authz.OrgActionManagePostgres,
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/schedule":        authz.OrgActionReadPostgres,
+	"PUT /v1/postgres/databases/{id}/restore-drill-runs/schedule":        authz.OrgActionManagePostgres,
+	"DELETE /v1/postgres/databases/{id}/restore-drill-runs/schedule":     authz.OrgActionManagePostgres,
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/plan":            authz.OrgActionReadPostgres,
 	"POST /v1/postgres/databases/{id}/undelete":                          authz.OrgActionManagePostgres,
 	"PUT /v1/postgres/databases/{id}/recovery-region":                    authz.OrgActionManagePostgres,
 	"PUT /v1/postgres/databases/{id}/maintenance-window":                 authz.OrgActionManagePostgres,
@@ -90,6 +115,7 @@ var actions = map[string]authz.OrgAction{
 	// The Data API catalog preview reads the database's tables and columns:
 	// the same members as a query.
 	"POST /v1/postgres/databases/{id}/data-api-catalog-preview": authz.OrgActionBindPostgres,
+	"GET /v1/postgres/databases/{id}/schema":                    authz.OrgActionBindPostgres,
 }
 
 func Action(pattern string) (authz.OrgAction, bool) {

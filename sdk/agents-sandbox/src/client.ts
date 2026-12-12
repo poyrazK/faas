@@ -17,7 +17,8 @@ import {
   type SandboxSessionResumeValidationInput,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, SandboxApi, type ApiOptions, type SandboxView } from './api.js';
-import { GregaleSandboxSession, validateManifest, type GregaleSandboxSessionState, type GregaleSessionOptions } from './session.js';
+import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording } from './recording.js';
+import { GregaleSandboxSession, validateManifest, type GregaleSandboxSessionState, type GregaleSessionOptions, type GregaleStorageState } from './session.js';
 
 export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /** The harness preset: codex (default), opencode or claude-code. */
@@ -26,6 +27,11 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   ramMb?: number;
   /** Egress: none, registries (default: package registries over 443) or web. */
   network?: 'none' | 'registries' | 'web';
+  /**
+   * The account's egress proxy a web session leaves through, by name
+   * (gregale sandbox browser proxies). Implies network web.
+   */
+  egressProxy?: string;
   /** Idle seconds before the session freezes, within the plan's limits. */
   idleTimeoutS?: number;
   /** Seconds the session may live, within SandboxMaxLifetimeSec. */
@@ -41,6 +47,85 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * least 1024.
    */
   browser?: boolean;
+  /**
+   * Boot with Docker Engine running in the session, so `docker build` and
+   * `docker run` work; container ports can be exposed like any other port.
+   * A session left at its default RAM is raised to 1024 MB; a smaller ramMb
+   * is refused. Image data lives on the session's disk, or on its volume in
+   * a persistent session.
+   */
+  docker?: boolean;
+  /**
+   * Start the browser on a saved, account-scoped profile (needs browser).
+   * read_write (default) saves it back at close, on saveBrowserProfile()
+   * and when a person hands back control in the live view; one live session
+   * at a time may hold a profile read_write.
+   */
+  browserProfile?: {
+    name: string;
+    mode?: 'read_write' | 'read_only';
+    /** The organization that owns the profile, by slug; yours when omitted. */
+    org?: string;
+  };
+  /**
+   * Start a preset desktop session on a saved desktop profile, the desktop
+   * user's home without caches (ADR-20261124075005 amendment 10). read_write
+   * (default) saves it back at close, on saveDesktopProfile() and when a
+   * person leaves the live view; one live session at a time may hold a
+   * profile read_write. Desktop and browser profiles share names.
+   */
+  desktopProfile?: { name: string; mode?: 'read_write' | 'read_only' };
+  /**
+   * Record the browser session (needs browser), or the desktop of a preset
+   * desktop session: its frames, paused while a person holds control, and a
+   * timeline of its actions, kept for the plan's retention days.
+   * session.recording() reads it.
+   */
+  record?: boolean;
+  /**
+   * The most browser or desktop actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
+  /**
+   * The browser's or desktop's language, a BCP 47 tag such as de-DE; the
+   * egress proxy's country's, else en-US, when omitted.
+   */
+  locale?: string;
+  /**
+   * The browser's or desktop's IANA timezone such as Europe/Berlin; the
+   * egress proxy's country's, else UTC, when omitted.
+   */
+  timezone?: string;
+  /** Where a browser session's pages are, when they ask. */
+  geolocation?: Geolocation;
+  /**
+   * The device a browser session renders as: a preset such as iphone-15 or
+   * pixel-8 (`gregale sandbox browser devices list`); 1280x800 desktop when
+   * omitted. Exclusive with viewport.
+   */
+  device?: string;
+  /** A browser session's explicit viewport, in place of device. */
+  viewport?: Viewport;
+  /** The browser's user agent, over the device's; {chrome} is its version. */
+  userAgent?: string;
+  /**
+   * The browser also keeps response and request bodies in its network
+   * capture, for `browserNetworkBody` and HAR files (ADR-20261206083500).
+   */
+  captureBodies?: boolean;
+  /**
+   * How the browser answers pages' JavaScript dialogs (ADR-20261206152828
+   * §2): `accept`, `dismiss` or `leave` (answer each with an action's
+   * `dialog`). Unset: OK on alerts, Cancel on questions.
+   */
+  dialogs?: 'accept' | 'dismiss' | 'leave';
+  /**
+   * Logins to load into the browser once it runs (ADR-20261206194509): a
+   * Playwright storageState or its JSON text. Applied on top of a
+   * browserProfile's; Gregale keeps no copy.
+   */
+  storageState?: GregaleStorageState | string;
   /** Visibility of ports resolveExposedPort exposes; private by default. */
   portVisibility?: 'private' | 'public';
   /** How long create and resume wait for the VM; 120 s by default. */
@@ -56,7 +141,70 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /**
+   * Brokered credentials (ADR-20261208174206): the session sees a
+   * placeholder in each env variable, and the egress gateway swaps the real
+   * value in only on HTTPS requests to the credential's hosts. Implies
+   * network 'web' unless network is 'registries'.
+   */
+  credentials?: GregaleSandboxCredential[];
 }
+
+/** One brokered credential (ADR-20261208174206 §1). */
+export type GregaleSandboxCredential = {
+  /** The guest variable that holds the placeholder. */
+  env: string;
+  /** Where the value may go: api.example.com, or *.example.com. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** Request headers the placeholder is swapped in besides Authorization. */
+  headers?: string[];
+  /** Query parameters the placeholder is swapped in. */
+  query?: string[];
+};
+
+/** A browser session's viewport (ADR-20261205144118 §1). */
+export type Viewport = {
+  width: number;
+  height: number;
+  /** Device pixel ratio; 1 when omitted. */
+  scale?: number;
+  /** A mobile layout with touch. */
+  mobile?: boolean;
+};
+
+/** Where a browser session's pages are (ADR-20261204171327 §1). */
+export type Geolocation = {
+  latitude: number;
+  longitude: number;
+  /** Metres; 100 when omitted. */
+  accuracy?: number;
+};
+
+/** A saved browser profile (ADR-20261128180713 §2). */
+export type GregaleBrowserProfile = {
+  name: string;
+  bytes: number;
+  generation: number;
+  createdAt: string;
+  updatedAt: string;
+  lastUsedAt: string;
+  /** The live session holding it read_write. */
+  inUseBy?: string;
+};
+
+type BrowserProfileView = {
+  name: string;
+  bytes: number;
+  generation: number;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string;
+  in_use_by?: string;
+};
 
 const SANDBOX_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -79,6 +227,56 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
     args?: SandboxClientCreateArgs<GregaleSandboxClientOptions> | Manifest,
     manifestOptions?: GregaleSandboxClientOptions,
   ): Promise<GregaleSandboxSession> {
+    const { normalized, options, environment } = await this.#prepare(args, manifestOptions);
+    const view = await this.#api.control<SandboxView>('POST', '/v1/sandboxes', { json: createBody(options) });
+    const session = this.#session(
+      { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: false },
+      options,
+    );
+    try {
+      await startSession(session, normalized.manifest, options);
+    } catch (err) {
+      await session.delete().catch(() => undefined);
+      throw err;
+    }
+    return session;
+  }
+
+  /**
+   * Gregale only: creates `count` sessions alike in one request
+   * (POST /v1/sandboxes:batch_create, ADR-20261027090013 item 16), for eval
+   * harnesses, and applies the manifest to each. The batch is admitted whole
+   * or not at all, so a plan cap reached partway starts none; if one session
+   * then fails to start, every session of the batch is deleted and the error
+   * is thrown.
+   */
+  async createMany(
+    count: number,
+    args?: SandboxClientCreateArgs<GregaleSandboxClientOptions> | Manifest,
+    manifestOptions?: GregaleSandboxClientOptions,
+  ): Promise<GregaleSandboxSession[]> {
+    if (!Number.isInteger(count) || count < 1) throw new SandboxConfigurationError('count must be a whole number of at least 1', { count });
+    const { normalized, options, environment } = await this.#prepare(args, manifestOptions);
+    const page = await this.#api.control<{ sandboxes: SandboxView[] }>('POST', '/v1/sandboxes:batch_create', {
+      json: { ...createBody(options), count },
+    });
+    const sessions = page.sandboxes.map((view) =>
+      this.#session(
+        { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: false },
+        options,
+      ),
+    );
+    const started = await Promise.allSettled(sessions.map((s) => startSession(s, normalized.manifest, options)));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      await Promise.all(sessions.map((s) => s.delete().catch(() => undefined)));
+      throw failed.reason;
+    }
+    return sessions;
+  }
+
+  /** Normalizes create's arguments and refuses what cannot be built before a VM is started for it. */
+  async #prepare(args?: SandboxClientCreateArgs<GregaleSandboxClientOptions> | Manifest, manifestOptions?: GregaleSandboxClientOptions) {
     const normalized = normalizeSandboxClientCreateArgs(args, manifestOptions);
     const options = { ...this.#defaults, ...normalized.options };
     if (normalized.snapshot && !isNoopSnapshotSpec(normalized.snapshot)) {
@@ -87,38 +285,9 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
         { type: normalized.snapshot.type },
       );
     }
-    // Refuse what cannot be built before a VM is started for it.
     validateManifest(normalized.manifest);
     const environment = await normalized.manifest.resolveEnvironment();
-    const view = await this.#api.control<SandboxView>('POST', '/v1/sandboxes', {
-      json: {
-        preset: options.preset ?? 'codex',
-        ram_mb: options.ramMb,
-        network: options.network ? { mode: options.network } : undefined,
-        idle_timeout_s: options.idleTimeoutS,
-        lifetime_s: options.lifetimeS,
-        labels: options.labels,
-        tenant: options.tenant,
-        snapshot_id: options.snapshotId,
-        browser: options.browser || undefined,
-        kind: options.kind,
-        volume_gb: options.volumeGb,
-        vcpu: options.vcpu,
-      },
-    });
-    const session = this.#session(
-      { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: normalized.manifest, environment, workspaceReady: false },
-      options,
-    );
-    try {
-      await session.waitReady();
-      await session.applyManifest(normalized.manifest);
-      session.state.workspaceReady = true;
-    } catch (err) {
-      await session.delete().catch(() => undefined);
-      throw err;
-    }
-    return session;
+    return { normalized, options, environment };
   }
 
   async resume(
@@ -141,6 +310,43 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
       throw err;
     }
     return session;
+  }
+
+  /** The account's saved browser profiles, by name. */
+  async listBrowserProfiles(): Promise<GregaleBrowserProfile[]> {
+    const list = await this.#api.control<{ items: BrowserProfileView[] }>('GET', '/v1/browser-profiles');
+    return list.items.map(profileView);
+  }
+
+  /** Deletes a saved browser profile; refused while a live session holds it. */
+  async deleteBrowserProfile(name: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/browser-profiles/${encodeURIComponent(name)}`);
+  }
+
+  /** The account's saved desktop profiles, by name. */
+  async listDesktopProfiles(): Promise<GregaleBrowserProfile[]> {
+    const list = await this.#api.control<{ items: BrowserProfileView[] }>('GET', '/v1/desktop-profiles');
+    return list.items.map(profileView);
+  }
+
+  /** Deletes a saved desktop profile; refused while a live session holds it. */
+  async deleteDesktopProfile(name: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/desktop-profiles/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * The account's browser recordings, newest first; pass a page's next as
+   * before for older ones.
+   */
+  async listBrowserRecordings(before?: string): Promise<{ items: GregaleBrowserRecording[]; next?: string }> {
+    const q = before ? `?before=${encodeURIComponent(before)}` : '';
+    const list = await this.#api.control<{ items: BrowserRecordingView[]; next?: string }>('GET', `/v1/browser-recordings${q}`);
+    return { items: list.items.map(browserRecording), ...(list.next ? { next: list.next } : {}) };
+  }
+
+  /** Deletes a session's browser recording. */
+  async deleteBrowserRecording(sandboxId: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/sandboxes/${encodeURIComponent(sandboxId)}/recording`);
   }
 
   async delete(state: GregaleSandboxSessionState): Promise<void> {
@@ -190,4 +396,70 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
     const sessionOptions: GregaleSessionOptions = { portVisibility: options.portVisibility, readyTimeoutMs: options.readyTimeoutMs };
     return new GregaleSandboxSession({ state, api: this.#api, options: sessionOptions });
   }
+}
+
+/** A browser or desktop profile as the API lists it. */
+function profileView(p: BrowserProfileView): GregaleBrowserProfile {
+  return {
+    name: p.name,
+    bytes: p.bytes,
+    generation: p.generation,
+    createdAt: p.created_at,
+    updatedAt: p.updated_at,
+    lastUsedAt: p.last_used_at,
+    ...(p.in_use_by ? { inUseBy: p.in_use_by } : {}),
+  };
+}
+
+/** The create request for options, as POST /v1/sandboxes takes it. */
+function createBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
+  // ADR-20261206194509: logins load into a browser, so refuse before a VM boots.
+  if (options.storageState !== undefined && !options.browser) throw new TypeError('storageState needs browser: true');
+  let network = options.network;
+  if (options.egressProxy) {
+    // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+    if (network !== undefined && network !== 'web') throw new TypeError("egressProxy needs network 'web'");
+    network = 'web';
+  }
+  if (options.credentials?.length) {
+    // The gateway brokers only where it sees the traffic (ADR-20261208174206 §6).
+    if (network === 'none') throw new TypeError("credentials need network 'web' or 'registries'");
+    network ??= 'web';
+  }
+  return {
+    preset: options.preset ?? 'codex',
+    ram_mb: options.ramMb,
+    network: network ? { mode: network, egress_proxy: options.egressProxy || undefined } : undefined,
+    idle_timeout_s: options.idleTimeoutS,
+    lifetime_s: options.lifetimeS,
+    labels: options.labels,
+    tenant: options.tenant,
+    snapshot_id: options.snapshotId,
+    browser: options.browser || undefined,
+    docker: options.docker || undefined,
+    kind: options.kind,
+    volume_gb: options.volumeGb,
+    vcpu: options.vcpu,
+    browser_profile: options.browserProfile,
+    desktop_profile: options.desktopProfile,
+    record: options.record || undefined,
+    max_actions: options.maxActions || undefined,
+    locale: options.locale || undefined,
+    timezone: options.timezone || undefined,
+    geolocation: options.geolocation,
+    device: options.device || undefined,
+    viewport: options.viewport,
+    user_agent: options.userAgent || undefined,
+    capture_bodies: options.captureBodies || undefined,
+    dialogs: options.dialogs || undefined,
+    credentials: options.credentials?.length ? options.credentials : undefined,
+  };
+}
+
+/** Waits until a new session runs and builds its workspace from the manifest. */
+async function startSession(session: GregaleSandboxSession, manifest: Manifest, options: GregaleSandboxClientOptions): Promise<void> {
+  await session.waitReady();
+  await session.applyManifest(manifest);
+  session.state.workspaceReady = true;
+  if (options.storageState !== undefined) await session.loadStorageState(options.storageState);
 }

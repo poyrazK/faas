@@ -47,6 +47,9 @@ type Result struct {
 	Detected   bool
 	RuleIDs    []int
 	Categories []string
+	// Locations name where the scoring rules matched (ADR-831 amendment
+	// 27), sorted; never the matched value.
+	Locations []string
 	// CookiesOnly is true when every scoring match was in a request cookie's
 	// name or value: a page on another host of a shared apps domain can plant
 	// such a cookie in a visitor's browser (ADR-831 amendment 18).
@@ -165,23 +168,8 @@ var txSeq atomic.Uint64
 func evaluate(waf coraza.WAF, s gateway.WAFSample) (Result, error) {
 	tx := waf.NewTransactionWithID(rxTransactionID(s.AppID, txSeq.Add(1)))
 	defer func() { _ = tx.Close() }()
-	tx.ProcessConnection(s.ClientIP, 0, "", 0)
-	tx.SetServerName(s.Host)
-	tx.ProcessURI(boundURI(s.URI), s.Method, s.Proto)
-	tx.AddRequestHeader("Host", s.Host)
-	for name, values := range boundHeaders(s.Header) {
-		for _, v := range values {
-			tx.AddRequestHeader(name, v)
-		}
-	}
-	tx.ProcessRequestHeaders()
-	if len(s.Body) > 0 {
-		if _, _, err := tx.WriteRequestBody(s.Body); err != nil {
-			return Result{}, fmt.Errorf("write request body: %w", err)
-		}
-	}
-	if _, err := tx.ProcessRequestBody(); err != nil {
-		return Result{}, fmt.Errorf("process request body: %w", err)
+	if err := processRequest(tx, s); err != nil {
+		return Result{}, err
 	}
 	res := score(tx.MatchedRules(), s.ExcludeRuleIDs)
 	res.Detected = res.Score >= s.AnomalyThreshold
@@ -203,6 +191,31 @@ func evaluate(waf coraza.WAF, s gateway.WAFSample) (Result, error) {
 	}
 	tx.ProcessLogging()
 	return res, nil
+}
+
+// processRequest feeds a sample's request line, headers and body prefix to
+// tx and runs the request phases. The URI and headers are bounded as every
+// check bounds them.
+func processRequest(tx types.Transaction, s gateway.WAFSample) error {
+	tx.ProcessConnection(s.ClientIP, 0, "", 0)
+	tx.SetServerName(s.Host)
+	tx.ProcessURI(boundURI(s.URI), s.Method, s.Proto)
+	tx.AddRequestHeader("Host", s.Host)
+	for name, values := range boundHeaders(s.Header) {
+		for _, v := range values {
+			tx.AddRequestHeader(name, v)
+		}
+	}
+	tx.ProcessRequestHeaders()
+	if len(s.Body) > 0 {
+		if _, _, err := tx.WriteRequestBody(s.Body); err != nil {
+			return fmt.Errorf("write request body: %w", err)
+		}
+	}
+	if _, err := tx.ProcessRequestBody(); err != nil {
+		return fmt.Errorf("process request body: %w", err)
+	}
+	return nil
 }
 
 // boundURI returns the URI a check scores: at most its first
@@ -289,6 +302,7 @@ func score(matched []types.MatchedRule, exclude []int) Result {
 		res.Score += points
 		res.CookiesOnly = res.CookiesOnly && matchedOnlyInCookies(m)
 		res.RuleIDs = append(res.RuleIDs, id)
+		res.Locations = addMatchLocations(res.Locations, m.MatchedDatas())
 		for _, c := range categories(rule.Tags()) {
 			if !slices.Contains(res.Categories, c) {
 				res.Categories = append(res.Categories, c)
@@ -298,6 +312,7 @@ func score(matched []types.MatchedRule, exclude []int) Result {
 	slices.Sort(res.RuleIDs)
 	res.RuleIDs = slices.Compact(res.RuleIDs)
 	slices.Sort(res.Categories)
+	res.Locations = sortedLocations(res.Locations)
 	res.CookiesOnly = res.CookiesOnly && res.Score > 0
 	return res
 }

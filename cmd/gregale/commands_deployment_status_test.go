@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -44,6 +45,29 @@ func TestReleaseStatusPrintsConditions(t *testing.T) {
 		t.Fatalf("exit = %d", code)
 	}
 	for _, want := range []string{"deployment " + conditionsDeploymentID, "RolledOut", "rolling_out"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestReleaseStatusPrintsEventLossHold(t *testing.T) {
+	status := deploymentStatus(api.Condition{Status: "False", Reason: "rolling_out"})
+	history := api.EventRoutingImpactResponse{ExaminedCount: 3, ActiveMatchCount: 2, ProposedMatchCount: 1, LostEventCount: 1,
+		LossReasons: map[string]int{"content_filter_mismatch": 1},
+		Examples:    []api.EventRoutingImpactExample{{EventID: "invoice-150", EventSource: "billing.us", ReceiptURL: api.EventReceiptURL("billing.us", "invoice-150")}},
+	}
+	status.EventLossPromotion = &api.EventLossPromotionReport{
+		DeploymentID: conditionsDeploymentID, Gate: api.EvaluateEventLossGate(history, 0), History: history, MinEvents: 3,
+		Hold: &api.EventLossCanaryHold{DeadlineAt: time.Date(2026, 10, 30, 15, 10, 0, 0, time.UTC)},
+	}
+	deploymentStatusServer(t, status)
+	stdout, _ := captureOutput(t)
+	if code := main.Run([]string{"release", "status", conditionsDeploymentID}); code != 0 {
+		t.Fatalf("exit = %d", code)
+	}
+	for _, want := range []string{"Event loss gate failed (1 lost, budget 0)", "Cumulative sample minimum is 3 events",
+		"Event loss hold deadline 2026-10-30T15:10:00Z", "content_filter_mismatch", "/v1/events/receipt?id=invoice-150&source=billing.us"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("output missing %q:\n%s", want, stdout)
 		}

@@ -103,7 +103,7 @@ func TestConsumerUsageReceiptIndependentOfDebuggerAndIdempotent(t *testing.T) {
 		EventId: uuid.NewString(), AccountId: uuid.NewString(), AppId: uuid.NewString(),
 		ConsumerId: uuid.NewString(), PlatformTenantId: uuid.NewString(),
 		WindowStartUnixMs: time.Date(2026, 9, 24, 12, 34, 0, 0, time.UTC).UnixMilli(),
-		RequestCount:      1, BillableUnits: 1,
+		RequestCount:      1, BillableUnits: 1, SubjectHash: api.SubjectHash("user-1"),
 	}
 	first, err := receiver.RecordConsumerUsage(context.Background(), event)
 	if err != nil || !first.GetApplied() || !first.GetSurfaceAttributionSupported() {
@@ -113,7 +113,8 @@ func TestConsumerUsageReceiptIndependentOfDebuggerAndIdempotent(t *testing.T) {
 	if err != nil || second.GetApplied() || !second.GetSurfaceAttributionSupported() {
 		t.Fatalf("duplicate receipt=%v err=%v", second, err)
 	}
-	if len(store.usage) != 1 || store.usage[0].PlatformTenantID != event.GetPlatformTenantId() {
+	if len(store.usage) != 1 || store.usage[0].PlatformTenantID != event.GetPlatformTenantId() ||
+		store.usage[0].SubjectHash != event.GetSubjectHash() {
 		t.Fatalf("usage=%+v", store.usage)
 	}
 }
@@ -345,5 +346,52 @@ func TestRequestTelemetryLegacyEventIDSeparatesTenantTransition(t *testing.T) {
 	if len(store.usage) != 2 || store.usage[0].EventID == store.usage[1].EventID ||
 		store.usage[0].PlatformTenantID != "" || store.usage[1].PlatformTenantID != linked.PlatformTenantId {
 		t.Fatalf("fallback event IDs conflated link transition: %+v", store.usage)
+	}
+}
+
+// digestingTelemetryStore also implements state.SubjectDigester.
+type digestingTelemetryStore struct {
+	*consumerTelemetryStore
+	calls int
+}
+
+func (d *digestingTelemetryStore) SubjectDigest(_ context.Context, _, hash string) ([]byte, error) {
+	d.calls++
+	return []byte(hash[:32]), nil
+}
+
+// adr: 20261209093623 — slice 3c: an exact row with a tenant stores its
+// user's digest; a collapsed row or one without a tenant stores none.
+func TestRequestTelemetryReceiverStoresSubjectDigest(t *testing.T) {
+	hash := api.SubjectHash("user-1")
+	for _, tc := range []struct {
+		name   string
+		tenant bool
+		count  int32
+		hash   string
+		want   bool
+	}{
+		{"exact row with tenant", true, 1, hash, true},
+		{"collapsed row", true, 3, hash, false},
+		{"no tenant", false, 1, hash, false},
+		{"malformed hash", true, 1, "user-1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &digestingTelemetryStore{consumerTelemetryStore: &consumerTelemetryStore{account: state.Account{Plan: api.PlanPro}}}
+			r := NewRequestTelemetryReceiver(store, nil, nil, true)
+			req := &apidpb.IncrementRequestTelemetryRequest{AccountId: uuid.NewString(), AppId: uuid.NewString(), DeploymentId: uuid.NewString(),
+				RouteTemplate: "GET /v1/usage", Method: "GET", HttpStatus: 200, LatencyMs: 20, ReceivedAtUnixMs: 1,
+				ConsumerId: uuid.NewString(), Count: tc.count, SubjectHash: tc.hash}
+			if tc.tenant {
+				req.PlatformTenantId = uuid.NewString()
+			}
+			if out := r.HandleOne(context.Background(), req); out.GetOutcome() != RtOutcomeInserted {
+				t.Fatalf("outcome = %q", out.GetOutcome())
+			}
+			got := store.inserted[0].SubjectDigest
+			if tc.want != (got != nil) || (tc.want && string(got) != hash[:32]) {
+				t.Fatalf("digest = %q, want present %v", got, tc.want)
+			}
+		})
 	}
 }

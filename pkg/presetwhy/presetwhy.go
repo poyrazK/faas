@@ -165,6 +165,19 @@ var catalog = map[string]row{
 				"• check `gregale logs <slug>` for the crash at startup (missing secret, bad config, failed migration)\n• if the last deploy introduced it, roll back with `gregale rollback <slug>`\n• an app killed for memory while starting also fails to boot; if `oom_kills` fires too, raise the app's RAM"
 		},
 	},
+	"cron_missed": {
+		Explanation: Explanation{
+			Title:   "A cron stopped succeeding",
+			Hint:    "a cron of this app has not succeeded for 3 or more of its scheduled times",
+			Why:     "each scheduled time of an enabled cron should end in a successful run; one cron of this app reached 3 or more scheduled times since its last success. Its runs may be failing, or not starting at all: Gregale pauses a cron whose runs keep failing, and holds crons while the app has no live deployment",
+			Fix:     "• `gregale cron status` shows whether the cron is paused and why\n• `gregale cron runs <cron-id>` lists its recent runs and their errors\n• a cron paused after failing runs resumes when you update it or deploy",
+			DocsURL: "/docs/alerts#missed-cron-runs",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("each scheduled time of an enabled cron should end in a successful run; one cron of this app has gone %.0f scheduled times without one, at or past the threshold of 3. Its runs may be failing, or not starting at all", observed),
+				"• `gregale cron status` shows whether the cron is paused and why\n• `gregale cron runs <cron-id>` lists its recent runs and their errors\n• a cron paused after failing runs resumes when you update it or deploy"
+		},
+	},
 	"job_failures": {
 		Explanation: Explanation{
 			Title:   "Job runs are failing",
@@ -180,6 +193,36 @@ var catalog = map[string]row{
 			}
 			return fmt.Sprintf("each job run records its final status; %.0f %s in this account finished failed or dead-lettered within the rolling 1-hour window", observed, runs),
 				"• `gregale job runs <job>` lists recent runs and their status\n• `gregale job logs <job> <run> <task>` shows why a task failed\n• retry a run with `gregale job retry <job> <run> <task>` once the cause is fixed"
+		},
+	},
+	"cache_reset": {
+		Explanation: Explanation{
+			Title:   "Cache restarted empty",
+			Hint:    "the cache came back without its data in the last hour",
+			Why:     "the gateway samples the cache's server id while apps use it; the id changed on the same deployment within the rolling 1-hour window, so the cache started fresh instead of resuming from its snapshot and every key was lost. A resize or update starts a new deployment and does not count",
+			Fix:     "• treat the cache as disposable: apps must rebuild keys on a miss\n• `gregale redis get <name>` shows uptime and memory; a cache that keeps resetting near its memory limit may be killed for memory, so raise `--memory` with `gregale redis resize`",
+			DocsURL: "/docs/redis#usage-and-alerts",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			times := "times"
+			if observed == 1 {
+				times = "time"
+			}
+			return fmt.Sprintf("the gateway samples the cache's server id while apps use it; it changed %.0f %s on the same deployment within the rolling 1-hour window, so the cache started empty", observed, times),
+				"• treat the cache as disposable: apps must rebuild keys on a miss\n• `gregale redis get <name>` shows uptime and memory; a cache that keeps resetting near its memory limit may be killed for memory, so raise `--memory` with `gregale redis resize`"
+		},
+	},
+	"cache_memory_high": {
+		Explanation: Explanation{
+			Title:   "Cache memory nearly full",
+			Hint:    "the cache used 90% or more of its memory in the last 15 minutes",
+			Why:     "the gateway samples the cache's memory while apps use it; a sample within the rolling 15-minute window reached 90% of maxmemory. Past the limit the cache evicts keys under its eviction policy, or refuses writes under noeviction",
+			Fix:     "• `gregale redis get <name>` shows memory used, keys and evictions\n• give keys a TTL so old ones expire\n• raise the limit with `gregale redis resize <name> --memory <MB>`",
+			DocsURL: "/docs/redis#usage-and-alerts",
+		},
+		Observed: func(observed float64) (why, fix string) {
+			return fmt.Sprintf("the gateway samples the cache's memory while apps use it; the highest sample within the rolling 15-minute window was %.1f%% of maxmemory, at or past the threshold of 90%%", observed),
+				"• `gregale redis get <name>` shows memory used, keys and evictions\n• give keys a TTL so old ones expire\n• raise the limit with `gregale redis resize <name> --memory <MB>`"
 		},
 	},
 	"cert_expiring_14d": {

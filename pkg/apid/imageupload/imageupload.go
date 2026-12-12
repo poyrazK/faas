@@ -70,7 +70,7 @@ func AppProblem(app state.App, opts api.UploadDeployOptions) *api.Problem {
 		return api.ErrImageArchiveSignedImageRequired(app.Slug)
 	}
 	if hint, denied := statefuldenylist.Match(opts.ImageName); denied {
-		return api.ErrStatelessOnlyViolation("image", fmt.Sprintf("%s runs a datastore, which loses its data when the app parks; %s", opts.ImageName, hint))
+		return api.ErrStatelessDatastore("image", fmt.Sprintf("%s runs a datastore, which loses its data when the app parks; %s", opts.ImageName, hint))
 	}
 	return nil
 }

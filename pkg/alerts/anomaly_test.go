@@ -40,7 +40,7 @@ func (p *anomalyProm) QueryScalar(context.Context, string) (float64, error) {
 func (p *anomalyProm) QueryVectorStrictAt(_ context.Context, query string, at time.Time) ([]promql.VectorSample, error) {
 	p.lastCheckAt.Store(at.Unix())
 	value := p.currentValue
-	if strings.Contains(query, "count_over_time(") {
+	if strings.Contains(query, "count_over_time(") && !strings.Contains(query, "histogram_quantile(") {
 		value = p.currentSamples
 		if p.currentCount != nil {
 			value = p.currentCount(at)
@@ -69,7 +69,7 @@ func (p *anomalyProm) QueryRangeStrict(ctx context.Context, q, start, end, step 
 	if firstErr != nil || lastErr != nil || interval == 0 || last < first || (last-first)%interval != 0 {
 		return nil, errors.New("history query must use aligned windows")
 	}
-	isSamples := strings.Contains(q, "count_over_time(")
+	isSamples := strings.Contains(q, "count_over_time(") && !strings.Contains(q, "histogram_quantile(")
 	rows := make([]promql.QueryRangeSample, (last-first)/interval+1)
 	for i := range rows {
 		at := first + int64(i)*interval
@@ -196,14 +196,55 @@ func TestAnomalyRuleExplainsCompletedQuietEvaluations(t *testing.T) {
 			dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
 			ev, _ := makeEvaluator(t, store, tc.prom, ident, dispatch)
 			stats, err := ev.RunOnce(t.Context())
-			if err != nil || stats.Fired != 0 || stats.SkippedInsufficient != 0 || stats.SkippedDegraded != 0 || dispatch.callCount() != 0 {
-				t.Fatalf("stats=%+v err=%v, want a completed quiet check", stats, err)
+			wantState, wantSkipped := state.AlertStateOk, 0
+			if tc.want.Reason == api.AlertAnomalyZeroBaseline || tc.comparison == state.AlertBelowBaseline && tc.want.Reason == api.AlertAnomalyMinimumNotReached {
+				wantState, wantSkipped = state.AlertStateUnknown, 1
+			}
+			if err != nil || stats.Fired != 0 || stats.SkippedInsufficient != wantSkipped || stats.SkippedDegraded != 0 || dispatch.callCount() != 0 {
+				t.Fatalf("stats=%+v err=%v, want %d skipped and no fires", stats, err, wantSkipped)
 			}
 			got, err := store.AlertRuleByID(t.Context(), rule.ID)
 			want := tc.want
 			want.EvaluatedAt = got.LastEvaluatedAt
-			if err != nil || got.State != state.AlertStateOk || want.EvaluatedAt.IsZero() || !reflect.DeepEqual(got.AnomalyEvaluation, want) {
-				t.Fatalf("state=%q evidence=%+v err=%v, want ok with %+v", got.State, got.AnomalyEvaluation, err, want)
+			if err != nil || got.State != wantState || want.EvaluatedAt.IsZero() || !reflect.DeepEqual(got.AnomalyEvaluation, want) {
+				t.Fatalf("state=%q evidence=%+v err=%v, want %s with %+v", got.State, got.AnomalyEvaluation, err, wantState, want)
+			}
+		})
+	}
+}
+
+func TestAnomalyIneligibleBaselineDoesNotResolveOpenIncident(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		metric                   state.AlertMetric
+		comparison               state.AlertComparison
+		threshold                float64
+		initial, later, observed int64
+	}{
+		{"zero error baseline", state.AlertMetricErrorRate, state.AlertAboveBaseline, 3, 1, 0, 20},
+		{"too little historical traffic", state.AlertMetricRequestCount, state.AlertBelowBaseline, 0.25, 200, 40, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := state.NewMemStore()
+			rule, ident, _ := seedRule(t, store, tc.metric, tc.comparison, tc.threshold)
+			now := rule.UpdatedAt.Add(time.Minute)
+			dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
+			for i, baseline := range []int64{tc.initial, tc.later} {
+				prom := &anomalyProm{trafficDays: 7, currentSamples: 400, pastSamples: 400, currentValue: float64(tc.observed), pastValue: float64(baseline)}
+				if tc.metric == state.AlertMetricRequestCount {
+					prom.currentSamples, prom.pastSamples = float64(tc.observed), float64(baseline)
+				}
+				ev := alerts.NewEvaluator(alerts.EvaluatorOptions{Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
+					Identity: func() *age.X25519Identity { return ident }, Now: func() time.Time { return now }})
+				if stats, err := ev.RunOnce(t.Context()); err != nil || stats.Fired != 1-i {
+					t.Fatalf("check %d: stats=%+v err=%v", i, stats, err)
+				}
+				now = now.Add(time.Minute)
+			}
+			got, err := store.AlertRuleByID(t.Context(), rule.ID)
+			open, openErr := store.AlertRuleEpisodeOpen(t.Context(), rule.ID)
+			if err != nil || openErr != nil || !open || got.State != state.AlertStateUnknown || dispatch.callCount() != 1 {
+				t.Fatalf("rule=%+v open=%v err=%v openErr=%v", got, open, err, openErr)
 			}
 		})
 	}
@@ -426,4 +467,109 @@ func TestAnomalyRulesShareMatchingBaseline(t *testing.T) {
 			t.Errorf("expired cache ran %d total exact queries, err=%v", prom.exactQueries.Load(), err)
 		}
 	})
+}
+
+func TestAnomalyFireResumesFromClaimBeforeHealthyTick(t *testing.T) {
+	for _, leaseBeforeRestart := range []bool{false, true} {
+		t.Run("lease="+strconv.FormatBool(leaseBeforeRestart), func(t *testing.T) {
+			store := state.NewMemStore()
+			ctx := t.Context()
+			rule, ident, _ := seedRule(t, store, state.AlertMetricErrorRate, state.AlertAboveBaseline, 3)
+			rule, err := store.UpdateAlertRule(ctx, rule.ID, state.UpdateAlertRuleParams{NotifyResolved: new(true)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			failedTick := rule.UpdatedAt.Add(time.Minute).Truncate(time.Microsecond)
+			if ok, err := store.RecordAlertAnomalyEvaluation(ctx, rule, failedTick, api.AlertAnomalyEvaluation{}); err != nil || !ok {
+				t.Fatalf("record breach: accepted=%v err=%v", ok, err)
+			}
+			id, won, recipients, err := store.ClaimAlertFire(state.WithAlertFireEvaluation(ctx, rule, true, time.Time{}),
+				rule.ID, "committed-before-restart", []byte(`{"metric":"error_rate_pct"}`), 5, failedTick)
+			if err != nil || !won || !recipients.Durable {
+				t.Fatalf("durable claim: id=%v won=%v err=%v recipients=%+v", id, won, err, recipients)
+			}
+			if leaseBeforeRestart {
+				due, err := store.DueDeferredAlertFires(ctx, failedTick, 10, true)
+				if err != nil || len(due) != 1 {
+					t.Fatalf("pending recipient: %+v err=%v", due, err)
+				}
+				if won, err := store.StartDeferredAlertFire(ctx, due[0].ID, failedTick, failedTick.Add(2*time.Minute)); err != nil || !won {
+					t.Fatalf("acquire first lease: won=%v err=%v", won, err)
+				}
+				if won, err := store.StartDeferredAlertFire(ctx, due[0].ID, failedTick, failedTick.Add(2*time.Minute)); err != nil || won {
+					t.Fatalf("second worker bypassed lease: won=%v err=%v", won, err)
+				}
+			}
+			prom := &anomalyProm{currentSamples: 400, currentValue: 1, pastSamples: 400, pastValue: 1, trafficDays: 7}
+			dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200, Attempts: 1}}
+			ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
+				Store: store, PromQL: prom, Dispatcher: dispatch, Log: discardLog(),
+				Identity: func() *age.X25519Identity { return ident },
+				Now:      func() time.Time { return failedTick.Add(3 * time.Minute) },
+			})
+			if _, err := ev.RunOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if dispatch.callCount() != 2 || dispatch.calls[0].EventID != id || dispatch.calls[1].Payload["event"] != "alert.resolved" {
+				t.Fatalf("restart did not resume the original fire before recovery: %+v", dispatch.calls)
+			}
+		})
+	}
+}
+
+func TestAnomalyWarmupRetriesAfterRangeError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := state.NewMemStore()
+		rule, ident, _ := seedRule(t, store, state.AlertMetricRequestCount, state.AlertAboveBaseline, 3)
+		var warmCalls atomic.Int32
+		prom := &anomalyProm{
+			currentSamples: 100, pastSamples: 100, trafficDays: 7,
+			warm: func(context.Context) error {
+				if warmCalls.Add(1) == 1 {
+					return errors.New("temporary range error")
+				}
+				return nil
+			},
+		}
+		now := rule.UpdatedAt.Add(time.Minute).Truncate(time.Second)
+		ev := alerts.NewEvaluator(alerts.EvaluatorOptions{
+			Store: store, PromQL: prom, Dispatcher: &recordingDispatcher{}, Log: discardLog(),
+			Identity: func() *age.X25519Identity { return ident }, Now: func() time.Time { return now },
+		})
+		for range 3 {
+			if _, err := ev.RunOnceAt(t.Context(), now); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			now = now.Add(time.Minute)
+		}
+		if calls := prom.exactQueries.Load(); calls != 2 {
+			t.Fatalf("got %d direct reads, want the initial read and one fallback before using cache", calls)
+		}
+	})
+}
+
+func TestAnomalyMissingHistogramKeepsLatencyIncidentOpen(t *testing.T) {
+	store := state.NewMemStore()
+	rule, identity, _ := seedRule(t, store, state.AlertMetricLatencyP95, state.AlertAboveBaseline, 3)
+	start := rule.UpdatedAt.Add(time.Minute)
+	dispatch := &recordingDispatcher{result: webhookout.Result{StatusCode: 200}}
+	for i, value := range []float64{2000, -1} {
+		now := start.Add(time.Duration(i) * time.Minute)
+		e := alerts.NewEvaluator(alerts.EvaluatorOptions{
+			Store: store, Identity: func() *age.X25519Identity { return identity },
+			PromQL:     &anomalyProm{currentSamples: 400, currentValue: value, pastSamples: 400, pastValue: 100, trafficDays: 7},
+			Dispatcher: dispatch, Log: discardLog(), Now: func() time.Time { return now },
+		})
+		if _, err := e.RunOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.AlertRuleByID(t.Context(), rule.ID)
+	open, openErr := store.AlertRuleEpisodeOpen(t.Context(), rule.ID)
+	if err != nil || openErr != nil || !open || got.State != state.AlertStateDegraded ||
+		got.AnomalyEvaluation.Reason != api.AlertAnomalyTelemetryMissing || dispatch.callCount() != 1 {
+		t.Fatalf("missing histogram closed the latency incident: rule=%+v open=%v sends=%d err=%v/%v",
+			got, open, dispatch.callCount(), err, openErr)
+	}
 }

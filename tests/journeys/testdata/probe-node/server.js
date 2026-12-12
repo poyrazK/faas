@@ -32,6 +32,14 @@
 //                     gateway journey: a fixed answer and usage (12 prompt, 30
 //                     completion tokens), the output ceiling it was sent and
 //                     the SHA-256 of the Authorization it received
+//                     (a json_schema response_format answers the prompt's
+//                     page title and first heading as JSON instead)
+//   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
+//                     API search journey: each input's vector (of the
+//                     requested dimensions, default 1536) counts its
+//                     lower-case words hashed into buckets, so texts sharing
+//                     words are near and a query equal to a row's text is
+//                     nearest
 //   GET  /ai?max_tokens=N  calls the AI gateway the way the OpenAI SDK does,
 //                     at OPENAI_BASE_URL with OPENAI_API_KEY (set by
 //                     gregale add ai), on a fixed request, and reports the
@@ -222,6 +230,61 @@ async function callOutbound(integration, route) {
 
 // The AI gateway journey's provider stand-in: an OpenAI chat completion that
 // reports the output ceiling it was sent.
+// fakeEmbeddings answers /v1/embeddings with bag-of-words vectors.
+function fakeEmbeddings(req, res) {
+  let raw = "";
+  let truncated = false;
+  req.setEncoding("utf8");
+  req.on("data", (chunk) => {
+    if (raw.length + chunk.length > 1048576) truncated = true;
+    else raw += chunk;
+  });
+  req.on("end", () => {
+    if (truncated) {
+      return json(res, 413, { error: { message: "the provider stand-in reads at most 1 MiB" } });
+    }
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return json(res, 400, { error: { message: "the provider stand-in got a body that is not JSON" } });
+    }
+    const inputs = Array.isArray(body.input) ? body.input : [body.input];
+    const dimensions = Number.isInteger(body.dimensions) && body.dimensions > 0 && body.dimensions <= 4096 ? body.dimensions : 1536;
+    if (inputs.length > 256 || inputs.some((input) => typeof input !== "string")) {
+      return json(res, 400, { error: { message: "input must be a string or at most 256 strings" } });
+    }
+    let tokens = 0;
+    const data = inputs.map((input, index) => {
+      const vector = new Array(dimensions).fill(0);
+      const words = input.toLowerCase().match(/[a-z0-9]+/g) || [];
+      tokens += words.length;
+      for (const word of words) {
+        vector[createHash("sha256").update(word).digest().readUInt32BE(0) % dimensions] += 1;
+      }
+      // A text without words still gets a direction.
+      if (!words.length) vector[0] = 1;
+      return { object: "embedding", index, embedding: vector };
+    });
+    json(res, 200, { object: "list", model: body.model, data, usage: { prompt_tokens: tokens, total_tokens: tokens } });
+  });
+}
+
+// chatContent is the stand-in's answer: "pong", or for a json_schema
+// response_format (sandbox browser extract, ADR-20261210083758) the page
+// title and first heading read from the prompt, so a journey sees the page
+// reached the model.
+function chatContent(body) {
+  if (!body.response_format || body.response_format.type !== "json_schema") return "pong";
+  const user = [...(body.messages || [])]
+    .reverse()
+    .find((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("<page>"));
+  const text = user ? user.content : "";
+  const title = (text.match(/^Page title: (.*)$/m) || [])[1] || "";
+  const heading = (text.slice(text.indexOf("<page>")).match(/^#+ (.*)$/m) || [])[1] || "";
+  return JSON.stringify({ title, heading });
+}
+
 function fakeChatCompletion(req, res) {
   let raw = "";
   let truncated = false;
@@ -248,7 +311,7 @@ function fakeChatCompletion(req, res) {
       id: "chatcmpl-e2e",
       object: "chat.completion",
       model: "gpt-e2e-probe",
-      choices: [{ index: 0, message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+      choices: [{ index: 0, message: { role: "assistant", content: chatContent(body) }, finish_reason: "stop" }],
       usage: { prompt_tokens: 12, completion_tokens: 30, total_tokens: 42 },
       e2e: {
         output_ceiling: ceiling,
@@ -297,6 +360,9 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
     return fakeChatCompletion(req, res);
   }
+  if (url.pathname === "/v1/embeddings" && req.method === "POST") {
+    return fakeEmbeddings(req, res);
+  }
   if (url.pathname.startsWith("/outbound-echo/")) {
     const auth = req.headers.authorization;
     return json(res, 200, {
@@ -331,8 +397,14 @@ const server = http.createServer((req, res) => {
     case "/slow": {
       // Holds the response so the gateway reports a slow request and the
       // platform captures the instance automatically (ADR-1155).
+      // An optional code (default 200) lets a journey tag its requests
+      // with a status nothing else sends, so analytics can count them.
       const ms = Math.min(Math.max(Number(url.searchParams.get("ms")) || 0, 0), 20000);
-      setTimeout(() => json(res, 200, { slept_ms: ms }), ms);
+      const code = Number(url.searchParams.get("code") || 200);
+      if (!Number.isInteger(code) || code < 200 || code > 599) {
+        return json(res, 400, { error: "code must be an HTTP status from 200 to 599" });
+      }
+      setTimeout(() => json(res, code, { slept_ms: ms }), ms);
       return;
     }
     case "/grow": {

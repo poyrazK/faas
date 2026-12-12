@@ -105,3 +105,40 @@ receipts are not backfilled. Disabling new Run writers preserves pending deliver
 obligations and receiver reads. Runs-only keys cannot administer account receivers.
 See [Run callbacks](executions.md#durable-completion-callbacks) for the payload
 contract and scoped receipt retrieval.
+
+## Sandbox events
+
+Account receivers can also follow your sandboxes
+([ADR-20261210083328](adr/20261210083328-sandbox-events.md)). Pick any of:
+
+| Event | Sent when | Payload |
+|---|---|---|
+| `sandbox.ready` | A session first becomes ready, a fork included | `sandbox_id`, `kind`, `preset`, `forked_from`, `labels` |
+| `sandbox.paused` | A session finishes pausing | same as `sandbox.ready` |
+| `sandbox.resumed` | A paused session is ready again | same as `sandbox.ready` |
+| `sandbox.ended` | A session closes, expires or fails | `sandbox_id`, `state`, `outcome_code`, `labels` |
+| `sandbox.job.finished` | A sandbox job succeeds, fails or is cancelled | `sandbox_id`, `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`, `labels` |
+| `sandbox.action.finished` | A session action (a browser step, `exec`, a file read or write) finishes | `sandbox_id`, `action_id`, `kind`, `exit_code`, `labels` |
+| `sandbox.recording.finished` | A browser recording finishes | `sandbox_id`, `recording_id`, `labels` |
+
+```sh
+gregale webhooks account add \
+  --target-url https://agents.example.com/gregale/sandboxes \
+  --event sandbox.job.finished --event sandbox.ended
+```
+
+Every payload also has `event_id`, the same ID the event has on your event
+bus. Fields without a value are left out, and so is `labels` when the session
+has none. Payloads never carry failure or outcome messages, logs, commands, or an
+action's input or output; read those from the API with the IDs. Labels are
+sent as you set them, so keep secrets out of them. The idle freeze between
+calls sends nothing. `sandbox.action.finished` fires once per action, so
+subscribe to it only if you need every step. Sandbox deliveries have no
+`app_id`. The same events reach your
+[event bus](events.md#platform-events) as source `gregale.sandboxes`. A
+webhook payload's `event_id` equals the bus event's `id`, so a receiver that
+takes both deduplicates on it. `X-Faas-Delivery-Id` and the CloudEvents `id`
+identify the delivery to one receiver, as for every account webhook. An action cancelled before it starts sends nothing; an
+action cut off by its session ending has no `exit_code`.
+
+A receiver's filter takes up to 24 events.

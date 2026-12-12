@@ -194,6 +194,9 @@ func printFlagSetHelp(w io.Writer, fs *flag.FlagSet) {
 	}
 	_, _ = fmt.Fprintf(w, "Flags for gregale %s:\n", path)
 	fs.VisitAll(func(f *flag.Flag) {
+		if isUnreleasedFlag(f) {
+			return
+		}
 		label := "--" + f.Name
 		value, usage := flag.UnquoteUsage(f)
 		if canonical, ok := cliTreeCanonicalFlag(strings.Fields(path), f.Name); ok {
@@ -262,11 +265,18 @@ func publicCommandPath(args []string) string {
 // flag: `flag rollout set … -5` said "unknown flag --5" (prod 2026-11-19).
 var flagDiagnosticDash = regexp.MustCompile(`(^|flag |for |defined: |argument: )-([A-Za-z])`)
 
+// unreleasedFlagDiagnostic matches the parse error of an Auth flag the
+// account cannot use (errUnreleasedFlag, unreleased.go).
+var unreleasedFlagDiagnostic = regexp.MustCompile(`^invalid value ".*" for flag (--[A-Za-z0-9-]+): unreleased flag\s*$`)
+
 // normalizeFlagDiagnostic rewrites a flag package parse error in the CLI's
 // own spelling, e.g. "flag provided but not defined: -app" becomes
 // "unknown flag --app".
 func normalizeFlagDiagnostic(message string) string {
 	message = flagDiagnosticDash.ReplaceAllString(message, "${1}--${2}")
+	if m := unreleasedFlagDiagnostic.FindStringSubmatch(message); m != nil {
+		return "unknown flag " + m[1]
+	}
 	if rest, ok := strings.CutPrefix(message, "flag provided but not defined: "); ok {
 		if len(rest) > 1 && rest[0] == '-' && rest[1] >= '0' && rest[1] <= '9' {
 			return "unknown flag " + rest + " (a negative number is read as a flag)"
@@ -542,4 +552,40 @@ func jsonOut(err error) int {
 		return 0
 	}
 	return printErr("JSON encode failed", err)
+}
+
+// rejectDuplicateJSONFields rejects duplicate and case-aliased field names
+// at every depth before a configuration is decoded into Go structs.
+func rejectDuplicateJSONFields(decoder *json.Decoder, document string) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	keys := make(map[string]bool)
+	for decoder.More() {
+		if delimiter == '{' {
+			token, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := token.(string)
+			if !ok {
+				return fmt.Errorf("invalid %s object key", document)
+			}
+			key = strings.ToLower(strings.ToUpper(key))
+			if keys[key] {
+				return fmt.Errorf("duplicate %s field %q", document, key)
+			}
+			keys[key] = true
+		}
+		if err := rejectDuplicateJSONFields(decoder, document); err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
 }

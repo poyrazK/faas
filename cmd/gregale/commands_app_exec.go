@@ -45,6 +45,8 @@ func cmdAppExec(slug string, args []string) int {
 	tty := fs.Bool("tty", false, "allocate a remote terminal, -t (requires --interactive)")
 	debug := fs.Bool("debug", false, "add busybox debug tools to the session, for images without a shell (implies -it)")
 	noTTY := fs.Bool("no-tty", false, "with --debug: no remote terminal")
+	environment := fs.String("environment", "", "run on the deployment serving this project environment (default production)")
+	fs.StringVar(environment, "env", "", "alias of --environment")
 	count := fs.Int("count", 0, "run the command as N tasks; {index} and {count} in the command become each task's shard (2.."+strconv.Itoa(api.AppTaskFanOutMax)+")")
 	flags, positionals := splitArgsForFlags(expandShortExecFlags(args), "shell", "detach", "interactive", "tty", "debug", "no-tty")
 	if err := fs.Parse(flags); err != nil {
@@ -52,6 +54,9 @@ func cmdAppExec(slug string, args []string) int {
 	}
 	if *count != 0 && (*count < 2 || *count > api.AppTaskFanOutMax || *interactive || *tty || *debug || *operationPolicy != "" || *idempotencyKey != "") {
 		return printErr("Invalid --count", fmt.Errorf("--count runs 2 to %d batch tasks; it cannot be combined with -i, -t, --debug, --operation-policy or --idempotency-key", api.AppTaskFanOutMax))
+	}
+	if *environment != "" && *operationPolicy != "" {
+		return printErr("Invalid --environment", errors.New("--environment cannot be combined with --operation-policy"))
 	}
 	if *noTTY && !*debug {
 		printAppExecUsage()
@@ -77,6 +82,7 @@ func cmdAppExec(slug string, args []string) int {
 		}
 		request := api.CreateAppTaskRequest{
 			Command: positionals, CommandShell: *shell, TimeoutSeconds: *timeoutSeconds, Interactive: true, TTY: *tty,
+			Environment: *environment,
 		}
 		if _, problem := request.Resolve(); problem != nil {
 			return printErr("Invalid app command", problem)
@@ -112,6 +118,7 @@ func cmdAppExec(slug string, args []string) int {
 		CommandShell:   *shell,
 		TimeoutSeconds: *timeoutSeconds,
 		MaxOutputBytes: *maxOutputBytes,
+		Environment:    *environment,
 	}
 	if _, problem := request.Resolve(); problem != nil {
 		return printErr("Invalid app command", problem)
@@ -168,6 +175,7 @@ func cmdAppExec(slug string, args []string) int {
 	defer stop()
 	waitContext, cancel := context.WithTimeout(interruptContext, *waitTimeout)
 	defer cancel()
+	queued := appTaskQueuedNote{slug: slug, since: time.Now()}
 	for (managed && operationID != "") || (!managed && !task.Status.Terminal()) {
 		select {
 		case <-waitContext.Done():
@@ -228,6 +236,7 @@ func cmdAppExec(slug string, args []string) int {
 				}
 				return printErr("App command status failed", err)
 			}
+			queued.observe(task)
 		}
 	}
 	if jsonOutput {
@@ -237,6 +246,27 @@ func cmdAppExec(slug string, args []string) int {
 		return appTaskExitCode(task)
 	}
 	return renderAppTaskTerminal(task)
+}
+
+// appTaskQueuedNoteAfter is how long an attached task may stay queued before
+// the CLI says why it has not started.
+const appTaskQueuedNoteAfter = 10 * time.Second
+
+// appTaskQueuedNote prints, once, that an attached task is still waiting: the
+// account may be at its plan's running-task limit (ADR-230), so the task
+// starts when one of its other tasks finishes.
+type appTaskQueuedNote struct {
+	slug  string
+	since time.Time
+	shown bool
+}
+
+func (n *appTaskQueuedNote) observe(task api.AppTaskResponse) {
+	if n.shown || jsonOutput || task.Status != api.AppTaskStatusQueued || time.Since(n.since) < appTaskQueuedNoteAfter {
+		return
+	}
+	n.shown = true
+	PrintProgress(osStderr, "Task %s is still queued: it starts when one of the account's running tasks finishes or node capacity frees. See them with gregale app tasks %s", task.ID, quoteCLIArg(n.slug))
 }
 
 func validJSONScalar(value string) bool {

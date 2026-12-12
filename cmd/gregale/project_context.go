@@ -247,6 +247,16 @@ func targetProjectContext(start string) (localProjectContext, string, error) {
 	return committedProjectContext(start)
 }
 
+// committedProjectName is the nearest gregale.yaml project.name above dir, or
+// "" when none names one or it cannot be read.
+func committedProjectName(dir string) string {
+	committed, _, err := committedProjectContext(dir)
+	if err != nil {
+		return ""
+	}
+	return committed.Project
+}
+
 // committedProjectContext walks from start towards the repository root and
 // takes the nearest manifest's project.app and the nearest project.name, so a
 // service directory's gregale.yaml can name its app while the root names the
@@ -346,6 +356,18 @@ func linkedProjectSlug(start string) (string, error) {
 		return "", err
 	}
 	return context.Project, nil
+}
+
+// defaultLinkedProject fills an empty --project from the linked checkout,
+// so flag, experiment and insight commands run in a project directory need
+// no --project.
+func defaultLinkedProject(project *string) {
+	if *project != "" {
+		return
+	}
+	if linked, err := linkedProjectSlug("."); err == nil {
+		*project = linked
+	}
 }
 
 func resolveLinkedApp(explicit, start string) (string, error) {

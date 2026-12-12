@@ -19,12 +19,14 @@ await sbx.kill();
 `docs/sandbox-migration.md` lists every call and difference. In short:
 
 - `getHost(port)` answers only for exposed ports: pass `ports` to `create`, or `await sandbox.exposePort(port)`.
+- `await sandbox.exposePort(5432, { tcp: true })` also gives the port a public TCP port (Gregale only); `sandbox.getTcpAddress(5432)` answers its `host:port`.
 - Files inside `/workspace` use Gregale's files API; other paths go through commands and are capped at 256 KB.
 - The default network mode is `registries`; `allowInternetAccess: false` is `none`.
 - `Sandbox.create('code-interpreter')` boots the code interpreter: `runCode` runs Python in a Jupyter kernel and answers an `Execution` (results with `text`, `png`, `html`, …, logs, error, `executionCount`); `createCodeContext`, `listCodeContexts`, `restartCodeContext` and `removeCodeContext` manage kernels.
 - `Sandbox.create({ envs })` sets the envs in the session once it runs (`PUT …/env`, kept in the session's memory only), so `Sandbox.connect` from another process sees them; `sandbox.setEnvs(envs)` replaces them.
 - `pty.create` starts a login shell on a terminal as a background command; `sendInput`, `resize` and `kill` drive it, and `onData` receives its output, polled about every 200 ms. Background commands take input with `commands.sendStdin` and `closeStdin`; a foreground command takes none.
 - `pause`/`betaPause` work on sessions created with `kind: 'persistent'` (memory and `/workspace` kept; `Sandbox.connect` resumes); `fork(n)` is Gregale-only. In a fork, commands see `GREGALE_FORKED_FROM`, and a background command run with `reseedOnFork: true` gets `SIGUSR2` to reseed its own random state. An ephemeral session freezes on its own instead.
+- `Desktop.create({ resolution: [1280, 800] })` (Pro and Scale) is E2B Desktop's sandbox: `screenshot()`, `leftClick(x, y)`, `write`, `press(['ctrl', 'c'])`, `scroll`, `drag`, `launch('chromium', url)`, windows, and `stream.getUrl({ viewOnly })` for the noVNC live view behind a private preview token. Every action runs `gregale-desktop` in the session as an argv, never shell text.
 - `files.watchDir` streams changes inside /workspace once the watch is ready (ADR-20261129150000); `timeoutMs` defaults to 60 s, and 0 watches as long as the plan lets one command run.
 - Unsupported calls (`pause` on an ephemeral session, MCP) throw `UnsupportedError` naming the call and the alternative.
 

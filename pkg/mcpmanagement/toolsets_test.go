@@ -37,8 +37,11 @@ import (
 // instead of the name. The fully consented hosted core is about 52.9 KB.
 // Raised to 56 KB on 2026-11-26 for annotations.title (about 1.2 KB): the
 // directory's submission check reads the title from the annotations, not the
-// top-level field. The fully consented hosted core is about 53.9 KB.
-const coreCatalogBudget = 56 << 10
+// top-level field. PR URL review fits this budget by serving full verification
+// and embedded problem schemas as shared resources.
+// Exact protected preview requests add a small schema to the core catalog.
+// A fully consented hosted catalog is about 58 KB with preview inspection.
+const coreCatalogBudget = 58 << 10
 
 func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 	backend := httptest.NewServer(http.NotFoundHandler())
@@ -49,15 +52,12 @@ func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Tools) != 30 {
-		t.Fatalf("read-only core count=%d names=%v", len(catalog.Tools), toolNamesOf(catalog.Tools))
-	}
 	for _, tool := range catalog.Tools {
 		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 			t.Fatalf("read-only core exposes mutation %s", tool.Name)
 		}
 	}
-	for _, name := range []string{"gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome"} {
+	for _, name := range []string{"gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome", "gregale_get_request_evidence", previewReviewTool, incidentRepairStatusTool} {
 		if !slices.ContainsFunc(catalog.Tools, func(tool *mcp.Tool) bool { return tool.Name == name }) {
 			t.Errorf("default read-only core is missing %s", name)
 		}
@@ -120,7 +120,7 @@ func connectionCatalog(t *testing.T, toolsets []string, hosted bool) []*mcp.Tool
 			t.Fatal(err)
 		}
 		opts.Environments = &EnvironmentConsent{DefaultWrite: true, Named: map[string]EnvironmentGrant{}}
-		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
+		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresRead, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
 	}
 	cs, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
 	var tools []*mcp.Tool
@@ -162,6 +162,17 @@ func TestEveryToolHasAToolset(t *testing.T) {
 	for name := range toolsetOf {
 		if !slices.Contains(listed, name) {
 			t.Errorf("toolsetOf names %s, which no connection registers", name)
+		}
+	}
+}
+
+func TestBackupRefreshApplyToolsRequireHostedConnection(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		names := toolNamesOf(connectionCatalog(t, []string{ToolsetOperate}, hosted))
+		for _, tool := range []string{applyPostgresBackupRefreshTool, applyEnvironmentBackupBatchTool} {
+			if listed := slices.Contains(names, tool); listed != hosted {
+				t.Errorf("%s listed=%v for hosted=%v", tool, listed, hosted)
+			}
 		}
 	}
 }

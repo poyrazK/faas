@@ -7,13 +7,26 @@ import (
 	"net/http"
 	"net/netip"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // RegistrationRequest is the body of PUT /v1/registrations/{addr}.
 type RegistrationRequest struct {
 	AccountID string `json:"account_id"`
 	SandboxID string `json:"sandbox_id"`
+	// Upstream is the customer proxy URL, with its credentials, the VM
+	// leaves through (ADR-20261202083459 §1). It travels only inside the
+	// agent tunnel and is never answered back.
+	Upstream string `json:"upstream,omitempty"`
+	// Broker is the session's CA and brokered credentials
+	// (ADR-20261208174206 §6). Like Upstream it travels only inside the
+	// agent tunnel and is never answered back.
+	Broker *BrokerSpec `json:"broker,omitempty"`
 }
+
+// registrationBodyMax is api.AgentEgressRegistrationMaxBytes.
+var registrationBodyMax = int64(api.AgentEgressRegistrationMaxBytes)
 
 // RegistrationResponse is a stored registration.
 type RegistrationResponse struct {
@@ -21,6 +34,10 @@ type RegistrationResponse struct {
 	AccountID string    `json:"account_id"`
 	SandboxID string    `json:"sandbox_id"`
 	Expires   time.Time `json:"expires"`
+	// Upstream is the customer proxy without its credentials.
+	Upstream string `json:"upstream,omitempty"`
+	// Brokered is how many credentials the registration brokers.
+	Brokered int `json:"brokered,omitempty"`
 }
 
 // Handler is the registration API vmmd calls over the agent tunnel
@@ -35,18 +52,41 @@ func Handler(reg *Registry) http.Handler {
 			return
 		}
 		var body RegistrationRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, registrationBodyMax)).Decode(&body); err != nil {
 			http.Error(w, "body must be a registration", http.StatusBadRequest)
 			return
 		}
-		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID)
+		var upstream *Upstream
+		if body.Upstream != "" {
+			var err error
+			if upstream, err = ParseUpstream(body.Upstream); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		var broker *Broker
+		if body.Broker != nil {
+			var err error
+			if broker, err = NewBroker(*body.Broker, reg.now); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		stored, err := reg.Register(peer, addr, body.AccountID, body.SandboxID, upstream, broker)
 		if err != nil {
 			registrationError(w, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(RegistrationResponse{Addr: stored.Addr.String(), AccountID: stored.AccountID,
-			SandboxID: stored.SandboxID, Expires: stored.Expires})
+		resp := RegistrationResponse{Addr: stored.Addr.String(), AccountID: stored.AccountID, SandboxID: stored.SandboxID,
+			Expires: stored.Expires}
+		if stored.Upstream != nil {
+			resp.Upstream = stored.Upstream.Display()
+		}
+		if stored.Broker != nil {
+			resp.Brokered = len(stored.Broker.creds)
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	})
 	mux.HandleFunc("DELETE /v1/registrations/{addr}", func(w http.ResponseWriter, r *http.Request) {
 		peer, addr, ok := registrationTarget(w, r)

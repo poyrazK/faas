@@ -233,7 +233,14 @@ func applyConfigRestoreWrites(ctx context.Context, tx pgx.Tx, r ConfigRestore) e
 		}
 	}
 	for _, secret := range r.Secrets {
-		if err := rejectManagedSecretDelete(ctx, tx, q, f.AccountID, f.AppID, f.Scope, secret.Key); err != nil {
+		err := rejectManagedSecretDelete(ctx, tx, q, f.AccountID, f.AppID, f.Scope, secret.Key)
+		// Restoring a value may re-create a key removed since
+		// (ADR-20261128195037 §2.3): a missing row is fine then; a managed
+		// binding or managed row is still refused.
+		if errors.Is(err, ErrNotFound) && secret.Existed {
+			err = nil
+		}
+		if err != nil {
 			return err
 		}
 		if secret.Existed {

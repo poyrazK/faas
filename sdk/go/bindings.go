@@ -16,6 +16,7 @@ type (
 	ProjectReleaseSetMemberResponse   = api.ProjectReleaseSetMemberResponse
 
 	RollbackOperation              = api.RollbackOperation
+	RollbackCacheStatus            = api.RollbackCacheStatus
 	RollbackRequest                = api.RollbackRequest
 	ServiceRolloutHandoffResponse  = api.ServiceRolloutHandoffResponse
 	ServiceRolloutBindingGate      = api.ServiceRolloutBindingGate
@@ -61,6 +62,7 @@ const QueueCanaryCapabilityEnv = api.QueueCanaryCapabilityEnv
 type BindingVerificationRun = api.BindingVerificationRun
 type BindingVerificationRunStep = api.BindingVerificationRunStep
 type BindingVerificationPlanStep = api.BindingVerificationPlanStep
+type RestoredObjectProbe = api.RestoredObjectProbe
 type CreateBindingVerificationRunRequest = api.CreateBindingVerificationRunRequest
 
 type CreateProjectBindingVerificationRunRequest = api.CreateProjectBindingVerificationRunRequest

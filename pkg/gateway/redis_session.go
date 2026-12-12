@@ -97,6 +97,15 @@ type redisSession struct {
 
 	pending atomic.Int64 // replies the cache still owes the client
 	swallow atomic.Int64 // replay replies to drop before pending ones
+	// capture counts INFO replies the session asked for itself (usage
+	// samples, redis_stats.go); they come before any pending reply.
+	capture    atomic.Int64
+	stats      *RedisStatsRecorder
+	statsAppID string
+	endpoint   ServiceEndpoint // the current leg's replica, for samples
+	// readOnly holds the session to api.ManagedValkeyReadOnlyAllows (a
+	// read-only `gregale redis connect`, ADR-20261116192126 amendment 6).
+	readOnly bool
 	// drained is signalled when pending reaches zero or a leg ends, so a
 	// reply the session makes itself waits behind the cache's replies to
 	// earlier commands (see writeOwnReply).
@@ -149,6 +158,11 @@ func (s *redisSession) handle(ctx context.Context, r *bufio.Reader, cmd respComm
 		}
 		return false, s.writeOwnReply(ctx, []byte("-ERR "+cmd.name+" is not allowed on a managed cache\r\n"))
 	}
+	if s.readOnly {
+		if refused, err := s.refuseWrite(ctx, r, &cmd); refused || err != nil {
+			return false, err
+		}
+	}
 	if redisKeptCommands[cmd.name] {
 		if err := cmd.readRest(r); err != nil {
 			return false, err
@@ -175,6 +189,8 @@ func (s *redisSession) handle(ctx context.Context, r *bufio.Reader, cmd respComm
 			return false, s.writeOwnReply(ctx, []byte(redisUnavailableReply))
 		}
 	}
+	// Before remember: an EXEC still runs inside its transaction.
+	s.maybeSample()
 	s.remember(cmd)
 
 	s.mu.Lock()
@@ -226,6 +242,34 @@ func (s *redisSession) handle(ctx context.Context, r *bufio.Reader, cmd respComm
 		}
 	}
 	return cmd.name == "QUIT", nil
+}
+
+// maybeSample sends the cache one INFO for a usage sample when this cache is
+// due one and the leg is quiet: attached, no reply outstanding, no replay
+// reply pending and no transaction, WATCH or subscription. It runs on the
+// client goroutine, so it never interleaves with a command being written.
+func (s *redisSession) maybeSample() {
+	if s.stats == nil || s.pending.Load() != 0 || s.swallow.Load() != 0 || s.capture.Load() != 0 {
+		return
+	}
+	s.mu.Lock()
+	up := s.up
+	quiet := up != nil && !s.pinned && !s.multi && !s.watch
+	s.mu.Unlock()
+	if !quiet || !s.stats.claim(s.statsAppID) {
+		return
+	}
+	s.capture.Add(1)
+	if _, err := up.Write(redisStatsCommand); err != nil {
+		s.capture.Add(-1)
+	}
+}
+
+// setEndpoint records the replica the current leg reached.
+func (s *redisSession) setEndpoint(endpoint ServiceEndpoint) {
+	s.mu.Lock()
+	s.endpoint = endpoint
+	s.mu.Unlock()
 }
 
 // localReply answers the commands a detached session can answer itself.
@@ -318,6 +362,7 @@ func (s *redisSession) attach(ctx context.Context) error {
 	// sent it separately, which is harmless either way.
 	s.swallow.Store(int64(len(replay)))
 	s.pending.Store(0)
+	s.capture.Store(0)
 	go s.pump(local, legDone)
 	for _, c := range replay {
 		if _, err := local.Write(c); err != nil {
@@ -344,10 +389,27 @@ func (s *redisSession) attach(ctx context.Context) error {
 func (s *redisSession) pump(up net.Conn, legDone chan struct{}) {
 	r := bufio.NewReaderSize(up, respMaxLine)
 	for {
+		// Decide where a reply goes only once it has started arriving:
+		// maybeSample raises capture before it writes INFO, so a decision
+		// taken while blocked would send INFO's reply to the client and
+		// capture the client's own reply instead.
+		first, err := r.Peek(1)
+		if err != nil {
+			s.legEnded(up)
+			return
+		}
 		var dst io.Writer = &lockedWriter{mu: &s.clientMu, w: s.client}
-		dropping := s.swallow.Load() > 0
-		if dropping {
+		push := first[0] == '>' || first[0] == '|'
+		dropping := !push && s.swallow.Load() > 0
+		var sample *boundedBuffer
+		switch {
+		case push:
+			// Push and attribute frames answer no command; the client's.
+		case dropping:
 			dst = io.Discard
+		case s.capture.Load() > 0:
+			sample = &boundedBuffer{limit: redisStatsMaxReply}
+			dst = sample
 		}
 		kind, err := respCopyValue(r, dst)
 		if err != nil {
@@ -359,6 +421,16 @@ func (s *redisSession) pump(up net.Conn, legDone chan struct{}) {
 		}
 		if dropping {
 			s.swallow.Add(-1)
+			continue
+		}
+		if sample != nil {
+			s.capture.Add(-1)
+			if !sample.overflow {
+				s.mu.Lock()
+				endpoint := s.endpoint
+				s.mu.Unlock()
+				s.stats.record(s.statsAppID, endpoint, sample.Bytes())
+			}
 			continue
 		}
 		if s.pending.Add(-1) == 0 {
@@ -505,3 +577,30 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 // redisUnavailableReply answers a command the session could not deliver.
 // It names no internal cause.
 const redisUnavailableReply = "-ERR cache unavailable, retry the command\r\n"
+
+// refuseWrite answers a command a read-only session may not send with
+// -NOPERM, consuming its arguments. It reads a subcommand first when the
+// verdict depends on one (CLIENT GETNAME is a read, CLIENT KILL is not).
+func (s *redisSession) refuseWrite(ctx context.Context, r *bufio.Reader, cmd *respCommand) (bool, error) {
+	sub := ""
+	if api.ManagedValkeyReadOnlyNeedsSubcommand(cmd.name) {
+		if err := cmd.readArg(r); err != nil {
+			return false, err
+		}
+		sub = cmd.arg(1)
+	}
+	if api.ManagedValkeyReadOnlyAllows(cmd.name, sub) {
+		return false, nil
+	}
+	if cmd.rest > 0 {
+		if err := cmd.skipRest(r); err != nil {
+			return true, err
+		}
+	}
+	return true, s.writeOwnReply(ctx, []byte(redisReadOnlyReply(cmd.name)))
+}
+
+// redisReadOnlyReply is the error a read-only session gets for a write.
+func redisReadOnlyReply(name string) string {
+	return "-NOPERM this session is read-only; " + name + " is not a read command\r\n"
+}

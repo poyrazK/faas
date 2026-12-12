@@ -7,7 +7,7 @@
  */
 export type OIDCExchangeResponse = {
   /**
-   * Opaque bearer, format `fp_oidc_<48 hex>`. Use in `Authorization: Bearer …` on routes allowed by the returned scope profile.
+   * Opaque bearer, format `fp_oidc_<48 hex>`, or `fp_run_<48 hex>` for the `agent` capability. Use in `Authorization: Bearer …` on routes allowed by the returned scope profile, or, for a run token, as its agent key.
    */
   bearer: string;
   /**
@@ -19,7 +19,7 @@ export type OIDCExchangeResponse = {
    */
   token_id: string;
   /**
-   * The fixed scopes granted to this bearer.
+   * The scopes granted to this bearer. For an `agent` run token, the connection's scopes its requests may use.
    */
   scopes?: Array<string>;
 };

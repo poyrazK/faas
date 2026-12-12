@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { backoffSeconds, createEventPublisher, lifecycleConfig, publishEvent, publishesAfter, setLifecycleEvents } from '../events.mjs'
+import { backoffSeconds, createEventPublisher, lifecycleConfig, orgEventsEnabled, publishEvent, publishesAfter, setLifecycleEvents } from '../events.mjs'
 import { limits } from '../config.mjs'
 
 const config = { api: 'https://api.gregale.dev', slug: 'shop-auth', key: 'fp_live_events_only' }
@@ -14,6 +14,7 @@ function fakeOutbox(rows = []) {
   const pool = {
     async query(sql, args = []) {
       if (sql.startsWith('UPDATE gregale_auth.event_settings')) { state.enabled = args[0]; return { rowCount: 1, rows: [] } }
+      if (sql.startsWith('SELECT gregale_auth.set_organization_events')) { state.orgEvents = args[0]; return { rowCount: 1, rows: [{ set_organization_events: 0 }] } }
       if (sql === 'DELETE FROM gregale_auth.event_outbox') { const n = state.rows.length; state.rows = []; return { rowCount: n, rows: [] } }
       if (sql.includes('occurred_at < now()')) {
         const before = state.rows.length
@@ -127,12 +128,35 @@ test('turning lifecycle events off clears the outbox', async () => {
   assert.equal(state.rows.length, 0)
 })
 
+test('organization events follow AUTH_ORG_EVENTS and need lifecycle events', async () => {
+  assert.equal(orgEventsEnabled({}), false)
+  assert.equal(orgEventsEnabled({ AUTH_ORG_EVENTS: '1', AUTH_LIFECYCLE_EVENTS: '1' }), true)
+  assert.throws(() => orgEventsEnabled({ AUTH_ORG_EVENTS: 'yes' }), /Invalid AUTH_ORG_EVENTS/)
+  assert.throws(() => orgEventsEnabled({ AUTH_ORG_EVENTS: '1' }), /requires AUTH_LIFECYCLE_EVENTS/)
+  const { pool, state } = fakeOutbox()
+  await setLifecycleEvents(pool, true, true)
+  assert.equal(state.orgEvents, true)
+  await setLifecycleEvents(pool, false, true)
+  assert.equal(state.orgEvents, false)
+  await setLifecycleEvents(pool, true)
+  assert.equal(state.orgEvents, false)
+})
+
+test('organization events publish the organization without a user', async () => {
+  const { calls, fetchImpl } = fakeAPI()
+  const org = '6f1c1c4e-0a8b-4f39-9a51-2d0f1c3b7e11'
+  assert.equal(await publishEvent(config, row('o1', 'auth.organization.created', { user_id: null, data: { org_id: org, slug: 'acme' } }), fetchImpl), 'delivered')
+  assert.deepEqual(calls[0].body.data, { org_id: org, slug: 'acme' })
+  assert.equal(calls[0].body.type, 'auth.organization.created')
+})
+
 test('publishes only after requests that may change users', () => {
   for (const [method, url, expected] of [
     ['POST', '/auth/v1/signup', true], ['POST', '/auth/v1/token?grant_type=password', true], ['GET', '/auth/v1/callback?code=x', true],
     ['GET', '/auth/v1/verify?token=x', true], ['PUT', '/auth/v1/user', true], ['GET', '/auth/v1/user', false],
     ['GET', '/auth/v1/.well-known/jwks.json', false], ['GET', '/auth/v1/settings', false], ['GET', '/healthz', false],
     ['GET', '/settings/v1', false], ['GET', '/ui/sign-in', false], ['POST', '/admin/v1/users/x/ban', true], ['GET', '/admin/v1/users', false],
+    ['DELETE', '/authz/v1/account', true], ['GET', '/authz/v1/orgs', false],
   ]) {
     assert.equal(publishesAfter({ method, url }), expected, `${method} ${url}`)
   }

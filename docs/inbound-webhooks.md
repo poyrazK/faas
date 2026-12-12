@@ -8,7 +8,8 @@ dead-letter lifecycle. An explicitly bound workflow callback is completed
 directly instead of creating an app invocation.
 
 Use an inbound webhook endpoint to receive Stripe webhooks or any other signed
-webhook. The providers are `stripe` and `generic`. Inbound webhooks are available on
+webhook. The providers are `stripe`, `generic`, `standard_webhooks` (Standard
+Webhooks and Svix), `github` and `shopify`. Inbound webhooks are available on
 the Hobby, Pro, and Scale plans.
 
 ## Generic provider
@@ -33,6 +34,58 @@ A function declares one in code with
 `webhooks: [{ name: "generic", provider: "generic", signingSecretEnv: "GENERIC_WEBHOOK_SECRET" }]`
 (`gregale add function NAME --trigger webhook` writes it); `gregale deploy`
 prints the endpoint URL once.
+
+## Standard Webhooks, GitHub and Shopify
+
+These providers sign deliveries their own way. Gregale checks the signature
+with the endpoint's signing secret, takes the event id and type from the
+delivery, and rejects a bad signature with `400 inbound_webhook_bad_signature`
+naming the signature header that did not verify.
+
+| Provider | Signing secret | Event id (deduplicated) | Event type |
+|---|---|---|---|
+| `standard_webhooks` | The sender's `whsec_...` secret (the base64 of 24 to 64 bytes) | `webhook-id` | The payload's `type`, for example `invoice.paid` |
+| `github` | The webhook's secret | `X-GitHub-Delivery` | `X-GitHub-Event`, plus `.` and the payload's `action` when it has one: `pull_request.opened`, `push` |
+| `shopify` | The app's client secret | `X-Shopify-Webhook-Id` | `X-Shopify-Topic` with `/` as `.`: `orders/create` arrives as `orders.create` |
+
+- **Standard Webhooks** checks `webhook-signature` (`v1,<base64>`; any of
+  several space-separated signatures may match) over `id.timestamp.body`, and
+  refuses a `webhook-timestamp` more than 5 minutes from Gregale's clock. Svix
+  sends the same headers with an `svix-` prefix; both are accepted.
+- **GitHub** checks `X-Hub-Signature-256`. Set the webhook's content type to
+  `application/json`. GitHub's **Redeliver** keeps the
+  `X-GitHub-Delivery`, so redelivering one Gregale already accepted is
+  answered `"duplicate": true`; one Gregale refused is accepted.
+- **Shopify** checks the base64 `X-Shopify-Hmac-Sha256`. A Shopify payload
+  does not name the store it came from, so Gregale passes Shopify's delivery
+  headers to your app under an `X-Gregale-Webhook-` prefix:
+
+  | Shopify sends | Your app receives |
+  |---|---|
+  | `X-Shopify-Shop-Domain` | `X-Gregale-Webhook-Shopify-Shop-Domain` |
+  | `X-Shopify-Topic` | `X-Gregale-Webhook-Shopify-Topic` |
+  | `X-Shopify-API-Version` | `X-Gregale-Webhook-Shopify-Api-Version` |
+  | `X-Shopify-Event-Id` | `X-Gregale-Webhook-Shopify-Event-Id` |
+  | `X-Shopify-Triggered-At` | `X-Gregale-Webhook-Shopify-Triggered-At` |
+
+  Read the store from `X-Gregale-Webhook-Shopify-Shop-Domain`. The signature
+  header is not passed on. Shopify signs only the body, so these values are
+  what the sender put on the delivery, as they are when Shopify calls an app
+  directly. `X-Shopify-Webhook-Id` is the delivery's
+  `X-Gregale-Webhook-Event-Id`.
+
+GitHub and Shopify sign no timestamp, so a captured delivery could be sent
+again. Its event id is already recorded, so Gregale answers it as a duplicate
+and does not deliver it twice. They also sign only the body, not the delivery
+id, so someone who has a signed delivery (for example from GitHub's delivery
+log) can resend it under a new `X-GitHub-Delivery` or `X-Shopify-Webhook-Id`
+and it is delivered again. Gregale does not deduplicate on the body, because
+genuinely separate events can be byte-identical (Shopify's `shop/redact` is the
+same on every uninstall). If a handler must not run twice for the same change,
+make it idempotent on a field of the payload, such as the order id.
+
+The event type is what a stored workflow binding's event type matches, so a
+binding for `pull_request.*` starts a run for every pull request action.
 
 ## Create an endpoint
 
@@ -89,6 +142,8 @@ Gregale adds these headers:
 - `X-Gregale-Webhook-Provider: stripe`
 - `X-Gregale-Webhook-Event-Id: evt_...`
 - `X-Gregale-Webhook-Endpoint-Id: ...`
+- `X-Gregale-Webhook-Event-Type: ...`, the event type as in the table above
+- for Shopify, the `X-Gregale-Webhook-Shopify-*` headers above
 
 The original `Stripe-Signature` is deliberately not forwarded because it may
 have expired during a cold start or retry. `X-Faas-Invocation-Source` is

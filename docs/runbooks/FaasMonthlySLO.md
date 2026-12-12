@@ -54,6 +54,10 @@ shows them in the "API availability (30 d)" row of stat panels.
      samples, so `FaasMonthlyPlatformWakeGateMissed`'s ratio climbs as they
      age out without any platform change. Judge a trend in that period
      from the 1-day ratio, not the 30-day one.
+   - It also leaves out cold boots in the first minute after a snapshot
+     stopped being usable (`reason="snapshot_grace"`, amendment 2). A rise in
+     that reason right after a release is the refresh retiring snapshots; a
+     rise without one points at snapshots the platform keeps losing.
    - A rise in `gateway_platform_wake_excluded_total{reason="startup_oom"}`
      across many apps is a platform signal (for example guest overhead
      grew), not app behaviour.

@@ -14,6 +14,19 @@ Usage is measured in GB-RAM-hours for running app instances. A one-off command (
 
 Free accounts have a zero monthly charge and are subject to the published limits. Paid plans are billed monthly through the account billing portal. Treat the portal as the source of truth for invoices, tax, payment methods, credits, and failed-payment recovery.
 
+## Guides
+
+- [Upgrade or downgrade your plan](billing-change-plan.md)
+- [Cancel or keep your subscription](billing-cancel.md)
+- [What happens when a payment fails](billing-failed-payment.md)
+- [Change the email that gets your invoices](billing-email.md)
+- [Download invoices and update your payment card](billing-invoices.md)
+- [How credit is applied to your bill](billing-credits.md)
+- [Fix apps stopped at the spend cap (402 admission_refused)](spend-cap-reached.md)
+- [Fix apps parked at the egress allowance](egress-allowance-reached.md)
+- [See which app, project or team member drives your bill](billing-costs-by-team.md)
+- [Export invoices in FOCUS format for FinOps tools](billing-focus-export.md)
+
 ## Changing plan
 
 `gregale billing plan PLAN` (or `PATCH /v1/account/plan`, or Change plan on the dashboard billing page) changes plan. Your first paid plan starts with a hosted checkout. Prices are before tax: the billing provider adds any sales tax or VAT that applies where you live. The billing portal shows invoices and payment methods but does not switch plans.
@@ -451,6 +464,27 @@ budgets can notify and stop previews. Alerts go to the organization's billing
 contact; notification channels stay with account budgets. Strict budgets are
 not available to organizations, and an organization that does not own its
 resources cannot have budgets: its usage is billed to its members.
+
+#### Usage by project and by member
+
+`--by` groups the month's attributed usage instead of listing it per app:
+
+```bash
+gregale billing costs --org acme --by project    # every member
+gregale billing costs --org acme --by creator    # owner, admin, billing
+gregale billing costs --org acme --by deployer   # owner, admin, billing
+```
+
+`project` puts each app's usage under its project, or "No project". `creator`
+puts it under the member who created the app. `deployer` puts it under the
+member who deployed the release that ran; a deploy with no member (GitHub,
+API key automation) is grouped by how it was deployed, and usage with no
+deployment (caches, previews, sandboxes) is "No deployment". Jobs billed on
+their own and the account's object storage are separate lines. The groups add up to the known usage; plan fees and
+seats are not included. The API takes the same `by` query parameter on
+`GET /v1/billing/costs` and `GET /v1/orgs/{slug}/billing/costs` and returns a
+`breakdown` with one group per row. The dashboard shows the same report at
+`/dashboard/orgs/{slug}/usage`.
 
 ### Budget alerts on Slack, PagerDuty and email channels
 

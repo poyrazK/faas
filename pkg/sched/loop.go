@@ -152,9 +152,13 @@ type Loop struct {
 	// runs on one work-pool slot, so it needs no lock.
 	eventRoutingHealthAt time.Time
 	// eventRoutingPaused remembers the events kill switch state for its log.
-	eventRoutingPaused    bool
-	now                   func() time.Time
-	flowCounts            FlowCounter
+	eventRoutingPaused bool
+	now                func() time.Time
+	flowCounts         FlowCounter
+	// inboundFlowsOnly, when it reports true, makes G7 count only the open
+	// flows a peer opened toward an instance (runtime config
+	// idle_inbound_flows_only_enabled). Nil keeps every open flow.
+	inboundFlowsOnly      func() bool
 	flowReaderUnavailable sync.Once
 	ops                   *wire.OpsMetrics // issue #171 shared registry; nil safe
 	// ownedApps is the previous reaper tick's owned app set, for
@@ -723,6 +727,30 @@ func (l *Loop) WithFlowCounter(fc FlowCounter) *Loop {
 		l.flowCounts = fc
 	}
 	return l
+}
+
+// WithInboundFlowsOnly wires the switch that makes G7 count only inbound
+// flows (ADR-20261107122928 amendment 10). Nil leaves every open flow
+// counted.
+func (l *Loop) WithInboundFlowsOnly(enabled func() bool) *Loop {
+	l.inboundFlowsOnly = enabled
+	return l
+}
+
+// openFlows is the G7 open flow count for instance. With the inbound-only
+// switch on it is the count of flows a peer opened toward the instance, so
+// connections the guest holds open itself (an agent dialing home, an idle
+// database pool) no longer keep it out of idle parking. Where the node does
+// not split flows by direction it is the total, as with the switch off.
+func (l *Loop) openFlows(ctx context.Context, instance string) (int64, error) {
+	if l.inboundFlowsOnly != nil && l.inboundFlowsOnly() {
+		if counter, ok := l.flowCounts.(flowcount.InboundCounter); ok {
+			if inbound, err := counter.OpenInbound(ctx, instance); err == nil {
+				return inbound, nil
+			}
+		}
+	}
+	return l.flowCounts.Open(ctx, instance)
 }
 
 // WithOpsMetrics attaches the per-daemon Prometheus bundle to the
@@ -2947,6 +2975,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 	}
 	liveByApp := l.reaperLiveInstances(ctx, store, apps)
 	probeWakes := l.recentPlatformProbeWakes(ctx, now)
+	managedCaches := l.reaperManagedCaches(ctx, store, apps)
 	for _, a := range apps {
 		plan := api.Plan("")
 		ladderHold := false
@@ -2991,7 +3020,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 			var flowSummaries []flowcount.FlowSummary
 			flowSummaryDegraded := false
 			if l.flowCounts != nil {
-				if v, err := l.flowCounts.Open(ctx, ins.ID); err == nil {
+				if v, err := l.openFlows(ctx, ins.ID); err == nil {
 					open = v
 				} else {
 					flowCountDegraded = true
@@ -3021,6 +3050,7 @@ func (l *Loop) runReaper(ctx context.Context) {
 				Started:         ins.StartedAt,
 				ProbeWakeDoneAt: probeWakes[ins.ID],
 				IdleTimeoutS:    a.IdleTimeoutS,
+				ManagedCache:    managedCaches[a.ID],
 				AppType:         string(a.Type),
 				NodeID:          ins.NodeID,
 				// Filled with the pinned environment policy below.
@@ -3297,6 +3327,11 @@ var supersededDrainPoll = time.Second
 // again every supersededDrainPoll until deadline, then drained as before.
 // The wait is re-scheduled rather than slept so it holds no work slot; a
 // dropped re-submission is repaired by drainSupersededReaperRows.
+//
+// A managed cache is the exception (ADR-20261116192126 amendment 9): its
+// replaced VM gets no grace and is stopped, not parked, because its writes
+// are paused and the new VM already holds the data, so every read it still
+// answers is stale (parkIdleSupersededInstances, drainDeploymentInstances).
 func (l *Loop) drainSupersededDeployment(ctx context.Context, deploymentID string, deadline time.Time) {
 	if busy := l.parkIdleSupersededInstances(ctx, deploymentID); busy > 0 && l.now().Before(deadline) && ctx.Err() == nil {
 		time.AfterFunc(supersededDrainPoll, func() {
@@ -3320,7 +3355,9 @@ func (l *Loop) drainSupersededDeployment(ctx context.Context, deploymentID strin
 func (l *Loop) parkIdleSupersededInstances(ctx context.Context, deploymentID string) int {
 	e := l.engine
 	dep, err := e.store.DeploymentByID(ctx, deploymentID)
-	if err != nil {
+	if err != nil || runsManagedValkey(dep) {
+		// A managed cache waits for nothing: drainDeploymentInstances stops
+		// its replaced VM at once (ADR-20261116192126 amendment 9).
 		return 0
 	}
 	app, err := e.store.AppByID(ctx, dep.AppID)
@@ -3384,7 +3421,7 @@ func (l *Loop) freshGuestActivity(instance string) func(context.Context) (GuestA
 			}
 		}
 		if l.flowCounts != nil {
-			if open, err := l.flowCounts.Open(ctx, instance); err == nil {
+			if open, err := l.openFlows(ctx, instance); err == nil {
 				guest.OpenConns, ok = open, true
 			}
 		}
@@ -4404,6 +4441,9 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		dispatch["invocation_replayed_from"] = inv.ReplayedFromInvocationID
 		dispatch["invocation_replay_root"] = inv.ReplayRootInvocationID
 	}
+	if state.IsCronReplay(inv) {
+		dispatch["cron_id"] = *inv.CronID
+	}
 	if inv.Source == state.InvocationExclusiveOperation {
 		if inv.ExclusiveClaim == nil {
 			return inv, 0, errors.New("sched: exclusive operation dispatch has no ownership claim")
@@ -4514,6 +4554,13 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		responseLimit = api.MaxExclusiveGatewayResponseBytes
 	}
 	if err := httpjson.Decode(resp.Body, responseLimit, &out); err != nil {
+		if errors.Is(err, httpjson.ErrResponseTooLarge) {
+			// The gateway answered 200: the handler ran to completion and
+			// only its result is too large to keep. Running it again would
+			// repeat its side effects and hit the same bound (gateways that
+			// predate the result cap, 2026-11-29 async review).
+			return inv, 0, fmt.Errorf("%w: sched: invocation response: %w", ErrPermanentInvoke, err)
+		}
 		return inv, 0, fmt.Errorf("sched: invocation response: %w", err)
 	}
 	if out.State != "" {
@@ -4721,6 +4768,13 @@ func (l *Loop) runScheduledJobsTick(ctx context.Context) {
 				l.log.Warn("schedd: read managed Job schedule binding failed", "job_id", job.ID, "err", bindingErr)
 				continue
 			}
+		}
+		prefixOccurrence := firstDue
+		if job.SchedulePolicy != nil {
+			prefixOccurrence = scheduledFor
+		}
+		if l.scheduleJobPrefixRun(ctx, store, job, cursor, now, prefixOccurrence) {
+			continue
 		}
 		var run state.JobRun
 		var created bool

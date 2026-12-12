@@ -33,17 +33,8 @@ type execBody struct {
 	ReseedOnFork bool `json:"reseed_on_fork,omitempty"`
 }
 
-// ExecResponse answers a foreground command.
-type ExecResponse struct {
-	Stdout          string  `json:"stdout"`
-	Stderr          string  `json:"stderr"`
-	ExitCode        int     `json:"exit_code"`
-	Signal          int     `json:"signal,omitempty"`
-	TimedOut        bool    `json:"timed_out,omitempty"`
-	Killed          bool    `json:"killed,omitempty"`
-	OutputTruncated bool    `json:"output_truncated,omitempty"`
-	WallTimeSeconds float64 `json:"wall_time_s"`
-}
+// ExecResponse is the JSON result of a foreground sandbox command.
+type ExecResponse = api.SandboxForegroundExecResult
 
 func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 	c, ok := h.claims(w, r)
@@ -275,11 +266,20 @@ func (h *Handler) fileRead(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: r.URL.Query().Get("path")}
+	h.streamFile(w, r, c, r.URL.Query().Get("path"), "")
+}
+
+// streamFile streams one file's contents; disposition, when set, is the
+// answer's Content-Disposition.
+func (h *Handler) streamFile(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, path, disposition string) {
+	req := sandboxproto.Request{Op: sandboxproto.OpFileRead, Path: path}
 	started := false
 	_, prob := h.call(r.Context(), c, req, nil, func(_ uint32, chunk []byte) error {
 		if !started {
 			w.Header().Set("Content-Type", "application/octet-stream")
+			if disposition != "" {
+				w.Header().Set("Content-Disposition", disposition)
+			}
 			w.WriteHeader(http.StatusOK)
 			started = true
 		}
@@ -293,6 +293,9 @@ func (h *Handler) fileRead(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	case !started:
 		w.Header().Set("Content-Type", "application/octet-stream")
+		if disposition != "" {
+			w.Header().Set("Content-Disposition", disposition)
+		}
 		w.WriteHeader(http.StatusOK)
 	}
 }

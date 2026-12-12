@@ -187,6 +187,11 @@ func orgActivitySummary(row state.OrgActivity) string {
 		return fmt.Sprintf("%s deployed %s", row.ActorLabel, row.ResourceLabel)
 	case "deploy.failed":
 		return fmt.Sprintf("Deployment of %s failed (requested by %s)", row.ResourceLabel, row.ActorLabel)
+	case "deploy.rejected":
+		if reason := orgActivityDataString(row, "reason"); reason != "" {
+			return fmt.Sprintf("%s was not deployed from %s: %s", row.ResourceLabel, row.ActorLabel, reason)
+		}
+		return fmt.Sprintf("%s was not deployed from %s", row.ResourceLabel, row.ActorLabel)
 	case "deploy.cancelled":
 		return fmt.Sprintf("%s cancelled deployment %s", row.ActorLabel, row.ResourceLabel)
 	case "env.set":
@@ -225,6 +230,8 @@ func orgActivitySummary(row state.OrgActivity) string {
 		return summary
 	case "org.ownership_transferred":
 		return fmt.Sprintf("%s transferred ownership to %s", row.ActorLabel, row.ResourceLabel)
+	case "org.owner.added":
+		return fmt.Sprintf("%s made %s an owner", row.ActorLabel, row.ResourceLabel)
 	case "deploy.rolled_back":
 		return fmt.Sprintf("%s rolled back %s", row.ActorLabel, row.ResourceLabel)
 	case "deploy.rollback_failed":

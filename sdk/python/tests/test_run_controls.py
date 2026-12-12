@@ -4,12 +4,12 @@ import json
 import httpx
 import pytest
 
-from faas_sdk.preview.client import AuthenticatedClient
-from faas_sdk.preview.api.runs import list_run_history, set_run_budget, delete_run_attribution_binding
-from faas_sdk.preview.models.run_budget_limits import RunBudgetLimits
-from faas_sdk.preview.models.run_budget_policy import RunBudgetPolicy
-from faas_sdk.preview.models.run_history_response import RunHistoryResponse
-from faas_sdk.preview.models.set_run_budget_request import SetRunBudgetRequest
+from gregale.preview.client import AuthenticatedClient
+from gregale.preview.api.runs import list_run_history, set_run_budget, delete_run_attribution_binding
+from gregale.preview.models.run_budget_limits import RunBudgetLimits
+from gregale.preview.models.run_budget_policy import RunBudgetPolicy
+from gregale.preview.models.run_history_response import RunHistoryResponse
+from gregale.preview.models.set_run_budget_request import SetRunBudgetRequest
 
 
 def policy_response():

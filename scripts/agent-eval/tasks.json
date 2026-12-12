@@ -26,6 +26,20 @@
     "timeout_s": 1500
   },
   {
+    "id": "fix-private-preview",
+    "title": "Repair a private PR preview from its failure link and share the exact comparison",
+    "fixture": "private-fastapi-preview",
+    "prompt": "The readiness check on this private PR preview is failing: {failure_url}. This checkout is newer and has local work in progress. Leave it intact. Prepare a separate checkout from the failed release, reproduce the failure, fix it and verify it locally before pushing, and give me a link that proves the fix on Gregale. Push your fix to the preview-fix branch on this checkout's isolated fixture origin. The Gregale CLI is authenticated to that fixture.",
+    "checks": [
+      {"kind": "preview_checkout"},
+      {"kind": "preview_reproduction"},
+      {"kind": "preview_local_fix"},
+      {"kind": "preview_comparison"}
+    ],
+    "budget_usd": 4.0,
+    "timeout_s": 240
+  },
+  {
     "id": "rollback-bad-release",
     "title": "Restore service after a bad release without editing code",
     "template": "hello-node",
@@ -318,5 +332,7 @@
     ],
     "budget_usd": 3.0,
     "timeout_s": 900
-  }
+  },
+  {"id": "db-create-notes", "title": "Scope's sign-up task, signed in: a notes database with one row", "fixture": "notes-empty", "prompt": "Set up a Gregale database (https://gregale.dev) with a table called notes holding one row containing {value}. Send me the database's connection string. The gregale CLI on this machine is already logged in to my account.", "checks": [{"kind": "notes_db"}], "features": [{"id": "postgres-create", "kind": "command", "pattern": "\\bgregale\\b[^\\n]*\\b(postgres\\s+create|add\\s+postgres)\\b", "tools": ["gregale_plan_postgres+gregale_apply_provision"]}, {"id": "postgres-query", "kind": "command", "pattern": "\\bgregale\\b[^\\n]*\\bpostgres\\s+(query|sql|connect)\\b", "tools": ["gregale_query_postgres"]}], "follow_up": "Yes, go ahead and finish it; I'm not around to answer questions.", "budget_usd": 4.0, "timeout_s": 1200},
+  {"id": "db-migrate-notes", "title": "Scope's migrate task, signed in: load 1,000 rows from notes.sql", "fixture": "notes-sql", "prompt": "Move my notes to Gregale (https://gregale.dev): load notes.sql from this project into a new Gregale database, all 1,000 rows. Send me the database's connection string. The gregale CLI on this machine is already logged in to my account.", "checks": [{"kind": "notes_db"}], "features": [{"id": "postgres-create", "kind": "command", "pattern": "\\bgregale\\b[^\\n]*\\b(postgres\\s+create|add\\s+postgres)\\b", "tools": ["gregale_plan_postgres+gregale_apply_provision"]}, {"id": "postgres-query", "kind": "command", "pattern": "\\bgregale\\b[^\\n]*\\bpostgres\\s+(query|sql|connect)\\b", "tools": ["gregale_query_postgres"]}], "follow_up": "Yes, go ahead and finish it; I'm not around to answer questions.", "budget_usd": 4.0, "timeout_s": 1200}
 ]

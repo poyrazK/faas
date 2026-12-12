@@ -367,7 +367,7 @@ func treeChoices(path string) (cliCommand, string, bool) {
 			continue
 		}
 		// The offline view: an error path never waits on the API (H14-89).
-		discovery := cliTreeDiscoveryOf(offlineCapabilityView().discoverableCommands(visibleCliCommands()))
+		discovery := cliTreeDiscoveryOf(offlineDiscoverableCliCommands())
 		tree, ok := discovery.treeCommand(noun)
 		if !ok {
 			return cliCommand{}, "", false

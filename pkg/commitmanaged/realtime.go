@@ -18,6 +18,8 @@ type realtimePublisher interface {
 	PublishManagedRealtimeCommit(context.Context, state.ManagedRealtimeCommit) (state.ManagedRealtimeChannelMessage, error)
 }
 
+var errRealtimePollingUpgrade = errors.New("commit: Realtime outbox polling indexes need an upgrade")
+
 // tickRealtime shares the qualified source's credential and binding, but never
 // converts a realtime publication into an application invocation.
 func (m *Manager) tickRealtime(ctx context.Context, pool *pgxpool.Pool, src state.CommitRelaySource) (int, *commit.Backlog, error) {
@@ -87,16 +89,37 @@ func (m *Manager) tickRealtime(ctx context.Context, pool *pgxpool.Pool, src stat
 			count += int(tag.RowsAffected())
 		}
 	}
-	// Published rows remain inspectable for the same bounded retention as commit
-	// events. Platform identity receipts survive customer-side cleanup.
+	// Keep cleaning legacy outboxes within a short budget. The explicit
+	// status tells operators when bounded inspection requires an upgrade.
+	var inspectionIndexed, retentionIndexed bool
+	if err := pool.QueryRow(ctx, `SELECT
+ count(*) FILTER(WHERE c.relname IN ('gregale_realtime_outbox_pending_age','gregale_realtime_outbox_blocked_age',
+                                    'gregale_realtime_outbox_inspector'))=3,
+ count(*) FILTER(WHERE c.relname='gregale_realtime_outbox_retention')=1
+ FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid
+ WHERE i.indrelid='public.gregale_realtime_outbox'::regclass AND i.indisvalid`).
+		Scan(&inspectionIndexed, &retentionIndexed); err != nil {
+		return count, nil, errors.Join(append(failures, err)...)
+	}
 	retention := m.AcceptedRetention
 	if retention == 0 {
 		retention = 7 * 24 * time.Hour
 	}
-	_, err = pool.Exec(ctx, `DELETE FROM public.gregale_realtime_outbox WHERE event_id IN (SELECT event_id FROM public.gregale_realtime_outbox WHERE published_at<$1 ORDER BY published_at,event_id LIMIT 32)`, time.Now().UTC().Add(-retention))
-	failures = append(failures, err)
-	backlog := &commit.Backlog{}
-	err = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE blocked_code IS NULL),count(*) FILTER (WHERE blocked_code IS NOT NULL),min(created_at) FROM public.gregale_realtime_outbox WHERE published_at IS NULL`).Scan(&backlog.Pending, &backlog.Blocked, &backlog.OldestPending)
+	cleanupCtx, cancel := context.WithTimeout(ctx, relayCleanupBudget)
+	_, cleanupErr := pool.Exec(cleanupCtx, `DELETE FROM public.gregale_realtime_outbox WHERE event_id IN (SELECT event_id FROM public.gregale_realtime_outbox WHERE published_at IS NOT NULL AND published_at<$1 AND EXISTS(SELECT 1 FROM public.gregale_commit_binding WHERE singleton AND source_id=$2::uuid)
+ ORDER BY published_at,event_id FOR UPDATE SKIP LOCKED LIMIT 32)`, time.Now().UTC().Add(-retention), src.ID)
+	cancel()
+	if retentionIndexed || !errors.Is(cleanupErr, context.DeadlineExceeded) || ctx.Err() != nil {
+		failures = append(failures, cleanupErr)
+	}
+	if !inspectionIndexed || !retentionIndexed {
+		failures = append(failures, errRealtimePollingUpgrade)
+	}
+	if !inspectionIndexed {
+		return count, &commit.Backlog{PendingTruncated: true, BlockedTruncated: true}, errors.Join(failures...)
+	}
+
+	backlog, err := commit.ObserveRealtimeBacklog(ctx, pool)
 	if err != nil {
 		return count, nil, errors.Join(append(failures, err)...)
 	}
@@ -109,7 +132,7 @@ func (m *Manager) tickRealtime(ctx context.Context, pool *pgxpool.Pool, src stat
 		}
 		failures = append(failures, observeErr)
 	}
-	return count, backlog, errors.Join(failures...)
+	return count, &backlog, errors.Join(failures...)
 }
 
 func observeRealtimeOutbox(ctx context.Context, pool *pgxpool.Pool) ([]state.RealtimeOutboxObservation, error) {

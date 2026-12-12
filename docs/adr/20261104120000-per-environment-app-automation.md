@@ -618,3 +618,111 @@ and what a clone does with rules that point at production's own objects.
   start, and stops working there when production revokes it.
 - The next release drops `stored_workflows_pkey`, moves the side tables to
   the per-environment identity, and lets a clone copy workflows disabled.
+
+
+## Amendment 2026-11-29: stored workflows contract, name reuse and clone copies
+
+Status: accepted.
+
+### Problem
+
+The 2026-11-28 release readied stored-workflow writers for a stage that
+reuses a production name but kept `stored_workflows_pkey (app_id, name)`,
+the side tables' keys onto it, and name-keyed readers. A stage therefore
+could not take production's names, and a full clone could not copy
+workflows without renaming them.
+
+### Decision
+
+- **Identity.** A stored workflow is identified by (app, name,
+  environment). `environment_key` (the environment id, or the zero UUID for
+  production; trigger-maintained, so N-1 writers fill it too) joins
+  `stored_workflows` and `stored_workflow_revisions`, and the four live
+  tables (suites, verifications, baseline promotions and retirements) carry
+  it at its production default. Migrations, each re-runnable:
+  `…100` adds and backfills the column, `…200` builds
+  `(app_id, name, environment_key[, version])` unique indexes concurrently,
+  `…300` moves the live tables' keys onto them (add `NOT VALID`, validate,
+  drop the old key), and `…400` (contract) makes them the primary keys.
+  Every writer since the 2026-11-28 release targets the per-environment
+  name index and names its revision's environment, so N-1 runs beside it.
+- **Readers.** Production's readers (live verification and suites,
+  publish checks, test reports, event recovery) filter
+  `environment_id IS NULL`. A revision needs no filter: versions come from
+  one global sequence, and apid checks the revision's environment.
+  `StoredWorkflowEnvironments` lists every environment holding a name.
+- **Side effects stay in their environment.** Publishing, disabling or
+  deleting a production workflow clears production's schedule cursor,
+  re-arms tenant schedules and clears live data; a stage's clears only the
+  stage's cursor (`DeleteStageWorkflowScheduleCursor` is keyed by
+  environment and name).
+- **Name reuse waits for a runtime key.** N-1 readers that pick a workflow
+  by name alone would see either row once two environments share a name,
+  so creating a workflow under a name another environment holds waits for
+  `stage_workflow_name_reuse_enabled` (apid, global, default off), turned
+  on once every apid and schedd runs this release. A read through the
+  wrong environment stays 404; a write is 409 while the key is off.
+- **Runs stay in their environment.** `workflow_runs` has no environment
+  column; a run's environment is its pinned deployment's scope (none,
+  `default` or `production` is production). Schedule overlap,
+  `max_concurrent_runs` at dispatch, queue health and run diagnostics
+  count only runs of the same environment, and a workflow's health reads
+  production's runs, so a stage running a reused name never holds or skips
+  production's runs. Failure policies and their pauses stay production's.
+- **Quota.** `WorkflowMaxPerApp` counts each environment's workflow on its
+  own, so a reused name counts once per environment.
+- **Clone copies.** While the key is on, a full clone captures the source
+  environment's stored workflows and copies them into the stage disabled
+  under the same names: draft and published definition, and for a
+  published one a stage revision attributed to the clone's account. Test
+  suites, reports, live verification, failure history and publish receipts
+  stay with the source; a stage's workflow cannot be tested yet. The
+  capture reads the key under a share lock and records the decision in the
+  snapshot; the source-change and configuration-fence re-captures reuse
+  that decision, so turning the key on or off never fails a clone in
+  flight. Copies count against `WorkflowMaxPerApp` under each app's
+  workflow admission lock, at admission (the plan-limit problem `plan_workflows_quota`
+  with limit and observed values) and again when the clone is built. A
+  source with workflows on a project app outside the captured workloads is
+  refused (`source.stored_workflows`, `workload_not_deployed`), and
+  publication
+  proves that the stage holds exactly the captured workflows, each
+  disabled.
+
+### Consequences
+
+- Rolling back past `…400` fails while a stage holds a reused name; delete
+  or rename the stage's workflow first.
+- A cloned stage has production's workflows ready to enable; owners turn
+  on the manual and schedule ones they want to run there.
+
+## Amendment 2026-12-09: clone inventory for stored workflows and GitHub deploy settings
+
+Status: accepted.
+
+A read-only run of the clone inventory over production found the 2026-11-29
+copies unreachable: the clone schema registry still declared no capabilities
+for `stored_workflows` and `stored_workflow_revisions`, so admission refused
+every source holding a workflow (`clone_strategy_unavailable`). One other
+project was refused for `github_deploy_policies`, which had no strategy.
+
+- `stored_workflows` and `stored_workflow_revisions` declare capture and
+  materialize: the clone copies the workflows as the 2026-11-29 amendment
+  describes. Revisions are not carried over: the stage gets one new revision
+  for each published definition, attributed to the clone's account, and the
+  source's revision history and check evidence stay with the source. While
+  `stage_workflow_name_reuse_enabled` is off the capture records none, so the
+  stage starts without workflows.
+- `stored_workflow_failure_policies` and `stored_workflow_publish_policies`
+  are `production_only`: the clone writes no rows for them. They are keyed
+  by app (and name), not environment, so they are the app's one policy and
+  govern production's workflow. Failure pauses already read production's
+  runs only. Publish checks run only against production's draft, so a stage
+  could never earn the receipt a `scenarios` or `coverage` policy demands; a
+  stage's publish is therefore exempt from the publish policy, consistent
+  with a stage's workflow not being testable yet.
+- The project's GitHub deploy settings (`github_deploy_policies`,
+  `github_deploy_branches`) are `production_only`: they decide which pushes
+  deploy where, which a stage copy must not duplicate.
+- Workflow webhook bindings and recovery policies keep no strategy; a source
+  using them is still refused.

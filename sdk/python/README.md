@@ -2,15 +2,16 @@
 
 The Python client and runtime helpers for [Gregale](https://gregale.dev):
 the Gregale API, workflows, realtime, operations and feature flags. The
-distribution is `gregale-sdk`; import it as `faas_sdk`.
+distribution is `gregale-sdk`; import it as `gregale`.
 
 ## Install
 
-`gregale-sdk` is not on PyPI yet. Install a pinned commit of this repository:
-
 ```sh
-pip install 'gregale-sdk @ git+https://github.com/gregale-dev/gregale-python@<commit>'
+pip install gregale-sdk
 ```
+
+Code that imports the earlier name `faas_sdk` keeps working through a
+deprecated alias of `gregale`.
 
 Do not run `pip install faas_sdk` or `pip install faas-sdk`: that PyPI name
 belongs to an unrelated company's package. See
@@ -18,16 +19,16 @@ belongs to an unrelated company's package. See
 
 ## Default and preview packages
 
-`faas_sdk` covers generally available and beta capabilities: the client
-generated from `sdk/openapi.yaml` under `faas_sdk.api` and `faas_sdk.models`
+`gregale` covers generally available and beta capabilities: the client
+generated from `sdk/openapi.yaml` under `gregale.api` and `gregale.models`
 and the helpers for those capabilities (ADR-20261023115741). Preview and
 internal capabilities (realtime, operations, events, durable entities,
 queues, object storage, managed Postgres, disposable runs, issues, commit,
-data repair, AI gateway, flags and more) are in `faas_sdk.preview`: the
-complete generated client under `faas_sdk.preview.api` and
-`faas_sdk.preview.models`, and their helpers such as
-`faas_sdk.preview.operations_runtime`. `faas_sdk.preview` re-exports
-`faas_sdk`, and its `FaaSClient` adds the disposable Runs helpers. apid serves
+data repair, AI gateway, flags and more) are in `gregale.preview`: the
+complete generated client under `gregale.preview.api` and
+`gregale.preview.models`, and their helpers such as
+`gregale.preview.operations_runtime`. `gregale.preview` re-exports
+`gregale`, and its `FaaSClient` adds the disposable Runs helpers. apid serves
 a preview capability only to the accounts it is released to; elsewhere its
 calls answer `404 no such API route`.
 
@@ -39,9 +40,9 @@ through `GREGALE_TOKEN`, never a literal in source:
 ```python
 import os
 
-from faas_sdk import FaaSClient
-from faas_sdk.api.account import get_account
-from faas_sdk.models.account_response import AccountResponse
+from gregale import FaaSClient
+from gregale.api.account import get_account
+from gregale.models.account_response import AccountResponse
 
 client = FaaSClient(
     base_url=os.environ.get("GREGALE_API_URL", "https://api.gregale.dev"),
@@ -79,8 +80,8 @@ detailed result type is preserved. Public and preview clients support this API:
 import asyncio
 import os
 
-from faas_sdk import FaaSClient, FaaSClientOptions, RequestOptions, RetryPolicy
-from faas_sdk.api.deployments import get_build
+from gregale import FaaSClient, FaaSClientOptions, RequestOptions, RetryPolicy
+from gregale.api.deployments import get_build
 
 async def read_build(build_id: str):
     client = FaaSClient(
@@ -161,13 +162,13 @@ write was rolled back: retain idempotency identity and reconcile uncertain write
 | Builds | `aiter_builds(app=..., status=..., ...)` | `aiter_build_pages(app=..., status=..., ...)` |
 
 Rows are generated `DeploymentResponse` or `BuildResponse` objects. These helpers
-are also inherited by `faas_sdk.preview.FaaSClient` and return the same public
+are also inherited by `gregale.preview.FaaSClient` and return the same public
 collection models. Build status filters accept `queued`, `running`, `succeeded`,
 or `failed`. Constructing an iterator performs no HTTP; it fetches only when the
 next item/page is needed and buffers at most one page.
 
 ```python
-from faas_sdk import FaaSClient, PaginationOptions
+from gregale import FaaSClient, PaginationOptions
 
 async def inspect_builds(token: str) -> list[str]:
     client = FaaSClient(base_url="https://faas.example.com", token=token)
@@ -228,8 +229,8 @@ observe an existing resource. Results are generated `BuildResponse` and
 these helpers with the same public models. Existing generated calls are unchanged.
 
 ```python
-from faas_sdk import BuildWaitOptions, DeploymentWaitOptions, WaiterError, WaiterProgress
-from faas_sdk.models.build_response import BuildResponse
+from gregale import BuildWaitOptions, DeploymentWaitOptions, WaiterError, WaiterProgress
+from gregale.models.build_response import BuildResponse
 
 # client is your existing FaaSClient; build_id and deployment_id identify
 # work already submitted. The waiter only issues status GET requests.
@@ -309,11 +310,11 @@ Create a version-1 JSON contract naming an existing Jobs template and its input
 and output schemas; generate typed Python or TypeScript clients:
 
 ```sh
-python -m faas_sdk.job_types job.json python job_generated.py
+python -m gregale.job_types job.json python job_generated.py
 ```
 
 ```python
-from faas_sdk import FaaSClient, JobInput, JobCheckpoint, JobSubmitOptions, JobRunOptions
+from gregale import FaaSClient, JobInput, JobCheckpoint, JobSubmitOptions, JobRunOptions
 from job_generated import contract
 
 job = client.define_job(contract)
@@ -382,7 +383,7 @@ and identities. Numeric enum values are restricted to safe integers.
 ## Verify exact project deployments
 
 ```python
-from faas_sdk import (
+from gregale import (
     ProjectVerificationOptions, ProjectVerificationTarget,
     VerificationCheck, VerificationCheckResult, project_verification_target,
 )
@@ -442,7 +443,7 @@ organization and source-ref methods remain available separately.
 import json
 import os
 from pathlib import Path
-from faas_sdk import (
+from gregale import (
     FaaSClient, ProjectPreviewOptions, ProjectApplyOptions, ReviewedProjectPlan,
 )
 
@@ -513,7 +514,7 @@ Public and preview clients share the same inspection and workflow types.
 ```python
 import json
 from pathlib import Path
-from faas_sdk import (
+from gregale import (
     FaaSClient, ProjectInspectionOptions, ProjectPlan,
     SourceDeploymentOptions, inspect_project,
 )
@@ -580,11 +581,11 @@ new deployment.
 
 ```python
 from pathlib import Path
-from faas_sdk import (
+from gregale import (
     SourceDeploymentOptions, SourceDeploymentPreparationOptions,
     SourceDeploymentWaitOptions,
 )
-from faas_sdk.models.upload_deploy_options import UploadDeployOptions
+from gregale.models.upload_deploy_options import UploadDeployOptions
 
 artifacts = Path('../.gregale-artifacts').resolve()
 artifacts.mkdir(exist_ok=True)
@@ -650,11 +651,11 @@ destination must be outside the context, with an existing parent directory.
 
 ```python
 from pathlib import Path
-from faas_sdk import (
+from gregale import (
     SourcePreparationOptions, SourceUploadOptions,
     prepare_source, save_source_upload_checkpoint,
 )
-from faas_sdk.models.upload_deploy_options import UploadDeployOptions
+from gregale.models.upload_deploy_options import UploadDeployOptions
 
 artifacts = Path("../.gregale-artifacts").resolve()
 artifacts.mkdir(exist_ok=True)
@@ -717,12 +718,12 @@ on public and preview clients. Existing generated calls remain available; Python
 now also generates `api.uploads.append_upload` for binary chunk requests.
 
 ```python
-from faas_sdk import (
+from gregale import (
     FaaSClient, SourceUploadCheckpoint, SourceUploadOptions, DeploymentWaitOptions,
     load_source_upload_checkpoint, save_source_upload_checkpoint,
 )
 
-from faas_sdk.models.release_timeline import ReleaseTimeline
+from gregale.models.release_timeline import ReleaseTimeline
 
 async def deploy_archive(client: FaaSClient) -> ReleaseTimeline:
     journal = "source-upload.json"
@@ -806,8 +807,8 @@ delivery mode, decoded payload, and binary flag:
 ```python
 import base64
 
-from faas_sdk.preview.api.realtime.publish_managed_realtime_channel import sync_detailed
-from faas_sdk.models import ManagedRealtimeMessageRequest
+from gregale.preview.api.realtime.publish_managed_realtime_channel import sync_detailed
+from gregale.models import ManagedRealtimeMessageRequest
 
 payload = b'{"job_id":"job-42","progress":100}'
 response = sync_detailed(
@@ -875,7 +876,7 @@ Things to know:
 
 1. All path/query params, and bodies become method arguments.
 1. If your endpoint had any tags on it, the first tag will be used as a module name for the function (my_tag above)
-1. Any endpoint which did not have a tag will be in `faas_sdk.api.default`
+1. Any endpoint which did not have a tag will be in `gregale.api.default`
 
 ## Batched trigger delivery
 
@@ -885,7 +886,7 @@ record in delivery order and returns the response body; a record whose handler
 raises is retried, the rest are complete:
 
 ```python
-from faas_sdk.preview.trigger_batch import handle_trigger_batch, is_trigger_batch
+from gregale.preview.trigger_batch import handle_trigger_batch, is_trigger_batch
 
 def handler(request):
     # record.is_json, record.data, record.payload, record.text(), record.metadata
@@ -937,7 +938,7 @@ path and query bytes:
 
 ```python
 from fastapi import HTTPException, Request, Response
-from faas_sdk.preview import CustomerOperationPublicationError
+from gregale.preview import CustomerOperationPublicationError
 
 
 async def fulfill_order(request: Request, connection, operations):
@@ -986,7 +987,7 @@ Generate typed workflow names and transition helpers directly from your manifest
 Import the generated helper into the async transaction callback, pass the state
 from the locked business row and its required milestone payloads, and let it
 queue the facts and transition. Add `--check` in CI to reject stale bindings.
-See the [binding guide](../../docs/operations.md#generate-application-workflow-bindings).
+See the [binding guide](../../docs/ops/operations-operator-notes.md#generate-application-workflow-bindings).
 
 ## Login-target observation
 
@@ -997,7 +998,7 @@ lookup for both existing and unknown accounts:
 
 ```python
 import os
-from faas_sdk import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
+from gregale import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
 
 
 def failed_login_headers(normalized_identifier: str) -> dict[str, str]:
@@ -1027,7 +1028,7 @@ routing context on each outbound request and redirect hop:
 import httpx
 import os
 from fastapi import Response
-from faas_sdk.preview import DevBridgeMiddleware, AsyncDevBridgeTransport
+from gregale.preview import DevBridgeMiddleware, AsyncDevBridgeTransport
 
 app.add_middleware(DevBridgeMiddleware)
 service_client = httpx.AsyncClient(transport=AsyncDevBridgeTransport())
@@ -1052,7 +1053,7 @@ See [the Dev Bridge guide](../../docs/dev-bridge.md) for local execution.
 
 Install `gregale-sdk[auth]` as [Install the SDKs](../../docs/sdks.md#python)
 shows (never `faas_sdk` from PyPI: that is another company's package), then verify application Auth access tokens and
-check permissions with `faas_sdk.preview.auth.AuthClient` (`verify`, `authorize` and
+check permissions with `gregale.preview.auth.AuthClient` (`verify`, `authorize` and
 their `_async` forms). See
 [Application Auth](../../docs/application-auth.md#in-your-backend).
 
@@ -1065,7 +1066,7 @@ decisions to managed Gregale services:
 
 ~~~python
 import httpx
-from faas_sdk.preview import (
+from gregale.preview import (
     AsyncGregaleFlagsTransport,
     GregaleFlags,
     GregaleFlagsMiddleware,
@@ -1093,13 +1094,13 @@ strips the caller-scoped `X-Gregale-Revision` header on those hops:
 
 ```python
 import httpx
-from faas_sdk import AsyncGregaleReleaseTransport, GregaleReleaseMiddleware
+from gregale import AsyncGregaleReleaseTransport, GregaleReleaseMiddleware
 
 app = GregaleReleaseMiddleware(app)
 
 async def call_billing():
     async with httpx.AsyncClient(transport=AsyncGregaleReleaseTransport()) as client:
-        return await client.get("http://billing.svc.gregale:10080/health")
+        return await client.get("http://billing.svc.gregale:10081/health")
 ```
 
 The middleware scopes context to each HTTP or WebSocket request. The proxy
@@ -1132,7 +1133,7 @@ enables service-call deadlines.
 There are more settings on the generated `Client` class which let you control more runtime behavior, check out the docstring on that class for more info. You can also customize the underlying `httpx.Client` or `httpx.AsyncClient` (depending on your use-case):
 
 ```python
-from faas_sdk import Client
+from gregale import Client
 
 def log_request(request):
     print(f"Request event hook: {request.method} {request.url} - Waiting for response")
@@ -1153,7 +1154,7 @@ You can even set the httpx client directly, but beware that this will override a
 
 ```python
 import httpx
-from faas_sdk import Client
+from gregale import Client
 
 client = Client(
     base_url="https://api.example.com",
@@ -1178,7 +1179,7 @@ If you want to install this client into another project without publishing it (e
 ## Internal HTTP Operations preview
 
 Production Operations submission remains disabled. Generated
-`faas_sdk.api.operations` modules expose typed submission, status, event,
+`gregale.api.operations` modules expose typed submission, status, event,
 cancellation, runtime reporting, artifact download and account recovery routes.
 Account `inspect_operation_recovery` and `preview_operation_recovery` expose
 retained execution evidence and a read-only recovery proposal. Preview starts no
@@ -1187,7 +1188,7 @@ can safely repeat. A separate `recover_operation` request can provide the return
 `inspection_revision` as `expected_inspection_revision` to fence changed evidence.
 
 HTTP handlers can import `GregaleOperations` from
-`faas_sdk.preview.operations_runtime` and use its `bind_request(headers)` context
+`gregale.preview.operations_runtime` and use its `bind_request(headers)` context
 manager around a trusted Gregale guest request. Call `progress(report)` or
 `artifact(report)` with the generated request models and a stable `report_id`.
 The helper fetches fresh workload identity for each report, rejects native
@@ -1218,7 +1219,7 @@ execution generations are unaffected. The legacy retry method remains available.
 
 ### Application standards
 
-The generated `faas_sdk.api.orgs` modules include
+The generated `gregale.api.orgs` modules include
 `preview_application_standard_assignment`, `get_application_standard_review`,
 `get_application_standard_operation`, `get_application_standard_enrollment`,
 and `list_application_standard_exceptions`. Use their typed request/response
@@ -1245,11 +1246,11 @@ for enrollment, pending-operation fences and recovery behavior.
 ## Batch event publication
 
 Events are a preview capability, so their operations and models live under
-`faas_sdk.preview` (`faas_sdk.preview.api.events`, `faas_sdk.preview.models`),
-for example `from faas_sdk.preview.api.events import publish_event` and
-`from faas_sdk.preview.models import PublishEventRequest`.
+`gregale.preview` (`gregale.preview.api.events`, `gregale.preview.models`),
+for example `from gregale.preview.api.events import publish_event` and
+`from gregale.preview.models import PublishEventRequest`.
 
-Use `faas_sdk.preview.api.events.publish_event_batch.sync_detailed` or
+Use `gregale.preview.api.events.publish_event_batch.sync_detailed` or
 `asyncio_detailed` with `PublishEventBatchRequest(events=[...])`. Batches contain
 1–100 stable-id envelopes in at most 1 MiB. Inspect each parsed result: HTTP 200
 can include rejected or unknown items. Retry with the original source/id/content;
@@ -1259,7 +1260,7 @@ See [batch publication](../../docs/events.md#batch-event-publishing).
 ## Event retention health
 
 The generated events service exposes `getEventRetentionHealth` (Node) or
-`faas_sdk.preview.api.events.get_event_retention_health` (Python). Filter receipt
+`gregale.preview.api.events.get_event_retention_health` (Python). Filter receipt
 observations by source/app and choose an expiry lookahead; storage utilization
 remains account-wide. Recovery preflight also returns current receipt expiry
 warnings and current retention holds. See [retention health](../../docs/events.md#retention-health-and-expiry-alerts).
@@ -1304,7 +1305,7 @@ retained unresolved terminal-admission jobs. `counts_complete=False` marks
 lower-bound counts; prolonged waits measure time since admission completion.
 See [execution recovery health](../../docs/adr/917-execution-recovery-health-alerts.md).
 
-Use `faas_sdk.preview.api.events.get_event_recovery_notifications` for a read-only report
+Use `gregale.preview.api.events.get_event_recovery_notifications` for a read-only report
 of admission/execution capture and each selected receiver's current delivery.
 Missing selection or pruned delivery evidence remains unknown; capture alone
 does not prove acknowledgement. Retained dead deliveries link to independent
@@ -1366,11 +1367,11 @@ Continue with `next_cursor` even when `requests` is empty, retaining the same
 status selection. Each page is a fresh read-only snapshot. Returned detail and
 retry-preview paths use existing recovery inspection endpoints.
 
-Application-scoped producer keys: use `faas_sdk.preview.api.events.publish_app_event` with `AppPublishEventRequest(key="order-123-created", type_="order.created", data={"order_id": "123"})`. Preserve app/key/content after uncertain responses. The result includes `duplicate`, generated `app.<UUID>` source and the durable original receipt. Deduplication lasts while the receipt is retained; consumers still deduplicate side effects.
+Application-scoped producer keys: use `gregale.preview.api.events.publish_app_event` with `AppPublishEventRequest(key="order-123-created", type_="order.created", data={"order_id": "123"})`. Preserve app/key/content after uncertain responses. The result includes `duplicate`, generated `app.<UUID>` source and the durable original receipt. Deduplication lasts while the receipt is retained; consumers still deduplicate side effects.
 
-Read-only producer-key reconciliation: `faas_sdk.preview.api.events.get_app_event_publish_status` accepts the app slug and original exact key. The response contains the retained receipt and paginated consumer evidence. `accepted` means routing settled, not consumer success; `processing` is still durably accepted. `unavailable` remains uncertain and must not automatically trigger publication. Follow `evidence.next_after` using `after`, with up to 200 recipients per page (default 100).
+Read-only producer-key reconciliation: `gregale.preview.api.events.get_app_event_publish_status` accepts the app slug and original exact key. The response contains the retained receipt and paginated consumer evidence. `accepted` means routing settled, not consumer success; `processing` is still durably accepted. `unavailable` remains uncertain and must not automatically trigger publication. Follow `evidence.next_after` using `after`, with up to 200 recipients per page (default 100).
 
-Read-only content verification: call `faas_sdk.preview.api.events.verify_app_event_publication` with the original `AppPublishEventRequest`. It returns match/conflict/unavailable, comparing normalized type, schema version and semantic JSON data rather than occurrence time or trace metadata. Match and conflict include the retained acceptance receipt. No publish or retention refresh occurs, and missing evidence remains uncertain.
+Read-only content verification: call `gregale.preview.api.events.verify_app_event_publication` with the original `AppPublishEventRequest`. It returns match/conflict/unavailable, comparing normalized type, schema version and semantic JSON data rather than occurrence time or trace metadata. Match and conflict include the retained acceptance receipt. No publish or retention refresh occurs, and missing evidence remains uncertain.
 
 Acceptance guards: pass `expected_accepted_at` as the exact RFC3339 string from the saved receipt to status or verification. Query parameters deliberately use strings to preserve nanosecond precision rather than converting through Python's microsecond datetime. The independent acceptance result is same_acceptance/replacement_acceptance/unavailable. Replacement content may still match; never assign its consumer outcomes to the expected acceptance. Reconciliation remains read-only.
 ### Workflow blockers
@@ -1384,17 +1385,17 @@ reported list alongside declared next actions. These reports do not enforce
 business rules or grant execution authority.
 
 Before upgrading, reinstall the SDK's additive customer Operation database schema
-to add the blocker outbox columns. See [the Operations guide](../../docs/operations.md#report-workflow-blockers)
+to add the blocker outbox columns. See [the Operations guide](../../docs/ops/operations-operator-notes.md#report-workflow-blockers)
 for bounds, replacement, revision, and publication semantics.
 
 ### Workflow attention queue
 
-Use `list_account_workflow_attention.asyncio("orders", client=client, scope="production", reason="blocked")` from `faas_sdk.api.operations` to read one page of current retained blocked or stale workflows.
+Use `list_account_workflow_attention.asyncio("orders", client=client, scope="production", reason="blocked")` from `gregale.api.operations` to read one page of current retained blocked or stale workflows.
 The response includes public business references, workflow snapshots, blocker
 reasons and a continuation cursor. Workflow and target Operation filters narrow
 the queue; customer routes use identity from credentials. Continue with the same
 filters and `next_cursor`; refresh the first page for the latest view. See
-[the Operations guide](../../docs/operations.md#find-workflows-needing-attention).
+[the Operations guide](../../docs/ops/operations-operator-notes.md#find-workflows-needing-attention).
 
 ### Explain a cleared blocker
 
@@ -1409,13 +1410,13 @@ it must contain the named blocker, which cannot remain in the replacement list.
 Resolution facts survive outbox replay and remain in retained state history even
 after a later snapshot replaces them. Reinstall the SDK's additive customer
 Operation database schema before upgrading the adapter. See
-[the Operations guide](../../docs/operations.md#explain-blocker-resolutions)
+[the Operations guide](../../docs/ops/operations-operator-notes.md#explain-blocker-resolutions)
 for bounds, source retention, publication recovery, and history reads.
 
 #### Attention summaries and blocker age
 
 ```python
-from faas_sdk.api.operations import summarize_platform_tenant_self_workflow_attention
+from gregale.api.operations import summarize_platform_tenant_self_workflow_attention
 summary = await summarize_platform_tenant_self_workflow_attention.asyncio(
     client=client, app_id=app_id, scope="production", group_by="blocker_code",
 )
@@ -1460,27 +1461,27 @@ terminal instances with explicit outcomes once each, independently of pagination
 
 ### Workflow prerequisites
 
-Use `tx.workflow_dependencies(workflow, instance_id, state, [OperationWorkflowDependency(...)])` inside the business transaction to replace up to 16 direct workflow dependencies. Pass an empty list to clear them. Links stay within the same customer/application/environment; an optional required outcome distinguishes successful prerequisites from other terminal results. Other reports inherit current links. Apply the updated customer schema and upgrade all writers first. The existing workflow instance response includes `related_workflows` with retained states and explicit resolution statuses. See [workflow dependencies](../../docs/operations.md#workflow-dependencies) for complete examples and retention semantics.
+Use `tx.workflow_dependencies(workflow, instance_id, state, [OperationWorkflowDependency(...)])` inside the business transaction to replace up to 16 direct workflow dependencies. Pass an empty list to clear them. Links stay within the same customer/application/environment; an optional required outcome distinguishes successful prerequisites from other terminal results. Other reports inherit current links. Apply the updated customer schema and upgrade all writers first. The existing workflow instance response includes `related_workflows` with retained states and explicit resolution statuses. See [workflow dependencies](../../docs/ops/operations-operator-notes.md#workflow-dependencies) for complete examples and retention semantics.
 
 ### Dependency attention
 
-Attention requests support `dependency_status="waiting", required_outcome_code="paid"` and the `dependency` reason. The response includes `dependency_attention` references/statuses and summary counts `dependency_workflow_count` / `dependency_count`. Summaries also support `dependency_status` and `required_outcome_code` grouping. Both dependency filters must match the same unresolved reference. See [dependency-aware attention](../../docs/operations.md#dependency-aware-attention).
+Attention requests support `dependency_status="waiting", required_outcome_code="paid"` and the `dependency` reason. The response includes `dependency_attention` references/statuses and summary counts `dependency_workflow_count` / `dependency_count`. Summaries also support `dependency_status` and `required_outcome_code` grouping. Both dependency filters must match the same unresolved reference. See [dependency-aware attention](../../docs/ops/operations-operator-notes.md#dependency-aware-attention).
 
 ### Reverse dependency impact
 
-Existing business milestones responses now include typed `workflow_instance.dependency_impact`: retained dependent workflows, required outcomes, prerequisite statuses, and affected-workflow counts. The list shows up to 100 items, affected sources first; counts cover all matches and `has_more` signals truncation. Unknown account-side prerequisites require an explicit customer; self reads always use the authenticated customer. See [reverse dependency impact](../../docs/operations.md#reverse-dependency-impact).
+Existing business milestones responses now include typed `workflow_instance.dependency_impact`: retained dependent workflows, required outcomes, prerequisite statuses, and affected-workflow counts. The list shows up to 100 items, affected sources first; counts cover all matches and `has_more` signals truncation. Unknown account-side prerequisites require an explicit customer; self reads always use the authenticated customer. See [reverse dependency impact](../../docs/ops/operations-operator-notes.md#reverse-dependency-impact).
 
 ### Dependency root-cause tracing
 
-Business milestones responses include typed `workflow_instance.dependency_trace` findings with linked reference paths and observed states. The trace follows unmet prerequisites, distinguishes cycles from shared workflows, and exposes missing reports, blockers, mismatched outcomes, staleness, and missed deadlines. Traversal is bounded; inspect `truncated` / `limits_reached` before treating coverage as complete. See [dependency root-cause tracing](../../docs/operations.md#dependency-root-cause-tracing).
+Business milestones responses include typed `workflow_instance.dependency_trace` findings with linked reference paths and observed states. The trace follows unmet prerequisites, distinguishes cycles from shared workflows, and exposes missing reports, blockers, mismatched outcomes, staleness, and missed deadlines. Traversal is bounded; inspect `truncated` / `limits_reached` before treating coverage as complete. See [dependency root-cause tracing](../../docs/ops/operations-operator-notes.md#dependency-root-cause-tracing).
 
 ### Workflow transition readiness
 
 Use an authenticated operations reader to check a proposed transition:
 
 ```python
-from faas_sdk.api.operations import check_platform_tenant_self_workflow_readiness
-from faas_sdk.models import OperationWorkflowReadinessRequest, OperationSubject
+from gregale.api.operations import check_platform_tenant_self_workflow_readiness
+from gregale.models import OperationWorkflowReadinessRequest, OperationSubject
 result = check_platform_tenant_self_workflow_readiness.sync(client=client, body=OperationWorkflowReadinessRequest(
     app_id=app_id, scope="production", subject=OperationSubject(type_="order", id=order_id),
     workflow="fulfillment", instance_id=run_id, operation="ship-order",
@@ -1489,7 +1490,7 @@ result = check_platform_tenant_self_workflow_readiness.sync(client=client, body=
 ))
 ```
 
-Inspect `readiness.ready`, denial reasons, missing milestones, unmet prerequisites, and advisories. Account readers use the account readiness endpoint with an explicit customer selector. Planned names are not committed evidence; business-row checks, authorization, and transaction-time workflow/milestone validation still apply. See [workflow transition readiness](../../docs/operations.md#workflow-transition-readiness).
+Inspect `readiness.ready`, denial reasons, missing milestones, unmet prerequisites, and advisories. Account readers use the account readiness endpoint with an explicit customer selector. Planned names are not committed evidence; business-row checks, authorization, and transaction-time workflow/milestone validation still apply. See [workflow transition readiness](../../docs/ops/operations-operator-notes.md#workflow-transition-readiness).
 
 ### Guard a transition inside the business transaction
 
@@ -1501,49 +1502,49 @@ state, positive locked state revision, and contract version. `check` is an async
 callable returning `OperationWorkflowReadinessResponse` through the self readiness
 endpoint, authenticated as the transaction's customer.
 
-`CustomerOperationReadinessError` from `faas_sdk.preview.customer_operations` exposes
+`CustomerOperationReadinessError` from `gregale.preview.customer_operations` exposes
 `.response`. All guard failures prevent commit even if caught. Await guards
 sequentially in the callback. Existing contract and actual payload validation still
 runs before commit.
 
 ### Business decision evidence
 
-`tx.business_decision("approval-decided", OperationBusinessDecision(workflow="order-approval", instance_id=run_id, code="manual-review-approved", description="An authorized reviewer approved the order.", rule_id="manual-approval", rule_version="2026-10"))` (import the model from `faas_sdk.preview.business_decisions`) queues a bounded explanation with the business transaction. Declare the milestone payload schema and bind its workflow step to `/decision/instance_id`. It uses existing precommit validation and outbox replay; no schema installation is needed. See [business decision evidence](../../docs/operations.md#business-decision-evidence) for declaration and history details.
+`tx.business_decision("approval-decided", OperationBusinessDecision(workflow="order-approval", instance_id=run_id, code="manual-review-approved", description="An authorized reviewer approved the order.", rule_id="manual-approval", rule_version="2026-10"))` (import the model from `gregale.preview.business_decisions`) queues a bounded explanation with the business transaction. Declare the milestone payload schema and bind its workflow step to `/decision/instance_id`. It uses existing precommit validation and outbox replay; no schema installation is needed. See [business decision evidence](../../docs/ops/operations-operator-notes.md#business-decision-evidence) for declaration and history details.
 
 ### Versioned policy requirements
 
-Workflow transitions can declare `requires_policies` with a milestone, rule ID, exact rule version, and decision code. Transactional readiness guards derive planned decisions from actual milestone payloads, and precommit validation requires matching evidence for the same workflow instance. See [policy requirements](../../docs/operations.md#versioned-business-policy-requirements).
+Workflow transitions can declare `requires_policies` with a milestone, rule ID, exact rule version, and decision code. Transactional readiness guards derive planned decisions from actual milestone payloads, and precommit validation requires matching evidence for the same workflow instance. See [policy requirements](../../docs/ops/operations-operator-notes.md#versioned-business-policy-requirements).
 
 ### Business state reconciliation
 
-Reconciliation transaction helpers compare the locked application row with customer-scoped workflow history and queue a fresh explicit snapshot plus discrepancy evidence when needed. Business revisions stay separate from SDK report counters. Ahead/version conflicts record diagnostics without refreshing state. Declare the reconciliation milestone schema and bind its step to `/reconciliation/instance_id`. See [reconciliation usage](../../docs/operations.md#business-state-reconciliation).
+Reconciliation transaction helpers compare the locked application row with customer-scoped workflow history and queue a fresh explicit snapshot plus discrepancy evidence when needed. Business revisions stay separate from SDK report counters. Ahead/version conflicts record diagnostics without refreshing state. Declare the reconciliation milestone schema and bind its step to `/reconciliation/instance_id`. See [reconciliation usage](../../docs/ops/operations-operator-notes.md#business-state-reconciliation).
 
 ### Transition-specific prerequisites
 
-Declare `requires_dependencies` on a transition to select workflow names from the current instance's reported links. Omitted selects all links; `[]` selects none. Missing required links are structured readiness failures. SDK guards apply the selected edge's requirements. See [prerequisite usage](../../docs/operations.md#transition-specific-business-prerequisites).
+Declare `requires_dependencies` on a transition to select workflow names from the current instance's reported links. Omitted selects all links; `[]` selects none. Missing required links are structured readiness failures. SDK guards apply the selected edge's requirements. See [prerequisite usage](../../docs/ops/operations-operator-notes.md#transition-specific-business-prerequisites).
 
 ### Business action previews
 
-Read-only action preview helpers return current-state candidates with revision/version and all transition requirements. Candidates use an empty evidence plan. Use the transaction readiness guard with actual facts and locked business rows before performing an action. See [preview usage](../../docs/operations.md#business-action-previews).
+Read-only action preview helpers return current-state candidates with revision/version and all transition requirements. Candidates use an empty evidence plan. Use the transaction readiness guard with actual facts and locked business rows before performing an action. See [preview usage](../../docs/ops/operations-operator-notes.md#business-action-previews).
 
 ### Business invariant reports
 
-Invariant helpers queue a typed check fact and targeted blocker update with the business transaction. Failed and unknown checks block their target Operations; passed checks clear only their stable invariant code. Supply the complete locked blocker head and chain returned blockers for multiple checks. Guards also consider pending invariant blockers. See [invariant usage](../../docs/operations.md#business-invariant-reports).
+Invariant helpers queue a typed check fact and targeted blocker update with the business transaction. Failed and unknown checks block their target Operations; passed checks clear only their stable invariant code. Supply the complete locked blocker head and chain returned blockers for multiple checks. Guards also consider pending invariant blockers. See [invariant usage](../../docs/ops/operations-operator-notes.md#business-invariant-reports).
 
 ### Required invariant evidence
 
-Transitions may declare `requires_invariants` with a milestone, stable code, and exact version. Guards derive check plans from actual invariant payloads. Passing evidence must match the source state, instance, and target action and accompany the transaction. See [required invariants](../../docs/operations.md#required-invariant-evidence-per-transition).
+Transitions may declare `requires_invariants` with a milestone, stable code, and exact version. Guards derive check plans from actual invariant payloads. Passing evidence must match the source state, instance, and target action and accompany the transaction. See [required invariants](../../docs/ops/operations-operator-notes.md#required-invariant-evidence-per-transition).
 
 ### Business effect evidence
 
-Effect helpers record pending, failed, or confirmed business facts with a reference and optional amount/currency. Transition `requires_effects` requirements need matching confirmed evidence. Guards derive plans from actual effect payloads. External effects still need application idempotency and verified confirmation. See [effect usage](../../docs/operations.md#business-effect-evidence).
+Effect helpers record pending, failed, or confirmed business facts with a reference and optional amount/currency. Transition `requires_effects` requirements need matching confirmed evidence. Guards derive plans from actual effect payloads. External effects still need application idempotency and verified confirmation. See [effect usage](../../docs/ops/operations-operator-notes.md#business-effect-evidence).
 
 ### Compensation workflows
 
-Compensation helpers record required, pending, failed, or confirmed reversal observations linked to a retained confirmed effect. Source ownership/app/environment are checked before commit and publication. Applications execute reversals and report workflow state explicitly. See [compensation usage](../../docs/operations.md#compensation-workflows).
+Compensation helpers record required, pending, failed, or confirmed reversal observations linked to a retained confirmed effect. Source ownership/app/environment are checked before commit and publication. Applications execute reversals and report workflow state explicitly. See [compensation usage](../../docs/ops/operations-operator-notes.md#compensation-workflows).
 
 Workflow final actions expose `upload_workflow_operation_artifact` and
-`reuse_workflow_operation_upload` under `faas_sdk.api.operations`. Supply a current
+`reuse_workflow_operation_upload` under `gregale.api.operations`. Supply a current
 workload bearer and the trusted run/step/generation/attempt/capability headers.
 Uploads take a binary `File` plus report ID, filename, exact byte count and SHA-256;
 receipt lookup takes `OperationArtifactUploadRequest`. No source URI or bucket
@@ -1559,7 +1560,7 @@ The managed-source `reuse_workflow_operation_artifact` and
 `prepare_workflow_operation_artifact` endpoints remain available with a stable
 `obj://` reference. Reconcile uncertain provider writes before writing again.
 
-Recovery decisions: Generated `faas_sdk.api.operations.recover_operation_with_receipt` returns `OperationRecoveryDecision`. It acknowledges the original explicit
+Recovery decisions: Generated `gregale.api.operations.recover_operation_with_receipt` returns `OperationRecoveryDecision`. It acknowledges the original explicit
 account-authorized decision, independently of current operation and delivery
 status. Retrying the same decision ID and request never records a second
 recovery. See [receipt-backed operator recovery](../../docs/ops/customer-operations-cli.md#resume-a-recovery-decision-after-losing-its-response).
@@ -1577,7 +1578,7 @@ result or explicit account success recovery publishes it. An approved Job
 retry clears old receipts; reconcile uncertain uploads before writing again.
 
 Dead-letter export is available through
-`faas_sdk.preview.api.realtime.export_realtime_consumer_group_dead_letters` as a binary JSONL
+`gregale.preview.api.realtime.export_realtime_consumer_group_dead_letters` as a binary JSONL
 file. `sync_detailed`/`asyncio_detailed` expose pagination headers and the response
 content. The first JSONL line is a manifest with `group_id`, `through_sequence`,
 `snapshot_at`, `next_after_sequence` and `has_more`; pass these cursor fields back
@@ -1605,7 +1606,7 @@ Completion and cancellation notify once per transition. The processing warning n
 
 ### Reviewed dead-letter recovery
 
-Use `faas_sdk.preview.api.realtime.create_realtime_replay_dry_run` with the existing filter/rate request model. Poll `list_realtime_replay_jobs` for a completed dry run, review eligible/skipped outcomes and timestamps, then call `control_realtime_replay_job` with the report UUID and the `start` action. The returned job is the linked real replay. Start retries return the same job while retained; actual replay rechecks identity, deadlines and ordering. A dry run changes report records only, shares job quotas and emits no replay lifecycle webhooks.
+Use `gregale.preview.api.realtime.create_realtime_replay_dry_run` with the existing filter/rate request model. Poll `list_realtime_replay_jobs` for a completed dry run, review eligible/skipped outcomes and timestamps, then call `control_realtime_replay_job` with the report UUID and the `start` action. The returned job is the linked real replay. Start retries return the same job while retained; actual replay rechecks identity, deadlines and ordering. A dry run changes report records only, shares job quotas and emits no replay lifecycle webhooks.
 
 ### Async realtime workers
 
@@ -1617,7 +1618,7 @@ import os
 import signal
 
 import httpx
-from faas_sdk.preview import (
+from gregale.preview import (
     AuthenticatedClient,
     RealtimeWorkerOptions,
     consume_realtime_consumer_group_with_credential,
@@ -1667,7 +1668,7 @@ The local lease/deadline watcher remains active: expiry stops the worker and no 
 Optional lifecycle monitoring uses `RealtimeWorkerOptions(on_event=record_event)`, where `record_event(event: RealtimeWorkerEvent) -> None` is a synchronous, nonblocking callback. The immutable event reports `claimed`, `settled`, `lease_lost`, `handler_timeout`, `draining` or `shutdown`. Per-claim events include group UUID, sequence and delivery attempt; settlements/loss include monotonic `duration_seconds` since the helper began processing that claim, including settlement waiting/transport. Settlements include confirmed action and status. Shutdown includes `stopped`, `cancelled`, `failed`, `blocked` or `drained` and the observed group UUID when available. No payload, metadata, worker identity, fencing token, claim token, credentials or exception details are included.
 
 ```python
-from faas_sdk.preview import RealtimeWorkerEvent, RealtimeWorkerOptions
+from gregale.preview import RealtimeWorkerEvent, RealtimeWorkerOptions
 
 def record_event(event: RealtimeWorkerEvent) -> None:
     # Use your application's bounded, nonblocking monitoring queue.
@@ -1706,7 +1707,7 @@ Set `stop_event` for normal shutdown. Cancelling the worker task also signals ha
 Gregale already supports presence snapshots/change events, principal-scoped grouping of multiple sessions, and transient named signals. `RealtimeActivityTracker` adds Python-side expiry and ordering for signals delivered by your authenticated realtime transport; it does not open a WebSocket, join a channel or grant access. Construct it inside a running asyncio loop and use it only on that loop.
 
 ```python
-from faas_sdk.preview import RealtimeActivity, RealtimeActivityTracker
+from gregale.preview import RealtimeActivity, RealtimeActivityTracker
 
 # Called inside your async client lifecycle.
 tracker = RealtimeActivityTracker(on_change=render_activity, max_entries=1024)
@@ -1735,7 +1736,7 @@ Use principal-scoped subscriptions consistently to group sessions by the verifie
 `RealtimePresenceDirectory` combines authenticated presence events with expiring named signals. It owns an activity tracker and calls one synchronous, nonblocking `on_change(summary)` callback when presence or activity changes. Construct/use it on one running asyncio loop. It opens no connection; wire it to your transport's presence/signal callbacks.
 
 ```python
-from faas_sdk.preview import (
+from gregale.preview import (
     RealtimeActivity, RealtimePresenceDirectory,
     RealtimePresenceEvent, RealtimePresenceMember,
 )
@@ -1780,7 +1781,7 @@ Presence state is limited to a 512-byte UTF-8 JSON object, and connection counts
 `RealtimeActivityPublisher` coalesces frequent updates and refreshes the latest value at half its TTL until explicitly cleared or its optional idle timeout elapses. Construct/use it on one running asyncio loop. Supply `async send(name, data, ttl_ms)` using your existing authenticated transport; await the write and raise on rejection. The helper creates no connection and cannot impersonate another member.
 
 ```python
-from faas_sdk.preview import RealtimeActivityPublisher
+from gregale.preview import RealtimeActivityPublisher
 
 publisher = RealtimeActivityPublisher(
     send_authenticated_signal, name="typing",
@@ -1812,7 +1813,7 @@ For account-authenticated **backend** activity, use `create_managed_realtime_act
 `summarize_realtime_activity` projects a `RealtimePresenceSummary` into sorted `viewers` and `active` members with display labels. Filter by activity names and exclude the current verified member ID. Returned data is isolated; expired activities are omitted even if the input snapshot was captured earlier. Filters affect activity, not viewer membership; exclusion removes the member from both lists and their counts.
 
 ```python
-from faas_sdk.preview import summarize_realtime_activity, format_realtime_typing_summary
+from gregale.preview import summarize_realtime_activity, format_realtime_typing_summary
 
 def render_summary(presence):
     summary = summarize_realtime_activity(
@@ -1837,7 +1838,7 @@ Labels default to member IDs and must be strings at most 512 characters. The lab
 Use `realtime_activity_scope_channel(parent_channel, scope)` to build the canonical channel for document- or thread-specific activity. It matches the server's unpadded base64url encoding of UTF-8 values. Your authenticated transport subscribes to that channel; publishing through the scoped HTTP route still takes the original parent channel and scope separately.
 
 ```python
-from faas_sdk.preview import (
+from gregale.preview import (
     realtime_activity_scope_channel, parse_realtime_activity_scope,
     create_managed_realtime_activity_publisher,
 )
@@ -1867,7 +1868,7 @@ Parents/scopes must be nonempty valid UTF-8 without leading/trailing Unicode whi
 `RealtimeReadProgressTracker` maintains bounded, monotonic local views of authenticated server receipts. It does not mark messages as read, subscribe, estimate unread counts or write server state. Feed the server's confirmed values and hashed principal key unchanged. Multiple sessions share that reader identity.
 
 ```python
-from faas_sdk.preview import RealtimeReadProgress, RealtimeReadProgressTracker
+from gregale.preview import RealtimeReadProgress, RealtimeReadProgressTracker
 
 tracker = RealtimeReadProgressTracker(on_change=render_read_badges)
 
@@ -1897,7 +1898,7 @@ Default capacity is 1024 stream/reader entries, configurable 1–8192. Overflow 
 `RealtimeReadProgressPublisher` coalesces explicitly viewed sequences for one reader/stream. Supply an authenticated async `send(sequence)` that awaits its write and raises on failure; the helper owns no connection. Receiving or ACKing a message alone must not call mark_read.
 
 ```python
-from faas_sdk.preview import RealtimeReadProgressPublisher
+from gregale.preview import RealtimeReadProgressPublisher
 
 publisher = RealtimeReadProgressPublisher(send_authenticated_read, interval_milliseconds=250)
 try:
@@ -1920,7 +1921,7 @@ Transport failure stops publication and exposes a sanitized error plus optional 
 `summarize_realtime_unread` filters confirmed receipts to one hashed reader ID and optional channels/inbox, then exposes per-stream counts and retention gaps without fetching or estimating anything. Use receipts from one endpoint only.
 
 ```python
-from faas_sdk.preview import summarize_realtime_unread
+from gregale.preview import summarize_realtime_unread
 
 def render_read_badges(receipts):
     summary = summarize_realtime_unread(
@@ -1975,7 +1976,7 @@ Freshness is evaluated when snapshots/refresh_stale are called; no background ti
 `RealtimeReadRefreshCoordinator` bounds and coalesces read-state fetches through an application-owned authenticated transport. Its fetch callback takes the requested confirmed receipt and returns a fresh `RealtimeReadProgress` with the same reader/stream. Bind the tracker/fetcher to one endpoint/account, and construct/use on one running asyncio loop.
 
 ```python
-from faas_sdk.preview import RealtimeReadProgressTracker, RealtimeReadRefreshCoordinator
+from gregale.preview import RealtimeReadProgressTracker, RealtimeReadRefreshCoordinator
 
 tracker = RealtimeReadProgressTracker(
     on_change=render_read_badges, stale_after_seconds=30,
@@ -2004,7 +2005,7 @@ Validate confirmed response identity and nonregressing bounds before applying it
 `format_realtime_unread_badge(summary, max_count=99, show_zero=False)` returns immutable `RealtimeUnreadBadge` presentation data.
 
 ```python
-from faas_sdk.preview import format_realtime_unread_badge
+from gregale.preview import format_realtime_unread_badge
 
 badge = format_realtime_unread_badge(summary, max_count=99)
 # badge.text: "12", "99+", "Updating…", or "" for confirmed zero
@@ -2022,7 +2023,7 @@ Retention gaps are independent: expose history_unavailable and explain that coun
 `RealtimeConnectionStatusTracker` observes your existing transport; it does not open sockets, retry, poll or own network tasks. Use from one execution context and feed readiness/failure callbacks with the attempt ID returned by begin_connect.
 
 ```python
-from faas_sdk.preview import RealtimeConnectionStatusTracker
+from gregale.preview import RealtimeConnectionStatusTracker
 
 def invalidate_views():
     read_tracker.mark_stale()  # retain counts, mark them unverified
@@ -2048,7 +2049,7 @@ views_stale is a transport-level warning whenever disconnected/connecting; conne
 `RealtimeConnectionQualityTracker` observes your authenticated transport's frames and correlated heartbeat responses. It sends no heartbeat or retry and owns no timer/task. Use on one execution context; call snapshot periodically from an existing UI/transport tick to detect silence even without new frames.
 
 ```python
-from faas_sdk.preview import RealtimeConnectionQualityTracker
+from gregale.preview import RealtimeConnectionQualityTracker
 
 quality = RealtimeConnectionQualityTracker(
     on_change=render_quality, degraded_latency_milliseconds=1000,
@@ -2077,7 +2078,7 @@ Callbacks fire on quality transitions, new attempts and valid latency samples; c
 `summarize_realtime_health` builds one immutable UI view from current connection status, optional quality/unread summaries and presence snapshots, without opening transport or driving refresh.
 
 ```python
-from faas_sdk.preview import summarize_realtime_health
+from gregale.preview import summarize_realtime_health
 
 def render_health():
     health = summarize_realtime_health(
@@ -2106,7 +2107,7 @@ Supply observations from one account/endpoint and regenerate freshness/quality o
 RealtimeCatchUpTracker observes one channel or principal inbox against an explicit replay target. It does not fetch, replay, ACK, advance read state or perform resync. The subscribed acknowledgement supplies a resume cursor, not a target: obtain a target from an authoritative retained-history/read-state snapshot or your transport.
 
 ```python
-from faas_sdk.preview import RealtimeCatchUpTracker, summarize_realtime_health
+from gregale.preview import RealtimeCatchUpTracker, summarize_realtime_health
 
 catch_up = RealtimeCatchUpTracker(channel="room-a", on_change=render_catch_up)
 generation = catch_up.begin(
@@ -2152,7 +2153,7 @@ Detection applies only when a target is known and processing remains below it. B
 `RealtimeSubscriptionTracker` observes your transport's requested channel/inbox set separately from connection readiness. It sends no subscription, retry or authorization requests.
 
 ```python
-from faas_sdk.preview import RealtimeSubscriptionTracker, summarize_realtime_health
+from gregale.preview import RealtimeSubscriptionTracker, summarize_realtime_health
 
 subscriptions = RealtimeSubscriptionTracker(
     on_change=render_subscriptions, acknowledgement_timeout_seconds=10,
@@ -2183,7 +2184,7 @@ Health shows Subscription failed for explicit denial, Resync required for gaps, 
 Await `subscriptions.wait_ready(generation)` after the application issues its required subscriptions. The helper observes tracker updates; it never subscribes or retries.
 
 ```python
-from faas_sdk.preview import RealtimeSubscriptionWaitError
+from gregale.preview import RealtimeSubscriptionWaitError
 
 try:
     ready = await subscriptions.wait_ready(
@@ -2210,7 +2211,7 @@ Trackers support max_waiters=128 by default (1–8192); overflow raises before r
 Await `catch_up.wait_caught_up(generation)` after subscription readiness to gate actions on successfully processed replay. It sends no ACK or replay request.
 
 ```python
-from faas_sdk.preview import RealtimeCatchUpWaitError
+from gregale.preview import RealtimeCatchUpWaitError
 
 try:
     caught_up = await catch_up.wait_caught_up(generation, timeout_seconds=30)
@@ -2232,7 +2233,7 @@ Timeout accepts finite 0–86400 seconds or None (default indefinite). Already c
 `wait_realtime_ready` combines current connection readiness, selected subscription acknowledgements and processed replay targets under one deadline.
 
 ```python
-from faas_sdk.preview import RealtimeCatchUpRequirement, RealtimeReadinessError, wait_realtime_ready
+from gregale.preview import RealtimeCatchUpRequirement, RealtimeReadinessError, wait_realtime_ready
 
 try:
     ready = await wait_realtime_ready(
@@ -2260,7 +2261,7 @@ Only bounded waiter futures/deadlines are owned; no network/poll/replay task is 
 `export_realtime_diagnostics` returns versioned JSON from captured health and optional confirmed unread summaries. It does not upload, read files/environment variables or inspect a transport.
 
 ```python
-from faas_sdk.preview import export_realtime_diagnostics
+from gregale.preview import export_realtime_diagnostics
 
 report_json = export_realtime_diagnostics(
     current_health_summary, unread=current_unread_summary, max_entries=256,
@@ -2279,7 +2280,7 @@ Each array is capped at max_entries (default 256, range 1–8192), with omitted 
 `RealtimeIncidentTimeline` records safe connection/subscription/catch-up transition observations from existing callbacks. It does not subscribe to trackers automatically or record payloads.
 
 ```python
-from faas_sdk.preview import RealtimeIncidentTimeline, export_realtime_diagnostics
+from gregale.preview import RealtimeIncidentTimeline, export_realtime_diagnostics
 
 timeline = RealtimeIncidentTimeline(capacity=256, max_identities=1024)
 # Wire these calls into your existing callbacks:
@@ -2306,7 +2307,7 @@ messages. Cancel its `run()` task to stop and join session cleanup. Read
 `processed_sequence` to obtain the latest local completed position.
 
 ```python
-from faas_sdk.preview import RealtimeRecoveryCoordinator, RealtimeIncidentTimeline
+from gregale.preview import RealtimeRecoveryCoordinator, RealtimeIncidentTimeline
 
 timeline = RealtimeIncidentTimeline()
 recovery = RealtimeRecoveryCoordinator(
@@ -2360,7 +2361,7 @@ Install the optional transport dependency with the `realtime` extra,
 needed for retained channel events or principal inbox notifications.
 
 ```python
-from faas_sdk.preview import RealtimeRecoveryCoordinator, RealtimeWebSocketClient
+from gregale.preview import RealtimeRecoveryCoordinator, RealtimeWebSocketClient
 
 async def access_token():
     return await identity_provider.current_token()
@@ -2424,7 +2425,7 @@ and unsubscribe dynamically; each channel has its own processor, completed
 cursor, replay/snapshot recovery, bounded queue, retry budget and incident timeline.
 
 ```python
-from faas_sdk.preview import RealtimeMultiChannelClient, RealtimeWebSocketClient
+from gregale.preview import RealtimeMultiChannelClient, RealtimeWebSocketClient
 
 transport = RealtimeWebSocketClient(
     url="wss://realtime.example.com/ws", token=access_token, buffer_size=256,
@@ -2482,7 +2483,7 @@ members, verified member IDs, connection counts, state and unexpired named
 activities. Snapshot chunks become ready only when their final chunk arrives.
 
 ```python
-from faas_sdk.preview import RealtimeWebSocketPresence
+from gregale.preview import RealtimeWebSocketPresence
 
 presence = RealtimeWebSocketPresence(
     state={"display_name": "Ada"},
@@ -2611,7 +2612,7 @@ at most eight ASCII keys (`[a-z0-9_.-]`, 1–64 characters), string values withi
 128 UTF-8 bytes without NUL/CR/LF, and total encoded JSON within 4096 bytes.
 
 ```python
-from faas_sdk.preview import RealtimeEventFilter
+from gregale.preview import RealtimeEventFilter
 
 selected = RealtimeEventFilter({"project_id": "123", "event_type": "job.completed"})
 jobs = client.subscribe(
@@ -2679,7 +2680,7 @@ identity from the first frame. The key must belong to the same endpoint/principa
 as the socket. Raw account/user identifiers are not accepted.
 
 ```python
-from faas_sdk.preview import RealtimeWebSocketReadProgress, format_realtime_unread_badge
+from gregale.preview import RealtimeWebSocketReadProgress, format_realtime_unread_badge
 
 reads = RealtimeWebSocketReadProgress(
     reader_id=verified_reader_key,
@@ -2749,7 +2750,7 @@ Enable it on the native transport; a shared client uses the handler once per
 physical socket rather than once per channel.
 
 ```python
-from faas_sdk.preview import RealtimeWebSocketDirectMessages
+from gregale.preview import RealtimeWebSocketDirectMessages
 
 async def handle_direct(message):
     await handle_ui_command(message.data, binary=message.binary)
@@ -2804,7 +2805,7 @@ when delivery must survive disconnects or process restarts.
 ### Receive-only SSE fallback
 
 ```python
-from faas_sdk.preview import RealtimeFallbackClient, RealtimeWebSocketClient
+from gregale.preview import RealtimeFallbackClient, RealtimeWebSocketClient
 
 transport = RealtimeFallbackClient(
     websocket=RealtimeWebSocketClient(url=realtime_url, token=get_token),
@@ -2853,7 +2854,7 @@ WebSocket or SSE recovery coordinator, use `await recovery.pause()`, then start
 ### Backpressure observations
 
 ```python
-from faas_sdk.preview import RealtimeBackpressureMonitor
+from gregale.preview import RealtimeBackpressureMonitor
 
 monitor = RealtimeBackpressureMonitor(
     on_change=show_queue_status,  # fast synchronous callback; no payloads
@@ -3086,7 +3087,7 @@ Optionally require recent recovery evidence with `max_observation_age` (default 
 
 Optional `diagnostics=True` includes bounded exact-recipient delivery blocker diagnostics, separate from replay attribution. Missing evidence and settled routing never prove handler completion. See [diagnostics](../../docs/gregale-commit.md#diagnose-recovery-delivery-blockers).
 
-Exact routing lookup: `faas_sdk.preview.api.events.get_event_recipient_blocker.asyncio_detailed(client=client, source=source, id=event_id, subscription_id=subscription_id, expected_accepted_at=accepted_at)`. Pass the original timestamp string to preserve fractional precision. `not_waiting` describes routing only.
+Exact routing lookup: `gregale.preview.api.events.get_event_recipient_blocker.asyncio_detailed(client=client, source=source, id=event_id, subscription_id=subscription_id, expected_accepted_at=accepted_at)`. Pass the original timestamp string to preserve fractional precision. `not_waiting` describes routing only.
 
 Diagnostic coverage rotates within the 50-read cap and resumes from checkpoints. `diagnostics_progress` reports separate coverage counts; `retained` samples keep their original timestamps. Diagnostic completeness never gates delivery settlement. See [resumable coverage](../../docs/gregale-commit.md#resume-diagnostic-coverage-across-large-selections).
 
@@ -3134,7 +3135,7 @@ The CLI saves each snapshot before emitting alerts, including final-check transi
 
 The queue is bounded at 1,024 slots, including a reserved closing transition for every active incident. If a new opening cannot reserve both slots, monitoring stops with `alert_queue_full` and retains queued notifications and the sampled status. Acknowledge pending work and resume. No queued transition is evicted. Notification sequences are bounded to the exact integer range shared by the SDKs. Invalid saved state/acknowledgements are rejected and do not overwrite the CLI checkpoint. Non-durable watches retain the previous per-pass behavior. Delivery mutations, receipt budgets and ordinary watch completion are unchanged.
 
-Use `faas_sdk.preview.api.events.get_event_consumer_delivery_health.sync(...)` or its
+Use `gregale.preview.api.events.get_event_consumer_delivery_health.sync(...)` or its
 async counterpart with `slug`, `subscription_id`, and an authenticated `client`
 for a combined subscription delivery summary. Component timestamps represent
 independent reads. Inspect pending-sample truncation and execution retention
@@ -3163,7 +3164,7 @@ It requires account `apps:read` or admin permission and preview app enablement.
 Missing delivery history is `unknown`; an empty queue does not prove delivery.
 
 ```python
-from faas_sdk.api.invocations import inspect_durable_entity
+from gregale.api.invocations import inspect_durable_entity
 inspection = inspect_durable_entity.sync(
     "reservations", client=client, namespace="reservations", key="reservation:123",
 )
@@ -3183,8 +3184,8 @@ receiver deliveries are not resent. After a conflict or uncertain response,
 inspect again before deciding whether to submit another recovery.
 
 ```python
-from faas_sdk.api.invocations import retry_durable_entity
-from faas_sdk.models.durable_entity_retry_request import DurableEntityRetryRequest
+from gregale.api.invocations import retry_durable_entity
+from gregale.models.durable_entity_retry_request import DurableEntityRetryRequest
 if inspection.outbox.exhausted:
     recovery = retry_durable_entity.sync("reservations", client=client, body=DurableEntityRetryRequest(
         namespace="reservations", key="reservation:123",
@@ -3215,7 +3216,7 @@ validation requires serialization fidelity; do not edit the exported data.
 This implementation is local and unqualified; tests/builds are pending. See
 [ADR-941](../../docs/adr/941-durable-entity-owner-state-recovery-api.md).
 
-Use generated `faas_sdk.api.invocations.export_durable_entity` and `restore_durable_entity` sync/async methods. Restore models use `export` for the JSON `export` property.
+Use generated `gregale.api.invocations.export_durable_entity` and `restore_durable_entity` sync/async methods. Restore models use `export` for the JSON `export` property.
 
 ### Backups and restore preview
 
@@ -3227,7 +3228,7 @@ application data separately. Preview does not reserve a version or promise stora
 capacity. Actual restore still requires deploy-write scope, expected version and
 stable request ID. See [the operator guide](../../docs/runbooks/FaasDurableEntityBackups.md).
 
-Generated modules are `list_durable_entity_backups`, `get_durable_entity_backup` and `preview_durable_entity_restore` under `faas_sdk.api.invocations`. They provide sync/async methods.
+Generated modules are `list_durable_entity_backups`, `get_durable_entity_backup` and `preview_durable_entity_restore` under `gregale.api.invocations`. They provide sync/async methods.
 
 ### Application-validated restore
 
@@ -3250,7 +3251,7 @@ Deployment selection is checked before/after validation, but deployment routing
 and bucket publication are not atomic; avoid deployment changes during recovery.
 See [ADR-943](../../docs/adr/943-durable-entity-application-validated-restore.md).
 
-Use generated `faas_sdk.api.invocations.validate_durable_entity_restore`. The returned `deployment_id` and request `validation_deployment_id` use UUID values. Python guest helpers are not included in this slice.
+Use generated `gregale.api.invocations.validate_durable_entity_restore`. The returned `deployment_id` and request `validation_deployment_id` use UUID values. Python guest helpers are not included in this slice.
 
 ### Blocker responsibility
 
@@ -3259,18 +3260,18 @@ source-linked resolution facts accept `resolved_by`. Use the existing workflow
 blocker transaction helper to publish the complete replacement list with the
 business write. Assignment is application-authorized and does not grant platform
 permissions. Upgrade all writers to preserve these fields during metadata updates.
-See [blocker ownership](../../docs/operations.md#assign-blocker-ownership-and-a-next-action)
+See [blocker ownership](../../docs/ops/operations-operator-notes.md#assign-blocker-ownership-and-a-next-action)
 for byte limits, reassignment, and resolution tracking.
 
 Attention queues support an exact owner or unassigned-only filter, and summaries
 can group by owner. Empty owner-group values represent unassigned work; shared
-workflows may count in several groups. See [owner queues](../../docs/operations.md#find-work-by-owner)
+workflows may count in several groups. See [owner queues](../../docs/ops/operations-operator-notes.md#find-work-by-owner)
 for filter and count semantics.
 
 Workflow steps can declare versioned `blocker_escalations` policies by blocker
 code, with `after_seconds` and a recommended `owner`. Attention reads support
 `reason=escalated` and return threshold findings and escalated counts; unknown
-ages remain unknown. See [escalation policies](../../docs/operations.md#declare-blocker-escalation-policies).
+ages remain unknown. See [escalation policies](../../docs/ops/operations-operator-notes.md#declare-blocker-escalation-policies).
 
 Blockers also accept application-reported `priority` (`low`, `normal`, `high`,
 `urgent`) and public `business_impact` (at most 512 UTF-8 bytes without control
@@ -3320,11 +3321,11 @@ Current `sla` data includes optional `warning_percent` and, when retained entry 
 
 Issue actions support `merge` with `target_issue_id` and `split` with
 `member_issue_id`. Canonical details expose `group_members`; occurrences and
-activity retain `original_issue_id`. See [manual grouping and retained history](../../docs/issues.md#reversible-manual-grouping).
+activity retain `original_issue_id`. See [manual grouping and retained history](../../docs/issues-reference.md#reversible-manual-grouping).
 
 Managed compute storage client loading and rotation are described in the
 [object storage compute guide](../../docs/object-storage-compute.md).
-Use `faas_sdk.secret_reload_runtime.SecretReloadCoordinator` with
+Use `gregale.secret_reload_runtime.SecretReloadCoordinator` with
 `storage.secret_consumer()` for startup, SIGHUP and manual adoption of atomic
 credential snapshots. Start and finish on the main thread to manage SIGHUP
 ownership and register every secret consumer. For automatic old-client cleanup,
@@ -3385,7 +3386,7 @@ Binding verification review endpoints return an executable plan and opaque diges
 Use the configured `FaaSClient` or its generated `inner` client after explicit review and receipt creation:
 
 ```python
-from faas_sdk.preview import run_binding_verification, arun_project_binding_verification
+from gregale.preview import run_binding_verification, arun_project_binding_verification
 run = run_binding_verification(client, "api", saved_run_id, concurrency=2,
                                on_progress=lambda progress: print(progress))
 graph = await arun_project_binding_verification(client, "project", "production",
@@ -3399,8 +3400,8 @@ Both app and graph helpers have synchronous and `arun_` asynchronous variants. T
 ### Diagnose a stopped verification run
 
 ```python
-from faas_sdk.api.apps import get_binding_verification_run_diagnostics
-from faas_sdk.api.projects import get_project_binding_verification_run_diagnostics
+from gregale.api.apps import get_binding_verification_run_diagnostics
+from gregale.api.projects import get_project_binding_verification_run_diagnostics
 diag = get_binding_verification_run_diagnostics.sync("api", saved_run_id, client=client.inner)
 graph_diag = await get_project_binding_verification_run_diagnostics.asyncio("project", "production", saved_graph_run_id, client=client.inner)
 ```
@@ -3426,7 +3427,7 @@ Durable runner status GETs now retry temporary connection failures and HTTP 502/
 
 ### Discover retained verification receipts
 
-Use `faas_sdk.api.apps.list_binding_verification_runs.sync(app, client=client, limit=20)` or `faas_sdk.api.projects.list_project_binding_verification_runs.sync(project, environment, client=client, limit=20)`; each also exposes `asyncio`. Filters include `cursor`, UUID `deployment_id` and `status`, plus app-only `scope`/`include_members`. Follow `next_cursor` with the same filters. The typed result contains `runs` and `observed_at`. Summaries describe retained receipt state without current requalification or private resource details. App lists omit graph members by default; included members carry `graph_run_id`. Project lists contain roots only. Existing retention remains unchanged.
+Use `gregale.api.apps.list_binding_verification_runs.sync(app, client=client, limit=20)` or `gregale.api.projects.list_project_binding_verification_runs.sync(project, environment, client=client, limit=20)`; each also exposes `asyncio`. Filters include `cursor`, UUID `deployment_id` and `status`, plus app-only `scope`/`include_members`. Follow `next_cursor` with the same filters. The typed result contains `runs` and `observed_at`. Summaries describe retained receipt state without current requalification or private resource details. App lists omit graph members by default; included members carry `graph_run_id`. Project lists contain roots only. Existing retention remains unchanged.
 
 After an eligible admission/completion transport failure or HTTP 502/503/504, durable runners reconcile through a bounded GET of the original receipt. They continue only after validating proof of the exact owned admission or fresh passed completion, and never automatically replay the uncertain write. Progress exposes `reconciling` with `operation` and admission selectors. Reads obey existing status retry settings, original expiry and caller stop controls. Unproved results preserve explicit recovery with the original ID and write cause. See [ADR-1366](../../docs/adr/1366-verification-write-reconciliation.md).
 
@@ -3444,8 +3445,8 @@ release, and invalidate before waiting for retirement at shutdown. See the
 
 ### Async PostgreSQL pool runtime
 
-Use `faas_sdk.preview.async_postgres_pool_runtime.AsyncPostgresPoolBinding` and
-`faas_sdk.async_secret_reload_runtime.AsyncSecretReloadCoordinator` for async
+Use `gregale.preview.async_postgres_pool_runtime.AsyncPostgresPoolBinding` and
+`gregale.async_secret_reload_runtime.AsyncSecretReloadCoordinator` for async
 drivers. Factory, validation and retirement hooks run on the same owning event
 loop. Await coordinator startup before serving, hold `async with database.acquire()`
 through transaction completion and connection return, then stop admission,
@@ -3468,7 +3469,7 @@ covers managed bindings, verified TLS, restore failure and cold-boot fallback.
 
 ### Async object-storage runtime
 
-`faas_sdk.preview.async_object_storage_runtime.AsyncObjectStorageBinding` supplies async
+`gregale.preview.async_object_storage_runtime.AsyncObjectStorageBinding` supplies async
 factories, application validation and retirement on one event loop. Register its
 secret consumer alongside PostgreSQL with one `AsyncSecretReloadCoordinator`;
 the coordinator ACKs only after all consumers validate and invalidates them all
@@ -3717,7 +3718,7 @@ The async preview file client uploads customer files, streams downloads, exposes
 metadata/list/delete, and provides a managed storage adapter for typed jobs:
 
 ```python
-from faas_sdk.preview import FaaSClient, FileCheckpoint, FileOptions, PathFileSource
+from gregale.preview import FaaSClient, FileCheckpoint, FileOptions, PathFileSource
 
 client = FaaSClient(base_url=api_url, token=storage_token)
 files = client.files(app_slug="imports", bucket=bucket_id)
@@ -3755,11 +3756,11 @@ for app-owned authorization, restart recovery and downloadable rejection reports
 
 ## File-triggered typed jobs (preview)
 
-`faas_sdk.preview` exports `FilePipeline`, `FilePipelineScope`,
+`gregale.preview` exports `FilePipeline`, `FilePipelineScope`,
 `FilePipelineOptions`, `NativeFileVerifier` and `PostgresFilePipelineStore`:
 
 ```python
-from faas_sdk.preview import (
+from gregale.preview import (
     FileDelivery, FilePipeline, FilePipelineOptions, NativeFileVerifier,
     PostgresFilePipelineStore,
 )
@@ -3809,7 +3810,7 @@ submission, two-user isolation, restart recovery and shared Node/Python receipts
 
 ## Live job and file-pipeline views (preview)
 
-`faas_sdk.preview.LiveJob` exposes typed `LiveJobSnapshot` updates through an
+`gregale.preview.LiveJob` exposes typed `LiveJobSnapshot` updates through an
 owned async iterator. `realtime_live_job_source` reuses the native realtime
 recovery coordinator and `RealtimeWebSocketClient` (install `gregale-sdk[realtime]`).
 Application-authorized exact-channel tickets are renewed on reconnect. Shared
@@ -3826,7 +3827,7 @@ See [the contract and Node/Python examples](../../docs/sdk-live-jobs.md) and
 
 ## Durable typed job pipelines (preview)
 
-`faas_sdk.preview.JobPipeline`, `PipelineJob` and `JobPipelineContext` compose
+`gregale.preview.JobPipeline`, `PipelineJob` and `JobPipelineContext` compose
 native typed Jobs with the existing workflow journal and durable sleeps.
 `JobPipelineClient` exposes typed start, attach-by-ID, inspect, result and cancel.
 `PostgresPipelineJobStore` retains durable submission intent and accepted
@@ -3868,25 +3869,25 @@ and the [CSV example](../../examples/sdk-csv-jobs/README.md#event-triggered-revi
 
 Typed transactional publication is available through `EventPublisher`,
 `with_event_outbox_transaction`, `PsycopgEventOutboxPool` and bounded `EventOutbox`
-workers in `faas_sdk.preview`. Business writes and validated event intent commit
+workers in `gregale.preview`. Business writes and validated event intent commit
 together; workers share the upgraded Go/Node PostgreSQL protocol and controls.
 See [migration, authorization and recovery](../../docs/sdk-event-outbox.md) and
 the [complete CSV flow](../../examples/sdk-csv-jobs/README.md#event-triggered-reviewed-imports).
 
-`PipelineSchedule` and `PipelineScheduleClient` in `faas_sdk.preview` bind typed
+`PipelineSchedule` and `PipelineScheduleClient` in `gregale.preview` bind typed
 inputs to native scheduled pipelines. Preview calendars, read precise bounded
 history, explicitly replay skipped occurrences and attach typed runs with current
 application authorization. See [usage and recovery](../../docs/sdk-pipeline-schedules.md)
 and the [nightly reviewed CSV example](../../examples/sdk-csv-jobs/README.md#scheduled-reviewed-imports).
 
-`StripeWebhookAdapter[Input, Access]` in `faas_sdk.preview` projects native verified
+`StripeWebhookAdapter[Input, Access]` in `gregale.preview` projects native verified
 Stripe snapshot deliveries into generated business events. Current-owner checks,
 business writes and typed outbox intent commit together with a cross-language
 handoff receipt. See [setup and recovery](../../docs/sdk-stripe-webhooks.md) and
 the [paid CSV flow](../../examples/sdk-csv-jobs/README.md#stripe-paid-reviewed-imports).
 
 `PipelineTool[Input, Output, Access]`, `PipelineToolMCP` and
-`PostgresPipelineToolStore` in `faas_sdk.preview` expose typed business pipelines
+`PostgresPipelineToolStore` in `gregale.preview` expose typed business pipelines
 with durable invocation receipts, current authorization, human-review status and
 verified results. The MCP adapter registers with an existing authenticated host;
 Node and Python share receipt/reconciliation semantics. See
@@ -3894,7 +3895,7 @@ Node and Python share receipt/reconciliation semantics. See
 [CSV agent flow](../../examples/sdk-csv-jobs/README.md#agent-tools-for-reviewed-imports).
 
 `PipelineCompensation[UndoInput, UndoOutput, Access]`, `CompensationMCP` and
-`PostgresCompensationStore` in `faas_sdk.preview` prepare immutable typed undo
+`PostgresCompensationStore` in `gregale.preview` prepare immutable typed undo
 commands from verified failed-pipeline evidence. `compensation_contracts` derives
 worker/root/review contracts for a separate, human-approved recovery workflow.
 SQL handlers atomically commit business changes and typed effect receipts, with
@@ -3903,7 +3904,7 @@ current authorization and application row-version guards. See
 [CSV cleanup journey](../../examples/sdk-csv-jobs/README.md#reviewed-cleanup-after-report-failure).
 
 `OutboundAction[Input, Output, Access]`, `OutboundActionMCP` and
-`PostgresOutboundActionStore` in `faas_sdk.preview` compose immutable intents,
+`PostgresOutboundActionStore` in `gregale.preview` compose immutable intents,
 exact human approval and a single acknowledged external dispatch claim.
 `StripeRefundActionProvider` uses the managed credential relay and reconciles
 uncertain refund responses through provider reads. See

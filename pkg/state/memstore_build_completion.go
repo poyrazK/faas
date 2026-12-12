@@ -22,12 +22,16 @@ func (m *MemStore) CompleteBuild(_ context.Context, claim Build, path, key strin
 		return ErrNotFound
 	}
 	dep.RootfsPath, dep.RootfsKey, dep.RootfsBytes = path, key, bytes
+	if prov.BuildOnly {
+		dep.Status, dep.TrafficPercent = DeployBuilt, 0
+	}
 	b.Status, b.FinishedAt = BuildSucceeded, time.Now()
 	if prov.SBOMStorageKey == "" {
 		prov.SBOMStorageKey = m.buildProvenance[claim.ID].SBOMStorageKey
 	}
+	prov.BuildOnly = false
 	m.putDeploymentLocked(dep.ID, dep)
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	m.buildProvenance[b.ID] = prov
 	return nil
 }
@@ -82,8 +86,11 @@ func (m *MemStore) FailBuild(_ context.Context, claim Build, fc FailureClass, me
 		return err
 	}
 	b.Status, b.FailureClass, b.FinishedAt = BuildFailed, fc, time.Now()
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	m.failDeploymentLocked(d, message)
 	m.markDeploymentSnapshotsStaleLocked(d.ID)
+	if claim.Kind == DeploymentKindPreview {
+		m.appendDeploymentLogLocked(d.ID, "build", "FAILED: "+message+"\n")
+	}
 	return nil
 }

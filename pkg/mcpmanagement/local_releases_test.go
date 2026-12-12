@@ -32,6 +32,7 @@ type localFixture struct {
 	env         map[string]string
 	calls       [][]string
 	stdins      []string
+	account     api.AccountResponse
 	cliProblem  *api.Problem
 	failAfter   bool
 }
@@ -87,7 +88,9 @@ func (f *localFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/v1/account":
-		_ = json.NewEncoder(w).Encode(api.AccountResponse{ID: "account-one"})
+		account := f.account
+		account.ID = "account-one"
+		_ = json.NewEncoder(w).Encode(account)
 	case "/v1/apps/alpha":
 		_ = json.NewEncoder(w).Encode(f.app)
 	case "/v1/apps/alpha/health":
@@ -396,7 +399,7 @@ func TestEnvChangeRefusesSecretsAndBadInput(t *testing.T) {
 	for i := 0; i <= maxEnvChangeKeys; i++ {
 		many[fmt.Sprintf("KEY_%d", i)] = "v"
 	}
-	for _, values := range []map[string]any{{"lower": "v"}, {"MULTI": "a\nB=b"}, many, {}} {
+	for _, values := range []map[string]any{{"9lives": "v"}, {"MULTI": "a\nB=b"}, many, {}} {
 		if out := callTool(t, ctx, cs, "gregale_plan_env_change", map[string]any{"app": "alpha", "values": values, "reason": "x"}, true); toolCode(t, out) != "invalid_argument" {
 			t.Errorf("values %v: %v", values, out)
 		}

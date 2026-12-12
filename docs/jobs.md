@@ -25,6 +25,12 @@ Image pulls may use account-owned private-registry credentials configured with
 `gregale job registry`; passwords are sealed at rest and never returned by
 the API.
 
+A job task has the same outbound network as an app: it resolves names
+through Gregale's resolver and connects to what it resolved on ports 80 and
+443, under your account's egress
+allowlist and the platform denylist. Connections to a bare IP address that
+was never resolved are refused, as for apps.
+
 Cancelling a task while its job VM is still starting also cancels that boot; a
 late boot result cannot start a runnable VM after cancellation.
 
@@ -273,6 +279,106 @@ For the CLI digest, use `sha256:` followed by the lowercase hex SHA-256 of the
 manifest file's exact bytes. `--input-manifest-uri` and
 `--input-manifest-sha256` must be supplied together and cannot be combined
 with `--tasks` or inline `--input` values.
+
+## Jobs over a bucket prefix
+
+> Preview (`job-object-prefix-runs`), on Hobby, Pro and Scale.
+
+A run can process every object under a bucket prefix. You don't build a
+list, and you don't put storage keys in the job:
+
+```sh
+gregale job run thumbnails --prefix my-app/uploads/images/ \
+  --match '**/*.jpg' --skip-if-exists 'thumbs/{dir}{stem}.webp' \
+  --output-prefix thumbs/
+```
+
+`--prefix` takes `APP/BUCKET/PREFIX`, where the app and bucket may be
+names or IDs, or an `obj://<app-id>/<bucket-id>/<prefix>` URI. The prefix
+may be empty, which selects the whole bucket. The run is accepted at once
+as `queued`, with `input_listing.status` `listing`, and has no tasks yet.
+Gregale then lists the prefix and creates one task
+per object. Use `--per-task N` (at most 1,000) to group objects into fewer
+tasks. `gregale job runs` shows what the listing selected.
+
+| Flag | Selects |
+|---|---|
+| `--match GLOB` | keys matching any glob, relative to the prefix: `*` and `?` stay within one `/` segment, `**` crosses segments |
+| `--min-size N`, `--max-size N` | objects within these byte bounds |
+| `--modified-after T` | objects last modified after this RFC 3339 time |
+| `--skip-if-exists TEMPLATE` | objects whose output key doesn't exist yet |
+
+A skip template names an object's output. It uses the object's key relative
+to the prefix: `{key}` (`2024/cat.png`), `{dir}` (`2024/`), `{name}`
+(`cat.png`), `{stem}` (`cat`) and `{ext}` (`.png`). It must start with a
+literal prefix, such as `thumbs/`. Re-running an interrupted backfill then
+does only the work that remains.
+
+A run selects at most 1,000 objects on Hobby, 25,000 on Pro and 100,000 on
+Scale. Its tasks must also fit the plan's tasks per run. A larger selection
+fails the run with the limit and the count it saw, and nothing is truncated.
+If too many tasks is the problem, the error names the `--per-task` that
+fits. Prefix runs can't be replayed; run the prefix again with
+`--skip-if-exists` instead.
+
+### Reading and writing the objects
+
+Each task gets a short-lived S3 credential that covers only its run. It
+reads objects under the prefix, and it writes only under `--output-prefix`;
+without an output prefix it is read-only. It stops working when the task's
+attempt ends, whether the attempt finished, was cancelled or was retried.
+AWS SDKs and the AWS CLI pick the credential up with no code:
+
+| Variable | Value |
+|---|---|
+| `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN` | where the SDK fetches the credential, and the token for this attempt |
+| `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | the Gregale S3 endpoint |
+| `GREGALE_INPUT_BUCKET`, `GREGALE_INPUT_PREFIX` | the bucket name and prefix |
+| `GREGALE_OUTPUT_PREFIX` | the output prefix, when set |
+| `GREGALE_INPUT_OBJECTS_URL` | this task's objects (send the token as the `Authorization` header) |
+| `GREGALE_INPUT_COUNT` | how many objects this task has |
+
+With one object per task, `GREGALE_INPUT_KEY` is its key, and
+`GREGALE_INPUT_ID` and `GREGALE_INPUT_REF` name it as for other inputs:
+
+```sh
+aws s3 cp "s3://$GREGALE_INPUT_BUCKET/$GREGALE_INPUT_KEY" in.jpg
+convert in.jpg -resize 256x256 out.webp
+aws s3 cp out.webp "s3://$GREGALE_INPUT_BUCKET/thumbs/$(basename "${GREGALE_INPUT_KEY%.*}").webp"
+```
+
+`GREGALE_INPUT_OBJECTS_URL` returns the task's objects in key order: key,
+version ID, size, ETag and last modified. With `--presign`, each object also
+has a presigned GET URL. It lasts as long as the task's credential, and
+never more than an hour.
+
+On a bucket with versioning enabled, the listing records each object's
+version. The task's objects name that version, so a retry reads the same
+bytes as the first attempt. On an unversioned bucket a task reads the
+current object, which may have changed since the listing.
+
+### A job that keeps a prefix
+
+A job can store its prefix, so `gregale job run NAME` and its schedule run
+over it:
+
+```sh
+gregale job update ingest --input-prefix my-app/drops/incoming/ --match '*.csv' --incremental
+```
+
+With `--incremental`, a run selects only objects modified since the job's
+last successful run over its stored prefix. A run that fails or is
+cancelled doesn't move that checkpoint, so its objects are offered again;
+neither does a one-off `--prefix` run over another prefix. Changing the
+stored prefix starts a new checkpoint. An object written in the same
+instant as a listing may be processed twice. `--reset-checkpoint` makes
+the next run list the whole prefix, and `--clear-input-prefix` removes the
+stored prefix.
+
+Scheduled runs of such a job follow its schedule policy: with
+`overlap: skip`, an occurrence is skipped while an earlier scheduled run
+is still listing or running. A job whose schedule is bound to an exclusive
+operation policy cannot store a prefix.
 
 ## Flexible start windows
 

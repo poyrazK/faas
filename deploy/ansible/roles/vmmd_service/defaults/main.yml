@@ -55,6 +55,12 @@ faas_vmmd_edge_header_secrets: false
 # build identity (SEAL_DOMAIN_BUILD_ON_CONTROL_PLANE=true). Once every
 # compute node runs it, the build identity can leave compute.
 faas_vmmd_build_registry_mirror: false
+# ADR-20261207161113 §6: true serves sandbox sessions running Docker a
+# node-local Docker Hub pull-through cache on their vsock, filled
+# anonymously from faas_docker_hub_mirrors and then Docker Hub, capped at
+# faas_vmmd_sandbox_registry_cache_gb under /srv/fc/sandbox-registry-cache.
+faas_vmmd_sandbox_registry_cache: false
+faas_vmmd_sandbox_registry_cache_gb: 50
 faas_vmmd_secretd_tls_issuer_host: "{{ groups['control_plane'] | default([]) | first | default('') }}"
 
 # ADR-149 prepared networks: vmmd keeps this many unused wake namespaces
@@ -87,10 +93,16 @@ vmmd_cpu_template: ""
 #   no blocks); later ones can skip the drain.
 # - vmmd_adopt_admitted_runtimes also adopts runtime-admitted guests (ADR-595
 #   re-bind); needs vmmd_adopt_running_vms.
+# - vmmd_adopt_sandbox_sessions also hands sandbox sessions to the restarted
+#   vmmd instead of ending them (ADR-20261122132055 amendment "adoption across
+#   a vmmd restart"); needs vmmd_adopt_running_vms. Turn it on only once every
+#   rollback target reads sandbox records (rc.402) and agentd and schedd run
+#   with FAAS_SANDBOX_EPHEMERAL_DETACH=1 (faas_agentd_sandbox_ephemeral_detach).
 # Set them per host (host_vars) to canary one node.
 vmmd_adoption_record: false
 vmmd_adopt_running_vms: false
 vmmd_adopt_admitted_runtimes: false
+vmmd_adopt_sandbox_sessions: false
 
 # vmmd_flat_tenant_cgroups launches new tenant VMs directly under
 # faas-tenant.slice instead of their plan's sub-slice (ADR-20261109172421

@@ -45,7 +45,20 @@ type objectStorageReconcileBackend struct {
 
 func cmdObjectStorage(args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		PrintUsage(os.Stderr, "usage: gregalectl object-storage reconcile|hold|accept [flags]", dispatchObjectStorage)
+		PrintUsage(os.Stderr, "usage: gregalectl object-storage headroom|reconcile|hold|accept|multipart-recovery|retry-multipart [flags]", dispatchObjectStorage)
+		return 0
+	}
+	switch args[0] {
+	case "multipart-recovery":
+		return cmdObjectStorageMultipartRecovery(args[1:])
+	case "retry-multipart":
+		return cmdObjectStorageRetryMultipart(args[1:])
+	}
+	if args[0] == "headroom" {
+		if err := runObjectStorageHeadroom(args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "gregalectl object-storage headroom: %v\n", err)
+			return 3
+		}
 		return 0
 	}
 	if args[0] == "accept" {
@@ -88,25 +101,9 @@ func runObjectStorageReconcile(args []string) (int, error) {
 	if err := fs.Parse(args); err != nil {
 		return 0, err
 	}
-	env, err := readObjectStorageProviderEnv(*providerEnv)
+	registry, err := loadOperatorObjectStorage(*config, *providerEnv)
 	if err != nil {
 		return 0, err
-	}
-	getenv := func(name string) string {
-		if name == "FAAS_OBJECT_STORAGE_CONFIG" {
-			return *config
-		}
-		if value, ok := env[name]; ok {
-			return value
-		}
-		return os.Getenv(name)
-	}
-	registry, err := objectstorage.Load(getenv)
-	if err != nil {
-		return 0, err
-	}
-	if registry == nil {
-		return 0, errors.New("no object storage configuration")
 	}
 	pool, err := openFleetSealPool(*dsn, *dbEnv)
 	if err != nil {
@@ -132,6 +129,30 @@ func runObjectStorageReconcile(args []string) (int, error) {
 		_, _ = fmt.Fprintln(osStdout, "object storage catalog agrees with every backend")
 	}
 	return len(report.Findings), nil
+}
+
+func loadOperatorObjectStorage(config, providerEnv string) (*objectstorage.Registry, error) {
+	env, err := readObjectStorageProviderEnv(providerEnv)
+	if err != nil {
+		return nil, err
+	}
+	getenv := func(name string) string {
+		if name == "FAAS_OBJECT_STORAGE_CONFIG" {
+			return config
+		}
+		if value, ok := env[name]; ok {
+			return value
+		}
+		return os.Getenv(name)
+	}
+	registry, err := objectstorage.Load(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if registry == nil {
+		return nil, errors.New("no object storage configuration")
+	}
+	return registry, nil
 }
 
 // objectStorageHoldReason is the audit reason the hold writes.

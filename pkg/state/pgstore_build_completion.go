@@ -66,7 +66,12 @@ func (s *PgStore) completeBuild(ctx context.Context, claim Build, path, key stri
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `update deployments set rootfs_path=$2,rootfs_key=$3,rootfs_bytes=$4 where id=$1`, claim.DeploymentID, path, key, bytes); err != nil {
+	depID, err := operationUUID(claim.DeploymentID)
+	if err != nil {
+		return err
+	}
+	if err := sqlc.New().RecordBuildDeploymentArtifact(ctx, tx, sqlc.RecordBuildDeploymentArtifactParams{
+		RootfsPath: path, RootfsKey: key, RootfsBytes: bytes, BuildOnly: prov.BuildOnly, DeploymentID: depID}); err != nil {
 		return err
 	}
 	if err := createBuildProvenance(ctx, tx, prov); err != nil {
@@ -123,6 +128,13 @@ func (s *PgStore) FailBuild(ctx context.Context, claim Build, fc FailureClass, m
 	}
 	if err := rebalanceTrafficAfterFailure(ctx, tx, appID, claim.DeploymentID); err != nil {
 		return err
+	}
+	if claim.Kind == DeploymentKindPreview {
+		// Publish the final build error with the terminal status so a forward
+		// reader cannot drain the build before this line has committed.
+		if _, err := tx.Exec(ctx, appendDeploymentBuildLogSQL, claim.DeploymentID, "FAILED: "+message+"\n"); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

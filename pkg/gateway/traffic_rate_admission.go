@@ -58,6 +58,11 @@ func (h *Handler) enforceTrafficRates(w http.ResponseWriter, r *http.Request, re
 		return false
 	}
 	h.writeAppRateLimitHeaders(w, app.ID, app.Plan)
+	// ADR-20261206150000 §4: a call missing a required consumer credential
+	// is refused before the plan counts it, unbilled.
+	if !h.applyConsumerCredentials(w, r, rec, app) {
+		return false
+	}
 	if !h.enforceConsumerPlan(w, r, rec, app, false) {
 		return false
 	}

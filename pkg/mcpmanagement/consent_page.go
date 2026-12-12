@@ -50,7 +50,7 @@ func consentPage(v consentView) string {
 			w(`<option value="" selected>Default for the access you choose</option>`)
 			coreLabel = "Core tools"
 		}
-		for _, choice := range []struct{ value, label string }{{"core", coreLabel}, {"core,release,provision,operate", "Deploy and operate"}, {"core,diagnose,operate", "Diagnose and recover"}, {"core,build-tools,registry", "Build and publish tools"}, {"core,registry", "Discover approved tools"}, {"core,registry,invoke", "Use approved tools"}, {"all", "All available tools"}} {
+		for _, choice := range []struct{ value, label string }{{"core", coreLabel}, {"core,release,provision,operate", "Deploy and operate"}, {"core,diagnose,operate", "Diagnose and recover"}, {"core,build-tools,registry", "Build and publish tools"}, {"core,registry", "Discover approved tools"}, {"core,registry,invoke", "Use approved tools"}, {"core,sandbox", "Run code in sandboxes"}, {"all", "All available tools"}} {
 			if _, err := connectionToolsets(choice.value, v.MaximumToolsets); err == nil {
 				w(`<option value="`, e(choice.value), `">`, e(choice.label), `</option>`)
 			}
@@ -58,6 +58,11 @@ func consentPage(v consentView) string {
 		w(`</select></label>`)
 		if v.Native {
 			w(`<label><input type="checkbox" name="capability" value="usage:read" form="gregale-connect" checked> Read usage and billing costs</label>`)
+		}
+		if v.Native && v.OfferSandboxes {
+			// Unticked: sandboxes stay opt-in, like the sandbox toolset
+			// (ADR-20261208082038 amendments 1 and 2).
+			w(`<label><input type="checkbox" name="capability" value="sandboxes:write" form="gregale-connect"> Start sandboxes to run code, billed by use, even without deploy access</label>`)
 		}
 		w(`</details>`)
 	}
@@ -94,6 +99,13 @@ func consentPage(v consentView) string {
 		}
 		if v.Invocations {
 			w(`<p><label><input type="checkbox" name="allow_tool_invocation" value="yes" required checked> Allow calls to open published tools that the owner explicitly grants to this connection. Calls can change external data and incur compute costs.</label></p>`)
+		}
+		if v.Sandboxes {
+			w(`<p class="fine">Sandboxes belong to the account: the agent can start them only with access to all apps`)
+			if v.Org != "" {
+				w(` in your personal account; in an organization it cannot`)
+			}
+			w(`.</p>`)
 		}
 		w("\n", `<fieldset><legend>Apps this agent may access</legend><label><input type="radio" name="app_access" value="all" required checked> All apps in this account, including future apps</label><br><label><input type="radio" name="app_access" value="selected" required> Only selected apps</label>`)
 		for _, app := range v.Apps {

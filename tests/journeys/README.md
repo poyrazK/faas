@@ -42,6 +42,12 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   agent's request, need a signed-in dashboard session. Set
   `GREGALE_E2E_SESSION` to the value of the browser's `__Host-faas_sid`
   cookie for the same account; without it those steps skip.
+- **Authenticator** (optional): `TestEnvExec/exec_runs` opens values with
+  the account's authenticator code. Set `GREGALE_E2E_TOTP_SECRET` to the
+  base32 secret the test account enrolled with; the journey computes the
+  current code. Without it only the checks that send no code run, so the
+  account's code attempts are never spent; with it, a wrong code is
+  followed by a correct one, which resets the count.
 - **Second account** (optional): `TestAppNameTakenByAnotherAccount` needs
   an API key of a different account in `GREGALE_E2E_OTHER_TOKEN`. That
   account holds a name for the journey; the journey deletes and purges it
@@ -57,6 +63,70 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
+
+### Hosted FastAPI release journey
+
+`TestHostedFastAPIRelease` exercises the candidate API, gateway, dashboard and
+hosted management MCP together. Use a dedicated Pro or Scale staging account
+and an exclusive private GitHub fixture repository connected through that
+installation. Use a matching CLI and GitHub Action revision that include the
+staged production action and smoke result reporting.
+
+In the fixture repository, copy `Dockerfile`, `main.py`, `requirements.txt`
+and `version.txt` from [the FastAPI fixture](testdata/fastapi-release). Seed the
+dedicated fixture app with an open HTTP release and use `main` as the repo's
+default branch. Set the candidate API and app domain for the CLI, then run
+these commands from the fixture checkout before committing the workflow:
+
+```sh
+export FAAS_API="$STAGING_API" FAAS_APPS_DOMAIN="$STAGING_APPS_DOMAIN"
+gregale deploy --name "$APP" --path . --healthcheck-path /ready --no-require-authn --wait --yes
+gregale github setup "$APP" --repo "$REPO" --preview \
+  --verify-production /ready --after-production-verified --pinned-sha "$ACTION_SHA"
+python3 /absolute/path/to/gregale/tests/journeys/testdata/fastapi-release/prepare_workflow.py \
+  .github/workflows/gregale.yml --api "$STAGING_API" --apps-domain "$STAGING_APPS_DOMAIN" --app "$APP"
+```
+
+Commit the generated workflow and `gregale-fastapi-release-fixture.json` on
+`main`. The helper points the Action and its smoke reporter at the staging
+installation. It injects an intentional failure into the first smoke job
+attempt so the rerun can exercise recovery without making FastAPI unhealthy.
+Keep automatic promotion disabled and use a fixture without manual production
+or GitHub approvals. Run one journey at a time per fixture.
+
+Supply the staging owner's API key via `--token-file`, their signed-in staging
+dashboard session via `GREGALE_E2E_SESSION`, and a GitHub login with repository
+write and Actions rerun access. Install Playwright with Chromium and set
+`GREGALE_E2E_PLAYWRIGHT_MODULE` to the absolute module directory.
+`GREGALE_E2E_CHROMIUM` can point to a compatible local Chromium executable.
+Set `GREGALE_E2E_FASTAPI_RELEASE_DEPLOY_DOMAIN` when deployment preview hosts
+use a different domain from the staging apps.
+
+```sh
+GREGALE_E2E_FASTAPI_RELEASE_REPO="$REPO" \
+GREGALE_E2E_FASTAPI_RELEASE_APP="$APP" \
+GREGALE_E2E_FASTAPI_RELEASE_DASHBOARD="$STAGING_DASHBOARD" \
+GREGALE_E2E_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright \
+scripts/e2e-journeys.sh --tier full --api "$STAGING_API" \
+  --apps-domain "$STAGING_APPS_DOMAIN" --cli /absolute/path/to/matching/gregale \
+  --token-file /private/path/to/staging-owner-token \
+  --run '^TestHostedFastAPIRelease$' --sweep-hours 0
+```
+
+The test protects the dedicated fixture app while testing its inherited
+private PR preview gate. It opens the exact deployment with a temporary
+browser grant, verifies its response header and version, then revokes the
+grant and restores open access before the merge. The merge must stage the
+exact production candidate at 0% traffic. After the guarded promotion,
+the canonical gateway must attribute HTTP 200 to that deployment. GitHub
+must fail the first smoke attempt and pass its rerun. A new hosted MCP
+session, the CLI and the dashboard must agree on both job links.
+
+Cleanup closes the test PR if necessary, deletes the test branch and the discovered preview,
+revokes the short-lived browser grant and agent key, and restores the
+fixture's open access on failure. The merged fixture commit and its final
+production release are available as the starting point for the next run.
+The report logs deployment IDs and GitHub job URLs.
 
 ### Published-tool lifecycle preview
 
@@ -237,6 +307,22 @@ app in each account and verifies that one fixture push deploys both. It skips
 when the second credential is absent. Use disposable fixture accounts and a
 dedicated repository; the journey changes its `version.txt` on `main`.
 
+### Private-registry image runs
+
+`TestImageRunsPrivateRegistry` runs a private image with `gregale run
+--registry-username … --registry-password-stdin` and with `--docker-config`,
+and checks that the same image does not run without a credential. It skips
+unless all three are set:
+
+- `GREGALE_E2E_PRIVATE_IMAGE`: an image only the token can pull, on a
+  registry other than Docker Hub (for example
+  `ghcr.io/<org>/<private-repo>:tag`); it needs `sh` and `echo`.
+- `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
+  the registry user and a read-only token for it.
+
+`TestRunsFreePlanRefused` runs only on a Free account; the
+`free-plan-journeys` workflow runs it daily on the Free fixture.
+
 ### Payment journeys
 
 `TestBillingCheckout` and `TestBillingSubscription` change a subscription,
@@ -352,6 +438,19 @@ built Node SDK `dist/index.js` and an explicit `GREGALE_E2E_TOKEN`. Run
 managed PostgreSQL and cached-plan submission receipts. It creates two apps and
 a database, resumes a hard-stopped apply in another process, checks a public API
 read, and cleans up its resources. CLI-login-only runs skip this SDK journey.
+
+`TestDataAPIAgentsAndSearch` needs the AI gateway for its embedding steps. On a
+target where it is off, `GREGALE_E2E_DATA_API_NO_AI=1` skips the three steps that
+need an AI integration (binding one, the search backfill and search by text)
+and runs the rest: MCP data tools, query insights, the drain schedule,
+scheduled jobs, row history and signed file links.
+
+`TestDataAPISwitching` (full tier) starts a throwaway PostgreSQL on the runner
+as the old host, so it needs the PostgreSQL server and client programs
+(`initdb`, `pg_ctl`, `psql`, `pg_dump`, `pg_restore`) on `PATH`, or their
+directory in `GREGALE_E2E_PG_BIN` (for example
+`/opt/homebrew/opt/postgresql@16/bin`). It skips without them. The old host
+listens on loopback only and its URL never leaves the runner.
 
 ## First-hour acceptance
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 )
 
 // gregale mcp connect writes the hosted Gregale MCP server into the user's
@@ -74,9 +75,12 @@ type mcpConnectSummary struct {
 	KeyID    string             `json:"agent_key_id,omitempty"`
 	Tools    int                `json:"tools,omitempty"`
 	Clients  []mcpConnectResult `json:"clients"`
+	// SandboxHint says how to add the sandbox toolset when a headless
+	// connection leaves it out (the default stays core).
+	SandboxHint string `json:"sandbox_hint,omitempty"`
 }
 
-const mcpConnectUsage = "usage: gregale mcp connect [--client claude-code|codex|cursor|vscode|windsurf|antigravity|claude-desktop]... [--project] [--toolsets LIST] [--headless] [--force] [--dry-run] [--yes] | --check | --ci [--repo OWNER/NAME] [--scopes LIST] [--approvals LIST] [--force] [--dry-run]"
+const mcpConnectUsage = "usage: gregale mcp connect [--client claude-code|codex|cursor|vscode|windsurf|antigravity|claude-desktop]... [--project] [--toolsets LIST] [--headless] [--force] [--dry-run] [--yes] | --check | --ci [--repo OWNER/NAME] [--branch NAME | --key] [--toolsets LIST] [--scopes LIST] [--approvals LIST] [--force] [--dry-run]"
 
 func cmdMCPConnect(args []string) int {
 	fs := newFlagSet("mcp connect", flag.ContinueOnError)
@@ -89,11 +93,13 @@ func cmdMCPConnect(args []string) int {
 	dryRun := fs.Bool("dry-run", false, "print what would be written without changing anything")
 	yes := fs.Bool("yes", false, "connect every detected client without asking")
 	check := fs.Bool("check", false, "only check why an agent does not see Gregale; changes nothing")
-	ci := fs.Bool("ci", false, "set up an agent in GitHub Actions: mint an agent key, store it as a repository secret with gh, write a workflow")
+	ci := fs.Bool("ci", false, "set up an agent in GitHub Actions: a keyless agent connection its workflow acts as through GitHub's OIDC token, and the workflow")
+	keyMode := fs.Bool("key", false, "with --ci, store an agent key as the repository secret "+ciSecretName+" instead of a keyless connection")
+	branch := fs.String("branch", "", "with --ci, the branch the keyless workflow runs on (default: the repository's default branch)")
 	repo := fs.String("repo", "", "GitHub repository for --ci, OWNER/NAME (default: the current clone's)")
-	scopes := fs.String("scopes", api.ScopeAgent+","+api.ScopeDeployWrite, "agent key scopes for --ci")
-	approvals := fs.String("approvals", "", "kinds of action the --ci key needs approval for (default: every kind; none to act alone)")
-	flags, positional := splitArgsForFlags(args, "project", "headless", "force", "dry-run", "yes", "check", "ci")
+	scopes := fs.String("scopes", "", "agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core)")
+	approvals := fs.String("approvals", "", "kinds of action the --ci key needs approval for (default: the account's, billing only unless changed; all; none)")
+	flags, positional := splitArgsForFlags(args, "project", "headless", "force", "dry-run", "yes", "check", "ci", "key")
 	if err := fs.Parse(flags); err != nil || len(positional) != 0 {
 		PrintUsage(os.Stderr, mcpConnectUsage, "mcp")
 		return 1
@@ -101,13 +107,28 @@ func cmdMCPConnect(args []string) int {
 	if *check {
 		return runMCPConnectCheck()
 	}
+	if !*ci && (*keyMode || *branch != "") {
+		return printErr("Invalid flags", errors.New("--key and --branch go with --ci"))
+	}
+	if *ci && *keyMode && *branch != "" {
+		return printErr("Invalid flags", errors.New("--branch pins a keyless connection's workflow; a --key workflow runs on any branch"))
+	}
 	if *ci {
 		cats, err := approvalsFlag(fs, *approvals)
 		if err != nil {
 			return printErr("Invalid --approvals", err)
 		}
-		return runMCPConnectCI(mcpConnectCIOptions{Repo: strings.TrimSpace(*repo), Scopes: splitList(*scopes), Approvals: cats,
-			Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp"})
+		ciScopes, err := agentKeyScopesForToolsets(*toolsets)
+		if err != nil {
+			return printErr("Invalid --toolsets", err)
+		}
+		if listed := splitList(*scopes); len(listed) > 0 {
+			ciScopes = listed
+		}
+		return runMCPConnectCI(mcpConnectCIOptions{Repo: strings.TrimSpace(*repo), Scopes: ciScopes, Approvals: cats,
+			ScopesFlag: strings.TrimSpace(*scopes), ApprovalsFlag: strings.TrimSpace(*approvals),
+			Toolsets: strings.TrimSpace(*toolsets), Force: *force, DryRun: *dryRun, URL: strings.TrimRight(apiBase(), "/") + "/mcp",
+			Key: *keyMode, Branch: strings.TrimSpace(*branch), APIBase: apiBase()})
 	}
 	opts := mcpConnectOptions{URL: strings.TrimRight(apiBase(), "/") + "/mcp", Toolsets: strings.TrimSpace(*toolsets),
 		Project: *project, Headless: *headless, Force: *force, DryRun: *dryRun}
@@ -126,7 +147,7 @@ func cmdMCPConnect(args []string) int {
 	summary := mcpConnectSummary{URL: opts.URL, Endpoint: mcpEndpointCheck(opts.URL)}
 	var key string
 	if opts.Headless && !opts.DryRun {
-		minted, err := mintConnectAgentKey(selected)
+		minted, err := mintConnectAgentKey(selected, opts.Toolsets)
 		if err != nil {
 			return printErr("Could not mint an agent key", err)
 		}
@@ -137,6 +158,14 @@ func cmdMCPConnect(args []string) int {
 	}
 	if key != "" {
 		summary.Tools = mcpHeadlessToolCount(opts, key)
+	}
+	if opts.Headless {
+		// The rerun replaces this connection: same clients, --force.
+		rerun := "--client " + strings.Join(selected, ",")
+		if opts.Project {
+			rerun += " --project"
+		}
+		summary.SandboxHint = sandboxToolsetHint(opts.Toolsets, rerun+" --headless --force")
 	}
 	return printMCPConnectSummary(summary, key, opts)
 }
@@ -447,7 +476,7 @@ func mcpConnectHeaders(opts mcpConnectOptions, keyRef string) []string {
 	return h
 }
 
-func mintConnectAgentKey(clients []string) (api.APIKeyResponse, error) {
+func mintConnectAgentKey(clients []string, toolsets string) (api.APIKeyResponse, error) {
 	host, _ := os.Hostname()
 	label := "mcp-" + strings.Join(clients, "-")
 	if host != "" {
@@ -456,7 +485,39 @@ func mintConnectAgentKey(clients []string) (api.APIKeyResponse, error) {
 	if len(label) > 64 {
 		label = label[:64]
 	}
-	return mintAgentKey(label, []string{api.ScopeAgent, api.ScopeDeployWrite}, nil)
+	scopes, err := agentKeyScopesForToolsets(toolsets)
+	if err != nil {
+		return api.APIKeyResponse{}, err
+	}
+	return mintAgentKey(label, scopes, nil)
+}
+
+// sandboxToolsetHint tells a headless or CI connection whose toolsets leave
+// out sandbox how to give its agent one. Sandboxes stay opt-in: they start
+// sessions that count against the agent's budget (ADR-20261208082038
+// amendment 1).
+func sandboxToolsetHint(spec, mode string) string {
+	sets, err := mcpmanagement.ParseToolsets(spec)
+	if err != nil || slices.Contains(sets, mcpmanagement.ToolsetSandbox) || slices.Contains(sets, mcpmanagement.ToolsetAll) {
+		return ""
+	}
+	with := strings.Join(append(slices.Clone(sets), mcpmanagement.ToolsetSandbox), ",")
+	return fmt.Sprintf("This agent has no sandbox tools. To give it a computer to run code in, rerun with %s --toolsets %s; "+
+		"--toolsets sandbox alone mints a key that starts sandboxes but cannot deploy.", mode, with)
+}
+
+// agentKeyScopesForToolsets is what a headless or CI agent key needs for the
+// toolsets its agent lists (ADR-20261208082038 §5): sandboxes:write when the
+// sandbox toolset is the only one, else deploy:write as before.
+func agentKeyScopesForToolsets(spec string) ([]string, error) {
+	sets, err := mcpmanagement.ParseToolsets(spec)
+	if err != nil {
+		return nil, err
+	}
+	if len(sets) == 1 && sets[0] == mcpmanagement.ToolsetSandbox {
+		return []string{api.ScopeAgent, api.ScopeSandboxesWrite}, nil
+	}
+	return []string{api.ScopeAgent, api.ScopeDeployWrite}, nil
 }
 
 func printMCPConnectSummary(s mcpConnectSummary, key string, opts mcpConnectOptions) int {
@@ -492,6 +553,9 @@ func printMCPConnectSummary(s mcpConnectSummary, key string, opts mcpConnectOpti
 		if s.Tools > 0 {
 			_, _ = fmt.Fprintf(osStdout, "The key opened an MCP session with %d tools.\n", s.Tools)
 		}
+	}
+	if s.SandboxHint != "" {
+		_, _ = fmt.Fprintln(osStdout, s.SandboxHint)
 	}
 	if opts.DryRun {
 		_, _ = fmt.Fprintln(osStdout, "Dry run: nothing was written.")

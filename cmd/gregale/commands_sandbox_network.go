@@ -1,0 +1,102 @@
+package main
+
+// `gregale sandbox session network <id>` changes a running session's domain
+// rules and brokered credentials (ADR-20261210094342): --allow/--deny (or
+// --clear-rules) replace the session's rules whole, --credential and
+// --credential-value (or --clear-credentials) replace its credentials whole;
+// what no flag names is kept.
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const sandboxSessionNetworkUsage = "usage: gregale sandbox session network update <id> [--allow DOMAIN]... [--deny DOMAIN]... [--clear-rules] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--clear-credentials]"
+
+// sandboxNetworkRequest builds the change the flags ask for; ok is false
+// when they ask for none or contradict each other.
+func sandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	var req api.UpdateSandboxNetworkRequest
+	switch {
+	case clearRules && (len(allow) > 0 || len(deny) > 0):
+		return req, "--clear-rules cannot be combined with --allow or --deny"
+	case clearCreds && len(creds) > 0:
+		return req, "--clear-credentials cannot be combined with --credential or --credential-value"
+	}
+	if clearRules || len(allow) > 0 || len(deny) > 0 {
+		req.Network = &api.SandboxNetwork{Allow: allow, Deny: deny}
+	}
+	if clearCreds || len(creds) > 0 {
+		c := creds
+		if c == nil {
+			c = []api.SandboxCredential{}
+		}
+		req.Credentials = &c
+	}
+	if req.Network == nil && req.Credentials == nil {
+		return req, "give --allow, --deny, --clear-rules, --credential, --credential-value or --clear-credentials"
+	}
+	return req, ""
+}
+
+func cmdSandboxSessionNetwork(args []string) int {
+	flags, positional := splitArgsForFlags(args, "clear-rules", "clear-credentials")
+	fs := newFlagSet("sandbox session network", flag.ContinueOnError)
+	var allow, deny, credentialArgs, credentialValueArgs multiFlag
+	fs.Var(&allow, "allow", "allow a domain (repeatable); the rules replace the session's")
+	fs.Var(&deny, "deny", "deny a domain (repeatable); the rules replace the session's")
+	clearRules := fs.Bool("clear-rules", false, "drop the session's own rules, keeping the account's policy")
+	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials")
+	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials")
+	clearCreds := fs.Bool("clear-credentials", false, "remove every brokered credential")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 {
+		PrintUsage(os.Stderr, sandboxSessionNetworkUsage, "sandbox-sessions")
+		return 1
+	}
+	var creds []api.SandboxCredential
+	if len(credentialArgs) > 0 || len(credentialValueArgs) > 0 {
+		var err error
+		if creds, err = sandboxCredentialFlags(credentialArgs, credentialValueArgs, lookupEnv); err != nil {
+			printCommandValidation(os.Stderr, "%v\n", err)
+			return 1
+		}
+	}
+	req, problem := sandboxNetworkRequest(allow, deny, *clearRules, creds, *clearCreds)
+	if problem != "" {
+		printCommandValidation(os.Stderr, "%s\n", problem)
+		PrintUsage(os.Stderr, sandboxSessionNetworkUsage, "sandbox-sessions")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	out, err := client.UpdateSandboxNetwork(context.Background(), positional[0], req)
+	if err != nil {
+		return printErr("Could not change the sandbox session's network", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(out))
+	}
+	when := "now"
+	if out.Applied == api.SandboxNetworkAppliedNextStart {
+		when = "when it next starts"
+	}
+	PrintOK(osStdout, "Sandbox session %s network revision %d applies %s", out.SandboxID, out.Revision, when)
+	if len(out.Network.Allow) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  allow %s\n", strings.Join(out.Network.Allow, ", "))
+	}
+	if len(out.Network.Deny) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  deny  %s\n", strings.Join(out.Network.Deny, ", "))
+	}
+	printSandboxCredentials(out.Credentials)
+	return 0
+}

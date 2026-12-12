@@ -111,6 +111,11 @@ func TestDeploymentBaseKey(t *testing.T) {
 		// python312 became a shared runner base with ADR-1500 amendment 2.
 		{name: "shared python runner base", app: state.App{Type: state.AppTypeApp}, base: "python312", want: BaseKey("python312")},
 		{name: "unknown runtime base", app: state.App{Type: state.AppTypeApp}, base: "ruby33", wantErr: true},
+		// ADR-20261205152258: a registry image split over an upstream base.
+		{name: "upstream base", app: state.App{Type: state.AppTypeApp}, base: "upstream-node22-alpine-0123456789abcdef01234567",
+			want: "base/upstream-node22-alpine-0123456789abcdef01234567-" + runtime.GOARCH + ".ext4"},
+		{name: "upstream base on a function", app: state.App{Type: state.AppTypeFunction, Runtime: "node22"}, base: "upstream-node22-alpine-0123456789abcdef01234567", wantErr: true},
+		{name: "malformed upstream base", app: state.App{Type: state.AppTypeApp}, base: "upstream-node22-alpine-xyz", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

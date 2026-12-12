@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
@@ -25,6 +26,27 @@ import (
 // layer (storagekey.SandboxLayerForArch).
 func SandboxLayerKeyForArch(arch string) string {
 	return storagekey.SandboxLayerForArch(arch)
+}
+
+// SandboxBaseKeysForArch maps the named platform bases
+// (storagekey.SandboxBaseRuntimes) to where an agent-pool imaged stages
+// them; it returns the names it does not know.
+func SandboxBaseKeysForArch(names []string, arch string) (map[string]string, []string) {
+	keys := map[string]string{}
+	var unknown []string
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		runtime, ok := storagekey.SandboxBaseRuntimes[name]
+		if !ok {
+			unknown = append(unknown, name)
+			continue
+		}
+		keys[name] = storagekey.BaseForArch(runtime, arch)
+	}
+	return keys, unknown
 }
 
 // SandboxAdmission is one session's machine, already checked against the
@@ -42,9 +64,40 @@ type SandboxAdmission struct {
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
+	// BrowserProfile is the browser session's profile (ADR-20261128180713
+	// §2): vmmd loads it before booted and saves it when read_write.
+	BrowserProfile *SandboxBrowserProfile
+	// BrowserRecording records the browser (ADR-20261201081510 §1).
+	BrowserRecording *SandboxBrowserRecording
+	// EgressProxyID and EgressProxySealed are a web session's customer
+	// egress proxy, sealed by apid; vmmd opens it (ADR-20261202083459 §1).
+	EgressProxyID     string
+	EgressProxySealed []byte
+	// CredentialsSealed and CredentialsSet are the session's brokered
+	// credentials, sealed by apid; vmmd opens them (ADR-20261208174206 §6).
+	CredentialsSealed []byte
+	CredentialsSet    string
+	// Locale is a browser session's locale, timezone and location
+	// (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
+	// Device is a browser session's viewport and user agent
+	// (ADR-20261205144118 §3).
+	Device api.SandboxDeviceSettings
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2); "" is auto.
+	Dialogs string
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §3).
+	Docker bool
 	// ImageKey is the seller image's full-rootfs artifact the session
 	// boots in place of the platform sandbox layer; vmmd checks its shape.
 	ImageKey string
+	// PinnedTemplateBuild boots the job's image directly because a template's
+	// warm slot is replaced on a rebuild.
+	PinnedTemplateBuild bool
 	// StartCmd, ReadyCmd and ReadyTimeout are a template session's commands.
 	StartCmd     string
 	ReadyCmd     string
@@ -70,9 +123,19 @@ type SandboxAdmission struct {
 	// Volume is a persistent session's workspace volume (ADR-20261122132055
 	// §4); a zero GB has none.
 	Volume SandboxVolume
+	// NamedVolumes are the session's named volumes (ADR-20261209094558
+	// §2.4), in drive order.
+	NamedVolumes []SandboxNamedVolume
 	// Reattach takes over a persistent session's VM that kept running on
 	// its node when its stream ended (ADR-20261122132055 §7).
 	Reattach *SandboxReattach
+	// ephemeralReattach: RunSandbox admits Reattach for an ephemeral
+	// session because SandboxEphemeralDetach is on.
+	ephemeralReattach bool
+	// Base names the platform drive0 a preset session boots in place of the
+	// agent base (AgentRunConfig.SandboxBases); empty is the agent base.
+	// Booted echoes it (ADR-20261128180407 amendment 2).
+	Base string
 }
 
 // SandboxReattach names a running session VM: its node and instance.
@@ -106,6 +169,38 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	BackupMs      int64
 	Incremental   bool
+	// NamedVolumeID marks a named volume's version (ADR-20261209094558
+	// §2.4); Final is the one taken as the session ended, Requested one
+	// taken because SandboxOpVolumeVersion asked, Pause the one a pause
+	// took.
+	NamedVolumeID string
+	Final         bool
+	Requested     bool
+	Pause         bool
+}
+
+// SandboxNamedVolume is one named volume a session attaches
+// (ADR-20261209094558 §2.4).
+type SandboxNamedVolume struct {
+	VolumeID        string
+	ReadOnly        bool
+	VersionID       string
+	MountPath       string
+	SizeGB          int
+	LatestVersionID string
+}
+
+func namedVolumesToVMMProto(vols []SandboxNamedVolume) []*vmmdpb.RunSandboxNamedVolume {
+	out := make([]*vmmdpb.RunSandboxNamedVolume, 0, len(vols))
+	for _, v := range vols {
+		mode := "rw"
+		if v.ReadOnly {
+			mode = "ro"
+		}
+		out = append(out, &vmmdpb.RunSandboxNamedVolume{VolumeId: v.VolumeID, Mode: mode, VersionId: v.VersionID,
+			MountPath: v.MountPath, SizeGb: int32(v.SizeGB), LatestVersionId: v.LatestVersionID}) //nolint:gosec // G115: bounded volume size.
+	}
+	return out
 }
 
 // SandboxResume is a paused session's capture and the node it was taken on.
@@ -133,6 +228,9 @@ type SandboxForked struct {
 	ForkMs         int64
 	HasBacking     bool
 	VolumeBackupID string
+	// SessionEnvChecked: vmmd found the session's environment empty, as
+	// RequireNoSessionEnv asked (ADR-20261209094558 §1.2).
+	SessionEnvChecked bool
 }
 
 // SandboxPaused is vmmd's answer to a pause: the published capture.
@@ -145,6 +243,9 @@ type SandboxPaused struct {
 	// VolumeBackupID is the volume backup that matches the capture, or
 	// empty for a session without a volume.
 	VolumeBackupID string
+	// DeltaBaseKey is the base vmmd handed the memory upload, or empty when
+	// it uploads whole (memory delta amendment).
+	DeltaBaseKey string
 }
 
 // SandboxTask is a sandbox task as vmmd runs it.
@@ -173,9 +274,23 @@ type SandboxBooted struct {
 	BootMs       int64
 	Actions      bool
 	EgressPolicy bool
+	// EgressProxy: the VM leaves through its customer egress proxy
+	// (ADR-20261202083459 §1).
+	EgressProxy bool
+	// CredentialBroker: the VM's credentials are brokered and its guest
+	// trusts the session CA (ADR-20261208174206 §6).
+	CredentialBroker bool
+	// NetworkUpdate: the VM's vmmd applies live network updates
+	// (ADR-20261210094342 §3).
+	NetworkUpdate bool
+	// CredentialsUpdate: a live update can give the VM brokered
+	// credentials (ADR-20261210094342 §3).
+	CredentialsUpdate bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
+	// Base echoes the session's SandboxAdmission.Base.
+	Base string
 }
 
 // SandboxAction is one browser action agentd relays to the session's VM
@@ -194,6 +309,68 @@ type SandboxAction struct {
 	MaxOutputBytes int64
 	// Screenshot has vmmd also store the viewport (ADR-20261117065818 §5).
 	Screenshot bool
+	// Values, WaitFor, WaitMS, Paths and Tab are the fields of the kinds
+	// ADR-20261128180713 §3 adds: select, wait, upload and the tab kinds.
+	Values  []string
+	WaitFor string
+	WaitMS  int64
+	Paths   []string
+	Tab     int
+	// Desktop is a desktop_ kind's fields (ADR-20261124075005 amendment 4).
+	Desktop *SandboxDesktopAction
+	// MCPTool and MCPArguments are an mcp action's Playwright MCP call
+	// (ADR-20261202083459 §4).
+	MCPTool      string
+	MCPArguments string
+	// Capture is a capture read's fields (ADR-20261206083500 §4).
+	Capture *api.SandboxBrowserCapture
+	// Dialog answers the tab's open JavaScript dialog, or the first one the
+	// action opens (ADR-20261206152828 §3).
+	Dialog *api.SandboxBrowserDialogAnswer
+	// StorageState is a storage state action's workspace file
+	// (ADR-20261206194509 §2).
+	StorageState *api.SandboxBrowserStorageState
+	// Exec is an exec session action's fields (ADR-20261207200000 §2).
+	Exec *api.SandboxExecAction
+	// FullPage makes the screenshot the whole page, and PDF is a pdf
+	// action's api.SandboxBrowserPDF as JSON (ADR-20261208072512); vmmd
+	// validates both.
+	FullPage bool
+	PDF      []byte
+	// ExtractSelector narrows an extract action's page (ADR-20261210083758
+	// §2).
+	ExtractSelector string
+}
+
+// SandboxDesktopAction is a desktop action's fields, relayed as agentd
+// sent them; vmmd validates them.
+type SandboxDesktopAction struct {
+	X, Y, ToX, ToY int
+	HasPoint       bool
+	Button         string
+	Double         bool
+	Triple         bool
+	Amount         int
+	Keys           []string
+	App            string
+	AppArgs        []string
+	Target         string
+	SettleMS       int
+	// ADR-20261124075005 amendment 9: an element action's Ref and
+	// ElementAction, a tree's Scope.
+	Ref           int
+	ElementAction string
+	Scope         string
+	// Steps are a desktop_steps action's steps (ADR-20261124075005
+	// amendment 23).
+	Steps []SandboxDesktopStep
+}
+
+// SandboxDesktopStep is one step of a desktop_steps action, relayed as
+// agentd sent it.
+type SandboxDesktopStep struct {
+	Kind, Text, Direction string
+	Desktop               *SandboxDesktopAction
 }
 
 // SandboxActionDone is a browser action's end as vmmd reports it.
@@ -205,6 +382,8 @@ type SandboxActionDone struct {
 	Truncated       bool
 	Error           string
 	ScreenshotBytes int64
+	// PDFBytes is the size of a pdf action's PDF vmmd kept, or 0.
+	PDFBytes int64
 }
 
 // SandboxTaskDone is a sandbox task's end as vmmd reports it.
@@ -245,6 +424,33 @@ type SandboxSpec struct {
 	// Browser has vmmd start the sandbox browser as the session's commands,
 	// and makes the warm snapshot the browser shape's (ADR-20261116182615).
 	Browser bool
+	// BrowserProfile is the browser's profile (ADR-20261128180713 §2).
+	BrowserProfile *SandboxBrowserProfile
+	// BrowserRecording records the browser (ADR-20261201081510 §1).
+	BrowserRecording *SandboxBrowserRecording
+	// EgressProxyID and EgressProxySealed are the session's customer
+	// egress proxy (ADR-20261202083459 §1).
+	EgressProxyID     string
+	EgressProxySealed []byte
+	// CredentialsSealed and CredentialsSet are the session's brokered
+	// credentials (ADR-20261208174206 §6).
+	CredentialsSealed []byte
+	CredentialsSet    string
+	// Locale is the browser's locale, timezone and location
+	// (ADR-20261204171327 §3).
+	Locale api.SandboxLocaleSettings
+	// Device is the browser's viewport and user agent
+	// (ADR-20261205144118 §3).
+	Device api.SandboxDeviceSettings
+	// CaptureBodies keeps bodies in the browser's network capture
+	// (ADR-20261206083500 §3).
+	CaptureBodies bool
+	// Dialogs is how the browser answers its pages' JavaScript dialogs
+	// (ADR-20261206152828 §2); "" is auto.
+	Dialogs string
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §3).
+	Docker bool
 	// Task is the session's sandbox task, if it is one.
 	Task *SandboxTask
 	// EgressAllow and EgressDeny are the session's domain policy.
@@ -261,11 +467,20 @@ type SandboxSpec struct {
 	ForkedFrom string
 	// Volume is the session's workspace volume.
 	Volume SandboxVolume
+	// NamedVolumes are the session's named volumes.
+	NamedVolumes []SandboxNamedVolume
 	// Persistent: vmmd keeps the VM for a reattach when the stream is lost;
 	// Reattach takes over such a VM instead of booting one
 	// (ADR-20261122132055 §7).
 	Persistent bool
 	Reattach   bool
+}
+
+// detachable reports whether a's VM outlives a lost stream for a reattach:
+// a persistent session's without a task, and with SandboxEphemeralDetach an
+// ephemeral one's without a task.
+func (r *AgentRunner) detachable(a SandboxAdmission) bool {
+	return (a.Persistent || r.cfg.SandboxEphemeralDetach) && a.Task == nil
 }
 
 // SandboxControl is a request agentd sends a live session's VM: a freeze,
@@ -278,6 +493,31 @@ type SandboxControl struct {
 	Action          *SandboxAction
 	// CaptureID names a pause's capture (ADR-20261122132055 §2).
 	CaptureID string
+	// RequireNoSessionEnv makes a fork a checkpoint capture, refused
+	// while the session's environment holds variables (ADR-20261209094558 §1.2).
+	RequireNoSessionEnv bool
+	// DeltaBaseKey is a pause's delta base: the mem key of the session's
+	// previous capture (memory delta amendment), or empty.
+	DeltaBaseKey string
+	// Network is a live network update (ADR-20261210094342 §3).
+	Network *SandboxNetworkUpdate
+}
+
+// SandboxNetworkUpdate is a running session's new domain policy and
+// credentials (ADR-20261210094342 §3); it replaces both whole.
+type SandboxNetworkUpdate struct {
+	Revision          int64
+	EgressAllow       []string
+	EgressDeny        []string
+	CredentialsSealed []byte
+	CredentialsSet    string
+}
+
+// SandboxNetworkApplied is vmmd's answer to a network update: Error is empty
+// when the VM runs Revision.
+type SandboxNetworkApplied struct {
+	Revision int64
+	Error    string
 }
 
 // SandboxOp is what a SandboxControl asks.
@@ -293,6 +533,11 @@ const (
 	// SandboxOpFork takes a fork capture CaptureID of the running session
 	// (ADR-20261122132055 §3).
 	SandboxOpFork
+	// SandboxOpNetwork applies a live network update (ADR-20261210094342).
+	SandboxOpNetwork
+	// SandboxOpVolumeVersion asks for a version of every named volume the
+	// session writes now (ADR-20261209094558 §2.3).
+	SandboxOpVolumeVersion
 )
 
 // SandboxFreeze and SandboxClose are the controls without a payload.
@@ -300,6 +545,60 @@ var (
 	SandboxFreeze = SandboxControl{Op: SandboxOpFreeze}
 	SandboxClose  = SandboxControl{Op: SandboxOpClose}
 )
+
+// SandboxBrowserProfile is a browser session's profile (ADR-20261128180713
+// §2): where its current archive is and the sealed key that opens it (none
+// for a profile never saved), how the session holds it, and at most how
+// much is unpacked.
+type SandboxBrowserProfile struct {
+	ProfileID  string
+	Mode       string
+	StorageKey string
+	SealedKey  []byte
+	MaxBytes   int64
+	// OwnerID is the profile's owner namespace, an organization's for an
+	// org profile (ADR-20261203195815 §1); empty is the session's account.
+	OwnerID string
+	// Kind is "desktop" for a desktop profile (ADR-20261124075005
+	// amendment 10), empty for a browser profile.
+	Kind string
+}
+
+// SandboxBrowserRecording is a browser session's recording
+// (ADR-20261201081510 §1): MaxBytes is what it may still store; a new VM
+// continues it at FirstSegment and OffsetMS.
+type SandboxBrowserRecording struct {
+	MaxBytes     int64
+	FirstSegment int
+	OffsetMS     int64
+}
+
+// Persist kinds: what a persist writes.
+const (
+	SandboxPersistWorkspace        = ""
+	SandboxPersistBrowserProfile   = "browser_profile"
+	SandboxPersistBrowserRecording = "browser_recording"
+)
+
+// SandboxPersistRequest is vmmd's request for room for one persist: a
+// workspace, a browser profile save or a recording segment (kind).
+type SandboxPersistRequest struct {
+	RequestID string
+	Kind      string
+	// Segment is a browser_recording persist's segment.
+	Segment *SandboxRecordingSegment
+}
+
+// SandboxRecordingSegment is one closed recording segment
+// (ADR-20261201081510 §4).
+type SandboxRecordingSegment struct {
+	N         int
+	StartMS   int64
+	EndMS     int64
+	Frames    int
+	Bytes     int64
+	Truncated bool
+}
 
 // SandboxPersistGrant is agentd's answer to a persist request: a reserved
 // snapshot, or Refusal, a problem as JSON.
@@ -314,11 +613,14 @@ type SandboxPersistGrant struct {
 
 // SandboxPersistDone is vmmd's report of a written archive, or Failed.
 type SandboxPersistDone struct {
-	RequestID  string
-	SnapshotID string
-	Bytes      int64
-	SHA256     string
-	Failed     bool
+	RequestID     string
+	SnapshotID    string
+	Bytes         int64
+	SHA256        string
+	Failed        bool
+	UnpackedBytes *int64
+	// SealedKey is a browser profile save's sealed crashcrypt key.
+	SealedKey []byte
 }
 
 // SandboxPersistRecorded is agentd's record of a written archive.
@@ -341,8 +643,9 @@ type SandboxHooks struct {
 	Frozen        func(ctx context.Context) error
 	FreezeRefused func(ctx context.Context, reason string) error
 	Thawed        func(ctx context.Context) error
-	// PersistRequested and PersistDone relay a workspace persist's events.
-	PersistRequested func(ctx context.Context, requestID string) error
+	// PersistRequested and PersistDone relay a persist's events: a
+	// workspace's, a browser profile save's or a recording segment's.
+	PersistRequested func(ctx context.Context, r SandboxPersistRequest) error
 	PersistDone      func(ctx context.Context, d SandboxPersistDone) error
 	// Usage relays vmmd's cumulative usage of the session VM
 	// (ADR-20261027090013 step 11).
@@ -368,6 +671,9 @@ type SandboxHooks struct {
 	// VolumeBackup relays a backup of the session's volume taken while it
 	// runs (ADR-20261122132055 §4).
 	VolumeBackup func(ctx context.Context, b SandboxVolumeBackup) error
+	// NetworkApplied relays vmmd's answer to a network update
+	// (ADR-20261210094342 §3).
+	NetworkApplied func(ctx context.Context, a SandboxNetworkApplied) error
 }
 
 type sandboxVMMClient interface {
@@ -415,13 +721,35 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if r.cfg.SandboxLayerKey == "" {
 		return ErrAgentRunsDisabled
 	}
+	if a.Reattach != nil && !a.Persistent && r.detachable(a) {
+		// An ephemeral session reattaches as a persistent one does; the
+		// admission's checks name persistence for it.
+		a.ephemeralReattach = true
+	}
 	if err := a.validate(); err != nil {
 		return err
 	}
+	if booted := hooks.Booted; booted != nil {
+		// Every path echoes the base, so agentd knows this schedd booted it.
+		hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
+			b.Base = a.Base
+			return booted(ctx, b)
+		}
+	}
 	if a.Reattach != nil {
+		// A reattach boots nothing: the running VM keeps its base, even one
+		// this schedd no longer enables.
 		return r.reattachSandbox(ctx, a, placed, hooks, control)
 	}
-	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores}
+	baseKey, err := r.sandboxBaseKey(a)
+	if err != nil {
+		return err
+	}
+	req := Request{Instance: SandboxInstanceID(a.SandboxID), Plan: a.Plan, RAMMB: a.RAMMB, VCPU: a.VCPU, CPUMillicores: a.CPUMillicores, Sandbox: true}
+	if a.Base != "" {
+		// Bases are node-local: only the nodes that stage one boot it.
+		req.basePool = r.basePool
+	}
 	if a.large() {
 		// ADR-20261122132055 §5: large shapes run only on the nodes that
 		// declare them; with none, the session is refused for capacity and
@@ -491,12 +819,14 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return api.NewProblem(501, api.CodeNotImplemented, "Sandbox sessions unavailable", "the vmmd router does not support sandbox sessions")
 	}
 	spec := SandboxSpec{Instance: placement.Instance, SandboxID: a.SandboxID, AccountID: a.AccountID, Plan: a.Plan,
-		BaseKey: r.cfg.BaseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB,
+		BaseKey: baseKey, LayerKey: r.cfg.SandboxLayerKey, VCPU: a.VCPU, MemSizeMiB: a.RAMMB,
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
-		Browser: a.Browser, Task: a.Task,
-		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
-		Persistent: a.Persistent && a.Task == nil}
+		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
+		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
+		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
+		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: r.detachable(a)}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -508,7 +838,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		return r.runResumedSandbox(ctx, router, placement, spec, hooks, control)
 	}
 	shape := r.sandboxShape(placement.NodeID, spec)
-	spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+	if !a.PinnedTemplateBuild {
+		spec.Snapshot = r.sandboxSnapshotFor(shape, spec)
+	}
 	var method string
 	booted := hooks.Booted
 	hooks.Booted = func(ctx context.Context, b SandboxBooted) error {
@@ -527,7 +859,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	}
 	// A session that cold-booted and ended cleanly proves the shape boots;
 	// its capture runs under the session's reservation, which it releases.
-	if method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
+	if !a.PinnedTemplateBuild && method == vmmdpb.WakeMethod_WAKE_COLD_BOOT.String() && r.claimSandboxCapture(shape, spec) {
 		capturing = true
 		go r.captureSandbox(context.WithoutCancel(ctx), placement, spec, shape, release)
 	}
@@ -543,9 +875,37 @@ func (r *AgentRunner) runResumedSandbox(ctx context.Context, router sandboxRoute
 	return nil
 }
 
+// sandboxBaseKey is the drive0 a session boots: the agent base, or the
+// platform base its Base names. A base goes only with a preset session's
+// own drives: never an image, a template or the sandbox browser, which
+// runs on the agent base.
+func (r *AgentRunner) sandboxBaseKey(a SandboxAdmission) (string, error) {
+	if a.Base == "" {
+		return r.cfg.BaseKey, nil
+	}
+	key, ok := r.cfg.SandboxBases[a.Base]
+	switch {
+	case !ok || key == "":
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q is not enabled on this schedd", a.Base)}
+	case len(r.basePool) == 0:
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q has no node that stages it", a.Base)}
+	case a.ImageKey != "" || a.Browser:
+		return "", &AgentRunInvalidError{Reason: "a sandbox base goes with a preset session, without an image, template or browser"}
+	case (a.StartCmd != "" || a.ReadyCmd != "") && !storagekey.IsSandboxDesktopBase(key):
+		// Only the desktop's commands (agentd's constants) run on a base,
+		// after the boot or restore (ADR-20261124075005 amendment 2).
+		return "", &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox base %q runs no start or ready commands", a.Base)}
+	}
+	return key, nil
+}
+
 func (a SandboxAdmission) validate() error {
 	idx := a.Plan.PlanIndex()
-	ramMax, vcpuMax := api.AgentRunRAMMBMax[idx], api.AgentRunVCPUMax[idx]
+	// An ephemeral session's plan caps are the operator's hot
+	// sandbox_ephemeral_shape, which apid checks (ADR-20261128180407 §3);
+	// schedd holds it to the policy's bounds.
+	ramMax := max(api.AgentRunRAMMBMax[idx], api.SandboxEphemeralRAMMBBound)
+	vcpuMax := max(api.AgentRunVCPUMax[idx], api.SandboxEphemeralVCPUBound)
 	if a.Persistent {
 		ramMax, vcpuMax = api.SandboxPersistentRAMMBMax[idx], api.SandboxPersistentVCPUMax[idx]
 	}
@@ -557,7 +917,7 @@ func (a SandboxAdmission) validate() error {
 		a.Volume.GB == 0 && (a.Volume.BackupID != "" || a.Volume.BackupEvery != 0 || a.Volume.SourceSandboxID != "") ||
 		a.Volume.SourceSandboxID != "" && (!a.fork() || a.Volume.BackupID == "") || !a.Persistent && a.Volume.BackupEvery != 0:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("a %d GB volume is not a persistent session's or a fork's within the %s plan", a.Volume.GB, a.Plan)}
-	case a.Reattach != nil && (!a.Persistent || a.Resume != nil || a.Reattach.NodeID == "" ||
+	case a.Reattach != nil && (!a.Persistent && !a.ephemeralReattach || a.Resume != nil || a.Reattach.NodeID == "" ||
 		a.Reattach.Instance != SandboxInstanceID(a.SandboxID)):
 		return &AgentRunInvalidError{Reason: "only a running persistent session reattaches, to its own instance on its node"}
 	case a.Persistent && api.SandboxPersistentMax[idx] == 0:
@@ -570,6 +930,8 @@ func (a SandboxAdmission) validate() error {
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox vCPU %d is outside the %s plan", a.VCPU, a.Plan)}
 	case a.network() != api.SandboxNetworkNone && a.network() != api.SandboxNetworkRegistries && a.network() != api.SandboxNetworkWeb:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("sandbox network mode %q is not supported", a.Network)}
+	case a.PinnedTemplateBuild && !storagekey.IsSandboxTemplateLayer(a.ImageKey):
+		return &AgentRunInvalidError{Reason: "a pinned build needs a sandbox template image"}
 	case a.Browser && (a.ImageKey != "" || a.StartCmd != "" || a.ReadyCmd != ""):
 		return &AgentRunInvalidError{Reason: "the sandbox browser goes with a preset session, without commands of its own"}
 	}
@@ -662,18 +1024,29 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		CpuMillicores: int32(spec.CPUMillicores), QuietPauseAfterMs: spec.QuietPauseAfter.Milliseconds(), NetworkMode: spec.Network,
 		WorkspaceKey: spec.WorkspaceKey, ImageKey: spec.ImageKey, StartCmd: spec.StartCmd, ReadyCmd: spec.ReadyCmd,
 		ReadyTimeoutMs: spec.ReadyTimeout.Milliseconds(), Snapshot: snapshotToProto(spec.Snapshot), Browser: spec.Browser,
-		Task:        sandboxTaskToProto(spec.Task),
-		EgressAllow: spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
+		BrowserProfile: browserProfileToVMMProto(spec.BrowserProfile),
+		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
+		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
+		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
+		Locale:               sandboxLocaleToVMMProto(spec.Locale),
+		Device:               sandboxDeviceToVMMProto(spec.Device),
+		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
+		BrowserDialogs:       sandboxDialogsForVMM(spec),
+		Docker:               spec.Docker,
+		Task:                 sandboxTaskToProto(spec.Task),
+		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
 		SessionCapture: spec.SessionCapture, ForkedFrom: spec.ForkedFrom,
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
 		VolumeSourceSandboxId: spec.Volume.SourceSandboxID,
+		NamedVolumes:          namedVolumesToVMMProto(spec.NamedVolumes),
 		Detachable:            spec.Persistent, Reattach: spec.Reattach,
 	}}}); err != nil {
 		return liftErr(err)
 	}
 	closed := make(chan struct{})
 	go func() {
+		closing := false
 		for {
 			select {
 			case <-streamCtx.Done():
@@ -681,6 +1054,12 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 			case req, ok := <-control:
 				if !ok {
 					return
+				}
+				// After close only a persist's answers go on: vmmd saves a
+				// browser profile before it ends the stream
+				// (ADR-20261128180713 §2).
+				if closing && req.Op != SandboxOpPersistGrant && req.Op != SandboxOpPersistRecorded {
+					continue
 				}
 				msg := sandboxControlFrame(req)
 				if msg == nil {
@@ -690,8 +1069,8 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 					return
 				}
 				if req == SandboxClose {
+					closing = true
 					close(closed)
-					return
 				}
 			}
 		}
@@ -737,7 +1116,8 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Booted != nil {
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
-					Reattached: b.GetReattached()})
+					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker(),
+					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {
@@ -757,13 +1137,13 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			err = call(hooks.Thawed)
 		case event.GetPersistRequested() != nil:
 			if hooks.PersistRequested != nil {
-				err = hooks.PersistRequested(ctx, event.GetPersistRequested().GetRequestId())
+				err = hooks.PersistRequested(ctx, persistRequestFromVMMProto(event.GetPersistRequested()))
 			}
 		case event.GetPersistDone() != nil:
 			if hooks.PersistDone != nil {
 				d := event.GetPersistDone()
 				err = hooks.PersistDone(ctx, SandboxPersistDone{RequestID: d.GetRequestId(), SnapshotID: d.GetSnapshotId(),
-					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed()})
+					Bytes: d.GetBytes(), SHA256: d.GetSha256(), Failed: d.GetFailed(), SealedKey: d.GetSealedKey(), UnpackedBytes: d.UnpackedBytes})
 			}
 		case event.GetUsage() != nil:
 			if hooks.Usage != nil {
@@ -779,7 +1159,8 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.ActionDone != nil {
 				d := event.GetActionDone()
 				err = hooks.ActionDone(ctx, SandboxActionDone{ActionID: d.GetActionId(), ExitCode: int(d.GetExitCode()), Output: d.GetOutput(),
-					TimedOut: d.GetTimedOut(), Truncated: d.GetTruncated(), Error: d.GetError(), ScreenshotBytes: d.GetScreenshotBytes()})
+					TimedOut: d.GetTimedOut(), Truncated: d.GetTruncated(), Error: d.GetError(), ScreenshotBytes: d.GetScreenshotBytes(),
+					PDFBytes: d.GetPdfBytes()})
 			}
 		case event.GetWebDomains() != nil:
 			if hooks.WebDomains != nil {
@@ -792,14 +1173,15 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				err = hooks.Paused(ctx, SandboxPaused{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: p.GetVmstateBytes(), PauseMs: p.GetPauseMs(), HasBacking: p.GetHasBacking(),
-					VolumeBackupID: p.GetVolumeBackupId()})
+					VolumeBackupID: p.GetVolumeBackupId(), DeltaBaseKey: p.GetDeltaBaseKey()})
 			}
 		case event.GetVolumeBackup() != nil:
 			if hooks.VolumeBackup != nil {
 				b := event.GetVolumeBackup()
 				err = hooks.VolumeBackup(ctx, SandboxVolumeBackup{ID: b.GetBackupId(), SizeBytes: b.GetSizeBytes(),
 					DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), BackupMs: b.GetBackupMs(),
-					Incremental: b.GetIncremental()})
+					Incremental: b.GetIncremental(), NamedVolumeID: b.GetNamedVolumeId(), Final: b.GetFinal(), Requested: b.GetRequested(),
+					Pause: b.GetPause()})
 			}
 		case event.GetPauseRefused() != nil:
 			if hooks.PauseRefused != nil {
@@ -812,7 +1194,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				err = hooks.Forked(ctx, SandboxForked{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: f.GetVmstateBytes(), ForkMs: f.GetForkMs(), HasBacking: f.GetHasBacking(),
-					VolumeBackupID: f.GetVolumeBackupId()})
+					VolumeBackupID: f.GetVolumeBackupId(), SessionEnvChecked: f.GetSessionEnvChecked()})
 			}
 		case event.GetForkRefused() != nil:
 			if hooks.ForkRefused != nil {
@@ -821,6 +1203,11 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 		case event.GetEvacuate() != nil:
 			if hooks.Evacuate != nil {
 				err = hooks.Evacuate(ctx, event.GetEvacuate().GetReason())
+			}
+		case event.GetNetworkApplied() != nil:
+			if hooks.NetworkApplied != nil {
+				a := event.GetNetworkApplied()
+				err = hooks.NetworkApplied(ctx, SandboxNetworkApplied{Revision: a.GetRevision(), Error: a.GetError()})
 			}
 		default:
 			return errors.New("sched: sandbox stream returned an empty event")
@@ -852,18 +1239,31 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		}
 	case SandboxOpPause:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey}}}
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID,
+				RequireNoSessionEnv: req.RequireNoSessionEnv}}}
 		}
+	case SandboxOpNetwork:
+		if n := req.Network; n != nil {
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Network{Network: &vmmdpb.RunSandboxNetwork{
+				Revision: n.Revision, EgressAllow: n.EgressAllow, EgressDeny: n.EgressDeny,
+				CredentialsSealed: n.CredentialsSealed, CredentialsSet: n.CredentialsSet}}}
+		}
+	case SandboxOpVolumeVersion:
+		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_VolumeVersion{VolumeVersion: &vmmdpb.RunSandboxVolumeVersion{}}}
 	case SandboxOpAction:
 		if a := req.Action; a != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Action{Action: &vmmdpb.RunSandboxAction{
 				ActionId: a.ID, Kind: a.Kind, Url: a.URL, Ref: int32(a.Ref), Text: a.Text, Submit: a.Submit, Key: a.Key,
 				Direction: a.Direction, MaxChars: int32(a.MaxChars), TimeoutMs: a.Timeout.Milliseconds(), MaxOutputBytes: a.MaxOutputBytes,
-				Screenshot: a.Screenshot}}}
+				Screenshot: a.Screenshot, Values: a.Values, WaitFor: a.WaitFor, WaitMs: a.WaitMS, Paths: a.Paths, Tab: int32(a.Tab),
+				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
+				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
+				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
+				FullPage: a.FullPage, Pdf: a.PDF, ExtractSelector: a.ExtractSelector}}}
 		}
 	}
 	return nil
@@ -921,4 +1321,118 @@ func (r *AgentRunner) poolNodeState(ctx context.Context, nodeID string) (known, 
 func errCaptureNodeUnavailable(nodeID string) error {
 	return api.NewProblem(503, api.CodeCapacity, "Capture node busy",
 		"the paused session's capture is only on node "+nodeID+", which cannot take it now")
+}
+
+func browserRecordingToVMMProto(r *SandboxBrowserRecording) *vmmdpb.RunSandboxRecording {
+	if r == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxRecording{MaxBytes: r.MaxBytes, FirstSegment: int32(r.FirstSegment), OffsetMs: r.OffsetMS} //nolint:gosec // G115: at most 999999.
+}
+
+func persistRequestFromVMMProto(p *vmmdpb.RunSandboxPersistRequested) SandboxPersistRequest {
+	r := SandboxPersistRequest{RequestID: p.GetRequestId(), Kind: p.GetKind()}
+	if g := p.GetSegment(); g != nil {
+		r.Segment = &SandboxRecordingSegment{N: int(g.GetN()), StartMS: g.GetStartMs(), EndMS: g.GetEndMs(), Frames: int(g.GetFrames()),
+			Bytes: g.GetBytes(), Truncated: g.GetTruncated()}
+	}
+	return r
+}
+
+// sandboxLocaleToVMMProto is a browser's settings on vmmd's start, nil
+// when none is set.
+func sandboxLocaleToVMMProto(l api.SandboxLocaleSettings) *vmmdpb.RunSandboxLocale {
+	if l.IsZero() {
+		return nil
+	}
+	out := &vmmdpb.RunSandboxLocale{Locale: l.Locale, Timezone: l.Timezone}
+	if l.Geo != nil {
+		out.HasGeo, out.Latitude, out.Longitude, out.AccuracyM = true, l.Geo.Latitude, l.Geo.Longitude, int32(l.Geo.Accuracy) //nolint:gosec // G115: at most 100000.
+	}
+	return out
+}
+
+// sandboxDeviceToVMMProto is a browser's device on vmmd's start, nil when
+// none is set (ADR-20261205144118 §3).
+func sandboxDeviceToVMMProto(d api.SandboxDeviceSettings) *vmmdpb.RunSandboxDevice {
+	if d.IsZero() {
+		return nil
+	}
+	out := &vmmdpb.RunSandboxDevice{UserAgent: d.UserAgent}
+	if v := d.Viewport; v != nil {
+		out.HasViewport, out.Width, out.Height, out.Scale, out.Mobile = true, int32(v.Width), int32(v.Height), v.Scale, v.Mobile //nolint:gosec // G115: at most 3840.
+	}
+	return out
+}
+
+// sandboxStorageStateToVMMProto is a storage state action's workspace file
+// for vmmd (ADR-20261206194509 §2), nil for other kinds.
+func sandboxStorageStateToVMMProto(s *api.SandboxBrowserStorageState) *vmmdpb.RunSandboxStorageState {
+	if s == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxStorageState{Path: s.Path, Remove: s.Remove}
+}
+
+// sandboxDialogToVMMProto is an action's answer to a JavaScript dialog on
+// vmmd's action (ADR-20261206152828 §3), nil when it carries none.
+func sandboxDialogToVMMProto(d *api.SandboxBrowserDialogAnswer) *vmmdpb.RunSandboxDialogAnswer {
+	if d == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxDialogAnswer{Accept: d.Accept, Text: d.Text}
+}
+
+// sandboxExecToVMMProto is an exec session action's fields on vmmd's
+// stream (ADR-20261207200000 §2), nil when the action is not one.
+func sandboxExecToVMMProto(e *api.SandboxExecAction) *vmmdpb.RunSandboxExecAction {
+	if e == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
+		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid and vmmd.
+}
+
+// sandboxDialogsForVMM is a browser session's dialog policy for vmmd
+// (ADR-20261206152828 §2), "" for any other session.
+func sandboxDialogsForVMM(spec SandboxSpec) string {
+	if !spec.Browser {
+		return ""
+	}
+	return spec.Dialogs
+}
+
+// sandboxCaptureToVMMProto is a capture read's fields on vmmd's action
+// (ADR-20261206083500 §4), nil when the action is not one.
+func sandboxCaptureToVMMProto(c *api.SandboxBrowserCapture) *vmmdpb.RunSandboxCaptureRead {
+	if c == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxCaptureRead{Limit: int32(c.Limit), After: c.After, UrlContains: c.URLContains, //nolint:gosec // G115: at most SandboxBrowserCaptureReadMax.
+		ErrorsOnly: c.ErrorsOnly, Level: c.Level, Entry: c.Entry, Path: c.Path}
+}
+
+func browserProfileToVMMProto(p *SandboxBrowserProfile) *vmmdpb.RunSandboxBrowserProfile {
+	if p == nil {
+		return nil
+	}
+	return &vmmdpb.RunSandboxBrowserProfile{ProfileId: p.ProfileID, Mode: p.Mode, StorageKey: p.StorageKey, SealedKey: p.SealedKey,
+		MaxBytes: p.MaxBytes, Kind: p.Kind, OwnerId: p.OwnerID}
+}
+
+// desktopActionToVMMD is a desktop action's fields on vmmd's stream, or nil
+// for a browser action.
+func desktopActionToVMMD(d *SandboxDesktopAction) *vmmdpb.RunSandboxDesktopAction {
+	if d == nil {
+		return nil
+	}
+	out := &vmmdpb.RunSandboxDesktopAction{X: int32(d.X), Y: int32(d.Y), HasPoint: d.HasPoint, ToX: int32(d.ToX), ToY: int32(d.ToY), //nolint:gosec // G115: agentd bounds points to the screen.
+		Button: d.Button, Double: d.Double, Triple: d.Triple, Amount: int32(d.Amount), Keys: d.Keys, App: d.App, AppArgs: d.AppArgs, //nolint:gosec // G115: bounded scroll amount.
+		Target: d.Target, SettleMs: int32(d.SettleMS), //nolint:gosec // G115: bounded settle wait.
+		Ref: int32(d.Ref), ElementAction: d.ElementAction, Scope: d.Scope} //nolint:gosec // G115: agentd bounds the tree ref.
+	for _, st := range d.Steps {
+		out.Steps = append(out.Steps, &vmmdpb.RunSandboxDesktopStep{Kind: st.Kind, Text: st.Text, Direction: st.Direction,
+			Desktop: desktopActionToVMMD(st.Desktop)})
+	}
+	return out
 }

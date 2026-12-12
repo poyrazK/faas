@@ -118,7 +118,7 @@ func (s *server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Reques
 		// correlate a credential-stuffing pattern of GETs against
 		// the callback URL.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			"", r.UserAgent())
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "invalid_state", "Invalid State", "missing CSRF state cookie"))
 		return
@@ -128,7 +128,7 @@ func (s *server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Reques
 	if queryState == "" || queryState != stateCookie.Value {
 		// Issue #286: see note above.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			"", r.UserAgent())
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "csrf_mismatch", "CSRF Error", "state token mismatch"))
 		return
@@ -154,7 +154,7 @@ func (s *server) handleGoogleOAuthCallback(w http.ResponseWriter, r *http.Reques
 		// denial path lands here — `code` is empty because the
 		// user backed out before granting the scopes.
 		s.audit.EmitFailedLogin(
-			middleware.ClientIP(r),
+			middleware.RateLimitClientIP(r),
 			"", r.UserAgent())
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, "missing_code", "Authorization Error", "missing code parameter from Google"))
 		return

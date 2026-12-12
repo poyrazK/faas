@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -28,16 +30,17 @@ const snapshotSweepBatch = 100
 // grantPersist answers a persist request with a reservation or a refusal.
 func (s *Sandboxes) grantPersist(ctx context.Context, ss *session, requestID string, send func(*scheddpb.SandboxRunRequest) error) {
 	grant := &scheddpb.SandboxRunPersistGrant{RequestId: requestID}
-	snap, problem := s.reserveSnapshot(ctx, ss)
+	snapshotID := uuid.NewString()
+	if attempt, ok := strings.CutPrefix(requestID, sandboxproto.JobArchiveRequestPrefix); ok {
+		attemptID, _, _ := strings.Cut(attempt, "/")
+		snapshotID = sandboxproto.JobArchiveSnapshotID(ss.claim.ID, attemptID)
+	}
+	snap, problem := s.reserveSnapshot(ctx, ss, snapshotID)
 	if problem != nil {
-		refusal, err := json.Marshal(problem)
-		if err != nil {
-			return
-		}
-		grant.Refusal = refusal
+		grant.Refusal = problemJSON(problem)
 	} else {
 		ss.mu.Lock()
-		ss.persists[requestID] = snap.ID
+		ss.persists[requestID] = snap
 		ss.mu.Unlock()
 		grant.SnapshotId, grant.StorageKey, grant.MaxBytes = snap.ID, snap.StorageKey, snap.ReservedBytes
 		grant.ExpiresAtUnixMs = snap.ExpiresAt.UnixMilli()
@@ -47,10 +50,19 @@ func (s *Sandboxes) grantPersist(ctx context.Context, ss *session, requestID str
 	}
 }
 
+// problemJSON is a refusal's problem as JSON.
+func problemJSON(p *api.Problem) []byte {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return []byte(`{"code":"internal_error"}`)
+	}
+	return b
+}
+
 // reserveSnapshot reserves room for one archive: the plan's
-// SandboxWorkspaceMaxMB, within what is left of its
+// SandboxWorkspaceArchiveMaxMB, within what is left of its
 // SandboxSnapshotBytesPerAccount.
-func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session) (agentstore.SandboxSnapshot, *api.Problem) {
+func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session, snapshotID string) (agentstore.SandboxSnapshot, *api.Problem) {
 	plan := api.Plan(ss.claim.Plan)
 	idx := plan.PlanIndex()
 	if s.scfg.Workspaces == nil {
@@ -60,8 +72,8 @@ func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session) (agentstor
 	if quota == 0 {
 		return agentstore.SandboxSnapshot{}, api.ErrAgentLimit(plan, "SandboxSnapshotBytesPerAccount", 0, 1)
 	}
-	snap, err := s.store.ReserveSandboxSnapshot(ctx, agentstore.SnapshotReservation{SnapshotID: uuid.NewString(),
-		AccountID: ss.claim.AccountID, SandboxID: ss.claim.ID, MaxBytes: int64(api.SandboxWorkspaceMaxMB[idx]) << 20,
+	snap, err := s.store.ReserveSandboxSnapshot(ctx, agentstore.SnapshotReservation{SnapshotID: snapshotID,
+		AccountID: ss.claim.AccountID, SandboxID: ss.claim.ID, MaxBytes: int64(api.SandboxWorkspaceArchiveMaxMB[idx]) << 20,
 		QuotaBytes: quota, ExpiresAt: s.now().Add(time.Duration(api.SandboxSnapshotRetentionDays[idx]) * 24 * time.Hour)})
 	var limit *agentstore.LimitError
 	switch {
@@ -79,24 +91,29 @@ func (s *Sandboxes) reserveSnapshot(ctx context.Context, ss *session) (agentstor
 // reservation of one that failed, and answers vmmd.
 func (s *Sandboxes) recordPersist(ctx context.Context, ss *session, done *scheddpb.SandboxRunPersistDone, send func(*scheddpb.SandboxRunRequest) error) {
 	ss.mu.Lock()
-	id, ok := ss.persists[done.GetRequestId()]
+	snap, ok := ss.persists[done.GetRequestId()]
 	delete(ss.persists, done.GetRequestId())
 	ss.mu.Unlock()
 	recorded := false
 	switch {
-	case !ok || id != done.GetSnapshotId():
+	case !ok || snap.ID != done.GetSnapshotId():
 		// Not a reservation of this session's: nothing to record.
 	case done.GetFailed():
-		if err := s.store.DeleteSandboxSnapshot(ctx, id); err != nil {
-			s.log.Warn("agentd: drop sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", id, "err", err)
+		if err := s.store.DeleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey); err != nil {
+			s.log.Warn("agentd: drop sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "err", err)
 		}
 	default:
-		err := s.store.CompleteSandboxSnapshot(ctx, id, done.GetBytes(), done.GetSha256())
+		err := s.store.CompleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey, done.GetBytes(), done.GetSha256(), done.UnpackedBytes)
 		if err != nil {
-			s.log.Warn("agentd: record sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", id, "err", err)
+			s.log.Warn("agentd: record sandbox snapshot failed", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "err", err)
+			if !errors.Is(err, agentstore.ErrSnapshotUnavailable) {
+				// An interrupted database call can have committed. A
+				// negative acknowledgment would let vmmd delete its blob.
+				return
+			}
 		} else {
 			recorded = true
-			s.log.Info("agentd: sandbox workspace persisted", "sandbox_id", ss.claim.ID, "snapshot_id", id, "bytes", done.GetBytes())
+			s.log.Info("agentd: sandbox workspace persisted", "sandbox_id", ss.claim.ID, "snapshot_id", snap.ID, "bytes", done.GetBytes())
 		}
 	}
 	answer := &scheddpb.SandboxRunPersistRecorded{RequestId: done.GetRequestId(), Recorded: recorded}
@@ -122,7 +139,7 @@ func (s *Sandboxes) sweepSnapshots(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if err := s.store.DeleteSandboxSnapshot(ctx, snap.ID); err != nil {
+		if err := s.store.DeleteReservedSandboxSnapshot(ctx, snap.ID, snap.StorageKey); err != nil {
 			errs = append(errs, err)
 		}
 	}

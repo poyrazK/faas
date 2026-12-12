@@ -15,11 +15,15 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
 	"github.com/onebox-faas/faas/pkg/apid/attention"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"io"
 	"log/slog"
 	"net"
@@ -57,6 +61,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/oidcrepo"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
 	"github.com/onebox-faas/faas/pkg/apid/product"
+	"github.com/onebox-faas/faas/pkg/apid/promotion"
 	"github.com/onebox-faas/faas/pkg/apid/statementinvoices"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
 	"github.com/onebox-faas/faas/pkg/billing"
@@ -77,6 +82,7 @@ import (
 	objruntime "github.com/onebox-faas/faas/pkg/rehearsalobj/runtime"
 	pgruntime "github.com/onebox-faas/faas/pkg/rehearsalpg/runtime"
 	"github.com/onebox-faas/faas/pkg/reposcan"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/session"
 	"github.com/onebox-faas/faas/pkg/sessioncookie"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -87,6 +93,16 @@ import (
 )
 
 var ResolveAlertmanagerURL = resolveAlertmanagerURL
+
+var NarrowTarGz = narrowTarGz
+
+var StagedContextsOverLimit = stagedContextsOverLimit
+
+var DeploymentChangeSummary = deploymentChangeSummary
+
+var AuditChangeLabel = auditChangeLabel
+
+var HealthConfidenceFlap = healthConfidenceFlap
 
 var ValidateWebhookURL = validateWebhookURL
 
@@ -269,10 +285,13 @@ const RouteCostByRequestTime = routeCostByRequestTime
 const RouteCostByRequests = routeCostByRequests
 const RuntimeConfigAppNameBlocklist = runtimeConfigAppNameBlocklist
 const RuntimeConfigAppTaskConcurrency = runtimeConfigAppTaskConcurrency
+
+const RuntimeConfigAppTaskQueueDepth = runtimeConfigAppTaskQueueDepth
 const RuntimeConfigDataPlacement = runtimeConfigDataPlacement
 const RuntimeConfigDomainDoctor = runtimeConfigDomainDoctor
 const RuntimeConfigDomainDoctorTTL = runtimeConfigDomainDoctorTTL
 const RuntimeConfigHSTS = runtimeConfigHSTS
+const RuntimeConfigMixedCaseSecretKeys = runtimeConfigMixedCaseSecretKeys
 const RuntimeConfigS3 = runtimeConfigS3
 const RuntimeConfigPlatformReleasePause = runtimeConfigPlatformReleasePause
 const SafeReleaseEmergencyGrace = safeReleaseEmergencyGrace
@@ -282,6 +301,8 @@ const GatewaydPublicEdgeMetricsDiscoveryPath = gatewaydPublicEdgeMetricsDiscover
 const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
+const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
+const ForwarddMetricsDiscoveryPath = forwarddMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -563,6 +584,14 @@ func RunFlagExperimentPass(s *server, now time.Time) {
 	events, _ := s.store.(state.FlagEventStore)
 	r := &flagExperimentReconciler{server: s, store: s.store.(state.FlagExperimentStore), events: events}
 	r.runPass(context.Background(), now)
+	// Cohorts refresh in their own loop (startCohortRefresher); a test pass
+	// runs it too.
+	r.refreshCohorts(context.Background(), now)
+}
+
+// StartCohortRefresher starts the cohort refresher loop until ctx ends.
+func StartCohortRefresher(ctx context.Context, s *server) {
+	startCohortRefresher(ctx, s, nil)
 }
 
 func FeatureFlagRequiredCapabilities(config flags.Config) []string {
@@ -684,6 +713,12 @@ func NewCloneSourceFixture(t *testing.T, postgres bool) cloneCoordinatorFixture 
 	return newCloneSourceFixture(t, cloneSourceData{postgres: postgres}, false)
 }
 
+// NewKeylessCloneSourceFixture builds a clone source whose first workload
+// holds a keyless binding to a bucket (ADR-20261208152756 amendment 1).
+func NewKeylessCloneSourceFixture(t *testing.T) cloneCoordinatorFixture {
+	return newCloneSourceFixture(t, cloneSourceData{objects: true, keylessBinding: true}, true)
+}
+
 var NewForceHarness = newForceHarness
 var NewGithubdClient = newGithubdClient
 var NewGoogleIDTokenVerifier = newGoogleIDTokenVerifier
@@ -702,6 +737,12 @@ var NewRuntimeConfigManager = newRuntimeConfigManager
 func (s *server) ConfigureHostingForTest(getenv func(string) string) error {
 	return s.configureHosting(getenv)
 }
+
+// EnvExecOpener is the env exec opener (env_exec.go).
+type EnvExecOpener = envvars.Opener
+
+// SetEnvExecForTest installs an env exec opener.
+func (s *server) SetEnvExecForTest(o EnvExecOpener) { s.envExec = o }
 
 func (s *server) InboundWebhookURLForTest(token string) string { return s.inboundWebhookURL(token) }
 
@@ -1128,6 +1169,23 @@ func (r *pgBackupPushedSampler) Run(p0 context.Context) { r.run(p0) }
 func (r *pgBackupPushedSampler) Tick()                  { r.tick() }
 
 // Members of pgHandlerEnv
+func (r pgHandlerEnv) EnableBackupRefreshForTest(t *testing.T, exports *postgresexport.Service, schedules *postgresexport.BackupSchedules, verifications *postgresexport.BackupVerifications) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: runtimeConfigS3, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: boolJSON(true), ApplyMode: state.RuntimeConfigApplyHot, Reason: "storage test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
+	r.s.postgresExports = exports
+	r.s.postgresBackupSchedules = schedules
+	r.s.postgresBackupVerifications = verifications
+}
+
+func (r pgHandlerEnv) RunBackupBatchWorker(ctx context.Context) {
+	r.s.runEnvironmentBackupBatches(ctx, r.s.log)
+}
+
 func (r *pgHandlerEnv) Acct() *state.Account                           { return &r.acct }
 func (r *pgHandlerEnv) H() *http.Handler                               { return &r.h }
 func (r *pgHandlerEnv) Key() *string                                   { return &r.key }
@@ -1295,6 +1353,21 @@ func (r *server) ConfigureDurableEntities(p0 context.Context, p1 func(string) st
 }
 func (r *server) ConfigureOperations(p0 Config, p1 func(string) string) error {
 	return r.configureOperations(p0, p1)
+}
+
+const RuntimeConfigOperationsGeneralAdmission = runtimeConfigOperationsGeneralAdmission
+const RuntimeConfigOperationsGeneralAdmissionKinds = runtimeConfigOperationsGeneralAdmissionKinds
+
+// SetRuntimeValueForTest stores a hot setting's JSON value and applies it, as
+// the runtime-config watcher would.
+func (r *server) SetRuntimeValueForTest(t *testing.T, key string, value json.RawMessage) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: value, ApplyMode: state.RuntimeConfigApplyHot, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
 }
 func (r *server) ConfigureQueueWorkload(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.configureQueueWorkload(p0, p1, p2)
@@ -1635,7 +1708,7 @@ func (r *server) RollbackProjectEnvironmentPromotion(p0 http.ResponseWriter, p1 
 
 // SourceRefManifestEventIntent is the declared subscription set a
 // production deploy records for go-live (ADR-20261101030512); nil records none.
-func SourceRefManifestEventIntent(staged sourceRefManifestStaged) []string {
+func SourceRefManifestEventIntent(staged sourceRefManifestStaged) *state.DeploymentEventSubscriptionConfig {
 	return staged.eventSubscriptionIntent
 }
 
@@ -1678,6 +1751,12 @@ func (r *server) S3GatewayComputeMetricsDiscovery(p0 http.ResponseWriter, p1 *ht
 }
 func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.cloudflaredS3MetricsDiscovery(p0, p1)
+}
+func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.agentproxydNodeMetricsDiscovery(p0, p1)
+}
+func (r *server) ForwarddMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.forwarddMetricsDiscovery(p0, p1)
 }
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)
@@ -1892,14 +1971,36 @@ func (s *server) ConfigureCheckedReleaseCatalog(t *testing.T, accountID string) 
 // no auth credential mode, so the binding is reserved directly.
 func AddAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
 	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateProvisioning)
+}
+
+// AddReadyAuthBindingForTest gives appID a ready access=auth binding.
+func AddReadyAuthBindingForTest(t *testing.T, e TestEnv, appID string) {
+	t.Helper()
+	addAuthBindingForTest(t, e, appID, managedpostgres.BindingStateReady)
+}
+
+func addAuthBindingForTest(t *testing.T, e TestEnv, appID string, bindingState managedpostgres.BindingState) {
+	t.Helper()
 	store, _, databaseID := configureSourceRefManagedPostgres(t, sourceRefTestEnv{srv: e.s, store: e.store, acctID: e.acct.ID, appID: appID})
 	now := time.Now().UTC()
-	if _, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
+	binding, _, err := store.ReserveBinding(context.Background(), managedpostgres.Binding{
 		ID: "auth-binding-" + appID, AccountID: e.acct.ID, DatabaseID: databaseID, AppID: appID, Scope: api.DefaultEnvScope,
 		EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialAuth, CredentialGeneration: 1,
 		State: managedpostgres.BindingStateProvisioning, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("reserve auth binding: %v", err)
+	}
+	if bindingState != managedpostgres.BindingStateReady {
+		return
+	}
+	token := "auth-binding-lease-" + appID
+	if _, err := store.ClaimBinding(context.Background(), binding.AccountID, binding.ID, token, managedpostgres.BindingStateProvisioning, now, now.Add(time.Minute)); err != nil {
+		t.Fatalf("claim auth binding: %v", err)
+	}
+	if _, err := store.FinishBindingProvision(context.Background(), binding.ID, token, "auth-provider", "auth-secret", now); err != nil {
+		t.Fatalf("finish auth binding: %v", err)
 	}
 }
 
@@ -2131,7 +2232,12 @@ func VerifyCandidateObjectStorageCredentialsForTest(ctx context.Context, intent 
 // with explicit host material and an injected bucket canary.
 func VerifyCandidateObjectStorageCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
 	hmacKey []byte, canary func(context.Context, string, string, func(string) string) api.ObjectStorageBindingProbeReport) error {
-	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, c)
+	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, canary, nil, c)
+}
+
+func VerifyCandidateRestoredObjectCredentialForTest(ctx context.Context, c state.EnvironmentQualificationObjectStorageCheck, identities []*age.X25519Identity,
+	hmacKey []byte, read func(context.Context, objectreadprobe.Spec, func(string) string) api.ObjectStorageReadProbeReport) error {
+	return verifyCandidateObjectStorageCredentialWith(ctx, identities, hmacKey, nil, read, c)
 }
 
 // Members of cloneDatabaseDeadlineProvider
@@ -2246,6 +2352,12 @@ func DevPostgresSecretConflictKey(err error) (string, bool) {
 // the janitor and `gregale dev --stop` do.
 func (r *server) CleanupDevPostgresForTest(ctx context.Context, app state.App) error {
 	return r.cleanupDevPostgres(ctx, app)
+}
+
+// OrderDevPostgresBindingsForDelete is the order cleanupDevPostgres deletes a
+// developer database's bindings in.
+func OrderDevPostgresBindingsForDelete(bindings []managedpostgres.Binding) []managedpostgres.Binding {
+	return orderDevPostgresBindingsForDelete(bindings)
 }
 
 // RequestBillingMailOutboxesForTest selects the three webhook billing-mail
@@ -2454,9 +2566,9 @@ func CapabilitiesWithReleasePhase(enabled bool) *httptest.ResponseRecorder {
 // account with the cluster workload-identity verifier set or nil.
 // CapabilitiesWithInstallationGates runs GET /v1/capabilities for a Scale
 // account with the given installation gates.
-func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling bool) *httptest.ResponseRecorder {
+func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling, imageRuns bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks}
+	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks, imageRunsEnabled: imageRuns}
 	s.profileCaptures.Enabled = profiling
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanScale})
 	return recorder
@@ -2514,6 +2626,19 @@ var MCPCodeScopesForTest = mcpCodeScopes
 var NewCLIAuthTestServerForTest = newCliAuthTestServer
 var RenderCLIAuthForTestAs = renderCliAuthForTestAs
 
+func (h *cliAuthTestServer) IssueBrowserSessionCookieForTest(t *testing.T, email string) *http.Cookie {
+	return &http.Cookie{Name: sessionCookie, Value: h.issueBrowserSessionForTest(t, email)}
+}
+
+func (h *cliAuthTestServer) SetRetainedPostgresWriterForTest(rollout managedpg.Rollout, read promotion.RetainedPostgresWriterReader) {
+	h.apid.SetPromotionWriterRehearsalForTest(new(managedpg.MigrationRehearsalStore), rollout)
+	h.apid.retainedPostgresWriter = read
+}
+
+func (h *cliAuthTestServer) SetManagedPostgresForTest(service *managedpostgres.Service, bindings *managedpostgres.BindingService) {
+	h.apid.WithManagedPostgres(service, nil, bindings, nil, nil, nil)
+}
+
 func (h *cliAuthTestServer) SessionCookieForTest(csrf string) *http.Cookie {
 	return &http.Cookie{Name: sessionCookie, Value: h.sessionCookies[csrf]}
 }
@@ -2542,6 +2667,9 @@ func (r *server) ResetSecurityMailLimiter() {
 	r.securityMail = newSecurityMailLimiter()
 	r.ageSharedMailSlots(-1)
 }
+
+// SetVerificationLinkOrigin sets the mail outbox's verification origin.
+func (r *server) SetVerificationLinkOrigin(origin string) { r.verificationLinkOrigin = origin }
 
 // SetVerificationClock moves the clock the email-verification grace reads.
 func (r *server) SetVerificationClock(now func() time.Time) { r.verificationClock = now }
@@ -2598,6 +2726,10 @@ var LoginNetwork = loginNetwork
 
 // RouteProbeAccountQueues exposes the per-account probe ordering (H79).
 var RouteProbeAccountQueues = routeProbeAccountQueues
+
+func (r *server) SweepReleaseEventWatchRollbacks(ctx context.Context) {
+	r.sweepReleaseEventWatchRollbacks(ctx)
+}
 
 func (s *server) VerifyPrivateToolPinForTest(ctx context.Context, target api.ToolInvocationTarget, endpoint string) error {
 	return s.verifyPrivateToolPin(ctx, target, endpoint)
@@ -2759,6 +2891,10 @@ func (s *server) DeliverPipelineCallbacksForTest(ctx context.Context) (int, erro
 // AppOOMRecommendation is the operational-summary OOM recommendation (2026-11-13).
 var AppOOMRecommendation = appOOMRecommendation
 
+// AppStatelessRecommendation is the operational-summary local-disk write
+// recommendation (2026-12-05).
+var AppStatelessRecommendation = appStatelessRecommendation
+
 func (s *server) PrivatePublicationReplicaClientForTest(ctx context.Context, target api.ToolInvocationTarget, instance, host, token, version string) (*mcphosting.Client, error) {
 	app, err := s.store.AppByID(ctx, target.AppID)
 	if err != nil {
@@ -2776,6 +2912,21 @@ func (s *server) PrivatePublicationReplicaClientForTest(ctx context.Context, tar
 // (ADR-20261113160000); nil lookups leave the facts empty.
 func (s *server) SetSignupGeoForTest(country func(net.IP) string, asn func(net.IP) (uint32, string)) {
 	s.signupGeo = &signupGeo{country: country, asn: asn}
+}
+
+// SetWebProxySecretForTest configures the web tier's shared secret
+// (ADR-20261129074240) as FAAS_WEB_PROXY_SECRET would, and with limits
+// FAAS_WEB_PROXY_TRUST_LIMITS=1 (amendment 1).
+func (s *server) SetWebProxySecretForTest(secret string, limits bool) {
+	s.webProxy = openWebProxy(func(k string) string {
+		switch {
+		case k == "FAAS_WEB_PROXY_SECRET":
+			return secret
+		case k == "FAAS_WEB_PROXY_TRUST_LIMITS" && limits:
+			return "1"
+		}
+		return ""
+	}, s.log)
 }
 
 func (r pgHandlerEnv) DoSession(p0 *testing.T, p1, p2, p3 string, p4 any, p5 map[string]string) *httptest.ResponseRecorder {
@@ -2842,3 +2993,69 @@ var GenericInboundWebhookTimestampProblem = genericInboundWebhookTimestampProble
 var ValidateInboundWebhookDeliveryPath = validateInboundWebhookDeliveryPath
 
 var OverriddenEnvKeyProblem = overriddenEnvKeyProblem
+
+// RunReleaseRouteCheckPass drives the normal verification workers with an
+// isolated serving probe for FastAPI integration tests.
+func (s *server) RunReleaseRouteCheckPass(ctx context.Context, probe func(context.Context, string, string, string) (routeprobe.ServingResult, error)) {
+	previous := s.servingPromotionProbe
+	s.servingPromotionProbe = probe
+	defer func() { s.servingPromotionProbe = previous }()
+	s.runPromotionCheckPass(ctx, s.store.(state.PromotionCheckStore))
+	s.runRollbackCheckPass(ctx, s.store.(state.RollbackCheckStore))
+}
+
+func (s *server) RunRolloutInvestigationPass(ctx context.Context) {
+	s.runRolloutInvestigationPass(ctx, s.store.(state.ComparisonRolloutInvestigationStore))
+}
+
+// SetPromotionWriterRehearsalForTest enables the real writer preview gate in HTTP tests.
+func (s *server) SetPromotionWriterRehearsalForTest(store *managedpg.MigrationRehearsalStore, rollout managedpg.Rollout) {
+	s.postgresRehearsals = store
+	s.postgresRehearsalRollout = rollout
+}
+
+var RequestEventsForTest = requestEvents
+
+// Redis exec task redaction for read-only keys (prod hunt 2026-12-05).
+var RedactRedisTaskForReader = redactRedisTaskForReader
+
+// InlineDockerfileProblem exposes the inline Dockerfile accept check (ADR-20261207190000).
+var InlineDockerfileProblem = inlineDockerfileProblem
+
+// ScanForAppStatefulShapeAtRoot exposes the app-aware accept-time stateless check (ADR-20261207190000).
+var ScanForAppStatefulShapeAtRoot = scanForAppStatefulShapeAtRoot
+
+// ResolveSourceDockerfileBuildOptions returns the Dockerfile path and options
+// resolveSourceDockerfileBuild picks for a source without a gregale.yaml.
+func ResolveSourceDockerfileBuildOptions(sourcePath string, app state.App) (string, *api.DockerfileBuildOptions, bool, *api.Problem) {
+	build, ok, problem := resolveSourceDockerfileBuild(sourcePath, app.RootDir, app, nil)
+	return build.path, build.options, ok, problem
+}
+
+// SetAnalyticsArchiveForTest points the analytics cold tier at objects
+// (ADR 20261208165344).
+func (s *server) SetAnalyticsArchiveForTest(objects analyticsarchive.Objects) {
+	s.analyticsArchive = objects
+}
+
+// RunAnalyticsArchivePass runs one analytics archive pass at now.
+func RunAnalyticsArchivePass(s *server, now time.Time) {
+	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
+}
+
+// Workload credential metrics (ADR-20261210085843).
+var WorkloadCredentialResult = workloadCredentialResult
+
+func RecordWorkloadCredential(reg prometheus.Registerer, grant, result string) {
+	newWorkloadCredentialMetrics(reg, "apid").record(grant, result)
+}
+
+// Amendment 1 of ADR-20261210085843: caller checks and canceled requests.
+var (
+	WorkloadStoreFailed         = workloadStoreFailed
+	WorkloadCallerResult        = workloadCallerResult
+	WorkloadCredentialResultFor = workloadCredentialResultFor
+)
+
+// SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
+var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}

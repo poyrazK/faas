@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
@@ -45,11 +46,11 @@ func ProjectSafeReleaseCandidates(r api.ProjectSubmissionReceipt, deployments ma
 	for _, b := range r.Apply.Builds {
 		d, found := deployments[b.DeploymentID]
 		if b.Error != "" || b.DeploymentID == "" || !found || d.AppID != b.AppID || seen[b.AppID] {
-			return nil, "failed", "Candidate admission was incomplete; production was not switched."
+			return nil, "failed", fmt.Sprintf("Candidate admission for %q was incomplete; production was not switched.", b.Slug)
 		}
 		seen[b.AppID] = true
 		if d.Status == DeployFailed || d.Status == DeployCancelled || d.Status == DeploySuperseded {
-			return nil, "failed", "A candidate failed or was cancelled; production was not switched."
+			return nil, "failed", fmt.Sprintf("Candidate %q failed or was cancelled; production was not switched.", b.Slug)
 		}
 		if !d.TrafficPercentExplicit || d.TrafficPercent != 0 {
 			return nil, "conflicted", "Candidate traffic changed; inspect the project before publishing a release."
@@ -317,7 +318,11 @@ func (s *PgStore) ReconcileSafeProjectSubmission(ctx context.Context, accountID,
 		if !validProgressiveRelease(safe) {
 			return nil, ErrConflict
 		}
-		release, err := publishProjectReleaseSetTx(withReleaseAdditionChange(ctx, attemptID, safe, false), tx, accountID, r.Apply.ProjectID, "production", &safe.PreviousReleaseID, nil, safe.TTLSeconds, members, false, nil)
+		publishCtx := withReleaseAdditionChange(ctx, attemptID, safe, false)
+		if progressiveRelease(safe) {
+			publishCtx = context.WithValue(publishCtx, projectEventCanaryStageKey{}, true)
+		}
+		release, err := publishProjectReleaseSetTx(publishCtx, tx, accountID, r.Apply.ProjectID, "production", &safe.PreviousReleaseID, nil, safe.TTLSeconds, members, false, nil)
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
 			status, message = "conflicted", "The active release or project membership changed; production was not switched by this attempt."
 		} else if err != nil {

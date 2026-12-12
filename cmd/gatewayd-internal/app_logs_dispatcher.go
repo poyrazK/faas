@@ -51,7 +51,8 @@ type appLogsDispatcher struct {
 // chosen handler does — same shape as the live handler's
 // direct ServeHTTP).
 func (d *appLogsDispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("archive") == "1" {
+	q := r.URL.Query()
+	if !q.Has("window") && (q.Get("archive") == "1" || q.Get("archive") == "latest") {
 		if d.archive != nil {
 			d.archive.ServeHTTP(w, r)
 			return

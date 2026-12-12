@@ -72,11 +72,13 @@ def urllib_transport(method: str, url: str, headers: Dict[str, str], body: Optio
 class ApiError(Exception):
     """The API's answer to a refused request."""
 
-    def __init__(self, status: int, problem: Dict[str, Any]) -> None:
+    def __init__(self, status: int, problem: Dict[str, Any], headers: Optional[Mapping[str, str]] = None) -> None:
         super().__init__(problem.get("detail") or problem.get("title") or f"Gregale API error {status}")
         self.status = status
         self.code: str = problem.get("code") or ""
         self.problem = problem
+        #: The refusal's headers, which may carry a fresh session token.
+        self.headers = headers
 
 
 def to_sandbox_error(err: BaseException, what: str) -> BaseException:
@@ -128,6 +130,13 @@ class Api:
         finally:
             res.close()
 
+    def control_bytes(self, method: str, path: str, **args: Any) -> bytes:
+        res = self.send(method, path, self._api_key, accept="application/octet-stream", **args)
+        try:
+            return bytes(res.read())
+        finally:
+            res.close()
+
     def data(self, method: str, path: str, token: str, **args: Any) -> Response:
         return self.send(method, path, token, **args)
 
@@ -165,7 +174,7 @@ class Api:
                 problem = {"status": res.status}
             finally:
                 res.close()
-            raise ApiError(res.status, problem)
+            raise ApiError(res.status, problem, res.headers)
         return res
 
 

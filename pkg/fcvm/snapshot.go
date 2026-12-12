@@ -251,10 +251,19 @@ type RestoreSpec struct {
 	// session's workspace volume, bound in under the name its capture
 	// recorded.
 	SandboxVolume string
-	// sandboxSessionCapture marks a persistent session's restore from its
-	// own pause capture; vmmd loads it with dirty page tracking when diff
-	// captures are on (ADR-20261122132055).
-	sandboxSessionCapture bool
+	// SandboxNamedVolumes are the restore counterpart of ColdBootSpec's: a
+	// fork's or checkpoint's read-only versions, or a resume's drives with
+	// its writer's volume, staged under the jail names the capture recorded
+	// (ADR-20261209094558 §2.5).
+	SandboxNamedVolumes []SandboxNamedVolumeDrive
+	// SandboxLayerBytes is the restore counterpart of ColdBootSpec's: the
+	// staged drive1 is sparse-extended to it before the load.
+	SandboxLayerBytes int64
+	// sandboxTrackDirty marks a sandbox session's restore from a snapshot,
+	// its own capture or a warm one; vmmd loads it with dirty page tracking
+	// when diff captures are on (ADR-20261122132055, ADR-20261124075005
+	// amendment 6), and the restored image is its first capture's parent.
+	sandboxTrackDirty bool
 	// Storage, when set, carries a sealed crash capture's memory, vmstate,
 	// private drive and backing identity (a crashcrypt.Backend decrypting
 	// on read). Those objects are copied into this instance's staging and
@@ -332,6 +341,12 @@ type SnapshotSpec struct {
 	// resumes (a sandbox fork clones the session's volume there,
 	// ADR-20261122132055 §3). Its error fails the capture.
 	whilePaused func() error
+	// memDeltaBase is a sandbox pause capture's delta base, the mem key of
+	// the session's previous capture (ADR-20261122132055 memory delta
+	// amendment); memDeltaUsed, when set, receives the base the memory
+	// upload was handed ("" when it uploads whole).
+	memDeltaBase string
+	memDeltaUsed *string
 }
 
 // SnapshotInfo is the result of a snapshot create.

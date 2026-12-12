@@ -222,6 +222,7 @@ export {
 export {
   createGregaleFetch,
   currentGregaleRelease,
+  currentGregaleAsyncHop,
   currentGregaleRequestDeadline,
   gregaleReleaseMetaTag,
   gregaleRequestTimeRemainingMs,
@@ -231,6 +232,7 @@ export {
   GREGALE_REVISION_HEADER,
   GREGALE_REQUEST_DEADLINE_HEADER,
   GREGALE_DEADLINE_MS_HEADER,
+  GREGALE_ASYNC_HOP_HEADER,
 } from './release-context.js';
 export { captureCrashSnapshot, CRASH_SNAPSHOT_ENDPOINT } from './crash-snapshots.js';
 export type { CrashSnapshotOptions, CrashSnapshotResult, CrashSnapshotStatus } from './crash-snapshots.js';
@@ -260,6 +262,18 @@ export {
   type VerifiedWebhook,
   type VerifyWebhookOptions,
 } from './webhook.js';
+
+export {
+  POSTGRES_RECOVERY_FINISHED_EVENT,
+  PostgresRecoveryWebhookError,
+  verifyPostgresRecoveryWebhook,
+  checkPostgresRecoveryWebhook,
+  type PostgresRecoveryWebhookScope,
+  type PostgresRecoveryWebhookEvent,
+  type VerifiedPostgresRecoveryWebhook,
+  type PostgresRecoveryWebhookDecision,
+  type PostgresRecoveryWebhookErrorCode,
+} from './postgres-recovery-webhook.js';
 
 // AI gateway helpers for apps: relay URLs, end-user and session headers (ADR-995).
 export {
@@ -628,6 +642,7 @@ export type { BindingVerificationRun } from './generated/models/BindingVerificat
 export type { BindingVerificationRunStep } from './generated/models/BindingVerificationRunStep.js';
 export type { BindingVerificationPlanStep } from './generated/models/BindingVerificationPlanStep.js';
 export type { CreateBindingVerificationRunRequest } from './generated/models/CreateBindingVerificationRunRequest.js';
+export type { RestoredObjectProbe } from './generated/models/RestoredObjectProbe.js';
 
 export type { ProjectBindingVerificationRun } from './generated/models/ProjectBindingVerificationRun.js';
 export type { CreateProjectBindingVerificationRunRequest } from './generated/models/CreateProjectBindingVerificationRunRequest.js';

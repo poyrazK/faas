@@ -18,19 +18,26 @@ func validRuntimeObservations(b connectionBudgetBinding) bool {
 }
 
 // dataAPIInstanceConnections estimates one unobserved or planned instance of
-// a binding (ADR-20261021180534): the largest pool its valid reports show,
-// never below the default. Without one, a binding whose app sets
-// DATA_API_POOL counts at the largest pool an owner can set: the value is
-// sealed, and a larger pool is never assumed to be the default without
-// evidence.
+// a binding (ADR-20261021180534): the largest pool its valid reports show.
+// Without DATA_API_POOL that is never below the default of a 512 MB app
+// (amendment 1), the larger one: the binding does not carry the app's RAM, and
+// reports from a runtime before the larger default must not size the
+// instances a newer runtime starts. A binding whose app sets DATA_API_POOL
+// counts at its reports, never below the default, or without them at the
+// largest pool an owner can set: the value is sealed, and a larger pool is
+// never assumed to be the default without evidence.
 func dataAPIInstanceConnections(b connectionBudgetBinding) int64 {
+	floor := int64(api.DataAPILargeDefaultPoolConnections)
+	if b.PoolConfigured {
+		floor = api.DataAPIDefaultPoolConnections
+	}
 	switch {
 	case b.ObservedResidents > 0 && validRuntimeObservations(b):
-		return max(b.ObservedMaxConnections, api.DataAPIDefaultPoolConnections)
+		return max(b.ObservedMaxConnections, floor)
 	case b.PoolConfigured:
 		return api.DataAPIMaxPoolConnections
 	default:
-		return api.DataAPIDefaultPoolConnections
+		return floor
 	}
 }
 

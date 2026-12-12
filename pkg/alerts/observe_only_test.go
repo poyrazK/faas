@@ -36,7 +36,7 @@ func (p *scopedObservationProm) source(query string) (*anomalyProm, error) {
 	switch {
 	case strings.Contains(query, `scope="staging"`):
 		return p.staging, nil
-	case strings.Contains(query, `scope="production"`):
+	case strings.Contains(query, `scope="default"`):
 		return p.production, nil
 	default:
 		return nil, fmt.Errorf("missing environment scope: %s", query)
@@ -62,7 +62,7 @@ func (p *scopedObservationProm) QueryRangeStrict(ctx context.Context, query, sta
 func TestObserveOnlyScopesTrafficAndBaselines(t *testing.T) {
 	ctx := t.Context()
 	store := state.NewMemStore()
-	staging, ident, _ := seedRule(t, store, state.AlertMetricErrorRate, state.AlertAboveBaseline, 3)
+	staging, ident, _ := seedAnomalyRule(t, store, "orders", state.AlertMetricErrorRate, state.AlertAboveBaseline, 3, true)
 	staging, err := store.UpdateAlertRule(ctx, staging.ID, state.UpdateAlertRuleParams{
 		ObserveOnly: new(true), EnvironmentScope: new("staging"),
 	})
@@ -71,7 +71,7 @@ func TestObserveOnlyScopesTrafficAndBaselines(t *testing.T) {
 	}
 	production, err := store.CreateAlertRule(ctx, state.AlertRule{
 		AccountID: staging.AccountID, AppID: staging.AppID, Name: "Observe production",
-		Enabled: true, ObserveOnly: true, EnvironmentScope: "production",
+		Enabled: true, ObserveOnly: true, EnvironmentScope: api.DefaultEnvScope,
 		Metric: staging.Metric, Comparison: staging.Comparison, Threshold: staging.Threshold,
 		WindowSpec: staging.WindowSpec, CooldownMinutes: staging.CooldownMinutes,
 		WebhookURL: staging.WebhookURL, WebhookSecretSealed: staging.WebhookSecretSealed,

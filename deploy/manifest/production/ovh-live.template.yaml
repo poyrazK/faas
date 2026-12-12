@@ -221,6 +221,12 @@ egress:
   danger_accept_rfc1918_lateral_movement: true
   overlay_exceptions:
     - 10.20.0.0/24
+  # Owner 2026-12-06 (ADR-20261112121456 §3 amendment 1): web-mode sandbox
+  # sessions leave from their node's own address; production has no egress
+  # gateway. To move them to a dedicated host later, declare agent_gateway,
+  # turn on vmmd FAAS_AGENT_EGRESS_GATEWAY (it takes precedence), then drop
+  # this line.
+  sandbox_node_egress: true
 
 # Branded S3 gateway (ADR 20261025111015). `managed` installs and health-gates
 # s3-gatewayd on the control-plane node from these operator-local files on the
@@ -229,8 +235,8 @@ egress:
 # (gregale-customer-storage-us-1, ADR-20261029174627), backend
 # ovh-bhs-prod-v1; its users and policies are in
 # deploy/ovh/customer-object-storage-policies/. The gateway stays on the
-# control plane behind Cloudflare: `public_edge.entry: direct` runs no tunnel,
-# so the compute variant (ADR-20261031122757) cannot run here.
+# control plane behind Cloudflare. A compute S3 pilot can use its own tunnel
+# alongside the direct app entry (ADR-20261031122757).
 object_storage:
   gateway: managed
   config_src: /operator/config/object-storage.json
@@ -371,6 +377,17 @@ service_tcp:
   listener: true
   dns: true
 
+# ADR-20261110210000 §3: secretd on bhs-1's private address (tcp://<fleet
+# address>:8098). apid verifies staged managed PostgreSQL credentials through
+# it; without it `gregale rollback --restore-databases` and cutovers refuse,
+# because runtime credentials are sealed to the runtime domain. Needs the
+# GitHub environment variable SEAL_DOMAIN_RUNTIME_ON_CONTROL_PLANE=true (set
+# 2026-12-05 21:15Z), which stages the runtime identity on the control
+# plane. Compute nodes keep opening runtime secrets themselves (runbook
+# slice 3c).
+secretd:
+  enabled: true
+
 dns:
   # ADR-20261026100000: apps (and PR and deployment previews) move to
   # gregale.app; the site, dashboard, API, emails and webhooks stay on
@@ -479,6 +496,13 @@ artifact_signer:
 # control-plane play refuses to open the relay without the JWKS).
 outbound_relay:
   enabled: true
+
+# ADR-1431: the AI gateway's public host (ai.gregale.dev) for AI access
+# tokens used outside Gregale. Off until the proxied Cloudflare record for
+# ai.gregale.dev points where api.gregale.dev does: apid lists the tokens as
+# available as soon as the control plane converges with this on.
+# ai_gateway:
+#   public_host: true
 
 # Workload-identity tokens for queue workers (ADR-1141). Off until an
 # operator runs `gregalectl workload-identity init --out DIR` on the

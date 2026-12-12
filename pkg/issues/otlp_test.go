@@ -2,6 +2,7 @@ package issues
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 func exceptionAttrs() []*commonpb.KeyValue {
@@ -179,13 +181,75 @@ func TestIssueOTLPRejectsMalformedAndOversizedBatches(t *testing.T) {
 			t.Fatalf("accepted invalid export %s", tc.body)
 		}
 	}
-	items := make([]*logspb.LogRecord, api.IssueMaxBatchEvents+1)
+}
+
+// A large export is accepted up to its bound; only the excess records are
+// rejected, so one burst no longer loses the whole batch (Issues hunt r133).
+func TestIssueOTLPOversizedExportRejectsOnlyTheExcess(t *testing.T) {
+	items := make([]*logspb.LogRecord, api.IssueOTLPExportMaxEvents+2)
 	for i := range items {
-		items[i] = &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()), Attributes: exceptionAttrs()}
+		items[i] = &logspb.LogRecord{TimeUnixNano: uint64(time.Now().UnixNano()) + uint64(i), Attributes: exceptionAttrs()}
 	}
-	raw, _ := protojson.Marshal(&logscollector.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: items}}}}})
-	if _, err := ExtractOTLP(raw, "logs"); err == nil {
-		t.Fatal("accepted unbounded batch")
+	request := &logscollector.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: items}}}}}
+	raw, _ := protojson.Marshal(request)
+	binary, _ := proto.Marshal(request)
+	for name, extract := range map[string]func() ([]OTLPGroup, error){
+		"json":     func() ([]OTLPGroup, error) { return ExtractOTLPGroups(raw, "logs") },
+		"protobuf": func() ([]OTLPGroup, error) { return ExtractOTLPGroupsEncoded(binary, "logs", true) },
+	} {
+		groups, err := extract()
+		if err != nil || len(groups) != len(items) {
+			t.Fatalf("%s: %d groups, %v", name, len(groups), err)
+		}
+		for i, group := range groups {
+			over := i >= api.IssueOTLPExportMaxEvents
+			if over != errors.Is(group.Err, ErrOTLPExportTooLarge) || (!over && len(group.Events) != 1) {
+				t.Fatalf("%s: record %d: %+v", name, i, group)
+			}
+		}
+	}
+	chunks := ChunkOTLPGroups(make([][]int, 70), api.IssueMaxBatchEvents)
+	if len(chunks) != 1 {
+		t.Fatalf("empty groups chunked into %d", len(chunks))
+	}
+	ones := make([][]int, 70)
+	for i := range ones {
+		ones[i] = []int{i}
+	}
+	chunks = ChunkOTLPGroups(ones, api.IssueMaxBatchEvents)
+	if len(chunks) != 3 || len(chunks[0]) != 32 || len(chunks[2]) != 6 {
+		t.Fatalf("chunks %d", len(chunks))
+	}
+}
+
+func TestIssueOTLPDropsMalformedOptionalInvocationID(t *testing.T) {
+	attrs := append(exceptionAttrs(), &commonpb.KeyValue{Key: "gregale.invocation_id", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: "not-a-uuid"}}})
+	raw, _ := protojson.Marshal(&logscollector.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{{TimeUnixNano: uint64(time.Now().UnixNano()), Attributes: attrs}}}}}}})
+	events, err := ExtractOTLP(raw, "logs")
+	if err != nil || len(events) != 1 || events[0].InvocationID != "" {
+		t.Fatalf("malformed invocation id: %+v %v", events, err)
+	}
+}
+
+func TestIssueOTLPResponseNamesRejectionReasons(t *testing.T) {
+	var rejected OTLPRejections
+	rejected.Add(ErrOTLPExportTooLarge)
+	rejected.Add(ErrOTLPExportTooLarge)
+	rejected.Add(errors.New("exception timestamp is required and must fit int64"))
+	body, contentType, err := OTLPExportResponse("logs", false, &rejected)
+	if err != nil || contentType != "application/json" || !strings.Contains(string(body), `"rejectedLogRecords":"3"`) || !strings.Contains(string(body), "lower the exporter") || !strings.Contains(string(body), "timestamp is required") {
+		t.Fatalf("json response %s %s %v", body, contentType, err)
+	}
+	body, contentType, err = OTLPExportResponse("traces", true, &rejected)
+	var decoded tracecollector.ExportTraceServiceResponse
+	if err != nil || contentType != OTLPBinaryContentType || proto.Unmarshal(body, &decoded) != nil || decoded.GetPartialSuccess().GetRejectedSpans() != 3 {
+		t.Fatalf("protobuf response %v %v", contentType, err)
+	}
+	if body, _, _ := OTLPExportResponse("logs", false, &OTLPRejections{}); string(body) != "{}" {
+		t.Fatalf("empty response %s", body)
+	}
+	if !IsOTLPBinary("application/x-protobuf; charset=binary") || IsOTLPBinary("application/json") {
+		t.Fatal("content type detection")
 	}
 }
 

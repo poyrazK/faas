@@ -160,6 +160,7 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 	plans := make([]manifestObjectStorageBindingPlan, 0, len(matching))
 	seen := make(map[string]struct{}, len(matching))
 	triggerOwners := map[string]bool{}
+	deriveOwners := map[string]bool{}
 	for i, dependency := range matching {
 		scope, err := manifestScopeForDeclared(dependency.Scope, environment)
 		if err != nil {
@@ -187,6 +188,12 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 			}
 			triggerOwners[bucket.ID] = true
 		}
+		if dependency.Derive != nil {
+			if deriveOwners[bucket.ID] {
+				return fmt.Errorf("bucket dependency %d (%q): declare derive once per resolved bucket", i+1, dependency.Bucket)
+			}
+			deriveOwners[bucket.ID] = true
+		}
 		bindings, err := client.ListObjectStorageComputeBindings(ctx, slug, bucket.ID)
 		if err != nil {
 			return fmt.Errorf("bucket dependency %d (%q): list compute bindings: %w", i+1, dependency.Bucket, err)
@@ -205,6 +212,11 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 		if plan.dependency.Triggers != nil {
 			if _, ok := client.(manifestComputeTriggerClient); !ok {
 				return fmt.Errorf("compute trigger reconciliation is unavailable")
+			}
+		}
+		if plan.dependency.Derive != nil {
+			if _, ok := client.(manifestDeriveRuleClient); !ok {
+				return fmt.Errorf("derive rule reconciliation is unavailable")
 			}
 		}
 	}
@@ -227,19 +239,29 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 			if existing.KeyPrefix != plan.dependency.KeyPrefix {
 				return fmt.Errorf("bucket dependency %d (%q): existing binding %q has key_prefix %q, manifest requests %q; delete the binding and redeploy", i+1, plan.dependency.Bucket, existing.ID, existing.KeyPrefix, plan.dependency.KeyPrefix)
 			}
+			if existing.Keyless != plan.dependency.Keyless {
+				if plan.dependency.Keyless {
+					return fmt.Errorf("bucket dependency %d (%q): existing binding %q has a stored key, manifest requests keyless; switch it with `gregale app binding object-storage convert %s %s %s`", i+1, plan.dependency.Bucket, existing.ID, slug, plan.bucket.Name, existing.ID)
+				}
+				return fmt.Errorf("bucket dependency %d (%q): existing binding %q is keyless, manifest requests a stored key; add `keyless: true` to the bucket's entry in gregale.yaml, or delete the binding and redeploy to bind it with a key", i+1, plan.dependency.Bucket, existing.ID)
+			}
 			if !jsonOutput {
 				_, _ = fmt.Fprintf(osStdout, "  ✓ %s: bucket %s attached as %s\n", slug, plan.bucket.Name, plan.prefix)
 			}
-			if err := reconcileManifestComputeTriggers(ctx, client, slug, plan); err != nil {
+			if err := reconcileManifestBucketRules(ctx, client, slug, plan); err != nil {
 				return err
 			}
 			continue
 		}
 
-		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("manifest-bucket-binding", bucketBindingKeyParts(slug, plan.bucket.ID, plan.scope, plan.prefix, plan.dependency.KeyPrefix)...))
+		keyParts := bucketBindingKeyParts(slug, plan.bucket.ID, plan.scope, plan.prefix, plan.dependency.KeyPrefix)
+		if plan.dependency.Keyless {
+			keyParts = append(keyParts, "keyless")
+		}
+		bindingCtx := api.ContextWithIdempotencyKey(ctx, addResourceIdempotencyKey("manifest-bucket-binding", keyParts...))
 		binding, err := client.CreateObjectStorageComputeBinding(bindingCtx, slug, plan.bucket.ID, api.CreateObjectStorageComputeBindingRequest{
 			Label: strings.TrimSpace(plan.dependency.EffectiveLabel()), Permission: plan.permission, Prefix: plan.prefix,
-			KeyPrefix: plan.dependency.KeyPrefix,
+			KeyPrefix: plan.dependency.KeyPrefix, Keyless: plan.dependency.Keyless,
 		})
 		if err != nil {
 			return fmt.Errorf("bucket dependency %d (%q): create compute binding: %w", i+1, plan.dependency.Bucket, err)
@@ -247,7 +269,7 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 		if !jsonOutput {
 			_, _ = fmt.Fprintf(osStdout, "  ✓ %s: bucket %s attached as %s\n", slug, plan.bucket.Name, binding.Prefix)
 		}
-		if err := reconcileManifestComputeTriggers(ctx, client, slug, plan); err != nil {
+		if err := reconcileManifestBucketRules(ctx, client, slug, plan); err != nil {
 			return err
 		}
 	}

@@ -291,10 +291,20 @@ type Server struct {
 	// without a close or a pause, by instance, until a reattach takes one
 	// over or its grace ends (ADR-20261122132055 §7).
 	sandboxDetached sync.Map
+	// sandboxActivityOwners names, by instance, the session VM whose
+	// activity tracker entry it is (a *sandboxActivityOwner); an instance
+	// name is the sandbox's, so a resumed session reuses it.
+	// sandboxActivityMu makes a claim and its Begin, or an owner check and
+	// its Forget, one step: an old VM's cleanup never forgets the entry of a
+	// newer VM that is still starting.
+	sandboxActivityOwners sync.Map
+	sandboxActivityMu     sync.Mutex
 	// sandboxDetachMu guards sandboxStopping against a detach in flight: a
 	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
 	sandboxDetachMu sync.Mutex
 	sandboxStopping bool
+	// sandboxAdopt: see WithSandboxAdoption.
+	sandboxAdopt bool
 	// sandboxReattachGrace is how long a detached VM waits; zero is
 	// api.SandboxReattachGraceSec. Tests shorten it.
 	sandboxReattachGrace time.Duration
@@ -306,15 +316,21 @@ type Server struct {
 	sandboxStorage storage.StorageBackend
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
-	sandboxVolumes       *fcvm.SandboxVolumes
+	sandboxVolumes *fcvm.SandboxVolumes
+	// namedVolumeReads counts the VMs reading each materialised named
+	// volume version (ADR-20261209094558 §2.4).
+	namedVolumeReads     materialised
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
 	ops *wire.OpsMetrics
 	// agentRunsEnabled gates RunAgent (ADR-20261027090010 §1: off by default).
 	agentRunsEnabled bool
-	fcVer            string
-	log              *slog.Logger
+	// sandboxFreezeReclaim squeezes and compresses an idle sandbox session
+	// on its freeze (ADR-20261205174347 §5: off by default).
+	sandboxFreezeReclaim bool
+	fcVer                string
+	log                  *slog.Logger
 	// baseReadiness answers Ping's base generation report (ADR-20261022184531).
 	baseReadiness *CachedBaseGenerationReadiness
 	// diverged (ADR-740) lists instances that were served a developer live
@@ -365,6 +381,9 @@ type Server struct {
 	// edgeHeaderSecrets opens sealed edge-rule request headers
 	// (ADR-20261110210000 slice 3i); nil refuses forwards that name one.
 	edgeHeaderSecrets EdgeHeaderSecretOpener
+	// consumerTickets issues fetch-mode consumer credential tickets
+	// (ADR-20261206150000 §5); nil refuses forwards that need one.
+	consumerTickets *ConsumerCredentialTickets
 	// bridgeStreamHeadroom is vmmd's bridge_stream_headroom switch
 	// (ADR-20261026120000); every stream bridge manager takes it.
 	bridgeStreamHeadroom bool
@@ -676,6 +695,7 @@ func (s *Server) ForgetActivity(instance string) {
 	if s == nil || s.activity == nil {
 		return
 	}
+	s.streamBridges.takeActivityHold(instance)
 	s.activity.Forget(instance)
 }
 
@@ -1694,38 +1714,27 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	flowTelemetry := s.flowTelemetry(ctx)
 	openConns := flowTelemetry.openConns
 	emitFlowSummarySpan(ctx, flowTelemetry.summaries)
+	// ADR-20261205174347 §4: guest memory without host page cache.
+	charge, _ := leakcheck.ChargeBytes()
 	resp.Instances = make([]*vmmdpb.InstanceStats, 0, len(resident))
 	for inst, b := range resident {
 		total += b
 		row := buildInstanceStatsRow(inst, b, s.cpuCache, s.netCache, s.activity, s.ops)
+		if c, ok := charge[inst]; ok {
+			row.ChargeBytes = wrapperspb.Int64(c)
+		}
 		s.addQuietPauseState(row)
 		s.addFrozenState(row)
-		if provider, ok := s.vmm.(interface {
-			DiskUsage(string) (fcvm.DiskUsage, bool)
-		}); ok {
-			if usage, present := provider.DiskUsage(inst); present {
-				row.DiskUsedBytes = wrapperspb.Int64(usage.UsedBytes)
-				row.DiskCapacityBytes = wrapperspb.Int64(usage.CapacityBytes)
-			}
-		}
-		if provider, ok := s.vmm.(interface {
-			EgressFanout(string) (fcvm.EgressFanout, bool)
-		}); ok {
-			if fanout, present := provider.EgressFanout(inst); present {
-				row.EgressNewDestinationsPerMin = wrapperspb.Int64(fanout.NewDestinationsPerMinute)
-				row.EgressNewDestinationsLimitPerMin = fanout.Limit
-				row.EgressFloodDropsPerMin = wrapperspb.Int64(fanout.FloodDropsPerMinute)
-				row.EgressFloodDropsLimitPerMin = fanout.FloodLimit
-			}
-		}
-		if provider, ok := s.vmm.(interface {
-			InternalEgressBytes(string) (uint64, bool)
-		}); ok {
-			if internal, present := provider.InternalEgressBytes(inst); present {
-				row.InternalTxBytes = wrapperspb.Int64(int64(min(internal, uint64(1<<62))))
-			}
-		}
+		s.addVMMStats(row, inst)
 		row.OpenConns = openConns[inst]
+		if _, measured := openConns[inst]; flowTelemetry.wired && !measured {
+			// conntrack could not be read for this instance: tell schedd the
+			// zero is not real rather than let it look idle.
+			row.OpenConnsUnavailable = true
+		}
+		if inbound, ok := flowTelemetry.inboundConns[inst]; ok {
+			row.OpenInboundConns = wrapperspb.Int64(inbound)
+		}
 		row.EgressCircuitEnforcement = s.egressCircuitEnforcement(inst)
 		row.HttpAdmissionEnforcement = s.httpAdmissionEnforcement(inst)
 		row.FlowSummaries = flowSummariesToProto(flowTelemetry.summaries[inst])
@@ -1740,6 +1749,36 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	return resp, nil
 }
 
+// addVMMStats adds the figures the VMM keeps per instance: its disk usage,
+// egress fan-out and internal egress bytes, each when the VMM reports it.
+func (s *Server) addVMMStats(row *vmmdpb.InstanceStats, inst string) {
+	if provider, ok := s.vmm.(interface {
+		DiskUsage(string) (fcvm.DiskUsage, bool)
+	}); ok {
+		if usage, present := provider.DiskUsage(inst); present {
+			row.DiskUsedBytes = wrapperspb.Int64(usage.UsedBytes)
+			row.DiskCapacityBytes = wrapperspb.Int64(usage.CapacityBytes)
+		}
+	}
+	if provider, ok := s.vmm.(interface {
+		EgressFanout(string) (fcvm.EgressFanout, bool)
+	}); ok {
+		if fanout, present := provider.EgressFanout(inst); present {
+			row.EgressNewDestinationsPerMin = wrapperspb.Int64(fanout.NewDestinationsPerMinute)
+			row.EgressNewDestinationsLimitPerMin = fanout.Limit
+			row.EgressFloodDropsPerMin = wrapperspb.Int64(fanout.FloodDropsPerMinute)
+			row.EgressFloodDropsLimitPerMin = fanout.FloodLimit
+		}
+	}
+	if provider, ok := s.vmm.(interface {
+		InternalEgressBytes(string) (uint64, bool)
+	}); ok {
+		if internal, present := provider.InternalEgressBytes(inst); present {
+			row.InternalTxBytes = wrapperspb.Int64(int64(min(internal, uint64(1<<62))))
+		}
+	}
+}
+
 // openConns performs one bulk conntrack walk for the current live set and
 // attributes the result to instance IDs. Errors are fail-open: a missing
 // conntrack binary or transient kernel read must not make Stats unavailable.
@@ -1748,8 +1787,16 @@ func (s *Server) openConns(ctx context.Context) map[string]int64 {
 }
 
 type flowTelemetrySnapshot struct {
+	// wired reports that this vmmd has a conntrack reader and host IPs, so
+	// an instance missing from openConns was not measured (the read or its
+	// lookup failed, or it has no host IP yet) rather than idle.
+	wired     bool
 	openConns map[string]int64
-	summaries map[string][]flowcount.FlowSummary
+	// inboundConns holds the flows a peer opened toward each instance. An
+	// instance is absent when the reader cannot split directions or its
+	// lookup failed, so Stats leaves open_inbound_conns unset.
+	inboundConns map[string]int64
+	summaries    map[string][]flowcount.FlowSummary
 }
 
 // flowTelemetry performs one conntrack warm and serves both the legacy
@@ -1766,7 +1813,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	hosts := provider.SnapshotLiveHostIPs()
 	if len(hosts) == 0 {
-		return flowTelemetrySnapshot{openConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
+		return flowTelemetrySnapshot{wired: true, openConns: map[string]int64{}, inboundConns: map[string]int64{}, summaries: map[string][]flowcount.FlowSummary{}}
 	}
 	instances := make([]state.Instance, 0, len(hosts))
 	for id, hostIP := range hosts {
@@ -1774,9 +1821,9 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 	}
 	if err := s.flowCounter.Warm(ctx, instances); err != nil {
 		if s.log != nil {
-			s.log.Warn("vmmd: conntrack snapshot failed; open connections omitted", "err", err)
+			s.log.Warn("vmmd: conntrack snapshot failed; open connections reported unavailable", "err", err)
 		}
-		return flowTelemetrySnapshot{}
+		return flowTelemetrySnapshot{wired: true}
 	}
 	counts := make(map[string]int64, len(hosts))
 	for id := range hosts {
@@ -1788,6 +1835,19 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			continue
 		}
 		counts[id] = value
+	}
+	inbound := make(map[string]int64)
+	if counter, ok := s.flowCounter.(flowcount.InboundCounter); ok {
+		for id := range counts {
+			value, err := counter.OpenInbound(ctx, id)
+			if err != nil {
+				if s.log != nil {
+					s.log.Warn("vmmd: conntrack inbound lookup failed", "instance", id, "err", err)
+				}
+				continue
+			}
+			inbound[id] = value
+		}
 	}
 
 	summaries := make(map[string][]flowcount.FlowSummary)
@@ -1805,7 +1865,7 @@ func (s *Server) flowTelemetry(ctx context.Context) flowTelemetrySnapshot {
 			}
 		}
 	}
-	return flowTelemetrySnapshot{openConns: counts, summaries: summaries}
+	return flowTelemetrySnapshot{wired: true, openConns: counts, inboundConns: inbound, summaries: summaries}
 }
 
 // buildInstanceStatsRow assembles one wire row from the per-instance
@@ -2624,6 +2684,17 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(402, "financial_budget_held", "Compute budget held", "The workload cannot reserve its next compute execution window.")
 	}
 
+	if errors.Is(err, fcvm.ErrCredentialBrokerUnsupported) {
+		return api.NewProblem(409, api.CodeSandboxCredentialBrokerUnsupported,
+			"Credential broker unavailable", "the node could not broker the session's credentials")
+	}
+	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
+		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
+	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
+		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,
+			"Egress proxy unavailable", "the node could not send the session through its egress proxy")
+	}
 	if errors.Is(err, fcvm.ErrAppAdmissionFenced) {
 		return api.NewProblem(409, api.CodeDatabaseCutoverFenced,
 			"Database cutover in progress", "app admission is fenced for a managed PostgreSQL cutover")
@@ -2635,6 +2706,10 @@ func toProblem(err error) *api.Problem {
 	if errors.Is(err, fcvm.ErrNotFreezable) {
 		return api.NewProblem(409, api.CodeInstanceNotFreezable,
 			"Instance cannot be frozen", err.Error())
+	}
+	if errors.Is(err, fcvm.ErrSandboxDiskLow) {
+		return api.NewProblem(503, api.CodeCapacity,
+			"Node disk low", "this node's sandbox disk is below its free-space floor (sandbox_node_min_free_disk_gb)")
 	}
 	if errors.Is(err, fcvm.ErrInstanceBusy) {
 		return api.NewProblem(409, api.CodeInstanceBusy,

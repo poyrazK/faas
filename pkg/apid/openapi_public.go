@@ -23,6 +23,13 @@ import (
 var publicHiddenPathPrefixes = []string{
 	"/v1/apps/{slug}/entities",
 	"/v1/traces/{trace_id}",
+	// Scale previews use this evidence through their CLI and MCP surfaces.
+	"/v1/apps/{slug}/data-api/pool-evidence",
+	// The sync planner negotiates checksum metadata through the CLI.
+	"/v1/apps/{slug}/buckets/{bucket}/objects/checksum",
+	// SQL migration rehearsal remains an account-enrolled pilot.
+	"/v1/apps/{slug}/postgres/rehearsals",
+	"/dashboard/apps/{slug}/postgres/rehearsals",
 	// Monetize console workflows remain in the full spec for typed clients.
 	"/v1/account/billing-connections/stripe/setup",
 	"/v1/account/billing-run-schedule/draft",
@@ -114,6 +121,13 @@ func FilterSpec(raw []byte, hide func(path string) bool, v Visibility) []byte {
 			removed = append(removed, item)
 			continue
 		}
+		if ops := hideSharedPathOperations(key, item, hide); len(ops) > 0 {
+			removed = append(removed, ops...)
+			if !hasOperation(item) {
+				removed = append(removed, item)
+				continue
+			}
+		}
 		if !v.RealtimePreview {
 			if ops := hideRealtimePreview(key, item); len(ops) > 0 {
 				removed = append(removed, ops...)
@@ -176,6 +190,36 @@ func FilterSpec(raw []byte, hide func(path string) bool, v Visibility) []byte {
 
 var operationMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
+// sharedPathOperations names operations that live on a path another
+// capability owns, keyed "METHOD /path", with a path of the capability they
+// belong to. The catalog decides visibility per path, so these follow that
+// path's decision instead of the shared one: analytics ingest is a feature
+// flags operation on /v1/events, whose GET is the dashboard's update stream.
+var sharedPathOperations = map[string]string{
+	"OPTIONS /v1/events": "/v1/runtime/flags",
+	"POST /v1/events":    "/v1/runtime/flags",
+}
+
+// hideSharedPathOperations deletes the operations of item whose own
+// capability hide reports, returning the deleted operations.
+func hideSharedPathOperations(template string, item *yaml.Node, hide func(string) bool) []*yaml.Node {
+	if hide == nil {
+		return nil
+	}
+	var removed []*yaml.Node
+	for _, method := range operationMethods {
+		owner, ok := sharedPathOperations[strings.ToUpper(method)+" "+template]
+		if !ok || !hide(owner) {
+			continue
+		}
+		if op := mappingValue(item, method); op != nil {
+			removed = append(removed, op)
+			deleteMappingKey(item, method)
+		}
+	}
+	return removed
+}
+
 // hideRealtimePreview deletes the realtime preview's operations from a path
 // item and the retained delivery value from the released publish route,
 // returning the deleted operations.
@@ -236,10 +280,36 @@ func hideRealtimePreviewFields(root *yaml.Node) []*yaml.Node {
 func hideNativePostgresFields(root *yaml.Node) []*yaml.Node {
 	schemas := mappingValue(mappingValue(root, "components"), "schemas")
 	var removed []*yaml.Node
+	paths := mappingValue(root, "paths")
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/promotion-preview",
+		"/v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview",
+	} {
+		params := mappingValue(mappingValue(mappingValue(paths, path), "get"), "parameters")
+		if params == nil || params.Kind != yaml.SequenceNode {
+			continue
+		}
+		params.Content = slices.DeleteFunc(params.Content, func(param *yaml.Node) bool {
+			name := mappingValue(param, "name")
+			if name != nil && name.Value == "backup_max_age" {
+				removed = append(removed, param)
+				return true
+			}
+			return false
+		})
+	}
+
 	for schema, fields := range map[string][]string{
-		"ManagedPostgresDatabase":               {"masked_branch"},
-		"ResourceStatus":                        {"storage", "maintenance", "backup", "replica"},
-		"RestoreManagedPostgresDatabaseRequest": {"region"},
+		"ManagedPostgresDatabase":                    {"masked_branch"},
+		"ProjectEnvironmentResponse":                 {"promotion_backup_policy", "promotion_backup_warn_before_seconds"},
+		"ProjectEnvironmentPromotionPreviewResponse": {"promotion_backup_policy"},
+		"ProjectEnvironmentPromotionStatusResponse":  {"backup_receipt"},
+		"UpdateProjectEnvironmentRequest":            {"promotion_backup_max_age_seconds", "promotion_backup_warn_before_seconds"},
+		"Problem":                                    {"promotion_backup_gate"},
+		"ProjectPromotionPostgresRecovery":           {"backup_max_age_seconds"},
+		"ProjectPromotionRecoveryDatabase":           {"backup_check"},
+		"ResourceStatus":                             {"storage", "maintenance", "backup", "replica"},
+		"RestoreManagedPostgresDatabaseRequest":      {"region"},
 	} {
 		properties := mappingValue(mappingValue(schemas, schema), "properties")
 		for _, field := range fields {
@@ -248,6 +318,13 @@ func hideNativePostgresFields(root *yaml.Node) []*yaml.Node {
 				deleteMappingKey(properties, field)
 			}
 		}
+	}
+	if updates := mappingValue(schemas, "UpdateProjectEnvironmentRequest"); mappingValue(updates, "minProperties") != nil {
+		deleteMappingKey(updates, "minProperties")
+		updates.Content = append(updates.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Value: "required"},
+			&yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "protected"}}},
+		)
 	}
 	for _, name := range []string{"CreateManagedPostgresBindingRequest", "ManagedPostgresBinding", "ManagedPostgresCapabilities", "ManagedPostgresCutoverMember"} {
 		if body := mappingValue(schemas, name); body != nil {

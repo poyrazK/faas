@@ -6,13 +6,31 @@ import { Api, toSandboxError, type ApiOptions } from './api.js';
 import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from './code.js';
 import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
-import { InvalidArgumentError, NotFoundError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
-import { Filesystem } from './filesystem.js';
+import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
+import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 
 /** The harness presets a template name may be. */
-const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter']);
+const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter', 'desktop']);
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
+
+/** A browser session's viewport (ADR-20261205144118 §1). */
+export type Viewport = {
+  width: number;
+  height: number;
+  /** Device pixel ratio; 1 when omitted. */
+  scale?: number;
+  /** A mobile layout with touch. */
+  mobile?: boolean;
+};
+
+/** Where a browser session's pages are (ADR-20261204171327 §1). */
+export type Geolocation = {
+  latitude: number;
+  longitude: number;
+  /** Metres; 100 when omitted. */
+  accuracy?: number;
+};
 
 export type ConnectionOpts = ApiOptions & { requestTimeoutMs?: number; signal?: AbortSignal };
 
@@ -37,6 +55,18 @@ export type SandboxOpts = ConnectionOpts & {
   // Gregale options.
   /** none, registries (the default) or web. Overrides allowInternetAccess. */
   network?: 'none' | 'registries' | 'web';
+  /**
+   * The account's egress proxy a web session leaves through, by name
+   * (gregale sandbox browser proxies). Implies network web.
+   */
+  egressProxy?: string;
+  /**
+   * Brokered credentials (ADR-20261208174206): the session sees a
+   * placeholder in each env variable, and the egress gateway swaps the
+   * value in only on HTTPS requests to the credential's hosts. Implies
+   * network web unless network is registries.
+   */
+  credentials?: SandboxCredential[];
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -47,6 +77,17 @@ export type SandboxOpts = ConnectionOpts & {
   portVisibility?: 'private' | 'public';
   /** Start from a workspace snapshot. */
   snapshotId?: string;
+  /**
+   * Gregale only: start from a checkpoint's memory and disk
+   * (createCheckpoint). The checkpoint fixes the session's shape, so a
+   * template is not sent with it.
+   */
+  checkpoint?: string;
+  /**
+   * Gregale only: named volumes to attach (ADR-20261209094558 §2). One
+   * session writes a volume at a time; any number read a stored version.
+   */
+  volumes?: VolumeAttach[];
   /** How long create and connect wait for the VM; 120 s by default. */
   readyTimeoutMs?: number;
   /**
@@ -59,6 +100,47 @@ export type SandboxOpts = ConnectionOpts & {
   volumeGb?: number;
   /** A persistent session's vCPUs, within the plan. */
   vcpu?: number;
+  /** A desktop's screen, [width, height] (template "desktop"; Desktop.create). */
+  resolution?: [number, number];
+  /**
+   * Record a desktop's screen (Desktop.create): frames when it changes,
+   * paused while anyone holds the interactive view, and a timeline of
+   * windows and actions, kept for the plan's retention days.
+   */
+  record?: boolean;
+  /**
+   * Boot with Docker Engine running, so docker build and docker run work in
+   * the session (ADR-20261207161113). A session left at its default RAM is
+   * raised to 1024 MB; a smaller ramMb is refused.
+   */
+  docker?: boolean;
+  /**
+   * The most desktop or browser actions the session runs, below the plan's
+   * SandboxBrowserActionsMax; the plan's when omitted.
+   */
+  maxActions?: number;
+  /**
+   * The browser's or desktop's language, a BCP 47 tag such as de-DE; the
+   * egress proxy's country's, else en-US, when omitted.
+   */
+  locale?: string;
+  /**
+   * The browser's or desktop's IANA timezone such as Europe/Berlin; the
+   * egress proxy's country's, else UTC, when omitted.
+   */
+  timezone?: string;
+  /** Where a browser session's pages are, when they ask. */
+  geolocation?: Geolocation;
+  /**
+   * The device a browser session renders as: a preset such as iphone-15 or
+   * pixel-8 (`gregale sandbox browser devices list`); 1280x800 desktop when
+   * omitted. Exclusive with viewport.
+   */
+  device?: string;
+  /** A browser session's explicit viewport, in place of device. */
+  viewport?: Viewport;
+  /** The browser's user agent, over the device's; {chrome} is its version. */
+  userAgent?: string;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -85,7 +167,7 @@ export type SandboxInfo = {
 
 export type SandboxListOpts = ApiOptions & { query?: { metadata?: Record<string, string>; state?: SandboxState[] }; limit?: number };
 
-type PortView = { port: number; url: string; preview_token?: string };
+type PortView = { port: number; url: string; preview_token?: string; tcp_address?: string };
 
 function info(view: SandboxView): SandboxInfo {
   return {
@@ -170,44 +252,68 @@ export class Sandbox {
   static async create<S extends typeof Sandbox>(this: S, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async create<S extends typeof Sandbox>(this: S, template: string, opts?: SandboxOpts): Promise<InstanceType<S>>;
   static async create<S extends typeof Sandbox>(this: S, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>> {
-    const opts: SandboxOpts = typeof a === 'string' ? { ...b, template: a } : (a ?? {});
-    const template = opts.template ?? 'base';
-    // A name that is not a preset is one of the account's templates.
-    const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
-    const network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+    const opts = sandboxOpts(a, b);
     const api = new Api(opts);
     let view: SandboxView;
     try {
       view = await api.control<SandboxView>('POST', '/v1/sandboxes', {
-        json: {
-          ...source,
-          ram_mb: opts.ramMb,
-          network: network ? { mode: network } : undefined,
-          idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
-          lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
-          labels: opts.metadata,
-          snapshot_id: opts.snapshotId,
-          kind: opts.kind,
-          volume_gb: opts.volumeGb,
-          vcpu: opts.vcpu,
-        },
+        json: createBody(opts),
         signal: opts.signal,
         timeoutMs: opts.requestTimeoutMs,
       });
     } catch (err) {
       throw toSandboxError(err, 'Sandbox.create');
     }
-    const conn = new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs });
-    const sandbox = new this(conn, opts.portVisibility) as InstanceType<S>;
+    const sandbox = new this(new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility) as InstanceType<S>;
     try {
-      await conn.waitReady({ signal: opts.signal });
-      if (opts.envs && Object.keys(opts.envs).length > 0) await sandbox.setEnvs(opts.envs, { signal: opts.signal });
-      for (const port of opts.ports ?? []) await sandbox.exposePort(port);
+      await sandbox.#start(opts);
     } catch (err) {
       await sandbox.kill().catch(() => undefined);
       throw err;
     }
     return sandbox;
+  }
+
+  /**
+   * Gregale only: creates `count` sessions alike in one request and waits
+   * until they all run. The batch is admitted whole or not at all, so a plan
+   * cap reached partway starts none; if one session then fails to start,
+   * every session of the batch is closed and the error is thrown.
+   */
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, template: string, opts?: SandboxOpts): Promise<InstanceType<S>[]>;
+  static async createMany<S extends typeof Sandbox>(this: S, count: number, a?: string | SandboxOpts, b?: SandboxOpts): Promise<InstanceType<S>[]> {
+    if (!Number.isInteger(count) || count < 1) throw new InvalidArgumentError('count must be a whole number of at least 1');
+    const opts = sandboxOpts(a, b);
+    const api = new Api(opts);
+    let views: SandboxView[];
+    try {
+      const page = await api.control<{ sandboxes: SandboxView[] }>('POST', '/v1/sandboxes:batch_create', {
+        json: { ...createBody(opts), count },
+        signal: opts.signal,
+        timeoutMs: opts.requestTimeoutMs,
+      });
+      views = page.sandboxes;
+    } catch (err) {
+      throw toSandboxError(err, 'Sandbox.createMany');
+    }
+    const sandboxes = views.map(
+      (view) => new this(new Connection({ api, sandboxId: view.id, readyTimeoutMs: opts.readyTimeoutMs }), opts.portVisibility) as InstanceType<S>,
+    );
+    const started = await Promise.allSettled(sandboxes.map((s) => s.#start(opts)));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      await Promise.all(sandboxes.map((s) => s.kill().catch(() => undefined)));
+      throw failed.reason;
+    }
+    return sandboxes;
+  }
+
+  /** Waits until a new session runs, then sets its envs and exposes its ports. */
+  async #start(opts: SandboxOpts): Promise<void> {
+    await this.#conn.waitReady({ signal: opts.signal });
+    if (opts.envs && Object.keys(opts.envs).length > 0) await this.setEnvs(opts.envs, { signal: opts.signal });
+    for (const port of opts.ports ?? []) await this.exposePort(port);
   }
 
   /**
@@ -278,6 +384,27 @@ export class Sandbox {
   }
 
   /**
+   * Gregale only: changes the session's domain rules or brokered credentials
+   * while it lives (ADR-20261210094342). allow and deny replace the
+   * session's rules whole when either is given; credentials replace its
+   * credentials whole, and [] removes them. What is not given is kept. A
+   * running session applies the change before this resolves, cutting
+   * connections to addresses it no longer allows; a paused one takes it
+   * when it resumes.
+   */
+  async updateNetwork(
+    update: { allow?: string[]; deny?: string[]; credentials?: SandboxCredential[] },
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<SandboxNetworkUpdate> {
+    const json: Record<string, unknown> = {};
+    if (update.allow !== undefined || update.deny !== undefined) json.network = { allow: update.allow ?? [], deny: update.deny ?? [] };
+    if (update.credentials !== undefined) json.credentials = update.credentials;
+    if (Object.keys(json).length === 0) throw new InvalidArgumentError('give allow, deny or credentials');
+    // The control plane waits up to 20 s for the session to apply it.
+    return this.#conn.control<SandboxNetworkUpdate>('PATCH', '/network', { json, signal: opts.signal, timeoutMs: 30_000 });
+  }
+
+  /**
    * Gregale only: replaces the session's environment, which every later
    * command gets under its own envs. It is kept in the session's memory, not
    * stored; an empty object clears it. Answers the names now set.
@@ -317,9 +444,13 @@ export class Sandbox {
   async kill(): Promise<boolean> {
     try {
       await this.#conn.control('DELETE', '');
+      this.#ports.clear();
       return true;
     } catch (err) {
-      if (err instanceof NotFoundError) return false;
+      if (err instanceof NotFoundError) {
+        this.#ports.clear();
+        return false;
+      }
       throw err;
     }
   }
@@ -378,11 +509,39 @@ export class Sandbox {
   /**
    * Exposes a port at its preview URL and answers its host. A private
    * port's preview token is what previewToken(port) returns.
+   *
+   * `tcp: true` also gives the port a public TCP port on the edge, for
+   * Postgres, Redis or SSH (getTcpAddress(port) answers it); `tcp: false`
+   * gives it up. Left out, a TCP port the port holds is kept. A public TCP
+   * port is open to anyone who knows its address, whatever the visibility;
+   * a paused session refuses its connections until it resumes.
    */
-  async exposePort(port: number, opts: { visibility?: 'private' | 'public' } = {}): Promise<string> {
-    const view = await this.#conn.control<PortView>('POST', '/ports', { json: { port, visibility: opts.visibility ?? this.#portVisibility } });
+  async exposePort(port: number, opts: { visibility?: 'private' | 'public'; tcp?: boolean } = {}): Promise<string> {
+    const json: Record<string, unknown> = { port, visibility: opts.visibility ?? this.#portVisibility };
+    if (opts.tcp !== undefined) json.tcp = opts.tcp;
+    const view = await this.#conn.control<PortView>('POST', '/ports', { json });
     this.#ports.set(port, view);
+    if (opts.tcp === true && !view.tcp_address) {
+      throw new SandboxError(`this Gregale gives sandbox port ${port} no public TCP port; the port stays exposed at its preview URL`);
+    }
+    if (opts.tcp === false && view.tcp_address) {
+      // An apid that ignores tcp keeps the port open to anyone.
+      throw new SandboxError(`this Gregale did not give up sandbox port ${port}'s public TCP port ${view.tcp_address}`);
+    }
     return new URL(view.url).host;
+  }
+
+  /**
+   * The public TCP address (host:port) of a port exposed with `tcp: true`.
+   * An IPv6 host comes in brackets. It is valid while the session runs: once
+   * it ends, the public port may go to another session.
+   */
+  getTcpAddress(port: number): string {
+    const address = this.#ports.get(port)?.tcp_address;
+    if (!address) {
+      throw new SandboxError(`sandbox port ${port} has no public TCP port: await sandbox.exposePort(${port}, { tcp: true }) first`);
+    }
+    return address;
   }
 
   /**
@@ -403,6 +562,35 @@ export class Sandbox {
     return this.#ports.get(port)?.preview_token;
   }
 
+  /**
+   * A short-lived URL that downloads one file in /workspace with no API key
+   * or session token. useSignatureExpiration is its lifetime in seconds
+   * (default 900, at most 86400); it stops working when the session ends.
+   */
+  async downloadUrl(path: string, opts: { useSignatureExpiration?: number } = {}): Promise<string> {
+    return await this.#fileLink('downloadUrl', path, 'read', opts.useSignatureExpiration);
+  }
+
+  /**
+   * A short-lived URL that writes one file in /workspace: PUT the bytes, or
+   * POST them raw or as a multipart form's file. Parent directories are
+   * created. useSignatureExpiration as for downloadUrl.
+   */
+  async uploadUrl(path: string, opts: { useSignatureExpiration?: number } = {}): Promise<string> {
+    return await this.#fileLink('uploadUrl', path, 'write', opts.useSignatureExpiration);
+  }
+
+  async #fileLink(call: string, path: string, op: 'read' | 'write', expiresInS?: number): Promise<string> {
+    const rel = workspaceRelative(path);
+    if (rel === undefined || rel === '.') {
+      throw new UnsupportedError(`${call}(${path})`, `links reach one file inside ${WORKSPACE}; copy the file there first`);
+    }
+    const link = await this.#conn.control<{ url: string }>('POST', '/file-links', { json: { path: rel, op, expires_in_s: expiresInS } });
+    // apid answers an absolute path; it goes under the API base as data calls
+    // do, so a base with a path prefix (a proxy) keeps it.
+    return link.url.startsWith('/') ? `${this.#conn.api.apiBase.replace(/\/+$/, '')}${link.url}` : link.url;
+  }
+
   async #listPorts(): Promise<PortView[]> {
     try {
       return (await this.#conn.control<{ items: PortView[] }>('GET', '/ports')).items;
@@ -416,8 +604,122 @@ export class Sandbox {
     throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
   }
 
+  /**
+   * Gregale only: captures this session's memory and disk once as a named
+   * checkpoint and waits until it is ready. Start sessions from it with
+   * Sandbox.create({ checkpoint: name }); it lives until deleted.
+   */
+  async createCheckpoint(name: string, opts: { metadata?: Record<string, string>; signal?: AbortSignal; pollMs?: number } = {}): Promise<CheckpointInfo> {
+    await this.#conn.control<CheckpointInfo>('POST', '/checkpoints', { json: { name, labels: opts.metadata }, signal: opts.signal });
+    for (;;) {
+      const k = await this.#conn.api.control<CheckpointInfo>('GET', `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`, { signal: opts.signal });
+      if (k.state === 'ready') return k;
+      if (k.state === 'failed') throw new SandboxError(`checkpoint ${name} failed: ${k.error ? `${k.error.code}: ${k.error.message}` : 'unknown'}`);
+      await new Promise((r) => setTimeout(r, opts.pollMs ?? 2000));
+    }
+  }
+
   async createSnapshot(): Promise<{ snapshotId: string }> {
     const res = await this.#conn.json<{ snapshot_id: string }>('POST', '/workspace:persist', { json: {} });
     return { snapshotId: res.snapshot_id };
   }
+}
+
+/** A named volume attached at create. */
+export type VolumeAttach = {
+  volume: string;
+  /** Absolute path in the guest, such as /data. */
+  mountPath: string;
+  /** 'rw' (default) takes the volume's one writer; 'ro' reads a stored version. */
+  mode?: 'rw' | 'ro';
+  /** For 'ro': the version to read; the newest by default. */
+  version?: string;
+};
+
+/** A checkpoint as GET /v1/sandbox-checkpoints/{name} answers it. */
+export type CheckpointInfo = {
+  id: string;
+  name: string;
+  state: 'saving' | 'ready' | 'failed';
+  error?: { code: string; message: string };
+};
+
+function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
+  return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
+}
+
+/** A network change as the session took it (ADR-20261210094342). */
+export type SandboxNetworkUpdate = {
+  sandbox_id: string;
+  revision: number;
+  /** live: the running session applied it; next_start: it applies when the session next starts. */
+  applied: 'live' | 'next_start';
+  network: { mode: string; allow?: string[]; deny?: string[] };
+  credentials: { env: string; hosts: string[]; source: string; placeholder: string }[];
+};
+
+/** One brokered credential (ADR-20261208174206 §1). */
+export type SandboxCredential = {
+  /** The guest variable that holds the placeholder. */
+  env: string;
+  /** Where the value may go: api.example.com, or *.example.com. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** Request headers the placeholder is swapped in besides Authorization. */
+  headers?: string[];
+  /** Query parameters the placeholder is swapped in. */
+  query?: string[];
+};
+
+/** The create request for opts, as POST /v1/sandboxes takes it. */
+function createBody(opts: SandboxOpts): Record<string, unknown> {
+  const template = opts.template ?? 'base';
+  // A name that is not a preset is one of the account's templates.
+  const source = opts.checkpoint
+    ? { checkpoint: opts.checkpoint }
+    : PRESETS.has(template)
+      ? { preset: template }
+      : DEFAULT_TEMPLATES.has(template)
+        ? { preset: 'codex' }
+        : { template };
+  let network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
+  if (opts.egressProxy) {
+    // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
+    if (network !== undefined && network !== 'web') throw new InvalidArgumentError("egressProxy needs network 'web'");
+    network = 'web';
+  }
+  if (opts.credentials?.length) {
+    // The gateway brokers only where it sees the traffic (ADR-20261208174206 §6).
+    if (network === 'none') throw new InvalidArgumentError("credentials need network 'web' or 'registries'");
+    network ??= 'web';
+  }
+  return {
+    ...source,
+    ram_mb: opts.ramMb,
+    network: network ? { mode: network, egress_proxy: opts.egressProxy || undefined } : undefined,
+    idle_timeout_s: opts.timeoutMs ? Math.ceil(opts.timeoutMs / 1000) : undefined,
+    lifetime_s: opts.lifetimeMs ? Math.ceil(opts.lifetimeMs / 1000) : undefined,
+    labels: opts.metadata,
+    snapshot_id: opts.snapshotId,
+    kind: opts.kind,
+    volume_gb: opts.volumeGb,
+    vcpu: opts.vcpu,
+    resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
+    record: opts.record || undefined,
+    docker: opts.docker || undefined,
+    max_actions: opts.maxActions || undefined,
+    locale: opts.locale || undefined,
+    timezone: opts.timezone || undefined,
+    geolocation: opts.geolocation,
+    device: opts.device || undefined,
+    viewport: opts.viewport,
+    user_agent: opts.userAgent || undefined,
+    volumes: opts.volumes?.length
+      ? opts.volumes.map((v) => ({ volume: v.volume, mount_path: v.mountPath, mode: v.mode ?? 'rw', version: v.version || undefined }))
+      : undefined,
+    credentials: opts.credentials?.length ? opts.credentials : undefined,
+  };
 }

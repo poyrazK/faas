@@ -29,6 +29,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxpreview"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
@@ -162,6 +163,8 @@ func newFixture(t *testing.T) fixture {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Clone(r.Context())
 		w.Header().Set("X-App", "yes")
+		// A guest may send the platform's snapshot header; it never passes.
+		w.Header().Set(gateway.TrafficSecurityHeader, "guest-forged")
 		_, _ = io.WriteString(w, "hello "+r.URL.RequestURI())
 	}))
 	t.Cleanup(app.Close)
@@ -266,6 +269,38 @@ func TestPrivatePortNeedsItsToken(t *testing.T) {
 	}
 	if rec := f.do(t, h, "/?"+api.SandboxPreviewTokenParam+"=bad"); rec.Code != http.StatusNotFound {
 		t.Fatalf("bad token param = %d", rec.Code)
+	}
+}
+
+// adr: 20261128180713 §1 — the guest learns a request's preview mode only
+// from the gateway: the token's mode on a private port, view on a public
+// one, and never what the caller sent.
+func TestPreviewModeComesFromTheToken(t *testing.T) {
+	f := newFixture(t)
+	sign := func(mode string) string {
+		tok, err := f.signer.SignPreview(sandboxtoken.PreviewClaims{SandboxID: sandboxID, AccountID: account, Port: 3000,
+			IssuedAt: testNow, ExpiresAt: testNow.Add(time.Hour), Mode: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	for _, tc := range []struct{ name, tok, sent, want string }{
+		{"a view token", sign(sandboxtoken.PreviewModeView), "control", "view"},
+		{"a control token", sign(sandboxtoken.PreviewModeControl), "", "control"},
+		{"a token from before modes", sign(""), "view", "control"},
+	} {
+		rec := f.do(t, host(3000, sandboxID), "/", "Authorization", "Bearer "+tc.tok, sandboxtoken.PreviewModeHeader, tc.sent)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", tc.name, rec.Code)
+		}
+		if got := (<-f.seen).Header.Values(sandboxtoken.PreviewModeHeader); len(got) != 1 || got[0] != tc.want {
+			t.Fatalf("%s: the guest saw mode %q", tc.name, got)
+		}
+	}
+	f.do(t, host(8080, sandboxID), "/", sandboxtoken.PreviewModeHeader, "control")
+	if got := (<-f.seen).Header.Values(sandboxtoken.PreviewModeHeader); len(got) != 1 || got[0] != "view" {
+		t.Fatalf("a public port's request was mode %q", got)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -59,7 +60,7 @@ func (s *server) debugTelemetryExportHandler(w http.ResponseWriter, r *http.Requ
 	}
 
 	route := r.URL.Query().Get("route")
-	if len(route) > 256 {
+	if utf8.RuneCountInString(route) > 256 {
 		api.WriteProblem(w, api.ErrValidation("route must be at most 256 characters"))
 		return
 	}
@@ -91,8 +92,18 @@ func (s *server) debugTelemetryExportHandler(w http.ResponseWriter, r *http.Requ
 	}
 
 	now := time.Now().UTC()
+	from, until, exactClamped, err := debugTelemetryExactWindow(r.URL.Query(), now, retention)
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	if from.IsZero() {
+		from, until = now.Add(-since), now
+	} else {
+		since, retentionClamped = until.Sub(from), exactClamped
+	}
 	// One row past the limit tells a capped export from a complete one.
-	rows, err := s.loadDebugTelemetryExportRows(r, app.ID, now.Add(-since), now, route, filters, limit+1)
+	rows, err := s.loadDebugTelemetryExportRows(r, app.ID, from, until, route, filters, limit+1)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("export request telemetry"))
 		return
@@ -144,6 +155,10 @@ func (s *server) loadDebugTelemetryExportRows(r *http.Request, appID string, fro
 			Route:             route,
 			DeploymentID:      filters.DeploymentID,
 			StatusFilter:      int32(filters.Status),
+			MinStatus:         int32(filters.MinStatus),
+			ExactRoute:        filters.ExactRoute,
+			WarmOnly:          filters.WarmOnly,
+			Method:            filters.Method,
 			ColdBootFilter:    filters.sqlColdBootFilter(),
 			ConsumerID:        filters.sqlConsumerID(),
 			ConsumerAnonymous: filters.sqlConsumerAnonymous(),

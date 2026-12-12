@@ -15,6 +15,7 @@ var _ ObjectTrackedUploadStore = (*PgStore)(nil)
 func objectTrackedUploadFromSQL(r sqlc.ObjectUploadCompletion) (ObjectUploadCompletion, error) {
 	c := ObjectUploadCompletion{ID: pgUUIDString(r.ID), RouteID: pgUUIDString(r.RouteID), AccountID: pgUUIDString(r.AccountID), AppID: pgUUIDString(r.AppID), BucketID: pgUUIDString(r.BucketID), SubjectID: r.SubjectID, Key: r.ObjectKey, Bytes: r.Bytes, ContentType: r.ContentType, ETag: r.Etag, Status: r.Status, ErrorCode: r.ErrorCode, RequestID: r.RequestID, IdempotencyKey: r.IdempotencyKey, RequestFingerprint: r.RequestFingerprint, CreatedAt: r.CreatedAt.Time, Origin: r.Origin, SourceKey: r.SourceKey, SourceETag: r.SourceEtag, SourceBucketID: pgUUIDString(r.SourceBucketID), SourceCopyGrantID: pgUUIDString(r.SourceCopyGrantID), WritePhase: r.WritePhase, RecoveryToken: r.RecoveryToken, RecoveryLeaseUntil: r.RecoveryLeaseUntil.Time, RecoveryRetryAt: r.RecoveryRetryAt.Time, RecoveryCursor: r.RecoveryCursor, RecoveryVersionsObserved: r.RecoveryVersionsObserved, VersionID: r.VersionID, EncryptionDefaultRevision: r.EncryptionDefaultRevision}
 	var err error
+	c.ChecksumSHA256, c.ChecksumVerified = r.ChecksumSha256, r.ChecksumVerified
 	c.Encryption, err = encryptionSnapshotFromJSON(r.EncryptionSnapshot, c.AccountID)
 	if err == nil {
 		c.Protection, err = protectionSnapshotFromJSON(r.ProtectionSnapshot)
@@ -128,7 +129,7 @@ func (s *pgCore) lockTrackedObjectUpload(ctx context.Context, c ObjectUploadComp
 	return tx, c, nil
 }
 func finishTrackedUploadSQL(ctx context.Context, tx pgx.Tx, old, c ObjectUploadCompletion) (ObjectUploadCompletion, error) {
-	if !validTrackedEncryptionResult(old, c) {
+	if !validTrackedEncryptionResult(old, c) || !validTrackedUploadChecksumResult(old, c) {
 		return old, ErrConflict
 	}
 	if old.WritePhase == ObjectUploadSettled {
@@ -155,7 +156,7 @@ func finishTrackedUploadSQL(ctx context.Context, tx pgx.Tx, old, c ObjectUploadC
 		}
 		version = refs[0].ID
 	}
-	r, err := sqlc.New().ObjectTrackedUploadFinish(ctx, tx, sqlc.ObjectTrackedUploadFinishParams{ID: mustPgUUID(old.ID), Status: c.Status, Etag: c.ETag, ErrorCode: c.ErrorCode, RecoveryVersionsObserved: c.RecoveryVersionsObserved || c.ProviderVersionID != "" && c.ProviderVersionID != "null", VersionID: version, ProtectionVerified: c.Status == "completed" && !old.Protection.Empty(), EncryptionVerified: c.Status == "completed" && !old.Encryption.Empty()})
+	r, err := sqlc.New().ObjectTrackedUploadFinish(ctx, tx, sqlc.ObjectTrackedUploadFinishParams{ID: mustPgUUID(old.ID), Status: c.Status, Etag: c.ETag, ErrorCode: c.ErrorCode, RecoveryVersionsObserved: c.RecoveryVersionsObserved || c.ProviderVersionID != "" && c.ProviderVersionID != "null", VersionID: version, ProtectionVerified: c.Status == "completed" && !old.Protection.Empty(), EncryptionVerified: c.Status == "completed" && !old.Encryption.Empty(), ChecksumVerified: c.Status == "completed" && old.ChecksumSHA256 != ""})
 	if err != nil {
 		return old, mapErr(err)
 	}
@@ -190,6 +191,9 @@ func (s *pgCore) finishTrackedObjectUpload(ctx context.Context, c ObjectUploadCo
 	defer tx.Rollback(ctx) //nolint:errcheck
 	// The locked phase makes preflight rejection exclusive with dispatch.
 	if preparedOnly && (c.Status != "failed" || old.WritePhase != ObjectUploadPrepared && old.Status != "failed") {
+		return old, ErrConflict
+	}
+	if old.WritePhase == ObjectUploadPrepared && old.RecoveryToken != c.RecoveryToken {
 		return old, ErrConflict
 	}
 	if recovery && (!validTrackedUploadRecovery(old, time.Now()) || old.RecoveryToken != c.RecoveryToken || !validTrackedUploadRecoveryOutcome(c)) {
@@ -274,8 +278,8 @@ func (s *pgCore) GetObjectUploadReceipt(ctx context.Context, account, app, route
 
 var _ ObjectTrackedGatewayUploadStore = (*PgStore)(nil)
 
-func (s *PgStore) BeginTrackedGatewayUpload(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
-	if c.EncryptionDefaultRevision != 0 || !validTrackedGatewayUpload(c) {
+func (s *pgCore) BeginTrackedGatewayUpload(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
+	if c.EncryptionDefaultRevision != 0 || c.ChecksumSHA256 != "" || !validTrackedGatewayUpload(c) {
 		return c, ErrConflict
 	}
 	c.Origin = "gateway"
@@ -284,7 +288,7 @@ func (s *PgStore) BeginTrackedGatewayUpload(ctx context.Context, c ObjectUploadC
 
 var _ ObjectTrackedGatewayCopyStore = (*PgStore)(nil)
 
-func (s *PgStore) BeginTrackedGatewayCopy(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
+func (s *pgCore) BeginTrackedGatewayCopy(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
 	if c.EncryptionDefaultRevision != 0 || !validTrackedGatewayCopy(c) {
 		return c, ErrConflict
 	}
@@ -292,7 +296,7 @@ func (s *PgStore) BeginTrackedGatewayCopy(ctx context.Context, c ObjectUploadCom
 	return s.beginTrackedGatewayWrite(ctx, c, p)
 }
 
-func (s *PgStore) beginTrackedGatewayWrite(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
+func (s *pgCore) beginTrackedGatewayWrite(ctx context.Context, c ObjectUploadCompletion, p api.ObjectStoragePolicy) (ObjectUploadCompletion, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return c, err

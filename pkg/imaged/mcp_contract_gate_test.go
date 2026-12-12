@@ -21,12 +21,15 @@ import (
 )
 
 // mcpCandidate is a gateway serving one candidate whose MCP endpoint lists
-// tools; with token set it answers 401 to any other bearer.
+// tools; with token set it answers 401 to any other bearer. callResult,
+// when set, answers tools/call (ADR-20261129075023 behavior checks).
 type mcpCandidate struct {
-	mu    sync.Mutex
-	tools string
-	token string
-	calls int
+	mu         sync.Mutex
+	tools      string
+	token      string
+	calls      int
+	callResult string
+	toolCalls  []string
 }
 
 func (c *mcpCandidate) handler(candidateID string) http.Handler {
@@ -48,6 +51,9 @@ func (c *mcpCandidate) handler(candidateID string) http.Handler {
 		var req struct {
 			ID     int    `json:"id"`
 			Method string `json:"method"`
+			Params struct {
+				Name string `json:"name"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "application/json")
@@ -58,6 +64,16 @@ func (c *mcpCandidate) handler(candidateID string) http.Handler {
 			result = fmt.Sprintf(`{"supportedVersions":[%q],"capabilities":{"tools":{}}}`, mcphosting.ProtocolVersion)
 		case "tools/list":
 			result = `{"tools":` + tools + `}`
+		case "tools/call":
+			c.mu.Lock()
+			c.toolCalls = append(c.toolCalls, req.Params.Name)
+			result = c.callResult
+			c.mu.Unlock()
+			if result == "" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"error":{"code":-32601,"message":"no"}}`, req.ID)
+				return
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"error":{"code":-32601,"message":"no"}}`, req.ID)
@@ -113,7 +129,9 @@ func TestApplyMCPToolContract(t *testing.T) {
 		unclaimed     bool   // the override stays open
 		probe         string // listing probe secret value; the server then requires it
 		secretMissing bool
+		noSecrets     bool // the node cannot open secrets
 		wantStatus    string
+		wantMessage   string // smoke.Error contains it
 		wantVerdict   string
 		wantCode      string
 		wantErr       bool
@@ -128,8 +146,12 @@ func TestApplyMCPToolContract(t *testing.T) {
 			wantStatus: apihostingreceipt.SmokeVerified, wantVerdict: state.MCPContractBreaking, wantRequests: true},
 		{name: "probe secret authenticates", served: "[" + searchTool + "]", probe: "tok",
 			wantStatus: apihostingreceipt.SmokeVerified, wantVerdict: state.MCPContractUnchanged, wantRequests: true},
-		{name: "missing probe secret is unavailable", served: "[" + searchTool + "]", probe: "tok", secretMissing: true,
-			wantStatus: apihostingreceipt.SmokeSkipped, wantCode: apihostingreceipt.SmokeErrorContractUnavailable, wantVerdict: state.MCPContractUnverified, wantErr: true},
+		{name: "missing probe secret fails at once", served: "[" + searchTool + "]", probe: "tok", secretMissing: true,
+			wantStatus: apihostingreceipt.SmokeFailed, wantCode: apihostingreceipt.SmokeErrorMCPProbeSecretMissing, wantVerdict: state.MCPContractUnverified,
+			wantMessage: "the MCP probe secret MCP_PROBE_TOKEN is not set"},
+		{name: "node without secrets is unavailable and says so", served: "[" + searchTool + "]", probe: "tok", noSecrets: true,
+			wantStatus: apihostingreceipt.SmokeSkipped, wantCode: apihostingreceipt.SmokeErrorContractUnavailable, wantVerdict: state.MCPContractUnverified, wantErr: true,
+			wantMessage: "cannot open the MCP probe secret on this node"},
 		{name: "override admits a missing probe secret", served: "[" + searchTool + "]", probe: "tok", secretMissing: true, override: true,
 			wantStatus: apihostingreceipt.SmokeVerified, wantVerdict: state.MCPContractUnverified},
 		{name: "unlistable catalog is retried", served: `not json`,
@@ -198,6 +220,9 @@ func TestApplyMCPToolContract(t *testing.T) {
 					Authorize: func(context.Context, string, string, time.Time) error { return nil }},
 				Store: store, Secrets: secrets, NodeName: "node-1",
 			}
+			if tc.noSecrets {
+				gate.Secrets = nil
+			}
 			smoke, err := ApplyMCPToolContract(ctx, gate, app, candidate, apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeVerified, Path: "/healthz"})
 			var unavailable *apihostingreceipt.VerificationUnavailableError
 			if tc.wantErr != errors.As(err, &unavailable) || !tc.wantErr && err != nil {
@@ -205,6 +230,9 @@ func TestApplyMCPToolContract(t *testing.T) {
 			}
 			if smoke.Status != tc.wantStatus || smoke.ErrorCode != tc.wantCode {
 				t.Fatalf("smoke = %s/%s (%s), want %s/%s", smoke.Status, smoke.ErrorCode, smoke.Error, tc.wantStatus, tc.wantCode)
+			}
+			if !strings.Contains(smoke.Error, tc.wantMessage) {
+				t.Fatalf("smoke error %q does not contain %q", smoke.Error, tc.wantMessage)
 			}
 			gw.mu.Lock()
 			requested := gw.calls > 0

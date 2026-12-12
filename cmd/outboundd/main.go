@@ -27,10 +27,10 @@ import (
 
 // outboundd can hand off to a second generation on `systemctl reload`
 // (ADR-1736, ADR-20261128150000), so a release does not cut AI calls that
-// run for minutes. The hand-off and the cache snapshot are off until
-// FAAS_OUTBOUNDD_HANDOFF_ENABLED=1 (faas_outboundd_handoff_enabled); the
-// binary still answers --handoff-capable, and the converge only reloads it
-// when the switch is on.
+// run for minutes. The hand-off and the cache snapshot need
+// FAAS_OUTBOUNDD_HANDOFF_ENABLED=1 (faas_outboundd_handoff_enabled, on by
+// default); the binary answers --handoff-capable either way, and the converge
+// only reloads it when the switch is on.
 func main() { wire.HandoffDaemon("outboundd", run) }
 
 func run(ctx context.Context, log *slog.Logger) error {
@@ -131,7 +131,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	cfg.ApplyRelayEnv(os.Getenv)
+	if err := cfg.ApplyRelayEnv(os.Getenv); err != nil {
+		return err
+	}
 	pool, err := db.OpenWithAppName(ctx, cfg.DBURL, "outboundd")
 	if err != nil {
 		return fmt.Errorf("outboundd: open db: %w", err)
@@ -289,6 +291,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-997: replays recorded by apid run through this daemon's handler.
 	replayWorker := &outbound.AIReplayWorker{Store: backend, Handler: handler, Log: log}
 	go replayWorker.Run(ctx)
+	// ADR-20261210083758: sandbox browser extractions ask the account's
+	// model through this daemon's handler.
+	if sandboxExtractEnabled(os.Getenv) {
+		startSandboxExtractWorker(ctx, pool, handler, log)
+	}
 	// ADR-1340: model canaries are judged here and rolled back when they do
 	// worse than their route's first target.
 	canaryEvaluator := &outbound.AIRouteCanaryEvaluator{Store: backend, Prompts: backend, Metrics: outboundMetrics, Log: log}

@@ -11,6 +11,10 @@ import type { ScenarioTestWorkload } from './ScenarioTestWorkload.js';
  * Complete set of developer sessions in one isolated scenario run.
  */
 export type RegisterScenarioTestRequest = {
+  /**
+   * Set by `gregale test`: the run is a scenario test and needs the scenario-tests capability even with members only. A `gregale dev --all` group join omits it.
+   */
+  scenario_test?: boolean;
   suspend_resume?: ScenarioSuspendResumeSpec;
   cold_start?: ScenarioColdStartSpec;
   managed_work?: ScenarioManagedWorkPlan;

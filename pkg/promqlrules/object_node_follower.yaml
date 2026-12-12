@@ -1,0 +1,88 @@
+# Optional alerts for hosts publishing an object-storagectl replica-metrics file.
+groups:
+  - name: object_node_follower
+    rules:
+      - record: faas_object_node_follower:observed
+        expr: |
+          (faas_object_node_follower_status_available and on (job, instance) faas_object_node_follower:expected)
+          or (faas_object_node_follower_status_available unless on () faas_object_node_follower:inventory_configured)
+      - record: faas_object_node_follower:status_fresh
+        expr: |
+          (faas_object_node_follower:observed == 1)
+          and (time() - faas_object_node_follower_status_updated_timestamp_seconds <= 120)
+          and (faas_object_node_follower_status_updated_timestamp_seconds <= time())
+      - record: faas_object_node_follower:source_check_fresh
+        expr: |
+          (faas_object_node_follower_source_check_timestamp_seconds > 0)
+          and (time() - faas_object_node_follower_source_check_timestamp_seconds <= 120)
+          and (faas_object_node_follower_source_check_timestamp_seconds <= time())
+          and faas_object_node_follower:status_fresh
+      - alert: ObjectNodeFollowerStatusUnavailable
+        expr: |
+          max by (job, instance, node_id) (
+            (faas_object_node_follower:expected unless on (job, instance) faas_object_node_follower:status_fresh)
+            or (
+              (faas_object_node_follower:observed unless on () faas_object_node_follower:inventory_configured)
+              unless faas_object_node_follower:status_fresh
+            )
+          )
+        for: 1m
+        labels:
+          severity: warn
+          component: object-storagectl
+          family: object_storage
+        annotations:
+          summary: "An S3 follower status snapshot is missing or stale"
+          description: "Check the follow worker, its status file, and the replica-metrics timer. Status freshness uses the original snapshot timestamp."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"
+      - alert: ObjectNodeFollowerWorkerUnhealthy
+        expr: |
+          max by (job, instance, node_id) (
+            (
+              max without (state) (faas_object_node_follower_worker_state{state=~"retrying|failed|stopped"} == 1)
+              or (
+                (max without (state) (faas_object_node_follower_worker_state{state="following"} == 1))
+                unless faas_object_node_follower:source_check_fresh
+              )
+            )
+            and faas_object_node_follower:status_fresh
+          )
+        for: 2m
+        labels:
+          severity: warn
+          component: object-storagectl
+          family: object_storage
+        annotations:
+          summary: "An S3 follow worker is unhealthy"
+          description: "Check worker state and the last verified source check for a stopped worker, a retry loop, or an unreachable source."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"
+      - alert: ObjectNodeFollowerLagging
+        expr: |
+          max by (job, instance, node_id) (
+            (faas_object_node_follower_lag_records > 1000)
+            and faas_object_node_follower:source_check_fresh
+            and (max without (state) (faas_object_node_follower_worker_state{state="following"} == 1))
+          )
+        for: 5m
+        labels:
+          severity: warn
+          component: object-storagectl
+          family: object_storage
+        annotations:
+          summary: "An S3 follower has sustained journal lag"
+          description: "The follower was more than 1,000 records behind its sampled source for five minutes. Check replay throughput and the source's retained journal floor."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"
+      - alert: ObjectNodeFollowerScrubFailures
+        expr: |
+          max by (job, instance, node_id) (
+            (faas_object_node_follower_scrub_failures > 0) and faas_object_node_follower:status_fresh
+          )
+        for: 1m
+        labels:
+          severity: warn
+          component: object-storagectl
+          family: object_storage
+        annotations:
+          summary: "An S3 follower scrub reported failed targets"
+          description: "Inspect the follower's scrub findings. This count describes the current or most recent worklist."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/owned-object-storage.md#monitor-a-running-follower"

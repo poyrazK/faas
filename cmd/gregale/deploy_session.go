@@ -22,6 +22,7 @@ const deploySessionVersion = 1
 // Save only recovery metadata and explicitly selected, non-secret settings.
 // In particular, never save a deployment request, manifest or environment map.
 type deploySessionRecord struct {
+	PostgresChanges           *deployPostgresChangesStep         `json:"postgres_changes,omitempty"`
 	Project                   *savedProjectDeploy                `json:"project,omitempty"`
 	CronConfiguration         *api.DeploymentConfigurationStatus `json:"cron_configuration,omitempty"`
 	UploadAcceptanceUncertain bool                               `json:"upload_acceptance_uncertain,omitempty"`
@@ -54,10 +55,11 @@ type deploySessionUpload struct {
 }
 
 type savedDeploySession struct {
-	record   deploySessionRecord
-	path     string
-	resuming bool
-	key      string
+	record         deploySessionRecord
+	path           string
+	resuming       bool
+	key            string
+	resumeOverride string
 	// warnings are this run's advisory notices for the receipt (for
 	// example credential-looking files in a local-files upload). They are
 	// not saved: a resume does not upload again.
@@ -227,6 +229,10 @@ func writePrivateDeployState(path string, record any) error {
 }
 
 func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error) {
+	return loadDeploySessionForConnection(deployConnection(c), path)
+}
+
+func loadDeploySessionForConnection(connection, path string) (*savedDeploySession, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -240,7 +246,7 @@ func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error)
 	if r.Project != nil {
 		slugValid = api.ValidProjectSlug(r.AppSlug)
 	}
-	if r.Version != deploySessionVersion || !validDeploySessionID(r.ID) || filepath.Base(path) != r.ID+".json" || r.Connection != deployConnection(c) || !slugValid || r.CreatedAt.IsZero() {
+	if r.Version != deploySessionVersion || !validDeploySessionID(r.ID) || filepath.Base(path) != r.ID+".json" || r.Connection != connection || !slugValid || r.CreatedAt.IsZero() {
 		return nil, errors.New("deploy session has an unsupported format or a different connection")
 	}
 	if r.AttemptID != "" && !api.ValidDeploymentAttemptID(r.AttemptID) {
@@ -254,6 +260,11 @@ func loadSavedDeploySession(c *Client, path string) (*savedDeploySession, error)
 			return nil, err
 		}
 		return s, nil
+	}
+	if step := r.PostgresChanges; step != nil && step.Desired != nil {
+		if err := step.Desired.Validate(); err != nil || step.Desired.RestoreSourceID != "" {
+			return nil, errors.New("deploy session has an invalid Postgres Changes declaration")
+		}
 	}
 	for _, step := range r.Settings {
 		if err := validateDeploySettingsStep(step); err != nil {
@@ -348,6 +359,9 @@ func (s *savedDeploySession) recoveryWithTimeout(stage string, timeout time.Dura
 		r.setResumeCommand(s.resumeCommandWithTimeout(timeout))
 		r.Hint = "No deployment needs to be submitted to recover this attempt. Resume the saved deploy to finish saved deployment settings cleanup; concurrent edits are preserved."
 	}
+	if s.resumeOverride != "" && !s.shouldCleanPolicies() && s.record.Outcome != deploySubmissionRejected {
+		r.setResumeCommand(s.resumeOverride)
+	}
 	return r
 }
 
@@ -408,6 +422,9 @@ func (s *savedDeploySession) decorate(receipt *DeployReceipt) {
 		if j.Status != "activated" {
 			*receipt.ConfigurationComplete = false
 		}
+	}
+	if s.record.PostgresChanges.pending() {
+		*receipt.ConfigurationComplete = false
 	}
 	for _, step := range s.record.Settings {
 		if !step.Done {

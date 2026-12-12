@@ -37,8 +37,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/previewaccess"
 	"github.com/onebox-faas/faas/pkg/realtime"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/sched"
 	pkgtrace "github.com/onebox-faas/faas/pkg/trace"
@@ -109,6 +111,9 @@ type App struct {
 	// app cache: one app can serve several independent customer hostnames.
 	RoutedSurfaceID  string
 	PlatformTenantID string
+	// WAFEmergencyExclusions are the WAF emergency rules (GM-NNNN ids) the
+	// app's owner excluded; the in-path check skips them (ADR-20261202210153).
+	WAFEmergencyExclusions []string `json:",omitempty"`
 	// SecurityQuarantined is set when the live deployment has a durable
 	// security_scan_regressed parking reason. The edge rejects requests before
 	// auth, wake, or proxy work so a stale target cannot serve after quarantine.
@@ -474,12 +479,19 @@ type ObservedRouteResolver interface {
 	ResolveObservedRoute(ctx context.Context, app App, path, method string) (string, bool, error)
 }
 
-// RouteLabelPins reports whether an app's route health guard or production
-// monitor selects a route label ("METHOD /path"), so the label survives a
-// full route set and that route's evidence never folds into __route_other__
+// RouteLabelPin is the policy selecting a label in the bounded telemetry set.
+type RouteLabelPin int
+
+const (
+	RouteLabelUnpinned RouteLabelPin = iota
+	RouteLabelAppPin
+	RouteLabelBudgetPin
+)
+
+// RouteLabelPins preserves labels selected by app policy or environment budgets
 // (ADR-20261028110044 amendment 4). It never changes request handling.
 type RouteLabelPins interface {
-	RouteLabelPinned(ctx context.Context, app App, label string) bool
+	RouteLabelPin(ctx context.Context, app App, label string) RouteLabelPin
 }
 
 // PublicAuthConfig (issue #477 / ADR-079 + ADR-118) is the
@@ -1021,22 +1033,24 @@ type warmEnsurer interface {
 // parked) → proxy (spec §4.1, §2). It is the only public listener on the box.
 type Handler struct {
 	// appPlan names a service call target's plan (WithAppPlanResolver).
-	appPlan               AppPlanResolver
-	publicRoutingPolicy   PublicRoutingPinner
-	publicRoutingStride   publicRoutingStride
-	publicRoutingFreezes  publicRoutingFreezes
-	publicRoutingRefusals publicRoutingRefusalLog
-	devBridgeAuthorize    func(*http.Request) *api.Problem
-	devBridgeForward      func(http.ResponseWriter, *http.Request, App) bool
-	backend               Backend
-	declaredRoutes        DeclaredRouteMatcher
-	routeLabelPins        RouteLabelPins
-	limiter               *Limiter
-	preAuthLimiter        *preAuthSourceLimiter
-	preAuthCentral        CentralBackend
-	bodySpoolBudget       *requestBodyBudget
-	bodyMemoryBudget      *requestBodyBudget
-	keyLookups            *keyLookupLimiter
+	appPlan                     AppPlanResolver
+	publicRoutingPolicy         PublicRoutingPinner
+	publicRoutingStride         publicRoutingStride
+	publicRoutingFreezes        publicRoutingFreezes
+	publicRoutingRefusals       publicRoutingRefusalLog
+	devBridgeAuthorize          func(*http.Request) *api.Problem
+	previewBrowserAuthorize     PreviewBrowserGrantAuthorizer
+	previewBrowserRecordFailure PreviewBrowserFailureRecorder
+	devBridgeForward            func(http.ResponseWriter, *http.Request, App) bool
+	backend                     Backend
+	declaredRoutes              DeclaredRouteMatcher
+	routeLabelPins              RouteLabelPins
+	limiter                     *Limiter
+	preAuthLimiter              *preAuthSourceLimiter
+	preAuthCentral              CentralBackend
+	bodySpoolBudget             *requestBodyBudget
+	bodyMemoryBudget            *requestBodyBudget
+	keyLookups                  *keyLookupLimiter
 	// publicAuthGuesses limits wrong basic-auth passwords per app and
 	// client prefix (public_auth_guess_limit.go, H76).
 	publicAuthGuesses *publicAuthGuessLimiter
@@ -1087,6 +1101,12 @@ type Handler struct {
 	// (ADR-20261124094745); nil leaves it out.
 	upgradeLinks     ConsumerUpgradeLinker
 	upgradeLinkCache *upgradeLinkCache
+	// consumerCredentials stamps consumer credential references and
+	// refuses calls missing a required one (ADR-20261206150000); nil
+	// leaves requests as they are.
+	consumerCredentials     ConsumerCredentialSource
+	credentialLinks         ConsumerCredentialLinker
+	consumerCredentialCache *consumerCredentialCache
 	// mcpSessions remembers MCP sessions whose client declared URL
 	// elicitation (ADR-20261125230541).
 	mcpSessions mcpSessionCapabilities
@@ -1412,7 +1432,9 @@ type Handler struct {
 	// the cache itself (InvalidateByApp
 	// / InvalidateAll) and is wired by the db.Notify handler in
 	// commit 14.
-	responseCache *ResponseCache
+	responseCache    *ResponseCache
+	cacheStageLoader cacheStageLoader
+	cacheStageLoad   singleflight.Group
 	// contentObserver compares anonymous GET responses on routes without a
 	// cache rule (ADR-1188) and the bodies a cache rule stores (ADR-1199);
 	// only the outcome reaches request telemetry.
@@ -1424,7 +1446,9 @@ type Handler struct {
 	// cacheRefreshing holds the keys with a refresh in flight, so a stale
 	// hit for one neither clones its request nor parks a goroutine in
 	// cacheRefresh.Do (bug hunt 2026-10-28 O15).
-	cacheRefreshing sync.Map
+	cacheRefreshing    sync.Map
+	cacheWakeRefills   *cacheWakeRefills
+	cacheCheckVerifier *cacheCheckVerifier
 	// publicAuthUnsealer turns an APP_BASIC_AUTH secretbox
 	// sealed blob into the username/password pair the
 	// request header carries. nil = unseal disabled (unit
@@ -1459,6 +1483,9 @@ type Handler struct {
 	// wafInline checks headers and URI in-path for warn and block
 	// kind=waf rules (ADR-831 amendment 4). Nil makes them observe.
 	wafInline WAFInlineChecker
+	// wafEmergency checks every app's requests in-path against the WAF
+	// emergency rules (ADR-20261202210153). Nil disables them.
+	wafEmergency WAFEmergencyChecker
 	// challengeKey signs kind=challenge tokens and passes (ADR-831
 	// amendment 7). Nil leaves challenge rules unenforced.
 	challengeKey []byte
@@ -6386,6 +6413,7 @@ func (h *Handler) pickAfterCapacity(app App, preferredInstanceID, versionKey str
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Outermost: a gRPC caller gets the platform's errors as gRPC statuses;
 	// the recorders below still see the HTTP status (grpc_platform_error.go).
+	check := h.takeCacheCheck(r)
 	w, finishGRPC := wrapGRPCPlatformErrors(w, r)
 	defer finishGRPC()
 	// One request copy per group of context values below: each WithContext
@@ -6399,6 +6427,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del(trafficdeadline.Header)
 	// Only an MCP resource policy that admitted the request sets this.
 	r.Header.Del(api.MCPGatewayAuthorizedHeader)
+	// Consumer identity and credential headers are the gateway's and vmmd's
+	// alone (ADR-20261206150000 §3).
+	stripReservedConsumerHeaders(r.Header)
 	// The public edge's nonce for a not-dispatched marker lives in the
 	// request context from here on (ADR-20261022184531 step 5).
 	r = takeDispatchNonce(r)
@@ -6408,6 +6439,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Edge rules, routing and the app all see one path: dot segments
 	// resolved and duplicate slashes collapsed (ADR-20261108100000).
 	normalizeRequestPath(r)
+	servingTokens := r.Header.Values(routeprobe.ServingTokenHeader)
+	r.Header.Del(routeprobe.ServingTokenHeader)
+	r.Header.Del(routeprobe.ServingRequestHeader)
+	browserToken, browserCookie := takePreviewBrowserCookie(r)
+	browserRedeem := r.URL.Path == previewaccess.AccessPath
+	browserTraffic := browserCookie || browserRedeem
+	if browserTraffic {
+		setPreviewBrowserHeaders(w.Header())
+	}
 	if h.devBridgeAuthorize != nil {
 		if problem := h.devBridgeAuthorize(r); problem != nil {
 			api.WriteProblem(w, problem)
@@ -6421,6 +6461,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// normal request bookkeeping and drain tracker so a quiet socket does not
 	// hold an application request slot or wake/parking lease for its lifetime.
 	if h.managedRealtime != nil && strings.HasPrefix(r.URL.Path, realtime.ManagedPathPrefix) {
+		if browserCookie {
+			api.WriteProblem(w, previewBrowserDenied())
+			return
+		}
 		w.Header().Set(trafficSecurityHeader, trafficSecurityRealtime)
 		if h.stampRealtimeHostAccount(w, r) {
 			h.managedRealtime.ServeHTTP(w, r)
@@ -6447,7 +6491,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Status-class capture (used for metrics + slog). Doesn't buffer the body
 	// or alter the headers — strictly observability.
-	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r}
+	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK, request: r, cacheCheck: check, previewBrowserTraffic: browserTraffic}
 	rec.trafficResponseContext = func() context.Context { return r.Context() }
 	rec.trafficResponseLongLived = func(code int) bool {
 		return (code == http.StatusSwitchingProtocols && isUpgradeRequest(r)) ||
@@ -6497,6 +6541,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		decision := trafficDecisionEvidence(r.Context(), rec.status, true)
 		requestAttrs.addDecision(decision)
 		h.metrics.observeTrafficDecision(decision)
+		h.metrics.observeCacheRuleResponse(rec, decision, r.Method)
+		if start := rec.cacheWakeRefill; start != nil {
+			if r.Method == http.MethodGet && rec.cacheCutoverWoke && decision.cache == "miss" {
+				start.target.RequestRuleID = rec.cacheActivityRuleID
+				start.target.RequestHost = hostname(r.Host)
+			}
+			h.startCacheWakeRefill(start)
+		}
+		h.metrics.observeCacheCutoverResponse(rec, decision)
 		statusHooks.run(rec.status)
 		requestAttrs.add(attribute.Int("http.status_code", rec.status))
 		requestAttrs.flush()
@@ -6528,7 +6581,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// any error path so even 4xx responses are correlatable. Inbound
 	// x-faas-request-id overrides (lets curl/clients supply their own trace).
 	rid := r.Header.Get(api.RequestIDHeader)
-	if rid == "" {
+	mintedRequestID := rid == "" || len(servingTokens) != 0
+	if mintedRequestID {
 		rid = newRequestID()
 	}
 	w.Header().Set(api.RequestIDHeader, rid)
@@ -6655,6 +6709,9 @@ haveApp:
 	// one, proxied or from the edge, tells search engines not to index it.
 	if app.IsPreview {
 		w.Header().Set("X-Robots-Tag", previewRobotsTag)
+		if mintedRequestID {
+			r = r.WithContext(context.WithValue(r.Context(), previewTelemetryRequestIDKey{}, rid)) //nolint:contextcheck // Preserve the gateway-minted ID on the resolved preview request.
+		}
 	}
 	if app.EnvironmentNotReady {
 		api.WriteProblem(w, api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity,
@@ -6662,9 +6719,26 @@ haveApp:
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
 	}
+	servingProbeApp := ""
+	if len(servingTokens) != 0 {
+		rec.servingProbe = true
+		if !h.authorizeServingProbe(r, app, servingTokens) {
+			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Serving proof unavailable", "a valid production probe is required"))
+			return
+		}
+		servingProbeApp = app.ID
+		r = r.WithContext(context.WithValue(r.Context(), servingProbeAppKey{}, app.ID))
+		markSharedCachePrivate(w.Header())
+	}
+	browserDigest := ""
+	browserGranted := false
 	// ADR-732: a request addressed to a production fork never takes the
 	// serving path (no wake, no picker, no cache or edge rules).
 	if forkRequested(r) {
+		if browserTraffic {
+			api.WriteProblem(w, previewBrowserDenied())
+			return
+		}
 		if h.refuseDirectRouteApp(w, r, app) {
 			h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 			return
@@ -6784,6 +6858,9 @@ haveApp:
 	}
 	if routeProbe {
 		r = r.WithContext(withRouteProbe(r.Context(), probeDeploymentID, probeToken, h.routeProbeUnbilled(app, probeDeploymentID, probeToken)))
+		if mintedRequestID && h.captureComparisonProbe(r, app, probeDeploymentID, probeToken) {
+			r = r.WithContext(context.WithValue(r.Context(), comparisonProbeResponseKey{}, &comparisonProbeObservation{path: r.URL.EscapedPath()}))
+		}
 	}
 	if !deploymentSmoke && !routeProbe && h.refuseDirectRouteApp(w, r, app) {
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
@@ -6845,6 +6922,25 @@ haveApp:
 	}
 	if h.applyPreAuthRateLimit(w, r, rec, app, deploymentSmoke) {
 		return
+	}
+	if browserRedeem {
+		if sidecarName != "" || !ok || lookedApp.ID != app.ID || lookedApp.PinnedDeploymentID != app.PinnedDeploymentID {
+			api.WriteProblem(w, previewBrowserDenied())
+		} else {
+			h.redeemPreviewBrowserAccess(w, r, app)
+		}
+		return
+	}
+	if browserCookie {
+		if !ok || lookedApp.ID != app.ID || lookedApp.PinnedDeploymentID != app.PinnedDeploymentID || sidecarName != "" ||
+			(r.Method != http.MethodGet && r.Method != http.MethodHead) || isUpgradeRequest(r) {
+			api.WriteProblem(w, previewBrowserDenied())
+			return
+		}
+		browserDigest = previewaccess.TokenDigest(browserToken)
+		if _, browserGranted = h.checkPreviewBrowserGrant(w, r, app, browserDigest); !browserGranted {
+			return
+		}
 	}
 	if app.PreAuthRateLimit != nil && app.PreAuthRateLimit.Mode == api.PreAuthRateLimitObserve {
 		defer func() { h.recordPreAuthShadowResult(r, rec.status) }()
@@ -6930,13 +7026,7 @@ haveApp:
 		if !routeLabelMethodAllowed(r.Method) {
 			labelRoute = otherRouteLabel
 		}
-		pinned := !declared && labelRoute != otherRouteLabel && h.routeLabelPins != nil && h.routeLabelPins.RouteLabelPinned(r.Context(), app, labelRoute)
-		labelFor := func(s *routeLabelSet) string {
-			if pinned {
-				return s.admitPinned(labelRoute)
-			}
-			return s.labelBeforeResponse(labelRoute, declared)
-		}
+		pin := h.routeLabelPin(r.Context(), app, labelRoute)
 		pendingSet := set
 		if pendingSet == nil {
 			pendingSet = telemetryRouteSet
@@ -6944,7 +7034,7 @@ haveApp:
 		if h.requestTelemetry != nil {
 			telemetryRoute := otherRouteLabel
 			if telemetryRouteSet != nil {
-				telemetryRoute = labelFor(telemetryRouteSet)
+				telemetryRoute = telemetryRouteSet.labelWithPin(labelRoute, declared, pin)
 			}
 			r = withRequestTelemetryRoute(r, telemetryRoute)
 		}
@@ -6952,7 +7042,7 @@ haveApp:
 			// The histogram classes are pre-instantiated when
 			// Handler.observe first emits the route under the
 			// gateway's series budget (ADR-20261024154324).
-			routeLabel = labelFor(set)
+			routeLabel = set.labelWithPin(labelRoute, declared, pin)
 			r = withRouteLabel(r, routeLabel)
 		}
 		if pendingSet != nil {
@@ -7221,7 +7311,15 @@ haveApp:
 	// a body admitRequestBody reads to the end anyway (ADR-831 amendment
 	// 22), and put it back. Every rule records the body prefix as later
 	// stages read it and submits the sample when ServeHTTP returns.
-	if blocked, submitWAF := h.applyEdgeRuleWAF(w, r, app, rec); blocked {
+	// ADR-20261202210153: WAF emergency rules run for every app before its
+	// own waf rules, sharing their in-path body read.
+	var wafBody wafInlineBody
+	if h.applyWAFEmergency(w, r, app, &wafBody) {
+		h.metrics.ObserveEdgeRejection(app.ID, "waf", rec.status)
+		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
+		return
+	}
+	if blocked, submitWAF := h.applyEdgeRuleWAFBody(w, r, app, rec, &wafBody); blocked {
 		h.metrics.ObserveEdgeRejection(app.ID, "waf", rec.status)
 		h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 		return
@@ -7254,7 +7352,7 @@ haveApp:
 	// (tests + dev boxes that don't wire the chain) is a
 	// pass-through, so the pre-issue behaviour is preserved.
 	markTrafficPhase(r.Context(), trafficAuthentication)
-	if !h.enforceRequireAuthn(w, r, rec, app) {
+	if !browserGranted && !h.enforceRequireAuthn(w, r, rec, app) {
 		return
 	}
 
@@ -7270,7 +7368,7 @@ haveApp:
 	// traffic from a missing or invalid public_auth
 	// credential). nil-safe: open / unset modes pass
 	// through (the pre-#477 default is preserved).
-	if !h.enforcePublicAuth(w, r, rec, app) { //nolint:contextcheck // request ctx is the canonical inbound ctx; the helper uses r.Context() internally so passing ctx separately would shadow it.
+	if !browserGranted && !h.enforcePublicAuth(w, r, rec, app) { //nolint:contextcheck // request ctx is the canonical inbound ctx; the helper uses r.Context() internally so passing ctx separately would shadow it.
 		return
 	}
 	// A preview runs unreviewed code: the credential a platform gate just
@@ -7305,7 +7403,7 @@ haveApp:
 	}
 	// The health path and a parked app's HEAD / are answered here, past the
 	// access gates (ADR-091 amendment 2026-11-04, round 12).
-	if h.serveGatedEdgeAnswer(w, r, app, declaredPath) {
+	if !browserGranted && h.serveGatedEdgeAnswer(w, r, app, declaredPath) {
 		return
 	}
 	// ADR-20261124212701: edge flag routing, after every identity and access
@@ -7357,7 +7455,7 @@ haveApp:
 		projectReleaseScope = "production"
 	}
 	var asyncRule *EdgeRuleAsyncResolved
-	if !app.APISandboxRun && !deploymentSmoke {
+	if !app.APISandboxRun && !deploymentSmoke && !browserGranted {
 		asyncRule = h.matchAsyncRoute(r, sidecarName)
 	}
 	if h.pinPublicRoutingPolicy(w, r, app, publicRoutingInputs(r, app, versionKey, smokeDeploymentID, asyncRule != nil)) {
@@ -7517,7 +7615,13 @@ haveApp:
 	if !h.enforceTrafficRates(w, r, rec, app, deploymentSmoke) {
 		return
 	}
-	if served, rule := h.applyEdgeRuleCacheUnlessAsync(w, r, app, rec, asyncRule, deploymentSmoke); served {
+	if publication, _ := r.Context().Value(cachePublicationRequestKey{}).(*cachePublicationRequest); publication != nil {
+		if asyncRule == nil && !deploymentSmoke {
+			h.prepareCachePublication(r, app, publication)
+		}
+		return
+	}
+	if served, rule := h.applyEdgeRuleCacheUnlessAsync(w, r, app, rec, asyncRule, deploymentSmoke || rec.servingProbe); served {
 		return
 	} else if isNonUserTriggerClass(triggerClass) && normalizeCrawlerPolicy(app.CrawlerPolicy) == "cached" {
 		// A fresh kind=cache hit returned above. A miss (including a stale
@@ -7691,11 +7795,16 @@ haveApp:
 		wakeMethod        WakeMethod
 		platformWakeStart time.Time
 		platformWakeTrace *wakePhaseTrace
-		// startupOOM collects the instances whose wake reported that the
-		// app ran out of memory while booting; set only on wake paths.
-		startupOOM *sched.StartupOOMRecorder
-		err        error
+		// wakeExclusions collects the instances whose wake schedd reported
+		// as not the platform's latency (the app ran out of memory while
+		// booting, or the wake cold-booted inside the snapshot grace); set
+		// only on wake paths.
+		wakeExclusions *sched.WakeExclusionRecorder
+		err            error
 	)
+
+	var wakeExecution requestExecution
+	r = r.WithContext(context.WithValue(r.Context(), requestExecutionKey{}, &wakeExecution))
 
 	// PickWarm is the combined warm-path decision for the production backend. A
 	// routable target proves that no wake is needed, so avoid the previous
@@ -7807,7 +7916,7 @@ haveApp:
 				platformWakeStart = time.Now()
 				platformWakeTrace = newWakePhaseTrace(platformWakeStart)
 				wakeCtx := withWakePhaseTrace(r.Context(), platformWakeTrace)
-				wakeCtx = withStartupOOMRecorder(wakeCtx, &startupOOM)
+				wakeCtx = withWakeExclusionRecorder(wakeCtx, &wakeExclusions)
 				if acceptsWakePage(r) {
 					var cancel context.CancelFunc
 					wakeCtx, cancel = context.WithTimeout(wakeCtx, time.Duration(api.WakePageAfterMs)*time.Millisecond)
@@ -7824,12 +7933,18 @@ haveApp:
 				}
 				wakeSpan.End()
 				r = r.WithContext(withWakePhaseTrace(r.Context(), platformWakeTrace))
+				if admittedWakeID != "" {
+					rec.cacheCutoverWoke = true
+				}
 				if admitErr != nil {
 					h.writePublicRoutingWakeError(w, r, app, rec, errors.Is(wakeCtx.Err(), context.DeadlineExceeded), admitErr)
 					return
 				}
 			} else {
-				admittedWakeID, method, atCapacity, admitErr = h.backend.Admit(withStartupOOMRecorder(r.Context(), &startupOOM), app.ID, exactDeploymentID, exactDeploymentScope, exactDeploymentTrigger, maxInstances+api.RolloutConcurrencyGrant)
+				admittedWakeID, method, atCapacity, admitErr = h.backend.Admit(withWakeExclusionRecorder(r.Context(), &wakeExclusions), app.ID, exactDeploymentID, exactDeploymentScope, exactDeploymentTrigger, maxInstances+api.RolloutConcurrencyGrant)
+				if admitErr == nil && !atCapacity {
+					wakeExecution.addWake(admittedWakeID, method, time.Since(platformWakeStart))
+				}
 			}
 			settled := false
 			if admitErr == nil && atCapacity {
@@ -7912,7 +8027,7 @@ haveApp:
 		// booting. API clients retain the plan-derived wait budget.
 		wakeCtx := r.Context()
 		wakeCtx = withWakePhaseTrace(wakeCtx, platformWakeTrace)
-		wakeCtx = withStartupOOMRecorder(wakeCtx, &startupOOM)
+		wakeCtx = withWakeExclusionRecorder(wakeCtx, &wakeExclusions)
 		// A thaw prefers the frozen instance this session is pinned to
 		// (ADR-1151): its in-memory state is why the app keeps affinity.
 		wakeCtx = sched.WithPreferredInstance(wakeCtx, preferredInstanceID)
@@ -8025,7 +8140,7 @@ haveApp:
 	routing, hasPublicRouting := publicRoutingSnapshot(r.Context())
 	if !exactDeployment || hasPublicRouting {
 		//nolint:contextcheck // request ctx at handler boundary.
-		burstWaitCtx, cancelBurstWait := context.WithTimeout(withStartupOOMRecorder(r.Context(), &startupOOM), burstCapacityWait(app))
+		burstWaitCtx, cancelBurstWait := context.WithTimeout(withWakeExclusionRecorder(r.Context(), &wakeExclusions), burstCapacityWait(app))
 		defer cancelBurstWait()
 		var burstErr error
 		if hasPublicRouting {
@@ -8066,12 +8181,13 @@ haveApp:
 		if platformWakeStart.IsZero() {
 			platformWakeStart = time.Now()
 		}
-		fanoutCtx, fanoutSpan := pkgtrace.StartSpan(withStartupOOMRecorder(r.Context(), &startupOOM), "gateway.wake_fanout",
+		fanoutCtx, fanoutSpan := pkgtrace.StartSpan(withWakeExclusionRecorder(r.Context(), &wakeExclusions), "gateway.wake_fanout",
 			attribute.String("app_id", app.ID),
 			attribute.String("deployment_id", pick.ColdBucket),
 		)
 		//nolint:contextcheck // request ctx at handler boundary; this is the wake-fan-out retry branch.
-		bucketWakeID, bucketMethod, _, bucketErr := h.backend.Admit(fanoutCtx, app.ID, pick.ColdBucket, app.Scope, sched.TriggerGateway, limits.MaxConcurrency)
+		admitStart := time.Now()
+		bucketWakeID, bucketMethod, atCapacity, bucketErr := h.backend.Admit(fanoutCtx, app.ID, pick.ColdBucket, app.Scope, sched.TriggerGateway, limits.MaxConcurrency)
 		fanoutSpan.SetAttributes(
 			attribute.String("wake_id", bucketWakeID),
 			attribute.String("wake_method", bucketMethod.String()),
@@ -8090,6 +8206,11 @@ haveApp:
 		} else if bucketWakeID != "" {
 			cold, wakeID, wakeMethod = true, bucketWakeID, bucketMethod
 		}
+		if bucketErr == nil && !atCapacity {
+			wakeExecution.addWake(bucketWakeID, bucketMethod, time.Since(admitStart))
+		} else {
+			wakeExecution.ambiguous = true
+		}
 		pick = h.pickAfterCapacity(app, preferredInstanceID, versionKey)
 	}
 	if !pick.OK {
@@ -8097,6 +8218,7 @@ haveApp:
 		// capacity for instances this gateway cannot route to yet, or every
 		// cached instance was evicted since. Only a true count of live
 		// instances is the customer's limit (#5709).
+		wakeExecution.ambiguous = true
 		var wakeErr error
 		pick, wakeErr = h.settleAtCapacity(r.Context(), app, "", limits, effectiveAppConcurrencyLimit(app, limits.MaxConcurrency), func() PickResult {
 			return h.pickAfterCapacity(app, preferredInstanceID, versionKey)
@@ -8205,11 +8327,28 @@ haveApp:
 	}
 	defer vmRelease()
 	target := pick.Target
+	if browserGranted {
+		if target.AppID != app.ID || target.DeploymentID != app.PinnedDeploymentID {
+			api.WriteProblem(w, previewBrowserDenied())
+			return
+		}
+		if _, active := h.checkPreviewBrowserGrant(w, r, app, browserDigest); !active {
+			return
+		}
+		rec.previewBrowserDeploymentID = target.DeploymentID
+		rec.previewBrowserFailure = h.browserFailureCapture(r.Context(), r, app, target.DeploymentID, browserDigest)
+		r = r.WithContext(context.WithValue(r.Context(), previewBrowserDeploymentContextKey{}, target.DeploymentID))
+	}
 	if enrollTrafficScopes(w, r, h.trafficRevocations, trafficrevocation.Scope{Kind: "deployment", ID: target.DeploymentID}) {
 		h.observe(r, rec.status, app.ID, string(app.Plan), cold, target)
 		return
 	}
 	servedDeploymentID = target.DeploymentID
+	if waitedForBurst {
+		wakeExecution.ambiguous = true
+	}
+	execution := wakeExecution.finish(cold || !platformWakeStart.IsZero())
+	r = r.WithContext(context.WithValue(r.Context(), requestExecutionKey{}, execution))
 	r = h.applyDeploymentRouteLifecycle(w, r, app, target.DeploymentID, declaredPath, declaredMethod)
 	if !deploymentSmoke && app.RevisionPinTTLSeconds > 0 && target.DeploymentID != "" {
 		w.Header().Set(api.RevisionHeader, target.DeploymentID)
@@ -8223,8 +8362,16 @@ haveApp:
 	} else if routeProbe && target.DeploymentID == probeDeploymentID {
 		// The same upstream-only proof lets the prober attribute a response
 		// to the probed deployment (ADR-847).
-		r = r.WithContext(withDeploymentSmokeResponse(r.Context(), probeDeploymentID, probeToken))
+		if comparisonProbeResponse(r.Context()) != nil {
+			r = r.WithContext(withServingProbeResponse(r.Context(), probeDeploymentID, requestIDFrom(r), probeToken))
+		} else {
+			r = r.WithContext(withDeploymentSmokeResponse(r.Context(), probeDeploymentID, probeToken))
+		}
 	}
+	if servingProbeApp == app.ID && servingProbeApp != "" && !deploymentSmoke && !routeProbe && clientRevisionID == "" && app.PinnedDeploymentID == "" {
+		r = r.WithContext(context.WithValue(r.Context(), servingProbeTokenKey{}, servingTokens[0]))
+	}
+
 	// A selected target proves the app is live, including a newly completed
 	// wake. Health probes can reuse this state while the app later parks.
 	h.markHealthReady(app.ID)
@@ -8307,7 +8454,7 @@ haveApp:
 	//     unbuffered).
 	//   - r.Body is restored to a fresh bytes.Reader so the proxy
 	//     downstream sees the full body unchanged.
-	if rules, ok := h.backend.LookupMirrorRules(r.Context(), app.ID); ok && !hasDevBridgeScope(r.Context()) && h.capabilityOn(CapabilityTrafficMirroring, app) { //nolint:contextcheck // request ctx at handler boundary.
+	if rules, ok := h.backend.LookupMirrorRules(r.Context(), app.ID); ok && !browserGranted && !hasDevBridgeScope(r.Context()) && h.capabilityOn(CapabilityTrafficMirroring, app) { //nolint:contextcheck // request ctx at handler boundary.
 		requestBody, requestBodyTruncated, restoreBody := snapshotSourceBodyWithTruncation(r)
 		// snapshotSourceBody consumes the captured prefix from r.Body. Restore
 		// it before the source proxy runs; deferring this until ServeHTTP exits
@@ -8609,6 +8756,20 @@ haveApp:
 		}
 		recordTrafficAttempt(r.Context())
 		h.armUsageCommit(r, target)
+		if h.requestTelemetry != nil || h.usageOutbox != nil {
+			r = r.WithContext(withRawUpgradeObservation(r.Context(), func(request *http.Request) {
+				status := http.StatusSwitchingProtocols
+				pendingRoute, _ := resolvePendingRouteLabel(request, status)
+				elapsed := observedLatency(request, status, time.Since(startTime(request)))
+				decision := trafficDecisionEvidence(request.Context(), status, false)
+				h.observeCustomerRequest(request, status, string(app.Plan), cold, target, elapsed, pendingRoute, RouteLabelFrom(request), decision)
+			}))
+		}
+		defer func() {
+			if status := rec.forwardAbortStatus; status != 0 {
+				h.observe(r, status, app.ID, string(app.Plan), cold, target)
+			}
+		}()
 		h.rawByNode(target).ServeHTTP(w, r)
 		// Per-request accounting still fires for the raw path
 		// (issue #676 / ADR-080): the upgrade request is one
@@ -8678,6 +8839,13 @@ haveApp:
 				req, _ = stampTargetIdentity(req, app, tgt)
 				req, endTracking := h.trackSlowRequest(req, app, tgt, isStreaming)
 				defer endTracking()
+				defer func() {
+					// The terminal outcome belongs to this dispatched
+					// target, including when forwarding aborts the wire.
+					if status := rec.forwardAbortStatus; status != 0 {
+						h.observe(req, status, app.ID, string(app.Plan), cold, tgt)
+					}
+				}()
 				h.proxyByNode(tgt).ServeHTTP(w, req)
 			}, app)
 	} else {
@@ -8767,6 +8935,11 @@ haveApp:
 	}
 	h.recordPreAuthFailedResponse(r, rec.status)
 	h.recordPreAuthTargetResponse(r, rec, app)
+	if h.cacheWakeRefills != nil && (wakeID != "" || target.WakeID != "") &&
+		rec.status >= 200 && rec.status < 300 && !rec.isPlatformResponse() && !deploymentSmoke && rec.cacheCheck == nil && r.Context().Err() == nil &&
+		!isRouteProbe(r.Context()) && !isNonUserTriggerClass(triggerClass) {
+		rec.cacheWakeRefill = h.cacheWakeRefillStart(r.Context(), app, target, completionTarget, wakeID, time.Now())
+	}
 	h.observe(r, rec.status, app.ID, string(app.Plan), cold, completionTarget)
 	// A route probe (canary or protection-baseline health check) is the
 	// platform's request, not the customer's: it is not a customer request,
@@ -8834,7 +9007,7 @@ haveApp:
 			h.metrics.environmentRequests.observeColdBoot(r.Context(), app.ID)
 			if !platformWakeStart.IsZero() {
 				switch {
-				case startupOOM.Any():
+				case wakeExclusions.AnyStartupOOM():
 					// The app ran out of memory while a wake this request
 					// admitted booted it: the kernel's OOM kill, not the
 					// platform, set the latency this request waited out,
@@ -8854,6 +9027,16 @@ haveApp:
 					// smokes; customer restores held p95 157 ms). The app's
 					// own wake latency (above) keeps it.
 					h.metrics.ObservePlatformWakeExcluded(platformWakeExcludedDeploymentSmoke)
+				case wakeExclusions.AnySnapshotGrace():
+					// The wake cold-booted inside the first minute after its
+					// deployment's snapshot on that node stopped being usable
+					// (a release, a failed restore, a park that queued a clean
+					// recapture), while the platform makes it again
+					// (api.PlatformWakeSnapshotGrace). 2026-11-30: one parked
+					// app's cold boots set the public p95 at 4.9 s. A cold
+					// boot after the grace counts. Checked after the startup
+					// OOM and smoke cases so their own rates stay whole.
+					h.metrics.ObservePlatformWakeExcluded(platformWakeExcludedSnapshotGrace)
 				default:
 					h.metrics.ObservePlatformWakeWithTrace(firstByteAt.Sub(platformWakeStart), traceID)
 					platformWakeTrace.observe(h.metrics, firstByteAt)
@@ -9047,19 +9230,21 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 			recorder.TouchTarget(appID, target.InstanceID, now)
 		}
 	}
-	// ADR-127: enqueue a request-telemetry row at the single
-	// exit funnel. nil-safe — the recorder is wired at boot in
-	// cmd/gatewayd-internal/main.go; unit tests + older paths
-	// leave it nil and the enqueue is skipped. The row drops
-	// silently when accountID is unset (pre-picker path: no
-	// haveApp: stamp landed). DeploymentID is parsed from the
-	// resolved target; empty when the picker fell back to the
-	// legacy single-targetSet behavior (Target.DeploymentID ""
-	// — see handler.go:407-410). The Publisher's dedupe
-	// (request_telemetry_publisher.go) collapses the burst later.
-	// Route probes (ADR-847) record their own results; they never become
+	if !rawUpgradeObserved(r.Context()) {
+		h.observeCustomerRequest(r, status, plan, cold, target, elapsed, pendingRoute, routeLabel, decision)
+	}
+}
+
+func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan string, cold bool, target Target, elapsed time.Duration,
+	pendingRoute, routeLabel string, decision trafficDecisionSnapshot) {
+	// Enqueue one request outcome at completion, or at the accepted raw
+	// upgrade handshake. Unresolved apps and platform probes never emit
 	// customer telemetry or usage.
-	if (h.requestTelemetry != nil || h.usageOutbox != nil) && !isRouteProbe(r.Context()) {
+	// Only the authorized confirmation probe can retain failed debugger
+	// evidence, and only after an upstream response has been attested.
+	comparison := comparisonProbeResponse(r.Context())
+	captureComparisonFailure := comparison != nil && comparison.served.Load() && status >= 500 && status <= 599
+	if (h.requestTelemetry != nil || h.usageOutbox != nil) && (!isRouteProbe(r.Context()) || captureComparisonFailure) {
 		acctUUID := accountIDFromContext(r.Context())
 		appUUID := appIDFromContext(r.Context())
 		if acctUUID != uuid.Nil && appUUID != uuid.Nil {
@@ -9078,6 +9263,9 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				// Route metrics are optional; the telemetry schema requires a label.
 				telemetryRoute = otherRouteLabel
 			}
+			if captureComparisonFailure && len(comparison.path) <= api.RouteHealthMaxPathBytes {
+				telemetryRoute = http.MethodGet + " " + comparison.path
+			}
 			var uaFamily, referrerHost, country string
 			var guestEvidence guestExecutionEvidenceSnapshot
 			if h.requestTelemetry != nil {
@@ -9095,9 +9283,21 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				// Keep the legacy request-id fallback for deployments where the
 				// OTel provider is disabled. Traced requests always use the real
 				// W3C trace id so cross-service lookup is unambiguous.
-				requestTraceID = telemetryTraceID(requestID)
+				requestTraceID = telemetryTraceID(requestIDFrom(r))
+			}
+			execution, _ := r.Context().Value(requestExecutionKey{}).(requestExecution)
+			if execution.path == "" {
+				execution.path = "unknown"
+			}
+			requestID := requestIDFrom(r)
+			publicRequestID, _ := r.Context().Value(previewTelemetryRequestIDKey{}).(string)
+			servingToken, _ := r.Context().Value(servingProbeTokenKey{}).(string)
+			preserveServingRequest := (servingToken != "" || captureComparisonFailure) && deploymentUUID != uuid.Nil && api.ValidPromotionServingRequestID(requestID)
+			if preserveServingRequest {
+				publicRequestID = requestID
 			}
 			row := RequestTelemetryRow{
+				PublicRequestID:                      publicRequestID,
 				EventID:                              uuid.New(),
 				AccountID:                            acctUUID,
 				AppID:                                appUUID,
@@ -9110,6 +9310,9 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				TraceID:                              requestTraceID,
 				ReceivedAt:                           time.Now(),
 				WakeID:                               target.WakeID,
+				ExecutionPath:                        execution.path,
+				ExecutionWakeID:                      execution.wakeID,
+				WakeWaitMS:                           int(execution.wait.Milliseconds()),
 				InstanceID:                           target.InstanceID,
 				UAFamily:                             uaFamily,
 				ReferrerHost:                         referrerHost,
@@ -9126,6 +9329,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				PlatformTenantID:                     platformTenantID,
 				PlatformTenantSurfaceID:              platformTenantSurfaceID,
 				PlatformTenantJWTAuthorizationRuleID: platformTenantJWTAuthorizationRuleID,
+				SubjectHash:                          attr.SubjectHash,
 				NodeID:                               target.NodeID,
 				Region:                               target.Region,
 				CommitSHA:                            target.CommitSHA,
@@ -9134,12 +9338,27 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				ImageDigest:                          target.ImageDigest,
 				ContentOutcome:                       contentOutcome(r.Context(), target, time.Now()),
 				PlatformRefusal:                      decision.platformRefusal(status),
-				DeploymentPinned:                     decision.deploymentPinned,
-				LongLived:                            decision.longLived(requestOutlivedBudget(r.Context())),
+				DeploymentPinned:                     decision.deploymentPinned || captureComparisonFailure,
+				LongLived:                            status == http.StatusSwitchingProtocols || decision.longLived(requestOutlivedBudget(r.Context())),
 				exactSample:                          status >= http.StatusInternalServerError || exactRequestTelemetryFrom(r.Context()),
+				preserveExact:                        preserveServingRequest,
+			}
+			if started, ok := StartTimeFromContext(r.Context()); ok {
+				row.AdmittedMinute = started.UTC().Truncate(time.Minute)
 			}
 			unbillable := usageUnbillable(r, status)
-			if commit := usageCommitFrom(r.Context()); commit != nil {
+			commit := usageCommitFrom(r.Context())
+			if captureComparisonFailure {
+				// Retain an individual debugger row without charging or counting it.
+				row.UsageOutboxed, row.AnalyticsCounted = true, true
+			} else if rec, _ := r.Context().Value(responseRecorderKey{}).(*statusRecorder); rec != nil && rec.forwardAbortStatus != 0 {
+				// The abort outcome is telemetry. The response's existing
+				// usage commit owns the financial record.
+				row.UsageOutboxed = true
+				if commit != nil {
+					row.EventID = commit.eventID
+				}
+			} else if commit != nil {
 				// ADR-1505: the response's completion already waited for (or
 				// is aborted by) this event; never append it twice.
 				row.EventID = commit.eventID
@@ -9151,7 +9370,7 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 				row.UsageOutboxed = true
 			} else if h.usageOutbox != nil {
 				usageEvent := h.usageEvent(r, usageEventInput{eventID: row.EventID, accountID: row.AccountID, appID: row.AppID,
-					attr: attr, status: status, at: row.ReceivedAt, latencyMS: row.LatencyMS, requestID: requestID, target: target})
+					attr: attr, status: status, at: row.ReceivedAt, latencyMS: row.LatencyMS, requestID: requestIDFrom(r), target: target})
 				if unattributedUsage(usageEvent) {
 					// ADR-234 amendment: an anonymous request with no tenant,
 					// audit, or discovery evidence only bumped the
@@ -9641,11 +9860,20 @@ type statusRecorder struct {
 	trafficBudgetError       bool
 	// Retain the origin's privacy veto before response-header rules can
 	// remove it. The parked HEAD cache is shared with anonymous callers.
-	headCachePrivate bool
+	headCachePrivate                         bool
+	cacheCheck                               *cacheCheck
+	cacheActivityAppID                       string
+	cacheActivityRuleID                      string
+	cacheWakeReason                          cacheWakeReason
+	cacheCutoverHost, cacheCutoverDeployment string
+	cacheCutoverWoke                         bool
+	cacheWakeRefill                          *cacheWakeRefillStart
 
 	// responseTruncated is set when the body passed the plan's cap after
 	// the status went out (truncated_response_telemetry.go).
 	responseTruncated bool
+	// A forwarder abort can have a distinct outcome after headers were sent.
+	forwardAbortStatus int
 
 	// Capture the final rebound request context when the response commits.
 	trafficResponseCommittedContext context.Context
@@ -9662,7 +9890,11 @@ type statusRecorder struct {
 	headerOps []EdgeRuleHeaderOp
 	// Validated candidate probes must remain uncacheable after guest headers
 	// and customer header rules, including gateway failures before forwarding.
-	deploymentSmoke bool
+	deploymentSmoke            bool
+	servingProbe               bool
+	previewBrowserTraffic      bool
+	previewBrowserDeploymentID string
+	previewBrowserFailure      func(int)
 	// sharedCachePrivate is set when an access control decided the request
 	// (keepFromSharedCaches): no shared cache may store the answer.
 	sharedCachePrivate bool
@@ -9703,7 +9935,8 @@ type statusRecorder struct {
 
 	// usage holds a monetized request's usage commit (ADR-1505): the bytes
 	// that complete the response wait until its usage is durable.
-	usage *usageCommitHolder
+	usage               *usageCommitHolder
+	upgradeUsageRefused bool
 }
 
 // Unwrap lets http.ResponseController reach the underlying server writer for
@@ -9816,8 +10049,24 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 		// Read only the application's value. Edge header rules run afterward
 		// and cannot impersonate or overwrite the abuse target signal.
 		s.capturePreAuthTargetHeader()
+		browserEvidence := s.previewBrowserDeploymentID != "" && s.Header().Get(api.DeploymentIDHeader) == s.previewBrowserDeploymentID
+		proof := s.cacheCheckProof()
 		for _, op := range s.headerOps {
 			applyHeaderOp(s.Header(), op)
+		}
+		if s.previewBrowserTraffic {
+			s.Header().Del(api.DeploymentIDHeader)
+			if browserEvidence {
+				s.Header().Set(api.DeploymentIDHeader, s.previewBrowserDeploymentID)
+				if s.previewBrowserFailure != nil && code >= http.StatusInternalServerError && code <= 599 {
+					s.previewBrowserFailure(code)
+				}
+			}
+		}
+		if proof != "" {
+			s.Header().Set(routeprobe.CacheCheckProofHeader, proof)
+			s.Header().Set("Cache-Control", "no-store")
+			markSharedCachePrivate(s.Header())
 		}
 		s.Header().Del(preAuthTargetHeader)
 		s.commitTrafficResponse(code)
@@ -9828,8 +10077,11 @@ func (s *statusRecorder) prepareResponseHeaders(code int) {
 		}
 		s.noteUsageLength(code)
 	}
-	if s.deploymentSmoke {
+	if s.deploymentSmoke || s.servingProbe {
 		s.Header().Set("Cache-Control", "no-store")
+	}
+	if s.previewBrowserTraffic {
+		setPreviewBrowserHeaders(s.Header())
 	}
 	if s.sharedCachePrivate || !declaresCachePolicy(s.Header()) {
 		markSharedCachePrivate(s.Header())
@@ -9846,16 +10098,27 @@ func (s *statusRecorder) WriteHeader(code int) {
 		if s.deploymentSmoke {
 			header.Set("Cache-Control", "no-store")
 		}
+		if s.previewBrowserTraffic {
+			header.Del(api.DeploymentIDHeader)
+			setPreviewBrowserHeaders(header)
+		}
 		writeInformationalResponse(s.ResponseWriter, code, header)
 		return
 	}
-	s.prepareResponseHeaders(code)
-	if code == http.StatusSwitchingProtocols && !s.commitUsage(s.Bytes) {
-		// ADR-1505: an upgrade completes the request; without durable
-		// usage the client gets a refusal instead of a session.
-		s.ResponseWriter.WriteHeader(http.StatusServiceUnavailable)
-		return
+	if code == http.StatusSwitchingProtocols && !s.wroteHeader {
+		if commit := s.usage.armed(); commit != nil && commit.commit(code, s.Bytes) != nil && commit.mustAbort() {
+			// An upgrade completes the request. Publish the platform's
+			// refusal before transferring ownership of the connection.
+			s.upgradeUsageRefused = true
+			s.platformResponse = true
+			code = http.StatusServiceUnavailable
+			for _, header := range []string{"Connection", "Upgrade", "Sec-WebSocket-Accept", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"} {
+				s.Header().Del(header)
+			}
+			s.Header().Set("Content-Length", "0")
+		}
 	}
+	s.prepareResponseHeaders(code)
 	s.ResponseWriter.WriteHeader(code)
 }
 
@@ -9952,7 +10215,7 @@ func (s *statusRecorder) Flush() {
 	if s.flusher != nil || strings.HasPrefix(strings.ToLower(s.contentTypeOrHeader()), "application/grpc") {
 		s.prepareResponseHeaders(http.StatusOK)
 	}
-	if s.deploymentSmoke {
+	if s.deploymentSmoke || s.servingProbe {
 		s.Header().Set("Cache-Control", "no-store")
 	}
 	if commit := s.usage.armed(); commit != nil && commit.completes(s.Bytes, 0) && !s.commitUsage(s.Bytes) {
@@ -10162,6 +10425,7 @@ const triggerServiceWakeAhead = sched.TriggerServiceWakeAhead
 // restores. A parked target starting to wake may itself wake its measured
 // targets ahead (ADR-977), up to the depth limit.
 func (h *Handler) ensureServiceCapacity(ctx context.Context, app App, trigger string) error {
+	ctx = withoutRequestExecution(ctx)
 	limits, ok := api.LimitsFor(app.Plan)
 	if !ok {
 		limits = api.Limits{}
@@ -10186,6 +10450,7 @@ func (h *Handler) EnsureServiceDeploymentCapacity(ctx context.Context, app App, 
 	if pickPublicDeployment(h.backend, app.ID, deploymentID, "").OK {
 		return nil
 	}
+	ctx = withoutRequestExecution(ctx)
 	maximum := h.serviceRoutingWakeMaximum(ctx, app, deploymentID)
 	wakeID, _, _, err := h.wakeDeployment(ctx, app, deploymentID, app.Scope, sched.TriggerServiceMesh, maximum)
 	recordServiceWakeID(ctx, wakeID)
@@ -10207,6 +10472,7 @@ func (h *Handler) EnsureRevisionDeploymentCapacity(ctx context.Context, app App,
 	if pickPublicDeployment(h.backend, app.ID, deploymentID, "").OK {
 		return nil
 	}
+	ctx = withoutRequestExecution(ctx)
 	maximum := h.publicRoutingWakeMaximum(app, PublicRoutingSnapshot{SelectionReason: "revision", SelectedDeploymentID: deploymentID})
 	wakeID, _, _, err := h.wakeDeployment(ctx, app, deploymentID, app.Scope, sched.TriggerServiceMesh, maximum)
 	recordServiceWakeID(ctx, wakeID)
@@ -10366,6 +10632,9 @@ func (h *Handler) coldStart(ctx context.Context, appID, accountID, scope string,
 				// fails before an ID is returned, discard any page visits
 				// so a later retry cannot attach them to a different wake.
 				h.finishWakePageCycle(ctx, appID, "")
+			}
+			if admitErr == nil && cold {
+				recordWakeResult(ctx, admittedWakeID, method)
 			}
 			if admitErr == nil && cold && method == WakeMethodSnapshotRestore && h.burstPressure != nil {
 				h.burstPressure.state(appID).settlingUntil.Store(time.Now().Add(burstInitialRestoreSettlingWindow).UnixNano())
@@ -10746,6 +11015,7 @@ func defaultProxy(addr string, cap int64) http.Handler {
 		}
 		stripGuestManagedPlatformCookiesResponseHeader(resp)
 		stampDeploymentSmokeResponse(resp.Request.Context(), resp.Header)
+		stampPreviewBrowserResponse(resp.Request.Context(), resp.Header)
 		return nil
 	}
 	// Issue #995 Phase 2 / ADR-121 — the upstream guard. Wrap the

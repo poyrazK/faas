@@ -101,3 +101,47 @@ the main decision treats as a platform signal.
   climbs as the smokes age out (runbook `FaasMonthlySLO.md`).
 - `scripts/ops/obs_gate.py` requires at least 20 platform wakes in its
   window and names a shortfall, rather than failing on a non-finite p95.
+
+## Amendment 2 (2026-11-30): cold boots inside the snapshot grace
+
+### Context
+
+Snapshots are cache (ADR-005). When a deployment's snapshot on a node stops
+being usable, its wakes cold-boot until the platform makes it again: a
+release whose refresh retires it (ADR-20261106214916), a restore that fails
+and falls back, a node cache eviction, or a park that queues a clean
+recapture (ADR-20261115113000). On 2026-11-30 one parked app's snapshot was
+retired after a release and its recapture was dropped; its cold boots
+(3–13 s, 5 of the 23 wakes in the window) set the public wake p95 at 4.9 s
+and flipped `app_execution` to degraded. No customer wake was in that window.
+
+### Decision
+
+schedd keeps, per deployment and node, the stretch of wakes that cold-boot
+for want of a usable snapshot (cold reasons `no_snapshot`, `snapshots_stale`,
+`snapshot_stale`, `fc_version_mismatch`, `base_image_mismatch`,
+`snapshot_without_drive`, `ram_mismatch`, `cpu_incompatible`, or a restore
+that fell back). A wake in the first `api.PlatformWakeSnapshotGrace` (one
+minute) of a stretch is reported with `snapshot_grace` on the Wake,
+AdmitInstance and EnsureWake responses, and the gateway counts it as
+`gateway_platform_wake_excluded_total{reason="snapshot_grace"}` instead of
+observing `gateway_platform_wake_latency_seconds`. A stretch ends when a wake
+restores, when the refresher captures the snapshot again, or after an hour
+without such a cold boot; the next loss opens a new grace.
+
+Cold boots the app's own configuration requires (worker or job mode, an
+ephemeral secret, a secret policy) and a failed snapshot lookup earn no
+grace. A startup OOM and a deployment smoke keep their own reasons.
+
+### Consequences
+
+- The first minute of a snapshot loss no longer moves the SLO or the status
+  page. A cold boot after it counts, so a snapshot the platform fails to make
+  again (a dropped or failing recapture) shows within a minute.
+- The stretch lives in the owning scheduler's memory: a schedd restart
+  forgets it, and the next cold boot opens a new grace (one extra minute per
+  restart at most).
+- Older schedd never sets the field, so nothing changes until schedd and the
+  gateway both carry it.
+- The app's own wake latency and `gateway_wake_latency_seconds` (§12) are
+  unchanged; the excluded counter shows how often the grace applied.

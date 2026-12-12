@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -50,7 +51,7 @@ func parseMCPServeOptions(args []string) (mcpServeOptions, error) {
 	fs.StringVar(&opts.onboarding, "oauth-onboarding", "browser", "remote onboarding: browser sign-in or explicit api-key fallback")
 	fs.StringVar(&opts.stateFile, "state-file", "", "private encrypted remote state file for restart-safe connections")
 	fs.StringVar(&opts.stateKeyFile, "state-key-file", "", "independent private file with the 32-byte state encryption key")
-	tools := fs.String("tools", mcpmanagement.ToolsetCore, "toolsets to list, comma-separated: core (default), release, diagnose, provision, operate, execute, build-tools, registry, invoke or all")
+	tools := fs.String("tools", mcpmanagement.ToolsetCore, "toolsets to list, comma-separated: core (default), release, diagnose, provision, operate, execute, build-tools, registry, invoke, sandbox or all")
 	if err := fs.Parse(args); err != nil {
 		return opts, err
 	}
@@ -115,7 +116,7 @@ func serveMCPStdio(ctx context.Context, opts mcpServeOptions) error {
 	if opts.lifecycle == nil {
 		opts.lifecycle = mcpmanagement.NewLifecycle()
 	}
-	c, err := authedClient()
+	c, err := authedClientWithDeployTimeout(api.SandboxDataTimeout)
 	if err != nil {
 		return err
 	}

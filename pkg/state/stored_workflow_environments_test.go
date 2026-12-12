@@ -15,9 +15,10 @@ import (
 )
 
 // adr: 20261104120000 — a stage's stored workflows are its own: production's
-// lists and runnable definitions never see them, names stay unique per app
-// until the contract release, a stage runs only manual and schedule
-// workflows, and the stage's deletion removes them.
+// lists and runnable definitions never see them, a stage takes another
+// environment's name only with ReuseName (amendment 2026-11-29) and then
+// keeps its own copy, a stage runs only manual and schedule workflows, and
+// the stage's deletion removes them.
 func TestStoredWorkflowEnvironments(t *testing.T) {
 	state.WorkflowScheduleStores(t, func(t *testing.T, store state.Store) {
 		ctx := context.Background()
@@ -94,11 +95,11 @@ func TestStoredWorkflowEnvironments(t *testing.T) {
 		if err != nil || len(staged) != 2 || staged[0].Name != "stage-event" || staged[1].Name != "stage-job" || staged[1].EnvironmentID != stage.ID {
 			t.Fatalf("stage list = %+v, %v; want stage-event and stage-job", staged, err)
 		}
-		if held, err := author.StoredWorkflowEnvironment(ctx, app.ID, "stage-job"); err != nil || held != stage.ID {
-			t.Fatalf("StoredWorkflowEnvironment = %q, %v", held, err)
+		if held, err := author.StoredWorkflowEnvironments(ctx, app.ID, "stage-job"); err != nil || len(held) != 1 || held[0] != stage.ID {
+			t.Fatalf("StoredWorkflowEnvironments = %q, %v", held, err)
 		}
-		if held, err := author.StoredWorkflowEnvironment(ctx, app.ID, "prod-job"); err != nil || held != "" {
-			t.Fatalf("StoredWorkflowEnvironment(production) = %q, %v", held, err)
+		if held, err := author.StoredWorkflowEnvironments(ctx, app.ID, "prod-job"); err != nil || len(held) != 1 || held[0] != "" {
+			t.Fatalf("StoredWorkflowEnvironments(production) = %q, %v", held, err)
 		}
 		effective, err := author.EffectiveWorkflowDefinitions(ctx, app.ID, json.RawMessage(`[]`))
 		if err != nil || !strings.Contains(string(effective), "prod-job") || strings.Contains(string(effective), "stage-job") {
@@ -113,9 +114,49 @@ func TestStoredWorkflowEnvironments(t *testing.T) {
 			t.Fatalf("production revisions of a stage's workflow = %d, %v; want none", total, err)
 		}
 
-		// The plan's per-app limit counts every environment's workflows.
+		// With ReuseName a stage keeps its own workflow under production's
+		// name; production's workflow, revisions and schedule are untouched.
+		reused, err := author.MutateStoredWorkflow(ctx, app.ID, "prod-job", state.StoredWorkflowMutation{Action: "save",
+			Draft: state.StoredWorkflowDraft("prod-job", "/stage-copy", schedule), EnvironmentID: stage.ID, ReuseName: true})
+		if err != nil || reused.EnvironmentID != stage.ID || reused.Enabled {
+			t.Fatalf("stage save reusing production's name = %+v, %v", reused, err)
+		}
+		if reused, err = mutate("prod-job", "publish", stage.ID, reused.Version, nil, false); err != nil {
+			t.Fatalf("publish the stage's copy: %v", err)
+		}
+		if held, err := author.StoredWorkflowEnvironments(ctx, app.ID, "prod-job"); err != nil || len(held) != 2 || held[0] != "" || held[1] != stage.ID {
+			t.Fatalf("StoredWorkflowEnvironments(reused) = %q, %v", held, err)
+		}
+		if production, err := author.ListStoredWorkflows(ctx, app.ID); err != nil || len(production) != 1 || production[0].Version != prod.Version || !production[0].Enabled {
+			t.Fatalf("production after a stage reused its name = %+v, %v; want prod-job unchanged", production, err)
+		}
+		if revisions, total, err := author.ListStoredWorkflowRevisions(ctx, app.ID, "prod-job", state.StoredWorkflowRevisionListOptions{Limit: 10}); err != nil || total != 1 || revisions[0].Version != prod.PublishedVersion {
+			t.Fatalf("production revisions = %+v (%d), %v; want production's only", revisions, total, err)
+		}
+		if revisions, total, err := author.ListStoredWorkflowRevisions(ctx, app.ID, "prod-job", state.StoredWorkflowRevisionListOptions{Limit: 10, EnvironmentID: stage.ID}); err != nil || total != 1 || revisions[0].Version != reused.PublishedVersion {
+			t.Fatalf("stage revisions of the reused name = %+v (%d), %v", revisions, total, err)
+		}
+		if revision, err := author.GetStoredWorkflowRevision(ctx, app.ID, "prod-job", reused.PublishedVersion); err != nil || revision.EnvironmentID != stage.ID {
+			t.Fatalf("stage revision by version = %+v, %v", revision, err)
+		}
+		if effective, err := author.EffectiveWorkflowDefinitions(ctx, app.ID, json.RawMessage(`[]`)); err != nil || strings.Contains(string(effective), "/stage-copy") {
+			t.Fatalf("production's runnable definitions = %s, %v; want production's prod-job", effective, err)
+		}
+		if _, err := mutate("prod-job", "delete", stage.ID, reused.Version, nil, false); err != nil {
+			t.Fatalf("delete the stage's copy: %v", err)
+		}
+		if production, err := author.ListStoredWorkflows(ctx, app.ID); err != nil || len(production) != 1 || production[0].Version != prod.Version || !production[0].Enabled {
+			t.Fatalf("production after the stage's copy was deleted = %+v, %v", production, err)
+		}
+		if reused, err = author.MutateStoredWorkflow(ctx, app.ID, "prod-job", state.StoredWorkflowMutation{Action: "save",
+			Draft: state.StoredWorkflowDraft("prod-job", "/stage-copy", schedule), EnvironmentID: stage.ID, ReuseName: true}); err != nil {
+			t.Fatalf("stage save reusing production's name again: %v", err)
+		}
+
+		// The plan's per-app limit counts every environment's workflows, a
+		// reused name once per environment.
 		limit := api.PlanPro.WorkflowMaxPerApp()
-		for i := 3; i < limit; i++ {
+		for i := 4; i < limit; i++ {
 			name := "fill-" + strconv.Itoa(i)
 			if _, err := mutate(name, "save", stage.ID, 0, state.StoredWorkflowDraft(name, "/fill", ""), false); err != nil {
 				t.Fatalf("save %s: %v", name, err)
@@ -132,8 +173,14 @@ func TestStoredWorkflowEnvironments(t *testing.T) {
 		if err := store.DeleteProjectEnvironment(ctx, account.ID, project.ID, "staging"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := author.StoredWorkflowEnvironment(ctx, app.ID, "stage-job"); !errors.Is(err, state.ErrNotFound) {
-			t.Fatalf("stage workflow after the stage's deletion: %v", err)
+		if held, err := author.StoredWorkflowEnvironments(ctx, app.ID, "stage-job"); err != nil || len(held) != 0 {
+			t.Fatalf("stage workflow after the stage's deletion: %q, %v", held, err)
+		}
+		if held, err := author.StoredWorkflowEnvironments(ctx, app.ID, "prod-job"); err != nil || len(held) != 1 || held[0] != "" {
+			t.Fatalf("reused name after the stage's deletion: %q, %v; want production's only", held, err)
+		}
+		if _, total, err := author.ListStoredWorkflowRevisions(ctx, app.ID, "prod-job", state.StoredWorkflowRevisionListOptions{Limit: 10}); err != nil || total != 1 {
+			t.Fatalf("production revisions after the stage's deletion: %d, %v", total, err)
 		}
 		if _, total, err := author.ListStoredWorkflowRevisions(ctx, app.ID, "stage-job", state.StoredWorkflowRevisionListOptions{Limit: 10, EnvironmentID: stage.ID}); err != nil || total != 0 {
 			t.Fatalf("stage revisions after the stage's deletion: %d, %v", total, err)

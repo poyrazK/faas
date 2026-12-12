@@ -115,6 +115,19 @@ var ErrUnknownJob = errors.New("secretd: no such job")
 // ErrUnknownBuild is returned by Store.BuildRunner.
 var ErrUnknownBuild = errors.New("secretd: no such build")
 
+// ConsumerCredentialStore is the optional Store slice OpenConsumerCredential
+// reads (ADR-20261206150000).
+type ConsumerCredentialStore interface {
+	// ConsumerCredential returns the account and sealed value of an active
+	// consumer's credential for one field of appID, or
+	// ErrUnknownConsumerCredential.
+	ConsumerCredential(ctx context.Context, appID, consumerID, name string) (accountID string, sealed []byte, err error)
+}
+
+// ErrUnknownConsumerCredential is returned by
+// ConsumerCredentialStore.ConsumerCredential.
+var ErrUnknownConsumerCredential = errors.New("secretd: the consumer set no such credential for the app")
+
 // ErrUnknownEdgeHeaderSecret is returned by Store.EdgeHeaderSecret.
 var ErrUnknownEdgeHeaderSecret = errors.New("secretd: the app has no referenced edge rule header value of that id")
 
@@ -191,6 +204,20 @@ type Server struct {
 	// storage signs shared-store object grants (ADR-20261117190000); nil
 	// refuses GrantStorageObjects.
 	storage *storageGrants
+	// sandboxRecipient is the fleet recipient sandbox credentials are sealed
+	// to (ADR-20261208174206 §4); nil refuses SealSandboxCredential.
+	sandboxRecipient *age.X25519Recipient
+	// consumerIdentities open the consumer seal domain (ADR-20261206150000).
+	// Empty refuses OpenConsumerCredential.
+	consumerIdentities []*age.X25519Identity
+}
+
+// WithConsumerIdentities lets secretd open consumer upstream credentials
+// (current first, then previous) for OpenConsumerCredential
+// (ADR-20261206150000).
+func (s *Server) WithConsumerIdentities(ids []*age.X25519Identity) *Server {
+	s.consumerIdentities = ids
+	return s
 }
 
 // WithDeliveryIdentities lets secretd open delivery seal-domain values
@@ -259,10 +286,12 @@ func (s *Server) caller(ctx context.Context, rpc string) (string, string, error)
 		s.metrics.refuse(rpc, ReasonUnauthenticated)
 		return "", "", rpcErr(codes.Unauthenticated, "secretd refused the caller: no node identity")
 	}
-	// This identity is purpose-bound even if its name is registered as a node.
-	if name == pki.ApidPostgresVerifierClient {
+	// These identities are purpose-bound even if their name is registered as
+	// a node.
+	if name == pki.ApidPostgresVerifierClient || name == pki.ApidDeveloperExecClient || name == pki.ApidRegistryCheckClient ||
+		name == pki.ApidSandboxCredentialsClient {
 		s.metrics.refuse(rpc, ReasonNotAuthorized)
-		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is verify-only")
+		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is purpose-bound")
 	}
 	id, err := s.store.NodeIDByName(ctx, name)
 	if errors.Is(err, ErrUnknownNode) {

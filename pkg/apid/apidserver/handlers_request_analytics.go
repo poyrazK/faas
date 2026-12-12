@@ -129,23 +129,28 @@ func coverageUnknownVerdict(complete *bool, gaps []string) (*bool, []string) {
 }
 
 func requestAnalyticsCompletenessFrom(ctx context.Context, reader requestAnalyticsCompletenessReader, log *slog.Logger, appID string, window requestAnalyticsWindow) (*bool, []string) {
+	complete, gaps, err := readRequestAnalyticsCompleteness(ctx, reader, appID, window)
+	if err != nil && log != nil {
+		log.Warn("request analytics completeness check failed", "app_id", appID, "err", err)
+	}
+	return complete, gaps
+}
+
+func readRequestAnalyticsCompleteness(ctx context.Context, reader requestAnalyticsCompletenessReader, appID string, window requestAnalyticsWindow) (*bool, []string, error) {
 	until := window.Until
 	if settled := window.AsOf.Add(-api.RequestAnalyticsSettleLag); until.After(settled) {
 		until = settled
 	}
 	if !until.After(window.From) {
 		complete := false
-		return &complete, []string{"telemetry_ingestion_pending"}
+		return &complete, []string{"telemetry_ingestion_pending"}, nil
 	}
 	gaps, err := reader.RequestTelemetryCompleteness(ctx, appID, window.From, until)
 	if err != nil {
-		if log != nil {
-			log.Warn("request analytics completeness check failed", "app_id", appID, "err", err)
-		}
-		return nil, nil
+		return nil, nil, err
 	}
 	complete := len(gaps) == 0
-	return &complete, gaps
+	return &complete, gaps, nil
 }
 
 // getAppRequestAnalytics serves the bounded, aggregated request analytics
@@ -218,7 +223,21 @@ func (s *server) getAppRequestAnalyticsTimeseries(w http.ResponseWriter, r *http
 		api.WriteProblem(w, api.ErrValidation("route and method filters require group_by=route"))
 		return
 	}
-	response, err := s.requestAnalyticsTimeseriesResponse(r.Context(), app, acct, window, groupBy, route, method)
+	bucket := time.Hour
+	switch r.URL.Query().Get("bucket") {
+	case "", "1h":
+	case "5m":
+		// The minute tier has shorter retention. Bound finer queries to six
+		// hours and keep historical views on the hourly tier.
+		if groupBy == "" && window.Since <= 6*time.Hour &&
+			!window.From.Before(window.AsOf.Add(-api.RequestAnalyticsMinuteReadHorizon)) {
+			bucket = 5 * time.Minute
+		}
+	default:
+		api.WriteProblem(w, api.ErrValidation("bucket must be 1h or 5m"))
+		return
+	}
+	response, err := s.requestAnalyticsTimeseriesResponse(r.Context(), app, acct, window, groupBy, route, method, bucket)
 	if err != nil {
 		s.log.Warn("request analytics timeseries read failed", "app_id", app.ID, "err", err)
 		api.WriteProblem(w, routeAnalyticsProblem(err, "request analytics timeseries"))
@@ -272,6 +291,20 @@ type requestAnalyticsWindow struct {
 // This keeps existing callers compatible while allowing date-picker clients
 // to request an explicit half-open [since, until) range.
 func parseRequestAnalyticsWindow(r *http.Request, now time.Time, retention time.Duration) (requestAnalyticsWindow, error) {
+	return parseRequestAnalyticsWindowWithDefault(r, now, retention, "24h")
+}
+
+func parseRequestAnalyticsWindowWithDefault(r *http.Request, now time.Time, retention time.Duration, defaultSince string) (requestAnalyticsWindow, error) {
+	window, err := parseRequestAnalyticsWindowInput(r, now, retention, defaultSince)
+	if err != nil {
+		return window, err
+	}
+	window.From, window.Until = analyticsrollup.AlignWindow(window.From, window.Until, window.AsOf, retention)
+	window.Since = window.Until.Sub(window.From)
+	return window, nil
+}
+
+func parseRequestAnalyticsWindowInput(r *http.Request, now time.Time, retention time.Duration, defaultSince string) (requestAnalyticsWindow, error) {
 	now = now.UTC()
 	until := now
 	if raw := r.URL.Query().Get("until"); raw != "" {
@@ -287,7 +320,7 @@ func parseRequestAnalyticsWindow(r *http.Request, now time.Time, retention time.
 
 	rawSince := r.URL.Query().Get("since")
 	if rawSince == "" {
-		rawSince = "24h"
+		rawSince = defaultSince
 	}
 	from, err := analyticsSinceTime(rawSince, until)
 	if err != nil {
@@ -311,7 +344,6 @@ func parseRequestAnalyticsWindow(r *http.Request, now time.Time, retention time.
 			windowClamped = true
 		}
 	}
-	from, until = analyticsrollup.AlignWindow(from, until, now, retention)
 	return requestAnalyticsWindow{
 		From:           from,
 		Until:          until,
@@ -1168,13 +1200,17 @@ func requestAnalyticsDependencyPercentile(samples []requestAnalyticsDependencySa
 	return int64(last.durationNanos / uint64(time.Millisecond))
 }
 
-func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, groupBy, route, method string) (api.RequestAnalyticsTimeseriesResponse, error) {
+func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app state.App, acct state.Account, window requestAnalyticsWindow, groupBy, route, method string, bucket time.Duration) (api.RequestAnalyticsTimeseriesResponse, error) {
 	if groupBy != "" {
 		return s.requestAnalyticsGroupedTimeseriesResponse(ctx, app, acct, window, groupBy, route, method)
 	}
-	rows, err := s.requestAnalyticsTimeseriesRows(ctx, app, acct, window, route, method)
+	rows, total, err := s.requestAnalyticsTimeseriesRows(ctx, app, acct, window, route, method, bucket)
 	if err != nil {
 		return api.RequestAnalyticsTimeseriesResponse{}, err
+	}
+	bucketLabel := "1h"
+	if bucket == 5*time.Minute {
+		bucketLabel = "5m"
 	}
 	points := make([]api.RequestAnalyticsTimeseriesPoint, 0, len(rows))
 	for _, row := range rows {
@@ -1189,6 +1225,14 @@ func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app sta
 			P99MS:         int(row.P99Ms),
 		})
 	}
+	var windowTotals *api.RequestAnalyticsWindowTotals
+	if total != nil {
+		windowTotals = &api.RequestAnalyticsWindowTotals{
+			Requests: total.Requests, ErrorRequests: total.ErrorRequests, ColdBoots: total.ColdBoots,
+			ErrorRatePct: requestErrorRatePct(total.Requests, total.ErrorRequests),
+			P50MS:        int(total.P50Ms), P95MS: int(total.P95Ms), P99MS: int(total.P99Ms),
+		}
+	}
 	telemetryComplete, telemetryGaps := s.requestAnalyticsCompleteness(ctx, app.ID, window)
 	return api.RequestAnalyticsTimeseriesResponse{
 		TelemetryComplete: telemetryComplete,
@@ -1200,8 +1244,9 @@ func (s *server) requestAnalyticsTimeseriesResponse(ctx context.Context, app sta
 		From:              window.From.Format(time.RFC3339Nano),
 		Until:             window.Until.Format(time.RFC3339Nano),
 		WindowClamped:     window.WindowClamped,
-		Bucket:            "1h",
+		Bucket:            bucketLabel,
 		Points:            points,
+		WindowTotals:      windowTotals,
 		AsOf:              window.AsOf.Format(time.RFC3339Nano),
 	}, nil
 }
@@ -1431,7 +1476,7 @@ func (s *server) fetchDashboardRequestAnalytics(ctx context.Context, log *slog.L
 		TimeseriesURL:         "/v1/apps/" + app.Slug + "/analytics/timeseries?" + seriesQuery.Encode(),
 		TelemetryGaps:         response.TelemetryGaps,
 	}
-	series, err := s.requestAnalyticsTimeseriesResponse(ctx, app, acct, window, "", selectedRoute, selectedMethod)
+	series, err := s.requestAnalyticsTimeseriesResponse(ctx, app, acct, window, "", selectedRoute, selectedMethod, time.Hour)
 	if err != nil {
 		log.Warn("dashboard renderAppDetail: request analytics timeseries", "account_id", acct.ID, "app_id", app.ID, "err", err)
 		return view

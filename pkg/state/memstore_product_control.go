@@ -60,6 +60,11 @@ func (m *MemStore) assignProductCustomerAtLocked(account, app string, customer a
 	// assignment never sets them (ADR-20261022180921).
 	customer.PaymentMethodAt, customer.TrialResolvedAt = prior.PaymentMethodAt, prior.TrialResolvedAt
 	d.customers[key] = customer
+	var before *api.ProductCustomer
+	if existed {
+		before = &prior
+	}
+	m.publishProductCustomerEventsLocked(account, app, before, customer, now)
 	if existed && prior.Revision == customer.Revision && prior.Plan == customer.Plan {
 		return customer
 	}

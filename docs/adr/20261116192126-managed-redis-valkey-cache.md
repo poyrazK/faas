@@ -164,7 +164,7 @@ What survives:
 | Resize, Valkey or guest upgrade, node drain | kept (live handoff, below) | kept |
 | Crash inside the VM (guest panic, OOM kill) | **lost**; cold boot | reset |
 | Node loss while running | **lost**; re-placed empty in < 60 s | reset |
-| Node loss while parked | kept if the park snapshot is stored off-node like app snapshots, else lost | reset |
+| Node loss while parked | kept: the park snapshot is stored off-node like app snapshots (amendment 7) | reset |
 | Snapshot evicted or expired | **lost**; next wake is a cold boot | kept |
 
 - **Snapshot lifetime.** A parked cache's snapshot is kept for 7 days without
@@ -265,7 +265,8 @@ This ADR keeps the owner's cache-only choice for those.
   the plan's compute allowance and overage. **Parked** caches cost snapshot
   storage only, counted in the existing snapshot storage allowance. No new
   meter.
-- Counts are provisional, to be checked against the COGS model.
+- Counts were confirmed by the owner on 2026-12-01 (amendment 4); a cache
+  does not take an app slot.
 - An account that falls below its plan has its extra caches stopped
   (snapshot dropped) and deleted after 30 days through the delete grace
   period. CPU-abuse rules apply to cache VMs as to apps.
@@ -316,9 +317,85 @@ closed by a later slice:
 - **No password** (see "Addressing and auth"). A binding writes
   `redis://<name>.svc.gregale:6379`. An earlier build derived a per-cache
   password from apid's host HMAC key; it was removed with this decision.
-- **Hobby's largest cache is 448 MB, not 512.** Hobby's largest instance is
-  512 MB, and the VM needs 64 MB on top of `maxmemory`. Pro and Scale get
-  512 MB. `api.ManagedValkeyMaxMemoryFor` derives this from plan RAM.
+- **Hobby's largest cache is 384 MB, not 512.** Hobby's largest instance is
+  512 MB, and the VM needs 64 MB plus `maxmemory`/8 on top of `maxmemory`.
+  Pro and Scale get 512 MB. `api.ManagedValkeyMaxMemoryFor` derives this
+  from plan RAM.
+- **Amendment 1 (2026-11-28): fragmentation headroom scales with size.**
+  A flat 64 MB was too little: a 128 MB cache filled with 1 MB values was
+  OOM-killed in its 192 MB VM at 138 MB RSS and restarted empty (prod hunt).
+  The VM is now `maxmemory + 64 + maxmemory/8` MB
+  (`api.ManagedValkeyVMRAMMB`): 128 → 208 MB, 512 → 640 MB. Billing and
+  admission follow the VM RAM, so a cache costs more per advertised MB; the
+  alternative, keeping the VM size and lowering Valkey's `maxmemory` below
+  the size the customer chose, would advertise memory the cache can't use.
+  Existing caches move to the new VM size on their next `redis update` or
+  resize (the handoff recomputes RAM).
+- **Amendment 2 (2026-11-30): usage samples and cache alerts.** Owner asked
+  for usage stats in `redis get` and alerts on memory, evictions and a cache
+  restarting empty. A sampler that opened its own connection would wake
+  parked caches and count as activity, so sampling rides on client sessions:
+  a `redisSession` whose leg is attached, with nothing outstanding and no
+  MULTI, WATCH or subscription, sends one `INFO server memory stats clients
+  keyspace` before forwarding the client's command, at most once a minute per
+  cache per gatewayd-internal, and reads that reply itself
+  (`pkg/gateway/redis_stats.go`). Samples go to
+  `managed_valkey_cache_samples` (7 days), written off the session path; a
+  full queue drops them. A cache nobody uses has no samples and its memory
+  cannot change. Each sample stores the eviction delta against the previous
+  sample of the same Valkey `run_id`, and marks a reset when a new `run_id`
+  appears on a deployment that already had another: a snapshot wake keeps
+  the `run_id`, and a resize or update is a new deployment. `GET
+  /v1/redis/{name}` returns the latest sample as `usage`. Alert metrics
+  `cache_memory_used_pct` (highest sample), `cache_evicted_keys` and
+  `cache_resets` are app-scoped on the cache's app, webhook action only, with
+  route-alert windows; presets `cache_memory_high` (≥ 90% over 15 min) and
+  `cache_reset` (any in 1 h). The cache guard allows the alert rule and
+  preset routes on a cache's app, and those routes accept only the cache
+  metrics there (and the cache metrics only on a cache), so no rule can roll
+  back, demote or promote a cache. The first sample of a run counts no
+  evictions (it has no baseline), an out-of-order insert re-bases the run's
+  next sample, and the memory metric reads only the newest deployment's
+  samples, so a resize clears it at once. The gateway picks where a reply
+  goes only once it starts arriving, so the INFO reply can never reach the
+  client.
+- **Amendment 3 (2026-12-01): caches declared in gregale.yaml.** A cache
+  bound only to an existing app, so a new app that needed Redis took deploy,
+  bind, deploy again, and its first deploy failed its health check. Owner
+  decisions: a `caches:` list in gregale.yaml shaped like `databases:`
+  (`cache`, `env` default `REDIS_URL`, `app`, `create` with `memory`,
+  `eviction_policy`, `idle_timeout`); a missing cache fails the deploy unless
+  its entry has `create:`; `create:` applies only at creation, so an existing
+  cache with other settings is left as it is and the deploy prints the
+  `gregale redis resize` that applies them (a resize moves the cache to a new
+  VM and closes its connections, which a deploy should not do silently); and
+  removing an entry unbinds the cache at the next deploy. A production deploy
+  applies the list after the app exists and before the upload, as it does
+  databases, so the first deployment starts with the URL. To remove only
+  what the manifest added, `managed_valkey_cache_grants` records each
+  binding's variable and source (`cli`, `compose`, `manifest`). A hand
+  binding takes a manifest one over, but a manifest bind never takes a hand
+  or Compose binding over: the row keeps its source, and the deploy leaves
+  such a binding alone (it warns when gregale.yaml asks for another
+  variable). The deploy first creates the missing caches, so a refused
+  create changes no binding; then it unbinds its app's `manifest` bindings
+  that the manifest no longer declares, or declares under another variable,
+  and asks apid to remove the variable too (`DELETE
+  …/bindings/{app}?unset_env=true`), which apid does only while the variable
+  still holds that cache's URL, and before it removes the grant, so a failed
+  unset leaves the binding listed for a retry; then it binds. A bind sets the
+  variable before it records the grant, so a refused bind records nothing.
+  Hand and Compose bindings are never removed by a deploy, and a deploy
+  without a gregale.yaml changes nothing. `gregale add redis` writes the
+  entry (and creates the file when missing), leaving out `create:` when
+  another app's entry already creates the cache, and, when the app exists,
+  creates and binds the cache at once: as a manifest binding in the app's
+  own checkout, as a hand binding otherwise, since another app's deploys
+  never read this gregale.yaml. The CLI sends `source` only for a manifest
+  binding and, against an apid from before this amendment (which refuses
+  unknown fields), binds again without it. The deploy plan shows a `redis:`
+  line. Caches bind the default scope, so environment deploys do not apply
+  the list.
 - **Server commands are blocked with `rename-command`,** not an ACL user,
   because the server is configured on the command line only.
 - **Idle (slice 2, built).** The service TCP proxy runs a RESP-aware session
@@ -463,6 +540,222 @@ closed by a later slice:
   does not reveal which caches exist. The authorizer requires the same owner
   (`servicebinding.NewAuthorizer`) before any cache grant applies.
 
+- **Amendment 4 (2026-12-01): GA product calls.** Owner decisions:
+  - **Availability.** The `managed_redis` flag goes to every Hobby, Pro and
+    Scale account as a preview once the merged Redis work (#8205, #8219,
+    #8251, #8294, #8327) is released and passes the prod checks.
+  - **Name.** The CLI noun stays `redis` and the binding variable
+    `REDIS_URL`, which is what people and agents look for. The product is
+    titled "Redis-compatible cache (Valkey)", not "Managed Redis", in the
+    docs, the capability catalog, CLI help and error titles. The
+    `managed-redis` capability id, the `managed_redis` flag and the
+    `managed_redis_*` error codes are identifiers and stay. Legal looks at
+    the wording before GA.
+  - **Counts.** Hobby 1, Pro 3, Scale 10 stay, now `api.RedisCachesMax` in
+    pkg/api/limits.go. A cache no longer takes one of the plan's app slots:
+    like sandbox templates, its app counts in its own pool. Admission marks
+    the cache's app (`App.ManagedCache`), so `CreateAppIfUnderQuota` checks
+    it against the cache limit inside its transaction, and the app counts
+    leave out every app with a `managed_valkey_caches` row. On a smaller
+    plan the oldest caches within the new limit keep waking; the rest are
+    refused with `managed_redis_limit` (`state.AppsOverPlan`).
+  - **Billing.** Unchanged: a running cache is billed as its VM's RAM plus
+    8 MB per second against the plan's GB-h, like an app. The cost report
+    (`gregale billing costs`, `GET /v1/billing/costs`) names caches
+    (`redis_cache_app_ids`) and shows them on their own lines with a
+    subtotal, and `redis create` and `redis get` print the VM size and the
+    GB-h a month if the cache never parks (`api.ManagedValkeyAlwaysOnGBHours`).
+    Invoices carry totals only, with no line items, so a cache line on the
+    invoice waits for invoice line items.
+- **Amendment 5 (2026-12-05): environments, idleness and read access.**
+  Prod bug hunts 3–5 (rc.391–rc.394) found that a project environment
+  copied production's `REDIS_URL`, so staging read and wrote the production
+  cache. Owner decisions:
+  - **A binding serves one environment.** `managed_valkey_cache_grants`
+    gains `scope` (default `default`, expand-only migration). `redis bind
+    --environment ENV` writes the variable in that environment's scope and
+    grants only its deployments; without it the binding is production's.
+    The service TCP proxy checks the calling deployment's scope against the
+    grant (`environment_denied`); a caller without a grant is held to
+    production. An environment copy drops the copied cache URLs
+    (`cache_variables_removed`), so a new environment has no cache until one
+    is bound to it. Deleting an environment revokes its bindings; Compose
+    caches made for it (`<project>-<env>-<service>`) are left unbound and
+    named in the delete preview, for `redis delete`.
+  - **Idle means no data commands.** Unchanged in code (the gateway's
+    Redis session already detaches idle connections); documented, with the
+    pub/sub, tracking, `MULTI` and `WATCH` exceptions.
+  - **Read keys see command names only.** `redis exec` tasks returned to a
+    caller without `deploy:write` keep the command name and drop its
+    arguments, reply and error text.
+  - **Restoring a deleted cache is allowed** and says the cache starts
+    empty; its data snapshots go at delete.
+  - Smaller fixes in the same change: error replies reach the CLI
+    (`redis_error`), `redis exec --json`, a history table
+    (`managed_valkey_cache_history`) keeps billing's cache labels after
+    delete and purge, `redis update` of a current cache answers
+    `up_to_date`, `redis restart` waits for a running change, `redis get`
+    shows running/starting/parked, Compose caches take the service's
+    `--maxmemory`, memory limit and `--maxmemory-policy` (and `valkey`
+    images), `project export` writes cache services, and MCP gains
+    `gregale_plan_redis`.
+- **Amendment 6 (2026-12-06): `gregale redis connect`.** Interactive app
+  task sessions (ADR-1037) are on in production, so the interactive client
+  planned after `redis exec` is built the way `postgres connect` is. Owner
+  decisions:
+  - **The session rides a bound app.** `POST /v1/redis/{name}/sessions`
+    (`{app, environment, read_only}`) admits one interactive, non-tty task
+    of an app bound to the cache for that environment (default production;
+    `--app` picks among several), running the ADR-1037 port-forward
+    built-in to `<cache>.svc.gregale:6379`. A cache with no binding for the
+    environment is refused (`redis_not_bound`) with a `redis bind` hint.
+    The task is the bound app's: same VM size, billing, per-plan session
+    cap and audit row as any session. No new VM kind.
+  - **Full or read-only.** A `deploy:write` caller gets full access, the
+    same as `redis exec` with arguments. `--read-only`, and every caller
+    holding only a read scope (`apps:read`), gets a read-only session: the
+    task's attach record carries `redis_read_only` (expand-only migration),
+    the service proxy looks it up for the caller's address with the same
+    lease fences as its caller lookup, and the proxy's Redis session answers
+    every command outside `api.ManagedValkeyReadOnlyCommands` (Valkey's
+    `@read` commands plus connection, pub/sub receive and `MULTI`/`WATCH`)
+    with `-NOPERM`. Scripts are left out, even the `_RO` ones: a script can
+    keep the cache busy for every client, and `SCRIPT KILL` is not a read.
+    `CLIENT REPLY` is left out too. The check is in the proxy, so no client
+    can lift it. The gateway's attach endpoint accepts a read scope only for
+    a task marked `redis_read_only`; every other attach still needs
+    `deploy:write`.
+  - **Rollout.** A node whose gatewayd-internal predates the check would let
+    a read-only session write, and release N-1 runs beside N. apid admits
+    read-only sessions only with `FAAS_REDIS_READ_ONLY_SESSIONS=1`, set once
+    every gatewayd-internal carries the check. Until then `--read-only` is
+    refused (`redis_read_only_unavailable`) and a session needs
+    `deploy:write`. The check shipped in v0.1.18-rc.400; prod turned the
+    gate on by hand on 2026-12-08, and the release after rc.400 makes it the
+    default (`FAAS_REDIS_READ_ONLY_SESSIONS=0`, `false`, `off` or `no` turns
+    it off for an installation whose nodes run an older gatewayd-internal).
+    Release compatibility covers N beside N-1 only, and apid upgrades before
+    the nodes, so an installation that upgrades past rc.400 in one step sets
+    the gate off until every node runs the new gatewayd-internal. apid does
+    not check node versions itself: the gate is an operator switch, and an
+    automatic check would only cover an upgrade path we do not support.
+  - **Carrier app on Postgres.** Through rc.400 the Postgres store listed a
+    cache's grants without their `app_id`, so `redis connect` found no
+    carrier and answered "not bound" (or "no such app" with `--app`) on
+    every Postgres installation; only the in-memory store filled it. The
+    release after rc.400 reads `app_id` with the grant.
+  - **Ending a session.** `DELETE /v1/redis/{name}/sessions/{id}?app=APP`
+    ends a session task of that cache; the CLI calls it when the attach
+    fails so the VM does not run on. A read key may end a read-only
+    session, which the app task route's `deploy:write` would refuse.
+  - **Open question.** A read key reading the cache through a read-only
+    session sits beside the 2026-12-05 decision that `redis exec` output is
+    hidden from read keys. The owner's decision for this amendment admits
+    read keys; the rollout switch keeps that off until confirmed.
+  - **Client.** The CLI runs a local `valkey-cli` or `redis-cli` against
+    the tunnel (arguments after `--` go to it). Without either it opens a
+    built-in prompt: redis-cli quoting, line editing and history, replies
+    printed as `redis exec` prints them. `--proxy` keeps only the tunnel
+    open for another client. No password exists to print: the proxy
+    authorizes the task VM.
+  - Opening the tunnel never wakes the cache; the first command sent through
+    it does, and an idle session detaches like any client.
+  - The reply reader and formatter `redis exec` used in guest-init move to
+    `pkg/rediscli`, shared by guest-init and the CLI prompt.
+- **Amendment 7 (2026-12-06): a crash comes back empty, never older.** The
+  durability table promised that a crash or node loss while running loses
+  the data. In code it rolled back instead: nothing retired a cache's
+  capture after a wake, so the next wake after a crash restored the last
+  park, bringing back keys deleted since. Live rows are also kept per CPU
+  platform (ADR-20261024225612 amendment 1), so a wake on another CPU type
+  could restore an even older capture. Owner decision: come back empty.
+  - Once a VM of the cache is RUNNING, however it booted (restored, cold
+    booted, or a restore that fell back, including the node-local fallback
+    that keeps its capture for other nodes), schedd retires exactly the
+    captures the wake read before booting it, both tiers and all
+    platforms. It names them by ID, with no clock compared, so a park's
+    newer capture is never touched. It does so after the wake answers, off
+    the app lock, so wake latency is unchanged, and schedd's shutdown waits
+    for it like the wake's other bookkeeping.
+    A crash or node loss while running then cold-boots the
+    cache empty. A clean park captures again, so park and wake still keep
+    the data. A restore from a lineage parent's capture
+    (ADR-20261031193635 slice 5b) is left alone: that capture is no
+    snapshots row of the cache's own.
+  - When imaged publishes a cache's park capture it retires the
+    deployment's other live captures, so only the newest capture can ever
+    be restored. A capture that publishes late, while a live VM of the
+    deployment other than its source exists, is older than that VM's data:
+    imaged retires the capture itself instead. What remains is a narrow
+    race (a wake that read the snapshots, then inserted its instance after
+    a late capture's publish and check); the next park replaces that
+    capture.
+  - A cache takes no warm capture. Its park keeps one capture, the init
+    capture of its final memory; a warm capture taken earlier in the park
+    would be an older second copy, and a park that fresh traffic cancels
+    after the warm capture would leave it live beside the running VM.
+  - A cache parked on a node that is then lost keeps its data: park
+    captures are written to object storage before their row is published
+    (`node_join` forbids node-local `snap/`). That the capture restores on
+    a node of another CPU model is checked by a two-node metal test, not
+    assumed.
+  - A handoff deployment (live handoff above) restored and then crashed
+    cold-boots its handoff command; after its deadline that starts an empty
+    server, as any cache crash does.
+- **Amendment 8 (2026-12-06): `gregale redis export` and `import`.** Owner
+  decisions: an RDB file, moved by the CLI, with no platform change.
+  - **Through the session tunnel.** Both commands open the amendment 6
+    session (same binding, `--app`, `--environment`, billing and audit) and
+    talk RESP over it. The proxy refuses `SYNC` to customer sessions, so
+    Valkey never streams its own RDB. Export instead runs `SCAN`, then
+    pipelined `DUMP` and `PTTL`, and writes the payloads as an RDB file:
+    a `DUMP` payload is a key's RDB value encoding plus a version and
+    crc64, so the values are copied as raw bytes, never decoded. Import
+    reads the file (`pkg/redisrdb`: every value type except modules and Redis 7.4 hash
+    field expiry, with LZF and integer keys) and replays each key with `RESTORE`
+    (`ABSTTL` for expiries), batched. Export asks for a read-only session
+    and falls back to a full one while those are switched off.
+  - **Import refuses a non-empty cache** unless `--merge` (`RESTORE
+    REPLACE`) or `--replace` (`FLUSHALL SYNC` first, typed confirmation
+    or `--yes`; from standard input only `--yes`). Nothing is written until
+    the file is known to load: a probe `RESTORE` with a 1970 expiry checks
+    that the cache reads its RDB version, and a regular file is read whole
+    (records and checksum) first. `--replace` from standard input copies
+    the stream to a temporary file and checks it whole the same way before
+    emptying the cache; a stream merged or loaded into an empty cache is
+    checked as it loads. A key the cache refuses later stops the
+    import; the keys already loaded stay and are counted.
+  - **Best effort, not point in time.** The cache keeps serving during an
+    export; each key is consistent, the file as a whole is not. Documented;
+    no `CLIENT PAUSE`, which would stall every writer.
+  - Not loaded: databases other than 0, module values, function
+    libraries (counted and reported), keys already expired. A file of
+    Redis 7.4+ (RDB 12) is refused by `RESTORE` with the version named.
+  - The export file is written beside the target and renamed into place
+    only after the last key, so a failed export leaves no partial dump.
+    An export to standard output cannot be taken back; its error says the
+    redirect holds a partial dump. With `--json` the result goes to
+    standard output when `--output` is set, to standard error otherwise.
+  - The file header follows the dumped version: `REDIS` and four digits,
+    or `VALKEY` and three from RDB 80 (Valkey 9), which loads only its own.
+- **Amendment 9 (2026-12-07): a replaced VM stops at the switch.** The
+  100-handoff soak (2026-11-22) found reads reaching the replaced VM for up
+  to one reaper interval (about 80 s) after a resize went live. Its writes
+  stay paused, so no acked write was lost, but every read it answered was
+  stale. Cause: schedd drained it like an app's superseded instance, with
+  the 30 s request grace and then a park, and a cache's pooled clients keep
+  both busy, so the reaper's repair stopped it.
+  - A managed cache's superseded or ended deployment gets no request grace,
+    and its VMs are stopped, never parked. The new VM already holds the
+    data, and a park would capture an older copy that amendment 7 retires
+    anyway. Client sessions re-attach to the new VM on their next command.
+  - The same applies on the reaper's repair path.
+
+- **Beta (2026-12-09).** ADR-20261208222405 (proposed) moves caches to
+  beta on Hobby, Pro and Scale with pricing, size cap and counts unchanged;
+  the flip waits for `TestManagedRedis` on production on the release with
+  #8603 and #8617.
+
 ## Rejected alternatives
 
 - **Database nodes (first draft of this ADR).** Owner chose compute nodes.
@@ -494,8 +787,8 @@ closed by a later slice:
 
 ## Open questions
 
-- Product name: the CLI noun `redis` and "Redis-compatible" wording are
-  descriptive use. Legal should confirm, or rename the noun to `kv`/`cache`.
-- Plan cache counts and the 7-day parked snapshot lifetime are provisional.
-- Whether park snapshots of caches are stored off-node (survive node loss)
-  depends on the snapshot store in use when this ships.
+- Product name: decided in amendment 4 (`redis` noun, "Redis-compatible
+  cache (Valkey)" title); legal still confirms before GA.
+- The 7-day parked snapshot lifetime is provisional.
+- Park snapshots of caches are stored off-node (amendment 7); a two-node
+  metal test still has to show one restoring on another node.

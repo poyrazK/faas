@@ -34,6 +34,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/orgseats"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/cursor"
+	mailpkg "github.com/onebox-faas/faas/pkg/mail"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -220,6 +221,12 @@ func (s *server) acceptInvitation(w http.ResponseWriter, r *http.Request, acct s
 	memberActivity := newOrgAccessActivity(r, acct, "", "org.member.added", "member", nil)
 	membership, inv, err := s.consumeOrgInvitationWithActivity(r.Context(), hash[:], acct, acceptedActivity, memberActivity)
 	switch {
+	case errors.Is(err, state.ErrOrgInvitationEmailMismatch):
+		// A live invitation for another email: say which account to use
+		// rather than "unknown, consumed or revoked" (ADR-20261128120000).
+		// The token holder can read the invited email from the peek anyway.
+		api.WriteProblem(w, s.invitationEmailMismatch(r, hash[:], acct))
+		return
 	case errors.Is(err, state.ErrOrgInvitationInvalid), errors.Is(err, state.ErrOrgInvitationExpired):
 		api.WriteProblem(w, api.ErrOrgInvitationInvalid())
 		return
@@ -270,6 +277,16 @@ func (s *server) acceptInvitation(w http.ResponseWriter, r *http.Request, acct s
 	})
 
 	writeJSON(w, http.StatusOK, api.OrgMemberResponseFromRow(s.memberRowWithName(r.Context(), membership)))
+}
+
+// invitationEmailMismatch names the invited email, masked, and the account
+// the invitee is signed in as.
+func (s *server) invitationEmailMismatch(r *http.Request, hash []byte, acct state.Account) *api.Problem {
+	inv, err := s.store.OrgInvitationByTokenHash(r.Context(), hash)
+	if err != nil {
+		return api.ErrOrgInvitationInvalid()
+	}
+	return api.ErrOrgInvitationEmailMismatch(mailpkg.MaskEmail(inv.Email), acct.Email)
 }
 
 // revokeInvitation stamps revoked_at on a still-pending invitation

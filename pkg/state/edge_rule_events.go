@@ -2,13 +2,17 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // ADR-964 sampled edge-rule security events.
@@ -70,20 +74,27 @@ type EdgeRuleEvent struct {
 	WAFRuleIDs    []int
 	WAFCategories []string
 	WAFScore      int
+	// WAFLocations name where a detection matched (ADR-831 amendment 27).
+	WAFLocations []string
 }
 
 // EdgeRuleEventQuery selects an app's events newest first. RuleID, Outcome
 // and RequestID filter when set; BeforeAt/BeforeID continue a page
 // (exclusive).
 type EdgeRuleEventQuery struct {
-	AppID     string
-	RuleID    string
-	Outcome   string
-	RequestID string
-	Since     time.Time
-	BeforeAt  time.Time
-	BeforeID  int64
-	Limit     int
+	AppID  string
+	RuleID string
+	// RuleIDs keeps only events of these rules and ExcludeRuleIDs leaves
+	// these out; nil does not filter (ADR-20261202210153: the WAF review
+	// reads the app's own rules apart from the emergency rules).
+	RuleIDs        []string
+	ExcludeRuleIDs []string
+	Outcome        string
+	RequestID      string
+	Since          time.Time
+	BeforeAt       time.Time
+	BeforeID       int64
+	Limit          int
 }
 
 // EdgeRuleEventStore is the ADR-964 capability; apid and gatewayd
@@ -94,9 +105,18 @@ type EdgeRuleEventStore interface {
 	PruneEdgeRuleEvents(ctx context.Context, before time.Time) (int64, error)
 }
 
+// EdgeRuleEventRuleLister lists the distinct rule ids of an app's events
+// since a time (ADR-20261202210153: the WAF review finds the emergency
+// rules, retired ones included, among them).
+type EdgeRuleEventRuleLister interface {
+	ListEdgeRuleEventRuleIDs(ctx context.Context, appID string, since time.Time) ([]string, error)
+}
+
 var (
-	_ EdgeRuleEventStore = (*PgStore)(nil)
-	_ EdgeRuleEventStore = (*MemStore)(nil)
+	_ EdgeRuleEventRuleLister = (*PgStore)(nil)
+	_ EdgeRuleEventRuleLister = (*MemStore)(nil)
+	_ EdgeRuleEventStore      = (*PgStore)(nil)
+	_ EdgeRuleEventStore      = (*MemStore)(nil)
 )
 
 func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEvent) error {
@@ -110,10 +130,17 @@ func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEve
 	ips, countries, agents := make([]*string, n), make([]string, n), make([]string, n)
 	// Per-row arrays cannot pass through unnest (it flattens nested arrays),
 	// so each row's WAF lists travel as one comma-joined string.
+	// Locations may hold commas, so they travel as a JSON array each.
 	wafRules, wafCategories, wafScores := make([]string, n), make([]string, n), make([]int32, n)
+	wafLocations := make([]string, n)
 	for i, e := range events {
 		wafRules[i] = joinInts(e.WAFRuleIDs)
 		wafCategories[i] = strings.Join(e.WAFCategories, ",")
+		locs, err := json.Marshal(nonNilStrings(e.WAFLocations))
+		if err != nil {
+			return fmt.Errorf("state: record edge-rule events: %w", err)
+		}
+		wafLocations[i] = string(locs)
 		wafScores[i] = int32(e.WAFScore)
 		rules[i], apps[i], outcomes[i], at[i] = e.RuleID, e.AppID, e.Outcome, e.OccurredAt.UTC()
 		reqIDs[i], methods[i], hosts[i], paths[i] = e.RequestID, e.Method, e.Host, e.Path
@@ -125,66 +152,70 @@ func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEve
 	}
 	_, err := s.pool.Exec(ctx, `
 		insert into edge_rule_events (rule_id, app_id, outcome, occurred_at, request_id, method, host, path, client_ip, country, user_agent,
-		                              waf_rule_ids, waf_categories, waf_score)
-		select r, a, o, t, q, m, h, p, ip, cc, ua, string_to_array(wr, ',')::integer[], string_to_array(wc, ','), ws
+		                              waf_rule_ids, waf_categories, waf_score, waf_match_locations)
+		select r, a, o, t, q, m, h, p, ip, cc, ua, string_to_array(wr, ',')::integer[], string_to_array(wc, ','), ws,
+		       array(select jsonb_array_elements_text(wl::jsonb))
 		from unnest($1::uuid[], $2::uuid[], $3::text[], $4::timestamptz[], $5::text[], $6::text[], $7::text[], $8::text[], $9::inet[], $10::text[], $11::text[],
-		            $12::text[], $13::text[], $14::integer[]) as u(r, a, o, t, q, m, h, p, ip, cc, ua, wr, wc, ws)`,
-		rules, apps, outcomes, at, reqIDs, methods, hosts, paths, ips, countries, agents, wafRules, wafCategories, wafScores)
+		            $12::text[], $13::text[], $14::integer[], $15::text[]) as u(r, a, o, t, q, m, h, p, ip, cc, ua, wr, wc, ws, wl)`,
+		rules, apps, outcomes, at, reqIDs, methods, hosts, paths, ips, countries, agents, wafRules, wafCategories, wafScores, wafLocations)
 	if err != nil {
 		return fmt.Errorf("state: record edge-rule events: %w", err)
 	}
 	return nil
 }
 
+func (s *PgStore) ListEdgeRuleEventRuleIDs(ctx context.Context, appID string, since time.Time) ([]string, error) {
+	ids, err := sqlc.New().ListEdgeRuleEventRuleIDs(ctx, s.pool, sqlc.ListEdgeRuleEventRuleIDsParams{AppID: appID, Since: pgTimestamptzUTC(since)})
+	if err != nil {
+		return nil, fmt.Errorf("state: list edge-rule event rule ids: %w", err)
+	}
+	return ids, nil
+}
+
 func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) ([]EdgeRuleEvent, error) {
-	var ruleArg, outcomeArg, beforeArg, requestArg any
+	params := sqlc.ListEdgeRuleEventsParams{
+		AppID:     q.AppID,
+		Since:     pgTimestamptzUTC(q.Since),
+		Outcome:   pgText(q.Outcome),
+		BeforeID:  q.BeforeID,
+		RequestID: pgText(q.RequestID),
+		RuleIds:   q.RuleIDs, // nil: no filter; empty: no rule
+		RowLimit:  int32(min(max(q.Limit, 0), math.MaxInt32)),
+	}
 	if q.RuleID != "" {
-		ruleArg = q.RuleID
+		rule, err := parsePgUUID(q.RuleID)
+		if err != nil {
+			return nil, nil //nolint:nilerr // no event has a rule id that is not a UUID
+		}
+		params.RuleID = rule
 	}
-	if q.RequestID != "" {
-		requestArg = q.RequestID
-	}
-	if q.Outcome != "" {
-		outcomeArg = q.Outcome
+	if len(q.ExcludeRuleIDs) > 0 {
+		params.ExcludeRuleIds = q.ExcludeRuleIDs
 	}
 	if !q.BeforeAt.IsZero() {
-		beforeArg = q.BeforeAt.UTC()
+		params.BeforeAt = pgTimestamptzUTC(q.BeforeAt)
 	}
-	rows, err := s.pool.Query(ctx, `
-		select id, rule_id::text, app_id::text, occurred_at, outcome, request_id, method, host, path,
-		       coalesce(host(client_ip), ''), country, user_agent, waf_rule_ids, waf_categories, waf_score
-		from edge_rule_events
-		where app_id = $1
-		  and occurred_at >= $2
-		  and ($3::uuid is null or rule_id = $3)
-		  and ($4::text is null or outcome = $4)
-		  and ($5::timestamptz is null or (occurred_at, id) < ($5, $6))
-		  and ($8::text is null or request_id = $8)
-		order by occurred_at desc, id desc
-		limit $7`, q.AppID, q.Since.UTC(), ruleArg, outcomeArg, beforeArg, q.BeforeID, q.Limit, requestArg)
+	rows, err := sqlc.New().ListEdgeRuleEvents(ctx, s.pool, params)
 	if err != nil {
 		return nil, fmt.Errorf("state: list edge-rule events: %w", err)
 	}
-	defer rows.Close()
 	var out []EdgeRuleEvent
-	for rows.Next() {
-		var e EdgeRuleEvent
-		var wafRules []int32
-		var wafScore int32
-		if err := rows.Scan(&e.ID, &e.RuleID, &e.AppID, &e.OccurredAt, &e.Outcome, &e.RequestID, &e.Method,
-			&e.Host, &e.Path, &e.ClientIP, &e.Country, &e.UserAgent, &wafRules, &e.WAFCategories, &wafScore); err != nil {
-			return nil, fmt.Errorf("state: scan edge-rule event: %w", err)
+	for _, r := range rows {
+		e := EdgeRuleEvent{ID: r.ID, RuleID: r.RuleID, AppID: r.AppID, OccurredAt: r.OccurredAt.Time, Outcome: r.Outcome,
+			RequestID: r.RequestID, Method: r.Method, Host: r.Host, Path: r.Path, ClientIP: r.ClientIp, Country: r.Country,
+			UserAgent: r.UserAgent, WAFCategories: r.WafCategories, WAFScore: int(r.WafScore)}
+		if len(r.WafMatchLocations) > 0 {
+			e.WAFLocations = r.WafMatchLocations
 		}
-		for _, id := range wafRules {
+		for _, id := range r.WafRuleIds {
 			e.WAFRuleIDs = append(e.WAFRuleIDs, int(id))
 		}
 		if len(e.WAFCategories) == 0 {
 			e.WAFCategories = nil
 		}
-		e.WAFScore = int(wafScore)
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *PgStore) PruneEdgeRuleEvents(ctx context.Context, before time.Time) (int64, error) {
@@ -206,6 +237,7 @@ func (m *MemStore) RecordEdgeRuleEvents(_ context.Context, events []EdgeRuleEven
 			e.ClientIP = ""
 		}
 		e.WAFRuleIDs, e.WAFCategories = slices.Clone(e.WAFRuleIDs), slices.Clone(e.WAFCategories)
+		e.WAFLocations = slices.Clone(e.WAFLocations)
 		m.edgeRuleEvents = append(m.edgeRuleEvents, e)
 	}
 	return nil
@@ -223,6 +255,8 @@ func (m *MemStore) ListEdgeRuleEvents(_ context.Context, q EdgeRuleEventQuery) (
 		switch {
 		case e.AppID != q.AppID, e.OccurredAt.Before(q.Since),
 			q.RuleID != "" && e.RuleID != q.RuleID,
+			q.RuleIDs != nil && !slices.Contains(q.RuleIDs, e.RuleID),
+			slices.Contains(q.ExcludeRuleIDs, e.RuleID),
 			q.Outcome != "" && e.Outcome != q.Outcome,
 			q.RequestID != "" && e.RequestID != q.RequestID,
 			!q.BeforeAt.IsZero() && !edgeRuleEventBefore(e, q.BeforeAt.UTC(), q.BeforeID):
@@ -234,6 +268,19 @@ func (m *MemStore) ListEdgeRuleEvents(_ context.Context, q EdgeRuleEventQuery) (
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
 	}
+	return out, nil
+}
+
+func (m *MemStore) ListEdgeRuleEventRuleIDs(_ context.Context, appID string, since time.Time) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, e := range m.edgeRuleEvents {
+		if e.AppID == appID && !e.OccurredAt.Before(since) && !slices.Contains(out, e.RuleID) {
+			out = append(out, e.RuleID)
+		}
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

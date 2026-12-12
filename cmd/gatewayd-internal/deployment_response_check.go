@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -17,6 +19,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/safetext"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/wire"
+	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type deploymentResponsePicker interface {
@@ -39,7 +45,7 @@ type deploymentResponseTarget struct {
 }
 
 // This handler is registered only on the trusted control listener. It creates
-// a fresh GET with no caller credentials or workload-supplied routing headers.
+// a fresh GET or HEAD with no caller credentials or workload-supplied routing headers.
 func (c deploymentResponseChecker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	slug, deploymentID, request, err := decodeDeploymentResponseCheck(w, r)
@@ -126,11 +132,15 @@ func (c deploymentResponseChecker) validateTarget(ctx context.Context, target ga
 	if _, _, err := deploymentcheck.Resolve(ctx, c.store, request, target.DeploymentID); err != nil {
 		return err
 	}
+	return c.validateRunningResponseInstance(ctx, target, request.AppID)
+}
+
+func (c deploymentResponseChecker) validateRunningResponseInstance(ctx context.Context, target gateway.Target, appID string) error {
 	instance, err := c.store.InstanceByID(ctx, target.InstanceID)
 	if err != nil {
 		return err
 	}
-	if instance.AppID != request.AppID || instance.DeploymentID != target.DeploymentID || instance.State != string(state.StateRunning) || instance.NodeID == "" || instance.NodeID != target.NodeID || instance.WakeID != target.WakeID {
+	if instance.AppID != appID || instance.DeploymentID != target.DeploymentID || instance.State != string(state.StateRunning) || instance.NodeID == "" || instance.NodeID != target.NodeID || instance.WakeID != target.WakeID {
 		return state.ErrConflict
 	}
 	return nil
@@ -149,20 +159,48 @@ func (c deploymentResponseChecker) check(ctx context.Context, target deploymentR
 	// streaming bridge detaches an ordinary response budget after headers.
 	probeCtx, cancel := context.WithCancel(reqbudget.WithoutBudget(ctx))
 	defer cancel()
-	probe, err := http.NewRequestWithContext(probeCtx, http.MethodGet, path.String(), nil)
+	identity := api.PlatformIdentity{AppID: target.AppID, DeploymentID: target.DeploymentID, InstanceID: target.InstanceID, NodeID: target.NodeID}
+	if request.Trace {
+		var traceID trace.TraceID
+		var spanID trace.SpanID
+		if _, err := rand.Read(traceID[:]); err != nil {
+			return result, err
+		}
+		if _, err := rand.Read(spanID[:]); err != nil {
+			return result, err
+		}
+		sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled})
+		identity.RequestID = wire.NewRequestID()
+		probeCtx = trace.ContextWithSpanContext(baggage.ContextWithoutBaggage(probeCtx), sc)
+		result.Trace = &api.DeploymentResponseCheckTrace{RequestID: identity.RequestID, TraceID: traceID.String()}
+	}
+	probe, err := http.NewRequestWithContext(probeCtx, request.Method, path.String(), nil)
 	if err != nil {
 		return result, err
 	}
 	probe.Header.Set("Cache-Control", "no-store")
-	api.PlatformIdentity{AppID: target.AppID, DeploymentID: target.DeploymentID, InstanceID: target.InstanceID, NodeID: target.NodeID}.ApplyGuestHeaders(probe.Header)
+	identity.ApplyGuestHeaders(probe.Header)
+	if request.Trace {
+		propagation.TraceContext{}.Inject(probeCtx, propagation.HeaderCarrier(probe.Header))
+	}
 	probe.Header.Set("x-faas-wake-id", target.WakeID)
 	probe.Header.Set("x-faas-protocol", target.protocol)
 	applyPublicProbeScheme(probe.Header)
 	response := &boundedMCPProbeResponseWriter{header: make(http.Header), cancel: cancel, maxBytes: api.DeploymentResponseCheckMaxBodyBytes}
+	started := time.Now()
 	if serveBoundedProbe(c.forward(target.Target), response, probe) || ctx.Err() != nil || response.status < 200 || response.status > 599 {
 		return result, errors.New("no complete HTTP response")
 	}
-	result.HTTPStatus, result.BodyTruncated = response.status, response.tooLarge
+	result.HTTPStatus, result.Method = response.status, request.Method
+	if result.Trace != nil {
+		finished := time.Now()
+		result.Trace.FinishedAt = finished.UTC()
+		result.Trace.LatencyMS = int(finished.Sub(started).Milliseconds())
+	}
+	if probe.Method == http.MethodHead {
+		return result, nil
+	}
+	result.BodyTruncated = response.tooLarge
 	// JSON text is UTF-8; invalid or partial byte sequences cannot expand the
 	// decoded preview beyond the response bound or pretend to be exact text.
 	text := strings.ToValidUTF8(string(response.body), "\uFFFD")

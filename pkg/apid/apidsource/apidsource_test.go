@@ -166,6 +166,32 @@ func stageSource(t *testing.T, dir string) (string, int64) {
 	return p, fi.Size()
 }
 
+func TestEnqueueRequiresSourceConfigurationBeforeBuild(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	t.Setenv("FAAS_SPOOL_ROOT", t.TempDir())
+	store := state.NewMemStore()
+	app := mustSeedApp(t, store)
+	source, size := writeHandlerOnlyTarball(t)
+	notifier := &recordingNotifier{}
+	failure := api.ErrValidation("customer table missing")
+	result, err := Enqueue(t.Context(), store, notifier, EnqueueParams{
+		AppID: app.ID, Kind: state.DeploymentKindTarball, SourcePath: source, SourceBytes: size,
+		LogSpool: t.TempDir(), Log: quietLogger(),
+		PrepareBuild: func(ctx context.Context, prepared state.Deployment) error {
+			dep, err := store.LatestDeployment(ctx, app.ID)
+			if err != nil || dep.Status != state.DeployPending || dep.BuildID != "" || dep.ID != prepared.ID {
+				t.Fatalf("configuration must run before queueing: %+v %v", dep, err)
+			}
+			return failure
+		},
+	})
+	dep, depErr := store.LatestDeployment(t.Context(), app.ID)
+	if !errors.Is(err, failure) || result.BuildID != "" || notifier.callCount() != 0 ||
+		depErr != nil || dep.Status != state.DeployFailed || dep.BuildID != "" {
+		t.Fatalf("failed configuration published work: result=%+v err=%v deployment=%+v read=%v", result, err, dep, depErr)
+	}
+}
+
 func TestEnqueue_HappyPath_FirstDeploy(t *testing.T) {
 	st := state.NewMemStore()
 	app := mustSeedApp(t, st)
@@ -336,6 +362,33 @@ func TestEnqueue_DockerfilePathSelectsDockerForGitHubDeploys(t *testing.T) {
 	}
 	if profile.Framework != "docker" || profile.DockerfilePath != "docker/Dockerfile.prod" {
 		t.Fatalf("profile = %+v, want docker with the selected Dockerfile", profile)
+	}
+}
+
+// ADR-20261207190000: a Compose inline Dockerfile builds with Docker even
+// though the source names no Dockerfile.
+func TestEnqueue_InlineDockerfileSelectsDocker(t *testing.T) {
+	st := state.NewMemStore()
+	app := mustSeedApp(t, st)
+	srcPath, srcBytes := stageSource(t, t.TempDir())
+	inline := &api.DockerfileBuildOptions{Inline: "FROM alpine\n"}
+	result, err := Enqueue(context.Background(), st, &recordingNotifier{}, EnqueueParams{
+		AppID: app.ID, Kind: state.DeploymentKindGitHub, DockerfileBuild: inline,
+		SourcePath: srcPath, SourceBytes: srcBytes, LogSpool: t.TempDir(), Log: quietLogger(),
+	})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	dep, err := st.DeploymentByID(context.Background(), result.DeploymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profile frameworkprofile.Profile
+	if err := json.Unmarshal(dep.InferredProfile, &profile); err != nil {
+		t.Fatalf("decode inferred profile: %v", err)
+	}
+	if profile.Framework != "docker" || profile.DockerfileBuild.InlineDockerfile() != inline.Inline {
+		t.Fatalf("profile = %+v, want docker carrying the inline Dockerfile", profile)
 	}
 }
 

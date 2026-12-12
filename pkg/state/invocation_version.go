@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -19,6 +20,8 @@ type InvocationVersion struct {
 	DeploymentID string
 	ReleaseID    string
 	Scope        string
+	// ProjectID is the owning project of a verified delivery target.
+	ProjectID string
 }
 
 // InvocationTarget is a scheduler delivery claim, verified against its running
@@ -95,6 +98,9 @@ func resolveInvocationDispatch(ctx context.Context, snapshot InvocationVersionSn
 			if !allowed {
 				return ErrNotFound
 			}
+			if app.PreviewOfSlug == "" {
+				version.ProjectID = app.ProjectID
+			}
 		}
 		owner = app.AccountID
 		return nil
@@ -152,6 +158,34 @@ func resolveInvocationVersionForApp(ctx context.Context, store invocationAppRead
 		if readErr == nil {
 			if authority.EnvironmentID != inv.EnvironmentID {
 				return inv, InvocationVersion{}, ErrInvocationEnvironmentWorkIsolation
+			}
+			if authority.HandlerFixture {
+				if ingress || authority.AppID != app.ID || authority.AccountID != app.AccountID || authority.ReplayGeneration != 0 || inv.ReplayGeneration != 0 {
+					return inv, InvocationVersion{}, ErrConflict
+				}
+				resolver, ok := store.(interface {
+					releaseEventHandlerFixtureVersion(context.Context, Invocation) (InvocationVersion, error)
+				})
+				if !ok {
+					return inv, InvocationVersion{}, ErrConflict
+				}
+				version, err := resolver.releaseEventHandlerFixtureVersion(ctx, inv)
+				inv.DeploymentScope = version.Scope
+				return inv, version, err
+			}
+			if authority.RestoredWindow.Valid {
+				if ingress || authority.AppID != app.ID || authority.AccountID != app.AccountID || authority.ReplayGeneration != inv.ReplayGeneration {
+					return inv, InvocationVersion{}, ErrConflict
+				}
+				resolver, ok := store.(interface {
+					releaseEventExecutionReplayVersion(context.Context, string, pgtype.UUID) (InvocationVersion, error)
+				})
+				if !ok {
+					return inv, InvocationVersion{}, ErrConflict
+				}
+				version, err := resolver.releaseEventExecutionReplayVersion(ctx, app.ID, authority.RestoredWindow)
+				inv.DeploymentScope = version.Scope
+				return inv, version, err
 			}
 			if authority.QueueCanary {
 				// The gateway authenticates ESM claims against the durable row.

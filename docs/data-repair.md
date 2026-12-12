@@ -148,7 +148,7 @@ const report = await checkDataRepairCapture(writerPool, {
 ```
 
 ```python
-from faas_sdk.preview import check_data_repair_capture, acheck_data_repair_capture
+from gregale.preview import check_data_repair_capture, acheck_data_repair_capture
 
 options = dict(account_id=account_id, app_id=app_id, environment="production",
                table="public.products", release=executing_release)
@@ -682,7 +682,7 @@ response, err := preview.WithRepairableOperationTransaction(ctx, writerDB, reque
 ```
 
 ```python
-from faas_sdk.preview import with_repairable_operation_transaction
+from gregale.preview import with_repairable_operation_transaction
 
 def import_products(cursor):
     cursor.execute("UPDATE public.products SET category=%s WHERE id=%s", (category, product_id))

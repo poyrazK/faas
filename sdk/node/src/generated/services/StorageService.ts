@@ -21,13 +21,27 @@ import type { ObjectBucketNotifications } from '../models/ObjectBucketNotificati
 import type { ObjectBucketNotificationsRequest } from '../models/ObjectBucketNotificationsRequest.js';
 import type { ObjectBucketObjectLock } from '../models/ObjectBucketObjectLock.js';
 import type { ObjectBucketObjectLockRequest } from '../models/ObjectBucketObjectLockRequest.js';
+import type { ObjectBucketUploadCapacity } from '../models/ObjectBucketUploadCapacity.js';
 import type { ObjectBucketVersioning } from '../models/ObjectBucketVersioning.js';
 import type { ObjectBucketVersioningRequest } from '../models/ObjectBucketVersioningRequest.js';
 import type { ObjectCapacityReconciliation } from '../models/ObjectCapacityReconciliation.js';
 import type { ObjectDeletion } from '../models/ObjectDeletion.js';
 import type { ObjectDeletionRequest } from '../models/ObjectDeletionRequest.js';
+import type { ObjectDerivePurgeRequest } from '../models/ObjectDerivePurgeRequest.js';
+import type { ObjectDerivePurgeResult } from '../models/ObjectDerivePurgeResult.js';
+import type { ObjectDeriveRules } from '../models/ObjectDeriveRules.js';
+import type { ObjectDeriveRulesRequest } from '../models/ObjectDeriveRulesRequest.js';
+import type { ObjectDownloadPartBatch } from '../models/ObjectDownloadPartBatch.js';
+import type { ObjectDownloadPartBatchRelease } from '../models/ObjectDownloadPartBatchRelease.js';
+import type { ObjectDownloadPartBatchReleaseRequest } from '../models/ObjectDownloadPartBatchReleaseRequest.js';
+import type { ObjectDownloadPartBatchRequest } from '../models/ObjectDownloadPartBatchRequest.js';
+import type { ObjectDownloadPlan } from '../models/ObjectDownloadPlan.js';
+import type { ObjectDownloadPlanRequest } from '../models/ObjectDownloadPlanRequest.js';
 import type { ObjectEncryptionCapabilities } from '../models/ObjectEncryptionCapabilities.js';
+import type { ObjectLifecycleDeletionList } from '../models/ObjectLifecycleDeletionList.js';
+import type { ObjectLifecyclePreview } from '../models/ObjectLifecyclePreview.js';
 import type { ObjectLifecycleScan } from '../models/ObjectLifecycleScan.js';
+import type { ObjectLifecycleScanList } from '../models/ObjectLifecycleScanList.js';
 import type { ObjectLockCapabilities } from '../models/ObjectLockCapabilities.js';
 import type { ObjectMultipartPartList } from '../models/ObjectMultipartPartList.js';
 import type { ObjectMultipartPartSignRequest } from '../models/ObjectMultipartPartSignRequest.js';
@@ -42,6 +56,9 @@ import type { ObjectSignRequest } from '../models/ObjectSignRequest.js';
 import type { ObjectStorageComputeBinding } from '../models/ObjectStorageComputeBinding.js';
 import type { ObjectStorageComputeBindingList } from '../models/ObjectStorageComputeBindingList.js';
 import type { ObjectStorageUsageResponse } from '../models/ObjectStorageUsageResponse.js';
+import type { ObjectSyncChecksum } from '../models/ObjectSyncChecksum.js';
+import type { ObjectSyncHeadBatch } from '../models/ObjectSyncHeadBatch.js';
+import type { ObjectSyncHeadBatchRequest } from '../models/ObjectSyncHeadBatchRequest.js';
 import type { ObjectTaggingRequest } from '../models/ObjectTaggingRequest.js';
 import type { ObjectTaggingResult } from '../models/ObjectTaggingResult.js';
 import type { ObjectUploadRoute } from '../models/ObjectUploadRoute.js';
@@ -694,6 +711,70 @@ export class StorageService {
     });
   }
   /**
+   * Switch a compute binding to keyless credentials
+   * Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI (and the AWS SDK defaults when the environment has none) and delivers them with the rolling runtime refresh a rotation uses; the previous key keeps working until old instances drain, and rotation_pending is true meanwhile. Preview; 403 object_storage_keyless_unavailable until keyless bindings are released to the account, 409 object_storage_binding_keyless when the binding is already keyless.
+   * @returns ObjectStorageComputeBinding Binding switched to keyless; Cache-Control no-store
+   * @returns Problem Binding unavailable, keyless bindings not released, rotation pending, or access denied
+   * @throws ApiError
+   */
+  public static convertObjectStorageComputeBindingToKeyless({
+    slug,
+    bucket,
+    binding,
+  }: {
+    /**
+     * App whose binding stops carrying a stored key.
+     */
+    slug: string,
+    /**
+     * Logical bucket the keyless binding grants.
+     */
+    bucket: string,
+    /**
+     * Binding to switch to workload-identity credentials.
+     */
+    binding: string,
+  }): CancelablePromise<ObjectStorageComputeBinding | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'binding': binding,
+      },
+    });
+  }
+  /**
+   * Read the available upload capacity for a bucket
+   * Requires storage write authority and a matching bucket write grant. Reads the admission ledger without reserving capacity or consuming an object transfer authorization. Capacity figures include reservations and are omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Upload capacity snapshot with Cache-Control no-store
+   * @returns Problem Bucket unavailable or access denied
+   * @throws ApiError
+   */
+  public static getObjectBucketUploadCapacity({
+    slug,
+    bucket,
+  }: {
+    /**
+     * Slug of the application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket to check for available capacity.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
    * List objects with opaque cursor pagination
    * Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket. An environment branch's bucket lists as the branch reads it, its own objects over its parent bucket's, keys it deleted hidden; each parent object has from_parent.
    * @returns any One page, not a bucket-wide usage or billing total
@@ -732,6 +813,7 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
       /**
        * In an environment branch's bucket, the object is read from the parent environment's bucket.
        */
@@ -1302,6 +1384,141 @@ export class StorageService {
         'slug': slug,
         'bucket': bucket,
       },
+    });
+  }
+  /**
+   * List a bucket's derive rules
+   * Preview (object-storage-derive). Requires the bucket read grant. A derive rule renders a missing object of a public bucket once through the app and keeps it in the bucket.
+   * @returns ObjectDeriveRules The bucket's derive rules
+   * @returns Problem Bucket not found, or no read grant on it
+   * @throws ApiError
+   */
+  public static listObjectDeriveRules({
+    slug,
+    bucket,
+  }: {
+    /**
+     * App that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Public bucket whose derive rules are managed.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectDeriveRules | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
+   * Replace the derive rules one owner set
+   * Preview (object-storage-derive), Hobby and higher. Replaces the rules set by managed_by (api, the default, or manifest) and keeps the other owner's; a name the other owner holds answers 409 object_derive_rule_owned. Rules exist only on public buckets (409 object_derive_requires_public_bucket); a bucket holds up to 20.
+   * @returns ObjectDeriveRules The bucket's whole rule set
+   * @returns Problem Invalid rules, a private bucket, a name clash, the preview not released or access denied
+   * @throws ApiError
+   */
+  public static putObjectDeriveRules({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Public bucket whose derive rules are managed.
+     */
+    bucket: string,
+    requestBody: ObjectDeriveRulesRequest,
+  }): CancelablePromise<ObjectDeriveRules | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete a derive rule
+   * Preview (object-storage-derive). The objects the rule rendered stay in the bucket.
+   * @returns Problem Rule not found or access denied
+   * @throws ApiError
+   */
+  public static deleteObjectDeriveRule({
+    slug,
+    bucket,
+    rule,
+  }: {
+    /**
+     * App whose bucket holds the rule to delete.
+     */
+    slug: string,
+    /**
+     * Public bucket that holds the rule.
+     */
+    bucket: string,
+    /**
+     * Rule name.
+     */
+    rule: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'rule': rule,
+      },
+    });
+  }
+  /**
+   * Delete the objects a derive rule rendered
+   * Preview (object-storage-derive). Finds, in key order, the keys the rule's renders still own from their write receipts, up to 100 per call (truncated and next say more remain; pass next as after); each is deleted only while the object there still has the ETag the render stored, otherwise it is kept and counted in skipped. source limits it to objects rendered from one source key; dry_run lists without deleting. Requires the bucket write grant.
+   * @returns ObjectDerivePurgeResult The keys deleted, or that would be
+   * @returns Problem Rule not found, bucket not ready or access denied
+   * @throws ApiError
+   */
+  public static purgeObjectDeriveRule({
+    slug,
+    bucket,
+    rule,
+    requestBody,
+  }: {
+    /**
+     * App whose bucket holds the rule to purge.
+     */
+    slug: string,
+    /**
+     * Public bucket whose rendered objects are purged.
+     */
+    bucket: string,
+    /**
+     * Name of the rule whose renders are purged.
+     */
+    rule: string,
+    requestBody?: ObjectDerivePurgeRequest,
+  }): CancelablePromise<ObjectDerivePurgeResult | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/derive-rules/{rule}/purge',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'rule': rule,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**
@@ -1901,6 +2118,82 @@ export class StorageService {
     });
   }
   /**
+   * Preview expiration and incomplete multipart cleanup for draft bucket rules
+   * Requires storage manage scope and bucket read and write grants. Evaluates enabled expiration rules against a bounded provider listing and multipart abort rules against a bounded page of owned active uploads. Abort-only previews do not contact the provider. Changes no bucket data, uploads, reservations, policy, cleanup journals or version references. Observations may change before cleanup runs.
+   * @returns ObjectLifecyclePreview Object expiration and multipart abort eligibility and preview completeness
+   * @returns Problem Invalid draft, denied access, unavailable provider metadata or unsettled versioning
+   * @throws ApiError
+   */
+  public static previewObjectBucketLifecycle({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * Slug of the application whose bucket rules are being previewed.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket used to evaluate the draft rules.
+     */
+    bucket: string,
+    requestBody: ObjectBucketLifecycleRequest,
+  }): CancelablePromise<ObjectLifecyclePreview | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/preview',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List recent lifecycle scans and cleanup outcomes
+   * Requires storage manage scope and the bucket write grant. Returns retained history newest first without contacting the storage provider. Discovery progress, object deletion outcomes, and verified multipart aborts update independently. Available while ingress is disabled.
+   * @returns ObjectLifecycleScanList Lifecycle scan history
+   * @returns Problem History access denied or invalid pagination
+   * @throws ApiError
+   */
+  public static listObjectLifecycleScans({
+    slug,
+    bucket,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * App requesting lifecycle discovery.
+     */
+    slug: string,
+    /**
+     * Bucket requesting due lifecycle discovery.
+     */
+    bucket: string,
+    /**
+     * Maximum number of scan summaries in a page.
+     */
+    limit?: number,
+    /**
+     * Use next_cursor from this bucket's previous page.
+     */
+    cursor?: string,
+  }): CancelablePromise<ObjectLifecycleScanList | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      query: {
+        'limit': limit,
+        'cursor': cursor,
+      },
+    });
+  }
+  /**
    * Start or resume due lifecycle discovery
    * Requires storage manage scope and the bucket write grant. Creates a due scan or returns existing active discovery. Requires ingress enabled and an enabled policy; the hourly scan interval still applies. Conflict means the next scan is not due. Completed discovery does not prove that admitted deletions or aborts have finished.
    * @returns Problem Discovery disabled, active policy missing or next scan not due
@@ -1961,6 +2254,67 @@ export class StorageService {
         'slug': slug,
         'bucket': bucket,
         'scan': scan,
+      },
+    });
+  }
+  /**
+   * List recorded object and version deletions for a lifecycle scan
+   * Requires storage manage scope and both bucket read and write grants. Returns retained receipts in object key and receipt ID order without contacting the storage provider. Available while ingress is disabled.
+   * @returns ObjectLifecycleDeletionList Recorded lifecycle deletion receipts
+   * @returns Problem Scan access denied, scan not found, or invalid pagination or filters
+   * @throws ApiError
+   */
+  public static listObjectLifecycleDeletions({
+    slug,
+    bucket,
+    scan,
+    prefix,
+    outcome,
+    limit = 10,
+    cursor,
+  }: {
+    /**
+     * Slug of the application that owns the recorded lifecycle scan.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket whose deletion receipts are requested.
+     */
+    bucket: string,
+    /**
+     * Identifier of the scan that recorded the deletion receipts.
+     */
+    scan: string,
+    /**
+     * Literal key prefix of at most 1024 UTF-8 bytes.
+     */
+    prefix?: string,
+    /**
+     * Return only deletion receipts in the specified state.
+     */
+    outcome?: 'pending' | 'deferred' | 'completed' | 'failed',
+    /**
+     * Maximum number of deletion receipts in a page.
+     */
+    limit?: number,
+    /**
+     * Use next_cursor from the previous page with the same scan and filters.
+     */
+    cursor?: string,
+  }): CancelablePromise<ObjectLifecycleDeletionList | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/lifecycle/scans/{scan}/deletions',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+        'scan': scan,
+      },
+      query: {
+        'prefix': prefix,
+        'outcome': outcome,
+        'limit': limit,
+        'cursor': cursor,
       },
     });
   }
@@ -2148,11 +2502,213 @@ export class StorageService {
     });
   }
   /**
+   * Read checksum metadata for a sync plan
+   * Fetches the SHA-256 or multipart checksum layout for an exact current ETag or an owned immutable version. Supply exactly one of If-Match and version_id. Requires the bucket read grant. Each provider metadata request is metered.
+   * @returns ObjectSyncChecksum Checksum metadata for the selected revision
+   * @returns Problem Access denied, revision changed, or checksum unavailable
+   * @throws ApiError
+   */
+  public static getBucketObjectSyncChecksum({
+    slug,
+    bucket,
+    key,
+    ifMatch,
+    versionId,
+  }: {
+    /**
+     * App authorizing the object read.
+     */
+    slug: string,
+    /**
+     * Bucket containing the object.
+     */
+    bucket: string,
+    /**
+     * Exact object key.
+     */
+    key: string,
+    /**
+     * Strong quoted ETag from the current object listing.
+     */
+    ifMatch?: string,
+    /**
+     * Owned immutable version ID from the version listing.
+     */
+    versionId?: string,
+  }): CancelablePromise<ObjectSyncChecksum | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/buckets/{bucket}/objects/checksum',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      headers: {
+        'If-Match': ifMatch,
+      },
+      query: {
+        'key': key,
+        'version_id': versionId,
+      },
+    });
+  }
+  /**
+   * Read object metadata for restore preflight
+   * Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+   * @returns ObjectSyncHeadBatch Ordered revision metadata and per-object outcomes
+   * @returns Problem The batch was invalid, unavailable, or denied
+   * @throws ApiError
+   */
+  public static batchBucketObjectSyncHead({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the restore metadata checks.
+     */
+    slug: string,
+    /**
+     * Bucket containing the objects.
+     */
+    bucket: string,
+    requestBody: ObjectSyncHeadBatchRequest,
+  }): CancelablePromise<ObjectSyncHeadBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/objects/sync-head',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Plan a verified parallel multipart download
+   * Requires storage:read or admin and a matching bucket grant. Fetches
+   * the verified layout for the current object or an immutable version.
+   * Use the part proofs with the batch signing endpoint or with individual
+   * authenticated signed-url requests. The response grants no direct access
+   * to object bytes. Part proofs expire after ten minutes.
+   *
+   * @returns ObjectDownloadPlan Verified multipart download plan
+   * @returns Problem Invalid request, access denied, selected revision unavailable, or backend unsupported
+   * @throws ApiError
+   */
+  public static planBucketObjectDownload({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the verified download plan.
+     */
+    slug: string,
+    /**
+     * Identifier of the bucket containing the object.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPlanRequest,
+  }): CancelablePromise<ObjectDownloadPlan | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Sign a batch of verified download parts
+   * Requires storage:read or admin and a matching bucket grant. Provide
+   * the plan's ETag for the current object or its public immutable version
+   * ID. All proofs must match the selected revision and their part numbers.
+   * Each URL admits one stream. If fewer slots are available than parts
+   * requested, the response contains the issued prefix in request order.
+   * After downloading those parts, request the unissued parts.
+   * If the plan advertises batch recovery, reuse the same private
+   * recovery token and request body after a lost response. Recovery
+   * returns the original unclaimed URLs within their original lifetime.
+   *
+   * @returns ObjectDownloadPartBatch Single-use URLs for a nonempty prefix of the requested parts
+   * @returns Problem Invalid request or proof, access denied, no URL slots, selected revision unavailable, or backend unsupported
+   * @throws ApiError
+   */
+  public static signPlannedBucketObjectParts({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing the batch of part URLs.
+     */
+    slug: string,
+    /**
+     * Bucket identified by the part proofs.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPartBatchRequest,
+  }): CancelablePromise<ObjectDownloadPartBatch | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan/parts',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Release unused download URLs from a batch
+   * Requires the authenticated caller and bucket used to sign the batch.
+   * Releases unclaimed URLs identified by the private recovery token.
+   * Claimed streams can finish. A release also prevents a pending signing
+   * request for the token from reserving grants. Repeating the call returns
+   * zero newly released grants.
+   *
+   * @returns ObjectDownloadPartBatchRelease Number of unused grants released by this call
+   * @returns Problem Invalid request, access denied, or bucket unavailable
+   * @throws ApiError
+   */
+  public static releasePlannedBucketObjectParts({
+    slug,
+    bucket,
+    requestBody,
+  }: {
+    /**
+     * App authorizing release of the batch grants.
+     */
+    slug: string,
+    /**
+     * Bucket used for the original signing attempt.
+     */
+    bucket: string,
+    requestBody: ObjectDownloadPartBatchReleaseRequest,
+  }): CancelablePromise<ObjectDownloadPartBatchRelease | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/buckets/{bucket}/download-plan/parts/release',
+      path: {
+        'slug': slug,
+        'bucket': bucket,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
    * Issue a short-lived direct upload or download URL
    * GET requires storage:read or admin; PUT requires storage:write or admin.
    * Non-admin keys also require a matching per-bucket grant.
    * PUT must declare size_bytes, enforced by signed length (or an empty-body
-   * digest for zero bytes). These reusable bearer URLs expire within 15
+   * digest for zero bytes). These bearer URLs expire within 15
    * minutes and are not retained by the API idempotency cache. Send only
    * returned headers to the URL, never Gregale credentials. In browsers,
    * Content-Length is set by fetch from the File body, not manually.
@@ -2165,6 +2721,7 @@ export class StorageService {
     slug,
     bucket,
     requestBody,
+    xGregaleDownloadPartProof,
   }: {
     /**
      * App authorizing the requested object capability.
@@ -2175,6 +2732,10 @@ export class StorageService {
      */
     bucket: string,
     requestBody: ObjectSignRequest,
+    /**
+     * Verified plan proof for a single-use URL bound to an exact part and revision.
+     */
+    xGregaleDownloadPartProof?: string,
   }): CancelablePromise<ObjectSignedRequest | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
@@ -2182,6 +2743,9 @@ export class StorageService {
       path: {
         'slug': slug,
         'bucket': bucket,
+      },
+      headers: {
+        'X-Gregale-Download-Part-Proof': xGregaleDownloadPartProof,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -2234,9 +2798,10 @@ export class StorageService {
    * Start or recover a resumable multipart upload
    * Requires storage:write or admin and a matching bucket grant. Gregale
    * reserves the complete declared size before creating billable provider
-   * parts. A retry with the same live bucket/key, size, and content type
-   * returns the existing session; conflicting parameters return 409. The
-   * provider upload ID remains private. Sessions expire after 24 hours.
+   * parts. A retry with the same live bucket/key, size, content type and
+   * optional resume fingerprint returns the existing session. A different
+   * or missing fingerprint on a bound upload returns 409. The provider
+   * upload ID remains private. Sessions expire after 24 hours.
    *
    * @returns ObjectMultipartUpload Existing compatible live session returned
    * @returns Problem Invalid request, stale accounting, capacity limit, access denial, or provider failure
@@ -2443,9 +3008,10 @@ export class StorageService {
    * Assemble all uploaded parts into the final object
    * Requires storage:write or admin and a matching bucket grant. Supply one
    * ETag for every part in ascending order. Completion intent is persisted
-   * before contacting the provider and recovered after crashes. An identical
-   * retry after completion returns the completed session without repeating
-   * the provider operation.
+   * before contacting the provider and recovered after crashes. The same
+   * destination condition supplied at initiation applies on every attempt.
+   * An identical retry returns the stored receipt or the same terminal
+   * failure without repeating the provider operation.
    *
    * @returns ObjectMultipartUpload Object completed; Cache-Control no-store
    * @returns Problem Invalid/missing parts, expired or conflicting session, access denial, or provider failure
@@ -2497,15 +3063,20 @@ export class StorageService {
     });
   }
   /**
-   * Trade a binding token for a one-hour S3 credential on a granted bucket.
+   * Trade a binding token for a 30-minute S3 credential on a granted bucket.
    * Called by guest-init's loopback credential endpoint, not by customer
-   * code. A live production instance presents its gregale:bindings
-   * workload token and names a bucket its app's gregale.yaml `uses:`
-   * grants (or omits the bucket when it holds exactly one bucket grant).
-   * The answer is the AWS container credential shape, limited to the
-   * grant's access and key prefix, and expires within the hour. Each
-   * instance holds at most 8 live credentials per bucket. Gated by the
-   * cross_app_bindings platform flag (off: 404).
+   * code. A live instance presents its gregale:bindings workload token,
+   * whose environment must match its deployment, and names a bucket. A
+   * keyless compute binding the app holds in that environment answers
+   * first (or the only one, when no bucket is named and the app has no
+   * `uses:` bucket grants); otherwise, for production instances only, a
+   * bucket its app's gregale.yaml `uses:` grants (or none named when it
+   * holds exactly one bucket grant). The answer is the AWS container
+   * credential shape, limited to the binding's or grant's access and key
+   * prefix, and expires within 30 minutes. Each instance holds at most 8
+   * live credentials per bucket. Keyless bindings are gated by the
+   * object-storage-keyless-bindings capability and `uses:` grants by the
+   * cross_app_bindings platform flag (neither: 404).
    *
    * @returns ObjectWorkloadCredentialResponse The credential.
    * @throws ApiError
@@ -2528,7 +3099,9 @@ export class StorageService {
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
-        \`profile_investigation_limit\`.
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `Generic 503 envelope. Used by the API capacity gate (e.g.
         host age recipient not loaded → registry credential PUT
@@ -3045,6 +3618,82 @@ export class StorageService {
     });
   }
   /**
+   * Switch an organization application bucket binding to keyless credentials
+   * Owners and admins can switch application bindings. Requires the corresponding storage scope and current organization membership. Replaces the binding's two key variables with PREFIX_CREDENTIALS_URI and delivers them with a rolling runtime refresh; the previous key keeps working until old instances drain. Preview.
+   * @returns ObjectStorageComputeBinding Organization binding switched to keyless; Cache-Control no-store
+   * @returns Problem Organization binding unavailable, keyless bindings not released, or access denied
+   * @throws ApiError
+   */
+  public static convertOrgObjectStorageComputeBindingToKeyless({
+    organization,
+    slug,
+    bucket,
+    binding,
+  }: {
+    /**
+     * Organization owning the application whose binding becomes keyless.
+     */
+    organization: string,
+    /**
+     * Organization app whose binding stops carrying a stored key.
+     */
+    slug: string,
+    /**
+     * Organization bucket the keyless binding grants.
+     */
+    bucket: string,
+    /**
+     * Organization app binding to switch to workload-identity credentials.
+     */
+    binding: string,
+  }): CancelablePromise<ObjectStorageComputeBinding | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/compute-bindings/{binding}/keyless',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'bucket': bucket,
+        'binding': binding,
+      },
+    });
+  }
+  /**
+   * Read the upload capacity of an organization bucket
+   * Reads the admission ledger for an organization bucket. Requires storage write authority and a matching bucket write grant. The check leaves reservations and transfer authorizations unchanged. Capacity reflects live reservations and is omitted when accounting is stale.
+   * @returns ObjectBucketUploadCapacity Organization bucket capacity snapshot with Cache-Control no-store
+   * @returns Problem Organization bucket unavailable or caller lacks access
+   * @throws ApiError
+   */
+  public static getOrgObjectBucketUploadCapacity({
+    organization,
+    slug,
+    bucket,
+  }: {
+    /**
+     * Organization that owns the application and its storage catalog.
+     */
+    organization: string,
+    /**
+     * Slug of the organization application that owns the bucket.
+     */
+    slug: string,
+    /**
+     * Identifier of the organization bucket whose upload capacity is requested.
+     */
+    bucket: string,
+  }): CancelablePromise<ObjectBucketUploadCapacity | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/apps/{slug}/buckets/{bucket}/upload-capacity',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'bucket': bucket,
+      },
+    });
+  }
+  /**
    * List objects in an organization bucket
    * Owners, admins, developers and viewers can inspect bucket metadata. Requires the corresponding storage scope and current organization membership. Mutations require organization billing adoption. Requires storage:read or admin. Non-admin keys also require a read or read_write grant on this bucket.
    * @returns any List objects in an organization bucket. One page, not a bucket-wide usage or billing total
@@ -3088,6 +3737,7 @@ export class StorageService {
       key: string;
       size_bytes: number;
       last_modified: string;
+      etag?: string;
     }>;
     next_cursor?: string;
   } | Problem> {

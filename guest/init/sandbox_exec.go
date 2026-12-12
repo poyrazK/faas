@@ -49,6 +49,15 @@ func (s *sandboxServer) setSessionEnv(env map[string]string) sandboxproto.Sessio
 	return sandboxproto.SessionEnvResult{Names: names}
 }
 
+// sessionState counts the session's environment variables, which a
+// checkpoint's capture would hand every session restored from it
+// (ADR-20261209094558 §1.2).
+func (s *sandboxServer) sessionState() sandboxproto.SessionStateResult {
+	s.envMu.Lock()
+	defer s.envMu.Unlock()
+	return sandboxproto.SessionStateResult{EnvCount: len(s.env)}
+}
+
 // forked records that this session is a fork of source and signals the
 // commands that asked to reseed (ADR-20261122132055 §3).
 func (s *sandboxServer) forked(source string) sandboxproto.ForkedResult {
@@ -60,18 +69,20 @@ func (s *sandboxServer) forked(source string) sandboxproto.ForkedResult {
 	return sandboxproto.ForkedResult{Signaled: n}
 }
 
-// commandEnv is the session's environment under a command's own variables;
-// a fork's marker goes over both.
+// commandEnv is the platform environment (egress_trust) under the
+// session's, under a command's own variables; a fork's marker goes over
+// all.
 func (s *sandboxServer) commandEnv(requested map[string]string) map[string]string {
 	s.envMu.Lock()
 	defer s.envMu.Unlock()
-	if len(s.env) == 0 && s.forkedFrom == "" {
+	if len(s.env) == 0 && len(s.platformEnv) == 0 && s.forkedFrom == "" {
 		return requested
 	}
-	out := maps.Clone(s.env)
+	out := maps.Clone(s.platformEnv)
 	if out == nil {
 		out = map[string]string{}
 	}
+	maps.Copy(out, s.env)
 	maps.Copy(out, requested)
 	if s.forkedFrom != "" {
 		out[sandboxproto.ForkedFromEnv] = s.forkedFrom

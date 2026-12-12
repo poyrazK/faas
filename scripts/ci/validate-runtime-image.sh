@@ -40,6 +40,19 @@ case "${runtime_image}" in
     # guest-init starts on the first code call.
     required=(etc/passwd usr/local/bin/python3 opt/gregale/code-interpreter/driver.py workspace)
     ;;
+  sandbox-ubuntu)
+    # ADR-20261128180407: glibc, the toolchain agents reach for, app's sudo
+    # rule and the workspace.
+    required=(etc/passwd etc/sudoers.d/app usr/bin/sudo usr/local/bin/node usr/bin/python3 usr/bin/git usr/bin/rg
+      usr/bin/gcc home/app workspace)
+    ;;
+  sandbox-desktop)
+    # ADR-20261124075005 §3: the desktop, its VNC and noVNC servers, the
+    # input and screenshot tools, and the one command that drives them.
+    required=(etc/passwd usr/bin/python3 usr/local/bin/gregale-desktop usr/bin/Xvfb usr/bin/xfwm4 usr/bin/xfce4-panel usr/bin/xfdesktop usr/bin/dbus-run-session
+      usr/bin/x11vnc usr/bin/websockify usr/share/novnc/vnc.html usr/share/novnc/index.html usr/bin/xdotool
+      usr/bin/wmctrl usr/bin/chromium workspace)
+    ;;
   agent-base)
     # ADR-20261027090010 §2: the preset harnesses, their catalog, and the tools agents
     # expect in a checkout.
@@ -174,6 +187,38 @@ import importlib.util
 assert importlib.util.find_spec("pip") is None, "pip is left in the image"
 '
 fi
+if [[ "${runtime_image}" == sandbox-ubuntu ]]; then
+  # As the session user with no network (ADR-20261128180407): uid 1000 is app
+  # with home /home/app, sudo needs no password, the workspace is writable,
+  # and pip may install (the PEP 668 marker is gone).
+  docker run --rm --platform "${expected_platform}" --network none --user 1000:1000 \
+    --entrypoint /bin/bash "${image_ref}" -euc '
+test "$(id -un)" = app
+test "$(getent passwd app | cut -d: -f6)" = /home/app
+test "$(sudo -n id -u)" = 0
+touch /workspace/.validate && rm /workspace/.validate
+if ls /usr/lib/python3*/EXTERNALLY-MANAGED >/dev/null 2>&1; then echo "the PEP 668 marker is present" >&2; exit 1; fi
+python3 -c "import platform; assert platform.libc_ver()[0] == \"glibc\""
+node --version >/dev/null && npm --version >/dev/null
+'
+fi
+if [[ "${runtime_image}" == sandbox-desktop ]]; then
+  # gregale-desktop's argument checks, inside the image's own Python, then
+  # the real desktop as the tenant uid with no network: ready, a screenshot,
+  # input, an app window and both noVNC ports.
+  docker run --rm --platform "${expected_platform}" --network none --read-only --user 1000:1000 \
+    --tmpfs /scratch:mode=1777 -e TMPDIR=/scratch \
+    -v "${PWD}/images/sandbox-desktop:/tmp/desktop-src:ro" -w /tmp/desktop-src \
+    --entrypoint /usr/bin/python3 "${image_ref}" -m unittest -v gregale_desktop_test
+  bash images/sandbox-desktop/smoke.sh "${image_ref}" "${expected_platform}"
+  # Nothing setuid: the microVM is the sandbox (ADR-20261124075005 §3).
+  setuid=$(docker run --rm --platform "${expected_platform}" --network none --entrypoint /usr/bin/find "${image_ref}" \
+    / -xdev -perm /6000 -type f)
+  if [[ -n "${setuid}" ]]; then
+    echo "::error::${image_ref} has setuid or setgid files: ${setuid}" >&2
+    exit 1
+  fi
+fi
 if [[ "${runtime_image}" == agent-base ]]; then
   # The image must carry this checkout's preset catalog, and every preset must
   # start as the tenant uid with no network and a read-only rootfs, reporting
@@ -184,9 +229,72 @@ if [[ "${runtime_image}" == agent-base ]]; then
     echo "::error::${image_ref} carries a different agent preset catalog than pkg/agentpresets/presets.json" >&2
     exit 1
   fi
+  expected_git_lfs=$(sed -n 's/^ARG GIT_LFS_VERSION=//p' images/agent-base.Dockerfile)
+  # Check the shared sandbox tools in the same unprivileged container.
   docker run --rm --platform "${expected_platform}" --network none --read-only --tmpfs /tmp \
-    --user 1000:1000 -e HOME=/tmp --entrypoint /usr/bin/python3 "${image_ref}" -I -c '
-import json, subprocess
+    --user 1000:1000 -e HOME=/tmp -e "EXPECTED_GIT_LFS_VERSION=$expected_git_lfs" \
+    --entrypoint /usr/bin/python3 "${image_ref}" -I -c '
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import zipfile
+
+tools = (
+    "curl", "gcc", "g++", "make", "ld", "pip", "jq", "ssh", "scp", "openssl", "patch",
+    "file", "zip", "unzip", "xz", "zstd", "sqlite3", "dig", "git-lfs",
+)
+missing = [tool for tool in tools if shutil.which(tool) is None]
+assert not missing, ("missing sandbox tools", missing)
+git_lfs_version = subprocess.check_output(["git", "lfs", "version"], text=True, timeout=60).split()[0]
+assert git_lfs_version == "git-lfs/" + os.environ["EXPECTED_GIT_LFS_VERSION"], git_lfs_version
+git_lfs_filter = subprocess.check_output(
+    ["git", "config", "--system", "--get", "filter.lfs.process"], text=True, timeout=60
+)
+assert git_lfs_filter.strip() == "git-lfs filter-process", git_lfs_filter
+subprocess.run(["pip", "--version"], check=True, timeout=60)
+with tempfile.TemporaryDirectory() as tmp:
+    workspace = pathlib.Path(tmp)
+    venv = workspace / "venv"
+    subprocess.run([sys.executable, "-m", "venv", venv], check=True, timeout=60)
+
+    dist = "gregale_pip_smoke-0.1.dist-info"
+    wheel = workspace / "gregale_pip_smoke-0.1-py3-none-any.whl"
+    contents = {
+        "gregale_pip_smoke.py": b"VALUE = 42\n",
+        f"{dist}/METADATA": b"Metadata-Version: 2.1\nName: gregale-pip-smoke\nVersion: 0.1\n",
+        f"{dist}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    records = []
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, data in contents.items():
+            archive.writestr(name, data)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            records.append(f"{name},sha256={digest},{len(data)}\n")
+        archive.writestr(f"{dist}/RECORD", "".join(records) + f"{dist}/RECORD,,\n")
+    python = venv / "bin/python"
+    subprocess.run(
+        [python, "-m", "pip", "install", "--no-index", "--no-deps", wheel],
+        check=True, timeout=60,
+    )
+    subprocess.run(
+        [python, "-I", "-c", "import gregale_pip_smoke; assert gregale_pip_smoke.VALUE == 42"],
+        check=True, timeout=60,
+    )
+    subprocess.run(
+        ["gcc", "-I", sysconfig.get_path("include"), "-x", "c", "-", "-o", workspace / "check"],
+        input="#include <Python.h>\nint main(void) { return 0; }\n",
+        text=True,
+        check=True,
+        timeout=60,
+    )
+
 catalog = json.load(open("/usr/share/faas/agent-presets.json"))
 for preset in catalog["presets"]:
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", **preset.get("env", {})}

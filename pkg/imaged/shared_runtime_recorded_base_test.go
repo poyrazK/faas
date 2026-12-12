@@ -228,7 +228,7 @@ func TestLocalOCIAppLayerSplitsAtRecordedBase(t *testing.T) {
 	f := newRecordedBaseFixture(t)
 	builder := &layerNamesBuilder{fakeBuilder: &fakeBuilder{}, t: t}
 	h := &Handler{store: f.store, oci: f.puller, builder: builder}
-	if _, err := h.localOCIAppLayer(t.Context(), f.app, f.builtFrom(t, f.oldRef), f.acct, nil, RuntimeNode24, npmStartManifest(), rootfs.BuildInput{}); err != nil {
+	if _, err := h.localOCIAppLayer(t.Context(), f.app, f.builtFrom(t, f.oldRef), f.acct, nil, RuntimeNode24, nil, npmStartManifest(), rootfs.BuildInput{}); err != nil {
 		t.Fatalf("app layer across a runner-base change: %v", err)
 	}
 	outsideApp := slices.ContainsFunc(builder.names, func(n string) bool { return !strings.HasPrefix(n, "app/") })

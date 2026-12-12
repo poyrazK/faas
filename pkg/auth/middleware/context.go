@@ -120,6 +120,11 @@ func principalFrom(r *http.Request) (principal, bool) {
 // Unexported — only RequireSession stamps; only principalFrom +
 // AccountFromContext read.
 func withPrincipal(ctx context.Context, p principal) context.Context {
+	if p.Key != nil {
+		// An organization-owned key acts with its own role in the store's
+		// membership and access checks (ADR-20261129100000).
+		ctx = state.WithOrgKeyPrincipal(ctx, *p.Key)
+	}
 	return context.WithValue(ctx, principalCtxKey, p)
 }
 
@@ -204,6 +209,14 @@ func WithPrincipal(ctx context.Context, acct state.Account, key *state.APIKey, m
 // principalCtxKey (which is iota-typed) so a future insert in that
 // const block doesn't silently collide.
 type sessionCtxKey struct{}
+
+type sessionExpiryCtxKey struct{}
+
+// SessionExpiry reports when the authenticated browser credential expires.
+func SessionExpiry(ctx context.Context) time.Time {
+	expiry, _ := ctx.Value(sessionExpiryCtxKey{}).(time.Time)
+	return expiry
+}
 
 // withSession stamps the live state.Session onto the request
 // context. /v1/auth/sessions/{id} handlers read it back via

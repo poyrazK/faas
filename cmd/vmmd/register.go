@@ -216,6 +216,11 @@ func registerComputeNode(ctx context.Context, st state.Store, cfg ComputeNodeCon
 		// validates this value fail-closed before registration reaches here.
 		log.Warn("vmmd: overlay IP is not a persistable IPv4 address", "overlay_ip", overlayIP, "err", parseErr)
 	}
+	// vmmd's value wins on conflict, so an empty one clears the column
+	// and callers go back to forwarding through vmmd.
+	if forward := strings.TrimSpace(cfg.ForwardTargetURL); forward != "" {
+		row.ForwardTargetURL = &forward
+	}
 	if len(scheddTargets) > 0 && strings.TrimSpace(scheddTargets[0]) != "" {
 		scheddTarget := strings.TrimSpace(scheddTargets[0])
 		row.ScheddTargetURL = &scheddTarget

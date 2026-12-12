@@ -23,6 +23,19 @@ Every flag is listed under [`gregale edge rule create`](cli#edge-rules-create).
 The API is `POST /v1/apps/{slug}/edge-rules`, `GET`, `PATCH` and `DELETE
 /v1/edge-rules/{id}`.
 
+## Guides
+
+- [Redirect URLs or a whole domain at the edge](edge-redirects.md)
+- [Rewrite paths or serve them from another app](edge-rewrites.md)
+- [Add CORS headers to an API without changing code](edge-cors.md)
+- [Require a valid JWT before requests reach your API](edge-jwt.md)
+- [Allow or block IP addresses](edge-ip-rules.md)
+- [Block or allow countries](edge-geo-blocking.md)
+- [Rate limit an API without changing code](edge-rate-limits.md)
+- [Validate request bodies with JSON Schema at the edge](edge-request-validation.md)
+- [Show a maintenance response for part of an app](edge-maintenance.md)
+- [Test edge rules safely and roll them back](edge-rule-testing.md)
+
 ## Matching
 
 A rule applies to a request when every selector it sets matches.
@@ -124,7 +137,10 @@ compare it case-insensitively. `/public/../admin/x`, `//admin/x` and
 `/ADMIN/x` are all covered by a rule on `/admin/*`, because many frameworks
 serve them as `/admin/x`. They also match the path with each segment's `;`
 parameters removed, so `/admin;jsessionid=1/x` is covered too, as Java servlet
-containers and Spring serve it as `/admin/x`. For the same reason, such a rule
+containers and Spring serve it as `/admin/x`. They also match the path with a
+raw `#` and everything after it cut, and each segment's trailing NUL, spaces
+and dots dropped, so `/admin%00`, `/admin%20`, `/admin.` and `/admin#x` are
+covered by a rule on `/admin`. For the same reason, such a rule
 that lists `GET` in `match_methods` also covers `HEAD`, which servers answer
 with the `GET` handler, and one that lists `DELETE`, `PUT` or `PATCH` also
 covers a request that asks the app to run it as that method through an

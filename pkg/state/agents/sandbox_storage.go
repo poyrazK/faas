@@ -21,17 +21,58 @@ type SandboxStorageHour struct {
 	PausedSessions int
 	CaptureBytes   int64
 	VolumeBytes    int64
+	// BrowserProfileBytes: the account's saved browser profiles
+	// (ADR-20261128180713 §2).
+	BrowserProfileBytes int64
+	// BrowserRecordingBytes: the account's stored browser recording
+	// segments (ADR-20261201081510 §4).
+	BrowserRecordingBytes int64
 }
 
 // RecordSandboxStorageHour records this UTC hour's stored bytes of every
-// account with paused sessions, unless an earlier sweep of the hour did. It
+// account with paused sessions or saved browser profiles, unless an earlier sweep of the hour did. It
 // returns the accounts recorded.
-func (s *Store) RecordSandboxStorageHour(ctx context.Context) (int, error) {
-	n, err := s.q.RecordSandboxStorageHour(ctx, s.pool)
+//
+// dedupVolumeBytes, by account, replaces an account's summed volume bytes
+// with its distinct chunks' (ADR-20261209094558 §1.6, §2.6).
+func (s *Store) RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes map[string]int64) (int, error) {
+	ids := make([]string, 0, len(dedupVolumeBytes))
+	bytes := make([]int64, 0, len(dedupVolumeBytes))
+	for id, b := range dedupVolumeBytes {
+		if isUUID(id) {
+			ids, bytes = append(ids, id), append(bytes, b)
+		}
+	}
+	n, err := s.q.RecordSandboxStorageHour(ctx, s.pool, sqlc.RecordSandboxStorageHourParams{DedupAccountIds: ids,
+		DedupVolumeBytes: bytes})
 	if err != nil {
 		return 0, fmt.Errorf("record sandbox storage hour: %w", err)
 	}
 	return int(n), nil
+}
+
+// SandboxVolumeManifestRef is a volume manifest the storage hour meters:
+// volbackup.ManifestKey(AccountID, OwnerID, ManifestID).
+type SandboxVolumeManifestRef struct {
+	AccountID  string
+	OwnerID    string
+	ManifestID string
+	DataChunks int
+}
+
+// MeteredSandboxVolumeManifests lists the volume manifests the storage
+// hour meters.
+func (s *Store) MeteredSandboxVolumeManifests(ctx context.Context) ([]SandboxVolumeManifestRef, error) {
+	rows, err := s.q.MeteredSandboxVolumeManifests(ctx, s.pool)
+	if err != nil {
+		return nil, fmt.Errorf("list metered sandbox volume manifests: %w", err)
+	}
+	out := make([]SandboxVolumeManifestRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SandboxVolumeManifestRef{AccountID: r.AccountID, OwnerID: r.OwnerID, ManifestID: r.ManifestID,
+			DataChunks: int(r.DataChunks)})
+	}
+	return out, nil
 }
 
 // SandboxStorageHours lists the account's metered hours in [from, to),
@@ -45,7 +86,8 @@ func (s *Store) SandboxStorageHours(ctx context.Context, accountID string, from,
 	out := make([]SandboxStorageHour, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxStorageHour{Hour: r.Hour.Time.UTC(), PausedSessions: int(r.PausedSessions),
-			CaptureBytes: r.CaptureBytes, VolumeBytes: r.VolumeBytes})
+			CaptureBytes: r.CaptureBytes, VolumeBytes: r.VolumeBytes, BrowserProfileBytes: r.BrowserProfileBytes,
+			BrowserRecordingBytes: r.BrowserRecordingBytes})
 	}
 	return out, nil
 }

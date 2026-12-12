@@ -26,9 +26,23 @@ import (
 //   - leave the session idle until it freezes, then thaw it with a command;
 //   - persist the workspace and start a second session from it;
 //   - expose a guest port and reach it only with its preview token;
+//   - download and upload a workspace file through file links that carry
+//     no other credential;
+//   - forward a local port to the session with the CLI, and reach a guest
+//     port through a public TCP port (skipped where those are off);
 //   - pause a persistent session, resume it with its memory and workspace
 //     kept, and fork it (ADR-20261122132055; skipped where persistent
 //     sessions are off);
+//   - resume a paused session by calling it with its old token, while its
+//     public TCP port refuses connections until then;
+//   - run Docker in a session: pull and run an image, reach a container's
+//     published port through a preview URL, and keep pulled images across a
+//     persistent session's pause and resume (ADR-20261207161113; skipped
+//     where Docker is off);
+//   - checkpoint a running session and start two sessions from it with its
+//     memory and disk; share a named volume from one writer with readers,
+//     copy it from a version and fork a reader (ADR-20261209094558;
+//     skipped where checkpoints or named volumes are off);
 //   - close the session and see its data-plane token stop working.
 //
 // It skips when sandbox sessions are not released to the account or are
@@ -49,6 +63,10 @@ type sandboxJourney struct {
 	id    string
 	token string // the session's data-plane token
 	label string
+	// top is the journey's top-level test. A key or session one story step
+	// creates and later steps use must be cleaned up when top ends, not when
+	// the creating step's subtest does.
+	top *testing.T
 }
 
 // sandboxView is GET /v1/sandboxes/{id}.
@@ -76,7 +94,7 @@ type sandboxExec struct {
 func TestSandboxes(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
-	j := &sandboxJourney{tg: tg, label: tg.slug("sbx")}
+	j := &sandboxJourney{tg: tg, label: tg.slug("sbx"), top: t}
 	s := newStory(t)
 	if !s.step("create_session", j.create) {
 		return
@@ -91,18 +109,37 @@ func TestSandboxes(t *testing.T) {
 	s.check("idle_freeze_and_thaw", j.freezeAndThaw)
 	s.check("persist_and_restore_workspace", j.persistAndRestore)
 	s.check("private_preview_port", j.previewPort)
-	s.check("persistent_pause_resume_fork", j.persistent)
+	s.check("file_links", j.fileLinks)
+	s.check("cli_port_forward", j.portForward)
+	s.check("public_tcp_port", j.publicTCP)
+	// These run on their own sessions for ~10 minutes; the main session is
+	// kept from idling out (SandboxIdleExpirySec) until close_session.
+	s.check("persistent_pause_resume_fork", j.keepingMainAlive(j.persistent))
+	s.check("implicit_resume", j.keepingMainAlive(j.implicitResume))
+	s.check("desktop_actions_and_live_view", j.keepingMainAlive(j.desktop))
+	s.check("docker_run_and_port", j.keepingMainAlive(j.docker))
+	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
+	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
+	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
+	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
 	s.step("close_session", j.close)
 }
 
 // create opens the journey's session, or skips where sessions are not
 // offered. The session is closed when the test ends, whatever happened.
 func (j *sandboxJourney) create(t *testing.T) {
-	j.key = j.tg.scopedKey(t, "sandbox", "deploy:write")
-	j.id = j.createSession(t, map[string]any{})
+	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write")
+	j.id = j.createSessionOwned(t, j.cleanupOwner(t), map[string]any{})
 }
 
+// createSession opens a session that is closed when t ends.
 func (j *sandboxJourney) createSession(t *testing.T, extra map[string]any) string {
+	t.Helper()
+	return j.createSessionOwned(t, t, extra)
+}
+
+// createSessionOwned opens a session that is closed when owner ends.
+func (j *sandboxJourney) createSessionOwned(t, owner *testing.T, extra map[string]any) string {
 	t.Helper()
 	body := map[string]any{"preset": "codex", "labels": map[string]string{"e2ej": j.label}}
 	for k, v := range extra {
@@ -121,8 +158,18 @@ func (j *sandboxJourney) createSession(t *testing.T, extra map[string]any) strin
 		t.Fatalf("create sandbox answered no id: %s", tail(string(res.body), 500))
 	}
 	id := v.ID
-	t.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, j.key) })
+	key := j.key
+	owner.Cleanup(func() { j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+id, nil, key) })
 	return id
+}
+
+// cleanupOwner is the test whose end cleans up what t creates: the
+// journey's top-level test when set, so later story steps can still use it.
+func (j *sandboxJourney) cleanupOwner(t *testing.T) *testing.T {
+	if j.top != nil {
+		return j.top
+	}
+	return t
 }
 
 // skipUnavailable skips on the answers that mean sessions are not offered
@@ -446,7 +493,21 @@ func (j *sandboxJourney) previewPort(t *testing.T) {
 		t.Fatalf("start a server in the guest: %s", j.tg.redact(res.String()))
 	}
 	j.mustRun(t, "", `for i in $(seq 50); do node -e 'require("net").connect(8080).on("connect",()=>process.exit(0)).on("error",()=>process.exit(1))' && exit 0; sleep 0.2; done; exit 1`)
-	port := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+j.id+"/ports", map[string]any{"port": 8080, "visibility": "private"}, j.key)
+	get := j.exposePreview(t, j.id, 8080)
+	if status, body := get(true); status != http.StatusOK || body != "preview-ok" {
+		t.Errorf("preview with its token = %d %q, want 200 preview-ok", status, tail(body, 200))
+	}
+	if status, _ := get(false); status != http.StatusNotFound {
+		t.Errorf("preview without a token = %d, want 404", status)
+	}
+}
+
+// exposePreview exposes a guest port privately and returns a GET of its
+// preview URL, with or without the preview token. It skips where preview
+// URLs are off.
+func (j *sandboxJourney) exposePreview(t *testing.T, id string, guestPort int) func(withToken bool) (int, string) {
+	t.Helper()
+	port := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/ports", map[string]any{"port": guestPort, "visibility": "private"}, j.key)
 	if port.err == nil && problemCode(port.body) == "sandbox_previews_off" {
 		t.Skip("preview URLs are off on this installation (FAAS_SANDBOX_PREVIEW_DOMAIN unset)")
 	}
@@ -461,10 +522,10 @@ func (j *sandboxJourney) previewPort(t *testing.T) {
 		t.Fatalf("expose port answered %s", tail(string(port.body), 300))
 	}
 	j.tg.addSensitive(pv.PreviewToken)
-	get := func(token string) (int, string) {
+	return func(withToken bool) (int, string) {
 		req, _ := http.NewRequest(http.MethodGet, pv.URL, nil)
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+		if withToken {
+			req.Header.Set("Authorization", "Bearer "+pv.PreviewToken)
 		}
 		resp, err := httpClient.Do(req)
 		if err != nil {
@@ -474,16 +535,22 @@ func (j *sandboxJourney) previewPort(t *testing.T) {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		return resp.StatusCode, string(b)
 	}
-	if status, body := get(pv.PreviewToken); status != http.StatusOK || body != "preview-ok" {
-		t.Errorf("preview with its token = %d %q, want 200 preview-ok", status, tail(body, 200))
-	}
-	if status, _ := get(""); status != http.StatusNotFound {
-		t.Errorf("preview without a token = %d, want 404", status)
-	}
 }
 
 // close: closing ends the session and its token stops working.
 func (j *sandboxJourney) close(t *testing.T) {
+	// A slow run can outlast the plan's SandboxMaxLifetimeSec (an hour on
+	// Hobby): a session that expired at its own expires_at ended as it
+	// should, and only its token is left to check.
+	if v := j.view(t, j.id); v.State == "expired" {
+		at, err := time.Parse(time.RFC3339, v.ExpireAt)
+		if err != nil || time.Now().Before(at) {
+			t.Fatalf("the main session expired before its expires_at %q", v.ExpireAt)
+		}
+		t.Logf("the main session reached its lifetime (expires_at %s) before close_session; checking its token only", v.ExpireAt)
+		j.tokenStopped(t)
+		return
+	}
 	res := j.tg.apiCall(http.MethodDelete, "/v1/sandboxes/"+j.id, nil, j.key)
 	if res.err != nil || res.status/100 != 2 {
 		t.Fatalf("close sandbox: %s", j.tg.redact(res.String()))
@@ -497,8 +564,13 @@ func (j *sandboxJourney) close(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
+	j.tokenStopped(t)
+}
+
+// tokenStopped checks an ended session's token no longer runs commands.
+func (j *sandboxJourney) tokenStopped(t *testing.T) {
 	after := j.data(http.MethodPost, j.id, j.token, "/exec", nil, map[string]any{"cmd": []string{"true"}})
 	if after.err == nil && after.status == http.StatusOK {
-		t.Errorf("a closed session's token still runs commands")
+		t.Errorf("an ended session's token still runs commands")
 	}
 }

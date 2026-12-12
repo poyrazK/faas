@@ -1,0 +1,7 @@
+# ADR-20261205140000: apid's registry-check leaf, which may only ask secretd
+# to resolve a project deploy's registry images with the credentials their
+# pulls would use. apid itself never contacts registries.
+[Service]
+LoadCredential=registry_check_key:/etc/faas/tls/secretd-registry-check/apid.key
+Environment=FAAS_APID_REGISTRY_CHECK_TLS_CERT_PATH=/etc/faas/tls/secretd-registry-check/apid.crt
+Environment=FAAS_APID_REGISTRY_CHECK_TLS_KEY_PATH=%d/registry_check_key

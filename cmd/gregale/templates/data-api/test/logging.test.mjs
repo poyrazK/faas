@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { createServer } from '../server.mjs'
 import { runtimeConfig } from '../config.mjs'
-import { runtimeFailure } from '../logging.mjs'
+import { EventEmitter } from 'node:events'
+import { runtimeFailure, traceRequest, markRequest } from '../logging.mjs'
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
@@ -145,4 +146,49 @@ test('startup failures name a stage and a value-free reason', t => {
   assert.equal(records[2].stage, undefined)
   assert.equal(records[2].reason, 'Error')
   assert.doesNotMatch(lines.join(''), /secret-sentinel|postgres:|forged/)
+})
+
+// Search, embedding and storage maintenance failures keep their code; a
+// provider's own text does not reach the log.
+test('search, embedding and storage maintenance failures keep their code in the request log', () => {
+  for (const [code, status, outcome] of [
+    ['data_api_query_too_long', 422, 'rejected'],
+    ['data_api_embeddings_unavailable', 503, 'unavailable'],
+    ['data_api_embeddings_unreachable', 503, 'unavailable'],
+    ['data_api_embeddings_unconfigured', 503, 'unavailable'],
+    ['data_api_embeddings_response_too_large', 502, 'rejected'],
+    ['embedding_dimensions_mismatch', 502, 'rejected'],
+    ['embedding_refused_429', 503, 'rejected'],
+    ['storage_maintenance_unavailable', 503, 'unavailable'],
+    ['provider_text_sentinel', 502, 'rejected'],
+  ]) {
+    const records = []
+    const res = Object.assign(new EventEmitter(), { setHeader () {}, statusCode: status, headersSent: true })
+    traceRequest({ method: 'GET', url: '/rest/v1/rpc/search_docs' }, res, record => records.push(record))
+    markRequest(res, code)
+    res.emit('finish')
+    assert.equal(records[0].code, code === 'provider_text_sentinel' ? null : code, code)
+    assert.equal(records[0].outcome, outcome, code)
+  }
+})
+
+test('catalog names that contain an environment value are written so log redaction cannot mask them', async () => {
+  const { logLine } = await import('../logging.mjs')
+  const values = ['api.notes', 'analytics', 'customer', 'https://issuer.example']
+  const cases = [
+    { operation: 'api.notes', hidden: 'api.notes' },
+    { operation: 'api.notes_archive', hidden: 'api.notes' },
+    { operation: 'myapi.notes', hidden: 'api.notes' },
+    { operation: 'analytics.orders', hidden: 'analytics' },
+    { operation: 'api.orders', query_shape: { projection: ['*', 'customer_id'], filters: [{ column: 'customer_id', operator: 'eq' }], order: [{ column: 'customer_name', ascending: true, nulls_first: false }] }, hidden: 'customer' },
+  ]
+  for (const { hidden, ...record } of cases) {
+    record.event = 'data_api_request'
+    const text = logLine(record, values)
+    assert.ok(!text.includes(hidden), text)
+    assert.deepEqual(JSON.parse(text), record)
+  }
+  const plain = { event: 'data_api_request', operation: 'api.orders', code: 'api.notes', query_shape: { projection: ['id'], filters: [], order: [] } }
+  assert.equal(logLine(plain, values), JSON.stringify(plain), 'names without a value, and fields other than catalog names, are left alone')
+  assert.equal(logLine({ operation: 'api.notes' }, []), '{"operation":"api.notes"}')
 })

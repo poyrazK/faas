@@ -52,8 +52,8 @@ func (m *MemStore) CreateAppTask(ctx context.Context, params CreateAppTaskParams
 				active++
 			}
 		}
-		if active >= resolved.MaxActiveTasks {
-			return AppTask{}, &AppTaskConcurrencyError{Limit: resolved.MaxActiveTasks, Active: active}
+		if err := admitCappedAppTask(&resolved, active); err != nil {
+			return AppTask{}, err
 		}
 	}
 	return m.createAppTaskLocked(resolved)
@@ -142,6 +142,10 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 		CreatedAt:            now,
 		UpdatedAt:            now,
 	}
+	if resolved.runLimit > 0 {
+		limit := resolved.runLimit
+		task.RunLimit = &limit
+	}
 	m.appTasks[task.ID] = task
 	if suiteRunID != "" {
 		if m.apiSandboxReleaseAdmissions == nil {
@@ -154,7 +158,7 @@ func (m *MemStore) createAppTaskLocked(resolved CreateAppTaskParams) (AppTask, e
 			m.appTaskAttach = make(map[string]AppTaskAttach)
 		}
 		m.appTaskAttach[task.ID] = AppTaskAttach{
-			TaskID: task.ID, TTY: resolved.Interactive.TTY,
+			TaskID: task.ID, TTY: resolved.Interactive.TTY, RedisReadOnly: resolved.Interactive.RedisReadOnly,
 			TokenSHA256: familyStoredCredential(credhash.FamilyAttach, credTagInteractiveAttach, resolved.Interactive.TokenSHA256), CreatedAt: now,
 		}
 	}
@@ -199,7 +203,7 @@ func (m *MemStore) AppTaskAttachTarget(_ context.Context, accountID, appID, task
 	if !ok || !taskOK || task.AccountID != accountID || task.AppID != appID {
 		return AppTaskAttachTarget{}, ErrNotFound
 	}
-	return AppTaskAttachTarget{TaskID: task.ID, TaskStatus: task.Status, TTY: record.TTY, NodeID: record.NodeID}, nil
+	return AppTaskAttachTarget{TaskID: task.ID, TaskStatus: task.Status, TTY: record.TTY, NodeID: record.NodeID, RedisReadOnly: record.RedisReadOnly}, nil
 }
 
 func (m *MemStore) ListAppTasksByExclusiveOperation(_ context.Context, accountID, operationID string) ([]AppTask, error) {
@@ -812,7 +816,8 @@ func (m *MemStore) ClaimNextAppTaskForNode(_ context.Context, owner, nodeID stri
 			m.syncAppTaskOccurrenceLocked(candidate, claimedAt)
 			continue
 		}
-		if !m.migrationTaskAllowedLocked(candidate) || !m.releaseTaskTurnLocked(candidate) {
+		if !m.migrationTaskAllowedLocked(candidate) || !m.releaseTaskTurnLocked(candidate) ||
+			!m.appTaskRunSlotFreeLocked(candidate) {
 			continue
 		}
 		priority := candidate.CreatedAt
@@ -851,7 +856,28 @@ func (m *MemStore) ClaimNextAppTaskForNode(_ context.Context, owner, nodeID stri
 	return cloneAppTask(*selected), nil
 }
 
-func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken string, startedAt time.Time) (AppTask, error) {
+// appTaskRunSlotFreeLocked reports whether a task admitted under a run
+// limit may start: fewer than RunLimit of its account's capped tasks are
+// restoring or running (ADR-230).
+func (m *MemStore) appTaskRunSlotFreeLocked(candidate AppTask) bool {
+	if candidate.RunLimit == nil {
+		return true
+	}
+	return m.appTaskRunningCappedLocked(candidate.AccountID) < *candidate.RunLimit
+}
+
+func (m *MemStore) appTaskRunningCappedLocked(accountID string) int {
+	running := 0
+	for _, task := range m.appTasks {
+		if task.AccountID == accountID && task.Kind == AppTaskKindManual && task.RunLimit != nil &&
+			(task.Status == AppTaskRestoring || task.Status == AppTaskRunning) {
+			running++
+		}
+	}
+	return running
+}
+
+func (m *MemStore) MarkAppTaskRunning(ctx context.Context, taskID, leaseToken string, startedAt time.Time) (AppTask, error) {
 	if taskID == "" || leaseToken == "" || startedAt.IsZero() {
 		return AppTask{}, ErrAppTaskInvalid
 	}
@@ -900,7 +926,19 @@ func (m *MemStore) MarkAppTaskRunning(_ context.Context, taskID, leaseToken stri
 	task.FailureCode = nil
 	task.FailureMessage = nil
 	task.UpdatedAt = startedAt
+	if task.Kind.ChangesSchema() && task.migrationPostgres == nil {
+		bindings := releaseTaskPostgresBindings(ctx)
+		task.migrationPostgres = &bindings
+	}
 	m.appTasks[task.ID] = task
+	if task.Kind == AppTaskKindRelease {
+		if bindings := releaseTaskPostgresBindings(ctx); bindings != nil && m.releaseTaskPostgres[task.DeploymentID] == nil {
+			if m.releaseTaskPostgres == nil {
+				m.releaseTaskPostgres = make(map[string]ReleasePostgresBindings)
+			}
+			m.releaseTaskPostgres[task.DeploymentID] = bindings
+		}
+	}
 	m.syncAppTaskOccurrenceLocked(task, startedAt)
 	return cloneAppTask(task), nil
 }

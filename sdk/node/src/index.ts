@@ -72,6 +72,7 @@ export {
 export {
   createGregaleFetch,
   currentGregaleRelease,
+  currentGregaleAsyncHop,
   currentGregaleRequestDeadline,
   gregaleReleaseMetaTag,
   gregaleRequestTimeRemainingMs,
@@ -81,6 +82,7 @@ export {
   GREGALE_REVISION_HEADER,
   GREGALE_REQUEST_DEADLINE_HEADER,
   GREGALE_DEADLINE_MS_HEADER,
+  GREGALE_ASYNC_HOP_HEADER,
 } from './release-context.js';
 // Server-side verification of incoming service-binding identity assertions.
 export {

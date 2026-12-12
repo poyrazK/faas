@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/stagealerts"
@@ -59,7 +60,7 @@ func (s *server) storedWorkflowScope(stageReady bool) func(accountHandler) accou
 // held by envID.
 func (s *server) storedWorkflowInEnvironment(w http.ResponseWriter, r *http.Request, account state.Account, envID string, stageReady bool) bool {
 	req := stageworkflows.Request{Requested: envID, StageReady: stageReady, Write: r.Method != http.MethodGet,
-		Open: s.runtimeBool(runtimeConfigStageStoredWorkflows, false)}
+		Open: s.runtimeBool(runtimeConfigStageStoredWorkflows, false), ReuseNames: s.storedWorkflowNameReuse()}
 	if name := r.PathValue("name"); name != "" {
 		store, ok := s.store.(state.StoredWorkflowStore)
 		if !ok {
@@ -70,18 +71,26 @@ func (s *server) storedWorkflowInEnvironment(w http.ResponseWriter, r *http.Requ
 		if !ok {
 			return false
 		}
-		held, err := store.StoredWorkflowEnvironment(r.Context(), app.ID, name)
-		if err != nil && !errors.Is(err, state.ErrNotFound) {
+		held, err := store.StoredWorkflowEnvironments(r.Context(), app.ID, name)
+		if err != nil {
 			writeStoredWorkflowError(w, err)
 			return false
 		}
-		req.Held, req.Found = held, err == nil
+		req.Found = slices.Contains(held, envID)
+		req.Elsewhere = len(held) > 0 && !req.Found || len(held) > 1
 	}
 	if prob := stageworkflows.Check(req); prob != nil {
 		api.WriteProblem(w, prob)
 		return false
 	}
 	return true
+}
+
+// storedWorkflowNameReuse is the runtime key that lets a workflow take a
+// name another environment of the app holds (ADR-20261104120000 amendment
+// 2026-11-29).
+func (s *server) storedWorkflowNameReuse() bool {
+	return s.runtimeBool(runtimeConfigStageWorkflowNameReuse, false)
 }
 
 // storedWorkflowRevisionInEnvironment reads one revision of the

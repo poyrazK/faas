@@ -6,8 +6,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk.job_runtime import job_value_hash
-from faas_sdk.preview import (
+from gregale.job_runtime import job_value_hash
+from gregale.preview import (
     JobContract,
     LiveWorkInboxError,
     PipelineTaskApprovalClient,

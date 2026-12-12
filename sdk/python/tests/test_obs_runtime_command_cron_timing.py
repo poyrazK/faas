@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeCommandCronTiming, ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeCommandCronTiming, ObsRuntimeBuilds
 
 NAMES = ("le_1_seconds", "le_5_seconds", "le_15_seconds", "le_30_seconds", "le_60_seconds", "le_120_seconds", "le_300_seconds", "le_600_seconds", "le_1800_seconds", "le_3600_seconds", "le_inf", "timed", "unknown_timestamps")
 

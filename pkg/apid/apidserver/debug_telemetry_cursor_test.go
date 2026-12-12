@@ -56,6 +56,7 @@ func TestDebugTelemetryCursorCarriesAllFilters(t *testing.T) {
 	filters := apidserver.DebugTelemetryCursorFilters{
 		DeploymentID: uuid.NewString(), Status: 503, ColdBoot: &coldBoot,
 		ConsumerID: apidserver.DebugTelemetryAnonymousConsumer, MinLatencyMS: 250,
+		Method: "POST", MinStatus: 500, ExactRoute: true, WarmOnly: true,
 	}
 	raw := apidserver.EncodeDebugTelemetryCursorWithFilters(appID.String(), "/checkout", filters, receivedAt.Add(-time.Hour), receivedAt.Add(time.Hour), false, row)
 	got, err := apidserver.DecodeDebugTelemetryCursor(raw)
@@ -65,6 +66,8 @@ func TestDebugTelemetryCursorCarriesAllFilters(t *testing.T) {
 	publicFilters := apidserver.DebugTelemetryFilters{
 		DeploymentID: filters.DeploymentID, Status: filters.Status, ColdBoot: filters.ColdBoot,
 		ConsumerID: filters.ConsumerID, MinLatencyMS: filters.MinLatencyMS,
+		Method: filters.Method, MinStatus: filters.MinStatus,
+		ExactRoute: filters.ExactRoute, WarmOnly: filters.WarmOnly,
 	}
 	if !publicFilters.Same(got.Filters()) {
 		t.Fatalf("decoded filters = %+v, want %+v", got.Filters(), filters)

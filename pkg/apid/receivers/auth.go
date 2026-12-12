@@ -71,11 +71,17 @@ type authReceiver struct {
 	consumers OAuthConsumers
 	// upgrades mints consumers' upgrade links; nil answers Unavailable.
 	upgrades UpgradeLinks
+	// credentialLinks mints consumer credential page links; nil answers
+	// Unavailable (ADR-20261206150000).
+	credentialLinks CredentialLinks
 	// links links OAuth callers to key consumers; nil answers Unavailable.
 	links OAuthLinks
 	// accountTools answers MCP account tools; nil answers Unavailable and
 	// reports every app's account tools off.
 	accountTools AccountTools
+	// sandboxResumer answers gateways' implicit resumes; nil answers
+	// Unavailable (ADR-20261122132055 §1).
+	sandboxResumer SandboxResumer
 }
 
 // sessionKeyHolder is a SessionOpener that can derive keys:

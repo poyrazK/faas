@@ -63,6 +63,8 @@ sdk/auth/dist/
 /deploy/ansible/.generated/
 .cache/ansible/
 /deploy/ansible/.cache/
+# ansible-galaxy collections installed into the playbook dir; never vendored
+/deploy/ansible/.ansible/
 
 # CLIs (build output)
 /gregalectl

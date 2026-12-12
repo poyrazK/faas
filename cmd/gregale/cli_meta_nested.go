@@ -27,7 +27,7 @@ func accountWebhookCLISubcommand() cliSub {
 	update = append(update, settings...)
 	return cliSub{Name: "account", Short: "Manage one release receiver across all account apps", Subcommands: []cliSub{
 		{Name: "list", Short: "List account release receivers"},
-		{Name: "add", Short: "Create a receiver; omitted signing secret is generated and shown once", Flags: add},
+		{Name: "add", Short: "Create a receiver; omitted signing secret is generated and shown once", Notes: []string{"Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24."}, Examples: []string{"gregale webhook account add --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed", "gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended"}, Flags: add},
 		{Name: "info", Short: "Show one receiver with a masked signing secret", Positionals: []string{"<id>"}},
 		{Name: "update", Short: "Update a receiver", Positionals: []string{"<id>"}, Flags: update},
 		{Name: "rm", Short: "Delete a receiver", Positionals: []string{"<id>"}, Flags: []cliFlag{{Name: "yes", Short: "accepted for consistency; rm does not prompt", Bool: true}}},
@@ -70,6 +70,10 @@ func appNetworkCLISubcommand() cliSub {
 	return cliSub{Name: "network", Short: "Inspect networking or manage private-network attachments", Subcommands: []cliSub{
 		{Name: "show", Short: "Show network configuration and captured upstream telemetry"},
 		{Name: "doctor", Short: "Check observed network health without sending probe traffic"},
+		{Name: "blocked", Short: "List blocked outbound connections, with why and how to allow each", Flags: []cliFlag{
+			{Name: "since", Short: "how far back to look (1h, 24h, 7d; at most 7d)", Value: "DURATION"},
+			{Name: "limit", Short: "most destinations to list (1..200)", Value: "N"},
+		}},
 		{Name: "attach", Short: "Request a private-network attachment", Positionals: []string{"<network-id>"}, Flags: []cliFlag{
 			{Name: "region", Short: "private network region", Value: "REGION", Req: true},
 			{Name: "cidrs", Short: "comma-separated private network CIDRs", Value: "CIDRS", Req: true},

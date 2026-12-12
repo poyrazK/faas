@@ -117,6 +117,7 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		clone.capturedEventSubscriptions = capturedCloneEventSubscriptions(records)
 		clone.capturedConsumers = capturedCloneConsumers(records)
 		clone.capturedAlertRules = capturedCloneAlertRules(records)
+		clone.capturedStoredWorkflows = capturedCloneStoredWorkflows(records)
 	} else {
 		source, err := readCloneFeatureFlagsTx(ctx, tx, clone.AccountID, clone.ProjectID, clone.SourceSlug)
 		if err != nil {
@@ -135,6 +136,11 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	clone.sourceValueScopesJSON, err = projectCloneValueScopesTx(ctx, tx, clone)
 	if err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, mapProjectCloneSnapshotErr(err)
+	}
+	if clone.pullRequestBranch() {
+		if clone.pullRequestOverlay, err = pullRequestBranchOverlayTx(ctx, tx, clone); err != nil {
+			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+		}
 	}
 	if clone.ExpectedSourceValuesHash != "" {
 		var hash string
@@ -189,6 +195,9 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	if err := checkCloneIdentityQuotaTx(ctx, tx, clone, limits); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
+	if err := checkCloneStoredWorkflowQuotaTx(ctx, tx, clone.capturedStoredWorkflows, limits); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
 	created, err := insertClonedProjectEnvironment(ctx, tx, clone)
 	if err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
@@ -216,6 +225,9 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
 	if err := copyCapturedAlertRulesTx(ctx, tx, clone, created, &result); err != nil {
+		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
+	}
+	if err := copyCapturedStoredWorkflowsTx(ctx, tx, clone, created, &result); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
 	if err := validateClonedEnvironmentPolicyProjections(ctx, tx, clone); err != nil {
@@ -422,10 +434,19 @@ func checkProjectEnvironmentCloneQuota(ctx context.Context, tx pgx.Tx, clone Pro
 	if err != nil {
 		return mapErr(err)
 	}
+	copied, err := pullRequestBranchCloneQuotaTx(ctx, tx, clone)
+	if err != nil {
+		return err
+	}
 	for _, row := range rows {
 		observedSecrets := int(row.SecretCount + row.SourceSecrets)
 		if clone.ManagedBindingsPrepared {
 			observedSecrets -= int(row.SourceManaged)
+		}
+		if copied != nil {
+			// A pull request's branch copies no secret and no reference.
+			observedSecrets = int(row.SecretCount + copied[row.Slug].CopiedSecrets)
+			row.SourceEnv = copied[row.Slug].CopiedValues
 		}
 		if limits.SecretCountMax > 0 && observedSecrets > limits.SecretCountMax {
 			return &ProjectEnvironmentCloneQuotaError{WorkloadSlug: row.Slug, Resource: "secrets", Limit: limits.SecretCountMax, Observed: observedSecrets}
@@ -446,7 +467,8 @@ func insertClonedProjectEnvironment(ctx context.Context, tx pgx.Tx, clone Projec
 	row := tx.QueryRow(ctx, `
 		insert into project_environments (account_id, project_id, slug, protected)
 		values ($1, $2, $3, $4)
-		returning id, account_id, project_id, slug, protected, created_at, updated_at
+		returning id, account_id, project_id, slug, protected, created_at, updated_at,
+		          promotion_backup_max_age_seconds, promotion_backup_policy_revision, promotion_backup_warn_before_seconds
 	`, clone.AccountID, clone.ProjectID, clone.TargetSlug, clone.TargetProtected)
 	created, err := scanProjectEnvironment(row)
 	return created, mapErr(err)
@@ -493,7 +515,12 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 		result.SharedResources = append(result.SharedResources, "policies")
 		return result, nil
 	}
-	if clone.capturedValues == nil {
+	if clone.pullRequestBranch() {
+		// A pull request's branch gets no shared secret and no reference.
+		if err := sqlc.New().CopyProjectEnvironmentSecretSuppressions(ctx, tx, sqlc.CopyProjectEnvironmentSecretSuppressionsParams{AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug, ValueScopes: clone.sourceValueScopesJSON}); err != nil {
+			return result, mapErr(err)
+		}
+	} else if clone.capturedValues == nil {
 		// ADR-1139. A durable clone refuses a source with shared secrets at
 		// capture until it can capture them.
 		projectSecretsCopied, err := sqlc.New().CopyProjectEnvironmentSecrets(ctx, tx, sqlc.CopyProjectEnvironmentSecretsParams{
@@ -511,6 +538,13 @@ func copyProjectEnvironmentRows(ctx context.Context, tx pgx.Tx, clone ProjectEnv
 			return result, mapErr(err)
 		}
 		result.SecretReferencesCopied = int(refsCopied)
+		// The stage is linked to its source's secret groups
+		// (ADR-20261130214124 amendment 1).
+		if _, err := sqlc.New().CopyProjectEnvironmentSecretGroupLinks(ctx, tx, sqlc.CopyProjectEnvironmentSecretGroupLinksParams{
+			AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug,
+		}); err != nil {
+			return result, mapErr(err)
+		}
 		if err := sqlc.New().CopyProjectEnvironmentSecretSuppressions(ctx, tx, sqlc.CopyProjectEnvironmentSecretSuppressionsParams{AccountID: mustPgUUID(clone.AccountID), ProjectID: mustPgUUID(clone.ProjectID), SourceSlug: clone.SourceSlug, TargetSlug: clone.TargetSlug, ValueScopes: clone.sourceValueScopesJSON}); err != nil {
 			return result, mapErr(err)
 		}
@@ -622,9 +656,13 @@ func copyProjectEnvironmentScopedValues(ctx context.Context, tx pgx.Tx, clone Pr
 	if err != nil {
 		return 0, 0, mapErr(err)
 	}
+	if clone.pullRequestBranch() {
+		values, secrets, err := copyPullRequestBranchPreviewValuesTx(ctx, tx, clone)
+		return int(envTag.RowsAffected()) + values, secrets, err
+	}
 	secretTag, err := tx.Exec(ctx, `
-		insert into app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
-		select s.account_id, s.app_id, $4, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class
+		insert into app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
+		select s.account_id, s.app_id, $4, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class, coalesce(s.value_changed_at, s.updated_at)
 		  from app_secrets s join apps a on a.id = s.app_id
 		 where a.account_id = $1 and a.project_id = $2 and a.status <> 'deleted' and a.preview_of_slug is null
 		   and s.scope = ($3::jsonb ->> a.id::text)

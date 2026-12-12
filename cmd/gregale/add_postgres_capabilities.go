@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 )
 
 // addPostgresCapabilities is the subset of the API client add postgres reads.
@@ -22,8 +23,10 @@ type addPostgresCapabilities interface {
 // requires explicit support before reserving a database.
 func addPostgresUnsupported(ctx context.Context, client addPostgresCapabilities, region, access, availability, serviceClass string, creating bool) error {
 	replicaOnlyCreate := creating && access == "replica_only"
-	if replicaOnlyCreate && serviceClass != "production" {
-		return fmt.Errorf("--access replica_only requires --class production when creating a database")
+	if creating {
+		if err := postgressetup.ValidateCreateAccess(access, serviceClass); err != nil {
+			return err
+		}
 	}
 	region = strings.TrimSpace(region)
 	if region == "" {
@@ -39,8 +42,8 @@ func addPostgresUnsupported(ctx context.Context, client addPostgresCapabilities,
 		}
 		return nil //nolint:nilerr // Preserve the server-side validation fallback for existing modes.
 	}
-	if (len(capabilities.CredentialAccess) > 0 || replicaOnlyCreate) && !slices.Contains(capabilities.CredentialAccess, access) {
-		return fmt.Errorf("--access %s is not available in region %s; available: %s", access, region, strings.Join(capabilities.CredentialAccess, ", "))
+	if err := postgressetup.ValidateRegionAccess(capabilities, region, access, creating); err != nil {
+		return err
 	}
 	if creating && len(capabilities.Availability) > 0 && !slices.Contains(capabilities.Availability, availability) {
 		return fmt.Errorf("--availability %s is not available in region %s; available: %s", availability, region, strings.Join(capabilities.Availability, ", "))

@@ -57,7 +57,12 @@ func TestCPStateBackupRole(t *testing.T) {
 	}
 	script := read("files/faas-cp-state-backup.sh")
 	seal := strings.Index(script, "backup seal-cp-state")
-	check := strings.Index(script, `"$rclone_bin" check`)
+	// The verify step is `check`, or `cryptcheck` on a crypt remote, whose
+	// ciphertext shares no hash with the local bundle.
+	check := strings.Index(script, `"$rclone_bin" "$verify"`)
+	if !strings.Contains(script, "verify=cryptcheck") {
+		t.Error("the backup must verify a crypt remote with cryptcheck")
+	}
 	prune := strings.Index(script, `rm -f -- "${bundles[$i]}"`)
 	metric := strings.Index(script, "faas_cp_state_backup_last_success_timestamp_seconds $(date +%s)")
 	if seal < 0 || check < seal || prune < check || metric < check {

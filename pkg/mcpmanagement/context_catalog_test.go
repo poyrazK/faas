@@ -5,6 +5,7 @@ package mcpmanagement
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,14 +15,30 @@ import (
 func TestContextCatalogReadOnlyResourcesAndPrompts(t *testing.T) {
 	f, cs, ctx := newReleaseFixture(t, true)
 	resources, err := cs.ListResources(ctx, nil)
-	if err != nil || len(resources.Resources) != 3 {
-		t.Fatalf("resources=%+v %v", resources, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(resources.Resources))
+	for _, resource := range resources.Resources {
+		got = append(got, resource.URI)
+	}
+	want := []string{"gregale://context", "gregale://default/inventory", errorContractURI,
+		releaseVerificationContractURI, previewReviewURI, githubPushWatchURI, rebuildWatchURI}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("resource URIs = %v, want %v", got, want)
 	}
 	// The error contract tools no longer repeat in their output schemas is
 	// served once (ADR-20261103193000, amendment 2026-11-13).
 	contract, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: errorContractURI})
 	if err != nil || len(contract.Contents) != 1 || !strings.Contains(contract.Contents[0].Text, `"recovery"`) || !strings.Contains(contract.Contents[0].Text, `"retry_original"`) {
 		t.Fatalf("error contract = %+v %v", contract, err)
+	}
+	verification, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: releaseVerificationContractURI})
+	if err != nil || len(verification.Contents) != 1 || !strings.Contains(verification.Contents[0].Text, `"release_readiness"`) ||
+		!strings.Contains(verification.Contents[0].Text, `"resource_id"`) {
+		t.Fatalf("verification contract = %+v %v", verification, err)
 	}
 	templates, err := cs.ListResourceTemplates(ctx, nil)
 	if err != nil || len(templates.ResourceTemplates) != 11 {

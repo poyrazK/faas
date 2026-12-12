@@ -1,0 +1,160 @@
+---
+# forwardd (connection-survival ADR §1, §6; P2 slices 5c and 6). See defaults.
+
+# Before the early exit, so turning forwardd off also stops vmmd publishing
+# its overlay target: at vmmd's next restart the column clears and callers
+# forward through vmmd again.
+- name: forwardd — stop publishing an overlay target
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d/zz-faas-forward-target.conf
+    state: absent
+  when: not (forwardd_enabled | bool and forwardd_overlay_enabled | bool)
+  notify: reload systemd for forwardd
+
+- name: forwardd — check the gateway preference
+  ansible.builtin.assert:
+    that:
+      - forwardd_gateway_prefer in ['', 'local', 'all']
+    fail_msg: forwardd_gateway_prefer must be "", "local" or "all".
+
+- name: forwardd — stop the gateways preferring forwardd
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d/zz-faas-prefer-forwardd.conf"
+    state: absent
+  loop: "{{ forwardd_gateway_units }}"
+  when: not (forwardd_enabled | bool) or forwardd_gateway_prefer == ''
+  notify: reload systemd for forwardd
+
+- name: forwardd — skip when off
+  ansible.builtin.meta: end_role
+  when: not (forwardd_enabled | bool)
+
+- name: forwardd — create the service group
+  ansible.builtin.group:
+    name: "{{ forwardd_user }}"
+    system: true
+
+# No supplementary groups: forwardd reaches bridges only through its own
+# group, which vmmd gives the registry and the bridges' data sockets (§6).
+- name: forwardd — create the service user
+  ansible.builtin.user:
+    name: "{{ forwardd_user }}"
+    group: "{{ forwardd_user }}"
+    groups: []
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: forwardd — overlay listener and its leaf (slice 6)
+  ansible.builtin.include_tasks: overlay.yml
+  when: forwardd_overlay_enabled | bool
+
+- name: forwardd — install the config
+  ansible.builtin.template:
+    src: forwardd.toml.j2
+    dest: /etc/faas/forwardd.toml
+    owner: root
+    group: "{{ forwardd_user }}"
+    mode: "0640"
+  notify: restart forwardd
+
+- name: forwardd — install the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - faas-forwardd.socket
+    - faas-forwardd.service
+  notify: restart forwardd socket
+
+# vmmd shares the bridge registry and each unit bridge's data socket with
+# this group. It reads the drop-in at its next restart: a vmmd restart is the
+# operator's (or the release's) to make, never this role's.
+- name: forwardd — create vmmd's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: forwardd — name the group for vmmd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-vmmd.service.d/zz-faas-forward-group.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # forwardd's group (connection-survival ADR §6, FAAS_FORWARD_GROUP).
+      [Service]
+      Environment=FAAS_FORWARD_GROUP={{ forwardd_user }}
+  notify: reload systemd for forwardd
+
+# vmmd registers this as compute_nodes.forward_target_url at its next
+# restart; without the drop-in it clears the column, so callers forward
+# through vmmd again.
+- name: forwardd — publish the overlay target through vmmd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-vmmd.service.d/zz-faas-forward-target.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # forwardd's overlay target (connection-survival ADR §1, FAAS_FORWARD_TARGET_URL).
+      [Service]
+      Environment=FAAS_FORWARD_TARGET_URL={{ forwardd_overlay_target_url }}
+  when: forwardd_overlay_enabled | bool
+  notify: reload systemd for forwardd
+
+# The gateways read it at their next restart; the role never restarts them.
+- name: forwardd — create the gateways' drop-in directories
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ forwardd_gateway_units }}"
+  when: forwardd_gateway_prefer != ''
+
+- name: forwardd — make the gateways prefer forwardd
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.service.d/zz-faas-prefer-forwardd.conf"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      # Connection-survival ADR §1, slice 7 (FAAS_GATEWAY_PREFER_FORWARDD).
+      [Service]
+      Environment=FAAS_GATEWAY_PREFER_FORWARDD={{ forwardd_gateway_prefer }}
+  loop: "{{ forwardd_gateway_units }}"
+  when: forwardd_gateway_prefer != ''
+  notify: reload systemd for forwardd
+
+- name: forwardd — check for the released binary
+  ansible.builtin.stat:
+    path: /opt/faas/current/bin/forwardd
+  register: forwardd_binary
+
+- name: forwardd — refuse without a release that carries it
+  ansible.builtin.fail:
+    msg: >-
+      forwardd_enabled is on but /opt/faas/current/bin/forwardd is missing.
+      Roll this node to a release that carries forwardd, then re-run.
+  when: not forwardd_binary.stat.exists
+
+- name: forwardd — enable and start
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - faas-forwardd.socket
+    - faas-forwardd.service

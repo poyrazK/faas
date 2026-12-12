@@ -73,6 +73,10 @@ func (f *fakeStore) RequestSandboxSnapshotDelete(_ context.Context, accountID, i
 	return agentstore.ErrNotFound
 }
 
+func (f *fakeStore) CancelSandboxSnapshot(ctx context.Context, accountID, id string) error {
+	return f.RequestSandboxSnapshotDelete(ctx, accountID, id)
+}
+
 func withSnapshots(f *fixture) {
 	ready := f.now.Add(-time.Minute)
 	f.store.snapshots = []agentstore.SandboxSnapshot{
@@ -90,7 +94,7 @@ func TestCreateFromASnapshot(t *testing.T) {
 		t.Fatalf("create from a ready snapshot = %d %+v", code, sb)
 	}
 	claims, err := f.signer.Verify(sb.Token, f.now)
-	if err != nil || claims.WorkspaceMaxBytes != int64(api.SandboxWorkspaceMaxMB[api.PlanPro.PlanIndex()])<<20 {
+	if err != nil || claims.WorkspaceMaxBytes != int64(api.SandboxWorkspaceArchiveMaxMB[api.PlanPro.PlanIndex()])<<20 {
 		t.Fatalf("token carries workspace cap %d, %v", claims.WorkspaceMaxBytes, err)
 	}
 	var p api.Problem

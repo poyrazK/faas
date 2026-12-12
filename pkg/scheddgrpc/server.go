@@ -498,14 +498,15 @@ func (s *Server) Wake(ctx context.Context, req *scheddpb.WakeRequest) (*scheddpb
 		return nil, grpcerr.ToStatus(toProblem(err))
 	}
 	return &scheddpb.WakeResponse{
-		InstanceId:   res.InstanceID,
-		NodeId:       res.NodeID,
-		Method:       mapMethod(res.Method),
-		WakeId:       res.WakeID,
-		Port:         int32(res.Port),
-		DeploymentId: res.DeploymentID,
-		Identity:     platformIdentityToProto(wakeResultIdentity(res)),
-		StartupOom:   res.StartupOOM,
+		InstanceId:    res.InstanceID,
+		NodeId:        res.NodeID,
+		Method:        mapMethod(res.Method),
+		WakeId:        res.WakeID,
+		Port:          int32(res.Port),
+		DeploymentId:  res.DeploymentID,
+		Identity:      platformIdentityToProto(wakeResultIdentity(res)),
+		StartupOom:    res.StartupOOM,
+		SnapshotGrace: res.SnapshotGrace,
 	}, nil
 }
 
@@ -584,14 +585,15 @@ func (s *Server) AdmitInstance(ctx context.Context, req *scheddpb.AdmitInstanceR
 			return nil, grpcerr.ToStatus(toProblem(err))
 		}
 		return &scheddpb.AdmitInstanceResponse{
-			InstanceId:   res.InstanceID,
-			NodeId:       res.NodeID,
-			Method:       mapMethod(res.Method),
-			WakeId:       res.WakeID,
-			DeploymentId: res.DeploymentID,
-			Port:         int32(res.Port),
-			Identity:     platformIdentityToProto(wakeResultIdentity(res)),
-			StartupOom:   res.StartupOOM,
+			InstanceId:    res.InstanceID,
+			NodeId:        res.NodeID,
+			Method:        mapMethod(res.Method),
+			WakeId:        res.WakeID,
+			DeploymentId:  res.DeploymentID,
+			Port:          int32(res.Port),
+			Identity:      platformIdentityToProto(wakeResultIdentity(res)),
+			StartupOom:    res.StartupOOM,
+			SnapshotGrace: res.SnapshotGrace,
 		}, nil
 	}
 	// PR-B (issue #272): scope threaded through AdmitInstance the
@@ -637,9 +639,10 @@ func (s *Server) AdmitInstance(ctx context.Context, req *scheddpb.AdmitInstanceR
 		// at-capacity paths; the engine's WakeResult.RequestCount
 		// is read after the Ledger admit and stamped on the
 		// wire for the gateway's per-instance cache.
-		RequestCount: int32(res.RequestCount),
-		Identity:     platformIdentityToProto(wakeResultIdentity(res)),
-		StartupOom:   res.StartupOOM,
+		RequestCount:  int32(res.RequestCount),
+		Identity:      platformIdentityToProto(wakeResultIdentity(res)),
+		StartupOom:    res.StartupOOM,
+		SnapshotGrace: res.SnapshotGrace,
 	}, nil
 }
 
@@ -705,14 +708,15 @@ func (s *Server) EnsureWake(ctx context.Context, req *scheddpb.EnsureWakeRequest
 			"engine EnsureWake returned nil instance without error", ""))
 	}
 	response := &scheddpb.EnsureWakeResponse{
-		InstanceId:   out.Instance.InstanceID,
-		NodeId:       out.Instance.NodeID,
-		Method:       coordMethodToWakeMethod(out.Instance),
-		WakeId:       out.Instance.WakeID,
-		Port:         out.Instance.Port,
-		DeploymentId: out.Instance.DeploymentID,
-		Identity:     platformIdentityToProto(out.Instance.Identity),
-		StartupOom:   out.Instance.StartupOOM,
+		InstanceId:    out.Instance.InstanceID,
+		NodeId:        out.Instance.NodeID,
+		Method:        coordMethodToWakeMethod(out.Instance),
+		WakeId:        out.Instance.WakeID,
+		Port:          out.Instance.Port,
+		DeploymentId:  out.Instance.DeploymentID,
+		Identity:      platformIdentityToProto(out.Instance.Identity),
+		StartupOom:    out.Instance.StartupOOM,
+		SnapshotGrace: out.Instance.SnapshotGrace,
 	}
 	for _, instance := range out.Additional {
 		if instance != nil {
@@ -720,8 +724,9 @@ func (s *Server) EnsureWake(ctx context.Context, req *scheddpb.EnsureWakeRequest
 				InstanceId: instance.InstanceID, NodeId: instance.NodeID,
 				DeploymentId: instance.DeploymentID, WakeId: instance.WakeID,
 				Port: instance.Port, Method: coordMethodToWakeMethod(instance),
-				Identity:   platformIdentityToProto(instance.Identity),
-				StartupOom: instance.StartupOOM,
+				Identity:      platformIdentityToProto(instance.Identity),
+				StartupOom:    instance.StartupOOM,
+				SnapshotGrace: instance.SnapshotGrace,
 			})
 		}
 	}
@@ -1403,7 +1408,10 @@ func (s *Server) ReportCapacity(stream scheddpb.Schedd_ReportCapacityServer) err
 	// must carry a valid signature or the stream closes.
 	keys := s.engine.NodeKeyRegistry()
 	for {
-		msg, err := stream.Recv()
+		// vmmd holds this stream open for as long as it runs. A plain
+		// stream.Recv() would not see a shutdown drain cancel the context
+		// and held every schedd stop for its whole grace.
+		msg, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
 		if errors.Is(err, io.EOF) {
 			// vmmd closed the send side cleanly; reply with
 			// the typed ack.
@@ -1533,10 +1541,11 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 			continue
 		}
 		item := sched.NodeTelemetry{
-			InstanceID:       row.GetInstanceId(),
-			InflightRequests: row.GetInflightRequests(),
-			OpenConns:        row.GetOpenConns(),
-			FlowSummaries:    flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
+			InstanceID:           row.GetInstanceId(),
+			InflightRequests:     row.GetInflightRequests(),
+			OpenConns:            row.GetOpenConns(),
+			OpenConnsUnavailable: row.GetOpenConnsUnavailable(),
+			FlowSummaries:        flowSummariesFromProto(row.GetInstanceId(), row.GetFlowSummaries()),
 
 			EgressNewDestinationsLimitPerMin: row.GetEgressNewDestinationsLimitPerMin(),
 			EgressFloodDropsLimitPerMin:      row.GetEgressFloodDropsLimitPerMin(),
@@ -1556,9 +1565,17 @@ func nodeTelemetryFromProto(in []*scheddpb.InstanceTelemetry) []sched.NodeTeleme
 			v := value.GetValue()
 			item.RequestCountTotal = &v
 		}
+		if value := row.GetOpenInboundConns(); value != nil {
+			v := value.GetValue()
+			item.OpenInboundConns = &v
+		}
 		if value := row.GetResidentBytes(); value != nil {
 			v := value.GetValue()
 			item.ResidentBytes = &v
+		}
+		if value := row.GetChargeBytes(); value != nil {
+			v := value.GetValue()
+			item.ChargeBytes = &v
 		}
 		if value := row.GetCpuPct(); value != nil {
 			v := value.GetValue()

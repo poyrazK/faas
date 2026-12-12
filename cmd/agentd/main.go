@@ -18,6 +18,7 @@ import (
 
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
@@ -73,20 +74,25 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer closeDeps()
 	// ADR-20261027090013: sandbox sessions, off unless their own switch is on.
 	if strings.TrimSpace(os.Getenv("FAAS_AGENTD_SANDBOXES")) == "1" {
-		var scfg agentd.SandboxConfig
+		scfg, err := sandboxConfigFromEnv(os.Getenv)
+		if err != nil {
+			return err
+		}
 		// Step 7: persisted workspaces, off unless their own switch is on.
 		if strings.TrimSpace(os.Getenv("FAAS_AGENTD_SANDBOX_WORKSPACES")) == "1" {
 			if scfg.Workspaces, err = storage.BackendFromEnvContext(ctx); err != nil {
 				return fmt.Errorf("agentd: artifact store for sandbox workspaces: %w", err)
 			}
 		}
+		store.WithSandboxEphemeralDetach(scfg.EphemeralDetach)
 		sandboxes := replica.NewSandboxes(store, scheddpb.NewScheddClient(conn), scfg)
 		go func() {
 			if err := sandboxes.Run(ctx); err != nil {
 				log.Error("agentd: sandbox sessions stopped", "err", err)
 			}
 		}()
-		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil)
+		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil,
+			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach)
 	}
 	log.Info("agentd: running agent runs", "owner", cfg.Owner, "schedd", target, "concurrency", cfg.Concurrency)
 	return replica.Run(ctx)
@@ -189,6 +195,25 @@ func dialGithubd(ctx context.Context, getenv func(string) string) (*githubdgrpc.
 		return nil, fmt.Errorf("agentd: dial githubd %q: %w", target, err)
 	}
 	return github, nil
+}
+
+// sandboxConfigFromEnv reads the sandbox session settings: how many sessions
+// this replica holds at once (FAAS_AGENTD_SANDBOX_CONCURRENCY,
+// ADR-20261205174347 §3; api.AgentdSandboxConcurrencyDefault unless set).
+func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, error) {
+	scfg := agentd.SandboxConfig{Concurrency: api.AgentdSandboxConcurrencyDefault}
+	if v := strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_CONCURRENCY")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > api.AgentdSandboxConcurrencyMax {
+			return agentd.SandboxConfig{}, fmt.Errorf("agentd: FAAS_AGENTD_SANDBOX_CONCURRENCY must be 1-%d, got %q",
+				api.AgentdSandboxConcurrencyMax, v)
+		}
+		scfg.Concurrency = n
+	}
+	// ADR-20261122132055 amendment "adoption across a vmmd restart", step 3:
+	// ephemeral sessions survive a lost stream, off unless asked.
+	scfg.EphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
+	return scfg, nil
 }
 
 // configFromEnv reads the replica's settings. The schedd target is a unix

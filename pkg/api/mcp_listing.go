@@ -45,6 +45,13 @@ type PutMCPListingRequest struct {
 	// findings (ADR-20261128135329): the seller's audited reason, at most
 	// MCPContractReasonMax bytes.
 	ScanReviewReason string `json:"scan_review_reason,omitempty"`
+	// BehaviorChecks are example calls with expected results (the
+	// gregale-mcp.tests.json format, at most MCPBehaviorChecksMax) every
+	// production deploy must still pass (ADR-20261129075023). Tool checks
+	// may call only tools the contract marks readOnlyHint. Empty on a
+	// republish keeps the stored checks; DropBehaviorChecks removes them.
+	BehaviorChecks     json.RawMessage `json:"behavior_checks,omitempty"`
+	DropBehaviorChecks bool            `json:"drop_behavior_checks,omitempty"`
 }
 
 // MCPListingResponse is the owner's view of a published listing.
@@ -67,6 +74,10 @@ type MCPListingResponse struct {
 	ProbeSecret    string `json:"probe_secret,omitempty"`
 	// ToolScan is the tool safety scan of what was published.
 	ToolScan *MCPToolScan `json:"tool_scan,omitempty"`
+	// BehaviorChecks are the stored behavior checks, every comparison's
+	// match explicit; BehaviorChecksSHA256 digests them.
+	BehaviorChecks       json.RawMessage `json:"behavior_checks,omitempty"`
+	BehaviorChecksSHA256 string          `json:"behavior_checks_sha256,omitempty"`
 }
 
 // MCPToolScan is a tool safety scan as the seller sees it

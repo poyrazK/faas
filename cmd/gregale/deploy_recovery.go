@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 )
 
 // Recovery commands use shell quoting and retain the selected connection.
@@ -22,11 +23,16 @@ func recoveryArgument(value string) string {
 	}
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
-func recoveryCLI() string {
+func recoveryCLIArgs() []string {
+	args := []string{"gregale"}
 	if profile := currentProfile(); profile != "default" || profileOverride != "" {
-		return "gregale --profile " + recoveryArgument(profile)
+		args = append(args, "--profile", profile)
 	}
-	return "gregale"
+	return args
+}
+
+func recoveryCLI() string {
+	return devSetupShellCommand(recoveryCLIArgs())
 }
 
 func deployRecoveryCLI() string {
@@ -53,6 +59,7 @@ type deployRecovery struct {
 	RetryFlag         string                             `json:"retry_flag,omitempty"`
 	Hint              string                             `json:"hint"`
 	NextCommand       string                             `json:"next_command,omitempty"`
+	Next              *mcpmanagement.Recovery            `json:"next,omitempty"`
 }
 
 func (r *deployRecovery) setResumeCommand(command string) {
@@ -95,6 +102,10 @@ func failedDeploymentRecovery(slug string, dep api.DeploymentResponse) *deployRe
 	r.ResumeCommand = ""
 	r.NextCommand = deployRecoveryCLI() + " logs " + recoveryArgument(slug) + " --deployment " + recoveryArgument(dep.ID)
 	r.Hint = "The deployment reached a failed terminal state. Read its evidence before submitting a corrected deployment."
+	if dep.Status == deploymentStatusFailed && dep.ID != "" {
+		next := mcpmanagement.DeploymentBuildLogsRecovery(dep.ID)
+		r.Next = &next
+	}
 	return r
 }
 

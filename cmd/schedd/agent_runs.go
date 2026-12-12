@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/sched"
@@ -51,13 +52,38 @@ func agentRunConfigFromEnv(getenv func(string) string) sched.AgentRunConfig {
 		if cfg.SandboxLayerKey == "" {
 			cfg.SandboxLayerKey = sched.SandboxLayerKeyForArch(agentRunArch)
 		}
+		// ADR-20261122132055 amendment "adoption across a vmmd restart",
+		// step 3: ephemeral sessions survive a lost stream, off unless asked.
+		cfg.SandboxEphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
 		// ADR-20261027090013 §12: warm session snapshots, off unless asked.
 		cfg.SandboxSnapshots = strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_SNAPSHOTS")) == "1"
 		// ADR-20261122132055 §5: the agent-pool nodes that take large shapes.
 		if large := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_LARGE_NODES")); large != "" {
 			cfg.LargeNodes = strings.Split(large, ",")
 		}
-
+		// ADR-20261128180407 amendment 2: platform bases preset sessions
+		// may boot in place of the agent base.
+		if names := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_BASES")); names != "" {
+			var unknown []string
+			cfg.SandboxBases, unknown = sched.SandboxBaseKeysForArch(strings.Split(names, ","), agentRunArch)
+			if len(unknown) > 0 {
+				slog.Warn("schedd: FAAS_SCHEDD_SANDBOX_BASES names unknown bases; sessions naming them are refused", "unknown", unknown)
+			}
+			// Bases are node-local: the nodes whose imaged stages them.
+			if nodes := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_BASE_NODES")); nodes != "" {
+				cfg.SandboxBaseNodes = strings.Split(nodes, ",")
+			} else {
+				slog.Warn("schedd: FAAS_SCHEDD_SANDBOX_BASES is set without FAAS_SCHEDD_SANDBOX_BASE_NODES; base sessions are refused")
+			}
+		}
+		// ADR-20261128180407 amendment 2 §5: shapes kept warm on every node.
+		if prewarm := strings.TrimSpace(getenv("FAAS_SCHEDD_SANDBOX_PREWARM")); prewarm != "" {
+			shapes, err := sched.ParseSandboxPrewarm(prewarm)
+			if err != nil {
+				slog.Warn("schedd: FAAS_SCHEDD_SANDBOX_PREWARM is invalid; nothing is prewarmed", "err", err)
+			}
+			cfg.SandboxPrewarm = shapes
+		}
 	}
 	return cfg
 }

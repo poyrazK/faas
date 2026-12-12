@@ -46,6 +46,8 @@ plain account_email_changes.token_hash
 plain accounts.mfa_recovery_codes_hash
 plain agent_approval_requests.body_sha256
 plain analytics_events.subject_hash
+# ADR 20261205221000 §1: SHA-256 of an analytics ingest key; the key itself is never stored.
+plain analytics_ingest_keys.key_hash
 plain api_consumer_signups.claim_hash
 plain api_keys.key_sha256
 # Sandbox invite, report-share and receiver outcome tokens are stored as SHA-256 digests.
@@ -119,6 +121,8 @@ plain invocation_work_fairness_lanes.fairness_digest
 plain invocation_work_lanes.key_digest
 plain invocations.work_fairness_digest
 plain invocations.work_key_digest
+# ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
+plain issue_events.verified_subject_digest
 plain issue_ingest_tokens.token_hash
 plain job_run_attach_sessions.attach_token_sha256
 plain login_tokens.token_hash
@@ -148,6 +152,9 @@ plain mirror_invocation_results.body_hash
 plain mirror_invocation_results.schema_hash
 plain mirror_invocation_results.source_body_hash
 plain mirror_invocation_results.source_schema_hash
+plain native_postgres_reviewed_backup_overdue_webhooks.receiver_sha256
+plain native_postgres_reviewed_backup_recovery_webhooks.receiver_sha256
+plain native_postgres_reviewed_backup_webhooks.receiver_sha256
 plain oidc_exchanged_tokens.token_hash
 plain operator_recovery_submissions.response_body
 plain org_invitations.token_hash
@@ -162,8 +169,14 @@ plain password_reset_tokens.token_hash
 plain platform_mail_outbox_reconciliations.request_hash
 plain platform_mail_producer_outbox.verification_token_hash
 plain platform_tenant_access_tokens.token_hash
+# ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
+plain platform_tenant_user_minutes.subject_digest
 plain product_control_email_deliveries.unsubscribe_hash
 plain profile_capture_data.profile
+plain project_postgres_promotion_alert_policies.receiver_sha256
+# ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
+plain request_audit_events.subject_digest
+plain request_telemetry.subject_digest
 plain route_removal_approvals.baseline_sha256
 plain route_removal_approvals.candidate_sha256
 plain runtime_secret_signatures.ciphertext_sha256

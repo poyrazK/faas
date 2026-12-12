@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
 const (
@@ -53,7 +54,7 @@ type ObjectTrackedGatewayCopyStore interface {
 }
 
 func validTrackedObjectUpload(c ObjectUploadCompletion) bool {
-	if _, err := uuid.Parse(c.RouteID); err != nil || c.Origin != "" && c.Origin != "route" || c.SourceKey != "" || c.SourceETag != "" || !emptyCopySourceProvenance(c) {
+	if _, err := uuid.Parse(c.RouteID); err != nil || c.Origin != "" && c.Origin != "route" || c.ChecksumSHA256 != "" || c.SourceKey != "" || c.SourceETag != "" || !emptyCopySourceProvenance(c) {
 		return false
 	}
 	return validTrackedUploadIdentity(c)
@@ -62,13 +63,13 @@ func validTrackedGatewayUpload(c ObjectUploadCompletion) bool {
 	return validGatewayReceiptShape(c) && c.SourceKey == "" && c.SourceETag == "" && emptyCopySourceProvenance(c) && (c.Origin == "" || c.Origin == "gateway") && validTrackedUploadIdentity(c)
 }
 func validTrackedGatewayCopy(c ObjectUploadCompletion) bool {
-	return validCopySourceProvenance(c) && validGatewayReceiptShape(c) && (c.Origin == "" || c.Origin == "gateway_copy") && c.SourceKey != "" && len(c.SourceKey) <= 1024 && validObjectUploadETag(c.SourceETag) && validTrackedUploadIdentity(c)
+	return c.ChecksumSHA256 == "" && validCopySourceProvenance(c) && validGatewayReceiptShape(c) && (c.Origin == "" || c.Origin == "gateway_copy") && c.SourceKey != "" && len(c.SourceKey) <= 1024 && validObjectUploadETag(c.SourceETag) && validTrackedUploadIdentity(c)
 }
 func validGatewayReceiptShape(c ObjectUploadCompletion) bool {
 	return c.RouteID == "" && c.IdempotencyKey == "" && c.RequestFingerprint == ""
 }
 func validTrackedUploadIdentity(c ObjectUploadCompletion) bool {
-	if !validNodeSettlementEnrollment(c.ID, c.QueueNodeSettlement) {
+	if !validNodeSettlementEnrollment(c.ID, c.QueueNodeSettlement) || c.ChecksumVerified || c.VerifiedChecksumSHA256 != "" || c.ChecksumSHA256 != "" && !objectchecksum.ValidPart("SHA256", c.ChecksumSHA256) {
 		return false
 	}
 	for _, id := range []string{c.ID, c.AccountID, c.AppID, c.BucketID} {
@@ -78,6 +79,16 @@ func validTrackedUploadIdentity(c ObjectUploadCompletion) bool {
 	}
 	return c.Protection.ValidInput() && c.VerifiedProtection == "" && c.Encryption.ValidFor(c.AccountID) && c.VerifiedEncryption.Empty() && c.Status == "pending" && c.Bytes >= 0 && c.Bytes <= api.MaxObjectSinglePutBytes && c.Key != "" && len(c.Key) <= 1024 && c.SubjectID != "" && len(c.SubjectID) <= 128 && len(c.IdempotencyKey) <= 128 && len(c.RequestFingerprint) <= 64 && (c.IdempotencyKey == "" || c.RequestFingerprint != "")
 }
+
+func validTrackedUploadChecksumResult(old, result ObjectUploadCompletion) bool {
+	if old.ChecksumSHA256 != result.ChecksumSHA256 {
+		return false
+	}
+	if result.Status == "completed" {
+		return result.VerifiedChecksumSHA256 == old.ChecksumSHA256
+	}
+	return result.VerifiedChecksumSHA256 == ""
+}
 func validTrackedUploadFinish(c ObjectUploadCompletion) bool {
 	if c.Status == "completed" {
 		return validObjectUploadETag(c.ETag) && c.ErrorCode == "" && (c.ProviderVersionID == "" || validVersionReferences([]ObjectVersionIdentity{{Key: c.Key, ProviderVersionID: c.ProviderVersionID}}))
@@ -86,7 +97,7 @@ func validTrackedUploadFinish(c ObjectUploadCompletion) bool {
 		return false
 	}
 	switch c.ErrorCode {
-	case "preparation_expired", "usage_unavailable", "dispatch_failed", "provider_write_rejected":
+	case "preparation_expired", "staging_failed", "usage_unavailable", "dispatch_failed", "provider_write_rejected":
 		return true
 	default:
 		return false

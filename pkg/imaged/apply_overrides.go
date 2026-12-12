@@ -217,6 +217,14 @@ func applyAppLifecycle(manifest api.AppManifest, app state.App) api.AppManifest 
 	// (ADR-20261023090000); like service URLs, they come from the app's
 	// project-reconciled manifest.
 	manifest.SecretFiles = api.CloneSecretFiles(app.Manifest.ProjectSecretFiles)
+	// Compose configs rootfs writes into the app layer (ADR-20261206120000).
+	manifest.ConfigFiles = api.CloneConfigFiles(app.Manifest.ProjectConfigFiles)
+	// The Compose hostname and extra_hosts guest-init applies at boot
+	// (ADR-20261208090000).
+	manifest.Hostname = app.Manifest.ProjectHostname
+	manifest.ExtraHosts = api.CloneHostEntries(app.Manifest.ProjectExtraHosts)
+	// And the Compose ulimits it sets on the app process (ADR-20261208170000).
+	manifest.Ulimits = api.CloneUlimits(app.Manifest.ProjectUlimits)
 	manifest.AfterRestore = nil
 	if app.Manifest.AfterRestore != nil {
 		hook := *app.Manifest.AfterRestore

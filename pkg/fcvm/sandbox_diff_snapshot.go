@@ -16,7 +16,8 @@ import (
 // Diff captures for persistent sandbox sessions (ADR-20261122132055,
 // amendment "diff capture merged at pause").
 //
-// A session restored from its last capture loads with KVM dirty page
+// A session restored from a snapshot (its last capture, or since
+// ADR-20261124075005 amendment 6 a warm snapshot) loads with KVM dirty page
 // tracking on. Its next capture asks Firecracker for a Diff snapshot (only
 // the pages written since the load or the last capture) and vmmd merges it
 // locally: the parent image is cloned (FICLONE) to the capture's destination
@@ -76,11 +77,13 @@ func (v *JailerVMM) WithSandboxDiffSnapshots(enabled bool, fcVersion string) *Ja
 }
 
 // loadKeyFor is the dirty tracking field to add to a restore's
-// /snapshot/load, or "" when this restore does not track. Only a persistent
-// sandbox session restored from its own capture tracks (it will be captured
-// again); native recovery keeps its own capture producer.
+// /snapshot/load, or "" when this restore does not track. A sandbox session
+// restored from a snapshot tracks: its own capture, a fork's, or a warm one
+// (ADR-20261124075005 amendment 6), so its first capture is a Diff over the
+// image it was restored from. Native recovery keeps its own capture
+// producer, and a sealed restore's image is not a local file to merge over.
 func (s *sandboxDiffSnapshots) loadKeyFor(spec RestoreSpec, nativeRecovery bool) string {
-	if !spec.sandboxSessionCapture || nativeRecovery || spec.Storage != nil {
+	if !spec.sandboxTrackDirty || nativeRecovery || spec.Storage != nil {
 		return ""
 	}
 	s.mu.Lock()
@@ -174,11 +177,11 @@ func (v *JailerVMM) sandboxDiffParent(instance, root string, native bool) (*os.F
 // into a vmmd temp file (TMPDIR, the node's /srv/fc filesystem, so parent
 // clones into it) and returns that file's path. diffPath is removed on
 // success.
-func (v *JailerVMM) mergeDiffCapture(ctx context.Context, l Lease, parent *os.File, diffPath string) (string, error) {
+func (v *JailerVMM) mergeDiffCapture(ctx context.Context, l Lease, parent *os.File, diffPath string) (string, int64, error) {
 	start := time.Now()
 	tmp, err := os.CreateTemp("", snapshotTempPattern(l.Instance, ".mem"))
 	if err != nil {
-		return "", fmt.Errorf("alloc merged image: %w", err)
+		return "", 0, fmt.Errorf("alloc merged image: %w", err)
 	}
 	path := tmp.Name()
 	_ = tmp.Close()
@@ -186,12 +189,12 @@ func (v *JailerVMM) mergeDiffCapture(ctx context.Context, l Lease, parent *os.Fi
 	size, reflinked, err := mergeDiffSnapshot(ctx, parent, diffPath, path)
 	if err != nil {
 		_ = os.Remove(path)
-		return "", err
+		return "", 0, err
 	}
 	_ = os.Remove(diffPath)
 	slog.Default().Info("vmm: diff capture merged", "instance", l.Instance, "mem_bytes", size,
 		"diff_bytes", diffBytes, "reflink", reflinked, "merge_ms", time.Since(start).Milliseconds())
-	return path, nil
+	return path, diffBytes, nil
 }
 
 // openDiffParent opens a capture's exported image to be the next capture's

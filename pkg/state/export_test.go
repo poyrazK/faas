@@ -1169,6 +1169,11 @@ var (
 	ObjectUploadGrantLookups = objectUploadGrantLookups
 )
 
+// EvaluateRouteMonitorAtForTest drives the worker at a settled replay timestamp.
+func (s *PgStore) EvaluateRouteMonitorAtForTest(ctx context.Context, accountID, appID string, now time.Time) (bool, error) {
+	return s.evaluateRouteMonitor(ctx, accountID, appID, now)
+}
+
 // BeginTrafficBindingForTest opens the app binding transaction a deploy uses,
 // so a test can time its analysis bound (Hunt 31 H31-11).
 func (s *PgStore) BeginTrafficBindingForTest(ctx context.Context, account, appID string) (pgx.Tx, error) {
@@ -1241,3 +1246,22 @@ func (s *PgStore) FinalUsageBeforeForTest(ctx context.Context, accountID string,
 
 // UsageFinalBefore reports whether usage before at is final as of now.
 func UsageFinalBefore(at, now time.Time) bool { return usageFinalBefore(at, now) }
+
+var PlatformEventFamiliesContract = platformEventFamiliesContract
+
+// SubjectDigestInRolledBackTx creates the event's digest key inside a
+// transaction that rolls back, as a failed usage write would.
+func (s *PgStore) SubjectDigestInRolledBackTx(ctx context.Context, event APIConsumerUsageEvent) ([]byte, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	return s.subjectKeys.eventSubjectDigest(ctx, tx, event)
+}
+
+// SubjectKeyCached reports whether the account's digest key is cached.
+func (s *PgStore) SubjectKeyCached(accountID string) bool {
+	_, ok := s.subjectKeys.cache.Load(accountID)
+	return ok
+}

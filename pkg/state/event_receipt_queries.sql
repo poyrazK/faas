@@ -271,7 +271,7 @@ WHERE b.account_id=sqlc.arg(account_id)::uuid AND b.outbox_id=sqlc.arg(outbox_id
 -- name: EventReceiptScope :one
 -- The producer and each recipient's app, for company access on the account
 -- routes (ADR-20261025211616).
-SELECT coalesce(o.payload->>'producer', '')::text AS producer,
+SELECT o.id AS outbox_id, coalesce(o.payload->>'producer', '')::text AS producer,
        coalesce((SELECT jsonb_object_agg(s.recipient->>'id', s.recipient->>'app_id') FROM (
            SELECT captured.recipient FROM jsonb_array_elements(coalesce(o.recipient_snapshot, '[]'::jsonb)) captured(recipient)
            UNION ALL

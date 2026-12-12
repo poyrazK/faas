@@ -24,10 +24,27 @@ func IsSyncInvokeRequest(r *http.Request) bool {
 	return ok && app != "" && !strings.Contains(app, "/") && suffix == ""
 }
 
-// IsDeploymentResponseCheckRequest identifies the bounded owner check that
+// IsDeploymentResponseCheckRequest identifies the bounded application checks that
 // can wait for a selected deployment to wake. Sibling reads keep short budgets.
 func IsDeploymentResponseCheckRequest(r *http.Request) bool {
-	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/apps/*/deployments/*/response-check", r.URL.Path)
+	return r != nil && r.Method == http.MethodPost &&
+		(pathMatches("/v1/apps/*/deployments/*/response-check", r.URL.Path) || pathMatches("/v1/preview/*/verify", r.URL.Path))
+}
+
+// IsDeploymentCachePreflightRequest identifies the bounded check of the saved route group.
+func IsDeploymentCachePreflightRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && (pathMatches("/v1/apps/*/deployments/*/cache-preflight", r.URL.Path) ||
+		pathMatches("/v1/apps/*/deployments/*/cache-preflight/prepare", r.URL.Path))
+}
+
+// IsPreparedCachePromotionRequest identifies the bounded prepare and promote action.
+func IsPreparedCachePromotionRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/deployments/*/promote-with-prepared-cache", r.URL.Path)
+}
+
+// IsDeploymentCacheCandidateStartRequest identifies the explicit, bounded candidate start.
+func IsDeploymentCacheCandidateStartRequest(r *http.Request) bool {
+	return r != nil && r.Method == http.MethodPost && pathMatches("/v1/apps/*/deployments/*/cache-preflight/start", r.URL.Path)
 }
 
 // deploySubmissionRoutes are the apid routes that receive deploy source or
@@ -134,6 +151,14 @@ var longWaitRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/v1/apps/*/profiles/compare"},
 	{http.MethodPost, "/v1/apps/*/profiles/investigations/*/check"},
 	{http.MethodGet, "/v1/apps/*/health"},
+	// Route analytics reads have their own query timeout.
+	{http.MethodGet, "/v1/apps/*/deployments/*/route-review"},
+	{http.MethodGet, "/v1/apps/*/deployments/*/route-review-window"},
+	{http.MethodGet, "/v1/apps/*/routes/releases"},
+	{http.MethodGet, "/v1/apps/*/routes/traffic"},
+	// A current snapshot rereads evidence and verifies it inside the write.
+	{http.MethodPost, "/v1/apps/*/deployments/*/route-review"},
+	{http.MethodPost, "/v1/apps/*/routes/verdicts"},
 	{http.MethodGet, "/oauth/slack/callback"},
 	{http.MethodGet, "/oauth/linear/callback"},
 	{http.MethodPost, "/v1/deployments/*/promote"},

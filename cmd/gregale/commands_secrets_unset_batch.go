@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,11 +29,19 @@ type secretsUnsetBatchReceipt struct {
 	RequestedKeys       []string             `json:"requested_keys"`
 	RemovedKeys         []string             `json:"removed_keys"`
 	Removals            []secretBatchRemoval `json:"removals"`
+	NotSetKeys          []string             `json:"not_set_keys,omitempty"`
+	UnattemptedKeys     []string             `json:"unattempted_keys,omitempty"`
 	UnconfirmedKey      string               `json:"unconfirmed_key,omitempty"`
 	RestartRequested    bool                 `json:"restart_requested"`
 	WakeID              string               `json:"wake_id,omitempty"`
 	WaitForAckRequested bool                 `json:"wait_for_ack_requested"`
 	Warnings            []string             `json:"warnings,omitempty"`
+}
+
+// secretNotSet reports the API's answer for a key that is not set.
+func secretNotSet(err error) bool {
+	var ae *api.APIError
+	return errors.As(err, &ae) && ae.Problem.Code == api.CodeSecretNotFound
 }
 
 func batchRemoval(key string, row api.AppSecretRevocationResponse) secretBatchRemoval {
@@ -58,12 +67,25 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 		}
 		return printConfigurationPartialError(title, err, app, scope, "Secret removal saved for the confirmed keys; remaining steps are unconfirmed.", receipt.RemovedKeys, receipt.WakeID)
 	}
-	for _, key := range keys {
+	for i, key := range keys {
 		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		row, err := client.UnsetSecretWithScopeAndStatus(readCtx, app, key, scope)
+		row, err := unsetSecretWithStatus(readCtx, client, app, key, scope)
 		cancel()
+		if err != nil && secretNotSet(err) && len(keys) > 1 {
+			// Prod hunt r101: a key that was never set stopped the batch
+			// and left every later key set. Removing it is already done.
+			receipt.NotSetKeys = append(receipt.NotSetKeys, key)
+			if !jsonOutput {
+				PrintWarn(osStdout, "%s was not set (scope=%s); nothing to remove", key, scopeOrDefault(scope))
+			}
+			continue
+		}
 		if err != nil {
 			receipt.UnconfirmedKey = key
+			receipt.UnattemptedKeys = append([]string(nil), keys[i+1:]...)
+			if len(receipt.UnattemptedKeys) > 0 {
+				err = fmt.Errorf("%w; not attempted: %s", err, strings.Join(receipt.UnattemptedKeys, ", "))
+			}
 			return fail("Removal of "+key+" was not confirmed", err)
 		}
 		receipt.RemovedKeys = append(receipt.RemovedKeys, key)
@@ -72,6 +94,18 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 			PrintOK(osStdout, "%s unset (scope=%s, revocation=%s)", key, scopeOrDefault(scope), row.ID)
 		}
 	}
+	if len(receipt.RemovedKeys) == 0 {
+		// Nothing changed, so nothing restarts or waits; both output modes
+		// fail the same way.
+		receipt.Status = "not_set"
+		if jsonOutput {
+			if code := jsonOut(writeJSON(receipt)); code != 0 {
+				return code
+			}
+			return 1
+		}
+		return printErr("No secrets removed", fmt.Errorf("none of %s is set on %s (scope=%s)", strings.Join(keys, ", "), app, scopeOrDefault(scope)))
+	}
 	if wait {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -79,7 +113,7 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 	}
 	if restart {
 		restartCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		wakeID, parked, err := restartAfterSecretChange(restartCtx, client, app)
+		wakeID, parked, err := restartAfterSecretChange(restartCtx, client, app, scope)
 		cancel()
 		if err != nil {
 			return fail("Secrets removed, but restart was not confirmed", err)
@@ -123,6 +157,6 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 	} else if len(receipt.Warnings) == 0 {
 		PrintWarn(osStdout, "Running instances may retain removed secrets until reload or their next cold wake.")
 	}
-	printSecretUpdateNextSteps(app, scope, receipt.WakeID, keys...)
+	printSecretUpdateNextSteps(app, scope, receipt.WakeID, receipt.RemovedKeys...)
 	return 0
 }

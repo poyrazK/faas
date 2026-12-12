@@ -16,8 +16,16 @@ const (
 	EventApprovalExpired   = "approval_expired"
 
 	// Scheduled release outcomes (ADR-20261021152201).
-	EventScheduleStarted = "schedule_started"
-	EventScheduleBlocked = "schedule_blocked"
+	EventScheduleStarted    = "schedule_started"
+	EventScheduleBlocked    = "schedule_blocked"
+	EventCacheRefreshFailed = "cache_refresh_failed"
+	EventCanaryCacheHeld    = "canary_cache_held"
+
+	// Changes held in a protected project environment (ADR-20261205155648).
+	EventEnvironmentChangeRequested = "environment_change_requested"
+	EventEnvironmentChangeApproved  = "environment_change_approved"
+	EventEnvironmentChangeRejected  = "environment_change_rejected"
+	EventEnvironmentChangeExpired   = "environment_change_expired"
 )
 
 // ReleaseNotice is the snapshot apid records for one approval event; meterd
@@ -45,9 +53,14 @@ type ReleaseNotice struct {
 	Changes string `json:"changes,omitempty"`
 	// ReleaseAt, Rollout and Detail describe a scheduled release's start:
 	// its time, how its rollout starts, and why it did not start.
-	ReleaseAt string `json:"release_at,omitempty"`
-	Rollout   string `json:"rollout,omitempty"`
-	Detail    string `json:"detail,omitempty"`
+	ReleaseAt  string   `json:"release_at,omitempty"`
+	Rollout    string   `json:"rollout,omitempty"`
+	Detail     string   `json:"detail,omitempty"`
+	FailedPath string   `json:"failed_path,omitempty"`
+	CachePaths []string `json:"cache_paths,omitempty"`
+	// Project and Environment name where a held change waits.
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty"`
 }
 
 // ErrReleaseNoticeKind refuses a channel kind that does not receive release
@@ -61,7 +74,16 @@ func ReleaseMessage(n ReleaseNotice, at time.Time) Message {
 
 func releaseHeadline(n ReleaseNotice) string {
 	release := releaseName(n)
+	where := n.App + " in " + n.Environment
 	switch n.Event {
+	case EventEnvironmentChangeRequested:
+		return "Approval needed: " + where
+	case EventEnvironmentChangeApproved:
+		return "Approved: " + where
+	case EventEnvironmentChangeRejected:
+		return "Rejected: " + where
+	case EventEnvironmentChangeExpired:
+		return "Approval timed out: " + where
 	case EventApprovalApproved:
 		return fmt.Sprintf("Approved: %s of %s", release, n.App)
 	case EventApprovalRejected:
@@ -70,6 +92,10 @@ func releaseHeadline(n ReleaseNotice) string {
 		return fmt.Sprintf("Approval timed out: %s of %s", release, n.App)
 	case EventScheduleStarted:
 		return fmt.Sprintf("Started: scheduled %s of %s", release, n.App)
+	case EventCacheRefreshFailed:
+		return fmt.Sprintf("Production cache refresh failed for %s", n.App)
+	case EventCanaryCacheHeld:
+		return fmt.Sprintf("Cache preparation held %s of %s", release, n.App)
 	case EventScheduleBlocked:
 		return fmt.Sprintf("Did not start: scheduled %s of %s", release, n.App)
 	}
@@ -94,6 +120,18 @@ func shortID(id string) string {
 func releaseLines(n ReleaseNotice) []string {
 	var lines []string
 	switch n.Event {
+	case EventEnvironmentChangeRequested:
+		lines = append(lines, fmt.Sprintf("A release of %s waits in the protected %s environment of project %s until an owner or admin approves it. It takes no traffic until then.",
+			n.App, n.Environment, n.Project))
+		if n.ExpiresAt != "" {
+			lines = append(lines, "It expires if nobody decides by "+n.ExpiresAt+".")
+		}
+	case EventEnvironmentChangeApproved:
+		lines = append(lines, fmt.Sprintf("Approved by %s; the staged release can now be started.", n.Actor))
+	case EventEnvironmentChangeRejected:
+		lines = append(lines, fmt.Sprintf("Rejected by %s; the staged release takes no traffic.", n.Actor))
+	case EventEnvironmentChangeExpired:
+		lines = append(lines, "Nobody decided it in time; the staged release takes no traffic. Deploy again to ask for approval.")
 	case EventApprovalApproved:
 		lines = append(lines, fmt.Sprintf("Approved by %s (%d of %d); the rollout continues.", n.Actor, n.Approvals, n.Required))
 	case EventApprovalRejected:
@@ -102,6 +140,23 @@ func releaseLines(n ReleaseNotice) []string {
 		lines = append(lines, "Nobody approved it in time; the rollout was aborted and the previous release serves again.")
 	case EventScheduleStarted:
 		lines = append(lines, fmt.Sprintf("Its rollout started at %s: %s.", n.ReleaseAt, n.Rollout))
+		if n.Detail != "" {
+			lines = append(lines, n.Detail)
+		}
+	case EventCacheRefreshFailed:
+		lines = append(lines, "Deployment "+n.DeploymentID)
+		if n.FailedPath != "" {
+			lines = append(lines, "Failed route "+n.FailedPath)
+		}
+		lines = append(lines, "Cache routes "+strings.Join(n.CachePaths, ", "), cacheRefreshFailureReason(n.Reason),
+			"Open the receipt to review the failure and retry the group if this deployment still serves production.")
+		return lines
+	case EventCanaryCacheHeld:
+		return []string{
+			fmt.Sprintf("This release is serving %d%% of traffic. The previous releases are serving %d%%.", n.TrafficPercent, 100-n.TrafficPercent),
+			n.Detail,
+			"Open the rollout to retry cache preparation or choose regular refresh for this release.",
+		}
 	case EventScheduleBlocked:
 		lines = append(lines, fmt.Sprintf("It was scheduled for %s and did not start: %s.", n.ReleaseAt, n.Detail),
 			"It stays built without traffic. Schedule it again, or promote it by hand.")
@@ -130,6 +185,29 @@ func releaseLines(n ReleaseNotice) []string {
 	return lines
 }
 
+func cacheRefreshFailureReason(reason string) string {
+	switch reason {
+	case "expired":
+		return "The refresh ran out of time waiting for an eligible instance."
+	case "interrupted":
+		return "The refresh worker stopped before it confirmed the replacement."
+	case "response_ineligible":
+		return "The origin did not return a complete cacheable response."
+	case "wake_failed":
+		return "Gregale could not start an instance for this refresh."
+	case "route_unavailable":
+		return "Gregale could not use a ready instance for this route."
+	case "gateway_unavailable":
+		return "Some serving gateways were unavailable for this refresh."
+	case "policy_changed":
+		return "A cache rule or a recent cache change superseded this refresh."
+	case "replacement_unavailable":
+		return "The replacement expired before every gateway confirmed it."
+	default:
+		return "Gregale could not confirm the replacement."
+	}
+}
+
 // slackEscape keeps customer text from forming Slack links or mentions.
 func slackEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
@@ -153,7 +231,9 @@ func reviewLink(review, intent string) string {
 func releaseSlackPayload(n ReleaseNotice) map[string]any {
 	icon := map[string]string{EventApprovalRequested: ":hourglass_flowing_sand:", EventApprovalApproved: ":white_check_mark:",
 		EventApprovalRejected: ":no_entry:", EventApprovalExpired: ":alarm_clock:", EventScheduleStarted: ":rocket:",
-		EventScheduleBlocked: ":warning:"}[n.Event]
+		EventScheduleBlocked: ":warning:", EventCacheRefreshFailed: ":warning:", EventCanaryCacheHeld: ":warning:",
+		EventEnvironmentChangeRequested: ":hourglass_flowing_sand:", EventEnvironmentChangeApproved: ":white_check_mark:",
+		EventEnvironmentChangeRejected: ":no_entry:", EventEnvironmentChangeExpired: ":alarm_clock:"}[n.Event]
 	lines := releaseLines(n)
 	escaped := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -196,9 +276,15 @@ func releaseEmailContent(n ReleaseNotice) (subject, body string) {
 	} else if link := reviewLink(n.ReviewURL, ""); link != "" {
 		fmt.Fprintf(&b, "\nReview: %s\n", link)
 	}
-	if n.Event == EventScheduleStarted || n.Event == EventScheduleBlocked {
+	switch n.Event {
+	case EventCacheRefreshFailed, EventCanaryCacheHeld:
+		b.WriteString("\nYou receive this because this app's production cache refresh plan notifies this address.\n")
+	case EventScheduleStarted, EventScheduleBlocked:
 		b.WriteString("\nYou receive this because this scheduled release notifies this address.\n")
-	} else {
+	case EventEnvironmentChangeRequested, EventEnvironmentChangeApproved, EventEnvironmentChangeRejected, EventEnvironmentChangeExpired:
+		fmt.Fprintf(&b, "\nYou receive this because the %s environment of project %s notifies this address. An owner or admin changes its channels with `gregale environment protect %s %s --notify CHANNEL,...` while it is protected.\n",
+			n.Environment, n.Project, n.Project, n.Environment)
+	default:
 		b.WriteString("\nYou receive this because this app's release approval policy notifies this address. Change it with `gregale approvals require --notify`.\n")
 	}
 	return "[Gregale] " + headline, b.String()

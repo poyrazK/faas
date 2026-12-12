@@ -17,7 +17,7 @@ func singleDeploymentAttemptContext(ctx context.Context) context.Context {
 // the first transport error. Deployment callers must see each uncertain
 // attempt, otherwise a later rejection can conceal an earlier acceptance.
 func preventDeploymentReplay(req *http.Request) {
-	if single, _ := req.Context().Value(singleDeploymentAttemptKey{}).(bool); !single && req.Header.Get(DeploymentAttemptHeader) == "" {
+	if single, _ := req.Context().Value(singleDeploymentAttemptKey{}).(bool); !single && req.Header.Get(DeploymentAttemptHeader) == "" && req.Header.Get(DeploymentPromotionAttemptHeader) == "" {
 		return
 	}
 	req.GetBody = nil

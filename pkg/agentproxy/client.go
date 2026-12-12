@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,37 +40,70 @@ func NewClient(base string, hc *http.Client) (*Client, error) {
 	return &Client{BaseURL: "http://" + u.Host, HTTP: hc}, nil
 }
 
-// Register adds or renews addr's registration.
-func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID string) error {
-	body, err := json.Marshal(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID})
-	if err != nil {
+// ErrUpstreamIgnored is a gateway that registered a VM without the
+// customer proxy it was given: one from before ADR-20261202083459, which
+// would dial destinations from Gregale's addresses.
+var ErrUpstreamIgnored = errors.New("agent proxy registered the VM without its egress proxy")
+
+// ErrBrokerIgnored is a gateway that registered a VM without its
+// credential broker: one from before ADR-20261208174206.
+var ErrBrokerIgnored = errors.New("agent proxy registered the VM without its credential broker")
+
+// Register adds or renews addr's registration. With an upstream or a
+// broker, the gateway must echo it, or the registration fails closed.
+func (c *Client) Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *BrokerSpec) error {
+	// Unescaped, a value's encoding is at most twice its length
+	// (registrationBodyMax).
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(RegistrationRequest{AccountID: accountID, SandboxID: sandboxID, Upstream: upstream, Broker: broker}); err != nil {
 		return fmt.Errorf("encode registration: %w", err)
 	}
-	return c.do(ctx, http.MethodPut, addr, body, http.StatusOK)
+	body := buf.Bytes()
+	resp, err := c.do(ctx, http.MethodPut, addr, body, http.StatusOK)
+	if err != nil || (upstream == "" && broker == nil) {
+		return err
+	}
+	var got RegistrationResponse
+	err = json.Unmarshal(resp, &got)
+	switch {
+	case upstream != "" && (err != nil || got.Upstream == ""):
+		err = ErrUpstreamIgnored
+	case broker != nil && (err != nil || got.Brokered != len(broker.Credentials)):
+		err = ErrBrokerIgnored
+	default:
+		return nil
+	}
+	// Leave no registration that would send the VM out directly.
+	_, _ = c.do(context.WithoutCancel(ctx), http.MethodDelete, addr, nil, http.StatusNoContent)
+	return fmt.Errorf("agent proxy PUT %s: %w", addr, err)
 }
 
 // Unregister drops addr's registration.
 func (c *Client) Unregister(ctx context.Context, addr netip.Addr) error {
-	return c.do(ctx, http.MethodDelete, addr, nil, http.StatusNoContent)
+	_, err := c.do(ctx, http.MethodDelete, addr, nil, http.StatusNoContent)
+	return err
 }
 
-func (c *Client) do(ctx context.Context, method string, addr netip.Addr, body []byte, want int) error {
+// do sends one request and answers the first 4 KiB of a wanted response.
+func (c *Client) do(ctx context.Context, method string, addr netip.Addr, body []byte, want int) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+"/v1/registrations/"+addr.String(), bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("agent proxy %s %s: %w", method, addr, err)
+		return nil, fmt.Errorf("agent proxy %s %s: %w", method, addr, err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("agent proxy %s %s: %w", method, addr, err)
+		return nil, fmt.Errorf("agent proxy %s %s: %w", method, addr, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("agent proxy %s %s: %s: %s", method, addr, resp.Status, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("agent proxy %s %s: %s: %s", method, addr, resp.Status, strings.TrimSpace(string(msg)))
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-	return nil
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	return out, nil
 }

@@ -83,6 +83,7 @@
       - prom_compute_builderd_discovery_url is regex('^https?://(127\.0\.0\.1|\[?::1\]?)(:\d+)?/v1/internal/metrics/builderd-targets$')
       - prom_compute_node_discovery_url is regex('^https?://(127\.0\.0\.1|\[?::1\]?)(:\d+)?/v1/internal/metrics/node-targets$')
       - prom_compute_realtimed_discovery_url is regex('^https?://(127\.0\.0\.1|\[?::1\]?)(:\d+)?/v1/internal/metrics/realtimed-targets$')
+      - prom_compute_agentproxyd_discovery_url is regex('^https?://(127\.0\.0\.1|\[?::1\]?)(:\d+)?/v1/internal/metrics/agentproxyd-node-targets$')
     fail_msg: >-
       Compute daemon discovery URLs must remain their loopback apid HTTP-SD
       endpoints. Compute registry metadata must not be fetched over a public
@@ -240,6 +241,30 @@
     path: /etc/systemd/system/faas-s3-gatewayd.service
   register: prom_s3_gateway_unit
 
+- name: prometheus — read the follower monitoring inventory
+  ansible.builtin.include_tasks: object_storage_followers.yml
+
+- name: prometheus — install enrolled follower monitoring rules
+  when: prom_object_storage_follower_targets | length > 0
+  block:
+    - name: prometheus — install the canonical follower rules
+      ansible.builtin.copy:
+        src: ../../../../../pkg/promqlrules/object_node_follower.yaml
+        dest: /etc/prometheus/object_node_follower.yaml
+        owner: prometheus
+        group: prometheus
+        mode: "0644"
+      notify: reload prometheus
+
+    - name: prometheus — render independently expected follower targets
+      ansible.builtin.template:
+        src: object_node_follower_inventory.yml.j2
+        dest: /etc/prometheus/object_node_follower_inventory.yml
+        owner: prometheus
+        group: prometheus
+        mode: "0644"
+      notify: reload prometheus
+
 - name: prometheus — drop scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2
@@ -318,6 +343,32 @@
     group: prometheus
     mode: "0644"
   notify: reload prometheus
+
+# ADR-20261117185346 amendment 2026-11-19: the egress gateways' file-SD
+# jobs. gateway_observability.yml writes the targets; until it runs (or on a
+# fleet without gateways) the files hold none, so Prometheus has nothing to
+# complain about. force: false never empties a list that play wrote.
+- name: prometheus — create the egress gateways' file-SD directory
+  ansible.builtin.file:
+    path: /etc/prometheus/file_sd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: (faas_box_role | default('single-box')) == 'control-plane'
+
+- name: prometheus — seed the egress gateways' empty target lists
+  ansible.builtin.copy:
+    content: "[]\n"
+    dest: "/etc/prometheus/file_sd/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  loop:
+    - egress-gateway-shippers.json
+    - agentproxyd.json
+  when: (faas_box_role | default('single-box')) == 'control-plane'
 
 # ADR-098 §9.A meterd data-upstream alerts (issue #951). Source lives
 # at pkg/promqlrules/data_placement.yaml (canonical, per the C8 plan

@@ -2,9 +2,11 @@ import http from 'node:http'
 import { refreshStatusReader, refreshTokenHash } from './refresh.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { totalmem } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose'
-import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure } from './logging.mjs'
+import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob, configureSlowQueries } from './logging.mjs'
+import { indexesPath, readIndexes } from './indexes.mjs'
 import { parseDatabaseTimings, unknownDatabaseTimings } from './database-timing.mjs'
 import { inspect, fingerprint, enrichOpenAPI } from './types.mjs'
 import { openAPI31 } from './openapi31.mjs'
@@ -21,11 +23,15 @@ import { createUserConcurrency, admitUserConcurrency, createServerKeyConcurrency
 import { qualifiedConnectionEngine, startConnectionReporter } from './connection-observations.mjs'
 import { createPoolObservation } from './pool.mjs'
 import { createUsage, addResponseBytes, accessReport } from './usage.mjs'
-import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor } from './storage.mjs'
+import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor, isSignedObjectRequest, serveSignedObject, objectURL } from './storage.mjs'
+import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
-import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
+import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
+import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
+import { createJobs, jobRequest } from './jobs.mjs'
 import { uploadTable } from './storage-sessions.mjs'
+import { isAuthProxyRequest, proxyAuth } from './auth-proxy.mjs'
 
 export function createServer(config, verify, upstreamPort = 3000, readyPort = 3001, log) {
   const servingFingerprint = config.fingerprint
@@ -46,16 +52,22 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
   const usage = createUsage(config.usage, { access: accessReport(config) })
   // Change hooks (ADR-20261022121642) borrow free engine slots, never queue.
   const changes = createChangeRelay(config, { upstreamPort, tryAcquire: admitted.tryAcquire })
+  // Embeddings (ADR-20261129170000) borrow free engine slots the same way.
+  const embedder = createEmbedder(config, { upstreamPort, tryAcquire: admitted.tryAcquire })
+  // Scheduled jobs (ADR-20261130160000) wait for an engine slot like requests.
+  const jobs = createJobs(config, { upstreamPort })
   const transfers = { active: 0 }
   let hooksRequests = 0
   const server = http.createServer(async (req, res) => {
     const guarded = /^\/__gregale\/contract\/([a-f0-9]{64})(\/rest\/v1\/.*)$/.exec(req.url)
     if (guarded) req.url = guarded[2]
     traceRequest(req, res, log)
+    normalizeCredentials(req, config.publishableKey); normalizeProfile(req, config.schemas)
     const origin = req.headers.origin
-    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS') {
+    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS' && !isAuthProxyRequest(req.url)) {
       // Edge-cached public reads are shared across origins, so they cannot vary
       // on Origin. They carry no credentials; any origin may read public rows.
+      // Sign-in is not a public read: it keeps the origin allowlist.
       res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range,Preference-Applied,X-Request-Id,Retry-After,X-Gregale-Storage-Version')
     } else if (origin && config.origins.includes(origin)) {
@@ -65,7 +77,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     if (req.method === 'OPTIONS') {
       if (!origin || !config.origins.includes(origin)) return problem(res, 403, 'origin_not_allowed')
-      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256', 'Access-Control-Max-Age': '600' })
+      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage || config.authProxy ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256,Apikey,X-Client-Info,X-Supabase-Api-Version,X-Upsert,Cache-Control', 'Access-Control-Max-Age': '600' })
       return res.end()
     }
     if (req.url === '/livez' && req.method === 'GET') return healthResponse(res, 200, { version: 1, live: true })
@@ -88,41 +100,70 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     // A drain schedule's platform cron (ADR-20261022121642 amendment 1) wakes
     // a parked API so changes other writers recorded meanwhile publish. Only
-    // invocations the platform dispatches carry x-faas-cron; the answer is
+    // invocations the platform dispatches qualify (platformCron); the answer is
     // delivery counts, and a drain publishes nothing that would not publish.
-    if (req.method === 'POST' && req.url === changeHooksDrainPath && req.headers['x-faas-cron'] === 'true') {
-      if (!changes) return problem(res, 409, 'data_api_change_hooks_off')
-      const state = await changes.drain(limits.changeHooksDrainWaitMs)
-      if (!state) return problem(res, 503, 'data_api_change_hooks_unavailable')
-      if (state.refused) return problem(res, 409, 'data_api_change_hooks_not_production')
+    // The same schedule embeds rows queued while parked (ADR-20261129170000
+    // amendment 1); both drains share the wait.
+    if (req.method === 'POST' && req.url === changeHooksDrainPath && platformCron(req)) {
+      if (!changes && !embedder) return problem(res, 409, 'data_api_change_hooks_off')
+      const [state, embedded] = await Promise.all([changes?.drain(limits.changeHooksDrainWaitMs), embedder?.drain(limits.changeHooksDrainWaitMs)])
+      const embeddings = embedded ? { embeddings: { tables: embedded.tables.map(t => ({ table: t.table, pending: t.pending, failed: t.failed })) } } : {}
+      if (changes && !state) return problem(res, 503, 'data_api_change_hooks_unavailable')
+      if (state?.refused) return problem(res, 409, 'data_api_change_hooks_not_production')
+      if (embedder && !embedded) return problem(res, 503, 'data_api_embeddings_unavailable')
+      if (!state) return healthResponse(res, 200, { version: 1, ...embeddings })
       return healthResponse(res, state.publishing === 'retrying' ? 503 : 200, { version: 1, pending: state.pending, failed: state.failed, publishing: state.publishing,
-        ...(state.oldestPendingAt ? { oldest_pending_at: state.oldestPendingAt } : {}) })
+        ...(state.oldestPendingAt ? { oldest_pending_at: state.oldestPendingAt } : {}), ...embeddings })
+    }
+    // A scheduled job's platform cron names a job the owner defined; the
+    // definition, not the request, chooses the function, args and subject.
+    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && platformCron(req)) {
+      const parsed = jobRequest(req.url)
+      if (!parsed || !jobs) return problem(res, 404, 'data_api_job_unknown', { detail: 'no scheduled jobs are defined; add one with gregale data-api cron add' })
+      return admitted(req, res, async () => {
+        const answer = await jobs.run(parsed, requestID(res))
+        markJob(res, { name: parsed.name, function: answer.body.function, error: answer.body.error?.code })
+        if (answer.status === 200) return healthResponse(res, 200, answer.body)
+        const { code, ...extra } = answer.body
+        return problem(res, answer.status, code, extra)
+      })
+    }
+    // Sign-in on the Data API's URL for supabase-js (ADR-20261208120000):
+    // forwarded to the bound Auth app, not Data API usage.
+    if (isAuthProxyRequest(req.url)) {
+      if (!config.authProxy) return problem(res, 404, 'not_found')
+      return proxyAuth(req, res, config.authProxy, problem, fetch, config.authForwardSecret)
     }
     // Health checks and preflights are not usage.
     const counted = usage?.start(res)
+    // A storage-js signed URL carries its own authority to the bucket.
+    if (!config.storageUnavailable && isSignedObjectRequest(req, config.storage)) return serveSignedObject(req, res, config.storage, problem, objectURL)
     // Keep the access gate current with the owner's migrations (amendment 1).
     config.accessSafety?.maybeRefresh()
     // File storage (ADR-20261021101510) shares REST's credentials and admission.
     let storage = null
     const hooksOperation = !guarded && ({ '/__gregale/hooks/status': 'status', '/__gregale/hooks/drain': 'drain' })[req.url]
+    const indexes = !guarded && req.url === indexesPath
     if (hooksOperation && req.headers.authorization === undefined) return problem(res, 404, 'not_found')
     if (hooksOperation && req.method !== (hooksOperation === 'status' ? 'GET' : 'POST')) return problem(res, 405, 'method_not_allowed')
     if (config.storage && req.url.startsWith('/storage/v1/') && !guarded) {
       // A missing or unsafe storage_objects table disables storage, not the API.
       if (config.storageUnavailable) return problem(res, 503, 'storage_unavailable')
       storage = storageRoute(req, config.storage)
-      if (storage.code) return problem(res, storage.status, storage.code)
-    } else if (!hooksOperation && !req.url.startsWith('/rest/v1/') && !['/openapi.json', '/openapi-3.1.json', '/__gregale/schema'].includes(req.url)) return problem(res, 404, 'not_found')
+      if (storage.code) { const { code: _, ...fields } = supabaseError(storage.status, storage.code); return problem(res, storage.status, storage.code, storage.compat ? { ...supabaseError(storage.status, storage.code), gregale_code: storage.code } : fields) }
+    } else if (!hooksOperation && !indexes && !req.url.startsWith('/rest/v1/') && !['/openapi.json', '/openapi-3.1.json', '/__gregale/schema'].includes(req.url)) return problem(res, 404, 'not_found')
     const writes = storage ? storage.write : !['GET', 'HEAD'].includes(req.method)
     // A committed write may have recorded changes: publish them promptly.
     if (changes && writes) res.once('finish', () => { if (res.statusCode < 300) changes.kick() })
+    // A committed write may have queued rows to embed.
+    if (embedder && writes) res.once('finish', () => { if (res.statusCode < 300) embedder.kick() })
     let rpc
     if (req.url.startsWith('/rest/v1/')) {
       const raw = req.url.slice('/rest/v1/'.length).split('?')[0]
       let path
       try { path = decodeURIComponent(raw) } catch { return problem(res, 400, 'invalid_path') }
       // Only the change event relay reads its tables, over loopback.
-      if ([...relayTables, uploadTable].includes(path)) return problem(res, 404, 'not_found')
+      if ([...relayTables, ...embedTables, uploadTable].includes(path)) return problem(res, 404, 'not_found')
       if (path.includes('/')) {
         const match = /^rpc\/([a-z][a-z0-9_]{0,62})$/.exec(path)
         const read = ['GET', 'HEAD'].includes(req.method)
@@ -130,14 +171,15 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         if (raw !== path || !match) return problem(res, 404, 'not_found')
         rpc = { schema, name: match[1] }
         if (!guarded && !config.functions?.some(f => f.schema === rpc.schema && f.name === rpc.name)) return problem(res, 404, 'not_found')
-        // Only public functions take GET, which PostgREST runs read-only.
-        if (req.method !== 'POST' && !(read && publicRpcListed(config, rpc))) return problem(res, 405, 'method_not_allowed')
+        // Public functions and server keys take GET, which PostgREST runs
+        // read-only; the MCP read tools call functions that way.
+        if (req.method !== 'POST' && !(read && (publicRpcListed(config, rpc) || /^Bearer gdsk_/i.test(req.headers.authorization ?? '')))) return problem(res, 405, 'method_not_allowed')
       }
     }
     if (!storage && !['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(req.method)) return problem(res, 405, 'method_not_allowed')
-    if (['/__gregale/schema', '/openapi.json', '/openapi-3.1.json'].includes(req.url) && req.method !== 'GET') return problem(res, 405, 'method_not_allowed')
+    if ((indexes || ['/__gregale/schema', '/openapi.json', '/openapi-3.1.json'].includes(req.url)) && req.method !== 'GET') return problem(res, 405, 'method_not_allowed')
     const token = req.headers.authorization?.match(/^Bearer ([^\s]+)$/i)?.[1]
-    let access = 'user', serverKeySlot = null, serverKeyPermissions = null, subject = null, publicCache = null
+    let access = 'user', serverKeySlot = null, serverKeyPermissions = null, subject = null, agent = null, publicCache = null
     if (req.headers.authorization === undefined) {
       // Never downgrade a present but invalid credential to anonymous access.
       const target = storage ? storageAnonymousTarget(storage, config) : rpc ? publicRpcTarget(req, config, rpc) : publicReadTarget(req, config)
@@ -151,13 +193,17 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       if (req.headers.origin !== undefined) return problem(res, 403, 'server_key_browser_forbidden')
       serverKeySlot = matchServerKey(config.serverKeys, token)
       const named = serverSubject(req.headers['x-gregale-subject'])
-      if (!serverKeySlot || named.invalid) return problem(res, 401, 'token_invalid')
+      const listed = serverAgent(req.headers['x-gregale-agent'])
+      if (!serverKeySlot || named.invalid || listed.invalid) return problem(res, 401, 'token_invalid')
       subject = named.subject
+      agent = listed.agent
       serverKeyPermissions = config.serverKeys.find(entry => entry.slot === serverKeySlot).permissions
     }
     markAccess(res, { kind: access, ...(serverKeySlot ? { server_key_slot: serverKeySlot, ...(serverKeyPermissions ? { server_key_restricted: true } : {}) } : {}) })
     if (serverKeyPermissions && !(storage ? storageServerKeyAllows(storage, serverKeyPermissions, config) : serverKeyAllows(req, serverKeyPermissions, config, rpc))) return problem(res, 403, 'server_key_permission_denied')
     if (hooksOperation && (access !== 'server' || serverKeyPermissions || origin)) return problem(res, 403, 'hooks_owner_required')
+    // The index inventory is for the owner (apid's MCP key), like hooks.
+    if (indexes && (access !== 'server' || serverKeyPermissions || origin)) return problem(res, 403, 'data_api_indexes_owner_required')
     if (access === 'server' && config.readOnly === true && writes) return problem(res, 403, 'read_only_identity')
     // Server keys skip per-user budgets but have their own (ADR-20261021180534).
     if (access === 'server' && serverKeyRate && !admitServerKeyRate(serverKeyRate, serverKeySlot, res, problem)) return
@@ -166,14 +212,15 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     if (cap) {
       counted.capped = true
       res.setHeader('Retry-After', String(cap.retryAfter))
-      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api#usage-and-monthly-caps' })
+      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api-reference#usage-and-monthly-caps' })
     }
     const declared = Number(req.headers['content-length'] ?? 0)
     if (storage?.action === 'upload' || storage?.action === 'sessionPart') {
       // The bucket stores exactly the size the owner's policy approved.
       if (req.headers['content-length'] === undefined || req.headers['transfer-encoding'] !== undefined) return problem(res, 411, 'storage_length_required')
       if (!Number.isSafeInteger(declared) || declared < 0) return problem(res, 400, 'storage_invalid_length')
-      const maxBytes = storage.action === 'sessionPart' ? limits.storageChunkBytes : config.storage.maxObjectBytes
+      // A storage-js FormData upload carries its form fields around the file.
+      const maxBytes = storage.action === 'sessionPart' ? limits.storageChunkBytes : config.storage.maxObjectBytes + (storage.multipart ? limits.storageMultipartOverheadBytes : 0)
       if (declared > maxBytes) return problem(res, 413, 'storage_object_too_large', { limit: maxBytes, observed: declared })
     } else if (!Number.isSafeInteger(declared) || declared < 0 || declared > limits.bodyBytes) return problem(res, 413, 'request_too_large')
     // A server-key lease spans admission's queue too, and settles even when
@@ -203,6 +250,14 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
             return healthResponse(res, 200, { version: 1, ...status })
           } finally { hooksRequests-- }
         }
+        if (indexes) {
+          try {
+            if (!deadline.enter('readiness')) return
+            const inventory = await readIndexes(config.connection, config.snapshot)
+            if (!deadline.check()) return
+            return healthResponse(res, 200, inventory)
+          } catch { if (deadline.check()) problem(res, 503, 'data_api_indexes_unavailable'); return }
+        }
         let payload, concurrencyKey = null
         if (access === 'user') {
           try { payload = await verify(token) } catch {
@@ -218,7 +273,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
             if(!deadline.check())return
             if(refusal){
               if(refusal.retry)res.setHeader('Retry-After',String(refusal.retry))
-              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api#shared-request-budgets'}:{})})
+              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api-reference#shared-request-budgets'}:{})})
             }
           }
           if ((config.readOnly === true || payload.gregale_read_only === true) && writes) return problem(res, 403, 'read_only_identity')
@@ -289,7 +344,14 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         delete claims.gregale_storage
         delete claims.gregale_storage_actor
         claims.gregale_access = access
+        // Row history (ADR-20261130180000) records the request a change came from.
+        delete claims.gregale_request_id
+        claims.gregale_request_id = requestID(res)
         if (serverKeySlot) claims.gregale_server_key = serverKeySlot
+        // The listed MCP agent (ADR-20261205134954) is gateway-owned too: a
+        // user's JWT can never claim to be an agent.
+        delete claims.gregale_agent
+        if (agent !== null) claims.gregale_agent = agent
         // A caller cannot extend or enable the internal SQL retry deadline.
         delete claims.gregale_sql_deadline
         delete claims.gregale_pipeline_request
@@ -315,9 +377,32 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
           if (!deadline.enter('upstream')) return
           return await handleStorage({ req, res, route: storage, config, token, deadline, release, transfers, client: concurrencyKey, upstreamPort, problem })
         }
+        // A search function's query text is embedded here, after every
+        // check, so refused requests never spend AI calls.
+        const search = rpc && embedder ? embedder.searchTarget(rpc) : null
+        let body = null, extraHeaders = null
+        if (search) {
+          if (!deadline.check()) return
+          const read = ['GET', 'HEAD'].includes(req.method)
+          let text = null
+          if (read) text = new URL(req.url, 'http://127.0.0.1').searchParams.get('query')
+          else {
+            body = await readBody(req, limits.bodyBytes)
+            if (body === null) return problem(res, 413, 'request_too_large')
+            try { const args = JSON.parse(body.toString('utf8') || '{}'); if (typeof args?.query === 'string') text = args.query } catch { /* the engine answers */ }
+          }
+          if (text !== null) {
+            if (text.length > limits.embedQueryMaxChars) return problem(res, 422, 'data_api_query_too_long', { limit: limits.embedQueryMaxChars, observed: text.length })
+            try { extraHeaders = { [queryEmbeddingHeader]: await embedder.queryHeader(search, text, deadline.signal) } } catch (error) {
+              if (!deadline.check()) return
+              return problem(res, error instanceof EmbeddingError ? error.status : 503, error instanceof EmbeddingError ? error.code : 'data_api_embeddings_unavailable')
+            }
+            if (!deadline.check()) return
+          }
+        }
         const internal = await new SignJWT(claims).setProtectedHeader({ alg: 'HS256' }).sign(key)
         if (!deadline.check()) return
-        proxy(req, res, internal, upstreamPort, config, guarded ? `/__gregale/contract/${guarded[1]}/rest/v1` : '/rest/v1', deadline, userLease, guarded ? null : publicCache)
+        proxy(req, res, internal, upstreamPort, config, guarded ? `/__gregale/contract/${guarded[1]}/rest/v1` : '/rest/v1', deadline, userLease, guarded ? null : publicCache, { body, extraHeaders })
       } catch { problem(res, 503, 'data_api_unavailable') }
       finally { if (userLease) userLease.settled() }
     }).finally(() => serverKeyLease?.settled())
@@ -327,7 +412,8 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
   // The engine's owner calls this when the engine stops, starts, reloads or
   // is restored, so /healthz never answers for an engine that is gone.
   server.invalidateHealth = () => health.invalidate()
-  server.on('close', () => { usage?.stop(); changes?.stop() })
+  server.embedder = embedder
+  server.on('close', () => { usage?.stop(); changes?.stop(); embedder?.stop() })
   return server
 }
 
@@ -355,6 +441,22 @@ async function admitRefreshRequest(config, req, res, deadline, userLease) {
   }
 }
 
+// platformCron reports a request the platform's cron dispatched. The gateway
+// delivers it with x-faas-invocation-source: cron and strips every other
+// x-faas-* header, including the x-faas-cron the scheduler stores, so
+// checking only that one sent every job and drain to 404 in production. A
+// public request can carry neither: the gateway strips inbound x-faas-*.
+// x-faas-cron still counts for local serving, which does not strip it.
+// An owner's replay of a failed cron run arrives as source replay with the
+// gateway's x-faas-invocation-replay-of: cron and runs the job again. A replay
+// of anything else (an async invoke someone aimed at a job path) never carries
+// it. The job definition, not the request, still chooses what runs.
+export function platformCron(req) {
+  const source = req.headers['x-faas-invocation-source']
+  if (source === 'replay') return req.headers['x-faas-invocation-replay-of'] === 'cron' && Boolean(req.headers['x-faas-invocation-replayed-from'])
+  return source === 'cron' || req.headers['x-faas-cron'] === 'true'
+}
+
 function problem(res, status, code, extra = {}) {
   if (res.destroyed || res.writableEnded) return
   markRequest(res, code)
@@ -379,13 +481,17 @@ async function readiness(res, health, contract = {}, deadline, userLease) {
   return healthResponse(res, ready ? 200 : 503, { ready, ...(ready ? contract : {}) })
 }
 
-function proxy(req, res, token, port, config, restBasePath, deadline, userLease, publicCache = null) {
+function proxy(req, res, token, port, config, restBasePath, deadline, userLease, publicCache = null, { body = null, extraHeaders = null } = {}) {
   const declared = Number(req.headers['content-length'] ?? 0)
   if (!Number.isSafeInteger(declared) || declared < 0 || declared > limits.bodyBytes) return problem(res, 413, 'request_too_large')
   const headers = { authorization: `Bearer ${token}` }
   // Forward only PostgREST's data contract, never client-supplied internal
   // identity, proxy credentials or hop-by-hop headers.
   for (const name of ['accept', 'content-type', 'prefer', 'range', 'range-unit', 'accept-profile', 'content-profile']) if (req.headers[name]) headers[name] = req.headers[name]
+  // Gateway-owned headers, such as a search's query vector.
+  if (extraHeaders) Object.assign(headers, extraHeaders)
+  // A body the gateway already read (to embed a query) is sent as read.
+  if (body) headers['content-length'] = String(body.length)
   const path = ['/openapi.json', '/openapi-3.1.json'].includes(req.url) ? '/' : req.url.slice('/rest/v1'.length)
   if (!deadline.enter('upstream') || !deadline.dispatch()) return
   userLease?.dispatched()
@@ -411,7 +517,22 @@ function proxy(req, res, token, port, config, restBasePath, deadline, userLease,
   req.on('aborted', () => upstream.destroy())
   res.on('close', () => { if (!res.writableEnded) upstream.destroy() })
   upstream.on('error', () => { if (deadline.check()) problem(res, 503, 'data_api_unavailable') })
-  req.pipe(upstream)
+  if (body) upstream.end(body)
+  else req.pipe(upstream)
+}
+
+// readBody reads a request body up to limit bytes, or returns null.
+function readBody(req, limit) {
+  return new Promise(resolve => {
+    const chunks = []
+    let bytes = 0
+    req.on('data', chunk => {
+      bytes += chunk.length
+      if (bytes > limit) { resolve(null); req.destroy() } else chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', () => resolve(null))
+  })
 }
 
 function openAPISpec(response, res, config, restBasePath, deadline, version31 = false) {
@@ -434,8 +555,8 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
       delete document.schemes
       document.basePath = restBasePath
       const schema = response.req.getHeader('accept-profile') ?? config.schemas[0]
-      // The change event tables are the relay's, never part of the API.
-      for (const table of [...relayTables, uploadTable]) {
+      // The change event and embedding tables are the runtime's, never part of the API.
+      for (const table of [...relayTables, ...embedTables, uploadTable]) {
         delete document.paths?.[`/${table}`]
         delete document.definitions?.[table]
         for (const name of Object.keys(document.parameters ?? {})) if (name === `body.${table}` || name.startsWith(`rowFilter.${table}.`)) delete document.parameters[name]
@@ -456,7 +577,8 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
 }
 
 export async function main(env = process.env) {
-  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env), sharedBudget: sharedBudgetConfig(env)}))
+  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env, { memoryBytes: totalmem() }), sharedBudget: sharedBudgetConfig(env)}))
+  configureSlowQueries(config.slowQueryMs)
   if (config.connectionObservation || config.sqlDeadline) {
     await startupStage('engine', 'data_api_configuration_invalid', async () => {
       const { stdout } = await promisify(execFile)(env.DATA_API_POSTGREST_BIN || '/usr/local/bin/postgrest', ['--version'], { timeout: limits.connectionReportMs, maxBuffer: limits.healthBytes })
@@ -502,6 +624,16 @@ export async function main(env = process.env) {
       runtimeFailure('data_api_change_events_unavailable')
       config.changeEventsUnavailable = true
     }
+  }
+  // Embeddings fail closed alone, like change hooks: an incomplete queue
+  // turns them off and the API keeps serving.
+  try { config.embeddingsInstalled = await checkEmbeddings(config.connection, config.schemas[0]) } catch (error) {
+    if (!(error instanceof UnsafeConfiguration)) {
+      runtimeFailure('data_api_database_unavailable')
+      throw Object.assign(new Error('Database unavailable during startup'), { cause: error, reported: true })
+    }
+    runtimeFailure('data_api_embeddings_failed')
+    config.embeddingsInstalled = false
   }
   config.rowSecurity = await loadRowSecurity(config.connection, config.schemas)
   if (config.publicRpc) await bootCheck(() => checkPublicFunctions(config.connection, config.publicRpc, snapshot.functions), 'data_api_public_rpc_unsafe', 'Unsafe public RPC configuration')
@@ -549,6 +681,7 @@ export async function main(env = process.env) {
   }
   engine.start()
   server = createServer(config, verify)
+  void reportNoEmbeddings(config)
   const stopReporting = startConnectionReporter(config)
   server.on('close', stopReporting)
   server.on('close', () => { void refresh?.close() })

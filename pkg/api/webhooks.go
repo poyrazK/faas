@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -126,8 +127,22 @@ var AllowedAppWebhookEvents = []string{
 	"app.parked", "app.woken",
 	"app.health.changed",
 	"deployment.live", "deployment.failed",
-	"rollout.completed", "rollout.aborted",
+	ReleaseEventLossWebhookEvent,
+	ReleaseEventExecutionFailureWebhook,
+	ReleaseEventRoutingDriftWebhook,
+	ReleaseEventRoutingRestoredWebhook,
+	ReleaseEventRoutingReceiptUpdatedWebhook,
+	ReleaseEventRoutingRecoveryFinishedWebhook,
+	ReleaseEventRoutingRetryBatchFinishedWebhook,
+	ReleaseEventRoutingRetryHandlerFinishedWebhook,
+	ReleaseEventRoutingHandlerRetrySelectionFinishedWebhook,
+	ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook,
+	"rollout.completed", "rollout.aborted", RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
 	"job.finished",
+	PostgresBackupFirstRunWebhookEvent,
+	PostgresBackupFirstRunOverdueWebhookEvent,
+	PostgresBackupScheduleRecoveryWebhookEvent,
+	PostgresPromotionQueryRegressionWebhookEvent,
 	"operation.finished",
 	"usage_statement.finalized",
 	"consumer.usage_threshold",
@@ -150,6 +165,7 @@ var AllowedAppWebhookEvents = []string{
 	"stored_workflow.recovery_review_ready", "stored_workflow.recovery_review_finished",
 	"stored_workflow.recovery_polling_status", "stored_workflow.recovery_policy_paused", "stored_workflow.recovery_queue_blocked",
 	"stored_workflow.recovery_health_alert", "stored_workflow.recovery_health_recovered",
+	DataAPIChangeWebhookEvent,
 }
 
 // Account receivers intentionally cannot use the app-level all-events
@@ -205,13 +221,26 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
+// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, job, action
+// and recording events account receivers may name (ADR-20261210083328). The
+// same events reach the account's bus as source gregale.sandboxes.
+var AllowedAccountSandboxWebhookEvents = []string{
+	SandboxEventReady, SandboxEventPaused, SandboxEventResumed, SandboxEventEnded,
+	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished,
+}
+
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself
 // delivers to webhooks. An app's explicit outbox delivery cannot use one: it
 // is signed with the same secret and sent with the same envelope and
 // headers, so a receiver could not tell it from Gregale's own event
-// (event-driven hunt #16).
+// (event-driven hunt #16). Account run events and every platform-tenant
+// event (the platform_tenant. prefix, whose names live in pkg/state) are
+// reserved too, since a receiver URL can sit behind more than one scope.
 func ReservedAppWebhookEvent(typ string) bool {
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, DatadogWebhookEvents} {
+	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
+		return true
+	}
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}
@@ -219,12 +248,29 @@ func ReservedAppWebhookEvent(typ string) bool {
 	return false
 }
 
+// ReservedPlatformTenantWebhookEventPrefix names Gregale's platform-tenant
+// webhook events (platform_tenant.statement.finalized, ...).
+const ReservedPlatformTenantWebhookEventPrefix = "platform_tenant."
+
 // DeploymentLiveWebhookPayload is the payload stored for a deployment.live
 // delivery. The delivery id in the webhook envelope is stable across retries.
 type DeploymentLiveWebhookPayload struct {
 	AppID        string `json:"app_id"`
 	DeploymentID string `json:"deployment_id"`
 	Status       string `json:"status"`
+	// Environment is the environment the deployment serves (`production`
+	// for the default scope), so a receiver can ignore staging releases
+	// (prod hunt r109). Older deliveries omit it.
+	Environment string `json:"environment,omitempty"`
+}
+
+// DeploymentWebhookEnvironment names the environment a deployment scope
+// serves in lifecycle webhook payloads, as the database trigger does.
+func DeploymentWebhookEnvironment(scope string) string {
+	if scope == "" || scope == "default" || scope == "production" {
+		return "production"
+	}
+	return scope
 }
 
 // DeploymentFailedWebhookPayload is the payload stored for a deployment.failed
@@ -233,6 +279,7 @@ type DeploymentFailedWebhookPayload struct {
 	AppID        string   `json:"app_id"`
 	DeploymentID string   `json:"deployment_id"`
 	Status       string   `json:"status"`
+	Environment  string   `json:"environment,omitempty"`
 	ErrorCode    string   `json:"error_code,omitempty"`
 	ErrorHint    string   `json:"error_hint,omitempty"`
 	ErrorWhy     string   `json:"error_why,omitempty"`
@@ -497,6 +544,9 @@ type CreateAppWebhookRequest struct {
 	RetryPolicy    string   `json:"retry_policy,omitempty"`
 	DeliveryFormat string   `json:"delivery_format,omitempty"`
 	Enabled        *bool    `json:"enabled,omitempty"`
+	// DataChange selects Data API row changes; it goes with the
+	// data_api.change event (ADR-20261129210000).
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // UpdateAppWebhookRequest is the PATCH body. Every editable field
@@ -510,6 +560,9 @@ type UpdateAppWebhookRequest struct {
 	RetryPolicy    *string   `json:"retry_policy,omitempty"`
 	DeliveryFormat *string   `json:"delivery_format,omitempty"`
 	Enabled        *bool     `json:"enabled,omitempty"`
+	// DataChange replaces the Data API change rules. An event_filter
+	// without data_api.change clears them.
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // Account routes use the same write fields but require a non-empty subset of
@@ -557,6 +610,8 @@ type AppWebhookResponse struct {
 	Enabled                   bool     `json:"enabled"`
 	CreatedAt                 string   `json:"created_at"`
 	UpdatedAt                 string   `json:"updated_at"`
+	// DataChange is set when the webhook selects data_api.change.
+	DataChange *AppWebhookDataChange `json:"data_change,omitempty"`
 }
 
 // AccountReleaseWebhookResponse omits app_id: one subscription follows the
@@ -590,6 +645,7 @@ type AppWebhookRow struct {
 	Enabled        bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	DataChange     *AppWebhookDataChange
 }
 
 // AppWebhookResponseFromRow maps a wire-shaped row (closed sets as
@@ -613,6 +669,7 @@ func AppWebhookResponseFromRow(r AppWebhookRow) AppWebhookResponse {
 		Enabled:                   r.Enabled,
 		CreatedAt:                 FormatAlertTime(r.CreatedAt),
 		UpdatedAt:                 FormatAlertTime(r.UpdatedAt),
+		DataChange:                r.DataChange,
 	}
 }
 

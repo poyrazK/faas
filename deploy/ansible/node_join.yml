@@ -1155,6 +1155,23 @@
           Environment=FAAS_MANIFEST_PATH=/etc/faas/manifest.yaml
           Environment=FAAS_BUILDER_BASE_REF={{ faas_builder_base_ref | default(faas_join_builder_base_ref) }}
 
+    # ADR-20261027090010 §2: every compute node hosts sandbox sessions
+    # (ADR-20261205174347 amendment 2), so every imaged stages the agent
+    # base and the agent and sandbox layers when it starts, and vmmd boots
+    # the node's first session from a warm cache
+    # (group_vars/compute_nodes/agent_base.yml). The release manifest's
+    # agent_base_digest, when it carries one, wins over that pin. Empty
+    # stages nothing.
+    - name: Install the agent base image imaged stages
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-imaged.service.d/zz-faas-agent-base.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_AGENT_BASE_REF={{ (faas_join_agent_base_ref | default('')) or (imaged_agent_base_ref | default('')) }}
+
     - name: Pin imaged guest-init to the active release
       ansible.builtin.copy:
         dest: /etc/systemd/system/faas-imaged.service.d/zz-faas-guest-init.conf
@@ -1376,10 +1393,11 @@
         that:
           - not (vmmd_adopt_running_vms | default(false) | bool) or (vmmd_adoption_record | default(false) | bool)
           - not (vmmd_adopt_admitted_runtimes | default(false) | bool) or (vmmd_adopt_running_vms | default(false) | bool)
+          - not (vmmd_adopt_sandbox_sessions | default(false) | bool) or (vmmd_adopt_running_vms | default(false) | bool)
         fail_msg: >-
           vmmd_adopt_running_vms needs vmmd_adoption_record, and
-          vmmd_adopt_admitted_runtimes needs vmmd_adopt_running_vms
-          (roles/vmmd_service/defaults/main.yml).
+          vmmd_adopt_admitted_runtimes and vmmd_adopt_sandbox_sessions need
+          vmmd_adopt_running_vms (roles/vmmd_service/defaults/main.yml).
 
     - name: Install the vmmd restart adoption switches
       ansible.builtin.copy:
@@ -1392,6 +1410,7 @@
           Environment=FAAS_VMMD_ADOPTION_RECORD={{ 'true' if (vmmd_adoption_record | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_RUNNING_VMS={{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES={{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}
+          Environment=FAAS_VMMD_ADOPT_SANDBOX_SESSIONS={{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}
           Environment=FAAS_VMMD_FLAT_TENANT_CGROUPS={{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}
 
     # Connection survival: the instance bridge switches, rendered the same way.
@@ -1466,6 +1485,20 @@
           [Service]
           Environment=FAAS_VMMD_RESOURCE_JOURNAL_VOLATILE_WRITES={{ '1' if (vmmd_resource_journal_volatile_writes | default(false) | bool) else '0' }}
           Environment=FAAS_RESTORE_RESEED_THREAD={{ '1' if (vmmd_restore_reseed_thread | default(false) | bool) else '0' }}
+
+    # Sandbox density (group_vars/compute_nodes/vmmd_sandbox_density.yml),
+    # rendered on every run the same way: 1 or 0.
+    - name: Install the sandbox density switches
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-vmmd.service.d/zz-faas-sandbox-density.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_SANDBOX_FREEZE_RECLAIM={{ '1' if (vmmd_sandbox_freeze_reclaim | default(false) | bool) else '0' }}
+          Environment=FAAS_SANDBOX_CPU_SLICE={{ '1' if (vmmd_sandbox_cpu_slice | default(false) | bool) else '0' }}
+          Environment=FAAS_VMMD_AGENT_RUNS={{ '1' if (vmmd_agent_runs | default(false) | bool) else '0' }}
 
     # The 2026-11-15 trial set the same switches by hand.
     - name: Remove the hand-installed restore speed-ups drop-in
@@ -1545,6 +1578,19 @@
         content: |
           [Service]
           Environment=FAAS_QUIET_PAUSE_LEDGER={{ '1' if (schedd_quiet_pause_ledger | default(false) | bool) else '0' }}
+
+    # ADR-20261205174347 §4 amendment 1: this node's schedd publishes each
+    # VM's charge for the control plane's schedd, which admits sandbox
+    # sessions (group_vars/compute_nodes/vmmd_sandbox_density.yml).
+    - name: Install schedd's sandbox measured charge switch
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-charge.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE={{ '1' if (schedd_sandbox_measured_charge | default(false) | bool) else '0' }}
 
     - name: Remove the hand-installed quiet pause ledger drop-in
       ansible.builtin.file:
@@ -2223,6 +2269,7 @@
         FAAS_VMMD_ADOPTION_RECORD: "{{ 'true' if (vmmd_adoption_record | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_RUNNING_VMS: "{{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES: "{{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}"
+        FAAS_VMMD_ADOPT_SANDBOX_SESSIONS: "{{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}"
         FAAS_VMMD_FLAT_TENANT_CGROUPS: "{{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}"
       register: faas_join_adoption_check
       changed_when: false
@@ -2316,6 +2363,7 @@
         FAAS_VMMD_ADOPTION_RECORD: "{{ 'true' if (vmmd_adoption_record | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_RUNNING_VMS: "{{ 'true' if (vmmd_adopt_running_vms | default(false) | bool) else '' }}"
         FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES: "{{ 'true' if (vmmd_adopt_admitted_runtimes | default(false) | bool) else '' }}"
+        FAAS_VMMD_ADOPT_SANDBOX_SESSIONS: "{{ 'true' if (vmmd_adopt_sandbox_sessions | default(false) | bool) else '' }}"
         FAAS_VMMD_FLAT_TENANT_CGROUPS: "{{ 'true' if (vmmd_flat_tenant_cgroups | default(false) | bool) else '' }}"
       register: faas_join_adoption_recheck
       changed_when: false
@@ -3040,44 +3088,89 @@
       ansible.builtin.systemd:
         daemon_reload: true
 
-    # `gregalectl release install` flips /opt/faas/current, but systemd keeps
-    # an already-running process on the old executable until it is restarted.
-    # A join is an explicit adopt/roll operation, so restart every compute
-    # daemon after the signed release and manifest have been published. This
-    # also lets imaged reconcile and stage a changed builder-base digest.
-    - name: Enable and restart the compute-only daemon set
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        enabled: true
-        state: restarted
-      loop:
-        - faas-vmmd.service
-        - faas-schedd.service
-        - faas-realtimed.service
-        - faas-gatewayd-internal.service
-        - faas-builderd.service
-        - faas-imaged.service
-
-    # The app edge is not in the set above; a no-drain rollout keeps it
-    # serving. Restart it only when its database login changed.
-    - name: Restart the app edge onto its changed database login
-      ansible.builtin.command: systemctl try-restart faas-gatewayd-public-edge.service  # noqa: command-instead-of-module
-      changed_when: true
-      when: >-
-        (faas_join_db_role_envs.results | default([]) + faas_join_db_role_dropins.results | default([])
-         + faas_join_db_role_removed.results | default([]))
-        | selectattr('changed', 'defined') | selectattr('changed')
-        | map(attribute='item') | select('search', 'faas-gatewayd-public-edge') | list | length > 0
-
-    # The restarted gatewayd-internal already wants the edge; the connector
-    # (and the socket, on a node whose edge was taken out above) come back
-    # here. The connector stays inactive without its tunnel token.
-    - name: Return the node's app edge to the tunnel
-      ansible.builtin.systemd:
-        name: "{{ item }}"
-        state: started
+    # An edge may start with gatewayd-internal. Register it just before the
+    # restart, after the earlier join steps have succeeded.
+    - name: Inspect whether the app edge already serves ingress
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - --quiet
+          - faas-gatewayd-public-edge.socket
+          - faas-gatewayd-public-edge.service
+      register: faas_join_app_edge_previous
       when: faas_edge_on_compute_nodes | default(false) | bool
-      loop: "{{ ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] + (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) }}"
+      changed_when: false
+      failed_when: faas_join_app_edge_previous.rc not in [0, 3, 4]
+
+    - name: Activate the compute services
+      block:
+        - name: Register the app edge on each control plane before it can serve
+          ansible.builtin.include_role:
+            name: cache_inspection_inventory
+            tasks_from: cache_inspection_join_edge
+          vars:
+            faas_join_edge_action: add
+            faas_join_edge_control_planes: "{{ groups['control_plane'] | default([]) }}"
+          when: faas_edge_on_compute_nodes | default(false) | bool
+
+        - name: Clear the ingress fence from a previously failed join
+          ansible.builtin.file:
+            path: /var/lib/faas/bootstrap/cache-edge-join-fenced
+            state: absent
+          when: faas_edge_on_compute_nodes | default(false) | bool
+
+        # `gregalectl release install` flips /opt/faas/current, but systemd keeps
+        # an already-running process on the old executable until it is restarted.
+        # A join is an explicit adopt/roll operation, so restart every compute
+        # daemon after the signed release and manifest have been published. This
+        # also lets imaged reconcile and stage a changed builder-base digest.
+        - name: Enable and restart the compute-only daemon set
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            enabled: true
+            state: restarted
+          loop:
+            - faas-vmmd.service
+            - faas-schedd.service
+            - faas-realtimed.service
+            - faas-gatewayd-internal.service
+            - faas-builderd.service
+            - faas-imaged.service
+
+        # The app edge is not in the set above; a no-drain rollout keeps it
+        # serving. Restart it only when its database login changed.
+        - name: Restart the app edge onto its changed database login
+          ansible.builtin.command: systemctl try-restart faas-gatewayd-public-edge.service  # noqa: command-instead-of-module
+          changed_when: true
+          when: >-
+            (faas_join_db_role_envs.results | default([]) + faas_join_db_role_dropins.results | default([])
+             + faas_join_db_role_removed.results | default([]))
+            | selectattr('changed', 'defined') | selectattr('changed')
+            | map(attribute='item') | select('search', 'faas-gatewayd-public-edge') | list | length > 0
+
+        # The restarted gatewayd-internal already wants the edge; the connector
+        # (and the socket, on a node whose edge was taken out above) come back
+        # here. The connector stays inactive without its tunnel token.
+        - name: Return the node's app edge to the tunnel
+          ansible.builtin.systemd:
+            name: "{{ item }}"
+            state: started
+          when: faas_edge_on_compute_nodes | default(false) | bool
+          loop: "{{ ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] + (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) }}"
+
+      rescue:
+        - name: Stop and withdraw the app edge first introduced by this join
+          when:
+            - (faas_join_app_edge_previous.rc | default(0)) in [3, 4]
+            - (faas_join_edge_inventory_update.results | default([]) | selectattr('changed') | list | length) > 0
+          ansible.builtin.include_tasks: roles/_shared/tasks/node_join_withdraw_edge.yml
+          vars:
+            faas_join_app_edge_units: "{{ (['faas-cloudflared.service'] if (faas_edge_tunnel | default(true) | bool) else []) + ['faas-gatewayd-public-edge.socket', 'faas-gatewayd-public-edge.service'] }}"
+
+        - name: Report the node activation failure
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_task.name }} failed: {{ ansible_failed_result.msg | default('see the failing task output') }}"
 
     - name: Wait for vmmd's local socket on single-box targets
       ansible.builtin.wait_for:

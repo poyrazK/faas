@@ -258,6 +258,10 @@ func buildManifestForRequest(req VMRequest, timeoutSec int) (api.BuildManifest, 
 		SharedRuntime:         req.SharedRuntime,
 		NextStandalone:        req.NextStandalone,
 		AppLayerMaxMB:         planAppLayerMaxMB(req.Plan),
+		NodeTrace:             req.NodeTrace,
+		NodeTraceScript:       nodeTraceScript(req.NodeTrace),
+		StartCommand:          req.StartCommand,
+		ReleaseCommand:        req.ReleaseCommand,
 		DevWatchCommand:       req.DevWatchCommand,
 		DevWatchHost:          req.DevWatchHost,
 		DependencyCache:       req.DependencyCacheKey != "",
@@ -371,7 +375,7 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 	var cacheRestored bool
 	var driveErr error
 	if cachePath == "" {
-		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, "", nil)
+		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, "", nil, req.ServiceContextArchives)
 	} else {
 		// A new app with no cache of its own starts from its account's
 		// family cache (retail-store feedback A4); it publishes to its own.
@@ -383,7 +387,7 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 				d.dependencyCacheMu.Lock()
 				defer d.dependencyCacheMu.Unlock()
 				return stageDependencyCacheForDrive(src, dst, maxBytes, os.Link)
-			})
+			}, req.ServiceContextArchives)
 	}
 	if driveErr != nil {
 		os.Remove(drive1Path)

@@ -13,6 +13,18 @@ const ComputeObjectGatewayControlPort = "9096"
 // The app edge's connector holds 20241.
 const ComputeObjectGatewayConnectorMetricsPort = "20242"
 
+// AgentProxydNodeMetricsPort is where a compute node relays its node-placed
+// agentproxyd's metrics from the faas-agentgw namespace
+// (faas-agentgw-metrics.socket, ADR-20261117185346 amendment N6). The control
+// plane scrapes it per node.
+const AgentProxydNodeMetricsPort = "9473"
+
+// ForwarddMetricsPort is forwardd's metrics listener (connection-survival
+// ADR): loopback, or with its overlay listener on, the host of the node's
+// forward_target_url, where apid's discovery points the control plane's
+// Prometheus and nftables admits it (forwardd_metrics_port).
+const ForwarddMetricsPort = "9161"
+
 // UnitS3GatewayCompute is s3-gatewayd on a compute node (ADR-20261031122757).
 // A compute node runs tenant code, so the unit holds less than the control
 // plane's:

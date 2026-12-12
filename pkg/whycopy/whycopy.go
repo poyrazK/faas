@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -221,6 +222,12 @@ var catalog = map[string]Render{
 		Why:   "init runs in every worker before the worker is ready, so the deployment is not snapshotted with setup half done; it threw, and its error is in the detail (an init that never finishes fails as app_startup_timeout instead)",
 		Fix:   "• read the error in the detail (`gregale logs <slug>` has the full startup log)\n• run the function with `gregale dev --local` to reproduce\n• keep init to setup that can finish within the startup deadline, and check every env var and secret it reads is set",
 	},
+	api.CodeFunctionHandlerNotFound: {
+		Title: "Function handler not found",
+		Hint:  "this app is a function, and its source has no handler file",
+		Why:   "a function app runs a handler file its runtime calls for each request (handler.js for Node, handler.py for Python); the build looked for it at the path in the detail and found no file there. A repository that starts its own HTTP server, or has a Dockerfile, is a web app rather than a function",
+		Fix:   "• if the source runs its own server or has a Dockerfile, deploy it as a new web app: choose Web app or API when creating it in the dashboard, or run `gregale deploy --app --name <new-slug>`\n• otherwise add the handler file at that path, or name yours with `--handler` as a path from the source root, such as `--handler api/index.js` (a .js or .mjs file for Node, .py for Python); a value like handler.handler keeps the default file",
+	},
 	api.CodeExecutionModeConflict: {
 		Title: "Execution mode conflict",
 		Hint:  "your app did not behave like its execution mode",
@@ -239,8 +246,8 @@ var catalog = map[string]Render{
 	api.CodeStatelessOnlyViolation: {
 		Title: "Stateless-only platform",
 		Hint:  "this app shape needs persistent storage we don't provide",
-		Why:   "the deploy shape (or resolved base image) is a stateful one this platform does not support in year one — a Dockerfile with VOLUME, a database file (SQLite, Postgres or Redis data) inside a top-level data/ or db/ directory, or a known stateful base image (postgres/redis/etc.)",
-		Fix:   "• use a managed service (Neon, Upstash, S3, R2, MongoDB Atlas) and wire credentials via `gregale secrets`\n• if you need a quick start, `gregale init --template=s3-uploader` shows the pattern",
+		Why:   "the deploy shape (or resolved base image) is a stateful one: apps park to snapshots and keep no data on local disk between wakes — a Dockerfile with VOLUME, a database file (SQLite, Postgres or Redis data) inside a top-level data/ or db/ directory, or a known stateful base image (postgres/redis/etc.)",
+		Fix:   "• put a Postgres database in Gregale managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up), which sets DATABASE_URL on the app\n• put files in object storage (`gregale add bucket <name> --app <slug>`)\n• for other datastores use a hosted service (Upstash, MongoDB Atlas, PlanetScale) and wire credentials via `gregale secrets`\n• if you need a quick start, `gregale init --template=s3-uploader` shows the pattern",
 	},
 	// ADR-117 §Production-ready follow-on: per-stage failure
 	// codes. The renderer (pkg/dashboard/stages.StageFailureHTML)
@@ -305,6 +312,13 @@ var catalog = map[string]Render{
 		Hint:  "the built app is larger than your plan's app filesystem",
 		Why:   "your dependencies and code go into the app's own layer, apart from the shared runtime base, and each plan caps that layer; the error names the cap and the size this build needed",
 		Fix:   "• install production dependencies only, and keep build caches, test data and other large files out of the deployed source\n• or move to a plan with a larger app filesystem",
+		Observed: func(observed any) (why, fix string) {
+			b, ok := observed.(api.AppLayerBreakdown)
+			if !ok || len(b.Parts) == 0 {
+				return "", ""
+			}
+			return appLayerWhy(b), appLayerFix(b)
+		},
 	},
 	api.CodeStageSecurityScanFindings: {
 		Title: "Security scan flagged findings",
@@ -342,7 +356,7 @@ var catalog = map[string]Render{
 	// probe 2026-11-21, R4-3: 15, 5, 3 and 6 prod failures in 30 days).
 	api.CodeDeploymentVerificationUnavailable: {
 		Hint: "Gregale could not start your new release to check it; your current release keeps serving",
-		Why:  "the platform check that boots the new release once before it takes traffic could not get a slot or a node in time, usually because the app's instances were all busy or a node was being replaced; nothing in your code was tested",
+		Why:  "the platform check that boots the new release once before it takes traffic could not finish, usually because the app's instances were all busy or a node was being replaced, sometimes because a platform service it needs (such as the one that opens an MCP probe secret) was unavailable; the error message names the cause when it is known; nothing in your code was tested",
 		Fix:  "• deploy again; the previous release is still serving\n• if it repeats, check `gregale app health <slug> --explain` for instances held at the app's concurrency limit\n• include the deployment id in a support report if a third attempt fails",
 	},
 	api.CodeReleaseCommandFailed: {
@@ -364,6 +378,11 @@ var catalog = map[string]Render{
 		Hint: "your new release breaks the MCP tools your paying customers rely on",
 		Why:  "the MCP server has a published listing, so before taking traffic Gregale compared the new release's tools with the contract the listing promised; a tool was removed or its input narrowed, so the release was not promoted and the previous one keeps serving",
 		Fix:  "• run `gregale deployment <id> --json` and read hosting_receipt.smoke.mcp_contract for the breaking changes\n• keep the old tool or argument working, or make the new argument optional\n• to ship the break on purpose: `gregale mcp server deploy --allow-breaking --reason \"...\"`; customers are told through mcp.contract.changed and the listing's changelog",
+	},
+	api.CodeMCPProbeSecretMissing: {
+		Hint: "your MCP listing's probe secret is not set for this deployment; your current release keeps serving",
+		Why:  "the MCP server has a published listing that names a probe secret (--probe-secret), so before taking traffic Gregale lists the new release's tools with that secret as the bearer token; the deployment's environment does not hold it, so the tools could not be listed and the release was not promoted",
+		Fix:  "• set it: `gregale env set --app <slug> <NAME>=<token>` (the name is in the error), then deploy again\n• or republish the listing with another `--probe-secret`, or without one if your server lists tools without a token",
 	},
 	api.CodeImageNotFound: {
 		Hint: "the container image you asked for could not be pulled",
@@ -452,7 +471,7 @@ func Codes() []string {
 // rawTCPServerFix is the way out for a server that speaks its own TCP
 // protocol: a directly deployed image is ready once its port accepts
 // connections, with no HTTP probe (ADR-20261112223000 §2).
-const rawTCPServerFix = "• Gregale does not run datastores (Redis, PostgreSQL, MySQL, MongoDB): an app parks to a snapshot and keeps no data. Use managed PostgreSQL (`gregale postgres create <name>`) or a hosted service, and read its URL from the environment (`gregale env set --app <slug> REDIS_URL=<url>`)\n• another raw TCP server (a message broker, memcached) never answers HTTP: deploy its published image with `gregale deploy --image <image>@sha256:<digest> --name <slug>`, which is ready once the port accepts connections, then keep it private with `gregale app <slug> --visibility internal --ports <name>=tcp:<port>:internal`"
+const rawTCPServerFix = "• Gregale does not run datastores (Redis, PostgreSQL, MySQL, MongoDB): an app parks to a snapshot and keeps no data. Use managed PostgreSQL (`gregale add postgres --app <slug>`, Hobby plan and up, which sets DATABASE_URL) or a hosted service, and read its URL from the environment (`gregale env set --app <slug> REDIS_URL=<url>`)\n• another raw TCP server (a message broker, memcached) never answers HTTP: deploy its published image with `gregale deploy --image <image>@sha256:<digest> --name <slug>`, which is ready once the port accepts connections, then keep it private with `gregale app <slug> --visibility internal --ports <name>=tcp:<port>:internal`"
 
 // startupFailureGuidance uses only known phase markers emitted by fcvm/schedd.
 // Raw error text can contain guest output; never interpolate it into guidance.
@@ -497,4 +516,65 @@ func OOMSuggestedRAMMB(peakMB, planMB int) int {
 		return 0
 	}
 	return (want + 127) / 128 * 128
+}
+
+// appLayerWhy names what fills an app layer over its plan's cap
+// (ADR-20261130120000): the size it needs and its largest parts.
+func appLayerWhy(b api.AppLayerBreakdown) string {
+	names := make([]string, 0, len(b.Parts))
+	for _, part := range b.Parts {
+		names = append(names, fmt.Sprintf("%s %s", shortPartName(part.Name), layerPartSize(part.Bytes)))
+	}
+	// A whole image counts its base too; say so, or the customer looks for
+	// dependencies in a source that has none (prod 2026-12-04: a 5 KB app
+	// on node:lts-alpine refused at 297 MB).
+	base := ""
+	if b.FullRootfs {
+		base = "the whole image counts, its base image included; "
+	}
+	if b.Ceiling {
+		return base + fmt.Sprintf("this image's files take %d MB and the %s plan allows %d MB of files in a full-rootfs image; the largest parts are %s",
+			b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+	}
+	return base + fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
+		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+}
+
+// shortPartName keeps a part's name valid UTF-8 and at most 60 bytes, with
+// its end (the most specific part of a path) kept and cut on a character
+// boundary. The copy goes to a Postgres text column and the CLI's 512 bytes.
+func shortPartName(name string) string {
+	name = strings.ToValidUTF8(name, "?")
+	if len(name) <= 60 {
+		return name
+	}
+	cut := len(name) - 57
+	for cut < len(name) && !utf8.RuneStart(name[cut]) {
+		cut++
+	}
+	return "…" + name[cut:]
+}
+
+// appLayerFix leads with the smallest plan that holds the layer.
+func appLayerFix(b api.AppLayerBreakdown) string {
+	trim := "• remove or replace the largest dependencies, leave build-only tools (CLIs, bundlers, test tools) out of the runtime install, and keep build caches and test data out of the image"
+	if b.FullRootfs {
+		trim = "• for Node, Python or Go source, deploy without the Dockerfile: it builds on Gregale's shared runtime, where only your own files count\n" +
+			"• or use a smaller base image and leave package managers, build tools and caches out of the final image"
+	}
+	switch b.FitsPlan {
+	case "":
+		return trim + "\n• no plan's app filesystem holds this build, so it has to get smaller"
+	case b.Plan:
+		return trim
+	}
+	return trim + fmt.Sprintf("\n• or move to the %s plan, which holds it: `gregale billing plan %s`", b.FitsPlan, b.FitsPlan)
+}
+
+// layerPartSize prints bytes as whole MB, or KB under 1 MB.
+func layerPartSize(bytes int64) string {
+	if bytes < 1<<20 {
+		return fmt.Sprintf("%d KB", (bytes+1023)>>10)
+	}
+	return fmt.Sprintf("%d MB", (bytes+(1<<19))>>20)
 }

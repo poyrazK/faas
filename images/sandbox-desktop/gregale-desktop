@@ -1,0 +1,3321 @@
+#!/usr/bin/python3 -I
+"""gregale-desktop: the sandbox desktop's one command (ADR-20261124075005).
+
+agentd starts the desktop with `start --resolution WxH` and polls `wait`;
+a warm snapshot's capture runs `prewarm`, which starts it once and stops it;
+agents act on it with the other subcommands, run through the sandbox exec
+operation with an argv, never shell text:
+
+  screenshot [--format png|jpeg] [--quality N] [--base64]
+                                                 the screen on stdout
+  click X Y [--button left|right|middle] [--double|--triple]
+  move X Y
+  down [--button B] / up [--button B]
+  drag X1 Y1 X2 Y2
+  scroll up|down|left|right [AMOUNT] [--at X Y]
+  type -- TEXT
+  key KEY...                                     e.g. Return, ctrl+c
+  cursor                                         prints "X Y"
+  size                                           prints "WIDTHxHEIGHT"
+  launch APP [-- ARGS...]
+  open TARGET                                    a file or URL
+  windows [--app APP]                            "id<TAB>class<TAB>title" lines
+  window                                         the focused window, same form
+  act [--settle-ms N] [--screenshot PATH] [-- COMMAND...]
+                                                 runs one input, launch, open,
+                                                 windows, window or cursor
+                                                 command, waits for the screen
+                                                 to settle (N ms at most), then
+                                                 writes it as a JPEG to PATH
+  act [--settle-ms N] --print-screenshot jpeg|png [--quality Q] [-- COMMAND...]
+                                                 the same, answering one JSON
+                                                 line: the command's "output"
+                                                 and the base64 "screenshot"
+  record-on [--max-bytes N] [--fps N] [--segment-sec N] [--first-segment N] [--offset-ms N]
+  recording-take [--final] / recording-ack N...  the session recording's
+                                                 guest side, run by vmmd
+                                                 (ADR-20261124075005
+                                                 amendment 7)
+  tree [--scope window|all] [--app APP]          the accessibility tree,
+                                                 one [REF] line per element
+  element REF ACTION [-- TEXT]                   click, mouse_click, focus,
+                                                 set_text or one of the
+                                                 element's actions
+                                                 (amendment 9)
+  find-text -- TEXT                              where TEXT is on the screen
+                                                 (Tesseract), one JSON line
+                                                 (amendment 25)
+  click-text [--button B] [--double|--triple] -- TEXT
+                                                 clicks the one place TEXT is
+  choose-file -- PATH                            types PATH into the open
+                                                 file dialog and confirms,
+                                                 one JSON line (amendment 26)
+  request-help                                   asks a person for help: holds
+                                                 mouse and keyboard actions
+                                                 while one is in the
+                                                 interactive view, one JSON
+                                                 line (amendment 27)
+  type-secret --name N --site HOST...            types standard input into
+                                                 Chromium's focused field on
+                                                 one of the sites, one JSON
+                                                 line (amendment 27)
+  clipboard get / clipboard set -- TEXT          the desktop's clipboard
+  view --listen PORT --vnc PORT [--view-only]    one live view port's server
+                                                 (amendment 8), run by start
+  serve                                          the action server the
+                                                 launcher sends commands to
+                                                 (amendment 18), run by start
+  profile-save / profile-save-clear / profile-load / profile-handback
+                                                 the desktop profile's guest
+                                                 side, run by vmmd
+                                                 (amendment 10)
+
+Bad input exits 2 with a message on stderr; a failed X call exits 1.
+"""
+
+import argparse
+import base64
+import importlib.util
+import json
+import os
+import re
+import select
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import time
+import urllib
+import zlib
+
+
+def lazy_module(name):
+    """name, imported when first used: every action starts a Python, and the
+    modules only start, view and record use cost it milliseconds
+    (ADR-20261124075005 amendment 16)."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.find_spec(name)
+    spec.loader = importlib.util.LazyLoader(spec.loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    parent, _, child = name.rpartition(".")
+    if parent:
+        # As an import does: `import urllib.parse` elsewhere finds it in
+        # sys.modules and then reads it from its package.
+        setattr(sys.modules[parent], child, module)
+    return module
+
+
+hashlib = lazy_module("hashlib")
+shutil = lazy_module("shutil")
+tempfile = lazy_module("tempfile")
+lazy_module("urllib.parse")
+warnings = lazy_module("warnings")
+
+DISPLAY = ":0"
+X_SOCKET = "/tmp/.X11-unix/X0"
+# The bounds match pkg/api/limits.go SandboxDesktop{Width,Height}{Min,Max}
+# and SandboxDesktopTypeMaxChars.
+WIDTH_MIN, WIDTH_MAX = 640, 1920
+HEIGHT_MIN, HEIGHT_MAX = 480, 1080
+TYPE_MAX_CHARS = 8192
+SCROLL_MAX = 50
+# act's settle wait and screenshot quality (ADR-20261124075005 amendment 4).
+# Since amendment 14 the settle wait is a bound: once the screen differs from
+# its frame before the command, act takes its screenshot when it has then not
+# changed for SETTLE_QUIET_S, sampled every SETTLE_POLL_S; a screen the command
+# has not changed waits the whole bound. The frame before the command may take
+# SETTLE_BEFORE_TIMEOUT_S at most; the local X server answers in about 2 ms.
+SETTLE_MAX_MS = 5000
+SETTLE_QUIET_S = 0.15
+SETTLE_POLL_S = 0.02
+SETTLE_BEFORE_TIMEOUT_S = 0.2
+# Since amendment 16 a pointer command that has not changed the screen within
+# its SETTLE_POINTER_IDLE_S takes its screenshot then (a click on empty space, a
+# scroll at a page's end): the probe saw pointer redraws start within 220 ms,
+# and every action but a launch draw within 450 ms. A click or drag can start
+# something slower (a menu, a dialog, a page), so it gets the longer wait.
+SETTLE_POINTER_IDLE_S = {"click": 0.45, "click-text": 0.45, "drag": 0.45, "move": 0.25, "down": 0.25, "up": 0.25, "scroll": 0.25}
+ACT_JPEG_QUALITY = 70
+ACT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key",
+                "launch", "open", "windows", "window", "cursor", "tree", "element", "find-text", "click-text", "choose-file",
+                "request-help", "type-secret"}
+# x11vnc serves VNC on loopback; `view`, websockify's proxy, serves the page
+# and noVNC and bridges to it.
+# 6080 takes input, 6081 is view only (ADR-20261124075005 §5).
+VNC_PORT, VNC_VIEW_ONLY_PORT = 5900, 5901
+VIEW_PORT, VIEW_ONLY_PORT = 6080, 6081
+NOVNC_WEB = "/usr/share/novnc"
+LOG_DIR = "/tmp/gregale-desktop"
+
+BUTTONS = {"left": "1", "middle": "2", "right": "3"}
+SCROLL_BUTTONS = {"up": "4", "down": "5", "left": "6", "right": "7"}
+# Friendly key names agents send, mapped to X keysyms.
+KEY_ALIASES = {
+    "enter": "Return", "return": "Return", "esc": "Escape", "escape": "Escape",
+    "tab": "Tab", "space": "space", "backspace": "BackSpace", "delete": "Delete",
+    "del": "Delete", "insert": "Insert", "home": "Home", "end": "End",
+    "pageup": "Prior", "page_up": "Prior", "pagedown": "Next", "page_down": "Next",
+    "up": "Up", "down": "Down", "left": "Left", "right": "Right",
+    "control": "ctrl", "ctl": "ctrl", "cmd": "super", "command": "super",
+    "win": "super", "windows": "super", "meta": "super", "option": "alt",
+    "capslock": "Caps_Lock", "printscreen": "Print",
+}
+KEYSYM_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
+RESOLUTION_RE = re.compile(r"^([1-9][0-9]{2,3})x([1-9][0-9]{2,3})$")
+APP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+
+
+class UsageError(Exception):
+    """Input the command refuses; exits 2."""
+
+
+def parse_resolution(value):
+    m = RESOLUTION_RE.match(value or "")
+    if not m:
+        raise UsageError(f"resolution must be WIDTHxHEIGHT; got {value!r}")
+    width, height = int(m.group(1)), int(m.group(2))
+    if not (WIDTH_MIN <= width <= WIDTH_MAX and HEIGHT_MIN <= height <= HEIGHT_MAX):
+        raise UsageError(f"resolution must be from {WIDTH_MIN}x{HEIGHT_MIN} to {WIDTH_MAX}x{HEIGHT_MAX}; got {value}")
+    return width, height
+
+
+def parse_point(x, y, size):
+    try:
+        px, py = int(x), int(y)
+    except ValueError:
+        raise UsageError(f"coordinates must be integers; got {x!r} {y!r}") from None
+    width, height = size
+    if not (0 <= px < width and 0 <= py < height):
+        raise UsageError(f"({px}, {py}) is outside the {width}x{height} screen")
+    return str(px), str(py)
+
+
+def key_chord(value):
+    """One key or chord, e.g. ctrl+shift+t, as an xdotool keysym chord."""
+    parts = value.split("+") if value != "+" else ["plus"]
+    out = []
+    for part in parts:
+        if part == "":
+            raise UsageError(f"key {value!r} has an empty part")
+        name = KEY_ALIASES.get(part.lower(), part)
+        if not KEYSYM_RE.match(name):
+            raise UsageError(f"key {part!r} is not a key name")
+        out.append(name)
+    return "+".join(out)
+
+
+def press(button):
+    """xdotool commands for one press and release of a button."""
+    return ["mousedown", button, "sleep", "0.02", "mouseup", button]
+
+
+def type_argv(text):
+    """The xdotool argv that types text. This xdotool sends a newline as
+    Linefeed, which GTK and Qt text fields ignore, and a carriage return as
+    Return: every line break goes as a carriage return."""
+    text = text.replace("\r\n", "\r").replace("\n", "\r")
+    return ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", text]
+
+
+def xdotool_argv(cmd, args, size):
+    """The xdotool argv for an input command; raises UsageError.
+
+    mousemove has no --sync: xdotool's --sync waits for the pointer to move
+    and so never returns when it is already at the target. The events of
+    one xdotool call reach the X server in order, so a click still lands
+    after its move.
+
+    A click is mousedown and mouseup 20 ms apart, not xdotool's click,
+    which holds the button 100 ms."""
+    if cmd == "click":
+        x, y = parse_point(args.x, args.y, size)
+        argv = ["xdotool", "mousemove", x, y] + press(BUTTONS[args.button])
+        # A double or triple click repeats the press 80 ms apart, inside every
+        # toolkit's multi-click interval; a triple click selects a line or field.
+        for _ in range(2 if args.triple else 1 if args.double else 0):
+            argv += ["sleep", "0.08"] + press(BUTTONS[args.button])
+        return argv
+    if cmd == "move":
+        x, y = parse_point(args.x, args.y, size)
+        return ["xdotool", "mousemove", x, y]
+    if cmd in ("down", "up"):
+        argv = ["xdotool"]
+        if args.at:
+            x, y = parse_point(args.at[0], args.at[1], size)
+            argv += ["mousemove", x, y]
+            if cmd == "up" and args.button == "left":
+                # The end of a drag made of separate moves: a page's drop
+                # target in Chromium takes the drop only after a second
+                # motion over it. dispatch gives a left release with no
+                # point the pointer's own, so it nudges too.
+                argv += nudge(int(x), int(y))
+        return argv + ["mouse" + cmd, BUTTONS[args.button]]
+    if cmd == "drag":
+        return drag_argv(parse_point(args.x1, args.y1, size), parse_point(args.x2, args.y2, size))
+    if cmd == "scroll":
+        if not 1 <= args.amount <= SCROLL_MAX:
+            raise UsageError(f"scroll amount must be 1-{SCROLL_MAX}; got {args.amount}")
+        argv = ["xdotool"]
+        if args.at:
+            x, y = parse_point(args.at[0], args.at[1], size)
+            argv += ["mousemove", x, y]
+        for i in range(args.amount):
+            argv += (["sleep", "0.03"] if i else []) + press(SCROLL_BUTTONS[args.direction])
+        return argv
+    if cmd == "type":
+        text = args.text
+        if len(text) > TYPE_MAX_CHARS:
+            raise UsageError(f"type takes at most {TYPE_MAX_CHARS} characters; got {len(text)}")
+        return type_argv(text)
+    if cmd == "key":
+        if not args.keys:
+            raise UsageError("key needs at least one key")
+        return ["xdotool", "key", "--clearmodifiers", "--"] + [key_chord(k) for k in args.keys]
+    raise UsageError(f"unknown command {cmd}")
+
+
+DRAG_STEPS = 12
+
+
+def nudge(x, y):
+    """xdotool commands that move the pointer a pixel aside and back to x, y
+    and pause before a release, so a page's drop target sees motion over
+    it. The pixel is to the left, or to the right at the screen's left edge."""
+    return ["mousemove", str(x - 1 if x > 0 else x + 1), str(y), "sleep", "0.05", "mousemove", str(x), str(y), "sleep", "0.15"]
+
+
+def drag_argv(start, end):
+    """The xdotool argv for a left-button drag from start to end. The pointer
+    goes in DRAG_STEPS moves 20 ms apart, not in one jump: a page's HTML5
+    drag and drop in Chromium starts only after motion past the drag
+    threshold, and its drop target sees dragover only from motion that
+    arrives once the drag has begun. A last one-pixel nudge at the end and a
+    pause before the release let the target accept the drop."""
+    (x1, y1), (x2, y2) = [(int(x), int(y)) for x, y in (start, end)]
+    argv = ["xdotool", "mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.1"]
+    for i in range(1, DRAG_STEPS + 1):
+        argv += ["mousemove", str(x1 + (x2 - x1) * i // DRAG_STEPS), str(y1 + (y2 - y1) * i // DRAG_STEPS), "sleep", "0.02"]
+    return argv + nudge(x2, y2) + ["mouseup", "1"]
+
+
+def x_env():
+    env = dict(os.environ)
+    env["DISPLAY"] = DISPLAY
+    env.setdefault("HOME", "/tmp")
+    env.setdefault("XDG_RUNTIME_DIR", f"/tmp/runtime-{os.getuid()}")
+    # Chromium and Qt programs join the accessibility bus only when asked
+    # (amendment 9); GTK programs always do.
+    env.setdefault("ACCESSIBILITY_ENABLED", "1")
+    env.setdefault("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
+    return env
+
+
+def run(argv, capture=False):
+    out = subprocess.run(argv, env=x_env(), stdout=subprocess.PIPE if capture else None,
+                         stderr=subprocess.PIPE, check=False)
+    if out.returncode != 0:
+        msg = out.stderr.decode(errors="replace").strip() or f"exit {out.returncode}"
+        raise RuntimeError(f"{argv[0]}: {msg}")
+    return out.stdout if capture else b""
+
+
+class XScreen:
+    """The parts of a core X11 connection setup a screenshot needs: the root
+    window, its size, and whether its pixels are 32-bit little-endian
+    xRGB, the layout Xvfb's 24-bit screen has."""
+
+    def __init__(self, sock, setup):
+        (_rel, _rid, _ridm, _mbuf, vendor_len, _maxreq, nscreens, nformats, byte_order,
+         _bbo, _su, _sp, _mink, _maxk) = struct.unpack_from("<IIIIHHBBBBBBBB", setup, 0)
+        off = 32 + (vendor_len + 3) // 4 * 4
+        bpp = {}
+        for _ in range(nformats):
+            depth, bits, _pad = struct.unpack_from("<BBB", setup, off)
+            bpp[depth] = bits
+            off += 8
+        if nscreens < 1:
+            raise RuntimeError("the X server has no screen")
+        (self.root, _cmap, _white, _black, _mask, self.width, self.height, _wmm, _hmm, _minm, _maxm,
+         visual, _bs, _su2, depth, ndepths) = struct.unpack_from("<IIIIIHHHHHHIBBBB", setup, off)
+        off += 40
+        masks = None
+        for _ in range(ndepths):
+            _d, nvisuals = struct.unpack_from("<BxH", setup, off)
+            off += 8
+            for _ in range(nvisuals):
+                vid, _cls, _bits, _ents, red, green, blue = struct.unpack_from("<IBBHIII", setup, off)
+                if vid == visual:
+                    masks = (red, green, blue)
+                off += 24
+        self.sock = sock
+        self.xrgb = byte_order == 0 and bpp.get(depth) == 32 and masks == (0xFF0000, 0xFF00, 0xFF)
+
+
+def x_screen(timeout=10):
+    """Connects to the desktop's X server without a client process. Xvfb is
+    started without -auth and listens only on its unix socket. The connect
+    and the setup reply share timeout seconds."""
+    deadline = time.monotonic() + timeout
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        sock.connect(X_SOCKET)
+        sock.sendall(struct.pack("<BxHHHHxx", ord("l"), 11, 0, 0, 0))
+        head = recv_exact(sock, 8, deadline)
+        body = recv_exact(sock, struct.unpack_from("<H", head, 6)[0] * 4, deadline)
+        if head[0] != 1:
+            raise RuntimeError("the X server refused the connection")
+        scr = XScreen(sock, body)
+        sock.settimeout(timeout)
+        return scr
+    except BaseException:
+        sock.close()
+        raise
+
+
+def recv_exact(sock, n, deadline=None):
+    """n bytes from sock; with deadline (time.monotonic), all of them by
+    then, however slowly they come."""
+    buf = bytearray(n)
+    view, got = memoryview(buf), 0
+    while got < n:
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("the X server did not answer in time")
+            sock.settimeout(left)
+        k = sock.recv_into(view[got:])
+        if k == 0:
+            raise RuntimeError("the X server closed the connection")
+        got += k
+    return buf
+
+
+def x_capture_raw(scr, deadline=None):
+    """The root window's pixels as the X server holds them, by one GetImage
+    request in ZPixmap format; with deadline (time.monotonic), by then."""
+    scr.sock.sendall(struct.pack("<BBHIhhHHI", 73, 2, 5, scr.root, 0, 0, scr.width, scr.height, 0xFFFFFFFF))
+    head = recv_exact(scr.sock, 32, deadline)
+    if head[0] != 1:
+        raise RuntimeError(f"GetImage failed with X error {head[1]}")
+    return recv_exact(scr.sock, struct.unpack_from("<I", head, 4)[0] * 4, deadline)
+
+
+def x_capture(scr):
+    """The root window as RGB bytes."""
+    return xrgb_to_rgb(x_capture_raw(scr), scr.width * scr.height)
+
+
+def xrgb_to_rgb(pixels, count):
+    """32-bit little-endian xRGB (B, G, R, x in memory) to packed RGB."""
+    rgb = bytearray(count * 3)
+    rgb[0::3] = pixels[2:count * 4:4]
+    rgb[1::3] = pixels[1:count * 4:4]
+    rgb[2::3] = pixels[0:count * 4:4]
+    return rgb
+
+
+def png_bytes(width, height, rgb):
+    """A truecolour PNG of packed RGB rows: no filter and zlib level 1, so it
+    encodes in milliseconds at the cost of a larger file."""
+    stride = width * 3
+    raw = b"".join(b"\x00" + rgb[y * stride:(y + 1) * stride] for y in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b""))
+
+
+def screen_size():
+    try:
+        scr = x_screen()
+    except OSError:
+        w, h = run(["xdotool", "getdisplaygeometry"], capture=True).split()
+        return int(w), int(h)
+    scr.sock.close()
+    return scr.width, scr.height
+
+
+def screenshot_png():
+    """The screen as a PNG, read straight from the X server; ImageMagick's
+    import when the screen's pixels are in another layout."""
+    scr = x_screen()
+    try:
+        if scr.xrgb:
+            return png_bytes(scr.width, scr.height, x_capture(scr))
+    finally:
+        scr.sock.close()
+    return run(["import", "-silent", "-window", "root", "png:-"], capture=True)
+
+
+def cmd_screenshot(args):
+    if args.format == "jpeg" and not 1 <= args.quality <= 100:
+        raise UsageError(f"quality must be 1-100; got {args.quality}")
+    if args.format == "jpeg":
+        image = run(["import", "-silent", "-window", "root", "-quality", str(args.quality), "jpeg:-"], capture=True)
+    else:
+        image = screenshot_png()
+    # --base64 suits callers that read stdout as text, as the SDKs do.
+    sys.stdout.buffer.write(base64.b64encode(image) + b"\n" if args.base64 else image)
+    sys.stdout.buffer.flush()
+
+
+def pointer():
+    """The pointer's position as two strings."""
+    fields = dict(line.split("=", 1) for line in
+                  run(["xdotool", "getmouselocation", "--shell"], capture=True).decode().split() if "=" in line)
+    return fields["X"], fields["Y"]
+
+
+def cmd_cursor(_args):
+    print(" ".join(pointer()))
+
+
+def cmd_size(_args):
+    w, h = screen_size()
+    print(f"{w}x{h}")
+
+
+def detach(argv, name):
+    os.makedirs(LOG_DIR, exist_ok=True)
+    log = open(os.path.join(LOG_DIR, f"{name}.log"), "ab")  # noqa: SIM115 - handed to the child
+    subprocess.Popen(argv, env=x_env(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                     start_new_session=True, cwd=os.environ.get("HOME", "/tmp"))
+
+
+# LAUNCH_WAIT_S bounds how long launch and open wait for the program's
+# window; it stays well inside every plan's action timeout. After
+# LAUNCH_REUSE_S a focused window that was already there counts too when it
+# is the program's or its title changed: a program that keeps one instance
+# (Chromium) opens a tab in its window instead.
+LAUNCH_WAIT_S = 8.0
+LAUNCH_REUSE_S = 1.5
+
+
+def window_ids():
+    """The desktop's windows' lines by id, or none when wmctrl cannot list
+    them."""
+    try:
+        return {line.split("\t", 1)[0]: line for line in window_lines(None)}
+    except RuntimeError:
+        return {}
+
+
+def active_window():
+    try:
+        return run(["xdotool", "getactivewindow"], capture=True).decode().strip()
+    except RuntimeError:
+        return ""
+
+
+def wait_new_window(before, app=None, timeout=LAUNCH_WAIT_S, lines=None, active=None, now=time.monotonic, sleep=time.sleep):
+    """Waits until a window that was not in before (lines by id) is the
+    focused one, and returns its windows line, or "" when none is by the
+    deadline. A program takes a moment to map its window, and an action
+    that follows a launch at once would otherwise land on the window behind
+    it. After LAUNCH_REUSE_S a focused window that was there already counts
+    as well when its class names app or its line changed since before: a
+    tab opened in a running browser retitles its window."""
+    lines = lines or (lambda: list(window_lines(None)))
+    active = active or active_window
+    started = now()
+    while True:
+        try:
+            windows = {line.split("\t", 1)[0]: line for line in lines()}
+        except RuntimeError:
+            windows = {}
+        focused = active()
+        line = windows.get(focused, "")
+        if line and focused not in before:
+            return line
+        if line and now() - started >= LAUNCH_REUSE_S:
+            ours = app and app.lower() in (line.split("\t") + [""])[1].lower()
+            if ours or line != before.get(focused):
+                return line
+        if now() - started >= timeout:
+            return ""
+        sleep(0.1)
+
+
+def launched(before, what, app=None):
+    """Prints the window the program opened, or that none came up, and the
+    desktop user's home folder (ADR-20261124075005 amendment 26): agents
+    otherwise guess it when they type a path into a file dialog."""
+    line = wait_new_window(before, app)
+    print(line if line else f"{what} started; no new window took focus within {LAUNCH_WAIT_S:g} s")
+    print(f"home: {home_dir()}")
+
+
+def home_dir():
+    """The desktop user's home folder."""
+    return os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def cmd_launch(args):
+    if not APP_RE.match(args.app):
+        raise UsageError(f"app must be a program name; got {args.app!r}")
+    path = shutil.which(args.app)
+    if path is None:
+        raise UsageError(f"no program named {args.app}")
+    before = window_ids()
+    detach([path] + [launch_arg(a) for a in args.args], args.app)
+    launched(before, args.app, args.app)
+
+
+def launch_arg(arg):
+    """A launch argument with a leading ~ or ~/ made the home directory, as a
+    shell would: no shell runs the program, and agents write ~/Projects."""
+    return os.path.expanduser(arg) if arg == "~" or arg.startswith("~/") else arg
+
+
+def cmd_open(args):
+    if not args.target or args.target.startswith("-"):
+        raise UsageError("open needs a file or URL that does not start with -")
+    before = window_ids()
+    detach(["xdg-open", args.target], "xdg-open")
+    launched(before, "xdg-open")
+
+
+# choose-file (ADR-20261124075005 amendment 26) types a path into the open
+# file dialog's location field. A file dialog is a window whose title names
+# opening, saving or picking a file or folder: GTK's "Open File", "Save File",
+# Firefox's "File Upload", Qt's "Open", "Select Folder".
+FILE_DIALOG_RE = re.compile(
+    r"^(?:open|save|upload|choose|select|attach|insert|import|export|add)\b.*\b(?:files?|folders?|directory|images?|pictures?|photos?|documents?)\b"
+    r"|^(?:file upload|open|save as|save|open files?|open folder)$", re.IGNORECASE)
+CHOOSE_FILE_PATH_MAX = 4096
+CHOOSE_FILE_CLOSE_S = 3.0
+CHOOSE_FILE_LIST_MAX = 20
+# How choose-file confirms (measured on Chromium's GTK dialog, 2026-12-10):
+# Return in the location field closes the dialog without handing Chromium the
+# file, so it presses the accept button by its mnemonic (_Open, or _Save in a
+# Save dialog). When another file's name starts with the path's (a.pdf and
+# a.pdf.bak) the field's completion list opens a moment after the typing and
+# takes the mnemonic, so choose-file waits CHOOSE_FILE_COMPLETION_S for it,
+# moves focus off the field (Tab), which closes it, and waits
+# CHOOSE_FILE_FOCUS_S. Escape would cancel the dialog when no list is open.
+CHOOSE_FILE_COMPLETION_S = 0.5
+CHOOSE_FILE_FOCUS_S = 0.3
+SAVE_DIALOG_RE = re.compile(r"^save\b", re.IGNORECASE)
+# A dialog that picks a folder; any other takes a file, and pressing Open on
+# a folder's path closed Chromium's dialog with nothing chosen.
+FOLDER_DIALOG_RE = re.compile(r"\b(?:folders?|directory)\b", re.IGNORECASE)
+
+
+def folder_listing(path):
+    """The first CHOOSE_FILE_LIST_MAX names in a folder, for a refusal."""
+    try:
+        names = sorted(os.listdir(path))
+    except OSError:
+        names = []
+    shown = ", ".join(names[:CHOOSE_FILE_LIST_MAX]) + (", ..." if len(names) > CHOOSE_FILE_LIST_MAX else "")
+    return shown or "nothing"
+
+
+def choose_file_path(arg, home=None):
+    """The absolute path choose-file types: ~ and ~/ are the home folder and
+    a relative path is under it; raises UsageError for a path that is not
+    there, naming the home folder and what the nearest folder holds."""
+    home = home or home_dir()
+    if not arg or "\0" in arg or "\n" in arg or len(arg) > CHOOSE_FILE_PATH_MAX:
+        raise UsageError(f"choose-file needs one path of at most {CHOOSE_FILE_PATH_MAX} bytes")
+    path = home + arg[1:] if arg == "~" or arg.startswith("~/") else arg
+    path = os.path.normpath(os.path.join(home, path))
+    if os.path.exists(path):
+        return path
+    near = os.path.dirname(path)
+    while near != "/" and not os.path.isdir(near):
+        near = os.path.dirname(near)
+    raise UsageError(f"no file {path} (home is {home}); {near} holds: {folder_listing(near)}")
+
+
+def file_dialogs(lines, active):
+    """The file dialogs among windows lines ("id<TAB>class<TAB>title"), the
+    focused one first."""
+    found = []
+    for line in lines:
+        wid, _, title = (line.split("\t", 2) + ["", ""])[:3]
+        if FILE_DIALOG_RE.search(title.strip()):
+            found.append((wid, title.strip()))
+    found.sort(key=lambda d: d[0] != active)
+    return found
+
+
+def cmd_choose_file(args, lines=None, active=None, xdo=run, now=time.monotonic, sleep=time.sleep):
+    """Chooses a file in the open file dialog: focuses it, opens its location
+    field (ctrl+l), types the absolute path, drops any completion the field
+    added after it (Delete), moves focus off the field (Tab) and presses the
+    accept button by its mnemonic (alt+o, or alt+s in a Save dialog). Prints
+    one JSON line: the path, the dialog, and whether the dialog closed within
+    CHOOSE_FILE_CLOSE_S. A folder's path is refused, naming what the folder
+    holds, unless the dialog picks a folder."""
+    words = args.path[1:] if args.path[:1] == ["--"] else args.path
+    if len(words) != 1:
+        raise UsageError("choose-file needs one path")
+    path = choose_file_path(words[0])
+    lines = lines or (lambda: list(window_lines(None)))
+    active = active or active_window
+    dialogs = file_dialogs(lines(), active())
+    if not dialogs:
+        raise RuntimeError("no file dialog is open; click the button that opens one (Browse, Choose file, Upload) first")
+    wid, title = dialogs[0]
+    if os.path.isdir(path) and not FOLDER_DIALOG_RE.search(title):
+        raise UsageError(f"{path} is a folder and {title!r} takes a file; it holds: {folder_listing(path)}")
+    xdo(["xdotool", "windowactivate", "--sync", wid])
+    # ctrl+a: the field may still hold an earlier path.
+    xdo(["xdotool", "key", "--clearmodifiers", "ctrl+l", "ctrl+a"])
+    xdo(type_argv(path))
+    xdo(["xdotool", "key", "--clearmodifiers", "Delete"])
+    sleep(CHOOSE_FILE_COMPLETION_S)
+    xdo(["xdotool", "key", "--clearmodifiers", "Tab"])
+    sleep(CHOOSE_FILE_FOCUS_S)
+    xdo(["xdotool", "key", "--clearmodifiers", "alt+s" if SAVE_DIALOG_RE.search(title) else "alt+o"])
+    deadline = now() + CHOOSE_FILE_CLOSE_S
+    closed = False
+    while now() < deadline:
+        if all(line.split("\t", 1)[0] != wid for line in lines()):
+            closed = True
+            break
+        sleep(0.1)
+    out = {"chose": path, "dialog": title, "closed": closed}
+    if not closed:
+        out["note"] = f"the dialog is still open after {CHOOSE_FILE_CLOSE_S:g} s; take a screenshot"
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def window_lines(app):
+    out = run(["wmctrl", "-lx"], capture=True).decode(errors="replace")
+    for line in out.splitlines():
+        # id desktop class host title...
+        parts = line.split(None, 4)
+        if len(parts) < 4 or parts[1] == "-1":
+            continue
+        wid, cls = parts[0], parts[2]
+        title = parts[4] if len(parts) > 4 else ""
+        if app and app.lower() not in cls.lower():
+            continue
+        yield f"{int(wid, 16)}\t{cls}\t{title}"
+
+
+def cmd_windows(args):
+    for line in window_lines(args.app):
+        print(line)
+
+
+def cmd_window(_args):
+    wid = run(["xdotool", "getactivewindow"], capture=True).decode().strip()
+    title = run(["xdotool", "getwindowname", wid], capture=True).decode(errors="replace").strip()
+    print(f"{wid}\t\t{title}")
+
+
+def listening(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def mapped(window_class):
+    """Whether a window of this class is mapped on the screen."""
+    out = subprocess.run(["xdotool", "search", "--limit", "1", "--onlyvisible", "--class", window_class],
+                         env=x_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=5)
+    return out.returncode == 0
+
+
+def panel_up():
+    """Whether Xfce's desktop and panel are on the screen, so a first
+    screenshot shows the desktop and not a bare root window. Xfce's parts
+    start at once, so a window that exists may not be mapped yet."""
+    return mapped("xfdesktop") and mapped("xfce4-panel")
+
+
+TIMELINE = os.path.join(LOG_DIR, "timeline")
+_marked = set()
+# Only start, and wait until the desktop is first ready, record: the
+# readiness checks profile-load and prewarm make are not the start.
+_timing = False
+
+
+def start_timing():
+    """Turns marks on for this process unless the start already ended."""
+    global _timing  # noqa: PLW0603 - one flag per process
+    try:
+        with open(TIMELINE) as f:
+            _timing = not any(line.startswith("ready ") for line in f)
+    except OSError:
+        _timing = True
+
+
+def mark(event):
+    """Appends event and the system's monotonic clock in seconds to the
+    start timeline once per process: start and wait run as separate
+    processes on one clock, so the file reads as one start's steps."""
+    if not _timing or event in _marked:
+        return
+    _marked.add(event)
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        with open(TIMELINE, "a") as f:
+            f.write(f"{event} {time.monotonic():.3f}\n")
+    except OSError:
+        pass
+
+
+def desktop_ready():
+    if not os.path.exists(X_SOCKET):
+        return False
+    mark("wait-x")
+    up = True
+    for port in (VNC_PORT, VNC_VIEW_ONLY_PORT, VIEW_PORT, VIEW_ONLY_PORT):
+        if listening(port):
+            mark(f"port-{port}")
+        else:
+            up = False
+    if not up:
+        return False
+    mark("wait-ports")
+    if not mapped("xfdesktop"):
+        return False
+    mark("wait-xfdesktop")
+    if not mapped("xfce4-panel"):
+        return False
+    mark("wait-panel")
+    return True
+
+
+def cmd_wait(args):
+    """Waits up to --timeout seconds for the desktop, checking every 50 ms.
+    guest-init runs this as the ready command and retries it only once a
+    second, so waiting here lets the session be ready the moment the
+    desktop is. The default stays under guest-init's 10 s bound on one
+    attempt; --timeout 0 checks once."""
+    start_timing()
+    mark("wait")
+    deadline = time.monotonic() + max(args.timeout, 0)
+    while not desktop_ready():
+        if time.monotonic() >= deadline:
+            print("the desktop is not ready", file=sys.stderr)
+            sys.exit(1)
+        time.sleep(0.05)
+    mark("ready")
+
+
+LAUNCHER = "/usr/local/bin/gregale-desktop"
+XFCONFD = "/usr/lib/x86_64-linux-gnu/xfce4/xfconf/xfconfd"
+
+
+def self_argv():
+    """How gregale-desktop starts itself: in the image, through the
+    launcher, which imports the module compiled at build (amendment 16);
+    run as a script, the 90 KB file compiles again in every process, which
+    the desktop's start paid four times (amendment 21)."""
+    if os.path.basename(__file__) == "gregale_desktop.py" and os.path.exists(LAUNCHER):
+        return [sys.executable, "-I", LAUNCHER]
+    return [sys.executable, "-I", os.path.realpath(__file__)]
+
+
+def desktop_processes():
+    """The desktop's processes after Xvfb, in start order: name, argv."""
+    vnc = ["x11vnc", "-display", DISPLAY, "-localhost", "-forever", "-shared", "-nopw",
+           "-noxdamage", "-ncache", "0", "-quiet"]
+    view = [*self_argv(), "view"]
+    return [
+        # Xfce's parts started at once under one D-Bus session, not through
+        # xfce4-session, which starts them one by one: on a cold guest that
+        # took the panel 5.5 s to appear (ADR-20261124075005, Measured).
+        ("xfce", ["dbus-run-session", "--", "/bin/sh", "-c",
+                  # The accessibility bus first (amendment 9): it publishes
+                  # itself on the X root window, where programs started
+                  # outside this D-Bus session find it.
+                  "/usr/libexec/at-spi-bus-launcher --launch-immediately & "
+                  # xfconfd first, rather than on D-Bus's activation when the
+                  # first of them asks for a setting: that came 0.65 s after
+                  # they started, and they wait on it (amendment 21).
+                  f"{XFCONFD} & "
+                  "xfsettingsd --no-daemon & xfwm4 & xfdesktop & xfce4-panel & wait"]),
+        # The input port shares CLIPBOARD, not the selection; the view-only
+        # port shares neither (amendment 8).
+        ("x11vnc", vnc + ["-noprimary", "-rfbport", str(VNC_PORT)]),
+        ("x11vnc-viewonly", vnc + ["-viewonly", "-nosel", "-rfbport", str(VNC_VIEW_ONLY_PORT)]),
+        ("novnc", view + ["--listen", str(VIEW_PORT), "--vnc", str(VNC_PORT)]),
+        ("novnc-viewonly", view + ["--listen", str(VIEW_ONLY_PORT), "--vnc", str(VNC_VIEW_ONLY_PORT),
+                                   "--view-only"]),
+        # Idle until record-on turns the session's recording on.
+        ("recorder", [*self_argv(), "record-loop"]),
+        # Runs the launcher's commands without a Python start each
+        # (amendment 18).
+        ("server", [*self_argv(), "serve"]),
+    ]
+
+
+def spawn(name, argv):
+    os.makedirs(LOG_DIR, exist_ok=True)
+    log = open(os.path.join(LOG_DIR, f"{name}.log"), "ab")  # noqa: SIM115 - handed to the child
+    return subprocess.Popen(argv, env=x_env(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                            cwd=os.environ.get("HOME", "/tmp"))
+
+
+def cmd_start(args):
+    """Starts the desktop and supervises it: a helper that exits is started
+    again; if the X server exits, everything stops and so does start."""
+    width, height = parse_resolution(args.resolution)
+    start_timing()
+    mark("start")
+    os.makedirs(os.environ.get("XDG_RUNTIME_DIR") or x_env()["XDG_RUNTIME_DIR"], mode=0o700, exist_ok=True)
+    xvfb = spawn("xvfb", ["Xvfb", DISPLAY, "-screen", "0", f"{width}x{height}x24", "-nolisten", "tcp",
+                          "-dpi", "96", "+extension", "RANDR"])
+    deadline = time.monotonic() + 15
+    while not os.path.exists(X_SOCKET):
+        if xvfb.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError("Xvfb did not start; see /tmp/gregale-desktop/xvfb.log")
+        time.sleep(0.05)
+    mark("xvfb")
+    procs = {name: [argv, spawn(name, argv), 0.0] for name, argv in desktop_processes()}
+    mark("spawned")
+    reload_asked = []
+
+    def stop(*_):
+        for _argv, p, _t in procs.values():
+            if p.poll() is None:
+                p.terminate()
+        xvfb.terminate()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    # profile-load asks for the session to start again on a loaded profile
+    # (amendment 10); the loop does it, never the handler.
+    signal.signal(signal.SIGUSR2, lambda *_: reload_asked.append(True))
+    write_json_atomic(START_PID, {"pid": os.getpid()})
+    handback = HandbackWatch()
+    while xvfb.poll() is None:
+        if reload_asked:
+            reload_asked.clear()
+            reload_session(procs, xvfb.pid)
+        now = time.monotonic()
+        for name, entry in procs.items():
+            argv, p, restarted = entry
+            if p.poll() is not None and now - restarted > 2:
+                entry[1], entry[2] = spawn(name, argv), now
+        handback.check()
+        time.sleep(0.5)
+    for _argv, p, _t in procs.values():
+        if p.poll() is None:
+            p.terminate()
+    raise RuntimeError("the X server exited; see /tmp/gregale-desktop/xvfb.log")
+
+
+PREWARM_RESOLUTION = "1024x768"
+PREWARM_READY_SEC = 60
+PREWARM_BROWSER_SEC = 45
+
+
+def own_processes():
+    """The PIDs of this user's live processes other than PID 1, this one and
+    its ancestors. A zombie runs nothing and holds no memory; it waits for
+    its parent or PID 1 to reap it, so it does not count."""
+    while True:
+        try:
+            if os.waitpid(-1, os.WNOHANG)[0] == 0:
+                break
+        except ChildProcessError:
+            break
+    keep, pid = {1}, os.getpid()
+    while pid > 1:
+        keep.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as f:
+                pid = int(f.read().rsplit(b")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) in keep:
+            continue
+        try:
+            if os.stat(f"/proc/{name}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{name}/stat", "rb") as f:
+                state = f.read().rsplit(b")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            continue
+        if state not in (b"Z", b"X"):
+            out.append(int(name))
+    return out
+
+
+def stop_everything():
+    """Stops every process of this user but this one and its ancestors:
+    SIGTERM, then SIGKILL after 5 s."""
+    for sig, grace in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
+        pids = own_processes()
+        for pid in pids:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        deadline = time.monotonic() + grace
+        while own_processes() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    if own_processes():
+        raise RuntimeError(f"processes outlived the prewarm: {own_processes()}")
+
+
+def cmd_prewarm(_args):
+    """Runs the desktop once and stops it, for a warm snapshot's capture
+    (ADR-20261124075005 §3b): the files the desktop and Chromium read end
+    up in the page cache, and nothing runs when the VM is captured. It
+    removes what a fresh start must not find: the X server's socket and
+    lock, the logs and Chromium's profile."""
+    starter = subprocess.Popen([*self_argv(), "start", "--resolution", PREWARM_RESOLUTION],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=True)
+    try:
+        deadline = time.monotonic() + PREWARM_READY_SEC
+        while not desktop_ready():
+            if starter.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("the desktop did not start; see /tmp/gregale-desktop")
+            time.sleep(0.1)
+        detach([shutil.which("chromium") or "chromium", "about:blank"], "chromium")
+        deadline = time.monotonic() + PREWARM_BROWSER_SEC
+        while not any(True for _ in window_lines("chromium")):
+            if time.monotonic() > deadline:
+                raise RuntimeError("chromium opened no window")
+            time.sleep(0.25)
+        time.sleep(1)
+    finally:
+        stop_everything()
+    home = os.environ.get("HOME", "/tmp")
+    for path in (X_SOCKET, "/tmp/.X0-lock", LOG_DIR, os.path.join(home, ".config", "chromium"),
+                 os.path.join(home, ".cache", "chromium")):
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        elif os.path.lexists(path):
+            os.unlink(path)
+
+
+# --- Desktop profiles (ADR-20261124075005 amendment 10) ----------------------
+#
+# A desktop profile is the desktop user's home without caches. vmmd uses the
+# browser profile's guest area and commands: profile-save copies home into
+# the area's save/, which vmmd archives; vmmd unpacks a saved profile into
+# the area's load/ and runs profile-load, which has start stop the
+# session's programs, put load/ in home's place and start Xfce again.
+# profile-handback reports the live view's input port losing its client.
+
+START_PID = os.path.join(LOG_DIR, "start.json")
+RELOAD_REQUEST = os.path.join(LOG_DIR, "profile-reload.json")
+RELOAD_DONE = os.path.join(LOG_DIR, "profile-reloaded.json")
+HANDBACK_MARKER = os.path.join(LOG_DIR, "handback")
+PROFILE_LOAD_SEC = 90
+PROFILE_READY_SEC = 30
+# What a desktop profile leaves out, by its path from home: caches, the
+# trash, and X and D-Bus session files that name this VM's session.
+PROFILE_SKIP_PATHS = {".cache", ".local/share/Trash", ".Xauthority", ".ICEauthority", ".dbus", ".pki/nssdb/.lock"}
+PROFILE_SKIP_PREFIXES = (".xsession-errors",)
+# Inside a Chromium profile, its caches and locks anywhere, as
+# gregale-browser's PROFILE_SKIP (ADR-20261128180713 §2).
+CHROMIUM_DIRS = (".config/chromium", ".config/google-chrome")
+CHROMIUM_SKIP = {"Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "GraphiteDawnCache", "DawnCache",
+                 "DawnGraphiteCache", "DawnWebGPUCache", "Crashpad", "component_crx_cache", "SingletonLock",
+                 "SingletonSocket", "SingletonCookie", "BrowserMetrics", "Crash Reports"}
+
+
+def profile_area():
+    return os.environ.get("GREGALE_BROWSER_PROFILE_AREA") or "/run/faas/browser-profile"
+
+
+def home_dir():
+    return os.environ.get("HOME") or "/home/app"
+
+
+def profile_skips(rel):
+    """Whether a path from home (with / separators) stays out of a profile."""
+    if rel in PROFILE_SKIP_PATHS or rel.startswith(PROFILE_SKIP_PREFIXES):
+        return True
+    for d in CHROMIUM_DIRS:
+        if rel.startswith(d + "/") and os.path.basename(rel) in CHROMIUM_SKIP:
+            return True
+    return False
+
+
+def copy_profile(src, dst, rel="", skip=profile_skips):
+    """Copies src into dst without what skip names and without anything but
+    regular files and directories (links, sockets and pipes stay out). A
+    file a running program removed mid-copy is simply not in the copy. It
+    answers the copy's file bytes, files, and entries (files and
+    directories under dst), which the load bounds."""
+    os.makedirs(dst, mode=0o700, exist_ok=True)
+    total = {"bytes": 0, "files": 0, "entries": 0}
+    try:
+        entries = sorted(os.scandir(src), key=lambda e: e.name)
+    except FileNotFoundError:
+        return total
+    for entry in entries:
+        sub = f"{rel}/{entry.name}" if rel else entry.name
+        if skip(sub):
+            continue
+        target = os.path.join(dst, entry.name)
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                inner = copy_profile(entry.path, target, sub, skip)
+                for k in total:
+                    total[k] += inner[k]
+                total["entries"] += 1
+            elif entry.is_file(follow_symlinks=False):
+                shutil.copy2(entry.path, target, follow_symlinks=False)
+                total["bytes"] += os.stat(target).st_size
+                total["files"] += 1
+                total["entries"] += 1
+        except FileNotFoundError:
+            continue
+    return total
+
+
+def remove_path(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, ignore_errors=True)
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+
+def cmd_profile_save(_args, area=None, home=None):
+    """Copies home, without what a profile leaves out, into the area's save/
+    and prints its size for vmmd's check against the plan."""
+    out = os.path.join(area or profile_area(), "save")
+    remove_path(out)
+    copied = copy_profile(home or home_dir(), out)
+    print(json.dumps(copied, separators=(",", ":")))
+
+
+def cmd_profile_save_clear(_args, area=None):
+    remove_path(os.path.join(area or profile_area(), "save"))
+
+
+def put_profile(load, home):
+    """Replaces home's contents with the loaded profile's, and removes it."""
+    os.makedirs(home, exist_ok=True)
+    for name in os.listdir(home):
+        remove_path(os.path.join(home, name))
+    if os.path.isdir(load):
+        copy_profile(load, home, skip=lambda _rel: False)
+        remove_path(load)
+
+
+def process_parents():
+    """Every live process's parent, by pid."""
+    parents = {}
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as f:
+                parents[int(name)] = int(f.read().rsplit(b")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+    return parents
+
+
+def with_descendants(roots, parents):
+    """roots and every process under them."""
+    keep, grew = set(roots), True
+    while grew:
+        grew = False
+        for pid, ppid in parents.items():
+            if ppid in keep and pid not in keep:
+                keep.add(pid)
+                grew = True
+    return keep
+
+
+def stop_session_programs(procs, xvfb_pid, loader_pid, own=own_processes, parents=process_parents, kill=os.kill,
+                          grace=5.0):
+    """Stops Xfce and every program started in the session, keeping the X
+    server, the live view, the VNC servers, the recorder and the waiting
+    profile-load: SIGTERM, then SIGKILL after grace seconds."""
+    helpers = [p.pid for name, (_argv, p, _t) in procs.items() if name != "xfce" and p.poll() is None]
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 2.0)):
+        keep = with_descendants([xvfb_pid, *helpers], parents()) | {loader_pid}
+        victims = [pid for pid in own() if pid not in keep]
+        for pid in victims:
+            try:
+                kill(pid, sig)
+            except OSError:
+                pass
+        deadline = time.monotonic() + wait
+        while victims and time.monotonic() < deadline:
+            keep = with_descendants([xvfb_pid, *helpers], parents()) | {loader_pid}
+            victims = [pid for pid in own() if pid not in keep]
+            time.sleep(0.05)
+        if not victims:
+            return
+
+
+def reload_session(procs, xvfb_pid, area=None, home=None, stop=stop_session_programs, spawner=None):
+    """start's half of profile-load: stops the session's programs, puts the
+    loaded profile in home's place and starts Xfce again, then tells the
+    waiting profile-load how it went."""
+    request = read_json(RELOAD_REQUEST, {})
+    remove_path(RELOAD_REQUEST)
+    status = {"ok": True}
+    try:
+        stop(procs, xvfb_pid, int(request.get("pid") or 0))
+        put_profile(os.path.join(area or profile_area(), "load"), home or home_dir())
+    except (OSError, RuntimeError, ValueError) as e:
+        status = {"ok": False, "error": f"the profile was not loaded: {e}"}
+    entry = procs["xfce"]
+    if entry[1].poll() is None:
+        entry[1].terminate()
+    entry[1], entry[2] = (spawner or spawn)("xfce", entry[0]), time.monotonic()
+    write_json_atomic(RELOAD_DONE, status)
+
+
+def cmd_profile_load(_args):
+    """Asks the running desktop to start again on the area's load/ and waits
+    for it and for the desktop to answer; with no desktop running it puts
+    the profile in place itself."""
+    start = read_json(START_PID, {})
+    pid = int(start.get("pid") or 0) if isinstance(start, dict) else 0
+    if pid <= 0 or not os.path.exists(f"/proc/{pid}"):
+        put_profile(os.path.join(profile_area(), "load"), home_dir())
+        print(json.dumps({"ok": True, "running": False}, separators=(",", ":")))
+        return
+    remove_path(RELOAD_DONE)
+    write_json_atomic(RELOAD_REQUEST, {"pid": os.getpid()})
+    os.kill(pid, signal.SIGUSR2)
+    deadline = time.monotonic() + PROFILE_LOAD_SEC
+    while not os.path.exists(RELOAD_DONE):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the desktop did not load the profile within {PROFILE_LOAD_SEC} s")
+        time.sleep(0.1)
+    status = read_json(RELOAD_DONE, {"ok": False, "error": "unreadable status"})
+    remove_path(RELOAD_DONE)
+    if not status.get("ok"):
+        raise RuntimeError(status.get("error") or "the profile was not loaded")
+    deadline = time.monotonic() + PROFILE_READY_SEC
+    while not desktop_ready():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"the desktop did not come back within {PROFILE_READY_SEC} s of the profile load")
+        time.sleep(0.1)
+    print(json.dumps({"ok": True, "running": True}, separators=(",", ":")))
+
+
+class HandbackWatch:
+    """start's watch for a hand-back: the live view's input VNC port losing
+    its last client, the desktop's counterpart of a browser's control lease
+    ending. It marks it for profile-handback, which vmmd asks every 15 s."""
+
+    def __init__(self, connected=None, marker=None, every=1.0, now=time.monotonic, help_marker=None):
+        self.connected = connected or vnc_client_connected
+        self.marker, self.every, self.now = marker or HANDBACK_MARKER, every, now
+        self.help_marker = help_marker or HELP_MARKER
+        self.held, self.last = False, None
+
+    def check(self):
+        t = self.now()
+        if self.last is not None and t - self.last < self.every:
+            return
+        self.last = t
+        held = self.connected()
+        if self.held and not held:
+            os.makedirs(os.path.dirname(self.marker), exist_ok=True)
+            with open(self.marker, "w", encoding="ascii"):
+                pass
+            # The person who was asked for help handed back (amendment 27).
+            remove_path(self.help_marker)
+        self.held = held
+
+
+def cmd_profile_handback(_args, marker=None):
+    """Prints whether a person handed back control since the last call, and
+    clears it."""
+    marker = marker or HANDBACK_MARKER
+    handed = os.path.exists(marker)
+    remove_path(marker)
+    # vmmd matches "handback":true, as gregale-browser prints it.
+    print(json.dumps({"handback": handed}, separators=(",", ":")))
+
+
+# --- Session recording (ADR-20261124075005 amendment 7) ----------------------
+#
+# The same guest contract and area layout as gregale-browser's recorder
+# (ADR-20261201081510), so vmmd, agentd, apid and the player serve both:
+#   config.json        what record-on asked for; its presence turns recording on
+#   state.json         the next segment number, bytes written, truncated
+#   events.jsonl       timeline lines not yet in a segment (act appends too)
+#   current/           the open segment's frames, <ms>.jpg
+#   segments/NNNNNN/   closed segments: frames, events.jsonl, meta.json
+#   flush              recording-take --final asks for the open segment
+
+RECORDING_SEGMENT_MAX_BYTES = 4 << 20
+RECORDING_JPEG_QUALITY = 50
+RECORDING_MAX_SIZE = "1280x800>"
+WINDOW_TITLE_MAX = 512
+RECORD_FLAGS = {
+    "--max-mb": (1, 4096, "max_mb"),
+    "--max-bytes": (0, 4096 * 1024 * 1024, "max_bytes"),
+    "--fps": (1, 10, "fps"),
+    "--segment-sec": (1, 60, "segment_sec"),
+    "--first-segment": (1, 999_999, "first_segment"),
+    "--offset-ms": (0, 3650 * 86_400_000, "offset_ms"),
+}
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def recording_area():
+    return os.environ.get("GREGALE_BROWSER_RECORDING_AREA") or "/run/faas/browser-recording"
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def record_args(argv):
+    """record-on's flags. --max-bytes (what the recording may still store;
+    0 keeps the timeline only) wins over --max-mb. A session that boots a
+    new VM into a recording it already has continues it: --first-segment
+    numbers its next segment and --offset-ms continues its clock."""
+    out = {"max_mb": 100, "fps": 2, "segment_sec": 10, "first_segment": 1, "offset_ms": 0}
+    if len(argv) % 2:
+        raise UsageError("record-on flags each take a value")
+    for flag, raw in zip(argv[0::2], argv[1::2]):
+        if flag not in RECORD_FLAGS:
+            raise UsageError(f"record-on: unknown flag {flag}")
+        lo, hi, key = RECORD_FLAGS[flag]
+        if not re.fullmatch(r"[0-9]{1,13}", raw) or not lo <= int(raw) <= hi:
+            raise UsageError(f"record-on: {flag} needs an integer {lo}-{hi}")
+        out[key] = int(raw)
+    return out
+
+
+def segment_name(n):
+    return f"{n:06d}"
+
+
+def read_json(path, fallback):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return fallback
+
+
+def write_json_atomic(path, value):
+    tmp = f"{path}.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(value, f, separators=(",", ":"))
+    os.replace(tmp, path)
+
+
+def record_on(opts, area=None, now=None):
+    """Turns recording on: config.json is written once, so a session restored
+    from a capture keeps its recording's clock and settings."""
+    area = area or recording_area()
+    now = now_ms() if now is None else now
+    if not os.path.isdir(area):
+        raise RuntimeError("this guest has no recording area")
+    path = os.path.join(area, "config.json")
+    have = read_json(path, None)
+    if have:
+        return have
+    max_bytes = opts["max_bytes"] if "max_bytes" in opts else opts["max_mb"] * 1024 * 1024
+    cfg = {"max_bytes": max_bytes, "fps": opts["fps"], "segment_ms": opts["segment_sec"] * 1000,
+           "started_at": now - opts.get("offset_ms", 0)}
+    write_json_atomic(os.path.join(area, "state.json"),
+                      {"next": opts.get("first_segment", 1), "bytes": 0, "truncated": max_bytes == 0})
+    write_json_atomic(path, cfg)
+    return cfg
+
+
+def recording_config(area=None):
+    """config.json, or None while recording is off."""
+    c = read_json(os.path.join(area or recording_area(), "config.json"), None)
+    if (not isinstance(c, dict) or not isinstance(c.get("started_at"), int) or not isinstance(c.get("max_bytes"), int)
+            or c["max_bytes"] < 0 or not isinstance(c.get("fps"), int) or c["fps"] < 1
+            or not isinstance(c.get("segment_ms"), int) or c["segment_ms"] < 1):
+        return None
+    return c
+
+
+def record_event(kind, fields=None, area=None, now=None):
+    """Appends one timeline line, stamped with milliseconds since the
+    recording started. It does nothing while recording is off; a failure to
+    write loses the line, never the action."""
+    area = area or recording_area()
+    cfg = recording_config(area)
+    if not cfg:
+        return
+    now = now_ms() if now is None else now
+    line = json.dumps({"t": max(0, now - cfg["started_at"]), "type": kind, **(fields or {})}, separators=(",", ":"))
+    try:
+        fd = os.open(os.path.join(area, "events.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def vnc_client_connected(port=VNC_PORT, tables=("/proc/net/tcp", "/proc/net/tcp6")):
+    """Whether a client is connected to the live view's input VNC port: the
+    desktop's counterpart of a held control lease."""
+    want = f"{port:04X}"
+    for table in tables:
+        try:
+            with open(table, encoding="ascii") as f:
+                next(f, None)
+                for line in f:
+                    fields = line.split()
+                    # sl local_address rem_address st ...; 01 is ESTABLISHED.
+                    if len(fields) > 3 and fields[1].rsplit(":", 1)[-1] == want and fields[3] == "01":
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+class Recorder:
+    """Writes a recording's frames and closes its segments. Its clock and
+    control check are injected so tests drive it."""
+
+    def __init__(self, area=None, now=now_ms, human_control=vnc_client_connected):
+        self.area = area or recording_area()
+        self.now = now
+        self.human_control = human_control
+        self.cfg = recording_config(self.area)
+        st = read_json(os.path.join(self.area, "state.json"), {})
+        st = st if isinstance(st, dict) else {}
+        self.next = st["next"] if isinstance(st.get("next"), int) and st["next"] > 0 else 1
+        self.bytes = st["bytes"] if isinstance(st.get("bytes"), int) and st["bytes"] >= 0 else 0
+        self.truncated = st.get("truncated") is True
+        self.paused = False
+        self.last_frame_at = None
+        self.last_key = None
+        self.opened_at = self.t() if self.cfg else 0
+        os.makedirs(os.path.join(self.area, "current"), mode=0o700, exist_ok=True)
+        os.makedirs(os.path.join(self.area, "segments"), mode=0o700, exist_ok=True)
+        # A recorder started again (the supervisor restarts one that exits)
+        # adopts the open segment's frames.
+        current = [e for e in os.scandir(os.path.join(self.area, "current")) if e.name.endswith(".jpg")]
+        self.open_frames = len(current)
+        self.open_bytes = sum(e.stat().st_size for e in current)
+
+    def t(self):
+        return max(0, self.now() - self.cfg["started_at"])
+
+    def save_state(self):
+        write_json_atomic(os.path.join(self.area, "state.json"),
+                          {"next": self.next, "bytes": self.bytes, "truncated": self.truncated})
+
+    def frame(self, key, encode):
+        """Keeps one frame unless a person holds control, the recording is
+        past its size, it comes sooner than fps allows, or the screen has not
+        changed (key, a hash of its pixels, equals the last kept frame's).
+        encode returns the JPEG and runs only for a frame that is kept. It
+        reports whether the frame was kept."""
+        t = self.t()
+        if self.human_control():
+            if not self.paused:
+                self.paused = True
+                record_event("paused", {"reason": "human_control"}, self.area, self.now())
+            return False
+        if self.paused:
+            self.paused = False
+            record_event("resumed", {}, self.area, self.now())
+        if self.truncated or (self.last_frame_at is not None and t - self.last_frame_at < 1000 / self.cfg["fps"]):
+            return False
+        if key == self.last_key:
+            return False
+        body = encode()
+        if self.bytes + len(body) > self.cfg["max_bytes"]:
+            self.truncated = True
+            self.save_state()
+            record_event("truncated", {"reason": "max_bytes", "bytes": self.bytes}, self.area, self.now())
+            return False
+        path = os.path.join(self.area, "current", f"{t:010d}.jpg")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+        self.last_frame_at, self.last_key = t, key
+        self.bytes += len(body)
+        self.open_bytes += len(body)
+        self.open_frames += 1
+        return True
+
+    def tick(self):
+        """Closes the open segment when it is old or large enough, or when
+        recording-take --final asked (the flush file)."""
+        flush = os.path.exists(os.path.join(self.area, "flush"))
+        t = self.t()
+        if flush or t - self.opened_at >= self.cfg["segment_ms"] or self.open_bytes >= RECORDING_SEGMENT_MAX_BYTES:
+            self.close(t)
+        if flush:
+            try:
+                os.unlink(os.path.join(self.area, "flush"))
+            except FileNotFoundError:
+                pass
+
+    def close(self, t=None):
+        """Closes the open segment; one with neither frames nor events is not
+        closed."""
+        t = self.t() if t is None else t
+        events = os.path.join(self.area, "events.jsonl")
+        has_events = os.path.exists(events) and os.path.getsize(events) > 0
+        if self.open_frames == 0 and not has_events:
+            self.opened_at = t
+            return None
+        n = self.next
+        seg = os.path.join(self.area, "segments", segment_name(n))
+        os.rename(os.path.join(self.area, "current"), seg)
+        if has_events:
+            os.rename(events, os.path.join(seg, "events.jsonl"))
+        meta = {"n": n, "start_ms": self.opened_at, "end_ms": t, "frames": self.open_frames, "bytes": self.open_bytes,
+                "truncated": self.truncated}
+        write_json_atomic(os.path.join(seg, "meta.json"), meta)
+        os.makedirs(os.path.join(self.area, "current"), mode=0o700, exist_ok=True)
+        self.next, self.opened_at, self.open_bytes, self.open_frames = n + 1, t, 0, 0
+        self.save_state()
+        return meta
+
+
+def closed_segments(area=None):
+    """The closed segments' meta, oldest first."""
+    area = area or recording_area()
+    try:
+        names = sorted(n for n in os.listdir(os.path.join(area, "segments")) if re.fullmatch(r"[0-9]{6}", n))
+    except OSError:
+        return []
+    metas = (read_json(os.path.join(area, "segments", n, "meta.json"), None) for n in names)
+    return [m for m in metas if isinstance(m, dict) and isinstance(m.get("n"), int)]
+
+
+def cmd_record_on(args):
+    record_on(record_args(args.flags))
+
+
+def cmd_recording_take(args, wait_s=5.0):
+    """Prints the closed segments for vmmd to archive. With --final it first
+    asks the recorder to close the open segment and waits for it."""
+    area = recording_area()
+    cfg = recording_config(area)
+    if not cfg:
+        print(json.dumps({"recording": False, "segments": []}))
+        return
+    if args.final:
+        flush = os.path.join(area, "flush")
+        os.close(os.open(flush, os.O_WRONLY | os.O_CREAT, 0o600))
+        deadline = time.monotonic() + wait_s
+        while os.path.exists(flush) and time.monotonic() < deadline:
+            time.sleep(0.1)
+    st = read_json(os.path.join(area, "state.json"), {})
+    st = st if isinstance(st, dict) else {}
+    print(json.dumps({"recording": True, "started_at": cfg["started_at"], "bytes": st.get("bytes") or 0,
+                      "truncated": st.get("truncated") is True, "segments": closed_segments(area)}))
+
+
+def cmd_recording_ack(args):
+    """Removes segments vmmd has stored."""
+    area = recording_area()
+    for raw in args.segments:
+        if not re.fullmatch(r"[0-9]{1,6}", raw) or not 1 <= int(raw) <= 999_999:
+            raise UsageError("recording-ack: segment numbers are integers 1-999999")
+        shutil.rmtree(os.path.join(area, "segments", segment_name(int(raw))), ignore_errors=True)
+
+
+def focused_window():
+    """The focused window's class and title, or None. Debian's xdotool has
+    no getwindowclassname, so the class comes from wmctrl's window list."""
+    out = subprocess.run(["xdotool", "getactivewindow"], env=x_env(), stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, check=False, timeout=5)
+    wid = out.stdout.decode(errors="replace").strip()
+    if out.returncode != 0 or not wid.isdigit():
+        return None
+    for line in window_lines(None):
+        win, cls, title = (line.split("\t", 2) + ["", ""])[:3]
+        if win == wid:
+            return cls[:WINDOW_TITLE_MAX], title[:WINDOW_TITLE_MAX]
+    return None
+
+
+def recording_frame_jpeg():
+    return run(["import", "-silent", "-window", "root", "-resize", RECORDING_MAX_SIZE,
+                "-quality", str(RECORDING_JPEG_QUALITY), "jpeg:-"], capture=True)
+
+
+def cmd_record_loop(_args):
+    """start supervises this: once record-on wrote config.json it reads the
+    screen at most fps times a second, keeps the frames that changed, records
+    the focused window and closes segments. A frame or window it cannot read
+    is skipped; the desktop never waits on the recorder."""
+    area, rec, scr, window, window_at = recording_area(), None, None, None, 0.0
+    while True:
+        if rec is None:
+            if not recording_config(area):
+                time.sleep(0.5)
+                continue
+            rec = Recorder(area)
+            record_event("started", {}, area)
+        started = time.monotonic()
+        if os.path.exists(TYPING_MARKER):
+            # type-secret is typing a credential (amendment 27): no frame.
+            time.sleep(0.05)
+            continue
+        try:
+            rec.tick()
+            if started - window_at >= 1:
+                window_at, w = started, focused_window()
+                if w and w != window:
+                    window = w
+                    record_event("window", {"class": w[0], "title": w[1]}, area)
+            if scr is None:
+                scr = x_screen()
+            if scr.xrgb:
+                key = hashlib.blake2b(x_capture_raw(scr), digest_size=16).digest()
+                rec.frame(key, recording_frame_jpeg)
+            else:
+                image = recording_frame_jpeg()
+                rec.frame(hashlib.blake2b(image, digest_size=16).digest(), lambda image=image: image)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            if scr is not None:
+                scr.sock.close()
+                scr = None
+        time.sleep(max(0.05, 1 / rec.cfg["fps"] - (time.monotonic() - started)))
+
+
+# ---- The accessibility tree and element actions (ADR-20261124075005
+# amendment 9). ----
+
+# The bounds match pkg/api/limits.go SandboxDesktopTreeMaxElements.
+TREE_MAX_ELEMENTS = 400
+TREE_TEXT_MAX = 200
+TREE_TIMEOUT_SEC = 10.0
+# A walk visits at most this many elements, listed or not, and this many
+# children of one element: a long list or a large page is cut, not walked.
+TREE_VISIT_MAX = 20000
+TREE_CHILDREN_MAX = 500
+TREE_STATES = ("focused", "checked", "selected", "expanded", "collapsed", "disabled", "editable")
+TREE_FILE = os.path.join(LOG_DIR, "tree.json")
+ELEMENT_ACTION_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 _-]{0,31}$")
+# click invokes the first of these the element has; with none it is a
+# mouse click at the element's centre.
+CLICK_ACTIONS = ("click", "press", "activate", "jump", "open", "dodefault")
+SECRET_ROLES = {"password text"}
+# Roles listed even without a name: they frame what an agent reads.
+FRAME_ROLES = {"frame", "dialog", "alert", "window", "file chooser"}
+# Roles that only group others: listed only with a name or focus, whatever
+# actions their toolkit gives every element.
+CONTAINER_ROLES = {"panel", "section", "filler", "grouping", "redundant object", "unknown", "scroll pane",
+                   "layered pane", "viewport", "tool bar", "page tab list", "menu bar", "status bar"}
+# Actions a toolkit gives every element, which say nothing about it: not
+# printed, though element still takes them by name.
+GENERIC_ACTIONS = {"showcontextmenu"}
+# Chromium stands U+FFFC in an element's text for each child element.
+OBJECT_REPLACEMENT = "\ufffc"
+
+
+def atspi():
+    """libatspi through GObject introspection, on the desktop's
+    accessibility bus, which at-spi-bus-launcher publishes on the X root
+    window."""
+    os.environ["DISPLAY"] = DISPLAY
+    try:
+        import gi  # noqa: PLC0415 - only tree and element need it
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi  # noqa: PLC0415
+    except (ImportError, ValueError) as e:
+        raise RuntimeError(f"accessibility is not installed in this image: {e}") from None
+    warnings.filterwarnings("ignore", category=DeprecationWarning)
+    Atspi.init()
+    Atspi.set_timeout(1000, 3000)
+    return Atspi
+
+
+class A11yNode:
+    """One accessible element through libatspi. Every call is a D-Bus
+    round trip to the element's program; a program that went away or
+    hangs raises, which the walk treats as an element it cannot read.
+    Interface calls name their interface (Atspi.Text.get_text(acc, …)): on
+    the element itself some resolve to deprecated Accessible methods of
+    another signature."""
+
+    def __init__(self, acc, at):
+        self.acc, self.at, self._ifaces = acc, at, None
+
+    def has(self, iface):
+        if self._ifaces is None:
+            self._ifaces = set(self.acc.get_interfaces())
+        return iface in self._ifaces
+
+    def role(self):
+        return self.acc.get_role_name() or "unknown"
+
+    def name(self):
+        return self.acc.get_name() or ""
+
+    def child_count(self):
+        return self.acc.get_child_count()
+
+    def child(self, i):
+        c = self.acc.get_child_at_index(i)
+        return A11yNode(c, self.at) if c is not None else None
+
+    def states(self):
+        ss, st = self.acc.get_state_set(), self.at.StateType
+        out = {n for n, s in (("showing", st.SHOWING), ("visible", st.VISIBLE), ("focused", st.FOCUSED),
+                              ("focusable", st.FOCUSABLE), ("checked", st.CHECKED), ("selected", st.SELECTED),
+                              ("expanded", st.EXPANDED), ("editable", st.EDITABLE), ("active", st.ACTIVE))
+               if ss.contains(s)}
+        if ss.contains(st.EXPANDABLE) and "expanded" not in out:
+            out.add("collapsed")
+        if not ss.contains(st.SENSITIVE):
+            out.add("disabled")
+        return out
+
+    def box(self):
+        if not self.has("Component"):
+            return None
+        r = self.at.Component.get_extents(self.acc, self.at.CoordType.SCREEN)
+        return (r.x, r.y, r.width, r.height)
+
+    def actions(self):
+        if not self.has("Action"):
+            return []
+        action = self.at.Action
+        return [action.get_action_name(self.acc, i) for i in range(action.get_n_actions(self.acc))]
+
+    def value(self):
+        if self.has("Text"):
+            text = self.at.Text
+            return text.get_text(self.acc, 0, min(text.get_character_count(self.acc), TREE_TEXT_MAX + 1))
+        if self.has("Value"):
+            return f"{self.at.Value.get_current_value(self.acc):g}"
+        return ""
+
+    def do_action(self, i):
+        return self.at.Action.do_action(self.acc, i)
+
+    def grab_focus(self):
+        return self.has("Component") and self.at.Component.grab_focus(self.acc)
+
+    def set_text(self, text):
+        return self.has("EditableText") and self.at.EditableText.set_text_contents(self.acc, text)
+
+
+def a11y_apps(at):
+    """The desktop's programs: (pid, name, node)."""
+    desktop = at.get_desktop(0)
+    apps = []
+    for i in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(i)
+        if app is None:
+            continue
+        try:
+            apps.append((app.get_process_id(), app.get_name() or "", A11yNode(app, at)))
+        except Exception:  # noqa: BLE001 - a program that left mid-read is skipped
+            continue
+    return apps
+
+
+def cut(text):
+    return text if len(text) <= TREE_TEXT_MAX else text[:TREE_TEXT_MAX] + "…"
+
+
+def box_off_screen(box, screen):
+    x, y, w, h = box
+    return w > 0 and h > 0 and (x + w <= 0 or y + h <= 0 or x >= screen[0] or y >= screen[1])
+
+
+def tree_line(ref, depth, role, name, box, states, actions, value):
+    line = f"{'  ' * depth}[{ref}] {role} {json.dumps(cut(name), ensure_ascii=False)}"
+    if box:
+        line += f" @{box[0]},{box[1]} {box[2]}x{box[3]}"
+    if value:
+        line += " value=" + json.dumps(cut(value), ensure_ascii=False)
+    shown = [s for s in TREE_STATES if s in states]
+    if shown:
+        line += " " + " ".join(shown)
+    if actions:
+        line += " actions=" + ",".join(a.replace(" ", "_") for a in actions)
+    return line
+
+
+def optional(read, fallback):
+    """One attribute of an element, or fallback when its program will not
+    give it: the element is still listed."""
+    try:
+        return read()
+    except Exception:  # noqa: BLE001 - see above
+        return fallback
+
+
+class TreeWalk:
+    """Walks accessible elements depth first into numbered lines and the
+    refs that name them again."""
+
+    def __init__(self, screen, deadline, now=time.monotonic, max_elements=TREE_MAX_ELEMENTS):
+        self.screen, self.deadline, self.now, self.max_elements = screen, deadline, now, max_elements
+        self.lines, self.refs, self.visited, self.truncated = [], [], 0, False
+
+    def visit(self, node, path, depth, pid, app):
+        if self.truncated:
+            return
+        if len(self.refs) >= self.max_elements or self.visited >= TREE_VISIT_MAX or self.now() > self.deadline:
+            self.truncated = True
+            return
+        self.visited += 1
+        try:
+            states = node.states()
+            if "showing" not in states:
+                return
+            box = node.box()
+            if box and box_off_screen(box, self.screen):
+                return
+            role, name, count = node.role(), node.name(), node.child_count()
+        except Exception:  # noqa: BLE001 - an element its program will not describe is left out
+            return
+        actions, value = optional(node.actions, []), ""
+        if role not in SECRET_ROLES:
+            value = optional(node.value, "")
+        value = value.replace(OBJECT_REPLACEMENT, "").strip()
+        if value == name:
+            value = ""
+        actions = [a for a in actions if a.lower() not in GENERIC_ACTIONS]
+        sized = box is None or (box[2] > 0 and box[3] > 0)
+        focusable = bool(states & {"focusable", "editable", "focused"})
+        if role in CONTAINER_ROLES:
+            listed = sized and bool(name or focusable)
+        else:
+            listed = sized and bool(name or actions or value or role in FRAME_ROLES or focusable)
+        if listed:
+            ref = len(self.refs) + 1
+            self.refs.append({"ref": ref, "pid": pid, "app": app, "path": list(path), "role": role, "name": name})
+            self.lines.append(tree_line(ref, depth, role, name, box, states, actions, value))
+            depth += 1
+        for i in range(min(count, TREE_CHILDREN_MAX)):
+            try:
+                child = node.child(i)
+            except Exception:  # noqa: BLE001 - as above
+                continue
+            if child is not None:
+                self.visit(child, [*path, i], depth, pid, app)
+
+
+NO_PID = 0
+
+
+def focused_window_pid():
+    """The pid of the program that owns the focused window; None when no
+    window has focus, NO_PID when one has but names no pid (an X window
+    without _NET_WM_PID, such as xmessage's)."""
+    try:
+        window = run(["xdotool", "getactivewindow"], capture=True).split()[0]
+    except (RuntimeError, IndexError):
+        return None
+    try:
+        return int(run(["xdotool", "getwindowpid", window], capture=True).split()[0])
+    except (RuntimeError, ValueError, IndexError):
+        return NO_PID
+
+
+def safe_states(node):
+    try:
+        return node.states()
+    except Exception:  # noqa: BLE001 - a window its program will not describe
+        return set()
+
+
+def tree_roots(apps, scope, app_filter, active_pid):
+    """The windows a tree walks: (pid, app name, node, index path)."""
+    roots = []
+    for pid, name, node in apps:
+        if app_filter and app_filter.lower() not in name.lower():
+            continue
+        if scope == "window" and pid != active_pid:
+            continue
+        windows = []
+        try:
+            for i in range(min(node.child_count(), TREE_CHILDREN_MAX)):
+                child = node.child(i)
+                if child is not None:
+                    windows.append((i, child))
+        except Exception:  # noqa: BLE001 - a program that left mid-read is skipped
+            continue
+        if scope == "window":
+            active = [(i, c) for i, c in windows if "active" in safe_states(c)]
+            windows = active or windows
+        roots.extend((pid, name, c, [i]) for i, c in windows)
+    return roots
+
+
+def cmd_tree(args, at=None, apps=None, active_pid=None, screen=None, now=time.monotonic):
+    if args.scope not in ("window", "all"):
+        raise UsageError("scope must be window or all")
+    if args.app is not None and not APP_RE.match(args.app):
+        raise UsageError("app must be a program name")
+    if apps is None:
+        at = at or atspi()
+        apps = a11y_apps(at)
+        active_pid = focused_window_pid() if args.scope == "window" else None
+        screen = screen_size()
+    scope = args.scope
+    if scope == "window" and active_pid == NO_PID:
+        # Not "nothing focused": a window, maybe a modal popup, has focus and
+        # the others' trees would hide it.
+        raise RuntimeError("the focused window names no program, so it has no accessibility tree; take a screenshot")
+    if scope == "window" and active_pid is None:
+        # Nothing has focus (a fresh desktop, or the last window closed): the
+        # whole desktop is the tree the caller can act on.
+        scope = "all"
+    roots = tree_roots(apps, scope, args.app, active_pid)
+    if not roots:
+        raise RuntimeError("the focused window's program shows no accessible elements; use --scope all or a screenshot"
+                           if scope == "window" else "no program shows accessible elements")
+    walk = TreeWalk(screen, now() + TREE_TIMEOUT_SEC, now)
+    for pid, name, node, path in roots:
+        if scope == "all" and not walk.truncated:
+            walk.lines.append(f"# {name} (pid {pid})")
+        walk.visit(node, path, 0, pid, name)
+    save_tree(walk.refs)
+    print(f"screen {screen[0]}x{screen[1]}, {len(walk.refs)} elements")
+    for line in walk.lines:
+        print(line)
+    if walk.truncated:
+        print(f"(truncated at {len(walk.refs)} elements; narrow it with --app"
+              + (")" if scope != args.scope else " or --scope window)"))
+    if scope != args.scope:
+        print("(no window is focused, so this is every program's tree)")
+
+
+def save_tree(refs, path=None):
+    path = path or TREE_FILE
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    write_json_atomic(path, {"refs": refs})
+
+
+def resolve_ref(ref, apps, path=None):
+    """The element ref names in the last tree, found again by its program's
+    pid and index path and checked by role and name."""
+    saved = read_json(path or TREE_FILE, {}).get("refs", [])
+    entry = next((e for e in saved if e.get("ref") == ref), None)
+    if entry is None:
+        raise RuntimeError(f"ref {ref} is not in the last tree; take a new tree")
+    node = next((n for pid, _name, n in apps if pid == entry["pid"]), None)
+    if node is None:
+        raise RuntimeError(f"ref {ref}'s program ({entry['app']}) has exited; take a new tree")
+    try:
+        for i in entry["path"]:
+            node = node.child(i) if i < node.child_count() else None
+            if node is None:
+                break
+        if node is None:
+            raise RuntimeError(f"ref {ref} ({entry['role']} {json.dumps(entry['name'])}) is gone; take a new tree")
+        role, name = node.role(), node.name()
+    except RuntimeError:
+        raise
+    except Exception:  # noqa: BLE001 - its program would not answer
+        raise RuntimeError(f"ref {ref} could not be read; take a new tree") from None
+    if (role, name) != (entry["role"], entry["name"]):
+        raise RuntimeError(f"ref {ref} changed from {entry['role']} {json.dumps(entry['name'])} to {role} "
+                           f"{json.dumps(name)}; take a new tree")
+    return node, entry
+
+
+def element_center(node, screen):
+    box = node.box()
+    if not box or box[2] <= 0 or box[3] <= 0:
+        raise RuntimeError("the element has no box on the screen")
+    x, y = box[0] + box[2] // 2, box[1] + box[3] // 2
+    if not (0 <= x < screen[0] and 0 <= y < screen[1]):
+        raise RuntimeError(f"the element's centre {x},{y} is off the screen")
+    return x, y
+
+
+def element_do(node, entry, action, text, screen, xdo):
+    """Runs action on a resolved element; returns what it did. xdo runs an
+    xdotool argv."""
+    label = f"[{entry['ref']}] {entry['role']} {json.dumps(entry['name'], ensure_ascii=False)}"
+    names = node.actions()
+    lower = [n.lower() for n in names]
+    if action == "click":
+        for want in CLICK_ACTIONS:
+            if want in lower:
+                if not node.do_action(lower.index(want)):
+                    raise RuntimeError(f"{label} refused {want}")
+                return f"{label}: {want} (accessibility)"
+        action = "mouse_click"
+    if action == "mouse_click":
+        x, y = element_center(node, screen)
+        xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
+        return f"{label}: clicked at {x},{y}"
+    if action == "focus":
+        if not node.grab_focus():
+            raise RuntimeError(f"{label} did not take focus")
+        return f"{label}: focused"
+    if action == "set_text":
+        if optional(lambda: node.set_text(text), False):
+            return f"{label}: text set"
+        # Chromium's fields say editable but take no EditableText: focus the
+        # field, select what it holds and type over it, as a person would.
+        if "editable" not in optional(node.states, set()):
+            raise RuntimeError(f"{label} is not editable text")
+        if not optional(node.grab_focus, False):
+            x, y = element_center(node, screen)
+            xdo(["xdotool", "mousemove", str(x), str(y), "click", "1"])
+        xdo(["xdotool", "key", "--clearmodifiers", "ctrl+a"])
+        if text:
+            xdo(type_argv(text))
+        else:
+            xdo(["xdotool", "key", "--clearmodifiers", "BackSpace"])
+        return f"{label}: text typed"
+    want = action.replace("_", " ").lower()
+    if want not in lower:
+        raise RuntimeError(f"{label} has no action {action!r}; it has " + (", ".join(names) or "none"))
+    if not node.do_action(lower.index(want)):
+        raise RuntimeError(f"{label} refused {action}")
+    return f"{label}: {names[lower.index(want)]}"
+
+
+def cmd_element(args, at=None, apps=None, screen=None, xdo=run):
+    try:
+        ref = int(args.ref)
+    except ValueError:
+        raise UsageError("ref must be a number from the last tree") from None
+    if ref < 1:
+        raise UsageError("ref must be a number from the last tree")
+    if not ELEMENT_ACTION_RE.match(args.action):
+        raise UsageError("action must be click, mouse_click, focus, set_text or one of the element's actions")
+    text = args.text[1:] if args.text and args.text[0] == "--" else args.text
+    if args.action == "set_text":
+        if len(text) != 1:
+            raise UsageError("set_text needs -- TEXT")
+        text = text[0]
+        if len(text) > TYPE_MAX_CHARS or "\0" in text:
+            raise UsageError(f"text is at most {TYPE_MAX_CHARS} characters")
+    elif text:
+        raise UsageError("only set_text takes text")
+    if apps is None:
+        at = at or atspi()
+        apps = a11y_apps(at)
+        screen = screen_size()
+    node, entry = resolve_ref(ref, apps)
+    print(element_do(node, entry, args.action, text, screen, xdo))
+
+
+# ---- The live view's server, clipboard and file drop (ADR-20261124075005
+# amendment 8). ----
+
+# sandboxproto.MaxWriteBytes: one dropped file is bounded like a workspace
+# upload.
+UPLOAD_MAX_BYTES = 1 << 30
+FILE_NAME_MAX_BYTES = 255
+UPLOAD_CHUNK = 1 << 20
+DESKTOP_HEADER = "X-Desktop-View"
+CLIPBOARD_TIMEOUT_SEC = 5
+
+
+def desktop_dir():
+    """Where dropped files land: the session user's ~/Desktop."""
+    return os.path.join(os.environ.get("HOME") or "/tmp", "Desktop")
+
+
+def check_file_name(name):
+    """A dropped or downloaded file's name: one path element, no control
+    characters, not hidden, at most 255 bytes."""
+    if not name or name.startswith(".") or "/" in name or "\\" in name:
+        raise UsageError(f"bad file name {name!r}")
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in name):
+        raise UsageError("a file name must not hold control characters")
+    try:
+        size = len(name.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise UsageError("a file name must be UTF-8") from None
+    if size > FILE_NAME_MAX_BYTES:
+        raise UsageError(f"a file name is at most {FILE_NAME_MAX_BYTES} bytes")
+    return name
+
+
+def numbered_names(name):
+    """name, then "stem (2).ext", "stem (3).ext"…, each within the byte bound."""
+    yield name
+    stem, ext = os.path.splitext(name)
+    for n in range(2, 1000):
+        suffix = f" ({n}){ext}"
+        room = max(FILE_NAME_MAX_BYTES - len(suffix.encode()), 1)
+        yield stem.encode()[:room].decode(errors="ignore") + suffix
+
+
+def store_upload(directory, name, stream, length):
+    """Copies length bytes of stream into directory under name, or the first
+    free numbered form of it, through a temporary file that is linked into
+    place only when complete. Returns the name the file got."""
+    check_file_name(name)
+    if not 0 <= length <= UPLOAD_MAX_BYTES:
+        raise UsageError(f"a dropped file is at most {UPLOAD_MAX_BYTES} bytes; got {length}")
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".gregale-upload-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            left = length
+            while left:
+                chunk = stream.read(min(left, UPLOAD_CHUNK))
+                if not chunk:
+                    raise UsageError(f"the upload ended {left} bytes short")
+                f.write(chunk)
+                left -= len(chunk)
+        os.chmod(tmp, 0o644)
+        for candidate in numbered_names(name):
+            try:
+                os.link(tmp, os.path.join(directory, candidate))
+            except FileExistsError:
+                continue
+            return candidate
+        raise UsageError(f"no free name for {name!r}")
+    finally:
+        os.unlink(tmp)
+
+
+def list_desktop_files(directory):
+    """The regular, not hidden files in directory: name, size, modified_ms."""
+    try:
+        entries = list(os.scandir(directory))
+    except FileNotFoundError:
+        return []
+    files = []
+    for e in entries:
+        if e.name.startswith(".") or not e.is_file(follow_symlinks=False):
+            continue
+        st = e.stat(follow_symlinks=False)
+        files.append({"name": e.name, "size": st.st_size, "modified_ms": int(st.st_mtime * 1000)})
+    return sorted(files, key=lambda f: f["name"])
+
+
+def open_desktop_file(directory, name):
+    """A regular file in directory, opened for reading without following a
+    link; returns (file, size)."""
+    check_file_name(name)
+    fd = os.open(os.path.join(directory, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise UsageError(f"{name!r} is not a file")
+    os.set_blocking(fd, True)
+    return os.fdopen(fd, "rb"), st.st_size
+
+
+def cross_site_refusal(headers):
+    """Why a request to the upload and file routes is refused, or None: it
+    must carry X-Desktop-View: 1, which a page on another site cannot
+    send without a preflight this server never allows, and an Origin, when
+    there is one, must name the request's own host."""
+    if headers.get(DESKTOP_HEADER) != "1":
+        return f"the request needs the header {DESKTOP_HEADER}: 1"
+    origin = headers.get("Origin")
+    if origin is not None:
+        host = urllib.parse.urlsplit(origin).netloc
+        if not host or host.lower() != (headers.get("Host") or "").lower():
+            return "a request from another site is refused"
+    return None
+
+
+def view_caps(view_only):
+    if view_only:
+        return {"input": False, "clipboard": False, "files": False}
+    return {"input": True, "clipboard": True, "files": True, "upload_max_bytes": UPLOAD_MAX_BYTES}
+
+
+def view_handler_class():
+    """websockify's proxy handler plus the /gregale/ routes."""
+    from websockify.websocketproxy import ProxyRequestHandler  # noqa: PLC0415 - only the view server needs it
+
+    class ViewHandler(ProxyRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server's name
+            path = urllib.parse.urlsplit(self.path).path
+            if not path.startswith("/gregale/"):
+                return super().do_GET()
+            if path == "/gregale/caps":
+                return self.reply_json(200, view_caps(self.server.gregale_view_only))
+            if self.refused():
+                return None
+            if path == "/gregale/files":
+                return self.reply_json(200, {"files": list_desktop_files(desktop_dir())})
+            if path.startswith("/gregale/files/"):
+                return self.download(urllib.parse.unquote(path[len("/gregale/files/"):]))
+            return self.reply_json(404, {"error": "no such route"})
+
+        def do_HEAD(self):  # noqa: N802 - http.server's name
+            if urllib.parse.urlsplit(self.path).path.startswith("/gregale/"):
+                return self.reply_json(405, {"error": "use GET"})
+            return super().do_HEAD()
+
+        def do_POST(self):  # noqa: N802 - http.server's name
+            parts = urllib.parse.urlsplit(self.path)
+            if parts.path != "/gregale/upload":
+                return self.reply_json(404, {"error": "no such route"})
+            if self.refused():
+                return None
+            length = self.headers.get("Content-Length")
+            if length is None or not length.isdigit():
+                return self.reply_json(411, {"error": "the upload needs Content-Length"})
+            if int(length) > UPLOAD_MAX_BYTES:
+                self.close_connection = True
+                return self.reply_json(413, {"error": f"a dropped file is at most {UPLOAD_MAX_BYTES} bytes",
+                                             "limit": UPLOAD_MAX_BYTES, "observed": int(length)})
+            name = urllib.parse.parse_qs(parts.query).get("name", [""])[0]
+            try:
+                stored = store_upload(desktop_dir(), name, self.rfile, int(length))
+            except UsageError as e:
+                self.close_connection = True
+                return self.reply_json(400, {"error": str(e)})
+            return self.reply_json(201, {"name": stored, "path": os.path.join(desktop_dir(), stored)})
+
+        def refused(self):
+            if self.server.gregale_view_only:
+                self.close_connection = True
+                self.reply_json(403, {"error": "the view-only port takes no files"})
+                return True
+            why = cross_site_refusal(self.headers)
+            if why:
+                self.close_connection = True
+                self.reply_json(403, {"error": why})
+                return True
+            return False
+
+        def download(self, name):
+            try:
+                f, size = open_desktop_file(desktop_dir(), name)
+            except (UsageError, OSError):
+                return self.reply_json(404, {"error": "no such file"})
+            with f:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Disposition",
+                                 "attachment; filename*=UTF-8''" + urllib.parse.quote(name, safe=""))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                shutil.copyfileobj(f, self.wfile, UPLOAD_CHUNK)
+            return None
+
+        def reply_json(self, code, value):
+            body = json.dumps(value).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+    return ViewHandler
+
+
+def cmd_view(args):
+    """Serves one live view port: noVNC's files and this page, the VNC
+    socket over WebSocket, and on the input port the /gregale/ routes."""
+    # websockify uses numpy only to unmask what the viewer sends, input
+    # events of a few bytes; importing it cost each view server more than
+    # the rest of its start (amendment 21).
+    sys.modules.setdefault("numpy", None)
+    import warnings  # noqa: PLC0415 - only the view server needs it
+
+    warnings.filterwarnings("ignore", message="no 'numpy' module")
+    from websockify.websocketproxy import WebSocketProxy  # noqa: PLC0415 - only the view server needs it
+
+    for port in (args.listen, args.vnc):
+        if not 1 <= port <= 65535:
+            raise UsageError(f"bad port {port}")
+    server = WebSocketProxy(RequestHandlerClass=view_handler_class(), listen_host="127.0.0.1",
+                            listen_port=args.listen, target_host="127.0.0.1", target_port=args.vnc,
+                            web=NOVNC_WEB, file_only=True)
+    server.gregale_view_only = args.view_only
+    server.start_server()
+
+
+def cmd_clipboard(args):
+    """The desktop's CLIPBOARD selection: get prints it, set -- TEXT owns it."""
+    if args.action == "get":
+        if args.text is not None:
+            raise UsageError("clipboard get takes no text")
+        out = subprocess.run(["xclip", "-selection", "clipboard", "-o"], env=x_env(), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=CLIPBOARD_TIMEOUT_SEC, check=False)
+        # xclip fails when nothing owns the clipboard: that is an empty one.
+        sys.stdout.buffer.write(out.stdout if out.returncode == 0 else b"")
+        return
+    if args.text is None:
+        raise UsageError("clipboard set needs -- TEXT")
+    if len(args.text) > TYPE_MAX_CHARS:
+        raise UsageError(f"clipboard text is at most {TYPE_MAX_CHARS} characters; got {len(args.text)}")
+    # xclip stays behind to own the selection, so its output goes nowhere
+    # this command waits on.
+    out = subprocess.run(["xclip", "-selection", "clipboard", "-i"], env=x_env(), input=args.text.encode(),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         timeout=CLIPBOARD_TIMEOUT_SEC, check=False)
+    if out.returncode != 0:
+        raise RuntimeError(f"xclip: exit {out.returncode}")
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise UsageError(message)
+
+
+# The action server (ADR-20261124075005 amendment 18). start runs `serve`
+# beside the desktop; it listens on SERVER_SOCKET in the session user's
+# runtime directory, and the launcher at /usr/local/bin/gregale-desktop sends
+# it a SERVED_COMMANDS command instead of running it: its argv, working
+# directory and environment, with its stdin, stdout and stderr as descriptors.
+# The server forks a child that takes those descriptors, runs the command as
+# a launcher would and exits with its code, which the server sends back. The
+# launcher then needs only Python's start and the socket module, not this
+# module's imports. A launcher that dies (an exec's timeout) closes its
+# connection and the server kills the command. Without the server (an older
+# start, a server being restarted, another user) the launcher runs the
+# command itself, as before.
+SERVER_SOCKET = "gregale-desktop.sock"
+SERVED_COMMANDS = {"act", "screenshot", "click", "move", "down", "up", "drag", "scroll", "type", "key", "cursor",
+                   "size", "launch", "open", "windows", "window", "tree", "element", "clipboard", "find-text", "click-text", "choose-file"}
+SERVER_REQUEST_MAX = 1 << 20
+SERVER_REQUEST_TIMEOUT_S = 2.0
+
+
+def server_socket_path(env=None):
+    env = os.environ if env is None else env
+    return os.path.join(env.get("XDG_RUNTIME_DIR") or f"/tmp/runtime-{os.getuid()}", SERVER_SOCKET)
+
+
+def decode_request(data):
+    """A launcher's request: "1", cwd, the environment's count, its K=V
+    entries, then argv, NUL-separated. ValueError when it is not one."""
+    parts = data.split(b"\0")
+    if len(parts) < 4 or parts[0] != b"1":
+        raise ValueError("not an action request")
+    n = int(parts[2])
+    if n < 0 or len(parts) < 4 + n:
+        raise ValueError("not an action request")
+    env = {}
+    for entry in parts[3:3 + n]:
+        key, sep, value = entry.partition(b"=")
+        if sep and key:
+            env[os.fsdecode(key)] = os.fsdecode(value)
+    return os.fsdecode(parts[1]), env, [os.fsdecode(a) for a in parts[3 + n:]]
+
+
+def read_request(conn):
+    """The request and its three descriptors from a launcher's connection."""
+    conn.settimeout(SERVER_REQUEST_TIMEOUT_S)
+    data, fds, _flags, _addr = socket.recv_fds(conn, 65536, 3)
+    try:
+        if len(fds) != 3 or len(data) < 4:
+            raise ValueError("not an action request")
+        size = int.from_bytes(data[:4], "big")
+        if size > SERVER_REQUEST_MAX:
+            raise ValueError("the request is too large")
+        body = bytearray(data[4:])
+        while len(body) < size:
+            more = conn.recv(min(65536, size - len(body)))
+            if not more:
+                raise ValueError("the request ended early")
+            body += more
+        cwd, env, argv = decode_request(bytes(body))
+        if not argv or argv[0] not in SERVED_COMMANDS:
+            raise ValueError("not a served command")
+    except (ValueError, OSError):
+        for fd in fds:
+            os.close(fd)
+        raise
+    conn.settimeout(None)
+    return fds, cwd, env, argv
+
+
+def exit_code(run):
+    """run()'s exit code as the launcher's process would have it."""
+    try:
+        code = run()
+    except SystemExit as e:
+        code = e.code
+        if code is None:
+            code = 0
+        elif not isinstance(code, int):
+            print(code, file=sys.stderr)
+            code = 1
+    except Exception:  # noqa: BLE001 - reported as an uncaught one would be
+        sys.excepthook(*sys.exc_info())
+        code = 1
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except (OSError, ValueError):
+            pass
+    return (code or 0) & 0xFF
+
+
+def serve_child(fds, cwd, env, argv, close, run=None):
+    """In the forked child: become the launcher's process and run argv."""
+    os.setpgid(0, 0)
+    signal.set_wakeup_fd(-1)
+    for sig in (signal.SIGCHLD, signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.SIG_DFL)
+    for fd in close:
+        os.close(fd)
+    for target, fd in enumerate(fds):
+        os.dup2(fd, target)
+    for fd in fds:
+        if fd > 2:
+            os.close(fd)
+    try:
+        os.chdir(cwd)
+    except OSError:
+        pass
+    os.environ.clear()
+    os.environ.update(env)
+    os._exit(exit_code(lambda: (run or main)(argv)))
+
+
+def peer_uid(conn):
+    size = struct.calcsize("3i")
+    _pid, uid, _gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, size))
+    return uid
+
+
+def cmd_serve(_args, path=None, run=None, ready=None):
+    """The action server: forks a child per launcher's request."""
+    path = path or server_socket_path()
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old_umask = os.umask(0o177)
+    try:
+        listener.bind(path)
+    finally:
+        os.umask(old_umask)
+    listener.listen(64)
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_r, False)
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    running = {}  # child pid -> its launcher's connection, None once gone
+    watching = {}  # connection -> child pid
+    if ready:
+        ready()
+    while True:
+        readable, _, _ = select.select([listener, wake_r, *watching], [], [])
+        if wake_r in readable:
+            try:
+                while os.read(wake_r, 512):
+                    pass
+            except BlockingIOError:
+                pass
+        reap_children(running, watching)
+        for conn in [c for c in readable if c in watching]:
+            # A launcher sends nothing after its request: readable is its
+            # end, so its command is stopped.
+            try:
+                gone = conn.recv(1) == b""
+            except OSError:
+                gone = True
+            if gone:
+                pid = watching.pop(conn)
+                running[pid] = None
+                conn.close()
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        if listener in readable:
+            serve_one(listener, running, watching, (listener.fileno(), wake_r, wake_w), run)
+
+
+def reap_children(running, watching):
+    """Sends each ended child's exit code to its launcher."""
+    while running:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+        conn = running.pop(pid, None)
+        if conn is None:
+            continue
+        watching.pop(conn, None)
+        code = os.waitstatus_to_exitcode(status)
+        try:
+            conn.sendall(bytes([code if code >= 0 else min(128 - code, 255)]))
+        except OSError:
+            pass
+        conn.close()
+
+
+def serve_one(listener, running, watching, close, run):
+    """Accepts one launcher's connection and forks its command."""
+    try:
+        conn, _ = listener.accept()
+    except OSError:
+        return
+    try:
+        if peer_uid(conn) != os.getuid():
+            raise ValueError("another user's launcher")
+        fds, cwd, env, argv = read_request(conn)
+    except (ValueError, OSError):
+        conn.close()
+        return
+    for f in (sys.stdout, sys.stderr):
+        f.flush()
+    pid = os.fork()
+    if pid == 0:
+        serve_child(fds, cwd, env, argv, [*close, conn.fileno()], run)
+    for fd in fds:
+        os.close(fd)
+    running[pid] = conn
+    watching[conn] = pid
+
+
+def parser():
+    p = Parser(prog="gregale-desktop", description="Drive the sandbox desktop.")
+    sub = p.add_subparsers(dest="cmd", required=True, parser_class=Parser)
+    s = sub.add_parser("start")
+    s.add_argument("--resolution", required=True)
+    s = sub.add_parser("wait")
+    s.add_argument("--timeout", type=float, default=8.0)
+    sub.add_parser("prewarm")
+    s = sub.add_parser("screenshot")
+    s.add_argument("--format", choices=["png", "jpeg"], default="png")
+    s.add_argument("--quality", type=int, default=80)
+    s.add_argument("--base64", action="store_true")
+    s = sub.add_parser("click")
+    s.add_argument("x")
+    s.add_argument("y")
+    s.add_argument("--button", choices=sorted(BUTTONS), default="left")
+    clicks = s.add_mutually_exclusive_group()
+    clicks.add_argument("--double", action="store_true")
+    clicks.add_argument("--triple", action="store_true")
+    s = sub.add_parser("move")
+    s.add_argument("x")
+    s.add_argument("y")
+    for name in ("down", "up"):
+        s = sub.add_parser(name)
+        s.add_argument("--button", choices=sorted(BUTTONS), default="left")
+        s.add_argument("--at", nargs=2, metavar=("X", "Y"))
+    s = sub.add_parser("drag")
+    for name in ("x1", "y1", "x2", "y2"):
+        s.add_argument(name)
+    s = sub.add_parser("scroll")
+    s.add_argument("direction", choices=sorted(SCROLL_BUTTONS))
+    s.add_argument("amount", nargs="?", type=int, default=1)
+    s.add_argument("--at", nargs=2, metavar=("X", "Y"))
+    s = sub.add_parser("type")
+    s.add_argument("text")
+    s = sub.add_parser("key")
+    s.add_argument("keys", nargs="*")
+    sub.add_parser("cursor")
+    sub.add_parser("size")
+    s = sub.add_parser("launch")
+    s.add_argument("app")
+    s.add_argument("args", nargs=argparse.REMAINDER)
+    s = sub.add_parser("open")
+    s.add_argument("target")
+    s = sub.add_parser("windows")
+    s.add_argument("--app")
+    sub.add_parser("window")
+    s = sub.add_parser("act")
+    s.add_argument("--settle-ms", type=int, default=500)
+    s.add_argument("--screenshot")
+    s.add_argument("--print-screenshot", choices=["jpeg", "png"])
+    s.add_argument("--quality", type=int)
+    s.add_argument("--action-id")
+    s.add_argument("--wait", action="store_true")
+    s.add_argument("command", nargs=argparse.REMAINDER)
+    s = sub.add_parser("record-on")
+    s.add_argument("flags", nargs=argparse.REMAINDER)
+    s = sub.add_parser("recording-take")
+    s.add_argument("--final", action="store_true")
+    s = sub.add_parser("recording-ack")
+    s.add_argument("segments", nargs="+")
+    sub.add_parser("record-loop")
+    sub.add_parser("serve")
+    s = sub.add_parser("tree")
+    s.add_argument("--scope", default="window")
+    s.add_argument("--app")
+    s = sub.add_parser("element")
+    s.add_argument("ref")
+    s.add_argument("action")
+    s.add_argument("text", nargs=argparse.REMAINDER)
+    s = sub.add_parser("find-text")
+    s.add_argument("text", nargs=argparse.REMAINDER)
+    s = sub.add_parser("click-text")
+    s.add_argument("--button", choices=sorted(BUTTONS), default="left")
+    clicks = s.add_mutually_exclusive_group()
+    clicks.add_argument("--double", action="store_true")
+    clicks.add_argument("--triple", action="store_true")
+    s.add_argument("text", nargs=argparse.REMAINDER)
+    s = sub.add_parser("choose-file")
+    s.add_argument("path", nargs=argparse.REMAINDER)
+    sub.add_parser("request-help")
+    s = sub.add_parser("type-secret")
+    s.add_argument("--name", required=True)
+    s.add_argument("--site", action="append")
+    # Only the local eval harness's pages are plain http; vmmd never passes it.
+    s.add_argument("--allow-http", action="store_true")
+    s = sub.add_parser("clipboard")
+    s.add_argument("action", choices=["get", "set"])
+    s.add_argument("text", nargs="?")
+    for name in ("profile-save", "profile-save-clear", "profile-load", "profile-handback"):
+        sub.add_parser(name)
+    s = sub.add_parser("view")
+    s.add_argument("--listen", type=int, required=True)
+    s.add_argument("--vnc", type=int, required=True)
+    s.add_argument("--view-only", action="store_true")
+    return p
+
+
+def cmd_act(args):
+    """Runs one command, waits for the screen to settle (settle-ms at most,
+    see settle), then writes the screen as a JPEG to --screenshot. vmmd runs a gregale_desktop action this way, so the
+    action and its screenshot are one guest command; the command's stdout
+    is the action's output. With --print-screenshot it answers instead one
+    JSON line with the command's output and the screen in base64, as the
+    management server's act tool takes it (amendment 15)."""
+    if not 0 <= args.settle_ms <= SETTLE_MAX_MS:
+        raise UsageError(f"settle-ms must be 0-{SETTLE_MAX_MS}; got {args.settle_ms}")
+    if args.screenshot and not os.path.isabs(args.screenshot):
+        raise UsageError("screenshot must be an absolute path")
+    if args.screenshot and args.print_screenshot:
+        raise UsageError("screenshot and print-screenshot do not go together")
+    if args.quality is not None and (args.print_screenshot != "jpeg" or not 1 <= args.quality <= 100):
+        raise UsageError("quality must be 1-100, with print-screenshot jpeg")
+    if args.action_id is not None and not UUID_RE.match(args.action_id):
+        raise UsageError("action-id must be a UUID")
+    inner = args.command[1:] if args.command and args.command[0] == "--" else args.command
+    if inner and inner[0] not in ACT_COMMANDS:
+        raise UsageError("act runs one of " + ", ".join(sorted(ACT_COMMANDS)))
+    # A recorded session's timeline names each action vmmd runs
+    # (ADR-20261124075005 amendment 7); apid joins it to sandbox_actions.
+    if args.action_id:
+        record_event("action", {"action_id": args.action_id, "kind": inner[0] if inner else "screenshot"})
+    code = 1
+    try:
+        act_run(args, inner)
+        code = 0
+    except UsageError:
+        code = 2
+        raise
+    except HeldError:
+        code = HELD_EXIT
+        raise
+    finally:
+        if args.action_id:
+            record_event("action_end", {"action_id": args.action_id, "exit_code": code})
+
+
+def screen_crc(timeout):
+    """The CRC32 of the screen, or None when it cannot be read in timeout."""
+    scr = None
+    try:
+        scr = x_screen(timeout=timeout)
+        return zlib.crc32(x_capture_raw(scr, deadline=time.monotonic() + timeout))
+    except Exception:  # noqa: BLE001 - no frame before; settle then waits for a change it sees
+        return None
+    finally:
+        if scr is not None:
+            scr.sock.close()
+
+
+def settle(bound, before=None, capture=None, now=None, sleep=None, idle=None, opened=None):
+    """Waits for the screen to settle after an action, bound seconds at most,
+    and returns the last frame it read (x_capture_raw's bytes), or None when
+    it read none. before is the screen's CRC32 from before the action, when
+    known. Once the screen has changed (from before, or between two samples)
+    it returns when it has then not changed for SETTLE_QUIET_S: most actions
+    draw within a few frames, well under a fixed wait, and have often drawn
+    by the first sample. Until the screen changes it waits the whole bound,
+    as the fixed wait did, so a program slow to start drawing (a command
+    that prints late, a dialog that opens after a moment) is still in the
+    screenshot; with idle (amendment 16) it waits idle seconds at most for
+    that first change. A screen that keeps changing gets the whole bound.
+    opened(scr) is called once the screen is open, before the first read.
+    When the screen cannot be read, for any reason, it waits out the bound; a
+    stuck X server costs no more than the bound."""
+    if bound <= 0:
+        return None
+    now = now or time.monotonic
+    sleep = sleep or time.sleep
+    start = now()
+    deadline = start + bound
+    scr = None
+    try:
+        if capture is None:
+            scr = x_screen(timeout=bound)
+            wall_deadline = time.monotonic() + bound
+            capture = lambda: x_capture_raw(scr, deadline=wall_deadline)  # noqa: E731 - one screen's capture
+            if opened is not None:
+                opened(scr)
+        raw = capture()
+        last, changed = zlib.crc32(raw), None
+        if before is not None and last != before:
+            changed = now()
+        while True:
+            t = now()
+            if t >= deadline or (changed is not None and t - changed >= SETTLE_QUIET_S):
+                return raw
+            if changed is None and idle is not None and t - start >= idle:
+                return raw
+            sleep(min(SETTLE_POLL_S, deadline - t))
+            raw = capture()
+            frame = zlib.crc32(raw)
+            if frame != last:
+                last, changed = frame, now()
+    except Exception:  # noqa: BLE001 - any read failure falls back to the fixed wait
+        rest = deadline - now()
+        if rest > 0:
+            sleep(rest)
+        return None
+    finally:
+        if scr is not None:
+            scr.sock.close()
+
+
+class SettledImage:
+    """The screenshot after a settle wait, made from the frame the wait read
+    last (amendment 16): a JPEG from ImageMagick's convert, started as soon as
+    the screen is open so its start overlaps the wait, or a PNG from the frame
+    itself. Without a frame, or when the screen's pixels are in another
+    layout, it reads the screen afresh as before."""
+
+    def __init__(self, quality):
+        self.quality, self.scr, self.encoder = quality, None, None
+
+    def opened(self, scr):
+        self.scr = (scr.width, scr.height, scr.xrgb)
+        if self.quality is not None and scr.xrgb:
+            try:
+                self.encoder = subprocess.Popen(
+                    ["convert", "-size", f"{scr.width}x{scr.height}", "-depth", "8", "bgra:-", "-alpha", "off",
+                     "-quality", str(self.quality), "jpeg:-"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError:
+                self.encoder = None
+
+    def image(self, frame):
+        encoder, self.encoder = self.encoder, None
+        if frame is not None and self.scr is not None and self.scr[2]:
+            width, height, _ = self.scr
+            if len(frame) >= width * height * 4:
+                if self.quality is None:
+                    return png_bytes(width, height, xrgb_to_rgb(frame, width * height))
+                if encoder is not None:
+                    try:
+                        out, _ = encoder.communicate(bytes(frame[:width * height * 4]), timeout=10)
+                        if encoder.returncode == 0 and out[:2] == b"\xff\xd8":
+                            return out
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+        self.close(encoder)
+        if self.quality is None:
+            return screenshot_png()
+        return run(["import", "-silent", "-window", "root", "-quality", str(self.quality), "jpeg:-"], capture=True)
+
+    def close(self, encoder=None):
+        encoder = encoder or self.encoder
+        self.encoder = None
+        if encoder is not None and encoder.poll() is None:
+            encoder.kill()
+            encoder.wait()
+
+
+def stdout_of(fn):
+    """Runs fn with file descriptor 1 on a temporary file, so its programs'
+    output is caught along with its own, and returns what it wrote."""
+    sys.stdout.flush()
+    saved = os.dup(1)
+    # An anonymous memory file on Linux; tempfile elsewhere (the tests' hosts).
+    memfd = getattr(os, "memfd_create", None)
+    with (os.fdopen(memfd("act-output"), "w+b") if memfd else tempfile.TemporaryFile()) as f:
+        try:
+            os.dup2(f.fileno(), 1)
+            fn()
+        finally:
+            sys.stdout.flush()
+            os.dup2(saved, 1)
+            os.close(saved)
+        f.seek(0)
+        return f.read()
+
+
+def act_run(args, inner):
+    """act's command, settle wait and screenshot."""
+    bound = args.settle_ms / 1000
+    shoot = bool(args.screenshot or args.print_screenshot)
+    # --wait settles without a screenshot: a step of several in one call
+    # waits for the screen as the next step would (amendment 23).
+    wait = args.wait and not shoot and bound > 0
+    before = None
+    output = b""
+    if inner:
+        command = parse(inner)
+        if (shoot or wait) and bound > 0:
+            before = screen_crc(min(bound, SETTLE_BEFORE_TIMEOUT_S))
+        if args.print_screenshot:
+            output = stdout_of(lambda: dispatch(command))
+        else:
+            dispatch(command)
+            sys.stdout.flush()
+    if wait:
+        settle(bound, before=before, idle=SETTLE_POINTER_IDLE_S.get(inner[0]) if inner else None)
+    if not shoot:
+        return
+    quality = None if args.print_screenshot == "png" else (ACT_JPEG_QUALITY if args.quality is None else args.quality)
+    idle = SETTLE_POINTER_IDLE_S.get(inner[0]) if inner else None
+    shot = SettledImage(quality)
+    try:
+        image = shot.image(settle(bound, before=before, idle=idle, opened=shot.opened))
+    finally:
+        shot.close()
+    if args.print_screenshot:
+        # One JSON line, so the management server's act tool needs one guest
+        # command for the action and its screen (amendment 15).
+        answer = {"output": output.decode("utf-8", "replace"), "screenshot": base64.b64encode(image).decode()}
+        sys.stdout.write(json.dumps(answer) + "\n")
+        sys.stdout.flush()
+        return
+    if args.screenshot:
+        tmp = args.screenshot + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(image)
+        os.replace(tmp, args.screenshot)
+
+
+# Text on the screen (amendment 25): Tesseract reads the screen, upscaled
+# OCR_SCALE times in grey so small UI fonts read, as sparse text (page
+# segmentation mode 11: labels, buttons and menus rather than paragraphs).
+# Words are joined into phrases by row and gap, and a query matches a run of
+# a phrase's words. The bounds match pkg/api/limits.go
+# SandboxDesktopFindTextMaxChars and SandboxDesktopFindTextMaxMatches.
+OCR_SCALE = 2
+OCR_TIMEOUT_S = 20
+OCR_MIN_CONFIDENCE = 30
+FIND_TEXT_MAX_CHARS = 200
+FIND_TEXT_MAX_MATCHES = 20
+
+
+def normalize_text(s):
+    """s compared as the agent means it: case-folded, with runs of space as
+    one, and the quotes and dashes OCR varies turned plain."""
+    s = s.casefold().translate(str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
+                                               "–": "-", "—": "-", "…": "..."}))
+    return " ".join(s.split())
+
+
+# Letters OCR mistakes for one another in screen fonts ("xlsx" read as
+# "xIsx", "2026" as "2O26"); matching folds each set to one, on the query and
+# the screen alike, and answers the text as read.
+OCR_CONFUSABLE = str.maketrans({"i": "l", "1": "l", "|": "l", "0": "o"})
+
+# What OCR reads a button's or a panel's border as: a "word" of only these
+# ends a phrase, and these at a word's ends ("|Save") are not part of it.
+OCR_BORDER = "|[](){}=_¦‖"
+
+
+def screen_word(s):
+    """An OCR word as find-text compares it: normalize_text, the border
+    characters at its ends dropped, confusable letters folded."""
+    return normalize_text(s).strip(OCR_BORDER).translate(OCR_CONFUSABLE)
+
+
+def match_text(s):
+    """s as find-text compares it: normalize_text, confusable letters folded."""
+    return normalize_text(s).translate(OCR_CONFUSABLE)
+
+
+def query_text(words):
+    """The query from argv (`-- TEXT...`), checked."""
+    if words and words[0] == "--":
+        words = words[1:]
+    q = " ".join(words).strip()
+    if not q:
+        raise UsageError("find-text needs the text to find")
+    if len(q) > FIND_TEXT_MAX_CHARS or any(ord(c) < 32 for c in q):
+        raise UsageError(f"the text to find is one line of at most {FIND_TEXT_MAX_CHARS} characters")
+    return q
+
+
+def ocr_image():
+    """The screen as an image file's bytes and its ImageMagick format: from
+    the X server directly, or with import when that cannot be read, as
+    screen_size falls back."""
+    try:
+        scr = x_screen()
+    except OSError:
+        scr = None
+    if scr is not None:
+        try:
+            if scr.xrgb:
+                rgb = xrgb_to_rgb(x_capture_raw(scr, deadline=time.monotonic() + 10), scr.width * scr.height)
+                return b"P6 %d %d 255\n" % (scr.width, scr.height) + bytes(rgb), "ppm"
+        except OSError:
+            pass
+        finally:
+            scr.sock.close()
+    return run(["import", "-silent", "-window", "root", "png:-"], capture=True), "png"
+
+
+def ocr_words(image=None, fmt="ppm", ocr=None):
+    """The words Tesseract reads on the screen: dicts of text, x, y, width,
+    height (screen pixels) and confidence. ocr is the TSV for tests."""
+    if ocr is None:
+        if image is None:
+            image, fmt = ocr_image()
+        ocr = ocr_tsv(image, fmt)
+    words = []
+    for line in ocr.splitlines()[1:]:
+        cols = line.split("\t")
+        if len(cols) < 12 or cols[0] != "5" or not cols[11].strip():
+            continue
+        try:
+            left, top, width, height, conf = (int(cols[6]), int(cols[7]), int(cols[8]), int(cols[9]), float(cols[10]))
+        except ValueError:
+            continue
+        if conf < 0:
+            continue
+        words.append({"text": cols[11].strip(), "x": left // OCR_SCALE, "y": top // OCR_SCALE,
+                      "width": max(width // OCR_SCALE, 1), "height": max(height // OCR_SCALE, 1), "confidence": conf})
+    return words
+
+
+def ocr_tsv(image, fmt, run_ocr=subprocess.run):
+    """Tesseract's TSV for an image, grey and scaled up OCR_SCALE times;
+    the two together within OCR_TIMEOUT_S, one line of error past it."""
+    deadline = time.monotonic() + OCR_TIMEOUT_S
+    try:
+        grey = run_ocr(["convert", f"{fmt}:-", "-colorspace", "Gray", "-resize", f"{OCR_SCALE * 100}%", "pgm:-"],
+                       input=image, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=OCR_TIMEOUT_S, check=False)
+        if grey.returncode != 0:
+            raise RuntimeError(f"convert: {grey.stderr.decode(errors='replace').strip() or grey.returncode}")
+        env = dict(os.environ, OMP_THREAD_LIMIT="2")
+        out = run_ocr(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"], input=grey.stdout,
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                      timeout=max(deadline - time.monotonic(), 1), check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"reading the screen's text took over {OCR_TIMEOUT_S} s") from None
+    if out.returncode != 0:
+        raise RuntimeError(f"tesseract: {out.stderr.decode(errors='replace').strip() or out.returncode}")
+    return out.stdout.decode(errors="replace")
+
+
+def text_phrases(words):
+    """words joined into phrases: words on one row (their middles within
+    half a word's height) and close together (a gap under their height),
+    each phrase its words left to right. A "word" of border characters
+    only (a button's border read as "|" or "||", a separator read as "=")
+    ends a phrase and is not part of one, so side-by-side buttons stay
+    apart; other symbols ("&" in "Save & close", "...") stay in it."""
+    rows = []
+    for w in sorted(words, key=lambda w: (w["y"] + w["height"] / 2, w["x"])):
+        mid = w["y"] + w["height"] / 2
+        for row in rows:
+            if abs(row["mid"] - mid) <= max(row["height"], w["height"]) / 2:
+                row["words"].append(w)
+                break
+        else:
+            rows.append({"mid": mid, "height": w["height"], "words": [w]})
+    phrases = []
+    for row in rows:
+        phrase = []
+        for w in sorted(row["words"], key=lambda w: w["x"]):
+            if not w["text"].strip(OCR_BORDER):
+                if phrase:
+                    phrases.append(phrase)
+                phrase = []
+                continue
+            if phrase:
+                last = phrase[-1]
+                if w["x"] - (last["x"] + last["width"]) > max(last["height"], w["height"]) * 1.2:
+                    phrases.append(phrase)
+                    phrase = []
+            phrase.append(w)
+        if phrase:
+            phrases.append(phrase)
+    return phrases
+
+
+def find_text(query, words):
+    """The places query is on the screen, best first: a run of a phrase's
+    words whose text contains it. A match is exact when the run's text is
+    the query itself and the whole phrase, not a part of a longer label.
+    Words read with confidence under OCR_MIN_CONFIDENCE are left out, unless
+    nothing matches as whole words without them ("OK" only inside "Tokens"):
+    then they are looked at too, and their match carries its low confidence
+    (click-text does not click it)."""
+    confident = [w for w in words if w["confidence"] >= OCR_MIN_CONFIDENCE]
+    found = find_text_in(query, confident)
+    if any(m["exact"] or whole_words(m["text"], query) for m in found):
+        return found
+    return find_text_in(query, words) or found
+
+
+def find_text_in(query, words):
+    """find_text over words as they are."""
+    q = match_text(query)
+    found = []
+    for phrase in text_phrases(words):
+        norm = [screen_word(w["text"]) for w in phrase]
+        for i in range(len(phrase)):
+            for j in range(i + 1, len(phrase) + 1):
+                text = " ".join(norm[i:j])
+                if q not in text:
+                    continue
+                # The shortest run that contains the query: no shorter one
+                # inside it starting later or ending earlier contains it.
+                if (j - i > 1) and (q in " ".join(norm[i + 1:j]) or q in " ".join(norm[i:j - 1])):
+                    continue
+                run_words = phrase[i:j]
+                x1 = min(w["x"] for w in run_words)
+                y1 = min(w["y"] for w in run_words)
+                x2 = max(w["x"] + w["width"] for w in run_words)
+                y2 = max(w["y"] + w["height"] for w in run_words)
+                found.append({"text": " ".join(w["text"] for w in run_words), "x": x1, "y": y1, "width": x2 - x1,
+                              "height": y2 - y1, "center_x": (x1 + x2) // 2, "center_y": (y1 + y2) // 2,
+                              "confidence": round(sum(w["confidence"] for w in run_words) / len(run_words)),
+                              "exact": text == q and i == 0 and j == len(phrase)})
+    found.sort(key=lambda m: (not m["exact"], not literal(m["text"], query), -m["confidence"], m["y"], m["x"]))
+    return found
+
+
+def literal(text, q):
+    """Whether text is q without folding confusable letters: of two folded
+    matches ("1" and "i" for "1"), the one read as asked."""
+    return " ".join(normalize_text(w).strip(OCR_BORDER) for w in text.split()) == normalize_text(q)
+
+
+def cmd_find_text(args, words=None):
+    """Prints one JSON line: the screen's size and where the text is on it,
+    at most FIND_TEXT_MAX_MATCHES places, best first."""
+    q = query_text(args.text)
+    found = find_text(q, ocr_words() if words is None else words)
+    width, height = screen_size() if words is None else (0, 0)
+    out = {"query": q, "screen": f"{width}x{height}", "matches": found[:FIND_TEXT_MAX_MATCHES]}
+    if len(found) > FIND_TEXT_MAX_MATCHES:
+        out["more"] = len(found) - FIND_TEXT_MAX_MATCHES
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def whole_words(text, q):
+    """Whether text is q as whole words: the same once case, spacing and
+    the punctuation at either end are set aside ("Save:" is Save, "Unsaved"
+    is not)."""
+    def edge(s):
+        # the ends' punctuation, borders included, goes before folding, so a
+        # border glued on ("|Save") is not folded into a letter.
+        return re.sub(r"^[^\w]+|[^\w]+$", "", normalize_text(s)).translate(OCR_CONFUSABLE)
+    return edge(text) == edge(q)
+
+
+def click_target(q, found):
+    """The one place a click by text goes: the only exact match, or else the
+    only match of q as whole words. None, more than one, or q only inside
+    longer words ("OK" in "Token") fails naming what it found, so the agent
+    clicks one by its point instead of a guess clicking the wrong control.
+    Of several, the only one read as asked wins over folded look-alikes
+    ("1" over "i"). A pick read under OCR_MIN_CONFIDENCE is not clicked:
+    it may be noise, and the agent checks it on a screenshot first."""
+    def places(ms):
+        return "; ".join(f"{m['text']!r} at ({m['center_x']}, {m['center_y']})" for m in ms[:5])
+    pick = [m for m in found if m["exact"]] or [m for m in found if whole_words(m["text"], q)]
+    if len(pick) > 1:
+        pick = [m for m in pick if literal(m["text"], q)] or pick
+    if len(pick) == 1:
+        if pick[0]["confidence"] < OCR_MIN_CONFIDENCE:
+            m = pick[0]
+            raise RuntimeError(f"{q!r} was read only faintly (confidence {m['confidence']}) at ({m['center_x']}, "
+                               f"{m['center_y']}); check it on a screenshot and click it by its x and y")
+        return pick[0]
+    if pick:
+        raise RuntimeError(f"{q!r} is on the screen {len(pick)} times: {places(pick)}; click one by its x and y")
+    if found:
+        raise RuntimeError(f"{q!r} is on the screen only inside other words: {places(found)}; click one by its x and y")
+    raise RuntimeError(f"no text {q!r} on the screen")
+
+
+def cmd_click_text(args, words=None, xdo=run):
+    """Clicks the middle of the one place the text is (click_target) and
+    prints it as one JSON line."""
+    q = query_text(args.text)
+    m = click_target(q, find_text(q, ocr_words() if words is None else words))
+    click = argparse.Namespace(x=str(m["center_x"]), y=str(m["center_y"]), button=args.button,
+                               double=args.double, triple=args.triple)
+    xdo(xdotool_argv("click", click, (WIDTH_MAX, HEIGHT_MAX)))
+    width, height = screen_size() if words is None else (0, 0)
+    print(json.dumps({"query": q, "screen": f"{width}x{height}", "clicked": m}, ensure_ascii=False))
+
+# ---- Help from a person and typed secrets (ADR-20261124075005 amendment
+# 27). ----
+
+# request-help writes HELP_MARKER; while it is there and a person is in the
+# interactive view, commands that use the mouse or keyboard are refused with
+# HELD_EXIT, until start's hand-back watch removes it or it is HELP_HOLD_S
+# old (pkg/api SandboxDesktopHelpHoldSec). type-secret marks TYPING_MARKER
+# while it types, and the recorder keeps no frame meanwhile.
+HELP_MARKER = os.path.join(LOG_DIR, "help.json")
+TYPING_MARKER = os.path.join(LOG_DIR, "typing")
+HELP_HOLD_S = 1800
+HELD_EXIT = 75
+HELD_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key", "launch", "open", "element",
+                 "click-text", "choose-file", "type-secret"}
+HELD_MESSAGE = "a person is using this desktop in its live view; take a screenshot after they hand back"
+# The bounds match pkg/api SandboxTypedCredentialValueMaxBytes.
+SECRET_MAX_BYTES = 4096
+SECRET_FIELD_ROLES = {"entry": "text", "password text": "password", "text": "text"}
+SECRET_VISIT_MAX = 20000
+
+
+class HeldError(Exception):
+    """A person holds the desktop after a help request."""
+
+
+def help_held(marker=None, connected=None, now=time.time):
+    """Whether a help request holds the agent's mouse and keyboard: asked,
+    not too long ago, and a person is in the interactive view."""
+    marker = marker or HELP_MARKER
+    asked = read_json(marker, None)
+    if not isinstance(asked, dict):
+        return False
+    if now() - float(asked.get("since") or 0) > HELP_HOLD_S:
+        remove_path(marker)
+        return False
+    return (connected or vnc_client_connected)()
+
+
+def chromium_app(at):
+    """The focused window's program when it is Chromium, else None."""
+    pid = focused_window_pid()
+    for app_pid, name, node in a11y_apps(at):
+        if app_pid == pid and "chromium" in name.lower():
+            return node
+    return None
+
+
+def chromium_active_window(app):
+    """app's active window: Chromium is one program for all its windows, and
+    an inactive one keeps its own focused element, which must not be taken
+    for the field the person sees. app itself when no window says it is
+    active."""
+    try:
+        for i in range(min(app.child_count(), TREE_CHILDREN_MAX)):
+            child = app.child(i)
+            if child is not None and "active" in safe_states(child):
+                return child
+    except Exception:  # noqa: BLE001 - a program that left mid-read
+        pass
+    return app
+
+
+def walk_focused(root, at, visit_max=SECRET_VISIT_MAX):
+    """The deepest focused element under root, read depth first, at most
+    visit_max elements, skipping subtrees that are not showing."""
+    stack, found, seen = [(root, 0)], None, 0
+    while stack and seen < visit_max:
+        node, depth = stack.pop()
+        seen += 1
+        try:
+            ss = node.acc.get_state_set()
+            if depth > 1 and not ss.contains(at.StateType.SHOWING):
+                continue
+            if ss.contains(at.StateType.FOCUSED):
+                found = node
+            n = min(node.child_count(), TREE_CHILDREN_MAX)
+        except Exception:  # noqa: BLE001 - an element its program will not describe
+            continue
+        for i in range(n - 1, -1, -1):
+            try:
+                c = node.child(i)
+            except Exception:  # noqa: BLE001
+                continue
+            if c is not None:
+                stack.append((c, depth + 1))
+    return found
+
+
+def page_urls(node, at):
+    """The URLs of the pages around node, its own frame first."""
+    urls, acc = [], node.acc
+    for _ in range(200):
+        if acc is None:
+            break
+        try:
+            if acc.get_role() == at.Role.DOCUMENT_WEB:
+                urls.append(at.Document.get_document_attribute_value(acc, "URI") or "")
+            acc = acc.get_parent()
+        except Exception:  # noqa: BLE001
+            break
+    return urls
+
+
+def url_origin(url):
+    u = urllib.parse.urlsplit(url)
+    return f"{u.scheme}://{u.netloc}" if u.scheme and u.netloc else ""
+
+
+def site_matches(host, sites):
+    """Whether host is one of sites: a name matches itself, *.name every
+    name below it (ADR-20261208174206 §1)."""
+    host = (host or "").lower().rstrip(".")
+    for site in sites:
+        if site.startswith("*."):
+            if host.endswith("." + site[2:]):
+                return True
+        elif host == site:
+            return True
+    return False
+
+
+def secret_target_problem(urls, sites, allow_http=False):
+    """Why typing into a field on these pages is refused, or ""."""
+    if not urls:
+        return "the focused field is on no page"
+    for url in urls:
+        u = urllib.parse.urlsplit(url)
+        if u.scheme != "https" and not (allow_http and u.scheme == "http"):
+            return f"the page {url_origin(url) or 'with no address'} is not https"
+        if not site_matches(u.hostname, sites):
+            return f"the page on {u.hostname or 'no host'} is not one of the credential's sites ({', '.join(sites)})"
+    return ""
+
+
+def cmd_request_help(_args, marker=None, connected=None, now=time.time):
+    """Asks a person for help: marks the request and prints the focused
+    page's origin. vmmd's action end tells agentd, which notifies."""
+    marker = marker or HELP_MARKER
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    write_json_atomic(marker, {"since": now()})
+    origin = ""
+    try:
+        at = atspi()
+        app = chromium_app(at)
+        focused = walk_focused(chromium_active_window(app), at) if app is not None else None
+        urls = page_urls(focused, at) if focused is not None else []
+        origin = url_origin(urls[-1]) if urls else ""
+    except (RuntimeError, OSError):
+        pass
+    controlled = (connected or vnc_client_connected)()
+    print(json.dumps({"asked": True, "origin": origin, "controlled": controlled}, separators=(",", ":")))
+
+
+def read_secret(stream):
+    data = stream.buffer.read(SECRET_MAX_BYTES + 1) if hasattr(stream, "buffer") else stream.read(SECRET_MAX_BYTES + 1)
+    if isinstance(data, str):
+        data = data.encode()
+    if not data or len(data) > SECRET_MAX_BYTES or any(b < 0x20 or b > 0x7E for b in data):
+        raise UsageError(f"type-secret reads 1 to {SECRET_MAX_BYTES} bytes of printable ASCII on standard input")
+    return data
+
+
+def cmd_type_secret(args, stdin=None, at=None, typer=None):
+    """Types the value on standard input into Chromium's focused field when
+    it is a text or password field on pages of the given sites. The value
+    is never printed, logged or passed in argv."""
+    sites = [s.lower() for s in (args.site or [])]
+    if not sites or not args.name:
+        raise UsageError("type-secret needs --name and at least one --site")
+    value = read_secret(stdin or sys.stdin)
+    at = at or atspi()
+    app = chromium_app(at)
+    if app is None:
+        raise RuntimeError("the focused window is not Chromium; click the field on the sign-in page first")
+    field = walk_focused(chromium_active_window(app), at)
+    role = field.role() if field is not None else ""
+    if field is None or role not in SECRET_FIELD_ROLES or "editable" not in safe_states(field):
+        raise RuntimeError(f"the focused element is {'a ' + role if role else 'nothing'}, not a text or password field; "
+                           "click the field first")
+    urls = page_urls(field, at)
+    problem = secret_target_problem(urls, sites, args.allow_http)
+    if problem:
+        raise RuntimeError(f"{problem}; {args.name} was not typed")
+    os.makedirs(os.path.dirname(TYPING_MARKER), exist_ok=True)
+    with open(TYPING_MARKER, "w", encoding="ascii"):
+        pass
+    try:
+        (typer or type_value)(value)
+    finally:
+        remove_path(TYPING_MARKER)
+    site = urllib.parse.urlsplit(urls[0]).hostname
+    print(json.dumps({"typed": True, "name": args.name, "site": site, "field": SECRET_FIELD_ROLES[role]},
+                     separators=(",", ":")))
+
+
+def type_value(value):
+    """xdotool types value read from its standard input: never argv."""
+    done = subprocess.run(["xdotool", "type", "--clearmodifiers", "--delay", "12", "--file", "-"], input=value,
+                          env=x_env(), capture_output=True, timeout=60, check=False)
+    if done.returncode != 0:
+        raise RuntimeError("xdotool could not type the value")
+
+
+INPUT_COMMANDS = {"click", "move", "down", "up", "drag", "scroll", "type", "key"}
+COMMANDS = {
+    "start": cmd_start, "wait": cmd_wait, "prewarm": cmd_prewarm, "screenshot": cmd_screenshot, "cursor": cmd_cursor,
+    "size": cmd_size, "launch": cmd_launch, "open": cmd_open, "windows": cmd_windows, "window": cmd_window,
+    "act": cmd_act, "record-on": cmd_record_on, "recording-take": cmd_recording_take,
+    "recording-ack": cmd_recording_ack, "record-loop": cmd_record_loop, "clipboard": cmd_clipboard,
+    "view": cmd_view, "tree": cmd_tree, "element": cmd_element, "find-text": cmd_find_text, "click-text": cmd_click_text,
+    "choose-file": cmd_choose_file, "request-help": cmd_request_help, "type-secret": cmd_type_secret,
+    "profile-save": cmd_profile_save, "profile-save-clear": cmd_profile_save_clear,
+    "profile-load": cmd_profile_load, "profile-handback": cmd_profile_handback, "serve": cmd_serve,
+}
+
+
+def dispatch(args):
+    """Runs one parsed command."""
+    if args.cmd in HELD_COMMANDS and help_held():
+        raise HeldError(HELD_MESSAGE)
+    if args.cmd in INPUT_COMMANDS:
+        if args.cmd == "up" and args.button == "left" and not args.at:
+            args.at = list(pointer())
+        size = screen_size() if args.cmd in ("click", "move", "drag") or getattr(args, "at", None) else (0, 0)
+        run(xdotool_argv(args.cmd, args, size))
+    else:
+        COMMANDS[args.cmd](args)
+
+
+def parse(argv):
+    """Parses argv; launch's program arguments lose a leading --, which some
+    Python versions keep. record-on's flags are its own: argparse would take
+    them for options of no command (REMAINDER keeps no leading --flag)."""
+    if argv and argv[0] == "record-on":
+        return argparse.Namespace(cmd="record-on", flags=list(argv[1:]))
+    args = parser().parse_args(argv)
+    if getattr(args, "args", None) and args.args[0] == "--":
+        args.args = args.args[1:]
+    return args
+
+
+def main(argv):
+    try:
+        args = parse(argv)
+        dispatch(args)
+    except UsageError as e:
+        print(f"gregale-desktop: {e}", file=sys.stderr)
+        return 2
+    except HeldError as e:
+        print(f"gregale-desktop: {e}", file=sys.stderr)
+        return HELD_EXIT
+    except (RuntimeError, OSError) as e:
+        print(f"gregale-desktop: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

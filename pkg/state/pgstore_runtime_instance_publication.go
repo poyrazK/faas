@@ -111,11 +111,17 @@ func (s *PgStore) publishOwnedInstanceRuntimeOnce(ctx context.Context, p Runtime
 		}
 	}
 	// ADR-1741: the generation stands in for the fence's reads. It is taken
-	// last, after the row locks above, so it cannot close a lock cycle with
+	// after the owner row locks above, so it cannot close a lock cycle with
 	// a writer that bumps it after its own row locks.
 	if guarded {
 		if err := checkRuntimeGenerationTx(ctx, tx, guard); err != nil {
 			return Instance{}, fmt.Errorf("runtime publication: generation: %w", err)
+		}
+	}
+	if evidence := publicationReleaseConfigJSON(p); evidence != nil {
+		if _, err := tx.Exec(ctx, "SELECT record_deployment_runtime_config($1::uuid, $2::timestamptz, $3::text, $4::jsonb)",
+			instance.DeploymentID, instance.StartedAt, instance.Mode, evidence); err != nil {
+			return Instance{}, fmt.Errorf("runtime publication: release config evidence: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

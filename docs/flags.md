@@ -10,6 +10,47 @@ cohort evidence. Business
 logic must explicitly check a flag. Flags do not grant
 permissions or paid entitlements and are independent from deployment traffic splits.
 
+## Start in five minutes
+
+1. **Start from the example, or add Flags to your app.** `gregale init
+   --template flags-node` scaffolds a Node.js app with one flag and one
+   tracked event and no dependencies (its README walks through customers,
+   rollout and results). In an existing app, run this in its directory:
+
+   ```bash
+   gregale flag init new-export        # creates the flag, off, and prints the code for Node, Python or Go
+   ```
+
+   The SDK reads the API URL from `GREGALE_API_URL`, which Gregale sets in
+   every app.
+
+2. **Check the flag where the behavior changes, and deploy.**
+
+   ```ts
+   const on = flags.boolean('new-export', false).value;
+   flags.used('new-export');
+   ```
+
+3. **Turn it on step by step.** Flag commands run in a linked checkout take
+   the project from it; elsewhere add `--project`.
+
+   ```bash
+   gregale flag rollout set new-export 10                          # 10% of customers
+   gregale flag rollout set new-export 10 --stages 10,50,100 --every 1h --metric export_done
+   ```
+
+   With `--every`, each stage advances on its own after a healthy hour and
+   rolls back if `export_done` clearly drops; without it, `gregale flag
+   promote` advances it.
+
+4. **Measure it.** `flags.track('export_done')` records an event for the
+   request's customer. `gregale insight event list export_done --by
+   flag:new-export` splits it by the flag's value; an experiment on a variant
+   flag (below) gives significance.
+
+5. **Stop it at once if needed.** `gregale flag kill set new-export` serves
+   your code's fallback from the next request.
+
 ## Change one flag from the CLI
 
 The short commands read the current configuration, change one thing and
@@ -86,7 +127,7 @@ rollout promotions from an approved project plan or promotion, like its other
 configuration; a direct change answers `409`. Production keeps direct edits.
 
 ```bash
-gregale flags get --project exports --environment production
+gregale flag get --project exports --env production
 ```
 
 Save an update using the version returned by that read:
@@ -116,8 +157,8 @@ Save an update using the version returned by that read:
 ```
 
 ```bash
-gregale flags apply --project exports --file flags.json
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
+gregale flag apply --project exports --file flags.json
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
 ```
 
 The update replaces the full configuration atomically. Omitted flags are removed.
@@ -245,7 +286,7 @@ From the CLI, `--attr country=DE,FR` means `in`, `--attr 'plan!=free'` means
 
 ```bash
 gregale flag rule create new-export --id eu-pro --attr country=DE,FR --attr plan=pro --project exports
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --attr country=DE --attr plan=pro
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --attr country=DE --attr plan=pro
 ```
 
 ## Check behavior in a Node application
@@ -259,7 +300,7 @@ arbitrary public request by itself.
 ```ts
 import { createGregaleFetch, GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER } from '@gregale/sdk-node/preview';
 
-const flags = new GregaleFlags({ apiURL: 'https://api.gregale.dev' });
+const flags = new GregaleFlags({ apiURL: process.env.GREGALE_API_URL! });
 await flags.start();
 const serviceFetch = createGregaleFetch(fetch, { flags });
 
@@ -326,9 +367,10 @@ decision headers from Gregale's gateway, pins one bundle for the request, and
 replaces the response evidence header before response headers are sent:
 
 ~~~python
-from faas_sdk.preview import GregaleFlags, GregaleFlagsMiddleware
+import os
+from gregale.preview import GregaleFlags, GregaleFlagsMiddleware
 
-flags = GregaleFlags(api_url="https://api.gregale.dev")
+flags = GregaleFlags(api_url=os.environ["GREGALE_API_URL"])
 async def on_startup():
     await flags.start()
 
@@ -370,7 +412,7 @@ or proof of a business side effect.
 
 ~~~python
 import httpx
-from faas_sdk.preview import AsyncGregaleFlagsTransport
+from gregale.preview import AsyncGregaleFlagsTransport
 
 service_client = httpx.AsyncClient(transport=AsyncGregaleFlagsTransport(flags))
 ~~~
@@ -383,7 +425,7 @@ its middleware to handlers served behind the Gregale gateway:
 
 ```go
 flags, err := preview.NewGregaleFlags(preview.GregaleFlagsOptions{
-    APIURL: "https://api.gregale.dev",
+    APIURL: os.Getenv("GREGALE_API_URL"),
 })
 if err != nil {
     return err
@@ -561,17 +603,17 @@ identity unless the producer explicitly creates a new customer-bound invocation.
 ## Inspect decisions and request outcomes
 
 ```bash
-gregale flags requests --project exports --key new-export --value true --used true --since 24h
-gregale flags requests --project exports --key export-pipeline --variant new --used true --since 24h
-gregale flags requests --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
-gregale flags outcomes --project exports --key export-pipeline --since 24h
-gregale flags outcomes --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
-gregale flags outcomes --project exports --key new-export --rule-id selected-customers --config-version 4 --since 6h
-gregale flags history --project exports
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --version 1
-gregale flags inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --subject-id user-17
-gregale flags inspect --project exports --key future-export --fallback-variant legacy
-gregale flags rollback --project exports --expected-version 2 --version 1
+gregale flag requests --project exports --key new-export --value true --used true --since 24h
+gregale flag requests --project exports --key export-pipeline --variant new --used true --since 24h
+gregale flag requests --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
+gregale flag outcomes --project exports --key export-pipeline --since 24h
+gregale flag outcomes --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111
+gregale flag outcomes --project exports --key new-export --rule-id selected-customers --config-version 4 --since 6h
+gregale flag history --project exports
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --version 1
+gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --subject-id user-17
+gregale flag inspect --project exports --key future-export --fallback-variant legacy
+gregale flag rollback --project exports --expected-version 2 --version 1
 ```
 
 An explanation contains value, matched rule ID, configuration version, source,
@@ -660,7 +702,7 @@ flag decides who sees what, and the results are not trustworthy. Customers who
 saw more than one variant (because the rule changed) are left out and counted.
 
 Limits (`pkg/api/limits.go`): conversion events per month by plan, Free 0,
-Hobby 100,000, Pro 1,000,000, Scale 10,000,000; events over the quota are
+Hobby 100,000, Pro 1,000,000, Scale 5,000,000; events over the quota are
 dropped and counted, never billed. Daily event rows are kept as long as the
 plan keeps request telemetry (Hobby 3 days, Pro 7, Scale 14); each running
 experiment keeps its own per-customer record for its whole lifetime, so
@@ -862,7 +904,7 @@ need cleaning up, on the notification channels you already use for alerts
 Set the channels per environment (ADR-20261125085913):
 
 ```sh
-gregale flag notify set --channel CHANNEL_ID --project shop --environment production
+gregale flag notify set --channel CHANNEL_ID --project shop --env production
 gregale flag notify get --project shop
 gregale flag notify clear --project shop
 ```
@@ -912,6 +954,13 @@ analytics retention:
 Analytics events share the monthly event quota with experiments; an event is
 counted once.
 
+The last 90 days answer every query. On Scale, older days move to Gregale's
+archive storage, sealed with your account's key
+([ADR-20261208165344](adr/20261208165344-analytics-cold-tier.md)). For those
+days you can still chart an event per day and download every event; funnels,
+retention, breakdowns, filters and hourly series cover the last 90 days only
+and answer older ranges with `analytics_range_archived`.
+
 ### Send properties and a subject
 
 An event may carry up to 10 string properties (keys
@@ -936,6 +985,93 @@ flags.TrackWith(ctx, "order_completed", preview.TrackOptions{Value: 4200, Proper
 SDKs that send these fields advertise the `track-v2` capability; older SDKs
 keep working without them.
 
+### Send events from any backend or a browser
+
+`track()` sends events from apps that run on Gregale. Events from anywhere
+else go to `POST https://api.gregale.dev/v1/events` with an ingest key
+([ADR-20261205221000](adr/20261205221000-analytics-event-sources-and-export.md)):
+
+```
+gregale insight key create backend                      # server key, secret
+gregale insight key create shop --kind browser \
+  --origin https://shop.example                         # browser key, publishable
+gregale insight key list
+gregale insight key delete KEY_ID
+```
+
+A key is shown once, when it is created. A **server key** (`gik_s_…`) is a
+secret for your backends, jobs and other clouds; its events count for
+experiments and analytics. A **browser key** (`gik_p_…`) is publishable: it
+sends analytics events only, and only from its 1 to 10 allowed origins
+(`https` only, `http` only for localhost). A server key sent from a page with
+an `Origin` header is refused, so it is not pasted into front-end code by
+mistake. An environment holds 10 active keys; each key sends at most 20
+batches a second (bursts of 40).
+
+The body is the `track()` batch, up to 100 events. Name the customer by its
+Gregale tenant ID (`customer_id`) or by your own reference for it
+(`customer_ref`, the tenant's external reference):
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[{"name":"order_completed","customer_ref":"acct_42","value":4900,
+                  "properties":{"plan":"pro"},"subject":"user_17"}]}'
+```
+
+The response counts accepted and dropped events as `track()` does; an unknown
+customer is dropped as `unknown_customer`. Names starting `gregale.` are
+reserved for events Gregale records itself.
+
+#### Browser events
+
+Paste this into your pages with a browser key; it sends events in the
+background and never throws:
+
+```html
+<script>
+  window.gregaleTrack = (function (key, customerRef) {
+    var queue = [], timer = null;
+    function flush() {
+      timer = null;
+      if (!queue.length) return;
+      var body = JSON.stringify({ events: queue.splice(0, 100) });
+      fetch("https://api.gregale.dev/v1/events", {
+        method: "POST", keepalive: true, body: body,
+        headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" }
+      }).catch(function () {});
+    }
+    addEventListener("pagehide", flush);
+    return function (name, properties, value) {
+      queue.push({ name: name, customer_ref: customerRef, value: value || 0,
+                   properties: properties || {}, at: new Date().toISOString() });
+      if (!timer) timer = setTimeout(flush, 1000);
+    };
+  })("gik_p_YOUR_KEY", "CUSTOMER_REF");
+  gregaleTrack("page_viewed", { path: location.pathname });
+</script>
+```
+
+Browser events never feed experiment results: a publishable key can be copied
+by anyone on the page.
+
+#### Automatic request events
+
+An environment can also turn every request its apps serve to a verified
+customer into a `gregale.request` event, with no code:
+
+```
+gregale insight setting set --request-events on
+```
+
+Each event carries `route`, `method` and `status` properties, the latency in
+milliseconds as its value and the request's flag decisions, so funnels and
+breakdowns can start from real traffic (for example
+`gregale insight funnel get gregale.request order_completed`).
+Up to 100 events are kept per telemetry row; they count toward the monthly
+event quota. Turning it on starts from that moment; past traffic is not
+backfilled. Preview apps are left out.
+
 ### Query
 
 ```bash
@@ -953,8 +1089,11 @@ gregale insight request list --project shop --flag checkout
   splits by a property. At most 20 values are listed; the rest are `(other)`.
 - Funnels and retention read at most 200,000 units and say `truncated` when
   they stop; narrow the range or filter.
-- Ranges stop at the plan's retention and 90 days. `insight request list`
-  reads request telemetry and follows its shorter retention.
+- Ranges stop at the plan's retention and 90 days. A range that starts more
+  than 90 days ago (Scale) is a daily event series without `--by` or
+  `--where`; other queries refuse it with `analytics_range_archived`.
+  `insight request list` reads request telemetry and follows its shorter
+  retention.
 
 The API routes are under
 `/v1/projects/{slug}/environments/{environment}/insights` (`GET events`,
@@ -980,7 +1119,10 @@ gregale flag rule create power-tools --id power --attr cohort=power-buyers --pro
 ```
 
 Gregale recomputes a cohort when it is created, hourly, and on
-`gregale insight cohort refresh`. A cohort keeps at most Hobby 1,000 / Pro
+`gregale insight cohort refresh`; a new cohort or a requested refresh is
+usually computed within about 15 seconds (longer while many cohorts are
+being recomputed at once), and a rule that targets it applies on the next
+request after that. A cohort keeps at most Hobby 1,000 / Pro
 10,000 / Scale 100,000 customers (lowest customer IDs first; `truncated`
 says when more matched), and an environment has at most 20 cohorts. Members
 are verified customers; subjects cannot be cohort members.
@@ -1039,9 +1181,84 @@ An environment holds at most 50 saved insights. The API routes are under
 `gregale_list_saved_insights` and `gregale_run_saved_insight` (diagnose
 toolset).
 
+### Export raw events
+
+Raw events leave Gregale three ways
+([ADR-20261205221000](adr/20261205221000-analytics-event-sources-and-export.md) §5).
+Each event is one JSON object per line: `id`, `name`, `at`, `customer_id`,
+`subject_hash`, `value`, `properties`, `flags` and `source` (`app`, `server`,
+`browser` or `request`).
+
+**Download.** `gregale insight export` fetches pages of 10,000 events until the
+range is done (default the last 7 days, never past the plan's retention). On
+Scale it reads days older than 90 from the archive first, so the whole
+retention can be downloaded:
+
+```
+gregale insight export --from 2026-12-01T00:00:00Z --output events.ndjson
+gregale insight export --event order_completed > orders.ndjson
+```
+
+The API is `GET /v1/projects/{slug}/environments/{environment}/insights/export`
+with `from`, `until`, `event` and `cursor`; a full page carries the next
+`cursor` in the `X-Gregale-Next-Cursor` header.
+
+**Daily files to your bucket.** Any S3-compatible bucket (AWS S3, R2, GCS
+interop, MinIO) gets each complete UTC day after 00:15 UTC as gzipped NDJSON,
+100,000 events a file:
+
+```
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... \
+  gregale insight destination create warehouse --kind bucket \
+  --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 \
+  --bucket acme-events --prefix gregale
+```
+
+Files land at
+`<prefix>/environment=<slug>/date=YYYY-MM-DD/events-<n>.ndjson.gz`, a layout
+BigQuery, Snowflake, Athena and DuckDB read as partitions. The first file is
+yesterday's; a day without events writes no file. Give the key write access
+(`s3:PutObject`) to the prefix only. The secret is read from
+`$AWS_SECRET_ACCESS_KEY` or `--secret-access-key-stdin`, never from a flag,
+and is sealed at rest.
+
+**Webhook stream.** A webhook gets new events every minute in batches of up to
+500, signed like app webhooks (`X-Faas-Webhook-Signature`, with the signing
+secret shown once at creation):
+
+```
+gregale insight destination create stream --kind webhook --url https://hooks.example.com/gregale
+gregale insight destination list
+gregale insight destination delete stream
+```
+
+The body's `payload` holds `environment` and `events`; a delivery's
+`X-Faas-Delivery-Id` is stable across retries, so a receiver can drop
+duplicates. A webhook starts with events received after it was created. A
+failed run is retried every 30 minutes and shown under `LAST ERROR`; it
+resumes where the last success stopped. An environment holds 5 destinations.
+
 ## Promote a guarded rollout stage
 
-Attach a progression plan to a boolean rule that selects `true`. The rule's
+For the everyone-percent rollout, one command writes the plan:
+
+```bash
+gregale flag rollout set new-export 1 --stages 1,5,25,100                 # manual: promote each stage
+gregale flag rollout set new-export 1 --stages 1,5,25,100 --every 30m \
+  --min-requests 25 --max-error-rate 2 --max-p95 800ms                    # advances on its own while healthy
+gregale flag rollout set new-export 5 --stages 1,5,25,100 --every 1h \
+  --metric checkout_completed --max-decrease 0.5                          # also guarded by a track() event
+gregale flag rollout set new-export 25 --stages none                      # keep 25%, drop the plan
+```
+
+The first number is the current stage and must be one of `--stages`; a list
+that stops short of 100 gets 100 added. Unset thresholds default to 100 used
+requests, a 1% 5xx rate, a 2 s p95 and a 1 h window. `--max-decrease` is in
+conversion points (default 1) and `--min-units` is the customers each group
+needs before the metric decides (default 100). While a plan is attached, a
+plain `rollout set` is refused, so a stage is not skipped by accident.
+
+For any other boolean rule, attach a progression plan to a boolean rule that selects `true`. The rule's
 `rollout` must equal its current stage; stages use basis points, increase
 strictly, and end at 10000 (100%). The rule's stable allocation seed keeps
 customers in the same cohort as the percentage grows.
@@ -1070,7 +1287,7 @@ customers in the same cohort as the percentage grows.
 After publishing the plan and observing its first stage, request one promotion:
 
 ```bash
-gregale flags promote --project exports --key new-export \
+gregale flag promote --project exports --key new-export \
   --rule-id selected-customers --expected-version 4
 ```
 
@@ -1112,6 +1329,21 @@ customer-dependent behavior unless their keys include the relevant customer and
 behavior identity and you invalidate them when configuration changes. Cache hits
 do not represent a fresh SDK evaluation or exposure.
 
+## Limits
+
+| Plan | Events a month | Analytics retention | Cohort members |
+|---|---|---|---|
+| Free | 0 | none | none |
+| Hobby | 100,000 | 30 days | 1,000 |
+| Pro | 1,000,000 | 90 days | 10,000 |
+| Scale | 5,000,000 | 365 days | 100,000 |
+
+Flags, rules, rollouts, `flag inspect` and edge routing work on every plan.
+Free has no event quota, so creating an experiment, an ingest key, an export
+destination or a saved insight there answers `402 plan_feature_gated`;
+upgrade to Hobby or higher to measure. Events over a plan's monthly quota are
+dropped and counted, never billed.
+
 ## Operator trust and recovery
 
 Configure the existing vmmd workload identity signer. Publish its public JWKS
@@ -1152,7 +1384,10 @@ DATABASE_URL=postgres://... make test-flags
 ```
 
 This gate builds the Node SDK and runs evaluator, SDK, gateway, API and real
-PostgreSQL coverage. The integrated scenario targets three of four customers,
+PostgreSQL coverage, including attribute targeting, the gateway kill list and
+the lifecycle report. Against a deployed Gregale with Flags on, the
+`TestFeatureFlagsJourney` journey (`scripts/e2e-journeys.sh`) checks the same
+features end to end through the CLI and a real app. The integrated scenario targets three of four customers,
 checks forged context replacement, filters their errors, and observes disablement
 in the same Node process after simulated inactivity. This is application and
 configuration acceptance; it does not exercise a native VM restore.
@@ -1173,8 +1408,9 @@ entries and 16 KiB decoded evidence per request.
 
 Synchronous decision inheritance is available for managed service calls when
 the Node SDK fetch helper is explicitly configured. Producers can also carry
-marked decisions into `queues/send` and the app inbox. Arbitrary user attributes
-and propagation through cron, delayed tasks, and external broker deliveries
-remain future work; those workloads otherwise evaluate flags using their own
-environment and verified customer identity. Automatic advancement runs as a
+marked decisions into `queues/send` and the app inbox. Attribute targeting
+(see above) covers gateway and application attributes on requests. Propagation
+through cron, delayed tasks, and external broker deliveries remains future
+work; those workloads otherwise evaluate flags using their own environment and
+verified customer identity. Automatic advancement runs as a
 bounded apid reconciliation loop and remains opt-in per rule.

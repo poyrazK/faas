@@ -27,7 +27,7 @@ func (h *Handler) handleCORS(w http.ResponseWriter, r *http.Request, id string) 
 		return false
 	}
 	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Expose-Headers", "ETag, X-Amz-Server-Side-Encryption, X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id, X-Amz-Server-Side-Encryption-Bucket-Key-Enabled, X-Gregale-Upload-ID, X-Amz-Version-Id, X-Amz-Copy-Source-Version-Id, X-Amz-Delete-Marker, Last-Modified, Content-Length, Content-Range, Accept-Ranges, x-amz-request-id, x-amz-checksum-crc32, x-amz-checksum-crc32c, x-amz-checksum-crc64nvme, x-amz-checksum-sha1, x-amz-checksum-sha256, x-amz-checksum-type")
+	w.Header().Set("Access-Control-Expose-Headers", "ETag, Retry-After, X-Amz-Server-Side-Encryption, X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id, X-Amz-Server-Side-Encryption-Bucket-Key-Enabled, X-Gregale-Upload-ID, X-Amz-Version-Id, X-Amz-Copy-Source-Version-Id, X-Amz-Delete-Marker, Last-Modified, Content-Length, Content-Encoding, Content-Range, Accept-Ranges, x-amz-request-id, x-amz-checksum-crc32, x-amz-checksum-crc32c, x-amz-checksum-crc64nvme, x-amz-checksum-sha1, x-amz-checksum-sha256, x-amz-checksum-type, x-amz-mp-parts-count")
 	if r.Method != http.MethodOptions {
 		return false
 	}

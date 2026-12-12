@@ -12,6 +12,20 @@ import (
 	"github.com/onebox-faas/faas/pkg/reqbudget"
 )
 
+func TestGRPCSessionEvidenceUsesMessageBoundaries(t *testing.T) {
+	var messages grpcSessionMessages
+	unary := []byte{0, 0, 0, 0, 3, 'a', 'b', 'c'}
+	for _, chunk := range [][]byte{unary[:2], unary[2:6], unary[6:]} {
+		if messages.observe(chunk) {
+			t.Fatal("one fragmented unary message was classified as streaming")
+		}
+	}
+	second := []byte{1, 0, 0, 0, 0}
+	if messages.observe(second[:4]) || !messages.observe(second[4:]) || messages.observe(second) {
+		t.Fatal("a complete second message header must mark the stream exactly once")
+	}
+}
+
 func TestNewStreamSessionDetachesRequestBudget(t *testing.T) {
 	parent, parentCancel := context.WithCancel(context.Background())
 	defer parentCancel()

@@ -12,8 +12,8 @@
 //     sealdomain.LoadReaderIdentities. gregalectl, pkg/secretbox and
 //     pkg/sealdomain are the sanctioned loaders and are not counted.
 //   - plain: every bytea column in schema.sql is registered to a seal
-//     domain, is a probe or known plaintext secret, or is listed as not
-//     sealed. A new sealed column must name its domain.
+//     domain, is a probe or known plaintext secret, or is explicitly
+//     registered as caller-key ciphertext or non-secret data.
 //
 // A finding missing from the baseline fails, and so does a baseline entry
 // that no longer occurs, so the file stays exact. Run with -write to
@@ -33,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -299,15 +300,29 @@ func countLoaderCalls(f *ast.File) int {
 
 var createTableRe = regexp.MustCompile(`^CREATE TABLE (?:public\.)?([a-z0-9_]+) \(`)
 var byteaColumnRe = regexp.MustCompile(`^\s+([a-z0-9_]+) bytea\b`)
+var attachPartitionRe = regexp.MustCompile(`^ALTER TABLE ONLY (?:public\.)?[a-z0-9_]+ ATTACH PARTITION (?:public\.)?([a-z0-9_]+) `)
 
-// scanPlainColumns lists bytea columns that no domain owns.
+// scanPlainColumns lists bytea columns that no domain owns. A partition
+// has its parent's columns, so only the parent is listed: a new monthly
+// partition in a schema dump is no new column to review.
 func scanPlainColumns(schemaPath string) ([]string, error) {
 	body, err := os.ReadFile(schemaPath)
 	if err != nil {
 		return nil, err
 	}
+	partitions := map[string]bool{}
+	for _, line := range strings.Split(string(body), "\n") {
+		if m := attachPartitionRe.FindStringSubmatch(line); m != nil {
+			partitions[m[1]] = true
+		}
+	}
 	known := map[string]bool{}
-	for _, c := range append(append([]sealdomain.Column{}, sealdomain.ProbeColumns...), sealdomain.PlaintextSecretColumns...) {
+	for _, c := range slices.Concat(
+		sealdomain.ProbeColumns,
+		sealdomain.PlaintextSecretColumns,
+		sealdomain.CallerKeyEncryptedColumns,
+		sealdomain.NonSecretColumns,
+	) {
 		known[c.String()] = true
 	}
 	var out []string
@@ -325,7 +340,7 @@ func scanPlainColumns(schemaPath string) ([]string, error) {
 			continue
 		}
 		m := byteaColumnRe.FindStringSubmatch(line)
-		if table == "" || m == nil {
+		if table == "" || m == nil || partitions[table] {
 			continue
 		}
 		col := table + "." + m[1]

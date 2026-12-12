@@ -70,11 +70,23 @@ func ExceedsPolicy(policy state.OrgAgentPolicy, scopes []string) bool {
 		return true
 	}
 	for _, scope := range scopes {
-		if slices.Contains(api.MCPGrantableScopes, scope) && !slices.Contains(policy.AllowedScopes, scope) {
+		if !policyAllows(policy, scope) {
 			return true
 		}
 	}
 	return false
+}
+
+// policyAllows reports whether a policy lets an agent hold scope. A policy
+// lists only grantable hosted MCP scopes. sandboxes:write is allowed when
+// listed, and also by deploy:write, which reached the sandbox write routes
+// before it existed (ADR-20261208082038 §3, amendment 2), so a policy saved
+// before it was grantable keeps its sandbox writes.
+func policyAllows(policy state.OrgAgentPolicy, scope string) bool {
+	if scope == api.ScopeSandboxesWrite && slices.Contains(policy.AllowedScopes, api.ScopeDeployWrite) {
+		return true
+	}
+	return !slices.Contains(api.MCPGrantableScopes, scope) || slices.Contains(policy.AllowedScopes, scope)
 }
 
 // CapScopes keeps the scopes of a hosted MCP sign-in that a policy allows.
@@ -83,7 +95,7 @@ func CapScopes(policy state.OrgAgentPolicy, scopes []string) []string {
 	manage := slices.Contains(policy.AllowedScopes, api.ScopeManagedPostgresManage)
 	out := make([]string, 0, len(scopes))
 	for _, scope := range scopes {
-		if slices.Contains(api.MCPGrantableScopes, scope) && !slices.Contains(policy.AllowedScopes, scope) {
+		if !policyAllows(policy, scope) {
 			continue
 		}
 		if scope == api.ScopeManagedPostgresRead && !manage {

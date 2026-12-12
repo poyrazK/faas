@@ -46,6 +46,15 @@ func (h *Handler) EnsureAssignedBases(ctx context.Context, arch string, envLooku
 		}
 	}
 	deferred, err := reconcileAssignedRuntimes(runtimes, h.deferLegacyParentBases, func(runtime string) error {
+		if api.IsUpstreamBaseRuntime(runtime) {
+			// One customer image's upstream base must not keep imaged from
+			// serving every other app: its boot refuses with the missing
+			// base instead (ADR-20261205152258).
+			if err := h.ensureAssignedUpstreamBase(ctx, runtime, arch); err != nil {
+				h.log.Warn("imaged: reconcile assigned upstream base", "base", runtime, "err", err)
+			}
+			return nil
+		}
 		_, err := h.EnsureRuntimeBase(ctx, runtime, arch, envLookup)
 		return err
 	})

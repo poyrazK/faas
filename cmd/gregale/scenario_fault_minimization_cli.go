@@ -125,5 +125,7 @@ func cmdTestMinimize(args []string) int {
 		return executeTestRunPlan(ctx, client, plan)
 	})
 	printTestRunResult(result, 1)
+	testReplayManifestPath = *manifest
+	defer func() { testReplayManifestPath = "" }()
 	return finishTestRunReports("", []testRunReceipt{result}, *report, *junit, *html)
 }

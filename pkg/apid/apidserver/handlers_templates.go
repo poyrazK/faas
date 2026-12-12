@@ -18,9 +18,12 @@
 package apidserver
 
 import (
+	"bytes"
 	"io/fs"
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -37,6 +40,18 @@ type templateView struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description"`
+	// Deploy is set on a starter the console deploys when the app is
+	// created (ADR-20261206162856); absent, the starter keeps the CLI step.
+	Deploy *templateDeploy `json:"deploy,omitempty"`
+}
+
+// templateDeploy is how the console deploys a one-click starter: upload
+// GET /v1/templates/{name}/archive, with the runtime and handler for a
+// function starter.
+type templateDeploy struct {
+	Type    string `json:"type"`
+	Runtime string `json:"runtime,omitempty"`
+	Handler string `json:"handler,omitempty"`
 }
 
 // templateDescription returns the one-line customer-facing blurb for
@@ -46,6 +61,8 @@ type templateView struct {
 // these out of the <select>.
 func templateDescription(name string) string {
 	switch name {
+	case "flags-node":
+		return "Node.js app that checks a feature flag per customer and tracks an event — no dependencies"
 	case "auth":
 		return "Application Auth for your users on your own Postgres — create it with gregale auth create"
 	case "durable-entity-node":
@@ -153,6 +170,7 @@ func (s *server) listTemplates(w http.ResponseWriter, r *http.Request) {
 // capability_not_released (the events preview's event-worker starter).
 func (s *server) templateRows(subject platformflags.Subject) []templateView {
 	rows := make([]templateView, 0, len(templates.Names))
+	oneClick := s.platformFlagFor(platformflags.OneClickStarters, subject)
 	for _, name := range templates.ListedNames() {
 		cat := templates.CategoryFor(name)
 		desc := templateDescription(name)
@@ -170,6 +188,7 @@ func (s *server) templateRows(subject platformflags.Subject) []templateView {
 			Name:        name,
 			Category:    cat,
 			Description: desc,
+			Deploy:      oneClickDeploy(name, oneClick),
 		})
 	}
 	// Stable sort by category order, then name. The category
@@ -186,6 +205,64 @@ func (s *server) templateRows(subject platformflags.Subject) []templateView {
 		return rows[i].Name < rows[j].Name
 	})
 	return rows
+}
+
+// oneClickDeploy is the row's deploy hint, or nil when the flag is off for the
+// subject or the starter needs setup first.
+func oneClickDeploy(name string, released bool) *templateDeploy {
+	deploy, ok := templates.OneClickDeploy(name)
+	if !released || !ok {
+		return nil
+	}
+	if deploy.Function() {
+		return &templateDeploy{Type: "function", Runtime: deploy.Runtime, Handler: deploy.Handler}
+	}
+	return &templateDeploy{Type: "app"}
+}
+
+// templateArchive is GET /v1/templates/{name}/archive: the tar.gz
+// `gregale deploy --template` uploads, for the console to upload the same way
+// (ADR-20261206162856). Only a listed one-click starter released to the
+// account is served; anything else is 404, so the route does not say which
+// templates exist or that the flag is off.
+func (s *server) templateArchive(w http.ResponseWriter, r *http.Request) {
+	acct, ok := AccountFrom(r.Context())
+	if !ok {
+		api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized,
+			"Unauthorized", "sign in to download a starter"))
+		return
+	}
+	name := r.PathValue("name")
+	subject := flagSubject(r, acct)
+	if !s.oneClickServable(name, subject) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound,
+			"Starter not found", "no one-click starter is named "+strconv.Quote(name)))
+		return
+	}
+	var archive bytes.Buffer
+	if err := templates.WriteTarGz(name, &archive); err != nil {
+		s.log.ErrorContext(r.Context(), "template archive", "template", name, "err", err)
+		api.WriteProblem(w, api.NewProblem(http.StatusInternalServerError, api.CodeInternal,
+			"Internal error", "the starter archive could not be built"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.tar.gz"`)
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(archive.Len()))
+	_, _ = w.Write(archive.Bytes())
+}
+
+// oneClickServable reports a listed, released one-click starter with the
+// flag on for subject.
+func (s *server) oneClickServable(name string, subject platformflags.Subject) bool {
+	if _, ok := templates.OneClickDeploy(name); !ok {
+		return false
+	}
+	if !slices.Contains(templates.ListedNames(), name) {
+		return false
+	}
+	return s.platformFlagFor(platformflags.OneClickStarters, subject) && s.templateReleased(name, subject)
 }
 
 // templateReleased reports whether every capability a template's gregale.yaml

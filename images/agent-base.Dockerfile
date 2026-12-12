@@ -39,6 +39,14 @@ FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e2966
 ARG NPM_VERSION=11.21.2
 ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
 
+# Git LFS 3.8.1 fixes CVE-2026-105802 and CVE-2026-105803. Build that release
+# with patched x/net to also clear GO-2026-6612.
+ARG GIT_LFS_VERSION=3.8.1
+ARG GIT_LFS_SHA256=1939307bef808580f7c8954ede7072889d7e76721f5d6fdc4ab110bf907330ab
+ARG GIT_LFS_REVISION=a662a6db
+ARG GIT_LFS_GO_VERSION=go1.26.11
+ARG GIT_LFS_X_NET_VERSION=v0.62.0
+
 COPY --chmod=0644 images/agent-base/package.json images/agent-base/package-lock.json /opt/gregale/agents/
 COPY --chmod=0644 pkg/agentpresets/presets.json /usr/share/faas/agent-presets.json
 COPY --chmod=0755 images/agent-base/finish-install.sh /tmp/finish-install.sh
@@ -48,6 +56,7 @@ COPY --chmod=0755 images/agent-base/gregale-browser.mjs /opt/gregale/browser/gre
 # ripgrep: Claude Code's search on musl (USE_BUILTIN_RIPGREP=0).
 # libstdc++, libgcc: the musl harness builds. bash: harness shell tools.
 # chromium and its fonts: the sandbox browser (fonts so pages render text).
+# build-base and python3-dev support native npm and Python package builds.
 # npm stays, unlike in the runner bases: agents install and test projects.
 # Both install scripts that run here (opencode-ai, claude-code) only link
 # their locked platform binary into place; finish-install.sh checks that.
@@ -56,7 +65,22 @@ COPY --chmod=0755 images/agent-base/gregale-browser.mjs /opt/gregale/browser/gre
 RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     apk upgrade --no-cache && \
     apk add --no-cache bash git python3 ripgrep libstdc++ libgcc 'zlib>=1.4-r0' \
-      chromium nss freetype harfbuzz ttf-freefont font-noto-emoji && \
+      chromium nss freetype harfbuzz ttf-freefont font-noto-emoji sudo \
+      curl build-base python3-dev py3-pip jq openssh-client openssl patch \
+      file zip unzip xz zstd sqlite bind-tools && \
+    apk add --no-cache --virtual .git-lfs-build go && \
+    curl -fsSL --retry 3 -o /tmp/git-lfs.tar.gz \
+      "https://github.com/git-lfs/git-lfs/releases/download/v${GIT_LFS_VERSION}/git-lfs-v${GIT_LFS_VERSION}.tar.gz" && \
+    echo "${GIT_LFS_SHA256}  /tmp/git-lfs.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/git-lfs.tar.gz -C /tmp && \
+    (cd "/tmp/git-lfs-${GIT_LFS_VERSION}" && \
+      export GOTOOLCHAIN="${GIT_LFS_GO_VERSION}" GOMODCACHE=/tmp/git-lfs-mod GOCACHE=/tmp/git-lfs-build && \
+      go get "golang.org/x/net@${GIT_LFS_X_NET_VERSION}" && \
+      CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/git-lfs/git-lfs/v3/config.GitCommit=${GIT_LFS_REVISION}" \
+        -o /usr/local/bin/git-lfs ./git-lfs.go) && \
+    rm -rf "/tmp/git-lfs-${GIT_LFS_VERSION}" /tmp/git-lfs-mod /tmp/git-lfs-build /tmp/git-lfs.tar.gz && \
+    apk del .git-lfs-build && \
+    git lfs install --system --skip-repo && \
     chmod 0755 /opt/gregale /opt/gregale/agents /opt/gregale/browser /usr/share/faas && \
     cd /opt/gregale/agents && \
     NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt npm ci --omit=dev --no-audit --no-fund && \
@@ -69,13 +93,40 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     npm cache clean --force && rm -rf /root/.npm /tmp/* && \
     if id app >/dev/null 2>&1; then :; \
     elif id node >/dev/null 2>&1; then sed -i 's/^node:/app:/' /etc/passwd; \
-    else adduser -D -u 1000 app; fi
+    else adduser -D -u 1000 app; fi && \
+    # ADR-20261027090013 §10: root inside the guest is the VM's, so app gets
+    # passwordless sudo and tools that call sudo work.
+    echo 'app ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/app && \
+    chmod 0440 /etc/sudoers.d/app && \
+    visudo -cf /etc/sudoers.d/app
 
 # The run environment comes from the preset catalog's env (vmmd sets it per
 # run); these copies only serve containers started from the OCI image, such
 # as the image contract check.
 ENV DISABLE_AUTOUPDATER=1 \
     USE_BUILTIN_RIPGREP=0
+
+# ADR-20261207161113 §2: the Docker Engine guest-init starts for docker: true
+# sessions, with legacy iptables (the guest kernel has no NFT_MASQ).
+ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_SHA256=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+ARG DOCKER_COMPOSE_VERSION=5.8.1
+ARG DOCKER_COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+ARG DOCKER_BUILDX_VERSION=0.39.1
+ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+ARG CONTAINERD_VERSION=2.4.3
+ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
+RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
+    apk add --no-cache iptables iptables-legacy && \
+    /tmp/install-docker-engine.sh && \
+    rm -f /tmp/install-docker-engine.sh
+
+# Layer extraction keeps only permission bits, so imaged restores setuid on
+# sudo when it stages this base (pkg/imaged baseSetuidPaths). The label
+# records that contract in the image config: a base staged before the restore
+# existed has a different config digest and is restaged on the next pin.
+LABEL dev.gregale.base.setuid="/usr/bin/sudo"
 
 # One-shot run layout (ADR-20261027090010 §3): guest-init unpacks the read-only input
 # drive to /input; the harness works in /work and writes results to

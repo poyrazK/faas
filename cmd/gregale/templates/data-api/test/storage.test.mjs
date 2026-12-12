@@ -4,7 +4,7 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { createServer } from '../server.mjs'
 import { runtimeConfig, storageConfig, storageBindings, limits, UnsafeConfiguration } from '../config.mjs'
-import { storageRoute, storageContentType, presign, signHeaders, objectURL, unsafeStorageTable, newObjectKey, storedKey, checkStorageTable } from '../storage.mjs'
+import { storageRoute, storageContentType, presign, signHeaders, objectURL, unsafeStorageTable, newObjectKey, storedKey, checkStorageTable, savedName, contentDisposition } from '../storage.mjs'
 import { checkPublicRelations, checkPublicFunctions } from '../access.mjs'
 
 // File storage (ADR-20261021101510).
@@ -48,10 +48,13 @@ test('routes name a bound bucket and a clean object name', () => {
     ['/storage/v1/object/uploads/a%00b', 'GET', 'storage_invalid_name'],
     ['/storage/v1/object/uploads/a%ZZ', 'GET', 'storage_invalid_name'],
     ['/storage/v1/object/uploads/' + 'x'.repeat(1025), 'GET', 'storage_invalid_name'],
-    ['/storage/v1/object/uploads/a.png?download=1', 'GET', 'not_found'],
-    ['/storage/v1/object/uploads/a.png', 'POST', 'method_not_allowed'],
+    ['/storage/v1/object/uploads/a.png', 'PATCH', 'method_not_allowed'],
     ['/storage/v1/sign/uploads/a.png', 'GET', 'method_not_allowed'],
   ]) assert.equal(route(url, method).code, code, url)
+  // storage-js adds query strings such as cache nonces; they are ignored
+  // (ADR-20261208120000), and its POST uploads create only.
+  assert.equal(route('/storage/v1/object/uploads/a.png?download=1', 'GET').name, 'a.png')
+  assert.equal(route('/storage/v1/object/uploads/a.png', 'POST').insertOnly, true)
   assert.equal(storageContentType(undefined), 'application/octet-stream')
   assert.equal(storageContentType('image/png'), 'image/png')
   assert.equal(storageContentType('text/plain; charset=utf-8'), 'text/plain; charset=utf-8')
@@ -261,7 +264,7 @@ test('an upload is authorized as the caller, streamed with its signed length, th
   assert.equal(uploaded.status, 200, uploaded.body)
   const { version, ...uploadedRow } = JSON.parse(uploaded.body)
   assert.match(version, /^[a-f0-9]{32}$/)
-  assert.deepEqual(uploadedRow, { bucket: 'uploads', name: 'alice/notes.txt', size: 11, content_type: 'text/plain', owner: 'alice', created_at: 'now', updated_at: 'now' })
+  assert.deepEqual(uploadedRow, { bucket: 'uploads', name: 'alice/notes.txt', size: 11, content_type: 'text/plain', owner: 'alice', created_at: 'now', updated_at: 'now', Id: version, Key: 'uploads/alice/notes.txt' })
   const [dry, current, latest, commit] = state.calls
   assert.match(dry.prefer, /tx=rollback/)
   for (const read of [current, latest]) {
@@ -402,6 +405,77 @@ test('signed links and anonymous reads follow the public-read allowlist and RLS'
   assert.equal(listed.state.calls.at(-1).claims.gregale_access, 'anonymous')
   assert.equal((await listed.send('/storage/v1/sign/uploads/alice/a.png', { method: 'POST' })).status, 404, 'RLS still decides')
   assert.equal((await listed.send('/storage/v1/object/avatars/alice.png', { method: 'DELETE' })).status, 401)
+})
+
+test('a signed link takes the caller\'s expiry up to 7 days and a download name', async t => {
+  const { send } = await fixture(t)
+  await send('/storage/v1/object/uploads/alice/reports/q4%20report.pdf', { method: 'PUT', headers: { ...as('alice'), 'content-type': 'application/pdf' }, body: 'pdf' })
+  const sign = body => send('/storage/v1/sign/uploads/alice/reports/q4%20report.pdf', { method: 'POST', headers: { ...as('alice'), 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+  for (const { name, body, expires, disposition } of [
+    { name: 'empty body keeps 60 s', body: '', expires: 60 },
+    { name: 'a week', body: { expires_in: 604800 }, expires: 604800 },
+    { name: 'download true uses the last name segment', body: { expires_in: 3600, download: true }, expires: 3600, disposition: 'attachment; filename="q4 report.pdf"; filename*=UTF-8\'\'q4%20report.pdf' },
+    { name: 'a chosen UTF-8 name', body: { download: 'Résumé 2026.pdf' }, expires: 60, disposition: 'attachment; filename="R_sum_ 2026.pdf"; filename*=UTF-8\'\'R%C3%A9sum%C3%A9%202026.pdf' },
+  ]) {
+    const response = await sign(body)
+    assert.equal(response.status, 200, name)
+    const { url, expires_at: expiresAt } = JSON.parse(response.body)
+    const query = new URL(url).searchParams
+    assert.equal(query.get('X-Amz-Expires'), String(expires), name)
+    assert.equal(query.get('response-content-disposition'), disposition ?? null, name)
+    assert.ok(Math.abs(Date.parse(expiresAt) - Date.now() - expires * 1000) < 5000, name)
+  }
+  for (const { name, body, code } of [
+    { name: 'past the 7-day cap', body: { expires_in: 604801 }, code: 'storage_invalid_expiry' },
+    { name: 'zero', body: { expires_in: 0 }, code: 'storage_invalid_expiry' },
+    { name: 'a fraction', body: { expires_in: 1.5 }, code: 'storage_invalid_expiry' },
+    { name: 'a string', body: { expires_in: '60' }, code: 'storage_invalid_expiry' },
+    { name: 'an unknown field', body: { expiresIn: 60 }, code: 'storage_invalid_sign_options' },
+    { name: 'not JSON', body: 'nope', code: 'storage_invalid_sign_options' },
+    { name: 'a slash in the name', body: { download: '../x.pdf' }, code: 'storage_invalid_download_name' },
+    { name: 'a quote in the name', body: { download: 'a".pdf' }, code: 'storage_invalid_download_name' },
+    { name: 'a newline in the name', body: { download: 'a\r\nb.pdf' }, code: 'storage_invalid_download_name' },
+    { name: 'a name too long', body: { download: 'a'.repeat(256) }, code: 'storage_invalid_download_name' },
+  ]) {
+    const response = await sign(body)
+    assert.equal(response.status, 400, name)
+    assert.equal(JSON.parse(response.body).code, code, name)
+  }
+  const over = JSON.parse((await sign({ expires_in: 604801 })).body)
+  assert.equal(over.limit, 604800)
+  assert.equal(over.observed, 604801)
+  assert.match(over.docs, /#file-storage$/)
+  const longName = JSON.parse((await sign({ download: 'a'.repeat(300) })).body)
+  assert.deepEqual([longName.limit, longName.observed], [255, 300])
+  assert.match(longName.docs, /#file-storage$/)
+  const tooLarge = await sign('x'.repeat(5000))
+  assert.equal(tooLarge.status, 413)
+  assert.match(JSON.parse(tooLarge.body).docs, /#file-storage$/)
+
+  // A stored name may hold a quote: download: true never puts it in the
+  // header's quoted string.
+  await send('/storage/v1/object/uploads/alice/a%22b.pdf', { method: 'PUT', headers: { ...as('alice'), 'content-type': 'application/pdf' }, body: 'pdf' })
+  const quoted = await send('/storage/v1/sign/uploads/alice/a%22b.pdf', { method: 'POST', headers: { ...as('alice'), 'content-type': 'application/json' }, body: JSON.stringify({ download: true }) })
+  assert.equal(quoted.status, 200)
+  assert.equal(new URL(JSON.parse(quoted.body).url).searchParams.get('response-content-disposition'), 'attachment; filename="a_b.pdf"; filename*=UTF-8\'\'a_b.pdf')
+})
+
+test('a saved name derived from a stored name is always a valid download name', () => {
+  assert.equal(savedName('alice/reports/q4 report.pdf'), 'q4 report.pdf')
+  assert.equal(savedName('alice/a"b\\c.pdf'), 'a_b_c.pdf')
+  const long = savedName('x/' + 'é'.repeat(600))
+  assert.ok(Buffer.byteLength(long) <= 255 && long === 'é'.repeat(127), 'cut by whole characters')
+  assert.equal(savedName('x/..'), 'download')
+  assert.equal(contentDisposition('a"b\\c.pdf'), 'attachment; filename="a_b_c.pdf"; filename*=UTF-8\'\'a%22b%5Cc.pdf')
+})
+
+test('presign signs extra query parameters', () => {
+  const credentials = { region: 'us-east-1', accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', now: new Date('2013-05-24T00:00:00Z') }
+  const url = new URL('https://examplebucket.s3.amazonaws.com/test.txt')
+  const plain = presign({ method: 'GET', url, expires: 86400, ...credentials })
+  const named = presign({ method: 'GET', url, expires: 86400, extra: { 'response-content-disposition': 'attachment; filename="a b.txt"' }, ...credentials })
+  assert.match(named, /&X-Amz-SignedHeaders=host&response-content-disposition=attachment%3B%20filename%3D%22a%20b\.txt%22&X-Amz-Signature=[a-f0-9]{64}$/)
+  assert.notEqual(new URL(named).searchParams.get('X-Amz-Signature'), new URL(plain).searchParams.get('X-Amz-Signature'))
 })
 
 test('removal checks the caller and commits metadata before deleting bytes', async t => {

@@ -67,10 +67,11 @@ SELECT at,
 -- name: CountFailedCronInvocations :one
 -- A failed_invocations rule narrowed to one cron (ADR-045 amendment 1):
 -- that cron's failed and dead-lettered invocations in production, or in the
--- rule's stage when environment_id is set.
+-- rule's stage when environment_id is set. A replay of a cron run keeps
+-- its cron_id and counts (ADR-20261026201726 amendment 2026-12-10).
 SELECT count(*)::bigint FROM invocations
  WHERE account_id = sqlc.arg(account_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
-   AND cron_id = sqlc.arg(cron_id)::uuid AND source = 'cron'
+   AND cron_id = sqlc.arg(cron_id)::uuid AND source IN ('cron', 'replay')
    AND state IN ('failed', 'dead_letter')
    AND environment_id IS NOT DISTINCT FROM sqlc.narg(environment_id)::uuid
    AND coalesce(completed_at, created_at) >= sqlc.arg(since)::timestamptz;
@@ -125,3 +126,19 @@ SELECT
       AND s.data->>'deployment_id' = sqlc.arg(deployment_id)::text
       AND s.at >= sqlc.arg(window_start)::timestamptz
       AND s.at <= sqlc.arg(window_end)::timestamptz)::bigint AS successes;
+
+-- name: ListAppCronLastSuccesses :many
+-- The cron_missed_runs alert metric (ADR-045 amendment 2): each cron of the
+-- app with the scheduled time of its newest successful run, HTTP
+-- (invocations) or command (app_tasks). Each lookup walks the cron's own
+-- runs newest first through invocations_cron_idx / app_tasks_cron_runs_idx
+-- and stops at the first success.
+SELECT c.id::text AS cron_id,
+       (SELECT coalesce(i.due_at, i.created_at) FROM invocations i
+         WHERE i.cron_id = c.id AND i.source = 'cron' AND i.state = 'completed'
+         ORDER BY i.created_at DESC LIMIT 1)::timestamptz AS http_success_at,
+       (SELECT coalesce(t.scheduled_for, t.created_at) FROM app_tasks t
+         WHERE t.cron_id = c.id AND t.status = 'succeeded'
+         ORDER BY t.created_at DESC LIMIT 1)::timestamptz AS task_success_at
+  FROM crons c
+ WHERE c.app_id = sqlc.arg(app_id)::uuid;

@@ -35,6 +35,25 @@ func TestCmdStoredWorkflowsInitCreatesLocalStarter(t *testing.T) {
 	}
 }
 
+// ADR-20261207230000: the plain listing names each starter's trigger, so the
+// platform-event starters are discoverable.
+func TestCmdStoredWorkflowsInitListShowsTriggers(t *testing.T) {
+	main.ResetJSONOut(t)
+	output := main.CaptureStoredWorkflowStdout(t)
+	if code := main.CmdStoredWorkflowsInit([]string{"--list"}); code != 0 {
+		t.Fatalf("list exit=%d", code)
+	}
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 10 {
+		t.Fatalf("list lines: %q", lines)
+	}
+	for _, want := range []string{"alert-incident-io", "event gregale.alerts/alert.*", "scheduled-report", "schedule 0 9 * * 1-5"} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("list missing %q:\n%s", want, output.String())
+		}
+	}
+}
+
 func TestCmdStoredWorkflowsInitJSONAndDiscovery(t *testing.T) {
 	main.ResetJSONOut(t)
 	(*main.JsonOutput) = true
@@ -44,9 +63,20 @@ func TestCmdStoredWorkflowsInitJSONAndDiscovery(t *testing.T) {
 	}
 	var list struct {
 		Templates []string `json:"templates"`
+		Starters  []struct {
+			Name    string `json:"name"`
+			Trigger string `json:"trigger"`
+		} `json:"starters"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &list); err != nil || len(list.Templates) != 4 {
+	if err := json.Unmarshal(output.Bytes(), &list); err != nil || len(list.Templates) != 10 || len(list.Starters) != 10 {
 		t.Fatalf("list=%s err=%v", output.String(), err)
+	}
+	triggers := map[string]string{}
+	for _, starter := range list.Starters {
+		triggers[starter.Name] = starter.Trigger
+	}
+	if triggers["deploy-failed-slack"] != "event gregale.deployments/deployment.failed" || triggers["contact-sync"] != "manual" {
+		t.Fatalf("starter triggers: %v", triggers)
 	}
 	output.Reset()
 	dir := filepath.Join(t.TempDir(), "approval")

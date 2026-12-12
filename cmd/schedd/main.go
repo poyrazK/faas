@@ -43,6 +43,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/events"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/heartbeatretention"
+	"github.com/onebox-faas/faas/pkg/hostidentity"
 	mirrorRollup "github.com/onebox-faas/faas/pkg/mirror"
 	"github.com/onebox-faas/faas/pkg/objectgc"
 	"github.com/onebox-faas/faas/pkg/platformflags"
@@ -92,7 +93,7 @@ func loadHostAgeIdentities(path string) ([]*age.X25519Identity, error) {
 // scheddServerVerifier permits the registered compute-node identities and the
 // role-specific service leaves that legitimately call schedd. The
 // compute_nodes registry intentionally contains host identities, while the
-// gatewayd, meterd, and vmmd schedd-client leaves carry stable role CNs.
+// gatewayd, meterd, vmmd and agentd schedd-client leaves carry stable role CNs.
 // Applying the registry verifier alone rejects those clients after the
 // standard CA, SAN, and EKU checks have already succeeded.
 func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
@@ -101,6 +102,7 @@ func scheddServerVerifier(nodeVerifier wire.NodeVerifier) wire.NodeVerifier {
 	}
 	serviceVerifier := wire.NewInmemNodeVerifier()
 	serviceVerifier.Set([]string{
+		"agentd.faas", // ADR-20261027090013: agent runs and sandbox sessions (pkg/pki FeatureAgentd)
 		"gatewayd.faas",
 		"meterd.faas",
 		"pgproxyd.faas", // ADR-1027: wakes databases, records activity
@@ -798,9 +800,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		vmmRouter.WithSecretGrantor(grantor)
 		go grantor.Run(ctx)
 	}
-	// Workloads reach this installation's API through GREGALE_API_URL; unset
-	// leaves the SDK default, https://api.gregale.dev.
-	engine.WithPublicAPIURL(os.Getenv("FAAS_PUBLIC_API_URL"))
+	// Workloads reach this installation's API through GREGALE_API_URL:
+	// FAAS_PUBLIC_API_URL, else api.<platform domain> (ADR-20261026100000).
+	engine.WithPublicAPIURL(hostidentity.PublicAPIURL(os.Getenv("FAAS_PUBLIC_API_URL"), os.Getenv))
 	engine.WithWorkloadS3(os.Getenv("FAAS_PUBLIC_S3_ENDPOINT"), os.Getenv("FAAS_PUBLIC_S3_REGION"))
 	if leaseGuard != nil {
 		engine.WithTakeoverGuard(leaseGuard)
@@ -863,8 +865,24 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// ADR-20261109172421: memory is the only capacity limit; count what the
 	// vCPU and CPU budgets would have refused.
 	engine.WithCPUAdmissionMetrics(ops.Registry())
-	runtimeKeys, runtimeApply := runtimeconfig.WithPlatformFlags(append(append([]string{runtimeconfig.KeyDataPlacement, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyDevPrimeServes}, runtimeconfig.RequestConcurrencyKeys...), snapshotRefreshKeys...),
+	// ADR-20261107122928 amendment 6: the idle ladder's schedd switches start
+	// from the unit's env and follow runtime config from then on.
+	ladderSwitches := idleLadderSwitches{
+		idleOut:       runtimeconfig.NewBoolFlag(cfg.IdleLadderIdleOut),
+		cronWake:      runtimeconfig.NewBoolFlag(cfg.CronPrewake),
+		inboundOnly:   runtimeconfig.NewBoolFlag(cfg.IdleInboundFlowsOnly),
+		quietPause:    engine,
+		idleOutWired:  cfg.QuietPauseLedger,
+		cronWakeWired: prewarmEnabled(os.Getenv("FAAS_PREWARM_ENABLED")),
+	}
+	runtimeKeys, runtimeApply := runtimeconfig.WithPlatformFlags(append(append(append([]string{runtimeconfig.KeyDataPlacement, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyDevPrimeServes}, runtimeconfig.RequestConcurrencyKeys...), snapshotRefreshKeys...), idleLadderConfigKeys...),
 		func(ctx context.Context, key string, value json.RawMessage, _ int64) error {
+			if handled, err := applyIdleLadderConfig(ladderSwitches, key, value); handled {
+				if err == nil {
+					log.Info("schedd: applied idle ladder setting (ADR-20261107122928)", "key", key, "value", string(value))
+				}
+				return err
+			}
 			if handled, err := requestConcurrency.Apply(key, value); handled {
 				if err == nil {
 					log.Info("schedd: applied request limit setting (ADR-20261101215228)", "key", key, "value", string(value))
@@ -1965,6 +1983,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"max_overcommit_percent", api.MeasuredAdmissionMaxOvercommitPercent)
 		if ownerNodeID != "" {
 			engine.EnableNodeMemoryReports(reader.MemoryReport)
+			// ADR-20261205174347 §4 amendment 1: with sandbox measured
+			// charge, peers admitting sessions here need each VM's charge.
+			if strings.TrimSpace(os.Getenv("FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE")) == "1" {
+				engine.EnableNodeVMChargeReports(reader.VMCharge)
+			}
 			go func() {
 				if err := engine.RunNodeMemoryReports(ctx); err != nil && !errors.Is(err, context.Canceled) {
 					log.Warn("node memory reports exited", "err", err)
@@ -1982,6 +2005,24 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("agent measured charge enabled (ADR-20261027090015)",
 				"charge_floor_mb", api.AgentChargeFloorMB, "reservation_floor_mb", api.AgentReservationFloorMB)
 		}
+		// ADR-20261205174347 §4: sandbox sessions are charged their guest
+		// memory, without the host page cache memory.current counts. vmmd
+		// streams to its own scheduler only, so a peer node's charges come
+		// from the report its scheduler publishes (amendment 1). Without a
+		// fresh one the local reading has none of the node's VMs, and its
+		// sessions are charged ram_mb + 8 once their start grace ends.
+		if strings.TrimSpace(os.Getenv("FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE")) == "1" {
+			engine.Ledger().EnableSandboxMeasuredCharge(func(nodeID string) (map[string]float64, time.Time, bool) {
+				now := time.Now()
+				if mb, asOf, ok := engine.PeerVMCharge(nodeID, now); ok {
+					return mb, asOf, true
+				}
+				return reader.VMCharge(nodeID, now)
+			})
+			log.Info("sandbox measured charge enabled (ADR-20261205174347)",
+				"charge_floor_mb", api.SandboxChargeFloorMB, "start_charge_mb", api.SandboxStartChargeMB,
+				"reservation_floor_mb", api.SandboxReservationFloorMB, "thaw_headroom_pct", api.SandboxThawHeadroomPercent)
+		}
 	}
 	if cfg.QuietPauseLedger {
 		ledger := instancestats.NewPauseLedger(store,
@@ -1991,16 +2032,20 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Info("quiet pause ledger enabled (ADR-20261023171905)",
 			"flush_seconds", api.QuietPauseLedgerFlushSeconds)
 	}
-	switch {
-	case cfg.IdleLadderIdleOut && !cfg.QuietPauseLedger:
-		log.Warn("idle_ladder_idle_out ignored: it needs quiet_pause_ledger (ADR-20261107122928)")
-	case cfg.IdleLadderIdleOut:
+	if !ladderSwitches.idleOutWired {
+		if ladderSwitches.idleOut.Load() {
+			log.Warn("idle_ladder_idle_out ignored: it needs quiet_pause_ledger (ADR-20261107122928)")
+		}
+	} else {
 		// The reaper holds an account's paused instances only where meterd
-		// leaves their paused seconds unbilled: the same flag decision.
+		// leaves their paused seconds unbilled: the same flag decision. The
+		// switch itself is hot (runtime config idle_ladder_idle_out_enabled,
+		// amendment 6).
 		engine.WithIdleLadderIdleOut(func(subject platformflags.Subject) bool {
-			return capabilityFlags.Enabled(platformflags.QuietPauseUnbilled, subject)
+			return ladderSwitches.idleOut.Load() && capabilityFlags.Enabled(platformflags.QuietPauseUnbilled, subject)
 		})
-		log.Info("idle ladder idle-out enabled (ADR-20261107122928)",
+		log.Info("idle ladder idle-out wired (ADR-20261107122928)",
+			"enabled", ladderSwitches.idleOut.Load(),
 			"snapshot_after_seconds", api.IdleLadderSnapshotAfterSeconds)
 	}
 	if cfg.ReadinessProbeAppHost {
@@ -2137,6 +2182,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("sandbox sessions enabled")
 			// ADR-20261027090013 §12: a deleted template's warm snapshots go.
 			go agentRunner.RunSandboxTemplateSnapshotSweep(ctx)
+			// ADR-20261128180407 amendment 2 §5: the operator's warm shapes.
+			go agentRunner.RunSandboxPrewarm(ctx)
 		}
 	}
 	// An empty NodeName is the single-box, Unix-socket posture. Passing a
@@ -2205,7 +2252,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// seals their credentials to it and the fleet key, and merges an update
 	// without opening the stored config.
 	deliveryReaders := domainReaders(deliveryIdentities, hostAgeIdentities)
-	if err := startCommitRelay(ctx, store, deliveryReaders, log, ops.Registry()); err != nil {
+	if err := startCommitRelay(ctx, store, deliveryReaders, log, ops.Registry(), capabilities.Enabled); err != nil {
 		return err
 	}
 	// ADR-098: app-delete handler. Built here (not via the
@@ -2263,6 +2310,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithTriggerRecordRateLimiter(sched.NewTriggerRecordRateLimiter()).
 		WithJobsDispatched(jobsDispatched).
 		WithFlowCounter(sched.NewNodeAwareFlowCounter(engine.NodeTelemetryCache(), flowcount.NewReader(wire.ExecRunner{}))).
+		// ADR-20261107122928 amendment 10: hot, follows runtime config.
+		WithInboundFlowsOnly(ladderSwitches.inboundOnly.Load).
 		WithWatchdog(sched.NewWatchdog(store, engine, log)).
 		// §17 / issue #2415 retention sweep — DELETEs STOPPED/FAILED rows
 		// from terminal_at and obsolete PARKED history from parked_at after
@@ -2532,16 +2581,20 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else {
 		log.Info("scheduled prewarm reconciler disabled — set FAAS_PREWARM_ENABLED=1 to enable")
 	}
-	switch {
-	case cfg.CronPrewake && !prewarmEnabled(os.Getenv("FAAS_PREWARM_ENABLED")):
-		log.Warn("cron_prewake ignored: it needs the prewarm drain (FAAS_PREWARM_ENABLED=1) (ADR-20261107122928)")
-	case cfg.CronPrewake:
+	if !ladderSwitches.cronWakeWired {
+		if ladderSwitches.cronWake.Load() {
+			log.Warn("cron_prewake ignored: it needs the prewarm drain (FAAS_PREWARM_ENABLED=1) (ADR-20261107122928)")
+		}
+	} else {
 		// Pre-woken seconds are unbilled only for the accounts meterd's quiet
-		// pause release decides: the same flag decision as the idle-out.
+		// pause release decides: the same flag decision as the idle-out. The
+		// switch itself is hot (runtime config cron_prewake_enabled,
+		// amendment 6).
 		loop.WithCronPrewake(func(subject platformflags.Subject) bool {
 			return capabilityFlags.Enabled(platformflags.QuietPauseUnbilled, subject)
-		}, ops.Registry())
-		log.Info("cron pre-wake enabled (ADR-20261107122928)",
+		}, ops.Registry()).WithCronPrewakeSwitch(ladderSwitches.cronWake.Load)
+		log.Info("cron pre-wake wired (ADR-20261107122928)",
+			"enabled", ladderSwitches.cronWake.Load(),
 			"lead_seconds", api.CronPrewakeLeadSeconds, "hold_seconds", api.CronPrewakeHoldSeconds)
 	}
 	// Issue #171: wire the recent-load mirror off the same scraper and the

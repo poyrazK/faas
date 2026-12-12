@@ -14,17 +14,25 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
+	"github.com/onebox-faas/faas/pkg/datamove"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
+	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
+	"github.com/onebox-faas/faas/pkg/rediscli"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 )
 
 // Package-level types
@@ -38,6 +46,8 @@ type AppNetworkServiceDiscovery = appNetworkServiceDiscovery
 type AppNetworkSnapshot = appNetworkSnapshot
 type AppNetworkStaticEgress = appNetworkStaticEgress
 type AppNetworkUpstreams = appNetworkUpstreams
+type AppNetworkBlockedEgress = appNetworkBlockedEgress
+type AppNetworkCheck = appNetworkCheck
 type AuthCreateOptions = authCreateOptions
 type AuthKeyRow = authKeyRow
 type AuthPublicSettings = authPublicSettings
@@ -381,6 +391,12 @@ type ZeroConfigStubServer = zeroConfigStubServer
 // Package-level consts
 const AuthBanForever = authBanForever
 const AuthEventsKeyName = authEventsKeyName
+
+var (
+	AuthCustomersSummary   = authCustomersSummary
+	ApplyEdgeRuleCustomers = applyEdgeRuleCustomers
+)
+
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix
@@ -519,6 +535,8 @@ const UploadSessionOffsetConflictCode = uploadSessionOffsetConflictCode
 
 // Package-level vars
 var TerminalSafe = terminalSafe
+var AppCopyFallbackDest = appCopyFallbackDest
+var PostgresDisplayState = postgresDisplayState
 var ParsePostgresSuspendTimeout = parsePostgresSuspendTimeout
 var RenderPostgresSuspendTimeout = renderPostgresSuspendTimeout
 var RenderPostgresActivity = renderPostgresActivity
@@ -530,12 +548,22 @@ var AuthAdminKeyID = &authAdminKeyID
 var AuthAdminKeyName = &authAdminKeyName
 var AuthEmailTypes = &authEmailTypes
 var AuthKeyChangePoll = &authKeyChangePoll
+var AuthKeyLearnWait = &authKeyLearnWait
 var AuthRestartRetryPause = &authRestartRetryPause
 var AuthRestartRetryWindow = &authRestartRetryWindow
 var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+var SandboxCheckpointPoll = &sandboxCheckpointPoll
+var SandboxVolumePoll = &sandboxVolumePoll
+
+// SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
+func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
+	f := &sandboxForward{client: api.NewClient(apiURL, token), id: id, port: port}
+	return f.serve(ctx, ln)
+}
+
 var CampaignTrendTemplate = &campaignTrendTemplate
 var CliCommands = &cliCommands
 var CorsDefaultMethods = &corsDefaultMethods
@@ -554,6 +582,10 @@ var ErrRollbackDeclined = &errRollbackDeclined
 var FakeStripeLiveKey = &fakeStripeLiveKey
 var GithubActionDefaultSHA = &githubActionDefaultSHA
 var JsonOutput = &jsonOutput
+
+// CmdSandboxJobs is the `gregale sandbox job` dispatcher (JSON parity test).
+var CmdSandboxJobs = cmdSandboxJobs
+var SecretImportRunner = &secretImportRunner
 var LoopbackBindRegex = &loopbackBindRegex
 var McpNativeCheckWorkers = &mcpNativeCheckWorkers
 var NonInteractive = &nonInteractive
@@ -564,8 +596,16 @@ var GitPipeWaitDelay = &gitPipeWaitDelay
 var WithProjectWaitProgress = withProjectWaitProgress
 var ProjectBuildStepInterval = &projectBuildStepInterval
 var WaitForProjectApplyTimeouts = waitForProjectApplyTimeouts
+var CrashExcerptLines = crashExcerptLines
 var OsStdin = &osStdin
 var OsStdout = &osStdout
+
+// BeginTestDeployCapture starts a test workload's deploy capture and returns
+// its finish function.
+func BeginTestDeployCapture(out io.Writer, name string) func(ok bool) {
+	return beginTestDeployCapture(out, name).finish
+}
+
 var ProfileOverride = &profileOverride
 var ProjectEnvironmentClonePollInterval = &projectEnvironmentClonePollInterval
 var ProjectEnvironmentPromotionPollInterval = &projectEnvironmentPromotionPollInterval
@@ -618,6 +658,13 @@ var ApplyTestSweepBaseline = applyTestSweepBaseline
 var ApprovalPolicyRequest = approvalPolicyRequest
 var AssertOneProblem = assertOneProblem
 var AssessTestPreflight = assessTestPreflight
+var TestSessionLease = testSessionLease
+var RegisterScenarioTestRun = registerScenarioTestRun
+var ScenarioTestsOptInHint = scenarioTestsOptInHint
+var TestManifestYAMLError = testManifestYAMLError
+var ChaosManifestError = chaosManifestError
+var AbsoluteTestOutputPaths = absoluteTestOutputPaths
+var ValidateScenarioChaosSpec = validateScenarioChaosSpec
 var AttachDataAPIConnectionBudget = attachDataAPIConnectionBudget
 var AttachPreviewRoutePolicyDrift = attachPreviewRoutePolicyDrift
 var AttachPreviewRouteRequirements = attachPreviewRouteRequirements
@@ -652,6 +699,7 @@ var BridgeLocalProxy = bridgeLocalProxy
 var BridgeLoopbackOnly = bridgeLoopbackOnly
 var BucketUploadCheckpointPath = bucketUploadCheckpointPath
 var BuildAppNetworkDoctorReport = buildAppNetworkDoctorReport
+var RenderAppBlockedEgress = renderAppBlockedEgress
 var BuildAppScalePlanChanges = buildAppScalePlanChanges
 
 // AppScalePlanWarnings returns the checks `app scale --plan` prints.
@@ -693,6 +741,8 @@ var CapturePreviewRun = capturePreviewRun
 var CaptureStderr = captureStderr
 var CaptureStderrSwap = captureStderrSwap
 var CaptureStdout = captureStdout
+
+var PrintCapturePage = printCapturePage
 var CaptureStdoutSwap = captureStdoutSwap
 var CaptureSuiteTestOutput = captureSuiteTestOutput
 var CheckCapacityForCreate = checkCapacityForCreate
@@ -734,6 +784,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
 var CmdAccount = cmdAccount
@@ -853,6 +904,7 @@ var CmdDashboard = cmdDashboard
 var CmdDashboards = cmdDashboards
 var CmdIncidents = cmdIncidents
 var CmdDataAPI = cmdDataAPI
+var DefaultDataAPIAuthApp = defaultDataAPIAuthApp
 var CmdDataAPIConfigure = cmdDataAPIConfigure
 var CmdDataAPICreate = cmdDataAPICreate
 var CmdDataAPIDev = cmdDataAPIDev
@@ -1342,7 +1394,7 @@ var EnableDataAPILive = enableDataAPILive
 var EncodeCustomerOperationRecoveryReceipt = encodeCustomerOperationRecoveryReceipt
 var EndpointRecoveryReport = endpointRecoveryReport
 var EndpointRecoverySpec = endpointRecoverySpec
-var EnsurePostgresEgress = ensurePostgresEgress
+var AnnouncePostgresEgress = announcePostgresEgress
 var EnsureSourceRefApp = ensureSourceRefApp
 var DeployPreviewSource = deployPreviewSource
 var ErrAuth = errAuth
@@ -1387,7 +1439,7 @@ var FilterAppSecretListByAge = filterAppSecretListByAge
 var FilterAppSecretListByClass = filterAppSecretListByClass
 var FinalizeLogin = finalizeLogin
 var FinancialMoney = financialMoney
-var FindAddPostgresDatabase = findAddPostgresDatabase
+var FindAddPostgresDatabase = postgressetup.FindDatabase
 var FindLatestFailedDeployment = findLatestFailedDeployment
 var FindPreviewReportRoute = findPreviewReportRoute
 var FindProjectContext = findProjectContext
@@ -1426,7 +1478,12 @@ var GeneratedTestCIRunCommand = generatedTestCIRunCommand
 var GeneratedTestCIVMConfigCommand = generatedTestCIVMConfigCommand
 var GeneratedTestCIVMRunCommand = generatedTestCIVMRunCommand
 var GitArchiveHEAD = gitArchiveHEAD
-var GithubSetupCheckWaitFor = githubSetupCheckWaitFor
+
+func GithubSetupCheckWaitFor(root, generated, waitFor string, branches []string) error {
+	_, err := resolveGithubSetupCIWorkflow(root, generated, waitFor, branches)
+	return err
+}
+
 var GithubTarballURL = githubTarballURL
 var GroupDigits = groupDigits
 var HostingLocalConfig = hostingLocalConfig
@@ -1450,6 +1507,7 @@ var StartupCrashCauseHint = startupCrashCauseHint
 var WaitAppReadiness = waitAppReadiness
 var PrintSecretDeliveryOverview = printSecretDeliveryOverview
 var SecretDeliveryRowLabel = secretDeliveryRowLabel
+var SecretClassDeliveryStatus = secretClassDeliveryStatus
 var InspectRuntime = inspectRuntime
 var InspectResources = inspectResources
 var InspectUnavailable = inspectUnavailable
@@ -1837,7 +1895,11 @@ var RenderEnvDiffCell = renderEnvDiffCell
 var RenderEnvDiffTable = renderEnvDiffTable
 var RenderFireNowStatus = renderFireNowStatus
 var RenderFishCommand = renderFishCommand
-var RenderGithubSetupWorkflow = renderGithubSetupWorkflow
+
+func RenderGithubSetupWorkflow(app, repo, branch, rollout string, branches map[string]string, pin string, versionComment bool, waitFor string) string {
+	return renderGithubSetupWorkflow(app, repo, branch, rollout, branches, pin, versionComment, waitFor, githubSetupPreviewVerification{})
+}
+
 var RenderGithubSnippet = renderGithubSnippet
 var RenderHTTPLogQueryPageWarnings = renderHTTPLogQueryPageWarnings
 var RenderInspectErrorsHuman = renderInspectErrorsHuman
@@ -2015,6 +2077,10 @@ var ScaffoldTestHTTPRequests = scaffoldTestHTTPRequests
 var ScanEnvRefs = scanEnvRefs
 var ScanSource = scanSource
 var ScenarioInternalServiceURLs = scenarioInternalServiceURLs
+
+type TestInvocationEvidence = testInvocationEvidence
+
+var CompletedTestInvocation = completedTestInvocation
 var ScheduledReleaseLines = scheduledReleaseLines
 var SecondsOrDurationFlag = secondsOrDurationFlag
 var SecretAckProgress = secretAckProgress
@@ -2022,6 +2088,10 @@ var SecretAckProgressWithRestart = secretAckProgressWithRestart
 var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
+var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay
@@ -2112,7 +2182,7 @@ var UpstreamsNotOffered = upstreamsNotOffered
 var ValidAppWebhookEvent = validAppWebhookEvent
 var ValidBindingPolicyServiceTargets = validBindingPolicyServiceTargets
 var ValidBucketLifecycleArgs = validBucketLifecycleArgs
-var ValidDataAPIConnectionBudget = validDataAPIConnectionBudget
+var ValidDataAPIConnectionBudget = api.ValidManagedPostgresConnectionBudget
 var ValidDeploymentRef = validDeploymentRef
 var ValidDeveloperID = validDeveloperID
 var ValidGithubSetupBranch = validGithubSetupBranch
@@ -2153,6 +2223,7 @@ var ValidateProductCustomerActivity = validateProductCustomerActivity
 var ValidateProductOnboardingPreview = validateProductOnboardingPreview
 var ValidateProjectEnvironmentFlag = validateProjectEnvironmentFlag
 var ValidateProjectManifestConfig = validateProjectManifestConfig
+var ProjectManifestDatabaseWarnings = projectManifestDatabaseWarnings
 var ValidateQueueRetryPolicy = validateQueueRetryPolicy
 var ValidateRepoDeployFlags = validateRepoDeployFlags
 var ValidateRollbackFlags = validateRollbackFlags
@@ -2247,6 +2318,7 @@ var WriteGitOpsPlanMarkdown = writeGitOpsPlanMarkdown
 var WriteJSON = writeJSON
 var WriteJSONProblem = writeJSONProblem
 var WriteJSONTest = writeJSONTest
+var AuthLegacyDigestError = authLegacyDigestError
 var WriteJSONTestStatus = writeJSONTestStatus
 var WriteLegacyToken = writeLegacyToken
 var WriteMCPAdmissionExplanation = writeMCPAdmissionExplanation
@@ -2691,6 +2763,12 @@ func DockerConfigRegistryAuth(ctx context.Context, configPath, image string, hel
 	return dockerConfigRegistryAuth(ctx, configPath, image, helper)
 }
 
+// ADR-20261205140000: a Compose project's registry credentials from a
+// Docker config.
+func ProjectRegistryCredentials(ctx context.Context, sourceDir, configPath string) ([]api.PutAppRegistryCredentialRequest, error) {
+	return projectRegistryCredentials(ctx, sourceDir, nil, configPath, nil)
+}
+
 var RenderRouteMonitorReport = renderRouteMonitorReport
 
 var PreviewCompanionsFromManifest = previewCompanionsFromManifest
@@ -3059,6 +3137,11 @@ var (
 	RenderRouteSplit = renderRouteSplit
 )
 
+// WaitForTestWorkloadPostgres exposes waitForTestWorkloadPostgres.
+func WaitForTestWorkloadPostgres(ctx context.Context, client *api.Client, project, runID string, session api.DevSessionResponse, timeout, poll time.Duration) (api.DevSessionResponse, error) {
+	return waitForTestWorkloadPostgres(ctx, client, project, runID, session, timeout, poll)
+}
+
 // WaitForDevPostgres exposes waitForDevPostgres.
 func WaitForDevPostgres(ctx context.Context, session api.DevSessionResponse, timeout, poll time.Duration, get func(context.Context) (api.DevSessionResponse, error), waiting func(string)) (api.DevSessionResponse, error) {
 	return waitForDevPostgres(ctx, session, timeout, poll, get, waiting)
@@ -3082,6 +3165,15 @@ func RealtimePreviewInView(tier bool, hidden ...string) bool {
 	return realtimePreviewInView(accountCapabilityView(hidden))
 }
 
+// ApplicationAuthInView is applicationAuthInView for the tier defaults (tier)
+// or for an account view that hides hidden.
+func ApplicationAuthInView(tier bool, hidden ...string) bool {
+	if tier {
+		return applicationAuthInView(capabilityView{tier: true})
+	}
+	return applicationAuthInView(accountCapabilityView(hidden))
+}
+
 // MonetizationInView is monetizationInView for the tier defaults (tier) or
 // for an account view that hides hidden.
 func MonetizationInView(tier bool, hidden ...string) bool {
@@ -3091,12 +3183,21 @@ func MonetizationInView(tier bool, hidden ...string) bool {
 	return monetizationInView(accountCapabilityView(hidden))
 }
 
+// MCPGatewayInView is mcpGatewayInView for tier defaults or an account view
+// hiding hidden.
+func MCPGatewayInView(tier bool, hidden ...string) bool {
+	if tier {
+		return mcpGatewayInView(capabilityView{tier: true})
+	}
+	return mcpGatewayInView(accountCapabilityView(hidden))
+}
+
 // VerbsDiscoveredBy lists the verbs of command that discovery shows to an
 // account whose view hides hidden.
 func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, c := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if c.Name == command {
 			for _, sub := range c.Subcommands {
 				names = append(names, sub.Name)
@@ -3111,7 +3212,7 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
 	view := accountCapabilityView(hidden)
 	var names []string
-	for _, command := range view.discoverableCommands(visibleCliCommandsWith(realtimePreviewInView(view), monetizationInView(view))) {
+	for _, command := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
 		if command.Name == "realtime" {
 			for _, sub := range command.Subcommands {
 				names = append(names, sub.Name)
@@ -3330,23 +3431,367 @@ var RetainedLineMatches = retainedLineMatches
 
 var CmdAppTasks = cmdAppTasks
 
+// RedisCreatePoll is waitRedisCacheReady's poll interval, shortened by tests.
+var RedisCreatePoll = &redisCreatePoll
+
 // gregale auth init (ADR-1190 amendment "Quickstart").
 type AuthProject = authProject
 type AuthFile = authFile
 type AuthInitResult = authInitResult
 
 var (
-	DetectAuthProject     = detectAuthProject
-	AuthProjectFiles      = authProjectFiles
-	AddPackageDependency  = addPackageDependency
-	AuthDatabaseCost      = authDatabaseCost
-	WireAuthProject       = wireAuthProject
-	DefaultAuthAppName    = defaultAuthAppName
-	AuthAllowsRedirectURL = func(siteURL string, redirects []string, target string) bool {
+	DetectAuthProject      = detectAuthProject
+	AuthProjectFiles       = authProjectFiles
+	AddPackageDependency   = addPackageDependency
+	AuthDatabaseCost       = authDatabaseCost
+	AuthAppRoom            = authAppRoom
+	AuthNeedsEmailProvider = authNeedsEmailProvider
+	AuthEmailStep          = authEmailStep
+	AuthIssuerMoved        = authIssuerMoved
+	AuthSigningIssuer      = authSigningIssuer
+	WireAuthProject        = wireAuthProject
+	AuthNextSteps          = authNextSteps
+	DefaultAuthAppName     = defaultAuthAppName
+	AuthAllowsRedirectURL  = func(siteURL string, redirects []string, target string) bool {
 		return authAllowsRedirect(authPublicSettings{SiteURL: siteURL, RedirectURLs: redirects}, target)
 	}
 	AuthPathTaken         = authPathTaken
 	OverrideAuthProjectBy = func(project authProject, typescript, src bool, nextMajor int, fastapi, esm bool) authProject {
 		return overrideAuthProject(project, authInitOptions{typescript: typescript, src: src, nextMajor: nextMajor, fastapi: fastapi, esm: esm})
 	}
+)
+
+// Data API search status (ADR-20261129170000).
+type DataAPISearchStatusReceipt = dataAPISearchStatusReceipt
+
+func DataAPISearchStatus(ctx context.Context, client *api.Client, slug string) (DataAPISearchStatusReceipt, error) {
+	return dataAPISearchStatus(ctx, client, slug)
+}
+
+func DataAPISearchStatusText(r DataAPISearchStatusReceipt) string { return dataAPISearchStatusText(r) }
+
+// Data API search drain (ADR-20261129170000 amendment 1).
+type DataAPISearchDrainReceipt = dataAPISearchDrainReceipt
+
+func SetDataAPISearchDrain(ctx context.Context, client *api.Client, slug, every string) (DataAPISearchDrainReceipt, error) {
+	schedule, err := dataAPISearchDrainSchedule(every)
+	if err != nil {
+		return DataAPISearchDrainReceipt{}, err
+	}
+	return setDataAPISearchDrain(ctx, client, slug, schedule, every)
+}
+
+func DataAPISearchDrainText(r DataAPISearchDrainReceipt) string { return dataAPISearchDrainText(r) }
+
+type DataAPIHookActionsReceipt = dataAPIHookActionsReceipt
+
+var (
+	DataAPIHooksOn         = dataAPIHooksOn
+	DataAPIHooksOff        = dataAPIHooksOff
+	DataAPIHookActionsText = dataAPIHookActionsText
+)
+
+type DataAPIHookAction = dataAPIHookAction
+
+var (
+	DataAPIHookWhen       = dataAPIHookWhen
+	DataAPIHooksTest      = dataAPIHooksTest
+	DataAPISearchTest     = dataAPISearchTest
+	DataAPISearchTestText = dataAPISearchTestText
+	DataAPISearchCost     = dataAPISearchCost
+	DataAPISearchCostText = dataAPISearchCostText
+)
+
+// Data API scheduled jobs (ADR-20261130160000).
+type DataAPIJobSpec = dataAPIJobSpec
+
+var (
+	DataAPIJobSpecFromFlags = dataAPIJobSpecFromFlags
+	DataAPICronAdd          = dataAPICronAdd
+	DataAPICronAddText      = dataAPICronAddText
+	DataAPIJobs             = dataAPIJobs
+	DataAPICronListText     = dataAPICronListText
+	DataAPICronRun          = dataAPICronRun
+	DataAPICronRunText      = dataAPICronRunText
+	DataAPICronRuns         = dataAPICronRuns
+	DataAPICronRunsText     = dataAPICronRunsText
+	DataAPICronRemove       = dataAPICronRemove
+)
+
+// Data API row history (ADR-20261130180000).
+var (
+	DataAPIHistoryShow        = dataAPIHistoryShow
+	DataAPIHistoryText        = dataAPIHistoryText
+	DataAPIHistoryRestore     = dataAPIHistoryRestore
+	DataAPIHistoryRestoreText = dataAPIHistoryRestoreText
+	DataAPIHistoryTarget      = parseDataAPIHistoryTarget
+)
+
+// Data API signed file links (ADR-20261021101510 amendment 4).
+var (
+	DataAPIStorageLink        = dataAPIStorageLink
+	DataAPIStorageLinkOptions = dataAPIStorageLinkOptions
+)
+
+type (
+	DataAPIHistoryTargetSpec     = dataAPIHistoryTarget
+	DataAPIHistoryRestoreReceipt = dataAPIHistoryRestoreReceipt
+)
+
+// DataAPIHistoryMigration renders history add's migration from its flags.
+func DataAPIHistoryMigration(relation, exclude, keep string) (string, error) {
+	spec, err := parseDataAPIHistorySpec(relation, exclude, keep)
+	if err != nil {
+		return "", err
+	}
+	return renderDataAPIHistory(spec)
+}
+
+var EmptyBucket = emptyBucket
+var CommittedProjectName = committedProjectName
+
+// MCPListingRunChecks exposes mcpListingRunChecks (ADR-20261129075023).
+var MCPListingRunChecks = mcpListingRunChecks
+
+var DeclaredHealthPath = declaredHealthPath
+
+// MergeEdgeRuleWAFAction exposes mergeEdgeRuleWAFAction with only --waf-mode.
+func MergeEdgeRuleWAFAction(stored json.RawMessage, mode string, visited map[string]bool) (json.RawMessage, error) {
+	return mergeEdgeRuleWAFAction(stored, edgeRuleActionInputs{WAFMode: mode}, visited)
+}
+
+// gregale.yaml caches: (ADR-20261116192126 amendment 3).
+var DeployManifestRedisCaches = deployManifestRedisCaches
+var MergeManifestRedisEntry = mergeManifestRedisEntry
+var ManifestRedisDrift = manifestRedisDrift
+var ManifestRedisPlanLines = manifestRedisPlanLines
+
+// ComposeBootDatastoreURL is the URL a Compose project boot gives a consumer
+// of the datastore service of kind with its Compose env.
+func ComposeBootDatastoreURL(service, kind string, env map[string]string) string {
+	return composeBootDatastoreURL(composeBootDatastore{service: service, kind: kind, env: env})
+}
+
+// ReadDockerEnvFile reads a boot env file as a Compose project boot does.
+func ReadDockerEnvFile(path string) ([]string, error) { return readDockerEnvFile(path) }
+
+// DevComposeApplies reports whether `dev --local` runs dir as a Compose
+// project (ADR-20261202123558).
+var DevComposeApplies = devComposeApplies
+
+// RunDevCompose runs `dev --local` in the Compose project dir without the
+// developer session until ctx ends; ready is called once everything started.
+func RunDevCompose(ctx context.Context, dir string, port int, reset bool, envPath string, out, errOut io.Writer, ready func()) error {
+	return cmdDevCompose(ctx, devComposeFlags{dir: dir, port: port, offline: true, noRemote: true, reset: reset, envPath: envPath, out: out, errOut: errOut, beforeServe: ready})
+}
+
+// DevComposeBase is the name prefix of a Compose dev run's network,
+// containers and volumes.
+var DevComposeBase = devComposeBase
+
+// DevComposeSessionEnv is the env a container service of the Compose project
+// in dir (resolved config cfgJSON) gets when the developer session has
+// sessionEnv, with its Postgres URL under postgresKey.
+func DevComposeSessionEnv(dir string, cfgJSON []byte, sessionEnv map[string]string, postgresKey, service string) (map[string]string, error) {
+	r := &devComposeRun{base: devComposeBase(dir), containers: map[string]*devComposeContainer{},
+		hostPorts: map[string]int{}, servePorts: map[string]int{}, hostAddrs: map[string]string{}, images: map[string]composeBootImage{}}
+	if err := json.Unmarshal(cfgJSON, &r.cfg); err != nil {
+		return nil, err
+	}
+	var err error
+	if r.scan, err = reposcan.Scan(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	if r.composeEnv, err = reposcan.ReadComposeEnv(os.DirFS(dir)); err != nil {
+		return nil, err
+	}
+	r.plan = planComposeBoot(r.cfg, r.scan, nil, nil)
+	r.remote = &devLocalRemote{Env: sessionEnv, postgresKey: postgresKey}
+	r.splitDatastores()
+	for _, app := range r.plan.apps {
+		if strings.EqualFold(app.workload.Name, service) {
+			return r.devComposeEnv(app.workload, app.service, devComposeInContainer, nil), nil
+		}
+	}
+	return nil, fmt.Errorf("no container service %s", service)
+}
+
+// DataAPIPgvectorHint is the generated migration's pgvector hint.
+const DataAPIPgvectorHint = dataAPIPgvectorHint
+
+// CreateDataAPIBinding is createDataAPIBinding with a test-sized retry
+// budget and delay.
+func CreateDataAPIBinding(ctx context.Context, client *api.Client, database, key string, req api.CreateManagedPostgresBindingRequest, budget, delay time.Duration) (api.ManagedPostgresBinding, error) {
+	oldBudget, oldDelay := dataAPIBindingRetryBudget, dataAPIBindingRetryDelay
+	dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = budget, delay
+	defer func() { dataAPIBindingRetryBudget, dataAPIBindingRetryDelay = oldBudget, oldDelay }()
+	return createDataAPIBinding(ctx, client, database, key, req)
+}
+
+// ResolveAtomicImagePinsForTest pins the Compose image tags of an atomic
+// release with a fake registry and no credentials.
+func ResolveAtomicImagePinsForTest(ctx context.Context, root string, local map[string]bool, resolve func(ref string) (oci.ImageResolution, error)) (map[string]api.ProjectImagePin, error) {
+	return resolveAtomicImagePins(ctx, root, local, fakeAtomicImageResolver(resolve), func(context.Context, string) *oci.BasicAuth { return nil })
+}
+
+type fakeAtomicImageResolver func(ref string) (oci.ImageResolution, error)
+
+func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *oci.BasicAuth) (oci.ImageResolution, error) {
+	return f(ref)
+}
+
+// AuditStaleSecrets runs the account secret audit against client and returns
+// the stale keys (app/scope/key) and how many managed credentials it skipped.
+func AuditStaleSecrets(ctx context.Context, client *api.Client, age time.Duration, now time.Time) ([]string, int, error) {
+	report, err := collectSecretAudit(ctx, client, age, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	keys := make([]string, 0, len(report.StaleSecrets))
+	for _, f := range report.StaleSecrets {
+		keys = append(keys, f.AppSlug+"/"+f.Scope+"/"+f.Key)
+	}
+	return keys, report.ManagedSkipped, nil
+}
+
+// SplitRedisArgs is the `redis connect` prompt's line splitter.
+var SplitRedisArgs = splitRedisArgs
+
+// RunRedisPromptLines drives the `redis connect` prompt over conn with
+// lines as input, writing what a user would see to out.
+func RunRedisPromptLines(conn net.Conn, lines []string, out io.Writer) int {
+	p := &redisPrompt{conn: conn, replies: rediscli.NewReader(conn, redisPromptMaxReply), out: out}
+	return p.loop(bufioLines(strings.NewReader(strings.Join(lines, "\n"))))
+}
+
+// ParseRedisConnectArgs parses `redis connect` arguments into
+// (cache, app, environment, readOnly, proxy, clientArgs).
+func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, []string, error) {
+	p, err := parseRedisConnectArgs(args)
+	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
+}
+
+// ParseRedisTransferArgs parses `redis export` (importing false) or `redis
+// import` arguments into cache, file, output, merge, replace, yes.
+func ParseRedisTransferArgs(args []string, importing bool) (string, string, string, bool, bool, bool, error) {
+	name := "export"
+	if importing {
+		name = "import"
+	}
+	p, err := parseRedisTransferArgs(name, args, importing)
+	return p.cache, p.file, p.output, p.merge, p.replace, p.yes, err
+}
+
+// RedisImportPreflight runs `redis import`'s checks that need no login.
+func RedisImportPreflight(args []string) int {
+	p, err := parseRedisTransferArgs("import", args, true)
+	if err != nil {
+		return 1
+	}
+	return redisImportPreflight(p)
+}
+
+// RedisImportSource opens an import's dump the way the command does.
+func RedisImportSource(path string) (io.Reader, func(), error) {
+	return redisImportSource(path, osStdin, false)
+}
+
+// RedisImportStdinSource opens a dump piped on standard input; spool is set
+// for --replace.
+func RedisImportStdinSource(stdin io.Reader, spool bool) (io.Reader, func(), error) {
+	return redisImportSource("-", stdin, spool)
+}
+
+// RedisExportFailure is the export's error for a failure writing output.
+func RedisExportFailure(output string, err error) error { return redisExportFailure(output, err) }
+
+// RedisExportTarget is the export command's output target.
+func RedisExportTarget(path string) (io.Writer, func(bool) error, error) {
+	return redisExportTarget(path)
+}
+
+// Real-VM case data (scenario_case_data.go).
+type TestCaseRun = testCaseRun
+
+func HasTestCaseData(cases []testDataCase) bool { return hasTestCaseData(cases) }
+func ValidateRealVMCaseData(scenario testScenario, baselines bool) error {
+	return validateRealVMCaseData(scenario, baselines)
+}
+func WithTestEnv(env []string, set map[string]string) []string { return withTestEnv(env, set) }
+func RunTestCaseRows(receipt *testRunReceipt, env []string, cases []testDataCase, advancePhase func(string), exercise func(string, []string, map[string]any, func(string)) bool) []testCaseRun {
+	return runTestCaseRows(receipt, env, cases, advancePhase, exercise)
+}
+func ExpandTestCaseReceipts(deploy testRunReceipt, cases []testDataCase, rows []testCaseRun) []testRunReceipt {
+	return expandTestCaseReceipts(deploy, cases, rows)
+}
+func CaseRunCount(cases []testDataCase) int                  { return testCaseRunCount(cases) }
+func CaseRowsFailed(rows []testCaseRun) bool                 { return testCaseRowsFailed(rows) }
+func NewTestCommandExecutionSpec() *testCommandExecutionSpec { return &testCommandExecutionSpec{} }
+
+// DataAPIMoveStorageExit prints a storage move receipt with failures failed
+// files and returns its exit code.
+func DataAPIMoveStorageExit(failures int) int {
+	return printDataAPIMove(dataAPIMoveReceipt{Mode: "storage", App: "shop-data", Storage: &dataAPIMoveStorageReceipt{Copied: 1, Failures: failures}})
+}
+
+// SupabaseStorageURL exposes the --project check.
+func SupabaseStorageURL(project string) (string, error) { return supabaseStorageURL(project) }
+
+// DataAPIMoveTopUpExit prints a top-up receipt with unmerged tables and
+// returns its exit code.
+func DataAPIMoveTopUpExit(unmerged int) int {
+	r := dataAPIMoveReceipt{Mode: "top-up", App: "shop-data"}
+	for range unmerged {
+		r.Problems = append(r.Problems, datamove.Problem{Object: "public.events", Reason: "no key"})
+	}
+	return printDataAPIMove(r)
+}
+
+// DataAPIMoveNextFlags parses move args and returns the flags printed next
+// commands repeat.
+func DataAPIMoveNextFlags(args ...string) (again, state string) {
+	opts, _ := parseDataAPIMove(args)
+	return opts.nextFlags()
+}
+
+// ReleaseFailureOutputForTest exposes testReleaseFailureOutput.
+func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClient, slug, deploymentID string, secrets []string) string {
+	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
+}
+
+var ServeCompletedRestart = serveCompletedRestart
+
+// SandboxCredentialFlags exposes sandboxCredentialFlags (ADR-20261208174206).
+func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxCredentialFlags(groups, inline, getenv)
+}
+
+// SandboxAllCredentialFlags exposes sandboxAllCredentialFlags
+// (ADR-20261124075005 amendment 27).
+func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxAllCredentialFlags(groups, inline, typed, typedInline, getenv)
+}
+
+// SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
+func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
+}
+
+// SandboxJobSecretRefs exposes sandboxJobSecretRefs.
+func SandboxJobSecretRefs(items []string) ([]api.SandboxJobSecretRef, error) {
+	return sandboxJobSecretRefs(items)
+}
+
+// RedactCommandOutput exposes redactCommandOutput.
+func RedactCommandOutput(line string) string { return redactCommandOutput(line) }
+
+// ReleaseOutputLines exposes releaseOutputLines.
+func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
+	return releaseOutputLines(stdout, stderr, truncated)
+}
+
+var (
+	SetDataAPIScaleOut            = setDataAPIScaleOut
+	ReportDataAPIScaleOut         = reportDataAPIScaleOut
+	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
 )

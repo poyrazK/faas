@@ -32,7 +32,7 @@ func enqueueProjectImage(ctx context.Context, store Store, notif Notifier, p Enq
 	}
 	id := uuid.NewString()
 	if p.DeliveryID != "" {
-		id, _ = githubDeliveryIDs(p.DeliveryID, p.AppID)
+		id, _ = GitHubDeliveryIDs(p.DeliveryID, p.AppID)
 	}
 	input := state.Deployment{
 		ID: id, AppID: p.AppID, Kind: state.DeploymentKindImage,
@@ -46,6 +46,14 @@ func enqueueProjectImage(ctx context.Context, store Store, notif Notifier, p Enq
 		OverridePort: p.ImagePort, FullRootfsAllowAuto: p.FullRootfsAllowAuto,
 		Workflows:       append(json.RawMessage(nil), p.Workflows...),
 		InferredProfile: profile,
+	}
+	// Safe project candidates must not replace the serving artifact as each
+	// member becomes ready. The project coordinator owns the only cutover.
+	if p.TrafficPercentExplicit {
+		input.TrafficPercent = p.TrafficPercent
+		input.TrafficPercentExplicit = true
+		input.OverrideHealthcheck = p.OverrideHealthcheck
+		input.OverrideLivenessProbe = p.OverrideLivenessProbe
 	}
 	if p.ServiceRollout {
 		input.RolloutState = "rolling_out"

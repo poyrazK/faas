@@ -1,0 +1,12 @@
+{%- set fixed = [faas_public_control_addr | default('127.0.0.1:9092', true)] -%}
+{%- set compute = {} -%}
+{%- if faas_edge_on_compute_nodes | default(false) | bool -%}
+{%- for edge in groups['compute_nodes'] | default([]) -%}
+{%- set address = (hostvars[edge]['faas_gateway_target_url'] | default(''))
+  | regex_replace('^tcp://', '') | regex_replace(':[0-9]+$', ':9109') or 'missing' -%}
+{%- set _ = compute.update({edge: address}) -%}
+{%- else -%}
+{%- set _ = fixed.append('missing') -%}
+{%- endfor -%}
+{%- endif -%}
+{{ {'fixed': fixed + (faas_cache_inspection_additional_edge_targets | default([])), 'compute': compute} | to_json }}

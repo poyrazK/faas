@@ -4,21 +4,24 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // Why an alert episode ended without its rule recovering
 // (ADR-20261104142830); mirrors alert_channel_stand_downs_reason_check.
 const (
-	StandDownDisabled    = "disabled"
-	StandDownNotReleased = "not_released"
-	StandDownAppDeleted  = "app_deleted"
-	StandDownDeleted     = "deleted"
+	StandDownDisabled     = "disabled"
+	StandDownNotReleased  = "not_released"
+	StandDownAppDeleted   = "app_deleted"
+	StandDownDeleted      = "deleted"
+	StandDownRouteChanged = "route_changed"
 )
 
 // AlertChannelStandDown is a recovery notice a notification channel is owed
@@ -46,6 +49,9 @@ type AlertChannelStandDownStore interface {
 	// DueAlertChannelStandDowns lists up to maxRows notices due at now, the
 	// longest-waiting first.
 	DueAlertChannelStandDowns(ctx context.Context, now time.Time, maxRows int) ([]AlertChannelStandDown, error)
+	// LeaseAlertChannelStandDown claims the terminal send across workers.
+	LeaseAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, now, until time.Time) (bool, error)
+	FinishAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string, sentToPagerDuty bool) error
 	// RecordAlertChannelStandDownAttempt counts a failed attempt.
 	RecordAlertChannelStandDownAttempt(ctx context.Context, ruleID, channelID string, next time.Time, lastErr string) error
 	DeleteAlertChannelStandDown(ctx context.Context, ruleID, channelID string) error
@@ -96,6 +102,31 @@ func (s *PgStore) DueAlertChannelStandDowns(ctx context.Context, now time.Time, 
 		})
 	}
 	return out, nil
+}
+
+func (s *PgStore) LeaseAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, now, until time.Time) (bool, error) {
+	rule, channel, err := alertChannelRetryKeys(notice.RuleID, notice.ChannelID)
+	if err != nil {
+		return false, err
+	}
+	n, err := sqlc.New().LeaseAlertChannelStandDown(ctx, s.pool, sqlc.LeaseAlertChannelStandDownParams{
+		RuleID: rule, ChannelID: channel, QueuedAt: pgtype.Timestamptz{Time: notice.QueuedAt, Valid: true},
+		Now: pgtype.Timestamptz{Time: now.UTC(), Valid: true}, LeaseUntil: pgtype.Timestamptz{Time: until.UTC(), Valid: true},
+	})
+	return n == 1, err
+}
+
+func (s *PgStore) FinishAlertChannelStandDown(ctx context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string, sentToPagerDuty bool) error {
+	rule, channel, err := alertChannelRetryKeys(notice.RuleID, notice.ChannelID)
+	if err != nil {
+		return err
+	}
+	return sqlc.New().FinishAlertChannelStandDown(ctx, s.pool, sqlc.FinishAlertChannelStandDownParams{
+		RuleID: rule, ChannelID: channel, LeaseUntil: pgtype.Timestamptz{Time: lease.UTC(), Valid: true},
+		NextAttemptAt:   pgtype.Timestamptz{Time: next.UTC(), Valid: !next.IsZero()},
+		LastError:       truncateUTF8Bytes(lastErr, alertChannelRetryErrorMax),
+		SentToPagerduty: sentToPagerDuty,
+	})
 }
 
 func (s *PgStore) RecordAlertChannelStandDownAttempt(ctx context.Context, ruleID, channelID string, next time.Time, lastErr string) error {
@@ -182,7 +213,7 @@ func (s *PgStore) AlertRuleEpisodeOpen(ctx context.Context, ruleID string) (bool
 
 func validStandDownReason(reason string) bool {
 	switch reason {
-	case StandDownDisabled, StandDownNotReleased, StandDownAppDeleted, StandDownDeleted:
+	case StandDownDisabled, StandDownNotReleased, StandDownAppDeleted, StandDownDeleted, StandDownRouteChanged:
 		return true
 	}
 	return false
@@ -192,6 +223,7 @@ func validStandDownReason(reason string) bool {
 type memStandDown struct {
 	AlertChannelStandDown
 	nextAttemptAt         time.Time
+	leasedUntil           time.Time
 	lastError             string
 	observationTransition bool
 }
@@ -206,15 +238,20 @@ func (m *MemStore) QueueAlertChannelStandDowns(_ context.Context, ruleID, reason
 	if !ok {
 		return 0, nil
 	}
-	return m.queueAlertChannelStandDownsLocked(rule, reason, at.UTC(), false), nil
+	return m.queueAlertChannelStandDownsLocked(rule, reason, at.UTC(), false, nil), nil
 }
 
 // queueAlertChannelStandDownsLocked mirrors QueueAlertChannelStandDowns and
 // the alert_rules_channel_stand_downs trigger; m.mu is held.
-func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason string, at time.Time, observationTransition bool) int64 {
+func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason string, at time.Time, observationTransition bool, retained []string) int64 {
 	owed := map[string]bool{}
-	if m.alertRuleEpisodeOpenLocked(rule.ID) {
+	if m.alertRuleEpisodeOpenLocked(rule.ID) &&
+		(!api.IsAnomalyAlertComparison(string(rule.Comparison)) || rule.anomalyEpisodeChannels == nil || *rule.anomalyEpisodeChannels) {
 		for _, id := range m.alertRuleChannels[rule.ID] {
+			if api.IsAnomalyAlertComparison(string(rule.Comparison)) && rule.anomalyEpisodeChannels != nil &&
+				m.isPagerDutyResolveChannelLocked(rule, id) && !m.alertPagerDutyFireAcceptedOrActiveLocked(rule.ID, id, at) {
+				continue
+			}
 			owed[id] = true
 		}
 	}
@@ -223,7 +260,6 @@ func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason stri
 			owed[k.channel] = true
 		}
 	}
-	m.clearAlertChannelResolveRetriesLocked(func(k alertChannelRetryKey) bool { return k.rule == rule.ID })
 	live := make(map[string]NotificationChannel)
 	for _, c := range m.notificationChannels[rule.AccountID] {
 		live[c.ID] = c
@@ -234,10 +270,13 @@ func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason stri
 	var queued int64
 	for channelID := range owed {
 		ch, exists := live[channelID]
-		if !exists {
+		if !exists || retained != nil && (ch.Kind != "pagerduty" || slices.Contains(retained, channelID)) {
 			continue
 		}
 		key := alertChannelRetryKey{rule.ID, channelID}
+		if !m.alertChannelResolveRetries[key].LeaseUntil.After(at) {
+			delete(m.alertChannelResolveRetries, key)
+		}
 		notice, exists := m.alertChannelStandDowns[key]
 		if !exists {
 			notice = memStandDown{
@@ -249,7 +288,7 @@ func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason stri
 			}
 			queued++
 		}
-		if observationTransition && !notice.observationTransition {
+		if (observationTransition || ch.Kind == "pagerduty" && api.IsAnomalyAlertComparison(string(rule.Comparison))) && !notice.observationTransition {
 			notice.observationTransition = true
 			if ch.Kind == "pagerduty" {
 				notice.PagerDutyTargetSealed = bytes.Clone(ch.TargetSealed)
@@ -259,6 +298,44 @@ func (m *MemStore) queueAlertChannelStandDownsLocked(rule AlertRule, reason stri
 		m.alertChannelStandDowns[key] = notice
 	}
 	return queued
+}
+
+func (m *MemStore) alertPagerDutyFireAcceptedOrActiveLocked(ruleID, channelID string, at time.Time) bool {
+	for _, episode := range m.alertEpisodes {
+		if episode.RuleID == ruleID && episode.ResolvedAt == nil &&
+			(slices.Contains(episode.deliveredPagerDutyChannelIDs, channelID) || !episode.unsettledPagerDutyFires[channelID].IsZero()) {
+			return true
+		}
+	}
+	return m.alertFireLeasedLocked(ruleID, channelID, "", at)
+}
+
+// The delete cascades remove leases along with the original deliveries.
+func (m *MemStore) queueDeletedAlertChannelStandDownsLocked(rule AlertRule, at time.Time) {
+	m.queueAlertChannelStandDownsLocked(rule, StandDownDeleted, at, false, nil)
+	for key, notice := range m.alertChannelStandDowns {
+		if key.rule != rule.ID {
+			continue
+		}
+		if notice.PagerDutyTargetSealed == nil {
+			for _, channel := range m.notificationChannels[rule.AccountID] {
+				if channel.ID == key.channel && channel.Kind == "pagerduty" {
+					notice.PagerDutyTargetSealed = bytes.Clone(channel.TargetSealed)
+					notice.PagerDutyRegion = channel.PagerDutyRegion
+					break
+				}
+			}
+		}
+		if lease := m.alertChannelResolveRetries[key].LeaseUntil; lease.After(notice.nextAttemptAt) {
+			notice.nextAttemptAt = lease
+		}
+		for _, fire := range m.alertDeferredFires {
+			if fire.RuleID == rule.ID && fire.ChannelID == key.channel && fire.LeaseUntil.After(notice.nextAttemptAt) {
+				notice.nextAttemptAt = fire.LeaseUntil
+			}
+		}
+		m.alertChannelStandDowns[key] = notice
+	}
 }
 
 func (m *MemStore) alertRuleEpisodeOpenLocked(ruleID string) bool {
@@ -279,7 +356,8 @@ func (m *MemStore) DueAlertChannelStandDowns(_ context.Context, now time.Time, m
 	}
 	var rows []due
 	for _, s := range m.alertChannelStandDowns {
-		if !s.nextAttemptAt.After(now) {
+		if !s.nextAttemptAt.After(now) && !s.leasedUntil.After(now) && !m.alertFireLeasedLocked(s.RuleID, s.ChannelID, "", now) &&
+			!m.alertChannelResolveRetries[alertChannelRetryKey{s.RuleID, s.ChannelID}].LeaseUntil.After(now) {
 			rows = append(rows, due{s.AlertChannelStandDown, s.nextAttemptAt})
 		}
 	}
@@ -297,6 +375,48 @@ func (m *MemStore) DueAlertChannelStandDowns(_ context.Context, now time.Time, m
 		out = append(out, r.AlertChannelStandDown)
 	}
 	return out, nil
+}
+
+func (m *MemStore) LeaseAlertChannelStandDown(_ context.Context, notice AlertChannelStandDown, now, until time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := alertChannelRetryKey{notice.RuleID, notice.ChannelID}
+	s, ok := m.alertChannelStandDowns[key]
+	if !ok || !s.QueuedAt.Equal(notice.QueuedAt) || s.nextAttemptAt.After(now) || s.leasedUntil.After(now) ||
+		m.alertFireLeasedLocked(s.RuleID, s.ChannelID, "", now) || m.alertChannelResolveRetries[key].LeaseUntil.After(now) {
+		return false, nil
+	}
+	s.leasedUntil = until
+	m.alertChannelStandDowns[key] = s
+	return true, nil
+}
+
+func (m *MemStore) FinishAlertChannelStandDown(_ context.Context, notice AlertChannelStandDown, lease, next time.Time, lastErr string, sentToPagerDuty bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := alertChannelRetryKey{notice.RuleID, notice.ChannelID}
+	s, ok := m.alertChannelStandDowns[key]
+	if !ok || !s.leasedUntil.Equal(lease) {
+		return nil
+	}
+	if next.IsZero() {
+		delete(m.alertChannelStandDowns, key)
+		if sentToPagerDuty {
+			episode := m.alertEpisodeForFireLocked(s.RuleID, s.QueuedAt)
+			if i := slices.Index(episode.deliveredPagerDutyChannelIDs, s.ChannelID); i >= 0 {
+				episode.deliveredPagerDutyChannelIDs = slices.Delete(episode.deliveredPagerDutyChannelIDs, i, i+1)
+			}
+			if episode.ID != "" {
+				delete(episode.unsettledPagerDutyFires, s.ChannelID)
+				m.putAlertEpisodeLocked(episode.ID, episode)
+			}
+		}
+		return nil
+	}
+	s.Attempts++
+	s.nextAttemptAt, s.leasedUntil, s.lastError = next, time.Time{}, truncateUTF8Bytes(lastErr, alertChannelRetryErrorMax)
+	m.alertChannelStandDowns[key] = s
+	return nil
 }
 
 func (m *MemStore) RecordAlertChannelStandDownAttempt(_ context.Context, ruleID, channelID string, next time.Time, lastErr string) error {
@@ -325,7 +445,7 @@ func (m *MemStore) AlertChannelStandDownPending(_ context.Context, ruleID, chann
 	defer m.mu.Unlock()
 	key := alertChannelRetryKey{ruleID, channelID}
 	notice := m.alertChannelStandDowns[key]
-	if notice.observationTransition {
+	if notice.observationTransition || !notice.leasedUntil.IsZero() {
 		return true, nil
 	}
 	if supersede {
@@ -359,7 +479,8 @@ func (m *MemStore) ClearAlertChannelStandDowns(_ context.Context, ruleID string)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.clearAlertChannelStandDownsLocked(func(k alertChannelRetryKey) bool {
-		return k.rule == ruleID && !m.alertChannelStandDowns[k].observationTransition
+		s := m.alertChannelStandDowns[k]
+		return k.rule == ruleID && !s.observationTransition && s.leasedUntil.IsZero()
 	})
 	return nil
 }

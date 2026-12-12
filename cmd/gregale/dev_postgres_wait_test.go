@@ -2,8 +2,12 @@ package main_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,5 +67,53 @@ func TestWaitForDevPostgresWithoutDatabaseNeverReads(t *testing.T) {
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A `gregale test` workload with `postgres: true` deploys only once its
+// bindings are ready: its release command raced MIGRATION_DATABASE_URL on
+// production and failed. Bindings that stay provisioning fail the run
+// instead of deploying into a release that cannot migrate.
+func TestWaitForTestWorkloadPostgres(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		states  []string
+		wantErr string
+		reads   int
+	}{
+		{name: "becomes ready", states: []string{"provisioning", "ready"}, reads: 2},
+		{name: "stays provisioning", states: []string{"provisioning"}, wantErr: "still provisioning"},
+		{name: "binding failed", states: []string{"failed"}, wantErr: "binding is failed", reads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1/dev/sessions/shop" || r.URL.Query().Get("workspace_id") != "run-1" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				n := int(reads.Add(1)) - 1
+				state := tc.states[min(n, len(tc.states)-1)]
+				_ = json.NewEncoder(w).Encode(devPostgresSession(state))
+			}))
+			defer server.Close()
+			got, err := main.WaitForTestWorkloadPostgres(context.Background(), api.NewClient(server.URL, "key"), "shop", "run-1", devPostgresSession("provisioning"), 50*time.Millisecond, time.Millisecond)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || got.Postgres.BindingState != "ready" {
+				t.Fatalf("got %+v, %v; want ready", got.Postgres, err)
+			}
+			if int(reads.Load()) != tc.reads {
+				t.Fatalf("reads = %d, want %d", reads.Load(), tc.reads)
+			}
+		})
+	}
+	// A workload without a database does not read the session.
+	got, err := main.WaitForTestWorkloadPostgres(context.Background(), api.NewClient("http://127.0.0.1:1", "key"), "shop", "run-1", api.DevSessionResponse{}, time.Second, time.Millisecond)
+	if err != nil || got.Postgres != nil {
+		t.Fatalf("no-database workload: %+v, %v", got, err)
 	}
 }

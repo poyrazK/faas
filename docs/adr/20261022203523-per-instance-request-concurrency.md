@@ -346,3 +346,52 @@ fewer than the per-VM bound, else the bound. gatewayd-internal fills
 `per_instance_concurrency` keeps scaling at its declaration.
 
 Rollback: revert; scale-out divides by the per-VM bound again.
+
+## Amendment 2 (2026-12-09): a Data API scales out at its engine pool
+
+A Data API instance serves at most its engine pool (default two connections)
+at once, plus an admission queue of eight; it answers the rest with
+`503 data_api_overloaded`. Each request waits on about four and a half
+database round trips, so the pool, not the guest CPU, sets an instance's
+throughput: about 1 ms of CPU per request, about 640 requests a second on a
+local database, but about 20 a second on production, where apps in OVH BHS
+reach managed Postgres in Neon us-east-2 over a 22 ms round trip (measured
+2026-12-09: TCP connect from a compute host, and a sequential probe of a
+deployed API). Declaring nothing, the app was admitted up to the plan's
+`concurrency_per_vm` (80 on Scale), which the runtime never let in-flight
+requests reach, so a load run shed half its traffic on one instance while the
+app could have used twenty.
+
+`gregale data-api create` and `data-api deploy` now declare
+`per_instance_concurrency` = pool + `api.DataAPIPerInstanceHeadroom` (2), so 4
+at the default pool of two (6 from 512 MB since ADR-20261021180534
+amendment 1), unless the app already declares a value;
+`data-api configure --pool N` sets it to N + 2. The gateway admits that many
+to an instance and wakes a sibling for the next, up to `max_concurrency`.
+More instances bill more GB-h under load; that is the owner's choice
+(2026-12-09), over a deeper per-instance queue that only adds latency.
+
+Until production has tested the field this ADR keeps it behind
+`FAAS_PER_INSTANCE_CONCURRENCY_ACCOUNTS`, which production leaves unset.
+apid exempts Data API apps from that gate: an app whose stored lifecycle
+hooks, or the same request's, are the Data API runtime's
+(`api.IsDataAPILifecycle`) may declare 1 to
+`api.DataAPIMaxPoolConnections` + `api.DataAPIPerInstanceHeadroom` (10)
+without being listed; the plan bound still applies. Any other app, or a
+larger value, still needs the gate. A control plane from before this
+amendment refuses the field, and the CLI then warns and continues: the API
+works, it only does not scale out early.
+
+Each instance opens its own pool, so instances × pool connections count
+against the database's connection limit; `data-api health`'s connection
+budget already plans with that product.
+
+Rollback: revert; Data API apps keep any stored value (clearing to 0 is
+always allowed) and scale at the plan bound again once it is cleared.
+
+Note (2026-12-10): apps default to `max_concurrency` 1 (192 of 195 production
+apps), so for most Data APIs the cap holds requests in front of the one
+instance instead of waking a sibling: the rc.403 load run served 35 requests a
+second with no `503 data_api_overloaded`, 99 `429 concurrency_queue_full`, and
+the queue at p50 9 s. The owner keeps that default for the beta; per-instance
+throughput comes from the engine pool (ADR-20261021180534 amendment 1).

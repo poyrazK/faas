@@ -1,10 +1,15 @@
 package mcpmanagement
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestManagementOperationalInspection(t *testing.T) {
@@ -58,6 +63,51 @@ func TestManagementOperationalInspection(t *testing.T) {
 				if strings.Contains(string(value), "10.0.0.") || strings.Contains(string(value), "PRIVATE") || strings.Contains(string(value), "hidden") {
 					t.Fatalf("inspection exposed private fields: %s", out)
 				}
+			}
+		})
+	}
+}
+
+func TestGetHealthExactHandoffHonorsRequestConsent(t *testing.T) {
+	const requestID = "4b76ab89-cb55-4ba2-81da-8ade2656300f"
+	const deploymentID = "5f1e1bd0-4172-493d-b308-0487ca5786af"
+	for _, consent := range []bool{false, true} {
+		t.Run(fmt.Sprint(consent), func(t *testing.T) {
+			health := api.AppHealthResponse{
+				AppID: "app-one", Scope: "default", Status: "degraded", Phase: "serving",
+				EvaluatedAt: time.Now().Format(time.RFC3339Nano), ValidForSeconds: 120,
+				Triage: &api.AppHealthTriage{Code: api.AppHealthTriageRequestErrors, Summary: "Serving requests returned 5xx.",
+					Next: &api.AppHealthNextAction{Kind: api.AppHealthInspectRequest, RequestID: requestID, DeploymentID: deploymentID}},
+			}
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/apps/alpha":
+					_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "alpha"})
+				case "/v1/apps/alpha/health":
+					_ = json.NewEncoder(w).Encode(health)
+				default:
+					t.Errorf("unexpected read %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer backend.Close()
+			grants := &EnvironmentConsent{RequestReadApps: map[string]string{}}
+			if consent {
+				grants.RequestReadApps["alpha"] = "app-one"
+			}
+			cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, Environments: grants}, "2026-07-28")
+			out := callTool(t, ctx, cs, "gregale_get_health", map[string]any{"app": "alpha"}, false)
+			if !strings.Contains(string(out["triage"]), "Serving requests returned 5xx.") {
+				t.Fatalf("missing primary finding: %s", out)
+			}
+			if consent {
+				var next Recovery
+				if err := json.Unmarshal(out["next"], &next); err != nil || next.Tool != "gregale_get_request_evidence" ||
+					next.Arguments["app"] != "alpha" || next.Arguments["request_id"] != requestID {
+					t.Fatalf("wrong exact action: %v %s", err, out)
+				}
+			} else if len(out["next"]) != 0 || strings.Contains(string(out["triage"]), requestID) {
+				t.Fatalf("unconsented request selector: %s", out)
 			}
 		})
 	}

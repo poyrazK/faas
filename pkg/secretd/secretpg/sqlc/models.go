@@ -8,6 +8,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ApiConsumer struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Status    string
+	RevokedAt pgtype.Timestamptz
+}
+
+type App struct {
+	ID        pgtype.UUID
+	ProjectID pgtype.UUID
+}
+
 type AppLogDrain struct {
 	ID               pgtype.UUID
 	AppID            pgtype.UUID
@@ -39,6 +52,14 @@ type Build struct {
 	Status          string
 	StartedAt       pgtype.Timestamptz
 	BuilderNodeName pgtype.Text
+}
+
+type ConsumerCredential struct {
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	ConsumerID  pgtype.UUID
+	Name        string
+	SealedValue []byte
 }
 
 type CrashCapture struct {
@@ -148,19 +169,58 @@ type McpListing struct {
 	ProbeSecret string
 }
 
+type ProjectEnvironment struct {
+	ProjectID pgtype.UUID
+	Slug      string
+	Protected bool
+}
+
+type ProjectRegistryCredential struct {
+	AccountID         pgtype.UUID
+	ProjectID         pgtype.UUID
+	Registry          string
+	Username          string
+	PasswordEncrypted []byte
+}
+
+type SandboxCredentialSealAudit struct {
+	ID            int64
+	AccountID     pgtype.UUID
+	GroupID       pgtype.UUID
+	Key           string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+	SealedAt      pgtype.Timestamptz
+}
+
 type SandboxSession struct {
-	ID           pgtype.UUID
-	AccountID    pgtype.UUID
-	NodeID       pgtype.Text
-	PlacedNodeID pgtype.Text
-	State        string
-	TemplateID   pgtype.UUID
-	ImageJobID   pgtype.UUID
+	ID                      pgtype.UUID
+	AccountID               pgtype.UUID
+	NodeID                  pgtype.Text
+	PlacedNodeID            pgtype.Text
+	State                   string
+	TemplateID              pgtype.UUID
+	ImageJobID              pgtype.UUID
+	RequiresAppRead         bool
+	PinnedTemplateRootfsKey pgtype.Text
+	PinnedRegistryRootfsKey pgtype.Text
+	CloseRequestedAt        pgtype.Timestamptz
+	LeaseExpiresAt          pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {
 	ID    pgtype.UUID
 	AppID pgtype.UUID
+}
+
+type SecretDeveloperOpenAudit struct {
+	ID        int64
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+	OpenedAt  pgtype.Timestamptz
 }
 
 type SecretGrant struct {
@@ -169,6 +229,19 @@ type SecretGrant struct {
 	GrantedByNodeID pgtype.UUID
 	GrantedAt       pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type SecretGroupValue struct {
+	GroupID    pgtype.UUID
+	AccountID  pgtype.UUID
+	Key        string
+	Ciphertext []byte
 }
 
 type SecretOpenAudit struct {

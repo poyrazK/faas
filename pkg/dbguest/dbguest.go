@@ -266,12 +266,15 @@ func ReportableExtensions(names []string) []string {
 
 // Import error codes.
 const (
-	ErrCodeImportFailed   = "import_failed"
-	ErrCodeInvalidArchive = "invalid_archive"
-	ErrCodeSourceNewer    = "source_newer"
-	ErrCodeSourceDown     = "source_unreachable"
-	ErrCodeExtension      = "extension_unavailable"
-	ErrCodeTargetNotEmpty = "target_not_empty"
+	ErrCodeImportFailed                 = "import_failed"
+	ErrCodeInvalidArchive               = "invalid_archive"
+	ErrCodeArchiveInspectionInterrupted = "archive_inspection_interrupted"
+	ErrCodeArchivePreflightUnavailable  = "archive_preflight_unavailable"
+	ErrCodeArchiveUploadInterrupted     = "archive_upload_interrupted"
+	ErrCodeSourceNewer                  = "source_newer"
+	ErrCodeSourceDown                   = "source_unreachable"
+	ErrCodeExtension                    = "extension_unavailable"
+	ErrCodeTargetNotEmpty               = "target_not_empty"
 	// ErrCodeTargetTooSmall: the target volume cannot hold the source's
 	// copy and its dump; RequiredVolumeBytes says how large it must be.
 	ErrCodeTargetTooSmall = "target_too_small"
@@ -370,6 +373,7 @@ const (
 type Request struct {
 	Op                 Op                  `json:"op"`
 	DiagnosticDatabase string              `json:"diagnostic_database,omitempty"`
+	SessionPID         int32               `json:"session_pid,omitempty"`
 	EnableExtension    string              `json:"enable_extension,omitempty"`
 	AutovacuumProfile  AutovacuumProfile   `json:"autovacuum_profile,omitempty"`
 	AutovacuumRevision int64               `json:"autovacuum_revision,omitempty"`
@@ -446,6 +450,9 @@ type StorageStatus struct {
 
 // Validate rejects malformed requests before the guest acts on them.
 func (r Request) Validate() error {
+	if r.SessionPID < 0 || (r.SessionPID != 0 && r.Op != OpSessions) {
+		return errors.New("invalid session PID selector")
+	}
 	if r.Op == OpDiagnostics || r.Op == OpSessions || r.Op == OpQueryInsights || r.Op == OpExtensions {
 		if !identifierPattern.MatchString(r.DiagnosticDatabase) || r.DiagnosticDatabase == "postgres" {
 			return errors.New("diagnostics: invalid target database")

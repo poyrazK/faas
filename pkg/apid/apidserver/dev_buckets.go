@@ -51,6 +51,7 @@ func (s *server) writeDevSession(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrCapacity("store developer go command"))
 		return
 	}
+	s.extendDevPostgresLocalLogins(r.Context(), app)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, status, api.DevSessionResponse{App: s.appResponseWithContext(r.Context(), app, acct.Plan), ExpiresAt: *app.PreviewExpiresAt, Postgres: postgres, Buckets: buckets, Watch: request.Watch,
 		GoCommand: app.Manifest.BuildGoCommand, LivePatches: devLivePatches()})

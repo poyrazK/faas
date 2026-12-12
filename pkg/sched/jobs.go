@@ -368,6 +368,17 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 		env["GREGALE_INPUT_ID"] = task.InputID
 		env["GREGALE_INPUT_REF"] = task.InputRef
 	}
+	prefixEnv, err := e.jobPrefixDispatchEnv(ctx, run.ID, taskIndex, instanceID, string(tok))
+	if err != nil {
+		// A transient lookup failure spends one attempt of the job's retry
+		// budget, not the task: prefix runs cannot be replayed.
+		e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, effectiveJobRetryMax(job, run), "job_prefix_context_unavailable",
+			"the prefix run's task context was unavailable; the task is retried while it has retries left")
+		return JobWakeResult{}, fmt.Errorf("sched: WakeJob prefix env: %w", err)
+	}
+	for key, value := range prefixEnv {
+		env[key] = value
+	}
 	startHeld := false
 	var sealedEnv []fcvm.SealedEnvEntry
 	var runtimeInputs *state.RuntimeConfigInputs
@@ -1311,6 +1322,14 @@ func (e *Engine) DispatchJobsTick(ctx context.Context) error {
 			// a blind requeue here could erase its live lease.
 			continue
 		}
+		// A prefix run's tasks wait until its listing is marked listed
+		// (ADR-20261211103408): before that they have no object list.
+		if e.jobPrefixListingPending(ctx, t.RunID) {
+			if err := e.store.JobTaskDeferQueued(ctx, t.RunID, t.TaskIndex, t.Attempt, time.Now().Add(2*time.Second)); err != nil && !errors.Is(err, state.ErrNotFound) {
+				return fmt.Errorf("sched: defer job task of an unfinished prefix listing: %w", err)
+			}
+			continue
+		}
 		// Per-account gate (the ledger Admit already covers
 		// per-node RAM; this is the per-account concurrency
 		// ceiling). Plan is read from the account row so Pro/Scale
@@ -1542,9 +1561,21 @@ func (e *Engine) WithJobExitWaiter(w JobExitWaiter) *Engine {
 	return e
 }
 
-func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
+// jobExitWatchKey names one claimed attempt: a retry gets a new lease token
+// and so a new key.
+func jobExitWatchKey(runID string, taskIndex int, leaseToken string) string {
+	return runID + "/" + strconv.Itoa(taskIndex) + "/" + leaseToken
+}
+
+// startJobExitWatch supervises one claimed attempt's exit. It reports false,
+// starting nothing, when this process already supervises that attempt.
+func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) bool {
 	if e.jobExitWaiter == nil {
-		return
+		return false
+	}
+	key := jobExitWatchKey(spec.RunID, spec.TaskIndex, spec.LeaseToken)
+	if _, loaded := e.jobExitWatches.LoadOrStore(key, struct{}{}); loaded {
+		return false
 	}
 	lifecycleCtx := e.jobContext //nolint:contextcheck // exit supervision is owned by the engine lifecycle, not the dispatch request.
 	if lifecycleCtx == nil {
@@ -1553,6 +1584,7 @@ func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
 		lifecycleCtx = context.WithoutCancel(ctx)
 	}
 	go func() {
+		defer e.jobExitWatches.Delete(key)
 		waitCtx := lifecycleCtx
 		cancel := func() {}
 		if spec.Deadline > 0 {
@@ -1568,6 +1600,8 @@ func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
 				class, code = "timeout", 124
 			}
+			e.log.Warn("sched: job exit wait failed", "run", spec.RunID, "task", spec.TaskIndex,
+				"instance", spec.InstanceID, "node", spec.NodeID, "class", class, "err", err)
 			if herr := e.HandleJobExit(context.WithoutCancel(lifecycleCtx), spec.AccountID, spec.RunID, spec.TaskIndex, code, class, spec.LeaseToken); errors.Is(herr, ErrLeaseHeldByOther) {
 				e.cleanupJobInstance(context.WithoutCancel(lifecycleCtx), spec.InstanceID, spec.NodeID, "stale_job_exit")
 			} else if herr != nil {
@@ -1585,6 +1619,7 @@ func (e *Engine) startJobExitWatch(ctx context.Context, spec JobExitSpec) {
 			e.log.Warn("sched: handle job exit", "run", spec.RunID, "task", spec.TaskIndex, "err", herr)
 		}
 	}()
+	return true
 }
 
 // WithJobLeaser wires the token-only lease primitive into the engine. Use

@@ -206,10 +206,17 @@ type EnqueueParams struct {
 	// GitHubSourceRef is populated when a GitHub deployment was resolved from
 	// a mutable branch (source-ref request or webhook push). Imaged rechecks
 	// it immediately before promotion.
-	GitHubSourceRef      string
-	GitHubInstallationID int64
-	Scope                string
-	Handler              string
+	GitHubSourceRef            string
+	GitHubInstallationID       int64
+	Rebuild                    *api.DeploymentRebuildSource
+	StagedResponsePath         string
+	StagedBrowserCheckSpec     string
+	StagedVerificationWorkflow bool
+	StagedGitHubCheck          *state.StagedGitHubCheck
+	StagedCheckPolicyRevision  int64
+	PreviewResponseContractSHA string
+	Scope                      string
+	Handler                    string
 	// FunctionRuntime carries the app's explicit runtime for markerless
 	// function sources. It is used only when static profiling finds no
 	// framework marker; the runtime remains authoritative in builderd.
@@ -232,6 +239,9 @@ type EnqueueParams struct {
 	// The activity is a prevalidated customer-safe projection; Enqueue fills
 	// its deployment identifiers before crossing the store boundary.
 	Activity *state.OrgActivity
+	// PrepareBuild applies required source configuration after the deployment
+	// is recorded and before its build becomes claimable.
+	PrepareBuild func(context.Context, state.Deployment) error
 	// BuildNotBefore, when set, queues the build so no claim takes it before
 	// then (ADR-20261021221906): the convergence build of a developer sync that
 	// already reached the running instance as a live patch. A store without
@@ -413,6 +423,9 @@ func hashSourceFile(path string) (string, error) {
 // <FAAS_SPOOL_ROOT>/projects/<acct>/<project>/<appID>.tar.gz (see
 // cmd/apid/scan_service.go + apply helper).
 func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
+	if p.StagedResponsePath != "" && (p.ExpectedReview == nil || len(p.ExpectedReview.ServingDeploymentIDs) != 1) {
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: staged response verification requires one reviewed predecessor")
+	}
 	if p.IntentID != "" {
 		if p.DeliveryID != "" {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: choose intent or delivery identity")
@@ -518,7 +531,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	}
 	replayable := p.DeliveryID != "" || p.OperationID != ""
 	if p.DeliveryID != "" {
-		deploymentID, buildID = githubDeliveryIDs(p.DeliveryID, p.AppID)
+		deploymentID, buildID = GitHubDeliveryIDs(p.DeliveryID, p.AppID)
 	} else if p.OperationID != "" {
 		deploymentID, buildID = OperationIDs(p.OperationID, p.AppID)
 	}
@@ -585,6 +598,15 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: uploaded image must be a rootless Dockerfile-kind deployment")
 			}
 			profile = frameworkprofile.ForUploadedImage(p.UploadedImage.ManifestDigest, p.UploadedImage.Name, p.UploadedImage.Port)
+			// An image: service's Compose command and entrypoint are frozen
+			// as they are for a pulled image (ADR-20261130140000 amendment 1).
+			if p.ImageCommand != nil || (p.ImageProcess != nil && p.ImageProcess.Entrypoint != nil) {
+				command, err := frameworkprofile.NewImageCommand(p.ImageCommand, p.ImageProcess)
+				if err != nil {
+					return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: Compose command: %w", err)
+				}
+				profile.ImageCommand = command
+			}
 		} else {
 			profile, profileErr = frameworkprofile.AnalyzeTarballAtRoot(p.SourcePath, p.SourceRoot)
 		}
@@ -609,10 +631,11 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			}
 		}
 		// An explicit Dockerfile selection (a gregale.yaml build: section, a
-		// Compose build) makes a Dockerfile build whatever the deployment's
-		// provenance kind, so a GitHub or source-ref deploy honours it too
-		// (ADR-20261026152731).
-		dockerfileBuild := p.Kind == state.DeploymentKindDockerfile || p.DockerfilePath != ""
+		// Compose build or inline Dockerfile) makes a Dockerfile build
+		// whatever the deployment's provenance kind, so a GitHub or
+		// source-ref deploy honours it too (ADR-20261026152731,
+		// ADR-20261207190000).
+		dockerfileBuild := p.Kind == state.DeploymentKindDockerfile || p.DockerfilePath != "" || p.DockerfileBuild.InlineDockerfile() != ""
 		if profileErr == nil || dockerfileBuild {
 			// The explicit deployment kind is authoritative. A source tree can
 			// contain language markers alongside its Dockerfile; persisting a
@@ -749,6 +772,15 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// PORT decides, as before.
 		OverridePort: p.ImagePort,
 	}
+	if p.StagedResponsePath != "" {
+		input.StageState, _ = json.Marshal(state.StageState{
+			Rebuild: p.Rebuild, StagedResponsePath: p.StagedResponsePath, StagedPredecessorID: p.ExpectedReview.ServingDeploymentIDs[0],
+			StagedBrowserCheckSpec: p.StagedBrowserCheckSpec, StagedGitHubCheck: p.StagedGitHubCheck,
+			StagedVerificationWorkflow: p.StagedVerificationWorkflow, StagedCheckPolicyRevision: p.StagedCheckPolicyRevision,
+		})
+	} else if p.PreviewResponseContractSHA != "" {
+		input.StageState, _ = json.Marshal(state.StageState{PreviewResponseContractSHA: p.PreviewResponseContractSHA})
+	}
 	if p.ServiceRollout {
 		// Keep the predecessor live until schedd observes the new service
 		// generation at the desired ready count. This must be stamped before
@@ -805,6 +837,17 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			case !errors.Is(readErr, state.ErrNotFound):
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, readErr)
 			}
+		}
+	}
+
+	if p.PrepareBuild != nil {
+		if err := p.PrepareBuild(ctx, d); err != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if cleanupErr := store.FailSourceDeployment(cleanupCtx, d.ID, err.Error()); cleanupErr != nil {
+				p.Log.Warn("apidsource.Enqueue: mark source deployment failed", "deployment", d.ID, "err", cleanupErr)
+			}
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: prepare build: %w", err)
 		}
 	}
 
@@ -951,7 +994,8 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 
 var githubDeliveryNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/github-delivery/v1"))
 
-func githubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
+// GitHubDeliveryIDs ties a native webhook deployment and build to one delivery and app.
+func GitHubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
 	key := deliveryID + "\x00" + appID
 	return uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00deployment")).String(),
 		uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00build")).String()
@@ -960,7 +1004,7 @@ func githubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) 
 // IntentIDs lets an orchestrator recover the exact deployment/build before
 // re-enqueuing a request whose reply was lost.
 func IntentIDs(intentID, appID string) (string, string) {
-	return githubDeliveryIDs("intent:"+intentID, appID)
+	return GitHubDeliveryIDs("intent:"+intentID, appID)
 }
 
 func createDeployment(ctx context.Context, store Store, p EnqueueParams, input state.Deployment) (state.Deployment, error) {

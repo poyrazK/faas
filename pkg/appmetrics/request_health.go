@@ -51,29 +51,31 @@ func FetchRequestHealth(ctx context.Context, client *promql.Client, appID string
 		labels[n] = regexp.QuoteMeta(id)
 	}
 	selector := fmt.Sprintf(`gateway_request_duration_by_deployment_seconds_count{app=%q,deployment=~%q}`, appID, strings.Join(labels, "|"))
-	count, err := client.QueryScalar(ctx, fmt.Sprintf(`sum(increase(%s[%s]))`, selector, api.AppHealthMetricsRange))
+	// A later scrape must not make an earlier request window look eligible.
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	count, err := client.QueryScalarAt(ctx, fmt.Sprintf(`sum(increase(%s[%s]))`, selector, api.AppHealthMetricsRange), at)
 	if errors.Is(err, promql.ErrNoData) {
-		out.Reason = requestsUnobservedReason(ctx, client)
+		out.Reason = requestsUnobservedReason(ctx, client, at)
 		return out
 	}
 	if err != nil || !validHealthCount(count) {
 		return out
 	}
 	errorSelector := strings.TrimSuffix(selector, "}") + `,class="5xx"}`
-	failures, err := client.QueryScalar(ctx, fmt.Sprintf(`(sum(increase(%s[%s])) or vector(0))`, errorSelector, api.AppHealthMetricsRange))
+	failures, err := client.QueryScalarAt(ctx, fmt.Sprintf(`(sum(increase(%s[%s])) or vector(0))`, errorSelector, api.AppHealthMetricsRange), at)
 	if err != nil || !validHealthCount(failures) || failures > count {
 		return out
 	}
 	// A new status-class series with only one scrape cannot produce an
 	// increase. Exclude that partial coverage instead of hiding its errors.
 	coverageQuery := fmt.Sprintf(`count(count by (deployment) (increase(%s[%s])) and on (deployment) count by (deployment) (%s)) - (count(%s unless (count_over_time(%s[%s]) >= %d)) or vector(0))`, selector, api.AppHealthMetricsRange, selector, selector, selector, api.AppHealthMetricsRange, api.AppHealthCounterMinSamples)
-	coverage, err := client.QueryScalar(ctx, coverageQuery)
+	coverage, err := client.QueryScalarAt(ctx, coverageQuery, at)
 	if errors.Is(err, promql.ErrNoData) && count == 0 {
 		// The release's series came back after a gateway restart with no
 		// request since: one scrape has no increase. That is an idle
 		// release, not missing telemetry (prod 2026-11-23: health read
 		// "unknown" for minutes after every gateway restart).
-		out.Reason = requestsUnobservedReason(ctx, client)
+		out.Reason = requestsUnobservedReason(ctx, client, at)
 		return out
 	}
 	if err != nil {
@@ -83,7 +85,7 @@ func FetchRequestHealth(ctx context.Context, client *promql.Client, appID string
 		out.Reason = "request_coverage_incomplete"
 		return out
 	}
-	seconds, err := client.QueryScalar(ctx, fmt.Sprintf(`min(max by (deployment) (timestamp(%s)))`, selector))
+	seconds, err := client.QueryScalarAt(ctx, fmt.Sprintf(`min(max by (deployment) (timestamp(%s)))`, selector), at)
 	if err != nil || !validHealthCount(seconds) || seconds <= 0 || seconds >= float64(math.MaxInt64)/float64(time.Second) {
 		return out
 	}
@@ -101,7 +103,7 @@ func FetchRequestHealth(ctx context.Context, client *promql.Client, appID string
 	overflowSelector := fmt.Sprintf(`gateway_request_duration_by_deployment_seconds_count{app=%q,deployment="__other__"}`, appID)
 	preRoutingSelector := fmt.Sprintf(`gateway_request_duration_by_deployment_seconds_count{app=%q,deployment="",class="5xx"}`, appID)
 	unassignedQuery := unattributedQuery(overflowSelector) + " + " + unattributedQuery(preRoutingSelector)
-	unassigned, err := client.QueryScalar(ctx, unassignedQuery)
+	unassigned, err := client.QueryScalarAt(ctx, unassignedQuery, at)
 	if err != nil || !validHealthCount(unassigned) {
 		return out
 	}
@@ -117,7 +119,13 @@ func FetchRequestHealth(ctx context.Context, client *promql.Client, appID string
 	if out.RequestCount > 0 {
 		out.ErrorRatePct = float64(out.ServerErrors) / float64(out.RequestCount) * 100
 	}
-	out.AsOf = time.Unix(0, int64(seconds*float64(time.Second))).UTC().Format(time.RFC3339Nano)
+	sampledAt := time.Unix(0, int64(seconds*float64(time.Second))).UTC()
+	// Keep freshness conservative if a compatible backend reports a timestamp
+	// beyond the requested evaluation time, or rounds the sample timestamp.
+	if sampledAt.After(at) {
+		sampledAt = at
+	}
+	out.AsOf = sampledAt.Format(time.RFC3339Nano)
 	out.Source, out.Reason = SourcePrometheus, ""
 	return out
 }
@@ -141,8 +149,8 @@ func validHealthCount(value float64) bool {
 // (prod 2026-11-16: an idle gRPC service read "telemetry could not be read").
 const RequestsUnobservedReason = "requests_unobserved"
 
-func requestsUnobservedReason(ctx context.Context, client *promql.Client) string {
-	live, err := client.QueryScalar(ctx, `count(gateway_request_duration_by_deployment_seconds_count)`)
+func requestsUnobservedReason(ctx context.Context, client *promql.Client, at time.Time) string {
+	live, err := client.QueryScalarAt(ctx, `count(gateway_request_duration_by_deployment_seconds_count)`, at)
 	if err != nil || !validHealthCount(live) || live < 1 {
 		return "request_evidence_unavailable"
 	}

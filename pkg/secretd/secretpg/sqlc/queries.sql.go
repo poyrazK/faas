@@ -30,6 +30,39 @@ func (q *Queries) AppSecretCiphertext(ctx context.Context, db DBTX, arg AppSecre
 	return ciphertext, err
 }
 
+const appSecretKeysInScope = `-- name: AppSecretKeysInScope :many
+SELECT key FROM app_secrets
+ WHERE app_id = $1::uuid AND scope = $2::text
+ ORDER BY key
+ LIMIT 512
+`
+
+type AppSecretKeysInScopeParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+// Every sealed key of the app in one scope, for env exec.
+func (q *Queries) AppSecretKeysInScope(ctx context.Context, db DBTX, arg AppSecretKeysInScopeParams) ([]string, error) {
+	rows, err := db.Query(ctx, appSecretKeysInScope, arg.AppID, arg.Scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const buildRunner = `-- name: BuildRunner :one
 SELECT d.app_id, b.status, coalesce(b.started_at, '-infinity'::timestamptz)::timestamptz AS started_at,
        coalesce(b.builder_node_name, '')::text AS builder_node_name,
@@ -63,6 +96,52 @@ func (q *Queries) BuildRunner(ctx context.Context, db DBTX, id pgtype.UUID) (Bui
 		&i.BuildRegistryScope,
 	)
 	return i, err
+}
+
+const consumerCredentialSealed = `-- name: ConsumerCredentialSealed :one
+SELECT c.account_id::text AS account_id, c.sealed_value FROM consumer_credentials c
+  JOIN api_consumers k ON k.id = c.consumer_id
+ WHERE c.consumer_id = $1::uuid AND c.name = $2::text
+   AND c.app_id = $3::uuid AND k.app_id = c.app_id
+   AND k.status = 'active' AND k.revoked_at IS NULL
+`
+
+type ConsumerCredentialSealedParams struct {
+	ConsumerID pgtype.UUID
+	Name       string
+	AppID      pgtype.UUID
+}
+
+type ConsumerCredentialSealedRow struct {
+	AccountID   string
+	SealedValue []byte
+}
+
+// An active consumer's value for one field of the named app
+// (ADR-20261206150000 §3), with the account it was sealed for.
+func (q *Queries) ConsumerCredentialSealed(ctx context.Context, db DBTX, arg ConsumerCredentialSealedParams) (ConsumerCredentialSealedRow, error) {
+	row := db.QueryRow(ctx, consumerCredentialSealed, arg.ConsumerID, arg.Name, arg.AppID)
+	var i ConsumerCredentialSealedRow
+	err := row.Scan(&i.AccountID, &i.SealedValue)
+	return i, err
+}
+
+const countDeveloperOpensSince = `-- name: CountDeveloperOpensSince :one
+SELECT count(*)::integer AS opens FROM secret_developer_open_audit
+ WHERE user_id = $1::uuid AND opened_at >= $2::timestamptz
+`
+
+type CountDeveloperOpensSinceParams struct {
+	UserID pgtype.UUID
+	Since  pgtype.Timestamptz
+}
+
+// A person's env exec opens since a time, for the hourly limit.
+func (q *Queries) CountDeveloperOpensSince(ctx context.Context, db DBTX, arg CountDeveloperOpensSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countDeveloperOpensSince, arg.UserID, arg.Since)
+	var opens int32
+	err := row.Scan(&opens)
+	return opens, err
 }
 
 const crashCaptureSealedKey = `-- name: CrashCaptureSealedKey :one
@@ -107,6 +186,28 @@ func (q *Queries) DeploymentAppID(ctx context.Context, db DBTX, id pgtype.UUID) 
 	return app_id, err
 }
 
+const developerExecScopeProtected = `-- name: DeveloperExecScopeProtected :one
+SELECT EXISTS (
+    SELECT 1 FROM apps a
+      JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = $1::text
+     WHERE a.id = $2::uuid AND pe.protected
+) AS protected
+`
+
+type DeveloperExecScopeProtectedParams struct {
+	Scope string
+	AppID pgtype.UUID
+}
+
+// Whether scope is a protected environment of appID's project
+// (ADR-20261128195037 §3). Apps outside a project have none.
+func (q *Queries) DeveloperExecScopeProtected(ctx context.Context, db DBTX, arg DeveloperExecScopeProtectedParams) (bool, error) {
+	row := db.QueryRow(ctx, developerExecScopeProtected, arg.Scope, arg.AppID)
+	var protected bool
+	err := row.Scan(&protected)
+	return protected, err
+}
+
 const edgeHeaderSecretSealed = `-- name: EdgeHeaderSecretSealed :one
 SELECT s.ciphertext FROM edge_rule_header_secrets s
  WHERE s.id = $1::uuid AND s.app_id = $2::uuid
@@ -131,6 +232,30 @@ func (q *Queries) EdgeHeaderSecretSealed(ctx context.Context, db DBTX, arg EdgeH
 	return ciphertext, err
 }
 
+const insertDeveloperOpenAudit = `-- name: InsertDeveloperOpenAudit :exec
+INSERT INTO secret_developer_open_audit (account_id, app_id, scope, user_id, entries)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::integer)
+`
+
+type InsertDeveloperOpenAuditParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Scope     string
+	UserID    pgtype.UUID
+	Entries   int32
+}
+
+func (q *Queries) InsertDeveloperOpenAudit(ctx context.Context, db DBTX, arg InsertDeveloperOpenAuditParams) error {
+	_, err := db.Exec(ctx, insertDeveloperOpenAudit,
+		arg.AccountID,
+		arg.AppID,
+		arg.Scope,
+		arg.UserID,
+		arg.Entries,
+	)
+	return err
+}
+
 const insertJobSecretOpenAudit = `-- name: InsertJobSecretOpenAudit :exec
 INSERT INTO secret_open_audit (node_id, job_id, via, entries)
 VALUES ($1::uuid, $2::uuid, $3::text, 1)
@@ -144,6 +269,30 @@ type InsertJobSecretOpenAuditParams struct {
 
 func (q *Queries) InsertJobSecretOpenAudit(ctx context.Context, db DBTX, arg InsertJobSecretOpenAuditParams) error {
 	_, err := db.Exec(ctx, insertJobSecretOpenAudit, arg.NodeID, arg.JobID, arg.Via)
+	return err
+}
+
+const insertSandboxCredentialSealAudit = `-- name: InsertSandboxCredentialSealAudit :exec
+INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::text)
+`
+
+type InsertSandboxCredentialSealAuditParams struct {
+	AccountID     pgtype.UUID
+	GroupID       pgtype.UUID
+	Key           string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+}
+
+func (q *Queries) InsertSandboxCredentialSealAudit(ctx context.Context, db DBTX, arg InsertSandboxCredentialSealAuditParams) error {
+	_, err := db.Exec(ctx, insertSandboxCredentialSealAudit,
+		arg.AccountID,
+		arg.GroupID,
+		arg.Key,
+		arg.CredentialSet,
+		arg.CreatedBy,
+	)
 	return err
 }
 
@@ -237,6 +386,17 @@ func (q *Queries) JobRegistryCredentialSealed(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const lockDeveloperOpens = `-- name: LockDeveloperOpens :exec
+SELECT pg_advisory_xact_lock(hashtextextended('gregale:secretd:developer-open:'||$1::uuid::text,0))
+`
+
+// Serializes one person's env exec opens, so the hourly count and the audit
+// append are atomic.
+func (q *Queries) LockDeveloperOpens(ctx context.Context, db DBTX, userID pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockDeveloperOpens, userID)
+	return err
+}
+
 const logDrainHeaderSealed = `-- name: LogDrainHeaderSealed :one
 SELECT auth_header_sealed FROM app_log_drains
  WHERE id = $1::uuid AND app_id = $2::uuid
@@ -275,6 +435,35 @@ func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBui
 	var builds bool
 	err := row.Scan(&builds)
 	return builds, err
+}
+
+const nodePreparesAccountImage = `-- name: NodePreparesAccountImage :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_image_preparations p
+      JOIN deployments d ON d.id = p.deployment_id
+      JOIN apps a ON a.id = d.app_id
+      JOIN apps src ON src.account_id = a.account_id
+     WHERE src.id = $1::uuid
+       AND p.node_name = $2::text
+       AND p.phase <> 'handed_off'
+       AND p.updated_at > $3::timestamptz
+) AS preparing
+`
+
+type NodePreparesAccountImageParams struct {
+	AppID    pgtype.UUID
+	NodeName string
+	Since    pgtype.Timestamptz
+}
+
+// An unfinished image preparation held by the node of a deployment of any
+// app in the app's account: imaged reuses a layer across the account's apps
+// and copies the source build's SBOM (ADR-20261117190000 amendment 2).
+func (q *Queries) NodePreparesAccountImage(ctx context.Context, db DBTX, arg NodePreparesAccountImageParams) (bool, error) {
+	row := db.QueryRow(ctx, nodePreparesAccountImage, arg.AppID, arg.NodeName, arg.Since)
+	var preparing bool
+	err := row.Scan(&preparing)
+	return preparing, err
 }
 
 const nodePreparesAppImage = `-- name: NodePreparesAppImage :one
@@ -331,21 +520,32 @@ SELECT (EXISTS (
        AND state NOT IN ('stopped', 'failed', 'evicting_account_deleting')
 ) OR EXISTS (
     SELECT 1 FROM sandbox_sessions
-     WHERE image_job_id = $1::uuid
+     WHERE $3::text <> ''
+       AND image_job_id = $1::uuid AND NOT requires_app_read
+       AND pinned_registry_rootfs_key IS NULL
        AND (node_id = $2::text OR placed_node_id = $2::text)
-       AND state IN ('starting', 'ready', 'frozen')
+       AND state IN ('starting', 'ready', 'frozen', 'resuming')
+) OR EXISTS (
+    SELECT 1 FROM sandbox_sessions
+     WHERE pinned_registry_rootfs_key = nullif($3::text, '')
+       AND requires_app_read
+       AND state NOT IN ('closed', 'failed', 'expired')
+       AND close_requested_at IS NULL AND lease_expires_at > now()
+       AND ((state IN ('ready', 'frozen') AND node_id = $2::text)
+         OR (state IN ('starting', 'resuming') AND placed_node_id = $2::text))
 ))::boolean AS runs
 `
 
 type NodeRunsJobParams struct {
-	JobID  pgtype.UUID
-	NodeID pgtype.UUID
+	JobID          pgtype.UUID
+	NodeID         pgtype.UUID
+	SandboxBootKey string
 }
 
-// A task instance of the job on the node that is not over, or a live
-// sandbox session on the node that boots the job's image.
+// Task placement grants access to the job. A sandbox grants read placement
+// for its unpinned image job or the exact artifact of a live registry pin.
 func (q *Queries) NodeRunsJob(ctx context.Context, db DBTX, arg NodeRunsJobParams) (bool, error) {
-	row := db.QueryRow(ctx, nodeRunsJob, arg.JobID, arg.NodeID)
+	row := db.QueryRow(ctx, nodeRunsJob, arg.JobID, arg.NodeID, arg.SandboxBootKey)
 	var runs bool
 	err := row.Scan(&runs)
 	return runs, err
@@ -376,9 +576,9 @@ func (q *Queries) NodeRunsSandboxOf(ctx context.Context, db DBTX, arg NodeRunsSa
 const nodeRunsSandboxTemplateOf = `-- name: NodeRunsSandboxTemplateOf :one
 SELECT EXISTS (
     SELECT 1 FROM sandbox_sessions s JOIN sandbox_templates t ON t.id = s.template_id
-     WHERE t.app_id = $1::uuid
+     WHERE t.app_id = $1::uuid AND NOT s.requires_app_read
        AND (s.node_id = $2::text OR s.placed_node_id = $2::text)
-       AND s.state IN ('starting', 'ready', 'frozen')
+       AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
 ) AS runs
 `
 
@@ -387,8 +587,7 @@ type NodeRunsSandboxTemplateOfParams struct {
 	NodeID string
 }
 
-// A live sandbox session on the node whose template is built by the app:
-// the session boots that app's layer (reads only).
+// Unprotected sessions follow the named template's current builds.
 func (q *Queries) NodeRunsSandboxTemplateOf(ctx context.Context, db DBTX, arg NodeRunsSandboxTemplateOfParams) (bool, error) {
 	row := db.QueryRow(ctx, nodeRunsSandboxTemplateOf, arg.AppID, arg.NodeID)
 	var runs bool
@@ -453,6 +652,32 @@ func (q *Queries) PostgresCutoverVerification(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const projectRegistryCredentialSealed = `-- name: ProjectRegistryCredentialSealed :one
+SELECT username, password_encrypted FROM project_registry_credentials
+ WHERE account_id = $1::uuid AND project_id = $2::uuid
+   AND registry = $3::text
+`
+
+type ProjectRegistryCredentialSealedParams struct {
+	AccountID pgtype.UUID
+	ProjectID pgtype.UUID
+	Registry  string
+}
+
+type ProjectRegistryCredentialSealedRow struct {
+	Username          string
+	PasswordEncrypted []byte
+}
+
+// A project's credential for one registry host, for a deploy's image check
+// before the project's apps exist (ADR-20261205140000).
+func (q *Queries) ProjectRegistryCredentialSealed(ctx context.Context, db DBTX, arg ProjectRegistryCredentialSealedParams) (ProjectRegistryCredentialSealedRow, error) {
+	row := db.QueryRow(ctx, projectRegistryCredentialSealed, arg.AccountID, arg.ProjectID, arg.Registry)
+	var i ProjectRegistryCredentialSealedRow
+	err := row.Scan(&i.Username, &i.PasswordEncrypted)
+	return i, err
+}
+
 const recordPostgresVerification = `-- name: RecordPostgresVerification :exec
 INSERT INTO secret_verification_audit(account_id,app_id,cutover_id,credential_id)
 VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid)
@@ -476,8 +701,16 @@ func (q *Queries) RecordPostgresVerification(ctx context.Context, db DBTX, arg R
 }
 
 const registryCredentialSealed = `-- name: RegistryCredentialSealed :one
-SELECT username, password_encrypted FROM app_registry_credentials
- WHERE app_id = $1::uuid AND registry = $2::text
+SELECT c.username, c.password_encrypted FROM (
+    SELECT 0 AS rank, a.username, a.password_encrypted FROM app_registry_credentials a
+     WHERE a.app_id = $1::uuid AND a.registry = $2::text
+    UNION ALL
+    SELECT 1 AS rank, p.username, p.password_encrypted FROM project_registry_credentials p
+      JOIN apps ap ON ap.project_id = p.project_id
+     WHERE ap.id = $1::uuid AND p.registry = $2::text
+) c
+ORDER BY c.rank
+LIMIT 1
 `
 
 type RegistryCredentialSealedParams struct {
@@ -490,12 +723,36 @@ type RegistryCredentialSealedRow struct {
 	PasswordEncrypted []byte
 }
 
-// The app's own credential for one registry host (ADR-20261110210000 slice 3j).
+// The app's own credential for one registry host (ADR-20261110210000 slice
+// 3j), else its project's (ADR-20261205140000).
 func (q *Queries) RegistryCredentialSealed(ctx context.Context, db DBTX, arg RegistryCredentialSealedParams) (RegistryCredentialSealedRow, error) {
 	row := db.QueryRow(ctx, registryCredentialSealed, arg.AppID, arg.Registry)
 	var i RegistryCredentialSealedRow
 	err := row.Scan(&i.Username, &i.PasswordEncrypted)
 	return i, err
+}
+
+const sandboxTemplateBootOwner = `-- name: SandboxTemplateBootOwner :one
+SELECT s.account_id::text AS account_id FROM sandbox_sessions s
+ WHERE s.pinned_template_rootfs_key = $1::text AND s.requires_app_read
+   AND s.state NOT IN ('closed', 'failed', 'expired')
+   AND s.state IN ('starting', 'ready', 'frozen', 'resuming')
+   AND (s.node_id = $2::text OR s.placed_node_id = $2::text)
+   AND s.close_requested_at IS NULL AND s.lease_expires_at > now()
+ LIMIT 1
+`
+
+type SandboxTemplateBootOwnerParams struct {
+	StorageKey string
+	NodeID     string
+}
+
+// The pin grants only the exact rootfs, including after app and template purge.
+func (q *Queries) SandboxTemplateBootOwner(ctx context.Context, db DBTX, arg SandboxTemplateBootOwnerParams) (string, error) {
+	row := db.QueryRow(ctx, sandboxTemplateBootOwner, arg.StorageKey, arg.NodeID)
+	var account_id string
+	err := row.Scan(&account_id)
+	return account_id, err
 }
 
 const secretGrantValid = `-- name: SecretGrantValid :one
@@ -518,6 +775,31 @@ func (q *Queries) SecretGrantValid(ctx context.Context, db DBTX, arg SecretGrant
 	var valid bool
 	err := row.Scan(&valid)
 	return valid, err
+}
+
+const secretGroupValueSealed = `-- name: SecretGroupValueSealed :one
+SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = g.account_id
+ WHERE g.account_id = $1::uuid AND g.name = $2::text AND v.key = $3::text
+`
+
+type SecretGroupValueSealedParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	Key       string
+}
+
+type SecretGroupValueSealedRow struct {
+	GroupID    pgtype.UUID
+	Ciphertext []byte
+}
+
+// A secret group value of the account's own group (ADR-20261208174206 §4).
+func (q *Queries) SecretGroupValueSealed(ctx context.Context, db DBTX, arg SecretGroupValueSealedParams) (SecretGroupValueSealedRow, error) {
+	row := db.QueryRow(ctx, secretGroupValueSealed, arg.AccountID, arg.Name, arg.Key)
+	var i SecretGroupValueSealedRow
+	err := row.Scan(&i.GroupID, &i.Ciphertext)
+	return i, err
 }
 
 const snapshotSealedKey = `-- name: SnapshotSealedKey :one

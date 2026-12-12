@@ -1,0 +1,88 @@
+# The Ubuntu sandbox computer (ADR-20261128180407).
+#
+# Sessions created with preset ubuntu boot this image as an image session
+# (apid FAAS_SANDBOX_UBUNTU_IMAGE names its published digest). guest-init stays
+# PID 1. Unlike agent-base (Alpine, musl), this is a glibc system, so
+# manylinux wheels, Playwright's browsers and vendor binaries work, and apt is
+# there for everything else.
+#
+# Commands run as app (uid 1000, home /home/app, guest-init's sandbox user)
+# or as root (ADR-20261027090013 §10); app has passwordless sudo, so tools that
+# call sudo work. The VM is the boundary.
+#
+# Node 22 comes from the official Debian build (Ubuntu 24.04's nodejs is 18).
+FROM mirror.gcr.io/library/node:22-bookworm-slim@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851 AS node
+
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
+# Issue #197 B3.6: mutable tags pinned via images/Dockerfile.lock.
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# build-essential: native npm and pip packages. python3-pip and python3-venv:
+# agents install packages; the PEP 668 marker is removed so pip installs as in
+# other sandboxes. sudo: app's passwordless root (§10). The rest are the tools
+# agents reach for in a shell.
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates curl file git jq less lsof \
+      openssh-client procps python3 python3-dev python3-pip python3-venv \
+      ripgrep sudo tzdata unzip wget xz-utils zip && \
+    rm -f /usr/lib/python3*/EXTERNALLY-MANAGED && \
+    ln -sf /usr/bin/python3 /usr/local/bin/python && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+# The npm bundled with Node 22 carries flagged dependencies (cross-spawn,
+# brace-expansion, pacote, ip-address, picomatch); replace it with the
+# checksummed npm agent-base pins.
+ARG NPM_VERSION=11.21.2
+ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
+RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    ln -sf ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
+    cd /tmp && \
+    npm pack "npm@${NPM_VERSION}" --silent && \
+    echo "${NPM_SHA256}  /tmp/npm-${NPM_VERSION}.tgz" | sha256sum -c - && \
+    npm install -g --offline --no-audit --no-fund "/tmp/npm-${NPM_VERSION}.tgz" && \
+    test "$(npm --version)" = "${NPM_VERSION}" && \
+    npm cache clean --force && rm -rf /root/.npm /tmp/npm-*.tgz && \
+    node --version && npm --version
+
+# Ubuntu's image has user ubuntu at uid 1000; guest-init runs commands as
+# app at uid 1000 with home /home/app.
+RUN usermod -l app -d /home/app -m ubuntu && \
+    groupmod -n app ubuntu && \
+    echo 'app ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/app && \
+    chmod 0440 /etc/sudoers.d/app && \
+    visudo -cf /etc/sudoers.d/app && \
+    mkdir -p /workspace && \
+    chown 1000:1000 /workspace
+
+# ADR-20261207161113 §2: the Docker Engine guest-init starts for docker: true
+# sessions, with legacy iptables (the guest kernel has no NFT_MASQ). After
+# the user rename, so app joins the docker group.
+ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_SHA256=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+ARG DOCKER_COMPOSE_VERSION=5.8.1
+ARG DOCKER_COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+ARG DOCKER_BUILDX_VERSION=0.39.1
+ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+ARG CONTAINERD_VERSION=2.4.3
+ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends iptables && \
+    /tmp/install-docker-engine.sh && \
+    rm -f /tmp/install-docker-engine.sh && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+WORKDIR /workspace
+
+# Layer extraction keeps only permission bits, so imaged restores setuid on
+# sudo when it stages this base (pkg/imaged baseSetuidPaths). The label
+# records that contract in the image config.
+LABEL dev.gregale.base.setuid="/usr/bin/sudo"

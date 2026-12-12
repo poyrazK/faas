@@ -52,6 +52,58 @@ type FinancialCostsResponse struct {
 	Invoices              []Invoice             `json:"invoices"`
 	InvoiceReconciliation string                `json:"invoice_reconciliation"`
 	MissingBillComponents []string              `json:"missing_bill_components"`
+	// RedisCacheAppIDs names the account's managed Redis caches among the
+	// report's applications, so a cost listing can show them on their own
+	// lines (ADR-20261116192126 amendment 4). Their cost is already in the
+	// meters: a cache is billed as its VM's running time, like an app.
+	RedisCacheAppIDs []string `json:"redis_cache_app_ids,omitempty"`
+	// Breakdown groups the report's allocations when the request names a
+	// grouping (?by=, ADR-20261203075738). Absent otherwise.
+	Breakdown *FinancialCostBreakdown `json:"breakdown,omitempty"`
+}
+
+// Cost groupings a costs request may name with ?by= (ADR-20261203075738).
+const (
+	FinancialCostsByProject  = "project"
+	FinancialCostsByCreator  = "creator"
+	FinancialCostsByDeployer = "deployer"
+)
+
+// Kinds of a cost group.
+const (
+	FinancialCostGroupProject    = "project"    // a project
+	FinancialCostGroupMember     = "member"     // an account that is or was a member
+	FinancialCostGroupAutomation = "automation" // deployments no member made, by how they were made
+	FinancialCostGroupJob        = "job"        // allocations with no app
+	FinancialCostGroupNone       = "none"       // apps outside a project
+	FinancialCostGroupDeleted    = "deleted"    // erased accounts, or a deleted app
+	FinancialCostGroupAccount    = "account"    // usage of the account itself, such as object storage
+)
+
+// FinancialCostBreakdown is the report's allocations summed by one grouping.
+// The groups add up to the allocated totals of the report's meters.
+type FinancialCostBreakdown struct {
+	By     string               `json:"by"`
+	Groups []FinancialCostGroup `json:"groups"`
+}
+
+// FinancialCostGroup is one project, member or other bucket of a breakdown.
+// ID is the project or account ID; it is empty for a bucket that names no
+// row (apps outside a project, jobs, an automation).
+type FinancialCostGroup struct {
+	ID            string                    `json:"id,omitempty"`
+	Name          string                    `json:"name"`
+	Kind          string                    `json:"kind"`
+	NetMillicents int64                     `json:"net_millicents"`
+	Meters        []FinancialCostGroupMeter `json:"meters"`
+}
+
+// FinancialCostGroupMeter is a group's total on one meter and unit.
+type FinancialCostGroupMeter struct {
+	Meter         string `json:"meter"`
+	Unit          string `json:"unit"`
+	Quantity      int64  `json:"quantity"`
+	NetMillicents int64  `json:"net_millicents"`
 }
 
 // FinancialAppCostsResponse is the portion of retained usage costs directly
@@ -259,13 +311,31 @@ func (c *Client) ListFinancialBudgetRevisions(ctx context.Context, id string, af
 }
 
 func (c *Client) GetFinancialCosts(ctx context.Context, month string) (FinancialCostsResponse, error) {
+	return c.GetFinancialCostsBy(ctx, month, "")
+}
+
+// GetFinancialCostsBy reads the account's costs with a breakdown by one of
+// the FinancialCostsBy* groupings (ADR-20261203075738); an empty by reads the
+// plain report.
+func (c *Client) GetFinancialCostsBy(ctx context.Context, month, by string) (FinancialCostsResponse, error) {
 	var out FinancialCostsResponse
-	path := "/v1/billing/costs"
-	if month != "" {
-		path += "?month=" + url.QueryEscape(month)
-	}
-	err := c.do(ctx, "GET", path, nil, &out)
+	err := c.do(ctx, "GET", "/v1/billing/costs"+financialCostsQuery(month, by), nil, &out)
 	return out, err
+}
+
+// financialCostsQuery is the ?month=&by= query of a costs request, or "".
+func financialCostsQuery(month, by string) string {
+	q := url.Values{}
+	if month != "" {
+		q.Set("month", month)
+	}
+	if by != "" {
+		q.Set("by", by)
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	return "?" + q.Encode()
 }
 
 func (c *Client) GetFinancialForecast(ctx context.Context, month string) (FinancialForecastResponse, error) {

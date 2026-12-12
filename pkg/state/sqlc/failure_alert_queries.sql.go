@@ -77,7 +77,7 @@ func (q *Queries) CountAppBootFailures(ctx context.Context, db DBTX, arg CountAp
 const countFailedCronInvocations = `-- name: CountFailedCronInvocations :one
 SELECT count(*)::bigint FROM invocations
  WHERE account_id = $1::uuid AND app_id = $2::uuid
-   AND cron_id = $3::uuid AND source = 'cron'
+   AND cron_id = $3::uuid AND source IN ('cron', 'replay')
    AND state IN ('failed', 'dead_letter')
    AND environment_id IS NOT DISTINCT FROM $4::uuid
    AND coalesce(completed_at, created_at) >= $5::timestamptz
@@ -93,7 +93,8 @@ type CountFailedCronInvocationsParams struct {
 
 // A failed_invocations rule narrowed to one cron (ADR-045 amendment 1):
 // that cron's failed and dead-lettered invocations in production, or in the
-// rule's stage when environment_id is set.
+// rule's stage when environment_id is set. A replay of a cron run keeps
+// its cron_id and counts (ADR-20261026201726 amendment 2026-12-10).
 func (q *Queries) CountFailedCronInvocations(ctx context.Context, db DBTX, arg CountFailedCronInvocationsParams) (int64, error) {
 	row := db.QueryRow(ctx, countFailedCronInvocations,
 		arg.AccountID,
@@ -234,6 +235,49 @@ func (q *Queries) ListAppBootFailures(ctx context.Context, db DBTX, arg ListAppB
 			&i.NodeID,
 			&i.Method,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAppCronLastSuccesses = `-- name: ListAppCronLastSuccesses :many
+SELECT c.id::text AS cron_id,
+       (SELECT coalesce(i.due_at, i.created_at) FROM invocations i
+         WHERE i.cron_id = c.id AND i.source = 'cron' AND i.state = 'completed'
+         ORDER BY i.created_at DESC LIMIT 1)::timestamptz AS http_success_at,
+       (SELECT coalesce(t.scheduled_for, t.created_at) FROM app_tasks t
+         WHERE t.cron_id = c.id AND t.status = 'succeeded'
+         ORDER BY t.created_at DESC LIMIT 1)::timestamptz AS task_success_at
+  FROM crons c
+ WHERE c.app_id = $1::uuid
+`
+
+type ListAppCronLastSuccessesRow struct {
+	CronID        string
+	HttpSuccessAt pgtype.Timestamptz
+	TaskSuccessAt pgtype.Timestamptz
+}
+
+// The cron_missed_runs alert metric (ADR-045 amendment 2): each cron of the
+// app with the scheduled time of its newest successful run, HTTP
+// (invocations) or command (app_tasks). Each lookup walks the cron's own
+// runs newest first through invocations_cron_idx / app_tasks_cron_runs_idx
+// and stops at the first success.
+func (q *Queries) ListAppCronLastSuccesses(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListAppCronLastSuccessesRow, error) {
+	rows, err := db.Query(ctx, listAppCronLastSuccesses, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAppCronLastSuccessesRow{}
+	for rows.Next() {
+		var i ListAppCronLastSuccessesRow
+		if err := rows.Scan(&i.CronID, &i.HttpSuccessAt, &i.TaskSuccessAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

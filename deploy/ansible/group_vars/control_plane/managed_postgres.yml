@@ -13,9 +13,15 @@
 # fingerprint:
 #   neon-production-canary 655e8757f0ff5826fa340ba1ac142129797ec9d882ef605f60db84b134ffd49c
 # (snapbox-db's; the role refuses any change that would strand a database).
+#
+# 2026-12-11 (ADR-20261028103115 amendment 1): new databases go to Neon
+# us-east-1, 16 ms from the BHS compute nodes against us-east-2's 23 ms
+# (IPv4 TCP connect from bhs-2/bhs-3). Production takes one default region,
+# so us-east-2 leaves `defaults` but its backend stays below, unchanged, for
+# the databases already on it; its fingerprint must not move.
 faas_managed_postgres_config:
-  default_region: us-east-2
-  defaults: {us-east-2: neon-production-canary}
+  default_region: us-east-1
+  defaults: {us-east-1: neon-production-use1}
   # Closed unless managed_postgres_policy opens it.
   provisioning_enabled: false
   health: {enabled: true, interval_seconds: 60, stale_after_seconds: 300}
@@ -31,6 +37,20 @@ faas_managed_postgres_config:
     max_monthly_storage_byte_seconds: 1
     max_monthly_egress_bytes: 1
   backends:
+    - id: neon-production-use1
+      driver: neon
+      region: us-east-1
+      namespace: org-sparkling-mode-74377673       # Neon org "Gregale" (Launch plan)
+      settings:
+        region_id: aws-us-east-1
+        database_name: gregale
+        max_storage_bytes: "107374182400"
+        max_restore_window_seconds: "604800"
+      secret_env: {api-key: FAAS_NEON_API_KEY}
+      data_api_enabled: true
+      auth_enabled: true
+    # Existing databases only (no longer a default). Do not edit: any change
+    # to its fields changes the fingerprint those databases are pinned to.
     - id: neon-production-canary
       driver: neon
       region: us-east-2
@@ -41,6 +61,14 @@ faas_managed_postgres_config:
         max_storage_bytes: "107374182400"
         max_restore_window_seconds: "604800"
       secret_env: {api-key: FAAS_NEON_API_KEY}
+      # Data API credential mode (docs/data-api.md, Operator enablement).
+      # Not part of the placement fingerprint (registry.go fingerprint), so
+      # existing databases and the production approval are unaffected.
+      data_api_enabled: true
+      # Application Auth credential mode (ADR-1190, docs/application-auth.md):
+      # the login `gregale auth create` binds GoTrue with, owning only the
+      # auth and gregale_auth schemas. Also outside the placement fingerprint.
+      auth_enabled: true
 
 # The Neon key lives here on prod (in the cp-state bundle), not in sealed.env.
 faas_managed_postgres_env_files:

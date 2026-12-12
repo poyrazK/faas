@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
@@ -31,7 +32,11 @@ const observedRoutesOther = "__route_other__"
 
 type observedRoutesSnapshot struct {
 	Routes             []string
+	RetainedOnlyRoutes []string
 	Source             string
+	Coverage           string
+	WindowStart        *time.Time
+	WindowEnd          *time.Time
 	CollectorsExpected int
 	CollectorsHealthy  int
 	CapHit             bool
@@ -49,6 +54,10 @@ func unavailableObservedRoutes(expected int) observedRoutesSnapshot {
 
 func (o observedRoutesSnapshot) available() bool {
 	return o.Source == api.AppRoutesSourceLive || o.Source == api.AppRoutesSourcePartial || o.InventoryAvailable
+}
+
+func (o observedRoutesSnapshot) capHit() bool {
+	return o.CapHit || o.InventoryCapHit
 }
 
 func (o observedRoutesSnapshot) rows() []openapidiff.RouteRow {
@@ -92,9 +101,14 @@ func (o observedRoutesSnapshot) cacheSHA() [32]byte {
 func (s *server) collectObservedRoutes(ctx context.Context, accountID, appID, slug string) observedRoutesSnapshot {
 	var snapshot observedRoutesSnapshot
 	if s.promqlClient != nil {
-		snapshot = s.collectFleetObservedRoutes(ctx, appID)
+		end := time.Now().UTC()
+		start := end.Add(-api.RouteMetricsObservedWindow)
+		snapshot = s.collectFleetObservedRoutes(ctx, appID, end)
+		snapshot.Coverage = "fleet_metrics"
+		snapshot.WindowStart, snapshot.WindowEnd = &start, &end
 	} else {
 		snapshot = s.collectLegacyObservedRoutes(ctx, appID, slug)
+		snapshot.Coverage = "gateway_snapshot"
 	}
 	return s.includeDiscoveredRoutes(ctx, accountID, appID, snapshot)
 }
@@ -134,6 +148,9 @@ func (s *server) includeDiscoveredRoutes(ctx context.Context, accountID, appID s
 		if route == "" || route == observedRoutesOther {
 			continue
 		}
+		if _, exists := set[route]; !exists {
+			snapshot.RetainedOnlyRoutes = append(snapshot.RetainedOnlyRoutes, route)
+		}
 		set[route] = struct{}{}
 	}
 
@@ -142,14 +159,14 @@ func (s *server) includeDiscoveredRoutes(ctx context.Context, accountID, appID s
 		merged = append(merged, route)
 	}
 	sort.Strings(merged)
+	sort.Strings(snapshot.RetainedOnlyRoutes)
 	snapshot.Routes = merged
 	snapshot.InventoryAvailable = true
 	snapshot.InventoryCapHit = capHit
-	snapshot.CapHit = snapshot.CapHit || capHit
 	return snapshot
 }
 
-func (s *server) collectFleetObservedRoutes(ctx context.Context, appID string) observedRoutesSnapshot {
+func (s *server) collectFleetObservedRoutes(ctx context.Context, appID string, at time.Time) observedRoutesSnapshot {
 	nodes, err := s.store.ListComputeNodes(ctx, false)
 	if err != nil {
 		if s.log != nil {
@@ -185,11 +202,11 @@ func (s *server) collectFleetObservedRoutes(ctx context.Context, appID string) o
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		routeSamples, routeErr = s.promqlClient.QueryVector(queryCtx, routeQuery)
+		routeSamples, routeErr = s.promqlClient.QueryVectorAt(queryCtx, routeQuery, at)
 	}()
 	go func() {
 		defer wg.Done()
-		healthSamples, healthErr = s.promqlClient.QueryVector(queryCtx, healthQuery)
+		healthSamples, healthErr = s.promqlClient.QueryVectorAt(queryCtx, healthQuery, at)
 	}()
 	wg.Wait()
 	if routeErr != nil || healthErr != nil {
@@ -284,7 +301,7 @@ func mergeObservedRouteSamples(routeSamples []promql.VectorSample, healthyIDs ma
 	// __route_other__ also counts requests that ended without a route label
 	// (a timeout or an OOM), so its presence alone is not the 50-route cap:
 	// an app with 9 routes was told it had hit the cap (prod 2026-11-19).
-	capHit, sawOther := false, false
+	sawOther := false
 	for _, sample := range routeSamples {
 		if _, ok := healthyIDs[strings.TrimSpace(sample.Labels["node_id"])]; !ok {
 			// Ignore stale series from a drained/replaced node and any series
@@ -307,9 +324,7 @@ func mergeObservedRouteSamples(routeSamples []promql.VectorSample, healthyIDs ma
 		routes = append(routes, route)
 	}
 	sort.Strings(routes)
-	if len(routes) >= api.RouteMetricsPerAppCap {
-		capHit = true
-	}
+	capHit := len(routes) >= api.RouteMetricsPerAppCap
 	if len(routes) > api.RouteMetricsPerAppCap {
 		routes = routes[:api.RouteMetricsPerAppCap]
 	}

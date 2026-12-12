@@ -24,6 +24,7 @@
     th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
     ol.timeline { list-style: none; padding: 0; margin: 0; }
     ol.timeline li { display: grid; grid-template-columns: 9.5rem 1fr; gap: .75rem; padding: .45rem 0; border-bottom: 1px solid var(--line); }
+    ol.timeline .approved-recovery-items > li { display: list-item; padding: .25rem 0; border-bottom: 0; overflow-wrap: anywhere; }
     .when, .muted { color: var(--muted); font-size: .9rem; }
     .kind { font-weight: 600; }
     details { margin-top: .25rem; } details pre { white-space: pre-wrap; font-size: .85rem; }
@@ -46,6 +47,22 @@
       <button type="button" id="abort-confirm" hidden>Confirm: return traffic to the stable release</button>
     </div>
     <p id="result" role="alert"></p>
+    <section id="release-evidence-section" hidden>
+      <h2>Production verification</h2>
+      <dl id="release-evidence"></dl>
+      <p id="release-next-action" hidden></p>
+    </section>
+    <section id="check-retry" hidden aria-labelledby="check-retry-title">
+      <h2 id="check-retry-title">Deployment check retry</h2>
+      <p id="check-retry-status" role="status" aria-live="polite"></p>
+      <p id="check-retry-target" hidden></p>
+      <p id="check-retry-effects" hidden>GitHub also reruns jobs that depend on this one.</p>
+      <div class="actions">
+        <button type="button" id="apply-check-retry" hidden>Retry this job</button>
+        <button type="button" id="refresh-check-retry" hidden>Refresh retry</button>
+        <a id="check-retry-run" hidden>Open GitHub run</a>
+      </div>
+    </section>
     <section id="gates-section" hidden>
       <h2>Release gates</h2>
       <table><thead><tr><th>Gate</th><th>Result</th><th>Evidence</th></tr></thead><tbody id="gates"></tbody></table>
@@ -59,6 +76,17 @@
       <p id="changes-summary"></p>
       <p id="changes-code"></p>
       <ul id="changes-list"></ul>
+    </section>
+    <section id="receipt-review" tabindex="-1" aria-labelledby="receipt-review-title" hidden>
+      <h2 id="receipt-review-title">Review this receipt</h2>
+      <p id="receipt-review-status" role="status"></p>
+      <div id="receipt-review-evidence"></div>
+      <div id="receipt-review-approval"></div>
+      <button type="button" id="receipt-review-refresh" hidden>Recheck receipt</button>
+    </section>
+    <section id="handler-selection-results" tabindex="-1" aria-labelledby="handler-selection-results-title" hidden>
+      <h2 id="handler-selection-results-title">Handler retry results</h2>
+      <p id="handler-selection-link-status" role="status" hidden></p>
     </section>
     <h2>Timeline</h2>
     <p id="truncated" class="muted" hidden>Older history is not shown.</p>
@@ -74,13 +102,63 @@
     const $ = (name) => document.getElementById(name);
     const text = (name, value) => { $(name).textContent = value || '—'; };
     const get = { credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'no-referrer' };
-    const live = new Set(['building', 'scheduled', 'awaiting_approval', 'rolling_out', 'held', 'watching']);
+    const live = new Set(['building', 'staged', 'scheduled', 'awaiting_approval', 'rolling_out', 'held', 'watching']);
     const tone = { released: 'good', watching: 'good', rolled_back: 'bad', failed: 'bad', awaiting_approval: 'wait', held: 'wait', scheduled: 'wait' };
     let current = null;
     let timer = null;
+    let checkRetryID = '';
+    let checkRetryBusy = false;
+    const checkRetryURL = (suffix) => base + '/check-retries' + suffix;
+    const retryIDFormat = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+    const checkedGitHubRun = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[0-9]+\/attempts\/[0-9]+$/;
     const problemText = async (response) => {
       try { const p = await response.json(); return p.detail || p.title || ('HTTP ' + response.status); }
       catch (_) { return 'HTTP ' + response.status; }
+    };
+    const showCheckRetry = (retry) => {
+      if (!retryIDFormat.test(retry.retry_id) || retry.deployment_id !== id) { throw new Error('Unexpected retry receipt'); }
+      checkRetryID = retry.retry_id;
+      const page = new URL(window.location.href);
+      page.searchParams.set('check_retry', checkRetryID);
+      history.replaceState(null, '', page);
+      const description = retry.selector + ' · attempt ' + retry.attempt + ' · policy revision ' + retry.policy_revision;
+      text('check-retry-target', description + ' · receipt ' + retry.retry_id);
+      $('check-retry-target').hidden = false;
+      const statuses = {
+        planned: 'Review this retry before sending it to GitHub.',
+        outcome_unknown: 'Waiting for GitHub to show the new attempt.',
+        accepted: 'GitHub accepted the rerun.',
+        attempt_observed: 'GitHub started attempt ' + retry.observed_attempt + '.',
+        rejected: 'The retry was rejected' + (retry.reason ? ' · ' + retry.reason.replace(/_/g, ' ') : '') + '.'
+      };
+      text('check-retry-status', statuses[retry.status] || retry.status);
+      $('apply-check-retry').hidden = $('check-retry-effects').hidden = retry.status !== 'planned';
+      $('refresh-check-retry').hidden = false;
+      const link = $('check-retry-run');
+      const url = retry.attempt_url || retry.run_url;
+      link.hidden = !checkedGitHubRun.test(url);
+      if (!link.hidden) { link.href = url; }
+    };
+    const requestCheckRetry = async (suffix, body) => {
+      if (checkRetryBusy) { return; }
+      checkRetryBusy = true;
+      $('check-retry').hidden = false;
+      $('apply-check-retry').hidden = true;
+      text('check-retry-status', 'Reading retry status…');
+      try {
+        const options = body === undefined ? get : {...get, method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+        const response = await fetch(checkRetryURL(suffix), options);
+        if (!response.ok) {
+          text('check-retry-status', await problemText(response));
+          return;
+        }
+        showCheckRetry(await response.json());
+      } catch (_) {
+        text('check-retry-status', checkRetryID ? 'Could not read the response. Refresh the receipt to see the retry status.' : 'Could not load the retry review. Try reviewing the job again.');
+      } finally {
+        checkRetryBusy = false;
+        $('refresh-check-retry').hidden = !checkRetryID;
+      }
     };
     const when = (iso) => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(); };
     const revision = (rev, did) => rev ? 'v' + rev : (did || '').slice(0, 8);
@@ -172,6 +250,1483 @@
       if (a.expires_at && a.state === 'waiting') { line += ' · aborted if not approved by ' + when(a.expires_at); }
       text('approval', line);
     };
+    const renderEvidence = (t) => {
+      const e = t.release_evidence;
+      $('release-evidence-section').hidden = !e;
+      if (!e) { return; }
+      const list = $('release-evidence');
+      list.replaceChildren();
+      if (!t.approval && e.approval_state) {
+        row(list, 'Approval', e.approval_state.replace(/_/g, ' '));
+      }
+      if (e.staging) {
+        const s = e.staging;
+        row(list, 'Staged response', s.status + ' on ' + s.path + (s.http_status ? ' (HTTP ' + s.http_status + ')' : ''));
+        row(list, 'Browser check', s.browser_status);
+        function githubCheck(check, label) {
+          const value = document.createElement('span');
+          value.textContent = check.status + ' · ' + check.workflow + (label === check.job ? '' : ' · ' + check.job);
+          if (checkedGitHubRun.test(check.run_url)) {
+            const link = document.createElement('a');
+            link.href = check.run_url;
+            link.textContent = check.deployment_id && check.status === 'failed' ? 'Open GitHub run to retry' : 'Open GitHub run';
+            value.append(' · ', link);
+          }
+          if (check.retryable && check.deployment_id === id && t.phase === 'staged' && t.traffic_percent === 0) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Review retry';
+            button.setAttribute('aria-label', 'Review retry for ' + check.job);
+            button.addEventListener('click', () => requestCheckRetry('', {selector: check.workflow + ':' + check.job}));
+            value.append(' · ', button);
+          }
+          row(list, label, value);
+        }
+        if (s.github_check) githubCheck(s.github_check, 'GitHub Actions job');
+        if (s.check_policy) {
+          const policy = s.check_policy;
+          const revision = 'revision ' + policy.revision;
+          row(list, 'Deployment checks', policy.status === 'policy_changed'
+            ? 'Policy changed · staged at ' + revision + ' · current revision ' + policy.current_revision
+            : policy.status + ' · ' + revision);
+          for (const check of policy.checks) githubCheck(check, check.job);
+        }
+        row(list, 'First failure', s.first_failure);
+      }
+      if (e.automation) {
+        const a = e.automation;
+        const step = a.canary_total_steps ? 'canary step ' + a.canary_step + '/' + a.canary_total_steps : '';
+        row(list, 'Automatic promotion', [a.mode, a.phase !== a.mode ? a.phase?.replace(/_/g, ' ') : '', a.rollout, step, a.message].filter(Boolean).join(' · '));
+      }
+      const comparison = e.comparison_repair;
+      if (comparison) {
+        row(list, comparison.saved_preview ? 'Saved preview rollout' : 'Comparison repair', comparison.message);
+        const rollout = comparison.rollout;
+        if (rollout) {
+          row(list, comparison.saved_preview ? 'Staged preview check' : 'Comparison', comparison.comparison_id);
+          row(list, 'Canary', rollout.status.replace(/_/g, ' ') + ' · ' + rollout.traffic_percent + '% traffic');
+          row(list, 'Predecessor', rollout.predecessor_deployment_id);
+          const advance = rollout.advances?.at(-1);
+          if (advance) {
+            row(list, 'Reviewed advance', advance.traffic_percent + '% to ' + advance.next_traffic_percent + '% · audit ' + advance.audit_id + ' · ' + when(advance.committed_at));
+          }
+          const health = rollout.health;
+          if (health) {
+            const summary = [health.status, health.hold_rule?.replace(/_/g, ' '), health.sample_status === 'insufficient' ? 'insufficient request samples' : ''];
+            row(list, 'Canary health', summary.filter(Boolean).join(' · '));
+            if (health.observation) {
+              const o = health.observation;
+              row(list, 'Observation window', when(o.window_start) + ' to ' + when(o.window_end));
+              const sample = (s) => s && (s.server_errors + ' 5xx / ' + s.requests + ' requests' +
+                (s.p95_latency_ms ? ' · p95 ' + s.p95_latency_ms.toFixed(1) + ' ms' : '') +
+                (s.probe_requests ? ' · ' + (s.probe_server_errors || 0) + ' 5xx / ' + s.probe_requests + ' synthetic probes' : ''));
+              row(list, 'Canary sample', sample(o.candidate));
+              row(list, 'Predecessor sample', sample(o.stable));
+            }
+          }
+        }
+      }
+      if (e.github_production_check) {
+        const check = e.github_production_check;
+        const value = document.createElement('span');
+        value.textContent = check.status.replace(/_/g, ' ') + (comparison ? '' : ' · ' + check.message);
+        if (check.url && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/runs\/[0-9]+$/.test(check.url)) {
+          const link = document.createElement('a');
+          link.href = check.url;
+          link.textContent = 'Open GitHub check';
+          value.append(' · ', link);
+        }
+        row(list, 'GitHub production verification', value);
+        if (check.workflow_delivery) {
+          const delivery = check.workflow_delivery;
+          row(list, 'GitHub Actions event', delivery.status.replace(/_/g, ' ') + ' · ' + delivery.event_id);
+          if (delivery.smoke) {
+            row(list, 'Production smoke', delivery.smoke.status.replace(/_/g, ' '));
+            for (const attempt of delivery.smoke.attempts || []) {
+              const result = document.createElement('span');
+              result.textContent = attempt.status + ' · ' + when(attempt.updated_at);
+              if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/runs\/[0-9]+\/jobs\/[0-9]+$/.test(attempt.job_url)) {
+                const job = document.createElement('a');
+                job.href = attempt.job_url;
+                job.textContent = 'Open GitHub job';
+                result.append(' · ', job);
+              }
+              row(list, 'Smoke attempt ' + attempt.run_attempt, result);
+            }
+          }
+        }
+      }
+      const traffic = e.current_traffic;
+      if (traffic) {
+        const targets = document.createElement('span');
+        for (const d of traffic.deployments) {
+          if (targets.childNodes.length) { targets.append(', '); }
+          const a = releaseLink(0, d.deployment_id); a.textContent = d.deployment_id;
+          targets.append(a, ' (' + d.traffic_percent + '%)');
+        }
+        if (!targets.childNodes.length) { targets.textContent = 'No deployment receiving traffic'; }
+        targets.append(' · observed ' + when(traffic.observed_at));
+        row(list, 'Current production traffic', targets);
+      } else {
+        row(list, 'Current production traffic', 'Unavailable');
+      }
+      const promotion = e.promotion;
+      if (promotion) {
+        row(list, 'Promotion attempt', promotion.attempt_id);
+        const proof = (label, value) => {
+          if (value) { row(list, label, value.status + ' · HTTP ' + value.http_status + ' from ' + value.observed_deployment_id + ' · checked ' + when(value.checked_at)); }
+        };
+        proof('Candidate production check', promotion.verification?.production);
+        proof('Predecessor production check', promotion.verification?.predecessor);
+      }
+      const next = $('release-next-action');
+      next.replaceChildren();
+      const action = e.next_action;
+      next.hidden = !action;
+      if (!action) { return; }
+      next.textContent = action.message;
+      if (action.url) {
+        try {
+          const url = new URL(action.url, location.origin);
+          if (url.origin === location.origin || url.origin === 'https://github.com') {
+            const link = document.createElement('a'); link.href = url.href; link.textContent = 'Open details';
+            next.append(' ', link);
+          }
+        } catch (_) { /* A malformed link leaves the guidance visible. */ }
+      }
+      if (comparison && !comparison.saved_preview && /^[a-z0-9][a-z0-9-]*$/.test(t.app) &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(comparison.comparison_id) &&
+          ['follow_comparison_repair', 'review_rollback'].includes(action.kind)) {
+        const command = document.createElement('code');
+        command.textContent = 'gregale release ' + (action.kind === 'review_rollback' ? 'rollback' : 'verify-fix') +
+          ' --app ' + t.app + ' --from-comparison ' + comparison.comparison_id;
+        next.append(document.createElement('br'), command);
+      } else if (comparison?.saved_preview && action.kind === 'review_rollback' && promotion &&
+          /^[0-9a-f]{32}$/.test(promotion.attempt_id) && /^[a-z0-9][a-z0-9-]*$/.test(t.app)) {
+        const command = document.createElement('code');
+        command.textContent = 'gregale release rollback --app ' + t.app + ' --from-promotion ' + promotion.attempt_id;
+        next.append(document.createElement('br'), command);
+      } else if (promotion && /^[0-9a-f]{32}$/.test(promotion.attempt_id) && /^[a-z0-9][a-z0-9-]*$/.test(t.app) &&
+          ['resume_production_verification', 'verify_restored_predecessor'].includes(action.kind)) {
+        const command = document.createElement('code');
+        command.textContent = 'gregale release traffic verify --app ' + t.app + ' --attempt ' + promotion.attempt_id +
+          (action.kind === 'verify_restored_predecessor' ? ' --predecessor' : '');
+        next.append(document.createElement('br'), command);
+      }
+    };
+    const incidentRestored = (timeline, incident) => (timeline.events || []).some(e =>
+      e.kind === 'event_routing_restored' && e.routing_incident_id === incident);
+    const incidentJobs = (timeline, incident) => ((timeline.event_recovery || {}).jobs || [])
+      .filter(job => job.routing_incident_id === incident);
+    const renderRoutingRecoveryJobs = (body, timeline, incident) => {
+      body.replaceChildren();
+      for (const job of incidentJobs(timeline, incident)) {
+        const line = document.createElement('p');
+        const items = document.createElement('a'); items.href = job.items_url; items.textContent = 'Backfill ' + job.job_id;
+        const execution = job.execution || {};
+        line.append(items, ' · ' + (job.verified_at ? 'handler success verified' : job.state.replace(/_/g, ' ')) +
+          ' · ' + job.selected_count + ' approved · ' + (execution.succeeded || 0) + ' succeeded · ' +
+          ((execution.queued || 0) + (execution.retrying || 0) + (execution.running || 0) + job.routing_pending) + ' pending · ' +
+          ((execution.failed || 0) + (execution.dead_lettered || 0) + (execution.expired || 0) + job.routing_failed) + ' failed · ' + job.routing_skipped + ' skipped · ' +
+          ((execution.cancelled || 0) + job.routing_cancelled) + ' cancelled · ' + (execution.unknown || 0) + ' unknown · ' + (execution.superseded || 0) + ' superseded');
+        body.appendChild(line);
+      }
+    };
+    const receiptLink = (receipt) => {
+      const identity = receipt.event_source + '/' + receipt.event_id;
+      if (!receipt.receipt_url) { return document.createTextNode(identity); }
+      const link = document.createElement('a'); link.href = receipt.receipt_url;
+      link.textContent = identity;
+      return link;
+    };
+    const appendApproval = (host, endpoint, group, recheck, onApproved) => {
+      const approve = document.createElement('button'); approve.type = 'button';
+      approve.textContent = 'Approve recovery for ' + group.receipts.length + (group.receipts.length === 1 ? ' receipt' : ' receipts');
+      const feedback = document.createElement('p'); feedback.setAttribute('aria-live', 'polite');
+      host.append(approve, feedback);
+      approve.addEventListener('click', async () => {
+        approve.disabled = true;
+        if (recheck) { recheck.disabled = true; }
+        try {
+          const applied = await fetch(endpoint, {
+            ...get, method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ selection: group.selection })
+          });
+          if (!applied.ok) {
+            feedback.textContent = await problemText(applied);
+            approve.disabled = Boolean(recheck) && (applied.status === 409 || applied.status === 404);
+            return;
+          }
+          const job = await applied.json();
+          feedback.textContent = 'Approved backfill ' + job.id;
+          if (onApproved) { await onApproved(); }
+          await load();
+        } catch (_) {
+          feedback.textContent = 'Could not reach Gregale. Try again.';
+          approve.disabled = false;
+        } finally {
+          if (recheck) { recheck.disabled = false; }
+        }
+      });
+    };
+    const evidenceText = (evidence) => {
+      const labels = {
+        routing_pending: 'Original routing is pending',
+        handler_pending: 'Handler completion is pending',
+        history_missing: 'Delivery history is missing or incomplete',
+        deployment_unverified: 'The original subscriber deployment is unverified',
+        evidence_limit: 'The scan reached its delivery evidence limit',
+        verified_delivery: 'Original delivery verified',
+        eligible_for_recovery: 'Eligible for recovery',
+        ineligible: 'Recovery unavailable'
+      };
+      return (labels[evidence.reason || evidence.status] || 'Delivery evidence unverified') +
+        ' · checked ' + when(evidence.observed_at);
+    };
+    const approvedRecoveryText = (recovery) => {
+      const execution = recovery.execution;
+      if (recovery.routing_state === 'enqueued') {
+        if (execution?.state === 'succeeded') { return execution.recorded_at ? 'Handler success verified' : 'Handler success observed'; }
+        const labels = {
+          queued: 'Handler queued', running: 'Handler running', retrying: 'Handler retrying', failed: 'Handler failed',
+          dead_lettered: 'Handler dead-lettered', expired: 'Handler run expired', cancelled: 'Handler run cancelled', superseded: 'Handler run superseded'
+        };
+        return labels[execution?.state] || 'Handler outcome unknown';
+      }
+      const routing = {
+        pending: 'Recovery queued', processing: 'Routing to the handler', failed: 'Recovery routing failed',
+        filtered: 'Recovery delivery filtered', cancelled: 'Recovery cancelled', skipped_existing: 'Recovery skipped an existing delivery',
+        skipped_captured: 'Recovery skipped a captured delivery', skipped_unknown: 'Recovery skipped with incomplete evidence',
+        skipped_unsettled: 'Recovery skipped an unsettled receipt'
+      };
+      return routing[recovery.routing_state] || 'Recovery routing outcome unknown';
+    };
+    const renderApprovedReceiptRecovery = (host, recovery) => {
+      const links = document.createElement('p');
+      const item = document.createElement('a'); item.href = recovery.item_url; item.textContent = 'Backfill item';
+      links.append(item, ' · ' + recovery.job_id);
+      if (recovery.invocation_url) {
+        const invocation = document.createElement('a'); invocation.href = recovery.invocation_url; invocation.textContent = 'Handler run';
+        links.append(' · ', invocation);
+      }
+      host.appendChild(links);
+      const execution = recovery.execution;
+      const attempts = execution ? execution.attempts : recovery.routing_attempts;
+      if (attempts || recovery.failure_code || execution?.recorded_at) {
+        const details = document.createElement('p');
+        const facts = [];
+        if (attempts) { facts.push(attempts + (execution ? ' handler' : ' routing') + (attempts === 1 ? ' attempt' : ' attempts')); }
+        if (recovery.failure_code) { facts.push(recovery.failure_code.replace(/_/g, ' ')); }
+        if (execution?.recorded_at) { facts.push('recorded ' + when(execution.recorded_at)); }
+        details.textContent = facts.join(' · ');
+        host.appendChild(details);
+      }
+    };
+    const routingRecoveryEndpoint = (incident) => base + '/event-routing-incidents/' + encodeURIComponent(incident) + '/recovery';
+    const openReceiptWatchReview = async () => {
+      const params = new URLSearchParams(location.search);
+      if (!params.has('receipt_watch')) { return; }
+      const watchID = params.get('receipt_watch');
+      const incident = params.get('routing_incident') || '';
+      const panel = $('receipt-review');
+      const status = $('receipt-review-status');
+      panel.hidden = false;
+      panel.focus();
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuid.test(watchID) || !uuid.test(incident)) {
+        status.textContent = 'This receipt review link is invalid.';
+        return;
+      }
+      const endpoint = routingRecoveryEndpoint(incident);
+      const refresh = $('receipt-review-refresh');
+      const evidence = $('receipt-review-evidence');
+      const approval = $('receipt-review-approval');
+      const read = async () => {
+        refresh.disabled = true;
+        evidence.replaceChildren();
+        approval.replaceChildren();
+        status.textContent = 'Checking receipt evidence…';
+        try {
+          const response = await fetch(endpoint + '/receipt-watches/' + encodeURIComponent(watchID) + '/review', get);
+          if (!response.ok) { status.textContent = await problemText(response); return; }
+          const review = await response.json();
+          const progress = review.approved_recovery;
+          status.textContent = progress ? approvedRecoveryText(progress) + ' · checked ' + when(review.observed_at) : evidenceText(review);
+          refresh.textContent = progress ? 'Refresh recovery' : 'Recheck receipt';
+          const receipt = review.receipt;
+          const identity = document.createElement('p');
+          identity.append(receiptLink(receipt), ' · accepted ' + when(receipt.accepted_at));
+          evidence.appendChild(identity);
+          if (receipt.routing_failure_code) {
+            const failure = document.createElement('p');
+            failure.textContent = 'Original routing failure ' + receipt.routing_failure_code.replace(/_/g, ' ');
+            evidence.appendChild(failure);
+          }
+          if (progress) {
+            renderApprovedReceiptRecovery(evidence, progress);
+          } else if (review.recovery) {
+            const target = review.recovery.target;
+            const subscription = document.createElement('p');
+            subscription.textContent = 'Subscription ' + target.subscription_id + ' · ' + target.source + '/' + target.type;
+            evidence.appendChild(subscription);
+            appendApproval(approval, endpoint, review.recovery, refresh, read);
+          }
+        } catch (_) {
+          status.textContent = 'Could not recheck receipt evidence. Try again.';
+        } finally {
+          refresh.disabled = false;
+        }
+      };
+      refresh.hidden = false;
+      refresh.addEventListener('click', () => read());
+      await read();
+    };
+    const routingRecoveryPanel = (incident) => {
+      const endpoint = routingRecoveryEndpoint(incident);
+      const panel = document.createElement('section');
+      const review = document.createElement('button'); review.type = 'button'; review.textContent = 'Review recovery';
+      const message = document.createElement('p'); message.setAttribute('aria-live', 'polite');
+      const groups = document.createElement('div');
+      const coverage = document.createElement('p'); coverage.setAttribute('aria-live', 'polite');
+      const next = document.createElement('button'); next.type = 'button'; next.textContent = 'Scan older receipts'; next.hidden = true;
+      const unverified = document.createElement('ul');
+      const watchButtons = new Map();
+      panel.append(review, message, coverage, groups, unverified, next);
+      let nextCursor = '';
+      const receiptKey = (receipt) => JSON.stringify([receipt.event_source, receipt.event_id, receipt.accepted_at]);
+      const updateWatchButton = (button, watch) => {
+        const watching = watch.status === 'watching';
+        button.textContent = watching ? 'Watching receipt' : 'Watch finished';
+        button.setAttribute('aria-label', (watching ? 'Watching ' : 'Finished watching ') + watch.receipt.event_source + '/' + watch.receipt.event_id);
+        button.disabled = true;
+      };
+      const refreshWatches = () => {
+        for (const event of (current.events || [])) {
+          const watch = event.routing_receipt_watch;
+          if (!watch || watch.incident_id !== incident) { continue; }
+          const button = watchButtons.get(receiptKey(watch.receipt));
+          if (button) { updateWatchButton(button, watch); }
+        }
+      };
+      const appendReceiptReview = (initial, grouped) => {
+        const item = document.createElement('li');
+        const receipt = initial.receipt;
+        const status = document.createElement('p');
+        status.setAttribute('aria-live', 'polite');
+        status.textContent = evidenceText(initial);
+        const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Recheck receipt';
+        button.setAttribute('aria-label', 'Recheck ' + receipt.event_source + '/' + receipt.event_id);
+        const watch = document.createElement('button'); watch.type = 'button'; watch.textContent = 'Watch receipt';
+        watch.setAttribute('aria-label', 'Watch ' + receipt.event_source + '/' + receipt.event_id);
+        watchButtons.set(receiptKey(receipt), watch);
+        const action = document.createElement('div');
+        item.append(receiptLink(receipt), ' · ' + when(receipt.accepted_at), status, button, ' ', watch, action);
+        unverified.appendChild(item);
+        watch.addEventListener('click', async () => {
+          watch.disabled = true;
+          try {
+            const response = await fetch(endpoint + '/receipt-watches', {
+              ...get, method: 'POST', headers: { ...get.headers, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ event_source: receipt.event_source, event_id: receipt.event_id, expected_accepted_at: receipt.accepted_at })
+            });
+            if (!response.ok) {
+              status.textContent = await problemText(response);
+              watch.disabled = false;
+              return;
+            }
+            const started = await response.json();
+            updateWatchButton(watch, started);
+            await load();
+          } catch (_) {
+            status.textContent = 'Could not start the receipt watch. Try again.';
+            watch.disabled = false;
+          }
+        });
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          action.replaceChildren();
+          status.textContent = 'Checking receipt evidence…';
+          try {
+            const params = new URLSearchParams({
+              source: receipt.event_source, event_id: receipt.event_id, expected_accepted_at: receipt.accepted_at
+            });
+            const response = await fetch(endpoint + '/receipt?' + params, get);
+            if (!response.ok) { status.textContent = await problemText(response); return; }
+            const updated = await response.json();
+            status.textContent = evidenceText(updated);
+            watch.hidden = updated.status !== 'unverified' || Boolean(updated.recovery);
+            if (updated.recovery && !grouped.has(receiptKey(receipt))) {
+              if (updated.receipt.routing_failure_code) {
+                const failure = document.createElement('p');
+                failure.textContent = 'Original routing failure ' + updated.receipt.routing_failure_code.replace(/_/g, ' ');
+                action.appendChild(failure);
+              }
+              appendApproval(action, endpoint, updated.recovery);
+            }
+          } catch (_) {
+            status.textContent = 'Could not recheck receipt evidence. Try again.';
+          } finally {
+            button.disabled = false;
+          }
+        });
+      };
+      const loadRecoveryPage = async (after) => {
+        review.disabled = next.disabled = true;
+        message.textContent = 'Checking confirmed misses…';
+        try {
+          const url = after ? endpoint + '?' + new URLSearchParams({ after }) : endpoint;
+          const response = await fetch(url, get);
+          if (!response.ok) { message.textContent = await problemText(response); return; }
+          const preview = await response.json();
+          nextCursor = preview.next_cursor || '';
+          next.hidden = !nextCursor;
+          groups.replaceChildren();
+          unverified.replaceChildren();
+          watchButtons.clear();
+          message.textContent = 'Tested subscriber ' + preview.subscriber_app + ' · deployment ' + preview.subscriber_deployment_id;
+          if (!preview.groups.length) { message.textContent += ' · The page scan found no eligible receipts.'; }
+          coverage.textContent = '';
+          if (preview.window_start && preview.window_end) {
+            coverage.textContent = 'Incident window ' + when(preview.window_start) + ' to ' + when(preview.window_end) +
+              ' · ' + preview.examined_count + ' publisher receipts examined on this page · ' + preview.unverified_count + ' unverified at scan time.';
+          } else if (preview.partial) {
+            coverage.textContent = 'Receipt coverage is partial.';
+          }
+          if (preview.scanned_from && preview.scanned_through) {
+            coverage.textContent += ' Scanned ' + when(preview.scanned_from) + ' to ' + when(preview.scanned_through) + '.';
+          }
+          const reasons = preview.coverage_reasons || [];
+          if (reasons.includes('incident_start_unverified')) { coverage.textContent += ' The last healthy routing check is unavailable.'; }
+          if (reasons.includes('receipt_retention')) { coverage.textContent += ' Part of the incident is outside receipt retention.'; }
+          if (nextCursor) { coverage.textContent += ' More receipts remain to be scanned.'; }
+          const grouped = new Set();
+          for (const group of preview.groups) {
+            const title = document.createElement('p');
+            title.textContent = 'Subscription ' + group.target.subscription_id + ' · ' + group.target.source + '/' + group.target.type;
+            const receipts = document.createElement('ul');
+            for (const receipt of group.receipts) {
+              const item = document.createElement('li');
+              grouped.add(receiptKey(receipt));
+              item.append(receiptLink(receipt), ' · ' + when(receipt.accepted_at));
+              if (receipt.routing_failure_code) {
+                item.append(' · Original routing failure ' + receipt.routing_failure_code.replace(/_/g, ' '));
+                if (receipt.routing_failed_at) { item.append(' · ' + when(receipt.routing_failed_at)); }
+              }
+              receipts.appendChild(item);
+            }
+            groups.append(title, receipts);
+            appendApproval(groups, endpoint, group);
+          }
+          for (const result of (preview.unverified_receipts || [])) {
+            appendReceiptReview(result, grouped);
+          }
+          refreshWatches();
+        } catch (_) {
+          message.textContent = 'Could not read the recovery preview. Try again.';
+        } finally {
+          review.disabled = next.disabled = false;
+        }
+      };
+      review.addEventListener('click', () => loadRecoveryPage(''));
+      next.addEventListener('click', () => loadRecoveryPage(nextCursor));
+      return { panel, refreshWatches };
+    };
+    const handlerCountsText = (counts) => counts.succeeded + ' succeeded · ' + counts.failed + ' failed · ' +
+      counts.cancelled + ' cancelled · ' + counts.skipped + ' skipped · ' + counts.unavailable + ' unavailable';
+    const handlerAttentionText = (count) => count + (count === 1 ? ' needs attention' : ' need attention');
+    const handlerRetryHistoryPanel = (endpoint, incidentWide = false) => {
+      const panel = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = incidentWide ? 'Incident handler retry selections' : 'Handler retry history';
+      const filter = document.createElement('select');
+      if (incidentWide) {
+        for (const [value, label] of [['', 'All selections'], ['in_progress', 'In progress'],
+          ['failed', 'Has failures'], ['unavailable', 'Outcome unavailable'], ['needs_attention', 'Needs attention']]) {
+          filter.add(new Option(label, value));
+        }
+        const label = document.createElement('label');
+        label.append('Filter handler retry selections ', filter);
+        panel.append(summary, label, ' ');
+      } else {
+        panel.appendChild(summary);
+      }
+      const refresh = document.createElement('button'); refresh.type = 'button';
+      refresh.textContent = incidentWide ? 'Refresh incident handler retries' : 'Refresh handler retry history';
+      const message = document.createElement('p'); message.setAttribute('role', 'status');
+      const list = document.createElement('ul'); list.className = 'approved-recovery-items';
+      list.setAttribute('aria-label', incidentWide ? 'Handler retry selections across this incident' : 'Saved handler retry selections');
+      const older = document.createElement('button'); older.type = 'button';
+      older.textContent = incidentWide ? 'Older incident handler retries' : 'Older handler retries';
+      older.hidden = true;
+      panel.append(refresh, message, list, older);
+      let cursor = '';
+      let activeRequest;
+      const clear = () => {
+        activeRequest?.abort();
+        activeRequest = undefined;
+        cursor = '';
+        list.replaceChildren();
+        message.textContent = '';
+        older.hidden = true;
+        older.disabled = refresh.disabled = false;
+      };
+      const load = async (after = '') => {
+        const path = endpoint();
+        if (!path || activeRequest) { return; }
+        const request = new AbortController();
+        activeRequest = request;
+        older.disabled = refresh.disabled = true;
+        message.textContent = 'Reading handler retry selections…';
+        const params = new URLSearchParams();
+        if (filter.value) { params.set('filter', filter.value); }
+        if (after) { params.set('after', after); }
+        try {
+          const response = await fetch(params.size ? path + '?' + params : path, { ...get, signal: request.signal });
+          if (!response.ok) { throw new Error(await problemText(response)); }
+          const page = await response.json();
+          if (activeRequest !== request) { return; }
+          if (!after) { list.replaceChildren(); }
+          for (const selection of page.selections) {
+            const row = document.createElement('li');
+            const open = document.createElement('a'); open.href = selection.dashboard_url;
+            if (filter.value === 'needs_attention') {
+              const link = new URL(open.href);
+              link.searchParams.set('needs_attention', 'true');
+              open.href = link.href;
+            }
+            open.textContent = 'Open handler retry selection from ' + when(selection.created_at);
+            const outcome = selection.counts ? handlerCountsText(selection.counts) : 'In progress';
+            row.append(open, ' · ' + selection.item_count + ' selected · ' + outcome);
+            if (typeof selection.needs_attention_count === 'number' && (selection.needs_attention_count || selection.counts?.failed)) {
+              row.append(' · ' + handlerAttentionText(selection.needs_attention_count));
+            }
+            if (incidentWide) { row.append(' · Batch ' + selection.batch_id); }
+            list.appendChild(row);
+          }
+          cursor = page.next_cursor || '';
+          older.hidden = !cursor;
+          message.textContent = '';
+          if (!page.selections.length) {
+            if (cursor) { message.textContent = 'No matches on this page. Search older selections.'; }
+            else if (list.children.length) { message.textContent = 'No more matching selections.'; }
+            else { message.textContent = filter.value ? 'No matching selections.' : 'No saved handler retry selections.'; }
+          }
+        } catch (error) {
+          if (activeRequest === request) { message.textContent = 'Could not read handler retry selections. ' + error.message; }
+        } finally {
+          if (activeRequest === request) {
+            activeRequest = undefined;
+            older.disabled = refresh.disabled = false;
+          }
+        }
+      };
+      panel.addEventListener('toggle', () => { if (panel.open) { load(); } });
+      refresh.addEventListener('click', () => load());
+      older.addEventListener('click', () => load(cursor));
+      filter.addEventListener('change', () => { clear(); load(); });
+      const reset = () => { clear(); panel.hidden = true; panel.open = false; };
+      return { panel, reset };
+    };
+    const routingRecoveryStatusPanel = (incident, linkedSelection) => {
+      const panel = document.createElement('details');
+      const summary = document.createElement('summary'); summary.textContent = 'Approved recovery status';
+      const label = document.createElement('label');
+      const retryable = document.createElement('input'); retryable.type = 'checkbox';
+      label.append(retryable, ' Retryable routing failures only');
+      const refresh = document.createElement('button'); refresh.type = 'button'; refresh.textContent = 'Refresh recovery status';
+      const retrySelected = document.createElement('button'); retrySelected.type = 'button'; retrySelected.hidden = retrySelected.disabled = true;
+      const resend = document.createElement('button'); resend.type = 'button'; resend.hidden = true; resend.textContent = 'Resend retry batch';
+      const message = document.createElement('p'); message.setAttribute('role', 'status');
+      const feedback = document.createElement('p'); feedback.setAttribute('role', 'status'); feedback.hidden = true;
+      const batchHistory = document.createElement('details');
+      const batchHistorySummary = document.createElement('summary'); batchHistorySummary.textContent = 'Retry batches';
+      const batchHistoryMessage = document.createElement('p'); batchHistoryMessage.setAttribute('role', 'status');
+      const batchHistoryList = document.createElement('ul');
+      const olderBatches = document.createElement('button'); olderBatches.type = 'button'; olderBatches.textContent = 'Older retry batches'; olderBatches.hidden = true;
+      batchHistory.append(batchHistorySummary, batchHistoryMessage, batchHistoryList, olderBatches);
+      const batchProgress = document.createElement('p'); batchProgress.setAttribute('role', 'status'); batchProgress.hidden = true;
+      const batchCancellation = document.createElement('p'); batchCancellation.hidden = true;
+      const incidentHandlers = handlerRetryHistoryPanel(() => routingRecoveryEndpoint(incident) + '/retry-handlers', true);
+      const handlerHistory = handlerRetryHistoryPanel(() => activeBatch ? batchEndpoint + '/' + encodeURIComponent(activeBatchID) + '/retry-handlers' : '');
+      handlerHistory.panel.hidden = true;
+      const cancelBatch = document.createElement('button'); cancelBatch.type = 'button'; cancelBatch.textContent = 'Cancel remaining retries'; cancelBatch.hidden = true;
+      const batchFeedback = document.createElement('p'); batchFeedback.setAttribute('role', 'status'); batchFeedback.hidden = true;
+      const retryHandlers = document.createElement('button'); retryHandlers.type = 'button'; retryHandlers.hidden = true;
+      const cancelHandlerRetries = document.createElement('button'); cancelHandlerRetries.type = 'button';
+      cancelHandlerRetries.textContent = 'Cancel remaining handler retries'; cancelHandlerRetries.hidden = true;
+      const retryFailedReplays = document.createElement('button'); retryFailedReplays.type = 'button';
+      retryFailedReplays.textContent = 'Retry failed replays'; retryFailedReplays.hidden = true;
+      const followupPreview = document.createElement('section'); followupPreview.hidden = true;
+      followupPreview.setAttribute('aria-label', 'Follow-up retry preview');
+      const handlerProgress = document.createElement('p'); handlerProgress.setAttribute('role', 'status'); handlerProgress.hidden = true;
+      const failedFilter = document.createElement('label'); failedFilter.hidden = true;
+      const failedOnly = document.createElement('input'); failedOnly.type = 'checkbox';
+      failedFilter.append(failedOnly, ' Failed only');
+      const attentionFilter = document.createElement('label'); attentionFilter.hidden = true;
+      const attentionOnly = document.createElement('input'); attentionOnly.type = 'checkbox';
+      attentionFilter.append(attentionOnly, ' Needs attention only');
+      const protectedWaitingFilter = document.createElement('label'); protectedWaitingFilter.hidden = true;
+      const protectedWaitingOnly = document.createElement('input'); protectedWaitingOnly.type = 'checkbox';
+      protectedWaitingFilter.append(protectedWaitingOnly, ' Protected and waiting');
+      const retryResults = document.createElement('ul'); retryResults.className = 'approved-recovery-items'; retryResults.hidden = true;
+      retryResults.setAttribute('aria-label', 'Routing retry results');
+      const items = document.createElement('ul'); items.className = 'approved-recovery-items';
+      const next = document.createElement('button'); next.type = 'button'; next.textContent = 'Next recovery page'; next.hidden = true;
+      panel.append(summary, label, ' ', refresh, ' ', retrySelected, ' ', resend, message, feedback, incidentHandlers.panel, batchHistory, batchProgress,
+        batchCancellation, cancelBatch, handlerHistory.panel, ' ', retryHandlers, ' ', cancelHandlerRetries, ' ', retryFailedReplays,
+        batchFeedback, handlerProgress, followupPreview, failedFilter, ' ', attentionFilter, ' ', protectedWaitingFilter, retryResults, items, next);
+      const selected = new Map();
+      const checkedHandlers = new Map();
+      const handlerSubmissions = new Map();
+      let handlerSelection;
+      let cursor = '';
+      let currentAfter = '';
+      let loading = false;
+      let hasDeferredWaiting = false;
+      let deferredRefresh;
+      let pendingSubmission;
+      let activeBatch;
+      let deliveryInProgress = false;
+      let activeBatchID = '';
+      let batchVersion = 0;
+      let mutatingBatch = false;
+      let followupPreviewSelectionID = '';
+      let batchCursor = '';
+      let loadingBatchHistory = false;
+      const handlerRetryPending = (item) => item?.state === 'pending' || item?.state === 'waiting';
+      const handlerSelectionInProgress = () => handlerSelection?.items.some(item =>
+        item.outcome === 'in_progress' || handlerRetryPending(item) || item.recovery?.status === 'pending');
+      const handlerNeedsAttention = (item) => item?.outcome === 'failed' && item.recovery && item.recovery.status !== 'recovered';
+      const handlerProtectedAndWaiting = (item) => handlerRetryPending(item) && Date.parse(item.receipt_protection_until) > Date.now();
+      const batchInProgress = () => activeBatch && (activeBatch.batch.pending_count || activeBatch.batch.waiting_count || deliveryInProgress || handlerSelectionInProgress());
+      const updateHandlerSelection = () => {
+        const pending = handlerSubmissions.has(activeBatchID);
+        retryHandlers.hidden = !activeBatch || (!pending && !retryResults.querySelector('input'));
+        retryHandlers.disabled = !activeBatch || loading || (!pending && !checkedHandlers.size);
+        cancelHandlerRetries.hidden = !activeBatch || !handlerSelection?.can_cancel;
+        cancelHandlerRetries.disabled = loading;
+        retryFailedReplays.hidden = !activeBatch || !handlerSelection?.items.some(item => item.outcome === 'failed');
+        retryFailedReplays.disabled = loading;
+        retryHandlers.textContent = pending ? 'Resend handler selection' : checkedHandlers.size ?
+          'Retry selected handlers (' + checkedHandlers.size + ')' : 'Retry selected handlers';
+        for (const checkbox of retryResults.querySelectorAll('input')) { checkbox.disabled = loading || pending; }
+      };
+      const batchEndpoint = routingRecoveryEndpoint(incident) + '/retry-batches';
+      const handlerSelectionURL = (batchID, selectionID) =>
+        batchEndpoint + '/' + encodeURIComponent(batchID) + '/retry-handlers/' + encodeURIComponent(selectionID);
+      const scheduleDeferredRefresh = () => {
+        clearTimeout(deferredRefresh);
+        if (!panel.open || (!hasDeferredWaiting && !batchInProgress())) { return; }
+        const deadline = Date.parse(handlerSelection?.receipt_protection_until);
+        const untilExpiry = handlerSelection?.items.some(handlerProtectedAndWaiting) ? deadline - Date.now() : Infinity;
+        deferredRefresh = setTimeout(async () => {
+          if (activeBatch && untilExpiry <= 15000 && deadline <= Date.now()) { renderBatch(activeBatch); }
+          if (batchInProgress() && !mutatingBatch) { await loadBatch(activeBatchID, true); }
+          if (!loading && !selected.size) { await loadStatus(currentAfter); }
+          scheduleDeferredRefresh();
+        }, Math.min(15000, Math.max(0, untilExpiry)));
+      };
+      const updateRetrySelection = () => {
+        retrySelected.hidden = !items.querySelector('input');
+        retrySelected.disabled = loading || selected.size === 0 || Boolean(pendingSubmission);
+        retrySelected.textContent = selected.size ? 'Retry selected (' + selected.size + ')' : 'Retry selected';
+        resend.hidden = !pendingSubmission;
+        resend.disabled = loading;
+      };
+      const setBusy = (busy) => {
+        loading = retryable.disabled = refresh.disabled = next.disabled = cancelBatch.disabled = busy;
+        for (const control of items.querySelectorAll('input, button')) { control.disabled = busy; }
+        for (const control of retryResults.querySelectorAll('button')) { control.disabled = busy; }
+        updateRetrySelection();
+        updateHandlerSelection();
+      };
+      const clearPage = () => {
+        items.replaceChildren();
+        selected.clear();
+        updateRetrySelection();
+      };
+      const itemIdentity = (item) => item.event_source + '/' + item.event_id;
+      const backfillItemLink = (item) => {
+        const link = document.createElement('a'); link.href = item.item_url; link.textContent = 'Backfill item';
+        link.setAttribute('aria-label', 'Backfill item for ' + itemIdentity(item));
+        return link;
+      };
+      const renderBatch = (result) => {
+        activeBatch = result;
+        const batch = result.batch;
+        deliveryInProgress = result.items.some(item => ['routing_pending', 'handler_pending'].includes(item.delivery?.status) ||
+          ['queued', 'running', 'retrying'].includes(item.delivery?.handler_replay?.execution.state));
+        batchProgress.hidden = handlerHistory.panel.hidden = retryResults.hidden = false;
+        cancelBatch.hidden = !result.can_cancel;
+        batchProgress.textContent = 'Retry batch from ' + when(batch.created_at) + ' · ' + batch.item_count + ' items · ' +
+          batch.pending_count + ' pending · ' + batch.waiting_count + ' waiting · ' + batch.queued_count + ' queued · ' + batch.stopped_count + ' stopped';
+        const cancellation = batch.cancellation;
+        batchCancellation.hidden = !cancellation;
+        if (cancellation) {
+          batchCancellation.textContent = cancellation.cancelled_count + ' cancelled by account ' + cancellation.actor_account_id + ' · ' + when(cancellation.cancelled_at);
+        }
+        const handlerResults = new Map((handlerSelection?.items || []).map(item => [item.position, item]));
+        if (followupPreviewSelectionID && followupPreviewSelectionID !== handlerSelection?.selection_id) { clearFollowupPreview(); }
+        handlerProgress.hidden = !handlerSelection;
+        failedFilter.hidden = !handlerSelection?.items.some(item => item.outcome);
+        attentionFilter.hidden = !handlerSelection?.items.some(item => item.recovery);
+        protectedWaitingFilter.hidden = !handlerSelection?.receipt_protection_until;
+        if (failedFilter.hidden) { failedOnly.checked = false; }
+        if (attentionFilter.hidden) { attentionOnly.checked = false; }
+        if (protectedWaitingFilter.hidden) { protectedWaitingOnly.checked = false; }
+        if (handlerSelection) {
+          handlerProgress.textContent = 'Handler retry selection from ' + when(handlerSelection.created_at) +
+            ' · ' + handlerSelection.items.length + ' selected';
+          const counts = handlerSelection.counts;
+          if (counts) { handlerProgress.textContent += ' · ' + handlerCountsText(counts); }
+          if (handlerSelection.receipt_protection_until) {
+            handlerProgress.textContent += ' · Receipt protection deadline ' + when(handlerSelection.receipt_protection_until);
+          }
+          if (!attentionFilter.hidden) {
+            handlerProgress.textContent += ' · ' + handlerAttentionText(handlerSelection.items.filter(handlerNeedsAttention).length);
+          }
+          const cancelled = handlerSelection.cancellation;
+          if (cancelled) {
+            handlerProgress.textContent += ' · ' + cancelled.cancelled_count + ' cancelled by account ' +
+              cancelled.actor_account_id + ' · ' + when(cancelled.cancelled_at);
+          }
+          if (handlerSelection.target_deployment_id) {
+            handlerProgress.append(' · Subscriber release ', releaseLink(0, handlerSelection.target_deployment_id));
+          }
+        }
+        const displayedHandlers = new Set();
+        retryResults.replaceChildren();
+        for (const [index, item] of result.items.entries()) {
+          const handlerResult = handlerResults.get(index + 1);
+          if (failedOnly.checked && handlerResult?.outcome !== 'failed') { continue; }
+          if (attentionOnly.checked && !handlerNeedsAttention(handlerResult)) { continue; }
+          if (protectedWaitingOnly.checked && !handlerProtectedAndWaiting(handlerResult)) { continue; }
+          const row = document.createElement('li');
+          const state = { pending: 'Pending routing retry', waiting: 'Waiting for backfill capacity', queued: 'Routing requeued', stopped: 'Stopped' }[item.state];
+          const identity = item.event_id ? itemIdentity(item) : 'Acceptance ' + item.acceptance_id;
+          const outcome = item.cancelled_by_operator ? 'Cancelled by operator' : state + (item.reason ? ' · ' + item.reason.replace(/_/g, ' ') : '');
+          row.append(identity + ' · ' + outcome);
+          if (item.delivery) { row.append(' · ' + batchDeliveryLabel(item.delivery)); }
+          const batchReplay = item.delivery?.handler_replay;
+          const replay = handlerResult?.replay_execution ?
+            { invocation_id: handlerResult.replay_invocation_id, execution: handlerResult.replay_execution } :
+            (!handlerResult || batchReplay?.invocation_id === handlerResult.replay_invocation_id ? batchReplay : undefined);
+          if (replay) {
+            const link = document.createElement('a');
+            link.href = '/v1/invocations/' + encodeURIComponent(replay.invocation_id);
+            link.textContent = 'Handler replay';
+            link.setAttribute('aria-label', 'Handler replay for ' + identity);
+            const executionLabel = handlerResult?.outcome === 'unavailable' ? 'outcome unavailable' : replay.execution.state.replace(/_/g, ' ');
+            row.append(' · ', link, ' ' + executionLabel);
+          }
+          if (handlerResult) {
+            row.append(' · ' + handlerSelectionLabel(handlerResult));
+            const trigger = {
+              slot_release: 'slot release',
+              consumer_limit_increase: 'consumer limit increase',
+              account_plan_upgrade: 'account plan upgrade',
+              scheduled_check: 'scheduled check',
+            }[handlerResult.last_attempt_trigger];
+            if (trigger && handlerResult.last_attempt_at) {
+              row.append(' · Last attempt ' + when(handlerResult.last_attempt_at) + ' (' + trigger + ')');
+            }
+          }
+          const recovery = handlerResult?.recovery;
+          if (recovery) {
+            const status = { recovered: 'Recovered', pending: 'Recovery pending', needs_attention: 'Needs attention' }[recovery.status];
+            row.append(' · ' + status);
+            if (recovery.followup_dashboard_url) {
+              const link = document.createElement('a');
+              link.href = recovery.followup_dashboard_url;
+              link.textContent = 'View follow-up';
+              link.setAttribute('aria-label', 'View follow-up for ' + identity);
+              row.append(' · ', link);
+            }
+          }
+          const retry = item.delivery?.handler_retry;
+          if (retry && !handlerRetryPending(handlerResult)) {
+            displayedHandlers.add(retry.position);
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.setAttribute('aria-label', 'Select handler for ' + identity);
+            checkbox.checked = checkedHandlers.has(retry.position);
+            checkbox.addEventListener('change', () => {
+              if (checkbox.checked) { checkedHandlers.set(retry.position, retry); }
+              else { checkedHandlers.delete(retry.position); }
+              updateHandlerSelection();
+            });
+            row.prepend(checkbox, ' ');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.disabled = loading;
+            button.textContent = 'Retry handler';
+            button.setAttribute('aria-label', 'Retry handler for ' + identity);
+            button.addEventListener('click', () => retryBatchHandler(retry));
+            row.append(' · ', button);
+          }
+          if (item.item_url) { row.append(' · ', backfillItemLink(item)); }
+          retryResults.appendChild(row);
+        }
+        if ((failedOnly.checked || attentionOnly.checked || protectedWaitingOnly.checked) && !retryResults.children.length) {
+          const empty = document.createElement('li');
+          empty.textContent = protectedWaitingOnly.checked ? 'No protected retries are waiting.' :
+            attentionOnly.checked ? 'No handler retries need attention.' : 'No failed handler replays.';
+          retryResults.appendChild(empty);
+        }
+        for (const position of checkedHandlers.keys()) {
+          if (!displayedHandlers.has(position)) { checkedHandlers.delete(position); }
+        }
+        updateHandlerSelection();
+      };
+      const handlerCapacityWaitLabel = (item) => {
+        const scope = item.capacity_wait_scope;
+        if (!['consumer', 'app', 'account'].includes(scope)) { return 'Waiting for delivery capacity'; }
+        const label = 'Waiting on ' + scope + ' capacity';
+        const started = Date.parse(item.capacity_wait_started_at);
+        if (!Number.isFinite(started)) { return label; }
+        const minutes = Math.floor((Date.now() - started) / 60000);
+        if (minutes < 1) { return label + ' for less than a minute'; }
+        const hours = Math.floor(minutes / 60);
+        const amount = hours || minutes;
+        const unit = hours ? 'hour' : 'minute';
+        return label + ' for ' + amount + ' ' + unit + (amount === 1 ? '' : 's');
+      };
+      const handlerSelectionLabel = (item) => {
+        if (item.cancelled_by_operator) { return 'Handler retry cancelled by operator'; }
+        if (handlerRetryPending(item)) {
+          const waitReason = {
+            delivery_capacity: handlerCapacityWaitLabel(item),
+            retry_backoff: 'Waiting to retry after a temporary error',
+          }[item.wait_reason];
+          const details = [item.state === 'pending' ? 'Handler retry pending' : waitReason || 'Handler retry waiting'];
+          if (item.next_attempt_at) { details.push('Next attempt ' + when(item.next_attempt_at)); }
+          if (handlerProtectedAndWaiting(item)) { details.push('Receipt protected until ' + when(item.receipt_protection_until)); }
+          return details.join(' · ');
+        }
+        switch (item.state) {
+          case 'queued': return 'Handler replay queued by selection';
+          case 'already_linked': return 'Handler replay already linked';
+          case 'skipped': {
+            const reason = {
+              attempt_changed: 'receipt or invocation changed', authorization_changed: 'deploy access changed',
+              target_unavailable: 'subscriber unavailable'
+            }[item.reason];
+            return reason ? 'Handler retry skipped · ' + reason : 'Handler retry skipped';
+          }
+        }
+      };
+      const batchDeliveryLabel = (delivery) => {
+        switch (delivery.status) {
+          case 'routing_pending': return delivery.routing_state === 'processing' ? 'Routing in progress' : 'Waiting for routing';
+          case 'routing_terminal': {
+            const state = 'Routing ' + delivery.routing_state;
+            return delivery.routing_reason ? state + ' · ' + delivery.routing_reason.replace(/_/g, ' ') : state;
+          }
+          case 'handler_pending': return 'Subscriber ' + delivery.execution.state;
+          case 'handler_terminal': return 'Subscriber ' + delivery.execution.state.replace(/_/g, ' ');
+          default: return 'Delivery outcome unavailable';
+        }
+      };
+      const loadBatch = async (id, refreshBatch = false, selectionID = '', selectionFilter = '') => {
+        const version = ++batchVersion;
+        if (!refreshBatch) {
+          handlerHistory.reset();
+          clearFollowupPreview();
+          activeBatch = undefined;
+          activeBatchID = id;
+          handlerSelection = undefined;
+          failedOnly.checked = false;
+          failedFilter.hidden = true;
+          attentionOnly.checked = selectionFilter === 'needs_attention';
+          attentionFilter.hidden = true;
+          protectedWaitingOnly.checked = selectionFilter === 'protected_waiting';
+          protectedWaitingFilter.hidden = true;
+          checkedHandlers.clear();
+          retryResults.hidden = batchCancellation.hidden = cancelBatch.hidden = batchFeedback.hidden = retryHandlers.hidden =
+            cancelHandlerRetries.hidden = retryFailedReplays.hidden = handlerProgress.hidden = true;
+          batchProgress.hidden = false;
+          batchProgress.textContent = 'Reading retry batch…';
+        }
+        try {
+          const response = await fetch(batchEndpoint + '/' + encodeURIComponent(id), get);
+          if (!response.ok) { throw new Error(await problemText(response)); }
+          const result = await response.json();
+          if (version !== batchVersion) { return; }
+          if (selectionID && result.latest_handler_retry?.selection_id !== selectionID) {
+            const selection = await refreshHandlerSelection(id, selectionID);
+            if (version !== batchVersion) { return; }
+            if (!selection || selection.selection_id !== selectionID) {
+              batchProgress.textContent = 'Could not read this saved handler retry selection.';
+              return;
+            }
+            handlerSelection = selection;
+          } else if (!handlerSelection || result.latest_handler_retry?.selection_id === handlerSelection.selection_id) {
+            handlerSelection = result.latest_handler_retry;
+          } else if (handlerSelectionInProgress()) {
+            // Another operator can save a newer selection while this one is running.
+            const selection = await refreshHandlerSelection(id, handlerSelection.selection_id);
+            if (version !== batchVersion) { return; }
+            if (selection) { handlerSelection = selection; }
+          }
+          renderBatch(result);
+        } catch (_) {
+          if (version === batchVersion && !refreshBatch) { batchProgress.textContent = 'Could not read the retry batch. Try opening it again.'; }
+        } finally {
+          if (!refreshBatch) { scheduleDeferredRefresh(); }
+        }
+      };
+      const refreshHandlerSelection = async (batchID, selectionID) => {
+        try {
+          const response = await fetch(handlerSelectionURL(batchID, selectionID), get);
+          if (response.ok) { return await response.json(); }
+        } catch (_) {
+          // The next refresh can read the saved progress.
+        }
+      };
+      const clearFollowupPreview = () => {
+        followupPreviewSelectionID = '';
+        followupPreview.replaceChildren();
+        followupPreview.hidden = true;
+      };
+      const previewHandlerFollowup = async () => {
+        if (loading || mutatingBatch || !activeBatch || !handlerSelection) { return; }
+        const batchID = activeBatchID;
+        const selectionID = handlerSelection.selection_id;
+        const endpoint = handlerSelectionURL(batchID, selectionID) + '/follow-up';
+        const message = document.createElement('p'); message.setAttribute('role', 'status');
+        message.textContent = 'Reading follow-up retry preview…';
+        followupPreviewSelectionID = selectionID;
+        followupPreview.hidden = false;
+        followupPreview.replaceChildren(message);
+        const previewCurrent = () => batchID === activeBatchID && selectionID === handlerSelection?.selection_id &&
+          followupPreview.contains(message);
+        try {
+          const response = await fetch(endpoint, get);
+          if (!response.ok) { throw new Error(await problemText(response)); }
+          const preview = await response.json();
+          if (!previewCurrent()) { return; }
+          const eligible = preview.items.filter(item => item.eligible);
+          message.textContent = eligible.length + (eligible.length === 1 ? ' replay eligible' : ' replays eligible');
+          if (preview.target_deployment_id) {
+            message.append(' · Subscriber release ', releaseLink(0, preview.target_deployment_id));
+          }
+          const reasons = {
+            outcome_not_retryable: 'Only confirmed failures or dead letters can be retried',
+            receipt_unavailable: 'The original receipt is expired or unavailable',
+            replay_unavailable: 'The exact replay is no longer available',
+            target_unavailable: 'No serving subscriber release is available',
+            already_replayed: 'The replay already has a follow-up for a different target',
+          };
+          const list = document.createElement('ul'); list.className = 'approved-recovery-items';
+          for (const item of preview.items) {
+            const row = document.createElement('li');
+            const original = activeBatch.items[item.position - 1];
+            const identity = original?.event_id ? itemIdentity(original) : 'Item ' + item.position;
+            row.textContent = identity + ' · ' + (item.eligible ? 'Eligible' : reasons[item.reason] || 'Unavailable');
+            list.appendChild(row);
+          }
+          followupPreview.appendChild(list);
+          if (!preview.can_confirm || !eligible.length) { return; }
+          const protectionLabel = document.createElement('label');
+          const protectReceipts = document.createElement('input'); protectReceipts.type = 'checkbox';
+          protectReceipts.setAttribute('aria-describedby', 'followup-receipt-protection');
+          protectionLabel.append(protectReceipts, ' Protect receipts');
+          const protectionHelp = document.createElement('p');
+          protectionHelp.id = 'followup-receipt-protection';
+          protectionHelp.textContent = 'Keep retained receipts while the follow-up waits to queue, for up to 24 hours.';
+          const confirm = document.createElement('button'); confirm.type = 'button';
+          confirm.textContent = eligible.length === 1 ? 'Queue 1 follow-up replay' : 'Queue ' + eligible.length + ' follow-up replays';
+          const submission = { idempotency_key: crypto.randomUUID(), target_window_id: preview.target_window_id,
+            positions: eligible.map(item => item.position) };
+          confirm.addEventListener('click', () => {
+            if (previewCurrent()) { submitHandlerFollowup(batchID, endpoint, submission, protectReceipts, confirm, message); }
+          });
+          followupPreview.append(protectionLabel, protectionHelp, confirm);
+        } catch (error) {
+          if (previewCurrent()) { message.textContent = 'Could not preview failed replays. ' + error.message; }
+        }
+      };
+      const submitHandlerFollowup = async (batchID, endpoint, submission, protectReceipts, confirm, message) => {
+        if (loading || mutatingBatch) { return; }
+        if (!protectReceipts.disabled) {
+          if (protectReceipts.checked) { submission.protect_receipts = true; }
+          protectReceipts.disabled = true;
+        }
+        const version = ++batchVersion;
+        mutatingBatch = true;
+        setBusy(true);
+        confirm.disabled = true;
+        message.textContent = 'Saving follow-up selection…';
+        try {
+          const response = await fetch(endpoint, {
+            ...get, method: 'POST', headers: { 'Content-Type': 'application/json' },
+            redirect: 'error', signal: AbortSignal.timeout(15000), body: JSON.stringify(submission)
+          });
+          if (!response.ok) {
+            const problem = await problemText(response);
+            if (version === batchVersion) {
+              message.textContent = problem;
+              confirm.disabled = response.status < 500 && response.status !== 429;
+            }
+            return;
+          }
+          const selection = await response.json();
+          if (version === batchVersion) {
+            clearFollowupPreview();
+            batchFeedback.hidden = false;
+            batchFeedback.textContent = 'Follow-up selection saved.';
+            handlerSelection = selection;
+            checkedHandlers.clear();
+            failedOnly.checked = false;
+            protectedWaitingOnly.checked = false;
+            renderBatch(activeBatch);
+            await loadBatch(batchID, true);
+          }
+        } catch (_) {
+          if (version === batchVersion) {
+            message.textContent = 'Could not confirm the follow-up selection. Resend the same request.';
+            confirm.textContent = 'Resend follow-up selection';
+            confirm.disabled = false;
+          }
+        } finally {
+          mutatingBatch = false;
+          setBusy(false);
+          scheduleDeferredRefresh();
+        }
+      };
+      const loadBatchHistory = async (after = '') => {
+        if (loadingBatchHistory) { return; }
+        loadingBatchHistory = olderBatches.disabled = true;
+        batchHistoryMessage.textContent = 'Reading retry batches…';
+        try {
+          const response = await fetch(batchEndpoint + (after ? '?after=' + encodeURIComponent(after) : ''), get);
+          if (!response.ok) { batchHistoryMessage.textContent = await problemText(response); return; }
+          const page = await response.json();
+          if (!after) { batchHistoryList.replaceChildren(); }
+          for (const batch of page.batches) {
+            const row = document.createElement('li');
+            const open = document.createElement('button'); open.type = 'button';
+            open.textContent = 'Open retry batch from ' + when(batch.created_at) + ' (' + batch.item_count + ' items)';
+            if (batch.cancellation) { open.textContent += ' · ' + batch.cancellation.cancelled_count + ' cancelled'; }
+            open.addEventListener('click', () => loadBatch(batch.batch_id));
+            row.appendChild(open); batchHistoryList.appendChild(row);
+          }
+          batchCursor = page.next_cursor || '';
+          olderBatches.hidden = !batchCursor;
+          batchHistoryMessage.textContent = batchHistoryList.children.length ? '' : 'No saved retry batches.';
+        } catch (_) {
+          batchHistoryMessage.textContent = 'Could not read retry batches. Close and reopen to try again.';
+        } finally {
+          loadingBatchHistory = olderBatches.disabled = false;
+        }
+      };
+      const loadStatus = async (after) => {
+        if (loading) { return; }
+        clearTimeout(deferredRefresh);
+        setBusy(true);
+        if (!after) { clearPage(); cursor = ''; next.hidden = true; }
+        message.textContent = 'Reading approved items…';
+        try {
+          const params = new URLSearchParams();
+          if (retryable.checked) { params.set('retryable_only', 'true'); }
+          if (after) { params.set('after', after); }
+          const query = params.toString();
+          const response = await fetch(routingRecoveryEndpoint(incident) + '/status' + (query ? '?' + query : ''), get);
+          if (!response.ok) { message.textContent = await problemText(response); return; }
+          const page = await response.json();
+          hasDeferredWaiting = page.items.some(item => item.deferred_retry?.state === 'waiting');
+          currentAfter = after;
+          clearPage();
+          cursor = page.next_cursor || '';
+          next.hidden = !cursor;
+          message.textContent = page.items.length ? 'Checked ' + when(page.observed_at) :
+            retryable.checked ? 'No retryable routing failures on this page.' : 'No retained approved items on this page.';
+          for (const item of page.items) {
+            const row = document.createElement('li');
+            const accepted = document.createElement('time');
+            accepted.dateTime = accepted.title = item.accepted_at;
+            accepted.textContent = when(item.accepted_at);
+            let progress = 'Routing ' + item.routing_state.replace(/_/g, ' ');
+            if (item.status === 'routing_retryable') { progress = item.retry ? 'Routing failed · retry available' : 'Routing failed · retryable'; }
+            if (item.status === 'handler_pending' || item.status === 'handler_terminal') { progress = 'Handler ' + item.execution.state.replace(/_/g, ' '); }
+            if (item.status === 'unknown') { progress = 'Handler outcome unavailable'; }
+            if (item.routing_reason) { progress += ' · ' + item.routing_reason; }
+            if (!item.receipt_available) { progress += ' · receipt unavailable'; }
+            const deferred = item.deferred_retry;
+            if (deferred?.state === 'waiting') { progress += ' · Waiting for backfill capacity'; }
+            if (deferred?.state === 'queued') { progress += ' · Deferred retry queued'; }
+            if (deferred?.state === 'stopped') {
+              progress += ' · Deferred retry stopped · ' + deferred.reason.replace(/_/g, ' ');
+            }
+            row.append(itemIdentity(item) + ' · accepted ', accepted, ' · ' + progress + ' · ', backfillItemLink(item));
+            if (item.retry_batch_id) {
+              const batch = document.createElement('button'); batch.type = 'button'; batch.textContent = 'View retry batch';
+              batch.setAttribute('aria-label', 'View retry batch for ' + itemIdentity(item));
+              batch.addEventListener('click', () => loadBatch(item.retry_batch_id));
+              row.append(' ', batch);
+            }
+            if (item.retry) {
+              const select = document.createElement('input'); select.type = 'checkbox';
+              select.setAttribute('aria-label', 'Select ' + itemIdentity(item) + ' for retry');
+              const key = item.retry.job_id + '/' + item.retry.acceptance_id;
+              select.addEventListener('change', () => {
+                if (select.checked) { selected.set(key, item); } else { selected.delete(key); }
+                updateRetrySelection();
+              });
+              row.prepend(select, ' ');
+              const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Retry routing';
+              retry.setAttribute('aria-label', 'Retry routing for ' + itemIdentity(item));
+              retry.addEventListener('click', () => retryItem(item));
+              row.append(' ', retry);
+            }
+            items.appendChild(row);
+          }
+        } catch (_) {
+          message.textContent = 'Could not read recovery status. Try again.';
+        } finally {
+          setBusy(false);
+          scheduleDeferredRefresh();
+        }
+      };
+      const requestRetry = async (item) => {
+        try {
+          const response = await fetch(routingRecoveryEndpoint(incident) + '/retry', {
+            ...get, method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item.retry)
+          });
+          if (response.ok) {
+            const result = await response.json();
+            if (result.waiting_for_capacity) { return { waiting: true, reload: true, message: 'Waiting for backfill capacity.' }; }
+            return { queued: true, reload: true, message: 'Routing requeued.' };
+          }
+          return { queued: false, reload: response.status === 404 || response.status === 409, message: await problemText(response) };
+        } catch (_) {
+          return { queued: false, reload: true, message: 'Could not confirm the retry. Check its current status.' };
+        }
+      };
+      const retryItem = async (item) => {
+        const identity = itemIdentity(item);
+        if (loading || !window.confirm('Retry routing for ' + identity + ' in this backfill?')) { return; }
+        setBusy(true);
+        feedback.hidden = false;
+        feedback.textContent = 'Requeueing ' + identity + '…';
+        const result = await requestRetry(item);
+        feedback.textContent = result.queued ? 'Routing requeued for ' + identity + '.' : result.message;
+        setBusy(false);
+        if (result.reload) { await loadStatus(currentAfter); }
+      };
+      const submitBatch = async () => {
+        if (loading || !pendingSubmission) { return; }
+        setBusy(true);
+        feedback.hidden = false;
+        feedback.textContent = 'Saving the retry batch…';
+        let saved = false;
+        try {
+          const response = await fetch(batchEndpoint, {
+            ...get, method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(pendingSubmission), signal: AbortSignal.timeout(15000)
+          });
+          if (!response.ok) {
+            if (response.status < 500 && response.status !== 429) { pendingSubmission = undefined; }
+            feedback.textContent = await problemText(response);
+            return;
+          }
+          const result = await response.json();
+          batchVersion++;
+          handlerHistory.reset();
+          clearFollowupPreview();
+          activeBatchID = result.batch.batch_id;
+          handlerSelection = undefined;
+          failedOnly.checked = false;
+          checkedHandlers.clear();
+          batchFeedback.hidden = true;
+          renderBatch(result);
+          pendingSubmission = undefined;
+          saved = true;
+          feedback.textContent = 'Retry batch saved.';
+        } catch (_) {
+          feedback.textContent = 'Could not confirm the retry batch. You can resend the same submission.';
+        } finally {
+          setBusy(false);
+        }
+        if (saved) {
+          if (batchHistory.open) { loadBatchHistory(); }
+          await loadStatus(currentAfter);
+        }
+      };
+      const retrySelection = () => {
+        const selection = [...selected.values()].map(item => item.retry);
+        const target = selection.length === 1 ? '1 selected item in its original backfill' : selection.length + ' selected items in their original backfills';
+        if (loading || pendingSubmission || !selection.length || !window.confirm('Retry routing for ' + target + '?')) { return; }
+        pendingSubmission = { idempotency_key: crypto.randomUUID(), items: selection };
+        submitBatch();
+      };
+      const submitHandlerSelection = async () => {
+        if (loading || mutatingBatch || !activeBatch) { return; }
+        const id = activeBatchID;
+        let submission = handlerSubmissions.get(id);
+        if (!submission) {
+          const selection = [...checkedHandlers.values()];
+          if (!selection.length || !window.confirm('Retry ' + selection.length + ' selected subscriber handlers?')) { return; }
+          submission = { idempotency_key: crypto.randomUUID(), items: selection };
+          handlerSubmissions.set(id, submission);
+        }
+        const version = ++batchVersion;
+        mutatingBatch = true;
+        setBusy(true);
+        batchFeedback.hidden = false;
+        batchFeedback.textContent = 'Saving handler retry selection…';
+        try {
+          const response = await fetch(batchEndpoint + '/' + encodeURIComponent(id) + '/retry-handlers', {
+            ...get, method: 'POST', headers: { ...get.headers, 'Content-Type': 'application/json' },
+            redirect: 'error', signal: AbortSignal.timeout(15000), body: JSON.stringify(submission)
+          });
+          if (!response.ok) {
+            if ([400, 403, 404, 409].includes(response.status)) { handlerSubmissions.delete(id); }
+            const problem = await problemText(response);
+            if (version === batchVersion) { batchFeedback.textContent = problem; }
+            return;
+          }
+          const selection = await response.json();
+          handlerSubmissions.delete(id);
+          if (version === batchVersion) {
+            checkedHandlers.clear();
+            failedOnly.checked = false;
+            handlerSelection = selection;
+            batchFeedback.textContent = 'Handler retry selection saved.';
+            await loadBatch(id, true);
+          }
+        } catch (_) {
+          if (version === batchVersion) { batchFeedback.textContent = 'Could not confirm the handler selection. Resend it to use the same request key.'; }
+        } finally {
+          mutatingBatch = false;
+          setBusy(false);
+          scheduleDeferredRefresh();
+        }
+      };
+      const retryBatchHandler = async (retry) => {
+        if (loading || mutatingBatch) { return; }
+        const id = activeBatchID;
+        const version = ++batchVersion;
+        mutatingBatch = true;
+        setBusy(true);
+        batchFeedback.hidden = false;
+        batchFeedback.textContent = 'Requesting handler replay…';
+        try {
+          const response = await fetch(batchEndpoint + '/' + encodeURIComponent(id) + '/retry-handler', {
+            ...get, method: 'POST', headers: { ...get.headers, 'Content-Type': 'application/json' },
+            redirect: 'error', signal: AbortSignal.timeout(15000), body: JSON.stringify(retry)
+          });
+          if (!response.ok) {
+            const problem = await problemText(response);
+            if (version === batchVersion) {
+              if (response.status === 409) { await loadBatch(id, true); }
+              if (id === activeBatchID) { batchFeedback.textContent = problem; }
+            }
+            return;
+          }
+          const result = await response.json();
+          if (version === batchVersion) {
+            renderBatch(result);
+            batchFeedback.textContent = 'Handler replay linked.';
+          }
+        } catch (_) {
+          if (version === batchVersion) { batchFeedback.textContent = 'Could not confirm the handler replay. You can try again or reopen the batch.'; }
+        } finally {
+          mutatingBatch = false;
+          setBusy(false);
+          scheduleDeferredRefresh();
+        }
+      };
+      const cancelRemainingHandlerRetries = async () => {
+        const remaining = handlerSelection?.items.filter(handlerRetryPending).length || 0;
+        if (loading || cancelHandlerRetries.hidden || !remaining ||
+            !window.confirm('Cancel ' + remaining + ' remaining handler ' + (remaining === 1 ? 'retry' : 'retries') + '?')) { return; }
+        const id = activeBatchID;
+        const selectionID = handlerSelection.selection_id;
+        const version = ++batchVersion;
+        mutatingBatch = true;
+        setBusy(true);
+        batchFeedback.hidden = false;
+        batchFeedback.textContent = 'Cancelling remaining handler retries…';
+        try {
+          const response = await fetch(handlerSelectionURL(id, selectionID) + '/cancel', {
+            ...get, method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000)
+          });
+          if (!response.ok) {
+            const problem = await problemText(response);
+            if (version === batchVersion) { batchFeedback.textContent = problem; }
+            return;
+          }
+          const selection = await response.json();
+          if (version !== batchVersion) { return; }
+          handlerSelection = selection;
+          renderBatch(activeBatch);
+          const count = selection.cancellation?.cancelled_count || 0;
+          const linked = selection.items.filter(item => item.state === 'queued' || item.state === 'already_linked').length;
+          batchFeedback.textContent = count + (count === 1 ? ' handler retry cancelled' : ' handler retries cancelled') +
+            ' · ' + linked + (linked === 1 ? ' replay already linked.' : ' replays already linked.');
+          await loadBatch(id, true);
+        } catch (_) {
+          if (version === batchVersion) { batchFeedback.textContent = 'Could not confirm handler cancellation. You can try again or reopen the batch.'; }
+        } finally {
+          mutatingBatch = false;
+          setBusy(false);
+          scheduleDeferredRefresh();
+        }
+      };
+      const cancelRemainingRetries = async () => {
+        const remaining = activeBatch ? activeBatch.batch.pending_count + activeBatch.batch.waiting_count : 0;
+        if (loading || cancelBatch.hidden || !remaining || !window.confirm('Cancel ' + remaining + ' remaining ' + (remaining === 1 ? 'retry' : 'retries') + ' in this batch?')) { return; }
+        const id = activeBatchID;
+        mutatingBatch = true;
+        batchVersion++;
+        setBusy(true);
+        batchFeedback.hidden = false;
+        batchFeedback.textContent = 'Cancelling remaining retries…';
+        let cancelled = false;
+        try {
+          const response = await fetch(batchEndpoint + '/' + encodeURIComponent(id) + '/cancel', {
+            ...get, method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000)
+          });
+          if (!response.ok) {
+            if (id === activeBatchID) { batchFeedback.textContent = await problemText(response); }
+            return;
+          }
+          const result = await response.json();
+          cancelled = true;
+          if (id === activeBatchID) {
+            batchVersion++;
+            renderBatch(result);
+            batchFeedback.hidden = false;
+            batchFeedback.textContent = (result.batch.cancellation?.cancelled_count || 0) + ' cancelled · ' + result.batch.queued_count + ' already queued.';
+          }
+        } catch (_) {
+          if (id === activeBatchID) { batchFeedback.textContent = 'Could not confirm cancellation. You can try again or reopen the batch.'; }
+        } finally {
+          mutatingBatch = false;
+          setBusy(false);
+        }
+        if (cancelled) {
+          if (batchHistory.open) { loadBatchHistory(); }
+          await loadStatus(currentAfter);
+        }
+      };
+      panel.addEventListener('toggle', () => {
+        if (panel.open) { loadStatus(''); } else { clearTimeout(deferredRefresh); }
+      });
+      retrySelected.addEventListener('click', retrySelection);
+      resend.addEventListener('click', submitBatch);
+      cancelBatch.addEventListener('click', cancelRemainingRetries);
+      cancelHandlerRetries.addEventListener('click', cancelRemainingHandlerRetries);
+      retryFailedReplays.addEventListener('click', previewHandlerFollowup);
+      retryHandlers.addEventListener('click', submitHandlerSelection);
+      const handlerFilters = [failedOnly, attentionOnly, protectedWaitingOnly];
+      for (const filter of handlerFilters) {
+        filter.addEventListener('change', () => {
+          if (filter.checked) {
+            for (const other of handlerFilters) {
+              if (other !== filter) { other.checked = false; }
+            }
+          }
+          if (activeBatch) { renderBatch(activeBatch); }
+        });
+      }
+      batchHistory.addEventListener('toggle', () => { if (batchHistory.open) { loadBatchHistory(); } });
+      olderBatches.addEventListener('click', () => loadBatchHistory(batchCursor));
+      refresh.addEventListener('click', async () => {
+        const batchID = activeBatchID;
+        const selectionID = handlerSelection?.selection_id;
+        await loadStatus('');
+        if (activeBatch && batchID === activeBatchID && selectionID === handlerSelection?.selection_id && !mutatingBatch) {
+          await loadBatch(batchID, true, selectionID);
+          scheduleDeferredRefresh();
+        }
+      });
+      retryable.addEventListener('change', () => loadStatus(''));
+      next.addEventListener('click', () => loadStatus(cursor));
+      if (linkedSelection) {
+        panel.open = true;
+        loadBatch(linkedSelection.batchID, false, linkedSelection.id, linkedSelection.filter);
+      }
+      return panel;
+    };
+    const openLinkedHandlerSelection = () => {
+      const params = new URLSearchParams(location.search);
+      if (!params.has('handler_selection')) { return; }
+      const incident = params.get('routing_incident') || '';
+      const batchID = params.get('retry_batch') || '';
+      const selectionID = params.get('handler_selection') || '';
+      const section = $('handler-selection-results');
+      section.hidden = false;
+      section.focus();
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (![incident, batchID, selectionID].every(value => uuid.test(value))) {
+        const status = $('handler-selection-link-status');
+        status.hidden = false;
+        status.textContent = 'This handler retry selection link is invalid.';
+        return;
+      }
+      section.appendChild(routingRecoveryStatusPanel(incident, {
+        batchID, id: selectionID, filter: params.get('protected_waiting') === 'true' ? 'protected_waiting' :
+          params.get('needs_attention') === 'true' ? 'needs_attention' : ''
+      }));
+    };
+    const impactPanels = new Map();
+    const routingImpactPanel = (incident) => {
+      if (impactPanels.has(incident)) {
+        const { panel, jobs, recovery, refreshWatches } = impactPanels.get(incident);
+        renderRoutingRecoveryJobs(jobs, current, incident);
+        recovery.hidden = !incidentRestored(current, incident);
+        refreshWatches();
+        return panel;
+      }
+      const panel = document.createElement('details');
+      const summary = document.createElement('summary'); summary.textContent = 'Delivery impact';
+      const body = document.createElement('div'); body.setAttribute('aria-live', 'polite');
+      const jobs = document.createElement('div');
+      renderRoutingRecoveryJobs(jobs, current, incident);
+      const { panel: recovery, refreshWatches } = routingRecoveryPanel(incident);
+      recovery.hidden = !incidentRestored(current, incident);
+      panel.append(summary, body, recovery, jobs, routingRecoveryStatusPanel(incident));
+      let loading = false;
+      panel.addEventListener('toggle', async () => {
+        if (!panel.open || loading) { return; }
+        loading = true;
+        body.textContent = 'Reading retained receipts…';
+        try {
+          const response = await fetch(base + '/event-routing-incidents/' + encodeURIComponent(incident) + '/impact', get);
+          if (!response.ok) { body.textContent = await problemText(response); return; }
+          const report = await response.json();
+          const counts = document.createElement('p');
+          counts.textContent = report.missed_subscriber_count + ' missed subscriber · ' + report.extra_subscriber_count +
+            ' extra subscriber · ' + report.unverified_count + ' unverified';
+          const coverage = document.createElement('p');
+          coverage.textContent = 'Receipt coverage ' + report.coverage + ' · ' + report.examined_count + ' examined';
+          if (report.scanned_from && report.scanned_through) {
+            coverage.textContent += ' · ' + when(report.scanned_from) + ' to ' + when(report.scanned_through);
+          }
+          for (const reason of (report.coverage_reasons || [])) {
+            coverage.textContent += ' · ' + reason.replace(/_/g, ' ');
+          }
+          body.replaceChildren(counts, coverage);
+          for (const finding of (report.findings || [])) {
+            const line = document.createElement('div');
+            line.textContent = finding.kind.replace(/_/g, ' ') + ' · ';
+            const receipt = document.createElement('a');
+            receipt.href = finding.receipt.receipt_url;
+            receipt.textContent = finding.receipt.event_source + '/' + finding.receipt.event_id;
+            line.appendChild(receipt);
+            body.appendChild(line);
+          }
+        } catch (_) {
+          body.textContent = 'Could not read delivery impact. Close and reopen to retry.';
+        } finally {
+          loading = false;
+        }
+      });
+      impactPanels.set(incident, { panel, jobs, recovery, refreshWatches });
+      return panel;
+    };
     const renderTimeline = (t) => {
       const list = $('timeline');
       list.replaceChildren();
@@ -182,6 +1737,14 @@
         const kind = document.createElement('span'); kind.className = 'kind'; kind.textContent = e.kind.replace(/_/g, ' ');
         const summary = document.createElement('div'); summary.textContent = e.summary + (e.repeats ? ' (' + (e.repeats + 1) + ' times)' : '');
         body.append(kind, summary);
+        if (e.kind === 'event_routing_drift_detected' && e.routing_incident_id) { body.appendChild(routingImpactPanel(e.routing_incident_id)); }
+        if (e.routing_receipt_watch) {
+          const watch = e.routing_receipt_watch;
+          const receipt = document.createElement('a');
+          receipt.href = watch.review_url || watch.receipt.receipt_url;
+          receipt.textContent = watch.review_url ? 'Review this receipt' : 'View receipt';
+          body.appendChild(receipt);
+        }
         if (e.actor) { const by = document.createElement('div'); by.className = 'muted'; by.textContent = 'by ' + e.actor; body.appendChild(by); }
         if (e.decision) {
           const details = document.createElement('details');
@@ -223,9 +1786,16 @@
     };
     const render = (t) => {
       current = t;
-      renderHeader(t); renderActions(t); renderGates(t); renderApproval(t); renderTimeline(t);
+      renderHeader(t); renderActions(t); renderGates(t); renderApproval(t); renderEvidence(t); renderTimeline(t);
       clearTimeout(timer);
-      if (live.has(t.phase)) { timer = setTimeout(() => load().catch(() => {}), 15000); }
+      const recoveryInProgress = ((t.event_recovery || {}).jobs || []).some(job => job.routing_incident_id &&
+        (job.routing_pending > 0 || (job.execution || {}).queued > 0 || (job.execution || {}).retrying > 0 || (job.execution || {}).running > 0));
+      const awaitingRestoration = (t.events || []).some(e => e.kind === 'event_routing_drift_detected' &&
+        e.routing_incident_id && !incidentRestored(t, e.routing_incident_id));
+      const watchingReceipt = (t.events || []).some(e => e.routing_receipt_watch?.status === 'watching');
+      const verifyingRelease = t.release_evidence?.automation?.phase === 'verifying' ||
+        t.release_evidence?.next_action?.kind === 'resume_production_verification';
+      if (verifyingRelease || live.has(t.phase) || recoveryInProgress || watchingReceipt || (t.phase === 'released' && awaitingRestoration)) { timer = setTimeout(() => load().catch(() => {}), 15000); }
     };
     const load = async () => {
       const response = await fetch(base + '/timeline', get);
@@ -267,7 +1837,23 @@
       }, 'Aborted; traffic is returning to the stable release.');
       $('abort-reason').hidden = true; $('abort-confirm').hidden = true;
     });
-    load().catch(() => text('summary', 'Could not reach Gregale. Try again.'));
+    $('apply-check-retry').addEventListener('click', () => {
+      if (checkRetryID) { requestCheckRetry('/' + encodeURIComponent(checkRetryID) + '/apply', {}); }
+    });
+    $('refresh-check-retry').addEventListener('click', () => {
+      if (checkRetryID) { requestCheckRetry('/' + encodeURIComponent(checkRetryID)); }
+    });
+    const savedRetry = new URL(window.location.href).searchParams.get('check_retry');
+    if (savedRetry && retryIDFormat.test(savedRetry)) {
+      checkRetryID = savedRetry;
+      requestCheckRetry('/' + encodeURIComponent(savedRetry));
+    }
+    load().then(() => {
+      if (current) {
+        openLinkedHandlerSelection();
+        return openReceiptWatchReview();
+      }
+    }).catch(() => text('summary', 'Could not reach Gregale. Try again.'));
     loadChanges().catch(() => {});
   </script>
 </body>

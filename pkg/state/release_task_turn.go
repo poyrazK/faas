@@ -1,17 +1,18 @@
 package state
 
 // releaseTaskTurnLocked mirrors ClaimNextUnfencedAppTask's release rules
-// (ADR-1448 amendment 1): one release command runs per app scope at a time,
-// oldest first, and none after one whose outcome is unknown until a person
-// checks it. Two migrations against one database, or an older migration after
-// a newer one, can leave a schema neither release expects.
+// (ADR-1448 amendment 1): one release command or schema run
+// (ADR-20261201151132) runs per app scope at a time, oldest first, and none
+// after a release command whose outcome is unknown until a person checks it.
+// Two migrations against one database, or an older migration after a newer
+// one, can leave a schema neither release expects.
 func (m *MemStore) releaseTaskTurnLocked(task AppTask) bool {
-	if task.Kind != AppTaskKindRelease {
+	if !task.Kind.ChangesSchema() {
 		return true
 	}
 	scope := normalizedDeploymentScope(task.DeploymentScope)
 	for id, other := range m.appTasks {
-		if id == task.ID || other.Kind != AppTaskKindRelease || other.AccountID != task.AccountID ||
+		if id == task.ID || !other.Kind.ChangesSchema() || other.AccountID != task.AccountID ||
 			other.AppID != task.AppID || normalizedDeploymentScope(other.DeploymentScope) != scope {
 			continue
 		}

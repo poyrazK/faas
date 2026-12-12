@@ -21,8 +21,12 @@ func TestEdgeRuleRecipesBuildValidRequests(t *testing.T) {
 			if prob != nil {
 				t.Fatalf("build: %v", prob.Detail)
 			}
-			if req.Mode != EdgeRuleModeLog || req.Enabled == nil || !*req.Enabled {
-				t.Fatalf("mode=%q enabled=%v, want enabled log mode", req.Mode, req.Enabled)
+			wantMode := EdgeRuleModeLog
+			if recipe.Kind == "waf" {
+				wantMode = EdgeRuleModeEnforce // observe is the WAF's log mode
+			}
+			if req.Mode != wantMode || req.Enabled == nil || !*req.Enabled {
+				t.Fatalf("mode=%q enabled=%v, want enabled %s mode", req.Mode, req.Enabled, wantMode)
 			}
 			if req.MatchHost != "api.example.com" || req.Name != recipe.Title || !strings.Contains(req.Description, recipe.ID) || req.Kind != recipe.Kind {
 				t.Fatalf("request = %+v", req)
@@ -45,6 +49,11 @@ func TestEdgeRuleRecipesBuildValidRequests(t *testing.T) {
 				var a EdgeRuleChallengeAction
 				if err := json.Unmarshal(req.Action, &a); err != nil || a.Validate() != nil || req.Match == nil {
 					t.Fatalf("challenge action %s: %v", req.Action, err)
+				}
+			case "waf":
+				var a EdgeRuleWAFAction
+				if err := json.Unmarshal(req.Action, &a); err != nil || a.Mode != EdgeWAFModeObserve || req.MatchPath != "/**" {
+					t.Fatalf("waf action %s on %q: %v", req.Action, req.MatchPath, err)
 				}
 			default:
 				t.Fatalf("unexpected kind %q", req.Kind)

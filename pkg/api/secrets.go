@@ -3,12 +3,22 @@ package api
 import (
 	"fmt"
 	"regexp"
+	"time"
 )
 
 const (
 	SecretClassPersistent = "persistent"
 	SecretClassEphemeral  = "ephemeral"
+	// SecretClassBuild marks a build-only secret: builds read it through
+	// Compose build.secrets, and no app instance, task or sidecar receives it
+	// (ADR-20261209114649).
+	SecretClassBuild = "build"
 )
+
+// ValidSecretClass reports whether class names a secret class.
+func ValidSecretClass(class string) bool {
+	return class == SecretClassPersistent || class == SecretClassEphemeral || class == SecretClassBuild
+}
 
 // Secret DTOs (spec §11/G2). Plaintext VALUES only appear in PutAppSecretRequest
 // and never leave apid except transiently during the seal call
@@ -23,8 +33,9 @@ type PutAppSecretRequest struct {
 	// enforced against Limits.SecretValueMaxBytes BEFORE the seal so
 	// over-cap payloads never reach the seal path.
 	Value string `json:"value"`
-	// SecretClass is an optional snapshot-retention policy. Empty preserves
-	// an existing class and defaults a new secret to persistent.
+	// SecretClass is an optional delivery policy: persistent, ephemeral (never
+	// kept in a snapshot) or build (builds only, never the running app). Empty
+	// preserves an existing class and defaults a new secret to persistent.
 	SecretClass string `json:"secret_class,omitempty"`
 }
 
@@ -68,8 +79,8 @@ func (r PutAppSecretRequest) Validate(maxBytes int) *Problem {
 	if maxBytes > 0 && len(r.Value) > maxBytes {
 		return ErrSecretValueTooLarge(Limits{SecretValueMaxBytes: maxBytes}, len(r.Value))
 	}
-	if r.SecretClass != "" && r.SecretClass != SecretClassPersistent && r.SecretClass != SecretClassEphemeral {
-		return ErrValidation("secret_class must be persistent or ephemeral")
+	if r.SecretClass != "" && !ValidSecretClass(r.SecretClass) {
+		return ErrValidation("secret_class must be persistent, ephemeral or build")
 	}
 	return nil
 }
@@ -90,6 +101,9 @@ type AppSecretResponse struct {
 	SecretClass string `json:"secret_class"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
+	// ValueChangedAt is when the value last changed: a reseal or the same
+	// value set again does not count. Absent from older servers.
+	ValueChangedAt string `json:"value_changed_at,omitempty"`
 	// Kid is the age-1... recipient string of the host identity
 	// that sealed this row's ciphertext (ADR-089). Returns ""
 	// for rows sealed before migration 00166 — those rows have
@@ -158,7 +172,10 @@ type ScopedAppSecretResponse struct {
 	SecretClass string `json:"secret_class"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
-	Kid         string `json:"kid,omitempty"`
+	// ValueChangedAt is when the value last changed: a reseal or the same
+	// value set again does not count. Absent from older servers.
+	ValueChangedAt string `json:"value_changed_at,omitempty"`
+	Kid            string `json:"kid,omitempty"`
 	// ValueHash — see AppSecretResponse.ValueHash for the
 	// semantics. omitempty so pre-PR-C clients see no field.
 	ValueHash                    string                           `json:"value_hash,omitempty"`
@@ -266,6 +283,12 @@ type AccountAppSecretResponse struct {
 	ValueHash string `json:"value_hash,omitempty"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	// ValueChangedAt is when the value last changed: a reseal or the same
+	// value set again does not count. Absent from older servers.
+	ValueChangedAt string `json:"value_changed_at,omitempty"`
+	// Managed marks a credential the platform rotates (managed Postgres,
+	// object storage). Rotation reports leave it out.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // ListSecretsForAccountResponse is the page shape for GET /v1/secrets.
@@ -278,7 +301,7 @@ type ListSecretsForAccountResponse struct {
 	NextBefore string                     `json:"next_before,omitempty"`
 }
 
-// ValidateSecretKey returns nil when key matches ^[A-Z][A-Z0-9_]*$ and is
+// ValidateSecretKey returns nil when key matches ^[A-Za-z][A-Za-z0-9_]*$ and is
 // within MaxSecretKeyLen bytes; otherwise it returns the api.Problem-shaped
 // CodeSecretInvalidKey. Returns *Problem directly (not error) so call sites
 // can pass it straight to api.WriteProblem without an AsProblem unwrap — the
@@ -295,7 +318,7 @@ func ValidateSecretKey(key string) *Problem {
 	}
 	re := regexp.MustCompile(SecretKeyPattern)
 	if !re.MatchString(key) {
-		return ErrSecretInvalidKey("must start with a letter and contain only A-Z, 0-9, underscore")
+		return ErrSecretInvalidKey("must start with a letter and contain only letters, digits and underscore")
 	}
 	return nil
 }
@@ -384,4 +407,17 @@ type SecretEntryStatus struct {
 	Key       string `json:"key"`
 	Scope     string `json:"scope"`
 	ExpiresAt string `json:"expires_at"`
+}
+
+// SecretValueChangedAt formats when a sealed value last changed, using
+// updated for a value last written before the time was kept
+// (ADR-20261205144951).
+func SecretValueChangedAt(changed, updated time.Time) string {
+	if changed.IsZero() {
+		changed = updated
+	}
+	if changed.IsZero() {
+		return ""
+	}
+	return changed.UTC().Format(time.RFC3339)
 }

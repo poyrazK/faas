@@ -53,6 +53,11 @@ func rolloutDecisionRecord(row CanaryRow, rule, summary string, observation *Cir
 		Step:    row.CanaryStep, TrafficPercent: row.TrafficPercent,
 		DecidedAt: now.UTC().Format(time.RFC3339Nano),
 	}
+	if observation != nil && observation.WindowStart.After(since) {
+		// Telemetry covered less than was asked for: report the window
+		// the evidence really spans (ADR-1321 amendment 1 checks it).
+		since = observation.WindowStart
+	}
 	if !since.IsZero() {
 		record.WindowStart = since.UTC().Format(time.RFC3339Nano)
 		record.WindowEnd = record.DecidedAt

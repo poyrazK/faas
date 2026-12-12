@@ -112,7 +112,7 @@ func (f TCPForwarder) serveConn(ctx context.Context, conn net.Conn, target Targe
 
 	streamCtx, cancel := context.WithCancel(idleCtx)
 	defer cancel()
-	stream, err := cli.ForwardTCPStream(wire.ForwardContext(streamCtx)) //nolint:contextcheck // retains idle cancellation and authenticated private-hop identity.
+	stream, err := cli.ForwardTCPStream(wire.ForwardContext(withForwarddRoute(streamCtx, routingWake(target), false))) //nolint:contextcheck // retains idle cancellation and authenticated private-hop identity.
 	if err != nil {
 		return unreachable("open TCP forward stream: %v", err)
 	}
@@ -125,6 +125,8 @@ func (f TCPForwarder) serveConn(ctx context.Context, conn net.Conn, target Targe
 			Instance: target.InstanceID,
 			Port:     uint32(target.Port),
 			MaxBytes: maxBytes,
+			// forwardd resolves the instance's bridge by wake; vmmd ignores it.
+			WakeId: routingWake(target),
 		}},
 	}); err != nil {
 		return unreachable("send TCP forward init: %v", err)

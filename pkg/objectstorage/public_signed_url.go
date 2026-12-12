@@ -13,8 +13,16 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsv4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/state"
 	"golang.org/x/net/http/httpguts"
+)
+
+// MultipartPartRetryHeader signals that the gateway refused a signed part
+// before beginning a provider write.
+const (
+	MultipartPartRetryHeader      = "X-Gregale-Part-Retry"
+	MultipartPartRetryBeforeWrite = "before-write"
 )
 
 // NormalizePublicSignRequest freezes defaults and canonical metadata before
@@ -59,8 +67,23 @@ func PublicSignedObjectHeaders(r SignRequest) (http.Header, error) {
 		return nil, err
 	}
 	h := http.Header{}
+	if r.ChecksumMode != "" {
+		h.Set("X-Amz-Checksum-Mode", r.ChecksumMode)
+		if r.ResumeRange != nil {
+			h.Set("Range", r.ResumeRange.RangeHeader())
+		}
+	}
+	if r.PartResumeRange != nil {
+		h.Set("Range", r.PartResumeRange.RangeHeader())
+	}
+	if (r.ChecksumMode != "" || r.PartNumber != nil) && r.IfMatch != "" {
+		h.Set("If-Match", r.IfMatch)
+	}
 	if r.Method != http.MethodPut {
 		return h, nil
+	}
+	if r.ChecksumSHA256 != "" {
+		h.Set("X-Amz-Checksum-Sha256", r.ChecksumSHA256)
 	}
 	if r.IfMatch != "" {
 		h.Set("If-Match", r.IfMatch)
@@ -127,22 +150,35 @@ func PublicSignedObjectHeaders(r SignRequest) (http.Header, error) {
 // PresignPublicObject performs only local signing with a sealed ephemeral
 // credential. The caller must commit its capability before returning the URL.
 func PresignPublicObject(ctx context.Context, endpoint, region, bucket, access, secret string, r SignRequest, now time.Time) (SignedRequest, error) {
-	return presignPublicRequest(ctx, endpoint, region, bucket, access, secret, r, now, nil)
+	return presignPublicRequest(ctx, endpoint, region, bucket, access, secret, r, now, nil, "")
 }
 
-func PresignPublicMultipartPart(ctx context.Context, endpoint, region, bucket, access, secret string, r SignRequest, upload string, part int32, now time.Time) (SignedRequest, error) {
-	if r.Method != http.MethodPut || r.SizeBytes == nil || *r.SizeBytes < 1 || r.IfMatch != "" || r.IfNoneMatch != "" || upload == "" || part < 1 || part > api.MaxMultipartParts {
+func PresignPublicMultipartPart(ctx context.Context, endpoint, region, bucket, access, secret string, r SignRequest, part state.ObjectURLMultipartPart, now time.Time) (SignedRequest, error) {
+	if r.Method != http.MethodPut || r.SizeBytes == nil || *r.SizeBytes < 1 || r.IfMatch != "" || r.IfNoneMatch != "" || r.ChecksumSHA256 != "" || part.UploadID == "" || part.PartNumber < 1 || part.PartNumber > api.MaxMultipartParts {
 		return SignedRequest{}, ErrInvalid
 	}
-	return presignPublicRequest(ctx, endpoint, region, bucket, access, secret, r, now, url.Values{"uploadId": []string{upload}, "partNumber": []string{strconv.FormatInt(int64(part), 10)}})
+	query := url.Values{"uploadId": {part.UploadID}, "partNumber": {strconv.FormatInt(int64(part.PartNumber), 10)}}
+	return presignPublicRequest(ctx, endpoint, region, bucket, access, secret, r, now, query, part.ChecksumSHA256)
 }
 
-func presignPublicRequest(ctx context.Context, endpoint, region, bucket, access, secret string, r SignRequest, now time.Time, query url.Values) (SignedRequest, error) {
+func PublicSignedRequestHeaders(r SignRequest, partSHA256 string) (http.Header, error) {
+	h, err := PublicSignedObjectHeaders(r)
+	if err != nil || partSHA256 == "" {
+		return h, err
+	}
+	if r.Method != http.MethodPut || !objectchecksum.ValidPart("SHA256", partSHA256) {
+		return nil, ErrInvalid
+	}
+	h.Set("X-Amz-Checksum-Sha256", partSHA256)
+	return h, nil
+}
+
+func presignPublicRequest(ctx context.Context, endpoint, region, bucket, access, secret string, r SignRequest, now time.Time, query url.Values, partSHA256 string) (SignedRequest, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" && u.Path != "/" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || region == "" || bucket == "" || strings.ContainsAny(bucket, "/\\") || access == "" || secret == "" {
 		return SignedRequest{}, ErrConfiguration
 	}
-	h, err := PublicSignedObjectHeaders(r)
+	h, err := PublicSignedRequestHeaders(r, partSHA256)
 	if err != nil || r.ExpiresIn < 1 {
 		return SignedRequest{}, ErrInvalid
 	}
@@ -152,6 +188,9 @@ func presignPublicRequest(ctx context.Context, endpoint, region, bucket, access,
 	}
 	if r.VersionID != "" {
 		query.Set("versionId", r.VersionID)
+	}
+	if r.PartNumber != nil && r.PartResumeRange == nil {
+		query.Set("partNumber", strconv.FormatInt(int64(*r.PartNumber), 10))
 	}
 	query.Set("X-Amz-Expires", strconv.FormatInt(r.ExpiresIn, 10))
 	u.RawQuery = query.Encode()

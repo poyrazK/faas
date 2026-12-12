@@ -8,6 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/bindings"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 	"net/http"
 	"strconv"
@@ -41,6 +42,9 @@ func (s *server) bindingVerificationBackendForApp(r *http.Request, acct state.Ac
 		},
 		CaptureTask: func(ctx context.Context, dep string, step api.BindingVerificationPlanStep, at time.Time) (*state.CreateAppTaskParams, error) {
 			return s.captureVerificationRunTask(ctx, r, acct, app, dep, step, at)
+		},
+		CaptureRestoredObjectTask: func(ctx context.Context, dep string, spec objectreadprobe.Spec, at time.Time) (*state.CreateAppTaskParams, error) {
+			return s.captureVerificationRunCommand(ctx, r, acct, app, dep, spec.Args(), at)
 		}}
 }
 func (s *server) createBindingVerificationRun(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -49,7 +53,7 @@ func (s *server) createBindingVerificationRun(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var in api.CreateBindingVerificationRunRequest
-	if err := decodeJSONSized(r, &in, api.BindingVerificationRunRequestMaxBytes); err != nil {
+	if err := decodeJSONSized(r, &in, api.BindingVerificationRunRestoreRequestMaxBytes); err != nil {
 		api.WriteProblem(w, api.ErrValidation("invalid verification run request"))
 		return
 	}
@@ -164,12 +168,16 @@ func (s *server) verificationRunInventory(ctx context.Context, r *http.Request, 
 	return inventory, policy, err
 }
 func (s *server) captureVerificationRunTask(ctx context.Context, r *http.Request, acct state.Account, app state.App, id string, step api.BindingVerificationPlanStep, at time.Time) (*state.CreateAppTaskParams, error) {
-	if !s.appTaskAPIEnabled {
-		return nil, appTaskAPIDisabledProblem()
-	}
 	command, err := s.verificationRunTaskCommand(ctx, acct, app, step)
 	if err != nil {
 		return nil, err
+	}
+	return s.captureVerificationRunCommand(ctx, r, acct, app, id, command, at)
+}
+
+func (s *server) captureVerificationRunCommand(ctx context.Context, r *http.Request, acct state.Account, app state.App, id string, command []string, at time.Time) (*state.CreateAppTaskParams, error) {
+	if !s.appTaskAPIEnabled {
+		return nil, appTaskAPIDisabledProblem()
 	}
 	dep, problem := s.selectBindingVerificationDeployment(ctx, app, id)
 	if problem != nil {
@@ -199,6 +207,9 @@ func (s *server) verificationRunTaskCommand(ctx context.Context, acct state.Acco
 	case api.BindingTypePostgres:
 		return []string{api.AppTaskPostgresBindingProbeCommand, step.Binding}, nil
 	case api.BindingTypeObjectStorage:
+		if step.ProbeMode == api.ObjectStorageRestoredMode {
+			return nil, state.ErrConflict
+		}
 		if step.ProbeMode != "read" {
 			return []string{api.AppTaskObjectStorageWriteProbeCommand, step.Prefix, step.ProbeMode}, nil
 		}

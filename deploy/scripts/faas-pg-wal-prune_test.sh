@@ -32,10 +32,11 @@ EOF
 cat >"$BIN/rclone" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$1" == check && "${MOCK_RCLONE_FAIL:-0}" == 1 ]]; then
+printf '%s\n' "$1" >>"$MOCK_RCLONE_LOG"
+if [[ ( "$1" == check || "$1" == cryptcheck ) && "${MOCK_RCLONE_FAIL:-0}" == 1 ]]; then
   exit 9
 fi
-[[ "$1" == copy || "$1" == check ]]
+[[ "$1" == copy || "$1" == check || "$1" == cryptcheck ]]
 checkers=4
 for arg in "$@"; do
   case "$arg" in
@@ -88,6 +89,8 @@ run_pruner() {
     OFF_HOST_BACKUP_REMOTE=offhostbox \
     OFF_HOST_BACKUP_WAL_PATH=bucket/wal \
     MOCK_RCLONE_FAIL="${MOCK_RCLONE_FAIL:-0}" \
+    MOCK_RCLONE_LOG="$ROOT/rclone.log" \
+    FAAS_OFF_HOST_BACKUP_REQUIRE_ENCRYPTION="${REQUIRE_ENCRYPTION:-0}" \
     "$PRUNER" "$@"
 }
 
@@ -133,5 +136,27 @@ if run_pruner --apply >/dev/null 2>&1; then
 fi
 [[ -e "$ARCHIVE/$boundary" ]]
 [[ -e "$ARCHIVE/$new" ]]
+
+# A plaintext remote is refused before any upload when encryption is required.
+rm -rf "$BACKUPS" "$STATE" "$ROOT/rclone.log"
+mkdir -p "$BACKUPS"
+make_backup basebackup-2026-01-01T000000Z "$boundary"
+printf old >"$ARCHIVE/$old"
+if REQUIRE_ENCRYPTION=1 run_pruner --apply >/dev/null 2>&1; then
+  echo 'expected plaintext-remote refusal' >&2
+  exit 1
+fi
+[[ -f "$ARCHIVE/$old" ]]
+[[ ! -e "$ROOT/rclone.log" ]]
+
+# Through a crypt remote the copy is verified with cryptcheck, not check.
+printf '[offhostbox-s3]\ntype = s3\n\n[offhostbox]\ntype = crypt\nremote = offhostbox-s3:bucket\n' >"$CONF"
+REQUIRE_ENCRYPTION=1 run_pruner --apply >/dev/null
+[[ ! -e "$ARCHIVE/$old" ]]
+grep -qx cryptcheck "$ROOT/rclone.log"
+if grep -qx check "$ROOT/rclone.log"; then
+  echo 'crypt remote must not be verified with plain check' >&2
+  exit 1
+fi
 
 echo 'PASS: WAL prune requires off-host verification and respects the oldest retained backup boundary'

@@ -78,6 +78,7 @@ Commands:
   obs           Operator incidents, evidence, context, health, fleet overview, and capacity (obs incidents|evidence|context|health|overview|capacity)
   debug         Operator-side smoke harness for the OTel spans writer (debug otel-smoke; ADR-127 PR-D)
   github        GitHub delivery + Check Run recovery and legacy webhook secrets (status|retry-delivery|retry-check|webhook-secret)
+  object-storage  Bucket catalog tools and multipart recovery (headroom|reconcile|hold|accept|multipart-recovery|retry-multipart)
   status        Publish incidents and maintenance (status incident|maintenance ...)
   release-acceptance  Mint and revoke short-lived production acceptance credentials
   journey-fixture  Mint and revoke short-lived keys of the Free/Hobby journey fixture accounts
@@ -259,6 +260,10 @@ func run(args []string) int {
 	case dispatchStaticEgress:
 		// ADR-20261128090000: the static egress address inventory.
 		return cmdStaticEgressIPs(args[1:])
+	case dispatchWAFEmergency:
+		// ADR-20261202210153: platform WAF emergency rules, compiled here
+		// and written through the hot runtime-configuration path.
+		return cmdWAFEmergencyDispatch(args[1:])
 	case dispatchFlags:
 		// ADR-1700 platform flags: per-account release gates, written
 		// through the hot runtime-configuration path with a version check.

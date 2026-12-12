@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/daemonunitspec"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const (
@@ -24,7 +25,12 @@ const (
 	// cell runs it, and its s3 tunnel connector.
 	s3GatewayComputeMetricsDiscoveryPath = "/v1/internal/metrics/s3-gatewayd-compute-targets"
 	cloudflaredS3MetricsDiscoveryPath    = "/v1/internal/metrics/cloudflared-s3-targets"
-	maxMetricsDiscoveryTargets           = 1000
+	// ADR-20261117185346 N6: agentproxyd in each compute node's
+	// faas-agentgw namespace, through the node's metrics relay.
+	agentproxydNodeMetricsDiscoveryPath = "/v1/internal/metrics/agentproxyd-node-targets"
+	// connection-survival ADR: forwardd on nodes with its overlay listener.
+	forwarddMetricsDiscoveryPath = "/v1/internal/metrics/forwardd-targets"
+	maxMetricsDiscoveryTargets   = 1000
 )
 
 // metricsDiscoveryHandler is mounted only on apid's loopback metrics server.
@@ -44,6 +50,8 @@ func (s *server) metricsDiscoveryHandler() http.Handler {
 	mux.HandleFunc("GET "+cloudflaredMetricsDiscoveryPath, s.cloudflaredMetricsDiscovery)
 	mux.HandleFunc("GET "+s3GatewayComputeMetricsDiscoveryPath, s.s3GatewayComputeMetricsDiscovery)
 	mux.HandleFunc("GET "+cloudflaredS3MetricsDiscoveryPath, s.cloudflaredS3MetricsDiscovery)
+	mux.HandleFunc("GET "+agentproxydNodeMetricsDiscoveryPath, s.agentproxydNodeMetricsDiscovery)
+	mux.HandleFunc("GET "+forwarddMetricsDiscoveryPath, s.forwarddMetricsDiscovery)
 	return mux
 }
 
@@ -129,7 +137,39 @@ func (s *server) cloudflaredS3MetricsDiscovery(w http.ResponseWriter, r *http.Re
 	s.metricsDiscovery(w, r, "cloudflared-s3", daemonMetricsTarget(daemonunitspec.ComputeObjectGatewayConnectorMetricsPort))
 }
 
+// agentproxydNodeMetricsDiscovery serves agentproxyd on every active compute
+// node, for node-placed agent egress gateways (ADR-20261117185346 amendment
+// N6). Its job is agentproxyd, the gateway hosts' job, so the egress gateway
+// alerts cover both; Prometheus keeps only the nodes that run a gateway and
+// labels each with its gateway.
+func (s *server) agentproxydNodeMetricsDiscovery(w http.ResponseWriter, r *http.Request) {
+	s.metricsDiscovery(w, r, "agentproxyd", daemonMetricsTarget(daemonunitspec.AgentProxydNodeMetricsPort))
+}
+
+// forwarddMetricsDiscovery serves forwardd on every active compute node that
+// publishes forward_target_url (connection-survival ADR): with its overlay
+// listener on, forwardd serves metrics on that target's host, which
+// nftables admits from the control plane. Other nodes keep it on loopback.
+func (s *server) forwarddMetricsDiscovery(w http.ResponseWriter, r *http.Request) {
+	s.metricsDiscoveryFrom(w, r, "forwardd", forwardTargetURL, daemonMetricsTarget(daemonunitspec.ForwarddMetricsPort))
+}
+
+func gatewayTargetURL(n state.ComputeNode) *string { return n.GatewayTargetURL }
+
+func forwardTargetURL(n state.ComputeNode) *string {
+	if n.ForwardTargetURL == nil || strings.TrimSpace(*n.ForwardTargetURL) == "" {
+		return nil
+	}
+	return n.ForwardTargetURL
+}
+
 func (s *server) metricsDiscovery(w http.ResponseWriter, r *http.Request, job string, targetFn func(string) (string, bool)) {
+	s.metricsDiscoveryFrom(w, r, job, gatewayTargetURL, targetFn)
+}
+
+// metricsDiscoveryFrom lists active nodes by the registry URL rawURL returns
+// (nil skips the node); targetFn turns it into the scrape target.
+func (s *server) metricsDiscoveryFrom(w http.ResponseWriter, r *http.Request, job string, rawURL func(state.ComputeNode) *string, targetFn func(string) (string, bool)) {
 	if !isLoopbackRemote(r.RemoteAddr) {
 		s.metricsDiscoveryMetrics.request(job, "forbidden")
 		http.NotFound(w, r)
@@ -152,7 +192,7 @@ func (s *server) metricsDiscovery(w http.ResponseWriter, r *http.Request, job st
 	}
 	configuredNodes := 0
 	for _, node := range nodes {
-		if node.Active && node.GatewayTargetURL != nil {
+		if node.Active && rawURL(node) != nil {
 			configuredNodes++
 		}
 	}
@@ -172,13 +212,13 @@ func (s *server) metricsDiscovery(w http.ResponseWriter, r *http.Request, job st
 	registryNodes := 0
 	invalidTargets := 0
 	for _, node := range nodes {
-		if !node.Active || node.GatewayTargetURL == nil {
+		if !node.Active || rawURL(node) == nil {
 			// A node without a gateway endpoint is pre-registration or
 			// legacy single-box state. It is not a scrape target yet.
 			continue
 		}
 		registryNodes++
-		target, ok := targetFn(*node.GatewayTargetURL)
+		target, ok := targetFn(*rawURL(node))
 		if !ok {
 			invalidTargets++
 			if s.log != nil {
@@ -212,7 +252,7 @@ func (s *server) metricsDiscovery(w http.ResponseWriter, r *http.Request, job st
 	}
 
 	s.metricsDiscoveryMetrics.request(job, "success")
-	s.metricsDiscoveryMetrics.snapshot(job, registryNodes, len(groups), invalidTargets)
+	s.metricsDiscoveryMetrics.snapshot(job, registryNodes, groups, invalidTargets)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Faas-Metrics-Discovery", "compute-node-registry")
 	writeJSON(w, http.StatusOK, groups)

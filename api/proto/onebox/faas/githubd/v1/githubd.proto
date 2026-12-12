@@ -190,6 +190,7 @@ service Githubd {
   // Fresh PR identity for internal CI admission. Account installation authority
   // is verified by githubd. This read is served only on the local socket.
   rpc GetCIPullRequest(GetCIPullRequestRequest) returns (GetCIPullRequestResponse);
+  rpc WritePostgresMigrationCheck(WritePostgresMigrationCheckRequest) returns (WritePostgresMigrationCheckResponse);
 
   // Bounded exact-commit comparison for internal CI path filters. Local socket
   // only; incomplete evidence always falls back to running CI.
@@ -199,6 +200,13 @@ service Githubd {
   // exact repository ID and current branch head. This is not approval of a
   // merge or environment revision. Served on the local control-plane socket.
   rpc GetProtectedBranchEvidence(GetProtectedBranchEvidenceRequest) returns (GetProtectedBranchEvidenceResponse);
+
+  // GetReleaseJob inspects the newest matching Actions run for a staged release.
+  rpc GetReleaseJob(GetReleaseJobRequest) returns (GetReleaseJobResponse);
+
+  // Reads the push workflow for one commit, or one exact GitHub run attempt.
+  // Served on the local control-plane socket.
+  rpc GetPushWorkflowRun(GetPushWorkflowRunRequest) returns (GetPushWorkflowRunResponse);
 
   // Proves the exact commit is a merged PR with sufficient eligible human
   // approvals of its final head, before merge. Includes current policy evidence.
@@ -730,6 +738,7 @@ message GetCIPullRequestResponse {
   string head_repository = 8;
   string base_repository = 9;
   string base_sha = 10;
+  string merge_commit_sha = 11;
 }
 
 message GetCIChangedFilesRequest {
@@ -870,4 +879,191 @@ message ClosePullRequestBranchRequest {
 
 message ClosePullRequestBranchResponse {
   bool closed = 1;
+}
+
+message GetReleaseJobRequest {
+  string account_id = 1;
+  int64 installation_id = 2;
+  int64 repository_id = 3;
+  string repo_full_name = 4;
+  string branch = 5;
+  string commit_sha = 6;
+  string selector = 7;
+  int64 github_deployment_id = 8;
+}
+
+message GetReleaseJobResponse {
+  string status = 1;
+  int64 run_id = 2;
+  int64 attempt = 3;
+  int64 job_id = 4;
+  int64 check_run_id = 5;
+}
+
+message GetPushWorkflowRunRequest {
+  string account_id = 1;
+  int64 installation_id = 2;
+  int64 repository_id = 3;
+  string repo_full_name = 4;
+  string branch = 5;
+  string commit_sha = 6;
+  int64 run_id = 7;
+  int64 attempt = 8;
+  string workflow = 9;  // Empty selects the default Gregale workflow.
+  bool include_failed_jobs = 10;
+  string ci_trigger_title = 11; // Select workflow_run events with this exact generated title.
+  string created_since = 12; // Bound discovery by the upstream attempt start, when known.
+}
+
+message GetPushWorkflowRunResponse {
+  int64 run_id = 1;
+  int64 attempt = 2;
+  string status = 3;
+  string conclusion = 4;
+  bool ambiguous = 5;
+  string workflow = 6;  // Verified workflow file when requested.
+  PushWorkflowFailure failure = 7;
+  string ci_trigger_title = 8; // Echoed after selecting the workflow_run lookup mode.
+  string started_at = 9;
+}
+
+message PushWorkflowFailure {
+  repeated PushWorkflowFailedJob jobs = 1;
+  bool truncated = 2;
+}
+
+message PushWorkflowFailedJob {
+  int64 id = 1;
+  string name = 2;
+  string conclusion = 3;
+  string failed_step = 4;
+}
+
+message WritePostgresMigrationCheckRequest {
+  string account_id = 1;
+  int64 installation_id = 2;
+  string repo_full_name = 3;
+  int64 repo_id = 4;
+  int64 pr_number = 5;
+  string base_branch = 6;
+  string base_sha = 7;
+  string head_sha = 8;
+  string binding_id = 9;
+  string app_slug = 10;
+  string status = 11;
+  string code = 12;
+  string run_id = 13;
+  string app_root_sha256 = 14;
+  bool lock_risks_analyzed = 15;
+  repeated PostgresMigrationLockRisk lock_risks = 16;
+  bool lock_risks_truncated = 17;
+  PostgresMigrationLockProbe lock_probe = 18;
+  PostgresMigrationTraffic traffic = 19;
+  PostgresMigrationTrafficSetup traffic_setup = 20;
+  PostgresMigrationTrafficBudget traffic_budget = 21;
+  PostgresMigrationTrafficCoverage traffic_coverage = 22;
+  repeated PostgresMigrationTrafficWorkload traffic_workloads = 23;
+  PostgresMigrationWriterCompatibility writer_compatibility = 24;
+}
+
+message PostgresMigrationWriterCompatibility {
+  string status = 1;
+  string code = 2;
+  string path = 3;
+  string fixture_path = 4;
+  string run_id = 5;
+  repeated PostgresMigrationWriterCase cases = 6;
+}
+
+message PostgresMigrationWriterCase {
+  string name = 1;
+  string status = 2;
+  string code = 3;
+  string check = 4;
+}
+
+message PostgresMigrationLockRisk {
+  string code = 1;
+  string path = 2;
+  int32 line = 3;
+}
+
+message PostgresMigrationLockProbe {
+  string outcome = 1;
+  string code = 2;
+  string path = 3;
+  int32 line = 4;
+  string schema = 5;
+  string table = 6;
+  int32 lock_budget_ms = 7;
+}
+
+message PostgresMigrationTraffic {
+  string outcome = 1;
+  string code = 2;
+  string path = 3;
+  int32 lock_budget_ms = 4;
+  PostgresMigrationTrafficPhase baseline = 5;
+  PostgresMigrationTrafficPhase during = 6;
+}
+
+message PostgresMigrationTrafficPhase {
+  PostgresMigrationTrafficSample read = 1;
+  PostgresMigrationTrafficSample write = 2;
+}
+
+message PostgresMigrationTrafficSample {
+  string status = 1;
+  int64 duration_ms = 2;
+  bool lock_wait_observed = 3;
+  bool blocked_by_migration = 4;
+}
+
+message PostgresMigrationTrafficSetup {
+  string status = 1;
+  string code = 2;
+  string path = 3;
+  string revision = 4;
+  string measurement_status = 5;
+  string measurement_code = 6;
+}
+
+message PostgresMigrationTrafficBudget {
+  string code = 1;
+  string path = 2;
+  string operation = 3;
+  optional int64 limit_ms = 4;
+  optional int64 observed_ms = 5;
+  string workload = 6;
+}
+
+message PostgresMigrationTrafficWorkload {
+  string name = 1;
+  string status = 2;
+  string path = 3;
+  PostgresMigrationTrafficBudget budget = 4;
+  PostgresMigrationTrafficCoverage coverage = 5;
+}
+
+message PostgresMigrationTrafficCoverage {
+  int32 probe_limit = 1;
+  string analysis_code = 2;
+  repeated PostgresMigrationTrafficFile files = 3;
+}
+
+message PostgresMigrationTrafficFile {
+  string path = 1;
+  string status = 2;
+  string code = 3;
+  PostgresMigrationTrafficBudget budget = 4;
+}
+
+message WritePostgresMigrationCheckResponse {
+  bool lock_risks_supported = 1;
+  bool lock_probe_supported = 2;
+  bool migration_traffic_supported = 3;
+  bool traffic_setup_supported = 4;
+  bool traffic_budget_supported = 5;
+  bool traffic_coverage_supported = 6;
+  bool traffic_workloads_supported = 7;
 }

@@ -20,6 +20,307 @@
 # implicitly anchored, so the regex MUST match the case exactly.
 
 groups:
+  - name: faas_cache_activity
+    interval: 15s
+    rules:
+      # The instant checkpoint disappears during a long collector outage.
+      # Recover exact recent scrapes from the persisted series and use the
+      # lower-frequency checkpoints for outages beyond the counter idle TTL.
+      - record: faas_cache_activity_previous_successful_scrape_timestamp_seconds
+        expr: |
+          (
+            (last_over_time(faas_cache_activity_last_successful_scrape_timestamp_seconds[1h])
+              or last_over_time(faas_cache_activity_retained_scrape_timestamp_seconds[7d]))
+            > time() - 7 * 24 * 3600
+          )
+          and (up{job="gatewayd-internal"} == 1)
+      # A target can stop exporting samples even while its peers are scraped.
+      # Use the fleet checkpoint for targets with no retained scrape history.
+      - record: faas_cache_activity_scrape_gap_candidate_timestamp_seconds
+        expr: |
+          (
+            faas_cache_activity_previous_successful_scrape_timestamp_seconds
+            and (timestamp(up{job="gatewayd-internal"})
+              - faas_cache_activity_previous_successful_scrape_timestamp_seconds >= 30)
+            and (up{job="gatewayd-internal"} == 1)
+          )
+          or (
+            (up{job="gatewayd-internal"} == 1) * on() group_left() (
+              max(timestamp(up{job="gatewayd-internal"}))
+              + (
+                last_over_time(faas_cache_activity_last_fleet_scrape_timestamp_seconds[7d])
+                - max(timestamp(up{job="gatewayd-internal"}))
+                <= -30
+              )
+            )
+            unless faas_cache_activity_previous_successful_scrape_timestamp_seconds
+          )
+      # The outer evaluation can see a recovery after the last subquery
+      # step. Try the older selector when the adjacent sample has aged out
+      # of the instant lookback but is still available before the gap.
+      - record: faas_cache_activity_current_silent_gap_start_timestamp_seconds
+        expr: |
+          ((timestamp(up{job="gatewayd-internal"} offset 5s)
+            or timestamp(up{job="gatewayd-internal"} offset 2m))
+            >= faas_cache_activity_scrape_gap_candidate_timestamp_seconds)
+          and (timestamp(up{job="gatewayd-internal"})
+            - (timestamp(up{job="gatewayd-internal"} offset 5s)
+              or timestamp(up{job="gatewayd-internal"} offset 2m)) >= 30)
+          and (up{job="gatewayd-internal"} == 1)
+          and ((up{job="gatewayd-internal"} offset 5s or up{job="gatewayd-internal"} offset 2m) == 1)
+          and (timestamp(faas_cache_activity_scrape_gap_candidate_timestamp_seconds) == time())
+      # Inspect adjacent successful scrapes. A delayed evaluation can see a
+      # healthy scrape after the checkpoint and then a silent outage.
+      # Keep the checkpoint fallback when the previous scrape is too old
+      # for the raw selectors to see.
+      - record: faas_cache_activity_silent_gap_start_timestamp_seconds
+        expr: |
+          (
+            (
+              faas_cache_activity_scrape_gap_candidate_timestamp_seconds
+              and (
+                (
+                  min_over_time((
+                    timestamp(up{job="gatewayd-internal"})
+                    > faas_cache_activity_scrape_gap_candidate_timestamp_seconds @ end()
+                  )[2m:5s])
+                  or (timestamp(up{job="gatewayd-internal"})
+                    > faas_cache_activity_scrape_gap_candidate_timestamp_seconds)
+                )
+                - faas_cache_activity_scrape_gap_candidate_timestamp_seconds >= 30
+              )
+              unless (timestamp(up{job="gatewayd-internal"} offset 2m)
+                > faas_cache_activity_scrape_gap_candidate_timestamp_seconds)
+            )
+            or min_over_time((
+              ((timestamp(up{job="gatewayd-internal"} offset 5s)
+                or timestamp(up{job="gatewayd-internal"} offset 2m))
+                >= faas_cache_activity_scrape_gap_candidate_timestamp_seconds @ end())
+              and (timestamp(up{job="gatewayd-internal"})
+                - (timestamp(up{job="gatewayd-internal"} offset 5s)
+                  or timestamp(up{job="gatewayd-internal"} offset 2m)) >= 30)
+              and (up{job="gatewayd-internal"} == 1)
+              and ((up{job="gatewayd-internal"} offset 5s or up{job="gatewayd-internal"} offset 2m) == 1)
+            )[2m:5s])
+            or faas_cache_activity_current_silent_gap_start_timestamp_seconds
+          )
+          and (timestamp(faas_cache_activity_scrape_gap_candidate_timestamp_seconds) == time())
+      # The first successful scrape after the oldest silent gap identifies
+      # its recovery process, even if more gaps follow before evaluation.
+      - record: faas_cache_activity_first_silent_gap_end_timestamp_seconds
+        expr: |
+          (
+            min_over_time((
+              (timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 1))
+              > faas_cache_activity_silent_gap_start_timestamp_seconds @ end()
+            )[2m:5s])
+            or (
+              (timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 1))
+              > faas_cache_activity_silent_gap_start_timestamp_seconds
+            )
+          )
+          and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
+      # Use the latest recovery for window coverage when one evaluation
+      # spans multiple gaps. A checkpoint-only gap ends at its first success.
+      - record: faas_cache_activity_silent_gap_end_timestamp_seconds
+        expr: |
+          (
+            (timestamp(up{job="gatewayd-internal"}) and faas_cache_activity_current_silent_gap_start_timestamp_seconds)
+            or max_over_time((
+              timestamp(up{job="gatewayd-internal"})
+              and ((timestamp(up{job="gatewayd-internal"} offset 5s)
+                or timestamp(up{job="gatewayd-internal"} offset 2m))
+                >= faas_cache_activity_scrape_gap_candidate_timestamp_seconds @ end())
+              and (timestamp(up{job="gatewayd-internal"})
+                - (timestamp(up{job="gatewayd-internal"} offset 5s)
+                  or timestamp(up{job="gatewayd-internal"} offset 2m)) >= 30)
+              and (up{job="gatewayd-internal"} == 1)
+              and ((up{job="gatewayd-internal"} offset 5s or up{job="gatewayd-internal"} offset 2m) == 1)
+            )[2m:5s])
+            or faas_cache_activity_first_silent_gap_end_timestamp_seconds
+          )
+          and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
+      # Match HTTP-SD identities to scrape labels. A recently removed
+      # gateway cannot supply coverage for its replacement.
+      - record: faas_cache_activity_expected_split_gateway
+        expr: |
+          group by (node_id, instance) (
+            label_replace(apid_metrics_discovery_gateway_target{job="apid"}, "instance", "$1", "target", "(.+)")
+          )
+      - record: faas_cache_activity_unscraped_split_gateway
+        expr: |
+          faas_cache_activity_expected_split_gateway
+          unless on (node_id, instance) (
+            time() - timestamp(up{job="gatewayd-internal",gateway_topology!="single-box"}) <= 30
+          )
+      # Preserve the expected identity during an outage. Only a previously
+      # observed process can later account for its missed scrapes.
+      - record: faas_cache_activity_unscraped_gateway_process_start_timestamp_seconds
+        expr: |
+          (
+            max by (node_id, instance) (
+              last_over_time(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal",gateway_topology!="single-box"}[10m30s])
+            )
+            or (faas_cache_activity_unscraped_split_gateway * 0)
+          )
+          and faas_cache_activity_unscraped_split_gateway
+      # A stale or invalid discovery snapshot or an incomplete inventory
+      # cannot certify coverage. Missing identity metrics during a rollout
+      # are treated the same way as an incomplete snapshot.
+      - record: faas_cache_activity_discovery_gap
+        expr: |
+          (
+            group(up{job="gatewayd-internal",gateway_topology!="single-box"})
+            unless on() (
+              (faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} > 0)
+              and (time() - faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} >= 0)
+              and (time() - faas_compute_metrics_discovery_last_success_timestamp_seconds:by_job{job="gatewayd-internal"} <= 120)
+              and (faas_compute_metrics_discovery_invalid_targets:by_job{job="gatewayd-internal"} == 0)
+            )
+          )
+          or group(faas_compute_metrics_discovery_invalid_targets:by_job{job="gatewayd-internal"} > 0)
+          or group(
+            apid_metrics_discovery_targets{job="apid",exported_job="gatewayd-internal"}
+            != on() group_left() (count(faas_cache_activity_expected_split_gateway) or on() vector(0))
+          )
+          or (group(up{job="gatewayd-internal",gateway_topology!="single-box"}) * 0)
+      # A failure can sit between the checkpoint and several healthy scrapes
+      # if rule evaluations are delayed. Only emit on a new successful scrape.
+      - record: faas_cache_activity_recovered_gap_start_timestamp_seconds
+        expr: |
+          (
+            faas_cache_activity_previous_successful_scrape_timestamp_seconds
+            and (up{job="gatewayd-internal"} == 1)
+            and (timestamp(up{job="gatewayd-internal"})
+              > faas_cache_activity_previous_successful_scrape_timestamp_seconds)
+            and (
+              (faas_cache_activity_previous_gateway_up == 0)
+              or (idelta(up{job="gatewayd-internal"}[1m]) > 0)
+              or present_over_time((
+                (timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 0))
+                > faas_cache_activity_previous_successful_scrape_timestamp_seconds @ end()
+              )[2m:5s])
+            )
+          )
+          or (
+            faas_cache_activity_silent_gap_start_timestamp_seconds
+            and (timestamp(faas_cache_activity_silent_gap_start_timestamp_seconds) == time())
+          )
+      # Bound a reported failure by the scrape that transitioned back to
+      # healthy. An earlier healthy scrape may also follow the checkpoint.
+      # If several gaps recovered between evaluations, use the latest
+      # recovery of either kind.
+      - record: faas_cache_activity_recovered_gap_end_timestamp_seconds
+        expr: |
+          (
+            (
+              ((timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 1))
+                > faas_cache_activity_recovered_gap_start_timestamp_seconds)
+              and ((up{job="gatewayd-internal"} offset 5s == 0)
+                or faas_cache_activity_current_silent_gap_start_timestamp_seconds)
+            )
+            or max_over_time((
+              ((timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 1))
+                > faas_cache_activity_recovered_gap_start_timestamp_seconds @ end())
+              and (
+                (up{job="gatewayd-internal"} offset 5s == 0)
+                or (timestamp(up{job="gatewayd-internal"})
+                  == faas_cache_activity_silent_gap_end_timestamp_seconds @ end())
+              )
+            )[2m:5s])
+            or faas_cache_activity_silent_gap_end_timestamp_seconds
+          )
+          and (timestamp(faas_cache_activity_recovered_gap_start_timestamp_seconds) == time())
+      - record: faas_cache_activity_silent_recovery_process_start_timestamp_seconds
+        expr: |
+          (
+            last_over_time((
+              gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+              and (timestamp(up{job="gatewayd-internal"})
+                == faas_cache_activity_first_silent_gap_end_timestamp_seconds @ end())
+            )[2m:5s])
+            or (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+              and (timestamp(up{job="gatewayd-internal"}) == faas_cache_activity_first_silent_gap_end_timestamp_seconds))
+          )
+          and (timestamp(faas_cache_activity_first_silent_gap_end_timestamp_seconds) == time())
+      # Compare process lifetimes across individual scrape interruptions,
+      # including the first recovery when only a checkpoint is available.
+      # A healthy restart after a recovery must not be attributed to that gap.
+      - record: faas_cache_activity_restart_gap
+        expr: |
+          count(
+            (
+              present_over_time((
+                (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                  != (last_over_time(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}[2m] offset 5s)
+                    or faas_cache_activity_last_gateway_start @ end()))
+                and (up{job="gatewayd-internal"} == 1)
+                and (
+                  (up{job="gatewayd-internal"} offset 5s == 0)
+                  or (
+                    (up{job="gatewayd-internal"} offset 5s == 1)
+                    and (timestamp(up{job="gatewayd-internal"})
+                      - timestamp(up{job="gatewayd-internal"} offset 5s) >= 30)
+                  )
+                )
+                and (timestamp(up{job="gatewayd-internal"})
+                  > faas_cache_activity_recovered_gap_start_timestamp_seconds @ end())
+              )[2m:5s])
+              or (
+                (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                  != (last_over_time(gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}[2m] offset 5s)
+                    or faas_cache_activity_last_gateway_start))
+                and (timestamp(up{job="gatewayd-internal"}) == faas_cache_activity_recovered_gap_end_timestamp_seconds)
+                and (timestamp(faas_cache_activity_recovered_gap_end_timestamp_seconds) == time())
+              )
+              or (
+                (
+                  (faas_cache_activity_silent_recovery_process_start_timestamp_seconds
+                    != (last_over_time((
+                        gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+                        and (timestamp(up{job="gatewayd-internal"})
+                          == faas_cache_activity_silent_gap_start_timestamp_seconds @ end())
+                      )[2m:5s])
+                      or faas_cache_activity_last_gateway_start))
+                  or (faas_cache_activity_silent_recovery_process_start_timestamp_seconds
+                    > faas_cache_activity_silent_gap_start_timestamp_seconds)
+                )
+                and (timestamp(faas_cache_activity_silent_recovery_process_start_timestamp_seconds) == time())
+              )
+            )
+            and (timestamp(faas_cache_activity_recovered_gap_start_timestamp_seconds) == time())
+          ) or vector(0)
+      # Cache activity uses api.RouteMetricsSeriesIdleTTL (one hour). A
+      # gap longer than that can erase counters even on the same process.
+      - record: faas_cache_activity_eviction_gap
+        expr: |
+          count(
+            (faas_cache_activity_recovered_gap_end_timestamp_seconds
+              - faas_cache_activity_recovered_gap_start_timestamp_seconds > 3600)
+            and (timestamp(faas_cache_activity_recovered_gap_end_timestamp_seconds) == time())
+          ) or vector(0)
+      # Preserve the raw timestamp while the instant selector reuses a
+      # sample. Keep checkpoints for recently unobserved gateways as well.
+      - record: faas_cache_activity_last_successful_scrape_timestamp_seconds
+        expr: |
+          (timestamp(up{job="gatewayd-internal"}) and (up{job="gatewayd-internal"} == 1))
+          or (faas_cache_activity_last_successful_scrape_timestamp_seconds > time() - 7 * 24 * 3600)
+      - record: faas_cache_activity_previous_gateway_up
+        expr: up{job="gatewayd-internal"}
+      - record: faas_cache_activity_last_gateway_start
+        expr: |
+          (gateway_response_cache_activity_start_timestamp_seconds{job="gatewayd-internal"}
+            and (up{job="gatewayd-internal"} == 1))
+          or (faas_cache_activity_last_gateway_start and up{job="gatewayd-internal"})
+      - record: faas_cache_activity_last_fleet_scrape_timestamp_seconds
+        expr: max(timestamp(up{job="gatewayd-internal"}))
+
+  - name: faas_cache_activity_retained_scrapes
+    interval: 15m
+    rules:
+      - record: faas_cache_activity_retained_scrape_timestamp_seconds
+        expr: faas_cache_activity_last_successful_scrape_timestamp_seconds
+
   # ADR 20261021080640: preview platform flags carry a retire-by date. Past it,
   # a ticket reminds operators to fold the preview into general availability
   # or remove the flag, so flags do not accumulate as permanent gates.
@@ -851,16 +1152,20 @@ groups:
   - name: postgres_capacity
     interval: 30s
     rules:
+      # postgres_capacity sizes the ordinary-client ceiling at 4/3 of the
+      # fleet's steady pool budget, so a fleet whose pools are all full sits
+      # at 75% by design. The warning starts above that, at 85%, where
+      # sessions have outgrown the plan rather than filled it.
       - alert: FaasPostgresConnectionsHigh
-        expr: max(faas_postgres_client_connections) / clamp_min(max(faas_postgres_ordinary_connection_capacity), 1) > 0.75
+        expr: max(faas_postgres_client_connections) / clamp_min(max(faas_postgres_ordinary_connection_capacity), 1) > 0.85
         for: 10m
         labels:
           severity: warn
           component: postgres
           family: database_capacity
         annotations:
-          summary: "PostgreSQL ordinary connection use is above 75%"
-          description: "Daemon sessions have consumed more than 75% of PostgreSQL's ordinary-client capacity for 10m. Identify oversized pools by application_name and recover headroom before rollouts or bursts exhaust the remaining slots."
+          summary: "PostgreSQL ordinary connection use is above 85%"
+          description: "Daemon sessions have consumed more than 85% of PostgreSQL's ordinary-client capacity for 10m. Identify oversized pools by application_name and recover headroom before rollouts or bursts exhaust the remaining slots."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasPostgresConnectionsHigh.md"
 
       - alert: FaasPostgresConnectionsCritical
@@ -1234,6 +1539,39 @@ groups:
   # Production validation artifacts are bounded to 5 GiB per host. The
   # node-exporter textfile collector provides one series per host, so the
   # instance label identifies the cleanup owner without adding path cardinality.
+  # The unit-release build runner on the control plane (roles/
+  # github_actions_runner, faas-build-runner-reap.timer). Its unit is capped at
+  # MemoryHigh; held there, every job's worker is throttled until it loses
+  # contact with GitHub and no unit release builds (2026-12-08..10).
+  - name: faas_build_runner
+    interval: 60s
+    rules:
+      - alert: FaasBuildRunnerMemoryPinned
+        expr: faas_build_runner_memory_anon_bytes >= 0.9 * faas_build_runner_memory_high_bytes
+        for: 30m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The unit-release build runner on {{ $labels.instance }} has sat at its memory limit for 30 minutes"
+          description: "faas-build-runner holds anonymous memory at 90% of its MemoryHigh, which no healthy build keeps for 30 minutes and page cache does not count toward. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
+      - alert: FaasBuildRunnerReaperStale
+        expr: time() - faas_build_runner_reap_last_run_timestamp_seconds > 1800
+        for: 15m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The build runner reaper on {{ $labels.instance }} has not swept for 30 minutes"
+          description: "faas-build-runner-reap.timer runs every 5 minutes. Without it nothing clears Go processes a dead build job left, and the build runner can be held at its memory limit again."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
   - name: faas_canary_artifacts
     interval: 30s
     rules:
@@ -2176,6 +2514,9 @@ groups:
   # The journal shipper is Alloy (ADR-20261023185953) or, for one release,
   # Promtail as the rollback. Both scrape under the promtail and
   # promtail-compute jobs; each rule takes whichever family a host exposes.
+  # The egress gateways' Alloy scrapes as promtail-egress-gateway over wg-obs
+  # (ADR-20261117185346 amendment 2026-11-19); its down alert is
+  # FaasEgressGatewayUnreachable in faas_egress_gateways.
   # loki_source_journal_target_lines_total is Alloy's read counter; the
   # go/no-go check (scripts/ops/obs_gate.py) fails until it is seen.
   - name: faas_loki_pipeline
@@ -2184,12 +2525,12 @@ groups:
       - record: loki_send_total
         expr: |
           sum by (instance) (promtail_sent_entries_total)
-            or sum by (instance) (loki_write_sent_entries_total{job=~"promtail|promtail-compute"})
+            or sum by (instance) (loki_write_sent_entries_total{job=~"promtail|promtail-compute|promtail-egress-gateway"})
 
       - record: loki_drop_total
         expr: |
           sum by (instance) (promtail_dropped_entries_total)
-            or sum by (instance) (loki_write_dropped_entries_total{job=~"promtail|promtail-compute"})
+            or sum by (instance) (loki_write_dropped_entries_total{job=~"promtail|promtail-compute|promtail-egress-gateway"})
 
       - alert: FaasLokiPromtailDown
         expr: up{job=~"promtail|promtail-compute"} == 0
@@ -2206,7 +2547,7 @@ groups:
       - alert: FaasLokiShippingDropped
         expr: |
           sum by (instance) (increase(promtail_dropped_entries_total[10m])) > 0
-            or sum by (instance) (increase(loki_write_dropped_entries_total{job=~"promtail|promtail-compute"}[10m])) > 0
+            or sum by (instance) (increase(loki_write_dropped_entries_total{job=~"promtail|promtail-compute|promtail-egress-gateway"}[10m])) > 0
         for: 5m
         labels:
           severity: warn
@@ -2222,14 +2563,14 @@ groups:
           (
             (
               sum by (instance) (increase(promtail_journal_target_lines_total[10m]))
-                or sum by (instance) (increase(loki_source_journal_target_lines_total{job=~"promtail|promtail-compute"}[10m]))
+                or sum by (instance) (increase(loki_source_journal_target_lines_total{job=~"promtail|promtail-compute|promtail-egress-gateway"}[10m]))
             ) > 0
           )
           and on (instance)
           (
             (
               sum by (instance) (increase(promtail_sent_entries_total[10m]))
-                or sum by (instance) (increase(loki_write_sent_entries_total{job=~"promtail|promtail-compute"}[10m]))
+                or sum by (instance) (increase(loki_write_sent_entries_total{job=~"promtail|promtail-compute|promtail-egress-gateway"}[10m]))
             ) == 0
           )
         for: 10m
@@ -8192,6 +8533,20 @@ groups:
           summary: "Event routing sweeps are slow"
           description: "The p95 event routing sweep has taken longer than 30 seconds for fifteen minutes. Events still route, but late. Check the routing claim and recovery queries, database latency and the events backlog."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+      - alert: FaasEventHandlerRetryWakeStalled
+        # Two 15-second handler retry polling intervals.
+        expr: max(apid_event_handler_retry_oldest_ready_wake_seconds) > 30
+        for: 1m
+        labels:
+          severity: warn
+          component: apid
+          family: event_routing
+          public_status: internal
+        annotations:
+          summary: "An event-triggered handler retry is still ready"
+          description: "The oldest ready handler retry wake has exceeded 30 seconds for a minute. Check apid retry worker health and database claim latency."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+
       - alert: FaasInvocationDispatchSaturated
         expr: |
           avg_over_time((schedd_invocation_dispatch_slots_used / (schedd_invocation_dispatch_slots > 0))[15m:1m]) >= 0.9
@@ -8272,6 +8627,26 @@ groups:
         annotations:
           summary: "The events kill switch is refusing publishes"
           description: "The events capability's kill switch has been off for at least an hour while producers kept publishing: every publish answers 503 events_paused and routing is held. Turn it back on once the incident is over."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+
+  - name: faas_event_handler_retry_reconciliation
+    # Both scrapes and scheduled capacity checks run every 15s. Evaluate a
+    # sampled stall in time to fire inside a retry window when timing permits.
+    interval: 5s
+    rules:
+      - alert: FaasEventHandlerRetrySlotReleaseReconciliationStalled
+        expr: max(apid_event_handler_retry_oldest_slot_release_wake_awaiting_reconciliation_seconds) > 5
+        for: 5s
+        # Allow Alertmanager's 30-second warning group wait to elapse.
+        keep_firing_for: 35s
+        labels:
+          severity: warn
+          component: apid
+          family: event_routing
+          public_status: internal
+        annotations:
+          summary: "A handler retry slot release is awaiting reconciliation"
+          description: "An eligible slot-release wake is more than five seconds old and has remained visible for five seconds. Check apid slot-release reconciliation and PostgreSQL latency."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
 
   - name: faas_delayed_tasks
@@ -8631,6 +9006,28 @@ groups:
 
   - name: faas_object_storage
     rules:
+      # ADR-20261210085843 (amendment 1): keyless bindings and uses: grants
+      # need apid to issue workload credentials; an app that cannot get one
+      # loses its bucket within 30 minutes. Only "unavailable" (apid or its
+      # store failed) counts. Customer refusals (not_granted, bucket_required,
+      # bucket_not_found, limit, caller_refused) and abandoned requests
+      # (canceled) are in neither side of the ratio: a refused guest retries
+      # every 30 s while a served one asks every ~25 min, so one misconfigured
+      # app would otherwise outweigh every healthy one.
+      - alert: FaasWorkloadObjectCredentialsFailing
+        expr: |
+          sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m]))
+            / clamp_min(sum(rate(apid_workload_object_credentials_total{result=~"issued|unavailable"}[10m])), 1e-9) > 0.05
+          and sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "apid is failing to issue workload object-storage credentials"
+          description: "More than 5% of workload credential requests apid should have served failed over 10m. Apps on keyless bindings or uses: grants keep their current credential for up to 30 minutes, then lose bucket access."
       # ADR-20261023223000: a bucket whose inventory keeps failing becomes
       # stale and refuses its own transfers; other buckets keep working.
       - alert: FaasObjectStorageInventoryFailing
@@ -8735,6 +9132,83 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "Bucket creates and deletes keep failing"
           description: "apid retried bucket creates or deletes over the last 2h and none succeeded. Customers see buckets stuck in provisioning or deleting. apid logs each attempt as 'object storage operation deferred' with its error_code."
+      # apid replicas observe the same PostgreSQL queue. Use one fresh
+      # observation per backend so counts and slot status stay coherent.
+      - record: faas_object_storage_multipart_recovery:backend_fresh_observer
+        expr: |
+          topk by (backend) (1,
+            (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds > 0)
+            and (time() - faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds <= 120)
+          )
+      - record: faas_object_storage_multipart_recovery:backend_due_uploads
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_due_uploads
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_waiting_for_slot_uploads
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_oldest_due_seconds
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_oldest_due_seconds
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_slot_busy
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_slot_busy
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_oldest_failure_seconds
+        expr: |
+          max by (backend, operation, error_code) (
+            faas_object_storage_multipart_recovery_backend_oldest_failure_seconds
+            and ignoring (operation, error_code) faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - alert: FaasObjectStorageMultipartRecoveryBacklog
+        expr: faas_object_storage_multipart_recovery:backend_oldest_due_seconds > 300
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery is falling behind on {{ $labels.backend }}"
+          description: "The oldest due multipart upload has waited over five minutes for five consecutive minutes. Check the backend's due count, slot wait count, and slot occupancy."
+      - alert: FaasObjectStorageMultipartRecoveryObservationStale
+        expr: |
+          max by (backend) (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds) == 0
+          or (time() - max by (backend) (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds) > 120)
+        for: 2m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery observations are stale on {{ $labels.backend }}"
+          description: "No apid replica has a recent successful multipart recovery observation for this backend. Check apid logs and PostgreSQL connectivity."
+      - alert: FaasObjectStorageMultipartRecoveryRetryStalled
+        expr: max by (backend) (faas_object_storage_multipart_recovery:backend_oldest_failure_seconds) > 900
+        for: 2m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery has an unresolved failure on {{ $labels.backend }}"
+          description: >-
+            The oldest unresolved multipart operation has been failing for {{ $value | humanizeDuration }}.
+            {{ with query (printf "faas_object_storage_multipart_recovery:backend_oldest_failure_seconds{backend=%q}" $labels.backend) -}}
+            Latest failure code {{ label "error_code" (first .) }} during {{ label "operation" (first .) }}.
+            {{- end }}
       - alert: FaasS3GatewayErrorRateHigh
         expr: |
           sum(rate(s3_gateway_ops_total{op="s3_request",code="5xx"}[10m]))
@@ -10860,3 +11334,105 @@ groups:
           summary: "Neon projects have been without a project key for over two hours"
           description: "The key sweep mints up to 50 keys every 10 minutes, so the backfill should finish within hours. Projects still without a key are called with the admin key. Check FaasNeondProjectKeysFailing and neond's 'key sweep' log lines."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasNeond.md"
+
+  # ADR-20261117185346 amendment 2026-11-19: the egress gateway hosts, scraped
+  # over wg-obs, and (amendment N6) the gateways in compute nodes' faas-agentgw
+  # namespaces, scraped through each node's relay; both are job="agentproxyd".
+  # agentproxyd fails closed, so a down proxy is an agent web egress outage. Refusals are agentproxyd's own policy outcomes;
+  # upstream_error (the destination failed) is not one.
+  - name: faas_egress_gateways
+    interval: 30s
+    rules:
+      # A gateway host's targets have no node label. A compute node's (N6)
+      # count only once the node has its relay socket: the control plane
+      # converges first, and a node still on the previous release has neither
+      # relay nor firewall rule yet, which is a rollout, not an outage.
+      - alert: FaasAgentProxyDown
+        expr: |
+          up{job="agentproxyd",node=""} == 0
+          or
+          (
+            up{job="agentproxyd",node!=""} == 0
+            and on(node)
+            node_systemd_unit_state{job="node-compute",name="faas-agentgw-metrics.socket",state="active"}
+          )
+        for: 3m
+        labels:
+          severity: page
+          component: agentproxyd
+          family: egress_gateways
+        annotations:
+          summary: "agentproxyd on {{ $labels.gateway }} is down"
+          description: "Control-plane Prometheus cannot scrape agentproxyd on {{ $labels.gateway }}. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. On a gateway host, if FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy. On a compute node's gateway, if FaasAgentProxyMetricsRelayDown fires too, only the metrics relay is down."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      # N6: a node gateway's namespace, firewall or tunnel unit is down. The
+      # units exist only on nodes placed with a gateway.
+      - alert: FaasAgentNodeGatewayDown
+        expr: node_systemd_unit_state{job="node-compute",name=~"faas-agentgw-(netns|firewall|wg)[.]service",state="active"} == 0
+        for: 3m
+        labels:
+          severity: page
+          component: agent-egress-gateway
+          family: egress_gateways
+        annotations:
+          summary: "The agent egress gateway on {{ $labels.node }} is down: {{ $labels.name }} is not active"
+          description: "{{ $labels.name }} on {{ $labels.node }} has not been active for 3 minutes. The node's agent egress gateway runs in its faas-agentgw namespace, so without its namespace, firewall or tunnel the node's sandbox sessions with web or registries egress reach nothing (they fail closed) and vmmd refuses to boot new ones. systemctl status {{ $labels.name }} and journalctl -u {{ $labels.name }} on the node show why."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      # N6: the relay that carries a node gateway's metrics is down; the proxy
+      # itself may be fine, but nothing watches it. It fires before
+      # FaasAgentProxyDown (2m against 3m), so the page arrives with it.
+      - alert: FaasAgentProxyMetricsRelayDown
+        expr: node_systemd_unit_state{job="node-compute",name="faas-agentgw-metrics.socket",state="active"} == 0
+        for: 2m
+        labels:
+          severity: warn
+          component: agent-egress-gateway
+          family: egress_gateways
+        annotations:
+          summary: "The agentproxyd metrics relay on {{ $labels.node }} is down"
+          description: "faas-agentgw-metrics.socket on {{ $labels.node }} has not been active for 2 minutes, so the control plane cannot scrape that node's agentproxyd, and FaasAgentProxyDown fires for it a minute later whether or not the proxy is up. The relay does not depend on the proxy, so while this alert fires the proxy may be fine: check it on the node (curl -s http://10.79.255.6:9473/metrics) before treating the page as an outage. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      - alert: FaasEgressGatewayUnreachable
+        expr: up{job="promtail-egress-gateway"} == 0
+        for: 10m
+        labels:
+          severity: warn
+          component: egress-gateway
+          family: egress_gateways
+        annotations:
+          summary: "Egress gateway host {{ $labels.gateway }} is unreachable over wg-obs"
+          description: "Control-plane Prometheus cannot scrape Alloy on {{ $labels.gateway }}. The gateway host, its wg-obs tunnel or Alloy is down, and its logs (the agent egress connection log among them) are not leaving it; they stay in the gateway's journal."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      - alert: FaasAgentEgressRefusalSpike
+        expr: |
+          (
+            sum by (gateway) (rate(agent_egress_connections_total{job="agentproxyd",outcome=~"cap_vm|cap_account_domain|cap_domain_fleet|blocklist|no_sni|bad_destination"}[5m]))
+              / sum by (gateway) (rate(agent_egress_connections_total{job="agentproxyd"}[5m]))
+          ) > 0.2
+          and
+          sum by (gateway) (rate(agent_egress_connections_total{job="agentproxyd",outcome=~"cap_vm|cap_account_domain|cap_domain_fleet|blocklist|no_sni|bad_destination"}[5m])) >= 1
+        for: 10m
+        labels:
+          severity: warn
+          component: agentproxyd
+          family: egress_gateways
+        annotations:
+          summary: "agentproxyd on {{ $labels.gateway }} refuses {{ $value | humanizePercentage }} of agent connections"
+          description: "More than 20% of agent egress connections, and at least one a second, have been refused by the proxy's caps, blocklist or destination checks for 10 minutes. Split by outcome with sum by (outcome) (rate(agent_egress_connections_total[5m])); a runaway session hits cap_vm, fleet-wide load on one site hits cap_domain_fleet. The connection log in Loki names the sessions."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      - alert: FaasAgentEgressUnregisteredRefusals
+        expr: sum by (gateway) (rate(agent_egress_connections_total{job="agentproxyd",outcome="unregistered"}[5m])) > 0.2
+        for: 10m
+        labels:
+          severity: warn
+          component: agentproxyd
+          family: egress_gateways
+        annotations:
+          summary: "agentproxyd on {{ $labels.gateway }} refuses connections from unregistered agent VMs"
+          description: "Agent VMs are connecting without a live registration, so the proxy cannot name them and refuses them. vmmd's registrations or renewals are not arriving over wg-agent; check vmmd's journal on the nodes for agent egress registration renewal failed and the wg-agent handshakes."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"

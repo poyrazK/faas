@@ -53,7 +53,7 @@ type cloneCoordinatorFixture struct {
 	store    *cloneCoordinatorFailureStore
 	pool     *pgxpool.Pool
 	lease    state.ProjectEnvironmentCloneLease
-	notifier *clonePrimeNotifier
+	notifier *capturingNotifier
 	database *cloneDatabaseDeadlineProvider
 	objects  *capturedObjectWorkerProvider
 	apps     []state.App
@@ -129,7 +129,7 @@ func newCloneCoordinatorFixture(t *testing.T, withData bool) cloneCoordinatorFix
 // cloneSourceData selects the managed data a clone source fixture binds: a
 // point-in-time-restorable database bound to every workload, and a bucket
 // bound to the first.
-type cloneSourceData struct{ postgres, objects bool }
+type cloneSourceData struct{ postgres, objects, keylessBinding bool }
 
 // newCloneSourceFixture builds a project with two live production workloads,
 // and optionally managed data, without creating a clone operation.
@@ -159,7 +159,7 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 	if err != nil {
 		t.Fatal(err)
 	}
-	notifier := &clonePrimeNotifier{}
+	notifier := &capturingNotifier{}
 	srv := newServer(store, slog.New(slog.NewTextHandler(io.Discard, nil)), "gregale.dev", notifier)
 	// The fixture's data point is already past; restore without the settle.
 	srv.cloneDataPointSettle = 0
@@ -256,7 +256,41 @@ func newCloneSourceFixture(t *testing.T, data cloneSourceData, fences bool) clon
 		if err := store.FinishObjectBucket(ctx, bucket.ID, "source", "ready"); err != nil {
 			t.Fatal(err)
 		}
-		capturedCloneObjectWorkerSourceCredentials(t, srv, store, account, f.apps[0], []state.ObjectBucket{bucket})
+		if data.keylessBinding {
+			capturedCloneKeylessSourceBinding(t, srv, store, account, f.apps[0], bucket)
+			// Admission sizes the source buckets against the account's
+			// storage limits, which needs a policy, a finished bucket
+			// inventory and a fresh usage report (object_storage_usage_stale).
+			// The current-objects inventory finishes only before versioning
+			// is required, so it runs first.
+			srv.objectStorage.Accounting = api.ObjectStoragePolicy{MaxAccountBytes: 1 << 30, MaxBucketBytes: 1 << 29, MaxAccountKeys: 100000,
+				MaxMonthlyCostMillicents: 1 << 30, MaxMonthlyRequests: 1 << 30, MaxMonthlyEgressBytes: 1 << 30, MaxMonthlyAuthorizations: 1 << 30, MaxReportAgeSeconds: 3600}
+			if err := store.ClaimObjectInventory(ctx, bucket.ID, "fixture"); err != nil {
+				t.Fatal("claim inventory: ", err)
+			}
+			if err := store.FinishObjectInventory(ctx, bucket.ID, "fixture", 0, 0); err != nil {
+				t.Fatal("finish inventory: ", err)
+			}
+			// Full-clone admission copies only versioned buckets
+			// (object_versioning_required). Versioning is ready only after
+			// a verified all-versions inventory that started once the
+			// configuration had propagated, as the cutover trigger demands.
+			inventory := uuid.NewString()
+			if _, err := pool.Exec(ctx, `INSERT INTO object_storage_capacity_reconciliations (id, bucket_id, state, deadline_at, created_at, finished_at, inventory_scope, inventory_verified)
+				VALUES ($1, $2, 'completed', now() + interval '1 hour', now() - interval '30 seconds', now(), 'all_versions', true)`, inventory, bucket.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO object_bucket_versioning (bucket_id, desired_status, observed_status, state, versions_required, propagation_until, capacity_job_id)
+				VALUES ($1, 'Enabled', 'Enabled', 'ready', true, now() - interval '1 minute', $2)`, bucket.ID, inventory); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RecordObjectUsageReport(ctx, api.ObjectStorageUsageReport{AccountID: account.ID, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint,
+				Source: "fixture", PeriodStart: state.ObjectStoragePeriod(time.Now()), ObservedAt: time.Now().Add(-time.Second)}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			capturedCloneObjectWorkerSourceCredentials(t, srv, store, account, f.apps[0], []state.ObjectBucket{bucket})
+		}
 		// The bucket versioning job is not under test here.
 		srv.cloneTargetVersioning = func(context.Context, state.ObjectBucket) (bool, error) { return true, nil }
 	}
@@ -288,7 +322,7 @@ func (f cloneCoordinatorFixture) targets(t *testing.T) []state.ProjectEnvironmen
 	return views
 }
 
-func TestPGCloneCoordinatorResumesPreparationAcrossCommitAndHandoffFailures(t *testing.T) {
+func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 	f := newCloneCoordinatorFixture(t, true)
 	f.makeRunnable(t)
 	f.store.loseMaterializationAck = true
@@ -302,17 +336,14 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitAndHandoffFailures(t *t
 	}
 	for _, view := range f.targets(t) {
 		if view.TargetDeploymentID != "" {
-			t.Fatal("deployment primed before configuration acknowledgement")
+			t.Fatal("deployment prepared before configuration acknowledgement")
 		}
 	}
 	f.retryNow(t)
-	f.notifier.fail = true
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err == nil {
-		t.Fatal("missing deployment handoff failure")
-	}
-	f.retryNow(t)
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
-		t.Fatal(err)
+	// Preparation makes every workload live dark in this pass; publication
+	// still waits for the independent data proofs.
+	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
+		t.Fatalf("missing data-publication gate after preparation: %v", err)
 	}
 	after, err := f.store.ProjectEnvironmentBySlug(t.Context(), op.AccountID, op.ProjectID, op.TargetEnvironment)
 	if err != nil || after.ID != env.ID {
@@ -322,9 +353,12 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitAndHandoffFailures(t *t
 		if view.TargetDeploymentID == "" {
 			t.Fatal("coordinator omitted workload")
 		}
-		if err := f.store.MarkDeploymentLiveDark(t.Context(), view.TargetDeploymentID); err != nil {
-			t.Fatal(err)
+		if d, err := f.store.DeploymentByID(t.Context(), view.TargetDeploymentID); err != nil || d.Status != state.DeployLive || d.TrafficPercent != 0 {
+			t.Fatalf("clone workload not live dark: %+v, %v", d, err)
 		}
+	}
+	if len(f.notifier.emitted) != 0 {
+		t.Fatalf("clone workloads were handed to a prime: %+v", f.notifier.emitted)
 	}
 	f.retryNow(t)
 	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); !errors.Is(err, state.ErrProjectEnvironmentCloneResourcePublicationProof) {
@@ -400,29 +434,26 @@ func TestPGCloneCredentialPreparationRequiresDurableRestoreReceipt(t *testing.T)
 
 // The source has no work policies, producer bindings or queue bindings; its
 // explicitly empty catalogues publish once every workload is live
-// (ADR-20261024123122).
-func TestPGCloneCoordinatorWaitsForEveryWorkloadThenPublishesEmptyWorkCatalogues(t *testing.T) {
+// (ADR-20261024123122). Preparation makes every workload live dark itself
+// (ADR-590 amendment 2026-12-09).
+func TestPGCloneCoordinatorPublishesEmptyWorkCataloguesOnceWorkloadsAreLive(t *testing.T) {
 	f := newCloneCoordinatorFixture(t, false)
 	f.makeRunnable(t)
 	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
 		t.Fatal(err)
 	}
 	views := f.targets(t)
-	if err := f.store.MarkDeploymentLiveDark(t.Context(), views[0].TargetDeploymentID); err != nil {
-		t.Fatal(err)
+	if len(views) != 2 {
+		t.Fatalf("targets = %+v", views)
 	}
-	f.retryNow(t)
-	if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {
-		t.Fatal(err)
+	for _, view := range views {
+		if d, err := f.store.DeploymentByID(t.Context(), view.TargetDeploymentID); err != nil || d.Status != state.DeployLive {
+			t.Fatalf("workload %s not live: %+v, %v", view.WorkloadSlug, d, err)
+		}
 	}
 	op := f.lease.Operation
-	current, err := f.store.ProjectEnvironmentCloneOperationByID(t.Context(), op.AccountID, op.ProjectID, op.ID)
-	if err != nil || current.Status != state.CloneOperationCopying || current.TargetReleaseSetID != "" {
-		t.Fatalf("partial workload roster published: %+v, %v", current, err)
-	}
-	if err := f.store.MarkDeploymentLiveDark(t.Context(), views[1].TargetDeploymentID); err != nil {
-		t.Fatal(err)
-	}
+	var current state.ProjectEnvironmentCloneOperation
+	var err error
 	for range 3 {
 		f.retryNow(t)
 		if err := f.srv.processNextProjectEnvironmentClone(t.Context(), f.store); err != nil {

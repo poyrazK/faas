@@ -31,7 +31,7 @@ Restore edited or deleted applied migrations and add a new migration instead.
 Use `--watch=false` to disable watching. After installing
 the pinned SDK and client dependencies below, add `--check` to run client
 typechecks and tests, or `--port 0 --check --once` for a local verification run.
-See [local development](https://gregale.dev/docs/data-api#develop-locally) for
+See [local development](https://gregale.dev/docs/data-api-reference#develop-locally) for
 options and cleanup details.
 
 The starter includes a ready-to-run `data-api.requests.json` collection:
@@ -196,37 +196,17 @@ local use; bundle-based CI requires the committed bundle pin.
 ## Configure and deploy
 
 Use a ready, qualified managed database such as `notes-db`, an account/region
-enabled for Data API and release tasks, and a plan with capacity for both apps
-and PostgreSQL egress. Use an isolated database: the first migration creates
-`api.notes` and does not adopt an existing table. Use your application's HTTPS JWT issuer, JWKS endpoint
+enabled for Data API and release tasks, and a plan with PostgreSQL egress. Use
+an isolated database: the first migration creates `api.notes` and does not
+adopt an existing table. Use your application's HTTPS JWT issuer, JWKS endpoint
 and audience. No identity provider or database administrator key is bundled.
 Keep credentials in your environment or secret store.
 
-To run the API and its migrations as one app instead, skip the migration app
-and pass this directory's migrations to `create`. Later schema changes then ship
-with `gregale data-api deploy notes-data --migrations migrations`; see
-[single-app projects](https://gregale.dev/docs/data-api#single-app-projects):
-
-```sh
-gregale data-api create notes-data --database notes-db \
-  --issuer https://identity.example.com/ \
-  --jwks-url https://identity.example.com/.well-known/jwks.json \
-  --audience notes --migrations migrations
-```
-
-For the two-app layout, reserve the migration app and attach its release-only connection:
-
-```sh
-gregale deploy --create-only --path . --dockerfile --name notes-migrations
-gregale postgres attach notes-db notes-migrations --access migration --env MIGRATION_DATABASE_URL
-# Use the binding ID from the attachment receipt. Wait for state "ready".
-gregale postgres bindings get <binding-id>
-gregale app egress-ports add notes-migrations 5432
-gregale deploy --name notes-migrations --dockerfile --wait --timeout 15m
-```
-
-Create the API on the same database, then export its actual schema and validate
-the client. Substitute your issuer, JWKS URL and audience:
+From this directory, create the API. One app serves the API and runs
+`migrations/` as its release task, so every deployment applies migrations
+before new instances load the schema
+([single-app projects](https://gregale.dev/docs/data-api-reference#single-app-projects)).
+Substitute your issuer, JWKS URL and audience:
 
 ```sh
 gregale data-api create notes-data --database notes-db \
@@ -236,9 +216,31 @@ gregale data-api create notes-data --database notes-db \
 gregale data-api sync notes-data --config data-api.json
 ```
 
-If you rename the migration app, update `data-api.json`. Its migration command
-deploys the current working tree and waits for release success and deployment
-readiness. Sync then verifies a fresh
+`create` uses `./migrations` automatically. Later schema changes ship with
+`gregale data-api deploy notes-data`, run from this directory, or with
+`data-api sync`, whose migration command in `data-api.json` runs that deploy
+and waits for release success and deployment readiness.
+
+To apply migrations from a separate app instead (required for
+[coordinated refresh](https://gregale.dev/docs/data-api-reference#coordinated-hosted-schema-updates)),
+reserve the migration app, attach its release-only connection, create the API
+with `--separate-migrations`, and set `data-api.json`'s migrate command to
+`["gregale", "deploy", "--name", "notes-migrations", "--dockerfile", "--source", "worktree", "--wait", "--timeout", "15m"]`:
+
+```sh
+gregale deploy --create-only --path . --dockerfile --name notes-migrations
+gregale postgres attach notes-db notes-migrations --access migration --env MIGRATION_DATABASE_URL
+# Use the binding ID from the attachment receipt. Wait for state "ready".
+gregale postgres bindings get <binding-id>
+gregale app egress-ports add notes-migrations 5432
+gregale deploy --name notes-migrations --dockerfile --wait --timeout 15m
+gregale data-api create notes-data --database notes-db --separate-migrations \
+  --issuer https://identity.example.com/ \
+  --jwks-url https://identity.example.com/.well-known/jwks.json \
+  --audience notes
+```
+
+If you rename the API app, update `data-api.json`. Sync then verifies a fresh
 API restart, writes `client/src/database.types.ts` atomically and runs the client
 type check. The committed types are generated from this starter's migrations;
 the first sync replaces them with your live database contract.
@@ -865,7 +867,7 @@ Custom sync configs may include an optional `permissions` command, executed afte
 `migrate` and before refresh. It shares the workflow deadline, directory/argv
 validation and cancellation handling. Omit it for this starter because its
 remote release already handles permissions. See the
-[workflow documentation](https://gregale.dev/docs/data-api#rpc-permissions-in-the-sync-workflow)
+[workflow documentation](https://gregale.dev/docs/data-api-reference#rpc-permissions-in-the-sync-workflow)
 for an example; keep credentials outside config files and command arguments.
 
 ### Application token for serving-contract verification
@@ -904,7 +906,7 @@ data access, and asynchronous callbacks are not awaited. Each HTTP response
 produces a callback, including errors and retry attempts; network failures
 without a response do not. Duration measures token lookup and fetch through
 headers, not body processing, SQL execution or platform wake time. See the
-[Data API guide](https://gregale.dev/docs/data-api#typed-client-response-diagnostics)
+[Data API guide](https://gregale.dev/docs/data-api-reference#typed-client-response-diagnostics)
 for a typed example.
 
 ### Check committed types in local CI
@@ -1006,7 +1008,7 @@ For owner cleanup select `--contract v2 --receipt-kind mutation`. Preview with a
 past UTC cutoff before applying bounded batches. Only expired snapshots can be
 purged; cleanup never deletes notes or reopens an expired key. The default
 creation-receipt cleanup remains unchanged. See
-[the Data API guide](https://gregale.dev/docs/data-api#versioned-update-and-delete-recovery)
+[the Data API guide](https://gregale.dev/docs/data-api-reference#versioned-update-and-delete-recovery)
 for typed examples, exact errors and recovery limits.
 
 ### Atomic note updates and deletes
@@ -1029,7 +1031,7 @@ replace a key/version automatically after missing, conflicting or expired result
 The v2 24-hour key deadline applies; expired writers stay refused after cleanup.
 Saved results are capped at 1 MiB, with full rollback on overflow. Owner cleanup
 uses `--contract v2 --receipt-kind batch`. See
-[the Data API guide](https://gregale.dev/docs/data-api#atomic-note-batch-recovery)
+[the Data API guide](https://gregale.dev/docs/data-api-reference#atomic-note-batch-recovery)
 for setup, examples, errors and recovery assumptions.
 
 ### Schema-driven form feedback

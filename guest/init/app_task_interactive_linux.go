@@ -49,6 +49,12 @@ func runAppTaskInteractive(ctx context.Context, session *apptaskproto.Interactiv
 		return *failure, nil
 	}
 	req := session.Request
+	if api.IsAppTaskSQLCommand(req.Command) {
+		return runAppTaskSQL(ctx, session, runtime)
+	}
+	if api.IsPostgresTaskSQLCommand(req.Command) {
+		return runPostgresTaskSQL(ctx, session, runtime)
+	}
 	if api.IsAppTaskSessionBuiltin(req.Command) {
 		if !api.ValidAppTaskSessionBuiltin(req.Command, req.CommandShell, req.TTY) {
 			return appTaskInfraFailure("builtin_invalid", "the session built-in was called with invalid arguments", 2), nil

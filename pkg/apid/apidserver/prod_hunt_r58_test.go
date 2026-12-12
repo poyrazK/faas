@@ -32,7 +32,7 @@ func TestEgressAllowlistRefusesBlockedRanges(t *testing.T) {
 		rec := e.Do(t, http.MethodPatch, "/v1/apps/egress-private", map[string]any{"egress_allowlist": entries}, nil)
 		return rec.Code, rec.Body.String()
 	}
-	for _, entry := range []string{"10.0.0.0/8", "10.1.2.0/24", "169.254.169.254/32", "fd00::/48"} {
+	for _, entry := range []string{"10.0.0.0/8", "10.1.2.0/24", "169.254.169.254/32", "fd00::/48", "198.19.0.0/16", "198.19.4.0/24"} {
 		code, body := patch(held.String(), entry)
 		if code != http.StatusBadRequest || !strings.Contains(body, "apps can never reach") {
 			t.Fatalf("allowlist %s: %d %s, want 400 naming the blocked range", entry, code, body)

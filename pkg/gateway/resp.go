@@ -186,11 +186,14 @@ func respReadBulk(r *bufio.Reader, limit int64) ([]byte, []byte, error) {
 	if n < 0 || n > limit {
 		return nil, nil, fmt.Errorf("%w: argument of %d bytes", errRESPProtocol, n)
 	}
+	// line aliases the reader's buffer, which reading the payload may refill
+	// and shift: copy it first.
+	raw := append(append([]byte(nil), line...), '\r', '\n')
 	payload := make([]byte, n+2)
 	if _, err := io.ReadFull(r, payload); err != nil {
 		return nil, nil, err
 	}
-	raw := append(append(append([]byte(nil), line...), '\r', '\n'), payload...)
+	raw = append(raw, payload...)
 	return payload[:n], raw, nil
 }
 
@@ -204,6 +207,21 @@ func (c *respCommand) readRest(r *bufio.Reader) error {
 		c.args = append(c.args, arg)
 		c.raw = append(c.raw, raw...)
 	}
+	return nil
+}
+
+// readArg reads one more argument, if any remain, keeping it like readRest.
+func (c *respCommand) readArg(r *bufio.Reader) error {
+	if c.rest == 0 {
+		return nil
+	}
+	arg, raw, err := respReadBulk(r, respMaxKeptArgBytes)
+	if err != nil {
+		return err
+	}
+	c.args = append(c.args, arg)
+	c.raw = append(c.raw, raw...)
+	c.rest--
 	return nil
 }
 

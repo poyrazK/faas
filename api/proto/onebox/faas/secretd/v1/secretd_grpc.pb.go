@@ -22,19 +22,23 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Secretd_VerifyPostgresCutover_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
-	Secretd_OpenAppSecrets_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
-	Secretd_GrantPeer_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
-	Secretd_OpenCaptureKey_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
-	Secretd_OpenSidecarEnv_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
-	Secretd_OpenLogDrainHeader_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
-	Secretd_OpenTriggerConfig_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
-	Secretd_OpenEdgeHeaderSecret_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
-	Secretd_RegistryFetch_FullMethodName            = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
-	Secretd_MintInternalServiceToken_FullMethodName = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
-	Secretd_MintWorkflowIdentity_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
-	Secretd_GrantStorageObjects_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
-	Secretd_OpenVerificationSecrets_FullMethodName  = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
+	Secretd_VerifyPostgresCutover_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
+	Secretd_OpenAppSecrets_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
+	Secretd_GrantPeer_FullMethodName                  = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
+	Secretd_OpenCaptureKey_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
+	Secretd_OpenSidecarEnv_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
+	Secretd_OpenLogDrainHeader_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
+	Secretd_OpenTriggerConfig_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
+	Secretd_OpenEdgeHeaderSecret_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
+	Secretd_OpenConsumerCredential_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/OpenConsumerCredential"
+	Secretd_RegistryFetch_FullMethodName              = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
+	Secretd_MintInternalServiceToken_FullMethodName   = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
+	Secretd_MintWorkflowIdentity_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
+	Secretd_GrantStorageObjects_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
+	Secretd_OpenVerificationSecrets_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
+	Secretd_OpenAppSecretsForDeveloper_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
+	Secretd_CheckRegistryImages_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
+	Secretd_SealSandboxCredential_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -79,6 +83,13 @@ type SecretdClient interface {
 	// secret_app_id's headers rules still references the value. secretd reads
 	// edge_rule_header_secrets itself and opens it with the edge seal domain.
 	OpenEdgeHeaderSecret(ctx context.Context, in *OpenEdgeHeaderSecretRequest, opts ...grpc.CallOption) (*OpenEdgeHeaderSecretResponse, error)
+	// OpenConsumerCredential opens one API consumer's upstream credential for
+	// the node that runs an instance of app_id (ADR-20261206150000 §3): the
+	// caller owns the app or holds a grant for it, the consumer is an active
+	// consumer of the app, and the envelope's namespace names the account,
+	// consumer and field. secretd reads consumer_credentials itself and opens
+	// it with the consumer seal domain.
+	OpenConsumerCredential(ctx context.Context, in *OpenConsumerCredentialRequest, opts ...grpc.CallOption) (*OpenConsumerCredentialResponse, error)
 	// RegistryFetch makes one read request to an app's private registry on
 	// the caller's behalf and streams the answer back (ADR-20261110210000
 	// slice 3j). secretd opens the app's registry password with the build seal
@@ -111,6 +122,28 @@ type SecretdClient interface {
 	// app's stored contract. secretd reads app_secrets in the deployment's
 	// scope itself. Keys the scope does not hold come back in missing.
 	OpenVerificationSecrets(ctx context.Context, in *OpenVerificationSecretsRequest, opts ...grpc.CallOption) (*OpenVerificationSecretsResponse, error)
+	// OpenAppSecretsForDeveloper opens every sealed value of app_id in scope
+	// for `gregale env exec` (ADR-20261128195037 §3). Only apid's dedicated
+	// developer-exec leaf may call it, after checking the person (MFA, the
+	// secrets:read_values permission). secretd refuses production scopes
+	// (default, production) and protected project environments itself, reads
+	// app_secrets itself, and records the open with the person's id.
+	OpenAppSecretsForDeveloper(ctx context.Context, in *OpenAppSecretsForDeveloperRequest, opts ...grpc.CallOption) (*OpenAppSecretsForDeveloperResponse, error)
+	// CheckRegistryImages resolves a project deploy's registry images before
+	// the deploy changes anything (ADR-20261205140000). Each image is
+	// resolved with the credential its pull would use: one of credentials for
+	// its host, else app_id's own, else the project's, else none. Only apid's
+	// registry-check leaf may call it. Passwords in credentials are used for
+	// this call only and never stored or returned.
+	CheckRegistryImages(ctx context.Context, in *CheckRegistryImagesRequest, opts ...grpc.CallOption) (*CheckRegistryImagesResponse, error)
+	// SealSandboxCredential seals one secret group value for a sandbox
+	// session's egress broker (ADR-20261208174206 §4). Only apid's
+	// sandbox-credentials leaf may call it, after checking the caller may use
+	// the group. secretd reads the group's current value itself, opens it with
+	// the runtime domain, checks it is bound to account_id, records the seal
+	// and returns it sealed to the fleet recipient in the credential set's
+	// namespace. The plaintext never leaves secretd.
+	SealSandboxCredential(ctx context.Context, in *SealSandboxCredentialRequest, opts ...grpc.CallOption) (*SealSandboxCredentialResponse, error)
 }
 
 type secretdClient struct {
@@ -201,6 +234,16 @@ func (c *secretdClient) OpenEdgeHeaderSecret(ctx context.Context, in *OpenEdgeHe
 	return out, nil
 }
 
+func (c *secretdClient) OpenConsumerCredential(ctx context.Context, in *OpenConsumerCredentialRequest, opts ...grpc.CallOption) (*OpenConsumerCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenConsumerCredentialResponse)
+	err := c.cc.Invoke(ctx, Secretd_OpenConsumerCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *secretdClient) RegistryFetch(ctx context.Context, in *RegistryFetchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RegistryFetchResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &Secretd_ServiceDesc.Streams[0], Secretd_RegistryFetch_FullMethodName, cOpts...)
@@ -260,6 +303,36 @@ func (c *secretdClient) OpenVerificationSecrets(ctx context.Context, in *OpenVer
 	return out, nil
 }
 
+func (c *secretdClient) OpenAppSecretsForDeveloper(ctx context.Context, in *OpenAppSecretsForDeveloperRequest, opts ...grpc.CallOption) (*OpenAppSecretsForDeveloperResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenAppSecretsForDeveloperResponse)
+	err := c.cc.Invoke(ctx, Secretd_OpenAppSecretsForDeveloper_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *secretdClient) CheckRegistryImages(ctx context.Context, in *CheckRegistryImagesRequest, opts ...grpc.CallOption) (*CheckRegistryImagesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckRegistryImagesResponse)
+	err := c.cc.Invoke(ctx, Secretd_CheckRegistryImages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *secretdClient) SealSandboxCredential(ctx context.Context, in *SealSandboxCredentialRequest, opts ...grpc.CallOption) (*SealSandboxCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SealSandboxCredentialResponse)
+	err := c.cc.Invoke(ctx, Secretd_SealSandboxCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -302,6 +375,13 @@ type SecretdServer interface {
 	// secret_app_id's headers rules still references the value. secretd reads
 	// edge_rule_header_secrets itself and opens it with the edge seal domain.
 	OpenEdgeHeaderSecret(context.Context, *OpenEdgeHeaderSecretRequest) (*OpenEdgeHeaderSecretResponse, error)
+	// OpenConsumerCredential opens one API consumer's upstream credential for
+	// the node that runs an instance of app_id (ADR-20261206150000 §3): the
+	// caller owns the app or holds a grant for it, the consumer is an active
+	// consumer of the app, and the envelope's namespace names the account,
+	// consumer and field. secretd reads consumer_credentials itself and opens
+	// it with the consumer seal domain.
+	OpenConsumerCredential(context.Context, *OpenConsumerCredentialRequest) (*OpenConsumerCredentialResponse, error)
 	// RegistryFetch makes one read request to an app's private registry on
 	// the caller's behalf and streams the answer back (ADR-20261110210000
 	// slice 3j). secretd opens the app's registry password with the build seal
@@ -334,6 +414,28 @@ type SecretdServer interface {
 	// app's stored contract. secretd reads app_secrets in the deployment's
 	// scope itself. Keys the scope does not hold come back in missing.
 	OpenVerificationSecrets(context.Context, *OpenVerificationSecretsRequest) (*OpenVerificationSecretsResponse, error)
+	// OpenAppSecretsForDeveloper opens every sealed value of app_id in scope
+	// for `gregale env exec` (ADR-20261128195037 §3). Only apid's dedicated
+	// developer-exec leaf may call it, after checking the person (MFA, the
+	// secrets:read_values permission). secretd refuses production scopes
+	// (default, production) and protected project environments itself, reads
+	// app_secrets itself, and records the open with the person's id.
+	OpenAppSecretsForDeveloper(context.Context, *OpenAppSecretsForDeveloperRequest) (*OpenAppSecretsForDeveloperResponse, error)
+	// CheckRegistryImages resolves a project deploy's registry images before
+	// the deploy changes anything (ADR-20261205140000). Each image is
+	// resolved with the credential its pull would use: one of credentials for
+	// its host, else app_id's own, else the project's, else none. Only apid's
+	// registry-check leaf may call it. Passwords in credentials are used for
+	// this call only and never stored or returned.
+	CheckRegistryImages(context.Context, *CheckRegistryImagesRequest) (*CheckRegistryImagesResponse, error)
+	// SealSandboxCredential seals one secret group value for a sandbox
+	// session's egress broker (ADR-20261208174206 §4). Only apid's
+	// sandbox-credentials leaf may call it, after checking the caller may use
+	// the group. secretd reads the group's current value itself, opens it with
+	// the runtime domain, checks it is bound to account_id, records the seal
+	// and returns it sealed to the fleet recipient in the credential set's
+	// namespace. The plaintext never leaves secretd.
+	SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -368,6 +470,9 @@ func (UnimplementedSecretdServer) OpenTriggerConfig(context.Context, *OpenTrigge
 func (UnimplementedSecretdServer) OpenEdgeHeaderSecret(context.Context, *OpenEdgeHeaderSecretRequest) (*OpenEdgeHeaderSecretResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenEdgeHeaderSecret not implemented")
 }
+func (UnimplementedSecretdServer) OpenConsumerCredential(context.Context, *OpenConsumerCredentialRequest) (*OpenConsumerCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenConsumerCredential not implemented")
+}
 func (UnimplementedSecretdServer) RegistryFetch(*RegistryFetchRequest, grpc.ServerStreamingServer[RegistryFetchResponse]) error {
 	return status.Error(codes.Unimplemented, "method RegistryFetch not implemented")
 }
@@ -382,6 +487,15 @@ func (UnimplementedSecretdServer) GrantStorageObjects(context.Context, *GrantSto
 }
 func (UnimplementedSecretdServer) OpenVerificationSecrets(context.Context, *OpenVerificationSecretsRequest) (*OpenVerificationSecretsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenVerificationSecrets not implemented")
+}
+func (UnimplementedSecretdServer) OpenAppSecretsForDeveloper(context.Context, *OpenAppSecretsForDeveloperRequest) (*OpenAppSecretsForDeveloperResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenAppSecretsForDeveloper not implemented")
+}
+func (UnimplementedSecretdServer) CheckRegistryImages(context.Context, *CheckRegistryImagesRequest) (*CheckRegistryImagesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckRegistryImages not implemented")
+}
+func (UnimplementedSecretdServer) SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SealSandboxCredential not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -548,6 +662,24 @@ func _Secretd_OpenEdgeHeaderSecret_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_OpenConsumerCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenConsumerCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).OpenConsumerCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_OpenConsumerCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).OpenConsumerCredential(ctx, req.(*OpenConsumerCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Secretd_RegistryFetch_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(RegistryFetchRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -631,6 +763,60 @@ func _Secretd_OpenVerificationSecrets_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_OpenAppSecretsForDeveloper_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenAppSecretsForDeveloperRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).OpenAppSecretsForDeveloper(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_OpenAppSecretsForDeveloper_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).OpenAppSecretsForDeveloper(ctx, req.(*OpenAppSecretsForDeveloperRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Secretd_CheckRegistryImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckRegistryImagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).CheckRegistryImages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_CheckRegistryImages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).CheckRegistryImages(ctx, req.(*CheckRegistryImagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Secretd_SealSandboxCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SealSandboxCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).SealSandboxCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_SealSandboxCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).SealSandboxCredential(ctx, req.(*SealSandboxCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -671,6 +857,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Secretd_OpenEdgeHeaderSecret_Handler,
 		},
 		{
+			MethodName: "OpenConsumerCredential",
+			Handler:    _Secretd_OpenConsumerCredential_Handler,
+		},
+		{
 			MethodName: "MintInternalServiceToken",
 			Handler:    _Secretd_MintInternalServiceToken_Handler,
 		},
@@ -685,6 +875,18 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenVerificationSecrets",
 			Handler:    _Secretd_OpenVerificationSecrets_Handler,
+		},
+		{
+			MethodName: "OpenAppSecretsForDeveloper",
+			Handler:    _Secretd_OpenAppSecretsForDeveloper_Handler,
+		},
+		{
+			MethodName: "CheckRegistryImages",
+			Handler:    _Secretd_CheckRegistryImages_Handler,
+		},
+		{
+			MethodName: "SealSandboxCredential",
+			Handler:    _Secretd_SealSandboxCredential_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

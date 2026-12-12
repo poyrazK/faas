@@ -86,7 +86,7 @@ func TestRuntimeConnectionsPGReconcilesLifecycleAndIsolatesEvidence(t *testing.T
 	}
 	record()
 	got := read(1)
-	if c := got.Demand.RuntimeObservations; c.State != "partial" || c.UnobservedInstances != 1 || c.ParkedInstances != 1 || got.Demand.DataAPIResidentEstimate != 4 {
+	if c := got.Demand.RuntimeObservations; c.State != "partial" || c.UnobservedInstances != 1 || c.ParkedInstances != 1 || got.Demand.DataAPIResidentEstimate != 2+api.DataAPILargeDefaultPoolConnections {
 		t.Fatal(c, got.Demand)
 	}
 	if err := s.RecordRuntimeConnections(ctx, authority, r, time.Now()); !errors.Is(err, ErrConflict) {
@@ -153,6 +153,53 @@ func TestRuntimeConnectionsPGReconcilesLifecycleAndIsolatesEvidence(t *testing.T
 		t.Fatal(err)
 	}
 	read(0)
+
+	t.Run("serving release pool evidence", func(t *testing.T) {
+		if err := ps.UpdateDeploymentStatus(ctx, dep.ID, state.DeployLive, ""); err != nil {
+			t.Fatal(err)
+		}
+		target := DataAPIPoolTarget{AccountID: account, AppID: app.ID, Scope: api.DefaultEnvScope, BindingID: b.ID}
+		check := func(code string, max int) api.DataAPIPoolEvidence {
+			t.Helper()
+			got, err := s.ReadDataAPIPoolEvidence(ctx, target, time.Now())
+			if err != nil || got.Code != code || got.PoolMax != max || got.DeploymentID != dep.ID || got.BindingID != b.ID || got.DatabaseID != d.ID {
+				t.Fatalf("pool evidence=%+v error=%v", got, err)
+			}
+			return got
+		}
+		record()
+		check("data_api_pool_observations_incomplete", 0)
+		if _, err := pool.Exec(ctx, `UPDATE instances SET state='stopped' WHERE app_id=$1 AND state IN ('parked','waking')`, app.ID); err != nil {
+			t.Fatal(err)
+		}
+		observed := check("data_api_pool_observed", 2)
+		if observed.ObservedReplicas != 1 || observed.ObservedAt == nil || observed.ExpiresAt == nil || observed.Source != api.DataAPIPoolEvidenceSource {
+			t.Fatalf("missing pool provenance: %+v", observed)
+		}
+		wrong := target
+		wrong.AppID = uuid.NewString()
+		if _, err := s.ReadDataAPIPoolEvidence(ctx, wrong, time.Now()); !errors.Is(err, ErrNotFound) {
+			t.Fatal("foreign app resolved a pool", err)
+		}
+		second, err := ps.CreateInstanceWithMode(ctx, app.ID, dep.ID, "running", 256, node.ID, "", "normal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE instances SET started_at=now()-interval '1 minute' WHERE id=$1`, second.ID); err != nil {
+			t.Fatal(err)
+		}
+		otherReplica, otherReport := authority, r
+		otherReplica.InstanceID = second.ID
+		otherReport.ObservedAt, otherReport.EngineConnections = time.Now().UTC(), 3
+		if err := s.RecordRuntimeConnections(ctx, otherReplica, otherReport, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		check("data_api_pool_observations_conflict", 0)
+		if _, err := pool.Exec(ctx, `INSERT INTO app_config_revisions (id,account_id,app_id,scope,revision,source,config_key,variables,secrets) VALUES (gen_random_uuid(),$1,$2,'default',100,'secret.delete','DATA_API_POOL','{}','{}')`, account, app.ID); err != nil {
+			t.Fatal(err)
+		}
+		check("data_api_pool_configuration_unverified", 0)
+	})
 }
 
 func TestRuntimeConnectionReportRejectsUnboundedAndStaleInputs(t *testing.T) {

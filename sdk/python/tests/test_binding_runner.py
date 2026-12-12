@@ -8,14 +8,14 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk.preview import (
+from gregale.preview import (
     BindingVerificationRecoveryError,
     arun_binding_verification,
     arun_project_binding_verification,
     run_binding_verification,
     run_project_binding_verification,
 )
-from faas_sdk.client import Client
+from gregale.client import Client
 
 SCENARIOS = json.loads((Path(__file__).resolve().parents[2] / "binding-runner-tests/contracts.json").read_text())[
     "cases"
@@ -396,9 +396,9 @@ def test_async_stop_during_admission_resumes_committed_resource(task_cancel):
 @pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize("fault", ["budget_after_admit", "capacity"])
 def test_budget_backpressure_with_wrapped_client(asynchronous, fault):
-    from faas_sdk._rfc7807 import FaasProblemError
+    from gregale._rfc7807 import FaasProblemError
 
-    from faas_sdk import FaaSClient, FaaSClientOptions, RetryOptions
+    from gregale import FaaSClient, FaaSClientOptions, RetryOptions
 
     f = Fixture({"actions": ["probe", "queue-canary"], "graph": True, "fault": fault})
     client = FaaSClient(
@@ -540,7 +540,7 @@ def test_async_cancellation_during_diagnostics_is_immediate(task_cancel):
 
 
 def test_sync_stop_during_diagnostics_and_total_timeout(monkeypatch):
-    from faas_sdk.preview import _binding_runner_diagnostics as helpers
+    from gregale.preview import _binding_runner_diagnostics as helpers
 
     monkeypatch.setattr(helpers, "DIAGNOSTICS_TIMEOUT", 0.08)
     for stop in [False, True]:

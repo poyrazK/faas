@@ -544,19 +544,22 @@ func (s *SynthServer) handleSynthesize(w http.ResponseWriter, r *http.Request) {
 // function can branch on shape without re-parsing the dispatch
 // response.
 type invocationDispatchRequest struct {
-	InvocationAttempt          int               `json:"invocation_attempt,omitempty"`
-	InvocationReplayGeneration int64             `json:"invocation_replay_generation,omitempty"`
-	InvocationReplayedFrom     string            `json:"invocation_replayed_from,omitempty"`
-	InvocationReplayRoot       string            `json:"invocation_replay_root,omitempty"`
-	PlatformTenantID           string            `json:"platform_tenant_id,omitempty"`
-	InvocationID               string            `json:"invocation_id"`
-	AppID                      string            `json:"app_id"`
-	AccountID                  string            `json:"account_id,omitempty"`
-	SecuritySnapshot           string            `json:"security_snapshot,omitempty"`
-	Source                     string            `json:"source"` // async_invoke|queue|delayed_task|cron
-	Method                     string            `json:"method"`
-	Path                       string            `json:"path"`
-	Headers                    map[string]string `json:"headers,omitempty"`
+	InvocationAttempt          int    `json:"invocation_attempt,omitempty"`
+	InvocationReplayGeneration int64  `json:"invocation_replay_generation,omitempty"`
+	InvocationReplayedFrom     string `json:"invocation_replayed_from,omitempty"`
+	InvocationReplayRoot       string `json:"invocation_replay_root,omitempty"`
+	// CronID marks a replay of a cron run (ADR-20261026201726 amendment
+	// 2026-12-10); only scheduler-authored, only on source replay.
+	CronID           string            `json:"cron_id,omitempty"`
+	PlatformTenantID string            `json:"platform_tenant_id,omitempty"`
+	InvocationID     string            `json:"invocation_id"`
+	AppID            string            `json:"app_id"`
+	AccountID        string            `json:"account_id,omitempty"`
+	SecuritySnapshot string            `json:"security_snapshot,omitempty"`
+	Source           string            `json:"source"` // async_invoke|queue|delayed_task|cron
+	Method           string            `json:"method"`
+	Path             string            `json:"path"`
+	Headers          map[string]string `json:"headers,omitempty"`
 	// BodyB64 is base64-encoded so JSON encoding stays trivial and
 	// the cron path (no body) ships an empty string by default.
 	BodyB64 string `json:"body_b64,omitempty"`
@@ -675,6 +678,7 @@ func (s *SynthServer) handleInvocationDispatch(w http.ResponseWriter, r *http.Re
 		ReplayGeneration:           req.InvocationReplayGeneration,
 		ReplayedFromInvocationID:   req.InvocationReplayedFrom,
 		ReplayRootInvocationID:     req.InvocationReplayRoot,
+		CronID:                     optionalString(req.CronID),
 		PlatformTenantID:           req.PlatformTenantID,
 		ID:                         req.InvocationID,
 		AppID:                      req.AppID,
@@ -742,12 +746,10 @@ func (s *SynthServer) handleInvocationDispatch(w http.ResponseWriter, r *http.Re
 	// Echo the post-dispatch state + result back so the drain can
 	// call CompleteInvocation(result) on the same transaction.
 	encoder := json.NewEncoder(w)
-	if req.Source == "workflow" || state.InvocationHasOperation(out) || ((req.ExclusiveClaim != nil || inv.ManagedOperationID != "") && req.OperationResultVersion == api.ManagedOperationResultVersion) {
-		// This authenticated JSON transport is not an HTML context. Preserve
-		// the handler's byte budget: HTML escaping could expand a valid 1 MiB
-		// result beyond the scheduler's bounded response envelope.
-		encoder.SetEscapeHTML(false)
-	}
+	// This authenticated JSON transport is not an HTML context. Preserve the
+	// handler's byte budget: HTML escaping could expand a result that fits
+	// its limit beyond the scheduler's bounded response envelope.
+	encoder.SetEscapeHTML(false)
 	_ = encoder.Encode(struct {
 		State       string          `json:"state"`
 		Result      json.RawMessage `json:"result,omitempty"`
@@ -1380,6 +1382,15 @@ func (s *SynthServer) WithWorkerJobEvidence(record func(context.Context, state.I
 	return s
 }
 
+// ErrInvocationResultTooLarge reports a workflow step or operation whose
+// handler returned more than its result limit. The handler already ran, so
+// the dispatch is permanent, not a retry (2026-11-29 async review).
+var ErrInvocationResultTooLarge = errors.New("invocation result too large")
+
+// InvocationResultTooLargeCode is the problem code schedd records on such an
+// invocation's last error.
+const InvocationResultTooLargeCode = "invocation_result_too_large"
+
 // writeSynthDispatchFailure answers a dispatch the runner never received. The
 // status stays 502 so schedd keeps treating it as retryable. When the cause is
 // a customer-facing problem (for example plan_limit_concurrency while an older
@@ -1388,6 +1399,18 @@ func (s *SynthServer) WithWorkerJobEvidence(record func(context.Context, state.I
 // instead of a bare "gateway returned 502" (production-us hunt #9, H9-153).
 // Other errors keep the plain-text body schedd never surfaces.
 func writeSynthDispatchFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrInvocationResultTooLarge) {
+		// The handler ran and finished; only its result is unusable. A 4xx
+		// makes schedd end the invocation instead of running it again.
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(struct {
+			Code   string `json:"code"`
+			Detail string `json:"detail,omitempty"`
+			Status int    `json:"status"`
+		}{Code: InvocationResultTooLargeCode, Detail: err.Error(), Status: http.StatusUnprocessableEntity})
+		return
+	}
 	var p *api.Problem
 	if !errors.As(err, &p) || p == nil || p.Code == "" {
 		http.Error(w, err.Error(), http.StatusBadGateway)

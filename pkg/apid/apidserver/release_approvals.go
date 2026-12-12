@@ -535,8 +535,8 @@ func (s *server) notifyReleaseApproval(ctx context.Context, app state.App, d sta
 	if event == state.ReleaseApprovalEventRequested {
 		// ADR-20261021101117: tell approvers what the release changes. A
 		// diff that cannot be computed leaves the line out.
-		if from, problem := s.releaseDiffBase(ctx, app, d, ""); problem == nil {
-			notice.Changes = s.computeReleaseDiff(ctx, app, from, d).Summary
+		if from, baseline, problem := s.releaseDiffBase(ctx, app, d, "", ""); problem == nil {
+			notice.Changes = s.computeReleaseDiff(ctx, app, from, d, baseline, false, nil).Summary
 		}
 	}
 	payload, err := json.Marshal(notice)
@@ -665,9 +665,11 @@ func (s *server) approvalTrafficProblem(ctx context.Context, app state.App, d st
 	}
 	// A release staged without traffic in a protected environment reaches
 	// traffic only through an approved plan or promotion (ADR-20261019071733
-	// amendment 9).
+	// amendment 9), or, with protected environment approvals on, once its
+	// held change is approved or an owner or admin gives it traffic
+	// (ADR-20261205155648).
 	if neverServedDark(d) {
-		if p := protectedEnvironmentReleaseProblem(ctx, s.store, app, d.Scope); p != nil {
+		if p := s.heldTrafficProblem(ctx, app, d); p != nil {
 			return p
 		}
 	}

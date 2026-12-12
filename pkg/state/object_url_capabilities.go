@@ -3,7 +3,9 @@ package state
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -13,29 +15,90 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
 // ObjectURLCapability freezes the authority behind a branded SigV4 URL.
 // The credential secret remains sealed. Ordinary PUT authority names one
 // durable receipt; multipart PUT authority names one fixed session and part.
 type ObjectURLCapability struct {
-	Request   api.ObjectSignRequest
-	APIKeyID  string
-	ReceiptID string
-	ExpiresAt time.Time
-	Multipart *ObjectURLMultipartPart
+	Request      api.ObjectSignRequest
+	APIKeyID     string
+	ReceiptID    string
+	ExpiresAt    time.Time
+	Multipart    *ObjectURLMultipartPart
+	DownloadPart *ObjectURLDownloadPart
+	JobArtifact  *ObjectURLJobArtifact
+	// SingleUseDownload is part of the signed authority. The claim deadline
+	// belongs to the consuming gateway and is tracked separately.
+	SingleUseDownload  bool
+	downloadClaimUntil time.Time
+}
+
+func (u *ObjectURLCapability) slotUntil() time.Time {
+	if !u.downloadClaimUntil.IsZero() {
+		return u.downloadClaimUntil
+	}
+	return u.ExpiresAt
 }
 
 // ObjectURLMultipartPart identifies an owned fixed-size session, never a
 // native provider upload ID. Its layout and encryption live on that session.
 type ObjectURLMultipartPart struct {
-	UploadID   string `json:"upload_id"`
-	PartNumber int32  `json:"part_number"`
+	UploadID       string `json:"upload_id"`
+	PartNumber     int32  `json:"part_number"`
+	ChecksumSHA256 string `json:"checksum_sha256,omitempty"`
+}
+
+// ObjectURLDownloadPart records the part boundaries observed at URL issuance.
+type ObjectURLDownloadPart struct {
+	Offset          int64 `json:"offset"`
+	SizeBytes       int64 `json:"size_bytes"`
+	ObjectSizeBytes int64 `json:"object_size_bytes"`
+	PartsCount      int32 `json:"parts_count"`
+}
+
+func (p ObjectURLDownloadPart) Valid() bool {
+	if p.PartsCount < 1 || p.PartsCount > api.MaxMultipartParts || p.SizeBytes < 0 || p.SizeBytes > api.MaxObjectSinglePutBytes {
+		return false
+	}
+	if p.SizeBytes == 0 {
+		// An empty part has no satisfiable byte range.
+		return p.Offset == 0 && p.ObjectSizeBytes == 0
+	}
+	return p.Offset >= 0 && p.ObjectSizeBytes <= api.MaxObjectUploadBytes && p.ObjectSizeBytes >= p.SizeBytes &&
+		p.Offset <= p.ObjectSizeBytes-p.SizeBytes
+}
+
+func (p ObjectURLDownloadPart) ContentRangeHeader() string {
+	if p.SizeBytes == 0 {
+		return ""
+	}
+	return fmt.Sprintf("bytes %d-%d/%d", p.Offset, p.Offset+p.SizeBytes-1, p.ObjectSizeBytes)
+}
+
+func (p ObjectURLDownloadPart) AllowsResumeRange(r api.ObjectDownloadPartResumeRange) bool {
+	return p.Valid() && r.Valid() && r.Start > p.Offset && r.End == p.Offset+p.SizeBytes-1
+}
+
+// ObjectURLJobArtifact pins a managed output by its exact bytes. Only apid's
+// authorized Job route sets it; it is not an ObjectSignRequest input.
+type ObjectURLJobArtifact struct {
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+}
+
+func (a ObjectURLJobArtifact) valid() bool {
+	digest, err := hex.DecodeString(a.SHA256)
+	return err == nil && len(digest) == 32 && a.SHA256 == strings.ToLower(a.SHA256) && a.SizeBytes >= 0 && a.SizeBytes <= api.JobArtifactVerificationMaxBytes
 }
 
 type objectURLRequestEnvelope struct {
 	api.ObjectSignRequest
-	Multipart *ObjectURLMultipartPart `json:"multipart,omitempty"`
+	Multipart         *ObjectURLMultipartPart `json:"multipart,omitempty"`
+	DownloadPart      *ObjectURLDownloadPart  `json:"download_part,omitempty"`
+	SingleUseDownload bool                    `json:"single_use_download,omitempty"`
+	JobArtifact       *ObjectURLJobArtifact   `json:"job_artifact,omitempty"`
 }
 
 type ObjectMultipartURLCapabilityStore interface {
@@ -45,9 +108,19 @@ type ObjectMultipartURLCapabilityStore interface {
 
 type ObjectURLCapabilityStore interface {
 	IssueObjectURLCredential(context.Context, ObjectS3Credential, ObjectUploadCompletion, api.ObjectStoragePolicy) (ObjectS3Credential, ObjectUploadCompletion, error)
-	// DispatchObjectURLUpload meters the winning attempt at the same commit
-	// boundary as its single-dispatch fence. Losing retries spend no request.
-	DispatchObjectURLUpload(context.Context, string, string, string) (ObjectUploadCompletion, error)
+	// StartPostgresBackupURLUpload claims the prepared receipt for one
+	// staging request and keeps it live while the gateway reads the body.
+	StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error)
+	// DispatchObjectURLUpload meters the winning attempt at the single-dispatch
+	// fence. A staged archive must supply its staging token.
+	DispatchObjectURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error)
+}
+
+// ObjectURLDownloadClaimStore owns the single-dispatch fence and life of a
+// one-use URL's quota slot. Only a successful claimant releases the URL.
+type ObjectURLDownloadClaimStore interface {
+	ClaimObjectURLDownload(context.Context, string, time.Duration) error
+	FinishObjectURLDownload(context.Context, string) error
 }
 
 func objectURLCapabilityLimitError(n int64) error {
@@ -59,12 +132,32 @@ func (u *ObjectURLCapability) Clone() *ObjectURLCapability {
 		return nil
 	}
 	out := *u
+	if u.JobArtifact != nil {
+		proof := *u.JobArtifact
+		out.JobArtifact = &proof
+	}
 	if u.Multipart != nil {
 		part := *u.Multipart
 		out.Multipart = &part
 	}
+	if u.DownloadPart != nil {
+		part := *u.DownloadPart
+		out.DownloadPart = &part
+	}
+	if u.Request.PartNumber != nil {
+		number := *u.Request.PartNumber
+		out.Request.PartNumber = &number
+	}
 	out.Request.Metadata = maps.Clone(u.Request.Metadata)
 	out.Request.Tags = maps.Clone(u.Request.Tags)
+	if u.Request.ResumeRange != nil {
+		resume := *u.Request.ResumeRange
+		out.Request.ResumeRange = &resume
+	}
+	if u.Request.PartResumeRange != nil {
+		resume := *u.Request.PartResumeRange
+		out.Request.PartResumeRange = &resume
+	}
 	if u.Request.SizeBytes != nil {
 		size := *u.Request.SizeBytes
 		out.Request.SizeBytes = &size
@@ -82,7 +175,18 @@ func (u *ObjectURLCapability) Clone() *ObjectURLCapability {
 
 func validObjectURLRequest(r api.ObjectSignRequest) bool {
 	conditions := api.ObjectWriteConditions{IfMatch: r.IfMatch, IfNoneMatch: r.IfNoneMatch}
-	if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+	if r.PartNumber != nil || r.PartResumeRange != nil {
+		if !r.ValidSignedPartRead() {
+			return false
+		}
+	} else if r.ChecksumMode != "" || r.VerifyMultipart || r.ResumeRange != nil {
+		if !r.ValidSignedChecksumRead() {
+			return false
+		}
+	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+		return false
+	}
+	if r.ChecksumSHA256 != "" && (r.Method != http.MethodPut || !objectchecksum.ValidPart("SHA256", r.ChecksumSHA256)) {
 		return false
 	}
 	if r.VersionID != "" && (r.Method != http.MethodGet && r.Method != http.MethodHead || r.VersionID == "null" || !ValidObjectVersionID(r.VersionID)) {
@@ -124,7 +228,21 @@ func objectURLRequestJSON(u *ObjectURLCapability) ([]byte, error) {
 	if u.Multipart != nil && !validObjectURLMultipartRequest(u) {
 		return nil, ErrInvalidArgument
 	}
-	b, err := json.Marshal(objectURLRequestEnvelope{ObjectSignRequest: u.Request, Multipart: u.Multipart})
+	if (u.Request.PartNumber != nil) != (u.DownloadPart != nil) ||
+		u.DownloadPart != nil && (u.Multipart != nil || !u.DownloadPart.Valid()) ||
+		u.SingleUseDownload && (u.DownloadPart == nil || u.DownloadPart.SizeBytes == 0 || u.ReceiptID != "") ||
+		u.Request.PartResumeRange != nil && (!u.SingleUseDownload || *u.Request.PartNumber > u.DownloadPart.PartsCount ||
+			!u.DownloadPart.AllowsResumeRange(*u.Request.PartResumeRange)) {
+		return nil, ErrInvalidArgument
+	}
+	if u.JobArtifact != nil && (!u.JobArtifact.valid() || u.Request.Method != http.MethodGet ||
+		u.Multipart != nil || u.DownloadPart != nil || u.Request.ChecksumMode != "") {
+		return nil, ErrInvalidArgument
+	}
+	b, err := json.Marshal(objectURLRequestEnvelope{
+		ObjectSignRequest: u.Request, Multipart: u.Multipart, DownloadPart: u.DownloadPart,
+		SingleUseDownload: u.SingleUseDownload, JobArtifact: u.JobArtifact,
+	})
 	// PostgreSQL's jsonb text includes field separators. Reserve their
 	// worst-case whitespace too, so a memory-admitted descriptor also fits
 	// the bounded SQL decoder after its canonical serialization.
@@ -151,7 +269,9 @@ func objectURLCapabilityFromJSON(b []byte, key, receipt string, expiry time.Time
 	if err := d.Decode(&envelope); err != nil || !validObjectURLRequest(envelope.ObjectSignRequest) || expiry.IsZero() {
 		return nil, ErrConflict
 	}
-	u.Request, u.Multipart = envelope.ObjectSignRequest, envelope.Multipart
+	u.Request, u.Multipart, u.DownloadPart = envelope.ObjectSignRequest, envelope.Multipart, envelope.DownloadPart
+	u.SingleUseDownload = envelope.SingleUseDownload
+	u.JobArtifact = envelope.JobArtifact
 	if err := d.Decode(new(any)); err != io.EOF {
 		return nil, ErrConflict
 	}
@@ -175,11 +295,29 @@ func validObjectURLCredential(c ObjectS3Credential, receipt ObjectUploadCompleti
 	return c.Permission == ObjectBucketPermissionRead && u.ReceiptID == "" && receipt.ID == ""
 }
 
+// ObjectPostgresBackupURLLabel is set only when the managed backup worker
+// issues a capability. User-created S3 credentials have no URL capability.
+const ObjectPostgresBackupURLLabel = "managed-postgres-backup"
+
+func (c ObjectS3Credential) PostgresBackupURL() bool {
+	u := c.URL
+	return c.Label == ObjectPostgresBackupURLLabel && u != nil && u.APIKeyID == "" && u.Multipart == nil && u.JobArtifact == nil &&
+		strings.HasPrefix(u.Request.Key, "postgres-backups/") && strings.HasSuffix(u.Request.Key, ".dump") &&
+		(u.Request.Method == http.MethodPut || u.Request.Method == http.MethodGet)
+}
+
 func validObjectURLCredentialIdentity(c ObjectS3Credential, now time.Time) bool {
 	u := c.URL
 	plain := c
 	plain.URL = nil
-	if u == nil || !validObjectS3Credential(plain) || c.ManagedAppID != "" || c.RotationParentID != "" || !u.ExpiresAt.After(now) || u.ExpiresAt.After(now.Add(time.Duration(u.Request.ExpiresIn)*time.Second)) {
+	if u == nil || !validObjectS3Credential(plain) || c.ManagedAppID != "" || c.RotationParentID != "" || !u.ExpiresAt.After(now) {
+		return false
+	}
+	maxValidity := time.Duration(u.Request.ExpiresIn) * time.Second
+	if c.PostgresBackupURL() && u.Request.Method == http.MethodPut {
+		maxValidity += api.ObjectPostgresBackupTransferTimeout
+	}
+	if u.ExpiresAt.After(now.Add(maxValidity)) {
 		return false
 	}
 	for _, id := range []string{c.ID, c.AccountID, c.BucketID} {
@@ -202,9 +340,12 @@ func validObjectURLMultipartRequest(u *ObjectURLCapability) bool {
 	if u.Multipart == nil || u.ReceiptID != "" || u.Multipart.PartNumber < 1 || u.Multipart.PartNumber > api.MaxMultipartParts {
 		return false
 	}
+	if v := u.Multipart.ChecksumSHA256; v != "" && !objectchecksum.ValidPart("SHA256", v) {
+		return false
+	}
 	id, err := uuid.Parse(u.Multipart.UploadID)
 	r := u.Request
-	return err == nil && id != uuid.Nil && r.Method == http.MethodPut && r.IfMatch == "" && r.IfNoneMatch == "" && r.SizeBytes != nil && *r.SizeBytes > 0 && r.ContentType == "application/octet-stream" && r.Protection == nil && r.Encryption == nil && len(r.Metadata) == 0 && len(r.Tags) == 0 && r.CacheControl == "" && r.ContentDisposition == "" && r.ContentEncoding == "" && r.ContentLanguage == ""
+	return err == nil && id != uuid.Nil && r.Method == http.MethodPut && r.IfMatch == "" && r.IfNoneMatch == "" && r.ChecksumSHA256 == "" && r.SizeBytes != nil && *r.SizeBytes > 0 && r.ContentType == "application/octet-stream" && r.Protection == nil && r.Encryption == nil && len(r.Metadata) == 0 && len(r.Tags) == 0 && r.CacheControl == "" && r.ContentDisposition == "" && r.ContentEncoding == "" && r.ContentLanguage == ""
 }
 
 func validObjectURLMultipartUpload(c ObjectS3Credential, u ObjectMultipartUpload, now time.Time) bool {
@@ -212,12 +353,15 @@ func validObjectURLMultipartUpload(c ObjectS3Credential, u ObjectMultipartUpload
 		return false
 	}
 	part := c.URL.Multipart.PartNumber
+	if u.Checksum.Empty() != (c.URL.Multipart.ChecksumSHA256 == "") || !u.Checksum.Empty() && u.Checksum.Algorithm != "SHA256" {
+		return false
+	}
 	return part <= u.PartCount && *c.URL.Request.SizeBytes == min(u.PartSizeBytes, u.SizeBytes-int64(part-1)*u.PartSizeBytes)
 }
 
 func validObjectURLReceipt(c ObjectS3Credential, receipt ObjectUploadCompletion) bool {
 	u := c.URL
-	if u == nil || u.Request.Method != http.MethodPut || u.Request.SizeBytes == nil || u.ReceiptID != receipt.ID || c.ID != receipt.SubjectID || c.AccountID != receipt.AccountID || c.BucketID != receipt.BucketID || u.Request.Key != receipt.Key || *u.Request.SizeBytes != receipt.Bytes || u.Request.ContentType != receipt.ContentType || receipt.Origin != "" && receipt.Origin != "gateway" || !validGatewayReceiptShape(receipt) {
+	if u == nil || u.Request.Method != http.MethodPut || u.Request.SizeBytes == nil || u.ReceiptID != receipt.ID || c.ID != receipt.SubjectID || c.AccountID != receipt.AccountID || c.BucketID != receipt.BucketID || u.Request.Key != receipt.Key || *u.Request.SizeBytes != receipt.Bytes || u.Request.ContentType != receipt.ContentType || u.Request.ChecksumSHA256 != receipt.ChecksumSHA256 || receipt.Origin != "" && receipt.Origin != "gateway" || !validGatewayReceiptShape(receipt) {
 		return false
 	}
 	e := api.ObjectEncryption{}

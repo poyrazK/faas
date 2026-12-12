@@ -79,17 +79,31 @@ func (s *server) buildOIDCHandler() *oidcHandler {
 	// cached key set; sustained failures surface as 503 from the
 	// handler.
 	h := oidc.NewHandler(oidc.HandlerDeps{
-		Verifier: oidc.NewVerifier(s.log),
-		Policies: storeAsOIDCTrustPolicyStore(s.store),
-		Tokens:   storeAsTokenExchangeStore(s.store),
-		Lookups:  s.oidcAccountLookup(),
-		Audit:    auditorAsOIDCEmitter(s.audit),
-		Log:      s.log,
+		Verifier:        oidc.NewVerifier(s.log),
+		BrowserCheck:    s.exchangePreviewBrowserCheck,
+		ProductionSmoke: s.exchangeGitHubProductionSmoke,
+		DeploymentCheck: s.exchangeStagedDeploymentCheck,
+		GitHubCI:        s.verifyGitHubCIExchange,
+		Policies:        storeAsOIDCTrustPolicyStore(s.store),
+		Tokens:          storeAsTokenExchangeStore(s.store),
+		Lookups:         s.oidcAccountLookup(),
+		AgentTrusts:     oidcAgentTrusts(s.store),
+		Audit:           auditorAsOIDCEmitter(s.audit),
+		Log:             s.log,
 		// nil Clock = time.Now. The handler stamps ExpiresAt
 		// against the system clock; tests inject a swappable
 		// clock via HandlerDeps.Clock.
 	})
 	return &oidcHandler{inner: h}
+}
+
+// oidcAgentTrusts is the store's keyless CI trusts (ADR-20261211105719), or
+// nil, which refuses the agent capability, for a store without them.
+func oidcAgentTrusts(store state.Store) oidc.AgentTrustLookup {
+	if trusts, ok := store.(state.AgentGitHubActionsTrustStore); ok {
+		return trusts
+	}
+	return nil
 }
 
 // The narrow interfaces below are pkg/oidc-side contracts. The
@@ -298,6 +312,14 @@ func (a accountLookupAdapter) OIDCDeployTargetForSubject(ctx context.Context, ac
 		return state.OIDCDeployTarget{}, state.ErrNotFound
 	}
 	return resolver.OIDCDeployTargetForSubject(ctx, accountID, issuerURL, subject, appSlug)
+}
+
+func (a accountLookupAdapter) OIDCPreviewVerificationTarget(ctx context.Context, accountID, issuerURL, subject, parentSlug, parentID string, pr int) (string, error) {
+	reader, ok := a.store.(state.PRPreviewEnvironmentReader)
+	if !ok {
+		return "", state.ErrNotFound
+	}
+	return state.ResolveOIDCPreviewVerificationTarget(ctx, a.store, reader, accountID, issuerURL, subject, parentSlug, parentID, pr)
 }
 
 // auditorAsOIDCEmitter wraps *auditor as the narrow

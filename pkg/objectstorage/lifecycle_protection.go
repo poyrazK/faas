@@ -21,37 +21,58 @@ func (s DeletionService) lifecycleProtectionClear(ctx context.Context, b state.O
 	if *j.Lifecycle.ExpectedDeleteMarker {
 		return nil
 	}
+	deferral, err := s.lifecycleVersionProtection(ctx, b, j.Key, protectedLifecycleNativeID(j), time.Now)
+	if deferral != nil {
+		return &lifecycleProtectionBlocked{deferral: deferral}
+	}
+	return err
+}
+
+type lifecycleProtectionBlocked struct {
+	deferral *api.ObjectLifecycleProtectionDeferral
+}
+
+func (*lifecycleProtectionBlocked) Error() string { return ErrObjectProtected.Error() }
+func (*lifecycleProtectionBlocked) Unwrap() error { return ErrObjectProtected }
+
+// lifecycleVersionProtection reads the exact version using the same checks
+// for the cleanup worker and for the read-only preview.
+func (s DeletionService) lifecycleVersionProtection(ctx context.Context, b state.ObjectBucket, key, native string, now func() time.Time) (*api.ObjectLifecycleProtectionDeferral, error) {
 	p, ok := s.Provider.(ObjectVersionLockProvider)
 	if !ok {
-		return ErrUnsupported
+		return nil, ErrUnsupported
 	}
 	if err := s.before(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	hold, err := p.GetObjectVersionLegalHold(ctx, b.PhysicalName, j.Key, protectedLifecycleNativeID(j))
+	hold, err := p.GetObjectVersionLegalHold(ctx, b.PhysicalName, key, native)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !hold.Valid() {
-		return ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	if hold.Status == "ON" {
-		return ErrObjectProtected
+		return &api.ObjectLifecycleProtectionDeferral{Reason: "legal_hold", ObservedAt: now().UTC()}, nil
 	}
 	if err = s.before(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	r, err := p.GetObjectVersionRetention(ctx, b.PhysicalName, j.Key, protectedLifecycleNativeID(j))
+	r, err := p.GetObjectVersionRetention(ctx, b.PhysicalName, key, native)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !r.Valid() || r.EventHold == "OFF" && r.RetainUntilDate == nil {
-		return ErrUnavailable
+		return nil, ErrUnavailable
 	}
-	if r.EventHold == "ON" || r.RetainUntilDate != nil && r.RetainUntilDate.After(time.Now().UTC()) {
-		return ErrObjectProtected
+	observed := now().UTC()
+	if r.EventHold == "ON" {
+		return &api.ObjectLifecycleProtectionDeferral{Reason: "event_hold", ObservedAt: observed}, nil
 	}
-	return nil
+	if r.RetainUntilDate != nil && r.RetainUntilDate.After(observed) {
+		return &api.ObjectLifecycleProtectionDeferral{Reason: "retention", ObservedAt: observed, RetainUntil: r.RetainUntilDate}, nil
+	}
+	return nil, nil
 }
 
 func (s DeletionService) lifecycleProtectionConfiguration(ctx context.Context, b state.ObjectBucket) error {

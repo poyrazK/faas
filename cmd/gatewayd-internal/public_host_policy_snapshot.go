@@ -24,6 +24,10 @@ type publicHostAppStore interface {
 	GetProjectEnvironmentEdgePolicy(context.Context, string, string, string) (state.ProjectEnvironmentEdgePolicy, error)
 	TenantSurfaceByHostname(context.Context, string) (state.TenantSurface, error)
 	GetTenantHostnameByName(context.Context, string) (state.TenantHostname, error)
+	// ListAppWAFEmergencyExclusions is required, not probed, so a store
+	// without it fails to compile instead of silently dropping customers'
+	// exclusions (ADR-20261202210153 decision 6).
+	ListAppWAFEmergencyExclusions(context.Context, string) ([]state.AppWAFEmergencyExclusion, error)
 }
 
 func (r pgRouter) policySource(host, slug string) *gateway.PublicAppPolicySource {

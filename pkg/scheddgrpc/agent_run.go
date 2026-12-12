@@ -11,6 +11,7 @@ import (
 	scheddpb "github.com/onebox-faas/faas/api/proto/onebox/faas/schedd/v1"
 	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/grpcerr"
 	"github.com/onebox-faas/faas/pkg/sched"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -148,6 +149,12 @@ func agentRunStatus(err error) error {
 		// A sandbox session whose persisted workspace could not be unpacked
 		// (ADR-20261027090013 step 7): retrying cannot help it.
 		return status.Error(codes.DataLoss, problem.Detail)
+	case errors.As(err, &problem) && (problem.Code == api.CodeSandboxEgressProxyUnavailable || problem.Code == api.CodeSandboxDockerUnavailable):
+		// The node cannot use the session's customer egress proxy
+		// (ADR-20261202083459 §3). The Problem travels so agentd ends the
+		// session with that outcome; an older agentd reads
+		// FailedPrecondition and ends it as rejected, never requeueing.
+		return grpcerr.ToStatus(problem)
 	case errors.Is(err, sched.ErrSandboxNotDetached):
 		// ADR-20261122132055 §7: the session's VM is gone; agentd ends it.
 		return status.Error(codes.NotFound, "the session's VM is no longer running on its node")

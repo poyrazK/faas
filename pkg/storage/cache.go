@@ -226,10 +226,17 @@ type LocalCacheBackend struct {
 	mu       sync.Mutex
 	// driveDeltas makes Put upload snapshot drives as deltas against their
 	// layer (drive_delta_cache.go).
-	driveDeltas  atomic.Bool
-	touchQueue   chan string
-	touchPending sync.Map // cache path -> struct{}
-	chtimes      func(string, time.Time, time.Time) error
+	driveDeltas atomic.Bool
+	// deltaObserver hears delta uploads and rebuilds (delta_observer.go).
+	deltaObserver atomic.Pointer[DeltaObserver]
+	// memDeltaBases holds, under mu, the base of each local-only pause
+	// capture memory written with one, until PublishLocal uploads it as a
+	// delta (mem_delta.go). It is not persisted: after a restart the upload
+	// sends the whole image.
+	memDeltaBases map[string]string
+	touchQueue    chan string
+	touchPending  sync.Map // cache path -> struct{}
+	chtimes       func(string, time.Time, time.Time) error
 	// observer is the optional CacheObserver sink. The field is
 	// guarded by mu; readers take a copy under lock (see
 	// recordStaleFallback) so an operator-set observer is visible
@@ -510,6 +517,9 @@ func (c *LocalCacheBackend) Put(ctx context.Context, key string, r io.Reader) er
 	if err := validateKey(key); err != nil {
 		return err
 	}
+	if c.nodeFirstPutFor(ctx, key) {
+		return c.PutLocal(ctx, key, r)
+	}
 	// Hard pre-check spans two cases:
 	//   1. Caller already knows the size (e.g. via SizeReader).
 	//   2. Caller passes the raw bytes (Put-from-stream).
@@ -659,6 +669,55 @@ func (c *LocalCacheBackend) Get(ctx context.Context, key string) (io.ReadCloser,
 	return c.fetch(ctx, key, c.parentKey(key), c.refresh())
 }
 
+// GetRange serves a cached interval or asks the parent without filling the cache.
+func (c *LocalCacheBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	if err := validateKey(key); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !c.refresh() {
+		if cached, ok := c.openCache(key); ok {
+			// A resume may arrive at a cold replica. The shared parent must
+			// be able to reopen at a nonzero offset.
+			resumable := offset == 0 && length > 1 && c.parentCanResume(ctx, key)
+			body, err := rangeBody(cached, offset, length)
+			if body, ok := body.(*rangeReadCloser); ok {
+				body.resumable = resumable
+			}
+			return body, err
+		}
+	}
+	return GetRange(ctx, c.parent, c.parentKey(key), offset, length)
+}
+
+func (c *LocalCacheBackend) parentCanResume(ctx context.Context, key string) bool {
+	// Limit the check so an unavailable parent does not prevent a warm read.
+	probeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	parentKey := c.parentKey(key)
+	switch parent := c.parent.(type) {
+	case ByteRangeReader:
+		body, err := parent.GetRange(probeCtx, parentKey, 1, 1)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = body.Close() }()
+		_, wrapped := body.(*rangeReadCloser)
+		return !wrapped || RangeCanResume(body)
+	case *LocalStorageBackend:
+		body, err := GetRange(probeCtx, parent, parentKey, 1, 1)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = body.Close() }()
+		return RangeCanResume(body)
+	default:
+		return false
+	}
+}
+
 // Refresh bypasses an existing local entry, reads the canonical parent, and
 // replaces the cache before returning it. Unlike the legacy environment seam,
 // this operation is scoped to one call and is safe for a live daemon.
@@ -716,7 +775,7 @@ func (c *LocalCacheBackend) fetchFromParent(ctx context.Context, key, parentKey 
 	}
 	defer func() { _ = rc.Close() }()
 	var src io.Reader = rc
-	if isSnapshotDriveKey(key) {
+	if isSnapshotDriveKey(key) || isMemDeltaKey(key) {
 		drive, cleanup, derr := c.fetchedDrive(ctx, key, rc)
 		if derr != nil {
 			return nil, fmt.Errorf("storage: cache: get %q: %w", key, derr)
@@ -1240,6 +1299,7 @@ func (c *LocalCacheBackend) evictCache(key string) {
 	defer c.mu.Unlock()
 	// A deferred fill of a deleted key must not be installed afterwards.
 	delete(c.pending, key)
+	delete(c.memDeltaBases, key)
 	path, metaPath := c.cacheFileFor(key)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = err

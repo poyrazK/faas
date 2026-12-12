@@ -172,3 +172,65 @@ configuration changes (with `env:write`) and undo; each such request writes
 the audit event `agent_approval.connect_grant` instead of opening an approval
 request. Organization floors, budgets, protected environments and every
 other request still ask as described here.
+
+## Amendment (2026-11-29): unlisted writes ask (default-deny)
+
+Prod hunt r84 found the gate failed open: only listed routes and DELETEs
+asked, so about 900 writes ran unapproved, among them renaming a live app,
+creating a webhook to an outside host, adding a domain and parking the app.
+Now every write that no table names asks in the `production` category. An
+app, deployment or edge-rule route asks only when it addresses a production
+app (`TargetApp`, `TargetDeployment`, `TargetEdgeRule`, read from the path);
+every other route asks on every account (`TargetNone`). A route added later
+therefore fails closed.
+
+`pkg/agentapproval/safe.go` lists what stays ungated: reads spelled as POST
+(plans, previews, checks, validations, dry runs), runtime, sign-in, inbound
+hook, telemetry and data-plane surfaces an agent key does not drive, and
+additive work inside the account (creating apps, projects, environments,
+buckets and uploads, jobs, crons and their runs; queue, realtime, invoke and
+event traffic; alerts, SLOs, dashboards and issue triage; Postgres create,
+queries and rehearsals). Exposure, renames, park and wake, scaling, members,
+network and auth policy, webhooks, domains and log drains ask. Bucket object
+deletions and app purges ask as `delete`. Validation: `TestUnlistedWritesAsk`,
+`TestSafeListNamesSpecOperations`.
+
+## Amendment (2026-12-06): approvals are opt-in; only billing asks by default
+
+Asking a person before every delete, production change and credential stalled
+agents on routine work, hosted MCP sign-ins most of all: they never choose
+categories, so they asked for all four, and since amendment 1 of
+ADR-20261129150000 every Data API write waited for a person too. The owner
+decided (2026-12-06) that agents act alone unless someone opts in.
+
+- **Default.** A connection that chose no categories gets its account's
+  default; an account that set none gets `billing` only
+  (`api.DefaultAgentApprovalCategories`). This replaces "without a choice it
+  gets all four" in §3 and applies to existing connections at release. A
+  connection that chose its own set keeps it.
+- **Undo is a category.** `undo` joins the choosable categories (§2) and is
+  not in the default. It no longer always asks: it asks when the effective
+  set has `undo`, `production` or `delete` (an undo may change a production
+  app and deletes what the agent created).
+- **Connect grant precedence.** The Connect grant (amendment 2026-11-27) is
+  the connection's own consent, so it ranks with a connection's own
+  categories: it applies while the connection chose none and outranks the
+  account default; the organization's floor still outranks it.
+- **Opt-in.** An account default (`GET`/`PUT /v1/account/agent-approvals`,
+  `gregale mcp approval get|set`) applies to every connection of the
+  account without its own choice. A connection's own set can now be changed
+  after it was minted (`PUT /v1/agent-connections/{id}/approvals`,
+  `gregale mcp connection approval get|set ID [LIST|--reset]`); `--approvals` on key
+  create stays. Only a person (session or non-agent key, with MFA) changes
+  either; an agent credential is refused.
+- **Not optional.** An organization's floor still applies on top of every
+  set, and over-budget requests (ADR-20261111114059) still ask: the budget
+  decides, not a category.
+- The classification tables and the default-deny rule (amendment
+  2026-11-29) are unchanged: they decide which category a request is in;
+  only whether that category asks changed.
+
+Storage: `account_agent_approval_defaults (account_id PK → accounts ON
+DELETE CASCADE, categories text[])`; the category CHECKs on
+`api_key_approval_categories` and `org_agent_policies` accept `undo`
+(expand-only: release N-1 never writes it).

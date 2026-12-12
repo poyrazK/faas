@@ -521,7 +521,8 @@ from when it finished: Free 1 day, Hobby 7 days, Pro 30 days, Scale 90 days.
 This covers async invokes, queue and inbox messages, delayed tasks, cron runs,
 event deliveries, async edge routes and inbound webhooks. Async invokes and
 delayed tasks can ask for a shorter window with `retention_seconds`
-(`--retention` in the CLI).
+(`--retention` in the CLI); it also counts from when the work finished, so
+time spent waiting or retrying does not use it up.
 
 A completed queue message keeps its payload for 24 hours after a worker acks
 it; after that its history entry shows `"payload": null`, and its id, timings,
@@ -557,12 +558,15 @@ worker holds under a lease still counts.
 ### Queue depth
 
 A send to an app whose pending messages are at its plan's limit fails with
-`403 plan_queue_depth`, carrying the limit and the observed count.
+`429 plan_queue_depth` and `Retry-After: 60`, carrying the limit and the
+observed count. The queue drains as workers settle messages, so retry the send
+later. (Before 2026-11-29 this answered `403`.)
 
 ### Queue backlog
 
 A send while the account's pending messages hold its plan's byte limit fails
-with `403 plan_queue_backlog_bytes`, carrying the limit and the observed bytes.
+with `429 plan_queue_backlog_bytes` and `Retry-After: 60`, carrying the limit
+and the observed bytes.
 The limit counts every app of the account, and pending async invocations and
 delayed tasks share it with queue messages. Two sends to different apps at the
 same moment may pass it by their own sizes.
@@ -582,6 +586,40 @@ flight. A function's `send()` is also held to the target app's plan request
 rate (`429 function_send_rate_limited`). Delayed tasks keep their own count
 limit and share the account's byte limit.
 
+### Async results
+
+An async invocation (async invoke, queue message, delayed task, cron run,
+event delivery, async route) keeps at most 1 MiB minus 4 KiB of its handler's
+response as its result. A larger response still completes the invocation with
+its status code, and its result reads
+`{"result_truncated": true, "result_bytes": N, "limit_bytes": L}`; the
+invocation is not run again. Store large outputs in object storage or a
+database and return a reference. A workflow step or operation result above
+1 MiB fails the step or operation with `invocation_result_too_large`, because
+later steps would read it.
+
+### Loops between functions
+
+Every async delivery carries `X-Gregale-Async-Hop`: how many async enqueues
+led to it. Work enqueued from outside a delivery (the CLI, a cron, a public
+async route) is hop 1. When a handler sends to a queue, publishes an event,
+calls `invoke/async` or `send()`s to a function, the new work is one hop past
+the delivery it is handling. A delivery past hop 16 is not run. It moves
+to the dead-letter queue with an error that starts `async_loop_detected`, so a
+function that `send()`s to itself, or that publishes the event it handles,
+stops after 16 turns instead of running and billing until a plan limit stops
+it.
+
+- The Node and Python SDKs forward the hop for you on the calls a handler
+  makes. Without the SDK, forward the header yourself:
+  `X-Gregale-Async-Hop: <the value your handler received>`. A call that does
+  not forward it starts again at hop 1, so the guard cannot see the loop.
+- Gregale drops the header from public requests, so a caller cannot set it.
+- Replaying an `async_loop_detected` message keeps its hop and dead-letters it
+  again. Fix the loop, then send the work afresh.
+- Workflows are not counted: a workflow's step invocations start at hop 1 and
+  workflows have their own step limits.
+
 ### Message expiry
 
 A message that waits longer than its plan allows moves to the dead-letter queue
@@ -594,7 +632,7 @@ wait again. A message a worker holds under a lease does not expire.
 
 A replayed queue message goes back into its app's queue, so it is subject to the
 queue depth and queue backlog limits a send is. Replaying one message into a full
-queue fails with the same `403 plan_queue_depth` or `403 plan_queue_backlog_bytes`
+queue fails with the same `429 plan_queue_depth` or `429 plan_queue_backlog_bytes`
 problem, and the message stays in the dead-letter queue. A replay-all skips such
 messages and replays the rest; when it could replay nothing else, it answers with
 the limit problem.
@@ -771,6 +809,25 @@ state transition, in the same transaction as the state change; updating an
 already-terminal rollout does not enqueue another event. Webhook delivery is
 at least once, so receivers must deduplicate by the stable delivery id.
 
+For CI or an agent waiting on the original production GET, subscribe an app
+webhook to `rollout.outcome.recorded`. Gregale queues `verified` or `failed`
+with the exact GET result after it is recorded. An `aborted` outcome is queued
+when the abort commits. The linked history can show the predecessor's
+restoration GET after it runs.
+
+```bash
+gregale webhook create --app checkout-api \
+  --target-url https://platform.example/rollouts \
+  --secret "$WEBHOOK_SECRET" --event rollout.outcome.recorded
+```
+
+The payload provides the promotion attempt, candidate and predecessor IDs,
+original GET path, and signed-in history link. For a verified or failed GET
+it includes the HTTP status, observed deployment, and observation time.
+Use `event_id` from the payload to deduplicate a logical outcome across
+receivers and delivery retries. The event records evidence for that attempt.
+Open history to check current production traffic and rollback availability.
+
 ## Delayed tasks
 
 Delayed tasks are durable one-shot invocations. The producer asks Gregale to
@@ -818,8 +875,8 @@ side effects must be idempotent. Use a stable `Idempotency-Key` (or the CLI's
 `--idempotency-key`) when retrying creation after an uncertain response; that
 prevents duplicate task rows during the API's 24-hour replay window.
 
-Paid plans support delayed tasks. The per-app pending limits are Hobby 5, Pro
-50, and Scale 1,000,000. A purpose-built API key can use
+Paid plans support delayed tasks. The per-app pending limits are Hobby 100, Pro
+1,000, and Scale 1,000,000. A purpose-built API key can use
 `delayed_tasks:write` to create/cancel and `delayed_tasks:read` to list/get;
 existing `deploy:write` and `apps:read` keys remain compatible.
 

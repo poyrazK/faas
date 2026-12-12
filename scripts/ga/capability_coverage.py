@@ -84,8 +84,9 @@ RULES = [
     (r"service-discovery|service-proxy|internal-proxy", "Internal services"),
     (r"retained-service-spans|spans-", "Tracing:"),
     (r"response-status-hooks", "Throttle suggestions"),
+    (r"^guest-response$", "Events: publish, schemas"),
     (r"^warmup$", "Warm pool"),
-    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|peer-entry-addrs|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|reload-(bin-dir|dry-run|poll-seconds|proc|wait-seconds)|repo-root|require-shared-artifacts|sample-interval|sign-pub|systemctl|token|trusted-ingress-cidrs)$", "INFRA"),
+    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|off-host-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|peer-entry-addrs|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|reload-(bin-dir|dry-run|poll-seconds|proc|wait-seconds)|repo-root|require-shared-artifacts|sample-interval|sign-pub|systemctl|token|trusted-ingress-cidrs)$", "INFRA"),
     (r"^(canonical-headers|control|dns-handoff|edge-health-outcome|handler|inflight|pgbackend|rule-label-set|stale-target|workload-retirement)$", "INFRA"),
     (r"^/v1/apps/\\$|^/v1\?api.key", "TEST"),
     (r"^app-layer-max", "Builds in builder"),
@@ -181,6 +182,8 @@ RULES = [
     (r"^credential-(scheduler|outbound|uploads|attach|dev-bridge|data-api)-(keys-file|writes|plain-lookup)$", "INFRA"),
     # vmmd's instance bridge switches (connection-survival ADR): data-path plumbing.
     (r"^(instance-)?bridge-(unprivileged|sessions|unit|drop-to-uid)$", "INFRA"),
+    # forwardd, the node forwarder of the same ADR (P2), and its wiring.
+    (r"^(forwardd|forwardd-routing|forward-group|forward-target-url)$", "INFRA"),
     (r"auth-rpc|rekey|standby-warmup|service-capacity-policy|service-recovery|worker-recovery|production-lifecycle-review|app-service-address-cursor|warm-hint|capdecl|renderer|role-templating|safetext|publicdest|cursor|^data$|dispatch|hostsize|authcode|cosign|daemonenv|daemonunit|cpstate|drills|grafana|pki|guestmemproto|resumetimingproto|loglevel|logsanitize|lruutil|jsonschemautil|httpjson|middleware|nodeclaim|nodejoin|nodereport|promql|redact|crashcrypt|crashcapturewire|markers-internal", "INFRA"),
     (r"^declarative-response-caching$", "Declarative response caching"),
     (r"crash-capture", "Crash snapshots"),
@@ -190,7 +193,7 @@ RULES = [
     # app_memory_pressure is app health's memory-pressure rollup (ADR-20261102124306).
     (r"apphealth|^app-memory-pressure$", "App health assessment"),
     (r"appstandards", "Org application standards"),
-    (r"authsettings", "Application Auth"),
+    (r"authsettings|^authdev$", "Application Auth"),
     (r"^authz$", "Orgs:"),
     (r"oauthmetadata|oauthpkce", "Gregale management MCP server"),
     (r"^browser$|whycopy", "`gregale` CLI"),
@@ -211,7 +214,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^agent|agents|^volbackup$", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -247,7 +250,7 @@ RULES = [
     (r"app-cost|cost-trend|costs-overview", "Per-app costs"),
     (r"wake-timeline|wakes$", "Wake timeline"),
     (r"app-health|/health$|health-reason|^health$", "App health assessment"),
-    (r"debugger|debug-telemetry|request-evidence|safe-replay|otel-spans|spans-writer", "Production debugger"),
+    (r"debugger|debug-telemetry|request-evidence|safe-replay|replay-comparisons|otel-spans|spans-writer", "Production debugger"),
     (r"debug|regression", "Debug:"),
     (r"change-timeline|/changes|^changes", "Change timeline"),
     (r"service-map|servicemap", "Service map"),
@@ -272,8 +275,8 @@ RULES = [
     (r"live-?quer|livequery|/live$|\{database\}/live", "Live queries"),
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
-    (r"redis|valkey|^resp$", "Managed Redis"),
-    (r"data-api|dataapi|postgres-pool|pgpool", "Data API"),
+    (r"redis|valkey|^resp$", "Redis-compatible caches (Valkey)"),
+    (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool", "Data API"),
     (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
     # --- async
@@ -364,7 +367,7 @@ RULES = [
     (r"release-gate|gate", "Release gates"),
     (r"preview", "Pull-request previews"),
     (r"alias", "Deployment aliases"),
-    (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts", "Progressive rollouts"),
+    (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts|^comparison(?:abort|advance)$", "Progressive rollouts"),
     (r"rollback", "Rollback to a named revision"),
     # --- deploy and build
     (r"queue-control|reorder|deploy-immediately|queued-deploy|cancel-ops|reorder-ops", "Deploy queue controls"),
@@ -382,8 +385,8 @@ RULES = [
     (r"deploy-token", "Per-app deploy tokens"),
     (r"source-ref", "Source-ref deploys"),
     (r"manifest|gregalemanifest|config$|deploy-override", "`gregale.yaml` deploy overrides"),
-    (r"framework|profile-catalog", "Framework profiles"),
-    (r"template", "Starter templates"),
+    (r"framework|profile-catalog|^stacks$", "Framework profiles"),
+    (r"template|one-click-starters", "Starter templates"),
     (r"decompos|^kubernetes$", "Repo decomposition"),
     (r"migration-(verif|cutover)|project-migration|service-migration|preflight|migrate-from", "Service migration"),
     (r"gitlab", "GitLab connect"),
@@ -397,13 +400,23 @@ RULES = [
 # Checked before everything else, for every source: names a broad rule or the
 # infra list would misfile.
 PRIORITY_RULES = [
+    # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
+    (r"^customer-360$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
     (r"^/v1/sales(?:/|$)|^/dashboard/sales$|^sales(?:-|$)", "Sales workspace and lead management"),
     (r"^docs-and-trust$", "Docs site and trust pages"),
+    # The AI budget alert guide is an alert rule guide, not a billing budget.
+    (r"^alerts-ai-budget$", "Alerts, notification channels"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # ADR-20261208115402: managed prompts and access tokens stay preview while
+    # the AI gateway is beta, so they have their own inventory row.
+    (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     (r"^security-headers$", "Edge rules (incl"),
+    # Edge rule task guides; without this, rate-limits reads as infra and
+    # rule-testing as tooling, and the others match no rule.
+    (r"^edge-(ip-rules|maintenance|request-validation|rate-limits|rule-testing)$", "Edge rules (incl"),
     (r"^signed-urls$", "Object storage"),
     # ADR-20261121230052: these object-storage sub-features stay preview while
     # the rest of object storage is GA, so they have their own inventory row.
@@ -416,6 +429,10 @@ PRIORITY_RULES = [
     # builds on it stay preview, so they have their own inventory row.
     (r"^realtime-(access|channels|occupancy|publishers|push|tickets|workers)$", "Realtime preview:"),
     (r"^durableentity$", "Durable entities"),
+    # Compose project and container task guides map to their overview's
+    # rows; without this they match unrelated keywords (keys, rollback, SDKs).
+    (r"^compose-", "Projects: multi-app apply"),
+    (r"^container-(deploy-image|runtime|healthchecks|boot-check|randomness|troubleshooting)$", "Container / OCI image deploys"),
     (r"^appmetrics$", "App, service and account metrics"),
     (r"^otlpmetrics$", "Custom metrics and OTLP"),
     (r"^apislogs$", "Logs, tail"),
@@ -428,6 +445,9 @@ PRIORITY_RULES = [
     (r"^api-discovery-enabled$", "OpenAPI:"),
     (r"^statefuldenylist$", "Stateless-contract checks"),
     (r"^observability$", "Log drains"),
+    # Billing task guides: the spend cap and the plan's egress allowance are
+    # plan usage, not the egress allowlist.
+    (r"^(spend-cap|egress-allowance)-reached$", "Plans, usage, invoices"),
 ]
 
 # Platform internals: not customer capabilities. Classified explicitly so nothing is ignored silently.

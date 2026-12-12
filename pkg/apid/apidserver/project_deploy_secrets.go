@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -109,6 +110,16 @@ func (s *server) applyProjectDeploySecrets(r *http.Request, acct state.Account, 
 				if hash, hashErr := secretbox.ValueFingerprint([]byte(secrets[key]), hmacKey); hashErr == nil && hash == existing.ValueHash {
 					continue
 				}
+			}
+			// A deploy secret never silently shadows a plain variable of the
+			// same key (ADR-20261128195037 §1.3).
+			plain, err := envvars.OtherKind(r.Context(), s.store, acct.ID, app.ID, scope, key, false)
+			if err != nil {
+				return api.ErrCapacity("could not read project configuration")
+			}
+			if plain {
+				return api.ErrEnvKeyKindConflict(key, false).
+					WithHint("Remove the plain variable with `gregale env unset --plain --app " + app.Slug + " --scope " + envvars.ScopeOrDefault(scope) + " " + key + "`, then deploy again.")
 			}
 			if !exists {
 				added++

@@ -535,6 +535,18 @@ func (d *Drain) tickExclusiveOperations(ctx context.Context) {
 	}
 }
 
+func deferOrFailExclusiveLookup(ctx context.Context, owners state.ExclusiveWorkStore, op state.ExclusiveOperation, err error, reason string) string {
+	if ctx.Err() != nil {
+		return "retry"
+	}
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrInvalidArgument) || errors.Is(err, state.ErrConflict) {
+		_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, reason)
+		return "failed"
+	}
+	_ = owners.DeferPendingExclusiveOperation(ctx, op.AccountID, op.ID, reason)
+	return "retry"
+}
+
 func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.ExclusiveWorkStore, op state.ExclusiveOperation) {
 	dispatchOutcome := "failed"
 	defer func() {
@@ -566,7 +578,7 @@ func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.Exc
 	}
 	app, err := d.store.AppByID(ctx, op.AppID)
 	if err != nil {
-		_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, "application is unavailable")
+		dispatchOutcome = deferOrFailExclusiveLookup(ctx, owners, op, err, "application is unavailable")
 		return
 	}
 	scope := state.DefaultEnvScope
@@ -582,7 +594,11 @@ func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.Exc
 			return
 		}
 		env, e := environments.ProjectEnvironmentByID(ctx, op.Policy.EnvironmentID)
-		if e != nil || env.AccountID != op.AccountID || env.ProjectID != app.ProjectID {
+		if e != nil {
+			dispatchOutcome = deferOrFailExclusiveLookup(ctx, owners, op, e, "environment is unavailable")
+			return
+		}
+		if env.AccountID != op.AccountID || env.ProjectID != app.ProjectID {
 			_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, "environment is unavailable")
 			return
 		}
@@ -603,7 +619,7 @@ func (d *Drain) dispatchExclusiveOperation(ctx context.Context, owners state.Exc
 	}
 	inv, version, err := state.ResolveInvocationVersion(ctx, d.store, inv)
 	if err != nil {
-		_ = owners.FailPendingExclusiveOperation(ctx, op.AccountID, op.ID, "accepted deployment version is unavailable")
+		dispatchOutcome = deferOrFailExclusiveLookup(ctx, owners, op, err, "accepted deployment version is unavailable")
 		return
 	}
 	coordinated, err := d.engine.EnsureWakeForDeployment(ctx, op.AppID, version.DeploymentID, scope, TriggerInvocation)
@@ -849,7 +865,7 @@ func (d *Drain) dispatchOne(ctx context.Context, inv state.Invocation) {
 	// ADR-20261023115741: a capability switched off for the account holds
 	// its work. The row is deferred without spending its delivery budget, so
 	// it resumes intact when the flag is on again.
-	if capability := invocationCapability(inv.Source); !d.engine.appCapabilityAllowed(ctx, app, capability) {
+	if capability := invocationCapability(inv); !d.engine.appCapabilityAllowed(ctx, app, capability) {
 		_ = d.store.FailInvocation(ctx, inv.ID, "capability "+capability+" is not released", capabilityDeferral, 0)
 		d.log.Debug("drain: capability off; deferred", "inv", inv.ID, "app_id", app.ID, "capability", capability)
 		return
@@ -996,6 +1012,9 @@ func (d *Drain) acquireLongDispatch(inv state.Invocation) (func(), bool) {
 // deliverClaimed wakes the app, delivers a claimed invocation and records
 // its outcome. timeout is how long the invocation may run (ADR-1180).
 func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeout time.Duration) {
+	if d.deadLetterAsyncLoop(ctx, inv) {
+		return
+	}
 	claimCtx, stopClaim := d.operationClaimContext(ctx, inv)
 	defer stopClaim()
 	if timeout > api.AsyncInvocationTimeoutFloor {
@@ -1230,10 +1249,17 @@ func (d *Drain) deliverClaimed(ctx context.Context, inv state.Invocation, timeou
 		return
 	}
 	// 6. Complete.
-	if err := completeDispatchedInvocation(ctx, d.store, inv, dispatched.Result, dispatched.ResolvedDeploymentID); err != nil {
+	err = completeWithRetry(ctx, func(ctx context.Context) error {
+		return completeDispatchedInvocation(ctx, d.store, inv, dispatched.Result, dispatched.ResolvedDeploymentID)
+	}, func(attempt int, err error) {
+		d.log.Warn("drain: complete retrying", "inv", logsanitize.Field(inv.ID), "attempt", attempt, "err", err)
+	})
+	if err != nil {
 		// pgstore.ErrNotFound would mean someone else completed
 		// first; drain does NOT have to retry — the row is in a
-		// terminal state and the meter join will see it.
+		// terminal state and the meter join will see it. Any other error
+		// outlived the retries: the row stays dispatching and the lease
+		// sweep delivers it again.
 		d.log.Warn("drain: complete", "inv", logsanitize.Field(inv.ID), "err", err)
 		return
 	}
@@ -1618,8 +1644,10 @@ func invocationRetryPolicy(inv state.Invocation, app *state.App) dispatch.RetryP
 // a budget held back, retries, manual runs) to reach the app, and a run
 // queued before a path change was delivered to the old path (crons audit
 // 2026-11-05). A read error other than not-found delivers the run as queued.
+// A replay of a cron run is held to the same cron (ADR-20261026201726
+// amendment 2026-12-10).
 func (d *Drain) cronRunTarget(ctx context.Context, inv state.Invocation) (path string, stopped bool) {
-	if inv.Source != state.InvocationCron {
+	if inv.Source != state.InvocationCron && !state.IsCronReplay(inv) {
 		return "", false
 	}
 	if inv.CronID == nil {

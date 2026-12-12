@@ -101,13 +101,35 @@ gregale app scale my-api --plan --env staging --size medium
 The preview reads current app settings and the account plan, then shows the
 changed values, relevant resource limits, plan-gated settings and known
 compatibility issues. `--environment` previews the desired settings of that
-environment. The command changes no settings. Remove `--plan` to apply the same
-flags immediately, or use `--out` to save a reusable plan and `--apply` with
+environment. The command changes no settings. Rerun with just the setting flags
+to apply immediately, or use `--out` to save a reusable plan and `--apply` with
 `--confirm` to apply the reviewed settings without retyping them. The saved plan
 records the app's scale-settings fingerprint or the environment's workload
 revision; applying it is refused if the settings changed since the preview.
 Gregale's API checks permissions and validates the request when applied, so a
 preview does not reserve capacity.
+
+When you raise the replica limit, the scale preview can estimate the extra
+connection demand on managed PostgreSQL databases in that environment.
+
+```bash
+gregale app scale checkout --env staging --plan --max-concurrency 10 --json
+```
+
+For a managed Data API pool, the preview uses cached reports when the serving
+replicas agree on the cap for the exact database binding. JSON includes the
+source, deployment, binding, and pool evidence expiry. When those reports
+are missing, expired, or conflicting, the pool cap remains `unknown`.
+
+`--postgres-pool-max` supplies an explicit assumption from 1 to 1000. Use the
+total connection cap per replica for each database. If the cap differs by database,
+use the [standalone capacity preview](postgres.md#preview-rollout-connection-capacity)
+for each one. The preview multiplies the replica increase by the pool cap. It
+compares that demand with the current database-wide budget and reports
+`within_budget`, `over_budget`, or `unknown`. The estimate of additional
+connections can be available while the database-wide budget is `unknown`.
+The check leaves sleeping databases idle and is advisory. Saved
+plans and their `--out --json` output omit the advisory findings.
 
 When the current or proposed settings keep instances warm, the preview estimates
 their 30-day GB-hour usage before and after the change. This covers only the
@@ -316,6 +338,10 @@ gregale app exec my-api -it -- bash -l
 echo 'select 1;' | gregale app exec my-api -i -- psql "$DATABASE_URL"
 ```
 
+For an app in a project, the command runs on the deployment serving
+production. Add `--environment staging` (or `--env staging`) to run it where
+another environment serves instead.
+
 The VM is never routed, parked or snapshotted and is destroyed when the
 process exits, so the shell cannot affect serving traffic. `-i` streams
 stdin; `-t` allocates a terminal with your window size and follows resizes.
@@ -368,9 +394,11 @@ gregale app exec my-api --count 4 --detach -- bin/backfill --shard {index}/{coun
 The CLI waits for all of them, prints each task's output under an `[index]`
 header, and exits 0 only when every task succeeded, otherwise with the first
 failing task's exit code. Ctrl-C cancels the unfinished ones. Each task counts
-toward the account's limit on tasks queued or running at once; when a
-submission hits it, the CLI stops, lists the tasks it already started and
-exits non-zero, so choose a `--count` that fits your plan.
+toward the account's task limits (see the end of [Task history](#task-history)):
+tasks past the number that may run at once wait queued and start as earlier
+ones finish. If a submission also finds the queue full, the CLI stops, lists
+the tasks it already started and exits non-zero, so choose a `--count` that
+fits your plan.
 
 ### Task history
 
@@ -407,10 +435,19 @@ after 7 days on Free, 30 on Hobby, 90 on Pro and 180 on Scale. Release
 commands and `bindings verify` results are kept, since a deployment's
 history refers to them.
 
-Each task runs in its own VM of the app's size, so an account can have only
-so many queued or running at once: 2 on Free, 4 on Hobby, 10 on Pro and 25 on
-Scale, counted across all its apps. `app exec`, interactive sessions,
-`app cp` and `app port-forward` count; release commands, command crons and
-`bindings verify` probes do not. A task over the cap is refused with
-`429 plan_limit_app_tasks`, which names the limit and how many are active;
-wait for one to finish or cancel one with `gregale app tasks cancel`.
+Each task runs in its own VM of the app's size, so an account can run only
+so many at once: 2 on Free, 4 on Hobby, 10 on Pro and 25 on Scale, counted
+across all its apps. `app exec`, interactive sessions, `app cp` and
+`app port-forward` count; release commands, command crons and
+`bindings verify` probes do not.
+
+Past that number, a batch `app exec` (without `-i`/`-t`) waits with status
+`queued` and starts by itself when one of the account's running tasks
+finishes, oldest first. A queued task holds no VM and is not billed until it
+starts. Up to 10 more can wait on Free, 25 on Hobby, 100 on Pro and 250 on
+Scale. Interactive sessions, `app cp` and `app port-forward` never wait:
+someone is attached to them, so at the limit they are refused instead.
+
+A task over its limit is refused with `429 plan_limit_app_tasks`, which names
+the limit and how many tasks are running or queued; wait for one to finish or
+cancel one with `gregale app tasks cancel`.

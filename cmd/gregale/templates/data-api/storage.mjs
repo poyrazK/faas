@@ -6,6 +6,8 @@ import pg from 'pg'
 import { limits, UnsafeConfiguration } from './config.mjs'
 import { addResponseBytes } from './usage.mjs'
 import { handleUploadSession, uploadSessionRoute } from './storage-sessions.mjs'
+import { compatStorageRoute, decodeName, handleCompat, supabaseError } from './storage-compat.mjs'
+export { isSignedObjectRequest, serveSignedObject } from './storage-compat.mjs'
 export { storageActor } from './storage-sessions.mjs'
 
 // File storage (ADR-20261021101510). Rows in <schema>.storage_objects record
@@ -54,21 +56,24 @@ function validateName(name) {
 
 const actions = { object: { PUT: 'upload', GET: 'download', HEAD: 'head', DELETE: 'remove' }, sign: { POST: 'sign' } }
 
-// storageRoute parses /storage/v1/(object|sign)/BUCKET/NAME. Names are
+// storageRoute parses /storage/v1/(object|sign)/BUCKET/NAME, and the
+// storage-js routes storage-compat.mjs serves (ADR-20261208120000). Names are
 // percent-encoded path segments: 1–1024 bytes, no control characters,
-// backslashes, or empty, "." or ".." segments.
+// backslashes, or empty, "." or ".." segments. A query string is ignored, as
+// storage-js adds cache nonces.
 export function storageRoute(req, storage) {
   if (req.url.startsWith('/storage/v1/upload/')) return uploadSessionRoute(req, storage)
-  const match = /^\/storage\/v1\/(object|sign)\/([^/?#]+)\/([^?#]+)$/.exec(req.url)
+  const path = req.url.split('?')[0]
+  const compat = compatStorageRoute(req, path, storage)
+  if (compat) return compat
+  const match = /^\/storage\/v1\/(object|sign)\/([^/#]+)\/([^#]+)$/.exec(path)
   if (!match) return { status: 404, code: 'not_found' }
   const action = actions[match[1]][req.method]
   if (!action) return { status: 405, code: 'method_not_allowed' }
   const bucket = match[2]
   if (!storage.buckets.has(bucket)) return { status: 404, code: 'storage_bucket_not_found' }
-  let segments
-  try { segments = match[3].split('/').map(decodeURIComponent) } catch { return { status: 400, code: 'storage_invalid_name' } }
-  const name = segments.join('/')
-  if (Buffer.byteLength(name) > 1024 || segments.some(s => s === '' || s === '.' || s === '..' || s.includes('/')) || /[\x00-\x1f\x7f\\]/.test(name)) return { status: 400, code: 'storage_invalid_name' }
+  const name = decodeName(match[3].split('/'))
+  if (name === null) return { status: 400, code: 'storage_invalid_name' }
   return { action, bucket, name, write: action === 'upload' || action === 'remove' }
 }
 
@@ -106,8 +111,9 @@ export function objectURL(binding, key) {
 }
 
 // presign returns a SigV4 query-signed URL for method on url, valid for
-// expires seconds and signing only the host header.
-export function presign({ method, url, region, accessKeyId, secretAccessKey, expires, now = new Date() }) {
+// expires seconds and signing only the host header. extra adds signed query
+// parameters, such as response-content-disposition.
+export function presign({ method, url, region, accessKeyId, secretAccessKey, expires, extra = {}, now = new Date() }) {
   const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
   const date = amzDate.slice(0, 8)
   const scope = `${date}/${region}/s3/aws4_request`
@@ -117,6 +123,7 @@ export function presign({ method, url, region, accessKeyId, secretAccessKey, exp
     'X-Amz-Date': amzDate,
     'X-Amz-Expires': String(expires),
     'X-Amz-SignedHeaders': 'host',
+    ...extra,
   }
   const query = Object.keys(params).sort().map(k => `${rfc3986(k)}=${rfc3986(params[k])}`).join('&')
   const canonical = [method, url.pathname, query, `host:${url.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
@@ -215,9 +222,23 @@ async function registerObject(ctx, key, signal) {
 const rowFilter = route => `bucket=eq.${encodeURIComponent(route.bucket)}&name=eq.${encodeURIComponent(route.name)}`
 const columns = 'select=bucket,name,owner,size,content_type,created_at,updated_at,object_key'
 
+// conflictRefusal answers a refused insert-only upload. Its unique key
+// conflicts before RLS decides visibility, so "already exists" goes only to
+// a caller who may read that row; anyone else gets the RLS refusal and
+// cannot probe for other users' names.
+async function conflictRefusal(ctx, result, signal) {
+  if (result.status === 409 && ctx.route.insertOnly) {
+    const visible = await rows(ctx, { method: 'GET', query: `${rowFilter(ctx.route)}&select=name`, token: await ctx.token(false), signal })
+    if (visible.status !== 200 || !Array.isArray(visible.json) || visible.json.length === 0) return ctx.problem(ctx.res, 403, 'storage_forbidden')
+  }
+  return refused(ctx, result)
+}
+
 // refused answers a PostgREST refusal: RLS and the guard answer 401/403.
 function refused(ctx, result) {
   if (result.status === 401 || result.status === 403) return ctx.problem(ctx.res, 403, 'storage_forbidden')
+  // An insert-only upload (storage-js without upsert) meets an existing name.
+  if (result.status === 409 && ctx.route.insertOnly) return ctx.problem(ctx.res, 409, 'storage_exists')
   if (result.status >= 400 && result.status < 500) return ctx.problem(ctx.res, 400, 'storage_rejected')
   return ctx.problem(ctx.res, 503, 'data_api_unavailable')
 }
@@ -293,54 +314,70 @@ function sendJSON(res, status, body) {
   res.end(output)
 }
 
+// requestSource streams the request body itself as the file.
+function requestSource(req) {
+  let sent = 0
+  // Counting starts with the transfer: a data listener makes the body flow.
+  const start = () => req.on('data', chunk => { sent += chunk.length })
+  const size = Number(req.headers['content-length'])
+  return { body: req, size, start, contentType: storageContentType(req.headers['content-type']), complete: () => sent === size }
+}
+
+// upload stores ctx.source (a storage-js multipart file) or the request body.
+// An insert-only route (storage-js without upsert) refuses an existing name.
 async function upload(ctx) {
   const { req, res, route, config } = ctx
-  const size = Number(req.headers['content-length'])
-  const contentType = storageContentType(req.headers['content-type'])
+  const source = ctx.source ?? requestSource(req)
+  const { size, contentType } = source
   if (!contentType) return ctx.problem(res, 400, 'storage_invalid_content_type')
   const key = newObjectKey()
   const row = { bucket: route.bucket, name: route.name, size, content_type: contentType, object_key: key }
-  const upsert = { method: 'POST', query: `on_conflict=bucket,name&${columns}`, body: row }
-  const dry = await rows(ctx, { ...upsert, prefer: 'resolution=merge-duplicates,return=representation,tx=rollback', token: await ctx.token(true), signal: ctx.deadline.signal })
+  const upsert = route.insertOnly ? { method: 'POST', query: columns, body: row } : { method: 'POST', query: `on_conflict=bucket,name&${columns}`, body: row }
+  const resolution = route.insertOnly ? '' : 'resolution=merge-duplicates,'
+  const dry = await rows(ctx, { ...upsert, prefer: `${resolution}return=representation,tx=rollback`, token: await ctx.token(true), signal: ctx.deadline.signal })
   if (!ctx.deadline.check()) return
-  if (dry.status < 200 || dry.status > 299) return refused(ctx, dry)
+  if (dry.status < 200 || dry.status > 299) return conflictRefusal(ctx, dry, ctx.deadline.signal)
   // The version this upload replaces, when the caller may see it; its bytes
   // go once the new row commits. One the caller cannot see stays unreferenced.
-  const current = await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal: ctx.deadline.signal })
+  const current = route.insertOnly ? null : await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal: ctx.deadline.signal })
   if (!ctx.deadline.check()) return
-  const previous = current.status === 200 && Array.isArray(current.json) && current.json.length === 1 ? storedKey(current.json[0]) : null
+  const previous = current?.status === 200 && Array.isArray(current.json) && current.json.length === 1 ? storedKey(current.json[0]) : null
   const binding = config.storage.buckets.get(route.bucket)
   return transfer(ctx, async signal => {
     if (!await registerObject(ctx,key,signal)) return ctx.problem(res,503,'storage_maintenance_unavailable')
-    let sent = 0
-    req.on('data', chunk => { sent += chunk.length })
+    source.start?.()
     let stored
     try {
-      stored = await objectRequest(binding, 'PUT', key, { headers: { 'content-length': size, 'content-type': contentType }, signal, body: req })
+      stored = await objectRequest(binding, 'PUT', key, { headers: { 'content-length': size, 'content-type': contentType }, signal, body: source.body })
     } catch { await discard(binding, key); return ctx.problem(res, 502, 'storage_backend_unavailable') }
     await drain(stored)
-    if (stored.statusCode < 200 || stored.statusCode > 299 || sent !== size) { await discard(binding, key); return ctx.problem(res, 502, 'storage_backend_unavailable') }
+    if (stored.statusCode < 200 || stored.statusCode > 299 || !source.complete()) {
+      await discard(binding, key)
+      return ctx.source && !source.complete() ? ctx.problem(res, 400, 'storage_invalid_multipart') : ctx.problem(res, 502, 'storage_backend_unavailable')
+    }
     // An upload that committed while these bytes streamed replaced the version
     // read above; read it again just before committing, so its bytes go too
     // and are not left unreferenced (amendment 2). Only the moment between
     // this read and the commit remains a race.
-    const latest = await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal })
-    const replaced = latest.status === 200 && Array.isArray(latest.json) && latest.json.length === 1 ? storedKey(latest.json[0]) : null
-    let committed = await rows(ctx, { ...upsert, prefer: 'resolution=merge-duplicates,return=representation', token: await ctx.token(true), signal })
+    const latest = route.insertOnly ? null : await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal })
+    const replaced = latest?.status === 200 && Array.isArray(latest.json) && latest.json.length === 1 ? storedKey(latest.json[0]) : null
+    let committed = await rows(ctx, { ...upsert, prefer: `${resolution}return=representation`, token: await ctx.token(true), signal })
     if (committed.status < 200 || committed.status > 299 || !Array.isArray(committed.json) || committed.json.length !== 1) {
       // A connection failure can happen after COMMIT. Only a definitive SQL
       // refusal proves these bytes are unreferenced. Even an empty read-back
       // is inconclusive (RLS or a concurrent replacement may hide the row).
       if (committed.status >= 400 && committed.status < 500) {
         await discard(binding, key)
-        return refused(ctx, committed)
+        return conflictRefusal(ctx, committed, signal)
       }
       const recovered = await rows(ctx, { method: 'GET', query: `${rowFilter(route)}&${columns}`, token: await ctx.token(false), signal: AbortSignal.timeout(limits.queryMs) })
       if (recovered.status !== 200 || !Array.isArray(recovered.json) || recovered.json.length !== 1 || recovered.json[0].object_key !== key) return ctx.problem(res, 503, 'storage_commit_unknown')
       committed = recovered
     }
     for (const old of new Set([previous, replaced])) if (old !== null && old !== key) await discard(binding, old)
-    sendJSON(res, 200, publicRow(committed.json[0]))
+    // Id and Key are what storage-js reads from an upload's answer.
+    const saved = publicRow(committed.json[0])
+    sendJSON(res, 200, { ...saved, Id: saved.version, Key: `${saved.bucket}/${saved.name}` })
   })
 }
 
@@ -388,13 +425,88 @@ async function download(ctx) {
   })
 }
 
+// readSignOptions reads a sign request's optional JSON body,
+// {"expires_in": seconds, "download": true | "file name"} (amendment 4). It
+// answers the problem itself and returns null when the body is invalid.
+async function readSignOptions(ctx) {
+  const { req, res } = ctx
+  const chunks = []
+  let bytes = 0
+  try {
+    for await (const chunk of req) {
+      bytes += chunk.length
+      if (bytes > limits.storageSignBodyBytes) { ctx.problem(res, 413, 'request_too_large', { limit: limits.storageSignBodyBytes, observed: bytes, docs: signDocs }); return null }
+      chunks.push(chunk)
+    }
+  } catch {
+    // A body that broke off mid-stream still gets an answer while the
+    // response can carry one, so the request never waits for its deadline.
+    if (!res.headersSent && !res.destroyed) ctx.problem(res, 400, 'storage_invalid_sign_options')
+    return null
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  if (!text) return { expires: limits.storageSignSeconds, download: false }
+  let body
+  try { body = JSON.parse(text) } catch { body = null }
+  if (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => k !== 'expires_in' && k !== 'download')) {
+    ctx.problem(res, 400, 'storage_invalid_sign_options')
+    return null
+  }
+  const expires = body.expires_in ?? limits.storageSignSeconds
+  if (!Number.isSafeInteger(expires) || expires < 1 || expires > limits.storageSignMaxSeconds) {
+    ctx.problem(res, 400, 'storage_invalid_expiry', { limit: limits.storageSignMaxSeconds, observed: body.expires_in, docs: signDocs })
+    return null
+  }
+  const download = body.download ?? false
+  if (download !== false && download !== true && !downloadName(download)) {
+    const observed = typeof download === 'string' ? Buffer.byteLength(download) : null
+    ctx.problem(res, 400, 'storage_invalid_download_name', { limit: limits.storageDownloadNameBytes, observed, docs: signDocs })
+    return null
+  }
+  return { expires, download }
+}
+
+const signDocs = 'https://gregale.dev/docs/data-api-reference#file-storage'
+
+// downloadName accepts a name a browser may save a file as: 1–255 bytes, no
+// control characters, quotes, slashes or backslashes.
+function downloadName(name) {
+  return typeof name === 'string' && name !== '' && name !== '.' && name !== '..' && Buffer.byteLength(name) <= limits.storageDownloadNameBytes && !/[\x00-\x1f\x7f"/\\]/.test(name)
+}
+
+// savedName turns a stored name's last segment into a name downloadName
+// accepts: stored names may hold quotes and reach 1024 bytes. Characters a
+// download name refuses become "_", and the name is cut, by whole
+// characters, to the byte limit.
+export function savedName(name) {
+  let saved = ''
+  for (const char of name.split('/').pop().replace(/[\x00-\x1f\x7f"\\]/g, '_')) {
+    if (Buffer.byteLength(saved + char) > limits.storageDownloadNameBytes) break
+    saved += char
+  }
+  return downloadName(saved) ? saved : 'download'
+}
+
+// contentDisposition makes an attachment header with an ASCII fallback name
+// and the exact UTF-8 name (RFC 6266). The fallback never carries a quote or
+// backslash, which would end or escape the quoted string.
+export function contentDisposition(name) {
+  const fallback = name.replace(/[^\x20-\x7e]|[%;"\\]/g, '_')
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${rfc3986(name)}`
+}
+
 async function sign(ctx) {
+  const options = await readSignOptions(ctx)
+  if (!options) return
   const row = await readRow(ctx)
   if (!row) return
   const binding = ctx.config.storage.buckets.get(ctx.route.bucket)
   const now = new Date()
-  const url = presign({ method: 'GET', url: objectURL(binding, storedKey(row)), region: binding.region, accessKeyId: binding.accessKeyId, secretAccessKey: binding.secretAccessKey, expires: limits.storageSignSeconds, now })
-  sendJSON(ctx.res, 200, { url, expires_at: new Date(now.getTime() + limits.storageSignSeconds * 1000).toISOString() })
+  // download: true saves the file under the last segment of its name.
+  const saveAs = options.download === true ? savedName(ctx.route.name) : options.download
+  const extra = saveAs ? { 'response-content-disposition': contentDisposition(saveAs) } : {}
+  const url = presign({ method: 'GET', url: objectURL(binding, storedKey(row)), region: binding.region, accessKeyId: binding.accessKeyId, secretAccessKey: binding.secretAccessKey, expires: options.expires, extra, now })
+  sendJSON(ctx.res, 200, { url, expires_at: new Date(now.getTime() + options.expires * 1000).toISOString() })
 }
 
 async function remove(ctx) {
@@ -427,6 +539,11 @@ async function remove(ctx) {
 // transfer counter.
 export function handleStorage(ctx) {
   if (ctx.route.action.startsWith('session')) return handleUploadSession(ctx, { rows, transfer, objectRequest, registerObject, discard, drain, sendJSON, publicRow, newObjectKey, validateName, storageContentType })
+  if (ctx.route.compat) return handleCompat(ctx, { rows, refused, transfer, discard, readRow, sendJSON, presign, objectURL, storedKey, storageContentType, upload, download })
+  // Gregale's routes keep their codes and add the fields storage-js reads,
+  // since storage-js downloads and replaces files through them too.
+  const problem = ctx.problem
+  ctx = { ...ctx, problem: (res, status, code, extra = {}) => { const { code: _, ...fields } = supabaseError(status, code); return problem(res, status, code, { ...fields, ...extra }) } }
   switch (ctx.route.action) {
     case 'upload': return upload(ctx)
     case 'download':

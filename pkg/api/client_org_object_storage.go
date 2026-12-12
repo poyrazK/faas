@@ -17,6 +17,13 @@ func (c *Client) GetOrgObjectStorageUsage(ctx context.Context, organization stri
 	return out, err
 }
 
+func (c *Client) GetOrgObjectBucketUploadCapacity(ctx context.Context, organization, slug, bucket string) (ObjectBucketUploadCapacity, error) {
+	var out ObjectBucketUploadCapacity
+	path := orgObjectBucketsPath(organization, slug) + "/" + url.PathEscape(bucket) + "/upload-capacity"
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
 func (c *Client) ListOrgObjectBuckets(ctx context.Context, organization, slug string) (ObjectBucketList, error) {
 	var out ObjectBucketList
 	err := c.do(ctx, http.MethodGet, orgObjectBucketsPath(organization, slug), nil, &out)
@@ -74,6 +81,15 @@ func (c *Client) DeleteOrgObjectStorageComputeBinding(ctx context.Context, organ
 func (c *Client) RotateOrgObjectStorageComputeBinding(ctx context.Context, organization, slug, bucket, binding string) (ObjectStorageComputeBinding, error) {
 	var out ObjectStorageComputeBinding
 	path := orgObjectBucketsPath(organization, slug) + "/" + url.PathEscape(bucket) + "/compute-bindings/" + url.PathEscape(binding) + "/rotate"
+	err := c.do(ctx, http.MethodPost, path, struct{}{}, &out)
+	return out, err
+}
+
+// ConvertOrgObjectStorageComputeBindingToKeyless switches an organization
+// app's binding from a stored key to workload-identity credentials.
+func (c *Client) ConvertOrgObjectStorageComputeBindingToKeyless(ctx context.Context, organization, slug, bucket, binding string) (ObjectStorageComputeBinding, error) {
+	var out ObjectStorageComputeBinding
+	path := orgObjectBucketsPath(organization, slug) + "/" + url.PathEscape(bucket) + "/compute-bindings/" + url.PathEscape(binding) + "/keyless"
 	err := c.do(ctx, http.MethodPost, path, struct{}{}, &out)
 	return out, err
 }

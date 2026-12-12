@@ -18,6 +18,8 @@ type (
 	ObjectBucket                         = api.ObjectBucket
 	ObjectBucketList                     = api.ObjectBucketList
 	ObjectSignRequest                    = api.ObjectSignRequest
+	ObjectDownloadResumeRange            = api.ObjectDownloadResumeRange
+	ObjectDownloadPartResumeRange        = api.ObjectDownloadPartResumeRange
 	ObjectSignedRequest                  = api.ObjectSignedRequest
 	ObjectEncryption                     = api.ObjectEncryption
 	ObjectMultipartUpload                = api.ObjectMultipartUpload
@@ -25,6 +27,8 @@ type (
 	CreateObjectMultipartUploadRequest   = api.CreateObjectMultipartUploadRequest
 	ObjectMultipartPartSignRequest       = api.ObjectMultipartPartSignRequest
 	ObjectMultipartCompletedPart         = api.ObjectMultipartCompletedPart
+	ObjectMultipartDownloadChecksum      = api.ObjectMultipartDownloadChecksum
+	ObjectMultipartDownloadPart          = api.ObjectMultipartDownloadPart
 	ObjectMultipartPart                  = api.ObjectMultipartPart
 	ObjectMultipartPartList              = api.ObjectMultipartPartList
 	CompleteObjectMultipartUploadRequest = api.CompleteObjectMultipartUploadRequest

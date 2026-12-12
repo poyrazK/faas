@@ -32,6 +32,25 @@ func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID strin
 	return i, err
 }
 
+const addSandboxBrowserChallengeChannel = `-- name: AddSandboxBrowserChallengeChannel :exec
+INSERT INTO sandbox_browser_challenge_channels (account_id, channel_id)
+SELECT $1::text::uuid, nc.id FROM notification_channels nc
+ WHERE nc.id=$2::text::uuid AND nc.account_id=$1::text::uuid
+ON CONFLICT DO NOTHING
+`
+
+type AddSandboxBrowserChallengeChannelParams struct {
+	AccountID string
+	ChannelID string
+}
+
+// apid binds a channel of the account's own; the foreign key refuses a
+// deleted one.
+func (q *Queries) AddSandboxBrowserChallengeChannel(ctx context.Context, db DBTX, arg AddSandboxBrowserChallengeChannelParams) error {
+	_, err := db.Exec(ctx, addSandboxBrowserChallengeChannel, arg.AccountID, arg.ChannelID)
+	return err
+}
+
 const agentCallbackClock = `-- name: AgentCallbackClock :one
 SELECT clock_timestamp()::timestamptz AS now
 `
@@ -156,6 +175,28 @@ func (q *Queries) AgentVersionPrivatePeak(ctx context.Context, db DBTX, arg Agen
 	return i, err
 }
 
+const attachSandboxCheckpointVolumes = `-- name: AttachSandboxCheckpointVolumes :execrows
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT $1::text::uuid, c.volume_id, c.account_id, 'ro', c.version_id, c.mount_path, c.position
+ FROM sandbox_checkpoint_volumes c JOIN sandbox_named_volumes v ON v.id=c.volume_id AND v.deleted_at IS NULL
+ WHERE c.checkpoint_id=$2::text::uuid
+`
+
+type AttachSandboxCheckpointVolumesParams struct {
+	SessionID    string
+	CheckpointID string
+}
+
+// A session started from a checkpoint attaches its versions, of volumes
+// still live.
+func (q *Queries) AttachSandboxCheckpointVolumes(ctx context.Context, db DBTX, arg AttachSandboxCheckpointVolumesParams) (int64, error) {
+	result, err := db.Exec(ctx, attachSandboxCheckpointVolumes, arg.SessionID, arg.CheckpointID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const beginSandboxSessionPause = `-- name: BeginSandboxSessionPause :execrows
 UPDATE sandbox_sessions SET state='pausing', resume_requested_at=NULL, updated_at=now()
  WHERE id=$1::text::uuid AND lease_token=$2::text
@@ -246,6 +287,40 @@ func (q *Queries) CancelQueuedAgentRun(ctx context.Context, db DBTX, arg CancelQ
 	return result.RowsAffected(), nil
 }
 
+const cancelSandboxJob = `-- name: CancelSandboxJob :one
+UPDATE sandbox_jobs
+SET cancel_requested = true, next_at = now(), updated_at = now()
+WHERE account_id = $1::text::uuid AND id = $2::text::uuid AND state NOT IN ('closing', 'succeeded', 'failed', 'cancelled')
+RETURNING id, account_id, sandbox_id, idempotency_key, request, progress, state, cancel_requested, lease_token, lease_until, next_at, created_at, updated_at, expires_at
+`
+
+type CancelSandboxJobParams struct {
+	AccountID string
+	ID        string
+}
+
+func (q *Queries) CancelSandboxJob(ctx context.Context, db DBTX, arg CancelSandboxJobParams) (SandboxJob, error) {
+	row := db.QueryRow(ctx, cancelSandboxJob, arg.AccountID, arg.ID)
+	var i SandboxJob
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.SandboxID,
+		&i.IdempotencyKey,
+		&i.Request,
+		&i.Progress,
+		&i.State,
+		&i.CancelRequested,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.NextAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const cancelSandboxSessionPause = `-- name: CancelSandboxSessionPause :execrows
 UPDATE sandbox_sessions SET state=CASE WHEN $1::boolean THEN 'frozen' ELSE 'ready' END,
   resume_requested_at=NULL, updated_at=now()
@@ -266,6 +341,70 @@ func (q *Queries) CancelSandboxSessionPause(ctx context.Context, db DBTX, arg Ca
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const chargeSandboxSessionBudgets = `-- name: ChargeSandboxSessionBudgets :many
+WITH totals AS (
+  SELECT sb.id AS sandbox_id, sb.created_by_key_id AS key_id, k.account_id,
+    (u.billable_mb_ms * $1::bigint / 3686400000)::bigint AS total,
+    (u.billable_mb_ms * $1::bigint / 3686400000)::bigint - coalesce(c.charged_millicents, 0) AS delta
+  FROM sandbox_session_usage u
+  JOIN sandbox_sessions sb ON sb.id=u.sandbox_id
+  JOIN api_keys k ON k.id=sb.created_by_key_id
+  LEFT JOIN sandbox_session_budget_charges c ON c.sandbox_id=sb.id
+  WHERE sb.created_by_key_id IS NOT NULL
+  AND ($2::text = ANY(k.scopes) OR k.label=$3::text)
+  AND (sb.closed_at IS NULL OR sb.closed_at > now() - interval '1 day')
+), charged AS (
+  INSERT INTO sandbox_session_budget_charges (sandbox_id, key_id, charged_millicents, updated_at)
+  SELECT sandbox_id, key_id, total, now() FROM totals WHERE delta > 0
+  ON CONFLICT (sandbox_id) DO UPDATE SET charged_millicents=EXCLUDED.charged_millicents, updated_at=now()
+  RETURNING sandbox_id
+), spend AS (
+  INSERT INTO agent_sandbox_spend (key_id, month, spent_millicents, updated_at)
+  SELECT key_id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, sum(delta)::bigint, now()
+  FROM totals WHERE delta > 0 GROUP BY key_id
+  ON CONFLICT (key_id, month) DO UPDATE
+  SET spent_millicents=agent_sandbox_spend.spent_millicents + EXCLUDED.spent_millicents, updated_at=now()
+  RETURNING key_id
+)
+SELECT DISTINCT t.key_id::text AS key_id, t.account_id::text AS account_id FROM totals t WHERE t.delta > 0
+`
+
+type ChargeSandboxSessionBudgetsParams struct {
+	RateMillicents int64
+	AgentScope     string
+	LoginLabel     string
+}
+
+type ChargeSandboxSessionBudgetsRow struct {
+	KeyID     string
+	AccountID string
+}
+
+// ADR-20261209153953 §3: adds each agent-key session's measured use not yet
+// charged to its key's spend for the current UTC month, and returns the keys
+// charged. Use is priced at rate_millicents per GB-hour of billable private
+// memory (3686400000 MB-ms per GB-hour). Sessions closed more than a day ago
+// were charged before.
+func (q *Queries) ChargeSandboxSessionBudgets(ctx context.Context, db DBTX, arg ChargeSandboxSessionBudgetsParams) ([]ChargeSandboxSessionBudgetsRow, error) {
+	rows, err := db.Query(ctx, chargeSandboxSessionBudgets, arg.RateMillicents, arg.AgentScope, arg.LoginLabel)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChargeSandboxSessionBudgetsRow{}
+	for rows.Next() {
+		var i ChargeSandboxSessionBudgetsRow
+		if err := rows.Scan(&i.KeyID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const claimAgentDeliveries = `-- name: ClaimAgentDeliveries :many
@@ -348,17 +487,18 @@ const claimDetachedSandboxSession = `-- name: ClaimDetachedSandboxSession :one
 UPDATE sandbox_sessions SET lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), updated_at=now()
  WHERE id=(SELECT d.id FROM sandbox_sessions d
-   WHERE d.kind='persistent' AND d.state IN ('ready','frozen') AND d.node_id IS NOT NULL AND d.instance_id IS NOT NULL
-     AND d.lease_expires_at < now() AND d.lease_expires_at > now()-make_interval(secs=>$4::double precision)
+   WHERE (d.kind='persistent' OR $4::boolean AND coalesce(d.task_kind, '')='') AND d.state IN ('ready','frozen') AND d.node_id IS NOT NULL AND d.instance_id IS NOT NULL
+     AND d.lease_expires_at < now() AND d.lease_expires_at > now()-make_interval(secs=>$5::double precision)
    ORDER BY d.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING id::text AS id, state, coalesce(node_id, '')::text AS node_id, coalesce(instance_id, '')::text AS instance_id
 `
 
 type ClaimDetachedSandboxSessionParams struct {
-	LeaseToken   string
-	LeaseOwner   string
-	TtlSeconds   float64
-	GraceSeconds float64
+	LeaseToken      string
+	LeaseOwner      string
+	TtlSeconds      float64
+	EphemeralDetach bool
+	GraceSeconds    float64
 }
 
 type ClaimDetachedSandboxSessionRow struct {
@@ -369,12 +509,14 @@ type ClaimDetachedSandboxSessionRow struct {
 }
 
 // A running persistent session whose replica stopped renewing, within the
-// reattach grace: a replica takes it over and reattaches to its VM.
+// reattach grace: a replica takes it over and reattaches to its VM. With
+// ephemeral_detach, an ephemeral one without a task too.
 func (q *Queries) ClaimDetachedSandboxSession(ctx context.Context, db DBTX, arg ClaimDetachedSandboxSessionParams) (ClaimDetachedSandboxSessionRow, error) {
 	row := db.QueryRow(ctx, claimDetachedSandboxSession,
 		arg.LeaseToken,
 		arg.LeaseOwner,
 		arg.TtlSeconds,
+		arg.EphemeralDetach,
 		arg.GraceSeconds,
 	)
 	var i ClaimDetachedSandboxSessionRow
@@ -385,6 +527,183 @@ func (q *Queries) ClaimDetachedSandboxSession(ctx context.Context, db DBTX, arg 
 		&i.InstanceID,
 	)
 	return i, err
+}
+
+const claimSandboxBrowserChallenges = `-- name: ClaimSandboxBrowserChallenges :many
+UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs => $1::integer)
+ WHERE c.id IN (SELECT d.id FROM sandbox_browser_challenges d
+                 WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
+                 ORDER BY d.available_at LIMIT $2::integer FOR UPDATE SKIP LOCKED)
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered, c.kind, COALESCE(c.reason, '')::text AS reason
+`
+
+type ClaimSandboxBrowserChallengesParams struct {
+	LeaseSec int32
+	MaxRows  int32
+}
+
+type ClaimSandboxBrowserChallengesRow struct {
+	ID                string
+	AccountID         string
+	SandboxID         string
+	Provider          string
+	PageOrigin        string
+	Attempts          int32
+	CreatedAt         pgtype.Timestamptz
+	ChannelsNotified  bool
+	ChannelsDelivered bool
+	Kind              string
+	Reason            string
+}
+
+// meterd leases due challenge notifications.
+func (q *Queries) ClaimSandboxBrowserChallenges(ctx context.Context, db DBTX, arg ClaimSandboxBrowserChallengesParams) ([]ClaimSandboxBrowserChallengesRow, error) {
+	rows, err := db.Query(ctx, claimSandboxBrowserChallenges, arg.LeaseSec, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimSandboxBrowserChallengesRow{}
+	for rows.Next() {
+		var i ClaimSandboxBrowserChallengesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.SandboxID,
+			&i.Provider,
+			&i.PageOrigin,
+			&i.Attempts,
+			&i.CreatedAt,
+			&i.ChannelsNotified,
+			&i.ChannelsDelivered,
+			&i.Kind,
+			&i.Reason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimSandboxExtraction = `-- name: ClaimSandboxExtraction :one
+UPDATE sandbox_extractions e SET state = 'running', claimed_at = now()
+ WHERE e.action_id = (SELECT p.action_id FROM sandbox_extractions p WHERE p.state = 'pending'
+   ORDER BY p.created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING e.action_id::text AS action_id, e.session_id::text AS session_id, e.account_id::text AS account_id,
+  e.integration_id::text AS integration_id, e.model, e.schema, e.instruction, e.page_url, e.page_title, e.page_text,
+  e.page_truncated, e.created_at
+`
+
+type ClaimSandboxExtractionRow struct {
+	ActionID      string
+	SessionID     string
+	AccountID     string
+	IntegrationID string
+	Model         string
+	Schema        []byte
+	Instruction   string
+	PageUrl       string
+	PageTitle     string
+	PageText      string
+	PageTruncated bool
+	CreatedAt     pgtype.Timestamptz
+}
+
+// outboundd's worker claims the oldest pending extraction.
+func (q *Queries) ClaimSandboxExtraction(ctx context.Context, db DBTX) (ClaimSandboxExtractionRow, error) {
+	row := db.QueryRow(ctx, claimSandboxExtraction)
+	var i ClaimSandboxExtractionRow
+	err := row.Scan(
+		&i.ActionID,
+		&i.SessionID,
+		&i.AccountID,
+		&i.IntegrationID,
+		&i.Model,
+		&i.Schema,
+		&i.Instruction,
+		&i.PageUrl,
+		&i.PageTitle,
+		&i.PageText,
+		&i.PageTruncated,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const claimSandboxJob = `-- name: ClaimSandboxJob :one
+UPDATE sandbox_jobs AS j
+SET lease_token = $1::text, lease_until = now() + make_interval(secs => $2::int)
+FROM (
+    SELECT id FROM sandbox_jobs
+    WHERE state NOT IN ('succeeded', 'failed', 'cancelled') AND next_at <= now()
+      AND (lease_until IS NULL OR lease_until <= now())
+      AND (NOT $3::boolean OR state <> 'archiving' OR cancel_requested)
+    ORDER BY next_at, id
+    LIMIT 1 FOR UPDATE SKIP LOCKED
+) AS work
+WHERE j.id = work.id
+RETURNING j.id, j.account_id, j.sandbox_id, j.idempotency_key, j.request, j.progress, j.state, j.cancel_requested, j.lease_token, j.lease_until, j.next_at, j.created_at, j.updated_at, j.expires_at
+`
+
+type ClaimSandboxJobParams struct {
+	Token         string
+	LeaseSeconds  int32
+	SkipArchiving bool
+}
+
+func (q *Queries) ClaimSandboxJob(ctx context.Context, db DBTX, arg ClaimSandboxJobParams) (SandboxJob, error) {
+	row := db.QueryRow(ctx, claimSandboxJob, arg.Token, arg.LeaseSeconds, arg.SkipArchiving)
+	var i SandboxJob
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.SandboxID,
+		&i.IdempotencyKey,
+		&i.Request,
+		&i.Progress,
+		&i.State,
+		&i.CancelRequested,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.NextAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const clearSandboxBrowserChallengeChannels = `-- name: ClearSandboxBrowserChallengeChannels :exec
+DELETE FROM sandbox_browser_challenge_channels WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) ClearSandboxBrowserChallengeChannels(ctx context.Context, db DBTX, accountID string) error {
+	_, err := db.Exec(ctx, clearSandboxBrowserChallengeChannels, accountID)
+	return err
+}
+
+const clearSandboxNamedVolumeNode = `-- name: ClearSandboxNamedVolumeNode :exec
+UPDATE sandbox_named_volumes SET node_id=NULL, updated_at=now()
+ WHERE id=$1::text::uuid AND deleted_at IS NOT NULL
+`
+
+func (q *Queries) ClearSandboxNamedVolumeNode(ctx context.Context, db DBTX, volumeID string) error {
+	_, err := db.Exec(ctx, clearSandboxNamedVolumeNode, volumeID)
+	return err
+}
+
+const clearSandboxPDF = `-- name: ClearSandboxPDF :exec
+UPDATE sandbox_actions SET pdf_key = NULL WHERE id = $1::text::uuid
+`
+
+func (q *Queries) ClearSandboxPDF(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, clearSandboxPDF, id)
+	return err
 }
 
 const clearSandboxScreenshot = `-- name: ClearSandboxScreenshot :exec
@@ -415,20 +734,166 @@ func (q *Queries) CloseQueuedSandboxSession(ctx context.Context, db DBTX, arg Cl
 	return result.RowsAffected(), nil
 }
 
+const closeQueuedSandboxSessionsByKey = `-- name: CloseQueuedSandboxSessionsByKey :many
+UPDATE sandbox_sessions SET state='closed', outcome_code=$1::text,
+  outcome_message=$2::text, closed_at=now(), updated_at=now()
+ WHERE created_by_key_id=$3::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type CloseQueuedSandboxSessionsByKeyParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	KeyID          string
+}
+
+type CloseQueuedSandboxSessionsByKeyRow struct {
+	ID        string
+	AccountID string
+}
+
+// ADR-20261209153953 §2: a revoked or over-budget key's queued sessions have
+// no VM yet, so apid closes them itself with the reason.
+func (q *Queries) CloseQueuedSandboxSessionsByKey(ctx context.Context, db DBTX, arg CloseQueuedSandboxSessionsByKeyParams) ([]CloseQueuedSandboxSessionsByKeyRow, error) {
+	rows, err := db.Query(ctx, closeQueuedSandboxSessionsByKey, arg.OutcomeCode, arg.OutcomeMessage, arg.KeyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CloseQueuedSandboxSessionsByKeyRow{}
+	for rows.Next() {
+		var i CloseQueuedSandboxSessionsByKeyRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const completeSandboxBrowserRecordingSegment = `-- name: CompleteSandboxBrowserRecordingSegment :one
+WITH seg AS (
+  UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=$1::bigint, sha256=$3::text
+   WHERE g.recording_id=$4::text::uuid AND g.n=$5::integer AND g.state='pending'
+     AND g.reserved_bytes >= $1::bigint
+     AND g.created_at >= now()-make_interval(secs=>$6::double precision)
+  RETURNING g.recording_id, g.end_ms, g.frames
+)
+UPDATE sandbox_browser_recordings r SET bytes=r.bytes+$1::bigint, frames=r.frames+seg.frames,
+  duration_ms=greatest(r.duration_ms, seg.end_ms), truncated=r.truncated OR $2::boolean
+  FROM seg WHERE r.id=seg.recording_id
+RETURNING r.id::text AS id
+`
+
+type CompleteSandboxBrowserRecordingSegmentParams struct {
+	Bytes             int64
+	Truncated         bool
+	Sha256            string
+	RecordingID       string
+	N                 int32
+	PendingTtlSeconds float64
+}
+
+// A written segment becomes stored and counts toward its recording.
+func (q *Queries) CompleteSandboxBrowserRecordingSegment(ctx context.Context, db DBTX, arg CompleteSandboxBrowserRecordingSegmentParams) (string, error) {
+	row := db.QueryRow(ctx, completeSandboxBrowserRecordingSegment,
+		arg.Bytes,
+		arg.Truncated,
+		arg.Sha256,
+		arg.RecordingID,
+		arg.N,
+		arg.PendingTtlSeconds,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const completeSandboxExtraction = `-- name: CompleteSandboxExtraction :one
+UPDATE sandbox_extractions SET state = 'done', finished_at = now(), data = $1::jsonb,
+  error_code = $2::text, error_detail = $3::text,
+  ai_request_id = $4::text, input_tokens = $5::bigint,
+  output_tokens = $6::bigint, calls = $7::integer
+ WHERE action_id = $8::text::uuid AND state = 'running'
+RETURNING session_id::text AS session_id
+`
+
+type CompleteSandboxExtractionParams struct {
+	Data         []byte
+	ErrorCode    pgtype.Text
+	ErrorDetail  pgtype.Text
+	AiRequestID  pgtype.Text
+	InputTokens  int64
+	OutputTokens int64
+	Calls        int32
+	ActionID     string
+}
+
+// outboundd's worker writes a claimed extraction's data or error and usage.
+func (q *Queries) CompleteSandboxExtraction(ctx context.Context, db DBTX, arg CompleteSandboxExtractionParams) (string, error) {
+	row := db.QueryRow(ctx, completeSandboxExtraction,
+		arg.Data,
+		arg.ErrorCode,
+		arg.ErrorDetail,
+		arg.AiRequestID,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.Calls,
+		arg.ActionID,
+	)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
 const completeSandboxSnapshot = `-- name: CompleteSandboxSnapshot :execrows
-UPDATE sandbox_workspace_snapshots SET state='ready', bytes=$1::bigint, sha256=$2::text, ready_at=now()
- WHERE id=$3::text::uuid AND state='pending' AND delete_requested_at IS NULL
- AND $1::bigint <= reserved_bytes
+UPDATE sandbox_workspace_snapshots SET state='ready', bytes=$1::bigint, sha256=$2::text,
+  unpacked_bytes=$3::bigint, ready_at=now()
+ WHERE id=$4::text::uuid AND state='pending' AND delete_requested_at IS NULL
+ AND ($5::text = '' OR storage_key=$5::text)
+ AND (sha256 IS NULL OR sha256=$2::text) AND $1::bigint <= reserved_bytes
+ AND (sandbox_id<>'00000000-0000-0000-0000-000000000000'::uuid OR
+      (expires_at>now() AND created_at>=now()-make_interval(secs=>$6::double precision)))
 `
 
 type CompleteSandboxSnapshotParams struct {
-	Bytes      int64
-	Sha256     string
-	SnapshotID string
+	Bytes                   int64
+	Sha256                  string
+	UnpackedBytes           pgtype.Int8
+	SnapshotID              string
+	StorageKey              string
+	SourcePendingTtlSeconds float64
 }
 
 func (q *Queries) CompleteSandboxSnapshot(ctx context.Context, db DBTX, arg CompleteSandboxSnapshotParams) (int64, error) {
-	result, err := db.Exec(ctx, completeSandboxSnapshot, arg.Bytes, arg.Sha256, arg.SnapshotID)
+	result, err := db.Exec(ctx, completeSandboxSnapshot,
+		arg.Bytes,
+		arg.Sha256,
+		arg.UnpackedBytes,
+		arg.SnapshotID,
+		arg.StorageKey,
+		arg.SourcePendingTtlSeconds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const consumeOrphanedSandboxCheckpointCaptures = `-- name: ConsumeOrphanedSandboxCheckpointCaptures :execrows
+UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
+ WHERE cap.purpose='checkpoint' AND cap.state='live' AND cap.created_at < now() - interval '1 minute'
+ AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints k WHERE k.capture_id=cap.id AND k.deleted_at IS NULL
+   AND k.state IN ('saving','ready'))
+`
+
+// A checkpoint capture no live checkpoint holds is used; the capture sweep
+// deletes its objects once no session restoring it is still starting.
+func (q *Queries) ConsumeOrphanedSandboxCheckpointCaptures(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, consumeOrphanedSandboxCheckpointCaptures)
 	if err != nil {
 		return 0, err
 	}
@@ -449,6 +914,48 @@ func (q *Queries) ConsumeSpentSandboxForkCaptures(ctx context.Context, db DBTX) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const copySandboxSessionVolumeAttachments = `-- name: CopySandboxSessionVolumeAttachments :execrows
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+SELECT $1::text::uuid, a.volume_id, a.account_id, 'ro', a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=$2::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL
+`
+
+type CopySandboxSessionVolumeAttachmentsParams struct {
+	ToSessionID   string
+	FromSessionID string
+}
+
+// A fork attaches its source's read-only versions, in the same drives.
+func (q *Queries) CopySandboxSessionVolumeAttachments(ctx context.Context, db DBTX, arg CopySandboxSessionVolumeAttachmentsParams) (int64, error) {
+	result, err := db.Exec(ctx, copySandboxSessionVolumeAttachments, arg.ToSessionID, arg.FromSessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countAccountSandboxTCPPublicPorts = `-- name: CountAccountSandboxTCPPublicPorts :one
+SELECT count(*)::integer FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.account_id=$1::text::uuid AND p.tcp_public_port IS NOT NULL
+  AND sb.state NOT IN ('closed','expired','failed')
+  AND NOT (p.sandbox_id=$2::text::uuid AND p.port=$3::integer)
+`
+
+type CountAccountSandboxTCPPublicPortsParams struct {
+	AccountID string
+	SandboxID string
+	Port      int32
+}
+
+// An account's other public TCP ports, against SandboxTCPPublicPortsMax.
+func (q *Queries) CountAccountSandboxTCPPublicPorts(ctx context.Context, db DBTX, arg CountAccountSandboxTCPPublicPortsParams) (int32, error) {
+	row := db.QueryRow(ctx, countAccountSandboxTCPPublicPorts, arg.AccountID, arg.SandboxID, arg.Port)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countActiveAgents = `-- name: CountActiveAgents :one
@@ -511,6 +1018,32 @@ func (q *Queries) CountLiveAgentRuns(ctx context.Context, db DBTX, arg CountLive
 	return column_1, err
 }
 
+const countLiveSandboxCheckpointsOfVolume = `-- name: CountLiveSandboxCheckpointsOfVolume :one
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+ WHERE c.volume_id=$1::text::uuid AND k.deleted_at IS NULL
+`
+
+// Live checkpoints whose sessions attach the volume.
+func (q *Queries) CountLiveSandboxCheckpointsOfVolume(ctx context.Context, db DBTX, volumeID string) (int64, error) {
+	row := db.QueryRow(ctx, countLiveSandboxCheckpointsOfVolume, volumeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countLiveSandboxNamedVolumeAttachments = `-- name: CountLiveSandboxNamedVolumeAttachments :one
+SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+ WHERE a.volume_id=$1::text::uuid AND s.closed_at IS NULL
+`
+
+// Live sessions that attach the volume, either way.
+func (q *Queries) CountLiveSandboxNamedVolumeAttachments(ctx context.Context, db DBTX, volumeID string) (int64, error) {
+	row := db.QueryRow(ctx, countLiveSandboxNamedVolumeAttachments, volumeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPersistentSandboxSessions = `-- name: CountPersistentSandboxSessions :one
 SELECT count(*)::bigint FROM sandbox_sessions
  WHERE account_id=$1::text::uuid AND kind='persistent'
@@ -549,18 +1082,105 @@ func (q *Queries) CountQueuedSandboxSessions(ctx context.Context, db DBTX, accou
 	return column_1, err
 }
 
+const countSandboxBrowserProfiles = `-- name: CountSandboxBrowserProfiles :one
+SELECT count(*)::integer FROM sandbox_browser_profiles
+ WHERE account_id=$1::text::uuid AND kind=$2::text AND delete_requested_at IS NULL
+`
+
+type CountSandboxBrowserProfilesParams struct {
+	AccountID string
+	Kind      string
+}
+
+// ADR-20261128180713 §2: an account's profiles of one kind, against
+// SandboxBrowserProfilesMax or SandboxDesktopProfilesMax (ADR-20261124075005
+// amendment 10).
+func (q *Queries) CountSandboxBrowserProfiles(ctx context.Context, db DBTX, arg CountSandboxBrowserProfilesParams) (int32, error) {
+	row := db.QueryRow(ctx, countSandboxBrowserProfiles, arg.AccountID, arg.Kind)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxCheckpointVolumes = `-- name: CountSandboxCheckpointVolumes :one
+SELECT count(*)::bigint FROM sandbox_checkpoint_volumes WHERE checkpoint_id=$1::text::uuid
+`
+
+func (q *Queries) CountSandboxCheckpointVolumes(ctx context.Context, db DBTX, checkpointID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxCheckpointVolumes, checkpointID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxCheckpoints = `-- name: CountSandboxCheckpoints :one
+SELECT count(*)::bigint FROM sandbox_checkpoints WHERE account_id=$1::text::uuid AND deleted_at IS NULL
+`
+
+// An account's checkpoints (SandboxCheckpointsMax), failed ones too: each
+// keeps its name until deleted.
+func (q *Queries) CountSandboxCheckpoints(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxCheckpoints, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxEgressProxies = `-- name: CountSandboxEgressProxies :one
+SELECT count(*)::bigint FROM sandbox_egress_proxies WHERE account_id=$1::text::uuid
+`
+
+func (q *Queries) CountSandboxEgressProxies(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxEgressProxies, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxJobSecrets = `-- name: CountSandboxJobSecrets :one
+SELECT count(*)::integer FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
+ WHERE e.account_id=$1::text::uuid AND e.id=$2::text::uuid
+`
+
+type CountSandboxJobSecretsParams struct {
+	AccountID     string
+	EnvironmentID string
+}
+
+func (q *Queries) CountSandboxJobSecrets(ctx context.Context, db DBTX, arg CountSandboxJobSecretsParams) (int32, error) {
+	row := db.QueryRow(ctx, countSandboxJobSecrets, arg.AccountID, arg.EnvironmentID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSandboxNamedVolumes = `-- name: CountSandboxNamedVolumes :one
+SELECT count(*)::bigint FROM sandbox_named_volumes WHERE account_id=$1::text::uuid AND deleted_at IS NULL
+`
+
+// An account's named volumes (SandboxNamedVolumesMax, ADR-20261209094558 §2.6).
+func (q *Queries) CountSandboxNamedVolumes(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxNamedVolumes, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countSandboxPorts = `-- name: CountSandboxPorts :one
 SELECT count(*)::integer FROM sandbox_ports WHERE sandbox_id=$1::text::uuid AND port <> $2::integer
+  AND port <> $3::integer
 `
 
 type CountSandboxPortsParams struct {
 	SandboxID string
 	Port      int32
+	LivePort  int32
 }
 
 // ADR-20261027090013 §11: a session's other exposed ports, against SandboxExposedPortsMax.
+// The browser's live view port (ADR-20261128180713 §1) takes none of them.
 func (q *Queries) CountSandboxPorts(ctx context.Context, db DBTX, arg CountSandboxPortsParams) (int32, error) {
-	row := db.QueryRow(ctx, countSandboxPorts, arg.SandboxID, arg.Port)
+	row := db.QueryRow(ctx, countSandboxPorts, arg.SandboxID, arg.Port, arg.LivePort)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -586,6 +1206,68 @@ func (q *Queries) CountSandboxSessionDomains(ctx context.Context, db DBTX, sessi
 	return i, err
 }
 
+const createSandboxEgressProxy = `-- name: CreateSandboxEgressProxy :one
+INSERT INTO sandbox_egress_proxies (id, account_id, name, host, port, scheme, sealed_url, aup_accepted_by, aup_accepted_at, country)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text, $4::text,
+  $5::integer, $6::text, $7::bytea, $8::text::uuid, now(),
+  $9::text)
+RETURNING id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at,
+  coalesce(country, '')::text AS country
+`
+
+type CreateSandboxEgressProxyParams struct {
+	ID            string
+	AccountID     string
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	SealedUrl     []byte
+	AupAcceptedBy string
+	Country       pgtype.Text
+}
+
+type CreateSandboxEgressProxyRow struct {
+	ID            string
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	AupAcceptedBy string
+	AupAcceptedAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	Country       string
+}
+
+// apid registers an account's egress proxy (ADR-20261202083459 §1), within
+// the plan's count, in one statement under the account's lock.
+func (q *Queries) CreateSandboxEgressProxy(ctx context.Context, db DBTX, arg CreateSandboxEgressProxyParams) (CreateSandboxEgressProxyRow, error) {
+	row := db.QueryRow(ctx, createSandboxEgressProxy,
+		arg.ID,
+		arg.AccountID,
+		arg.Name,
+		arg.Host,
+		arg.Port,
+		arg.Scheme,
+		arg.SealedUrl,
+		arg.AupAcceptedBy,
+		arg.Country,
+	)
+	var i CreateSandboxEgressProxyRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Host,
+		&i.Port,
+		&i.Scheme,
+		&i.AupAcceptedBy,
+		&i.AupAcceptedAt,
+		&i.CreatedAt,
+		&i.Country,
+	)
+	return i, err
+}
+
 const deleteExpiredAgentGitHubSubscriptions = `-- name: DeleteExpiredAgentGitHubSubscriptions :execrows
 DELETE FROM agent_github_subscriptions WHERE id IN (
   SELECT id FROM agent_github_subscriptions WHERE expires_at < $1::timestamptz
@@ -603,6 +1285,139 @@ func (q *Queries) DeleteExpiredAgentGitHubSubscriptions(ctx context.Context, db 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteReservedSandboxSnapshot = `-- name: DeleteReservedSandboxSnapshot :exec
+DELETE FROM sandbox_workspace_snapshots
+ WHERE id=$1::text::uuid AND storage_key=$2::text
+`
+
+type DeleteReservedSandboxSnapshotParams struct {
+	SnapshotID string
+	StorageKey string
+}
+
+func (q *Queries) DeleteReservedSandboxSnapshot(ctx context.Context, db DBTX, arg DeleteReservedSandboxSnapshotParams) error {
+	_, err := db.Exec(ctx, deleteReservedSandboxSnapshot, arg.SnapshotID, arg.StorageKey)
+	return err
+}
+
+const deleteSandboxBrowserProfile = `-- name: DeleteSandboxBrowserProfile :execrows
+DELETE FROM sandbox_browser_profiles p WHERE p.id=$1::text::uuid AND p.delete_requested_at IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))
+`
+
+func (q *Queries) DeleteSandboxBrowserProfile(ctx context.Context, db DBTX, profileID string) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxBrowserProfile, profileID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSandboxBrowserProfileSave = `-- name: DeleteSandboxBrowserProfileSave :execrows
+DELETE FROM sandbox_browser_profile_saves WHERE id=$1::text::uuid
+`
+
+func (q *Queries) DeleteSandboxBrowserProfileSave(ctx context.Context, db DBTX, saveID string) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxBrowserProfileSave, saveID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSandboxBrowserRecording = `-- name: DeleteSandboxBrowserRecording :execrows
+DELETE FROM sandbox_browser_recordings WHERE id=$1::text::uuid
+`
+
+func (q *Queries) DeleteSandboxBrowserRecording(ctx context.Context, db DBTX, recordingID string) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxBrowserRecording, recordingID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSandboxBrowserRecordingSegment = `-- name: DeleteSandboxBrowserRecordingSegment :execrows
+DELETE FROM sandbox_browser_recording_segments
+ WHERE recording_id=$1::text::uuid AND n=$2::integer AND state='pending'
+`
+
+type DeleteSandboxBrowserRecordingSegmentParams struct {
+	RecordingID string
+	N           int32
+}
+
+func (q *Queries) DeleteSandboxBrowserRecordingSegment(ctx context.Context, db DBTX, arg DeleteSandboxBrowserRecordingSegmentParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxBrowserRecordingSegment, arg.RecordingID, arg.N)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSandboxCheckpoint = `-- name: DeleteSandboxCheckpoint :one
+UPDATE sandbox_checkpoints SET deleted_at=now(), updated_at=now()
+ WHERE account_id=$1::text::uuid AND deleted_at IS NULL
+   AND (name=$2::text OR id::text=$2::text)
+RETURNING id::text AS id
+`
+
+type DeleteSandboxCheckpointParams struct {
+	AccountID string
+	Ref       string
+}
+
+// A deleted checkpoint frees its name; its capture is consumed by the
+// orphan sweep and deleted once no session restoring it is starting.
+func (q *Queries) DeleteSandboxCheckpoint(ctx context.Context, db DBTX, arg DeleteSandboxCheckpointParams) (string, error) {
+	row := db.QueryRow(ctx, deleteSandboxCheckpoint, arg.AccountID, arg.Ref)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const deleteSandboxEgressProxy = `-- name: DeleteSandboxEgressProxy :execrows
+DELETE FROM sandbox_egress_proxies ep
+ WHERE ep.account_id=$1::text::uuid AND ep.name=$2::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.egress_proxy_id=ep.id
+                    AND sb.state NOT IN ('closed','failed','expired'))
+`
+
+type DeleteSandboxEgressProxyParams struct {
+	AccountID string
+	Name      string
+}
+
+// A proxy that a session not yet ended names stays: deleting it would end
+// that session's egress at its next start.
+func (q *Queries) DeleteSandboxEgressProxy(ctx context.Context, db DBTX, arg DeleteSandboxEgressProxyParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxEgressProxy, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSandboxExtraction = `-- name: DeleteSandboxExtraction :exec
+DELETE FROM sandbox_extractions WHERE action_id = $1::text::uuid
+`
+
+func (q *Queries) DeleteSandboxExtraction(ctx context.Context, db DBTX, actionID string) error {
+	_, err := db.Exec(ctx, deleteSandboxExtraction, actionID)
+	return err
+}
+
+const deleteSandboxNamedVolume = `-- name: DeleteSandboxNamedVolume :exec
+UPDATE sandbox_named_volumes SET deleted_at=now(), updated_at=now() WHERE id=$1::text::uuid
+`
+
+// A deleted volume frees its name; its versions' manifests are deleted by
+// the sweep.
+func (q *Queries) DeleteSandboxNamedVolume(ctx context.Context, db DBTX, volumeID string) error {
+	_, err := db.Exec(ctx, deleteSandboxNamedVolume, volumeID)
+	return err
 }
 
 const deleteSandboxPort = `-- name: DeleteSandboxPort :execrows
@@ -627,6 +1442,11 @@ func (q *Queries) DeleteSandboxPort(ctx context.Context, db DBTX, arg DeleteSand
 const deleteSandboxSessionCapture = `-- name: DeleteSandboxSessionCapture :execrows
 DELETE FROM sandbox_session_captures cap WHERE cap.id=$1::text::uuid AND cap.state='consumed'
  AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id=cap.session_id AND sb.state IN ('ready','frozen','pausing')
+   AND cap.purpose='pause' AND cap.fc_version <> ''
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures n WHERE n.session_id=cap.session_id AND n.purpose='pause' AND n.fc_version <> ''
+     AND (n.created_at, n.id) > (cap.created_at, cap.id)))
 `
 
 func (q *Queries) DeleteSandboxSessionCapture(ctx context.Context, db DBTX, captureID string) (int64, error) {
@@ -680,6 +1500,40 @@ func (q *Queries) DeleteSandboxVolume(ctx context.Context, db DBTX, sessionID st
 	return result.RowsAffected(), nil
 }
 
+const deletedSandboxNamedVolumeCopies = `-- name: DeletedSandboxNamedVolumeCopies :many
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::text AS node_id
+ FROM sandbox_named_volumes v
+ WHERE v.deleted_at IS NOT NULL AND v.node_id IS NOT NULL
+ ORDER BY v.deleted_at LIMIT $1::integer
+`
+
+type DeletedSandboxNamedVolumeCopiesRow struct {
+	VolumeID  string
+	AccountID string
+	NodeID    string
+}
+
+// Deleted named volumes whose node still holds the writer's copy.
+func (q *Queries) DeletedSandboxNamedVolumeCopies(ctx context.Context, db DBTX, maxRows int32) ([]DeletedSandboxNamedVolumeCopiesRow, error) {
+	rows, err := db.Query(ctx, deletedSandboxNamedVolumeCopies, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeletedSandboxNamedVolumeCopiesRow{}
+	for rows.Next() {
+		var i DeletedSandboxNamedVolumeCopiesRow
+		if err := rows.Scan(&i.VolumeID, &i.AccountID, &i.NodeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const endAgentDeliveryAttempt = `-- name: EndAgentDeliveryAttempt :one
 UPDATE agent_deliveries SET state=$1::text,
   next_attempt_at=now()+make_interval(secs => $2::float8),
@@ -719,11 +1573,17 @@ func (q *Queries) EndAgentDeliveryAttempt(ctx context.Context, db DBTX, arg EndA
 	return run_id, err
 }
 
-const endOpenSandboxActions = `-- name: EndOpenSandboxActions :execrows
-UPDATE sandbox_actions a SET state='done', finished_at=now()
- FROM sandbox_sessions sb
- WHERE a.session_id=$1::text::uuid AND a.state = ANY($2::text[]) AND sb.id=a.session_id
- AND sb.lease_token=$3::text
+const endOpenSandboxActions = `-- name: EndOpenSandboxActions :one
+WITH ended AS (
+  UPDATE sandbox_actions a SET state='done', finished_at=now(), args=a.args #- '{exec,env}',
+    delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
+   FROM sandbox_sessions sb
+   WHERE a.session_id=$1::text::uuid AND a.state = ANY($2::text[]) AND sb.id=a.session_id
+   AND sb.lease_token=$3::text
+   RETURNING a.id, a.endpoint_id
+),
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
+SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended
 `
 
 type EndOpenSandboxActionsParams struct {
@@ -733,26 +1593,29 @@ type EndOpenSandboxActionsParams struct {
 }
 
 // Ends a session's actions that will not run to their end: on a fresh
-// claim (a running action's VM is gone) and as the session ends.
-func (q *Queries) EndOpenSandboxActions(ctx context.Context, db DBTX, arg EndOpenSandboxActionsParams) (int64, error) {
-	result, err := db.Exec(ctx, endOpenSandboxActions, arg.SessionID, arg.States, arg.LeaseToken)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// claim (a running action's VM is gone) and as the session ends, with any
+// extraction waiting on them. It counts
+// the ended actions apid delivers into a thread (ADR-20261124075005
+// amendment 20): an HTTP API action is settled as it ends.
+// An ended extract's page text goes with it (ADR-20261210083758 §3).
+func (q *Queries) EndOpenSandboxActions(ctx context.Context, db DBTX, arg EndOpenSandboxActionsParams) (int32, error) {
+	row := db.QueryRow(ctx, endOpenSandboxActions, arg.SessionID, arg.States, arg.LeaseToken)
+	var to_deliver int32
+	err := row.Scan(&to_deliver)
+	return to_deliver, err
 }
 
 const endPausedSandboxSessions = `-- name: EndPausedSandboxSessions :many
 WITH ended AS (
   UPDATE sandbox_sessions SET state=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'expired' END,
-    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN 'closed' ELSE 'retention' END,
-    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN NULL ELSE 'the session stayed paused past its retention' END,
+    outcome_code=CASE WHEN close_requested_at IS NOT NULL THEN coalesce(close_reason_code, 'closed') ELSE 'retention' END,
+    outcome_message=CASE WHEN close_requested_at IS NOT NULL THEN close_reason_message ELSE 'the session stayed paused past its retention' END,
     closed_at=now(), updated_at=now()
    WHERE state='paused' AND (close_requested_at IS NOT NULL OR expires_at <= now())
   RETURNING id
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM ended) AND state='live'
+   WHERE session_id IN (SELECT id FROM ended) AND state='live' AND purpose <> 'checkpoint'
 )
 SELECT id::text AS id FROM ended
 `
@@ -778,6 +1641,54 @@ func (q *Queries) EndPausedSandboxSessions(ctx context.Context, db DBTX) ([]stri
 		return nil, err
 	}
 	return items, nil
+}
+
+const ensureSandboxBrowserRecording = `-- name: EnsureSandboxBrowserRecording :one
+INSERT INTO sandbox_browser_recordings (account_id, sandbox_id, max_bytes, retention_days, truncated)
+VALUES ($1::text::uuid, $2::text::uuid, $3::bigint,
+  $4::integer, $3::bigint = 0)
+ON CONFLICT (sandbox_id) DO UPDATE SET sandbox_id=EXCLUDED.sandbox_id
+RETURNING id::text AS id, state, max_bytes, bytes, truncated, duration_ms,
+  (SELECT coalesce(max(g.n), 0) + 1 FROM sandbox_browser_recording_segments g WHERE g.recording_id = sandbox_browser_recordings.id)::integer AS next_segment
+`
+
+type EnsureSandboxBrowserRecordingParams struct {
+	AccountID     string
+	SandboxID     string
+	MaxBytes      int64
+	RetentionDays int32
+}
+
+type EnsureSandboxBrowserRecordingRow struct {
+	ID          string
+	State       string
+	MaxBytes    int64
+	Bytes       int64
+	Truncated   bool
+	DurationMs  int64
+	NextSegment int32
+}
+
+// A recording session's recording, made when agentd first starts it; a
+// restored session keeps the one it has.
+func (q *Queries) EnsureSandboxBrowserRecording(ctx context.Context, db DBTX, arg EnsureSandboxBrowserRecordingParams) (EnsureSandboxBrowserRecordingRow, error) {
+	row := db.QueryRow(ctx, ensureSandboxBrowserRecording,
+		arg.AccountID,
+		arg.SandboxID,
+		arg.MaxBytes,
+		arg.RetentionDays,
+	)
+	var i EnsureSandboxBrowserRecordingRow
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.MaxBytes,
+		&i.Bytes,
+		&i.Truncated,
+		&i.DurationMs,
+		&i.NextSegment,
+	)
+	return i, err
 }
 
 const enterAgentRunDelivering = `-- name: EnterAgentRunDelivering :execrows
@@ -864,6 +1775,63 @@ func (q *Queries) ExpireQueuedSandboxSessions(ctx context.Context, db DBTX) (int
 	return result.RowsAffected(), nil
 }
 
+const expireRejectedSandboxSnapshot = `-- name: ExpireRejectedSandboxSnapshot :exec
+UPDATE sandbox_workspace_snapshots SET expires_at = LEAST(expires_at, now())
+ WHERE id=$1::text::uuid AND storage_key=$2::text
+   AND state='pending' AND delete_requested_at IS NOT NULL
+`
+
+type ExpireRejectedSandboxSnapshotParams struct {
+	SnapshotID string
+	StorageKey string
+}
+
+// The node finished the upload, so the sweeper can delete the fenced object.
+func (q *Queries) ExpireRejectedSandboxSnapshot(ctx context.Context, db DBTX, arg ExpireRejectedSandboxSnapshotParams) error {
+	_, err := db.Exec(ctx, expireRejectedSandboxSnapshot, arg.SnapshotID, arg.StorageKey)
+	return err
+}
+
+const expiredSandboxPDFs = `-- name: ExpiredSandboxPDFs :many
+SELECT a.id::text AS id, a.pdf_key::text AS pdf_key
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.pdf_key IS NOT NULL AND sb.closed_at IS NOT NULL
+ AND sb.closed_at < now() - make_interval(secs => $1::integer)
+ ORDER BY sb.closed_at LIMIT $2::integer
+`
+
+type ExpiredSandboxPDFsParams struct {
+	RetentionS int32
+	MaxRows    int32
+}
+
+type ExpiredSandboxPDFsRow struct {
+	ID     string
+	PdfKey string
+}
+
+// ADR-20261208072512 §3: pdf actions' kept PDFs of sessions that ended at
+// least retention_s ago, for agentd's sweep to delete.
+func (q *Queries) ExpiredSandboxPDFs(ctx context.Context, db DBTX, arg ExpiredSandboxPDFsParams) ([]ExpiredSandboxPDFsRow, error) {
+	rows, err := db.Query(ctx, expiredSandboxPDFs, arg.RetentionS, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExpiredSandboxPDFsRow{}
+	for rows.Next() {
+		var i ExpiredSandboxPDFsRow
+		if err := rows.Scan(&i.ID, &i.PdfKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const expiredSandboxScreenshots = `-- name: ExpiredSandboxScreenshots :many
 SELECT a.id::text AS id, a.screenshot_key::text AS screenshot_key
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
@@ -908,16 +1876,24 @@ const failExpiredLiveSandboxSessions = `-- name: FailExpiredLiveSandboxSessions 
 UPDATE sandbox_sessions SET state='failed', outcome_code='lease_lost',
   outcome_message='agentd lost the session; its VM ended with it', lease_token=NULL, lease_expires_at=NULL, closed_at=now(), updated_at=now()
  WHERE state IN ('ready','frozen','pausing') AND lease_expires_at < now()
-   AND NOT (kind='persistent' AND state IN ('ready','frozen') AND node_id IS NOT NULL
-     AND lease_expires_at > now()-make_interval(secs=>$1::double precision))
+   AND NOT ((kind='persistent' OR $1::boolean AND coalesce(task_kind, '')='')
+     AND state IN ('ready','frozen') AND node_id IS NOT NULL
+     AND lease_expires_at > now()-make_interval(secs=>$2::double precision))
 `
+
+type FailExpiredLiveSandboxSessionsParams struct {
+	EphemeralDetach bool
+	GraceSeconds    float64
+}
 
 // A live session whose replica stopped renewing has lost its VM with the
 // replica's stream; it is never booted again. A running persistent
 // session's VM waits on its node for a reattach until grace_seconds past
-// its lease (ADR-20261122132055 §7).
-func (q *Queries) FailExpiredLiveSandboxSessions(ctx context.Context, db DBTX, graceSeconds float64) (int64, error) {
-	result, err := db.Exec(ctx, failExpiredLiveSandboxSessions, graceSeconds)
+// its lease (ADR-20261122132055 §7), and so does an ephemeral one without a
+// task when ephemeral_detach is on (amendment "adoption across a vmmd
+// restart", step 3).
+func (q *Queries) FailExpiredLiveSandboxSessions(ctx context.Context, db DBTX, arg FailExpiredLiveSandboxSessionsParams) (int64, error) {
+	result, err := db.Exec(ctx, failExpiredLiveSandboxSessions, arg.EphemeralDetach, arg.GraceSeconds)
 	if err != nil {
 		return 0, err
 	}
@@ -958,17 +1934,26 @@ func (q *Queries) FailExpiredRunningAgentRuns(ctx context.Context, db DBTX) ([]F
 }
 
 const failImageUnavailableSandboxSessions = `-- name: FailImageUnavailableSandboxSessions :execrows
-UPDATE sandbox_sessions sb SET state='failed', outcome_code='image_unavailable',
-  outcome_message=left(CASE WHEN sb.image_ref LIKE 'template:%'
+UPDATE sandbox_sessions sb SET state='failed',
+  outcome_code=CASE WHEN sb.template_build_id IS NULL THEN 'image_unavailable' ELSE 'sandbox_template_build_unavailable' END,
+  outcome_message=left(CASE WHEN sb.template_build_id IS NOT NULL
+    THEN 'build ' || sb.template_build_id::text || ' of template ' || substr(sb.image_ref, 10) ||
+      ' is no longer available. Start a new job to use the latest build'
+    WHEN sb.image_ref LIKE 'template:%'
     THEN 'the template ' || substr(sb.image_ref, 10) || ' was deleted before the session started'
     ELSE 'the image ' || sb.image_ref || ' could not be prepared' ||
       coalesce(': ' || (SELECT j.image_materialization_error FROM jobs j WHERE j.id=sb.image_job_id), '') END, 2048),
   closed_at=now(), updated_at=now()
  WHERE sb.state='queued' AND sb.image_ref IS NOT NULL
+ AND sb.pinned_template_rootfs_key IS NULL AND sb.pinned_registry_rootfs_key IS NULL
  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id AND j.status <> 'deleted'
-   AND j.image_materialization_status <> 'failed')
+   AND NOT sb.requires_app_read AND j.image_materialization_status <> 'failed')
  AND NOT EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
-   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND d.status='live' AND d.rootfs_key <> '')
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded'))))
 `
 
 // A queued session whose image cannot be had never starts: its runner job
@@ -982,6 +1967,48 @@ func (q *Queries) FailImageUnavailableSandboxSessions(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
+const failOrphanedSandboxCheckpoints = `-- name: FailOrphanedSandboxCheckpoints :one
+WITH failed AS (
+UPDATE sandbox_checkpoints k SET state='failed',
+  outcome_code=CASE WHEN k.capture_id IS NOT NULL THEN 'upload_timeout'
+    WHEN src.state IN ('closed','expired','failed') THEN 'source_ended' ELSE 'capture_timeout' END,
+  outcome_message=CASE WHEN k.capture_id IS NOT NULL THEN 'the checkpoint capture never reached the shared store'
+    WHEN src.state IN ('closed','expired','failed') THEN 'the session ended before the checkpoint was captured'
+    ELSE 'the session was not captured in time' END,
+  updated_at=now()
+  FROM sandbox_sessions src
+ WHERE src.id=k.source_session_id AND k.state='saving'
+   AND ((k.capture_id IS NULL AND (src.state IN ('closed','expired','failed')
+       OR k.created_at < now()-make_interval(secs=>$1::double precision)))
+     -- The upload window runs from the capture, however long it took.
+     OR (k.capture_id IS NOT NULL AND coalesce((SELECT c.created_at FROM sandbox_session_captures c WHERE c.id=k.capture_id), k.created_at)
+         < now()-make_interval(secs=>$2::double precision)))
+RETURNING k.id, k.source_session_id
+), cleared AS (
+  UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now()
+   WHERE sb.id IN (SELECT source_session_id FROM failed) AND sb.checkpoint_requested_at IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+       AND o.capture_id IS NULL AND o.id NOT IN (SELECT id FROM failed))
+)
+SELECT count(*)::bigint FROM failed
+`
+
+type FailOrphanedSandboxCheckpointsParams struct {
+	CaptureSeconds float64
+	UploadSeconds  float64
+}
+
+// A checkpoint never captured, whose source ended or which waited past
+// capture_seconds, or never uploaded within upload_seconds, fails. A source
+// left with no checkpoint waiting for a capture has its request cleared,
+// so agentd takes no capture nobody holds.
+func (q *Queries) FailOrphanedSandboxCheckpoints(ctx context.Context, db DBTX, arg FailOrphanedSandboxCheckpointsParams) (int64, error) {
+	row := db.QueryRow(ctx, failOrphanedSandboxCheckpoints, arg.CaptureSeconds, arg.UploadSeconds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const failOrphanedSandboxForks = `-- name: FailOrphanedSandboxForks :execrows
 UPDATE sandbox_sessions f SET state='failed', outcome_code='fork_source_ended',
   outcome_message='the session it forked ended before the fork was taken', closed_at=now(), updated_at=now()
@@ -993,6 +2020,45 @@ UPDATE sandbox_sessions f SET state='failed', outcome_code='fork_source_ended',
 // A fork whose source ended before it was captured never starts.
 func (q *Queries) FailOrphanedSandboxForks(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, failOrphanedSandboxForks)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failSandboxCheckpoints = `-- name: FailSandboxCheckpoints :execrows
+WITH source AS (
+  SELECT id FROM sandbox_sessions WHERE id=$4::text::uuid AND lease_token=$5::text
+), answered AS (
+  UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now() FROM source s WHERE sb.id=s.id
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+     AND o.capture_id IS NULL AND o.deleted_at IS NULL AND o.created_at > $3::timestamptz)
+)
+UPDATE sandbox_checkpoints k SET state='failed', outcome_code=$1::text,
+  outcome_message=$2::text, updated_at=now()
+  FROM source s WHERE k.source_session_id=s.id AND k.state='saving' AND k.capture_id IS NULL
+   AND k.created_at <= $3::timestamptz
+`
+
+type FailSandboxCheckpointsParams struct {
+	OutcomeCode    string
+	OutcomeMessage pgtype.Text
+	AskedAt        pgtype.Timestamptz
+	SessionID      string
+	LeaseToken     string
+}
+
+// vmmd refused the capture: the source's saving checkpoints made before
+// agentd asked (asked_at) fail, and the request is answered unless a later
+// one still waits for a capture.
+func (q *Queries) FailSandboxCheckpoints(ctx context.Context, db DBTX, arg FailSandboxCheckpointsParams) (int64, error) {
+	result, err := db.Exec(ctx, failSandboxCheckpoints,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
+		arg.AskedAt,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1016,6 +2082,80 @@ func (q *Queries) FindDedupedRun(ctx context.Context, db DBTX, arg FindDedupedRu
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const findSandboxJobSecret = `-- name: FindSandboxJobSecret :one
+SELECT s.id::text FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
+ WHERE e.account_id=$1::text::uuid AND e.id=$2::text::uuid
+ AND e.slug NOT IN ('production','default') AND s.key=$3::text
+`
+
+type FindSandboxJobSecretParams struct {
+	AccountID     string
+	EnvironmentID string
+	SecretKey     string
+}
+
+func (q *Queries) FindSandboxJobSecret(ctx context.Context, db DBTX, arg FindSandboxJobSecretParams) (string, error) {
+	row := db.QueryRow(ctx, findSandboxJobSecret, arg.AccountID, arg.EnvironmentID, arg.SecretKey)
+	var s_id string
+	err := row.Scan(&s_id)
+	return s_id, err
+}
+
+const findSandboxSourceSnapshot = `-- name: FindSandboxSourceSnapshot :one
+SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
+ FROM sandbox_workspace_snapshots
+ WHERE account_id=$1::text::uuid
+ AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid AND sha256=$2::text
+ AND NOT requires_app_read AND expires_at > now() AND delete_requested_at IS NULL
+ ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+type FindSandboxSourceSnapshotParams struct {
+	AccountID string
+	Sha256    string
+}
+
+type FindSandboxSourceSnapshotRow struct {
+	ID                string
+	AccountID         string
+	SandboxID         string
+	State             string
+	StorageKey        string
+	ReservedBytes     int64
+	Bytes             int64
+	Sha256            string
+	ExpiresAt         pgtype.Timestamptz
+	DeleteRequestedAt pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
+}
+
+// The nil origin identifies direct uploads, whose digest is recorded at reservation.
+func (q *Queries) FindSandboxSourceSnapshot(ctx context.Context, db DBTX, arg FindSandboxSourceSnapshotParams) (FindSandboxSourceSnapshotRow, error) {
+	row := db.QueryRow(ctx, findSandboxSourceSnapshot, arg.AccountID, arg.Sha256)
+	var i FindSandboxSourceSnapshotRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.SandboxID,
+		&i.State,
+		&i.StorageKey,
+		&i.ReservedBytes,
+		&i.Bytes,
+		&i.Sha256,
+		&i.ExpiresAt,
+		&i.DeleteRequestedAt,
+		&i.CreatedAt,
+		&i.ReadyAt,
+		&i.RequiresAppRead,
+		&i.UnpackedBytes,
+	)
+	return i, err
 }
 
 const finishAgentRun = `-- name: FinishAgentRun :execrows
@@ -1077,12 +2217,34 @@ func (q *Queries) FinishDeliveringAgentRun(ctx context.Context, db DBTX, arg Fin
 	return result.RowsAffected(), nil
 }
 
-const finishSandboxAction = `-- name: FinishSandboxAction :execrows
+const finishEndedSandboxBrowserRecordings = `-- name: FinishEndedSandboxBrowserRecordings :execrows
+UPDATE sandbox_browser_recordings r SET state='finished', ended_at=coalesce(sb.closed_at, now()),
+  expires_at=coalesce(sb.closed_at, now()) + make_interval(days=>r.retention_days)
+  FROM sandbox_sessions sb
+ WHERE sb.id=r.sandbox_id AND r.state='recording' AND sb.state IN ('closed', 'expired', 'failed')
+`
+
+// Recordings of sessions that ended start their retention.
+func (q *Queries) FinishEndedSandboxBrowserRecordings(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, finishEndedSandboxBrowserRecordings)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishSandboxAction = `-- name: FinishSandboxAction :one
 UPDATE sandbox_actions a SET state='done', exit_code=$1::integer, output=$2::bytea, finished_at=now(),
-  screenshot_key=$3::text, screenshot_bytes=$4::bigint
+  args=a.args #- '{exec,env}',
+  screenshot_key=$3::text, screenshot_bytes=$4::bigint,
+  pdf_key=$5::text, pdf_bytes=$6::bigint,
+  -- An HTTP API action (ADR-20261128180713 §3) answers no thread: its
+  -- caller reads it, so it is settled as it ends.
+  delivered_at=CASE WHEN a.endpoint_id IS NULL THEN now() ELSE a.delivered_at END
  FROM sandbox_sessions sb
- WHERE a.id=$5::text::uuid AND a.state='running' AND sb.id=a.session_id
- AND sb.lease_token=$6::text
+ WHERE a.id=$7::text::uuid AND a.state='running' AND sb.id=a.session_id
+ AND sb.lease_token=$8::text
+ RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver
 `
 
 type FinishSandboxActionParams struct {
@@ -1090,31 +2252,104 @@ type FinishSandboxActionParams struct {
 	Output          []byte
 	ScreenshotKey   pgtype.Text
 	ScreenshotBytes pgtype.Int8
+	PdfKey          pgtype.Text
+	PdfBytes        pgtype.Int8
 	ID              string
 	LeaseToken      string
 }
 
+type FinishSandboxActionRow struct {
+	SessionID string
+	Deliver   bool
+}
+
 // agentd records a running action's end under its session's lease. A nil
 // exit code is an action that never ran to its end.
-func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSandboxActionParams) (int64, error) {
-	result, err := db.Exec(ctx, finishSandboxAction,
+// An exec action's env values leave the row as it ends (ADR-20261207200000
+// §2): they are kept only while the action waits or runs.
+func (q *Queries) FinishSandboxAction(ctx context.Context, db DBTX, arg FinishSandboxActionParams) (FinishSandboxActionRow, error) {
+	row := db.QueryRow(ctx, finishSandboxAction,
 		arg.ExitCode,
 		arg.Output,
 		arg.ScreenshotKey,
 		arg.ScreenshotBytes,
+		arg.PdfKey,
+		arg.PdfBytes,
 		arg.ID,
 		arg.LeaseToken,
 	)
+	var i FinishSandboxActionRow
+	err := row.Scan(&i.SessionID, &i.Deliver)
+	return i, err
+}
+
+const finishSandboxBrowserChallenge = `-- name: FinishSandboxBrowserChallenge :execrows
+UPDATE sandbox_browser_challenges SET state=$1::text, finished_at=now(), lease_until=NULL,
+  last_error=$2::text
+ WHERE id=$3::text::uuid AND state='pending'
+`
+
+type FinishSandboxBrowserChallengeParams struct {
+	State     string
+	LastError pgtype.Text
+	ID        string
+}
+
+func (q *Queries) FinishSandboxBrowserChallenge(ctx context.Context, db DBTX, arg FinishSandboxBrowserChallengeParams) (int64, error) {
+	result, err := db.Exec(ctx, finishSandboxBrowserChallenge, arg.State, arg.LastError, arg.ID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
+const finishSandboxNamedVolumeCopy = `-- name: FinishSandboxNamedVolumeCopy :one
+WITH pending AS (
+  SELECT v.id, v.account_id FROM sandbox_named_volumes v
+   WHERE v.id=$2::text::uuid AND v.copy_from_version_id=$3::text::uuid
+     AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, node_id, reason, state, size_bytes, data_chunks, stored_at)
+  SELECT $1::text::uuid, p.id, p.account_id, $4::text, 'copy', 'stored',
+    $5::bigint, $6::integer, now()
+  FROM pending p
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, copy_from_version_id=NULL, updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id
+`
+
+type FinishSandboxNamedVolumeCopyParams struct {
+	VersionID       string
+	VolumeID        string
+	SourceVersionID string
+	NodeID          string
+	SizeBytes       int64
+	DataChunks      int32
+}
+
+// agentd stored the copied manifest as the volume's first version.
+func (q *Queries) FinishSandboxNamedVolumeCopy(ctx context.Context, db DBTX, arg FinishSandboxNamedVolumeCopyParams) (string, error) {
+	row := db.QueryRow(ctx, finishSandboxNamedVolumeCopy,
+		arg.VersionID,
+		arg.VolumeID,
+		arg.SourceVersionID,
+		arg.NodeID,
+		arg.SizeBytes,
+		arg.DataChunks,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const finishSandboxSession = `-- name: FinishSandboxSession :execrows
 WITH used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id=$4::text::uuid AND state='live' AND $1::text IN ('closed','expired','failed')
+   WHERE session_id=$4::text::uuid AND state='live' AND purpose <> 'checkpoint'
+   AND $1::text IN ('closed','expired','failed')
    AND EXISTS (SELECT 1 FROM sandbox_sessions WHERE id=$4::text::uuid AND lease_token=$5::text
      AND state IN ('starting','ready','frozen','pausing','resuming'))
 )
@@ -1544,7 +2779,8 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 
 const getSandboxAction = `-- name: GetSandboxAction :one
 SELECT a.kind, a.args, a.state, a.exit_code, a.output, coalesce(a.screenshot_key, '')::text AS screenshot_key,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_key, '')::text AS pdf_key,
+  coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a
  WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
  AND a.seq = $3::integer
@@ -1564,6 +2800,8 @@ type GetSandboxActionRow struct {
 	Output          []byte
 	ScreenshotKey   string
 	ScreenshotBytes int64
+	PdfKey          string
+	PdfBytes        int64
 }
 
 // One action of the account's session, for GET /v1/sandboxes/{id}/actions/{seq}.
@@ -1578,7 +2816,106 @@ func (q *Queries) GetSandboxAction(ctx context.Context, db DBTX, arg GetSandboxA
 		&i.Output,
 		&i.ScreenshotKey,
 		&i.ScreenshotBytes,
+		&i.PdfKey,
+		&i.PdfBytes,
 	)
+	return i, err
+}
+
+const getSandboxBrowserRecording = `-- name: GetSandboxBrowserRecording :one
+SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.max_bytes, r.bytes, r.frames, r.duration_ms, r.truncated,
+  r.started_at, r.ended_at, r.expires_at, (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
+  FROM sandbox_browser_recordings r
+ WHERE r.sandbox_id=$1::text::uuid AND r.account_id=$2::text::uuid
+`
+
+type GetSandboxBrowserRecordingParams struct {
+	SandboxID string
+	AccountID string
+}
+
+type GetSandboxBrowserRecordingRow struct {
+	ID              string
+	SandboxID       string
+	State           string
+	MaxBytes        int64
+	Bytes           int64
+	Frames          int32
+	DurationMs      int64
+	Truncated       bool
+	StartedAt       pgtype.Timestamptz
+	EndedAt         pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+	DeleteRequested bool
+}
+
+func (q *Queries) GetSandboxBrowserRecording(ctx context.Context, db DBTX, arg GetSandboxBrowserRecordingParams) (GetSandboxBrowserRecordingRow, error) {
+	row := db.QueryRow(ctx, getSandboxBrowserRecording, arg.SandboxID, arg.AccountID)
+	var i GetSandboxBrowserRecordingRow
+	err := row.Scan(
+		&i.ID,
+		&i.SandboxID,
+		&i.State,
+		&i.MaxBytes,
+		&i.Bytes,
+		&i.Frames,
+		&i.DurationMs,
+		&i.Truncated,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.ExpiresAt,
+		&i.DeleteRequested,
+	)
+	return i, err
+}
+
+const getSandboxBrowserRecordingSegment = `-- name: GetSandboxBrowserRecordingSegment :one
+SELECT state, storage_key, reserved_bytes FROM sandbox_browser_recording_segments
+ WHERE recording_id=$1::text::uuid AND n=$2::integer
+`
+
+type GetSandboxBrowserRecordingSegmentParams struct {
+	RecordingID string
+	N           int32
+}
+
+type GetSandboxBrowserRecordingSegmentRow struct {
+	State         string
+	StorageKey    string
+	ReservedBytes int64
+}
+
+func (q *Queries) GetSandboxBrowserRecordingSegment(ctx context.Context, db DBTX, arg GetSandboxBrowserRecordingSegmentParams) (GetSandboxBrowserRecordingSegmentRow, error) {
+	row := db.QueryRow(ctx, getSandboxBrowserRecordingSegment, arg.RecordingID, arg.N)
+	var i GetSandboxBrowserRecordingSegmentRow
+	err := row.Scan(&i.State, &i.StorageKey, &i.ReservedBytes)
+	return i, err
+}
+
+const getSandboxCheckpointSource = `-- name: GetSandboxCheckpointSource :one
+SELECT sb.state, (sb.task_kind IS NOT NULL)::boolean AS is_task,
+  (sb.close_requested_at IS NOT NULL)::boolean AS close_requested
+ FROM sandbox_sessions sb WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+ FOR UPDATE OF sb
+`
+
+type GetSandboxCheckpointSourceParams struct {
+	SessionID string
+	AccountID string
+}
+
+type GetSandboxCheckpointSourceRow struct {
+	State          string
+	IsTask         bool
+	CloseRequested bool
+}
+
+// ADR-20261209094558 §1.1: the session a checkpoint names, locked so the
+// checkpoint sees one state.
+func (q *Queries) GetSandboxCheckpointSource(ctx context.Context, db DBTX, arg GetSandboxCheckpointSourceParams) (GetSandboxCheckpointSourceRow, error) {
+	row := db.QueryRow(ctx, getSandboxCheckpointSource, arg.SessionID, arg.AccountID)
+	var i GetSandboxCheckpointSourceRow
+	err := row.Scan(&i.State, &i.IsTask, &i.CloseRequested)
 	return i, err
 }
 
@@ -1638,9 +2975,26 @@ func (q *Queries) GetSandboxForkSource(ctx context.Context, db DBTX, arg GetSand
 const getSandboxPreviewRoute = `-- name: GetSandboxPreviewRoute :one
 SELECT sb.account_id::text AS account_id, a.plan, sb.state, coalesce(sb.node_id, '')::text AS node_id,
   coalesce(sb.instance_id, '')::text AS instance_id,
-  coalesce((SELECT string_agg(p.port::text || ':' || p.visibility, ',' ORDER BY p.port) FROM sandbox_ports p WHERE p.sandbox_id=sb.id), '')::text AS ports
- FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id WHERE sb.id=$1::text::uuid
+  coalesce(route.ports, '')::text AS ports, coalesce(route.tcp_ports, '')::text AS tcp_ports
+ FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ CROSS JOIN LATERAL (
+   SELECT string_agg(p.port::text || ':' || CASE WHEN controls.private THEN 'private' ELSE p.visibility END,
+     ',' ORDER BY p.port) AS ports,
+     string_agg(p.port::text || ':' || p.tcp_public_port::text, ',' ORDER BY p.port)
+       FILTER (WHERE NOT controls.private) AS tcp_ports
+   FROM sandbox_ports p
+   CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[]))) AS private) controls
+   WHERE p.sandbox_id=sb.id
+ ) route
+ WHERE sb.id=$3::text::uuid
 `
+
+type GetSandboxPreviewRouteParams struct {
+	DesktopPorts []int32
+	BrowserPorts []int32
+	SessionID    string
+}
 
 type GetSandboxPreviewRouteRow struct {
 	AccountID  string
@@ -1649,12 +3003,15 @@ type GetSandboxPreviewRouteRow struct {
 	NodeID     string
 	InstanceID string
 	Ports      string
+	TcpPorts   string
 }
 
 // What gatewayd-internal caches to route a preview host: the session's
 // placement, its plan, and its exposed ports as port:visibility pairs.
-func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, sessionID string) (GetSandboxPreviewRouteRow, error) {
-	row := db.QueryRow(ctx, getSandboxPreviewRoute, sessionID)
+// tcp_ports pairs each port that holds a public TCP port with it, so
+// gatewayd-public admits a connection only while the port still owns it.
+func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, arg GetSandboxPreviewRouteParams) (GetSandboxPreviewRouteRow, error) {
+	row := db.QueryRow(ctx, getSandboxPreviewRoute, arg.DesktopPorts, arg.BrowserPorts, arg.SessionID)
 	var i GetSandboxPreviewRouteRow
 	err := row.Scan(
 		&i.AccountID,
@@ -1663,6 +3020,7 @@ func (q *Queries) GetSandboxPreviewRoute(ctx context.Context, db DBTX, sessionID
 		&i.NodeID,
 		&i.InstanceID,
 		&i.Ports,
+		&i.TcpPorts,
 	)
 	return i, err
 }
@@ -1672,9 +3030,15 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
+  coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
-  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
+  coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
+  coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -1690,40 +3054,59 @@ type GetSandboxSessionParams struct {
 }
 
 type GetSandboxSessionRow struct {
-	ID                  string
-	AccountID           string
-	TenantID            string
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	State               string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	OutcomeCode         pgtype.Text
-	OutcomeMessage      pgtype.Text
-	CloseRequestedAt    pgtype.Timestamptz
-	LastActivityAt      pgtype.Timestamptz
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	ClosedAt            pgtype.Timestamptz
-	NodeID              string
-	InstanceID          string
-	WorkspaceSnapshotID string
-	ImageRef            string
-	Browser             bool
-	EgressAllow         []string
-	EgressDeny          []string
-	Vcpu                int32
-	VolumeGb            int32
-	PauseRequestedAt    pgtype.Timestamptz
-	ResumeRequestedAt   pgtype.Timestamptz
-	PausedAt            pgtype.Timestamptz
-	Durability          string
-	ResumedCold         bool
-	ForkedFrom          string
-	StoredBytes         int64
+	ID                   string
+	AccountID            string
+	TenantID             string
+	Kind                 string
+	Preset               string
+	RamMb                int32
+	NetworkMode          string
+	State                string
+	IdleTimeoutSec       int32
+	ExpiresAt            pgtype.Timestamptz
+	Labels               []byte
+	OutcomeCode          pgtype.Text
+	OutcomeMessage       pgtype.Text
+	CloseRequestedAt     pgtype.Timestamptz
+	LastActivityAt       pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	ClosedAt             pgtype.Timestamptz
+	NodeID               string
+	InstanceID           string
+	WorkspaceSnapshotID  string
+	ImageRef             string
+	Browser              bool
+	DesktopResolution    string
+	EgressAllow          []string
+	EgressDeny           []string
+	Vcpu                 int32
+	VolumeGb             int32
+	PauseRequestedAt     pgtype.Timestamptz
+	ResumeRequestedAt    pgtype.Timestamptz
+	PausedAt             pgtype.Timestamptz
+	Durability           string
+	ResumedCold          bool
+	ForkedFrom           string
+	CheckpointID         string
+	Locale               string
+	Timezone             string
+	GeoLatitude          pgtype.Float8
+	GeoLongitude         pgtype.Float8
+	GeoAccuracyM         pgtype.Int4
+	Device               string
+	ViewportWidth        pgtype.Int4
+	ViewportHeight       pgtype.Int4
+	ViewportScale        pgtype.Float8
+	ViewportMobile       pgtype.Bool
+	UserAgent            string
+	BrowserCaptureBodies bool
+	BrowserDialogs       string
+	Docker               bool
+	RequiresAppRead      bool
+	Credentials          []byte
+	CreatedByKeyID       string
+	StoredBytes          int64
 }
 
 func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandboxSessionParams) (GetSandboxSessionRow, error) {
@@ -1753,6 +3136,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.WorkspaceSnapshotID,
 		&i.ImageRef,
 		&i.Browser,
+		&i.DesktopResolution,
 		&i.EgressAllow,
 		&i.EgressDeny,
 		&i.Vcpu,
@@ -1763,25 +3147,51 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.Durability,
 		&i.ResumedCold,
 		&i.ForkedFrom,
+		&i.CheckpointID,
+		&i.Locale,
+		&i.Timezone,
+		&i.GeoLatitude,
+		&i.GeoLongitude,
+		&i.GeoAccuracyM,
+		&i.Device,
+		&i.ViewportWidth,
+		&i.ViewportHeight,
+		&i.ViewportScale,
+		&i.ViewportMobile,
+		&i.UserAgent,
+		&i.BrowserCaptureBodies,
+		&i.BrowserDialogs,
+		&i.Docker,
+		&i.RequiresAppRead,
+		&i.Credentials,
+		&i.CreatedByKeyID,
 		&i.StoredBytes,
 	)
 	return i, err
 }
 
 const getSandboxSessionClaim = `-- name: GetSandboxSessionClaim :one
-SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at,
+SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, sb.network_mode, sb.idle_timeout_sec, sb.expires_at, sb.created_at,
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
-  (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL))::boolean AS workspace_missing,
-  coalesce(CASE WHEN j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
+  (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL OR ws.expires_at <= now()))::boolean AS workspace_missing,
+  coalesce(sb.checkpoint_id::text, '')::text AS checkpoint_id,
+  coalesce(sb.pinned_template_rootfs_key, sb.pinned_registry_rootfs_key,
+    CASE WHEN NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
     tpl.rootfs_key, '')::text AS image_key,
   (sb.image_ref IS NOT NULL)::boolean AS from_image,
-  coalesce(st.start_cmd, '')::text AS start_cmd, coalesce(st.ready_cmd, '')::text AS ready_cmd,
-  coalesce(st.ready_timeout_s, 0)::integer AS ready_timeout_s, sb.browser,
+  coalesce(sb.template_build_id::text, '')::text AS template_build_id,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_start_cmd END, sb.pinned_template_start_cmd, CASE WHEN sb.template_build_id IS NULL THEN st.start_cmd END, '')::text AS start_cmd,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_cmd END, sb.pinned_template_ready_cmd, CASE WHEN sb.template_build_id IS NULL THEN st.ready_cmd END, '')::text AS ready_cmd,
+  coalesce(CASE WHEN sb.template_build_id IS NOT NULL THEN sb.template_ready_timeout_s END, sb.pinned_template_ready_timeout_s, CASE WHEN sb.template_build_id IS NULL THEN st.ready_timeout_s END, 0)::integer AS ready_timeout_s, sb.browser, sb.record,
+  -- ADR-20261207200000 §2: the kind of the session's first action, which
+  -- says the tool that opened it; empty when none did.
+  coalesce((SELECT fa.kind FROM sandbox_actions fa WHERE fa.session_id = sb.id AND fa.seq = 1), '')::text AS first_action_kind,
+  coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
   coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url,
   coalesce(sb.task_max_chars, 0)::integer AS task_max_chars,
   coalesce(sb.egress_allow, '{}')::text[] AS egress_allow, coalesce(sb.egress_deny, '{}')::text[] AS egress_deny,
-  sb.state, sb.kind, coalesce(sb.vcpu, 0)::integer AS vcpu,
+  sb.state, sb.kind, coalesce(sb.vcpu, 0)::integer AS vcpu, sb.preset,
   coalesce(cap.id::text, '')::text AS capture_id, coalesce(cap.storage_key, '')::text AS capture_storage_key,
   coalesce(cap.vmstate_storage_key, '')::text AS capture_vmstate_storage_key, coalesce(cap.fc_version, '')::text AS capture_fc_version,
   coalesce(cap.mem_bytes, 0)::bigint AS capture_mem_bytes, coalesce(cap.node_id, '')::text AS capture_node_id,
@@ -1793,16 +3203,31 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.fork_capture_id::text, '')::text AS fork_capture_id,
   coalesce(cap.volume_backup_id::text, '')::text AS capture_volume_backup_id,
   coalesce(cap.session_id::text, '')::text AS capture_session_id,
-  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded
+  (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
+  coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
+  coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
+  coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
+  coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
+  coalesce(sb.credentials_set::text, '')::text AS credentials_set,
+  coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
+  coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
+  coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
+  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
+  sb.network_revision, sb.network_applied_revision
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
+ LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
    OR (sb.fork_capture_id IS NULL AND cap.session_id=sb.id AND cap.state='live' AND cap.purpose='pause')
  LEFT JOIN sandbox_volumes vol ON vol.session_id=sb.id
- LEFT JOIN sandbox_templates st ON st.id=sb.template_id AND st.account_id=sb.account_id
+ LEFT JOIN sandbox_templates st ON st.id=sb.template_id AND st.account_id=sb.account_id AND NOT sb.requires_app_read
  LEFT JOIN sandbox_workspace_snapshots ws ON ws.id=sb.workspace_snapshot_id AND ws.account_id=sb.account_id
  LEFT JOIN jobs j ON j.id=sb.image_job_id AND j.account_id=sb.account_id
  LEFT JOIN LATERAL (SELECT d.rootfs_key FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
-   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND d.status='live' AND d.rootfs_key <> ''
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded')))
    ORDER BY d.created_at DESC, d.id DESC LIMIT 1) tpl ON true
  WHERE sb.id=$1::text::uuid
 `
@@ -1815,15 +3240,21 @@ type GetSandboxSessionClaimRow struct {
 	NetworkMode              string
 	IdleTimeoutSec           int32
 	ExpiresAt                pgtype.Timestamptz
+	CreatedAt                pgtype.Timestamptz
 	CloseRequested           bool
 	WorkspaceKey             string
 	WorkspaceMissing         bool
+	CheckpointID             string
 	ImageKey                 string
 	FromImage                bool
+	TemplateBuildID          string
 	StartCmd                 string
 	ReadyCmd                 string
 	ReadyTimeoutS            int32
 	Browser                  bool
+	Record                   bool
+	FirstActionKind          string
+	DesktopResolution        string
 	TaskKind                 string
 	TaskUrl                  string
 	TaskMaxChars             int32
@@ -1832,6 +3263,7 @@ type GetSandboxSessionClaimRow struct {
 	State                    string
 	Kind                     string
 	Vcpu                     int32
+	Preset                   string
 	CaptureID                string
 	CaptureStorageKey        string
 	CaptureVmstateStorageKey string
@@ -1847,10 +3279,31 @@ type GetSandboxSessionClaimRow struct {
 	CaptureVolumeBackupID    string
 	CaptureSessionID         string
 	CaptureUploaded          bool
+	CaptureDeltaDepth        int32
+	EgressProxyID            string
+	EgressProxySealed        []byte
+	CredentialsSealed        []byte
+	CredentialsSet           string
+	Locale                   string
+	Timezone                 string
+	GeoLatitude              pgtype.Float8
+	GeoLongitude             pgtype.Float8
+	GeoAccuracyM             pgtype.Int4
+	Device                   string
+	ViewportWidth            pgtype.Int4
+	ViewportHeight           pgtype.Int4
+	ViewportScale            pgtype.Float8
+	ViewportMobile           pgtype.Bool
+	UserAgent                string
+	BrowserCaptureBodies     bool
+	BrowserDialogs           string
+	Docker                   bool
+	NetworkRevision          int64
+	NetworkAppliedRevision   int64
 }
 
 // A session that starts from a persisted workspace carries its archive's
-// key; workspace_missing marks one whose snapshot is gone or deleted.
+// key; workspace_missing marks one whose snapshot is expired or unavailable.
 func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID string) (GetSandboxSessionClaimRow, error) {
 	row := db.QueryRow(ctx, getSandboxSessionClaim, sessionID)
 	var i GetSandboxSessionClaimRow
@@ -1862,15 +3315,21 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.NetworkMode,
 		&i.IdleTimeoutSec,
 		&i.ExpiresAt,
+		&i.CreatedAt,
 		&i.CloseRequested,
 		&i.WorkspaceKey,
 		&i.WorkspaceMissing,
+		&i.CheckpointID,
 		&i.ImageKey,
 		&i.FromImage,
+		&i.TemplateBuildID,
 		&i.StartCmd,
 		&i.ReadyCmd,
 		&i.ReadyTimeoutS,
 		&i.Browser,
+		&i.Record,
+		&i.FirstActionKind,
+		&i.DesktopResolution,
 		&i.TaskKind,
 		&i.TaskUrl,
 		&i.TaskMaxChars,
@@ -1879,6 +3338,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.State,
 		&i.Kind,
 		&i.Vcpu,
+		&i.Preset,
 		&i.CaptureID,
 		&i.CaptureStorageKey,
 		&i.CaptureVmstateStorageKey,
@@ -1894,6 +3354,95 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureVolumeBackupID,
 		&i.CaptureSessionID,
 		&i.CaptureUploaded,
+		&i.CaptureDeltaDepth,
+		&i.EgressProxyID,
+		&i.EgressProxySealed,
+		&i.CredentialsSealed,
+		&i.CredentialsSet,
+		&i.Locale,
+		&i.Timezone,
+		&i.GeoLatitude,
+		&i.GeoLongitude,
+		&i.GeoAccuracyM,
+		&i.Device,
+		&i.ViewportWidth,
+		&i.ViewportHeight,
+		&i.ViewportScale,
+		&i.ViewportMobile,
+		&i.UserAgent,
+		&i.BrowserCaptureBodies,
+		&i.BrowserDialogs,
+		&i.Docker,
+		&i.NetworkRevision,
+		&i.NetworkAppliedRevision,
+	)
+	return i, err
+}
+
+const getSandboxSessionNetworkPolicy = `-- name: GetSandboxSessionNetworkPolicy :one
+SELECT network_revision, coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
+  coalesce(credentials_sealed, ''::bytea)::bytea AS credentials_sealed, coalesce(credentials_set::text, '')::text AS credentials_set
+ FROM sandbox_sessions WHERE id=$1::text::uuid AND lease_token=$2::text
+`
+
+type GetSandboxSessionNetworkPolicyParams struct {
+	SessionID  string
+	LeaseToken string
+}
+
+type GetSandboxSessionNetworkPolicyRow struct {
+	NetworkRevision   int64
+	EgressAllow       []string
+	EgressDeny        []string
+	CredentialsSealed []byte
+	CredentialsSet    string
+}
+
+// ADR-20261210094342 §3: the policy agentd sends a running session's VM.
+func (q *Queries) GetSandboxSessionNetworkPolicy(ctx context.Context, db DBTX, arg GetSandboxSessionNetworkPolicyParams) (GetSandboxSessionNetworkPolicyRow, error) {
+	row := db.QueryRow(ctx, getSandboxSessionNetworkPolicy, arg.SessionID, arg.LeaseToken)
+	var i GetSandboxSessionNetworkPolicyRow
+	err := row.Scan(
+		&i.NetworkRevision,
+		&i.EgressAllow,
+		&i.EgressDeny,
+		&i.CredentialsSealed,
+		&i.CredentialsSet,
+	)
+	return i, err
+}
+
+const getSandboxSessionNetworkState = `-- name: GetSandboxSessionNetworkState :one
+SELECT state, network_revision, network_applied_revision,
+  coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
+ FROM sandbox_sessions WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+`
+
+type GetSandboxSessionNetworkStateParams struct {
+	SessionID string
+	AccountID string
+}
+
+type GetSandboxSessionNetworkStateRow struct {
+	State                    string
+	NetworkRevision          int64
+	NetworkAppliedRevision   int64
+	NetworkLiveUpdate        bool
+	NetworkCredentialsUpdate bool
+}
+
+// ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
+// hold only under the lease that recorded them.
+func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, arg GetSandboxSessionNetworkStateParams) (GetSandboxSessionNetworkStateRow, error) {
+	row := db.QueryRow(ctx, getSandboxSessionNetworkState, arg.SessionID, arg.AccountID)
+	var i GetSandboxSessionNetworkStateRow
+	err := row.Scan(
+		&i.State,
+		&i.NetworkRevision,
+		&i.NetworkAppliedRevision,
+		&i.NetworkLiveUpdate,
+		&i.NetworkCredentialsUpdate,
 	)
 	return i, err
 }
@@ -1946,7 +3495,7 @@ func (q *Queries) GetSandboxSessionUsage(ctx context.Context, db DBTX, arg GetSa
 
 const getSandboxSnapshot = `-- name: GetSandboxSnapshot :one
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -1968,6 +3517,8 @@ type GetSandboxSnapshotRow struct {
 	DeleteRequestedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 func (q *Queries) GetSandboxSnapshot(ctx context.Context, db DBTX, arg GetSandboxSnapshotParams) (GetSandboxSnapshotRow, error) {
@@ -1986,6 +3537,8 @@ func (q *Queries) GetSandboxSnapshot(ctx context.Context, db DBTX, arg GetSandbo
 		&i.DeleteRequestedAt,
 		&i.CreatedAt,
 		&i.ReadyAt,
+		&i.RequiresAppRead,
+		&i.UnpackedBytes,
 	)
 	return i, err
 }
@@ -2044,11 +3597,46 @@ func (q *Queries) GetTenantStatus(ctx context.Context, db DBTX, arg GetTenantSta
 	return status, err
 }
 
+const getUsableSandboxCheckpoint = `-- name: GetUsableSandboxCheckpoint :one
+SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capture_id, k.source_session_id::text AS source_session_id
+ FROM sandbox_checkpoints k
+ WHERE k.account_id=$1::text::uuid AND k.deleted_at IS NULL
+   AND (k.name=$2::text OR k.id::text=$2::text)
+ FOR SHARE OF k
+`
+
+type GetUsableSandboxCheckpointParams struct {
+	AccountID string
+	Ref       string
+}
+
+type GetUsableSandboxCheckpointRow struct {
+	ID              string
+	State           string
+	CaptureID       string
+	SourceSessionID string
+}
+
+// The capture sessions from a checkpoint restore, locked against a delete
+// until they are inserted.
+func (q *Queries) GetUsableSandboxCheckpoint(ctx context.Context, db DBTX, arg GetUsableSandboxCheckpointParams) (GetUsableSandboxCheckpointRow, error) {
+	row := db.QueryRow(ctx, getUsableSandboxCheckpoint, arg.AccountID, arg.Ref)
+	var i GetUsableSandboxCheckpointRow
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.CaptureID,
+		&i.SourceSessionID,
+	)
+	return i, err
+}
+
 const growPausedSandboxVolume = `-- name: GrowPausedSandboxVolume :one
 WITH old AS (
   SELECT id, coalesce(volume_gb, 0) AS volume_gb FROM sandbox_sessions
    WHERE id=$1::text::uuid AND account_id=$2::text::uuid
      AND kind='persistent' AND state='paused' AND coalesce(volume_gb, 0) <= $3::integer
+     AND checkpoint_requested_at IS NULL
    FOR UPDATE
 ), grown AS (
   UPDATE sandbox_sessions sb SET volume_gb=$3::integer, updated_at=now()
@@ -2056,7 +3644,7 @@ WITH old AS (
   RETURNING sb.id, old.volume_gb < $3::integer AS larger
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live'
+   WHERE session_id IN (SELECT id FROM grown WHERE larger) AND state='live' AND purpose <> 'checkpoint'
 )
 SELECT id::text AS id FROM grown
 `
@@ -2071,12 +3659,51 @@ type GrowPausedSandboxVolumeParams struct {
 // the volume grows when the session resumes, never shrinks. The capture's
 // memory holds the filesystem at its old size, so a grow uses the capture
 // up: the session resumes cold onto the grown volume, its files kept and
-// its processes started again.
+// its processes started again. A session with a checkpoint still saving
+// is not grown (ADR-20261209094558 §1.4): that capture is taken at the
+// size the checkpoint recorded.
 func (q *Queries) GrowPausedSandboxVolume(ctx context.Context, db DBTX, arg GrowPausedSandboxVolumeParams) (string, error) {
 	row := db.QueryRow(ctx, growPausedSandboxVolume, arg.SessionID, arg.AccountID, arg.VolumeGb)
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const growSandboxNamedVolume = `-- name: GrowSandboxNamedVolume :execrows
+UPDATE sandbox_named_volumes SET size_gb=$1::integer, updated_at=now()
+ WHERE id=$2::text::uuid AND writer_session_id IS NULL AND size_gb <= $1::integer
+`
+
+type GrowSandboxNamedVolumeParams struct {
+	SizeGb   int32
+	VolumeID string
+}
+
+// A volume grows only while no session writes it, and never shrinks.
+func (q *Queries) GrowSandboxNamedVolume(ctx context.Context, db DBTX, arg GrowSandboxNamedVolumeParams) (int64, error) {
+	result, err := db.Exec(ctx, growSandboxNamedVolume, arg.SizeGb, arg.VolumeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const holdSandboxBrowserProfile = `-- name: HoldSandboxBrowserProfile :exec
+UPDATE sandbox_browser_profiles SET last_used_at=now(), updated_at=now(),
+  writer_session_id=CASE WHEN $1::text='read_write' THEN $2::text::uuid ELSE writer_session_id END
+ WHERE id=$3::text::uuid
+`
+
+type HoldSandboxBrowserProfileParams struct {
+	Mode      string
+	SessionID string
+	ProfileID string
+}
+
+// A session takes a profile: read_write makes it the writer.
+func (q *Queries) HoldSandboxBrowserProfile(ctx context.Context, db DBTX, arg HoldSandboxBrowserProfileParams) error {
+	_, err := db.Exec(ctx, holdSandboxBrowserProfile, arg.Mode, arg.SessionID, arg.ProfileID)
+	return err
 }
 
 const insertAgent = `-- name: InsertAgent :one
@@ -2469,6 +4096,72 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 	return i, err
 }
 
+const insertSandboxAPIAction = `-- name: InsertSandboxAPIAction :one
+INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
+SELECT sb.id, sb.account_id, n.next_seq,
+  $1::text, $2::jsonb, $3::text
+ FROM sandbox_sessions sb
+ CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
+   count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions,
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
+   count(*) FILTER (WHERE a.kind = 'extract') AS extracts
+   FROM sandbox_actions a WHERE a.session_id = sb.id) n
+ WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
+ AND sb.state NOT IN ('closed', 'expired', 'failed')
+ AND CASE WHEN $1::text = ANY($4::text[])
+   THEN n.capture_reads < $7::integer
+   ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
+ AND ($1::text <> 'pdf' OR n.pdfs < $8::integer)
+ AND ($1::text <> 'extract' OR n.extracts < $9::integer)
+ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+RETURNING id::text AS id, seq
+`
+
+type InsertSandboxAPIActionParams struct {
+	Kind           string
+	Args           []byte
+	IdempotencyKey string
+	CaptureKinds   []string
+	SessionID      string
+	AccountID      string
+	MaxActions     int32
+	MaxPdfs        int32
+	MaxExtracts    int32
+}
+
+type InsertSandboxAPIActionRow struct {
+	ID  string
+	Seq int32
+}
+
+// ADR-20261128180713 §3: the HTTP API records an action as the session's
+// next, once per Idempotency-Key, while the session is live and has fewer
+// than max_actions of its kind. A capture read counts only capture reads,
+// against max_actions alone; any other action counts the others, against
+// the session's own max_actions too (ADR-20261206083500 amendment 1). A
+// pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
+// §3), an extract fewer than max_extracts (ADR-20261210083758 §5). The count is checked in the same statement that takes the seq: two actions
+// racing for the last one read the same max(seq), so one of them fails on
+// (session_id, seq) and retries against the new count. A session that
+// ended or is full inserts nothing (no row, like a repeat).
+func (q *Queries) InsertSandboxAPIAction(ctx context.Context, db DBTX, arg InsertSandboxAPIActionParams) (InsertSandboxAPIActionRow, error) {
+	row := db.QueryRow(ctx, insertSandboxAPIAction,
+		arg.Kind,
+		arg.Args,
+		arg.IdempotencyKey,
+		arg.CaptureKinds,
+		arg.SessionID,
+		arg.AccountID,
+		arg.MaxActions,
+		arg.MaxPdfs,
+		arg.MaxExtracts,
+	)
+	var i InsertSandboxAPIActionRow
+	err := row.Scan(&i.ID, &i.Seq)
+	return i, err
+}
+
 const insertSandboxAction = `-- name: InsertSandboxAction :one
 INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, endpoint_id, thread_id, tool_call_id, issued_at)
 SELECT $1::text::uuid, $2::text::uuid,
@@ -2513,33 +4206,138 @@ func (q *Queries) InsertSandboxAction(ctx context.Context, db DBTX, arg InsertSa
 	return i, err
 }
 
-const insertSandboxFork = `-- name: InsertSandboxFork :one
-INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id)
-SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
-  $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser,
-  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid
- FROM sandbox_sessions src WHERE src.id=$5::text::uuid AND src.account_id=$6::text::uuid
+const insertSandboxBrowserProfile = `-- name: InsertSandboxBrowserProfile :one
+INSERT INTO sandbox_browser_profiles (account_id, name, kind)
+VALUES ($1::text::uuid, $2::text, $3::text)
 RETURNING id::text AS id
 `
 
-type InsertSandboxForkParams struct {
-	Kind          string
-	ExpiresAt     pgtype.Timestamptz
-	Labels        []byte
-	ForkCaptureID string
-	SourceID      string
-	AccountID     string
+type InsertSandboxBrowserProfileParams struct {
+	AccountID string
+	Name      string
+	Kind      string
 }
 
-// A fork is a new session with its source's machine, network, image and
-// volume size, queued until its capture is uploaded.
-func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSandboxForkParams) (string, error) {
-	row := db.QueryRow(ctx, insertSandboxFork,
-		arg.Kind,
-		arg.ExpiresAt,
+func (q *Queries) InsertSandboxBrowserProfile(ctx context.Context, db DBTX, arg InsertSandboxBrowserProfileParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxBrowserProfile, arg.AccountID, arg.Name, arg.Kind)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxBrowserProfileSave = `-- name: InsertSandboxBrowserProfileSave :exec
+INSERT INTO sandbox_browser_profile_saves (id, profile_id, account_id, sandbox_id, storage_key, reserved_bytes)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+  $4::text::uuid, $5::text, $6::bigint)
+`
+
+type InsertSandboxBrowserProfileSaveParams struct {
+	SaveID        string
+	ProfileID     string
+	AccountID     string
+	SandboxID     string
+	StorageKey    string
+	ReservedBytes int64
+}
+
+func (q *Queries) InsertSandboxBrowserProfileSave(ctx context.Context, db DBTX, arg InsertSandboxBrowserProfileSaveParams) error {
+	_, err := db.Exec(ctx, insertSandboxBrowserProfileSave,
+		arg.SaveID,
+		arg.ProfileID,
+		arg.AccountID,
+		arg.SandboxID,
+		arg.StorageKey,
+		arg.ReservedBytes,
+	)
+	return err
+}
+
+const insertSandboxBrowserRecordingSegment = `-- name: InsertSandboxBrowserRecordingSegment :exec
+INSERT INTO sandbox_browser_recording_segments (recording_id, n, account_id, storage_key, reserved_bytes, start_ms, end_ms, frames)
+VALUES ($1::text::uuid, $2::integer, $3::text::uuid, $4::text,
+  $5::bigint, $6::bigint, $7::bigint, $8::integer)
+`
+
+type InsertSandboxBrowserRecordingSegmentParams struct {
+	RecordingID   string
+	N             int32
+	AccountID     string
+	StorageKey    string
+	ReservedBytes int64
+	StartMs       int64
+	EndMs         int64
+	Frames        int32
+}
+
+func (q *Queries) InsertSandboxBrowserRecordingSegment(ctx context.Context, db DBTX, arg InsertSandboxBrowserRecordingSegmentParams) error {
+	_, err := db.Exec(ctx, insertSandboxBrowserRecordingSegment,
+		arg.RecordingID,
+		arg.N,
+		arg.AccountID,
+		arg.StorageKey,
+		arg.ReservedBytes,
+		arg.StartMs,
+		arg.EndMs,
+		arg.Frames,
+	)
+	return err
+}
+
+const insertSandboxCLIApp = `-- name: InsertSandboxCLIApp :execrows
+INSERT INTO sandbox_cli_apps (sandbox_id, app_id, issuer_key_id, issued_by_account_session)
+SELECT $1::text::uuid, a.id, nullif($2::text, '')::uuid,
+       $3::boolean
+  FROM apps a LEFT JOIN orgs o ON o.id = a.org_id
+ WHERE a.slug=$4::text AND a.account_id=$5::text::uuid
+   AND a.status <> 'deleted' AND NOT a.sandbox_template
+   AND (a.org_id IS NULL OR (o.personal_org AND o.personal_owner_account_id=a.account_id AND NOT o.deleted_pending))
+`
+
+type InsertSandboxCLIAppParams struct {
+	SessionID              string
+	IssuerKeyID            string
+	IssuedByAccountSession bool
+	Slug                   string
+	AccountID              string
+}
+
+func (q *Queries) InsertSandboxCLIApp(ctx context.Context, db DBTX, arg InsertSandboxCLIAppParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxCLIApp,
+		arg.SessionID,
+		arg.IssuerKeyID,
+		arg.IssuedByAccountSession,
+		arg.Slug,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxCheckpoint = `-- name: InsertSandboxCheckpoint :one
+INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, labels, kind, preset, ram_mb, vcpu, network_mode,
+  volume_gb, browser, docker, image_ref)
+SELECT src.account_id, $1::text, src.id, $2::jsonb, src.kind, src.preset, src.ram_mb, src.vcpu,
+  src.network_mode, src.volume_gb, src.browser, src.docker, src.image_ref
+ FROM sandbox_sessions src WHERE src.id=$3::text::uuid AND src.account_id=$4::text::uuid
+ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING id::text AS id
+`
+
+type InsertSandboxCheckpointParams struct {
+	Name      string
+	Labels    []byte
+	SourceID  string
+	AccountID string
+}
+
+// A checkpoint takes its source session's shape and waits, saving, for the
+// capture agentd records.
+func (q *Queries) InsertSandboxCheckpoint(ctx context.Context, db DBTX, arg InsertSandboxCheckpointParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxCheckpoint,
+		arg.Name,
 		arg.Labels,
-		arg.ForkCaptureID,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -2548,40 +4346,338 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 	return id, err
 }
 
+const insertSandboxCheckpointVolumes = `-- name: InsertSandboxCheckpointVolumes :execrows
+INSERT INTO sandbox_checkpoint_volumes (checkpoint_id, volume_id, account_id, version_id, mount_path, position)
+SELECT $1::text::uuid, a.volume_id, a.account_id, a.version_id, a.mount_path, a.position
+ FROM sandbox_session_volume_attachments a
+ WHERE a.session_id=$2::text::uuid AND a.mode='ro' AND a.version_id IS NOT NULL
+`
+
+type InsertSandboxCheckpointVolumesParams struct {
+	CheckpointID string
+	SessionID    string
+}
+
+// A checkpoint keeps its source's read-only versions.
+func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, arg InsertSandboxCheckpointVolumesParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxCheckpointVolumes, arg.CheckpointID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxExtraction = `-- name: InsertSandboxExtraction :execrows
+
+INSERT INTO sandbox_extractions (action_id, session_id, account_id, integration_id, model, schema, instruction,
+  page_url, page_title, page_text, page_truncated)
+SELECT a.id, a.session_id, a.account_id, $1::text::uuid, $2::text, $3::jsonb,
+  $4::text, $5::text, $6::text, $7::text,
+  $8::boolean
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.id = $9::text::uuid AND a.state = 'running' AND a.kind = 'extract'
+ AND sb.lease_token = $10::text
+ON CONFLICT (action_id) DO NOTHING
+`
+
+type InsertSandboxExtractionParams struct {
+	IntegrationID string
+	Model         string
+	Schema        []byte
+	Instruction   string
+	PageUrl       string
+	PageTitle     string
+	PageText      string
+	PageTruncated bool
+	ActionID      string
+	LeaseToken    string
+}
+
+// ADR-20261210083758 §3: an extract action's model call. agentd inserts
+// the row when the guest has read the page, outboundd's worker claims it and
+// writes the answer, and agentd ends the action and deletes the row.
+// agentd hands a running extract action's page to outboundd, under its
+// session's lease. A repeat (agentd retrying) inserts nothing.
+func (q *Queries) InsertSandboxExtraction(ctx context.Context, db DBTX, arg InsertSandboxExtractionParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxExtraction,
+		arg.IntegrationID,
+		arg.Model,
+		arg.Schema,
+		arg.Instruction,
+		arg.PageUrl,
+		arg.PageTitle,
+		arg.PageText,
+		arg.PageTruncated,
+		arg.ActionID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxFork = `-- name: InsertSandboxFork :one
+INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
+  locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
+  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  credentials_sealed,credentials_set,credentials,created_by_key_id)
+SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
+  $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
+  src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
+  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
+  src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
+  src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
+  -- ADR-20261208174206 §6: the fork restores its source's memory, so it
+  -- trusts the same CA and holds the same placeholders.
+  src.credentials_sealed,src.credentials_set,src.credentials,
+  $5::text::uuid
+ FROM sandbox_sessions src WHERE src.id=$6::text::uuid AND src.account_id=$7::text::uuid
+RETURNING id::text AS id
+`
+
+type InsertSandboxForkParams struct {
+	Kind           string
+	ExpiresAt      pgtype.Timestamptz
+	Labels         []byte
+	ForkCaptureID  string
+	CreatedByKeyID pgtype.Text
+	SourceID       string
+	AccountID      string
+}
+
+// A fork is a new session with its source's machine, network, image and
+// volume size, action cap (ADR-20261203195815 §4), locale, timezone and
+// location (ADR-20261204171327 §1), device (ADR-20261205144118 §1) and
+// body capture (ADR-20261206083500 §3), dialog policy
+// (ADR-20261206152828 §2) and brokered credentials (ADR-20261208174206
+// §6), queued until its capture is uploaded.
+func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSandboxForkParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxFork,
+		arg.Kind,
+		arg.ExpiresAt,
+		arg.Labels,
+		arg.ForkCaptureID,
+		arg.CreatedByKeyID,
+		arg.SourceID,
+		arg.AccountID,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxFromCheckpoint = `-- name: InsertSandboxFromCheckpoint :one
+INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
+  locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
+  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  credentials_sealed,credentials_set,credentials,created_by_key_id)
+SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.network_mode,
+  coalesce($2::integer, src.idle_timeout_sec),
+  $3::timestamptz, $4::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
+  src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, $5::text::uuid, $6::text::uuid,
+  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
+  src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
+  src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
+  src.credentials_sealed,src.credentials_set,src.credentials,$7::text::uuid
+ FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$5::text::uuid AND k.source_session_id=src.id
+ WHERE src.id=$8::text::uuid AND src.account_id=$9::text::uuid
+RETURNING id::text AS id
+`
+
+type InsertSandboxFromCheckpointParams struct {
+	Kind           string
+	IdleTimeoutSec pgtype.Int4
+	ExpiresAt      pgtype.Timestamptz
+	Labels         []byte
+	CheckpointID   string
+	CaptureID      string
+	CreatedByKeyID pgtype.Text
+	SourceID       string
+	AccountID      string
+}
+
+// ADR-20261209094558 §1.4: a session from a checkpoint is a new session
+// with the checkpoint's source's network, image and browser, desktop and
+// Docker settings, as a fork has its source's, and the checkpoint's own
+// shape (RAM, vCPUs, volume size): the source may have grown its volume
+// since, and the capture's memory holds the filesystem at the checkpoint's
+// size. It restores the checkpoint's capture, so it is claimable at once.
+// Like a fork it keeps the source's brokered credentials (ADR-20261208174206
+// §6): the capture's guest trusts that CA and holds those placeholders.
+func (q *Queries) InsertSandboxFromCheckpoint(ctx context.Context, db DBTX, arg InsertSandboxFromCheckpointParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxFromCheckpoint,
+		arg.Kind,
+		arg.IdleTimeoutSec,
+		arg.ExpiresAt,
+		arg.Labels,
+		arg.CheckpointID,
+		arg.CaptureID,
+		arg.CreatedByKeyID,
+		arg.SourceID,
+		arg.AccountID,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxJob = `-- name: InsertSandboxJob :one
+INSERT INTO sandbox_jobs (account_id, sandbox_id, idempotency_key, request, expires_at)
+VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5)
+RETURNING id, account_id, sandbox_id, idempotency_key, request, progress, state, cancel_requested, lease_token, lease_until, next_at, created_at, updated_at, expires_at
+`
+
+type InsertSandboxJobParams struct {
+	AccountID      string
+	SandboxID      string
+	IdempotencyKey string
+	Request        []byte
+	ExpiresAt      pgtype.Timestamptz
+}
+
+func (q *Queries) InsertSandboxJob(ctx context.Context, db DBTX, arg InsertSandboxJobParams) (SandboxJob, error) {
+	row := db.QueryRow(ctx, insertSandboxJob,
+		arg.AccountID,
+		arg.SandboxID,
+		arg.IdempotencyKey,
+		arg.Request,
+		arg.ExpiresAt,
+	)
+	var i SandboxJob
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.SandboxID,
+		&i.IdempotencyKey,
+		&i.Request,
+		&i.Progress,
+		&i.State,
+		&i.CancelRequested,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.NextAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const insertSandboxNamedVolume = `-- name: InsertSandboxNamedVolume :one
+INSERT INTO sandbox_named_volumes (account_id, name, size_gb, labels, copy_from_version_id)
+VALUES ($1::text::uuid, $2::text, $3::integer, $4::jsonb,
+  NULLIF($5::text, '')::uuid)
+ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
+RETURNING id::text AS id
+`
+
+type InsertSandboxNamedVolumeParams struct {
+	AccountID         string
+	Name              string
+	SizeGb            int32
+	Labels            []byte
+	CopyFromVersionID string
+}
+
+// A new named volume, empty or a copy of copy_from_version_id to come; a
+// live volume's name refuses it (no row).
+func (q *Queries) InsertSandboxNamedVolume(ctx context.Context, db DBTX, arg InsertSandboxNamedVolumeParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxNamedVolume,
+		arg.AccountID,
+		arg.Name,
+		arg.SizeGb,
+		arg.Labels,
+		arg.CopyFromVersionID,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb)
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
+  max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
+  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
+  credentials_sealed,credentials_set,credentials,created_by_key_id)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
   $13::text::uuid,$14::boolean,$15::text,$16::text,
   $17::integer,$18::text[],$19::text[],
-  $20::smallint,$21::integer)
+  $20::smallint,$21::integer,$22::text,$23::text::uuid,
+  $24::integer,$25::text,$26::text,$27::double precision,
+  $28::double precision,$29::integer,$30::text,
+  $31::integer,$32::integer,$33::double precision,
+  $34::boolean,$35::text,$36::boolean,$37::text,$38::boolean,$39::boolean,
+  $40::text,$41::text,
+  $42::text,$43::integer,$44::text,
+  $45::text::uuid,$46::text,
+  $47::text,$48::integer,
+  $49::bytea,$50::text::uuid,$51::jsonb,
+  $52::text::uuid)
 RETURNING id::text AS id
 `
 
 type InsertSandboxSessionParams struct {
-	AccountID           string
-	TenantID            pgtype.Text
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	WorkspaceSnapshotID pgtype.Text
-	ImageRef            pgtype.Text
-	ImageJobID          pgtype.Text
-	TemplateID          pgtype.Text
-	Browser             bool
-	TaskKind            pgtype.Text
-	TaskUrl             pgtype.Text
-	TaskMaxChars        pgtype.Int4
-	EgressAllow         []string
-	EgressDeny          []string
-	Vcpu                pgtype.Int2
-	VolumeGb            pgtype.Int4
+	AccountID                   string
+	TenantID                    pgtype.Text
+	Kind                        string
+	Preset                      string
+	RamMb                       int32
+	NetworkMode                 string
+	IdleTimeoutSec              int32
+	ExpiresAt                   pgtype.Timestamptz
+	Labels                      []byte
+	WorkspaceSnapshotID         pgtype.Text
+	ImageRef                    pgtype.Text
+	ImageJobID                  pgtype.Text
+	TemplateID                  pgtype.Text
+	Browser                     bool
+	TaskKind                    pgtype.Text
+	TaskUrl                     pgtype.Text
+	TaskMaxChars                pgtype.Int4
+	EgressAllow                 []string
+	EgressDeny                  []string
+	Vcpu                        pgtype.Int2
+	VolumeGb                    pgtype.Int4
+	DesktopResolution           pgtype.Text
+	EgressProxyID               pgtype.Text
+	MaxActions                  pgtype.Int4
+	Locale                      pgtype.Text
+	Timezone                    pgtype.Text
+	GeoLatitude                 pgtype.Float8
+	GeoLongitude                pgtype.Float8
+	GeoAccuracyM                pgtype.Int4
+	Device                      pgtype.Text
+	ViewportWidth               pgtype.Int4
+	ViewportHeight              pgtype.Int4
+	ViewportScale               pgtype.Float8
+	ViewportMobile              pgtype.Bool
+	UserAgent                   pgtype.Text
+	BrowserCaptureBodies        bool
+	BrowserDialogs              pgtype.Text
+	Docker                      bool
+	RequiresAppRead             bool
+	PinnedTemplateRootfsKey     pgtype.Text
+	PinnedTemplateStartCmd      pgtype.Text
+	PinnedTemplateReadyCmd      pgtype.Text
+	PinnedTemplateReadyTimeoutS pgtype.Int4
+	PinnedRegistryRootfsKey     pgtype.Text
+	TemplateBuildID             pgtype.Text
+	TemplateStartCmd            pgtype.Text
+	TemplateReadyCmd            pgtype.Text
+	TemplateReadyTimeoutS       pgtype.Int4
+	CredentialsSealed           []byte
+	CredentialsSet              pgtype.Text
+	Credentials                 []byte
+	CreatedByKeyID              pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -2607,16 +4703,79 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.EgressDeny,
 		arg.Vcpu,
 		arg.VolumeGb,
+		arg.DesktopResolution,
+		arg.EgressProxyID,
+		arg.MaxActions,
+		arg.Locale,
+		arg.Timezone,
+		arg.GeoLatitude,
+		arg.GeoLongitude,
+		arg.GeoAccuracyM,
+		arg.Device,
+		arg.ViewportWidth,
+		arg.ViewportHeight,
+		arg.ViewportScale,
+		arg.ViewportMobile,
+		arg.UserAgent,
+		arg.BrowserCaptureBodies,
+		arg.BrowserDialogs,
+		arg.Docker,
+		arg.RequiresAppRead,
+		arg.PinnedTemplateRootfsKey,
+		arg.PinnedTemplateStartCmd,
+		arg.PinnedTemplateReadyCmd,
+		arg.PinnedTemplateReadyTimeoutS,
+		arg.PinnedRegistryRootfsKey,
+		arg.TemplateBuildID,
+		arg.TemplateStartCmd,
+		arg.TemplateReadyCmd,
+		arg.TemplateReadyTimeoutS,
+		arg.CredentialsSealed,
+		arg.CredentialsSet,
+		arg.Credentials,
+		arg.CreatedByKeyID,
 	)
 	var id string
 	err := row.Scan(&id)
 	return id, err
 }
 
+const insertSandboxSessionVolumeAttachment = `-- name: InsertSandboxSessionVolumeAttachment :exec
+INSERT INTO sandbox_session_volume_attachments (session_id, volume_id, account_id, mode, version_id, mount_path, position)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+  $4::text, NULLIF($5::text, '')::uuid, $6::text, $7::smallint)
+`
+
+type InsertSandboxSessionVolumeAttachmentParams struct {
+	SessionID string
+	VolumeID  string
+	AccountID string
+	Mode      string
+	VersionID string
+	MountPath string
+	Position  int16
+}
+
+func (q *Queries) InsertSandboxSessionVolumeAttachment(ctx context.Context, db DBTX, arg InsertSandboxSessionVolumeAttachmentParams) error {
+	_, err := db.Exec(ctx, insertSandboxSessionVolumeAttachment,
+		arg.SessionID,
+		arg.VolumeID,
+		arg.AccountID,
+		arg.Mode,
+		arg.VersionID,
+		arg.MountPath,
+		arg.Position,
+	)
+	return err
+}
+
 const insertSandboxSnapshot = `-- name: InsertSandboxSnapshot :exec
-INSERT INTO sandbox_workspace_snapshots (id,account_id,sandbox_id,storage_key,reserved_bytes,expires_at)
+INSERT INTO sandbox_workspace_snapshots (id,account_id,sandbox_id,storage_key,reserved_bytes,expires_at,sha256,requires_app_read)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text::uuid,$4::text,
-  $5::bigint,$6::timestamptz)
+  $5::bigint,$6::timestamptz,$7::text,coalesce((
+    SELECT sb.requires_app_read FROM sandbox_sessions sb
+    WHERE sb.id=$3::text::uuid AND sb.account_id=$2::text::uuid
+  ), false))
 `
 
 type InsertSandboxSnapshotParams struct {
@@ -2626,6 +4785,7 @@ type InsertSandboxSnapshotParams struct {
 	StorageKey    string
 	ReservedBytes int64
 	ExpiresAt     pgtype.Timestamptz
+	SourceSha256  pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSnapshot(ctx context.Context, db DBTX, arg InsertSandboxSnapshotParams) error {
@@ -2636,6 +4796,7 @@ func (q *Queries) InsertSandboxSnapshot(ctx context.Context, db DBTX, arg Insert
 		arg.StorageKey,
 		arg.ReservedBytes,
 		arg.ExpiresAt,
+		arg.SourceSha256,
 	)
 	return err
 }
@@ -3092,10 +5253,15 @@ func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, maxRows i
 const listClaimableSandboxSessions = `-- name: ListClaimableSandboxSessions :many
 SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_sessions sb
  WHERE (sb.state='queued' AND sb.expires_at > now()
- AND (sb.image_ref IS NULL OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
-   AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
+ AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
+   OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
+   AND NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
    OR EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
-   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND d.status='live' AND d.rootfs_key <> ''))
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
  AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
@@ -3140,6 +5306,11 @@ const listConsumedSandboxSessionCaptures = `-- name: ListConsumedSandboxSessionC
 SELECT cap.id::text AS id, cap.storage_key, cap.vmstate_storage_key, cap.has_backing, cap.created_at FROM sandbox_session_captures cap
  WHERE cap.state='consumed' AND NOT EXISTS (SELECT 1 FROM sandbox_sessions f
    WHERE f.fork_capture_id=cap.id AND f.state IN ('queued','starting'))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures d WHERE d.delta_base=cap.id)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions sb WHERE sb.id=cap.session_id AND sb.state IN ('ready','frozen','pausing')
+   AND cap.purpose='pause' AND cap.fc_version <> ''
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures n WHERE n.session_id=cap.session_id AND n.purpose='pause' AND n.fc_version <> ''
+     AND (n.created_at, n.id) > (cap.created_at, cap.id)))
  ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT $1::integer
 `
 
@@ -3154,7 +5325,10 @@ type ListConsumedSandboxSessionCapturesRow struct {
 // Captures a resume used or a session's end left: the sweep deletes their
 // objects once their node's upload is over, then the row. Oldest capture
 // first: those are past any upload. A fork capture waits for the forks that
-// still restore it.
+// still restore it. A capture another names as its delta base stays, and
+// so does a running session's newest capture: the VM was restored from it,
+// so its next pause may upload as a delta against it (ADR-20261122132055
+// memory delta amendment).
 func (q *Queries) ListConsumedSandboxSessionCaptures(ctx context.Context, db DBTX, maxRows int32) ([]ListConsumedSandboxSessionCapturesRow, error) {
 	rows, err := db.Query(ctx, listConsumedSandboxSessionCaptures, maxRows)
 	if err != nil {
@@ -3181,12 +5355,50 @@ func (q *Queries) ListConsumedSandboxSessionCaptures(ctx context.Context, db DBT
 	return items, nil
 }
 
+const listDeadKeysWithOpenSandboxSessions = `-- name: ListDeadKeysWithOpenSandboxSessions :many
+SELECT DISTINCT sb.created_by_key_id::text AS key_id
+ FROM sandbox_sessions sb JOIN api_keys k ON k.id=sb.created_by_key_id
+ WHERE sb.created_by_key_id IS NOT NULL AND sb.closed_at IS NULL AND sb.close_requested_at IS NULL
+ AND (k.status='revoked' OR (k.expires_at IS NOT NULL AND k.expires_at <= now()))
+ LIMIT $1::integer
+`
+
+// ADR-20261209153953 §2: keys revoked or past their expiry that still have a
+// session open and not yet asked to close (a rotation's old key, a lapsed
+// expiry, a revocation another apid answered).
+func (q *Queries) ListDeadKeysWithOpenSandboxSessions(ctx context.Context, db DBTX, maxRows int32) ([]string, error) {
+	rows, err := db.Query(ctx, listDeadKeysWithOpenSandboxSessions, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key_id string
+		if err := rows.Scan(&key_id); err != nil {
+			return nil, err
+		}
+		items = append(items, key_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEndedSandboxVolumes = `-- name: ListEndedSandboxVolumes :many
-SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id
+SELECT v.session_id::text AS session_id, v.account_id::text AS account_id, v.node_id,
+  EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted' AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))::boolean AS held
   FROM sandbox_volumes v JOIN sandbox_sessions sb ON sb.id=v.session_id
  WHERE sb.state IN ('closed','expired','failed')
-   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id
-     WHERE b.session_id=v.session_id AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'stored' AND b.state <> 'deleted'
+     AND EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting')))))
+   AND (v.node_copy_deleted_at IS NULL
+     OR EXISTS (SELECT 1 FROM sandbox_volume_backups b WHERE b.session_id=v.session_id AND b.state <> 'deleted'
+       AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))))
  ORDER BY v.updated_at, v.session_id LIMIT $1::integer
 `
 
@@ -3194,10 +5406,15 @@ type ListEndedSandboxVolumesRow struct {
 	SessionID string
 	AccountID string
 	NodeID    string
+	Held      bool
 }
 
 // Volumes of sessions that ended: the sweep deletes the node's copy and
-// every backup, then the row.
+// every backup, then the row. A backup a live capture (a checkpoint's, or
+// one a fork still starts from) names stays, and with it the row (held);
+// the node copy goes once that backup is stored, since starts restore it
+// from the shared store. A held volume with its copy gone and no other
+// backup left is not listed again.
 func (q *Queries) ListEndedSandboxVolumes(ctx context.Context, db DBTX, maxRows int32) ([]ListEndedSandboxVolumesRow, error) {
 	rows, err := db.Query(ctx, listEndedSandboxVolumes, maxRows)
 	if err != nil {
@@ -3207,7 +5424,12 @@ func (q *Queries) ListEndedSandboxVolumes(ctx context.Context, db DBTX, maxRows 
 	items := []ListEndedSandboxVolumesRow{}
 	for rows.Next() {
 		var i ListEndedSandboxVolumesRow
-		if err := rows.Scan(&i.SessionID, &i.AccountID, &i.NodeID); err != nil {
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.AccountID,
+			&i.NodeID,
+			&i.Held,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3276,13 +5498,24 @@ func (q *Queries) ListLiveAgentGitHubSubscriptions(ctx context.Context, db DBTX,
 }
 
 const listNodeOnlySandboxCaptures = `-- name: ListNodeOnlySandboxCaptures :many
+WITH RECURSIVE picked AS (
+  SELECT cap.id, cap.delta_base, cap.checked_at, cap.created_at FROM sandbox_session_captures cap JOIN sandbox_sessions sb ON sb.id=cap.session_id
+   WHERE cap.state='live' AND cap.purpose='pause' AND sb.state='paused' AND sb.durability='node'
+   ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT $1::integer
+), chain(capture_id, id, storage_key, delta_base, depth) AS (
+  -- The bases a delta capture rebuilds from (memory delta amendment).
+  SELECT p.id, b.id, b.storage_key, b.delta_base, 1 FROM picked p JOIN sandbox_session_captures b ON b.id=p.delta_base
+  UNION ALL
+  SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
+    FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
+)
 SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
   cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
-  (vol.session_id IS NOT NULL)::boolean AS has_volume
-  FROM sandbox_session_captures cap JOIN sandbox_sessions sb ON sb.id=cap.session_id
+  (vol.session_id IS NOT NULL)::boolean AS has_volume,
+  coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
+  FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
   LEFT JOIN sandbox_volumes vol ON vol.session_id=cap.session_id
- WHERE cap.state='live' AND sb.state='paused' AND sb.durability='node'
- ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id LIMIT $1::integer
+ ORDER BY cap.checked_at NULLS FIRST, cap.created_at, cap.id
 `
 
 type ListNodeOnlySandboxCapturesRow struct {
@@ -3294,6 +5527,7 @@ type ListNodeOnlySandboxCapturesRow struct {
 	HasBacking        bool
 	VolumeBackupID    string
 	HasVolume         bool
+	DeltaChainKeys    []string
 }
 
 // Live captures of paused sessions the shared store may not hold yet
@@ -3317,6 +5551,618 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 			&i.HasBacking,
 			&i.VolumeBackupID,
 			&i.HasVolume,
+			&i.DeltaChainKeys,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxActions = `-- name: ListSandboxActions :many
+SELECT a.seq, a.kind, a.args, a.state, a.exit_code, a.created_at, a.finished_at,
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, a.id::text AS id, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
+ FROM sandbox_actions a
+ WHERE a.session_id = $1::text::uuid AND a.account_id = $2::text::uuid
+ AND a.seq < $3::integer
+ ORDER BY a.seq DESC LIMIT $4::integer
+`
+
+type ListSandboxActionsParams struct {
+	SessionID string
+	AccountID string
+	BeforeSeq int32
+	MaxRows   int32
+}
+
+type ListSandboxActionsRow struct {
+	Seq             int32
+	Kind            string
+	Args            []byte
+	State           string
+	ExitCode        pgtype.Int4
+	CreatedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+	ScreenshotBytes int64
+	ID              string
+	PdfBytes        int64
+}
+
+// ADR-20261128180713 §3: a session's actions, newest first, for GET
+// /v1/sandboxes/{id}/actions.
+func (q *Queries) ListSandboxActions(ctx context.Context, db DBTX, arg ListSandboxActionsParams) ([]ListSandboxActionsRow, error) {
+	rows, err := db.Query(ctx, listSandboxActions,
+		arg.SessionID,
+		arg.AccountID,
+		arg.BeforeSeq,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxActionsRow{}
+	for rows.Next() {
+		var i ListSandboxActionsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Kind,
+			&i.Args,
+			&i.State,
+			&i.ExitCode,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.ScreenshotBytes,
+			&i.ID,
+			&i.PdfBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxBrowserProfiles = `-- name: ListSandboxBrowserProfiles :many
+SELECT p.id::text AS id, p.name, p.bytes, p.generation, p.created_at, p.updated_at, p.last_used_at,
+  coalesce((SELECT s.id::text FROM sandbox_sessions s WHERE s.id=p.writer_session_id
+    AND s.state NOT IN ('closed', 'expired', 'failed')), '')::text AS in_use_by
+ FROM sandbox_browser_profiles p
+ WHERE p.account_id=$1::text::uuid AND p.kind=$2::text AND p.delete_requested_at IS NULL
+ ORDER BY p.name LIMIT $3::integer
+`
+
+type ListSandboxBrowserProfilesParams struct {
+	AccountID string
+	Kind      string
+	MaxRows   int32
+}
+
+type ListSandboxBrowserProfilesRow struct {
+	ID         string
+	Name       string
+	Bytes      int64
+	Generation int32
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	InUseBy    string
+}
+
+// An account's profiles of one kind by name, with the live session writing each.
+func (q *Queries) ListSandboxBrowserProfiles(ctx context.Context, db DBTX, arg ListSandboxBrowserProfilesParams) ([]ListSandboxBrowserProfilesRow, error) {
+	rows, err := db.Query(ctx, listSandboxBrowserProfiles, arg.AccountID, arg.Kind, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxBrowserProfilesRow{}
+	for rows.Next() {
+		var i ListSandboxBrowserProfilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Bytes,
+			&i.Generation,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LastUsedAt,
+			&i.InUseBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxBrowserRecordingSegmentKeys = `-- name: ListSandboxBrowserRecordingSegmentKeys :many
+SELECT n, storage_key FROM sandbox_browser_recording_segments WHERE recording_id=$1::text::uuid ORDER BY n
+`
+
+type ListSandboxBrowserRecordingSegmentKeysRow struct {
+	N          int32
+	StorageKey string
+}
+
+func (q *Queries) ListSandboxBrowserRecordingSegmentKeys(ctx context.Context, db DBTX, recordingID string) ([]ListSandboxBrowserRecordingSegmentKeysRow, error) {
+	rows, err := db.Query(ctx, listSandboxBrowserRecordingSegmentKeys, recordingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxBrowserRecordingSegmentKeysRow{}
+	for rows.Next() {
+		var i ListSandboxBrowserRecordingSegmentKeysRow
+		if err := rows.Scan(&i.N, &i.StorageKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxBrowserRecordingSegments = `-- name: ListSandboxBrowserRecordingSegments :many
+SELECT n, bytes, start_ms, end_ms, frames, storage_key FROM sandbox_browser_recording_segments
+ WHERE recording_id=$1::text::uuid AND state='stored' ORDER BY n
+`
+
+type ListSandboxBrowserRecordingSegmentsRow struct {
+	N          int32
+	Bytes      int64
+	StartMs    int64
+	EndMs      int64
+	Frames     int32
+	StorageKey string
+}
+
+func (q *Queries) ListSandboxBrowserRecordingSegments(ctx context.Context, db DBTX, recordingID string) ([]ListSandboxBrowserRecordingSegmentsRow, error) {
+	rows, err := db.Query(ctx, listSandboxBrowserRecordingSegments, recordingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxBrowserRecordingSegmentsRow{}
+	for rows.Next() {
+		var i ListSandboxBrowserRecordingSegmentsRow
+		if err := rows.Scan(
+			&i.N,
+			&i.Bytes,
+			&i.StartMs,
+			&i.EndMs,
+			&i.Frames,
+			&i.StorageKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxBrowserRecordings = `-- name: ListSandboxBrowserRecordings :many
+SELECT r.id::text AS id, r.sandbox_id::text AS sandbox_id, r.state, r.bytes, r.frames, r.duration_ms, r.truncated,
+  r.started_at, r.ended_at, r.expires_at
+  FROM sandbox_browser_recordings r
+ WHERE r.account_id=$1::text::uuid AND r.delete_requested_at IS NULL
+   AND (r.started_at, r.id::text) < ($2::timestamptz, $3::text)
+ ORDER BY r.started_at DESC, r.id::text DESC LIMIT $4::integer
+`
+
+type ListSandboxBrowserRecordingsParams struct {
+	AccountID string
+	Before    pgtype.Timestamptz
+	BeforeID  string
+	MaxRows   int32
+}
+
+type ListSandboxBrowserRecordingsRow struct {
+	ID         string
+	SandboxID  string
+	State      string
+	Bytes      int64
+	Frames     int32
+	DurationMs int64
+	Truncated  bool
+	StartedAt  pgtype.Timestamptz
+	EndedAt    pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+}
+
+// An account's recordings, newest first; (before, before_id) pages back
+// by (started_at, id), so recordings that started together are not lost
+// between pages (” before_id: everything that started before).
+func (q *Queries) ListSandboxBrowserRecordings(ctx context.Context, db DBTX, arg ListSandboxBrowserRecordingsParams) ([]ListSandboxBrowserRecordingsRow, error) {
+	rows, err := db.Query(ctx, listSandboxBrowserRecordings,
+		arg.AccountID,
+		arg.Before,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxBrowserRecordingsRow{}
+	for rows.Next() {
+		var i ListSandboxBrowserRecordingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SandboxID,
+			&i.State,
+			&i.Bytes,
+			&i.Frames,
+			&i.DurationMs,
+			&i.Truncated,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxCheckpoints = `-- name: ListSandboxCheckpoints :many
+SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
+  coalesce(k.outcome_code, '')::text AS outcome_code, coalesce(k.outcome_message, '')::text AS outcome_message,
+  k.source_session_id::text AS source_session_id, coalesce(k.capture_id::text, '')::text AS capture_id, k.labels,
+  k.kind, k.preset, k.ram_mb, coalesce(k.vcpu, 0)::integer AS vcpu, k.network_mode, coalesce(k.volume_gb, 0)::integer AS volume_gb,
+  k.browser, k.docker, coalesce(k.image_ref, '')::text AS image_ref, k.created_at, k.ready_at,
+  coalesce(c.mem_bytes + c.vmstate_bytes, 0)::bigint AS capture_bytes,
+  coalesce(b.data_chunks::bigint * 4194304, 0)::bigint AS volume_bytes,
+  coalesce(src.requires_app_read, false)::boolean AS requires_app_read
+ FROM sandbox_checkpoints k
+ LEFT JOIN sandbox_sessions src ON src.id=k.source_session_id
+ LEFT JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+ LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+ WHERE k.account_id=$1::text::uuid AND k.deleted_at IS NULL
+   AND ($2::text = '' OR k.name=$2::text OR k.id::text=$2::text)
+ ORDER BY k.created_at DESC, k.id DESC LIMIT $3::integer
+`
+
+type ListSandboxCheckpointsParams struct {
+	AccountID string
+	Ref       string
+	MaxRows   int32
+}
+
+type ListSandboxCheckpointsRow struct {
+	ID              string
+	AccountID       string
+	Name            string
+	State           string
+	OutcomeCode     string
+	OutcomeMessage  string
+	SourceSessionID string
+	CaptureID       string
+	Labels          []byte
+	Kind            string
+	Preset          string
+	RamMb           int32
+	Vcpu            int32
+	NetworkMode     string
+	VolumeGb        int32
+	Browser         bool
+	Docker          bool
+	ImageRef        string
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	CaptureBytes    int64
+	VolumeBytes     int64
+	RequiresAppRead bool
+}
+
+// An account's checkpoints, newest first; ref narrows to one by id or name.
+func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListSandboxCheckpointsParams) ([]ListSandboxCheckpointsRow, error) {
+	rows, err := db.Query(ctx, listSandboxCheckpoints, arg.AccountID, arg.Ref, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxCheckpointsRow{}
+	for rows.Next() {
+		var i ListSandboxCheckpointsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Name,
+			&i.State,
+			&i.OutcomeCode,
+			&i.OutcomeMessage,
+			&i.SourceSessionID,
+			&i.CaptureID,
+			&i.Labels,
+			&i.Kind,
+			&i.Preset,
+			&i.RamMb,
+			&i.Vcpu,
+			&i.NetworkMode,
+			&i.VolumeGb,
+			&i.Browser,
+			&i.Docker,
+			&i.ImageRef,
+			&i.CreatedAt,
+			&i.ReadyAt,
+			&i.CaptureBytes,
+			&i.VolumeBytes,
+			&i.RequiresAppRead,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxEgressProxies = `-- name: ListSandboxEgressProxies :many
+SELECT id::text AS id, name, host, port, scheme, aup_accepted_by::text AS aup_accepted_by, aup_accepted_at, created_at,
+  coalesce(country, '')::text AS country
+  FROM sandbox_egress_proxies WHERE account_id=$1::text::uuid ORDER BY name
+`
+
+type ListSandboxEgressProxiesRow struct {
+	ID            string
+	Name          string
+	Host          string
+	Port          int32
+	Scheme        string
+	AupAcceptedBy string
+	AupAcceptedAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	Country       string
+}
+
+func (q *Queries) ListSandboxEgressProxies(ctx context.Context, db DBTX, accountID string) ([]ListSandboxEgressProxiesRow, error) {
+	rows, err := db.Query(ctx, listSandboxEgressProxies, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxEgressProxiesRow{}
+	for rows.Next() {
+		var i ListSandboxEgressProxiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Host,
+			&i.Port,
+			&i.Scheme,
+			&i.AupAcceptedBy,
+			&i.AupAcceptedAt,
+			&i.CreatedAt,
+			&i.Country,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxJobHistory = `-- name: ListSandboxJobHistory :many
+SELECT j.id, j.sandbox_id, j.state, j.cancel_requested, j.created_at, j.updated_at, j.expires_at,
+       (j.request - 'command')::jsonb AS request,
+       ((j.progress - 'logs') || jsonb_build_object('logs', jsonb_build_object('truncated',
+         COALESCE(j.progress #> '{logs,truncated}', 'false'::jsonb))))::jsonb AS progress
+FROM sandbox_jobs j
+WHERE j.account_id = $1::text::uuid
+  AND ($2::text = '' OR lower(j.request->>'repository') = lower($2::text))
+  AND ($3::text = '' OR j.state = $3::text)
+  AND ($4::text = '' OR (j.created_at, j.id) < (
+    SELECT b.created_at, b.id FROM sandbox_jobs b
+    WHERE b.account_id = j.account_id AND b.id = NULLIF($4::text, '')::uuid
+  ))
+ORDER BY j.created_at DESC, j.id DESC
+LIMIT $5::int
+`
+
+type ListSandboxJobHistoryParams struct {
+	AccountID  string
+	Repository string
+	State      string
+	BeforeID   string
+	PageSize   int32
+}
+
+type ListSandboxJobHistoryRow struct {
+	ID              pgtype.UUID
+	SandboxID       pgtype.UUID
+	State           string
+	CancelRequested bool
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+	Request         []byte
+	Progress        []byte
+}
+
+func (q *Queries) ListSandboxJobHistory(ctx context.Context, db DBTX, arg ListSandboxJobHistoryParams) ([]ListSandboxJobHistoryRow, error) {
+	rows, err := db.Query(ctx, listSandboxJobHistory,
+		arg.AccountID,
+		arg.Repository,
+		arg.State,
+		arg.BeforeID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxJobHistoryRow{}
+	for rows.Next() {
+		var i ListSandboxJobHistoryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SandboxID,
+			&i.State,
+			&i.CancelRequested,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ExpiresAt,
+			&i.Request,
+			&i.Progress,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxNamedVolumeVersions = `-- name: ListSandboxNamedVolumeVersions :many
+SELECT x.id::text AS id, x.volume_id::text AS volume_id, coalesce(x.session_id::text, '')::text AS session_id,
+  x.reason, x.state, x.size_bytes, x.data_chunks, x.created_at, x.stored_at
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE v.account_id=$1::text::uuid AND v.id=$2::text::uuid AND x.state <> 'deleted'
+ ORDER BY x.created_at DESC, x.id DESC LIMIT $3::integer
+`
+
+type ListSandboxNamedVolumeVersionsParams struct {
+	AccountID string
+	VolumeID  string
+	MaxRows   int32
+}
+
+type ListSandboxNamedVolumeVersionsRow struct {
+	ID         string
+	VolumeID   string
+	SessionID  string
+	Reason     string
+	State      string
+	SizeBytes  int64
+	DataChunks int32
+	CreatedAt  pgtype.Timestamptz
+	StoredAt   pgtype.Timestamptz
+}
+
+// A named volume's versions, newest first.
+func (q *Queries) ListSandboxNamedVolumeVersions(ctx context.Context, db DBTX, arg ListSandboxNamedVolumeVersionsParams) ([]ListSandboxNamedVolumeVersionsRow, error) {
+	rows, err := db.Query(ctx, listSandboxNamedVolumeVersions, arg.AccountID, arg.VolumeID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxNamedVolumeVersionsRow{}
+	for rows.Next() {
+		var i ListSandboxNamedVolumeVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.VolumeID,
+			&i.SessionID,
+			&i.Reason,
+			&i.State,
+			&i.SizeBytes,
+			&i.DataChunks,
+			&i.CreatedAt,
+			&i.StoredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxNamedVolumes = `-- name: ListSandboxNamedVolumes :many
+SELECT v.id::text AS id, v.account_id::text AS account_id, v.name, v.size_gb, coalesce(v.node_id, '')::text AS node_id,
+  coalesce(v.writer_session_id::text, '')::text AS writer_session_id, v.version_requested_at, v.labels, v.created_at, v.updated_at,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id,
+  coalesce(lv.id::text, '')::text AS latest_version_id, lv.stored_at AS latest_version_at,
+  coalesce(lv.size_bytes, 0)::bigint AS latest_version_bytes,
+  (coalesce((SELECT sum(x.data_chunks)::bigint FROM sandbox_named_volume_versions x
+             WHERE x.volume_id=v.id AND x.state='stored'), 0) * 4194304)::bigint AS stored_bytes
+ FROM sandbox_named_volumes v
+ LEFT JOIN sandbox_named_volume_versions lv ON lv.id=v.latest_version_id AND lv.state='stored'
+ WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
+   AND ($2::text = '' OR v.name=$2::text OR v.id::text=$2::text)
+ ORDER BY v.created_at DESC, v.id DESC LIMIT $3::integer
+`
+
+type ListSandboxNamedVolumesParams struct {
+	AccountID string
+	Ref       string
+	MaxRows   int32
+}
+
+type ListSandboxNamedVolumesRow struct {
+	ID                 string
+	AccountID          string
+	Name               string
+	SizeGb             int32
+	NodeID             string
+	WriterSessionID    string
+	VersionRequestedAt pgtype.Timestamptz
+	Labels             []byte
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	CopyFromVersionID  string
+	LatestVersionID    string
+	LatestVersionAt    pgtype.Timestamptz
+	LatestVersionBytes int64
+	StoredBytes        int64
+}
+
+// An account's named volumes, newest first; ref narrows to one by id or
+// name. stored_bytes is the data of the versions kept (§2.6).
+func (q *Queries) ListSandboxNamedVolumes(ctx context.Context, db DBTX, arg ListSandboxNamedVolumesParams) ([]ListSandboxNamedVolumesRow, error) {
+	rows, err := db.Query(ctx, listSandboxNamedVolumes, arg.AccountID, arg.Ref, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxNamedVolumesRow{}
+	for rows.Next() {
+		var i ListSandboxNamedVolumesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Name,
+			&i.SizeGb,
+			&i.NodeID,
+			&i.WriterSessionID,
+			&i.VersionRequestedAt,
+			&i.Labels,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CopyFromVersionID,
+			&i.LatestVersionID,
+			&i.LatestVersionAt,
+			&i.LatestVersionBytes,
+			&i.StoredBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -3329,23 +6175,35 @@ func (q *Queries) ListNodeOnlySandboxCaptures(ctx context.Context, db DBTX, maxR
 }
 
 const listSandboxPorts = `-- name: ListSandboxPorts :many
-SELECT p.port, p.visibility, p.created_at FROM sandbox_ports p
- WHERE p.sandbox_id=$1::text::uuid AND p.account_id=$2::text::uuid ORDER BY p.port
+SELECT p.port, CASE WHEN controls.private THEN 'private' ELSE p.visibility END::text AS visibility,
+ p.created_at, coalesce(CASE WHEN NOT controls.private THEN p.tcp_public_port END, 0)::integer AS tcp_public_port
+ FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ CROSS JOIN LATERAL (SELECT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[]))) AS private) controls
+ WHERE p.sandbox_id=$3::text::uuid AND p.account_id=$4::text::uuid ORDER BY p.port
 `
 
 type ListSandboxPortsParams struct {
-	SandboxID string
-	AccountID string
+	DesktopPorts []int32
+	BrowserPorts []int32
+	SandboxID    string
+	AccountID    string
 }
 
 type ListSandboxPortsRow struct {
-	Port       int32
-	Visibility string
-	CreatedAt  pgtype.Timestamptz
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort int32
 }
 
 func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandboxPortsParams) ([]ListSandboxPortsRow, error) {
-	rows, err := db.Query(ctx, listSandboxPorts, arg.SandboxID, arg.AccountID)
+	rows, err := db.Query(ctx, listSandboxPorts,
+		arg.DesktopPorts,
+		arg.BrowserPorts,
+		arg.SandboxID,
+		arg.AccountID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -3353,7 +6211,12 @@ func (q *Queries) ListSandboxPorts(ctx context.Context, db DBTX, arg ListSandbox
 	items := []ListSandboxPortsRow{}
 	for rows.Next() {
 		var i ListSandboxPortsRow
-		if err := rows.Scan(&i.Port, &i.Visibility, &i.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&i.Port,
+			&i.Visibility,
+			&i.CreatedAt,
+			&i.TcpPublicPort,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -3403,14 +6266,72 @@ func (q *Queries) ListSandboxSessionDomains(ctx context.Context, db DBTX, arg Li
 	return items, nil
 }
 
+const listSandboxSessionVolumeAttachments = `-- name: ListSandboxSessionVolumeAttachments :many
+SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
+ FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
+ WHERE a.session_id=$1::text::uuid
+ ORDER BY a.position
+`
+
+type ListSandboxSessionVolumeAttachmentsRow struct {
+	VolumeID              string
+	Name                  string
+	Mode                  string
+	VersionID             string
+	MountPath             string
+	Position              int16
+	SizeGb                int32
+	LatestVersionID       string
+	PauseVersionMissingAt pgtype.Timestamptz
+}
+
+// A session's named volumes in drive order, with what vmmd needs to
+// prepare them: the size, and the newest version a writer starts from.
+func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DBTX, sessionID string) ([]ListSandboxSessionVolumeAttachmentsRow, error) {
+	rows, err := db.Query(ctx, listSandboxSessionVolumeAttachments, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxSessionVolumeAttachmentsRow{}
+	for rows.Next() {
+		var i ListSandboxSessionVolumeAttachmentsRow
+		if err := rows.Scan(
+			&i.VolumeID,
+			&i.Name,
+			&i.Mode,
+			&i.VersionID,
+			&i.MountPath,
+			&i.Position,
+			&i.SizeGb,
+			&i.LatestVersionID,
+			&i.PauseVersionMissingAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxSessions = `-- name: ListSandboxSessions :many
 SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '')::text AS tenant_id,kind,preset,ram_mb,network_mode,state,
   idle_timeout_sec,expires_at,labels,outcome_code,outcome_message,close_requested_at,last_activity_at,created_at,updated_at,closed_at,
   coalesce(node_id, '')::text AS node_id,coalesce(instance_id, '')::text AS instance_id,
   coalesce(workspace_snapshot_id::text, '')::text AS workspace_snapshot_id, coalesce(image_ref, '')::text AS image_ref, browser,
+  coalesce(desktop_resolution, '')::text AS desktop_resolution,
   coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
   coalesce(vcpu, 0)::integer AS vcpu, coalesce(volume_gb, 0)::integer AS volume_gb, pause_requested_at, resume_requested_at,
-  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from,
+  paused_at, coalesce(durability, '')::text AS durability, resumed_cold, coalesce(forked_from::text, '')::text AS forked_from, coalesce(checkpoint_id::text, '')::text AS checkpoint_id,
+  coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
+  coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
+  coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -3420,53 +6341,74 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
  FROM sandbox_sessions
  WHERE account_id=$1::text::uuid
  AND ($2::text IS NULL OR state=$2::text)
- AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::text::uuid))
- ORDER BY created_at DESC, id DESC LIMIT $5::integer
+ AND ($3::text IS NULL OR created_by_key_id=$3::text::uuid)
+ AND ($4::timestamptz IS NULL OR (created_at, id) < ($4::timestamptz, $5::text::uuid))
+ ORDER BY created_at DESC, id DESC LIMIT $6::integer
 `
 
 type ListSandboxSessionsParams struct {
 	AccountID       string
 	State           pgtype.Text
+	CreatedByKeyID  pgtype.Text
 	BeforeCreatedAt pgtype.Timestamptz
 	BeforeID        pgtype.Text
 	MaxRows         int32
 }
 
 type ListSandboxSessionsRow struct {
-	ID                  string
-	AccountID           string
-	TenantID            string
-	Kind                string
-	Preset              string
-	RamMb               int32
-	NetworkMode         string
-	State               string
-	IdleTimeoutSec      int32
-	ExpiresAt           pgtype.Timestamptz
-	Labels              []byte
-	OutcomeCode         pgtype.Text
-	OutcomeMessage      pgtype.Text
-	CloseRequestedAt    pgtype.Timestamptz
-	LastActivityAt      pgtype.Timestamptz
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	ClosedAt            pgtype.Timestamptz
-	NodeID              string
-	InstanceID          string
-	WorkspaceSnapshotID string
-	ImageRef            string
-	Browser             bool
-	EgressAllow         []string
-	EgressDeny          []string
-	Vcpu                int32
-	VolumeGb            int32
-	PauseRequestedAt    pgtype.Timestamptz
-	ResumeRequestedAt   pgtype.Timestamptz
-	PausedAt            pgtype.Timestamptz
-	Durability          string
-	ResumedCold         bool
-	ForkedFrom          string
-	StoredBytes         int64
+	ID                   string
+	AccountID            string
+	TenantID             string
+	Kind                 string
+	Preset               string
+	RamMb                int32
+	NetworkMode          string
+	State                string
+	IdleTimeoutSec       int32
+	ExpiresAt            pgtype.Timestamptz
+	Labels               []byte
+	OutcomeCode          pgtype.Text
+	OutcomeMessage       pgtype.Text
+	CloseRequestedAt     pgtype.Timestamptz
+	LastActivityAt       pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	ClosedAt             pgtype.Timestamptz
+	NodeID               string
+	InstanceID           string
+	WorkspaceSnapshotID  string
+	ImageRef             string
+	Browser              bool
+	DesktopResolution    string
+	EgressAllow          []string
+	EgressDeny           []string
+	Vcpu                 int32
+	VolumeGb             int32
+	PauseRequestedAt     pgtype.Timestamptz
+	ResumeRequestedAt    pgtype.Timestamptz
+	PausedAt             pgtype.Timestamptz
+	Durability           string
+	ResumedCold          bool
+	ForkedFrom           string
+	CheckpointID         string
+	Locale               string
+	Timezone             string
+	GeoLatitude          pgtype.Float8
+	GeoLongitude         pgtype.Float8
+	GeoAccuracyM         pgtype.Int4
+	Device               string
+	ViewportWidth        pgtype.Int4
+	ViewportHeight       pgtype.Int4
+	ViewportScale        pgtype.Float8
+	ViewportMobile       pgtype.Bool
+	UserAgent            string
+	BrowserCaptureBodies bool
+	BrowserDialogs       string
+	Docker               bool
+	RequiresAppRead      bool
+	Credentials          []byte
+	CreatedByKeyID       string
+	StoredBytes          int64
 }
 
 // Newest first; a page continues before the (created_at, id) of the last row.
@@ -3474,6 +6416,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 	rows, err := db.Query(ctx, listSandboxSessions,
 		arg.AccountID,
 		arg.State,
+		arg.CreatedByKeyID,
 		arg.BeforeCreatedAt,
 		arg.BeforeID,
 		arg.MaxRows,
@@ -3509,6 +6452,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.WorkspaceSnapshotID,
 			&i.ImageRef,
 			&i.Browser,
+			&i.DesktopResolution,
 			&i.EgressAllow,
 			&i.EgressDeny,
 			&i.Vcpu,
@@ -3519,6 +6463,24 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.Durability,
 			&i.ResumedCold,
 			&i.ForkedFrom,
+			&i.CheckpointID,
+			&i.Locale,
+			&i.Timezone,
+			&i.GeoLatitude,
+			&i.GeoLongitude,
+			&i.GeoAccuracyM,
+			&i.Device,
+			&i.ViewportWidth,
+			&i.ViewportHeight,
+			&i.ViewportScale,
+			&i.ViewportMobile,
+			&i.UserAgent,
+			&i.BrowserCaptureBodies,
+			&i.BrowserDialogs,
+			&i.Docker,
+			&i.RequiresAppRead,
+			&i.Credentials,
+			&i.CreatedByKeyID,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err
@@ -3533,7 +6495,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 
 const listSandboxSnapshots = `-- name: ListSandboxSnapshots :many
 SELECT id::text AS id,account_id::text AS account_id,sandbox_id::text AS sandbox_id,state,storage_key,reserved_bytes,
-  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at
+  coalesce(bytes, 0)::bigint AS bytes,coalesce(sha256, '')::text AS sha256,expires_at,delete_requested_at,created_at,ready_at,requires_app_read,unpacked_bytes
  FROM sandbox_workspace_snapshots
  WHERE account_id=$1::text::uuid AND delete_requested_at IS NULL
  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::text::uuid))
@@ -3560,6 +6522,8 @@ type ListSandboxSnapshotsRow struct {
 	DeleteRequestedAt pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	ReadyAt           pgtype.Timestamptz
+	RequiresAppRead   bool
+	UnpackedBytes     pgtype.Int8
 }
 
 // Newest first, without the ones apid asked to delete; a page continues
@@ -3591,6 +6555,8 @@ func (q *Queries) ListSandboxSnapshots(ctx context.Context, db DBTX, arg ListSan
 			&i.DeleteRequestedAt,
 			&i.CreatedAt,
 			&i.ReadyAt,
+			&i.RequiresAppRead,
+			&i.UnpackedBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -3603,7 +6569,7 @@ func (q *Queries) ListSandboxSnapshots(ctx context.Context, db DBTX, arg ListSan
 }
 
 const listSandboxStorageHours = `-- name: ListSandboxStorageHours :many
-SELECT hour, paused_sessions, capture_bytes, volume_bytes FROM sandbox_storage_hours
+SELECT hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes, browser_recording_bytes FROM sandbox_storage_hours
  WHERE account_id=$1::text::uuid AND hour >= $2::timestamptz AND hour < $3::timestamptz
  ORDER BY hour
 `
@@ -3615,10 +6581,12 @@ type ListSandboxStorageHoursParams struct {
 }
 
 type ListSandboxStorageHoursRow struct {
-	Hour           pgtype.Timestamptz
-	PausedSessions int32
-	CaptureBytes   int64
-	VolumeBytes    int64
+	Hour                  pgtype.Timestamptz
+	PausedSessions        int32
+	CaptureBytes          int64
+	VolumeBytes           int64
+	BrowserProfileBytes   int64
+	BrowserRecordingBytes int64
 }
 
 // An account's metered hours from from_hour (inclusive) to to_hour
@@ -3637,6 +6605,55 @@ func (q *Queries) ListSandboxStorageHours(ctx context.Context, db DBTX, arg List
 			&i.PausedSessions,
 			&i.CaptureBytes,
 			&i.VolumeBytes,
+			&i.BrowserProfileBytes,
+			&i.BrowserRecordingBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxTCPListeners = `-- name: ListSandboxTCPListeners :many
+SELECT p.sandbox_id::text AS sandbox_id, p.account_id::text AS account_id, p.port, p.tcp_public_port::integer AS tcp_public_port
+ FROM sandbox_ports p JOIN sandbox_sessions sb ON sb.id=p.sandbox_id
+ WHERE p.tcp_public_port IS NOT NULL AND sb.state NOT IN ('closed','expired','failed')
+   AND NOT ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[])))
+ ORDER BY p.tcp_public_port
+`
+
+type ListSandboxTCPListenersParams struct {
+	DesktopPorts []int32
+	BrowserPorts []int32
+}
+
+type ListSandboxTCPListenersRow struct {
+	SandboxID     string
+	AccountID     string
+	Port          int32
+	TcpPublicPort int32
+}
+
+// What gatewayd-public's sandbox tcpd binds: public TCP ports of active sessions.
+func (q *Queries) ListSandboxTCPListeners(ctx context.Context, db DBTX, arg ListSandboxTCPListenersParams) ([]ListSandboxTCPListenersRow, error) {
+	rows, err := db.Query(ctx, listSandboxTCPListeners, arg.DesktopPorts, arg.BrowserPorts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxTCPListenersRow{}
+	for rows.Next() {
+		var i ListSandboxTCPListenersRow
+		if err := rows.Scan(
+			&i.SandboxID,
+			&i.AccountID,
+			&i.Port,
+			&i.TcpPublicPort,
 		); err != nil {
 			return nil, err
 		}
@@ -3661,7 +6678,9 @@ JOIN apps a ON a.id = t.app_id
 LEFT JOIN LATERAL (SELECT d.id, d.status, d.error FROM deployments d WHERE d.app_id = t.app_id
   ORDER BY d.created_at DESC, d.id DESC LIMIT 1) latest ON true
 LEFT JOIN LATERAL (SELECT d.id, d.rootfs_key, d.created_at FROM deployments d WHERE d.app_id = t.app_id
-  AND d.status = 'live' AND d.rootfs_key <> '' ORDER BY d.created_at DESC, d.id DESC LIMIT 1) live ON true
+  AND d.status = 'live' AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+  AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+  ORDER BY d.created_at DESC, d.id DESC LIMIT 1) live ON true
 WHERE t.account_id = $1::text::uuid
   AND ($2::text = '' OR t.name = $2::text)
 ORDER BY t.name
@@ -3729,10 +6748,14 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, db DBTX, arg ListSan
 }
 
 const listSandboxVolumeBackupIDs = `-- name: ListSandboxVolumeBackupIDs :many
-SELECT id::text AS id FROM sandbox_volume_backups
- WHERE session_id=$1::text::uuid AND state <> 'deleted' ORDER BY created_at, id
+SELECT b.id::text AS id FROM sandbox_volume_backups b
+ WHERE b.session_id=$1::text::uuid AND b.state <> 'deleted'
+   AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
+       AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
+ ORDER BY b.created_at, b.id
 `
 
+// A session's backups not deleted that no live capture holds.
 func (q *Queries) ListSandboxVolumeBackupIDs(ctx context.Context, db DBTX, sessionID string) ([]string, error) {
 	rows, err := db.Query(ctx, listSandboxVolumeBackupIDs, sessionID)
 	if err != nil {
@@ -3786,7 +6809,7 @@ SELECT b.id::text AS id, b.session_id::text AS session_id, b.account_id::text AS
   FROM sandbox_volume_backups b
   JOIN sandbox_volumes v ON v.session_id=b.session_id
   JOIN sandbox_volume_backups l ON l.id=v.latest_backup_id
- WHERE b.state <> 'deleted' AND b.id <> l.id AND b.created_at < l.created_at
+ WHERE b.state <> 'deleted' AND b.id <> l.id
    AND (b.state='stored' OR b.created_at < now() - make_interval(secs=>$1::double precision))
    AND NOT EXISTS (SELECT 1 FROM sandbox_session_captures c WHERE c.volume_backup_id=b.id
      AND (c.state='live' OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=c.id AND f.state IN ('queued','starting'))))
@@ -3804,7 +6827,8 @@ type ListSupersededSandboxVolumeBackupsRow struct {
 	AccountID string
 }
 
-// Backups older than their session's newest that no live capture names: the
+// Backups other than their session's newest that no live capture names
+// (older ones, and abandoned captures' recorded after it): the
 // sweep deletes their manifests. A pause's upload still running is left
 // until vmmd would have given it up (upload_window_seconds, from
 // api.SandboxCaptureUploadSec).
@@ -3828,11 +6852,165 @@ func (q *Queries) ListSupersededSandboxVolumeBackups(ctx context.Context, db DBT
 	return items, nil
 }
 
-const listSweepableSandboxSnapshots = `-- name: ListSweepableSandboxSnapshots :many
-SELECT id::text AS id, storage_key FROM sandbox_workspace_snapshots
- WHERE expires_at <= now() OR delete_requested_at IS NOT NULL
-  OR (state='pending' AND created_at < now()-make_interval(secs=>$1::double precision))
+const listSweepableSandboxBrowserProfileSaves = `-- name: ListSweepableSandboxBrowserProfileSaves :many
+SELECT id::text AS id, storage_key FROM sandbox_browser_profile_saves
+ WHERE created_at < now()-make_interval(secs=>$1::double precision)
  ORDER BY created_at LIMIT $2::integer
+`
+
+type ListSweepableSandboxBrowserProfileSavesParams struct {
+	PendingTtlSeconds float64
+	MaxRows           int32
+}
+
+type ListSweepableSandboxBrowserProfileSavesRow struct {
+	ID         string
+	StorageKey string
+}
+
+// Reservations never completed within pending_ttl, and generations a save
+// replaced pending_ttl ago: a session that started on one may still be
+// reading it.
+func (q *Queries) ListSweepableSandboxBrowserProfileSaves(ctx context.Context, db DBTX, arg ListSweepableSandboxBrowserProfileSavesParams) ([]ListSweepableSandboxBrowserProfileSavesRow, error) {
+	rows, err := db.Query(ctx, listSweepableSandboxBrowserProfileSaves, arg.PendingTtlSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSweepableSandboxBrowserProfileSavesRow{}
+	for rows.Next() {
+		var i ListSweepableSandboxBrowserProfileSavesRow
+		if err := rows.Scan(&i.ID, &i.StorageKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSweepableSandboxBrowserProfiles = `-- name: ListSweepableSandboxBrowserProfiles :many
+SELECT p.id::text AS id, coalesce(p.storage_key, '')::text AS storage_key FROM sandbox_browser_profiles p
+ WHERE p.delete_requested_at IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))
+ ORDER BY p.delete_requested_at LIMIT $1::integer
+`
+
+type ListSweepableSandboxBrowserProfilesRow struct {
+	ID         string
+	StorageKey string
+}
+
+// Profiles asked to be deleted that no live session holds.
+func (q *Queries) ListSweepableSandboxBrowserProfiles(ctx context.Context, db DBTX, maxRows int32) ([]ListSweepableSandboxBrowserProfilesRow, error) {
+	rows, err := db.Query(ctx, listSweepableSandboxBrowserProfiles, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSweepableSandboxBrowserProfilesRow{}
+	for rows.Next() {
+		var i ListSweepableSandboxBrowserProfilesRow
+		if err := rows.Scan(&i.ID, &i.StorageKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSweepableSandboxBrowserRecordingSegments = `-- name: ListSweepableSandboxBrowserRecordingSegments :many
+SELECT recording_id::text AS recording_id, n, storage_key FROM sandbox_browser_recording_segments
+ WHERE state='pending' AND created_at < now()-make_interval(secs=>$1::double precision)
+ ORDER BY created_at LIMIT $2::integer
+`
+
+type ListSweepableSandboxBrowserRecordingSegmentsParams struct {
+	PendingTtlSeconds float64
+	MaxRows           int32
+}
+
+type ListSweepableSandboxBrowserRecordingSegmentsRow struct {
+	RecordingID string
+	N           int32
+	StorageKey  string
+}
+
+// Segment reservations never completed within pending_ttl.
+func (q *Queries) ListSweepableSandboxBrowserRecordingSegments(ctx context.Context, db DBTX, arg ListSweepableSandboxBrowserRecordingSegmentsParams) ([]ListSweepableSandboxBrowserRecordingSegmentsRow, error) {
+	rows, err := db.Query(ctx, listSweepableSandboxBrowserRecordingSegments, arg.PendingTtlSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSweepableSandboxBrowserRecordingSegmentsRow{}
+	for rows.Next() {
+		var i ListSweepableSandboxBrowserRecordingSegmentsRow
+		if err := rows.Scan(&i.RecordingID, &i.N, &i.StorageKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSweepableSandboxBrowserRecordings = `-- name: ListSweepableSandboxBrowserRecordings :many
+SELECT r.id::text AS id FROM sandbox_browser_recordings r
+ WHERE (r.expires_at IS NOT NULL AND r.expires_at < now()) OR (r.delete_requested_at IS NOT NULL AND r.state='finished')
+ ORDER BY coalesce(r.delete_requested_at, r.expires_at) LIMIT $1::integer
+`
+
+// Recordings past their retention, and ones apid was asked to delete
+// whose session ended.
+func (q *Queries) ListSweepableSandboxBrowserRecordings(ctx context.Context, db DBTX, maxRows int32) ([]string, error) {
+	rows, err := db.Query(ctx, listSweepableSandboxBrowserRecordings, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSweepableSandboxSnapshots = `-- name: ListSweepableSandboxSnapshots :many
+SELECT s.id::text AS id, s.storage_key FROM sandbox_workspace_snapshots s
+ WHERE s.expires_at <= now()
+  OR (s.delete_requested_at IS NOT NULL AND NOT (s.state='pending' AND EXISTS (
+     -- A canceled job can still have an upload in flight. Keep its
+     -- fenced reservation until the uploader cleans up or the lease ages out.
+     SELECT 1 FROM sandbox_jobs j
+     WHERE j.account_id = s.account_id AND j.sandbox_id = s.sandbox_id AND j.cancel_requested
+       AND j.progress->>'archive_attempt_snapshot_id' = s.id::text
+  )))
+  OR (s.state='pending' AND s.created_at < now()-make_interval(secs=>$1::double precision))
+  -- The worker can lose the reply or release its lease before the node
+  -- records the archive. Sweep only the checkpointed, unclaimed result.
+  OR (state='ready' AND (id, account_id, sandbox_id) IN (
+     SELECT (j.progress->>'archive_attempt_snapshot_id')::uuid, j.account_id, j.sandbox_id
+     FROM sandbox_jobs j
+     WHERE (j.cancel_requested OR j.state IN ('closing', 'failed', 'cancelled'))
+       AND j.progress->>'archive_attempt_snapshot_id' IS NOT NULL
+       AND j.progress->'archive'->>'snapshot_id' IS DISTINCT FROM j.progress->>'archive_attempt_snapshot_id'
+  ))
+ ORDER BY created_at LIMIT $2::integer FOR UPDATE OF s SKIP LOCKED
 `
 
 type ListSweepableSandboxSnapshotsParams struct {
@@ -3926,11 +7104,12 @@ func (q *Queries) ListUndeliveredAgentRunCallbacks(ctx context.Context, db DBTX,
 
 const listUndeliveredSandboxActions = `-- name: ListUndeliveredSandboxActions :many
 SELECT a.id::text AS id, a.session_id::text AS session_id, a.account_id::text AS account_id, a.seq, a.kind, a.args,
-  a.endpoint_id::text AS endpoint_id, a.thread_id, a.tool_call_id, a.issued_at, a.exit_code, a.output,
+  coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
+  coalesce(a.tool_call_id, '')::text AS tool_call_id, coalesce(a.issued_at, a.created_at)::timestamptz AS issued_at, a.exit_code, a.output,
   sb.state AS session_state, coalesce(sb.outcome_code, '')::text AS outcome_code,
-  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_bytes, 0)::bigint AS pdf_bytes
  FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
- WHERE a.state = 'done' AND a.delivered_at IS NULL
+ WHERE a.state = 'done' AND a.delivered_at IS NULL AND a.endpoint_id IS NOT NULL
  ORDER BY a.finished_at, a.id LIMIT $1::integer
 `
 
@@ -3950,6 +7129,7 @@ type ListUndeliveredSandboxActionsRow struct {
 	SessionState    string
 	OutcomeCode     string
 	ScreenshotBytes int64
+	PdfBytes        int64
 }
 
 // Ended gregale_browser actions whose result apid has not yet published
@@ -3980,6 +7160,7 @@ func (q *Queries) ListUndeliveredSandboxActions(ctx context.Context, db DBTX, ma
 			&i.SessionState,
 			&i.OutcomeCode,
 			&i.ScreenshotBytes,
+			&i.PdfBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -4110,12 +7291,23 @@ func (q *Queries) ListUndeliveredWorkflowAgentRuns(ctx context.Context, db DBTX,
 }
 
 const listUnuploadedSandboxForkCaptures = `-- name: ListUnuploadedSandboxForkCaptures :many
-SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
-  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id
-  FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
-   AND ((cap.purpose='fork' AND cap.state='live')
+WITH RECURSIVE picked AS (
+  SELECT cap.id, cap.delta_base FROM sandbox_session_captures cap WHERE cap.uploaded_at IS NULL
+   AND ((cap.purpose IN ('fork','checkpoint') AND cap.state='live')
      OR EXISTS (SELECT 1 FROM sandbox_sessions f WHERE f.fork_capture_id=cap.id AND f.state='queued'))
- ORDER BY cap.created_at, cap.id LIMIT $1::integer
+   ORDER BY cap.created_at, cap.id LIMIT $1::integer
+), chain(capture_id, id, storage_key, delta_base, depth) AS (
+  -- The bases a delta capture rebuilds from (memory delta amendment).
+  SELECT p.id, b.id, b.storage_key, b.delta_base, 1 FROM picked p JOIN sandbox_session_captures b ON b.id=p.delta_base
+  UNION ALL
+  SELECT chain.capture_id, b.id, b.storage_key, b.delta_base, chain.depth + 1
+    FROM chain JOIN sandbox_session_captures b ON b.id=chain.delta_base WHERE chain.depth < 9
+)
+SELECT cap.id::text AS id, cap.session_id::text AS session_id, cap.account_id::text AS account_id, cap.storage_key,
+  cap.vmstate_storage_key, cap.has_backing, coalesce(cap.volume_backup_id::text, '')::text AS volume_backup_id,
+  coalesce((SELECT array_agg(chain.storage_key ORDER BY chain.depth) FROM chain WHERE chain.capture_id=cap.id), '{}')::text[] AS delta_chain_keys
+  FROM picked JOIN sandbox_session_captures cap ON cap.id=picked.id
+ ORDER BY cap.created_at, cap.id
 `
 
 type ListUnuploadedSandboxForkCapturesRow struct {
@@ -4126,12 +7318,15 @@ type ListUnuploadedSandboxForkCapturesRow struct {
 	VmstateStorageKey string
 	HasBacking        bool
 	VolumeBackupID    string
+	DeltaChainKeys    []string
 }
 
 // Captures forks wait for that the shared store may not hold yet: a live
 // fork capture, or a pause capture a queued fork names (its session may have
 // resumed before the upload). agentd checks each and marks it uploaded once
-// the store holds it, and its forks become claimable.
+// the store holds it, and its forks become claimable. A live checkpoint
+// capture too (ADR-20261209094558 §1.3): its checkpoint is ready once
+// uploaded.
 func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX, maxRows int32) ([]ListUnuploadedSandboxForkCapturesRow, error) {
 	rows, err := db.Query(ctx, listUnuploadedSandboxForkCaptures, maxRows)
 	if err != nil {
@@ -4149,6 +7344,7 @@ func (q *Queries) ListUnuploadedSandboxForkCaptures(ctx context.Context, db DBTX
 			&i.VmstateStorageKey,
 			&i.HasBacking,
 			&i.VolumeBackupID,
+			&i.DeltaChainKeys,
 		); err != nil {
 			return nil, err
 		}
@@ -4219,6 +7415,177 @@ func (q *Queries) LockLiveSandboxSession(ctx context.Context, db DBTX, arg LockL
 	return state, err
 }
 
+const lockPendingSandboxBrowserProfileSave = `-- name: LockPendingSandboxBrowserProfileSave :one
+SELECT sv.profile_id::text AS profile_id, sv.storage_key, sv.reserved_bytes,
+  coalesce(sb.requires_app_read, true)::boolean AS requires_app_read
+ FROM sandbox_browser_profile_saves sv LEFT JOIN sandbox_sessions sb ON sb.id=sv.sandbox_id
+ WHERE sv.id=$1::text::uuid AND sv.sandbox_id=$2::text::uuid
+   AND sv.state='pending' FOR UPDATE OF sv
+`
+
+type LockPendingSandboxBrowserProfileSaveParams struct {
+	SaveID    string
+	SandboxID string
+}
+
+type LockPendingSandboxBrowserProfileSaveRow struct {
+	ProfileID       string
+	StorageKey      string
+	ReservedBytes   int64
+	RequiresAppRead bool
+}
+
+func (q *Queries) LockPendingSandboxBrowserProfileSave(ctx context.Context, db DBTX, arg LockPendingSandboxBrowserProfileSaveParams) (LockPendingSandboxBrowserProfileSaveRow, error) {
+	row := db.QueryRow(ctx, lockPendingSandboxBrowserProfileSave, arg.SaveID, arg.SandboxID)
+	var i LockPendingSandboxBrowserProfileSaveRow
+	err := row.Scan(
+		&i.ProfileID,
+		&i.StorageKey,
+		&i.ReservedBytes,
+		&i.RequiresAppRead,
+	)
+	return i, err
+}
+
+const lockReadySandboxRegistryImage = `-- name: LockReadySandboxRegistryImage :one
+SELECT image_storage_key::text AS storage_key FROM jobs
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+   AND status <> 'deleted' AND image_ref=$3::text
+   AND image_materialization_status='ready' AND image_storage_key <> ''
+ FOR SHARE
+`
+
+type LockReadySandboxRegistryImageParams struct {
+	JobID     string
+	AccountID string
+	ImageRef  string
+}
+
+// Keep the job revision stable until admission publishes its independent pin.
+func (q *Queries) LockReadySandboxRegistryImage(ctx context.Context, db DBTX, arg LockReadySandboxRegistryImageParams) (string, error) {
+	row := db.QueryRow(ctx, lockReadySandboxRegistryImage, arg.JobID, arg.AccountID, arg.ImageRef)
+	var storage_key string
+	err := row.Scan(&storage_key)
+	return storage_key, err
+}
+
+const lockSandboxBrowserProfile = `-- name: LockSandboxBrowserProfile :one
+SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind, requires_app_read FROM sandbox_browser_profiles
+ WHERE account_id=$1::text::uuid AND name=$2::text FOR UPDATE
+`
+
+type LockSandboxBrowserProfileParams struct {
+	AccountID string
+	Name      string
+}
+
+type LockSandboxBrowserProfileRow struct {
+	ID              string
+	Deleting        bool
+	Kind            string
+	RequiresAppRead bool
+}
+
+// A profile by name, held for the transaction.
+func (q *Queries) LockSandboxBrowserProfile(ctx context.Context, db DBTX, arg LockSandboxBrowserProfileParams) (LockSandboxBrowserProfileRow, error) {
+	row := db.QueryRow(ctx, lockSandboxBrowserProfile, arg.AccountID, arg.Name)
+	var i LockSandboxBrowserProfileRow
+	err := row.Scan(
+		&i.ID,
+		&i.Deleting,
+		&i.Kind,
+		&i.RequiresAppRead,
+	)
+	return i, err
+}
+
+const lockSandboxBrowserRecording = `-- name: LockSandboxBrowserRecording :one
+SELECT r.id::text AS id, r.account_id::text AS account_id, r.state, r.max_bytes, r.bytes,
+  (r.delete_requested_at IS NOT NULL)::boolean AS delete_requested
+  FROM sandbox_browser_recordings r WHERE r.sandbox_id=$1::text::uuid FOR UPDATE
+`
+
+type LockSandboxBrowserRecordingRow struct {
+	ID              string
+	AccountID       string
+	State           string
+	MaxBytes        int64
+	Bytes           int64
+	DeleteRequested bool
+}
+
+func (q *Queries) LockSandboxBrowserRecording(ctx context.Context, db DBTX, sandboxID string) (LockSandboxBrowserRecordingRow, error) {
+	row := db.QueryRow(ctx, lockSandboxBrowserRecording, sandboxID)
+	var i LockSandboxBrowserRecordingRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.State,
+		&i.MaxBytes,
+		&i.Bytes,
+		&i.DeleteRequested,
+	)
+	return i, err
+}
+
+const lockSandboxNamedVolume = `-- name: LockSandboxNamedVolume :one
+SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
+  coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
+  coalesce(v.copy_from_version_id::text, '')::text AS copy_from_version_id
+ FROM sandbox_named_volumes v
+ WHERE v.account_id=$1::text::uuid AND v.deleted_at IS NULL
+   AND (v.name=$2::text OR v.id::text=$2::text)
+ FOR UPDATE
+`
+
+type LockSandboxNamedVolumeParams struct {
+	AccountID string
+	Ref       string
+}
+
+type LockSandboxNamedVolumeRow struct {
+	ID                string
+	SizeGb            int32
+	WriterSessionID   string
+	LatestVersionID   string
+	CopyFromVersionID string
+}
+
+// A live named volume locked for an attach, a grow or a delete.
+func (q *Queries) LockSandboxNamedVolume(ctx context.Context, db DBTX, arg LockSandboxNamedVolumeParams) (LockSandboxNamedVolumeRow, error) {
+	row := db.QueryRow(ctx, lockSandboxNamedVolume, arg.AccountID, arg.Ref)
+	var i LockSandboxNamedVolumeRow
+	err := row.Scan(
+		&i.ID,
+		&i.SizeGb,
+		&i.WriterSessionID,
+		&i.LatestVersionID,
+		&i.CopyFromVersionID,
+	)
+	return i, err
+}
+
+const lockSandboxNamedVolumeVersion = `-- name: LockSandboxNamedVolumeVersion :exec
+SELECT id FROM sandbox_named_volume_versions WHERE id=$1::text::uuid FOR UPDATE
+`
+
+// Waits out a create that attaches or copies the version (it holds the row
+// FOR SHARE), so the next statement sees what it wrote.
+func (q *Queries) LockSandboxNamedVolumeVersion(ctx context.Context, db DBTX, versionID string) error {
+	_, err := db.Exec(ctx, lockSandboxNamedVolumeVersion, versionID)
+	return err
+}
+
+const lockSandboxTCPPublicPorts = `-- name: LockSandboxTCPPublicPorts :exec
+SELECT pg_advisory_xact_lock(hashtext('sandbox_tcp_public_ports')::bigint)
+`
+
+// ADR-20261027090013 item 17: serializes public TCP port allocation.
+func (q *Queries) LockSandboxTCPPublicPorts(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, lockSandboxTCPPublicPorts)
+	return err
+}
+
 const markAgentDeleted = `-- name: MarkAgentDeleted :execrows
 UPDATE agents SET state='deleted', deleted_at=now(), updated_at=now()
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid AND state='active'
@@ -4278,12 +7645,72 @@ func (q *Queries) MarkAgentRunRunning(ctx context.Context, db DBTX, arg MarkAgen
 	return result.RowsAffected(), nil
 }
 
+const markIdleSandboxBrowserProfiles = `-- name: MarkIdleSandboxBrowserProfiles :execrows
+UPDATE sandbox_browser_profiles p SET delete_requested_at=now(), updated_at=now()
+ WHERE p.delete_requested_at IS NULL
+ AND p.last_used_at < now() - make_interval(days=>(CASE coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id),
+   (SELECT o.plan FROM orgs o WHERE o.id=p.account_id), 'free')
+   WHEN 'hobby' THEN $1::integer WHEN 'pro' THEN $2::integer
+   WHEN 'scale' THEN $3::integer ELSE $4::integer END))
+ AND NOT EXISTS (SELECT 1 FROM sandbox_sessions s WHERE s.browser_profile_id=p.id AND s.state NOT IN ('closed', 'expired', 'failed'))
+`
+
+type MarkIdleSandboxBrowserProfilesParams struct {
+	IdleDaysHobby int32
+	IdleDaysPro   int32
+	IdleDaysScale int32
+	IdleDaysFree  int32
+}
+
+// Profiles unused past their plan's SandboxBrowserProfileIdleDays are
+// deleted like ones apid was asked to delete.
+// An organization's profiles take the organization's plan
+// (ADR-20261203195815 §1).
+func (q *Queries) MarkIdleSandboxBrowserProfiles(ctx context.Context, db DBTX, arg MarkIdleSandboxBrowserProfilesParams) (int64, error) {
+	result, err := db.Exec(ctx, markIdleSandboxBrowserProfiles,
+		arg.IdleDaysHobby,
+		arg.IdleDaysPro,
+		arg.IdleDaysScale,
+		arg.IdleDaysFree,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markSandboxActionDelivered = `-- name: MarkSandboxActionDelivered :exec
 UPDATE sandbox_actions SET delivered_at = now() WHERE id = $1::text::uuid AND delivered_at IS NULL
 `
 
 func (q *Queries) MarkSandboxActionDelivered(ctx context.Context, db DBTX, id string) error {
 	_, err := db.Exec(ctx, markSandboxActionDelivered, id)
+	return err
+}
+
+const markSandboxBrowserChallengeChannelsNotified = `-- name: MarkSandboxBrowserChallengeChannelsNotified :exec
+UPDATE sandbox_browser_challenges SET channels_notified_at=now(), channels_delivered=$1::boolean
+ WHERE id=$2::text::uuid AND channels_notified_at IS NULL
+`
+
+type MarkSandboxBrowserChallengeChannelsNotifiedParams struct {
+	Delivered bool
+	ID        string
+}
+
+// meterd sent the challenge to its channels; a retried email does not again.
+func (q *Queries) MarkSandboxBrowserChallengeChannelsNotified(ctx context.Context, db DBTX, arg MarkSandboxBrowserChallengeChannelsNotifiedParams) error {
+	_, err := db.Exec(ctx, markSandboxBrowserChallengeChannelsNotified, arg.Delivered, arg.ID)
+	return err
+}
+
+const markSandboxBrowserRecordingTruncated = `-- name: MarkSandboxBrowserRecordingTruncated :exec
+UPDATE sandbox_browser_recordings SET truncated=true WHERE id=$1::text::uuid
+`
+
+// A recording that lost frames at its cap or the account's quota.
+func (q *Queries) MarkSandboxBrowserRecordingTruncated(ctx context.Context, db DBTX, id string) error {
+	_, err := db.Exec(ctx, markSandboxBrowserRecordingTruncated, id)
 	return err
 }
 
@@ -4311,6 +7738,22 @@ func (q *Queries) MarkSandboxCaptureRemote(ctx context.Context, db DBTX, arg Mar
 	return result.RowsAffected(), nil
 }
 
+const markSandboxCheckpointsReady = `-- name: MarkSandboxCheckpointsReady :execrows
+UPDATE sandbox_checkpoints k SET state='ready', ready_at=now(), updated_at=now()
+  FROM sandbox_session_captures c
+ WHERE c.id=k.capture_id AND k.state='saving' AND c.state='live' AND c.uploaded_at IS NOT NULL
+`
+
+// A saving checkpoint whose capture (and volume backup) the shared store
+// holds is ready.
+func (q *Queries) MarkSandboxCheckpointsReady(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxCheckpointsReady)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markSandboxForkCaptureUploaded = `-- name: MarkSandboxForkCaptureUploaded :execrows
 UPDATE sandbox_session_captures SET uploaded_at=now()
  WHERE id=$1::text::uuid AND uploaded_at IS NULL
@@ -4324,20 +7767,98 @@ func (q *Queries) MarkSandboxForkCaptureUploaded(ctx context.Context, db DBTX, c
 	return result.RowsAffected(), nil
 }
 
+const markSandboxNamedVolumeVersionDeleted = `-- name: MarkSandboxNamedVolumeVersionDeleted :execrows
+UPDATE sandbox_named_volume_versions x SET state='deleted', deleted_at=now()
+  FROM sandbox_named_volumes v
+ WHERE x.id=$1::text::uuid AND v.id=x.volume_id AND x.state='stored'
+   AND (v.deleted_at IS NOT NULL OR (
+        x.id IS DISTINCT FROM v.latest_version_id
+    AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                     WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.version_id=x.id AND k.deleted_at IS NULL)
+`
+
+// The sweep's conditions again, after the lock: a version attached, copied
+// or made newest since it was listed stays.
+func (q *Queries) MarkSandboxNamedVolumeVersionDeleted(ctx context.Context, db DBTX, versionID string) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxNamedVolumeVersionDeleted, versionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markSandboxPauseVersions = `-- name: MarkSandboxPauseVersions :execrows
+WITH att AS (
+  UPDATE sandbox_session_volume_attachments
+     SET pause_version_missing_at = CASE WHEN volume_id::text = ANY($1::text[]) THEN NULL
+       ELSE coalesce(pause_version_missing_at, now()) END
+   WHERE session_id=$2::text::uuid AND mode='rw'
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET version_requested_at=NULL, updated_at=now()
+  FROM att WHERE v.id=att.volume_id AND v.version_requested_at IS NOT NULL
+`
+
+type MarkSandboxPauseVersionsParams struct {
+	Recorded  []string
+	SessionID string
+}
+
+// A pause stored a version of each volume in recorded and none of the
+// session's other written volumes: their copies stay on the pause's node,
+// and the resume runs there (ADR-20261209094558 §2.5). A paused writer
+// answers no request: the pause's version, or the one before it, is its
+// newest.
+func (q *Queries) MarkSandboxPauseVersions(ctx context.Context, db DBTX, arg MarkSandboxPauseVersionsParams) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxPauseVersions, arg.Recorded, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markSandboxSessionNetworkApplied = `-- name: MarkSandboxSessionNetworkApplied :execrows
+UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_revision, least($1::bigint, network_revision)),
+  updated_at=now()
+ WHERE id=$2::text::uuid AND lease_token=$3::text
+`
+
+type MarkSandboxSessionNetworkAppliedParams struct {
+	Revision   int64
+	SessionID  string
+	LeaseToken string
+}
+
+// ADR-20261210094342 §3: the revision the session's VM runs; it only rises.
+func (q *Queries) MarkSandboxSessionNetworkApplied(ctx context.Context, db DBTX, arg MarkSandboxSessionNetworkAppliedParams) (int64, error) {
+	result, err := db.Exec(ctx, markSandboxSessionNetworkApplied, arg.Revision, arg.SessionID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markSandboxSessionPaused = `-- name: MarkSandboxSessionPaused :execrows
 WITH session AS (
   SELECT id, account_id FROM sandbox_sessions
    WHERE id=$3::text::uuid AND lease_token=$4::text AND state='pausing'
+), base AS (
+  SELECT b.id, b.delta_depth FROM sandbox_session_captures b JOIN session ON b.session_id=session.id
+   WHERE b.id=NULLIF($5::text, '')::uuid
 ), capture AS (
   INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
-    mem_bytes, vmstate_bytes, has_backing, volume_backup_id)
-  SELECT $5::text::uuid, id, account_id, $6::text, $7::text,
-    $8::text, $9::text, $10::bigint, $11::bigint,
-    $12::boolean, NULLIF($13::text, '')::uuid
-  FROM session
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, delta_base, delta_depth)
+  SELECT $6::text::uuid, session.id, session.account_id, $7::text, $8::text,
+    $9::text, $10::text, $11::bigint, $12::bigint,
+    $13::boolean, NULLIF($14::text, '')::uuid,
+    base.id, coalesce(base.delta_depth + 1, 0)::smallint
+  FROM session LEFT JOIN base ON true
   RETURNING session_id
 ), forks AS (
-  UPDATE sandbox_sessions f SET fork_capture_id=$5::text::uuid, updated_at=now()
+  UPDATE sandbox_sessions f SET fork_capture_id=$6::text::uuid, updated_at=now()
    WHERE f.forked_from IN (SELECT session_id FROM capture) AND f.fork_capture_id IS NULL AND f.state='queued'
 )
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, fork_requested_at=NULL, durability='node',
@@ -4352,6 +7873,7 @@ type MarkSandboxSessionPausedParams struct {
 	RetentionSeconds  float64
 	SessionID         string
 	LeaseToken        string
+	DeltaBase         string
 	CaptureID         string
 	NodeID            string
 	StorageKey        string
@@ -4365,12 +7887,16 @@ type MarkSandboxSessionPausedParams struct {
 
 // The VM is captured and gone: the session keeps its capture, holds no lease
 // and no VM, and expires retention_seconds from now unless it resumes.
+// delta_base is the session's capture its memory went up
+// as a delta against (ADR-20261122132055 memory delta amendment), ” for a
+// whole image; the capture sits one deeper in the chain.
 func (q *Queries) MarkSandboxSessionPaused(ctx context.Context, db DBTX, arg MarkSandboxSessionPausedParams) (int64, error) {
 	result, err := db.Exec(ctx, markSandboxSessionPaused,
 		arg.ResumeAfter,
 		arg.RetentionSeconds,
 		arg.SessionID,
 		arg.LeaseToken,
+		arg.DeltaBase,
 		arg.CaptureID,
 		arg.NodeID,
 		arg.StorageKey,
@@ -4388,12 +7914,14 @@ func (q *Queries) MarkSandboxSessionPaused(ctx context.Context, db DBTX, arg Mar
 }
 
 const markSandboxSessionPlaced = `-- name: MarkSandboxSessionPlaced :execrows
-UPDATE sandbox_sessions SET placed_node_id=$1::text, updated_at=now()
- WHERE id=$2::text::uuid AND lease_token=$3::text AND state IN ('starting','resuming')
+UPDATE sandbox_sessions SET placed_node_id=$1::text,
+  placed_instance_id=$2::text, updated_at=now()
+ WHERE id=$3::text::uuid AND lease_token=$4::text AND state IN ('starting','resuming')
 `
 
 type MarkSandboxSessionPlacedParams struct {
 	NodeID     string
+	InstanceID string
 	SessionID  string
 	LeaseToken string
 }
@@ -4402,7 +7930,12 @@ type MarkSandboxSessionPlacedParams struct {
 // boots the VM, so secretd grants that node the session's image and
 // snapshot. node_id stays unset until the VM is up.
 func (q *Queries) MarkSandboxSessionPlaced(ctx context.Context, db DBTX, arg MarkSandboxSessionPlacedParams) (int64, error) {
-	result, err := db.Exec(ctx, markSandboxSessionPlaced, arg.NodeID, arg.SessionID, arg.LeaseToken)
+	result, err := db.Exec(ctx, markSandboxSessionPlaced,
+		arg.NodeID,
+		arg.InstanceID,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -4442,10 +7975,11 @@ WITH session AS (
    WHERE id=$5::text::uuid AND lease_token=$6::text AND state='resuming'
 ), used AS (
   UPDATE sandbox_session_captures SET state='consumed', consumed_at=now()
-   WHERE session_id IN (SELECT id FROM session) AND state='live'
+   WHERE session_id IN (SELECT id FROM session) AND state='live' AND purpose <> 'checkpoint'
 )
 UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=$3::boolean,
+  outcome_code=NULL, outcome_message=NULL,
   expires_at=now()+make_interval(secs=>$4::double precision), updated_at=now()
  WHERE sb.id IN (SELECT id FROM session)
 `
@@ -4544,6 +8078,75 @@ func (q *Queries) MarkSandboxVolumeBackupStored(ctx context.Context, db DBTX, ba
 	return result.RowsAffected(), nil
 }
 
+const markSandboxVolumeNodeCopyDeleted = `-- name: MarkSandboxVolumeNodeCopyDeleted :exec
+UPDATE sandbox_volumes SET node_copy_deleted_at=coalesce(node_copy_deleted_at, now()), updated_at=now()
+ WHERE session_id=$1::text::uuid
+`
+
+// A held ended volume's node copy is gone; the row stays for its backup.
+func (q *Queries) MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, markSandboxVolumeNodeCopyDeleted, sessionID)
+	return err
+}
+
+const meteredSandboxVolumeManifests = `-- name: MeteredSandboxVolumeManifests :many
+SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
+SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
+  FROM sandbox_sessions sb
+  JOIN sandbox_volumes v ON v.session_id=sb.id
+  JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id AND b.state <> 'deleted'
+ WHERE sb.state='paused'
+UNION ALL
+SELECT k.account_id, b.session_id::text, b.id::text, b.data_chunks
+  FROM sandbox_checkpoints k
+  JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+  JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+ WHERE k.deleted_at IS NULL
+UNION ALL
+SELECT x.account_id, x.volume_id::text, x.id::text, x.data_chunks
+  FROM sandbox_named_volume_versions x
+ WHERE x.state='stored'
+) m
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_storage_hours h WHERE h.account_id=m.account_id
+                    AND h.hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+`
+
+type MeteredSandboxVolumeManifestsRow struct {
+	AccountID  string
+	OwnerID    string
+	ManifestID string
+	DataChunks int32
+}
+
+// The volume manifests RecordSandboxStorageHour meters: paused sessions'
+// newest backups, live checkpoints' backups and named volumes' stored
+// versions. owner_id is the manifest's volume in its key. Accounts this
+// UTC hour already metered are left out: their row stands.
+func (q *Queries) MeteredSandboxVolumeManifests(ctx context.Context, db DBTX) ([]MeteredSandboxVolumeManifestsRow, error) {
+	rows, err := db.Query(ctx, meteredSandboxVolumeManifests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MeteredSandboxVolumeManifestsRow{}
+	for rows.Next() {
+		var i MeteredSandboxVolumeManifestsRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.OwnerID,
+			&i.ManifestID,
+			&i.DataChunks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextSandboxActions = `-- name: NextSandboxActions :many
 SELECT DISTINCT ON (a.session_id) a.id::text AS id, a.session_id::text AS session_id, a.seq, a.kind, a.args
  FROM sandbox_actions a
@@ -4586,6 +8189,45 @@ func (q *Queries) NextSandboxActions(ctx context.Context, db DBTX, sessionIds []
 		return nil, err
 	}
 	return items, nil
+}
+
+const notifySandboxActionCreated = `-- name: NotifySandboxActionCreated :exec
+SELECT pg_notify('sandbox_action_created', $1::text)
+`
+
+// ADR-20261124075005 amendment 20: wakes the agentd replica holding the
+// session to send its new action now, instead of at its next poll.
+func (q *Queries) NotifySandboxActionCreated(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, notifySandboxActionCreated, sessionID)
+	return err
+}
+
+const notifySandboxActionEnded = `-- name: NotifySandboxActionEnded :exec
+SELECT pg_notify('sandbox_action_ended', $1::text)
+`
+
+// Amendment 20: wakes apid to deliver an ended action's result now.
+func (q *Queries) NotifySandboxActionEnded(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, notifySandboxActionEnded, sessionID)
+	return err
+}
+
+const notifySandboxExtractionCreated = `-- name: NotifySandboxExtractionCreated :exec
+SELECT pg_notify('sandbox_extraction_created', $1::text)
+`
+
+func (q *Queries) NotifySandboxExtractionCreated(ctx context.Context, db DBTX, actionID string) error {
+	_, err := db.Exec(ctx, notifySandboxExtractionCreated, actionID)
+	return err
+}
+
+const notifySandboxExtractionDone = `-- name: NotifySandboxExtractionDone :exec
+SELECT pg_notify('sandbox_extraction_done', $1::text)
+`
+
+func (q *Queries) NotifySandboxExtractionDone(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, notifySandboxExtractionDone, sessionID)
+	return err
 }
 
 const notifySandboxSessionRequest = `-- name: NotifySandboxSessionRequest :exec
@@ -4660,6 +8302,122 @@ func (q *Queries) PauseLostSandboxSession(ctx context.Context, db DBTX, arg Paus
 	return result.RowsAffected(), nil
 }
 
+const pendingSandboxNamedVolumeCopies = `-- name: PendingSandboxNamedVolumeCopies :many
+SELECT v.id::text AS volume_id, v.account_id::text AS account_id, x.id::text AS source_version_id,
+  x.volume_id::text AS source_volume_id, x.node_id AS source_node_id, x.size_bytes, x.data_chunks
+ FROM sandbox_named_volumes v JOIN sandbox_named_volume_versions x ON x.id=v.copy_from_version_id
+ WHERE v.deleted_at IS NULL AND x.state='stored'
+ ORDER BY v.created_at LIMIT $1::integer
+`
+
+type PendingSandboxNamedVolumeCopiesRow struct {
+	VolumeID        string
+	AccountID       string
+	SourceVersionID string
+	SourceVolumeID  string
+	SourceNodeID    string
+	SizeBytes       int64
+	DataChunks      int32
+}
+
+// Live volumes whose copy of another volume's version is not yet stored.
+func (q *Queries) PendingSandboxNamedVolumeCopies(ctx context.Context, db DBTX, maxRows int32) ([]PendingSandboxNamedVolumeCopiesRow, error) {
+	rows, err := db.Query(ctx, pendingSandboxNamedVolumeCopies, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PendingSandboxNamedVolumeCopiesRow{}
+	for rows.Next() {
+		var i PendingSandboxNamedVolumeCopiesRow
+		if err := rows.Scan(
+			&i.VolumeID,
+			&i.AccountID,
+			&i.SourceVersionID,
+			&i.SourceVolumeID,
+			&i.SourceNodeID,
+			&i.SizeBytes,
+			&i.DataChunks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pickSandboxTCPPublicPort = `-- name: PickSandboxTCPPublicPort :one
+SELECT g.port::integer FROM generate_series(50000, 59999) AS g(port)
+ WHERE NOT EXISTS (SELECT 1 FROM sandbox_ports s WHERE s.tcp_public_port=g.port)
+ ORDER BY random() LIMIT 1
+`
+
+// A free public TCP port, chosen at random so a port an ended session held
+// is unlikely to be handed out again soon.
+func (q *Queries) PickSandboxTCPPublicPort(ctx context.Context, db DBTX) (int32, error) {
+	row := db.QueryRow(ctx, pickSandboxTCPPublicPort)
+	var g_port int32
+	err := row.Scan(&g_port)
+	return g_port, err
+}
+
+const pruneSandboxCaptureReceipts = `-- name: PruneSandboxCaptureReceipts :exec
+WITH expired AS (
+    SELECT account_id, key FROM idempotency_keys
+     WHERE (starts_with(key, 'sandbox workspace capture' || chr(10))
+         OR starts_with(key, 'sandbox workspace dispatch' || chr(10))
+         OR starts_with(key, 'sandbox workspace completed' || chr(10))
+         OR starts_with(key, 'sandbox workspace cancellation' || chr(10)))
+       AND created_at <= now() - interval '24 hours'
+     ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys AS receipt USING expired
+ WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key
+`
+
+// Match idempotency_keys_sandbox_capture_expiry_idx.
+func (q *Queries) PruneSandboxCaptureReceipts(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneSandboxCaptureReceipts)
+	return err
+}
+
+const pruneSandboxCheckoutReceipts = `-- name: PruneSandboxCheckoutReceipts :exec
+WITH expired AS (
+    SELECT account_id, key FROM idempotency_keys
+     WHERE starts_with(key, 'sandbox checkout root' || chr(10))
+       AND created_at <= now() - interval '24 hours'
+     ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM idempotency_keys AS receipt USING expired
+ WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key
+`
+
+// Match idempotency_keys_sandbox_checkout_expiry_idx.
+func (q *Queries) PruneSandboxCheckoutReceipts(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneSandboxCheckoutReceipts)
+	return err
+}
+
+const pruneSandboxJobs = `-- name: PruneSandboxJobs :exec
+DELETE FROM sandbox_jobs WHERE id IN (
+    SELECT j.id FROM sandbox_jobs j
+    WHERE j.expires_at <= now() AND j.state IN ('succeeded', 'failed', 'cancelled')
+      AND (NOT (j.request ? 'secret_bindings') OR NOT EXISTS (
+        SELECT 1 FROM sandbox_workspace_snapshots s
+        WHERE s.account_id = j.account_id AND s.sandbox_id = j.sandbox_id AND s.expires_at > now()
+      ))
+    ORDER BY j.expires_at LIMIT 100
+)
+`
+
+func (q *Queries) PruneSandboxJobs(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneSandboxJobs)
+	return err
+}
+
 const putSandboxEgressPolicy = `-- name: PutSandboxEgressPolicy :one
 INSERT INTO sandbox_egress_policies (account_id, allow_rules, deny_rules)
 VALUES ($1::text::uuid, $2::text[], $3::text[])
@@ -4684,6 +8442,170 @@ func (q *Queries) PutSandboxEgressPolicy(ctx context.Context, db DBTX, arg PutSa
 	var i PutSandboxEgressPolicyRow
 	err := row.Scan(&i.AllowRules, &i.DenyRules, &i.UpdatedAt)
 	return i, err
+}
+
+const putSandboxJobSecret = `-- name: PutSandboxJobSecret :one
+INSERT INTO sandbox_job_secrets (environment_id,key,ciphertext)
+SELECT e.id, $1::text, $2::bytea
+ FROM project_environments e WHERE e.account_id=$3::text::uuid
+ AND e.id=$4::text::uuid AND e.slug NOT IN ('production','default')
+ON CONFLICT (environment_id,key) DO UPDATE
+ SET ciphertext=excluded.ciphertext, version=sandbox_job_secrets.version+1
+RETURNING id::text, version
+`
+
+type PutSandboxJobSecretParams struct {
+	SecretKey     string
+	Ciphertext    []byte
+	AccountID     string
+	EnvironmentID string
+}
+
+type PutSandboxJobSecretRow struct {
+	ID      string
+	Version int64
+}
+
+func (q *Queries) PutSandboxJobSecret(ctx context.Context, db DBTX, arg PutSandboxJobSecretParams) (PutSandboxJobSecretRow, error) {
+	row := db.QueryRow(ctx, putSandboxJobSecret,
+		arg.SecretKey,
+		arg.Ciphertext,
+		arg.AccountID,
+		arg.EnvironmentID,
+	)
+	var i PutSandboxJobSecretRow
+	err := row.Scan(&i.ID, &i.Version)
+	return i, err
+}
+
+const putSandboxWorkspaceCancellation = `-- name: PutSandboxWorkspaceCancellation :exec
+INSERT INTO idempotency_keys (key, account_id, response_status, response_body)
+VALUES ($1::text, $2::text::uuid, 204, ''::bytea)
+ON CONFLICT (account_id, key) DO UPDATE SET created_at = now()
+`
+
+type PutSandboxWorkspaceCancellationParams struct {
+	CancellationKey string
+	AccountID       string
+}
+
+func (q *Queries) PutSandboxWorkspaceCancellation(ctx context.Context, db DBTX, arg PutSandboxWorkspaceCancellationParams) error {
+	_, err := db.Exec(ctx, putSandboxWorkspaceCancellation, arg.CancellationKey, arg.AccountID)
+	return err
+}
+
+const readSandboxJob = `-- name: ReadSandboxJob :one
+SELECT id, account_id, sandbox_id, idempotency_key, request, progress, state, cancel_requested, lease_token, lease_until, next_at, created_at, updated_at, expires_at FROM sandbox_jobs WHERE account_id = $1::text::uuid AND id = $2::text::uuid
+`
+
+type ReadSandboxJobParams struct {
+	AccountID string
+	ID        string
+}
+
+func (q *Queries) ReadSandboxJob(ctx context.Context, db DBTX, arg ReadSandboxJobParams) (SandboxJob, error) {
+	row := db.QueryRow(ctx, readSandboxJob, arg.AccountID, arg.ID)
+	var i SandboxJob
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.SandboxID,
+		&i.IdempotencyKey,
+		&i.Request,
+		&i.Progress,
+		&i.State,
+		&i.CancelRequested,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.NextAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const readSandboxJobByKey = `-- name: ReadSandboxJobByKey :one
+SELECT id, account_id, sandbox_id, idempotency_key, request, progress, state, cancel_requested, lease_token, lease_until, next_at, created_at, updated_at, expires_at FROM sandbox_jobs WHERE account_id = $1::text::uuid AND idempotency_key = $2
+`
+
+type ReadSandboxJobByKeyParams struct {
+	AccountID      string
+	IdempotencyKey string
+}
+
+func (q *Queries) ReadSandboxJobByKey(ctx context.Context, db DBTX, arg ReadSandboxJobByKeyParams) (SandboxJob, error) {
+	row := db.QueryRow(ctx, readSandboxJobByKey, arg.AccountID, arg.IdempotencyKey)
+	var i SandboxJob
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.SandboxID,
+		&i.IdempotencyKey,
+		&i.Request,
+		&i.Progress,
+		&i.State,
+		&i.CancelRequested,
+		&i.LeaseToken,
+		&i.LeaseUntil,
+		&i.NextAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const readSandboxJobSecret = `-- name: ReadSandboxJobSecret :one
+SELECT s.environment_id::text AS environment_id, s.key, s.ciphertext, s.version
+ FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
+ WHERE e.account_id=$1::text::uuid AND s.id=$2::text::uuid
+ AND e.slug NOT IN ('production','default')
+`
+
+type ReadSandboxJobSecretParams struct {
+	AccountID string
+	BindingID string
+}
+
+type ReadSandboxJobSecretRow struct {
+	EnvironmentID string
+	Key           string
+	Ciphertext    []byte
+	Version       int64
+}
+
+func (q *Queries) ReadSandboxJobSecret(ctx context.Context, db DBTX, arg ReadSandboxJobSecretParams) (ReadSandboxJobSecretRow, error) {
+	row := db.QueryRow(ctx, readSandboxJobSecret, arg.AccountID, arg.BindingID)
+	var i ReadSandboxJobSecretRow
+	err := row.Scan(
+		&i.EnvironmentID,
+		&i.Key,
+		&i.Ciphertext,
+		&i.Version,
+	)
+	return i, err
+}
+
+const reclaimSandboxTCPPublicPorts = `-- name: ReclaimSandboxTCPPublicPorts :execrows
+UPDATE sandbox_ports p SET tcp_public_port=NULL FROM sandbox_sessions sb
+ WHERE p.sandbox_id=sb.id AND p.tcp_public_port IS NOT NULL
+   AND (sb.state IN ('closed','expired','failed') OR ((sb.desktop_resolution IS NOT NULL AND p.port=ANY($1::integer[]))
+      OR (sb.browser AND p.port=ANY($2::integer[]))))
+`
+
+type ReclaimSandboxTCPPublicPortsParams struct {
+	DesktopPorts []int32
+	BrowserPorts []int32
+}
+
+// Ended sessions and private control ports give up their public TCP allocations.
+func (q *Queries) ReclaimSandboxTCPPublicPorts(ctx context.Context, db DBTX, arg ReclaimSandboxTCPPublicPortsParams) (int64, error) {
+	result, err := db.Exec(ctx, reclaimSandboxTCPPublicPorts, arg.DesktopPorts, arg.BrowserPorts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordAbandonedSandboxSessionCapture = `-- name: RecordAbandonedSandboxSessionCapture :exec
@@ -4783,6 +8705,210 @@ func (q *Queries) RecordAgentRunUsage(ctx context.Context, db DBTX, arg RecordAg
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordSandboxBrowserChallenge = `-- name: RecordSandboxBrowserChallenge :execrows
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin)
+SELECT sb.account_id, sb.id, $1::text, $2::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => $5::integer))
+`
+
+type RecordSandboxBrowserChallengeParams struct {
+	Provider    string
+	PageOrigin  string
+	SandboxID   string
+	LeaseToken  string
+	IntervalSec int32
+}
+
+// agentd asks a person to solve a CAPTCHA a session's action reached
+// (ADR-20261202083459 §3), under the session's lease and at most once per
+// interval per session.
+func (q *Queries) RecordSandboxBrowserChallenge(ctx context.Context, db DBTX, arg RecordSandboxBrowserChallengeParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxBrowserChallenge,
+		arg.Provider,
+		arg.PageOrigin,
+		arg.SandboxID,
+		arg.LeaseToken,
+		arg.IntervalSec,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSandboxCheckpointCapture = `-- name: RecordSandboxCheckpointCapture :one
+WITH source AS (
+  SELECT id, account_id FROM sandbox_sessions
+   WHERE id=$1::text::uuid AND lease_token=$2::text
+), capture AS (
+  INSERT INTO sandbox_session_captures (id, session_id, account_id, node_id, storage_key, vmstate_storage_key, fc_version,
+    mem_bytes, vmstate_bytes, has_backing, volume_backup_id, purpose)
+  SELECT $3::text::uuid, id, account_id, $4::text, $5::text,
+    $6::text, $7::text, $8::bigint, $9::bigint,
+    $10::boolean, NULLIF($11::text, '')::uuid, 'checkpoint'
+  FROM source
+  RETURNING id, session_id
+), saved AS (
+  UPDATE sandbox_checkpoints k SET capture_id=c.id, updated_at=now() FROM capture c
+   WHERE k.source_session_id=c.session_id AND k.state='saving' AND k.capture_id IS NULL AND k.deleted_at IS NULL
+     AND k.created_at <= $12::timestamptz
+  RETURNING k.id
+), answered AS (
+  UPDATE sandbox_sessions sb SET checkpoint_requested_at=NULL, updated_at=now() FROM capture c WHERE sb.id=c.session_id
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoints o WHERE o.source_session_id=sb.id AND o.state='saving'
+     AND o.capture_id IS NULL AND o.deleted_at IS NULL AND o.created_at > $12::timestamptz)
+)
+SELECT count(*)::bigint AS checkpoints FROM saved
+`
+
+type RecordSandboxCheckpointCaptureParams struct {
+	SessionID         string
+	LeaseToken        string
+	CaptureID         string
+	NodeID            string
+	StorageKey        string
+	VmstateStorageKey string
+	FcVersion         string
+	MemBytes          int64
+	VmstateBytes      int64
+	HasBacking        bool
+	VolumeBackupID    string
+	AskedAt           pgtype.Timestamptz
+}
+
+// vmmd captured the running source for its saving checkpoints: the capture,
+// with the volume backup taken at the same point, is theirs and the request
+// is answered. Only checkpoints made before agentd asked (asked_at) take
+// it: a later one may follow writes the capture missed, so its request
+// stays for the next capture. A checkpoint deleted meanwhile leaves the
+// capture to the orphan sweep.
+func (q *Queries) RecordSandboxCheckpointCapture(ctx context.Context, db DBTX, arg RecordSandboxCheckpointCaptureParams) (int64, error) {
+	row := db.QueryRow(ctx, recordSandboxCheckpointCapture,
+		arg.SessionID,
+		arg.LeaseToken,
+		arg.CaptureID,
+		arg.NodeID,
+		arg.StorageKey,
+		arg.VmstateStorageKey,
+		arg.FcVersion,
+		arg.MemBytes,
+		arg.VmstateBytes,
+		arg.HasBacking,
+		arg.VolumeBackupID,
+		arg.AskedAt,
+	)
+	var checkpoints int64
+	err := row.Scan(&checkpoints)
+	return checkpoints, err
+}
+
+const recordSandboxDesktopHelp = `-- name: RecordSandboxDesktopHelp :execrows
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
+SELECT sb.account_id, sb.id, 'desktop', $1::text, 'desktop_help', $2::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=$3::text::uuid AND sb.lease_token=$4::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                      AND c.created_at > now() - make_interval(secs => $5::integer))
+`
+
+type RecordSandboxDesktopHelpParams struct {
+	PageOrigin  string
+	Reason      string
+	SandboxID   string
+	LeaseToken  string
+	IntervalSec int32
+}
+
+// agentd asks a person to help a desktop session's agent (ADR-20261124075005
+// amendment 27 §1), under the session's lease and at most once per interval
+// per session.
+func (q *Queries) RecordSandboxDesktopHelp(ctx context.Context, db DBTX, arg RecordSandboxDesktopHelpParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxDesktopHelp,
+		arg.PageOrigin,
+		arg.Reason,
+		arg.SandboxID,
+		arg.LeaseToken,
+		arg.IntervalSec,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordSandboxNamedVolumeVersion = `-- name: RecordSandboxNamedVolumeVersion :one
+WITH holder AS (
+  SELECT v.id, v.account_id, coalesce(v.node_id, '') AS prev_node FROM sandbox_named_volumes v JOIN sandbox_sessions s ON s.id=v.writer_session_id
+   WHERE v.id=$5::text::uuid AND s.id=$6::text::uuid
+     AND s.lease_token=$7::text AND v.deleted_at IS NULL
+), version AS (
+  INSERT INTO sandbox_named_volume_versions (id, volume_id, account_id, session_id, node_id, reason, state, size_bytes,
+    data_chunks, uploaded_bytes, stored_at)
+  SELECT $1::text::uuid, h.id, h.account_id, $6::text::uuid, $2::text,
+    $8::text, 'stored', $9::bigint, $10::integer,
+    $11::bigint, now()
+  FROM holder h
+  ON CONFLICT (id) DO NOTHING
+  RETURNING volume_id
+)
+UPDATE sandbox_named_volumes v SET latest_version_id=$1::text::uuid, node_id=$2::text,
+  writer_session_id=CASE WHEN $3::boolean THEN NULL ELSE v.writer_session_id END,
+  -- A requested version answers every request made before agentd asked for
+  -- it; a final one ends the writer, and with it any request.
+  version_requested_at=CASE WHEN $3::boolean THEN NULL
+    WHEN v.version_requested_at <= $4::timestamptz THEN NULL ELSE v.version_requested_at END,
+  updated_at=now()
+ FROM version x WHERE v.id=x.volume_id
+RETURNING v.id::text AS id, (SELECT h.prev_node FROM holder h)::text AS previous_node_id
+`
+
+type RecordSandboxNamedVolumeVersionParams struct {
+	VersionID       string
+	NodeID          string
+	Final           bool
+	RequestedBefore pgtype.Timestamptz
+	VolumeID        string
+	SessionID       string
+	LeaseToken      string
+	Reason          string
+	SizeBytes       int64
+	DataChunks      int32
+	UploadedBytes   int64
+}
+
+type RecordSandboxNamedVolumeVersionRow struct {
+	ID             string
+	PreviousNodeID string
+}
+
+// The writer's vmmd stored a version of its named volume: it is the
+// newest, on the writer's node. Only the session holding the writer lease,
+// under its lease token, records one; the final one, taken as the session
+// ended, releases the lease (ADR-20261209094558 §2.4). It returns the node
+// that held the writer's copy before, when another: that copy is stale.
+func (q *Queries) RecordSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg RecordSandboxNamedVolumeVersionParams) (RecordSandboxNamedVolumeVersionRow, error) {
+	row := db.QueryRow(ctx, recordSandboxNamedVolumeVersion,
+		arg.VersionID,
+		arg.NodeID,
+		arg.Final,
+		arg.RequestedBefore,
+		arg.VolumeID,
+		arg.SessionID,
+		arg.LeaseToken,
+		arg.Reason,
+		arg.SizeBytes,
+		arg.DataChunks,
+		arg.UploadedBytes,
+	)
+	var i RecordSandboxNamedVolumeVersionRow
+	err := row.Scan(&i.ID, &i.PreviousNodeID)
+	return i, err
 }
 
 const recordSandboxSessionDomains = `-- name: RecordSandboxSessionDomains :execrows
@@ -4972,25 +9098,85 @@ func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg Re
 }
 
 const recordSandboxStorageHour = `-- name: RecordSandboxStorageHour :execrows
-INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes)
-SELECT sb.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*)::integer,
-  coalesce(sum(cap.bytes), 0)::bigint, coalesce(sum(vol.bytes), 0)::bigint
-  FROM sandbox_sessions sb
-  LEFT JOIN LATERAL (SELECT c.mem_bytes + c.vmstate_bytes AS bytes FROM sandbox_session_captures c
-    WHERE c.session_id=sb.id AND c.state='live' AND c.purpose='pause') cap ON true
-  LEFT JOIN LATERAL (SELECT b.data_chunks::bigint * 4194304 AS bytes FROM sandbox_volumes v
-    JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
- WHERE sb.state='paused'
- GROUP BY sb.account_id
+WITH dedup AS (
+  -- Two arrays of one length, zipped.
+  SELECT unnest($1::text[])::uuid AS account_id,
+    unnest($2::bigint[])::bigint AS volume_bytes
+), paused AS (
+  SELECT sb.account_id, count(*)::integer AS sessions,
+    coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
+    FROM sandbox_sessions sb
+    LEFT JOIN LATERAL (SELECT c.mem_bytes + c.vmstate_bytes AS bytes FROM sandbox_session_captures c
+      WHERE c.session_id=sb.id AND c.state='live' AND c.purpose='pause') cap ON true
+    LEFT JOIN LATERAL (SELECT b.data_chunks::bigint * 4194304 AS bytes FROM sandbox_volumes v
+      JOIN sandbox_volume_backups b ON b.id=v.latest_backup_id WHERE v.session_id=sb.id AND b.state <> 'deleted') vol ON true
+   WHERE sb.state='paused'
+   GROUP BY sb.account_id
+), checkpoints AS (
+  SELECT k.account_id, coalesce(sum(c.mem_bytes + c.vmstate_bytes), 0)::bigint AS capture_bytes,
+    coalesce(sum(b.data_chunks::bigint * 4194304), 0)::bigint AS volume_bytes
+    FROM sandbox_checkpoints k
+    JOIN sandbox_session_captures c ON c.id=k.capture_id AND c.state='live'
+    LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
+   WHERE k.deleted_at IS NULL
+   GROUP BY k.account_id
+), named AS (
+  SELECT x.account_id, sum(x.data_chunks::bigint * 4194304)::bigint AS volume_bytes
+    FROM sandbox_named_volume_versions x
+   WHERE x.state='stored'
+   GROUP BY x.account_id
+), profiles AS (
+  SELECT p.account_id, sum(p.bytes)::bigint AS bytes FROM sandbox_browser_profiles p
+   JOIN accounts a ON a.id = p.account_id
+   WHERE p.storage_key IS NOT NULL
+   GROUP BY p.account_id
+), recordings AS (
+  SELECT g.account_id, sum(g.bytes)::bigint AS bytes FROM sandbox_browser_recording_segments g
+    JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+   WHERE g.state='stored' AND r.delete_requested_at IS NULL
+   GROUP BY g.account_id
+), accounts_metered AS (
+  SELECT account_id FROM paused UNION SELECT account_id FROM profiles UNION SELECT account_id FROM recordings
+  UNION SELECT account_id FROM checkpoints UNION SELECT account_id FROM named
+)
+INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
+  browser_recording_bytes)
+SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+  coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
+  coalesce(dd.volume_bytes, coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0)), coalesce(pr.bytes, 0),
+  coalesce(rc.bytes, 0)
+  FROM accounts_metered m
+  LEFT JOIN paused pa ON pa.account_id=m.account_id
+  LEFT JOIN profiles pr ON pr.account_id=m.account_id
+  LEFT JOIN recordings rc ON rc.account_id=m.account_id
+  LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
+  LEFT JOIN named nv ON nv.account_id=m.account_id
+  LEFT JOIN dedup dd ON dd.account_id=m.account_id
 ON CONFLICT (account_id, hour) DO NOTHING
 `
+
+type RecordSandboxStorageHourParams struct {
+	DedupAccountIds  []string
+	DedupVolumeBytes []int64
+}
 
 // ADR-20261122132055 §8: each account's paused sessions and the bytes they
 // keep stored this UTC hour; the first sweep of the hour wins. A capture
 // counts its memory and vmstate bytes, a volume the data chunks of its
-// newest backup (4194304 is volbackup.ChunkBytes).
-func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX) (int64, error) {
-	result, err := db.Exec(ctx, recordSandboxStorageHour)
+// newest backup (4194304 is volbackup.ChunkBytes). ADR-20261128180713 §2:
+// an account's saved browser profiles count too, with or without paused
+// sessions, and ADR-20261201081510 §4 its stored browser recordings.
+// Organization profiles (ADR-20261203195815 §1) are not an account's and
+// are left out: this table keys accounts. ADR-20261209094558 §1.6: a
+// checkpoint's capture adds to capture bytes and its volume backup's data
+// chunks to volume bytes, for as long as the checkpoint is not deleted;
+// §2.6: a named volume's stored versions add their data chunks to volume
+// bytes until the sweep deletes them. §1.6/§2.6: agentd passes each
+// account's volume bytes with shared chunks counted once (dedup_*), read
+// from the manifests MeteredSandboxVolumeManifests lists; an account it
+// does not pass is summed per backup as before.
+func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX, arg RecordSandboxStorageHourParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxStorageHour, arg.DedupAccountIds, arg.DedupVolumeBytes)
 	if err != nil {
 		return 0, err
 	}
@@ -5034,7 +9220,8 @@ WITH backup AS (
   ON CONFLICT (id) DO NOTHING
   RETURNING session_id, id
 ), latest AS (
-  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b WHERE v.session_id=b.session_id
+  UPDATE sandbox_volumes v SET latest_backup_id=b.id, updated_at=now() FROM backup b
+   WHERE v.session_id=b.session_id AND $10::boolean
   RETURNING v.session_id
 )
 SELECT count(*)::bigint AS recorded FROM backup
@@ -5050,10 +9237,12 @@ type RecordSandboxVolumeBackupParams struct {
 	UploadedBytes int64
 	SessionID     string
 	LeaseToken    string
+	Newest        bool
 }
 
 // One backup vmmd reported for a session agentd holds; it becomes the
-// session's newest. A replayed report changes nothing.
+// session's newest, unless it is an abandoned capture's (newest false),
+// which the sweep deletes as superseded. A replayed report changes nothing.
 func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg RecordSandboxVolumeBackupParams) (int64, error) {
 	row := db.QueryRow(ctx, recordSandboxVolumeBackup,
 		arg.BackupID,
@@ -5065,10 +9254,76 @@ func (q *Queries) RecordSandboxVolumeBackup(ctx context.Context, db DBTX, arg Re
 		arg.UploadedBytes,
 		arg.SessionID,
 		arg.LeaseToken,
+		arg.Newest,
 	)
 	var recorded int64
 	err := row.Scan(&recorded)
 	return recorded, err
+}
+
+const releaseEndedSandboxNamedVolumeWriters = `-- name: ReleaseEndedSandboxNamedVolumeWriters :many
+UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
+  FROM sandbox_sessions s
+ WHERE s.id=v.writer_session_id AND s.closed_at IS NOT NULL AND s.closed_at < now() - interval '1 minute'
+RETURNING v.id::text AS id, v.account_id::text AS account_id
+`
+
+type ReleaseEndedSandboxNamedVolumeWritersRow struct {
+	ID        string
+	AccountID string
+}
+
+// A writer that ended without a final version (its node was lost, or the
+// backup failed) gives the lease up after a minute; the next writer starts
+// from the newest stored version.
+func (q *Queries) ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context, db DBTX) ([]ReleaseEndedSandboxNamedVolumeWritersRow, error) {
+	rows, err := db.Query(ctx, releaseEndedSandboxNamedVolumeWriters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReleaseEndedSandboxNamedVolumeWritersRow{}
+	for rows.Next() {
+		var i ReleaseEndedSandboxNamedVolumeWritersRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const releaseSandboxJob = `-- name: ReleaseSandboxJob :one
+WITH released AS (
+    UPDATE sandbox_jobs
+    SET lease_token = NULL, lease_until = NULL, next_at = now()
+    WHERE id = $1::text::uuid AND lease_token = $2::text AND lease_until > now()
+    RETURNING account_id, sandbox_id, state, cancel_requested
+), discard AS (
+    UPDATE sandbox_workspace_snapshots AS s
+    SET delete_requested_at = now()
+    FROM released AS j
+    WHERE j.cancel_requested AND j.state = 'saving_archive'
+      AND s.id = NULLIF($3::text, '')::uuid AND s.sandbox_id = j.sandbox_id
+      AND s.account_id = j.account_id AND s.state = 'ready' AND s.delete_requested_at IS NULL
+)
+SELECT cancel_requested FROM released
+`
+
+type ReleaseSandboxJobParams struct {
+	JobID     string
+	Token     string
+	ArchiveID string
+}
+
+func (q *Queries) ReleaseSandboxJob(ctx context.Context, db DBTX, arg ReleaseSandboxJobParams) (bool, error) {
+	row := db.QueryRow(ctx, releaseSandboxJob, arg.JobID, arg.Token, arg.ArchiveID)
+	var cancel_requested bool
+	err := row.Scan(&cancel_requested)
+	return cancel_requested, err
 }
 
 const renewAgentRunLease = `-- name: RenewAgentRunLease :one
@@ -5090,13 +9345,40 @@ func (q *Queries) RenewAgentRunLease(ctx context.Context, db DBTX, arg RenewAgen
 	return cancel_requested, err
 }
 
+const renewSandboxJobLease = `-- name: RenewSandboxJobLease :execrows
+UPDATE sandbox_jobs
+SET lease_until = now() + make_interval(secs => $1::int)
+WHERE id = $2::text::uuid AND lease_token = $3::text AND lease_until > now()
+  AND state = 'saving_archive' AND NOT cancel_requested
+`
+
+type RenewSandboxJobLeaseParams struct {
+	LeaseSeconds int32
+	JobID        string
+	Token        string
+}
+
+func (q *Queries) RenewSandboxJobLease(ctx context.Context, db DBTX, arg RenewSandboxJobLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewSandboxJobLease, arg.LeaseSeconds, arg.JobID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const renewSandboxSessionLease = `-- name: RenewSandboxSessionLease :one
 UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>$1::double precision),
   last_activity_at=greatest(last_activity_at, $2::timestamptz), updated_at=now()
  WHERE id=$3::text::uuid AND lease_token=$4::text
  AND state IN ('starting','ready','frozen','pausing','resuming')
  RETURNING (close_requested_at IS NOT NULL)::boolean AS close_requested, idle_timeout_sec, expires_at,
-  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested
+  (pause_requested_at IS NOT NULL)::boolean AS pause_requested, (fork_requested_at IS NOT NULL)::boolean AS fork_requested,
+  (checkpoint_requested_at IS NOT NULL)::boolean AS checkpoint_requested,
+  EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
+           AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
+  coalesce(close_reason_code, '')::text AS close_reason_code, coalesce(close_reason_message, '')::text AS close_reason_message,
+  now()::timestamptz AS renewed_at,
+  network_revision
 `
 
 type RenewSandboxSessionLeaseParams struct {
@@ -5107,11 +9389,17 @@ type RenewSandboxSessionLeaseParams struct {
 }
 
 type RenewSandboxSessionLeaseRow struct {
-	CloseRequested bool
-	IdleTimeoutSec int32
-	ExpiresAt      pgtype.Timestamptz
-	PauseRequested bool
-	ForkRequested  bool
+	CloseRequested         bool
+	IdleTimeoutSec         int32
+	ExpiresAt              pgtype.Timestamptz
+	PauseRequested         bool
+	ForkRequested          bool
+	CheckpointRequested    bool
+	VolumeVersionRequested bool
+	CloseReasonCode        string
+	CloseReasonMessage     string
+	RenewedAt              pgtype.Timestamptz
+	NetworkRevision        int64
 }
 
 // Renewing also records the last call agentd has seen, so last_activity_at
@@ -5130,6 +9418,12 @@ func (q *Queries) RenewSandboxSessionLease(ctx context.Context, db DBTX, arg Ren
 		&i.ExpiresAt,
 		&i.PauseRequested,
 		&i.ForkRequested,
+		&i.CheckpointRequested,
+		&i.VolumeVersionRequested,
+		&i.CloseReasonCode,
+		&i.CloseReasonMessage,
+		&i.RenewedAt,
+		&i.NetworkRevision,
 	)
 	return i, err
 }
@@ -5152,6 +9446,126 @@ func (q *Queries) RequestAgentRunCancel(ctx context.Context, db DBTX, arg Reques
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const requestPendingSandboxSourceDelete = `-- name: RequestPendingSandboxSourceDelete :execrows
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=$1::text::uuid AND sandbox_id='00000000-0000-0000-0000-000000000000'::uuid
+ AND state='pending' AND delete_requested_at IS NULL
+`
+
+func (q *Queries) RequestPendingSandboxSourceDelete(ctx context.Context, db DBTX, snapshotID string) (int64, error) {
+	result, err := db.Exec(ctx, requestPendingSandboxSourceDelete, snapshotID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestPendingSandboxWorkspaceCaptureDelete = `-- name: RequestPendingSandboxWorkspaceCaptureDelete :execrows
+UPDATE sandbox_workspace_snapshots SET delete_requested_at=now()
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+   AND sandbox_id=$3::text::uuid AND created_at=$4::timestamptz
+   AND state='pending' AND delete_requested_at IS NULL
+`
+
+type RequestPendingSandboxWorkspaceCaptureDeleteParams struct {
+	SnapshotID string
+	AccountID  string
+	SandboxID  string
+	CreatedAt  pgtype.Timestamptz
+}
+
+// A capture can only discard the exact pending reservation it inspected.
+func (q *Queries) RequestPendingSandboxWorkspaceCaptureDelete(ctx context.Context, db DBTX, arg RequestPendingSandboxWorkspaceCaptureDeleteParams) (int64, error) {
+	result, err := db.Exec(ctx, requestPendingSandboxWorkspaceCaptureDelete,
+		arg.SnapshotID,
+		arg.AccountID,
+		arg.SandboxID,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestSandboxBrowserProfileDelete = `-- name: RequestSandboxBrowserProfileDelete :execrows
+UPDATE sandbox_browser_profiles SET delete_requested_at=coalesce(delete_requested_at, now()), updated_at=now()
+ WHERE id=$1::text::uuid
+`
+
+// apid's delete is a request; agentd's sweep deletes the archives and the row.
+func (q *Queries) RequestSandboxBrowserProfileDelete(ctx context.Context, db DBTX, profileID string) (int64, error) {
+	result, err := db.Exec(ctx, requestSandboxBrowserProfileDelete, profileID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestSandboxBrowserRecordingDelete = `-- name: RequestSandboxBrowserRecordingDelete :execrows
+UPDATE sandbox_browser_recordings SET delete_requested_at=now()
+ WHERE sandbox_id=$1::text::uuid AND account_id=$2::text::uuid AND delete_requested_at IS NULL
+`
+
+type RequestSandboxBrowserRecordingDeleteParams struct {
+	SandboxID string
+	AccountID string
+}
+
+func (q *Queries) RequestSandboxBrowserRecordingDelete(ctx context.Context, db DBTX, arg RequestSandboxBrowserRecordingDeleteParams) (int64, error) {
+	result, err := db.Exec(ctx, requestSandboxBrowserRecordingDelete, arg.SandboxID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestSandboxCheckpoint = `-- name: RequestSandboxCheckpoint :execrows
+UPDATE sandbox_sessions SET checkpoint_requested_at=coalesce(checkpoint_requested_at, now()), updated_at=now()
+ WHERE id=$1::text::uuid AND account_id=$2::text::uuid
+ AND state IN ('ready','frozen')
+`
+
+type RequestSandboxCheckpointParams struct {
+	SessionID string
+	AccountID string
+}
+
+// A running source's checkpoint capture is agentd's: apid records the
+// request.
+func (q *Queries) RequestSandboxCheckpoint(ctx context.Context, db DBTX, arg RequestSandboxCheckpointParams) (int64, error) {
+	result, err := db.Exec(ctx, requestSandboxCheckpoint, arg.SessionID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestSandboxNamedVolumeVersion = `-- name: RequestSandboxNamedVolumeVersion :one
+UPDATE sandbox_named_volumes v SET version_requested_at=coalesce(v.version_requested_at, now()), updated_at=now()
+  FROM sandbox_sessions s
+ WHERE v.id=$1::text::uuid AND v.account_id=$2::text::uuid
+   AND v.deleted_at IS NULL AND s.id=v.writer_session_id
+   AND s.state IN ('queued','starting','ready','frozen','resuming')
+RETURNING v.version_requested_at
+`
+
+type RequestSandboxNamedVolumeVersionParams struct {
+	VolumeID  string
+	AccountID string
+}
+
+// apid asks the volume's writer for a version now (ADR-20261209094558 §2.3):
+// the writer's lease renewal reports it to agentd. No row: no writer that
+// runs or will, so no renewal would report it; a paused writer's newest
+// version is its pause's.
+func (q *Queries) RequestSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg RequestSandboxNamedVolumeVersionParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, requestSandboxNamedVolumeVersion, arg.VolumeID, arg.AccountID)
+	var version_requested_at pgtype.Timestamptz
+	err := row.Scan(&version_requested_at)
+	return version_requested_at, err
 }
 
 const requestSandboxSessionClose = `-- name: RequestSandboxSessionClose :execrows
@@ -5236,6 +9650,48 @@ func (q *Queries) RequestSandboxSessionResume(ctx context.Context, db DBTX, arg 
 	return result.RowsAffected(), nil
 }
 
+const requestSandboxSessionsCloseByKey = `-- name: RequestSandboxSessionsCloseByKey :many
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF($1::text, ''),
+  close_reason_message=NULLIF($2::text, ''), updated_at=now()
+ WHERE created_by_key_id=$3::text::uuid AND close_requested_at IS NULL
+ AND state IN ('starting','ready','frozen','pausing','paused','resuming')
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type RequestSandboxSessionsCloseByKeyParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	KeyID          string
+}
+
+type RequestSandboxSessionsCloseByKeyRow struct {
+	ID        string
+	AccountID string
+}
+
+// ADR-20261209153953 §2: the key's claimed sessions are agentd's, so apid
+// asks for their close with the reason their end records (amendment 1); a
+// session already asked is not returned again.
+func (q *Queries) RequestSandboxSessionsCloseByKey(ctx context.Context, db DBTX, arg RequestSandboxSessionsCloseByKeyParams) ([]RequestSandboxSessionsCloseByKeyRow, error) {
+	rows, err := db.Query(ctx, requestSandboxSessionsCloseByKey, arg.OutcomeCode, arg.OutcomeMessage, arg.KeyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestSandboxSessionsCloseByKeyRow{}
+	for rows.Next() {
+		var i RequestSandboxSessionsCloseByKeyRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const requestSandboxSnapshotDelete = `-- name: RequestSandboxSnapshotDelete :execrows
 UPDATE sandbox_workspace_snapshots SET delete_requested_at=coalesce(delete_requested_at, now())
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid
@@ -5304,7 +9760,7 @@ const requeueSandboxForkElsewhere = `-- name: RequeueSandboxForkElsewhere :execr
 UPDATE sandbox_sessions SET state='queued', lease_token=NULL, lease_expires_at=NULL, lease_owner=NULL,
   fork_local_refused_at=coalesce(fork_local_refused_at, now()), updated_at=now()
  WHERE id=$1::text::uuid AND lease_token=$2::text AND state='starting'
- AND forked_from IS NOT NULL
+ AND fork_capture_id IS NOT NULL
 `
 
 type RequeueSandboxForkElsewhereParams struct {
@@ -5312,8 +9768,9 @@ type RequeueSandboxForkElsewhereParams struct {
 	LeaseToken string
 }
 
-// A fork its capture's node refused goes back to the queue to wait for the
-// shared store to hold the capture, then starts on any node.
+// A fork, or a session from a checkpoint (ADR-20261209094558 §1.4), its
+// capture's node refused goes back to the queue to wait for the shared
+// store to hold the capture, then starts on any node.
 func (q *Queries) RequeueSandboxForkElsewhere(ctx context.Context, db DBTX, arg RequeueSandboxForkElsewhereParams) (int64, error) {
 	result, err := db.Exec(ctx, requeueSandboxForkElsewhere, arg.SessionID, arg.LeaseToken)
 	if err != nil {
@@ -5380,6 +9837,141 @@ func (q *Queries) ResolveGitHubInstallation(ctx context.Context, db DBTX, arg Re
 	return installation_id, err
 }
 
+const resolveSandboxCLI = `-- name: ResolveSandboxCLI :one
+SELECT coalesce(a.id::text, '')::text AS app_id, coalesce(a.slug, '')::text AS slug,
+       coalesce(a.status, '')::text AS app_status
+  FROM sandbox_sessions sb
+  JOIN accounts owner ON owner.id=sb.account_id
+  LEFT JOIN sandbox_cli_apps g ON g.sandbox_id=sb.id
+  LEFT JOIN apps a ON a.id=g.app_id AND a.account_id=sb.account_id AND a.status <> 'deleted'
+   AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+   AND sb.tenant_id IS NULL AND sb.requires_app_read AND NOT a.sandbox_template
+   AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL)
+   AND EXISTS (
+       SELECT 1 FROM runtime_config_entries
+       WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+   )
+   AND (g.issued_by_account_session OR EXISTS (
+       SELECT 1 FROM api_keys k JOIN orgs ko ON ko.id=k.org_id
+        WHERE k.id=g.issuer_key_id AND k.account_id=sb.account_id
+          AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at>now())
+          AND k.scopes && ARRAY['admin', 'apps:read']::text[]
+          AND ko.personal_org AND ko.personal_owner_account_id=sb.account_id AND NOT ko.deleted_pending
+   ))
+   AND (a.org_id IS NULL OR EXISTS (
+       SELECT 1 FROM orgs o WHERE o.id=a.org_id AND o.personal_org
+         AND o.personal_owner_account_id=sb.account_id AND NOT o.deleted_pending
+   ))
+ WHERE sb.id=$1::text::uuid AND sb.account_id=$2::text::uuid
+   AND (
+       (sb.state IN ('ready', 'frozen') AND sb.node_id=$3::text
+          AND sb.instance_id=$4::text)
+       OR (sb.state IN ('starting', 'resuming') AND sb.placed_node_id=$3::text
+          AND sb.placed_instance_id=$4::text)
+   )
+   AND sb.close_requested_at IS NULL
+   -- For persistent sessions expires_at schedules a pause attempt. A VM
+   -- that remains ready after a refused pause is still serving the session.
+   AND (sb.kind='persistent' OR sb.expires_at>now()) AND sb.lease_expires_at>now()
+`
+
+type ResolveSandboxCLIParams struct {
+	SessionID  string
+	AccountID  string
+	NodeID     string
+	InstanceID string
+}
+
+type ResolveSandboxCLIRow struct {
+	AppID     string
+	Slug      string
+	AppStatus string
+}
+
+// Identity comes from a live, physically bound instance on the serving node.
+// An inactive owner retains the sandbox identity but loses delegated app reads.
+// Keep the account predicate in sync with state.Account.Active.
+func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSandboxCLIParams) (ResolveSandboxCLIRow, error) {
+	row := db.QueryRow(ctx, resolveSandboxCLI,
+		arg.SessionID,
+		arg.AccountID,
+		arg.NodeID,
+		arg.InstanceID,
+	)
+	var i ResolveSandboxCLIRow
+	err := row.Scan(&i.AppID, &i.Slug, &i.AppStatus)
+	return i, err
+}
+
+const retainLiveSandboxJobSource = `-- name: RetainLiveSandboxJobSource :one
+UPDATE sandbox_workspace_snapshots
+ SET expires_at = greatest(expires_at, $1::timestamptz)
+ WHERE id=$2::text::uuid AND account_id=$3::text::uuid
+   AND state='ready' AND delete_requested_at IS NULL AND expires_at > clock_timestamp()
+ RETURNING expires_at
+`
+
+type RetainLiveSandboxJobSourceParams struct {
+	SandboxExpiresAt pgtype.Timestamptz
+	SnapshotID       string
+	AccountID        string
+}
+
+// A job may queue until its sandbox expires. Keep the source live for that
+// interval, and require that it was still available when admission locked it.
+func (q *Queries) RetainLiveSandboxJobSource(ctx context.Context, db DBTX, arg RetainLiveSandboxJobSourceParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, retainLiveSandboxJobSource, arg.SandboxExpiresAt, arg.SnapshotID, arg.AccountID)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
+const retireSandboxBrowserProfileGeneration = `-- name: RetireSandboxBrowserProfileGeneration :exec
+INSERT INTO sandbox_browser_profile_saves (id, profile_id, account_id, sandbox_id, state, storage_key, reserved_bytes)
+SELECT gen_random_uuid(), p.id, p.account_id, $1::text::uuid, 'old', p.storage_key, greatest(p.bytes, 1)
+ FROM sandbox_browser_profiles p WHERE p.id=$2::text::uuid AND p.storage_key IS NOT NULL
+`
+
+type RetireSandboxBrowserProfileGenerationParams struct {
+	SandboxID string
+	ProfileID string
+}
+
+// The generation a save replaces becomes an old save the sweep deletes.
+func (q *Queries) RetireSandboxBrowserProfileGeneration(ctx context.Context, db DBTX, arg RetireSandboxBrowserProfileGenerationParams) error {
+	_, err := db.Exec(ctx, retireSandboxBrowserProfileGeneration, arg.SandboxID, arg.ProfileID)
+	return err
+}
+
+const retrySandboxBrowserChallenge = `-- name: RetrySandboxBrowserChallenge :execrows
+UPDATE sandbox_browser_challenges SET attempts=attempts + 1, lease_until=NULL, last_error=$1::text,
+  available_at=now() + make_interval(secs => $2::integer),
+  state=CASE WHEN attempts + 1 >= $3::integer THEN 'failed' ELSE 'pending' END,
+  finished_at=CASE WHEN attempts + 1 >= $3::integer THEN now() ELSE NULL END
+ WHERE id=$4::text::uuid AND state='pending'
+`
+
+type RetrySandboxBrowserChallengeParams struct {
+	LastError   string
+	DelaySec    int32
+	MaxAttempts int32
+	ID          string
+}
+
+// A failed delivery waits and is tried again, until max_attempts fail.
+func (q *Queries) RetrySandboxBrowserChallenge(ctx context.Context, db DBTX, arg RetrySandboxBrowserChallengeParams) (int64, error) {
+	result, err := db.Exec(ctx, retrySandboxBrowserChallenge,
+		arg.LastError,
+		arg.DelaySec,
+		arg.MaxAttempts,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const returnExpiredResumingSandboxSessions = `-- name: ReturnExpiredResumingSandboxSessions :execrows
 UPDATE sandbox_sessions SET state='paused', resume_requested_at=coalesce(resume_requested_at, now()),
   lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
@@ -5401,24 +9993,31 @@ const returnSandboxSessionResume = `-- name: ReturnSandboxSessionResume :execrow
 UPDATE sandbox_sessions SET state='paused',
   resume_requested_at=CASE WHEN $1::boolean THEN coalesce(resume_requested_at, now()) ELSE NULL END,
   resume_not_before=CASE WHEN $1::boolean THEN now()+make_interval(secs=>$2::double precision) END,
+  outcome_code=$3::text, outcome_message=$4::text,
   lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=now()
- WHERE id=$3::text::uuid AND lease_token=$4::text AND state='resuming'
+ WHERE id=$5::text::uuid AND lease_token=$6::text AND state='resuming'
 `
 
 type ReturnSandboxSessionResumeParams struct {
-	Retry        bool
-	RetrySeconds float64
-	SessionID    string
-	LeaseToken   string
+	Retry          bool
+	RetrySeconds   float64
+	OutcomeCode    pgtype.Text
+	OutcomeMessage pgtype.Text
+	SessionID      string
+	LeaseToken     string
 }
 
 // A resume that never booted goes back to paused with its capture. retry
 // keeps the request, so a claim tries again after retry_seconds; a refused
-// resume drops it until apid asks again.
+// resume drops it until apid asks again. outcome_code and outcome_message
+// say why a refused resume did not start (ADR-20261207161113 §1: Docker did
+// not start), or are cleared; the session stays paused with its workspace.
 func (q *Queries) ReturnSandboxSessionResume(ctx context.Context, db DBTX, arg ReturnSandboxSessionResumeParams) (int64, error) {
 	result, err := db.Exec(ctx, returnSandboxSessionResume,
 		arg.Retry,
 		arg.RetrySeconds,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
 		arg.SessionID,
 		arg.LeaseToken,
 	)
@@ -5449,6 +10048,26 @@ func (q *Queries) RevokeAgentCallbacks(ctx context.Context, db DBTX, arg RevokeA
 	return revoked_at, err
 }
 
+const revokeSandboxJobSecret = `-- name: RevokeSandboxJobSecret :execrows
+DELETE FROM sandbox_job_secrets s USING project_environments e
+ WHERE s.environment_id=e.id AND e.account_id=$1::text::uuid
+ AND e.id=$2::text::uuid AND e.slug NOT IN ('production','default') AND s.key=$3::text
+`
+
+type RevokeSandboxJobSecretParams struct {
+	AccountID     string
+	EnvironmentID string
+	SecretKey     string
+}
+
+func (q *Queries) RevokeSandboxJobSecret(ctx context.Context, db DBTX, arg RevokeSandboxJobSecretParams) (int64, error) {
+	result, err := db.Exec(ctx, revokeSandboxJobSecret, arg.AccountID, arg.EnvironmentID, arg.SecretKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sandboxActionByCall = `-- name: SandboxActionByCall :one
 SELECT id::text AS id, session_id::text AS session_id, seq FROM sandbox_actions
  WHERE endpoint_id=$1::text::uuid AND thread_id=$2::text
@@ -5474,36 +10093,512 @@ func (q *Queries) SandboxActionByCall(ctx context.Context, db DBTX, arg SandboxA
 	return i, err
 }
 
+const sandboxActionByIdempotencyKey = `-- name: SandboxActionByIdempotencyKey :one
+SELECT id::text AS id, seq, kind, args FROM sandbox_actions
+ WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
+ AND idempotency_key = $3::text
+`
+
+type SandboxActionByIdempotencyKeyParams struct {
+	SessionID      string
+	AccountID      string
+	IdempotencyKey string
+}
+
+type SandboxActionByIdempotencyKeyRow struct {
+	ID   string
+	Seq  int32
+	Kind string
+	Args []byte
+}
+
+func (q *Queries) SandboxActionByIdempotencyKey(ctx context.Context, db DBTX, arg SandboxActionByIdempotencyKeyParams) (SandboxActionByIdempotencyKeyRow, error) {
+	row := db.QueryRow(ctx, sandboxActionByIdempotencyKey, arg.SessionID, arg.AccountID, arg.IdempotencyKey)
+	var i SandboxActionByIdempotencyKeyRow
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.Kind,
+		&i.Args,
+	)
+	return i, err
+}
+
 const sandboxActionThread = `-- name: SandboxActionThread :one
-SELECT sb.state, a.endpoint_id::text AS endpoint_id, a.thread_id,
-  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id)::integer AS actions
+SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesce(a.thread_id, '')::text AS thread_id,
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind <> ALL($1::text[]))::integer AS actions,
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY($1::text[]))::integer AS capture_reads,
+  -- ADR-20261208072512 §3: pdf actions have their own cap.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
+  -- ADR-20261210083758 §5: so do extract actions.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'extract')::integer AS extracts,
+  sb.record,
+  (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
+  coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
+  -- ADR-20261124075005 amendment 17: whether the session's last action that
+  -- kept a screenshot asked for one, and the screen it was scaled from.
+  EXISTS (SELECT 1 FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}')::boolean AS last_shot,
+  coalesce((SELECT s.args->>'scale_from' FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
+    ORDER BY s.seq DESC LIMIT 1), '')::text AS last_shot_scale_from,
+  -- Amendment 19: the session's last action that kept a screenshot, which a
+  -- zoom crops, and the screen its points were scaled from.
+  coalesce((SELECT k.seq FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
+    AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), 0)::integer AS kept_shot_seq,
+  coalesce((SELECT k.args->>'scale_from' FROM sandbox_actions k WHERE k.session_id = sb.id AND k.screenshot_key IS NOT NULL
+    AND k.screenshot_bytes > 0 ORDER BY k.seq DESC LIMIT 1), '')::text AS kept_shot_scale_from,
+  coalesce((SELECT s.seq FROM sandbox_actions s WHERE s.session_id = sb.id AND s.args @> '{"screenshot": true}'
+    ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq,
+  -- ADR-20261207200000 §2: whether the session runs a browser, and the kind
+  -- of its first action, which says the tool that opened it.
+  sb.browser, a.kind AS first_kind
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
- WHERE sb.id = $1::text::uuid AND sb.account_id = $2::text::uuid
+ WHERE sb.id = $2::text::uuid AND sb.account_id = $3::text::uuid
 `
 
 type SandboxActionThreadParams struct {
-	SessionID string
-	AccountID string
+	CaptureKinds []string
+	SessionID    string
+	AccountID    string
 }
 
 type SandboxActionThreadRow struct {
-	State      string
-	EndpointID string
-	ThreadID   string
-	Actions    int32
+	State             string
+	EndpointID        string
+	ThreadID          string
+	Actions           int32
+	CaptureReads      int32
+	Pdfs              int32
+	Extracts          int32
+	Record            bool
+	Desktop           bool
+	MaxActions        int32
+	DesktopResolution string
+	LastShot          bool
+	LastShotScaleFrom string
+	KeptShotSeq       int32
+	KeptShotScaleFrom string
+	LastShotSeq       int32
+	Browser           bool
+	FirstKind         string
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
-// first action's), its state, and how many actions it has had.
+// first action's), its state, and how many actions it has had. A session
+// the HTTP API drives answers no thread: its endpoint and thread are ”.
+// Capture reads are counted apart (ADR-20261206083500 amendment 1).
 func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxActionThreadParams) (SandboxActionThreadRow, error) {
-	row := db.QueryRow(ctx, sandboxActionThread, arg.SessionID, arg.AccountID)
+	row := db.QueryRow(ctx, sandboxActionThread, arg.CaptureKinds, arg.SessionID, arg.AccountID)
 	var i SandboxActionThreadRow
 	err := row.Scan(
 		&i.State,
 		&i.EndpointID,
 		&i.ThreadID,
 		&i.Actions,
+		&i.CaptureReads,
+		&i.Pdfs,
+		&i.Extracts,
+		&i.Record,
+		&i.Desktop,
+		&i.MaxActions,
+		&i.DesktopResolution,
+		&i.LastShot,
+		&i.LastShotScaleFrom,
+		&i.KeptShotSeq,
+		&i.KeptShotScaleFrom,
+		&i.LastShotSeq,
+		&i.Browser,
+		&i.FirstKind,
 	)
+	return i, err
+}
+
+const sandboxBrowserChallengeChannelIDs = `-- name: SandboxBrowserChallengeChannelIDs :many
+SELECT channel_id::text AS channel_id FROM sandbox_browser_challenge_channels
+ WHERE account_id=$1::text::uuid ORDER BY created_at, channel_id
+`
+
+// The channels an account binds to its CAPTCHA alerts (ADR-20261202083459 §3).
+func (q *Queries) SandboxBrowserChallengeChannelIDs(ctx context.Context, db DBTX, accountID string) ([]string, error) {
+	rows, err := db.Query(ctx, sandboxBrowserChallengeChannelIDs, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var channel_id string
+		if err := rows.Scan(&channel_id); err != nil {
+			return nil, err
+		}
+		items = append(items, channel_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxBrowserProfileBytesUsed = `-- name: SandboxBrowserProfileBytesUsed :one
+SELECT (coalesce((SELECT sum(bytes) FROM sandbox_browser_profiles WHERE account_id=$1::text::uuid), 0)
+  + coalesce((SELECT sum(reserved_bytes) FROM sandbox_browser_profile_saves WHERE account_id=$1::text::uuid), 0))::bigint
+`
+
+// Profiles count toward SandboxSnapshotBytesPerAccount with workspaces:
+// their current generation and every save not yet deleted.
+func (q *Queries) SandboxBrowserProfileBytesUsed(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, sandboxBrowserProfileBytesUsed, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sandboxBrowserProfileHolders = `-- name: SandboxBrowserProfileHolders :many
+SELECT id::text AS session_id, coalesce(browser_profile_mode, '')::text AS mode FROM sandbox_sessions
+ WHERE browser_profile_id=$1::text::uuid AND state NOT IN ('closed', 'expired', 'failed')
+ ORDER BY created_at, id
+`
+
+type SandboxBrowserProfileHoldersRow struct {
+	SessionID string
+	Mode      string
+}
+
+// The live sessions holding a profile and how.
+func (q *Queries) SandboxBrowserProfileHolders(ctx context.Context, db DBTX, profileID string) ([]SandboxBrowserProfileHoldersRow, error) {
+	rows, err := db.Query(ctx, sandboxBrowserProfileHolders, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxBrowserProfileHoldersRow{}
+	for rows.Next() {
+		var i SandboxBrowserProfileHoldersRow
+		if err := rows.Scan(&i.SessionID, &i.Mode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxBrowserProfileStoredBytes = `-- name: SandboxBrowserProfileStoredBytes :many
+SELECT account_id::text AS account_id, sum(bytes)::bigint AS bytes FROM sandbox_browser_profiles
+ WHERE bytes > 0 GROUP BY account_id ORDER BY account_id
+`
+
+type SandboxBrowserProfileStoredBytesRow struct {
+	AccountID string
+	Bytes     int64
+}
+
+// ADR-20261128180713 §2 metering: each account's stored profile bytes.
+func (q *Queries) SandboxBrowserProfileStoredBytes(ctx context.Context, db DBTX) ([]SandboxBrowserProfileStoredBytesRow, error) {
+	rows, err := db.Query(ctx, sandboxBrowserProfileStoredBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxBrowserProfileStoredBytesRow{}
+	for rows.Next() {
+		var i SandboxBrowserProfileStoredBytesRow
+		if err := rows.Scan(&i.AccountID, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxBrowserRecordingBytesUsed = `-- name: SandboxBrowserRecordingBytesUsed :one
+SELECT (coalesce(sum(CASE WHEN g.state='stored' THEN g.bytes ELSE g.reserved_bytes END), 0))::bigint
+  FROM sandbox_browser_recording_segments g
+  JOIN sandbox_browser_recordings r ON r.id = g.recording_id
+ WHERE g.account_id=$1::text::uuid AND r.delete_requested_at IS NULL
+`
+
+// An account's recordings: stored segments and pending reservations,
+// less recordings asked to be deleted.
+func (q *Queries) SandboxBrowserRecordingBytesUsed(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, sandboxBrowserRecordingBytesUsed, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sandboxCLIAppGrantsEnabled = `-- name: SandboxCLIAppGrantsEnabled :one
+SELECT EXISTS (
+    SELECT 1 FROM runtime_config_entries
+    WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
+) AS enabled
+`
+
+func (q *Queries) SandboxCLIAppGrantsEnabled(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, sandboxCLIAppGrantsEnabled)
+	var enabled bool
+	err := row.Scan(&enabled)
+	return enabled, err
+}
+
+const sandboxEgressProxyExists = `-- name: SandboxEgressProxyExists :one
+SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies
+  WHERE id=$1::text::uuid AND account_id=$2::text::uuid)::boolean AS present
+`
+
+type SandboxEgressProxyExistsParams struct {
+	ID        string
+	AccountID string
+}
+
+// Admission re-reads the proxy under the account's lock, which delete also
+// takes, so a session never names a proxy deleted after apid resolved it.
+func (q *Queries) SandboxEgressProxyExists(ctx context.Context, db DBTX, arg SandboxEgressProxyExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxEgressProxyExists, arg.ID, arg.AccountID)
+	var present bool
+	err := row.Scan(&present)
+	return present, err
+}
+
+const sandboxEgressProxyIDByName = `-- name: SandboxEgressProxyIDByName :one
+SELECT id::text AS id, coalesce(country, '')::text AS country FROM sandbox_egress_proxies
+ WHERE account_id=$1::text::uuid AND name=$2::text
+`
+
+type SandboxEgressProxyIDByNameParams struct {
+	AccountID string
+	Name      string
+}
+
+type SandboxEgressProxyIDByNameRow struct {
+	ID      string
+	Country string
+}
+
+// The proxy's id and the country it exits in (ADR-20261204171327 §2).
+func (q *Queries) SandboxEgressProxyIDByName(ctx context.Context, db DBTX, arg SandboxEgressProxyIDByNameParams) (SandboxEgressProxyIDByNameRow, error) {
+	row := db.QueryRow(ctx, sandboxEgressProxyIDByName, arg.AccountID, arg.Name)
+	var i SandboxEgressProxyIDByNameRow
+	err := row.Scan(&i.ID, &i.Country)
+	return i, err
+}
+
+const sandboxEgressProxyInUse = `-- name: SandboxEgressProxyInUse :one
+SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies ep JOIN sandbox_sessions sb ON sb.egress_proxy_id=ep.id
+  WHERE ep.account_id=$1::text::uuid AND ep.name=$2::text
+    AND sb.state NOT IN ('closed','failed','expired'))::boolean AS in_use
+`
+
+type SandboxEgressProxyInUseParams struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) SandboxEgressProxyInUse(ctx context.Context, db DBTX, arg SandboxEgressProxyInUseParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxEgressProxyInUse, arg.AccountID, arg.Name)
+	var in_use bool
+	err := row.Scan(&in_use)
+	return in_use, err
+}
+
+const sandboxExtractionExists = `-- name: SandboxExtractionExists :one
+SELECT EXISTS (SELECT 1 FROM sandbox_extractions WHERE action_id = $1::text::uuid)::boolean
+`
+
+func (q *Queries) SandboxExtractionExists(ctx context.Context, db DBTX, actionID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxExtractionExists, actionID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sandboxExtractionsToEnd = `-- name: SandboxExtractionsToEnd :many
+SELECT e.action_id::text AS action_id, e.session_id::text AS session_id, e.state, e.data, coalesce(e.error_code, '')::text AS error_code,
+  coalesce(e.error_detail, '')::text AS error_detail, coalesce(e.ai_request_id, '')::text AS ai_request_id,
+  e.integration_id::text AS integration_id, e.model, e.page_url, e.page_title, e.page_truncated,
+  e.input_tokens, e.output_tokens, e.calls
+ FROM sandbox_extractions e
+ WHERE e.session_id = ANY($1::text[]::uuid[])
+ AND (e.state = 'done' OR e.created_at < now() - make_interval(secs => $2::integer))
+ ORDER BY e.created_at
+`
+
+type SandboxExtractionsToEndParams struct {
+	SessionIds []string
+	TimeoutSec int32
+}
+
+type SandboxExtractionsToEndRow struct {
+	ActionID      string
+	SessionID     string
+	State         string
+	Data          []byte
+	ErrorCode     string
+	ErrorDetail   string
+	AiRequestID   string
+	IntegrationID string
+	Model         string
+	PageUrl       string
+	PageTitle     string
+	PageTruncated bool
+	InputTokens   int64
+	OutputTokens  int64
+	Calls         int32
+}
+
+// agentd's extractions to end for its sessions: done ones, and ones older
+// than the timeout, which end as timed out (§3).
+func (q *Queries) SandboxExtractionsToEnd(ctx context.Context, db DBTX, arg SandboxExtractionsToEndParams) ([]SandboxExtractionsToEndRow, error) {
+	rows, err := db.Query(ctx, sandboxExtractionsToEnd, arg.SessionIds, arg.TimeoutSec)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxExtractionsToEndRow{}
+	for rows.Next() {
+		var i SandboxExtractionsToEndRow
+		if err := rows.Scan(
+			&i.ActionID,
+			&i.SessionID,
+			&i.State,
+			&i.Data,
+			&i.ErrorCode,
+			&i.ErrorDetail,
+			&i.AiRequestID,
+			&i.IntegrationID,
+			&i.Model,
+			&i.PageUrl,
+			&i.PageTitle,
+			&i.PageTruncated,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.Calls,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxJobUsesSecrets = `-- name: SandboxJobUsesSecrets :one
+SELECT EXISTS (
+    SELECT 1 FROM sandbox_jobs
+    WHERE account_id = $1::text::uuid AND sandbox_id = $2::text::uuid
+      AND request ? 'secret_bindings'
+)::boolean AS uses_secrets
+`
+
+type SandboxJobUsesSecretsParams struct {
+	AccountID string
+	SandboxID string
+}
+
+func (q *Queries) SandboxJobUsesSecrets(ctx context.Context, db DBTX, arg SandboxJobUsesSecretsParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxJobUsesSecrets, arg.AccountID, arg.SandboxID)
+	var uses_secrets bool
+	err := row.Scan(&uses_secrets)
+	return uses_secrets, err
+}
+
+const sandboxNamedVolumeVersionSource = `-- name: SandboxNamedVolumeVersionSource :one
+SELECT v.id::text AS volume_id, v.size_gb
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.id=$1::text::uuid AND x.state='stored'
+   AND v.account_id=$2::text::uuid AND v.deleted_at IS NULL
+ FOR SHARE OF x
+`
+
+type SandboxNamedVolumeVersionSourceParams struct {
+	VersionID string
+	AccountID string
+}
+
+type SandboxNamedVolumeVersionSourceRow struct {
+	VolumeID string
+	SizeGb   int32
+}
+
+// A stored version of a live volume of the account, which a new volume
+// copies (from_version, ADR-20261209094558 §2.4).
+func (q *Queries) SandboxNamedVolumeVersionSource(ctx context.Context, db DBTX, arg SandboxNamedVolumeVersionSourceParams) (SandboxNamedVolumeVersionSourceRow, error) {
+	row := db.QueryRow(ctx, sandboxNamedVolumeVersionSource, arg.VersionID, arg.AccountID)
+	var i SandboxNamedVolumeVersionSourceRow
+	err := row.Scan(&i.VolumeID, &i.SizeGb)
+	return i, err
+}
+
+const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one
+SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
+  coalesce(CASE WHEN NOT access.denied THEN p.storage_key END, '')::text AS storage_key,
+  (CASE WHEN NOT access.denied THEN p.sealed_key END)::bytea AS sealed_key, p.bytes, p.account_id::text AS owner_id,
+  coalesce((SELECT a.plan FROM accounts a WHERE a.id=p.account_id), (SELECT o.plan FROM orgs o WHERE o.id=p.account_id),
+    'free')::text AS owner_plan, access.denied::boolean AS restore_denied
+ FROM sandbox_sessions sb JOIN sandbox_browser_profiles p ON p.id=sb.browser_profile_id
+ CROSS JOIN LATERAL (SELECT p.requires_app_read AND
+    (NOT sb.requires_app_read OR sb.account_id <> p.account_id OR sb.tenant_id IS NOT NULL) AS denied) access
+ WHERE sb.id=$1::text::uuid
+`
+
+type SandboxSessionBrowserProfileRow struct {
+	ProfileID     string
+	Mode          string
+	Kind          string
+	Generation    int32
+	StorageKey    string
+	SealedKey     []byte
+	Bytes         int64
+	OwnerID       string
+	OwnerPlan     string
+	RestoreDenied bool
+}
+
+// What agentd boots a session's profile from.
+// Its owner is the session's account or an organization, whose plan bounds
+// its saves (ADR-20261203195815 §1).
+func (q *Queries) SandboxSessionBrowserProfile(ctx context.Context, db DBTX, sessionID string) (SandboxSessionBrowserProfileRow, error) {
+	row := db.QueryRow(ctx, sandboxSessionBrowserProfile, sessionID)
+	var i SandboxSessionBrowserProfileRow
+	err := row.Scan(
+		&i.ProfileID,
+		&i.Mode,
+		&i.Kind,
+		&i.Generation,
+		&i.StorageKey,
+		&i.SealedKey,
+		&i.Bytes,
+		&i.OwnerID,
+		&i.OwnerPlan,
+		&i.RestoreDenied,
+	)
+	return i, err
+}
+
+const sandboxSessionVolumeCarry = `-- name: SandboxSessionVolumeCarry :one
+SELECT count(*)::bigint AS attached,
+  count(*) FILTER (WHERE mode <> 'ro' OR version_id IS NULL)::bigint AS uncarried
+ FROM sandbox_session_volume_attachments WHERE session_id=$1::text::uuid
+`
+
+type SandboxSessionVolumeCarryRow struct {
+	Attached  int64
+	Uncarried int64
+}
+
+// What a fork or checkpoint of the session would carry (ADR-20261209094558
+// §2.5): its attachments, and those it cannot (a writer, or a reader of a
+// volume that had no version).
+func (q *Queries) SandboxSessionVolumeCarry(ctx context.Context, db DBTX, sessionID string) (SandboxSessionVolumeCarryRow, error) {
+	row := db.QueryRow(ctx, sandboxSessionVolumeCarry, sessionID)
+	var i SandboxSessionVolumeCarryRow
+	err := row.Scan(&i.Attached, &i.Uncarried)
 	return i, err
 }
 
@@ -5542,6 +10637,142 @@ func (q *Queries) SandboxTaskCallByCall(ctx context.Context, db DBTX, arg Sandbo
 	return sandbox_id, err
 }
 
+const sandboxTemplateBuildAvailable = `-- name: SandboxTemplateBuildAvailable :one
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
+   WHERE t.id=$1::text::uuid AND t.account_id=$2::text::uuid
+   AND d.id=$3::text::uuid AND d.status IN ('live','superseded')
+   AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+)::boolean AS available
+`
+
+type SandboxTemplateBuildAvailableParams struct {
+	TemplateID string
+	AccountID  string
+	BuildID    string
+}
+
+// A previously selected build remains usable after a newer one goes live.
+func (q *Queries) SandboxTemplateBuildAvailable(ctx context.Context, db DBTX, arg SandboxTemplateBuildAvailableParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxTemplateBuildAvailable, arg.TemplateID, arg.AccountID, arg.BuildID)
+	var available bool
+	err := row.Scan(&available)
+	return available, err
+}
+
+const sandboxWorkspaceCanceled = `-- name: SandboxWorkspaceCanceled :one
+SELECT EXISTS (
+    SELECT FROM idempotency_keys
+     WHERE key = $1::text AND account_id = $2::text::uuid
+       AND created_at > now() - interval '24 hours'
+)
+`
+
+type SandboxWorkspaceCanceledParams struct {
+	CancellationKey string
+	AccountID       string
+}
+
+func (q *Queries) SandboxWorkspaceCanceled(ctx context.Context, db DBTX, arg SandboxWorkspaceCanceledParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxWorkspaceCanceled, arg.CancellationKey, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const saveSandboxJob = `-- name: SaveSandboxJob :execrows
+UPDATE sandbox_jobs
+SET state = $1, progress = $2,
+    next_at = CASE WHEN cancel_requested AND $1 <> 'closing' THEN now()
+                   ELSE now() + make_interval(secs => $3::int) END,
+    lease_token = CASE WHEN $4::boolean THEN NULL ELSE lease_token END,
+    lease_until = CASE WHEN $4::boolean THEN NULL ELSE lease_until END,
+    updated_at = now()
+WHERE id = $5::text::uuid AND lease_token = $6::text AND lease_until > now()
+  AND cancel_requested = $7
+`
+
+type SaveSandboxJobParams struct {
+	NewState        string
+	NewProgress     []byte
+	DelaySeconds    int32
+	Release         bool
+	JobID           string
+	Token           string
+	CancelRequested bool
+}
+
+func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJobParams) (int64, error) {
+	result, err := db.Exec(ctx, saveSandboxJob,
+		arg.NewState,
+		arg.NewProgress,
+		arg.DelaySeconds,
+		arg.Release,
+		arg.JobID,
+		arg.Token,
+		arg.CancelRequested,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSandboxBrowserProfileGeneration = `-- name: SetSandboxBrowserProfileGeneration :execrows
+UPDATE sandbox_browser_profiles SET generation=generation+1, storage_key=$1::text,
+  sealed_key=$2::bytea, bytes=$3::bigint, sha256=$4::text,
+  requires_app_read=requires_app_read OR $5::boolean, updated_at=now(), last_used_at=now()
+ WHERE id=$6::text::uuid AND delete_requested_at IS NULL
+`
+
+type SetSandboxBrowserProfileGenerationParams struct {
+	StorageKey      string
+	SealedKey       []byte
+	Bytes           int64
+	Sha256          string
+	RequiresAppRead bool
+	ProfileID       string
+}
+
+func (q *Queries) SetSandboxBrowserProfileGeneration(ctx context.Context, db DBTX, arg SetSandboxBrowserProfileGenerationParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxBrowserProfileGeneration,
+		arg.StorageKey,
+		arg.SealedKey,
+		arg.Bytes,
+		arg.Sha256,
+		arg.RequiresAppRead,
+		arg.ProfileID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSandboxSessionBrowserProfile = `-- name: SetSandboxSessionBrowserProfile :exec
+UPDATE sandbox_sessions SET browser_profile_id=$1::text::uuid, browser_profile_mode=$2::text,
+  requires_app_read=requires_app_read OR $3::boolean
+ WHERE id=$4::text::uuid
+`
+
+type SetSandboxSessionBrowserProfileParams struct {
+	ProfileID              string
+	Mode                   string
+	ProfileRequiresAppRead bool
+	SessionID              string
+}
+
+func (q *Queries) SetSandboxSessionBrowserProfile(ctx context.Context, db DBTX, arg SetSandboxSessionBrowserProfileParams) error {
+	_, err := db.Exec(ctx, setSandboxSessionBrowserProfile,
+		arg.ProfileID,
+		arg.Mode,
+		arg.ProfileRequiresAppRead,
+		arg.SessionID,
+	)
+	return err
+}
+
 const setSandboxSessionFrozen = `-- name: SetSandboxSessionFrozen :execrows
 UPDATE sandbox_sessions SET state=CASE WHEN state='pausing' THEN 'pausing'
     WHEN $1::boolean THEN 'frozen' ELSE 'ready' END, updated_at=now()
@@ -5562,6 +10793,76 @@ func (q *Queries) SetSandboxSessionFrozen(ctx context.Context, db DBTX, arg SetS
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setSandboxSessionNetworkLive = `-- name: SetSandboxSessionNetworkLive :execrows
+UPDATE sandbox_sessions SET network_live_update=$1::boolean,
+  network_credentials_update=$2::boolean, network_live_lease=lease_token, updated_at=now()
+ WHERE id=$3::text::uuid AND lease_token=$4::text
+`
+
+type SetSandboxSessionNetworkLiveParams struct {
+	Live        bool
+	Credentials bool
+	SessionID   string
+	LeaseToken  string
+}
+
+// ADR-20261210094342 §3: whether the VM's node applies live network updates.
+// network_credentials_update: whether it can also take brokered credentials.
+func (q *Queries) SetSandboxSessionNetworkLive(ctx context.Context, db DBTX, arg SetSandboxSessionNetworkLiveParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxSessionNetworkLive,
+		arg.Live,
+		arg.Credentials,
+		arg.SessionID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSandboxSessionRecord = `-- name: SetSandboxSessionRecord :exec
+
+UPDATE sandbox_sessions SET record=true WHERE id=$1::text::uuid
+`
+
+// ADR-20261201081510: browser session recordings.
+func (q *Queries) SetSandboxSessionRecord(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, setSandboxSessionRecord, sessionID)
+	return err
+}
+
+const setSandboxTCPPublicPort = `-- name: SetSandboxTCPPublicPort :one
+UPDATE sandbox_ports SET tcp_public_port=$1::integer
+ WHERE sandbox_id=$2::text::uuid AND port=$3::integer
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port
+`
+
+type SetSandboxTCPPublicPortParams struct {
+	TcpPublicPort int32
+	SandboxID     string
+	Port          int32
+}
+
+type SetSandboxTCPPublicPortRow struct {
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort int32
+}
+
+func (q *Queries) SetSandboxTCPPublicPort(ctx context.Context, db DBTX, arg SetSandboxTCPPublicPortParams) (SetSandboxTCPPublicPortRow, error) {
+	row := db.QueryRow(ctx, setSandboxTCPPublicPort, arg.TcpPublicPort, arg.SandboxID, arg.Port)
+	var i SetSandboxTCPPublicPortRow
+	err := row.Scan(
+		&i.Port,
+		&i.Visibility,
+		&i.CreatedAt,
+		&i.TcpPublicPort,
+	)
+	return i, err
 }
 
 const settleCapturedEmailDeliveries = `-- name: SettleCapturedEmailDeliveries :many
@@ -5653,6 +10954,7 @@ func (q *Queries) StartSandboxAction(ctx context.Context, db DBTX, arg StartSand
 const startSandboxSession = `-- name: StartSandboxSession :execrows
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
   lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), updated_at=now()
  WHERE id=$4::text::uuid
@@ -5667,7 +10969,9 @@ type StartSandboxSessionParams struct {
 	SessionID  string
 }
 
-// A queued session starts; a paused one asked to resume resumes.
+// A queued session starts; a paused one asked to resume resumes. The new VM
+// has not said whether its node applies live network updates or brokers
+// credentials, so a change waits for its boot (ADR-20261210094342 §2).
 func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSandboxSessionParams) (int64, error) {
 	result, err := db.Exec(ctx, startSandboxSession,
 		arg.LeaseToken,
@@ -5679,6 +10983,27 @@ func (q *Queries) StartSandboxSession(ctx context.Context, db DBTX, arg StartSan
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const storedSandboxNamedVolumeVersion = `-- name: StoredSandboxNamedVolumeVersion :one
+SELECT EXISTS (SELECT 1 FROM sandbox_named_volume_versions
+ WHERE id=$1::text::uuid AND volume_id=$2::text::uuid AND state='stored'
+ FOR SHARE)::boolean
+`
+
+type StoredSandboxNamedVolumeVersionParams struct {
+	VersionID string
+	VolumeID  string
+}
+
+// Whether version is a stored version of the volume. The row stays locked
+// until the attachment commits, so the sweep sees the attachment before it
+// deletes the version.
+func (q *Queries) StoredSandboxNamedVolumeVersion(ctx context.Context, db DBTX, arg StoredSandboxNamedVolumeVersionParams) (bool, error) {
+	row := db.QueryRow(ctx, storedSandboxNamedVolumeVersion, arg.VersionID, arg.VolumeID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const summarizeAgentRunDeliveries = `-- name: SummarizeAgentRunDeliveries :one
@@ -5748,6 +11073,91 @@ func (q *Queries) SupersedeAgentDeliveries(ctx context.Context, db DBTX) ([]Supe
 	return items, nil
 }
 
+const supersededSandboxNamedVolumeVersions = `-- name: SupersededSandboxNamedVolumeVersions :many
+SELECT x.id::text AS version_id, x.volume_id::text AS volume_id, x.account_id::text AS account_id
+ FROM sandbox_named_volume_versions x JOIN sandbox_named_volumes v ON v.id=x.volume_id
+ WHERE x.state='stored'
+   AND (v.deleted_at IS NOT NULL OR (
+        x.id IS DISTINCT FROM v.latest_version_id
+    AND x.created_at < now() - make_interval(hours => $1::integer)
+    AND NOT EXISTS (SELECT 1 FROM sandbox_session_volume_attachments a JOIN sandbox_sessions s ON s.id=a.session_id
+                     WHERE a.version_id=x.id AND s.closed_at IS NULL)))
+   AND NOT EXISTS (SELECT 1 FROM sandbox_named_volumes c WHERE c.copy_from_version_id=x.id AND c.deleted_at IS NULL)
+   AND NOT EXISTS (SELECT 1 FROM sandbox_checkpoint_volumes c JOIN sandbox_checkpoints k ON k.id=c.checkpoint_id
+                    WHERE c.version_id=x.id AND k.deleted_at IS NULL)
+ ORDER BY x.created_at LIMIT $2::integer
+`
+
+type SupersededSandboxNamedVolumeVersionsParams struct {
+	KeepHours int32
+	MaxRows   int32
+}
+
+type SupersededSandboxNamedVolumeVersionsRow struct {
+	VersionID string
+	VolumeID  string
+	AccountID string
+}
+
+// Versions no longer kept (ADR-20261209094558 §2.6): not the newest, not
+// one a live reader attaches, older than the keep window. A deleted
+// volume keeps none, but a version a pending copy names stays until the
+// copy is stored.
+func (q *Queries) SupersededSandboxNamedVolumeVersions(ctx context.Context, db DBTX, arg SupersededSandboxNamedVolumeVersionsParams) ([]SupersededSandboxNamedVolumeVersionsRow, error) {
+	rows, err := db.Query(ctx, supersededSandboxNamedVolumeVersions, arg.KeepHours, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SupersededSandboxNamedVolumeVersionsRow{}
+	for rows.Next() {
+		var i SupersededSandboxNamedVolumeVersionsRow
+		if err := rows.Scan(&i.VersionID, &i.VolumeID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sweepOrphanSandboxExtractions = `-- name: SweepOrphanSandboxExtractions :execrows
+DELETE FROM sandbox_extractions e USING sandbox_actions a
+ WHERE a.id = e.action_id AND (a.state = 'done' OR e.created_at < now() - interval '1 hour')
+`
+
+// Deletes extractions whose action ended without agentd deleting them (its
+// session ended another way), and any older than an hour: page text never
+// outlives its action (ADR-20261210083758 §3).
+func (q *Queries) SweepOrphanSandboxExtractions(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, sweepOrphanSandboxExtractions)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const takeSandboxNamedVolumeWriter = `-- name: TakeSandboxNamedVolumeWriter :execrows
+UPDATE sandbox_named_volumes SET writer_session_id=$1::text::uuid, updated_at=now()
+ WHERE id=$2::text::uuid AND writer_session_id IS NULL
+`
+
+type TakeSandboxNamedVolumeWriterParams struct {
+	SessionID string
+	VolumeID  string
+}
+
+// The writer lease: a volume with no writer takes the session.
+func (q *Queries) TakeSandboxNamedVolumeWriter(ctx context.Context, db DBTX, arg TakeSandboxNamedVolumeWriterParams) (int64, error) {
+	result, err := db.Exec(ctx, takeSandboxNamedVolumeWriter, arg.SessionID, arg.VolumeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const touchSandboxSessionCaptures = `-- name: TouchSandboxSessionCaptures :exec
 UPDATE sandbox_session_captures SET checked_at=now() WHERE id = ANY($1::uuid[])
 `
@@ -5770,6 +11180,79 @@ func (q *Queries) TryLockAccountAgents(ctx context.Context, db DBTX, accountID s
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const tryLockSandboxBudgetCharging = `-- name: TryLockSandboxBudgetCharging :one
+SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_budget_charges'))::boolean AS locked
+`
+
+// ADR-20261209153953 §3: one apid charges at a time, for the transaction.
+func (q *Queries) TryLockSandboxBudgetCharging(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, tryLockSandboxBudgetCharging)
+	var locked bool
+	err := row.Scan(&locked)
+	return locked, err
+}
+
+const updateSandboxSessionNetwork = `-- name: UpdateSandboxSessionNetwork :one
+UPDATE sandbox_sessions SET egress_allow=$1::text[], egress_deny=$2::text[],
+  credentials_sealed=CASE WHEN $3::boolean THEN $4::bytea ELSE credentials_sealed END,
+  credentials_set=CASE WHEN $3::boolean THEN $5::text::uuid ELSE credentials_set END,
+  credentials=CASE WHEN $3::boolean THEN $6::jsonb ELSE credentials END,
+  network_revision=network_revision+1, updated_at=now()
+ WHERE id=$7::text::uuid AND account_id=$8::text::uuid
+ AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
+ AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
+ AND network_revision=$9::bigint
+ AND (NOT $10::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+   OR (network_credentials_update AND network_live_lease = lease_token))
+RETURNING network_revision, state
+`
+
+type UpdateSandboxSessionNetworkParams struct {
+	EgressAllow        []string
+	EgressDeny         []string
+	ReplaceCredentials bool
+	CredentialsSealed  []byte
+	CredentialsSet     pgtype.Text
+	Credentials        []byte
+	SessionID          string
+	AccountID          string
+	ExpectedRevision   int64
+	AddsCredentials    bool
+}
+
+type UpdateSandboxSessionNetworkRow struct {
+	NetworkRevision int64
+	State           string
+}
+
+// ADR-20261210094342 §1–§3: apid replaces a live session's domain policy
+// and, when replace_credentials, its brokered credentials, and bumps
+// network_revision for agentd. A session whose VM is booting or running on
+// a node that does not apply live updates is left alone (no row), and so is
+// one whose revision moved since apid read it: the change was built from an
+// older policy and would undo the newer one. A change that gives a booting or
+// running VM credentials also needs a VM that can take a broker. The VM's
+// flags hold only under the lease that recorded them (network_live_lease).
+// A pausing VM may still run on if its pause is refused, so it counts as
+// running.
+func (q *Queries) UpdateSandboxSessionNetwork(ctx context.Context, db DBTX, arg UpdateSandboxSessionNetworkParams) (UpdateSandboxSessionNetworkRow, error) {
+	row := db.QueryRow(ctx, updateSandboxSessionNetwork,
+		arg.EgressAllow,
+		arg.EgressDeny,
+		arg.ReplaceCredentials,
+		arg.CredentialsSealed,
+		arg.CredentialsSet,
+		arg.Credentials,
+		arg.SessionID,
+		arg.AccountID,
+		arg.ExpectedRevision,
+		arg.AddsCredentials,
+	)
+	var i UpdateSandboxSessionNetworkRow
+	err := row.Scan(&i.NetworkRevision, &i.State)
+	return i, err
 }
 
 const updateSandboxSessionTimeouts = `-- name: UpdateSandboxSessionTimeouts :execrows
@@ -5830,8 +11313,9 @@ func (q *Queries) UpdateSandboxTemplateCommands(ctx context.Context, db DBTX, ar
 const upsertSandboxPort = `-- name: UpsertSandboxPort :one
 INSERT INTO sandbox_ports (sandbox_id, account_id, port, visibility)
 VALUES ($1::text::uuid, $2::text::uuid, $3::integer, $4::text)
-ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility
-RETURNING port, visibility, created_at
+ON CONFLICT (sandbox_id, port) DO UPDATE SET visibility=EXCLUDED.visibility,
+  tcp_public_port=CASE WHEN $5::boolean THEN sandbox_ports.tcp_public_port END
+RETURNING port, visibility, created_at, coalesce(tcp_public_port, 0)::integer AS tcp_public_port
 `
 
 type UpsertSandboxPortParams struct {
@@ -5839,23 +11323,33 @@ type UpsertSandboxPortParams struct {
 	AccountID  string
 	Port       int32
 	Visibility string
+	KeepTcp    bool
 }
 
 type UpsertSandboxPortRow struct {
-	Port       int32
-	Visibility string
-	CreatedAt  pgtype.Timestamptz
+	Port          int32
+	Visibility    string
+	CreatedAt     pgtype.Timestamptz
+	TcpPublicPort int32
 }
 
-// Exposing an exposed port again changes its visibility.
+// Exposing an exposed port again changes its visibility; it keeps its
+// public TCP port when keep_tcp, and gives it up otherwise
+// (ADR-20261027090013 item 17).
 func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSandboxPortParams) (UpsertSandboxPortRow, error) {
 	row := db.QueryRow(ctx, upsertSandboxPort,
 		arg.SandboxID,
 		arg.AccountID,
 		arg.Port,
 		arg.Visibility,
+		arg.KeepTcp,
 	)
 	var i UpsertSandboxPortRow
-	err := row.Scan(&i.Port, &i.Visibility, &i.CreatedAt)
+	err := row.Scan(
+		&i.Port,
+		&i.Visibility,
+		&i.CreatedAt,
+		&i.TcpPublicPort,
+	)
 	return i, err
 }

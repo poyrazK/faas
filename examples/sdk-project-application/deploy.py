@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from faas_sdk import (
+from gregale import (
     FaaSClient,
     ProjectApplyOptions,
     ProjectPreviewOptions,

@@ -35,6 +35,11 @@ func validCopyETagCondition(value string) bool {
 	if value == "" || value == "*" {
 		return true
 	}
+	return ValidExactETag(value)
+}
+
+// ValidExactETag accepts one strong, quoted ETag for a write precondition.
+func ValidExactETag(value string) bool {
 	if len(value) < 3 || len(value) > api.MaxObjectWriteETagBytes || value[0] != '"' || value[len(value)-1] != '"' {
 		return false
 	}
@@ -47,7 +52,8 @@ func validCopyETagCondition(value string) bool {
 }
 
 // Check preflights ETag predicates and verifies that source identity can
-// preserve date semantics. The provider evaluates dates during the copy.
+// preserve date semantics. Owned nodes also check dates against the
+// timestamp of the immutable object they opened.
 func (c CopySourceConditions) Check(source CopySourceSnapshot) error {
 	if !c.Valid() {
 		return ErrInvalid
@@ -58,6 +64,17 @@ func (c CopySourceConditions) Check(source CopySourceSnapshot) error {
 	// Only the customer's If-Match suppresses If-Unmodified-Since. The
 	// internal ETag fence must never change customer predicate precedence.
 	effectiveDates := c.IfModifiedSince != nil || c.IfUnmodifiedSince != nil && c.IfMatch == ""
+	if effectiveDates && source.OwnedObjectID != "" {
+		modified := source.LastModified.Truncate(time.Second)
+		if modified.IsZero() {
+			return ErrUnavailable
+		}
+		if c.IfModifiedSince != nil && !modified.After(*c.IfModifiedSince) ||
+			c.IfUnmodifiedSince != nil && c.IfMatch == "" && modified.After(*c.IfUnmodifiedSince) {
+			return ErrPreconditionFailed
+		}
+		return nil
+	}
 	if effectiveDates {
 		if source.ProviderVersionID == "" || source.ProviderVersionID == "null" {
 			return ErrUnsupported

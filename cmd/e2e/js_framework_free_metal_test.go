@@ -16,6 +16,9 @@
 //     server's environment and the app still ships only the tree.
 //   - Next.js 15.5 on Free (ADR-20261124160000 amendment 3): Next 15 calls
 //     the adapter without a phase, and the app still ships only the tree.
+//   - Nuxt on Free (ADR-20261129100000): all of /app is over the cap, so
+//     imaged ships only the Nitro output and starts it on the runner base's
+//     Node. The same app on Pro fits and keeps all of /app.
 //   - Bun on Free: imaged keeps mise's Bun install and drops mise's Node.
 //   - pnpm and yarn on Free (ADR-20261125170000): the start script runs on the
 //     runner base's Node, and the layer keeps only /app: no mise Node and no
@@ -126,9 +129,12 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 	nextPro := addSharedRuntimeApp(t, h, pool, api.PlanPro, "next-pro")
 	nextFlags := addSharedRuntimeApp(t, h, pool, api.PlanFree, "next-flags")
 	next15 := addSharedRuntimeApp(t, h, pool, api.PlanFree, "next15-free")
+	nuxtFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "nuxt-free")
+	nuxtPro := addSharedRuntimeApp(t, h, pool, api.PlanPro, "nuxt-pro")
 	bunFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "bun-free")
 	pnpmFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "pnpm-free")
 	yarnFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "yarn-free")
+	traceFree := addSharedRuntimeApp(t, h, pool, api.PlanFree, "trace-free")
 
 	guestInit, err := os.Stat(os.Getenv("FAAS_GUEST_INIT"))
 	if err != nil {
@@ -230,6 +236,48 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 		nextPro.park(t)
 	})
 
+	nuxtRuntime := func(t *testing.T, app *sharedRuntimeApp, outputOnly bool) {
+		doc := app.getJSON(t, "/api/runtime")
+		if doc["exec"] != "/usr/local/bin/node" || doc["nodeModules"] != !outputOnly {
+			t.Fatalf("GET /api/runtime = %v, want the runner base's Node with nodeModules=%t", doc, !outputOnly)
+		}
+		page, _ := app.get(t, "/")
+		if !strings.Contains(string(page), "journey nuxt output") {
+			t.Fatalf("GET /: %q", tailString(string(page), 600))
+		}
+		if hello, _ := app.get(t, "/hello.txt"); strings.TrimSpace(string(hello)) != "journey public file" {
+			t.Fatalf("GET /hello.txt = %q", hello)
+		}
+	}
+
+	t.Run("nuxt-free-output", func(t *testing.T) {
+		dep := nuxtFree.deploy(t, journeyFixture(t, "nuxt-output"), "cccccccc-0000-4000-8000-000000000006", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("nuxt free: runtime_base=%q app layer=%d bytes (guest-init %d)", dep.RuntimeBase, dep.RootfsBytes, guestInit.Size())
+		if dep.RuntimeBase != "node24" {
+			t.Fatalf("runtime_base = %q, want node24", dep.RuntimeBase)
+		}
+		// .output of this app is a few MB.
+		if limit := guestInit.Size() + 32<<20; dep.RootfsBytes <= 0 || dep.RootfsBytes > limit {
+			t.Fatalf("app layer = %d bytes, want only the Nitro output: at most %d", dep.RootfsBytes, limit)
+		}
+		nuxtRuntime(t, nuxtFree, true)
+		nuxtFree.park(t)
+		nuxtRuntime(t, nuxtFree, true)
+		nuxtFree.park(t)
+	})
+
+	t.Run("nuxt-pro-full-app", func(t *testing.T) {
+		dep := nuxtPro.deploy(t, journeyFixture(t, "nuxt-output"), "cccccccc-0000-4000-8000-000000000007", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("nuxt pro: runtime_base=%q app layer=%d bytes", dep.RuntimeBase, dep.RootfsBytes)
+		// All of /app is about 250 MB of files; its image, with the
+		// small-file overhead imaged counts, is over the Free cap but fits Pro.
+		if limit := guestInit.Size() + 128<<20; dep.RootfsBytes <= limit {
+			t.Fatalf("app layer = %d bytes, want all of /app with node_modules (over %d)", dep.RootfsBytes, limit)
+		}
+		nuxtRuntime(t, nuxtPro, false)
+		nuxtPro.park(t)
+	})
+
 	t.Run("bun-free", func(t *testing.T) {
 		dep := bunFree.deploy(t, journeyFixture(t, "bun-hello"), "cccccccc-0000-4000-8000-000000000003", sharedBaseStallWindow, sharedBaseCeiling)
 		t.Logf("bun free: runtime_base=%q app layer=%d bytes", dep.RuntimeBase, dep.RootfsBytes)
@@ -280,4 +328,44 @@ func TestJSFrameworksFitFreeMetal(t *testing.T) {
 			tc.app.park(t)
 		})
 	}
+
+	// ADR-20261130205742: the app layer keeps the dependency the server
+	// loads (ms) and drops the one it never loads (typescript, about 23 MB);
+	// files outside node_modules ship as built. trace_dependencies: false
+	// in gregale.yaml ships all of node_modules.
+	t.Run("node-trace-free", func(t *testing.T) {
+		check := func(t *testing.T, wantTypescript bool) {
+			doc := traceFree.getJSON(t, "/")
+			if doc["exec"] != "/usr/local/bin/node" || doc["dep"] != float64(172800000) || doc["typescript"] != wantTypescript || doc["app"] != true {
+				t.Fatalf("GET / = %v, want ms loaded, typescript present %v, app files kept", doc, wantTypescript)
+			}
+		}
+		dep := traceFree.deploy(t, journeyFixture(t, "node-trace"), "cccccccc-0000-4000-8000-000000000020", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("trace free: runtime_base=%q app layer=%d bytes", dep.RuntimeBase, dep.RootfsBytes)
+		if dep.RuntimeBase != "node24" {
+			t.Fatalf("runtime_base = %q, want node24", dep.RuntimeBase)
+		}
+		// typescript alone is about 23 MB of files.
+		if limit := guestInit.Size() + 8<<20; dep.RootfsBytes <= 0 || dep.RootfsBytes > limit {
+			lines := strings.Split(deploymentBuildLog(t, pool, dep.ID), "\n")
+			for i, line := range lines {
+				if i >= len(lines)-80 || strings.Contains(line, "dependency trace") || strings.Contains(line, "node_modules files") {
+					t.Logf("build log: %s", line)
+				}
+			}
+			t.Fatalf("app layer = %d bytes, want node_modules without typescript: at most %d", dep.RootfsBytes, limit)
+		}
+		check(t, false)
+		traceFree.park(t)
+		check(t, false)
+
+		full := traceFree.deploy(t, journeyFixtureWith(t, "node-trace", map[string]string{"gregale.yaml": "trace_dependencies: false\n"}),
+			"cccccccc-0000-4000-8000-000000000021", sharedBaseStallWindow, sharedBaseCeiling)
+		t.Logf("trace off: app layer=%d bytes", full.RootfsBytes)
+		if full.RootfsBytes < dep.RootfsBytes+16<<20 {
+			t.Fatalf("app layer with trace_dependencies: false = %d bytes, want typescript's ~23 MB more than %d", full.RootfsBytes, dep.RootfsBytes)
+		}
+		check(t, true)
+		traceFree.park(t)
+	})
 }

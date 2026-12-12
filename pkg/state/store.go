@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/chaos"
+	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/netns"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/workpolicy"
@@ -376,6 +377,8 @@ var ErrRolloutAmbiguous = errors.New("state: rollouts are in progress in more th
 // The store applies all requested gates with the expected-step CAS, traffic
 // rebalance, rollout completion, and audit insert atomically.
 type CanaryAdvanceParams struct {
+	ComparisonAdvance   *api.ComparisonCanaryAdvanceGuard
+	ComparisonApproval  *ComparisonAdvanceExecutionClaim
 	ProfileGateOverride *api.ProfileGateOverride
 	ProfileGateDecision *api.ProfileCanaryGateDecision
 	// Only the worker may request a preplanned zero-traffic recovery.
@@ -398,7 +401,11 @@ type CanaryAdvanceParams struct {
 	// Decision is the validated api.RolloutDecision behind this advance
 	// (ADR-1447). It is written to deployments.rollout_decision in the same
 	// UPDATE as the traffic change; nil clears the column.
-	Decision json.RawMessage
+	// An explicit manual advance may retry a failed final-step preparation.
+	RetryCachePreparation bool
+	CacheRecovery         *api.CanaryCacheRecovery
+	CacheCutover          *api.CanaryCachePreparation
+	Decision              json.RawMessage
 }
 
 // CanaryAdvancer is intentionally separate from Store so existing narrow test
@@ -567,6 +574,18 @@ const (
 	// sandbox templates (their build apps) than Limits.SandboxTemplatesMax
 	// (ADR-20261027090013).
 	QuotaErrorKindSandboxTemplates QuotaErrorKind = "sandbox_templates"
+	// QuotaErrorKindRedisCaches trips when an account would hold more managed
+	// Redis caches (their apps) than api.RedisCachesMax (ADR-20261116192126
+	// amendment 4).
+	QuotaErrorKindRedisCaches QuotaErrorKind = "redis_caches"
+	// QuotaErrorKindAuthApps counts Gregale Auth apps against
+	// api.ExemptAuthAppsPerAccount (ADR-20261206194000). Creation never
+	// reports it: an Auth app past the allowance is created as a plain app.
+	QuotaErrorKindAuthApps QuotaErrorKind = "auth_apps"
+	// QuotaErrorKindConsumerCredentialFields trips when an app would declare
+	// more than api.ConsumerCredentialFieldsMax consumer credential fields
+	// (ADR-20261206150000).
+	QuotaErrorKindConsumerCredentialFields QuotaErrorKind = "consumer_credential_fields"
 )
 
 type QuotaError struct {
@@ -574,7 +593,10 @@ type QuotaError struct {
 	Plan       api.Plan       // authoritative plan for organization app admission; empty for legacy errors
 	Limit      int            // caps at the time of the call
 	Observed   int            // count(*) observed inside the same critical section
-	NotAllowed bool           // true when the plan tier forbids the entity entirely (e.g. Free cron)
+	NotAllowed bool           // true when the plan tier forbids the entity entirely
+	// TooFrequent marks a crons error for a schedule that fires more often
+	// than Limits.CronMaxRunsPerHour; Limit and Observed are runs per hour.
+	TooFrequent bool
 }
 
 func (e *QuotaError) Error() string {
@@ -589,7 +611,14 @@ func (e *QuotaError) Error() string {
 		if e.NotAllowed {
 			return "state: crons not allowed on this plan"
 		}
+		if e.TooFrequent {
+			return fmt.Sprintf("state: cron runs too often for the plan (limit=%d/hour, observed=%d/hour)", e.Limit, e.Observed)
+		}
 		return fmt.Sprintf("state: cron quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindConsumerCredentialFields:
+		return fmt.Sprintf("state: consumer credential field quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
+	case QuotaErrorKindRedisCaches:
+		return fmt.Sprintf("state: Redis cache quota exceeded (limit=%d, observed=%d)", e.Limit, e.Observed)
 	case QuotaErrorKindOpenAPIImports:
 		if e.NotAllowed {
 			return "state: openapi_imports not allowed on this plan"
@@ -626,6 +655,11 @@ var (
 	ErrOrgMemberCapExceeded = errors.New("state: org member cap exceeded")
 	ErrOrgInvitationInvalid = errors.New("state: org invitation invalid")
 	ErrOrgInvitationExpired = errors.New("state: org invitation expired")
+	// ErrOrgInvitationEmailMismatch is ErrOrgInvitationInvalid for a live
+	// invitation made for another email, so apid can tell the invitee
+	// which account to use (ADR-20261128120000). It wraps
+	// ErrOrgInvitationInvalid for callers that do not tell them apart.
+	ErrOrgInvitationEmailMismatch = fmt.Errorf("%w: accepting account email differs", ErrOrgInvitationInvalid)
 )
 
 // ConsumeAccountCreditParams is the FIFO consumption request (issue
@@ -678,7 +712,54 @@ const (
 	CronQuotaScopeApp CronQuotaScope = "app"
 	// CronQuotaScopeAccount is set when limits.CronLimitPerAccount was reached.
 	CronQuotaScopeAccount CronQuotaScope = "account"
+	// CronQuotaScopeFrequency is set when a schedule fires more often than
+	// limits.CronMaxRunsPerHour allows; Limit and Observed are runs per hour.
+	CronQuotaScopeFrequency CronQuotaScope = api.CronQuotaScopeFrequency
 )
+
+// CheckCronFrequency returns a *CronQuotaError (Scope frequency) when
+// schedule may fire more often in an hour than limits allow. An unparseable
+// schedule passes: schedule validation reports it with its own error.
+func CheckCronFrequency(limits api.Limits, schedule string) error {
+	if limits.CronMaxRunsPerHour <= 0 {
+		return nil
+	}
+	if runs, err := cronexpr.RunsPerHour(schedule); err == nil && runs > limits.CronMaxRunsPerHour {
+		return &CronQuotaError{Scope: CronQuotaScopeFrequency, Limit: limits.CronMaxRunsPerHour, Observed: runs}
+	}
+	return nil
+}
+
+// CronFrequencyProblem is CheckCronFrequency as the 402 the API returns, or
+// nil when the schedule is within the plan.
+func CronFrequencyProblem(plan api.Plan, limits api.Limits, schedule string) *api.Problem {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return api.ErrPlanCronTooFrequent(plan, quota.Limit, quota.Observed)
+	}
+	return nil
+}
+
+// checkProjectCronFrequency refuses a project cron that fires more often than
+// the plan allows, as a QuotaError so project apply maps it like its counts.
+func checkProjectCronFrequency(limits api.Limits, schedule string) error {
+	var quota *CronQuotaError
+	if errors.As(CheckCronFrequency(limits, schedule), &quota) {
+		return &QuotaError{Kind: QuotaErrorKindCrons, Limit: quota.Limit, Observed: quota.Observed, TooFrequent: true}
+	}
+	return nil
+}
+
+// checkDeploymentCronFrequency applies CheckCronFrequency to every cron a
+// deployment would stage.
+func checkDeploymentCronFrequency(limits api.Limits, crons []api.DeploymentCronConfig) error {
+	for _, c := range crons {
+		if err := CheckCronFrequency(limits, c.Schedule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // CronQuotaError is returned by CreateCronIfUnderQuota when either
 // cap (per-app or per-account) is reached. Distinct from QuotaError
@@ -1068,6 +1149,9 @@ type DeploymentActivationLocker interface {
 // customer-intent tables through the methods it is given.
 type Store interface {
 	OrgAccessStore
+	// WAFEmergencyExclusionReader is required so gatewayd-internal reads
+	// customers' exclusions from any store (ADR-20261202210153).
+	WAFEmergencyExclusionReader
 	OperatorObservabilityReader
 	OperatorAlertHistoryStore
 	OperatorAlertTriageWriter
@@ -2578,6 +2662,7 @@ type Store interface {
 	ProjectEnvironmentBySlug(ctx context.Context, accountID, projectID, slug string) (ProjectEnvironment, error)
 	CreateProjectEnvironment(ctx context.Context, env ProjectEnvironment) (ProjectEnvironment, error)
 	UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error)
+	UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error)
 	// DeleteProjectEnvironment removes an unprotected, non-production
 	// environment when it has no live releases. Scoped app variables and
 	// ordinary secrets plus related configuration/approval rows are removed;
@@ -6699,6 +6784,10 @@ type Store interface {
 	// cardinality, and split-window regression calculations.
 	ListRequestTelemetryDependencySpans(ctx context.Context, arg sqlc.ListRequestTelemetryDependencySpansParams) ([]sqlc.ListRequestTelemetryDependencySpansRow, error)
 
+	// ListReleaseCompareTraceSamples reads a bounded set of individually
+	// retained requests for one exact deployment, route, and interval.
+	ListReleaseCompareTraceSamples(ctx context.Context, arg sqlc.ListReleaseCompareTraceSamplesParams) ([]sqlc.ListReleaseCompareTraceSamplesRow, error)
+
 	// RequestTelemetryCoverage backs GET /v1/apps/{slug}/debug/coverage.
 	// It reports weighted observed rows and the optional debugger signals
 	// attached to them. The query intentionally has no inferred denominator
@@ -7093,7 +7182,14 @@ type CustomerEventFilter struct {
 	KindPrefix       string
 	AppID            string
 	Since            time.Time
-	Limit            int
+	// Until, when set, is the exclusive upper bound on event time, so a
+	// past window is not crowded out by newer events.
+	Until time.Time
+	Limit int
+	// AppScopedOnly keeps events that carry data.app_id and are not
+	// sign-in (auth.*) events, inside the query so the limit counts only
+	// them (prod hunt r90: a caller without admin reads app events only).
+	AppScopedOnly bool
 }
 
 const (

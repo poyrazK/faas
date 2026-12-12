@@ -394,3 +394,33 @@ func TestCmdDeploysStatus_JSONFailed(t *testing.T) {
 		t.Errorf("terminal_at: got %q, want %q", got.TerminalAt, wantTerminalAt)
 	}
 }
+
+func TestCmdDeploysStatusJSONStartupProbe(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	want := api.StartupProbeFailure{Method: "GET", Path: "/readyz", HTTPStatus: 307}
+	dep, err := json.Marshal(api.DeploymentResponse{
+		ID: showTestID, Status: "failed", ErrorCode: api.CodeAppStartupTimeout,
+		CreatedAt: now.Format(time.RFC3339), StartupProbeFailure: &want,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := showServerDual(t, stageStateAllCompleted(now), dep, showServerHooks{})
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_x")
+	stdout, restoreStdout := main.SwapStdout(t)
+	defer restoreStdout()
+	previous := *main.JsonOutput
+	*main.JsonOutput = true
+	defer func() { *main.JsonOutput = previous }()
+	if code := main.CmdDeploysStatus([]string{showTestID}); code != 0 {
+		t.Fatalf("deploys status --json = %d, want 0", code)
+	}
+	var got api.DeploymentResponse
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.StartupProbeFailure == nil || *got.StartupProbeFailure != want {
+		t.Fatalf("missing exact probe result: %s", stdout.String())
+	}
+}

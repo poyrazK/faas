@@ -455,6 +455,18 @@ func cmdDeployment(args []string) int {
 		return cmdDeploymentDiff(args[1:])
 	case "timeline":
 		return cmdDeploymentTimeline(args[1:])
+	case "diagnose":
+		return cmdPromotionDiagnose(args[1:])
+	case "repair":
+		return cmdPromotionRepair(args[1:])
+	case "submit-fix":
+		return cmdPromotionSubmitFix(args[1:])
+	case "verify-fix":
+		return cmdPromotionVerifyFix(args[1:])
+	case "event-recovery":
+		return cmdReleaseEventRecovery(args[1:])
+	case "event-check":
+		return cmdReleaseEventHandlerCheck(args[1:])
 	case "resolve":
 		return cmdDeploymentResolve(args[1:])
 	case "wait":
@@ -484,17 +496,26 @@ func cmdDeploymentWait(args []string) int {
 	rollout := fs.Bool("rollout", false, "wait for a safe rollout to reach 100% traffic")
 	progress := fs.Bool("progress", false, "print rollout transitions while waiting (human output only)")
 	timeoutSeconds := secondsOrDurationFlag(fs, "timeout", defaultDeployWaitTimeoutSeconds, fmt.Sprintf("maximum wait (seconds or a duration such as 10m) (default %d)", defaultDeployWaitTimeoutSeconds))
-	forFlag := fs.String("for", "", "wait for a condition instead: TYPE or TYPE=True|False|Unknown (Ready, Progressing, RolledOut)")
+	forFlag := fs.String("for", "", "wait for Ready, Progressing, RolledOut, or ProductionVerified")
+	attempt := fs.String("attempt", "", "pin a promotion attempt when waiting for ProductionVerified")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
 	if len(pos) != 1 || *timeoutSeconds <= 0 || !validDeploymentReadRef(pos[0]) {
-		PrintUsage(os.Stderr, "usage: gregale release wait <id|vN|latest> [--app SLUG] [--rollout] [--progress] [--for CONDITION] [--timeout SECONDS]", "deployment")
+		PrintUsage(os.Stderr, "usage: gregale release wait <id|vN|latest> [--app SLUG] [--rollout] [--progress] [--for CONDITION] [--attempt ID] [--timeout SECONDS]", "deployment")
 		return 1
+	}
+	condition := strings.TrimSpace(*forFlag)
+	production := condition == api.ConditionProductionVerified || condition == api.ConditionProductionVerified+"="+api.ConditionTrue
+	if *attempt != "" && (!production || !api.ValidDeploymentAttemptID(*attempt)) {
+		return printErr("Invalid wait options", fmt.Errorf("--attempt requires a promotion attempt ID and --for ProductionVerified"))
 	}
 	if *forFlag != "" {
 		if *rollout || *progress {
 			return printErr("Invalid wait options", fmt.Errorf("--for cannot be combined with --rollout or --progress"))
+		}
+		if production {
+			return waitProductionVerification(*appFlag, pos[0], *attempt, time.Duration(*timeoutSeconds)*time.Second)
 		}
 		return waitDeploymentCondition(*appFlag, pos[0], *forFlag, time.Duration(*timeoutSeconds)*time.Second)
 	}
@@ -552,7 +573,14 @@ func cmdDeploymentWait(args []string) int {
 				if jsonOutput {
 					_ = writeJSON(d)
 				}
-				return printErr("Deployment did not become live", fmt.Errorf("deployment %s reached terminal status %s: %s", d.ID, d.Status, d.Error))
+				detail := fmt.Sprintf("deployment %s reached terminal status %s: %s", d.ID, d.Status, d.Error)
+				if d.ErrorCode != "" {
+					return printErr("Deployment did not become live", &APIError{Problem: api.Problem{
+						Status: 400, Code: d.ErrorCode, Title: "Deployment did not become live",
+						Detail: detail, Hint: d.ErrorHint, Fix: d.ErrorFix, Why: d.ErrorWhy,
+					}})
+				}
+				return printErr("Deployment did not become live", errors.New(detail))
 			}
 			if *rollout && d.RolloutState == rolloutStateAborted {
 				if jsonOutput {
@@ -613,7 +641,7 @@ func cmdDeploymentWait(args []string) int {
 func deploymentTrafficShare(d api.DeploymentResponse) string {
 	share := fmt.Sprintf("%d%% of traffic", d.TrafficPercent)
 	if d.CanaryTotalSteps > 0 {
-		share += fmt.Sprintf(" (canary step %d of %d)", d.CanaryStep, d.CanaryTotalSteps)
+		share += " (canary step " + api.CanaryStepOf(d.CanaryStep, d.CanaryTotalSteps) + ")"
 	}
 	return share
 }
@@ -772,6 +800,16 @@ func cmdDeploymentGet(args []string) int {
 	if d.RolloutState != "" {
 		_, _ = fmt.Fprintf(osStdout, "%-14s %s\n", "rollout:", d.RolloutState)
 	}
+	if staged := apihostingreceipt.StagedDeploymentResponse(d); staged != nil {
+		_, _ = fmt.Fprintf(osStdout, "candidate:     %s\n", staged.Status)
+		if staged.HTTPStatus != 0 {
+			_, _ = fmt.Fprintf(osStdout, "response:      HTTP %d\n", staged.HTTPStatus)
+		}
+		if staged.BrowserCheckRequired {
+			_, _ = fmt.Fprintln(osStdout, staged.BrowserCheckDetail())
+		}
+		_, _ = fmt.Fprintf(osStdout, "predecessor:   %s\nlogs:          gregale release logs %s\n", staged.PredecessorDeploymentID, d.ID)
+	}
 	if d.RolloutAbortedReason != "" {
 		_, _ = fmt.Fprintf(osStdout, "%-14s %s\n", "rollout_stop:", d.RolloutAbortedReason)
 	}
@@ -804,6 +842,13 @@ func cmdDeploymentGet(args []string) int {
 	// customer. `inspect` already renders the same rows.
 	if d.ErrorHint != "" {
 		RenderHintRow(osStdout, d.ErrorHint)
+	}
+	if probe := d.StartupProbeFailure; probe != nil {
+		path := probe.Path
+		if path == "" {
+			path = "(path omitted)"
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-14s %s %s -> HTTP %d\n", "startup probe:", probe.Method, path, probe.HTTPStatus)
 	}
 	if d.ErrorWhy != "" {
 		RenderWhyRow(osStdout, d.ErrorWhy)

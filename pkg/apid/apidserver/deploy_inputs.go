@@ -519,7 +519,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	//   - Source root: a database file under a `data/` or `db/` directory
 	//     at the selected root (pkg/statelessshape).
 	// Both pass the same spooled tarball — no extra I/O.
-	if prob := scanForStatefulShapeAtRoot(sourcePath, dockerfile, sourceRoot); prob != nil {
+	if prob := scanForAppStatefulShapeAtRoot(sourcePath, dockerfile, sourceRoot, "", app); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -555,14 +555,14 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	if !s.admitCanaryDeployment(w, r, rollout) {
 		return
 	}
-	stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(r, acct, app, manifest, rollout, !noTriggers)
+	stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(sched.stageRequest(r), acct, app, manifest, rollout, !noTriggers)
 	if stagedManifest.cronIntent != nil {
 		r = r.WithContext(state.ContextWithDeploymentSubmission(r.Context(), stagedManifest.cronIntent.SessionID))
 	}
 	// Guarded like the cron intent above: contextcheck follows the request
 	// through the branch, not through an unconditional WithContext.
 	if stagedManifest.eventSubscriptionIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentEventSubscriptions(r.Context(), stagedManifest.eventSubscriptionIntent))
+		r = r.WithContext(state.ContextWithDeploymentEventSubscriptionConfig(r.Context(), stagedManifest.eventSubscriptionIntent))
 	}
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
@@ -621,6 +621,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 			BuildNotBefore:            buildNotBefore,
 			OperationDefinitions:      sourceOperationSpecs(manifest),
 			OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, sourceOperationSpecs(manifest)),
@@ -694,7 +695,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			published := s.recordDevPatchSource(r.Context(), app, d.ID, sourcePath, devPatchRoot, devPatch)
 			s.settleDeferredDevBuild(r.Context(), app, d.ID, buildNotBefore, published, devPatch.preview)
 		}
-		s.auditDeploymentSchedule(r, acct, app, d, scheduleResult)
+		s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)
 		response := s.deploymentResponse(r.Context(), d, app)
 		response.DevPatch = devPatch.preview
 		writeJSON(w, http.StatusAccepted, response)
@@ -879,7 +880,27 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 	if dockerfilePath == "" {
 		dockerfilePath = "Dockerfile"
 	}
-	if filepath.Clean(dockerfilePath) != dockerfilePath || dockerfilePath == "." || escapesArchiveRoot(dockerfilePath) || strings.ContainsAny(dockerfilePath, "\\\x00") {
+	return scanStatefulShape(path, dockerfileFlag, sourceRoot, dockerfilePath)
+}
+
+// scanForAppStatefulShapeAtRoot is scanForStatefulShapeWithDockerfileAtRoot
+// for an app's build. A Compose build.dockerfile_inline (ADR-20261207190000)
+// replaces the source's Dockerfile, so the inline text is checked instead of
+// any Dockerfile in the source; the source's data files are checked either way.
+func scanForAppStatefulShapeAtRoot(path string, dockerfileFlag bool, sourceRoot, dockerfilePath string, app state.App) *api.Problem {
+	if app.Manifest.DockerfileBuild.InlineDockerfile() == "" {
+		return scanForStatefulShapeWithDockerfileAtRoot(path, dockerfileFlag, sourceRoot, dockerfilePath)
+	}
+	if prob := scanStatefulShape(path, false, sourceRoot, ""); prob != nil {
+		return prob
+	}
+	return inlineDockerfileProblem(app.Manifest.DockerfileBuild)
+}
+
+// scanStatefulShape applies the stateless checks to the source root and to the
+// Dockerfile at dockerfilePath; "" checks no Dockerfile.
+func scanStatefulShape(path string, dockerfileFlag bool, sourceRoot, dockerfilePath string) *api.Problem {
+	if dockerfilePath != "" && (filepath.Clean(dockerfilePath) != dockerfilePath || dockerfilePath == "." || escapesArchiveRoot(dockerfilePath) || strings.ContainsAny(dockerfilePath, "\\\x00")) {
 		return api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad Dockerfile path", "Dockerfile must be a relative path within the selected source root")
 	}
 	logicalRoot, rootErr := archiveLogicalRoot(path, sourceRoot)
@@ -911,7 +932,8 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 		if !inRoot {
 			continue
 		}
-		if rel != dockerfilePath && hdr.Typeflag == tar.TypeReg && statelessshape.StateDirOf(rel) != "" {
+		selected := dockerfilePath != "" && rel == dockerfilePath
+		if !selected && hdr.Typeflag == tar.TypeReg && statelessshape.StateDirOf(rel) != "" {
 			header := make([]byte, statelessshape.HeaderBytes)
 			n, _ := io.ReadFull(tr, header)
 			if statelessshape.DatabaseFile(rel, header[:n]) {
@@ -923,7 +945,7 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 		// Only read the selected Dockerfile within the source root. We do this
 		// lazily — dockerfileMaxBytes caps the read so a hostile
 		// heredoc can't pin apid.
-		if rel == dockerfilePath {
+		if selected {
 			if hdr.Typeflag != tar.TypeReg || hdr.Size > dockerfileMaxBytes {
 				return api.NewProblem(http.StatusBadRequest, api.CodeSourceInvalid, "Bad Dockerfile", "selected Dockerfile must be a bounded regular file")
 			}
@@ -945,7 +967,9 @@ func scanForStatefulShapeWithDockerfileAtRoot(path string, dockerfileFlag bool, 
 			"a Dockerfile build was requested but the selected Dockerfile was not found within the source root")
 	}
 	if len(dockerfileBytes) > 0 {
-		if reason := scanDockerfileForStatefulShape(dockerfileBytes); reason != "" {
+		if reason, datastore := scanDockerfileForStatefulShape(dockerfileBytes); datastore {
+			return api.ErrStatelessDatastore("dockerfile", reason)
+		} else if reason != "" {
 			return api.ErrStatelessOnlyViolation("dockerfile", reason)
 		}
 	}
@@ -1076,7 +1100,9 @@ const dockerfileMaxBytes = 256 * 1024
 
 // scanDockerfileForStatefulShape walks a Dockerfile's bytes looking for
 // persistence-shaped directives. Returns the offending line/instruction
-// for inclusion in the RFC 7807 body, or "" if clean.
+// for inclusion in the RFC 7807 body, or "" if clean. datastore is true
+// when the reason is a datastore final stage, whose reason already carries
+// the pkg/statefuldenylist remediation hint.
 //
 // The checks are intentionally narrow: VOLUME on its own line, and
 // mkfs/mount -t ext4|xfs inside any RUN. We do NOT try to be clever
@@ -1085,7 +1111,7 @@ const dockerfileMaxBytes = 256 * 1024
 // common one, is the final stage's base image: pkg/imaged's denylist only
 // sees `--image` deploys, so a one-line `FROM redis` Dockerfile is checked
 // here against the same pkg/statefuldenylist set (2026-11-15 agent eval).
-func scanDockerfileForStatefulShape(b []byte) string {
+func scanDockerfileForStatefulShape(b []byte) (reason string, datastore bool) {
 	scanner := bufio.NewScanner(bytes.NewReader(b))
 	// Allow long lines (some RUN directives run thousands of chars).
 	scanner.Buffer(make([]byte, 0, 64*1024), dockerfileMaxBytes)
@@ -1099,7 +1125,7 @@ func scanDockerfileForStatefulShape(b []byte) string {
 		if inRun {
 			if strings.Contains(line, "mkfs.ext4") || strings.Contains(line, "mkfs.xfs") ||
 				strings.Contains(line, "mount -t ext4") || strings.Contains(line, "mount -t xfs") {
-				return "mkfs/mount of a block device inside RUN"
+				return "mkfs/mount of a block device inside RUN", false
 			}
 			if strings.HasSuffix(scanner.Text(), `\`) {
 				continue
@@ -1112,7 +1138,7 @@ func scanDockerfileForStatefulShape(b []byte) string {
 			// VOLUME ["/data"] or VOLUME /data /var. Scratch paths such as
 			// /tmp keep nothing worth losing, so only the others refuse.
 			if stateful := statelessshape.StatefulVolume(line); len(stateful) > 0 {
-				return "VOLUME " + strings.Join(stateful, " ")
+				return "VOLUME " + strings.Join(stateful, " "), false
 			}
 			continue
 		}
@@ -1120,14 +1146,30 @@ func scanDockerfileForStatefulShape(b []byte) string {
 			inRun = strings.HasSuffix(scanner.Text(), `\`)
 			if strings.Contains(line, "mkfs.ext4") || strings.Contains(line, "mkfs.xfs") ||
 				strings.Contains(line, "mount -t ext4") || strings.Contains(line, "mount -t xfs") {
-				return "mkfs/mount of a block device inside RUN"
+				return "mkfs/mount of a block device inside RUN", false
 			}
 		}
 	}
 	if base, hint, denied := statefuldenylist.MatchDockerfile(b); denied {
-		return fmt.Sprintf("FROM %s runs a datastore, which loses its data when the app parks; %s", base, hint)
+		return fmt.Sprintf("FROM %s runs a datastore, which loses its data when the app parks; %s", base, hint), true
 	}
-	return ""
+	return "", false
+}
+
+// inlineDockerfileProblem applies the accept-time Dockerfile checks to a
+// Compose build.dockerfile_inline (ADR-20261207190000), which no scan of the
+// source reads.
+func inlineDockerfileProblem(options *api.DockerfileBuildOptions) *api.Problem {
+	inline := options.InlineDockerfile()
+	if inline == "" {
+		return nil
+	}
+	if reason, datastore := scanDockerfileForStatefulShape([]byte(inline)); datastore {
+		return api.ErrStatelessDatastore("dockerfile", reason)
+	} else if reason != "" {
+		return api.ErrStatelessOnlyViolation("dockerfile", reason)
+	}
+	return nil
 }
 
 // truthyFlagLiterals are the string values the multipart dockerfile

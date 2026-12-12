@@ -63,3 +63,22 @@ func TestShipAnalyticsRollupsMapsApidAnswers(t *testing.T) {
 		})
 	}
 }
+
+func TestShipAnalyticsRollupsKeepsExecutionPathsOnTheAdditiveWireField(t *testing.T) {
+	cli := &fakeAnalyticsRollupClient{}
+	route := state.RequestAnalyticsRollup{
+		AppID: uuid.New(), AccountID: uuid.New(), DeploymentID: uuid.New(),
+		BucketStart:   time.Unix(1_800_000_000, 0),
+		DimensionKind: "route", Dimension: "/orders", Method: "GET", Status: 200, Requests: 3,
+	}
+	path := route
+	path.DimensionKind = state.RequestAnalyticsExecutionPathKind("snapshot_restore")
+	path.DeploymentID, path.Status = uuid.Nil, 0
+	if err := shipAnalyticsRollups(t.Context(), cli, uuid.New(), "node-a", []state.RequestAnalyticsRollup{route, path}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cli.got.Rows) != 1 || cli.got.Rows[0].DimensionKind != "route" ||
+		len(cli.got.ExecutionPathRows) != 1 || cli.got.ExecutionPathRows[0].DimensionKind != path.DimensionKind {
+		t.Fatalf("old APIDs must receive ordinary rows on the original field: %+v", cli.got)
+	}
+}

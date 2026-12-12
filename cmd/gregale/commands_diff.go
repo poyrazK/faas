@@ -32,19 +32,28 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/deploydiff"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 )
 
 // diffCLIOptions is the parsed flag set carried from cmdDeployTarball
 // into cmdDiff. Kept small so the diff path doesn't grow a
 // second flag-set surface.
 type diffCLIOptions struct {
-	Preview *cliPreviewSummary
+	EventSubscriptions *[]api.EventSubscriptionSpec
+	EventHistory       *api.EventRoutingImpactRequest
+	MaxEventLoss       *int
+	EventFixturesPath  string
+	Environment        string
+	Preview            *cliPreviewSummary
+	PostgresCandidate  *postgresdiagnosis.RolloutCandidate
+	PostgresPoolMax    int64
 	// TargetLinked: the source directory is linked to Slug, so replacing an
 	// existing app of that name is expected (deploy_existing_target.go).
 	TargetLinked        bool
@@ -247,22 +256,54 @@ func runDiff(ctx context.Context, client *api.Client, opts diffCLIOptions) int {
 	if err := validateDeployDiffManifest(opts.Cwd); err != nil {
 		return printErr("Could not read deploy manifest", err)
 	}
+	var eventErr error
+	opts.EventSubscriptions, eventErr = previewEventSubscriptions(opts)
+	if eventErr != nil {
+		return printErr("Invalid event subscriptions", eventErr)
+	}
+	var fixtures []preparedEventTestFixture
+	if opts.EventFixturesPath != "" {
+		if opts.EventSubscriptions == nil {
+			return printErr("Event routing preview unavailable", errors.New("--event-fixtures requires a source manifest for the target app"))
+		}
+		fixtures, eventErr = loadEventTestFixtures(opts.EventFixturesPath, len(*opts.EventSubscriptions))
+		if eventErr != nil {
+			return printErr("Invalid event fixtures", eventErr)
+		}
+	}
+	if err := addDeployEventHistory(ctx, client, &opts); err != nil {
+		return printErr("Could not compare retained event routing", err)
+	}
 	// --server-diff routes through apid's POST /v1/apps/{slug}/diff
 	// (PR-1). The local SDK path (PR-0) is the default; --server-diff
 	// is for CI / headless environments that don't ship the CLI.
 	if opts.ServerDiff {
-		return runServerDiff(ctx, client, opts)
+		return runServerDiff(ctx, client, opts, fixtures)
 	}
 
 	// 1. Baseline snapshot.
 	baseline, baselineErr := buildBaseline(ctx, client, opts.Slug)
+	var activeSubscriptions []api.EventSubscriptionResponse
+	if baselineErr == nil && baseline.App != nil && opts.EventSubscriptions != nil {
+		activeSubscriptions, baselineErr = listActiveDeployEventSubscriptions(ctx, client, opts.Slug)
+		var apiErr *api.APIError
+		if errors.As(baselineErr, &apiErr) && apiErr.Problem.Code == api.CodeCapabilityNotReleased {
+			return runServerDiff(ctx, client, opts, fixtures)
+		}
+		if fixtures == nil && isNotFound(baselineErr) && len(*opts.EventSubscriptions) == 0 {
+			baselineErr = nil
+		}
+		for _, sub := range activeSubscriptions {
+			baseline.EventSubscriptions = append(baseline.EventSubscriptions, deploydiff.EventSubscriptionSpecFromResponse(sub))
+		}
+	}
 	// A deploy token has deploy:write but not the apps:read the env and
 	// edge-rule reads need; apid's diff admits it and compares the same
 	// baseline (rc.318 field report).
 	if isScopeRefusal(baselineErr) {
-		return runServerDiff(ctx, client, opts)
+		return runServerDiff(ctx, client, opts, fixtures)
 	}
-	if baselineErr != nil && !opts.Lenient {
+	if baselineErr != nil && (!opts.Lenient || fixtures != nil) {
 		return printErr("Could not read baseline", baselineErr)
 	}
 	if baselineErr == nil && opts.Preview != nil {
@@ -275,6 +316,10 @@ func runDiff(ctx context.Context, client *api.Client, opts diffCLIOptions) int {
 		preview.Verification = "partial remote comparison"
 		preview.Limits = "Remote baseline could not be read; current settings are unknown. " + preview.Limits
 		opts.Preview = &preview
+	}
+	routing, err := compareDeployEventFixtures(fixtures, activeSubscriptions, opts.EventSubscriptions)
+	if err != nil {
+		return printErr("Could not compare event routing", err)
 	}
 
 	// 2. Pending projection. The gregale.yaml triggers fan-out
@@ -334,18 +379,50 @@ func runDiff(ctx context.Context, client *api.Client, opts diffCLIOptions) int {
 	}
 
 	// 5. Render.
+	addDeployPostgresCapacity(ctx, client, opts, baseline.App, pending.AppConfig.ExecutionMode)
+	return finishDeployDiff(d, opts, routing, d.HasBlockingBreaks())
+}
+
+func finishDeployDiff(d deploydiff.Diff, opts diffCLIOptions, routing *deployEventRoutingPreview, blocking bool) int {
+	if routing != nil {
+		preview := cliPreviewSummary{}
+		if opts.Preview != nil {
+			preview = *opts.Preview
+		}
+		preview.EventRouting = routing
+		opts.Preview = &preview
+		if !routing.Passed {
+			d.Breaks = append(d.Breaks, deploydiff.Break{
+				Code: "event_fixture_mismatch", Severity: deploydiff.SeverityError,
+				Reason: fmt.Sprintf("%d event fixture checks differ from their proposed expectations", routing.Failed),
+				Field:  "event_subscriptions",
+			})
+			blocking = true
+		}
+	}
+	eventLossBlocked := false
+	if preview := opts.Preview; preview != nil && preview.EventLossGate != nil {
+		gate := preview.EventLossGate
+		if gate.Status != "passed" {
+			d.Breaks = append(d.Breaks, deploydiff.Break{
+				Code: gate.Code, Severity: deploydiff.SeverityError, Reason: gate.Reason,
+				Field: "event_subscriptions", Observed: deploydiff.AsAny(gate.LostEventCount), Limit: deploydiff.AsAny(gate.MaxEventLoss),
+			})
+			eventLossBlocked = true
+		}
+	}
 	if opts.JSON {
 		if err := renderDiffPreviewJSON(osStdout, d, opts.Preview); err != nil {
 			return printErr("Could not encode diff", err)
 		}
 	} else {
 		renderCLIPreview(osStdout, opts.Preview)
+		renderDeployEventRouting(osStdout, routing)
 		renderDeployReadiness(osStderr, opts, d)
 		deploydiff.RenderText(osStdout, d)
 	}
 
-	// 6. Gate.
-	if d.HasBlockingBreaks() && !opts.Lenient {
+	if eventLossBlocked || (blocking && !opts.Lenient) {
 		return 1
 	}
 	return 0
@@ -436,7 +513,7 @@ func buildPending(ctx context.Context, client *api.Client, opts diffCLIOptions, 
 	p := deploydiff.Pending{
 		AppConfig: opts.AppConfig, BuildPlan: opts.BuildPlan,
 		TrafficPercent: opts.TrafficPercent, Canary: opts.Canary,
-		Workflows: opts.Workflows,
+		Workflows: opts.Workflows, EventSubscriptions: opts.EventSubscriptions, Scope: opts.Environment,
 	}
 	if policy := previewScalingPolicyFromManifest(opts.Cwd); policy != nil {
 		p.AppConfig.ScalingPolicy = policy
@@ -631,7 +708,7 @@ func isNotFound(err error) bool {
 //     == nil); the local path achieves the same via the SDK
 //     GetApp 404 → isNotFound branch. The wire is the source of
 //     truth here too.
-func runServerDiff(ctx context.Context, client *api.Client, opts diffCLIOptions) int {
+func runServerDiff(ctx context.Context, client *api.Client, opts diffCLIOptions, fixtures []preparedEventTestFixture) int {
 	if opts.Crons == nil && !opts.NoTriggers {
 		opts.Crons = previewCronsFromManifest(opts.Cwd, opts.Slug)
 	}
@@ -644,24 +721,36 @@ func runServerDiff(ctx context.Context, client *api.Client, opts diffCLIOptions)
 	// path renders Diff (the engine type). Wrap the inner Diff
 	// through a synthetic Diff so the same renderers work.
 	synthetic := syntheticDiffFromResponse(resp)
+	var activeSubscriptions []api.EventSubscriptionResponse
+	createsApp := slices.ContainsFunc(synthetic.Changes, func(change deploydiff.Change) bool {
+		return change.Field == "app" && change.Kind == deploydiff.ChangeAdd
+	})
+	if fixtures != nil && !createsApp {
+		activeSubscriptions, err = listActiveDeployEventSubscriptions(ctx, client, opts.Slug)
+		if err != nil {
+			return printErr("Could not read active event subscriptions", err)
+		}
+	}
+	routing, err := compareDeployEventFixtures(fixtures, activeSubscriptions, opts.EventSubscriptions)
+	if err != nil {
+		return printErr("Could not compare event routing", err)
+	}
 	appendDeployPreviewAnnotationIntent(&synthetic, opts)
+	var baseline deploydiff.Baseline
 	if opts.Safe {
-		baseline, _ := buildBaseline(ctx, client, opts.Slug)
+		baseline, _ = buildBaseline(ctx, client, opts.Slug)
 		addSafeReleasePreview(ctx, client, opts, baseline, &synthetic)
 	}
-	if opts.JSON {
-		if err := renderDiffPreviewJSON(osStdout, synthetic, opts.Preview); err != nil {
-			return printErr("Could not encode diff", err)
+	if opts.PostgresCandidate != nil {
+		if baseline.App == nil && !opts.Safe {
+			if app, err := client.GetApp(ctx, opts.Slug); err == nil {
+				baseline.App = &app
+			}
 		}
-	} else {
-		renderCLIPreview(osStdout, opts.Preview)
-		renderDeployReadiness(osStderr, opts, synthetic)
-		deploydiff.RenderText(osStdout, synthetic)
+		pending := buildPending(ctx, client, opts, baseline)
+		addDeployPostgresCapacity(ctx, client, opts, baseline.App, pending.AppConfig.ExecutionMode)
 	}
-	if resp.Blocking && !opts.Lenient {
-		return 1
-	}
-	return 0
+	return finishDeployDiff(synthetic, opts, routing, resp.Blocking)
 }
 
 func appendDeployPreviewAnnotationIntent(d *deploydiff.Diff, opts diffCLIOptions) {
@@ -692,7 +781,7 @@ func appendDeployPreviewAnnotationIntent(d *deploydiff.Diff, opts diffCLIOptions
 // as new deploy flags are added.
 func diffRequestFromCLI(opts diffCLIOptions) api.DiffRequest {
 	req := api.DiffRequest{
-		ImageRef: opts.Image, BuildPlan: opts.BuildPlan,
+		ImageRef: opts.Image, BuildPlan: opts.BuildPlan, EventSubscriptions: opts.EventSubscriptions, Scope: opts.Environment,
 		TrafficPercent: opts.TrafficPercent, Canary: opts.Canary,
 	}
 	if opts.Workflows != nil {

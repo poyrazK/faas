@@ -239,6 +239,24 @@ func TestComputeGatewayPoolStaleInventoryIsBounded(t *testing.T) {
 	}
 }
 
+func TestComputeGatewayPoolRefreshAttemptDoesNotExtendInventoryLifetime(t *testing.T) {
+	target := acceptingTarget(t)
+	store := &switchableComputeGatewayStore{}
+	store.set([]state.ComputeNode{{Name: "live.faas", Active: true, GatewayTargetURL: &target}}, nil)
+	pool := newComputeGatewayPool(store, slog.New(slog.NewTextHandler(io.Discard, nil))).(*computeGatewayPool)
+	if err := dialPool(t, pool); err != nil {
+		t.Fatal(err)
+	}
+	store.set(nil, errors.New("database offline"))
+	pool.mu.Lock()
+	pool.loadedAt = time.Now().Add(-computeGatewayPoolStaleTTL - time.Second)
+	pool.refreshed = time.Now() // A retry or failed refresh can update this stamp.
+	pool.mu.Unlock()
+	if err := dialPool(t, pool); !errors.Is(err, gateway.ErrNoComputeCapacity) {
+		t.Fatalf("dial with expired inventory and a recent refresh attempt = %v", err)
+	}
+}
+
 // adr: 1344
 // TestComputeGatewayPoolBackgroundRefreshPicksUpNewInventory: an expired
 // TTL with a healthy registry serves the cached list once and replaces it

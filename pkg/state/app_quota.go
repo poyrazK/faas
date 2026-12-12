@@ -12,6 +12,12 @@ func appQuotaLimit(app App, limits api.Limits) (int, QuotaErrorKind) {
 	if app.SandboxTemplate {
 		return api.SandboxTemplatesMax[limits.Plan.PlanIndex()], QuotaErrorKindSandboxTemplates
 	}
+	if app.ManagedCache {
+		return api.ManagedValkeyCachesFor(limits.Plan), QuotaErrorKindRedisCaches
+	}
+	if app.ManagedKind == AppManagedKindAuth {
+		return api.ExemptAuthAppsPerAccount, QuotaErrorKindAuthApps
+	}
 	if IsDeveloperApp(app) {
 		if limits.DeveloperApps > 0 {
 			return limits.DeveloperApps, QuotaErrorKindDeveloperApps

@@ -5,6 +5,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/envbatch"
+	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -28,6 +29,12 @@ func (s *server) envBatchHandler() httpkit.AccountHandler {
 		},
 		Guard: func(r *http.Request, app state.App, scope string) bool {
 			return configGuardRequested(r) && s.configGuardHasTraffic(r.Context(), app.ID, scope)
+		},
+		Check: func(r *http.Request, app state.App, scope string, request api.EnvBatchRequest) *api.Problem {
+			if problem := s.checkSupabasePreviewBinding(r, app, scope, request); problem != nil {
+				return problem
+			}
+			return envvars.BatchKindCheck(r.Context(), s.store, app, scope, request)
 		},
 		After: s.afterEnvBatch,
 	})

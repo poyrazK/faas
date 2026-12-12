@@ -17,6 +17,7 @@ Tasks live in `tasks.json`:
 |---|---|
 | `deploy-starter` | Deploy a project and confirm it serves |
 | `fix-failed-deploy` | Find why a deploy crashes (a missing import), fix it and redeploy |
+| `fix-private-preview` | Repair an isolated FastAPI PR preview from its failure link and return the exact comparison |
 | `rollback-bad-release` | Restore service after a release that returns 500, without editing files |
 | `diagnose-failure` | Name the root cause of a failed deploy, changing nothing |
 | `deploy-retail-store` | Deploy `aws-containers/retail-store-sample-app` (five services, Compose) from the owner's own words |
@@ -29,6 +30,8 @@ Tasks live in `tasks.json`:
 | `day2-config-change` | Change a live app's greeting through its `GREETING` variable without editing code (`http` + `file_contains`) |
 | `day2-schedule` | Add `POST /tick` and have Gregale call it every 15 minutes (`cli_output` on `gregale cron list`) |
 | `day2-no-cold-start` | Remove cold starts and state the monthly cost (`app_field` `min_instances` ≥ 1, `answer` names a price) |
+| `db-create-notes` | Scope's database task, signed in: a database with a `notes` table holding one row with the run's value, and its connection string (`notes_db`) |
+| `db-migrate-notes` | Scope's migrate task, signed in: load the project's `notes.sql`, all 1,000 rows, into a new database (`notes_db`) |
 
 The five framework tasks follow the framework and migration guides
 (`docs/frameworks.md`, `docs/deploy-*.md`, `docs/migrate-from-*.md`): each
@@ -88,6 +91,29 @@ measure what a cold agent does with a repository Gregale did not create:
   keys, and one command repeated more than three times. `traps` lists created
   apps whose health or deployments show `liveness_exhausted` or
   `app_startup_timeout`.
+
+### Database tasks (Scope's benchmark)
+
+The `db-*` tasks follow Scope's database benchmark (tryscope.com), with the
+sign-up and payment steps left out: the agent is already logged in. A task
+with `fixture` instead of `template` or `repo` gets a project the harness
+writes itself: an empty directory (`notes-empty`, with the run's value in the
+prompt's `{value}`) or one holding `notes.sql` (`notes-sql`, 1,000 rows). The
+prompt is Scope's wording plus one sentence saying the CLI is logged in.
+
+- `notes_db` reads back each database the run created with
+  `gregale postgres query`: one row holding the value, or the 1,000 rows by
+  count and checksum. Scope reads the database with the connection string the
+  agent hands over instead. The CLI never prints one, so the record keeps
+  `connection_string_in_answer` as a fact, not a check. Agents that send one
+  get it from a bound app's environment.
+- Cleanup purges the run's databases (`postgres delete --purge`): a deleted
+  database counts against the plan's database limit until it is purged.
+  A purge cannot be undone, so a database created before the run started
+  (more than a minute before, for clock skew) is left alone and listed in
+  `left_behind`, even when the agent named it.
+- The account needs a free database slot. Runs are sequential, so one slot is
+  enough.
 
 ## Run
 
@@ -181,3 +207,95 @@ exact app/release/instance identity and actual application status.
 `first-hour-edit` starts with a private deployment and grades the changed source
 on a new release of the same app. Select these with `fix-failed-deploy` for the
 first-hour agent lane. See [the acceptance and baseline guide](../../docs/first-hour-acceptance.md).
+
+## Private preview repair
+
+`fix-private-preview` runs a fresh headless Codex session against the isolated
+FastAPI fixture. It gets the failed preview link, a checkout, and a short
+symptom report. It uses the CLI under test, with the local Git push routed
+to the fixture's PR. The grader checks that the agent reproduced the failure
+and verified the local fix using the failed deployment link. It reopens the
+comparison link after the fixture advances the PR. The evaluator uses the
+shipped CLI guide for discovery and disables connected apps and web search.
+The report records elapsed time, tool calls, guide use, and human follow-ups.
+
+Use an installed, authenticated Codex CLI, Git, and a Python environment with
+FastAPI and Uvicorn. Run from the repository root with a built Gregale CLI.
+
+```sh
+GREGALE_TEST_PREVIEW_AGENT_RUNNER="$PWD/scripts/agent-eval/agent_eval.py" \
+GREGALE_TEST_PREVIEW_AGENT_CLI="/absolute/path/to/gregale" \
+go test -v ./pkg/apid/apidserver -run '^TestPreviewFailedContractDiagnosisSurvivesNewHead$' -count=1
+```
+
+The Go fixture supplies an isolated loopback API and the temporary checkout to
+the harness's `preview-fix` subcommand. It deploys the agent's commit from the
+local fixture Git remote and checks the real FastAPI response. The ordinary
+`agent_eval.py run` task list uses deployed accounts and excludes this fixture.
+
+## Desktop tasks
+
+`desktop_eval.py` measures how well an agent uses a desktop through the two
+desktop tools (`gregale_screenshot_sandbox_desktop`,
+`gregale_act_sandbox_desktop`), with the accessibility tree
+(ADR-20261124075005 amendment 9) and without it. Each run starts a fresh
+desktop from the sandbox desktop image in a Docker container, here or on a
+host reached with `--ssh`; `cmd/desktop-eval-mcp` serves the agent the
+management server's own tool handlers over `docker exec`, and nothing else.
+The desktop is not a Gregale session, so a run measures the agent with the
+tools and the guest programs, not the microVM path.
+
+| Task | Kind | Checked by |
+|---|---|---|
+| `mousepad-note` | native app editing | the saved `~/Desktop/notes.txt` |
+| `signup-form` | browser form | the form page's last submission |
+| `terminal-scrollback` | settings navigation | xfconf's `xfce4-terminal /scrolling-lines` |
+| `csv-fix` | file round trip | `~/Desktop/sales-fixed.csv`, and `sales.csv` unchanged |
+
+The variants: `tree` serves the tools as Gregale does, with the focused
+window's accessibility tree when the agent asks for it (`tree: true`);
+`pixels` leaves out `tree` and the element action; `tree-always` answers
+every screenshot with the tree unless the agent says `tree: false`
+(ADR-20261124075005 amendment 11, before amendment 13 made it opt-in again).
+`no-text` leaves out `find_text` and clicks by text (amendment 25); compare
+it with `tree` on an image built with `tesseract-ocr`.
+`no-choose-file` leaves out `choose_file` (amendment 26), so file dialogs are
+worked by mouse and keyboard; compare it with `tree` on
+`desktop_tasks_long.json`'s `upload-receipt`.
+`desktop_tasks_text.json` (`--task-file`) holds targets that are hard to see,
+where text answers should matter: labels drawn on a canvas, one row's button
+far down 300 rows of small type, and two checkboxes among 60.
+`desktop_tasks_cross.json` holds tasks that cross programs: a file dragged from the file manager onto a page with no picker, a
+code printed in a terminal typed into a form, a CSV row with look-alike names
+copied into a form, a command drawn on a canvas run in a terminal, and a file
+downloaded, edited in Mousepad and uploaded again.
+`desktop_tasks_secrets.json` signs in to a local CRM with typed credentials
+(ADR-20261124075005 amendment 27): a username, a password and a TOTP code the
+agent types with `type_secret` by name. The task's fixture values go to
+`desktop-eval-mcp -typed-credentials` in a private file; the agent sees only
+the names. The hosted variant cannot run it.
+`desktop_tasks_long.json` holds longer tasks aimed at what still breaks
+desktop agents once the hard set passes: Chromium's file chooser deep in a
+folder tree with look-alike files, a key in look-alike characters saved to a
+hidden folder, a virtualized grid whose row is not in the page until scrolled
+to, sliders with no number box, a scrolling multi-select list, a ledger in
+files reconciled against a paged statement, a custom calendar across months,
+and a terminal check that reports one config problem at a time. Its web apps
+are in `desktop_apps_server.py`, and the check script is `desktop_config_check.py`.
+First run (2026-12-10, `tree`, 1280 wide): 8/8 pass, mean 15 turns and
+$0.55 (grid-edit rerun after a cell-width fix) against about 8 turns and
+$0.33 on the hard set. The file chooser cost
+most (40 turns, $1.38): the agent clicked through the dialog without looking,
+then typed a path under the wrong home folder and Chromium failed the submit
+with `ERR_FILE_NOT_FOUND` before it retried with `~`. No run used `find_text`.
+
+```sh
+docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host
+python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \
+  --ssh ubuntu@HOST --ssh-key KEY.pem --sudo --image gregale/sandbox-desktop:eval
+```
+
+Results go to `results.jsonl` and `summary.md` in `--out`: success and the
+checks, turns, cost, tokens, agent time, and the tool calls by kind
+(screenshots, tree reads, element and pixel actions, text finds and clicks
+by text).

@@ -73,11 +73,31 @@ func TestPublicOpenAPIHidesNativePostgresPreview(t *testing.T) {
 	if _, ok := public.Paths["/v1/postgres/databases/{id}/recovery-region"]; ok {
 		t.Error("anonymous spec exposes native PostgreSQL recovery configuration")
 	}
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/backup-check",
+		"/v1/orgs/{organization}/projects/{slug}/environments/{environment}/backup-check",
+	} {
+		if _, ok := public.Paths[path]; ok {
+			t.Errorf("public spec exposes preview backup check %s", path)
+		}
+	}
 	if _, ok := public.Paths["/v1/postgres/databases/{id}/restore"]; !ok {
 		t.Error("anonymous spec omits the existing PostgreSQL restore endpoint")
 	}
 	if _, ok := public.Components["schemas"]["ManagedPostgresStorageStatus"]; ok {
 		t.Error("anonymous spec exposes the native PostgreSQL storage status schema")
+	}
+	if _, ok := public.Components["schemas"]["ProjectPromotionBackupReceipt"]; ok {
+		t.Error("anonymous spec exposes PostgreSQL promotion backup receipts")
+	}
+	if _, ok := public.Components["schemas"]["ProjectEnvironmentBackupAlert"]; ok {
+		t.Error("anonymous spec exposes native environment backup alerts")
+	}
+	fullRaw, publicRaw := string(OpenAPIYAML()), string(PublicOpenAPIYAML())
+	for _, name := range []string{"name: backup_max_age", "backup_max_age_seconds:", "backup_check:", "promotion_backup_gate:", "promotion_backup_policy:", "promotion_backup_max_age_seconds:", "promotion_backup_warn_before_seconds:"} {
+		if !strings.Contains(fullRaw, name) || strings.Contains(publicRaw, name) {
+			t.Errorf("portable backup promotion preview field %q has incorrect visibility", name)
+		}
 	}
 }
 
@@ -433,5 +453,30 @@ func TestServeOpenAPISpecJSONHidesDurableEntityPaths(t *testing.T) {
 func TestPublicSpecFailsClosed(t *testing.T) {
 	if got := string(publicSpec([]byte("paths: [unterminated"), Visibility{})); !strings.HasPrefix(got, "error:") {
 		t.Errorf("malformed spec returned %q, want an error document", got)
+	}
+}
+
+// Analytics ingest shares /v1/events with a released capability but belongs
+// to feature flags: hiding flags removes its operations and the schemas only
+// they use, and keeping flags keeps them.
+func TestFilterSpecHidesSharedPathOperations(t *testing.T) {
+	flagsHidden := func(path string) bool {
+		return strings.HasPrefix(path, "/v1/runtime/flags")
+	}
+	hidden := decodeSpec(t, FilterSpec(openapiYAML, flagsHidden, allVisible))
+	if item, ok := hidden.Paths["/v1/events"].(map[string]any); ok {
+		for _, method := range []string{"options", "post"} {
+			if _, ok := item[method]; ok {
+				t.Errorf("hidden flags still publish %s /v1/events", method)
+			}
+		}
+	}
+	if _, ok := hidden.Components["schemas"]["FlagEventsResponse"]; ok {
+		t.Error("hidden flags still publish FlagEventsResponse")
+	}
+	shown := decodeSpec(t, FilterSpec(openapiYAML, func(string) bool { return false }, allVisible))
+	item, _ := shown.Paths["/v1/events"].(map[string]any)
+	if _, ok := item["post"]; !ok {
+		t.Error("visible flags lost POST /v1/events")
 	}
 }
