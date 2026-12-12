@@ -77,6 +77,20 @@ func TestKeylessCIAgent(t *testing.T) {
 			t.Fatalf("scopes on a deploy exchange: %s", r)
 		}
 	})
+	// Amendment 2: activity filters by a GitHub Actions run ID. A real run
+	// token needs an Actions run, so this checks the filter's contract only.
+	s.check("activity_filters_by_run", func(t *testing.T) {
+		r := tg.apiCall(http.MethodGet, "/v1/agent-connections/"+agentID+"/activity?run=1", nil, adminKey)
+		var page struct {
+			Activity []json.RawMessage `json:"activity"`
+		}
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil || page.Activity == nil || len(page.Activity) != 0 {
+			t.Fatalf("activity of a run that never ran: %s", r)
+		}
+		if r := tg.apiCall(http.MethodGet, "/v1/agent-connections/"+agentID+"/activity?run=abc", nil, adminKey); r.status != http.StatusBadRequest {
+			t.Fatalf("a run that is not a run ID: %s", r)
+		}
+	})
 	s.check("revoked_connection_takes_no_trust", func(t *testing.T) {
 		tg.ok(t, time.Minute, "key", "delete", agentID)
 		if r := tg.apiCall(http.MethodPut, "/v1/agent-connections/"+agentID+"/github-actions", trust, adminKey); r.status != http.StatusNotFound {

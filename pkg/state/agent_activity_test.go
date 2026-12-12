@@ -34,7 +34,7 @@ func exerciseAgentActivity(t *testing.T, store contractTestStore) {
 	}
 	since := time.Now().Add(-time.Hour)
 
-	first, err := store.ListAgentActivity(ctx, keyID, since, state.AgentActivityCursor{}, 3)
+	first, err := store.ListAgentActivity(ctx, keyID, since, state.AgentActivityCursor{}, 3, 0)
 	if err != nil {
 		t.Fatalf("ListAgentActivity: %v", err)
 	}
@@ -42,7 +42,7 @@ func exerciseAgentActivity(t *testing.T, store contractTestStore) {
 		t.Fatalf("first page = %+v, want the DELETE with its approval first", first)
 	}
 	last := first[len(first)-1]
-	rest, err := store.ListAgentActivity(ctx, keyID, since, state.AgentActivityCursor{At: last.CreatedAt, ID: last.ID}, 3)
+	rest, err := store.ListAgentActivity(ctx, keyID, since, state.AgentActivityCursor{At: last.CreatedAt, ID: last.ID}, 3, 0)
 	if err != nil {
 		t.Fatalf("ListAgentActivity page 2: %v", err)
 	}
@@ -50,7 +50,7 @@ func exerciseAgentActivity(t *testing.T, store contractTestStore) {
 		t.Fatalf("second page = %+v, want the oldest row only", rest)
 	}
 
-	if rows, err := store.ListAgentActivity(ctx, keyID, time.Now().Add(time.Hour), state.AgentActivityCursor{}, 10); err != nil || len(rows) != 0 {
+	if rows, err := store.ListAgentActivity(ctx, keyID, time.Now().Add(time.Hour), state.AgentActivityCursor{}, 10, 0); err != nil || len(rows) != 0 {
 		t.Fatalf("rows after the cutoff = %+v, %v; want none", rows, err)
 	}
 
@@ -67,7 +67,7 @@ func exerciseAgentActivity(t *testing.T, store contractTestStore) {
 			break
 		}
 	}
-	if rows, err := store.ListAgentActivity(ctx, keyID, since, state.AgentActivityCursor{}, 10); err != nil || len(rows) != 0 {
+	if rows, err := store.ListAgentActivity(ctx, keyID, since, state.AgentActivityCursor{}, 10, 0); err != nil || len(rows) != 0 {
 		t.Fatalf("rows after the sweep = %+v, %v; want none", rows, err)
 	}
 }

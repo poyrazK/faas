@@ -3913,9 +3913,9 @@ order by p.account_id, p.install_id;
 -- Returns the full row (with created_at server-stamped).
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes)
+     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes, agent_run)
 values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, sqlc.narg(app_id)::uuid, sqlc.narg(github_push)::jsonb,
-        sqlc.narg(agent_key_id)::uuid, sqlc.narg(agent_scopes)::text[])
+        sqlc.narg(agent_key_id)::uuid, sqlc.narg(agent_scopes)::text[], sqlc.narg(agent_run)::jsonb)
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at;

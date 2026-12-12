@@ -38788,9 +38788,9 @@ func (q *Queries) InsertNotificationChannel(ctx context.Context, db DBTX, arg In
 const insertOIDCExchangedToken = `-- name: InsertOIDCExchangedToken :one
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes)
+     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes, agent_run)
 values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10::jsonb,
-        $11::uuid, $12::text[])
+        $11::uuid, $12::text[], $13::jsonb)
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at
@@ -38809,6 +38809,7 @@ type InsertOIDCExchangedTokenParams struct {
 	GithubPush  []byte
 	AgentKeyID  pgtype.UUID
 	AgentScopes []string
+	AgentRun    []byte
 }
 
 type InsertOIDCExchangedTokenRow struct {
@@ -38840,6 +38841,7 @@ func (q *Queries) InsertOIDCExchangedToken(ctx context.Context, db DBTX, arg Ins
 		arg.GithubPush,
 		arg.AgentKeyID,
 		arg.AgentScopes,
+		arg.AgentRun,
 	)
 	var i InsertOIDCExchangedTokenRow
 	err := row.Scan(

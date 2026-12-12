@@ -65,6 +65,11 @@ const (
 	// (ADR-20261201151132): `gregale postgres migrate` and the app task
 	// SQL built-in that runs a script with one migration credential.
 	PostgresSchemaRuns = "postgres_schema_runs"
+	// PostgresMigrationTunnels releases migration tunnels (ADR-20261201151132
+	// amendment 1): the app task built-in that relays PostgreSQL connections
+	// with one migration credential kept in the task VM, which `gregale
+	// data-api move` and `data-api import` use.
+	PostgresMigrationTunnels = "postgres_migration_tunnels"
 	// PostgresDatabaseTasks releases database tasks (ADR-20261204214006):
 	// SQL on a managed database that no app is bound to, run in a task VM
 	// that belongs to the database.
@@ -450,6 +455,15 @@ var catalog = []Spec{
 		Key:         PostgresSchemaRuns,
 		Label:       "Postgres schema runs",
 		Description: "Run a SQL script against a managed database with an app's migration credential, on demand, as a schema app task (gregale postgres migrate). Off, apid refuses the SQL built-in as an invalid app task request, as before.",
+		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         PostgresMigrationTunnels,
+		Label:       "Postgres migration tunnels",
+		Description: "Relay PostgreSQL connections to a managed database with an app's migration credential, kept in a schema app task VM (gregale data-api move and data-api import). Turn on only after every compute node runs a runtime release whose guest-init has the tunnel built-in. Off, apid refuses the tunnel built-in as an invalid app task request, as before.",
 		ADR:         "ADR-20261201151132",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},

@@ -777,6 +777,12 @@ func (s *PgStore) InsertOIDCExchangedToken(ctx context.Context, t *OIDCExchanged
 			return "", err
 		}
 	}
+	var agentRun []byte
+	if t.AgentRun != nil {
+		if agentRun, err = json.Marshal(t.AgentRun); err != nil {
+			return "", err
+		}
+	}
 	q := sqlc.New()
 	row, err := q.InsertOIDCExchangedToken(ctx, s.pool, sqlc.InsertOIDCExchangedTokenParams{
 		AccountID:   pgtypeFromUUID(accountUUID),
@@ -791,6 +797,7 @@ func (s *PgStore) InsertOIDCExchangedToken(ctx context.Context, t *OIDCExchanged
 		AppID:       oidcBearerAppID(t.AppID),
 		AgentKeyID:  oidcBearerAppID(t.AgentKeyID),
 		AgentScopes: t.AgentScopes,
+		AgentRun:    agentRun,
 	})
 	if err != nil {
 		return "", err

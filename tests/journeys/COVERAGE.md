@@ -26,9 +26,12 @@ branch to an agent key connection; skips on an API without the route),
 `malformed_branch_refused`, `exchange_mints_nothing_unverified` (an unsigned
 GitHub-issuer token gets a 401 and no `fp_run_` token),
 `run_scopes_need_agent_capability` (amendment 1: `scopes` on a deploy
-exchange is a 400) and `revoked_connection_takes_no_trust`. Not covered: a real run token, which
+exchange is a 400), `activity_filters_by_run` (amendment 2: `?run=` lists
+one run's requests, none for a run that never ran, and a non-numeric run is a
+400) and `revoked_connection_takes_no_trust`. Not covered: a real run token, which
 needs a GitHub Actions run (pull request refusal, branch pinning and the
-token acting as its key, narrowed to its run scopes, are unit-tested in `pkg/oidc`, `pkg/state` and
+token acting as its key, narrowed to its run scopes, with its run named in
+activity, are unit-tested in `pkg/oidc`, `pkg/state` and
 `pkg/auth/middleware`), and `mcp connect --ci`, which needs `gh`.
 
 Scenario tests (`gregale test`, beta behind `scenario_tests`, ADR-20261208170000) have
