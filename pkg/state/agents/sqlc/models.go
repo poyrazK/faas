@@ -382,6 +382,8 @@ type SandboxBrowserChallenge struct {
 	CreatedAt          pgtype.Timestamptz
 	ChannelsNotifiedAt pgtype.Timestamptz
 	ChannelsDelivered  bool
+	Kind               string
+	Reason             pgtype.Text
 }
 
 type SandboxBrowserChallengeChannel struct {
