@@ -21,7 +21,18 @@ from .errors import (
     TimeoutException,
     UnsupportedException,
 )
-from .filesystem import OUTSIDE_MAX_BYTES, WORKSPACE, EntryInfo, FileType, Filesystem, WriteEntry, WriteInfo
+from .filesystem import (
+    OUTSIDE_MAX_BYTES,
+    WORKSPACE,
+    EntryInfo,
+    FilesystemEvent,
+    FilesystemEventType,
+    FileType,
+    Filesystem,
+    WatchHandle,
+    WriteEntry,
+    WriteInfo,
+)
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -42,6 +53,9 @@ __all__ = [
     "EntryInfo",
     "FileType",
     "Filesystem",
+    "FilesystemEvent",
+    "FilesystemEventType",
+    "WatchHandle",
     "InvalidArgumentException",
     "NotEnoughSpaceException",
     "NotFoundException",

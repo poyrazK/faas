@@ -173,7 +173,7 @@ func (c *Client) Upload(ctx context.Context, r io.Reader) error {
 	}
 }
 
-// Wait reads until the result, handing each stream and data frame to
+// Wait reads until the result, handing each stream, data and event frame to
 // onFrame, and returns the result's JSON. An error frame is a *GuestError.
 func (c *Client) Wait(ctx context.Context, onFrame func(frameType uint32, body []byte) error) (json.RawMessage, error) {
 	for {
@@ -182,7 +182,7 @@ func (c *Client) Wait(ctx context.Context, onFrame func(frameType uint32, body [
 			return nil, err
 		}
 		switch frameType {
-		case FrameStdout, FrameStderr, FrameData:
+		case FrameStdout, FrameStderr, FrameData, FrameEvent:
 			if onFrame != nil {
 				if err := onFrame(frameType, body); err != nil {
 					return nil, err
