@@ -271,8 +271,16 @@ func (r *FrameworkReadyReceiver) handleGuestStream(instance string, conn net.Con
 	case parseFWReadyKindDisk:
 		r.dispatchDiskUsage(instance, msg.Disk)
 	case parseFWReadyKindResourceSlot:
+		now := time.Now()
+		if r.mgr != nil {
+			w := msg.ResourceSlot
+			// The end reading is at least as recent as the peak in this slot.
+			// Using the peak's age is conservative across quiet pauses.
+			r.mgr.ReportAppResources(instance, w.MemEndMB, w.MemLimitMB, w.CPUPeakMillicores,
+				w.Samples > 1, now.Add(-time.Duration(w.PeakAgeMS)*time.Millisecond))
+		}
 		if slots := r.resourceSlots.Load(); slots != nil {
-			slots.observe(instance, msg.ResourceSlot, time.Now())
+			slots.observe(instance, msg.ResourceSlot, now)
 		}
 	case parseFWReadyKindEventPublish:
 		r.dispatchEventPublish(instance, msg.EventPublish)
