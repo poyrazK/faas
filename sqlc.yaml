@@ -19,6 +19,19 @@ sql:
         emit_empty_slices: true
         omit_unused_structs: true
 
+  # ADR-20261204214006: database tasks (SQL on a database with no binding).
+  - engine: postgresql
+    queries: pkg/state/postgres_database_task_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: postgresdatabasetaskdb
+        out: pkg/state/postgresdatabasetaskdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        omit_unused_structs: true
+
   # Trusted read-only hosted Task credential qualification.
   - engine: "postgresql"
     queries: "pkg/tasktoolbinding/probedb/queries.sql"
