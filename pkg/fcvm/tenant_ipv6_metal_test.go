@@ -15,6 +15,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -52,7 +53,15 @@ func TestMetalTenantIPv6WebSession(t *testing.T) {
 		}
 	}
 	bridge6 := netip.PrefixFrom(netns.TenantIPv6Addr(netns.DefaultHostBridgeIP), netns.TenantIPv6Prefix.Bits()).String()
-	mustRun("ip", "-6", "addr", "replace", bridge6, "dev", netns.TenantBridge, "nodad")
+	const forwarding = "/proc/sys/net/ipv6/conf/all/forwarding"
+	if prior, err := os.ReadFile(forwarding); err == nil && strings.TrimSpace(string(prior)) != "1" {
+		mustRun("sysctl", "-qw", "net.ipv6.conf.all.forwarding=1")
+		t.Cleanup(func() { _ = os.WriteFile(forwarding, prior, 0o644) })
+	}
+	// vmmd's own start-up step, which ensureTenantIPv6Bridge relies on.
+	if err := m.PrepareTenantIPv6Bridge(ctx, netns.DefaultHostBridgeIP); err != nil {
+		t.Fatalf("prepare the bridge: %v", err)
+	}
 	t.Cleanup(func() { _ = exec.Command("ip", "-6", "addr", "del", bridge6, "dev", netns.TenantBridge).Run() })
 	mustRun("ip", "link", "add", ipv6MetalDummy, "type", "dummy")
 	t.Cleanup(func() { _ = exec.Command("ip", "link", "del", ipv6MetalDummy).Run() })
