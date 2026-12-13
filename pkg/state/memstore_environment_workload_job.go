@@ -54,7 +54,8 @@ func (m *MemStore) environmentGitOpsJobReleasedLocked(job Job) bool {
 }
 
 func (m *MemStore) syncEnvironmentGitOpsJobLocked(source EnvironmentGitSource, row EnvironmentWorkloadIntent, app gitOpsIntentApp,
-	workload api.EnvironmentWorkload, plan api.Plan, attributeSource bool) (EnvironmentWorkloadIntent, error) {
+	workload api.EnvironmentWorkload, snapshot gitOpsIntentSnapshot, attributeSource bool) (EnvironmentWorkloadIntent, error) {
+	plan := snapshot.Plan
 	// The caller passes the intent row after applying the reviewed plan. Its
 	// variables are the approved snapshot; comparing them to the pre-apply app
 	// observation would silently preserve stale Job environment values.
@@ -73,6 +74,7 @@ func (m *MemStore) syncEnvironmentGitOpsJobLocked(source EnvironmentGitSource, r
 		if !exists || job.AccountID != row.AccountID {
 			return row, ErrConflict
 		}
+		_ = m.syncEnvironmentGitOpsJobPrefixLocked(row.AccountID, job.ID, app.ID, nil, nil)
 		job.Status, job.Kind, job.CronSchedule = "deleted", "batch", ""
 		job.CronTimezone = "UTC"
 		job.SchedulePolicy, job.FailureRules = nil, nil
@@ -131,6 +133,10 @@ func (m *MemStore) syncEnvironmentGitOpsJobLocked(source EnvironmentGitSource, r
 		job.CronSchedule, job.CronTimezone = row.Schedule.Cron, row.Schedule.Timezone
 		job.SchedulePolicy = workpolicy.Clone(row.Schedule.SchedulePolicy)
 		job.FailureRules = workpolicy.Clone(row.Schedule.FailureRules)
+		if err := m.syncEnvironmentGitOpsJobPrefixLocked(row.AccountID, job.ID, app.ID, row.Schedule, snapshot.Resources); err != nil {
+			delete(m.jobs, job.ID) // the Postgres store rolls the insert back
+			return row, err
+		}
 		m.jobs[job.ID] = job
 		row.JobID = job.ID
 		return row, nil
@@ -165,6 +171,9 @@ func (m *MemStore) syncEnvironmentGitOpsJobLocked(source EnvironmentGitSource, r
 	job.SchedulePolicy = workpolicy.Clone(row.Schedule.SchedulePolicy)
 	job.FailureRules = workpolicy.Clone(row.Schedule.FailureRules)
 	job.UpdatedAt = time.Now().UTC()
+	if err := m.syncEnvironmentGitOpsJobPrefixLocked(row.AccountID, job.ID, app.ID, row.Schedule, snapshot.Resources); err != nil {
+		return row, err
+	}
 	m.jobs[job.ID] = job
 	return row, nil
 }
