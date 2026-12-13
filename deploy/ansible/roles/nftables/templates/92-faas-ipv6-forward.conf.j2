@@ -2,6 +2,8 @@
 # this node get IPv6 egress (manifest egress.tenant_ipv6), so the host
 # forwards IPv6 from br-tenants and masquerades fd64:fa00::/96 out the
 # uplink. accept_ra=2 keeps router advertisements on the uplink while
-# forwarding, for a node that learns its IPv6 route that way.
-net.ipv6.conf.all.forwarding = 1
+# forwarding, for a node that learns its IPv6 route that way. It comes
+# first: turning forwarding on purges RA-learned default routes on every
+# interface whose accept_ra is not already 2.
 net.ipv6.conf.{{ public_iface }}.accept_ra = 2
+net.ipv6.conf.all.forwarding = 1

@@ -453,6 +453,9 @@ type Instance struct {
 	// or confirmed by the resume hook (ADR-20261213134629 §8). Net.IPv6 is
 	// the namespace's side. Guarded by Manager.mu.
 	guestIPv6 bool
+	// ipv6Revoked: the VM lost IPv6 while running (revokeTenantIPv6); later
+	// resume hooks ask the guest to keep it off. Guarded by Manager.mu.
+	ipv6Revoked bool
 
 	runtimeAdmissionReceipt runtimeadmission.Receipt
 	// admissionHeldFrom is the incarnation that issued runtimeAdmissionReceipt
@@ -5587,11 +5590,6 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			nc.EgressAllowlist = append(nc.EgressAllowlist, prefix)
 		}
 	}
-	nc.IPv6 = m.tenantIPv6For(req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
-	// A restore asks the guest to match the namespace's IPv6 and learns
-	// whether it did (ADR-20261213134629 §8).
-	wakeNet := &resumeNetwork{ipv6: nc.IPv6}
-	ctx = withResumeNetwork(ctx, wakeNet)
 	// Private-network CIDRs are a separate, additive policy from the public
 	// egress allowlist. The scheduler only forwards them for a connector-ready
 	// attachment, but vmmd validates the wire again so a stale or malicious
@@ -5725,6 +5723,13 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if !qualificationOnly && !req.Quarantine {
 		nc.EgressAllowlist = m.mergeOperatorBundle(nc.EgressAllowlist)
 	}
+	// IPv6 is decided on the merged allowlist: an IPv4-only operator bundle
+	// closes the ip6 family as surely as an IPv4-only app list.
+	nc.IPv6 = m.tenantIPv6For(req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
+	// A restore asks the guest to match the namespace's IPv6 and learns
+	// whether it did (ADR-20261213134629 §8).
+	wakeNet := &resumeNetwork{ipv6: nc.IPv6}
+	ctx = withResumeNetwork(ctx, wakeNet)
 
 	// ADR-098 C11: capture the per-boundary timings (netns+TAP /
 	// restore / guest-ready) on a private struct that bringUp
@@ -6242,6 +6247,12 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		break
 	}
 	phases.mark("post_bring_up")
+	// A static egress pin that landed during bring-up revoked only the VMs
+	// already live; the pin is published before that scan, so this check
+	// sees any pin the scan missed (ADR-20261213134629 §1).
+	if nc.IPv6 && req.AppID != "" && m.appStaticEgressPinned(req.AppID) {
+		m.revokeTenantIPv6(ctx, inst)
+	}
 	m.markAdoptionDirty(req.Instance)
 	if !req.ExecutionOnly {
 		_ = m.renderHostSMTPAllowlistRules(ctx, true)

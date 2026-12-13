@@ -1363,6 +1363,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// Decided before adoption, which takes IPv6 from survivors when it is off.
 	if cfg.ComputeNode.TenantIPv6 {
 		uplink, err := fcvm.TenantIPv6Uplink()
+		if err == nil && uplink != hostPolicy.PublicIface {
+			// The host masquerades the tenant prefix and forwards br-tenants
+			// only out the public interface; IPv6 routed elsewhere is dropped.
+			err = fmt.Errorf("IPv6 default route is on %s, not the public interface %s", uplink, hostPolicy.PublicIface)
+		}
 		if err == nil {
 			err = mgr.PrepareTenantIPv6Bridge(ctx, parsedBridge.Masked().Addr().Next())
 		}

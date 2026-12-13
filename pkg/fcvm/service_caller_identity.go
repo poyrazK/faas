@@ -38,12 +38,14 @@ func (m *Manager) ResolveServiceCaller(address netip.Addr) (ServiceCallerIdentit
 		identity.InstanceID = id
 		identity.NetworkGeneration = inst.resolvedEgressGeneration
 		identity.JobTask = inst.IsJob && !inst.Paused && !inst.ExecutionOnly && !inst.QualificationOnly
+		// Sandbox sessions wake as execution guests; their resolver answers
+		// need the IPv6 flag as much as an app's (ADR-20261213134629 §5).
+		identity.IPv6 = inst.Net.IPv6 && inst.guestIPv6
 		if inst.Paused || inst.ExecutionOnly || inst.QualificationOnly || inst.Lease.IsBuilder || inst.IsJob {
 			continue
 		}
 		identity.AccountID, identity.AppID, identity.DeploymentID = inst.AccountID, inst.AppID, inst.DeploymentID
 		identity.AppTask = inst.AppTaskOnly
-		identity.IPv6 = inst.Net.IPv6 && inst.guestIPv6
 	}
 	return identity, matched
 }

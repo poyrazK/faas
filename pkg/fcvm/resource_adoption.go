@@ -271,6 +271,9 @@ type resourceAdoptionNetwork struct {
 	// GuestIPv6: the guest confirmed its IPv6 link (cold boot with it, or
 	// the resume hook's answer), so the resolver gives it AAAA records.
 	GuestIPv6 bool `json:"guest_ipv6,omitempty"`
+	// IPv6Revoked: the VM lost IPv6 while running; its namespace has no
+	// IPv6 default route and resume hooks keep the guest's IPv6 off.
+	IPv6Revoked bool `json:"ipv6_revoked,omitempty"`
 	// Private is the guest's attachment to a Gregale private network, when
 	// it has one. The side-link names follow from the slot.
 	Private *resourceAdoptionPrivateNetwork `json:"private,omitempty"`
@@ -598,6 +601,7 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			EgressCircuits:             inst.Net.EgressCircuitEnabled,
 			IPv6:                       inst.Net.IPv6,
 			GuestIPv6:                  inst.guestIPv6,
+			IPv6Revoked:                inst.ipv6Revoked,
 		},
 		Lifecycle: resourceAdoptionLifecycle{State: adoptionStateReady},
 	}

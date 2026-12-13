@@ -43,7 +43,8 @@ func (m *Manager) tenantIPv6Default() bool {
 // from the node rather than through the agent egress gateway. Builders,
 // executions, quarantined and rehearsal VMs stay IPv4.
 func (m *Manager) tenantIPv6For(req WakeRequest) bool {
-	if !m.tenantIPv6Default() || req.Quarantine || req.RehearsalRunID != "" || req.ExportDir != "" {
+	if !m.tenantIPv6Default() || req.Quarantine || req.RehearsalRunID != "" || req.ExportDir != "" || req.environmentBranch != nil {
+		// A contained environment branch's inet chain drops IPv6 too.
 		return false
 	}
 	switch req.sandboxNetwork {
@@ -56,10 +57,15 @@ func (m *Manager) tenantIPv6For(req WakeRequest) bool {
 	if req.AppID == "" {
 		return true
 	}
+	return !m.appStaticEgressPinned(req.AppID)
+}
+
+// appStaticEgressPinned is whether an app's egress must leave from a static
+// address (or is blocked waiting for one), which is IPv4 only.
+func (m *Manager) appStaticEgressPinned(appID string) bool {
 	m.perAppStaticIPMu.RLock()
-	pinned := m.perAppStaticIP[req.AppID] != nil || m.perAppStaticBlocked[req.AppID]
-	m.perAppStaticIPMu.RUnlock()
-	return !pinned
+	defer m.perAppStaticIPMu.RUnlock()
+	return m.perAppStaticIP[appID] != nil || m.perAppStaticBlocked[appID]
 }
 
 var globalUnicastV6 = netip.MustParsePrefix("2000::/3")
@@ -158,7 +164,7 @@ func resumeNetworkIPv6(ctx context.Context) *bool {
 // guest now holds its IPv6 link.
 func (m *Manager) resumeHookWithNetwork(ctx context.Context, inst *Instance, run func(context.Context) error) error {
 	m.mu.Lock()
-	rn := &resumeNetwork{ipv6: inst.Net.IPv6}
+	rn := &resumeNetwork{ipv6: inst.Net.IPv6 && !inst.ipv6Revoked}
 	m.mu.Unlock()
 	if err := run(withResumeNetwork(ctx, rn)); err != nil {
 		return err
@@ -168,9 +174,11 @@ func (m *Manager) resumeHookWithNetwork(ctx context.Context, inst *Instance, run
 }
 
 // setGuestIPv6 records whether inst's guest can use IPv6, which
-// ResolveServiceCaller reports to the resolver.
+// ResolveServiceCaller reports to the resolver. A revoked VM stays off,
+// even when a hook that started before the revoke answers after it.
 func (m *Manager) setGuestIPv6(inst *Instance, on bool) {
 	m.mu.Lock()
+	on = on && !inst.ipv6Revoked
 	changed := inst.guestIPv6 != on
 	inst.guestIPv6 = on
 	id := inst.Lease.Instance
@@ -185,10 +193,16 @@ func (m *Manager) setGuestIPv6(inst *Instance, on bool) {
 // so a literal IPv6 address fails at once rather than leaving from the
 // node's shared address. The namespace keeps its other IPv6 state.
 func (m *Manager) revokeTenantIPv6(ctx context.Context, inst *Instance) {
-	m.setGuestIPv6(inst, false)
 	m.mu.Lock()
+	revokedNow := !inst.ipv6Revoked
+	inst.ipv6Revoked = true
 	ns, has := inst.Net.Netns, inst.Net.IPv6
+	id := inst.Lease.Instance
+	if revokedNow && m.live[id] == inst {
+		m.markAdoptionDirty(id)
+	}
 	m.mu.Unlock()
+	m.setGuestIPv6(inst, false)
 	if !has || ns == "" {
 		return
 	}
