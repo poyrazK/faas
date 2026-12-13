@@ -293,6 +293,7 @@ RULES = [
     (r"delayed", "Delayed tasks"),
     (r"workflow|recovery-polic|recovery-review", "Workflows:"),
     (r"cron", "Crons, fire-now"),
+    (r"prefixmatch", "Jobs, including"),  # jobs over a bucket prefix (ADR-20261211103408)
     (r"job", "Jobs, including"),
     # --- edge and networking
     (r"route-source-impact|routeimpact|source-impact", "Route source impact"),
