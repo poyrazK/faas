@@ -1111,6 +1111,7 @@ from .consumer_signup_settings_response import ConsumerSignupSettingsResponse
 from .consumer_signup_settings_response_provider import ConsumerSignupSettingsResponseProvider
 from .consumer_upgrade_response import ConsumerUpgradeResponse
 from .consumer_upgrade_result import ConsumerUpgradeResult
+from .container_options import ContainerOptions
 from .control_application_standard_operation_request import ControlApplicationStandardOperationRequest
 from .control_data_pipeline_request import ControlDataPipelineRequest
 from .control_data_pipeline_request_action import ControlDataPipelineRequestAction
@@ -1334,6 +1335,8 @@ from .create_platform_tenant_webhook_request import CreatePlatformTenantWebhookR
 from .create_platform_tenant_webhook_request_delivery_format import CreatePlatformTenantWebhookRequestDeliveryFormat
 from .create_platform_tenant_webhook_request_event_filter_item import CreatePlatformTenantWebhookRequestEventFilterItem
 from .create_platform_tenant_webhook_request_retry_policy import CreatePlatformTenantWebhookRequestRetryPolicy
+from .create_postgres_database_task_request import CreatePostgresDatabaseTaskRequest
+from .create_postgres_database_task_request_mode import CreatePostgresDatabaseTaskRequestMode
 from .create_preview_request import CreatePreviewRequest
 from .create_private_network_peering_request import CreatePrivateNetworkPeeringRequest
 from .create_private_network_request import CreatePrivateNetworkRequest
@@ -5812,6 +5815,9 @@ from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
+from .postgres_database_task import PostgresDatabaseTask
+from .postgres_database_task_mode import PostgresDatabaseTaskMode
+from .postgres_database_task_status import PostgresDatabaseTaskStatus
 from .postgres_migration_lock_probe import PostgresMigrationLockProbe
 from .postgres_migration_lock_probe_outcome import PostgresMigrationLockProbeOutcome
 from .postgres_migration_lock_risk import PostgresMigrationLockRisk
@@ -8331,6 +8337,7 @@ from .synthetic_check_response_method import SyntheticCheckResponseMethod
 from .synthetic_check_results import SyntheticCheckResults
 from .synthetic_check_run import SyntheticCheckRun
 from .synthetic_check_run_error_class import SyntheticCheckRunErrorClass
+from .sysctl import Sysctl
 from .task_release_review import TaskReleaseReview
 from .task_release_review_status import TaskReleaseReviewStatus
 from .task_release_review_tool_scopes import TaskReleaseReviewToolScopes
@@ -8414,6 +8421,7 @@ from .test_notification_channel_response import TestNotificationChannelResponse
 from .throttle_preview_row import ThrottlePreviewRow
 from .throttle_suggestion_row import ThrottleSuggestionRow
 from .throttle_suggestions_response import ThrottleSuggestionsResponse
+from .tmpfs_mount import TmpfsMount
 from .tool_grant_access import ToolGrantAccess
 from .tool_grant_credential import ToolGrantCredential
 from .tool_grant_credential_scope import ToolGrantCredentialScope
@@ -10044,6 +10052,7 @@ __all__ = (
     "ConsumerSignupSettingsResponseProvider",
     "ConsumerUpgradeResponse",
     "ConsumerUpgradeResult",
+    "ContainerOptions",
     "ControlApplicationStandardOperationRequest",
     "ControlDataPipelineRequest",
     "ControlDataPipelineRequestAction",
@@ -10256,6 +10265,8 @@ __all__ = (
     "CreatePlatformTenantWebhookRequestDeliveryFormat",
     "CreatePlatformTenantWebhookRequestEventFilterItem",
     "CreatePlatformTenantWebhookRequestRetryPolicy",
+    "CreatePostgresDatabaseTaskRequest",
+    "CreatePostgresDatabaseTaskRequestMode",
     "CreatePreviewRequest",
     "CreatePrivateNetworkPeeringRequest",
     "CreatePrivateNetworkRequest",
@@ -14472,6 +14483,9 @@ __all__ = (
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
+    "PostgresDatabaseTask",
+    "PostgresDatabaseTaskMode",
+    "PostgresDatabaseTaskStatus",
     "PostgresMigrationLockProbe",
     "PostgresMigrationLockProbeOutcome",
     "PostgresMigrationLockRisk",
@@ -16872,6 +16886,7 @@ __all__ = (
     "SyntheticCheckResults",
     "SyntheticCheckRun",
     "SyntheticCheckRunErrorClass",
+    "Sysctl",
     "TaskReleaseReview",
     "TaskReleaseReviewStatus",
     "TaskReleaseReviewToolScopes",
@@ -16955,6 +16970,7 @@ __all__ = (
     "ThrottlePreviewRow",
     "ThrottleSuggestionRow",
     "ThrottleSuggestionsResponse",
+    "TmpfsMount",
     "ToolGrantAccess",
     "ToolGrantCredential",
     "ToolGrantCredentialScope",
