@@ -64,7 +64,7 @@ func (d *Detector) DetectAtRoot(path, sourceRoot string) (Framework, error) {
 	}
 	if fw == markers.FrameworkUnknown {
 		if isArchiveRoot(sourceRoot) {
-			return fw, fmt.Errorf("detect: %w at tarball root", errNoAppMarkers)
+			return fw, fmt.Errorf("detect: %w at the root of the source", errNoAppMarkers)
 		}
 		return fw, fmt.Errorf("detect: %w below source root %q", errNoAppMarkers, sourceRoot)
 	}

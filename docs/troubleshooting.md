@@ -34,13 +34,22 @@ gregale deploy check        # checks the source or image for known problems
 Code: `build_undetected`.
 
 Detection looks for `package.json`, `requirements.txt` or `pyproject.toml`,
-`go.mod`, or a `Dockerfile` at the source root: the repository root for a
-GitHub deploy, unless the app's source root names a folder. When none is
-there, the deploy fails before any build step runs.
+`go.mod`, or a `Dockerfile` at the source root: the root of the deployed
+source (the repository root for a GitHub deploy), unless the app's source
+root names a folder. When none is there, the deploy fails before any build
+step runs.
 
-If the app is in a subfolder, deploy that folder with
-`gregale deploy --path DIR`, or set a project app's source root with
-`gregale github setup <slug> --root-dir DIR`.
+If the app is in a subfolder, deploy the repository as a project. Gregale
+finds each app's folder and builds from it on every push:
+
+```sh
+gregale deploy --project                                # in a checkout
+gregale deploy --repo OWNER/NAME --ref BRANCH --project  # a connected repository
+```
+
+See [Deploy a Docker Compose project or monorepo](compose-deploy.md). To
+upload only that folder once, run `gregale deploy --path DIR`. A project's root
+app takes its folder from `gregale github setup <slug> --root-dir DIR`.
 
 Run `gregale scan --explain` to see why nothing matched. Then add a
 `Dockerfile`, or set the start command in `gregale.yaml`:
