@@ -786,6 +786,11 @@ type SandboxStorageHour struct {
 	BrowserRecordingBytes int64
 }
 
+type SandboxStorageSweep struct {
+	Hour    pgtype.Timestamptz
+	SweptAt pgtype.Timestamptz
+}
+
 type SandboxTemplate struct {
 	ID            pgtype.UUID
 	AccountID     pgtype.UUID

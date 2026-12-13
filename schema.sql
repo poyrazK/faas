@@ -73507,6 +73507,17 @@ CREATE TABLE public.sandbox_storage_hours (
 
 
 --
+-- Name: sandbox_storage_sweeps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_storage_sweeps (
+    hour timestamp with time zone NOT NULL,
+    swept_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_storage_sweeps_hour_check CHECK ((hour = (date_trunc('hour'::text, (hour AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)))
+);
+
+
+--
 -- Name: sandbox_templates; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -92980,6 +92991,14 @@ ALTER TABLE public.sandbox_sessions
 
 ALTER TABLE ONLY public.sandbox_storage_hours
     ADD CONSTRAINT sandbox_storage_hours_pkey PRIMARY KEY (account_id, hour);
+
+
+--
+-- Name: sandbox_storage_sweeps sandbox_storage_sweeps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_sweeps
+    ADD CONSTRAINT sandbox_storage_sweeps_pkey PRIMARY KEY (hour);
 
 
 --

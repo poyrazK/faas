@@ -1220,7 +1220,9 @@ DELETE FROM sandbox_volumes v USING sandbox_sessions sb
 
 -- name: RecordSandboxStorageHour :execrows
 -- ADR-20261122132055 §8: each account's paused sessions and the bytes they
--- keep stored this UTC hour; the first sweep of the hour wins. A capture
+-- keep stored in the given UTC hour. §8 amendment 1: every sweep of the
+-- hour records, and a row keeps each column's peak, so a session paused
+-- after the hour's first sweep counts. A capture
 -- counts its memory and vmstate bytes, a volume the data chunks of its
 -- newest backup (4194304 is volbackup.ChunkBytes). ADR-20261128180713 §2:
 -- an account's saved browser profiles count too, with or without paused
@@ -1277,7 +1279,7 @@ WITH dedup AS (
 )
 INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
   browser_recording_bytes)
-SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+SELECT m.account_id, sqlc.arg(hour)::timestamptz,
   coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
   coalesce(dd.volume_bytes, coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0)), coalesce(pr.bytes, 0),
   coalesce(rc.bytes, 0)
@@ -1288,13 +1290,34 @@ SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE '
   LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
   LEFT JOIN named nv ON nv.account_id=m.account_id
   LEFT JOIN dedup dd ON dd.account_id=m.account_id
-ON CONFLICT (account_id, hour) DO NOTHING;
+ON CONFLICT (account_id, hour) DO UPDATE SET
+  paused_sessions = GREATEST(sandbox_storage_hours.paused_sessions, excluded.paused_sessions),
+  capture_bytes = GREATEST(sandbox_storage_hours.capture_bytes, excluded.capture_bytes),
+  volume_bytes = GREATEST(sandbox_storage_hours.volume_bytes, excluded.volume_bytes),
+  browser_profile_bytes = GREATEST(sandbox_storage_hours.browser_profile_bytes, excluded.browser_profile_bytes),
+  browser_recording_bytes = GREATEST(sandbox_storage_hours.browser_recording_bytes, excluded.browser_recording_bytes)
+WHERE excluded.paused_sessions > sandbox_storage_hours.paused_sessions
+   OR excluded.capture_bytes > sandbox_storage_hours.capture_bytes
+   OR excluded.volume_bytes > sandbox_storage_hours.volume_bytes
+   OR excluded.browser_profile_bytes > sandbox_storage_hours.browser_profile_bytes
+   OR excluded.browser_recording_bytes > sandbox_storage_hours.browser_recording_bytes;
+
+-- name: LastSandboxStorageSweep :one
+-- ADR-20261122132055 §8 amendment 1: the newest UTC hour a storage sweep
+-- recorded; NULL before the first.
+SELECT max(hour)::timestamptz AS hour FROM sandbox_storage_sweeps;
+
+-- name: RecordSandboxStorageSweep :exec
+-- The UTC hour a storage sweep metered, once every account's row for it is
+-- written.
+INSERT INTO sandbox_storage_sweeps (hour) VALUES (sqlc.arg(hour)::timestamptz)
+ON CONFLICT (hour) DO NOTHING;
 
 -- name: MeteredSandboxVolumeManifests :many
 -- The volume manifests RecordSandboxStorageHour meters: paused sessions'
 -- newest backups, live checkpoints' backups and named volumes' stored
--- versions. owner_id is the manifest's volume in its key. Accounts this
--- UTC hour already metered are left out: their row stands.
+-- versions. owner_id is the manifest's volume in its key. Every sweep reads
+-- them all: a row keeps the hour's peak (§8 amendment 1).
 SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
 SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
   FROM sandbox_sessions sb
@@ -1311,9 +1334,7 @@ UNION ALL
 SELECT x.account_id, x.volume_id::text, x.id::text, x.data_chunks
   FROM sandbox_named_volume_versions x
  WHERE x.state='stored'
-) m
- WHERE NOT EXISTS (SELECT 1 FROM sandbox_storage_hours h WHERE h.account_id=m.account_id
-                    AND h.hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC');
+) m;
 
 -- name: ListSandboxStorageHours :many
 -- An account's metered hours from from_hour (inclusive) to to_hour
