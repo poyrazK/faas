@@ -102,7 +102,9 @@ type SandboxStore interface {
 	MarkSandboxCheckpointsReady(ctx context.Context) (int, error)
 	SweepSandboxCheckpoints(ctx context.Context, captureWait, uploadWait time.Duration) (ready, failed, consumed int, err error)
 	// Storage metering (ADR-20261122132055 §8).
-	RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes map[string]int64) (int, error)
+	RecordSandboxStorageHour(ctx context.Context, hour time.Time, dedupVolumeBytes map[string]int64) (int, error)
+	LastSandboxStorageSweep(ctx context.Context) (hour time.Time, ok bool, err error)
+	RecordSandboxStorageSweep(ctx context.Context, hour time.Time) error
 	MeteredSandboxVolumeManifests(ctx context.Context) ([]agentstore.SandboxVolumeManifestRef, error)
 }
 

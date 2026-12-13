@@ -491,6 +491,10 @@ CREATE TABLE sandbox_storage_hours (
  browser_recording_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_recording_bytes >= 0),
  PRIMARY KEY (account_id, hour)
 );
+CREATE TABLE sandbox_storage_sweeps (
+ hour timestamptz PRIMARY KEY,
+ swept_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE agent_sandbox_task_calls (
  sandbox_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
