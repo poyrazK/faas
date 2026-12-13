@@ -110,8 +110,8 @@ deleted with the key.
 `POST /v1/sandboxes` already honours `Idempotency-Key` (24 h replay), and the
 Go client sends one per call. The gap is an agent that repeats the whole call
 after a timeout: that is a new key, and so a second sandbox. The MCP tool
-`gregale_sandbox_open` takes an `idempotency_key` argument and sends it as
-the header; `gregale sandbox create` takes `--idempotency-key`.
+`gregale_create_sandbox` takes an `idempotency_key` argument and sends it as
+the header; `gregale sandbox session create` takes `--idempotency-key`.
 
 ## Release safety
 

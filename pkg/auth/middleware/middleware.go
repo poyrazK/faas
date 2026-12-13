@@ -262,6 +262,10 @@ type Middleware struct {
 	// (ADR-20261112080601): it is called before the handler, and the
 	// capture finished after it answered. apid sets it; a gateway does not.
 	UndoCapture func(r *http.Request, acct state.Account, key state.APIKey) AgentUndoPending
+	// AgentGuard, when set, limits an agent connection's writes and pauses
+	// one that keeps failing (ADR-20261213183141 §3–§4). apid sets it; a
+	// gateway does not.
+	AgentGuard AgentWriteGuard
 
 	// CookieDomain is the cookie attribute on the session-cookie
 	// issued/cleared by RequireSession. Empty = omit Domain
@@ -2278,6 +2282,11 @@ func (m *Middleware) serveAPIKey(w http.ResponseWriter, r *http.Request, acct st
 			}
 		}
 	}
+	// ADR-20261213183141: a paused connection, or one past its write
+	// rate, writes nothing, before it can open an approval.
+	if m.refuseAgentWrite(w, r, acct, key) {
+		return
+	}
 	// ADR-20261104140058: an agent's risky request waits for a
 	// person's approval.
 	if m.requireAgentApproval(w, r, acct, key) {
@@ -2316,6 +2325,7 @@ func (m *Middleware) serveAPIKey(w http.ResponseWriter, r *http.Request, acct st
 			m.recordAgentActivity(r, acct, key, aw.status, activity)
 		}
 		next(aw, r, acct)
+		m.recordAgentWrite(r, acct, key, aw.status)
 		m.releaseAgentBudget(key.ID, activity) //nolint:contextcheck // the release outlives the request, like the activity row
 		if !recorded {
 			m.finishAgentUndo(r, undo, aw, activity.id)

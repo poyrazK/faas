@@ -120,6 +120,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable)")
 	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable)")
+	idempotencyKey := fs.String("idempotency-key", "", "reuse this key when retrying; a repeat returns the first call's sessions (24 h)")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -196,19 +197,29 @@ func cmdSandboxSessionCreate(args []string) int {
 	if req.Preset == "" && req.Template == "" && req.Checkpoint == "" {
 		req.Preset = "codex"
 	}
+	if *idempotencyKey != "" && !api.ValidSandboxJobKey(*idempotencyKey) {
+		printCommandValidation(os.Stderr, "--idempotency-key must be printable ASCII without spaces, at most %d bytes\n", api.OperationIdempotencyKeyMaxBytes)
+		return 1
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	// ADR-20261213183141 §6: the same key on a retry returns the first
+	// call's sessions instead of starting more.
+	ctx := context.Background()
+	if *idempotencyKey != "" {
+		ctx = api.ContextWithIdempotencyKey(ctx, *idempotencyKey)
+	}
 	var created []api.Sandbox
 	if *count == 1 {
-		sb, err := client.CreateSandbox(context.Background(), req)
+		sb, err := client.CreateSandbox(ctx, req)
 		if err != nil {
 			return printErr("Could not create the sandbox session", err)
 		}
 		created = []api.Sandbox{sb}
 	} else {
-		out, err := client.CreateSandboxes(context.Background(), api.CreateSandboxesRequest{CreateSandboxRequest: req, Count: *count})
+		out, err := client.CreateSandboxes(ctx, api.CreateSandboxesRequest{CreateSandboxRequest: req, Count: *count})
 		if err != nil {
 			return printErr("Could not create the sandbox sessions", err)
 		}

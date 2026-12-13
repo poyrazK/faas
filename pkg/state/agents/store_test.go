@@ -160,7 +160,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261210083758: extract kind and sandbox_extractions.
 		"20261211163609100_sandbox_browser_extract.sql", "20261211163609200_sandbox_browser_extract_validate.sql",
 		// Kind CHECK v12: both kinds the two v11 migrations added.
-		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql"} {
+		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
+		// ADR-20261213183141: the run token creating a session.
+		"20261213183141100_agent_runaway_guardrails.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
