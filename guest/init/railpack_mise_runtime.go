@@ -22,16 +22,28 @@ const (
 	railpackMiseState  = "/root/.local/state/mise"
 )
 
-// railpackMiseShimCommand points every shim at the tool binary it stands for,
-// so the image runs its tools without mise. A shim mise cannot resolve to a
-// binary keeps working through a copy of mise beside the shims; that copy
-// costs the image the binary only when such a tool is present.
+// railpackMiseShimCommand points every shim at the tool it stands for, so the
+// image runs its tools without mise. A tool that is a binary or already a link
+// gets a link. A tool that is a script gets a two-line exec wrapper instead:
+// mise's own wrappers (node's bin/npm) resolve their path with readlink when
+// reached through a link, and the runtime base has no readlink. A shim mise
+// cannot resolve keeps working through a copy of mise beside the shims; that
+// copy costs the image the binary only when such a tool is present.
 func railpackMiseShimCommand(shims string) string {
 	q := shellQuote(shims)
 	return "sh -c " + shellQuote(`set -e
+elf=$(printf '\177ELF')
 for d in $(mise bin-paths); do
   for f in "$d"/*; do
-    if [ -f "$f" ] && [ -x "$f" ]; then ln -sfn "$f" `+q+`/"${f##*/}"; fi
+    [ -f "$f" ] && [ -x "$f" ] || continue
+    s=`+q+`/"${f##*/}"
+    if [ -L "$f" ] || [ "$(head -c 4 "$f")" = "$elf" ]; then
+      ln -sfn "$f" "$s"
+    else
+      rm -f "$s"
+      printf '#!/bin/sh\nexec %s "$@"\n' "'$(printf %s "$f" | sed "s/'/'\\\\''/g")'" > "$s"
+      chmod 0755 "$s"
+    fi
   done
 done
 for s in `+q+`/*; do

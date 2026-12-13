@@ -163,11 +163,17 @@ func TestRailpackMiseShimCommand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeExec(filepath.Join(bin, "node"), "echo node")
+	// node: a link, as node's corepack and npx are; npm: a script, as mise's
+	// npm wrapper is.
+	writeExec(filepath.Join(root, "real-node"), "echo node")
+	if err := os.Symlink(filepath.Join(root, "real-node"), filepath.Join(bin, "node")); err != nil {
+		t.Fatal(err)
+	}
+	writeExec(filepath.Join(bin, "npm"), "echo npm")
 	// A stand-in mise: `mise bin-paths` lists the one install.
 	mise := filepath.Join(fakeBin, "mise")
 	writeExec(mise, "echo "+bin)
-	for _, name := range []string{"node", "orphan"} {
+	for _, name := range []string{"node", "npm", "orphan"} {
 		if err := os.Symlink(mise, filepath.Join(shims, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -179,8 +185,15 @@ func TestRailpackMiseShimCommand(t *testing.T) {
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if got, _ := filepath.EvalSymlinks(filepath.Join(shims, "node")); got != filepath.Join(bin, "node") {
+	if got, _ := os.Readlink(filepath.Join(shims, "node")); got != filepath.Join(bin, "node") {
 		t.Fatalf("node shim -> %s", got)
+	}
+	npm := filepath.Join(shims, "npm")
+	if info, err := os.Lstat(npm); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("npm shim is not a wrapper: %v %v", info, err)
+	}
+	if out, err := exec.Command(npm).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "npm" {
+		t.Fatalf("npm wrapper: %q %v", out, err)
 	}
 	if got, _ := os.Readlink(filepath.Join(shims, "orphan")); got != filepath.Join(shims, ".mise") {
 		t.Fatalf("orphan shim -> %s", got)
