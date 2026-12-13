@@ -285,6 +285,22 @@ var catalog = map[string]Render{
 		Why:   "the build VM ran your app's install and build steps and one of them exited non-zero; the failing command and its output are in the build log",
 		Fix:   "• read the build log: `gregale logs <slug> --deployment <id>` (`gregale deploy` prints the failing lines)\n• reproduce the step locally, fix it, and deploy again",
 	},
+	// No app at the source root: detection found nothing to build, so no
+	// install or build step ran. observed is the configured source root;
+	// nil (the repository root) keeps the static copy.
+	api.CodeBuildUndetected: {
+		Title: "No app found",
+		Hint:  "Gregale found no app to build in the source root, so no build step ran",
+		Why:   "Gregale picks how to build from a " + appMarkerFiles + " at the root of your source (for a GitHub deploy, the repository root) and found none there; an app in a subfolder is found only when the source root points at that folder",
+		Fix:   "• if the app is in a subfolder, deploy that folder: `gregale deploy --path <DIR>`, or for a project app deployed from GitHub, `gregale github setup <slug> --root-dir <DIR>`\n• or add a Dockerfile at the repository root\n• then deploy again",
+		Observed: func(observed any) (why, fix string) {
+			root, _ := observed.(string)
+			if root == "" {
+				return "", ""
+			}
+			return buildUndetectedRootCopy(shortPartName(root))
+		},
+	},
 	api.CodeBuildInfrastructure: {
 		Title: "Build could not run",
 		Hint:  "a platform problem stopped the build; your code did not cause it",
@@ -538,6 +554,17 @@ func appLayerWhy(b api.AppLayerBreakdown) string {
 	}
 	return base + fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
 		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+}
+
+// appMarkerFiles are the files framework detection selects a build from
+// (pkg/markers; builderd's detect error lists the same).
+const appMarkerFiles = "package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod or Dockerfile"
+
+// buildUndetectedRootCopy is build_undetected's why and fix for an app whose
+// configured source root holds no app.
+func buildUndetectedRootCopy(root string) (why, fix string) {
+	return fmt.Sprintf("Gregale picks how to build from a %s in the app's source root, `%s`, and found none there; the source root may name the wrong folder", appMarkerFiles, root),
+		fmt.Sprintf("• point the source root at the folder that holds the app: `gregale github setup <slug> --root-dir <DIR>` for a project app deployed from GitHub, or `gregale deploy --path <DIR>` from the CLI\n• or add a Dockerfile in `%s`\n• then deploy again", root)
 }
 
 // shortPartName keeps a part's name valid UTF-8 and at most 60 bytes, with

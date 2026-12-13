@@ -45,6 +45,14 @@ func (d *Detector) Detect(path string) (Framework, error) {
 	return d.DetectAtRoot(path, "")
 }
 
+// errNoAppMarkers is detection finding no app at the source root: none of
+// the files that select a framework is there. builderd reports it as
+// build_undetected, not build_failed, because no build step ran.
+var errNoAppMarkers = errors.New("no package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod, or Dockerfile found")
+
+// isArchiveRoot reports whether sourceRoot names the archive's own root.
+func isArchiveRoot(sourceRoot string) bool { return sourceRoot == "" || sourceRoot == "." }
+
 // DetectAtRoot reads framework markers below sourceRoot while preserving the
 // legacy archive-root behavior for an empty root. The selected root is
 // validated by pkg/markers so malformed deployment metadata fails before a VM
@@ -55,10 +63,10 @@ func (d *Detector) DetectAtRoot(path, sourceRoot string) (Framework, error) {
 		return fw, err
 	}
 	if fw == markers.FrameworkUnknown {
-		if sourceRoot == "" || sourceRoot == "." {
-			return fw, errors.New("detect: no package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod, or Dockerfile found at tarball root")
+		if isArchiveRoot(sourceRoot) {
+			return fw, fmt.Errorf("detect: %w at tarball root", errNoAppMarkers)
 		}
-		return fw, fmt.Errorf("detect: no package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod, or Dockerfile found below source root %q", sourceRoot)
+		return fw, fmt.Errorf("detect: %w below source root %q", errNoAppMarkers, sourceRoot)
 	}
 	return fw, nil
 }

@@ -34,8 +34,16 @@ gregale deploy check        # checks the source or image for known problems
 Code: `build_undetected`.
 
 Detection looks for `package.json`, `requirements.txt` or `pyproject.toml`,
-`go.mod`, or a `Dockerfile`. Run `gregale scan --explain` to see why nothing
-matched. Then add a `Dockerfile`, or set the start command in `gregale.yaml`:
+`go.mod`, or a `Dockerfile` at the source root: the repository root for a
+GitHub deploy, unless the app's source root names a folder. When none is
+there, the deploy fails before any build step runs.
+
+If the app is in a subfolder, deploy that folder with
+`gregale deploy --path DIR`, or set a project app's source root with
+`gregale github setup <slug> --root-dir DIR`.
+
+Run `gregale scan --explain` to see why nothing matched. Then add a
+`Dockerfile`, or set the start command in `gregale.yaml`:
 
 ```yaml
 hosting:
