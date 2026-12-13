@@ -215,6 +215,7 @@ var adoptionInstanceInventory = map[string]string{
 	"webRefusedLogged":         "reset",
 	"sandboxGrantNames":        "reset",   // names behind granted addresses (ADR-20261210094342 §4); sandboxGrantNamesUnknown revokes the unnamed ones at the next policy change
 	"sandboxGrantNamesUnknown": "rebuilt", // set for every adopted session
+	"sandboxRulePairs":         "reset",   // resolved port pairs (ADR-20261211105334 §3); the first policy change flushes the unnamed ones
 	"sandboxNetworkBroken":     "refused", // a session whose live update failed part way is not adoptable; its record says execution
 	"sandboxNetworkMu":         "reset",   // created at the first update
 	"sandboxNetworkRevision":   "rebuilt", // in the sandbox block; every update rewrites the record

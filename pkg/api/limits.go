@@ -13154,6 +13154,15 @@ var (
 	// SandboxEgressRulesMax bounds each list of a web-mode domain policy
 	// (ADR-20261117091026 §1), an account's default and a session's own.
 	SandboxEgressRulesMax = 100
+	// SandboxEgressAddressRules says whether a plan's web-mode sessions may
+	// hold rules with a port or an address range (ADR-20261211105334 §2):
+	// arbitrary-port egress from Free signups is the common scanning path.
+	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxEgressRangeMinPrefixV4 and SandboxEgressRangeMinPrefixV6 are
+	// the widest ranges one rule may name (ADR-20261211105334 §1), so a rule
+	// cannot open a port to a large share of the internet.
+	SandboxEgressRangeMinPrefixV4 = 16
+	SandboxEgressRangeMinPrefixV6 = 32
 	// SandboxEgressRefusedLogMax bounds the refused domains one session's
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
@@ -22991,6 +23000,9 @@ const (
 	PostgresDatabaseTaskMaxNoticeBytes     = 64 << 10
 	PostgresDatabaseTaskReadTimeoutSeconds = 30
 )
+
+// PostgresDatabaseTaskDocsURL documents database tasks and their limits.
+const PostgresDatabaseTaskDocsURL = "https://gregale.dev/docs/postgres"
 
 // Sandbox MCP tool limits are constants so the tools compare them with
 // any integer type.

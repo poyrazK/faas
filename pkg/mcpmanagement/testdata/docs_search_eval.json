@@ -18,7 +18,7 @@
     {"query": "declare crons in gregale.yaml", "want": ["crons#declare-crons-in-gregaleyaml"]},
     {"query": "keep an instance warm to avoid cold starts", "want": ["cold-wake#opting-out-keep-n-instances-warm-pro-scale", "cold-wake#warm-snapshots-opt-in-pro-and-scale", "scaling-policy#scheduled-warm-windows", "scale-to-zero-keep-warm", "scale-to-zero-faster-wakes"]},
     {"query": "when does an idle app park", "want": ["cold-wake#when-an-instance-parks", "scale-to-zero-idle-timeout"]},
-    {"query": "roll back to the previous deploy", "want": ["deploys#revisions", "cli-inspect#guided-rollback", "releases#rollbacks-that-restore-the-database", "multi-service-apps#roll-back"]},
+    {"query": "roll back to the previous deploy", "want": ["deploys#revisions", "cli-inspect#guided-rollback", "releases#rollbacks-that-restore-the-database", "multi-service-apps#roll-back", "rollback-to-revision"]},
     {"query": "canary rollout", "want": ["rollouts"]},
     {"query": "how much RAM does each plan get", "want": ["plans#at-a-glance", "plans#what-each-limit-means"]},
     {"query": "how many apps can I deploy on the free plan", "want": ["plans#at-a-glance", "plans#what-each-limit-means"]},
@@ -104,6 +104,13 @@
     {"query": "run code before gregale takes a snapshot of my app", "want": ["scale-to-zero-before-snapshot", "cold-wake#prepare-application-state-before-a-snapshot"]},
     {"query": "first request after idle is slow, how do I warm up the app", "want": ["scale-to-zero-faster-wakes", "cold-wake#primed-init-snapshots", "cold-wake#warm-snapshots-opt-in-pro-and-scale"]},
     {"query": "restart my app so it picks up new environment variables", "want": ["app-restart", "apps#follow-a-restart"]},
-    {"query": "wake the services my app calls while it is still waking", "want": ["service-wake-ahead", "compose-service-calls#streaming-and-wake-ahead"]}
+    {"query": "wake the services my app calls while it is still waking", "want": ["service-wake-ahead", "compose-service-calls#streaming-and-wake-ahead"]},
+    {"query": "undo a bad migration by rolling back the app and its database", "want": ["rollback-with-database", "releases#rollbacks-that-restore-the-database"]},
+    {"query": "my release command failed during deploy", "want": ["release-command-failures", "releases#releases-that-change-the-database"]},
+    {"query": "deploy a new version without sending it any traffic", "want": ["rollouts-dark-deploy", "rollouts#dark-deployments"]},
+    {"query": "why is my canary rollout waiting and not advancing", "want": ["rollouts-automatic-canary", "rollouts#why-a-rollout-advanced-waits-or-stopped", "rollouts#safe-by-default"]},
+    {"query": "keep a user on the same version during a canary", "want": ["rollouts-sticky-revisions", "rollouts#keep-one-user-on-one-revision"]},
+    {"query": "what changed between two releases", "want": ["releases-diff", "releases#what-changed-between-releases"]},
+    {"query": "turn off the automatic canary rollout", "want": ["rollouts-automatic-canary", "rollouts#safe-by-default"]}
   ]
 }
