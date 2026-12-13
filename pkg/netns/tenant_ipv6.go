@@ -48,7 +48,9 @@ func (c Config) hostIPv6CIDR() string {
 // ipv6SetupCommands gives the namespace its IPv6 side: the veth's per-VM
 // address, tap0's half of the guest link, forwarding, and a default route
 // via the bridge. Addresses skip duplicate detection, as the link has one
-// peer whose address is fixed. Nothing is added when IPv6 is off.
+// peer whose address is fixed. Nothing is added when IPv6 is off. The ip
+// commands carry no -6: vmmd runs them through `ip -batch`, whose lines take
+// no global options, and every address here names its family.
 func (c Config) ipv6SetupCommands() [][]string {
 	if !c.IPv6 {
 		return nil
@@ -59,12 +61,12 @@ func (c Config) ipv6SetupCommands() [][]string {
 	return [][]string{
 		// A reused lease's stale neighbour entry would blackhole replies, as
 		// for IPv4 (SetupCommands).
-		{"ip", "-6", "neigh", "flush", "to", TenantIPv6Addr(c.HostIP).String() + "/128", "dev", TenantBridge},
+		{"ip", "neigh", "flush", "to", TenantIPv6Addr(c.HostIP).String() + "/128", "dev", TenantBridge},
 		inNetns("sysctl", "-w", "net.ipv6.conf.all.forwarding=1",
 			"net.ipv6.conf."+c.VethPeer+".accept_dad=0", "net.ipv6.conf."+c.Tap+".accept_dad=0"),
-		inNetns("ip", "-6", "addr", "add", c.hostIPv6CIDR(), "dev", c.VethPeer, "nodad"),
-		inNetns("ip", "-6", "addr", "add", TapPrefixV6, "dev", c.Tap, "nodad"),
-		inNetns("ip", "-6", "route", "add", "default", "via", TenantIPv6Addr(c.HostBridgeIP).String(), "dev", c.VethPeer),
+		inNetns("ip", "addr", "add", c.hostIPv6CIDR(), "dev", c.VethPeer, "nodad"),
+		inNetns("ip", "addr", "add", TapPrefixV6, "dev", c.Tap, "nodad"),
+		inNetns("ip", "route", "add", "::/0", "via", TenantIPv6Addr(c.HostBridgeIP).String(), "dev", c.VethPeer),
 	}
 }
 

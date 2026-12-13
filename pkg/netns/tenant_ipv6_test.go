@@ -56,11 +56,11 @@ func containsLine(lines []string, sub string) int {
 func TestIPv6SetupCommands(t *testing.T) {
 	lines := joined(ipv6TestConfig(true).SetupCommands())
 	for _, want := range []string{
-		"ip -6 neigh flush to fd64:fa00::a64:102/128 dev br-tenants",
+		"ip neigh flush to fd64:fa00::a64:102/128 dev br-tenants",
 		"ip netns exec fc-i-1 sysctl -w net.ipv6.conf.all.forwarding=1 net.ipv6.conf.vp1.accept_dad=0 net.ipv6.conf.tap0.accept_dad=0",
-		"ip netns exec fc-i-1 ip -6 addr add fd64:fa00::a64:102/96 dev vp1 nodad",
-		"ip netns exec fc-i-1 ip -6 addr add fd00:fa::1/126 dev tap0 nodad",
-		"ip netns exec fc-i-1 ip -6 route add default via fd64:fa00::a64:1 dev vp1",
+		"ip netns exec fc-i-1 ip addr add fd64:fa00::a64:102/96 dev vp1 nodad",
+		"ip netns exec fc-i-1 ip addr add fd00:fa::1/126 dev tap0 nodad",
+		"ip netns exec fc-i-1 ip route add ::/0 via fd64:fa00::a64:1 dev vp1",
 	} {
 		if containsLine(lines, want) < 0 {
 			t.Errorf("setup lacks %q", want)
@@ -70,8 +70,15 @@ func TestIPv6SetupCommands(t *testing.T) {
 	if tap, addr := containsLine(lines, "ip tuntap add tap0"), containsLine(lines, "fd00:fa::1/126"); tap < 0 || addr < tap {
 		t.Errorf("tap at %d, its IPv6 address at %d", tap, addr)
 	}
+	// vmmd runs a namespace's ip commands through `ip -batch`, where a line
+	// takes no global option: the family comes from the addresses.
+	for _, l := range lines {
+		if strings.HasPrefix(l, "ip -6") || strings.Contains(l, " ip -6 ") {
+			t.Errorf("setup line uses -6, which ip -batch rejects: %q", l)
+		}
+	}
 	for _, l := range joined(ipv6TestConfig(false).SetupCommands()) {
-		if strings.Contains(l, "-6") || strings.Contains(l, "ipv6") {
+		if strings.Contains(l, "fd00:fa") || strings.Contains(l, "fd64:fa00") || strings.Contains(l, "ipv6") {
 			t.Errorf("IPv4-only setup has %q", l)
 		}
 	}
