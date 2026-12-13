@@ -9,7 +9,7 @@ file produces.
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:`, `file:` and `external:` sources), `configs` (`file:`, `content:`, `environment:` and `external:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied |
 | `sysctls`, `cap_add`, `cap_drop`, `shm_size`, `tmpfs`, `volumes` of `type: tmpfs` | Applied inside the service's microVM, within limits. See [kernel and capability keys](#kernel-and-capability-keys). |
 | `environment`, `env_file` | Names applied. Variables without a value are listed under **Needs a value**. See [environment variables](compose-environment-variables.md). |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, other `x-*` extensions | Ignored without a warning |
