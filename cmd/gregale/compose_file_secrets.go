@@ -33,7 +33,8 @@ func composeFileSecrets(root string, given []secretsPair) (composeFileSecretSet,
 	}
 	raw, err := os.ReadFile(filepath.Join(root, file))
 	if err != nil {
-		return out, nil
+		// The scan reports an unreadable Compose file; nothing to send here.
+		return out, nil //nolint:nilerr // the scan owns this error.
 	}
 	var doc struct {
 		Services map[string]struct {
@@ -43,9 +44,9 @@ func composeFileSecrets(root string, given []secretsPair) (composeFileSecretSet,
 			File string `yaml:"file"`
 		} `yaml:"secrets"`
 	}
-	if yaml.Unmarshal(raw, &doc) != nil {
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		// The scan reports a malformed file; nothing to send here.
-		return out, nil
+		return out, nil //nolint:nilerr // the scan owns this error.
 	}
 	used := map[string]bool{}
 	for _, service := range doc.Services {
