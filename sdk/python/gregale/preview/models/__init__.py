@@ -128,6 +128,10 @@ from .agent_budget_request import AgentBudgetRequest
 from .agent_budget_response import AgentBudgetResponse
 from .agent_budget_response_source import AgentBudgetResponseSource
 from .agent_client_request import AgentClientRequest
+from .agent_connection_limits_request import AgentConnectionLimitsRequest
+from .agent_connection_limits_response import AgentConnectionLimitsResponse
+from .agent_connection_pause_view import AgentConnectionPauseView
+from .agent_connection_paused_webhook_payload import AgentConnectionPausedWebhookPayload
 from .agent_connection_response import AgentConnectionResponse
 from .agent_connection_response_approvals_item import AgentConnectionResponseApprovalsItem
 from .agent_connection_response_kind import AgentConnectionResponseKind
@@ -136,6 +140,7 @@ from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResp
 from .agent_execution_file_grant import AgentExecutionFileGrant
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_limit_value import AgentLimitValue
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -1334,6 +1339,8 @@ from .create_platform_tenant_webhook_request import CreatePlatformTenantWebhookR
 from .create_platform_tenant_webhook_request_delivery_format import CreatePlatformTenantWebhookRequestDeliveryFormat
 from .create_platform_tenant_webhook_request_event_filter_item import CreatePlatformTenantWebhookRequestEventFilterItem
 from .create_platform_tenant_webhook_request_retry_policy import CreatePlatformTenantWebhookRequestRetryPolicy
+from .create_postgres_database_task_request import CreatePostgresDatabaseTaskRequest
+from .create_postgres_database_task_request_mode import CreatePostgresDatabaseTaskRequestMode
 from .create_preview_request import CreatePreviewRequest
 from .create_private_network_peering_request import CreatePrivateNetworkPeeringRequest
 from .create_private_network_request import CreatePrivateNetworkRequest
@@ -5812,6 +5819,9 @@ from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
+from .postgres_database_task import PostgresDatabaseTask
+from .postgres_database_task_mode import PostgresDatabaseTaskMode
+from .postgres_database_task_status import PostgresDatabaseTaskStatus
 from .postgres_migration_lock_probe import PostgresMigrationLockProbe
 from .postgres_migration_lock_probe_outcome import PostgresMigrationLockProbeOutcome
 from .postgres_migration_lock_risk import PostgresMigrationLockRisk
@@ -9077,6 +9087,10 @@ __all__ = (
     "AgentBudgetResponse",
     "AgentBudgetResponseSource",
     "AgentClientRequest",
+    "AgentConnectionLimitsRequest",
+    "AgentConnectionLimitsResponse",
+    "AgentConnectionPausedWebhookPayload",
+    "AgentConnectionPauseView",
     "AgentConnectionResponse",
     "AgentConnectionResponseApprovalsItem",
     "AgentConnectionResponseKind",
@@ -9085,6 +9099,7 @@ __all__ = (
     "AgentExecutionFileGrant",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentLimitValue",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -10256,6 +10271,8 @@ __all__ = (
     "CreatePlatformTenantWebhookRequestDeliveryFormat",
     "CreatePlatformTenantWebhookRequestEventFilterItem",
     "CreatePlatformTenantWebhookRequestRetryPolicy",
+    "CreatePostgresDatabaseTaskRequest",
+    "CreatePostgresDatabaseTaskRequestMode",
     "CreatePreviewRequest",
     "CreatePrivateNetworkPeeringRequest",
     "CreatePrivateNetworkRequest",
@@ -14472,6 +14489,9 @@ __all__ = (
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
+    "PostgresDatabaseTask",
+    "PostgresDatabaseTaskMode",
+    "PostgresDatabaseTaskStatus",
     "PostgresMigrationLockProbe",
     "PostgresMigrationLockProbeOutcome",
     "PostgresMigrationLockRisk",

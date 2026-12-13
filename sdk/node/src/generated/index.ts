@@ -84,12 +84,17 @@ export type { AgentApprovalWebhookPayload } from './models/AgentApprovalWebhookP
 export type { AgentBudgetRequest } from './models/AgentBudgetRequest.js';
 export type { AgentBudgetResponse } from './models/AgentBudgetResponse.js';
 export type { AgentClientRequest } from './models/AgentClientRequest.js';
+export type { AgentConnectionLimitsRequest } from './models/AgentConnectionLimitsRequest.js';
+export type { AgentConnectionLimitsResponse } from './models/AgentConnectionLimitsResponse.js';
+export type { AgentConnectionPausedWebhookPayload } from './models/AgentConnectionPausedWebhookPayload.js';
+export type { AgentConnectionPauseView } from './models/AgentConnectionPauseView.js';
 export type { AgentConnectionResponse } from './models/AgentConnectionResponse.js';
 export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse.js';
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
 export type { AgentExecutionFileGrant } from './models/AgentExecutionFileGrant.js';
 export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
 export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
+export type { AgentLimitValue } from './models/AgentLimitValue.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
@@ -729,6 +734,7 @@ export type { CreatePlatformTenantRequest } from './models/CreatePlatformTenantR
 export type { CreatePlatformTenantSelfConsumerRequest } from './models/CreatePlatformTenantSelfConsumerRequest.js';
 export type { CreatePlatformTenantSelfHostnameRequest } from './models/CreatePlatformTenantSelfHostnameRequest.js';
 export type { CreatePlatformTenantWebhookRequest } from './models/CreatePlatformTenantWebhookRequest.js';
+export type { CreatePostgresDatabaseTaskRequest } from './models/CreatePostgresDatabaseTaskRequest.js';
 export type { CreatePreviewRequest } from './models/CreatePreviewRequest.js';
 export type { CreatePrivateNetworkPeeringRequest } from './models/CreatePrivateNetworkPeeringRequest.js';
 export type { CreatePrivateNetworkRequest } from './models/CreatePrivateNetworkRequest.js';
@@ -3130,6 +3136,8 @@ export type { PostgresBackupVerificationRunID } from './models/PostgresBackupVer
 export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
 export type { PostgresChangesPendingInstall } from './models/PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './models/PostgresChangesResponse.js';
+export type { PostgresDatabaseTask } from './models/PostgresDatabaseTask.js';
+export type { PostgresDatabaseTaskID } from './models/PostgresDatabaseTaskID.js';
 export type { PostgresEvidenceEnvironment } from './models/PostgresEvidenceEnvironment.js';
 export type { PostgresEvidenceProjectSlug } from './models/PostgresEvidenceProjectSlug.js';
 export type { PostgresEvidencePromotionID } from './models/PostgresEvidencePromotionID.js';

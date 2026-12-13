@@ -49,11 +49,16 @@ export type { AgentApprovalWebhookPayload } from './models/AgentApprovalWebhookP
 export type { AgentBudgetRequest } from './models/AgentBudgetRequest.js';
 export type { AgentBudgetResponse } from './models/AgentBudgetResponse.js';
 export type { AgentClientRequest } from './models/AgentClientRequest.js';
+export type { AgentConnectionLimitsRequest } from './models/AgentConnectionLimitsRequest.js';
+export type { AgentConnectionLimitsResponse } from './models/AgentConnectionLimitsResponse.js';
+export type { AgentConnectionPausedWebhookPayload } from './models/AgentConnectionPausedWebhookPayload.js';
+export type { AgentConnectionPauseView } from './models/AgentConnectionPauseView.js';
 export type { AgentConnectionResponse } from './models/AgentConnectionResponse.js';
 export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse.js';
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
 export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
 export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
+export type { AgentLimitValue } from './models/AgentLimitValue.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
