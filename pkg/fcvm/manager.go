@@ -589,6 +589,7 @@ type Instance struct {
 	AppID string
 	// WakeID and NodeID bind traffic-readiness observations to this live VM.
 	WakeID, NodeID string
+	appResources   appResourceSample
 
 	// AccountID is the apps.account_id the instance was woken
 	// for (mirrors AppID). Captured from WakeRequest.AccountID
