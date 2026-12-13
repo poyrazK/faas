@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/appresourceproto"
 )
 
 func TestResourceSlotFoldsSamples(t *testing.T) {
@@ -129,7 +131,7 @@ func TestRunResourceSlotsEmitsWithLimits(t *testing.T) {
 				cancel()
 			}
 			return nil
-		}, slog.Default())
+		}, func(appresourceproto.Sample) error { return nil }, slog.Default())
 	}()
 	select {
 	case <-done:
@@ -141,5 +143,103 @@ func TestRunResourceSlotsEmitsWithLimits(t *testing.T) {
 	defer mu.Unlock()
 	if got[0].MemLimitMB != 512 || got[0].CPULimitMillis != 1000 || got[0].MemPeakMB != 100 {
 		t.Fatalf("slot = %+v", got[0])
+	}
+}
+
+func TestRunResourceSlotsPublishesIdleAndResumedResources(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		lastSample      time.Duration
+		lastMemoryBytes uint64
+		cgroupLimit     string
+		wantUsed        int
+		wantIdleCPU     bool
+		wantHistorical  bool
+	}{
+		{
+			name:       "idle guest keeps reporting",
+			lastSample: 10 * time.Second, lastMemoryBytes: 200 << 20, cgroupLimit: "max",
+			wantUsed: 400, wantIdleCPU: true,
+		},
+		{
+			name:       "resume reports the current sample rather than the old peak",
+			lastSample: 65 * time.Second, lastMemoryBytes: 100 << 20, cgroupLimit: "536870912",
+			wantUsed: 100, wantHistorical: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leaf := t.TempDir()
+			write := func(name, value string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(leaf, name), []byte(value), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("memory.max", tc.cgroupLimit)
+			write("cpu.stat", "usage_usec 10\n")
+			write("meminfo", "MemTotal: 524288 kB\nMemAvailable: 114688 kB\n")
+			old := resourceSlotMeminfo
+			resourceSlotMeminfo = filepath.Join(leaf, "meminfo")
+			t.Cleanup(func() { resourceSlotMeminfo = old })
+
+			start := time.Unix(1000, 0)
+			next := 0
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var live []appresourceproto.Sample
+			var historical []resourceSlotWire
+			runResourceSlots(ctx, leaf, time.Millisecond, 10*time.Second, func() time.Time {
+				switch next {
+				case 0:
+					next++
+					return start
+				case 1:
+					next++
+					write("memory.current", strconv.FormatUint(200<<20, 10))
+					return start.Add(time.Second)
+				default:
+					write("memory.current", strconv.FormatUint(tc.lastMemoryBytes, 10))
+					return start.Add(tc.lastSample)
+				}
+			}, func(w resourceSlotWire) error {
+				historical = append(historical, w)
+				return nil
+			}, func(w appresourceproto.Sample) error {
+				live = append(live, w)
+				cancel()
+				return nil
+			}, slog.Default())
+
+			if len(live) != 1 || live[0].MemoryMB != tc.wantUsed || live[0].MemoryLimitMB != 512 {
+				t.Fatalf("live samples = %+v, want %d MiB of 512 MiB", live, tc.wantUsed)
+			}
+			cpu := live[0].CPUPeakMillicores
+			if tc.wantIdleCPU && (cpu == nil || *cpu != 0) {
+				t.Fatalf("idle CPU = %v, want measured zero", cpu)
+			}
+			if !tc.wantIdleCPU && cpu != nil {
+				t.Fatalf("CPU spanning a pause was reported: %d", *cpu)
+			}
+			if tc.wantHistorical {
+				if len(historical) != 1 || historical[0].PeakAgeMS != 64_000 || historical[0].MemPeakMB != 200 {
+					t.Fatalf("route analytics should retain the old peak: %+v", historical)
+				}
+			} else if len(historical) != 0 {
+				t.Fatalf("idle readings should only reach the live feed: %+v", historical)
+			}
+		})
+	}
+}
+
+func TestLiveAppResourceSampleLeavesLimitUnknownWithoutMemAvailable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "meminfo")
+	if err := os.WriteFile(path, []byte("MemTotal: 524288 kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := resourceSlotMeminfo
+	resourceSlotMeminfo = path
+	t.Cleanup(func() { resourceSlotMeminfo = old })
+	if got := liveAppResourceSample(t.TempDir(), 100<<20, nil); got.MemoryMB != 100 || got.MemoryLimitMB != 0 {
+		t.Fatalf("missing MemAvailable should leave the cgroup usage unbounded: %+v", got)
 	}
 }

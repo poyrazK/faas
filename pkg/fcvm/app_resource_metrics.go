@@ -42,10 +42,10 @@ func RegisterAppResourceMetrics(reg prometheus.Registerer, manager *Manager, nod
 	node := prometheus.Labels{"compute_node_id": nodeID}
 	reg.MustRegister(&appResourceMetrics{
 		manager: manager,
-		memory:  prometheus.NewDesc(api.AppResourceMemoryMetric, "End-of-slot app cgroup memory in bytes.", labels, node),
+		memory:  prometheus.NewDesc(api.AppResourceMemoryMetric, "App cgroup or guest memory in use, measured in bytes.", labels, node),
 		limit:   prometheus.NewDesc(api.AppResourceLimitMetric, "App cgroup memory limit or guest usable memory in bytes.", labels, node),
 		peakCPU: prometheus.NewDesc(api.AppResourceCPUMetric, "Recent app cgroup peak CPU usage in cores.", labels, node),
-		at:      prometheus.NewDesc(api.AppResourceSampleTimeMetric, "Conservative Unix timestamp of the app resource slot.", labels, node),
+		at:      prometheus.NewDesc(api.AppResourceSampleTimeMetric, "Unix timestamp at which vmmd received a live app resource sample.", labels, node),
 	})
 }
 

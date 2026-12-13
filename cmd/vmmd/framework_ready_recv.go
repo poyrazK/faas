@@ -51,6 +51,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/appresourceproto"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -271,16 +272,17 @@ func (r *FrameworkReadyReceiver) handleGuestStream(instance string, conn net.Con
 	case parseFWReadyKindDisk:
 		r.dispatchDiskUsage(instance, msg.Disk)
 	case parseFWReadyKindResourceSlot:
-		now := time.Now()
-		if r.mgr != nil {
-			w := msg.ResourceSlot
-			// The end reading is at least as recent as the peak in this slot.
-			// Using the peak's age is conservative across quiet pauses.
-			r.mgr.ReportAppResources(instance, w.MemEndMB, w.MemLimitMB, w.CPUPeakMillicores,
-				w.Samples > 1, now.Add(-time.Duration(w.PeakAgeMS)*time.Millisecond))
-		}
 		if slots := r.resourceSlots.Load(); slots != nil {
-			slots.observe(instance, msg.ResourceSlot, now)
+			slots.observe(instance, msg.ResourceSlot, time.Now())
+		}
+	case parseFWReadyKindLiveAppResources:
+		if r.mgr != nil {
+			w := msg.LiveAppResources
+			var peak int
+			if w.CPUPeakMillicores != nil {
+				peak = *w.CPUPeakMillicores
+			}
+			r.mgr.ReportAppResources(instance, w.MemoryMB, w.MemoryLimitMB, peak, w.CPUPeakMillicores != nil, time.Now())
 		}
 	case parseFWReadyKindEventPublish:
 		r.dispatchEventPublish(instance, msg.EventPublish)
@@ -673,6 +675,7 @@ const (
 	parseFWReadyKindQualificationConfig
 	parseFWReadyKindMemoryPressure
 	parseFWReadyKindResourceSlot
+	parseFWReadyKindLiveAppResources
 )
 
 // tailEventOutcome (issue #667 / ADR-078) mirrors the
@@ -726,6 +729,7 @@ type parseFWReadyMsg struct {
 	QualificationConfig fcvm.EnvironmentQualificationConfigReceipt
 	MemoryPressure      memoryPressureWire
 	ResourceSlot        resourceSlotWire
+	LiveAppResources    appresourceproto.Sample
 }
 
 type diskUsageWire struct {
@@ -797,6 +801,8 @@ func (m parseFWReadyMsg) TypeLabel() string {
 		return fmt.Sprintf("memory_pressure(0x%02x)", VsockFrameworkReadyHostTypeMemoryPressure)
 	case parseFWReadyKindResourceSlot:
 		return fmt.Sprintf("resource_slot(0x%02x)", VsockFrameworkReadyHostTypeResourceSlot)
+	case parseFWReadyKindLiveAppResources:
+		return fmt.Sprintf("live_app_resources(0x%02x)", appresourceproto.EventType)
 	default:
 		return "unknown"
 	}
@@ -898,6 +904,13 @@ func parseFrameworkReadyDatagram(b []byte) (parseFWReadyMsg, error) {
 			return msg, fmt.Errorf("resource_slot: invalid sample")
 		}
 		msg.Kind = parseFWReadyKindResourceSlot
+	case appresourceproto.EventType:
+		live, err := appresourceproto.Decode(rest)
+		if err != nil {
+			return msg, err
+		}
+		msg.Kind = parseFWReadyKindLiveAppResources
+		msg.LiveAppResources = live
 	case VsockFrameworkReadyHostTypeWorkloadOOM:
 		// Cluster C / ADR-121: workload OOM signal emitted
 		// by the guest-init cgroup.events listener

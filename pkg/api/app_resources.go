@@ -13,8 +13,8 @@ const (
 )
 
 // AppInstanceResources reports a recent workload sample for one active wake.
-// Memory is app cgroup usage. The denominator is the cgroup limit when set,
-// or the VM's usable memory for a single-workload guest.
+// Memory is app cgroup usage against its configured limit, or guest-wide
+// usage estimated from MemAvailable against total usable guest memory.
 type AppInstanceResources struct {
 	SampledAt     time.Time `json:"sampled_at"`
 	MemoryMB      int       `json:"memory_mb"`

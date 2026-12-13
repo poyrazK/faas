@@ -8,11 +8,11 @@
 export type AppInstanceResources = {
   sampled_at: string;
   /**
-   * App cgroup memory use in MiB.
+   * App cgroup or estimated guest memory use in MiB.
    */
   memory_mb: number;
   /**
-   * App cgroup memory limit or usable guest memory in MiB.
+   * Memory limit in MiB for the same scope as memory_mb.
    */
   memory_limit_mb?: number;
   /**

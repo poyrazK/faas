@@ -58252,8 +58252,8 @@ components:
       required: [sampled_at, memory_mb]
       properties:
         sampled_at: {type: string, format: date-time}
-        memory_mb: {type: integer, minimum: 0, description: App cgroup memory use in MiB.}
-        memory_limit_mb: {type: integer, minimum: 1, description: App cgroup memory limit or usable guest memory in MiB.}
+        memory_mb: {type: integer, minimum: 0, description: App cgroup or estimated guest memory use in MiB.}
+        memory_limit_mb: {type: integer, minimum: 1, description: Memory limit in MiB for the same scope as memory_mb.}
         cpu_peak_cores: {type: number, minimum: 0, description: Recent peak app cgroup CPU usage in cores.}
     MCPInstanceHealthProbeResponse:
       description: Bounded /healthz response from one exact replica with identity stamped by the platform.

@@ -18,9 +18,9 @@ class AppInstanceResources:
 
     sampled_at: datetime.datetime
     memory_mb: int
-    """App cgroup memory use in MiB."""
+    """App cgroup or estimated guest memory use in MiB."""
     memory_limit_mb: int | Unset = UNSET
-    """App cgroup memory limit or usable guest memory in MiB."""
+    """Memory limit in MiB for the same scope as memory_mb."""
     cpu_peak_cores: float | Unset = UNSET
     """Recent peak app cgroup CPU usage in cores."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

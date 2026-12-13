@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/appresourceproto"
 )
 
 // resourceSlotEmitType is the guest event discriminator for one resource
@@ -49,7 +50,7 @@ type resourceSlot struct {
 
 // observe adds one sample. The first sample of the sampler only primes the
 // CPU counter; every later one also yields a rate.
-func (s *resourceSlot) observe(at time.Time, memBytes uint64, cpuUsec int64) {
+func (s *resourceSlot) observe(at time.Time, memBytes uint64, cpuUsec int64) (millicores int, measured bool) {
 	mb := int(memBytes >> 20)
 	w := &s.wire
 	if w.Samples == 0 {
@@ -64,10 +65,12 @@ func (s *resourceSlot) observe(at time.Time, memBytes uint64, cpuUsec int64) {
 		delta := cpuUsec - s.lastCPU
 		w.CPUUsec += delta
 		if elapsed := at.Sub(s.lastAt).Microseconds(); elapsed > 0 {
-			w.CPUPeakMillicores = max(w.CPUPeakMillicores, int(delta*1000/elapsed))
+			millicores, measured = int(delta*1000/elapsed), true
+			w.CPUPeakMillicores = max(w.CPUPeakMillicores, millicores)
 		}
 	}
 	s.lastCPU, s.lastAt, s.primed = cpuUsec, at, true
+	return millicores, measured
 }
 
 // take returns the slot to send and starts the next one; ok is false when
@@ -96,7 +99,7 @@ func startResourceSlots(leaf string, log *slog.Logger) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runResourceSlots(ctx, leaf, api.RouteResourceSampleInterval, api.RouteResourceSlotInterval, time.Now, EmitResourceSlot, log)
+		runResourceSlots(ctx, leaf, api.RouteResourceSampleInterval, api.RouteResourceSlotInterval, time.Now, EmitResourceSlot, emitAppResourceSample, log)
 	}()
 	return func() {
 		cancel()
@@ -104,12 +107,13 @@ func startResourceSlots(leaf string, log *slog.Logger) (stop func()) {
 	}
 }
 
-func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery time.Duration, now func() time.Time, emit func(resourceSlotWire) error, log *slog.Logger) {
+func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery time.Duration, now func() time.Time, emit func(resourceSlotWire) error, emitLive func(appresourceproto.Sample) error, log *slog.Logger) {
 	sample := time.NewTicker(sampleEvery)
 	defer sample.Stop()
 	slotEnd := now().Add(slotEvery)
 	var slot resourceSlot
-	failures := 0
+	var livePeak *int
+	var failures, liveFailures int
 	for {
 		select {
 		case <-ctx.Done():
@@ -119,13 +123,31 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 		at := now()
 		mem, merr := readCgroupUint(filepath.Join(leaf, "memory.current"))
 		cpu, cerr := readCgroupCPUUsec(filepath.Join(leaf, "cpu.stat"))
+		gap := at.Sub(slot.lastAt)
+		if gap >= slotEvery {
+			livePeak = nil
+		}
 		if merr == nil && cerr == nil {
-			slot.observe(at, mem, cpu)
+			rate, measured := slot.observe(at, mem, cpu)
+			if measured && gap < slotEvery && (livePeak == nil || rate > *livePeak) {
+				livePeak = &rate
+			}
 		}
 		if at.Before(slotEnd) {
 			continue
 		}
 		slotEnd = at.Add(slotEvery)
+		// Send the current reading independently of the historical slot,
+		// whose peak may predate a quiet pause and which skips idle workloads.
+		if merr == nil {
+			if err := emitLive(liveAppResourceSample(leaf, mem, livePeak)); err != nil {
+				liveFailures++
+				if liveFailures%100 == 1 {
+					log.Debug("live app resource sample not sent", "err", err, "failures", liveFailures)
+				}
+			}
+		}
+		livePeak = nil
 		w, ok := slot.take(at)
 		if !ok {
 			continue
@@ -140,6 +162,30 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 			}
 		}
 	}
+}
+
+func liveAppResourceSample(leaf string, memoryBytes uint64, peak *int) appresourceproto.Sample {
+	sample := appresourceproto.Sample{
+		MemoryMB:          int(memoryBytes >> 20),
+		MemoryLimitMB:     readCgroupMemoryLimitMB(filepath.Join(leaf, "memory.max")),
+		CPUPeakMillicores: peak,
+	}
+	if sample.MemoryLimitMB == 0 {
+		stats, err := readMeminfo(resourceSlotMeminfo)
+		if err == nil && stats.HasMemAvailable && stats.MemAvailable <= stats.MemTotal && stats.MemTotal > 0 {
+			sample.MemoryLimitMB = int(stats.MemTotal >> 20)
+			sample.MemoryMB = int((stats.MemTotal - stats.MemAvailable) >> 20)
+		}
+	}
+	return sample
+}
+
+func emitAppResourceSample(sample appresourceproto.Sample) error {
+	body, err := json.Marshal(sample)
+	if err != nil {
+		return fmt.Errorf("emit live app resources: %w", err)
+	}
+	return sendGuestEventFrame(append([]byte{appresourceproto.EventType}, body...), time.Second)
 }
 
 // resourceSlotMeminfo is a variable so tests can point it at a fixture.
