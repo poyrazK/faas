@@ -26558,8 +26558,12 @@ type ResolveServiceCallerResponse struct {
 	// Opaque lifetime of this manager's current network owner, including
 	// occupied builder/job slots that have no service-caller app identity.
 	NetworkGeneration string `protobuf:"bytes,8,opt,name=network_generation,json=networkGeneration,proto3" json:"network_generation,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The caller's VM has IPv6 egress (ADR-20261213134629 §5). The bridge
+	// resolver drops AAAA answers for a caller without it; an older vmmd
+	// never sets it, so its guests keep IPv4-only answers.
+	Ipv6          bool `protobuf:"varint,9,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ResolveServiceCallerResponse) Reset() {
@@ -26646,6 +26650,13 @@ func (x *ResolveServiceCallerResponse) GetNetworkGeneration() string {
 		return x.NetworkGeneration
 	}
 	return ""
+}
+
+func (x *ResolveServiceCallerResponse) GetIpv6() bool {
+	if x != nil {
+		return x.Ipv6
+	}
+	return false
 }
 
 type DataRepairRehearsalIdentityRequest struct {
@@ -30234,7 +30245,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x05frame\x18\x01 \x01(\v2..onebox.faas.vmmd.v1.ManagedPostgresDrainFrameR\x05frame\x12D\n" +
 	"\x05proof\x18\x02 \x01(\v2..onebox.faas.vmmd.v1.ManagedPostgresDrainProofR\x05proof\":\n" +
 	"\x1bResolveServiceCallerRequest\x12\x1b\n" +
-	"\tsource_ip\x18\x01 \x01(\tR\bsourceIp\"\x99\x02\n" +
+	"\tsource_ip\x18\x01 \x01(\tR\bsourceIp\"\xad\x02\n" +
 	"\x1cResolveServiceCallerResponse\x12\x18\n" +
 	"\amatched\x18\x01 \x01(\bR\amatched\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -30245,7 +30256,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\rdeployment_id\x18\x05 \x01(\tR\fdeploymentId\x12\x19\n" +
 	"\bapp_task\x18\x06 \x01(\bR\aappTask\x12\x19\n" +
 	"\bjob_task\x18\a \x01(\bR\ajobTask\x12-\n" +
-	"\x12network_generation\x18\b \x01(\tR\x11networkGeneration\"$\n" +
+	"\x12network_generation\x18\b \x01(\tR\x11networkGeneration\x12\x12\n" +
+	"\x04ipv6\x18\t \x01(\bR\x04ipv6\"$\n" +
 	"\"DataRepairRehearsalIdentityRequest\"\x85\x01\n" +
 	"#DataRepairRehearsalIdentityResponse\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12 \n" +

@@ -15,6 +15,8 @@ type ServiceCallerIdentity struct {
 	InstanceID, AccountID, AppID, DeploymentID string
 	NetworkGeneration                          string
 	AppTask, JobTask                           bool
+	// IPv6: the caller's VM has IPv6 egress (ADR-20261213134629 §5).
+	IPv6 bool
 }
 
 func (m *Manager) ResolveServiceCaller(address netip.Addr) (ServiceCallerIdentity, bool) {
@@ -41,6 +43,7 @@ func (m *Manager) ResolveServiceCaller(address netip.Addr) (ServiceCallerIdentit
 		}
 		identity.AccountID, identity.AppID, identity.DeploymentID = inst.AccountID, inst.AppID, inst.DeploymentID
 		identity.AppTask = inst.AppTaskOnly
+		identity.IPv6 = inst.Net.IPv6
 	}
 	return identity, matched
 }
