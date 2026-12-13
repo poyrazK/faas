@@ -97,6 +97,9 @@ func main() {
 	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
 		os.Exit(runNodeTrace(os.Args[1:]))
 	}
+	if os.Getenv(dependencyInputsHelperEnv) == miseRuntimeHelperValue && os.Getpid() != 1 {
+		os.Exit(runMiseRuntime(os.Args[1:]))
+	}
 	// A re-executed copy-out child (ADR-1037) never boots.
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runCopyOutHelper(os.Args[1:]))
@@ -2211,6 +2214,9 @@ func buildArgv(m api.BuildManifest) []string {
 	if len(m.PublicBuildURLs) > 0 || m.BuildDependencyDigest != "" {
 		prepare += " && " + dependencyInputsHelperEnv + "=" + publicBuildURLsHelperValue + " /proc/1/exe " + shellQuote(planPath)
 	}
+	// Keep mise out of the app image (ADR-20261213190000). Never fails the
+	// build: an unrewritten plan only keeps the binary.
+	prepare += " && { " + dependencyInputsHelperEnv + "=" + miseRuntimeHelperValue + " /proc/1/exe " + shellQuote(planPath) + " || true; }"
 	if m.CacheExportOnly {
 		// Solve the plan the deferred run built, not a fresh one, so every
 		// step hits the BuildKit state it left on this drive.
