@@ -529,6 +529,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		AIEndUser:                      aiEndUser,
 		UserDailyAITokenLimit:          copyInt64Pointer(integration.AIUserDailyTokenLimit),
 		UserDailyAICostLimit:           copyInt64Pointer(integration.AIUserDailyCostLimit),
+		AICustomer:                     aiCustomer,
+		CustomerDailyAITokenLimit:      copyInt64Pointer(integration.AICustomerDailyTokenLimit),
+		CustomerDailyAICostLimit:       copyInt64Pointer(integration.AICustomerDailyCostLimit),
 		AITags:                         aiTags,
 		AITagDailyCostLimits:           tagDailyCostLimits(integration, aiTags),
 		AITraceID:                      aiTrace,
@@ -571,6 +574,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			retry = ""
 		}
 		w.Header().Set("X-Gregale-Outbound-Rejection", decision.Reason)
+		if decision.AICustomerLimit != nil {
+			// ADR-20261212122309: the customer's limit and use today.
+			writeAICustomerLimitRefusal(w, decision.AICustomerLimit, retry)
+			return
+		}
 		writeAdmissionRefusal(w, decision.Reason, retry)
 		return
 	}
@@ -1307,6 +1315,8 @@ func admissionRefusalProblem(reason string) (code, title string) {
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
 	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
 		return CodeOutboundRateLimited, titleOutboundRateLimited
+	case reason == ReasonCustomerDailyTokenLimit || reason == ReasonCustomerDailyCostLimit:
+		return CodeAICustomerLimit, titleAICustomerLimit
 	case reason == ReasonCircuitOpen || reason == ReasonProviderCooldown:
 		// The code the provider-requested cooldown already uses.
 		return CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown
@@ -1364,6 +1374,8 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
 	case CodeOutboundRateLimited:
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundRateLimited, titleOutboundRateLimited, retry)
+	case CodeAICustomerLimit:
+		writeProblem(w, http.StatusTooManyRequests, CodeAICustomerLimit, titleAICustomerLimit, retry)
 	case CodeOutboundProviderCooldown:
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown, retry)
 	default:

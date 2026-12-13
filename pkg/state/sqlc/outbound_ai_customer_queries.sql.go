@@ -11,6 +11,150 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteOutboundAICustomerLimit = `-- name: DeleteOutboundAICustomerLimit :execrows
+DELETE FROM outbound_ai_customer_limits
+WHERE integration_id = $1 AND platform_tenant_id = $2
+`
+
+type DeleteOutboundAICustomerLimitParams struct {
+	IntegrationID pgtype.UUID
+	TenantID      pgtype.UUID
+}
+
+func (q *Queries) DeleteOutboundAICustomerLimit(ctx context.Context, db DBTX, arg DeleteOutboundAICustomerLimitParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteOutboundAICustomerLimit, arg.IntegrationID, arg.TenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const listOutboundAICustomerLimits = `-- name: ListOutboundAICustomerLimits :many
+SELECT l.platform_tenant_id, t.external_ref, t.name, l.daily_token_limit, l.daily_cost_limit_millicents, l.updated_at
+FROM outbound_ai_customer_limits l
+JOIN platform_tenants t ON t.id = l.platform_tenant_id AND t.account_id = $1
+WHERE l.integration_id = $2
+ORDER BY t.name, t.id
+LIMIT $3
+`
+
+type ListOutboundAICustomerLimitsParams struct {
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	RowLimit      int32
+}
+
+type ListOutboundAICustomerLimitsRow struct {
+	PlatformTenantID         pgtype.UUID
+	ExternalRef              string
+	Name                     string
+	DailyTokenLimit          pgtype.Int8
+	DailyCostLimitMillicents pgtype.Int8
+	UpdatedAt                pgtype.Timestamptz
+}
+
+// An integration's per-customer limits by tenant name.
+func (q *Queries) ListOutboundAICustomerLimits(ctx context.Context, db DBTX, arg ListOutboundAICustomerLimitsParams) ([]ListOutboundAICustomerLimitsRow, error) {
+	rows, err := db.Query(ctx, listOutboundAICustomerLimits, arg.AccountID, arg.IntegrationID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOutboundAICustomerLimitsRow{}
+	for rows.Next() {
+		var i ListOutboundAICustomerLimitsRow
+		if err := rows.Scan(
+			&i.PlatformTenantID,
+			&i.ExternalRef,
+			&i.Name,
+			&i.DailyTokenLimit,
+			&i.DailyCostLimitMillicents,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockOutboundAICustomerLimitIntegration = `-- name: LockOutboundAICustomerLimitIntegration :one
+SELECT (ai_provider IS NOT NULL)::boolean AS has_provider
+FROM outbound_integrations
+WHERE account_id = $1 AND id = $2 AND provider_auth_mode = 'managed'
+FOR UPDATE
+`
+
+type LockOutboundAICustomerLimitIntegrationParams struct {
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+}
+
+// Locks a managed AI integration of the account while one customer's
+// limits change, so the per-integration cap holds.
+func (q *Queries) LockOutboundAICustomerLimitIntegration(ctx context.Context, db DBTX, arg LockOutboundAICustomerLimitIntegrationParams) (bool, error) {
+	row := db.QueryRow(ctx, lockOutboundAICustomerLimitIntegration, arg.AccountID, arg.IntegrationID)
+	var has_provider bool
+	err := row.Scan(&has_provider)
+	return has_provider, err
+}
+
+const outboundAICustomerLimitDefaults = `-- name: OutboundAICustomerLimitDefaults :one
+SELECT (ai_provider IS NOT NULL)::boolean AS has_provider, ai_customer_daily_token_limit, ai_customer_daily_cost_limit_millicents
+FROM outbound_integrations
+WHERE account_id = $1 AND id = $2 AND provider_auth_mode = 'managed'
+`
+
+type OutboundAICustomerLimitDefaultsParams struct {
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+}
+
+type OutboundAICustomerLimitDefaultsRow struct {
+	HasProvider                        bool
+	AiCustomerDailyTokenLimit          pgtype.Int8
+	AiCustomerDailyCostLimitMillicents pgtype.Int8
+}
+
+// A managed AI integration of the account and its per-customer defaults.
+func (q *Queries) OutboundAICustomerLimitDefaults(ctx context.Context, db DBTX, arg OutboundAICustomerLimitDefaultsParams) (OutboundAICustomerLimitDefaultsRow, error) {
+	row := db.QueryRow(ctx, outboundAICustomerLimitDefaults, arg.AccountID, arg.IntegrationID)
+	var i OutboundAICustomerLimitDefaultsRow
+	err := row.Scan(&i.HasProvider, &i.AiCustomerDailyTokenLimit, &i.AiCustomerDailyCostLimitMillicents)
+	return i, err
+}
+
+const outboundAICustomerLimitTenant = `-- name: OutboundAICustomerLimitTenant :one
+SELECT id, external_ref, name
+FROM platform_tenants
+WHERE account_id = $1
+  AND (id = $2::uuid OR ($3::text <> '' AND external_ref = $3::text))
+LIMIT 1
+`
+
+type OutboundAICustomerLimitTenantParams struct {
+	AccountID   pgtype.UUID
+	TenantID    pgtype.UUID
+	ExternalRef string
+}
+
+type OutboundAICustomerLimitTenantRow struct {
+	ID          pgtype.UUID
+	ExternalRef string
+	Name        string
+}
+
+// The account's tenant a customer value names: its UUID or external ref.
+func (q *Queries) OutboundAICustomerLimitTenant(ctx context.Context, db DBTX, arg OutboundAICustomerLimitTenantParams) (OutboundAICustomerLimitTenantRow, error) {
+	row := db.QueryRow(ctx, outboundAICustomerLimitTenant, arg.AccountID, arg.TenantID, arg.ExternalRef)
+	var i OutboundAICustomerLimitTenantRow
+	err := row.Scan(&i.ID, &i.ExternalRef, &i.Name)
+	return i, err
+}
+
 const outboundAICustomerUsage = `-- name: OutboundAICustomerUsage :many
 SELECT d.platform_tenant_id, COALESCE(t.external_ref, '')::text AS external_ref, COALESCE(t.name, '')::text AS name,
        d.requests, d.error_requests, d.input_tokens, d.output_tokens, d.cached_input_tokens, d.cache_write_tokens,
@@ -116,4 +260,41 @@ func (q *Queries) OutboundAICustomerUsageTracked(ctx context.Context, db DBTX, a
 	var i OutboundAICustomerUsageTrackedRow
 	err := row.Scan(&i.Found, &i.Tracked)
 	return i, err
+}
+
+const upsertOutboundAICustomerLimit = `-- name: UpsertOutboundAICustomerLimit :one
+INSERT INTO outbound_ai_customer_limits AS l
+    (integration_id, platform_tenant_id, daily_token_limit, daily_cost_limit_millicents)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM outbound_ai_customer_limits e
+               WHERE e.integration_id = $1 AND e.platform_tenant_id = $2)
+   OR (SELECT count(*) FROM outbound_ai_customer_limits e WHERE e.integration_id = $1) < $5::bigint
+ON CONFLICT (integration_id, platform_tenant_id) DO UPDATE SET
+    daily_token_limit = EXCLUDED.daily_token_limit,
+    daily_cost_limit_millicents = EXCLUDED.daily_cost_limit_millicents,
+    updated_at = now()
+RETURNING l.updated_at
+`
+
+type UpsertOutboundAICustomerLimitParams struct {
+	IntegrationID            pgtype.UUID
+	TenantID                 pgtype.UUID
+	DailyTokenLimit          pgtype.Int8
+	DailyCostLimitMillicents pgtype.Int8
+	MaxLimits                int64
+}
+
+// Sets one customer's limits while the integration has fewer than the cap,
+// or the customer already has a row. No row back means the cap is full.
+func (q *Queries) UpsertOutboundAICustomerLimit(ctx context.Context, db DBTX, arg UpsertOutboundAICustomerLimitParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, upsertOutboundAICustomerLimit,
+		arg.IntegrationID,
+		arg.TenantID,
+		arg.DailyTokenLimit,
+		arg.DailyCostLimitMillicents,
+		arg.MaxLimits,
+	)
+	var updated_at pgtype.Timestamptz
+	err := row.Scan(&updated_at)
+	return updated_at, err
 }

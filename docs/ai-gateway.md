@@ -262,6 +262,24 @@ gregale ai customers <id>
 gregale ai customers <id> --customer ref:acme --date 2026-12-01
 ```
 
+Cap what each customer can spend per UTC day, and give a paying customer more
+than a trial one:
+
+```sh
+gregale ai policy <id> --customer-daily-tokens 500000 --customer-daily-cost 5
+gregale ai customer-limits <id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
+gregale ai customer-limits <id> --remove ref:acme
+```
+
+A customer's own limit replaces the integration's for that kind; at most
+1,000 customers per integration have their own. A call for a customer that
+reached a limit is refused before the provider with `429
+outbound_ai_customer_limit`, whose body carries `limit`, `observed` (the
+customer's settled use today) and `docs_url`; `Retry-After` points at the next
+UTC midnight. A call too large for what is left answers
+`outbound_ai_reservation_exceeds_budget` instead: set a smaller `max_tokens`.
+Calls without the header are not limited per customer.
+
 The customer overview (`gregale api tenant overview`) shows the month's AI
 spend per integration and app, and adds it to the customer's estimated cost
 and margin (see [Platform tenants](platform-tenants.md)).

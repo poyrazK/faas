@@ -611,6 +611,7 @@ type MemStore struct {
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
 	outboundAIUserUsage           map[string][]OutboundAIUserUsageItem
 	outboundAICustomerUsage       map[string][]OutboundAICustomerUsageItem
+	outboundAICustomerLimits      map[string]map[string]api.OutboundAICustomerLimit
 	outboundAITagUsage            map[string][]OutboundAITagUsageItem
 	outboundAITagLimits           map[string][]api.OutboundAITagLimit
 	outboundAITraces              map[string][]OutboundAITrace

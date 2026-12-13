@@ -13607,6 +13607,7 @@ type OutboundAdmissionLease struct {
 	AiEndUser                pgtype.Text
 	AiTags                   []string
 	AiTraceID                pgtype.Text
+	AiPlatformTenantID       pgtype.UUID
 }
 
 type OutboundAdmissionState struct {
@@ -13682,6 +13683,16 @@ type OutboundAiBudgetAlert struct {
 	CrossedAt        pgtype.Timestamptz
 	EndUser          pgtype.Text
 	Tag              pgtype.Text
+}
+
+// Per-customer daily AI limits overriding the integration's (ADR-20261212122309); written by apid.
+type OutboundAiCustomerLimit struct {
+	IntegrationID            pgtype.UUID
+	PlatformTenantID         pgtype.UUID
+	DailyTokenLimit          pgtype.Int8
+	DailyCostLimitMillicents pgtype.Int8
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
 }
 
 // AI gateway usage per integration, UTC day and platform tenant (ADR-20261212122309); written by outboundd.
@@ -14173,67 +14184,69 @@ type OutboundAppBindingUsage struct {
 }
 
 type OutboundIntegration struct {
-	ID                             pgtype.UUID
-	AccountID                      pgtype.UUID
-	Name                           string
-	Origin                         string
-	TokenHash                      []byte
-	RatePerSecond                  float64
-	Burst                          int32
-	MaxInFlight                    int32
-	RequestTimeoutMs               int32
-	Enabled                        bool
-	CreatedAt                      pgtype.Timestamptz
-	UpdatedAt                      pgtype.Timestamptz
-	ProviderAuthMode               string
-	AllowedMethods                 []string
-	AllowedPathPrefixes            []string
-	CredentialSource               string
-	OwnerKind                      string
-	DailyRequestLimit              pgtype.Int8
-	MaxRetries                     int32
-	CircuitBreakerFailureThreshold int32
-	CircuitBreakerOpenSeconds      int32
-	RetryBudgetPerMinute           int32
-	ResponseCacheTtlSeconds        int32
-	RunsEnabled                    bool
-	AiProvider                     pgtype.Text
-	AiDailyTokenLimit              pgtype.Int8
-	AiDailyCostLimitMillicents     pgtype.Int8
-	AiMonthlyCostLimitMillicents   pgtype.Int8
-	AiRequestLogEnabled            bool
-	AiUserDailyTokenLimit          pgtype.Int8
-	AiUserDailyCostLimitMillicents pgtype.Int8
-	AiRequestLogContent            bool
-	AiContentEmail                 string
-	AiContentPaymentCard           string
-	AiContentIban                  string
-	AiContentSecret                string
-	AiContentBlockedTerms          []string
-	AiLogExport                    bool
-	AiModerationAction             string
-	AiModerationKind               pgtype.Text
-	AiModerationIntegrationID      pgtype.UUID
-	AiModerationModel              pgtype.Text
-	AiModerationCategories         []string
-	AiModerationOnError            string
-	AiAllowUnmetered               bool
-	AiResponseEmail                string
-	AiResponsePaymentCard          string
-	AiResponseIban                 string
-	AiResponseSecret               string
-	AiResponseBlockedTerms         string
-	AiResponseModeration           string
-	AiAutoPromptCache              bool
-	AiTraceMaxCalls                pgtype.Int8
-	AiTraceMaxCostMillicents       pgtype.Int8
-	AiTraceMaxRepeatedToolCalls    pgtype.Int8
-	AiOnlineEvalPercent            pgtype.Int2
-	AiOnlineEvalJudgeIntegrationID pgtype.UUID
-	AiOnlineEvalModel              pgtype.Text
-	AiOnlineEvalRubric             pgtype.Text
-	AiQualityAlerts                bool
-	AiSemanticCache                []byte
+	ID                                 pgtype.UUID
+	AccountID                          pgtype.UUID
+	Name                               string
+	Origin                             string
+	TokenHash                          []byte
+	RatePerSecond                      float64
+	Burst                              int32
+	MaxInFlight                        int32
+	RequestTimeoutMs                   int32
+	Enabled                            bool
+	CreatedAt                          pgtype.Timestamptz
+	UpdatedAt                          pgtype.Timestamptz
+	ProviderAuthMode                   string
+	AllowedMethods                     []string
+	AllowedPathPrefixes                []string
+	CredentialSource                   string
+	OwnerKind                          string
+	DailyRequestLimit                  pgtype.Int8
+	MaxRetries                         int32
+	CircuitBreakerFailureThreshold     int32
+	CircuitBreakerOpenSeconds          int32
+	RetryBudgetPerMinute               int32
+	ResponseCacheTtlSeconds            int32
+	RunsEnabled                        bool
+	AiProvider                         pgtype.Text
+	AiDailyTokenLimit                  pgtype.Int8
+	AiDailyCostLimitMillicents         pgtype.Int8
+	AiMonthlyCostLimitMillicents       pgtype.Int8
+	AiRequestLogEnabled                bool
+	AiUserDailyTokenLimit              pgtype.Int8
+	AiUserDailyCostLimitMillicents     pgtype.Int8
+	AiRequestLogContent                bool
+	AiContentEmail                     string
+	AiContentPaymentCard               string
+	AiContentIban                      string
+	AiContentSecret                    string
+	AiContentBlockedTerms              []string
+	AiLogExport                        bool
+	AiModerationAction                 string
+	AiModerationKind                   pgtype.Text
+	AiModerationIntegrationID          pgtype.UUID
+	AiModerationModel                  pgtype.Text
+	AiModerationCategories             []string
+	AiModerationOnError                string
+	AiAllowUnmetered                   bool
+	AiResponseEmail                    string
+	AiResponsePaymentCard              string
+	AiResponseIban                     string
+	AiResponseSecret                   string
+	AiResponseBlockedTerms             string
+	AiResponseModeration               string
+	AiAutoPromptCache                  bool
+	AiTraceMaxCalls                    pgtype.Int8
+	AiTraceMaxCostMillicents           pgtype.Int8
+	AiTraceMaxRepeatedToolCalls        pgtype.Int8
+	AiOnlineEvalPercent                pgtype.Int2
+	AiOnlineEvalJudgeIntegrationID     pgtype.UUID
+	AiOnlineEvalModel                  pgtype.Text
+	AiOnlineEvalRubric                 pgtype.Text
+	AiQualityAlerts                    bool
+	AiSemanticCache                    []byte
+	AiCustomerDailyTokenLimit          pgtype.Int8
+	AiCustomerDailyCostLimitMillicents pgtype.Int8
 }
 
 type OutboundIntegrationApp struct {

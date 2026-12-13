@@ -54,6 +54,14 @@ export type PutOutboundAIPolicyRequest = {
    */
   user_daily_cost_limit_millicents?: number | null;
   /**
+   * Per-customer UTC-day token limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it. Requires ai_provider.
+   */
+  customer_daily_token_limit?: number | null;
+  /**
+   * Per-customer UTC-day cost limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it. Requires ai_provider.
+   */
+  customer_daily_cost_limit_millicents?: number | null;
+  /**
    * Score a sample of answered app calls with a judge model. Requires ai_provider and request_log_content.
    */
   online_evaluation?: OutboundAIOnlineEvaluation;

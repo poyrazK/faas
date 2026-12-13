@@ -8201,6 +8201,89 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/outbound/integrations/{integration}/ai-customer-limits:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limits are read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [outbound]
+      operationId: listOutboundAICustomerLimits
+      summary: List an AI integration's per-customer daily limits.
+      description: >-
+        Requires MFA and read scope. Returns the customers with limits of their own, at most 1000, and the integration's
+        per-customer defaults they replace.
+      responses:
+        '200':
+          description: The integration's per-customer limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerLimits' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limit changes.
+        schema: { type: string, format: uuid }
+      - name: customer
+        in: path
+        required: true
+        description: The customer, by platform tenant UUID or ref:EXTERNAL_REF.
+        schema: { type: string, maxLength: 260 }
+    put:
+      tags: [outbound]
+      operationId: setOutboundAICustomerLimit
+      summary: Set one customer's own daily AI limits.
+      description: >-
+        Requires MFA and deploy-write scope and AI handling on the integration. A call that names the customer with
+        X-Gregale-AI-Customer is refused with 429 outbound_ai_customer_limit, carrying limit, observed and docs_url, once
+        the customer's settled UTC-day use reaches a limit, before the provider. An integration gives at most 1000
+        customers limits of their own; one more answers 409 outbound_ai_customer_limits_full.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutOutboundAICustomerLimitRequest' }
+      responses:
+        '200':
+          description: The customer's limits as stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerLimit' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The integration already gives 1000 customers limits of their own.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [outbound]
+      operationId: deleteOutboundAICustomerLimit
+      summary: Remove one customer's own daily AI limits.
+      description: Requires MFA and deploy-write scope. The integration's per-customer limits apply to the customer again.
+      responses:
+        '204': { description: The customer's limits were removed. }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/outbound/integrations/{integration}/ai-tag-limits:
     parameters:
       - name: integration
@@ -110426,6 +110509,22 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: UTC-day cost limit for each end user named by X-Gregale-AI-User.
+        ai_customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            UTC-day input plus output token limit for each customer named by X-Gregale-AI-Customer, unless the customer has
+            its own. Absent when unlimited.
+        ai_customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            UTC-day cost limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent when
+            unlimited.
         ai_online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -110556,6 +110655,22 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: Per-end-user UTC-day cost limit for calls that send X-Gregale-AI-User. Requires ai_provider.
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            Per-customer UTC-day token limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it.
+            Requires ai_provider.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            Per-customer UTC-day cost limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it.
+            Requires ai_provider.
         online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -110949,6 +111064,40 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/OutboundAICustomerUsageItem' }
+    OutboundAICustomerLimit:
+      type: object
+      description: One customer's own UTC-day AI limits on an integration; a null limit keeps the integration's for that kind.
+      required: [platform_tenant_id, external_ref, name, daily_token_limit, daily_cost_limit_millicents, updated_at]
+      properties:
+        platform_tenant_id: { type: string, format: uuid }
+        external_ref: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 256 }
+        daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000 }
+        daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000 }
+        updated_at: { type: string, format: date-time }
+    OutboundAICustomerLimits:
+      type: object
+      description: An integration's per-customer AI limits by customer name, with the defaults they replace.
+      required: [customer_daily_token_limit, customer_daily_cost_limit_millicents, limits]
+      properties:
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's token limit for customers without their own; null when unlimited.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's cost limit for customers without their own; null when unlimited.
+        limits:
+          type: array
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/OutboundAICustomerLimit' }
+    PutOutboundAICustomerLimitRequest:
+      type: object
+      description: One customer's own UTC-day AI limits; at least one is required, and a null one keeps the integration's.
+      properties:
+        daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000 }
+        daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000 }
     OutboundAITagUsageItem:
       type: object
       description: >-

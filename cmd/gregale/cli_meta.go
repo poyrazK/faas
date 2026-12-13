@@ -1160,6 +1160,8 @@ var cliCommands = []cliCommand{
 			"gregale ai users <integration-id> --limit 20",
 			"gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv",
 			"gregale ai customers <integration-id> --customer ref:acme",
+			"gregale ai policy <integration-id> --customer-daily-tokens 500000 --customer-daily-cost 5",
+			"gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20",
 			"gregale ai catalog openai --model gpt-4o-mini",
 			"gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4",
 			"gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50",
@@ -1194,6 +1196,8 @@ var cliCommands = []cliCommand{
 				{Name: "request-log-content", Short: "also keep the first 32 KiB of each logged call's bodies for 3 days", Value: "on|off", ClosedSet: []string{"on", "off"}},
 				{Name: "user-daily-tokens", Short: "each end user's UTC-day token limit (X-Gregale-AI-User), or none", Value: "N"},
 				{Name: "user-daily-cost", Short: "each end user's UTC-day cost limit in USD, or none", Value: "USD"},
+				{Name: "customer-daily-tokens", Short: "each customer's UTC-day token limit, or none", Value: "N"},
+				{Name: "customer-daily-cost", Short: "each customer's UTC-day cost limit in USD, or none", Value: "USD"},
 				{Name: "log-export", Short: "send each app call's metadata to the app's log drains", Value: "on|off", ClosedSet: []string{"on", "off"}},
 				{Name: "allow-unmetered", Short: "let through calls the gateway cannot meter (realtime client secrets, vector stores, fine-tuning), outside the caps", Value: "on|off", ClosedSet: []string{"on", "off"}},
 				{Name: "prompt-cache", Short: "add prompt-cache breakpoints to Claude requests that carry none: after a repeated system prompt or tools, and after a continuing conversation", Value: "on|off", ClosedSet: []string{"on", "off"}},
@@ -1298,6 +1302,10 @@ var cliCommands = []cliCommand{
 				{Name: "date", Short: "UTC day within the last 90 days", Value: "YYYY-MM-DD"},
 				{Name: "customer", Short: "show only this customer: tenant UUID or ref:EXTERNAL_REF", Value: "CUSTOMER"},
 				{Name: "limit", Short: "customers to show, 1 to 1000", Value: "N"},
+			}},
+			{Name: "customer-limits", Short: "Show or change customers' own daily AI limits", Notes: []string{"A customer's own limit replaces the integration's --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept."}, Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
+				{Name: "set", Short: "give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat)", Value: "SPEC"},
+				{Name: "remove", Short: "remove a customer's own limits: tenant UUID or ref:EXTERNAL_REF (repeat)", Value: "CUSTOMER"},
 			}},
 			{Name: "routes", Short: "Manage AI routes, run a model canary, or show target stats", Notes: []string{"List, create, update (set) or delete (rm) routes."}, Positionals: []string{"<list|create|set|rm|canary|stats>", "[<route-id>]", "[status|promote|stop]"}, Flags: []cliFlag{
 				{Name: "name", Short: "route name for create", Value: "NAME"},

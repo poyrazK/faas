@@ -1288,6 +1288,8 @@ export type { OutboundAIBudgetAlertList } from './OutboundAIBudgetAlertList.js';
 export type { OutboundAIBudgetThresholdWebhookPayload } from './OutboundAIBudgetThresholdWebhookPayload.js';
 export type { OutboundAIContentBody } from './OutboundAIContentBody.js';
 export type { OutboundAIContentPolicy } from './OutboundAIContentPolicy.js';
+export type { OutboundAICustomerLimit } from './OutboundAICustomerLimit.js';
+export type { OutboundAICustomerLimits } from './OutboundAICustomerLimits.js';
 export type { OutboundAICustomerUsageItem } from './OutboundAICustomerUsageItem.js';
 export type { OutboundAICustomerUsageResponse } from './OutboundAICustomerUsageResponse.js';
 export type { OutboundAIEvaluation } from './OutboundAIEvaluation.js';
@@ -1594,6 +1596,7 @@ export type { PutConsumerCredentialFieldRequest } from './PutConsumerCredentialF
 export type { PutConsumerCredentialRequest } from './PutConsumerCredentialRequest.js';
 export type { PutJobRegistryCredentialRequest } from './PutJobRegistryCredentialRequest.js';
 export type { PutManagedPostgresCustomRoleRequest } from './PutManagedPostgresCustomRoleRequest.js';
+export type { PutOutboundAICustomerLimitRequest } from './PutOutboundAICustomerLimitRequest.js';
 export type { PutOutboundAIFeedbackRequest } from './PutOutboundAIFeedbackRequest.js';
 export type { PutOutboundAIPolicyRequest } from './PutOutboundAIPolicyRequest.js';
 export type { PutOutboundAIPricesRequest } from './PutOutboundAIPricesRequest.js';

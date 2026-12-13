@@ -20,6 +20,7 @@ type memoryLease struct {
 	// lease lives (ADR-991).
 	bindingApp     string
 	endUser        string
+	customer       string
 	tags           []string
 	traceID        string
 	reservedTokens int64
@@ -138,6 +139,9 @@ type MemoryBackend struct {
 	// aiCustomers are the active platform tenants ResolveAICustomer knows
 	// (ADR-20261212122309), set with SetAICustomer.
 	aiCustomers map[aiCustomerKey]string
+	// aiCustomerLimits are customers' own limits by integration/tenant
+	// (ADR-20261212122309).
+	aiCustomerLimits map[string]memoryCustomerLimit
 }
 
 func NewMemoryBackend() *MemoryBackend {
@@ -272,10 +276,10 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 		}
 		state.bindingTokenLimits[spec.BindingAppID] = copyInt64Pointer(spec.BindingDailyAITokenLimit)
 	}
-	inflight := state.inflightReservations(spec.BindingAppID, spec.AIEndUser)
+	inflight := state.inflightReservations(spec.BindingAppID, spec.AIEndUser, spec.AICustomer)
 	reserve := aiReservationFromSpec(spec)
 	user, tracked := state.userUsage[spec.AIEndUser]
-	if reason, retry, left, limited := aiBudgetFit(utcNow, aiBudgetState{
+	budget := aiBudgetState{
 		dailyTokens: state.dailyAITokenCount, bindingTokens: state.bindingAITokenCounts[spec.BindingAppID],
 		dailyCost: state.dailyAICost, monthlyCost: state.monthlyAICost,
 		inflightTokens: inflight.tokens, inflightBindingTokens: inflight.bindingTokens, inflightCost: inflight.cost,
@@ -284,8 +288,14 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 		userUntracked: spec.AIEndUser != "" && !tracked && len(state.userUsage) >= api.OutboundAIUsersPerDay,
 		// The call's limited tags are cost budgets like the rest.
 		tags: state.tagStates(spec),
-	}, aiBudgetLimitsFromSpec(spec), reserve); limited {
-		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left}, nil
+	}
+	limits := aiBudgetLimitsFromSpec(spec)
+	if spec.AICustomer != "" {
+		b.customerState(state, spec, inflight).applyCustomer(&budget, &limits)
+	}
+	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, limits, reserve); limited {
+		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left,
+			AICustomerLimit: aiCustomerRefusal(reason, budget, limits)}, nil
 	}
 	if spec.AITraceID != "" {
 		trace := state.traceState(spec.AITraceID, today, now)
@@ -311,7 +321,7 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 	}
 	id := uuid.NewString()
 	state.leases[id] = memoryLease{expiresAt: now.Add(ttl), bindingApp: spec.BindingAppID, endUser: spec.AIEndUser,
-		tags: append([]string(nil), spec.AITags...), traceID: spec.AITraceID, reservedTokens: reserve.tokens, reservedCost: reserve.cost}
+		customer: spec.AICustomer, tags: append([]string(nil), spec.AITags...), traceID: spec.AITraceID, reservedTokens: reserve.tokens, reservedCost: reserve.cost}
 	decision := Decision{
 		Granted: true, LeaseID: id, RequestTimeout: ttl,
 		CircuitBreakerFailureThreshold: spec.CircuitBreakerFailureThreshold,
@@ -537,11 +547,14 @@ func validUUID(value string) bool {
 	return err == nil
 }
 
-type memoryInflight struct{ tokens, bindingTokens, cost, userTokens, userCost int64 }
+type memoryInflight struct {
+	tokens, bindingTokens, cost, userTokens, userCost int64
+	customerTokens, customerCost                      int64
+}
 
 // inflightReservations sums live leases' reservations; expired leases were
 // already removed by the caller.
-func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInflight {
+func (s *memoryState) inflightReservations(bindingApp, endUser, customer string) memoryInflight {
 	var out memoryInflight
 	for _, lease := range s.leases {
 		out.tokens += lease.reservedTokens
@@ -552,6 +565,10 @@ func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInf
 		if endUser != "" && lease.endUser == endUser {
 			out.userTokens += lease.reservedTokens
 			out.userCost += lease.reservedCost
+		}
+		if customer != "" && lease.customer == customer {
+			out.customerTokens += lease.reservedTokens
+			out.customerCost += lease.reservedCost
 		}
 	}
 	for _, batch := range s.batches {

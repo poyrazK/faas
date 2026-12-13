@@ -18,14 +18,25 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-func TestAICustomerAttribution(t *testing.T) {
-	var forwarded []string
+// aiCustomerFixture is a customer-owned AI integration behind a handler,
+// with tenant resolving from ref:acme and its own UUID.
+type aiCustomerFixture struct {
+	integration Integration
+	backend     *MemoryBackend
+	tenant      string
+	forwarded   *[]string
+	call        func(values ...string) *httptest.ResponseRecorder
+}
+
+func newAICustomerFixture(t *testing.T, configure func(*Integration)) aiCustomerFixture {
+	t.Helper()
+	forwarded := &[]string{}
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		forwarded = append(forwarded, r.Header.Get(api.OutboundAICustomerHeader))
+		*forwarded = append(*forwarded, r.Header.Get(api.OutboundAICustomerHeader))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"model":"gpt-4o","usage":{"prompt_tokens":40,"completion_tokens":10}}`))
 	}))
-	defer upstream.Close()
+	t.Cleanup(upstream.Close)
 	integration, err := NewIntegration("integration-1", upstream.URL, "token", []string{"app-1"}, 100, 10, 10, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +51,9 @@ func TestAICustomerAttribution(t *testing.T) {
 	integration.AllowedPathPrefixes = []string{"/v1"}
 	integration.CustomerAppRoutes = map[string]RoutePolicy{
 		"app-1": {AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1"}},
+	}
+	if configure != nil {
+		configure(&integration)
 	}
 	resolver, err := NewStaticResolver([]Integration{integration})
 	if err != nil {
@@ -71,6 +85,12 @@ func TestAICustomerAttribution(t *testing.T) {
 		handler.ServeHTTP(recorder, r)
 		return recorder
 	}
+	return aiCustomerFixture{integration: integration, backend: backend, tenant: tenant, forwarded: forwarded, call: call}
+}
+
+func TestAICustomerAttribution(t *testing.T) {
+	f := newAICustomerFixture(t, nil)
+	integration, backend, tenant, call := f.integration, f.backend, f.tenant, f.call
 	for _, value := range []string{"ref:acme", tenant} {
 		if got := call(value); got.Code != http.StatusOK {
 			t.Fatalf("call for %q = %d %s", value, got.Code, got.Body.String())
@@ -84,6 +104,7 @@ func TestAICustomerAttribution(t *testing.T) {
 			t.Fatalf("customer %q = %d %s", bad, got.Code, got.Body.String())
 		}
 	}
+	forwarded := *f.forwarded
 	if len(forwarded) != 3 {
 		t.Fatalf("refused calls reached the provider: %d calls", len(forwarded))
 	}

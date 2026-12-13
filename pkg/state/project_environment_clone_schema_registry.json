@@ -15704,6 +15704,7 @@
     "table": "outbound_admission_leases",
     "columns": [
       "ai_end_user",
+      "ai_platform_tenant_id",
       "ai_reserved_cost_millicents",
       "ai_reserved_tokens",
       "ai_tags",
@@ -16304,6 +16305,23 @@
     }
   },
   {
+    "table": "outbound_ai_customer_limits",
+    "columns": [
+      "created_at",
+      "daily_cost_limit_millicents",
+      "daily_token_limit",
+      "integration_id",
+      "platform_tenant_id",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
     "table": "outbound_ai_tag_usage_daily",
     "columns": [
       "cost_millicents",
@@ -16500,6 +16518,8 @@
       "ai_content_iban",
       "ai_content_payment_card",
       "ai_content_secret",
+      "ai_customer_daily_cost_limit_millicents",
+      "ai_customer_daily_token_limit",
       "ai_daily_cost_limit_millicents",
       "ai_daily_token_limit",
       "ai_log_export",

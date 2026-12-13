@@ -124,9 +124,15 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	today := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC)
 	thisMonth := time.Date(utcNow.Year(), utcNow.Month(), 1, 0, 0, 0, 0, time.UTC)
 	userLimited := spec.AIEndUser != "" && (policy.userTokenLimit > 0 || policy.userCostLimit > 0)
+	var customer uuid.UUID
+	if spec.AICustomer != "" {
+		if customer, err = uuid.Parse(spec.AICustomer); err != nil {
+			return Decision{}, fmt.Errorf("%w: AI customer must be a UUID", ErrInvalidIntegration)
+		}
+	}
 	state, err := lockAdmissionState(ctx, tx, admissionLock{
 		integrationID: integrationID, now: now, burst: spec.Burst, bindingAppID: bindingAppID,
-		today: today, minuteWindow: utcNow.Truncate(time.Minute), endUser: spec.AIEndUser, userLimited: userLimited,
+		today: today, minuteWindow: utcNow.Truncate(time.Minute), endUser: spec.AIEndUser, userLimited: userLimited, customer: customer,
 		tags: spec.AITags, traceID: tracedForLimits(spec.AITraceID, policy.traceLimits),
 	})
 	if err != nil {
@@ -171,7 +177,7 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		state.tokens = float64(spec.Burst)
 	}
 	reserve := aiReservationFromSpec(spec)
-	reason, retry, left := admissionRejection(utcNow, today, ttl, spec, state, admissionLimits{
+	reason, retry, left, customerRefusal := admissionRejection(utcNow, today, ttl, spec, state, admissionLimits{
 		daily: dailyRequestLimit, bindingDaily: bindingDailyRequestLimit, ai: aiBudgetLimits{
 			dailyTokens: positiveLimit(policy.dailyAITokenLimit), bindingTokens: positiveLimit(policy.bindingAITokenLimit),
 			dailyCost: positiveLimit(policy.dailyAICostLimit), monthlyCost: positiveLimit(policy.monthlyAICostLimit),
@@ -195,12 +201,12 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		if err := tx.Commit(ctx); err != nil {
 			return Decision{}, err
 		}
-		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left}, nil
+		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left, AICustomerLimit: customerRefusal}, nil
 	}
 	write.state.tokens--
 	write.state.dailyRequestCount++
 	write.lease = &admissionLease{id: uuid.New(), expiresAt: now.Add(ttl), bindingAppID: bindingAppID,
-		reserve: reserve, endUser: spec.AIEndUser, tags: spec.AITags, traceID: spec.AITraceID}
+		reserve: reserve, endUser: spec.AIEndUser, customer: customer, tags: spec.AITags, traceID: spec.AITraceID}
 	if err := writeAdmission(ctx, tx, write); err != nil {
 		return Decision{}, err
 	}
@@ -332,6 +338,9 @@ type admissionLock struct {
 	minuteWindow  time.Time
 	endUser       string
 	userLimited   bool
+	// customer is the call's platform tenant, whose limits and day
+	// admission reads (ADR-20261212122309).
+	customer uuid.UUID
 	// tags are the call's usage tags, whose limits admission reads
 	// (ADR-1436).
 	tags []string
@@ -364,6 +373,7 @@ type lockedAdmission struct {
 	inflightTokens, inflightBindingTokens, inflightCost int64
 	probeLeaseLive                                      bool
 	user                                                aiBudgetState
+	customer                                            aiCustomerState
 	tags                                                []aiTagState
 	trace                                               aiTraceState
 }
@@ -436,6 +446,9 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 	if lock.userLimited {
 		queueAIUserState(batch, lock.integrationID, lock.today, lock.endUser)
 	}
+	if lock.customer != uuid.Nil {
+		queueAICustomerState(batch, lock.integrationID, lock.today, lock.now, lock.customer)
+	}
 	if len(lock.tags) > 0 {
 		queueAITagState(batch, lock.integrationID, lock.today, lock.now, lock.tags)
 	}
@@ -481,6 +494,13 @@ func scanLockedAdmission(results pgx.BatchResults, lock admissionLock) (lockedAd
 		}
 		state.user = user
 	}
+	if lock.customer != uuid.Nil {
+		customer, err := scanAICustomerState(results)
+		if err != nil {
+			return state, err
+		}
+		state.customer = customer
+	}
 	if len(lock.tags) > 0 {
 		tags, err := scanAITagState(results)
 		if err != nil {
@@ -509,7 +529,7 @@ type admissionLimits struct {
 // to retry, or an empty reason when the call is admitted. A refusal by the
 // call's own AI reservation also returns the room the AI budgets leave.
 func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec AdmissionSpec, state lockedAdmission,
-	limits admissionLimits, userLimited bool, policy admissionPolicy, reserve aiReservation, bound bool) (string, time.Duration, *AIBudgetLeft) {
+	limits admissionLimits, userLimited bool, policy admissionPolicy, reserve aiReservation, bound bool) (string, time.Duration, *AIBudgetLeft, *AICustomerLimitRefusal) {
 	untilTomorrow := max(today.Add(24*time.Hour).Sub(utcNow), time.Millisecond)
 	switch {
 	case state.inFlight >= spec.MaxInFlight:
@@ -517,13 +537,13 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		if now := utcNow; state.earliestExpiry.After(now) && state.earliestExpiry.Sub(now) < retry {
 			retry = state.earliestExpiry.Sub(now)
 		}
-		return ReasonConcurrency, max(retry, time.Millisecond), nil
+		return ReasonConcurrency, max(retry, time.Millisecond), nil, nil
 	case state.tokens < 1:
-		return ReasonRate, max(time.Duration((1-state.tokens)/spec.RatePerSecond*float64(time.Second)), time.Millisecond), nil
+		return ReasonRate, max(time.Duration((1-state.tokens)/spec.RatePerSecond*float64(time.Second)), time.Millisecond), nil, nil
 	case limits.daily != nil && state.dailyRequestCount >= *limits.daily:
-		return ReasonDailyLimit, untilTomorrow, nil
+		return ReasonDailyLimit, untilTomorrow, nil, nil
 	case limits.bindingDaily != nil && state.bindingDailyRequestCount >= *limits.bindingDaily:
-		return ReasonDailyLimit, untilTomorrow, nil
+		return ReasonDailyLimit, untilTomorrow, nil, nil
 	}
 	// Tokens and cost settle after each response (ADR-988, ADR-990); live
 	// reservations make the stored limits hard caps (ADR-991).
@@ -532,7 +552,7 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		// ADR-994: the end user's settled day and live reservations.
 		ai.userTokens, ai.userCost = positiveLimit(policy.userTokenLimit), positiveLimit(policy.userCostLimit)
 	}
-	if reason, retry, left, limited := aiBudgetFit(utcNow, aiBudgetState{
+	budget := aiBudgetState{
 		dailyTokens: state.dailyAITokenCount, bindingTokens: state.bindingAITokenCount,
 		dailyCost: state.dailyAICost, monthlyCost: state.monthlyAICost,
 		inflightTokens: state.inflightTokens, inflightBindingTokens: state.inflightBindingTokens, inflightCost: state.inflightCost,
@@ -540,16 +560,20 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 		inflightUserTokens: state.user.inflightUserTokens, inflightUserCost: state.user.inflightUserCost,
 		userUntracked: state.user.userUntracked,
 		tags:          state.tags,
-	}, ai, reserve); limited {
-		return reason, retry, left
+	}
+	if spec.AICustomer != "" {
+		state.customer.applyCustomer(&budget, &ai)
+	}
+	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, ai, reserve); limited {
+		return reason, retry, left, aiCustomerRefusal(reason, budget, ai)
 	}
 	if bound {
 		if reason, retry, limited := aiMinuteExhausted(utcNow, state.minute, limits.bindingRequestsPerMinute,
 			limits.bindingTokensPerMinute, reserve); limited {
-			return reason, retry, nil
+			return reason, retry, nil, nil
 		}
 	}
-	return "", 0, nil
+	return "", 0, nil, nil
 }
 
 // admissionLease is the lease a granted admission inserts.
@@ -559,6 +583,7 @@ type admissionLease struct {
 	bindingAppID uuid.UUID
 	reserve      aiReservation
 	endUser      string
+	customer     uuid.UUID
 	tags         []string
 	traceID      string
 }
@@ -591,16 +616,19 @@ func writeAdmission(ctx context.Context, tx pgx.Tx, write admissionWrite) error 
 		state.dailyAITokenCount, state.dailyAICost, write.thisMonth, state.monthlyAICost)
 	lease := write.lease
 	if lease != nil {
-		var leaseBindingApp *uuid.UUID
+		var leaseBindingApp, leaseCustomer *uuid.UUID
 		if lease.bindingAppID != uuid.Nil {
 			leaseBindingApp = &lease.bindingAppID
+		}
+		if lease.customer != uuid.Nil {
+			leaseCustomer = &lease.customer
 		}
 		batch.Queue(`
 			INSERT INTO outbound_admission_leases
 			    (lease_id, integration_id, expires_at, binding_app_id, ai_reserved_tokens, ai_reserved_cost_millicents, ai_end_user,
-			     ai_tags, ai_trace_id)
-			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''))`, lease.id, write.integrationID, lease.expiresAt,
-			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID)
+			     ai_tags, ai_trace_id, ai_platform_tenant_id)
+			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''), $10)`, lease.id, write.integrationID, lease.expiresAt,
+			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID, leaseCustomer)
 		if lease.bindingAppID != uuid.Nil {
 			batch.Queue(`UPDATE outbound_app_binding_usage
 				SET daily_request_count = daily_request_count + 1, minute_request_count = minute_request_count + 1

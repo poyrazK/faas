@@ -251,6 +251,30 @@ func (c *Client) GetOutboundAICustomerUsage(ctx context.Context, integrationID, 
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
+func outboundAICustomerLimitsPath(integrationID string) string {
+	return "/v1/outbound/integrations/" + url.PathEscape(integrationID) + "/ai-customer-limits"
+}
+
+// ListOutboundAICustomerLimits reads an integration's per-customer limits
+// (ADR-20261212122309).
+func (c *Client) ListOutboundAICustomerLimits(ctx context.Context, integrationID string) (OutboundAICustomerLimits, error) {
+	var out OutboundAICustomerLimits
+	return out, c.do(ctx, "GET", outboundAICustomerLimitsPath(integrationID), nil, &out)
+}
+
+// SetOutboundAICustomerLimit sets one customer's own limits; customer is a
+// tenant UUID or ref:EXTERNAL_REF.
+func (c *Client) SetOutboundAICustomerLimit(ctx context.Context, integrationID, customer string, req PutOutboundAICustomerLimitRequest) (OutboundAICustomerLimit, error) {
+	var out OutboundAICustomerLimit
+	return out, c.do(ctx, "PUT", outboundAICustomerLimitsPath(integrationID)+"/"+url.PathEscape(customer), req, &out)
+}
+
+// DeleteOutboundAICustomerLimit removes one customer's own limits, so the
+// integration's apply again.
+func (c *Client) DeleteOutboundAICustomerLimit(ctx context.Context, integrationID, customer string) error {
+	return c.do(ctx, "DELETE", outboundAICustomerLimitsPath(integrationID)+"/"+url.PathEscape(customer), nil, nil)
+}
+
 // ExportOutboundAIUserUsage downloads the per-end-user usage of the UTC
 // days from through to (empty means today) as "csv" or "ndjson" (the
 // server default) (ADR-995).

@@ -65,6 +65,11 @@ type OutboundIntegrationOffer struct {
 	// Per-end-user UTC-day limits (ADR-994).
 	AIUserDailyTokenLimit          *int64 `json:"ai_user_daily_token_limit"`
 	AIUserDailyCostLimitMillicents *int64 `json:"ai_user_daily_cost_limit_millicents"`
+	// Per-customer UTC-day limits: each platform tenant a call names with
+	// X-Gregale-AI-Customer, unless the customer has its own
+	// (ADR-20261212122309).
+	AICustomerDailyTokenLimit          *int64 `json:"ai_customer_daily_token_limit,omitempty"`
+	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
 	// AIRequestLogContent captures logged calls' bodies (ADR-996).
 	AIRequestLogContent bool `json:"ai_request_log_content"`
 	// AIContentPolicy is the integration's content guardrails (ADR-997).
@@ -142,6 +147,11 @@ type PutOutboundAIPolicyRequest struct {
 	// user named by X-Gregale-AI-User per UTC day (ADR-994).
 	UserDailyTokenLimit          *int64 `json:"user_daily_token_limit,omitempty"`
 	UserDailyCostLimitMillicents *int64 `json:"user_daily_cost_limit_millicents,omitempty"`
+	// CustomerDailyTokenLimit and CustomerDailyCostLimitMillicents cap each
+	// customer named by X-Gregale-AI-Customer per UTC day, unless the
+	// customer has limits of its own (ADR-20261212122309).
+	CustomerDailyTokenLimit          *int64 `json:"customer_daily_token_limit,omitempty"`
+	CustomerDailyCostLimitMillicents *int64 `json:"customer_daily_cost_limit_millicents,omitempty"`
 	// LogExport sends each settled call of an app to that app's log drains
 	// as one JSON line, without prompts or completions (ADR-1340).
 	LogExport bool `json:"log_export,omitempty"`
@@ -175,6 +185,7 @@ func (r PutOutboundAIPolicyRequest) Valid() bool {
 	return ValidOutboundAIPolicy(r.AIProvider, r.DailyTokenLimit) &&
 		ValidOutboundAICostLimits(r.AIProvider, r.DailyCostLimitMillicents, r.MonthlyCostLimitMillicents) &&
 		ValidOutboundAIUserLimits(r.AIProvider, r.UserDailyTokenLimit, r.UserDailyCostLimitMillicents) &&
+		ValidOutboundAIUserLimits(r.AIProvider, r.CustomerDailyTokenLimit, r.CustomerDailyCostLimitMillicents) &&
 		ValidOutboundAITraceLimits(r.AIProvider, r.TraceMaxCalls, r.TraceMaxCostMillicents, r.TraceMaxRepeatedToolCalls) &&
 		(!r.RequestLogEnabled || r.AIProvider != "") && (!r.RequestLogContent || r.RequestLogEnabled) &&
 		(!r.LogExport || r.AIProvider != "") && (!r.AllowUnmetered || r.AIProvider != "") &&

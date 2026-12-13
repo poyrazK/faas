@@ -8663,6 +8663,8 @@ gregale ai policy <integration-id> --user-daily-tokens 200000 --user-daily-cost 
 gregale ai users <integration-id> --limit 20
 gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv
 gregale ai customers <integration-id> --customer ref:acme
+gregale ai policy <integration-id> --customer-daily-tokens 500000 --customer-daily-cost 5
+gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
 gregale ai catalog openai --model gpt-4o-mini
 gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
 gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
@@ -8936,7 +8938,7 @@ Flags you omit keep their values. The timeout bounds the wait for a response&#39
 
 Set the AI provider and token or cost limits
 
-`gregale ai policy [--provider <PROVIDER>] [--daily-tokens <N>] [--daily-cost <USD>] [--monthly-cost <USD>] [--request-log <on|off>] [--request-log-content <on|off>] [--user-daily-tokens <N>] [--user-daily-cost <USD>] [--log-export <on|off>] [--allow-unmetered <on|off>] [--prompt-cache <on|off>] [--trace-max-calls <N>] [--trace-max-cost <USD>] [--trace-max-repeated-tool-calls <N>] [--online-eval-percent <N>] [--online-eval-judge <ID>] [--online-eval-model <MODEL>] [--online-eval-rubric <TEXT>] [--quality-alerts <on|off>] [--semantic-cache <on|off>] [--semantic-threshold <N>] [--semantic-embedding-integration <ID>] [--semantic-embedding-model <MODEL>] [--semantic-share-users <on|off>] <integration-id>`
+`gregale ai policy [--provider <PROVIDER>] [--daily-tokens <N>] [--daily-cost <USD>] [--monthly-cost <USD>] [--request-log <on|off>] [--request-log-content <on|off>] [--user-daily-tokens <N>] [--user-daily-cost <USD>] [--customer-daily-tokens <N>] [--customer-daily-cost <USD>] [--log-export <on|off>] [--allow-unmetered <on|off>] [--prompt-cache <on|off>] [--trace-max-calls <N>] [--trace-max-cost <USD>] [--trace-max-repeated-tool-calls <N>] [--online-eval-percent <N>] [--online-eval-judge <ID>] [--online-eval-model <MODEL>] [--online-eval-rubric <TEXT>] [--quality-alerts <on|off>] [--semantic-cache <on|off>] [--semantic-threshold <N>] [--semantic-embedding-integration <ID>] [--semantic-embedding-model <MODEL>] [--semantic-share-users <on|off>] <integration-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8948,6 +8950,8 @@ Set the AI provider and token or cost limits
 | `--request-log-content <on|off>` | also keep the first 32 KiB of each logged call&#39;s bodies for 3 days | one of `on` · `off` |
 | `--user-daily-tokens <N>` | each end user&#39;s UTC-day token limit (X-Gregale-AI-User), or none |  |
 | `--user-daily-cost <USD>` | each end user&#39;s UTC-day cost limit in USD, or none |  |
+| `--customer-daily-tokens <N>` | each customer&#39;s UTC-day token limit, or none |  |
+| `--customer-daily-cost <USD>` | each customer&#39;s UTC-day cost limit in USD, or none |  |
 | `--log-export <on|off>` | send each app call&#39;s metadata to the app&#39;s log drains | one of `on` · `off` |
 | `--allow-unmetered <on|off>` | let through calls the gateway cannot meter (realtime client secrets, vector stores, fine-tuning), outside the caps | one of `on` · `off` |
 | `--prompt-cache <on|off>` | add prompt-cache breakpoints to Claude requests that carry none: after a repeated system prompt or tools, and after a continuing conversation | one of `on` · `off` |
@@ -9100,6 +9104,19 @@ Show one UTC day of usage by customer (platform tenant)
 | `--limit <N>` | customers to show, 1 to 1000 |  |
 
 Customers come from the X-Gregale-AI-Customer header, most expensive first.
+
+### ai customer-limits
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limits [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
 
 ### ai routes
 

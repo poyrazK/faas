@@ -4013,6 +4013,9 @@ const (
 	OutboundAICustomerUsagePageMax       = 1_000
 	OutboundAICustomerCacheSeconds       = 30
 	OutboundAICustomerCacheEntries       = 10_000
+	// OutboundAICustomerLimitsPerIntegration caps the customers one AI
+	// integration gives limits of their own (ADR-20261212122309 slice 4).
+	OutboundAICustomerLimitsPerIntegration = 1_000
 	// AI traces (ADR 20261020202035): the new traces one integration
 	// records per UTC day (with trace limits set, later new traces are
 	// refused), the distinct models a trace lists, the tool names kept per

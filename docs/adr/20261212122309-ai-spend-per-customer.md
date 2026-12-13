@@ -203,3 +203,19 @@ Each slice ships dark behind the AI gateway's existing release gate and the
    becomes `app_cost_by_request_time_share_plus_ai_gateway_v2`. A store
    without the reads leaves the part empty instead of failing the page.
    Tenant self-service usage gains AI tokens in slice 6, with the markup.
+4. **2026-12-13, slice 4.** Overrides are set and removed one customer at a
+   time (`PUT`/`DELETE /v1/outbound/integrations/{id}/ai-customer-limits/{customer}`,
+   listed by `GET .../ai-customer-limits` with the integration's defaults),
+   not replaced as one list like tag limits, because there can be 1,000. A
+   NULL override column keeps the integration's limit for that kind. A full
+   integration answers `409 outbound_ai_customer_limits_full`. The lease
+   carries `ai_platform_tenant_id`, so live reservations count against the
+   customer as they do for an end user; the admission batch reads the
+   override, the day row and the leases in one query. A refusal by the
+   customer's settled use answers `429 outbound_ai_customer_limit` with
+   `limit`, `observed`, `limit_kind` (`ai_customer_daily_tokens` or
+   `ai_customer_daily_cost`) and `docs_url`; a call whose own reservation does
+   not fit keeps answering `outbound_ai_reservation_exceeds_budget`, since a
+   smaller `max_tokens` fixes it. The CLI is `gregale ai policy
+   --customer-daily-tokens/--customer-daily-cost` and `gregale ai
+   customer-limits`.

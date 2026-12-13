@@ -1040,6 +1040,18 @@ With the request log on, the log row and the log export line carry
 tenant's external ref and name. Calls without the header are unattributed:
 metered and limited as before.
 
+Per-customer limits (slice 4): the integration columns
+`ai_customer_daily_token_limit` and `ai_customer_daily_cost_limit_millicents`
+cap every attributed customer per UTC day; a row in
+`outbound_ai_customer_limits` (at most 1,000 per integration, written by apid)
+replaces either for one tenant. Admission reads the effective limits, the
+tenant's `outbound_ai_customer_usage_daily` row and the reservations of live
+leases with that `ai_platform_tenant_id` in the same locked batch as the other
+AI budgets. A refusal shows as `X-Gregale-Outbound-Rejection:
+customer_daily_token_limit` (or `customer_daily_cost_limit`) and in
+`outbound_rejections_total` under that reason. A tenant's deletion removes its
+rows.
+
 ## AI usage tags
 
 An AI call can name up to five tags with `X-Gregale-AI-Tags:

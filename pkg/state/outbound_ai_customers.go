@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -54,14 +55,11 @@ type outboundAICustomerFilter struct {
 func outboundAICustomerUsageQuery(usageDate, customer string, now time.Time) (string, outboundAICustomerFilter, bool) {
 	var filter outboundAICustomerFilter
 	if customer != "" {
-		if api.ValidateIssueCustomerName(customer) != nil {
+		parsed, ok := parseOutboundAICustomer(customer)
+		if !ok {
 			return "", filter, false
 		}
-		if ref, ok := strings.CutPrefix(customer, api.IssueCustomerRefPrefix); ok {
-			filter.externalRef = ref
-		} else {
-			filter.tenantID = uuid.MustParse(customer).String()
-		}
+		filter = parsed
 	}
 	utcNow := now.UTC()
 	if usageDate == "" {
@@ -74,4 +72,35 @@ func outboundAICustomerUsageQuery(usageDate, customer string, now time.Time) (st
 	today := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC)
 	oldest := today.AddDate(0, 0, -api.OutboundAICustomerUsageRetentionDays)
 	return usageDate, filter, !day.Before(oldest) && !day.After(today)
+}
+
+// ErrOutboundAICustomerLimitsFull refuses a new customer limit on an
+// integration that already has OutboundAICustomerLimitsPerIntegration.
+var ErrOutboundAICustomerLimitsFull = errors.New("state: outbound AI customer limits are full")
+
+// OutboundAICustomerLimitStore owns an integration's per-customer AI
+// limits (ADR-20261212122309 slice 4). customer is a tenant UUID or
+// ref:EXTERNAL_REF of the account. Each returns ErrNotFound for an
+// integration that is not one of the account's managed ones or a customer
+// that names no tenant, and ErrInvalidArgument for a bad customer value, a
+// bad limit, or an integration without AI handling.
+type OutboundAICustomerLimitStore interface {
+	ListOutboundAICustomerLimits(ctx context.Context, accountID, integrationID string) (api.OutboundAICustomerLimits, error)
+	SetOutboundAICustomerLimit(ctx context.Context, accountID, integrationID, customer string,
+		req api.PutOutboundAICustomerLimitRequest) (api.OutboundAICustomerLimit, error)
+	DeleteOutboundAICustomerLimit(ctx context.Context, accountID, integrationID, customer string) error
+}
+
+// parseOutboundAICustomer validates a customer value.
+func parseOutboundAICustomer(customer string) (outboundAICustomerFilter, bool) {
+	var filter outboundAICustomerFilter
+	if api.ValidateIssueCustomerName(customer) != nil {
+		return filter, false
+	}
+	if ref, ok := strings.CutPrefix(customer, api.IssueCustomerRefPrefix); ok {
+		filter.externalRef = ref
+	} else {
+		filter.tenantID = uuid.MustParse(customer).String()
+	}
+	return filter, true
 }

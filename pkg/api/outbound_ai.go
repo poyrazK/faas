@@ -797,6 +797,42 @@ type OutboundAICustomerUsageResponse struct {
 	Items            []OutboundAICustomerUsageItem `json:"items"`
 }
 
+// OutboundAICustomerLimit is one customer's own UTC-day AI limits on an
+// integration (ADR-20261212122309). A nil limit keeps the integration's
+// per-customer setting for that kind. ExternalRef and Name are the
+// tenant's.
+type OutboundAICustomerLimit struct {
+	PlatformTenantID         string    `json:"platform_tenant_id"`
+	ExternalRef              string    `json:"external_ref"`
+	Name                     string    `json:"name"`
+	DailyTokenLimit          *int64    `json:"daily_token_limit"`
+	DailyCostLimitMillicents *int64    `json:"daily_cost_limit_millicents"`
+	UpdatedAt                time.Time `json:"updated_at"`
+}
+
+// OutboundAICustomerLimits lists an integration's per-customer limits by
+// tenant name, with the integration's defaults they override.
+type OutboundAICustomerLimits struct {
+	CustomerDailyTokenLimit          *int64                    `json:"customer_daily_token_limit"`
+	CustomerDailyCostLimitMillicents *int64                    `json:"customer_daily_cost_limit_millicents"`
+	Limits                           []OutboundAICustomerLimit `json:"limits"`
+}
+
+// PutOutboundAICustomerLimitRequest sets one customer's own limits; at
+// least one is required.
+type PutOutboundAICustomerLimitRequest struct {
+	DailyTokenLimit          *int64 `json:"daily_token_limit"`
+	DailyCostLimitMillicents *int64 `json:"daily_cost_limit_millicents"`
+}
+
+// Valid reports a request with at least one limit, each in range.
+func (r PutOutboundAICustomerLimitRequest) Valid() bool {
+	tokens, cost := r.DailyTokenLimit, r.DailyCostLimitMillicents
+	return (tokens != nil || cost != nil) &&
+		(tokens == nil || (*tokens >= 1 && *tokens <= MaxOutboundAITokensPerDay)) &&
+		(cost == nil || (*cost >= 1 && *cost <= MaxOutboundAICostMillicents))
+}
+
 // OutboundAIUserUsageExportRow is one NDJSON line of a per-end-user usage
 // export (ADR-995); the CSV export has the same columns in this order.
 type OutboundAIUserUsageExportRow struct {
