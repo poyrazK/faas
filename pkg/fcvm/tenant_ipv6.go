@@ -6,11 +6,14 @@ package fcvm
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
@@ -57,6 +60,67 @@ func (m *Manager) tenantIPv6For(req WakeRequest) bool {
 	pinned := m.perAppStaticIP[req.AppID] != nil || m.perAppStaticBlocked[req.AppID]
 	m.perAppStaticIPMu.RUnlock()
 	return !pinned
+}
+
+var globalUnicastV6 = netip.MustParsePrefix("2000::/3")
+
+// allowlistClosesIPv6 reports whether an app egress allowlist leaves the
+// ip6 family nothing to reach: it names prefixes, none of them IPv6.
+func allowlistClosesIPv6(allowlist []netip.Prefix) bool {
+	for _, p := range allowlist {
+		if p.Addr().Is6() && !p.Addr().Is4In6() {
+			return false
+		}
+	}
+	return len(allowlist) > 0
+}
+
+// tenantIPv6BridgeRecheck is how long a confirmed bridge address is trusted
+// before a wake reads /proc again.
+const tenantIPv6BridgeRecheck = 10 * time.Second
+
+// ensureTenantIPv6Bridge confirms the tenant bridge still holds its IPv6
+// address, which every namespace's IPv6 default route uses, and restores
+// it when something recreated or flushed the bridge. A VM gets IPv6 only
+// when the address is there (§3).
+func (m *Manager) ensureTenantIPv6Bridge(ctx context.Context) bool {
+	m.tenantIPv6BridgeMu.Lock()
+	defer m.tenantIPv6BridgeMu.Unlock()
+	addr := m.tenantIPv6BridgeAddr
+	if !addr.IsValid() {
+		return false
+	}
+	now := time.Now()
+	if now.Sub(m.tenantIPv6BridgeSeen) < tenantIPv6BridgeRecheck {
+		return true
+	}
+	if ok, err := ipv6AddressOn("/proc/net/if_inet6", netns.TenantBridge, addr.Addr()); err == nil && ok {
+		m.tenantIPv6BridgeSeen = now
+		return true
+	}
+	if err := m.run.Run(ctx, []string{"ip", "-6", "addr", "replace", addr.String(), "dev", netns.TenantBridge, "nodad"}); err != nil {
+		m.log.Warn("fcvm: tenant bridge lost its IPv6 address; new VMs get IPv4 only", "event", "tenant_ipv6_bridge_missing", "err", err)
+		return false
+	}
+	m.log.Warn("fcvm: restored the tenant bridge's IPv6 address", "event", "tenant_ipv6_bridge_restored", "address", addr.String())
+	m.tenantIPv6BridgeSeen = now
+	return true
+}
+
+// ipv6AddressOn reports whether an if_inet6 table lists addr on iface.
+func ipv6AddressOn(path, iface string, addr netip.Addr) (bool, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	want := hex.EncodeToString(addr.AsSlice())
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 6 && fields[5] == iface && fields[0] == want {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // resumeNetwork carries a resume hook's IPv6 request and the guest's answer
@@ -174,8 +238,18 @@ func ipv6DefaultRouteIface(path string) (string, error) {
 	return "", fmt.Errorf("no IPv6 default route")
 }
 
-// ipv6GlobalAddressOn reports whether an if_inet6 table lists a global-scope
-// address on iface.
+// if_inet6 address flags (IFA_F_*) that make an address unusable as a
+// masquerade source.
+const (
+	ifaFlagDADFailed  = 0x08
+	ifaFlagDeprecated = 0x20
+	ifaFlagTentative  = 0x40
+)
+
+// ipv6GlobalAddressOn reports whether an if_inet6 table lists a usable
+// global unicast address on iface: global scope, in 2000::/3 (the kernel
+// gives ULA addresses global scope too), and not tentative, deprecated or
+// failed duplicate detection.
 func ipv6GlobalAddressOn(path, iface string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -186,7 +260,18 @@ func ipv6GlobalAddressOn(path, iface string) (bool, error) {
 	for sc.Scan() {
 		// address ifindex prefix_len scope flags dev
 		fields := strings.Fields(sc.Text())
-		if len(fields) == 6 && fields[5] == iface && fields[3] == "00" {
+		if len(fields) != 6 || fields[5] != iface || fields[3] != "00" {
+			continue
+		}
+		flags, err := strconv.ParseUint(fields[4], 16, 32)
+		if err != nil || flags&(ifaFlagDADFailed|ifaFlagDeprecated|ifaFlagTentative) != 0 {
+			continue
+		}
+		raw, err := hex.DecodeString(fields[0])
+		if err != nil || len(raw) != 16 {
+			continue
+		}
+		if addr := netip.AddrFrom16([16]byte(raw)); globalUnicastV6.Contains(addr) {
 			return true, nil
 		}
 	}
@@ -209,5 +294,12 @@ func (m *Manager) PrepareTenantIPv6Bridge(ctx context.Context, bridgeIP netip.Ad
 	if !addr.IsValid() {
 		return fmt.Errorf("bridge address %s is not IPv4", bridgeIP)
 	}
-	return m.run.Run(ctx, []string{"ip", "-6", "addr", "replace", netip.PrefixFrom(addr, netns.TenantIPv6Prefix.Bits()).String(), "dev", netns.TenantBridge, "nodad"})
+	prefix := netip.PrefixFrom(addr, netns.TenantIPv6Prefix.Bits())
+	if err := m.run.Run(ctx, []string{"ip", "-6", "addr", "replace", prefix.String(), "dev", netns.TenantBridge, "nodad"}); err != nil {
+		return err
+	}
+	m.tenantIPv6BridgeMu.Lock()
+	m.tenantIPv6BridgeAddr, m.tenantIPv6BridgeSeen = prefix, time.Now()
+	m.tenantIPv6BridgeMu.Unlock()
+	return nil
 }

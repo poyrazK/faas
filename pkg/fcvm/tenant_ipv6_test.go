@@ -5,6 +5,7 @@ package fcvm
 // and address.
 
 import (
+	"context"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -76,7 +77,7 @@ func TestTenantIPv6UplinkParsing(t *testing.T) {
 	zero := strings.Repeat("0", 32)
 	write(routes, "fe800000000000000000000000000000 40 "+zero+" 00 "+zero+" 00000100 00000001 00000000 00000001 eno1np0\n"+
 		zero+" 00 "+zero+" 00 26075300020399ff00ff00ff00ff00ff 00000400 00000001 00000000 00000003 eno1np0\n")
-	write(addrs, "26075300020399e6c0000000000000000 02 40 00 80 eno1np0\nfe80000000000000025056fffe8a1b2c 02 40 20 80 eno1np0\n")
+	write(addrs, "2607530002039e6c0000000000000001 02 40 00 80 eno1np0\nfe80000000000000025056fffe8a1b2c 02 40 20 80 eno1np0\n")
 	iface, err := ipv6DefaultRouteIface(routes)
 	if err != nil || iface != "eno1np0" {
 		t.Fatalf("default route iface %q, %v", iface, err)
@@ -87,6 +88,18 @@ func TestTenantIPv6UplinkParsing(t *testing.T) {
 	write(addrs, "fe80000000000000025056fffe8a1b2c 02 40 20 80 eno1np0\n")
 	if ok, _ := ipv6GlobalAddressOn(addrs, "eno1np0"); ok {
 		t.Fatal("a link-local address counted as global")
+	}
+	for name, line := range map[string]string{
+		"ula":         "fd120000000000000000000000000005 02 40 00 80 eno1np0\n",
+		"tentative":   "2607530002039e6c0000000000000001 02 40 00 c0 eno1np0\n",
+		"dadfailed":   "2607530002039e6c0000000000000001 02 40 00 88 eno1np0\n",
+		"deprecated":  "2607530002039e6c0000000000000001 02 40 00 a0 eno1np0\n",
+		"other iface": "2607530002039e6c0000000000000001 02 40 00 80 eno2\n",
+	} {
+		write(addrs, line)
+		if ok, _ := ipv6GlobalAddressOn(addrs, "eno1np0"); ok {
+			t.Errorf("%s address counted as a usable uplink address", name)
+		}
 	}
 	write(routes, "fe800000000000000000000000000000 40 "+zero+" 00 "+zero+" 00000100 00000001 00000000 00000001 eno1np0\n")
 	if _, err := ipv6DefaultRouteIface(routes); err == nil {
@@ -109,5 +122,73 @@ func TestTenantIPv6SurvivesAdoption(t *testing.T) {
 		if got := m.adoptedInstance(l, &block).Net.IPv6; got != on {
 			t.Fatalf("adopted IPv6 %v, want %v", got, on)
 		}
+		inst.guestIPv6 = on
+		block = m.adoptionBlockFor(inst, time.Now())
+		if got := m.adoptedInstance(l, &block).guestIPv6; got != on {
+			t.Fatalf("adopted guest IPv6 %v, want %v", got, on)
+		}
+	}
+}
+
+// adr: 20261213134629 §1 — an app allowlist that names only IPv4 prefixes
+// closes the ip6 family, so the VM gets no IPv6.
+func TestAllowlistClosesIPv6(t *testing.T) {
+	for _, tc := range []struct {
+		allow []string
+		want  bool
+	}{
+		{nil, false},
+		{[]string{"203.0.113.0/24"}, true},
+		{[]string{"203.0.113.0/24", "2001:db8::/32"}, false},
+		{[]string{"::ffff:203.0.113.0/120"}, true},
+	} {
+		var prefixes []netip.Prefix
+		for _, p := range tc.allow {
+			prefixes = append(prefixes, netip.MustParsePrefix(p))
+		}
+		if got := allowlistClosesIPv6(prefixes); got != tc.want {
+			t.Errorf("%v: closes=%v, want %v", tc.allow, got, tc.want)
+		}
+	}
+}
+
+// adr: 20261213134629 §5, §8 — the resolver hears IPv6 only for a guest
+// that holds its link: the hook asks for the namespace's state, and the
+// guest's answer decides.
+func TestResumeNetworkDecidesGuestIPv6(t *testing.T) {
+	if resumeNetworkIPv6(t.Context()) != nil {
+		t.Fatal("a hook without a request asked the guest to change eth0")
+	}
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	for _, tc := range []struct{ ns, guest, want bool }{
+		{true, true, true}, {true, false, false}, {false, true, false}, {false, false, false},
+	} {
+		inst := &Instance{Lease: Lease{Instance: "i-r"}}
+		inst.Net.IPv6 = tc.ns
+		err := m.resumeHookWithNetwork(t.Context(), inst, func(ctx context.Context) error {
+			if got := resumeNetworkIPv6(ctx); got == nil || *got != tc.ns {
+				t.Errorf("hook asked %v, want %v", got, tc.ns)
+			}
+			resumeNetworkFromContext(ctx).guest.Store(tc.guest)
+			return nil
+		})
+		if err != nil || inst.guestIPv6 != tc.want {
+			t.Errorf("ns=%v guest=%v: guestIPv6=%v err=%v, want %v", tc.ns, tc.guest, inst.guestIPv6, err, tc.want)
+		}
+	}
+}
+
+// adr: 20261213134629 §3 — the bridge check finds the address in if_inet6.
+func TestIPv6AddressOn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "if_inet6")
+	if err := os.WriteFile(path, []byte("fd64fa0000000000000000000a640001 05 60 00 80 br-tenants\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addr := netip.MustParseAddr("fd64:fa00::a64:1")
+	if ok, err := ipv6AddressOn(path, "br-tenants", addr); !ok || err != nil {
+		t.Fatalf("bridge address not found: %v %v", ok, err)
+	}
+	if ok, _ := ipv6AddressOn(path, "br-other", addr); ok {
+		t.Fatal("address found on the wrong interface")
 	}
 }

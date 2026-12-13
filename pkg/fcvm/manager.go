@@ -1062,6 +1062,11 @@ type Manager struct {
 	// tenantIPv6 gives VMs created from now on IPv6 egress when
 	// tenantIPv6For allows it (ADR-20261213134629 §6).
 	tenantIPv6 bool
+	// tenantIPv6BridgeAddr is br-tenants' IPv6 address, set by
+	// PrepareTenantIPv6Bridge; ensureTenantIPv6Bridge re-asserts it.
+	tenantIPv6BridgeMu   sync.Mutex
+	tenantIPv6BridgeAddr netip.Prefix
+	tenantIPv6BridgeSeen time.Time
 	// releaseConnectionsOnDestroy resets an app guest's TCP connections
 	// before teardown destroys it (ADR-20261109130000).
 	releaseConnectionsOnDestroy bool
@@ -5582,7 +5587,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			nc.EgressAllowlist = append(nc.EgressAllowlist, prefix)
 		}
 	}
-	nc.IPv6 = m.tenantIPv6For(req)
+	nc.IPv6 = m.tenantIPv6For(req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
 	// A restore asks the guest to match the namespace's IPv6 and learns
 	// whether it did (ADR-20261213134629 §8).
 	wakeNet := &resumeNetwork{ipv6: nc.IPv6}
@@ -6051,7 +6056,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		functionDestination: m.functionDestinationForWake(req),
 		publicForwardTarget: publicTarget,
 		Lease:               lease, Net: nc, Method: method, wakeID: wakeID, resumeIdentity: resumeIdentity,
-		guestIPv6:           nc.IPv6 && (method == WakeColdBoot || wakeNet.guest.Load()),
+		guestIPv6:     nc.IPv6 && (method == WakeColdBoot || wakeNet.guest.Load()),
 		adoptionVCPUs: req.VcpuCount, adoptionMemSizeMiB: req.MemSizeMiB,
 		ExecutionOnly: req.ExecutionOnly, executionTemplateOnly: req.executionTemplateOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, SandboxID: req.sandboxID, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
 		ExecutionID:                     executionID,
@@ -8242,6 +8247,17 @@ func (m *Manager) updateEgressAllowlist(ctx context.Context, appID string, allow
 		})
 	}
 	m.mu.Unlock()
+	// An allowlist without an IPv6 prefix closes the ip6 family, which
+	// drops silently: an AAAA-first client would wait for its connect
+	// timeout. Such VMs lose IPv6 (ADR-20261213134629 §1) until their next
+	// wake, which decides again.
+	if allowlistClosesIPv6(allowlist) {
+		for _, t := range targets {
+			if t.net.IPv6 {
+				m.revokeTenantIPv6(ctx, t.instance)
+			}
+		}
+	}
 	if len(targets) == 0 {
 		return nil // no live instances for this app — idempotent
 	}
@@ -8890,13 +8906,23 @@ func (m *Manager) applyStaticEgressIPLocked(ctx context.Context, accountID, appI
 
 	// Rebuild using every live or starting VM's lease. Apps without a
 	// source keep their desired pin for their next wake.
+	var revoke []*Instance
 	m.mu.Lock()
 	for id, inst := range m.live {
 		if inst.AppID == appID {
 			m.markAdoptionDirty(id)
+			if (next != nil || blocked) && inst.Net.IPv6 {
+				revoke = append(revoke, inst)
+			}
 		}
 	}
 	m.mu.Unlock()
+	// A pinned app's egress must leave from its static address, which is
+	// IPv4 only: running VMs lose IPv6 now, not at their next wake
+	// (ADR-20261213134629 §1).
+	for _, inst := range revoke {
+		m.revokeTenantIPv6(ctx, inst)
+	}
 	if err := m.rebuildHostStaticEgressRules(ctx); err != nil {
 		return err
 	}

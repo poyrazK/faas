@@ -43,7 +43,7 @@ func (m *Manager) ResolveServiceCaller(address netip.Addr) (ServiceCallerIdentit
 		}
 		identity.AccountID, identity.AppID, identity.DeploymentID = inst.AccountID, inst.AppID, inst.DeploymentID
 		identity.AppTask = inst.AppTaskOnly
-		identity.IPv6 = inst.Net.IPv6
+		identity.IPv6 = inst.Net.IPv6 && inst.guestIPv6
 	}
 	return identity, matched
 }
