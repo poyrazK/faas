@@ -115,7 +115,7 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 	// misses a tick. Guest wall time advances during quiet pauses.
 	maxLiveCPUGap := sampleEvery + sampleEvery/2
 	var slot resourceSlot
-	var livePeak *int
+	var livePeak, previousLivePeak *int
 	var failures, liveFailures int
 	for {
 		select {
@@ -126,9 +126,9 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 		at := now()
 		mem, merr := readCgroupUint(filepath.Join(leaf, "memory.current"))
 		cpu, cerr := readCgroupCPUUsec(filepath.Join(leaf, "cpu.stat"))
-		missedSample := at.Sub(slot.lastAt) > maxLiveCPUGap
+		missedSample := liveResourceGap(at, slot.lastAt) > maxLiveCPUGap
 		if missedSample {
-			livePeak = nil
+			livePeak, previousLivePeak = nil, nil
 		}
 		if merr == nil && cerr == nil {
 			rate, measured := slot.observe(at, mem, cpu)
@@ -152,18 +152,39 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 				}
 			}
 		}
+		// A guest can pause while sending the historical slot. Sample again on
+		// the next tick instead of sending the readings taken before the pause.
+		if liveResourceGap(now(), at) > maxLiveCPUGap {
+			livePeak, previousLivePeak = nil, nil
+			slotEnd = at
+			continue
+		}
 		// Send the current reading independently of the historical slot,
 		// whose peak may predate a quiet pause and which skips idle workloads.
 		if merr == nil {
-			if err := emitLive(liveAppResourceSample(leaf, mem, livePeak)); err != nil {
+			// Keep a peak visible for two reports. Prometheus can scrape less
+			// often than the guest reports.
+			peak := livePeak
+			if previousLivePeak != nil && (peak == nil || *previousLivePeak > *peak) {
+				peak = previousLivePeak
+			}
+			snapshot := liveAppResourceSample(leaf, mem, peak)
+			snapshot.SampledAtUnixMS = at.UnixMilli()
+			if err := emitLive(snapshot); err != nil {
 				liveFailures++
 				if liveFailures%100 == 1 {
 					log.Debug("live app resource sample not sent", "err", err, "failures", liveFailures)
 				}
 			}
 		}
-		livePeak = nil
+		livePeak, previousLivePeak = nil, livePeak
 	}
+}
+
+func liveResourceGap(at, previous time.Time) time.Duration {
+	// The resume hook may advance wall time on hosts whose guest monotonic
+	// clock stopped during a snapshot restore.
+	return max(at.Sub(previous), at.Round(0).Sub(previous.Round(0)))
 }
 
 func liveAppResourceSample(leaf string, memoryBytes uint64, peak *int) appresourceproto.Sample {

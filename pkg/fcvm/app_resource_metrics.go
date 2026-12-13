@@ -16,7 +16,11 @@ type appResourceSample struct {
 
 // ReportAppResources records the latest bounded workload sample on the live VM.
 // The listener supplies the origin it captured when the VM was started.
-func (m *Manager) ReportAppResources(instance string, origin GuestVsockStreamOrigin, sample appresourceproto.Sample, at time.Time) {
+func (m *Manager) ReportAppResources(instance string, origin GuestVsockStreamOrigin, sample appresourceproto.Sample, receivedAt time.Time) {
+	at := time.UnixMilli(sample.SampledAtUnixMS)
+	if at.Before(receivedAt.Add(-api.AppResourceSampleMaxAge)) || at.After(receivedAt.Add(api.AppResourceSampleFutureTolerance)) {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	vm := m.live[instance]
@@ -52,7 +56,7 @@ func RegisterAppResourceMetrics(reg prometheus.Registerer, manager *Manager, nod
 		memory:  prometheus.NewDesc(api.AppResourceMemoryMetric, "App cgroup or guest memory in use, measured in bytes.", labels, node),
 		limit:   prometheus.NewDesc(api.AppResourceLimitMetric, "App cgroup memory limit or guest usable memory in bytes.", labels, node),
 		peakCPU: prometheus.NewDesc(api.AppResourceCPUMetric, "Recent app cgroup peak CPU usage in cores.", labels, node),
-		at:      prometheus.NewDesc(api.AppResourceSampleTimeMetric, "Unix timestamp at which vmmd received a live app resource sample.", labels, node),
+		at:      prometheus.NewDesc(api.AppResourceSampleTimeMetric, "Unix timestamp at which the guest measured a live app resource sample.", labels, node),
 	})
 }
 

@@ -18,11 +18,13 @@ const (
 )
 
 // Sample carries memory measured against a limit from the same scope and an
-// optional recent CPU rate from the app cgroup. Zero CPU is a measured value.
+// optional recent CPU rate from the app cgroup. The timestamp is when the
+// guest read the counters. Zero CPU is a measured value.
 type Sample struct {
-	MemoryMB          int  `json:"memory_mb"`
-	MemoryLimitMB     int  `json:"memory_limit_mb,omitempty"`
-	CPUPeakMillicores *int `json:"cpu_peak_millicores,omitempty"`
+	SampledAtUnixMS   int64 `json:"sampled_at_ms"`
+	MemoryMB          int   `json:"memory_mb"`
+	MemoryLimitMB     int   `json:"memory_limit_mb,omitempty"`
+	CPUPeakMillicores *int  `json:"cpu_peak_millicores,omitempty"`
 }
 
 func Decode(body []byte) (Sample, error) {
@@ -32,6 +34,9 @@ func Decode(body []byte) (Sample, error) {
 	}
 	if err := json.Unmarshal(body, &w); err != nil {
 		return w, fmt.Errorf("app resource frame: %w", err)
+	}
+	if w.SampledAtUnixMS <= 0 {
+		return w, fmt.Errorf("app resource frame: invalid sample timestamp")
 	}
 	if w.MemoryMB < 0 || w.MemoryMB > maxMemoryMB || w.MemoryLimitMB < 0 || w.MemoryLimitMB > maxMemoryMB {
 		return w, fmt.Errorf("app resource frame: invalid memory sample")

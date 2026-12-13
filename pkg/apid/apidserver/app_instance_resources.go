@@ -2,12 +2,14 @@ package apidserver
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	promlabels "github.com/prometheus/prometheus/model/labels"
 )
 
 func (s *server) appInstanceResources(ctx context.Context, appID string, instances []state.Instance) map[string]*api.AppInstanceResources {
@@ -32,7 +34,11 @@ func (s *server) appInstanceResources(ctx context.Context, appID string, instanc
 		return nil
 	}
 
-	samples := make(map[string]map[string]float64, len(active))
+	type targetSample struct {
+		instanceID string
+		metrics    map[string]float64
+	}
+	samples := make(map[string]targetSample, len(active))
 	for _, point := range vector {
 		labels := point.Labels
 		instance, ok := active[labels["instance_id"]]
@@ -42,18 +48,27 @@ func (s *server) appInstanceResources(ctx context.Context, appID string, instanc
 			instance.WakeID == "" || labels["wake_id"] != instance.WakeID {
 			continue
 		}
-		if samples[instance.ID] == nil {
-			samples[instance.ID] = make(map[string]float64, len(metrics))
+		// Prometheus can return both target label sets after an address or
+		// metadata change. Keep all metrics for a sample on the same target.
+		key := string(promlabels.FromMap(labels).BytesWithoutLabels(nil, promlabels.MetricName))
+		sample, ok := samples[key]
+		if !ok {
+			sample = targetSample{instance.ID, make(map[string]float64, len(metrics))}
+			samples[key] = sample
 		}
-		samples[instance.ID][labels["__name__"]] = point.Value
+		sample.metrics[labels[promlabels.MetricName]] = point.Value
 	}
 
 	now := time.Now()
 	out := make(map[string]*api.AppInstanceResources, len(samples))
-	for id, sample := range samples {
-		at := time.UnixMilli(int64(sample[api.AppResourceSampleTimeMetric] * 1000)).UTC()
+	for _, target := range samples {
+		id, sample := target.instanceID, target.metrics
+		at := time.UnixMilli(int64(math.Round(sample[api.AppResourceSampleTimeMetric] * 1000))).UTC()
 		bytes, ok := sample[api.AppResourceMemoryMetric]
-		if !ok || bytes < 0 || at.Before(now.Add(-api.AppResourceSampleMaxAge)) || at.After(now.Add(5*time.Second)) {
+		if !ok || bytes < 0 || at.Before(now.Add(-api.AppResourceSampleMaxAge)) || at.After(now.Add(api.AppResourceSampleFutureTolerance)) {
+			continue
+		}
+		if current := out[id]; current != nil && !at.After(current.SampledAt) {
 			continue
 		}
 		r := &api.AppInstanceResources{SampledAt: at, MemoryMB: int(bytes / (1 << 20))}

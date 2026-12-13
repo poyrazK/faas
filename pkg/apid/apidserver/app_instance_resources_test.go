@@ -28,8 +28,8 @@ func TestListInstancesResourceSamples(t *testing.T) {
 		Value  [2]any            `json:"value"`
 	}
 	var points []vectorPoint
-	var reportingID string
-	for _, name := range []string{"reporting", "stale", "old wake", "old node", "other app", "frozen"} {
+	var reportingID, changedTargetID string
+	for _, name := range []string{"reporting", "changed target", "stale", "old wake", "old node", "other app", "frozen"} {
 		row, err := e.store.CreateInstance(t.Context(), dep.AppID, dep.ID, string(state.StateRunning), 512, "node-1", "")
 		if err != nil {
 			t.Fatal(err)
@@ -38,6 +38,33 @@ func TestListInstancesResourceSamples(t *testing.T) {
 		switch name {
 		case "reporting":
 			reportingID = row.ID
+		case "changed target":
+			changedTargetID = row.ID
+			addScrape := func(target, zone string, reading map[string]int64) {
+				for metric, val := range reading {
+					points = append(points, vectorPoint{
+						Metric: map[string]string{
+							"__name__": metric, "app_id": app, "compute_node_id": node, "instance_id": row.ID, "wake_id": wake,
+							"instance": target, "zone": zone,
+						},
+						Value: [2]any{now, strconv.FormatInt(val, 10)},
+					})
+				}
+			}
+			// The fresh target omitted CPU and the memory limit. An older
+			// address and older zone labels can still appear in the query.
+			addScrape("new:9104", "new-zone", map[string]int64{
+				api.AppResourceMemoryMetric: 100 << 20, api.AppResourceSampleTimeMetric: now - 1,
+			})
+			addScrape("new:9104", "old-zone", map[string]int64{
+				api.AppResourceMemoryMetric: 290 << 20, api.AppResourceSampleTimeMetric: now - 10, api.AppResourceCPUMetric: 1,
+			})
+			addScrape("old:9104", "old-zone", map[string]int64{
+				api.AppResourceMemoryMetric: 450 << 20, api.AppResourceSampleTimeMetric: now - 25,
+				api.AppResourceCPUMetric: 2, api.AppResourceLimitMetric: 512 << 20,
+			})
+			addScrape("partial:9104", "new-zone", map[string]int64{api.AppResourceSampleTimeMetric: now})
+			continue
 		case "stale":
 			sampledAt -= int64(api.AppResourceSampleMaxAge.Seconds()) + 1
 		case "old wake":
@@ -92,11 +119,17 @@ func TestListInstancesResourceSamples(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 6 {
-		t.Fatalf("got %d instance rows, want 6", len(rows))
+	if len(rows) != 7 {
+		t.Fatalf("got %d instance rows, want 7", len(rows))
 	}
 	for _, row := range rows {
 		sample := row.Resources
+		if row.ID == changedTargetID {
+			if sample == nil || sample.MemoryMB != 100 || sample.SampledAt.Unix() != now-1 || sample.MemoryLimitMB != nil || sample.CPUPeakCores != nil {
+				t.Errorf("expected only the latest complete target sample, got %+v", sample)
+			}
+			continue
+		}
 		if row.ID != reportingID {
 			if sample != nil {
 				t.Errorf("unexpected sample for %s: %+v", row.ID, sample)

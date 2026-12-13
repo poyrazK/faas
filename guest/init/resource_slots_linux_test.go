@@ -224,7 +224,8 @@ func TestRunResourceSlotsPublishesIdleAndResumedResources(t *testing.T) {
 				return nil
 			}, slog.Default())
 
-			if len(live) != 1 || live[0].MemoryMB != tc.wantUsed || live[0].MemoryLimitMB != 512 {
+			if len(live) != 1 || live[0].MemoryMB != tc.wantUsed || live[0].MemoryLimitMB != 512 ||
+				live[0].SampledAtUnixMS != start.Add(tc.lastSample).UnixMilli() {
 				t.Fatalf("live samples = %+v, want %d MiB of 512 MiB", live, tc.wantUsed)
 			}
 			cpu := live[0].CPUPeakMillicores
@@ -243,6 +244,99 @@ func TestRunResourceSlotsPublishesIdleAndResumedResources(t *testing.T) {
 				t.Fatalf("idle readings should only reach the live feed: %+v", historical)
 			}
 		})
+	}
+}
+
+type resourceTestReading struct {
+	atMillis, memoryMB, cpuUsec int
+}
+
+func resourceTestClock(t *testing.T, leaf string, start time.Time, readings []resourceTestReading) func() time.Time {
+	t.Helper()
+	write := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(leaf, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("memory.max", "536870912")
+	write("cpu.max", "200000 100000")
+	next := 0
+	return func() time.Time {
+		t.Helper()
+		if next >= len(readings) {
+			return start.Add(time.Duration(readings[len(readings)-1].atMillis) * time.Millisecond)
+		}
+		r := readings[next]
+		next++
+		write("memory.current", strconv.Itoa(r.memoryMB<<20))
+		write("cpu.stat", "usage_usec "+strconv.Itoa(r.cpuUsec)+"\n")
+		return start.Add(time.Duration(r.atMillis) * time.Millisecond)
+	}
+}
+
+func TestRunResourceSlotsResamplesAfterPauseDuringHistoricalSend(t *testing.T) {
+	leaf := t.TempDir()
+	start := time.Unix(1000, 0)
+	readings := []resourceTestReading{
+		{0, 400, 0}, {9, 400, 0}, {10, 450, 500},
+		{60_010, 100, 500}, // The historical send returns after the guest resumes.
+		{60_011, 100, 500}, {60_011, 100, 500},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var historical []resourceSlotWire
+	var live []appresourceproto.Sample
+	runResourceSlots(ctx, leaf, time.Millisecond, 10*time.Millisecond, resourceTestClock(t, leaf, start, readings),
+		func(w resourceSlotWire) error {
+			historical = append(historical, w)
+			return nil
+		}, func(w appresourceproto.Sample) error {
+			live = append(live, w)
+			cancel()
+			return nil
+		}, slog.Default())
+	if len(historical) != 1 || historical[0].MemPeakMB != 450 {
+		t.Fatalf("historical slots = %+v, want the pre-pause peak", historical)
+	}
+	if len(live) != 1 || live[0].MemoryMB != 100 || live[0].CPUPeakMillicores != nil ||
+		live[0].SampledAtUnixMS != start.Add(60_011*time.Millisecond).UnixMilli() {
+		t.Fatalf("live samples = %+v, want a fresh 100 MiB reading without the pre-pause CPU peak", live)
+	}
+}
+
+func TestRunResourceSlotsKeepsCPUPeakForTwoReports(t *testing.T) {
+	leaf := t.TempDir()
+	start := time.Unix(1000, 0)
+	readings := []resourceTestReading{
+		{0, 100, 0},
+		{1, 100, 0}, {2, 100, 0}, {3, 100, 2000}, {3, 100, 2000},
+		{4, 100, 2000}, {5, 100, 2000}, {6, 100, 2000}, {6, 100, 2000},
+		{7, 100, 2000}, {8, 100, 2000}, {9, 100, 2000}, {9, 100, 2000},
+		{10, 100, 2000}, {11, 100, 2000}, {12, 100, 3000}, {12, 100, 3000},
+		{20, 100, 3000}, {20, 100, 3000}, // Resume after missing ticks.
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var peaks []*int
+	runResourceSlots(ctx, leaf, time.Millisecond, 3*time.Millisecond, resourceTestClock(t, leaf, start, readings),
+		func(resourceSlotWire) error { return nil }, func(w appresourceproto.Sample) error {
+			peaks = append(peaks, w.CPUPeakMillicores)
+			if len(peaks) == 5 {
+				cancel()
+			}
+			return nil
+		}, slog.Default())
+	if len(peaks) != 5 {
+		t.Fatalf("got %d live reports, want 5", len(peaks))
+	}
+	for i, want := range []int{2000, 2000, 0, 1000} {
+		if peaks[i] == nil || *peaks[i] != want {
+			t.Errorf("report %d peak = %v, want %d millicores", i+1, peaks[i], want)
+		}
+	}
+	if peaks[4] != nil {
+		t.Errorf("first report after resume retained the previous CPU peak: %d millicores", *peaks[4])
 	}
 }
 
