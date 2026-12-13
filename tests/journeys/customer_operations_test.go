@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// customerOperationsSDK is the published Node SDK the Operations starters
-// install instead of their bundled tarball.
+// customerOperationsSDK is the published Node SDK range the Operations
+// starters install.
 const customerOperationsSDK = "^0.1.0"
 
 // customerOperationHold is the export size the journey's patched handlers
@@ -169,7 +169,6 @@ func (r *customerOperationRun) deployStarter(t *testing.T) {
 	tg := r.tg
 	dir := filepath.Join(t.TempDir(), "src")
 	tg.ok(t, 2*time.Minute, "init", "--template", r.kind.template, "--path", dir)
-	useRegistrySDK(t, dir)
 	patchCustomerOperationStarter(t, dir, r.kind, r.webhookID, r.jobName, r.boundedJob)
 	receipt := tg.deployWith(t, r.slug, false, "--path", dir, "--platform-tenant-required")
 	deployment := str(receipt, "id")
@@ -374,13 +373,6 @@ func generation(t *testing.T, op map[string]any) int {
 		t.Fatalf("operation has no generation: %s", compact(op))
 	}
 	return gen
-}
-
-// useRegistrySDK points a starter at the published SDK instead of the tarball
-// its README asks developers to build.
-func useRegistrySDK(t *testing.T, dir string) {
-	t.Helper()
-	replaceInStarter(t, dir, "package.json", `"file:packages/gregale-sdk.tgz"`, `"`+customerOperationsSDK+`"`)
 }
 
 // patchCustomerOperationStarter adds what the journey needs and a developer

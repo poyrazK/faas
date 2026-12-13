@@ -73,8 +73,9 @@ services:
     x-gregale-service-policy: declared   # or just this one
 ```
 
-[Internal services](internal-services.md) covers caller allowlists,
-per-route scopes, deadlines and retries.
+Caller allowlists and per-route scopes on the receiving side have [their own
+guide](internal-services-allowed-callers.md), and so do [deadlines and
+retries](internal-services-deadlines-retries.md).
 
 ## gRPC services
 

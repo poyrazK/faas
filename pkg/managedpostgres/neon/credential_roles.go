@@ -42,6 +42,10 @@ type credentialRoleManager interface {
 	Ensure(context.Context, managedpostgres.CredentialMaterial, credentialRole) error
 	Revoke(context.Context, managedpostgres.CredentialMaterial, credentialRole) error
 	RestrictInherited(context.Context, managedpostgres.CredentialMaterial, string) error
+	// IssueConsole and DisableConsole manage a console login
+	// (ADR-20261204214006 §4); see console_login.go.
+	IssueConsole(context.Context, managedpostgres.CredentialMaterial, credentialRole) (string, error)
+	DisableConsole(context.Context, managedpostgres.CredentialMaterial, credentialRole) error
 }
 
 type sqlCredentialRoles struct {

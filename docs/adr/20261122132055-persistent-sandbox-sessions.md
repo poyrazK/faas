@@ -239,7 +239,7 @@ Each step is one PR on the sandbox branches until the owner asks for PRs. Every 
 
 - **Owner's choice (2026-11-23): build it dark.** Stored bytes are metered and shown; nothing prices or bills them until the GB-month price is set (open question 1).
 - **What counts.** A session's stored bytes are its live pause capture (memory and vmstate bytes as captured; the compressed upload size is not recorded yet, so this over-counts what the store holds) plus its newest volume backup's data (data chunks × 4 MiB, before compression). Fork captures are not counted to the source; a fork pays for itself once it runs.
-- **Metering.** agentd's sweep writes `sandbox_storage_hours`: per account and UTC hour, its paused sessions and their capture and volume bytes. The first sweep of an hour wins; an hour without paused sessions has no row. Running sessions are not metered here (their compute is).
+- **Metering.** agentd's sweep writes `sandbox_storage_hours`: per account and UTC hour, its paused sessions and their capture and volume bytes. The first sweep of an hour wins (superseded by amendment 1 to §8: every sweep records the hour's peak, and missed hours are filled); an hour without paused sessions has no row. Running sessions are not metered here (their compute is).
 - **Showing it.** A session's view has `stored_bytes`. `GET /v1/sandbox-storage?from=&to=` lists an account's metered hours (the current UTC month by default, at most 31 days), their GB-hours, the plan's `SandboxPausedBytesFreePerAccount` in GB, and `billable: false`.
 - **Not yet:** the price, the statement line and meterd's export to billing; the compressed capture size; deduplication across a fork tree.
 
@@ -381,6 +381,22 @@ A pause answers once its capture is on the node (§2, `durability: node`); the b
 8. **Metrics** (§12 additions): vmmd's `vmmd_sandbox_capture_upload_bytes_total{kind="delta"|"whole"}` (capture memory bytes sent to the parent) and `vmmd_storage_delta_rebuild_seconds{kind="mem"|"drive",result}` (rebuild time on a miss, bases fetched included), fed by the node cache's delta observer; agentd's `sandbox_capture_delta_depth` (histogram, at pause), since only agentd knows the chain.
 9. **Evidence before the switch:** the capture bench on the test host with the switch on: upload bytes per later capture against today's whole images, a resume on a second node that rebuilds a chain of 8, a missing base that resumes cold, and the sweep keeping and then deleting bases.
    *Measured 2026-12-10* (`TestMetalSandboxCaptureDeltaChain`, nested-KVM test host, Firecracker 1.17, 2 GB desktop with Chromium, diff captures and this switch on): the first pause uploaded the whole 2048 MB image in 22.9 s; the next two, Diffs of 74 MB and 42 MB, uploaded deltas of 54 MB and 28 MB in 7.4 s and 6.9 s (reading the image and its base dominates). A second cache rebuilt the newest capture through the chain of 3 in 14.3 s, byte for byte. The missing-base and sweep cases are covered by unit tests (`pkg/storage` mem delta tests, agentd capture delta tests); a chain of 8 on a second node is still to measure.
+
+### Amendment 1 to §8: every sweep records the hour's peak, and missed hours are filled (2026-12-13)
+
+Step 9 metered an hour by its first sweep: an account's row was written once and never changed. Three gaps followed, found in review:
+
+- a session paused after the hour's first sweep was not counted for that hour;
+- an hour in which no sweep ran (agentd down for longer than an hour) had no row at all;
+- fork captures are not counted.
+
+Decisions, built dark like step 9:
+
+1. **Every sweep records; a row keeps the hour's peak.** `RecordSandboxStorageHour` upserts. Each column (paused sessions, capture, volume, browser profile and recording bytes) keeps the largest value any sweep of the hour saw. A session paused for part of an hour therefore counts as stored for the whole hour, at hourly granularity, the same as a running second rounds up to its meter. The peak is per column, so two columns can come from different sweeps. The volume dedup (ADR-20261209094558 §1.6) now reads every metered manifest on every sweep; the parsed chunk sets are cached because manifests are immutable.
+2. **Missed hours are filled.** `sandbox_storage_sweeps` records each UTC hour a sweep metered. A sweep first records every hour between the last recorded sweep and now, at most `storageBackfillHours` (24, the newest kept), from the bytes stored now. Stored bytes change only through agentd, so what the first sweep after a gap sees is what was stored during it. Deletions apid requested in the gap ran only once agentd was back, so their bytes were stored until then. Before the first recorded sweep nothing is filled.
+3. **Fork captures stay out, as step 9 decided.** A fork's capture lives about a minute, until the fork starts and pays as a running session. Under peak metering, counting it would bill the source account a whole hour of a 2 GB capture for that minute.
+
+Running sessions are still not metered here: their compute is.
 
 ## Open questions
 

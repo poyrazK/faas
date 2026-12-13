@@ -234,6 +234,8 @@ RULES = [
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),
+    # The binding connection guide says "verify", which the auth rule below claims.
+    (r"^service-bindings-verify-connection$", "Service bindings"),
     (r"signup|login|logout|mfa|password|session|cli-auth|email-verif|verify|whoami|account|oauth-links|link$|unlink|^claim$", "Signup, login"),
     (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Customer feature flags"),
     # --- developer tools
@@ -415,6 +417,11 @@ PRIORITY_RULES = [
     (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
     (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # Release guides: the database rollback is a rollback, and the release diff
+    # guide is the deploy diff; the generic words otherwise land on Postgres
+    # restore and queues.
+    (r"^rollback-with-database$", "Rollback to a named revision"),
+    (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),

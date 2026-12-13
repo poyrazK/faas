@@ -23,7 +23,6 @@ func TestCustomerOperationStarterPatches(t *testing.T) {
 		t.Run(kind.name, func(t *testing.T) {
 			dir := t.TempDir()
 			copyStarter(t, filepath.Join("..", "..", "cmd", "gregale", "templates", kind.template), dir)
-			useRegistrySDK(t, dir)
 			patchCustomerOperationStarter(t, dir, kind, "6f1c2a4e-0b8d-4c3a-9e5f-2d7b1a0c9e84", "e2ej-ops-job", boundedJob(kind))
 
 			var manifest struct {
