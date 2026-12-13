@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
@@ -56,6 +57,80 @@ func (m *Manager) tenantIPv6For(req WakeRequest) bool {
 	pinned := m.perAppStaticIP[req.AppID] != nil || m.perAppStaticBlocked[req.AppID]
 	m.perAppStaticIPMu.RUnlock()
 	return !pinned
+}
+
+// resumeNetwork carries a resume hook's IPv6 request and the guest's answer
+// (ADR-20261213134629 §8). The namespace decides what vmmd asks for; the
+// guest's answer decides whether the resolver gives it AAAA records, so a
+// snapshot booted without IPv6, or an older guest-init, stays IPv4-only.
+type resumeNetwork struct {
+	ipv6  bool
+	guest atomic.Bool
+}
+
+type resumeNetworkContextKey struct{}
+
+func withResumeNetwork(ctx context.Context, rn *resumeNetwork) context.Context {
+	return context.WithValue(ctx, resumeNetworkContextKey{}, rn)
+}
+
+func resumeNetworkFromContext(ctx context.Context) *resumeNetwork {
+	rn, _ := ctx.Value(resumeNetworkContextKey{}).(*resumeNetwork)
+	return rn
+}
+
+// resumeNetworkIPv6 is the hook's ipv6 field: nil without a request, so
+// a hook sent outside a wake or resume leaves the guest's eth0 as is.
+func resumeNetworkIPv6(ctx context.Context) *bool {
+	rn := resumeNetworkFromContext(ctx)
+	if rn == nil {
+		return nil
+	}
+	on := rn.ipv6
+	return &on
+}
+
+// resumeHookWithNetwork runs a resume hook for inst and records whether the
+// guest now holds its IPv6 link.
+func (m *Manager) resumeHookWithNetwork(ctx context.Context, inst *Instance, run func(context.Context) error) error {
+	m.mu.Lock()
+	rn := &resumeNetwork{ipv6: inst.Net.IPv6}
+	m.mu.Unlock()
+	if err := run(withResumeNetwork(ctx, rn)); err != nil {
+		return err
+	}
+	m.setGuestIPv6(inst, rn.ipv6 && rn.guest.Load())
+	return nil
+}
+
+// setGuestIPv6 records whether inst's guest can use IPv6, which
+// ResolveServiceCaller reports to the resolver.
+func (m *Manager) setGuestIPv6(inst *Instance, on bool) {
+	m.mu.Lock()
+	changed := inst.guestIPv6 != on
+	inst.guestIPv6 = on
+	id := inst.Lease.Instance
+	if changed && m.live[id] == inst {
+		m.markAdoptionDirty(id)
+	}
+	m.mu.Unlock()
+}
+
+// revokeTenantIPv6 takes IPv6 egress from a running VM: the resolver stops
+// giving it AAAA records, and its namespace loses the IPv6 default route,
+// so a literal IPv6 address fails at once rather than leaving from the
+// node's shared address. The namespace keeps its other IPv6 state.
+func (m *Manager) revokeTenantIPv6(ctx context.Context, inst *Instance) {
+	m.setGuestIPv6(inst, false)
+	m.mu.Lock()
+	ns, has := inst.Net.Netns, inst.Net.IPv6
+	m.mu.Unlock()
+	if !has || ns == "" {
+		return
+	}
+	if err := m.run.Run(ctx, []string{"ip", "netns", "exec", ns, "ip", "-6", "route", "flush", "default"}); err != nil {
+		m.log.Warn("fcvm: IPv6 default route not removed", "instance", inst.Lease.Instance, "err", err)
+	}
 }
 
 // TenantIPv6Uplink reports the interface carrying the node's IPv6 default

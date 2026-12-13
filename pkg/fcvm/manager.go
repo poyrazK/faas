@@ -449,6 +449,10 @@ type Instance struct {
 	Lease                     Lease
 	Net                       netns.Config
 	Method                    WakeMethod // how it came up; a restore that fell back reads WakeColdBoot
+	// guestIPv6 is whether the guest holds its IPv6 link: booted with it,
+	// or confirmed by the resume hook (ADR-20261213134629 §8). Net.IPv6 is
+	// the namespace's side. Guarded by Manager.mu.
+	guestIPv6 bool
 
 	runtimeAdmissionReceipt runtimeadmission.Receipt
 	// admissionHeldFrom is the incarnation that issued runtimeAdmissionReceipt
@@ -5579,6 +5583,10 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		}
 	}
 	nc.IPv6 = m.tenantIPv6For(req)
+	// A restore asks the guest to match the namespace's IPv6 and learns
+	// whether it did (ADR-20261213134629 §8).
+	wakeNet := &resumeNetwork{ipv6: nc.IPv6}
+	ctx = withResumeNetwork(ctx, wakeNet)
 	// Private-network CIDRs are a separate, additive policy from the public
 	// egress allowlist. The scheduler only forwards them for a connector-ready
 	// attachment, but vmmd validates the wire again so a stale or malicious
@@ -6043,6 +6051,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		functionDestination: m.functionDestinationForWake(req),
 		publicForwardTarget: publicTarget,
 		Lease:               lease, Net: nc, Method: method, wakeID: wakeID, resumeIdentity: resumeIdentity,
+		guestIPv6:           nc.IPv6 && (method == WakeColdBoot || wakeNet.guest.Load()),
 		adoptionVCPUs: req.VcpuCount, adoptionMemSizeMiB: req.MemSizeMiB,
 		ExecutionOnly: req.ExecutionOnly, executionTemplateOnly: req.executionTemplateOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, SandboxID: req.sandboxID, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
 		ExecutionID:                     executionID,
@@ -7268,14 +7277,18 @@ func (m *Manager) resumeAndProbe(ctx context.Context, op string, inst *Instance,
 		if !ok {
 			return fmt.Errorf("%s %s: image healthcheck capability unavailable", op, instance)
 		}
-		if err := m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano()); err != nil {
+		if err := m.resumeHookWithNetwork(ctx, inst, func(ctx context.Context) error {
+			return m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano())
+		}); err != nil {
 			return fmt.Errorf("%s %s: resume hook: %w", op, instance, err)
 		}
 		if err := checker.WaitImageHealthcheck(ctx, inst.Lease, inst.StartupDeadlineS); err != nil {
 			return err
 		}
 	} else if runResumeHook {
-		if err := m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano()); err != nil {
+		if err := m.resumeHookWithNetwork(ctx, inst, func(ctx context.Context) error {
+			return m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano())
+		}); err != nil {
 			return fmt.Errorf("%s %s: resume hook: %w", op, instance, err)
 		}
 	}

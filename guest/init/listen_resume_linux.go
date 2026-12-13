@@ -349,6 +349,9 @@ func handleResumeConnWithExtension(f *os.File, log *slog.Logger, onResume func()
 			NodeID     string `json:"nodeId"`
 			Region     string `json:"region"`
 		} `json:"identity"`
+		// ADR-20261213134629 §8: whether the namespace this guest now runs
+		// in carries IPv6; absent from an older vmmd, which leaves eth0 as is.
+		IPv6 *bool `json:"ipv6"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		log.Warn("vsock resume body parse", "err", err)
@@ -420,6 +423,13 @@ func handleResumeConnWithExtension(f *os.File, log *slog.Logger, onResume func()
 		if err := publishResumedInstanceIdentity(id.InstanceID, id.NodeID, id.Region, time.Now()); err != nil {
 			log.Warn("vsock resume: instance identity not published", "err", err)
 		}
+	}
+	// ADR-20261213134629 §8: match eth0's IPv6 to the namespace before the
+	// workload runs again, and tell vmmd what it got.
+	if req.IPv6 != nil {
+		timings.IPv6 = setTenantIPv6(*req.IPv6, log)
+	} else {
+		timings.IPv6 = tenantIPv6On.Load()
 	}
 	// ADR-687: the kernel is reseeded; now every registered workload process
 	// must reseed its userspace generators before the instance can serve.

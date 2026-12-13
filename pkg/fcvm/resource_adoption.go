@@ -268,6 +268,9 @@ type resourceAdoptionNetwork struct {
 	// IPv6: the netns and guest carry the IPv6 egress link and NAT66
 	// (ADR-20261213134629). A policy rebuild after adoption keeps them.
 	IPv6 bool `json:"ipv6,omitempty"`
+	// GuestIPv6: the guest confirmed its IPv6 link (cold boot with it, or
+	// the resume hook's answer), so the resolver gives it AAAA records.
+	GuestIPv6 bool `json:"guest_ipv6,omitempty"`
 	// Private is the guest's attachment to a Gregale private network, when
 	// it has one. The side-link names follow from the slot.
 	Private *resourceAdoptionPrivateNetwork `json:"private,omitempty"`
@@ -594,6 +597,7 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			EnvironmentBranchContained: inst.Net.EnvironmentBranchContained,
 			EgressCircuits:             inst.Net.EgressCircuitEnabled,
 			IPv6:                       inst.Net.IPv6,
+			GuestIPv6:                  inst.guestIPv6,
 		},
 		Lifecycle: resourceAdoptionLifecycle{State: adoptionStateReady},
 	}

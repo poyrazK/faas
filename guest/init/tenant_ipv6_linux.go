@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"os"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -46,6 +48,10 @@ type in6Rtmsg struct {
 	Ifindex int32
 }
 
+// tenantIPv6On is whether eth0 holds the inner IPv6 link now. The resume
+// hook reports it so vmmd knows whether a restored guest can use IPv6.
+var tenantIPv6On atomic.Bool
+
 // configureTenantIPv6 gives eth0 the inner IPv6 link when the boot asks for
 // it. A failure is logged and the guest keeps IPv4: egress over IPv4 still
 // works, and the bridge resolver keeps answering A records.
@@ -57,7 +63,40 @@ func configureTenantIPv6(log *slog.Logger) {
 		log.Warn("guest IPv6 link not configured; IPv4 egress only", "err", err)
 		return
 	}
+	tenantIPv6On.Store(true)
 	guestStage("ipv6")
+}
+
+// setTenantIPv6 makes a restored guest's IPv6 match the namespace it now
+// runs in (ADR-20261213134629 §8): a snapshot booted without IPv6 may wake
+// in a namespace with it, and one booted with IPv6 in a namespace without.
+// It returns whether eth0 holds the inner link afterwards.
+func setTenantIPv6(on bool, log *slog.Logger) bool {
+	if !on {
+		if err := writeIPv6Sysctl("disable_ipv6", "1"); err != nil {
+			log.Warn("guest IPv6 not switched off", "err", err)
+		}
+		tenantIPv6On.Store(false)
+		return false
+	}
+	for _, kv := range [][2]string{{"accept_ra", "0"}, {"autoconf", "0"}, {"accept_dad", "0"}, {"disable_ipv6", "0"}} {
+		if err := writeIPv6Sysctl(kv[0], kv[1]); err != nil {
+			log.Warn("guest IPv6 link not configured on resume; IPv4 egress only", "err", err)
+			return tenantIPv6On.Load()
+		}
+	}
+	if err := addTenantIPv6(); err != nil {
+		log.Warn("guest IPv6 link not configured on resume; IPv4 egress only", "err", err)
+		_ = writeIPv6Sysctl("disable_ipv6", "1")
+		tenantIPv6On.Store(false)
+		return false
+	}
+	tenantIPv6On.Store(true)
+	return true
+}
+
+func writeIPv6Sysctl(key, value string) error {
+	return os.WriteFile("/proc/sys/net/ipv6/conf/"+tenantIPv6Iface+"/"+key, []byte(value), 0o644)
 }
 
 func addTenantIPv6() error {

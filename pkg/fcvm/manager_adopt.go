@@ -441,6 +441,12 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 
 	adopted = true
 	m.restoreAdoptedPolicy(id, inst.AppID, r.Adoption)
+	if inst.Net.IPv6 && !m.tenantIPv6Default() {
+		// The node no longer carries tenant IPv6 (FAAS_TENANT_IPV6 off, or
+		// its uplink check failed): the host masquerade for the tenant
+		// prefix is gone, so the guest's IPv6 would leave unanswered.
+		m.revokeTenantIPv6(ctx, inst)
+	}
 	m.mu.Lock()
 	m.live[id] = inst
 	m.cidToID[GuestVsockCID(lease.Slot)] = id
@@ -506,7 +512,7 @@ func (m *Manager) adoptedInstance(l Lease, a *resourceAdoption) *Instance {
 	}
 	in := a.Instance
 	inst := &Instance{
-		Lease: l, Net: nc, Method: method, Plan: l.Plan,
+		Lease: l, Net: nc, Method: method, Plan: l.Plan, guestIPv6: a.Network.GuestIPv6,
 		AppID: in.AppID, AccountID: in.AccountID, DeploymentID: in.DeploymentID, WakeID: in.WakeID, NodeID: in.NodeID,
 		Port: in.Port, HealthcheckPath: in.HealthcheckPath, ProbeHost: in.ProbeHost, HealthcheckGRPC: in.HealthcheckGRPC, ImageHealthcheckRequired: in.ImageHealthcheckRequired,
 		HealthcheckGRPCService: in.HealthcheckGRPCService, RoutedPortRawTCP: in.RoutedPortRawTCP,
