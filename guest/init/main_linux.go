@@ -793,6 +793,14 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
 		return fmt.Errorf("run app: ulimits: %w", err)
 	}
+	// Compose sysctls, shm_size and tmpfs are in place before it starts,
+	// and cap_add/cap_drop shape its capabilities (ADR-20261213183620).
+	if err := prepareContainerOptions(m.ContainerOptions, ramMB, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
+	}
+	if err := applyAppCapabilities(cmd, m.ContainerOptions, credential.Uid); err != nil {
+		return fmt.Errorf("run app: capabilities: %w", err)
+	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
 	// The supervisor's Run() loop captures the cmd at every

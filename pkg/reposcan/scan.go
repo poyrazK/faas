@@ -156,6 +156,9 @@ type Workload struct {
 	// Ulimits are the service's Compose ulimits, which its guest sets on the
 	// app process (ADR-20261208170000).
 	Ulimits []api.Ulimit
+	// ContainerOptions are the service's Compose sysctls, capabilities,
+	// shm_size and tmpfs, which its guest applies (ADR-20261213183620).
+	ContainerOptions *api.ContainerOptions
 	// Resources are the service's Compose deploy.replicas and resource
 	// limits (ADR-20261023120000); nil declares none.
 	Resources *api.ComposeResources

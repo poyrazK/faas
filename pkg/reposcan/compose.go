@@ -54,6 +54,14 @@ type composeCandidate struct {
 	ExtraHosts any `yaml:"extra_hosts"`
 	// Ulimits are set on the app process by the guest (ADR-20261208170000).
 	Ulimits any `yaml:"ulimits"`
+	// Sysctls, CapAdd, CapDrop, ShmSize, Tmpfs and the tmpfs-type Volumes
+	// are applied by the guest (ADR-20261213183620).
+	Sysctls any `yaml:"sysctls"`
+	CapAdd  any `yaml:"cap_add"`
+	CapDrop any `yaml:"cap_drop"`
+	ShmSize any `yaml:"shm_size"`
+	Tmpfs   any `yaml:"tmpfs"`
+	Volumes any `yaml:"volumes"`
 	// Resources and replicas (ADR-20261023120000); deploy wins over the
 	// service-level keys.
 	Deploy   any `yaml:"deploy"`
@@ -538,6 +546,10 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		if ulimitWarning != "" {
 			warnings = append(warnings, "reposcan: "+src+": "+name+": "+ulimitWarning)
 		}
+		containerOptions, optionWarnings := composeContainerOptions(s)
+		for _, warning := range optionWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
 		resources, resourceWarnings, err := composeResources(s)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
@@ -604,6 +616,7 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			hostname:            hostname,
 			extraHosts:          extraHosts,
 			ulimits:             ulimits,
+			containerOptions:    containerOptions,
 			resources:           resources,
 			scaledToZero:        composeScaledToZero(s),
 			command:             command,

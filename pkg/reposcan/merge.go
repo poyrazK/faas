@@ -99,6 +99,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		hostname            string
 		extraHosts          []api.HostEntry
 		ulimits             []api.Ulimit
+		containerOptions    *api.ContainerOptions
 		resources           *api.ComposeResources
 		class               Class
 		command             []string
@@ -212,6 +213,9 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		}
 		if b.ulimits == nil && s.ulimits != nil {
 			b.ulimits = api.CloneUlimits(s.ulimits)
+		}
+		if b.containerOptions == nil && s.containerOptions != nil {
+			b.containerOptions = s.containerOptions.Clone()
 		}
 		if b.resources == nil && s.resources != nil {
 			b.resources = s.resources.Clone()
@@ -375,6 +379,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 			Hostname:            b.hostname,
 			ExtraHosts:          api.CloneHostEntries(b.extraHosts),
 			Ulimits:             api.CloneUlimits(b.ulimits),
+			ContainerOptions:    b.containerOptions.Clone(),
 			Resources:           b.resources.Clone(),
 			DependsOn:           b.dependsOn,
 			DependsOnConditions: maps.Clone(b.dependsOnConditions),
