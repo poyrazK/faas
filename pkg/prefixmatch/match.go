@@ -1,4 +1,4 @@
-package jobprefix
+package prefixmatch
 
 import (
 	"path"

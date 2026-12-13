@@ -316,6 +316,12 @@ func (s *server) cancelJobPrefixListing(w http.ResponseWriter, r *http.Request, 
 		// the listing is cancelled now, and the caller cancels the run.
 		return false
 	}
+	if l.Status == state.JobPrefixListingCancelled && l.ScheduledFor != nil {
+		if err := st.RecordJobPrefixOccurrence(r.Context(), state.JobPrefixOccurrence{Listing: l, Policy: j.SchedulePolicy,
+			Status: "cancelled", Reason: "the run was cancelled while its prefix was listing"}); err != nil {
+			s.log.Error("record cancelled prefix occurrence failed", "run", runID, "err", err)
+		}
+	}
 	s.audit.Emit(r.Context(), "job.run.cancelled", &acct.ID, map[string]any{"job_id": j.ID, "run_id": runID})
 	writeJSON(w, http.StatusOK, api.JobRunCancelledResponse{Run: jobPrefixListingRunResponse(l, j), CancelledAt: time.Now().UTC().Format(time.RFC3339)})
 	return true
