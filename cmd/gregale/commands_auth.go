@@ -103,7 +103,7 @@ func cmdAuthCreate(args []string) int {
 	noSignup := fs.Bool("disable-signup", false, "allow only invited or administrator-created users")
 	resume := fs.Bool("resume", false, "resume configuration and deployment of an existing app")
 	authzFile := fs.String("authz", "", "JSON file declaring custom roles and policies (applied on deploy)")
-	emailProvider := fs.String("email-provider", "", "HTTPS email provider: resend or postmark")
+	emailProvider := fs.String("email-provider", "", "email provider: resend, postmark, or gregale (Gregale's own email, no API key)")
 	emailFrom := fs.String("email-from", "", "sender address, or a display name with the address in angle brackets")
 	emailKeyStdin := fs.Bool("email-api-key-stdin", false, "read the email provider API key from stdin (prompted on a terminal)")
 	workflows := fs.Bool("workflows", false, "let authorized users start workflows (mints an events:publish key sealed in the app)")
@@ -297,17 +297,42 @@ func configureAuth(ctx context.Context, client *api.Client, app api.AppResponse,
 			return err
 		}
 	}
+	if opts.emailProvider == authsettings.EmailProviderGregale {
+		return bindAuthEmail(ctx, client, app.Slug, opts.scope)
+	}
+	return nil
+}
+
+// bindAuthEmail lets the Auth app send Gregale email with its workload
+// identity in the environment of scope (ADR-20261209094951 §6). The template
+// reaches the API at GREGALE_API_URL, so no variable is set.
+func bindAuthEmail(ctx context.Context, client *api.Client, app, scope string) error {
+	environment := scope
+	if environment == "" || environment == api.DefaultEnvScope {
+		environment = "production"
+	}
+	if _, err := client.BindEmail(ctx, app, environment); err != nil {
+		return fmt.Errorf("bind Gregale email to %s: %w", app, err)
+	}
 	return nil
 }
 
 // authEmailSettings validates the HTTPS email provider. The API key comes
-// only from stdin or a terminal prompt, never from an argument.
+// only from stdin or a terminal prompt, never from an argument. The gregale
+// provider takes none.
 func authEmailSettings(opts *authCreateOptions, provider, from string, keyFromStdin bool) error {
 	if !slices.Contains(authsettings.EmailProviders, provider) {
-		return errors.New("--email-provider must be resend or postmark")
+		return errors.New("--email-provider must be resend, postmark or gregale")
 	}
 	if !authsettings.EmailFrom(from) {
 		return errors.New(`--email-from must be an address or "Name <address>"`)
+	}
+	if provider == authsettings.EmailProviderGregale {
+		if keyFromStdin {
+			return errors.New("--email-provider gregale takes no API key: the Auth app sends with its workload identity")
+		}
+		opts.emailProvider, opts.emailFrom, opts.emailAPIKey = provider, from, ""
+		return nil
 	}
 	// On a terminal the key is prompted for without echo even with
 	// --email-api-key-stdin, rather than read silently until end of input.

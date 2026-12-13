@@ -70,6 +70,10 @@ func TestAuthTemplateSettingsContract(t *testing.T) {
 	}
 }
 
+// authEmailBindings records the email bindings authSettingsWorld was asked
+// for.
+var authEmailBindings []string
+
 // authSettingsWorld records secret writes and serves a running app's
 // public settings.
 func authSettingsWorld(t *testing.T, existing []string, running map[string]any) (map[string]string, *[]string, *int) {
@@ -99,6 +103,9 @@ func authSettingsWorld(t *testing.T, existing []string, running map[string]any) 
 				return true
 			}
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/email/bindings/"):
+			authEmailBindings = append(authEmailBindings, r.URL.Path)
+			main.WriteJSONTest(w, api.EmailBinding{App: "shop-auth", Environment: "production"})
 		case r.Method == "POST" && r.URL.Path == "/v1/apps/shop-auth/restart":
 			restarts++
 			main.WriteJSONTest(w, map[string]any{"app_id": "auth-app", "wake_id": "w1"})
@@ -118,6 +125,30 @@ func authSettingsWorld(t *testing.T, existing []string, running map[string]any) 
 	})}
 	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
 	return sealed, &removed, &restarts
+}
+
+// adr: 20261209094951 — the gregale provider takes no API key, removes a
+// stored one and binds Gregale email to the Auth app.
+func TestAuthConfigGregaleEmailBindsAndTakesNoKey(t *testing.T) {
+	resetJSONEnv(t)
+	authEmailBindings = nil
+	sealed, removed, restarts := authSettingsWorld(t, []string{"AUTH_EMAIL_API_KEY"}, nil)
+	captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--email-provider", "gregale", "--email-from", "Shop <auth@shop.example.com>"}); code != 0 {
+		t.Fatalf("config = %d", code)
+	}
+	if want := map[string]string{"AUTH_EMAIL_PROVIDER": "gregale", "AUTH_EMAIL_FROM": "Shop <auth@shop.example.com>"}; !reflect.DeepEqual(sealed, want) {
+		t.Fatalf("sealed = %v", sealed)
+	}
+	if !reflect.DeepEqual(*removed, []string{"AUTH_EMAIL_API_KEY"}) || *restarts != 1 {
+		t.Fatalf("removed = %v restarts = %d", *removed, *restarts)
+	}
+	if !reflect.DeepEqual(authEmailBindings, []string{"/v1/email/bindings/shop-auth/production"}) {
+		t.Fatalf("bindings = %v", authEmailBindings)
+	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--email-provider", "gregale", "--email-from", "auth@shop.example.com", "--email-api-key-stdin"}); code == 0 {
+		t.Fatal("gregale accepted an API key")
+	}
 }
 
 func TestAuthConfigWritesTypedSettingsAndRestarts(t *testing.T) {

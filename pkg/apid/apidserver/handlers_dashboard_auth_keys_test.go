@@ -128,6 +128,22 @@ func TestDashboardAuthSigningKeysAndEmail(t *testing.T) {
 		t.Fatalf("remove email = %d, secrets %s", rec.Code, names())
 	}
 
+	// Gregale's own email (ADR-20261209094951 §6): refused while customer
+	// email is unavailable; once it is, no key is kept and the Auth app is
+	// bound.
+	gregale := url.Values{"csrf_token": {token}, "email_provider": {"gregale"}, "email_from": {"Shop <auth@shop.example.com>"}}
+	if rec := authSettingsPost(e, cookie, csrf, base+"/settings", gregale); !strings.Contains(rec.Header().Get("Location"), "error=") || strings.Contains(names(), "AUTH_EMAIL") {
+		t.Fatalf("gregale email without the service = %q, secrets %s", rec.Header().Get("Location"), names())
+	}
+	(*e.S()).WithCustomerEmailSocket("/nonexistent/maild.sock", "tenant-token-0123456789abcdef0123456789")
+	if rec := authSettingsPost(e, cookie, csrf, base+"/settings", gregale); rec.Code != http.StatusSeeOther || strings.Contains(rec.Header().Get("Location"), "error=") ||
+		!strings.Contains(names(), "AUTH_EMAIL_FROM,AUTH_EMAIL_PROVIDER") || strings.Contains(names(), "AUTH_EMAIL_API_KEY") {
+		t.Fatalf("gregale email = %d %q, secrets %s", rec.Code, rec.Header().Get("Location"), names())
+	}
+	if !(*e.S()).CustomerEmailBound(t, app.ID, "production") {
+		t.Fatal("choosing gregale email did not bind the Auth app")
+	}
+
 	other, _ := (*e.Store()).CreateAccount(t.Context(), "other-auth-keys@example.com", api.PlanPro)
 	otherCookie := apidserver.RestartProgressDashboardCookie(t, e, other.ID, false)
 	if rec := authSettingsPost(e, otherCookie, csrf, base+"/keys", form); rec.Code == http.StatusSeeOther {

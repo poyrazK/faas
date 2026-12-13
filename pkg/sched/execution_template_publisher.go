@@ -63,8 +63,8 @@ func (p *ExecutionTemplatePublisher) Ensure(ctx context.Context, spec ExecutionT
 	if err := spec.Artifacts.validate(spec.Identity.Runtime, shape); err != nil {
 		return RuntimeSnapshot{}, err
 	}
-	want := RuntimeSnapshotRequest{FCVersion: spec.Artifacts.FCVersion, Shape: shape, Architecture: spec.Artifacts.Architecture, KernelDigest: spec.Artifacts.KernelDigest, GuestExecutorDigest: spec.Artifacts.GuestExecutorDigest, BaseImageDigest: spec.Artifacts.BaseImageDigest, FormatVersion: 2}.Identity()
-	if !want.equal(spec.Identity) {
+	want := RuntimeSnapshotRequest{FCVersion: spec.Artifacts.FCVersion, Shape: shape, Architecture: spec.Artifacts.Architecture, KernelDigest: spec.Artifacts.KernelDigest, GuestExecutorDigest: spec.Artifacts.GuestExecutorDigest, BaseImageDigest: spec.Artifacts.BaseImageDigest, FormatVersion: 2, NodeID: spec.Identity.NodeID}.Identity()
+	if !want.equal(spec.Identity) || (spec.Identity.NodeID != "" && spec.Identity.NodeID != spec.NodeID) {
 		return RuntimeSnapshot{}, ErrRuntimeSnapshotInvalid
 	}
 	key, err := spec.Identity.Key()
@@ -139,5 +139,5 @@ func (p *ExecutionTemplatePublisher) existing(ctx context.Context, key string) (
 func runtimeSnapshotRecord(entry RuntimeSnapshot) state.RuntimeSnapshotRecord {
 	i := entry.Identity
 	key, _ := i.Key()
-	return state.RuntimeSnapshotRecord{FCVersion: i.FCVersion, Profile: i.Profile, CatalogKey: key, Runtime: i.Runtime, Architecture: i.Architecture, KernelDigest: i.KernelDigest, GuestExecutorDigest: i.GuestExecutorDigest, BaseImageDigest: i.BaseImageDigest, MemoryMB: i.MemoryMB, EphemeralDiskMB: i.EphemeralDiskMB, FormatVersion: i.FormatVersion, StorageKey: entry.StorageKey, SnapshotDigest: entry.SnapshotDigest, MemBytes: entry.MemBytes, VMStateBytes: entry.VMStateBytes, Sanitized: entry.Sanitized, PayloadFree: entry.PayloadFree, State: string(entry.State), CreatedAt: entry.CreatedAt}
+	return state.RuntimeSnapshotRecord{FCVersion: i.FCVersion, Profile: i.Profile, CatalogKey: key, Runtime: i.Runtime, Architecture: i.Architecture, KernelDigest: i.KernelDigest, GuestExecutorDigest: i.GuestExecutorDigest, BaseImageDigest: i.BaseImageDigest, MemoryMB: i.MemoryMB, EphemeralDiskMB: i.EphemeralDiskMB, FormatVersion: i.FormatVersion, NodeID: i.NodeID, StorageKey: entry.StorageKey, SnapshotDigest: entry.SnapshotDigest, MemBytes: entry.MemBytes, VMStateBytes: entry.VMStateBytes, Sanitized: entry.Sanitized, PayloadFree: entry.PayloadFree, State: string(entry.State), CreatedAt: entry.CreatedAt}
 }
