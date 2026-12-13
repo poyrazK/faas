@@ -415,6 +415,11 @@ PRIORITY_RULES = [
     (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
     (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # Release guides: the database rollback is a rollback, and the release diff
+    # guide is the deploy diff; the generic words otherwise land on Postgres
+    # restore and queues.
+    (r"^rollback-with-database$", "Rollback to a named revision"),
+    (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
