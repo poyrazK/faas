@@ -522,7 +522,9 @@ See [Troubleshooting](troubleshooting.md).
 
 ### `build_undetected`
 
-HTTP 400 Bad Request
+HTTP 400 Bad Request · No app found
+
+Gregale found no app to build in the source root, so no build step ran
 
 See [Troubleshooting](troubleshooting.md).
 
