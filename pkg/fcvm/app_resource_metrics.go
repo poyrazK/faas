@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/appresourceproto"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -14,15 +15,21 @@ type appResourceSample struct {
 }
 
 // ReportAppResources records the latest bounded workload sample on the live VM.
-// The listener supplies the instance identity after validating the guest frame.
-func (m *Manager) ReportAppResources(instance string, memoryMB, limitMB, peakMillicores int, hasCPU bool, at time.Time) {
+// The listener supplies the origin it captured when the VM was started.
+func (m *Manager) ReportAppResources(instance string, origin GuestVsockStreamOrigin, sample appresourceproto.Sample, at time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	vm := m.live[instance]
-	if vm == nil || vm.AppID == "" || !at.After(vm.appResources.at) {
+	if vm == nil || origin.AppID == "" || origin.WakeID == "" || origin.NodeID == "" ||
+		origin.AppID != vm.AppID || origin.WakeID != vm.WakeID || origin.NodeID != vm.NodeID ||
+		!at.After(vm.appResources.at) {
 		return
 	}
-	vm.appResources = appResourceSample{memoryMB: memoryMB, limitMB: limitMB, peakMillicores: peakMillicores, hasCPU: hasCPU, at: at}
+	next := appResourceSample{memoryMB: sample.MemoryMB, limitMB: sample.MemoryLimitMB, at: at}
+	if sample.CPUPeakMillicores != nil {
+		next.peakMillicores, next.hasCPU = *sample.CPUPeakMillicores, true
+	}
+	vm.appResources = next
 }
 
 type appResourceMetrics struct {

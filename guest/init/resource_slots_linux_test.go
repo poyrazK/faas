@@ -149,21 +149,31 @@ func TestRunResourceSlotsEmitsWithLimits(t *testing.T) {
 func TestRunResourceSlotsPublishesIdleAndResumedResources(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
+		firstSample     time.Duration
 		lastSample      time.Duration
 		lastMemoryBytes uint64
+		lastCPUUsec     int
 		cgroupLimit     string
 		wantUsed        int
 		wantIdleCPU     bool
 		wantHistorical  bool
 	}{
 		{
-			name:       "idle guest keeps reporting",
-			lastSample: 10 * time.Second, lastMemoryBytes: 200 << 20, cgroupLimit: "max",
+			name:        "idle guest keeps reporting",
+			firstSample: 9 * time.Millisecond, lastSample: 10 * time.Millisecond,
+			lastMemoryBytes: 200 << 20, cgroupLimit: "max", lastCPUUsec: 10,
 			wantUsed: 400, wantIdleCPU: true,
 		},
 		{
-			name:       "resume reports the current sample rather than the old peak",
-			lastSample: 65 * time.Second, lastMemoryBytes: 100 << 20, cgroupLimit: "536870912",
+			name:        "resume reports the current sample rather than the old peak",
+			firstSample: time.Millisecond, lastSample: 65 * time.Second,
+			lastMemoryBytes: 100 << 20, cgroupLimit: "536870912", lastCPUUsec: 10,
+			wantUsed: 100, wantHistorical: true,
+		},
+		{
+			name:        "a pause shorter than the reporting slot still breaks CPU sampling",
+			firstSample: 5 * time.Millisecond, lastSample: 10 * time.Millisecond,
+			lastMemoryBytes: 100 << 20, cgroupLimit: "536870912", lastCPUUsec: 510,
 			wantUsed: 100, wantHistorical: true,
 		},
 	} {
@@ -188,7 +198,7 @@ func TestRunResourceSlotsPublishesIdleAndResumedResources(t *testing.T) {
 			defer cancel()
 			var live []appresourceproto.Sample
 			var historical []resourceSlotWire
-			runResourceSlots(ctx, leaf, time.Millisecond, 10*time.Second, func() time.Time {
+			runResourceSlots(ctx, leaf, time.Millisecond, 10*time.Millisecond, func() time.Time {
 				switch next {
 				case 0:
 					next++
@@ -196,15 +206,19 @@ func TestRunResourceSlotsPublishesIdleAndResumedResources(t *testing.T) {
 				case 1:
 					next++
 					write("memory.current", strconv.FormatUint(200<<20, 10))
-					return start.Add(time.Second)
+					return start.Add(tc.firstSample)
 				default:
 					write("memory.current", strconv.FormatUint(tc.lastMemoryBytes, 10))
+					write("cpu.stat", "usage_usec "+strconv.Itoa(tc.lastCPUUsec)+"\n")
 					return start.Add(tc.lastSample)
 				}
 			}, func(w resourceSlotWire) error {
 				historical = append(historical, w)
 				return nil
 			}, func(w appresourceproto.Sample) error {
+				if tc.wantHistorical && len(historical) == 0 {
+					t.Fatal("live sample sent before the historical peak")
+				}
 				live = append(live, w)
 				cancel()
 				return nil
@@ -221,7 +235,8 @@ func TestRunResourceSlotsPublishesIdleAndResumedResources(t *testing.T) {
 				t.Fatalf("CPU spanning a pause was reported: %d", *cpu)
 			}
 			if tc.wantHistorical {
-				if len(historical) != 1 || historical[0].PeakAgeMS != 64_000 || historical[0].MemPeakMB != 200 {
+				peakAgeMS := (tc.lastSample - tc.firstSample).Milliseconds()
+				if len(historical) != 1 || historical[0].PeakAgeMS != peakAgeMS || historical[0].MemPeakMB != 200 {
 					t.Fatalf("route analytics should retain the old peak: %+v", historical)
 				}
 			} else if len(historical) != 0 {

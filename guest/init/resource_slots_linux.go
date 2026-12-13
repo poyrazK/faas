@@ -111,6 +111,9 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 	sample := time.NewTicker(sampleEvery)
 	defer sample.Stop()
 	slotEnd := now().Add(slotEvery)
+	// Allow scheduling jitter, and reset the live CPU window when the guest
+	// misses a tick. Guest wall time advances during quiet pauses.
+	maxLiveCPUGap := sampleEvery + sampleEvery/2
 	var slot resourceSlot
 	var livePeak *int
 	var failures, liveFailures int
@@ -123,13 +126,13 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 		at := now()
 		mem, merr := readCgroupUint(filepath.Join(leaf, "memory.current"))
 		cpu, cerr := readCgroupCPUUsec(filepath.Join(leaf, "cpu.stat"))
-		gap := at.Sub(slot.lastAt)
-		if gap >= slotEvery {
+		missedSample := at.Sub(slot.lastAt) > maxLiveCPUGap
+		if missedSample {
 			livePeak = nil
 		}
 		if merr == nil && cerr == nil {
 			rate, measured := slot.observe(at, mem, cpu)
-			if measured && gap < slotEvery && (livePeak == nil || rate > *livePeak) {
+			if measured && !missedSample && (livePeak == nil || rate > *livePeak) {
 				livePeak = &rate
 			}
 		}
@@ -137,6 +140,18 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 			continue
 		}
 		slotEnd = at.Add(slotEvery)
+		// The receiver reconstructs the peak time from the frame receipt.
+		// Send the historical slot before the live stream can delay it.
+		if w, ok := slot.take(at); ok {
+			w.MemLimitMB, w.CPULimitMillis = resourceSlotLimits(leaf)
+			if err := emit(w); err != nil {
+				failures++
+				// Bound failure logging when the guest's host isn't listening.
+				if failures%100 == 1 {
+					log.Debug("resource slot not sent", "err", err, "failures", failures)
+				}
+			}
+		}
 		// Send the current reading independently of the historical slot,
 		// whose peak may predate a quiet pause and which skips idle workloads.
 		if merr == nil {
@@ -148,19 +163,6 @@ func runResourceSlots(ctx context.Context, leaf string, sampleEvery, slotEvery t
 			}
 		}
 		livePeak = nil
-		w, ok := slot.take(at)
-		if !ok {
-			continue
-		}
-		w.MemLimitMB, w.CPULimitMillis = resourceSlotLimits(leaf)
-		if err := emit(w); err != nil {
-			failures++
-			// One line per hundred failures: a guest whose host does not
-			// listen must not flood the console.
-			if failures%100 == 1 {
-				log.Debug("resource slot not sent", "err", err, "failures", failures)
-			}
-		}
 	}
 }
 

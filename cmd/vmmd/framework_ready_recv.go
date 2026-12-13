@@ -276,13 +276,8 @@ func (r *FrameworkReadyReceiver) handleGuestStream(instance string, conn net.Con
 			slots.observe(instance, msg.ResourceSlot, time.Now())
 		}
 	case parseFWReadyKindLiveAppResources:
-		if r.mgr != nil {
-			w := msg.LiveAppResources
-			var peak int
-			if w.CPUPeakMillicores != nil {
-				peak = *w.CPUPeakMillicores
-			}
-			r.mgr.ReportAppResources(instance, w.MemoryMB, w.MemoryLimitMB, peak, w.CPUPeakMillicores != nil, time.Now())
+		if origin, ok := fcvm.GuestVsockOrigin(conn); ok && r.mgr != nil {
+			r.mgr.ReportAppResources(instance, origin, msg.LiveAppResources, time.Now())
 		}
 	case parseFWReadyKindEventPublish:
 		r.dispatchEventPublish(instance, msg.EventPublish)

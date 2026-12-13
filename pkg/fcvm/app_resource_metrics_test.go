@@ -5,20 +5,24 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/appresourceproto"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 func TestAppResourceMetricsFollowLiveWake(t *testing.T) {
 	manager := &Manager{live: map[string]*Instance{
-		"active": {AppID: "app", WakeID: "wake"},
-		"stale":  {AppID: "app", WakeID: "stale-wake"},
+		"active": {AppID: "app", WakeID: "wake", NodeID: "node"},
+		"stale":  {AppID: "app", WakeID: "stale-wake", NodeID: "node"},
 	}}
 	reg := prometheus.NewRegistry()
 	RegisterAppResourceMetrics(reg, manager, "node")
 	now := time.Now()
-	manager.ReportAppResources("active", 390, 512, 0, true, now)
-	manager.ReportAppResources("active", 499, 512, 0, true, now.Add(-time.Second))
-	manager.ReportAppResources("stale", 256, 512, 0, true, now.Add(-2*api.AppResourceSampleMaxAge))
+	active := GuestVsockStreamOrigin{AppID: "app", WakeID: "wake", NodeID: "node"}
+	stale := GuestVsockStreamOrigin{AppID: "app", WakeID: "stale-wake", NodeID: "node"}
+	zero := 0
+	manager.ReportAppResources("active", active, appresourceproto.Sample{MemoryMB: 390, MemoryLimitMB: 512, CPUPeakMillicores: &zero}, now)
+	manager.ReportAppResources("active", active, appresourceproto.Sample{MemoryMB: 499, MemoryLimitMB: 512}, now.Add(-time.Second))
+	manager.ReportAppResources("stale", stale, appresourceproto.Sample{MemoryMB: 256, MemoryLimitMB: 512}, now.Add(-2*api.AppResourceSampleMaxAge))
 
 	families, err := reg.Gather()
 	if err != nil {
@@ -48,5 +52,30 @@ func TestAppResourceMetricsFollowLiveWake(t *testing.T) {
 	families, err = reg.Gather()
 	if err != nil || len(families) != 0 {
 		t.Fatalf("gather after removal: %v, %v", families, err)
+	}
+}
+
+func TestReportAppResourcesRejectsRetiredOrUnknownOrigin(t *testing.T) {
+	old := GuestVsockStreamOrigin{AppID: "app", WakeID: "old", NodeID: "node"}
+	current := GuestVsockStreamOrigin{AppID: "app", WakeID: "new", NodeID: "node"}
+	manager := &Manager{live: map[string]*Instance{
+		"replica": {AppID: old.AppID, WakeID: old.WakeID, NodeID: old.NodeID},
+	}}
+	now := time.Now()
+	manager.ReportAppResources("replica", old, appresourceproto.Sample{MemoryMB: 490}, now)
+	replacement := &Instance{AppID: current.AppID, WakeID: current.WakeID, NodeID: current.NodeID}
+	manager.live["replica"] = replacement
+	manager.ReportAppResources("replica", current, appresourceproto.Sample{MemoryMB: 100}, now.Add(time.Second))
+
+	for _, origin := range []GuestVsockStreamOrigin{
+		old,
+		{AppID: "app", WakeID: "new", NodeID: "other-node"},
+		{AppID: "other-app", WakeID: "new", NodeID: "node"},
+		{},
+	} {
+		manager.ReportAppResources("replica", origin, appresourceproto.Sample{MemoryMB: 490}, now.Add(2*time.Second))
+	}
+	if got := replacement.appResources; got.memoryMB != 100 || !got.at.Equal(now.Add(time.Second)) {
+		t.Fatalf("replacement's valid sample was overwritten: %+v", got)
 	}
 }
