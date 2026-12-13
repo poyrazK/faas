@@ -221,6 +221,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
+	// ADR-20261211105334: the account's default web-mode egress policy.
+	{"sandbox egress policy", "sandbox-egress-policy"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},

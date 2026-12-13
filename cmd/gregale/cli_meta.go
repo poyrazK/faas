@@ -6030,6 +6030,21 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261117091026 §1, rule forms ADR-20261211105334.
+		Name:    "sandbox-egress-policy",
+		DocSlug: "sandbox-egress-policy",
+		Short:   "Read or change the account's default egress policy for web sessions",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's egress policy"},
+			{Name: "set", Short: "Replace the account's egress policy", Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
+			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
+				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
+			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
+		},
+	},
+	{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",

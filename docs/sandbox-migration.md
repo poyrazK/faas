@@ -323,7 +323,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 On a paid plan, a `web` session's rules can open other TCP ports and public IPv4 ranges (ADR-20261211105334). Use them for your own database, SSH host or partner network:
 
 ```sh
-gregale sandbox session network $SANDBOX_ID \
+gregale sandbox session network update $SANDBOX_ID \
   --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
 ```
 
@@ -342,3 +342,13 @@ gregale sandbox session network $SANDBOX_ID \
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.
 - **Free plan.** Domain rules on ports 80 and 443 only; other rules answer 403 `agent_limit` naming `SandboxEgressAddressRules`.
 - **IPv6.** Sessions reach IPv4 only for now, so IPv6 ranges are refused.
+
+The account's egress policy holds the same rule forms. Web sessions started afterwards take it, and their own rules must stay inside its allow list:
+
+```sh
+gregale sandbox egress policy set --allow github.com --allow db.example.com:5432
+gregale sandbox egress policy get
+gregale sandbox egress policy clear    # each session's own rules decide again
+```
+
+`set` replaces the whole policy; running sessions keep the one they started with.
