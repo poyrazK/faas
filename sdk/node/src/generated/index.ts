@@ -1206,6 +1206,7 @@ export type { EnvironmentGitRevisionApproval } from './models/EnvironmentGitRevi
 export type { EnvironmentGitSource } from './models/EnvironmentGitSource.js';
 export type { EnvironmentGitSourceSpec } from './models/EnvironmentGitSourceSpec.js';
 export type { EnvironmentGitSourceUpdate } from './models/EnvironmentGitSourceUpdate.js';
+export type { EnvironmentJobInputPrefix } from './models/EnvironmentJobInputPrefix.js';
 export type { EnvironmentJobSchedule } from './models/EnvironmentJobSchedule.js';
 export type { EnvironmentJobSmoke } from './models/EnvironmentJobSmoke.js';
 export type { EnvironmentPolicy } from './models/EnvironmentPolicy.js';

@@ -2206,6 +2206,7 @@ from .environment_git_source_spec_mode import EnvironmentGitSourceSpecMode
 from .environment_git_source_spec_provider import EnvironmentGitSourceSpecProvider
 from .environment_git_source_update import EnvironmentGitSourceUpdate
 from .environment_git_source_update_mode import EnvironmentGitSourceUpdateMode
+from .environment_job_input_prefix import EnvironmentJobInputPrefix
 from .environment_job_schedule import EnvironmentJobSchedule
 from .environment_job_smoke import EnvironmentJobSmoke
 from .environment_policy import EnvironmentPolicy
@@ -11115,6 +11116,7 @@ __all__ = (
     "EnvironmentGitSourceSpecProvider",
     "EnvironmentGitSourceUpdate",
     "EnvironmentGitSourceUpdateMode",
+    "EnvironmentJobInputPrefix",
     "EnvironmentJobSchedule",
     "EnvironmentJobSmoke",
     "EnvironmentPolicy",

@@ -1201,6 +1201,7 @@ export type { EnvironmentGitRevisionApproval } from './EnvironmentGitRevisionApp
 export type { EnvironmentGitSource } from './EnvironmentGitSource.js';
 export type { EnvironmentGitSourceSpec } from './EnvironmentGitSourceSpec.js';
 export type { EnvironmentGitSourceUpdate } from './EnvironmentGitSourceUpdate.js';
+export type { EnvironmentJobInputPrefix } from './EnvironmentJobInputPrefix.js';
 export type { EnvironmentJobSchedule } from './EnvironmentJobSchedule.js';
 export type { EnvironmentJobSmoke } from './EnvironmentJobSmoke.js';
 export type { EnvironmentPolicy } from './EnvironmentPolicy.js';
