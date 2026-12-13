@@ -11333,6 +11333,8 @@
       "region",
       "run_id",
       "run_request",
+      "schedule_revision",
+      "scheduled_for",
       "selected_count",
       "skipped_existing",
       "spec",
