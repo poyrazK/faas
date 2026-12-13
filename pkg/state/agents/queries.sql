@@ -3225,3 +3225,30 @@ SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::tex
 -- name: ClearSandboxNamedVolumeNode :exec
 UPDATE sandbox_named_volumes SET node_id=NULL, updated_at=now()
  WHERE id=sqlc.arg(volume_id)::text::uuid AND deleted_at IS NOT NULL;
+
+-- name: SandboxStorageBilledAccounts :many
+-- ADR-20261122132055 §8 amendment 2: the accounts with metered sandbox
+-- storage in [from, to).
+SELECT DISTINCT account_id::text AS account_id FROM sandbox_storage_hours
+WHERE hour >= sqlc.arg(from_hour)::timestamptz AND hour < sqlc.arg(to_hour)::timestamptz
+ORDER BY account_id;
+
+-- name: SandboxStorageByteHours :one
+-- An account's stored byte-hours in [from, to): each metered hour's bytes,
+-- summed.
+SELECT COALESCE(sum(capture_bytes + volume_bytes + browser_profile_bytes + browser_recording_bytes), 0)::bigint AS byte_hours
+FROM sandbox_storage_hours
+WHERE account_id = sqlc.arg(account_id)::text::uuid AND hour >= sqlc.arg(from_hour)::timestamptz AND hour < sqlc.arg(to_hour)::timestamptz;
+
+-- name: GetSandboxStorageBillingPeriod :one
+SELECT stored_byte_hours, included_byte_hours, millicents_per_gib_month, storage_millicents, finalized_at
+FROM sandbox_storage_billing_periods
+WHERE account_id = sqlc.arg(account_id)::text::uuid AND period_start = sqlc.arg(period_start)::timestamptz;
+
+-- name: InsertSandboxStorageBillingPeriod :exec
+-- A closed month is immutable: a second apid replica's insert is a no-op.
+INSERT INTO sandbox_storage_billing_periods (account_id, period_start, period_end, stored_byte_hours,
+    included_byte_hours, millicents_per_gib_month, storage_millicents)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz, sqlc.arg(stored_byte_hours),
+    sqlc.arg(included_byte_hours), sqlc.arg(millicents_per_gib_month), sqlc.arg(storage_millicents))
+ON CONFLICT (account_id, period_start) DO NOTHING;
