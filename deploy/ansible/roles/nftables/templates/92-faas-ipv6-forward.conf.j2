@@ -1,0 +1,7 @@
+# Managed by Ansible (nftables role). ADR-20261213134629 §4: tenant VMs on
+# this node get IPv6 egress (manifest egress.tenant_ipv6), so the host
+# forwards IPv6 from br-tenants and masquerades fd64:fa00::/96 out the
+# uplink. accept_ra=2 keeps router advertisements on the uplink while
+# forwarding, for a node that learns its IPv6 route that way.
+net.ipv6.conf.all.forwarding = 1
+net.ipv6.conf.{{ public_iface }}.accept_ra = 2

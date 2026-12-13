@@ -491,6 +491,7 @@ func (m *Manager) adoptedInstance(l Lease, a *resourceAdoption) *Instance {
 	nc.TapUID = l.UID
 	nc.GuestAppPort = a.Instance.Port
 	nc.ConntrackCap = m.conntrackCap
+	nc.IPv6 = a.Network.IPv6
 	for _, p := range a.Network.EgressAllowlist {
 		if prefix, err := netip.ParsePrefix(p); err == nil {
 			nc.EgressAllowlist = append(nc.EgressAllowlist, prefix)

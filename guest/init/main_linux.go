@@ -198,6 +198,7 @@ func boot() error {
 	}
 	guestStage("pivot")
 	prepareGuestRuntime(slog.Default())
+	configureTenantIPv6(slog.Default())
 	if _, markerErr := fullRootfsMarkerPresent("/"); markerErr != nil {
 		return fmt.Errorf("inspect full-rootfs marker after pivot: %w", markerErr)
 	}

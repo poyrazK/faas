@@ -265,6 +265,9 @@ type resourceAdoptionNetwork struct {
 	// EgressCircuits: the guest's netns carries ADR-570 egress-circuit sets.
 	// Adoption refuses such a guest: its circuit registration is not rebuilt.
 	EgressCircuits bool `json:"egress_circuits,omitempty"`
+	// IPv6: the netns and guest carry the IPv6 egress link and NAT66
+	// (ADR-20261213134629). A policy rebuild after adoption keeps them.
+	IPv6 bool `json:"ipv6,omitempty"`
 	// Private is the guest's attachment to a Gregale private network, when
 	// it has one. The side-link names follow from the slot.
 	Private *resourceAdoptionPrivateNetwork `json:"private,omitempty"`
@@ -590,6 +593,7 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 			RehearsalRunID:             inst.Net.RehearsalRunID,
 			EnvironmentBranchContained: inst.Net.EnvironmentBranchContained,
 			EgressCircuits:             inst.Net.EgressCircuitEnabled,
+			IPv6:                       inst.Net.IPv6,
 		},
 		Lifecycle: resourceAdoptionLifecycle{State: adoptionStateReady},
 	}

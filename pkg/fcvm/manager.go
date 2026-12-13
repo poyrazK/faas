@@ -1055,6 +1055,9 @@ type Manager struct {
 	// without the ADR-372 tenant egress gateway (FAAS_SANDBOX_WEB_NODE_EGRESS,
 	// development and test fleets only; ADR-20261112121456 §3).
 	sandboxWebNodeEgress bool
+	// tenantIPv6 gives VMs created from now on IPv6 egress when
+	// tenantIPv6For allows it (ADR-20261213134629 §6).
+	tenantIPv6 bool
 	// releaseConnectionsOnDestroy resets an app guest's TCP connections
 	// before teardown destroys it (ADR-20261109130000).
 	releaseConnectionsOnDestroy bool
@@ -5575,6 +5578,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			nc.EgressAllowlist = append(nc.EgressAllowlist, prefix)
 		}
 	}
+	nc.IPv6 = m.tenantIPv6For(req)
 	// Private-network CIDRs are a separate, additive policy from the public
 	// egress allowlist. The scheduler only forwards them for a connector-ready
 	// attachment, but vmmd validates the wire again so a stale or malicious

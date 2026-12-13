@@ -1420,6 +1420,20 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Warn("vmmd: web-mode sandbox sessions may leave from this node's own address (FAAS_SANDBOX_WEB_NODE_EGRESS=1)")
 		mgr.WithSandboxWebNodeEgress(true)
 	}
+	// ADR-20261213134629 §6: IPv6 egress for VMs leaving from the node, when
+	// the uplink holds a global IPv6 address and the IPv6 default route.
+	if cfg.ComputeNode.TenantIPv6 {
+		uplink, err := fcvm.TenantIPv6Uplink()
+		if err == nil {
+			err = mgr.PrepareTenantIPv6Bridge(ctx, parsedBridge.Masked().Addr().Next())
+		}
+		if err != nil {
+			log.Warn("vmmd: tenant IPv6 stays off", "event", "tenant_ipv6_unavailable", "err", err)
+		} else {
+			log.Info("vmmd: tenant VMs get IPv6 egress (FAAS_TENANT_IPV6=1)", "uplink", uplink)
+			mgr.WithTenantIPv6(true)
+		}
+	}
 	// ADR-20261117185346 §3: sandbox sessions with egress leave through the
 	// agent tunnel. The switch with an incomplete tunnel refuses to start
 	// rather than leave sessions on the tenant path.
