@@ -221,7 +221,7 @@ organization](account-invite-members.md).
 ### Changing roles, removing members and ownership
 
 Only owners change roles (`gregale org members update`) and remove members
-(`gregale org members delete`). An organization can have several equal
+(`gregale org members rm`). An organization can have several equal
 owners: invitations and `members update` cannot grant `owner`, so an owner
 adds an existing member with `gregale org owner grant`, demotes one with
 `owner revoke`, or transfers ownership with `owner set` (you become an

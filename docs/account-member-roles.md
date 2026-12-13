@@ -23,7 +23,7 @@ Find the member's user ID, then change or remove them:
 ```bash
 gregale org members list acme
 gregale org members update --org acme --user USER_ID --role viewer
-gregale org members delete --org acme --user USER_ID
+gregale org members rm --org acme --user USER_ID
 ```
 
 Only owners can do this. A member removed this way may still hold
