@@ -1012,7 +1012,16 @@ var dtoExclude = map[string]bool{
 	"RunHistoryFilter":     true, // Go-only URL query options; selectors are declared on the route.
 	// ADR-20261117215858: a query result column, declared inline in the
 	// ManagedPostgresQueryResponse schema.
-	"ManagedPostgresQueryColumn":     true,
+	"ManagedPostgresQueryColumn": true,
+
+	// ADR-20261204214006: the JSON lines a database task prints on its
+	// attach stream, not an apid body, and two Go-only values with no JSON
+	// form: the built-in's parsed argv and apid's checked request.
+	"PostgresTaskSQLResult":               true,
+	"PostgresTaskSQLColumn":               true,
+	"PostgresTaskSQLCommandArgs":          true,
+	"ResolvedPostgresDatabaseTaskRequest": true,
+
 	"DataAPIInspectionIdentity":      true, // Nested inline in DataAPIInspectionResponse.
 	"NormalizedIssueTrackerLink":     true, // internal provider identity canonicalizer; never a wire DTO
 	"EventSubscriptionDeadlineQuery": true, // client-only query builder; wire parameters are declared on the route
@@ -1795,6 +1804,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
 		filepath.Join(root, "cmd/gatewayd-internal", "run.go"),
@@ -2478,6 +2488,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_environment_queues.go"),
 		filepath.Join(root, "pkg", "api", "project_environment_secrets.go"), // ADR-1139
 		filepath.Join(root, "pkg", "api", "secret_groups.go"),               // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "customer_email.go"),              // ADR-20261209094951
 		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
@@ -2686,6 +2697,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
 		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
 		filepath.Join(root, "pkg", "api", "analytics_sources.go"),      // ADR-20261205221000: analytics event sources and export
+		filepath.Join(root, "pkg", "api", "postgres_database_task.go"), // ADR-20261204214006: database tasks
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {
@@ -2916,6 +2928,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"ManagedRealtimePushDeviceResponse":   "ManagedRealtimePushDevice",
 		"ManagedRealtimePushDeviceRequest":    "ManagedRealtimePushRegistration",
 		"ManagedRealtimePushDeliveryResponse": "ManagedRealtimePushDelivery",
+		"PostgresDatabaseTaskResponse":        "PostgresDatabaseTask",
 	} {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)

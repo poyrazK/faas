@@ -1,7 +1,7 @@
--- filename: 20261212134603200_sandbox_browser_form_actions_validate.sql
+-- filename: 20261213183216200_sandbox_browser_form_actions_validate.sql
 -- migration-compat: expand
 -- ADR-20261211201414 §8: validates the kind CHECK added NOT VALID by
--- 20261212134603100, then drops v13, which refuses drag and check. Each step
+-- 20261213183216100, then drops v13, which refuses drag and check. Each step
 -- is its own transaction, so the validation scans under a lock that never
 -- blocks writes, and only the drop takes a brief exclusive lock.
 -- +goose NO TRANSACTION
@@ -17,7 +17,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v13_c
 -- +goose Down
 SET lock_timeout = '5s';
 -- v13 comes back NOT VALID: drag and check rows may exist until
--- 20261212134603100's down deletes them.
+-- 20261213183216100's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN

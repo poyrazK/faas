@@ -29,6 +29,10 @@ faas_image_runs_enabled: true
 # Needs faas_image_runs_enabled; TestInteractiveImageRunMetal passed
 # 2026-12-10 (pipes, tty, disconnect cancels the run).
 faas_interactive_image_runs_enabled: true
+# ADR-171 amendment 1: `gregale run --runtime` (POST /v1/executions). Turn on
+# together with compute_only_service's faas_code_runs_enabled once the preview
+# launch evidence passes (docs/ops/run-release-preflight.md).
+faas_code_runs_enabled: false
 faas_dev_bridge_gateway_url: http://127.0.0.1:8080
 faas_dev_bridge_database_url: postgres:///faas?host=/run/postgresql&user=faas
 # Managed meterd configuration is enabled by the manifest-generated

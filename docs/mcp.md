@@ -165,6 +165,11 @@ got. Asking for a scope the connection lacks is refused, so a run can never
 widen its connection. Work a request starts (a scheduled release, an approved
 request) still runs as the connection.
 
+The connection's activity log names the run behind each request: repository,
+workflow, branch, commit, run ID and attempt, with a link to the run.
+`gregale mcp connection activity <id> --run <run id>` lists one run's
+requests.
+
 `--key` stores an agent key as the repository secret `GREGALE_AGENT_KEY`
 instead. Rerunning `--ci --force` on a repository with that secret switches it
 to keyless: it deletes the secret and revokes the repository's earlier CI

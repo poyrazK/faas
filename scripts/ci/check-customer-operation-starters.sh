@@ -50,8 +50,11 @@ check_starter() {
   check_tree_matches "$template_root" "$example_root" "template/example"
   "$GREGALE_BIN" init --template "$template" --path "$destination" >/dev/null
   check_tree_matches "$template_root" "$destination" "template/init output"
+  # The starters install the published SDK; CI installs this checkout's packed
+  # SDK in its place, so a change to either is checked against the other.
   mkdir -p "$destination/packages"
   cp "$sdk_archive" "$destination/packages/gregale-sdk.tgz"
+  (cd "$destination" && npm pkg set 'dependencies.@gregale/sdk-node=file:packages/gregale-sdk.tgz')
 
   "$GREGALE_BIN" customer-operations types --dir "$destination" --app "$app" --plan "$plan"
   "$GREGALE_BIN" customer-operations types --dir "$destination" --app "$app" --plan "$plan" --check

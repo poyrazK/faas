@@ -170,7 +170,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
 		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
 		// ADR-20261211201414: drag and check (kind CHECK v14).
-		"20261212134603100_sandbox_browser_form_actions.sql", "20261212134603200_sandbox_browser_form_actions_validate.sql"} {
+		"20261213183216100_sandbox_browser_form_actions.sql", "20261213183216200_sandbox_browser_form_actions_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

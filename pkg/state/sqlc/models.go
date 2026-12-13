@@ -288,6 +288,8 @@ type AgentActivity struct {
 	ApprovalID pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
 	Reason     pgtype.Text
+	// ADR-20261211105719 amendment 2: the keyless CI run token (oidc_exchanged_tokens.id) the request came through. NULL for a request made with the key itself.
+	RunTokenID pgtype.UUID
 }
 
 // ADR-20261107140000 notification channels that get agent approval requests; apid is the only writer.
@@ -4298,6 +4300,12 @@ type CustomerAttentionSignal struct {
 	TicketID      pgtype.UUID
 }
 
+type CustomerEmailBinding struct {
+	AppID       pgtype.UUID
+	Environment string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type CustomerOperation struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
@@ -7364,6 +7372,8 @@ type Execution struct {
 	InputFileBytes     pgtype.Int8
 	ExecutionClass     string
 	EnvironmentID      pgtype.UUID
+	// When the retention sweep cleared this finished run's result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.
+	OutputExpiredAt pgtype.Timestamptz
 }
 
 // Atomic source Run request identity, committed with quota, grants, payload and receipt; ADR-20261113010000.
@@ -7556,6 +7566,8 @@ type ExecutionUsageLedger struct {
 	FinishedAt   pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	RecordedAt   pgtype.Timestamptz
+	// Allocated memory of the run (executions.memory_mb); billing uses (memory_mb + 8) MB per running second. NULL on rows recorded before ADR-171 amendment 1.
+	MemoryMb pgtype.Int4
 }
 
 type ExecutionWorkflowPipeline struct {
@@ -8772,6 +8784,8 @@ type InternalMailMessage struct {
 	SenderAddress      string
 	SendAt             pgtype.Timestamptz
 	ExpiresAt          pgtype.Timestamptz
+	Pool               string
+	SenderApp          pgtype.UUID
 }
 
 type InternalMailOperation struct {
@@ -8785,6 +8799,12 @@ type InternalMailOperation struct {
 	RequestHash []byte
 	Result      []byte
 	CreatedAt   pgtype.Timestamptz
+}
+
+type InternalMailPoolDay struct {
+	Pool     string
+	Day      pgtype.Date
+	Reserved int64
 }
 
 type InternalMailProducerAccess struct {
@@ -8946,6 +8966,24 @@ type InternalMailSuppressionState struct {
 	RequestID         pgtype.UUID
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+}
+
+type InternalMailTenantRamp struct {
+	Namespace string
+	Day       pgtype.Date
+	DayCap    int64
+}
+
+type InternalMailTenantStanding struct {
+	Namespace        string
+	State            string
+	Reason           string
+	Samples          int64
+	Bounces          int64
+	Complaints       int64
+	Revision         int64
+	NotifiedRevision int64
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type Invocation struct {
@@ -13332,6 +13370,8 @@ type OidcExchangedToken struct {
 	AgentKeyID pgtype.UUID
 	// ADR-20261211105719 amendment 1: the scopes a keyless CI run token was narrowed to; requests get the agent key's scopes also listed here. NULL: all of the key's scopes.
 	AgentScopes []string
+	// ADR-20261211105719 amendment 2: the GitHub Actions run a keyless CI run token was exchanged for (repository, workflow_ref, ref, sha, run_id, run_attempt). NULL for every other token.
+	AgentRun []byte
 }
 
 type OidcTrustPolicy struct {
@@ -14799,6 +14839,30 @@ type PostgresCapacityTarget struct {
 	ResourceKey        string
 	Placement          string
 	Generation         int64
+}
+
+type PostgresDatabaseTask struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	DatabaseID        pgtype.UUID
+	Mode              string
+	ScriptSha256      []byte
+	ScriptBytes       int32
+	MaxRows           int32
+	TimeoutSeconds    int32
+	AttachTokenSha256 []byte
+	Status            string
+	LeaseToken        pgtype.UUID
+	LeaseOwner        pgtype.Text
+	LeaseExpiresAt    pgtype.Timestamptz
+	CancelRequestedAt pgtype.Timestamptz
+	ExitCode          pgtype.Int4
+	FailureCode       pgtype.Text
+	FailureMessage    pgtype.Text
+	StartedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type PrPreviewBrowserGrant struct {
@@ -18811,6 +18875,8 @@ type RuntimeSnapshot struct {
 	RetiredAt           pgtype.Timestamptz
 	Profile             string
 	FcVersion           string
+	// Compute node whose private native tree holds the template (ADR-171 amendment 2); empty = fleet-wide scope of a single local-backend node.
+	NodeID string
 }
 
 type RuntimeUpgradeExternalFenceAuthority struct {
@@ -21087,6 +21153,8 @@ type UsageMinute struct {
 	JobRunID          pgtype.UUID
 	JobExecutionClass pgtype.Text
 	PausedMbSeconds   int64
+	// executions.id for meter_kind=execution rows (ADR-171 amendment 1); NULL for app and job rows. The run may be purged after metering.
+	ExecutionID pgtype.UUID
 }
 
 type UsageMonthTotal struct {

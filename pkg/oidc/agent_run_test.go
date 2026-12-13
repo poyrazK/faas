@@ -99,6 +99,11 @@ func TestAgentExchangeMintsRunToken(t *testing.T) {
 		row.AgentScopes != nil {
 		t.Fatalf("row = %+v", row)
 	}
+	// Amendment 2: the row keeps the run the activity log names.
+	if r := row.AgentRun; r == nil || r.Repository != "acme/api" || r.RunID != 77 || r.RunAttempt != 1 || r.SHA != "abc" ||
+		r.Ref != "refs/heads/main" || r.WorkflowRef != "acme/api/.github/workflows/gregale-agent.yml@refs/heads/main" {
+		t.Fatalf("row run = %+v", row.AgentRun)
+	}
 	want := map[string]string{"repository_id": "101", "repository_owner_id": "202",
 		"workflow_ref": "acme/api/.github/workflows/gregale-agent.yml@refs/heads/main", "ref": "refs/heads/main"}
 	p := v.lastPolicy
@@ -112,6 +117,22 @@ func TestAgentExchangeMintsRunToken(t *testing.T) {
 	}
 	if len(audit.events) != 1 || audit.events[0].kind != KindAgentRunTokenExchanged || audit.events[0].data["key_id"] != testConnection || audit.events[0].data["run_id"] != "77" {
 		t.Fatalf("audit = %+v", audit.events)
+	}
+}
+
+// adr: 20261211105719 amendment 2 — claims without a numeric run ID store no
+// run; a missing attempt counts as the first.
+func TestAgentRunIdentity(t *testing.T) {
+	c := agentRunClaims()
+	c.RunAttempt = ""
+	if r := agentRunIdentity(&c); r == nil || r.RunID != 77 || r.RunAttempt != 1 {
+		t.Fatalf("no attempt = %+v", r)
+	}
+	for _, id := range []string{"", "0", "-3", "x"} {
+		c.RunID = id
+		if r := agentRunIdentity(&c); r != nil {
+			t.Fatalf("run id %q = %+v, want nil", id, r)
+		}
 	}
 }
 

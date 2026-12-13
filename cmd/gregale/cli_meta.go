@@ -5961,8 +5961,8 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
-				{Name: "allow", Short: "allow a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
-				{Name: "deny", Short: "deny a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
 				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
@@ -8129,6 +8129,66 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Value: "DURATION", Short: "replay deadline (default 5m, maximum 1h)"},
 				}, Examples: []string{"gregale data-api advanced replay notes-data --collection data-api.requests.json --identities data-api.identities.json --scenario notes-rls"}},
 			}},
+		},
+	},
+	{
+		Name:    "email",
+		DocSlug: "email",
+		Short:   "Send transactional email from your verified domains",
+		Subcommands: []cliSub{
+			{Name: "send", Short: "Send one message, or a batch from a JSON file", Common: true, Flags: []cliFlag{
+				{Name: "from", Short: "sender address on a verified domain", Value: "ADDRESS"},
+				{Name: "to", Short: "recipient address (repeat for up to 10)", Value: "ADDRESS"},
+				{Name: "subject", Short: "subject line", Value: "TEXT"},
+				{Name: "text", Short: "plain-text body", Value: "TEXT"},
+				{Name: "text-file", Short: "file holding the plain-text body", Value: "FILE"},
+				{Name: "html-file", Short: "file holding an HTML body", Value: "FILE"},
+				{Name: "idempotency-key", Short: "key that makes a retry return the first message instead of sending again", Value: "KEY"},
+				{Name: "batch", Short: "JSON file of up to 100 messages, each with its own idempotency_key", Value: "FILE"},
+			}, Notes: []string{
+				"A batch file is {\"messages\": [...]} or a bare array of messages with the fields of POST /v1/email/batch; each message is reported queued or refused, and a refused one doesn't stop the rest.",
+			}, Examples: []string{
+				"gregale email send --from orders@shop.example --to buyer@example.org --subject \"Your order shipped\" --text \"Order 1042 is on its way.\"",
+				"gregale email send --batch receipts.json",
+			}},
+			{Name: "domain", Short: "Add, verify and remove sending domains", Subcommands: []cliSub{
+				{Name: "list", Short: "List sending domains", Flags: emailPageCliFlags()},
+				{Name: "create", Short: "Add a sending domain and show its DNS records, or use the test domain", Positionals: []string{"[domain]"}, Flags: []cliFlag{
+					{Name: "test", Short: "use your Gregale test domain, which sends only to your own verified address"},
+				}, Examples: []string{"gregale email domain create shop.example", "gregale email domain create --test"}},
+				{Name: "get", Short: "Show a domain and its DNS records", Positionals: []string{"<id>"}},
+				{Name: "verify", Short: "Check a domain's DNS records now", Positionals: []string{"<id>"}},
+				{Name: "delete", Short: "Stop sending from a domain", Positionals: []string{"<id>"}},
+			}},
+			{Name: "message", Short: "Read the message log and delivery events", Subcommands: []cliSub{
+				{Name: "list", Short: "List messages newest first, with each recipient's status", Flags: append(emailPageCliFlags(),
+					cliFlag{Name: "status", Short: "only messages with a recipient in this status (for example bounced)", Value: "STATUS"}),
+					Examples: []string{"gregale email message list --status bounced"}},
+				{Name: "get", Short: "Show a message's recipients and their status", Positionals: []string{"<id>"}},
+				{Name: "events", Short: "List a message's delivery events", Positionals: []string{"<id>"}},
+			}},
+			{Name: "suppression", Short: "List, add and release suppressed addresses", Subcommands: []cliSub{
+				{Name: "list", Short: "List suppressed addresses", Flags: emailPageCliFlags()},
+				{Name: "create", Short: "Stop sending to an address", Positionals: []string{"<address>"}},
+				{Name: "delete", Short: "Send to an address again; spam complaints stay suppressed", Positionals: []string{"<address>"}},
+			}},
+			{Name: "binding", Short: "Let an app send email with its workload identity, without an API key", Subcommands: []cliSub{
+				{Name: "list", Short: "List an app's email bindings", Flags: []cliFlag{
+					{Name: "app", Short: "app whose bindings to list (defaults to the linked app)", Value: "APP"},
+				}},
+				{Name: "create", Short: "Bind email to an app in one environment and set GREGALE_EMAIL_URL", Flags: []cliFlag{
+					{Name: "app", Short: "app that sends the email (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment whose deployments may send (default production)", Value: "ENV"},
+					{Name: "no-env", Short: "don't set GREGALE_EMAIL_URL on the app"},
+				}, Notes: []string{
+					"The app sends to $GREGALE_EMAIL_URL/messages with a workload token for the gregale:email audience from $FAAS_WORKLOAD_IDENTITY_ENDPOINT; a token from another environment is refused.",
+				}, Examples: []string{"gregale email binding create --app web", "gregale email binding create --app web --env staging"}},
+				{Name: "delete", Short: "Stop an app sending email with its workload identity", Flags: []cliFlag{
+					{Name: "app", Short: "app that loses the binding (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment of the binding (default production)", Value: "ENV"},
+				}},
+			}},
+			{Name: "usage", Short: "Show this month's emails, today's limit and your sending standing"},
 		},
 	},
 	{
@@ -10330,3 +10390,11 @@ func pipelineSetupCLIFlags() []cliFlag {
 // work without it: help presented them as the SQL path on an installation
 // with interactive sessions off (prod hunt r95).
 const postgresSessionNote = "Needs interactive sessions; where they are off, run schema changes in release.command with a --access migration binding, or one-off SQL with `gregale app exec <app> -- psql \"$DATABASE_URL\" -c '<sql>'`."
+
+// emailPageCliFlags are the page flags of the `email` lists.
+func emailPageCliFlags() []cliFlag {
+	return []cliFlag{
+		{Name: "limit", Short: "items per page, up to 100 (default 50)", Value: "N"},
+		{Name: "cursor", Short: "cursor printed after the previous page", Value: "CURSOR"},
+	}
+}
