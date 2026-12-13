@@ -19755,6 +19755,11 @@ type SandboxStorageHour struct {
 	BrowserRecordingBytes int64
 }
 
+type SandboxStorageSweep struct {
+	Hour    pgtype.Timestamptz
+	SweptAt pgtype.Timestamptz
+}
+
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.
 type SandboxTemplate struct {
 	ID            pgtype.UUID

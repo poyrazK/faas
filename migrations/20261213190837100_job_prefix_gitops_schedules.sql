@@ -1,4 +1,4 @@
--- filename: 20261212160000100_job_prefix_gitops_schedules.sql
+-- filename: 20261213190837100_job_prefix_gitops_schedules.sql
 -- ADR-20261211103408 amendment 1: a GitOps schedule may name a bucket
 -- prefix. Scheduled listings keep their occurrence, and the scheduled-run
 -- serving proof accepts the listed prefix run of a prefix schedule.

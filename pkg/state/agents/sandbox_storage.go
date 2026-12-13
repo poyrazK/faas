@@ -29,13 +29,14 @@ type SandboxStorageHour struct {
 	BrowserRecordingBytes int64
 }
 
-// RecordSandboxStorageHour records this UTC hour's stored bytes of every
-// account with paused sessions or saved browser profiles, unless an earlier sweep of the hour did. It
-// returns the accounts recorded.
+// RecordSandboxStorageHour records, for the UTC hour that holds hour, the
+// stored bytes every account keeps now: paused sessions, checkpoints, named volumes, saved browser profiles and recordings. A row
+// the hour already has keeps each column's peak (ADR-20261122132055 §8
+// amendment 1). It returns the accounts whose row it wrote or raised.
 //
 // dedupVolumeBytes, by account, replaces an account's summed volume bytes
 // with its distinct chunks' (ADR-20261209094558 §1.6, §2.6).
-func (s *Store) RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes map[string]int64) (int, error) {
+func (s *Store) RecordSandboxStorageHour(ctx context.Context, hour time.Time, dedupVolumeBytes map[string]int64) (int, error) {
 	ids := make([]string, 0, len(dedupVolumeBytes))
 	bytes := make([]int64, 0, len(dedupVolumeBytes))
 	for id, b := range dedupVolumeBytes {
@@ -44,11 +45,38 @@ func (s *Store) RecordSandboxStorageHour(ctx context.Context, dedupVolumeBytes m
 		}
 	}
 	n, err := s.q.RecordSandboxStorageHour(ctx, s.pool, sqlc.RecordSandboxStorageHourParams{DedupAccountIds: ids,
-		DedupVolumeBytes: bytes})
+		DedupVolumeBytes: bytes, Hour: utcHour(hour)})
 	if err != nil {
 		return 0, fmt.Errorf("record sandbox storage hour: %w", err)
 	}
 	return int(n), nil
+}
+
+// LastSandboxStorageSweep is the newest UTC hour a storage sweep recorded;
+// ok is false before the first (ADR-20261122132055 §8 amendment 1).
+func (s *Store) LastSandboxStorageSweep(ctx context.Context) (hour time.Time, ok bool, err error) {
+	h, err := s.q.LastSandboxStorageSweep(ctx, s.pool)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read last sandbox storage sweep: %w", err)
+	}
+	if !h.Valid {
+		return time.Time{}, false, nil
+	}
+	return h.Time.UTC(), true, nil
+}
+
+// RecordSandboxStorageSweep records that a storage sweep metered the UTC
+// hour that holds hour.
+func (s *Store) RecordSandboxStorageSweep(ctx context.Context, hour time.Time) error {
+	if err := s.q.RecordSandboxStorageSweep(ctx, s.pool, utcHour(hour)); err != nil {
+		return fmt.Errorf("record sandbox storage sweep: %w", err)
+	}
+	return nil
+}
+
+// utcHour is the truncated UTC hour that holds t.
+func utcHour(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t.UTC().Truncate(time.Hour), Valid: true}
 }
 
 // SandboxVolumeManifestRef is a volume manifest the storage hour meters:

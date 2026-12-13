@@ -470,6 +470,32 @@
     mode: "0644"
   when: faas_environment | length > 0
 
+# The 2026-12-06 hand drop-ins for sandbox web mode and browser sessions:
+# retire each once the environment drop-in renders its settings.
+- name: control_plane_service — retire apid's hand sandbox web drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/60-sandbox-web.conf
+    hand_dropin_keys: [FAAS_SANDBOX_WEB_NETWORK]
+    hand_dropin_notify: restart faas-apid
+  when:
+    - faas_environment == 'production'
+    - faas_sandbox_web_network | default(false) | bool
+
+- name: control_plane_service — retire apid's hand sandbox browser drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/60-sandbox-browser.conf
+    hand_dropin_keys:
+      - FAAS_SANDBOX_BROWSER
+      - FAAS_SANDBOX_BROWSER_ACTIONS_API
+      - FAAS_SANDBOX_BROWSER_PROFILES
+      - FAAS_SANDBOX_BROWSER_RECORDING
+    hand_dropin_notify: restart faas-apid
+  when:
+    - faas_environment == 'production'
+    - faas_sandbox_browser | default(false) | bool
+
 - name: control_plane_service — remove apid's deployment environment when unset
   notify: restart faas-apid
   ansible.builtin.file:
