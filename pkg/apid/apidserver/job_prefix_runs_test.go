@@ -76,11 +76,6 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 		!strings.HasSuffix(tasks.Tasks[1].InputRef, "/images/sub/c.jpg") {
 		t.Fatalf("task inputs = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := e.Do(t, http.MethodPost, path+"/"+run.ID+"/replay-failed", nil, nil); rec.Code != http.StatusConflict ||
-		!strings.Contains(rec.Body.String(), api.CodeJobPrefixReplayUnsupported) {
-		t.Fatalf("replay of a prefix run = %d: %s", rec.Code, rec.Body.String())
-	}
-
 	instanceID, lease := uuid.NewString(), uuid.NewString()
 	if err := store.JobTaskMarkClaimed(ctx, run.ID, 0, instanceID, lease, time.Now().Add(10*time.Minute), "test-node"); err != nil {
 		t.Fatal(err)
@@ -133,7 +128,32 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 		t.Fatalf("credential after the attempt = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// A run cancelled while it lists never gets tasks.
+	// Replaying the run's failed inputs (ADR-20261211103408 amendment 2)
+	// reruns only the unfinished task, over the same objects, with the
+	// source's listing and listing time.
+	if _, err := store.JobRunCancel(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	replay := decodeRun(t, e.Do(t, http.MethodPost, path+"/"+run.ID+"/replay-failed", nil, nil), http.StatusCreated)
+	replay = decodeRun(t, e.Do(t, http.MethodGet, path+"/"+replay.ID, nil, nil), http.StatusOK)
+	rl := replay.InputListing
+	if replay.Tasks != 1 || rl == nil || rl.Status != "listed" || rl.Selected != 1 || rl.Tasks != 1 || rl.ListedAt == nil || !rl.ListedAt.Equal(*l.ListedAt) {
+		t.Fatalf("replay run = %+v listing %+v (source listed at %v)", replay, rl, l.ListedAt)
+	}
+	replayInstance, replayLease := uuid.NewString(), uuid.NewString()
+	if err := store.JobTaskMarkClaimed(ctx, replay.ID, 0, replayInstance, replayLease, time.Now().Add(10*time.Minute), "test-node"); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.Do(t, http.MethodGet, fmt.Sprintf("/v1/runtime/job-runs/%s/tasks/0/objects", replay.ID), nil,
+		map[string]string{"Authorization": state.JobPrefixTaskCapability(replay.ID, 0, replayInstance, replayLease)})
+	var replayObjects api.JobPrefixTaskObjectsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &replayObjects) != nil || len(replayObjects.Objects) != 1 ||
+		replayObjects.Objects[0].Key != "images/sub/c.jpg" || replayObjects.OutputPrefix != "thumbs/" {
+		t.Fatalf("replay task objects = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A run cancelled while it lists never gets tasks, and has no inputs
+	// to replay.
 	cancelled := decodeRun(t, e.Do(t, http.MethodPost, path, request, nil), http.StatusCreated)
 	if rec := e.Do(t, http.MethodPost, path+"/"+cancelled.ID+"/cancel", nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("cancel listing = %d: %s", rec.Code, rec.Body.String())
@@ -143,6 +163,10 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}
 	if got := decodeRun(t, e.Do(t, http.MethodGet, path+"/"+cancelled.ID, nil, nil), http.StatusOK); got.AggregateStatus != "cancelled" || got.Tasks != 0 {
 		t.Fatalf("cancelled listing = %+v", got)
+	}
+	if rec := e.Do(t, http.MethodPost, path+"/"+cancelled.ID+"/replay-failed", nil, nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), api.CodeJobPrefixReplayUnsupported) {
+		t.Fatalf("replay of a run whose listing never finished = %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Run lists merge listings in by creation time and keep the page size.
@@ -155,10 +179,10 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 		}
 		return page
 	}
-	if page := listRuns("?limit=10"); len(page.Runs) != 2 || page.Runs[0].ID != cancelled.ID || page.Runs[1].ID != run.ID {
+	if page := listRuns("?limit=10"); len(page.Runs) != 3 || page.Runs[0].ID != cancelled.ID || page.Runs[1].ID != replay.ID || page.Runs[2].ID != run.ID {
 		t.Fatalf("run list = %+v", page.Runs)
 	}
-	if page := listRuns("?limit=1"); len(page.Runs) != 1 || page.Runs[0].ID != run.ID {
+	if page := listRuns("?limit=1"); len(page.Runs) != 1 || page.Runs[0].ID != replay.ID {
 		t.Fatalf("a one-run page = %+v", page.Runs)
 	}
 }

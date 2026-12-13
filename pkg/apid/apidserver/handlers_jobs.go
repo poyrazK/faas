@@ -723,9 +723,7 @@ func (s *server) replayFailedJobRun(w http.ResponseWriter, r *http.Request, acct
 		s.notFound(w, "no such run")
 		return
 	}
-	if s.isJobPrefixRun(r.Context(), acct, source.ID) {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeJobPrefixReplayUnsupported, "Replay unsupported",
-			"a prefix run cannot be replayed; start a new run over the prefix (skip_if_exists skips finished objects)"))
+	if !s.allowJobPrefixReplay(w, r, acct, source.ID) {
 		return
 	}
 	idx := acct.Plan.PlanIndex()

@@ -218,3 +218,34 @@ SELECT p.spec, p.incremental, b.app_id AS bucket_app_id, b.scope AS bucket_scope
 FROM job_input_prefixes p
 LEFT JOIN object_buckets b ON b.id::text = p.spec->>'bucket_id'
 WHERE p.job_id = sqlc.arg(job_id);
+
+-- name: JobPrefixListingStatusForReplay :one
+-- A replayed run's listing, held while its replay copies it
+-- (ADR-20261211103408 amendment 2).
+SELECT status FROM job_prefix_listings WHERE run_id = sqlc.arg(run_id) FOR SHARE;
+
+-- name: JobPrefixListingReplayCopy :execrows
+-- A replay's listing (ADR-20261211103408 amendment 2): the source's spec,
+-- bucket and listing time, finished as listed. Keeping the source's
+-- listed_at makes the checkpoint a succeeded replay sets the one the
+-- source would have set.
+INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request, status,
+    listed_count, selected_count, skipped_existing, tasks, listing_started_at, listed_at,
+    bucket_name, endpoint, region, versioned, finished_at)
+SELECT sqlc.arg(run_id)::uuid, s.job_id, s.account_id, 'manual', s.spec, s.run_request, 'listed',
+    s.listed_count,
+    (SELECT count(*) FROM job_run_objects o
+     WHERE o.run_id = s.run_id AND o.task_index = ANY(sqlc.arg(source_task_indexes)::int[]))::int,
+    0, sqlc.arg(tasks)::int, s.listing_started_at, s.listed_at, s.bucket_name, s.endpoint, s.region, s.versioned, now()
+FROM job_prefix_listings s
+WHERE s.run_id = sqlc.arg(source_run_id)::uuid AND s.status = 'listed';
+
+-- name: JobRunObjectsReplayCopy :execrows
+-- A replay's objects: those of the source's replayed tasks, the task at
+-- source_task_indexes[i] (1-based) becoming the replay's task i-1.
+INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
+SELECT sqlc.arg(run_id)::uuid, o.ordinal,
+    array_position(sqlc.arg(source_task_indexes)::int[], o.task_index) - 1,
+    o.key, o.version_id, o.size, o.etag, o.last_modified
+FROM job_run_objects o
+WHERE o.run_id = sqlc.arg(source_run_id)::uuid AND o.task_index = ANY(sqlc.arg(source_task_indexes)::int[]);
