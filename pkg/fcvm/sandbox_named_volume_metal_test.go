@@ -136,7 +136,8 @@ echo started`)
 		t.Fatalf("the reader does not hold version 1 read-only (exit %d):\n%s", code, out)
 	}
 	if out, code := rootExec(t, m, reader.Instance, reader.SandboxID, `echo three > /data/note.txt || echo refused
-mount -o remount,rw /data 2>/dev/null && echo remounted; touch /data/x 2>/dev/null && echo wrote`); code != 0 || strings.Contains(out, "wrote") {
+mount -o remount,rw /data 2>/dev/null && echo remounted; touch /data/x 2>/dev/null && echo wrote
+echo checked`); code != 0 || !strings.Contains(out, "refused") || !strings.Contains(out, "checked") || strings.Contains(out, "wrote") {
 		t.Fatalf("root wrote to a read-only version (exit %d):\n%s", code, out)
 	}
 
@@ -187,8 +188,9 @@ mount -o remount,rw /data 2>/dev/null && echo remounted; touch /data/x 2>/dev/nu
 		ips[got.Lease.HostIP.String()] = start.Instance
 		out, code := userExec(t, m, start.Instance, start.SandboxID, `cat /tmp/mem.txt /data/note.txt
 n=0; for p in /proc/[0-9]*; do tr '\0' ' ' < $p/cmdline 2>/dev/null | grep -q '^sleep 3600' && n=$((n+1)); done; echo "sleepers=$n"
-touch /data/x 2>/dev/null && echo wrote`)
-		for _, want := range []string{"kept-in-memory\n", "one\n", "sleepers=1\n"} {
+touch /data/x 2>/dev/null && echo wrote
+echo checked`)
+		for _, want := range []string{"kept-in-memory\n", "one\n", "sleepers=1\n", "checked\n"} {
 			if code != 0 || !strings.Contains(out, want) {
 				t.Fatalf("start %s lacks %q (exit %d):\n%s", name, want, code, out)
 			}
