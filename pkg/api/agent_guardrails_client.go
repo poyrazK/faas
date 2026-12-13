@@ -13,6 +13,11 @@ func (c *Client) AgentConnectionLimits(ctx context.Context, id string) (AgentCon
 	return out, err
 }
 
+// AgentConnectionSelfLimits reads the calling agent's own limits.
+func (c *Client) AgentConnectionSelfLimits(ctx context.Context) (AgentConnectionLimitsResponse, error) {
+	return c.AgentConnectionLimits(ctx, "self")
+}
+
 // SetAgentConnectionLimits changes an agent connection's limits; a person's
 // admin credential only. The body holds AgentConnectionLimitsRequest's
 // fields: a field left out keeps its setting and a nil value returns it to
