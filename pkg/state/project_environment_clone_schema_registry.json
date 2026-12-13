@@ -20281,6 +20281,14 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_storage_sweeps",
+    "columns": [
+      "hour",
+      "swept_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_policies",
     "columns": [
       "account_id",

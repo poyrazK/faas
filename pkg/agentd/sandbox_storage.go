@@ -1,8 +1,10 @@
 package agentd
 
 // adr: 20261122132055 §8 — the sweep meters the bytes paused sessions keep
-// stored, once per UTC hour and account (the first sweep of an hour to see
-// the account wins).
+// stored, per UTC hour and account. §8 amendment 1: every sweep records and
+// a row keeps the hour's peak; hours no sweep ran in
+// (agentd was down) are filled, up to storageBackfillHours, from what the
+// first sweep after them sees.
 // Metered dark: nothing bills it until its price is set.
 //
 // adr: 20261209094558 §1.6, §2.6 — volume bytes count each account's
@@ -15,23 +17,57 @@ import (
 	"context"
 	"encoding/hex"
 	"sync"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/volbackup"
 )
 
-// meterStorage runs on every sweep: an account first metered later in the
-// hour gets its row then. The dedup reads only accounts without one.
+// storageBackfillHours caps the hours a sweep fills after agentd was down:
+// stored bytes change only through agentd, so the first sweep after a gap
+// sees what was stored during it.
+const storageBackfillHours = 24
+
+// meterStorage runs on every sweep. It records the current hour (a row
+// keeps its peak) and, first, every hour since the last recorded sweep,
+// then records this sweep's hour.
 func (s *Sandboxes) meterStorage(ctx context.Context) error {
 	dedup, err := s.dedupVolumeBytes(ctx)
 	if err != nil {
 		s.log.Warn("agentd: sandbox storage dedup failed; volume bytes are summed per backup", "err", err)
 		dedup = nil
 	}
-	n, err := s.store.RecordSandboxStorageHour(ctx, dedup)
-	if n > 0 {
-		s.log.Info("agentd: metered sandbox storage", "accounts", n)
+	now := s.now().UTC().Truncate(time.Hour)
+	last, ok, err := s.store.LastSandboxStorageSweep(ctx)
+	if err != nil {
+		return err
 	}
-	return err
+	for _, hour := range storageHoursToMeter(last, ok, now) {
+		n, err := s.store.RecordSandboxStorageHour(ctx, hour, dedup)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			s.log.Info("agentd: metered sandbox storage", "hour", hour, "accounts", n)
+		}
+	}
+	return s.store.RecordSandboxStorageSweep(ctx, now)
+}
+
+// storageHoursToMeter is the hours a sweep at now records: the missed hours
+// after last (at most storageBackfillHours, the newest kept), then now.
+// Before the first recorded sweep there is nothing to fill.
+func storageHoursToMeter(last time.Time, ok bool, now time.Time) []time.Time {
+	var hours []time.Time
+	if ok {
+		from := last.Add(time.Hour)
+		if earliest := now.Add(-storageBackfillHours * time.Hour); from.Before(earliest) {
+			from = earliest
+		}
+		for h := from; h.Before(now); h = h.Add(time.Hour) {
+			hours = append(hours, h)
+		}
+	}
+	return append(hours, now)
 }
 
 // dedupVolumeBytes is each metered account's volume bytes, every distinct

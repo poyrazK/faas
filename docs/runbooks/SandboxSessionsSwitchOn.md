@@ -90,7 +90,10 @@ leaves a hand drop-in alone.
 
 ```yaml
 faas_agentd_managed: true
-faas_agentd_env_src: <controller-local file>   # DATABASE_URL=postgres:///faas?host=/run/postgresql&user=faas_shared
+# DATABASE_URL: a local-socket URL with peer authentication carries no
+# secret, so it can live in group_vars; any other URL goes in a
+# controller-local file (faas_agentd_env_src). Set exactly one.
+faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
 faas_agentd_sandboxes: true
 # Optional: sessions this replica holds at once, 1-1000 (default 64). Size it
 # to the sandbox nodes' memory (ADR-20261205174347 §3).
@@ -118,17 +121,25 @@ For a `tcp://` target, the role:
 
 `pki_renew.yml` renews it.
 
-**From the 2026-12-04 hand setup:** delete these stopgap drop-ins after the
-role's first run, then `systemctl daemon-reload && systemctl restart faas-agentd`:
+Production's values are in `group_vars/control_plane/agentd.yml` (managed only
+when `faas_environment` is `production`), so a release's control-plane
+converge runs this role.
 
-- `/etc/systemd/system/faas-agentd.service.d/55-faas-agentd-db.conf`:
-  `faas_agentd_env_src` replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/56-faas-agentd-schedd.conf`:
-  agentd borrowed meterd's leaf; the role's own leaf replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/60-sandboxes.conf`:
-  `faas_agentd_sandboxes` replaces it.
+**From the 2026-12-04 hand setup:** the role retires these drop-ins itself,
+and refuses while one sets anything it does not render
+(`roles/_shared/tasks/retire_hand_dropin.yml`):
 
-Keep `50-faas-agentd.conf`: the role renders that one.
+- `55-faas-agentd-db.conf`: the role's `agentd.env` replaces it;
+- `56-faas-agentd-schedd.conf`, which lent agentd meterd's leaf: retired only
+  for a `tcp://` target, once agentd has its own;
+- `60-sandboxes.conf`, `61-sandbox-concurrency.conf`,
+  `62-sandbox-workspaces.conf`: `50-faas-agentd.conf` renders them.
+
+apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
+way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
+`FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
+`faas_sandbox_web_network` and `faas_sandbox_browser*`
+(`group_vars/control_plane/sandbox_sessions.yml`).
 
 ## 4. Release to an account
 
