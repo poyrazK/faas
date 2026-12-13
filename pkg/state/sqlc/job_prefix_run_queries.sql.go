@@ -615,12 +615,29 @@ func (q *Queries) JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobP
 }
 
 const jobPrefixOccurrenceRecord = `-- name: JobPrefixOccurrenceRecord :exec
-WITH recorded AS (
+WITH linked_run AS (
+    SELECT r.id, r.aggregate_status, r.finished_at,
+        (SELECT min(t.started_at) FROM job_tasks t WHERE t.run_id = r.id) AS first_started
+    FROM job_runs r
+    WHERE r.id = $1::uuid
+), recorded AS (
     INSERT INTO schedule_occurrences (account_id, job_id, schedule_revision, scheduled_for, start_deadline_at,
         schedule_policy, status, reason, job_run_id, started_at, finished_at)
-    VALUES ($1, $2, $3, $4,
-        $5, $6, $7, $8,
-        $9, $10, $10)
+    SELECT $2::uuid, $3::uuid, $4::bigint,
+        $5::timestamptz, $6::timestamptz, $7::jsonb,
+        CASE
+            WHEN lr.id IS NULL THEN $8::text
+            WHEN lr.aggregate_status IN ('queued', 'running', 'succeeded', 'cancelled') THEN lr.aggregate_status
+            ELSE 'failed' END,
+        $9::text, lr.id,
+        CASE WHEN lr.id IS NULL THEN $10::timestamptz ELSE lr.first_started END,
+        CASE
+            WHEN lr.id IS NULL THEN $10::timestamptz
+            WHEN lr.aggregate_status IN ('succeeded', 'failed', 'cancelled', 'dead_letter')
+                THEN COALESCE(lr.finished_at, clock_timestamp())
+            ELSE NULL END
+    FROM (SELECT 1) AS one
+    LEFT JOIN linked_run lr ON true
     ON CONFLICT (job_id, schedule_revision, scheduled_for) WHERE job_id IS NOT NULL DO NOTHING
     RETURNING id, job_run_id
 )
@@ -630,6 +647,7 @@ WHERE r.id = recorded.job_run_id AND r.occurrence_id IS NULL
 `
 
 type JobPrefixOccurrenceRecordParams struct {
+	JobRunID         pgtype.UUID
 	AccountID        pgtype.UUID
 	JobID            pgtype.UUID
 	ScheduleRevision int64
@@ -638,15 +656,17 @@ type JobPrefixOccurrenceRecordParams struct {
 	SchedulePolicy   []byte
 	Status           string
 	Reason           string
-	JobRunID         pgtype.UUID
 	FinishedAt       pgtype.Timestamptz
 }
 
 // A scheduled listing's occurrence (ADR-20261211103408 amendment 1), linked
 // to its run when there is one; the job_runs trigger then moves it with the
-// run. A retried listing finds the occurrence already recorded.
+// run. A linked occurrence starts at the run's current status, because a run
+// cancelled before the link never changes status again. A retried listing
+// finds the occurrence already recorded.
 func (q *Queries) JobPrefixOccurrenceRecord(ctx context.Context, db DBTX, arg JobPrefixOccurrenceRecordParams) error {
 	_, err := db.Exec(ctx, jobPrefixOccurrenceRecord,
+		arg.JobRunID,
 		arg.AccountID,
 		arg.JobID,
 		arg.ScheduleRevision,
@@ -655,7 +675,6 @@ func (q *Queries) JobPrefixOccurrenceRecord(ctx context.Context, db DBTX, arg Jo
 		arg.SchedulePolicy,
 		arg.Status,
 		arg.Reason,
-		arg.JobRunID,
 		arg.FinishedAt,
 	)
 	return err

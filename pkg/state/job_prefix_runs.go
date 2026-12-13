@@ -987,13 +987,17 @@ func (m *MemStore) RecordJobPrefixOccurrence(_ context.Context, o JobPrefixOccur
 			return ErrNotFound
 		}
 		occurrence.JobRunID = run.ID
+		m.scheduleOccurrences[occurrence.ID] = occurrence
 		if run.OccurrenceID == "" {
 			run.OccurrenceID = occurrence.ID
 			m.jobRuns[run.ID] = run
+			// A run cancelled before the link never changes status again:
+			// start the occurrence at the run's current status.
+			m.syncJobOccurrenceLocked(run, now)
 		}
-	} else {
-		occurrence.StartedAt, occurrence.FinishedAt = &now, &now
+		return nil
 	}
+	occurrence.StartedAt, occurrence.FinishedAt = &now, &now
 	m.scheduleOccurrences[occurrence.ID] = occurrence
 	return nil
 }

@@ -148,7 +148,8 @@ type EnvironmentJobInputPrefix struct {
 	Bucket string `json:"bucket"`
 	// Workload owns the bucket; empty means the scheduled workload itself.
 	Workload string `json:"workload,omitempty"`
-	// Scope is the bucket's scope within its app; empty means "default".
+	// Scope is the bucket's scope within its app; empty means the
+	// environment's slug, the scope its deployments create buckets in.
 	Scope         string     `json:"scope,omitempty"`
 	Prefix        string     `json:"prefix,omitempty"`
 	Include       []string   `json:"include,omitempty"`

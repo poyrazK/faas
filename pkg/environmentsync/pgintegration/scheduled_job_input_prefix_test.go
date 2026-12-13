@@ -29,7 +29,7 @@ func TestGitOpsPrefixScheduleBindsAtActivationAndServesWithPrefixRun(t *testing.
 		}
 		buckets := basic.(state.ObjectBucketStore)
 		bucket, err := buckets.ReserveObjectBucket(ctx, state.ObjectBucket{ID: uuid.NewString(), AccountID: intent.AccountID, AppID: intent.AppID,
-			Name: "uploads", Scope: api.DefaultEnvScope, Region: "us-east-1", BackendID: "external", BackendFingerprint: strings.Repeat("a", 64),
+			Name: "uploads", Scope: "production", Region: "us-east-1", BackendID: "external", BackendFingerprint: strings.Repeat("a", 64),
 			PhysicalName: "gregale-" + uuid.NewString()}, 10)
 		if err != nil {
 			t.Fatal(err)

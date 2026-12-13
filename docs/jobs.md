@@ -404,7 +404,9 @@ workloads:
 ```
 
 It takes the same fields as `--prefix` and the stored prefix, plus
-`workload` and `scope` (the bucket's scope, `default` unless set).
+`workload` and `scope` (the bucket's scope, the environment's slug
+unless set: that is the scope gregale.yaml creates an environment's
+buckets in). `workload` must name a workload of the definition.
 Gregale resolves the bucket when the environment's workloads have
 deployed. The release doesn't activate until the bucket resolves. It
 reports serving after a scheduled prefix run succeeds, so a schedule

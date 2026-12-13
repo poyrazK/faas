@@ -3,6 +3,7 @@ package sched
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -158,22 +159,40 @@ func appendEnvironmentGitOpsJobServiceBindings(env map[string]string, intent sta
 
 // environmentGitOpsPrefixRun reports whether run is the listed run of the
 // managed Job's current stored prefix.
-func (e *Engine) environmentGitOpsPrefixRun(ctx context.Context, job state.Job, run state.JobRun, intent state.EnvironmentWorkloadIntent) bool {
+func (e *Engine) environmentGitOpsPrefixRun(ctx context.Context, job state.Job, run state.JobRun, intent state.EnvironmentWorkloadIntent) (bool, error) {
 	if intent.Schedule == nil || intent.Schedule.InputPrefix == nil {
-		return false
+		return false, nil
 	}
 	st, ok := e.store.(state.JobPrefixRunStore)
 	if !ok {
-		return false
+		return false, nil
 	}
+	return environmentGitOpsPrefixRunFrom(ctx, st, job, run, intent)
+}
+
+// prefixRunReader is what environmentGitOpsPrefixRunFrom reads.
+type prefixRunReader interface {
+	JobInputPrefix(ctx context.Context, accountID, jobID string) (state.JobInputPrefix, error)
+	JobPrefixListingForDispatch(ctx context.Context, runID string) (state.JobPrefixListing, error)
+}
+
+func environmentGitOpsPrefixRunFrom(ctx context.Context, st prefixRunReader, job state.Job, run state.JobRun, intent state.EnvironmentWorkloadIntent) (bool, error) {
+	// Only a missing prefix or listing means "not a prefix run"; any other
+	// error is a lookup failure the caller retries, not a contract mismatch.
 	stored, err := st.JobInputPrefix(ctx, job.AccountID, job.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, fmt.Errorf("job input prefix: %w", err)
 	}
 	listing, err := st.JobPrefixListingForDispatch(ctx, run.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, fmt.Errorf("job prefix listing: %w", err)
 	}
 	listing.RunID, listing.JobID = run.ID, job.ID
-	return state.EnvironmentGitOpsPrefixRun(intent, job, run, stored, listing)
+	return state.EnvironmentGitOpsPrefixRun(intent, job, run, stored, listing), nil
 }

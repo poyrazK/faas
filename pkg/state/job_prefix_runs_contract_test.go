@@ -326,4 +326,24 @@ func jobPrefixOccurrenceSuite(t *testing.T, st jobPrefixTestStore, job state.Job
 	if err != nil || len(occurrences) != 2 || occurrences[0].Status != "succeeded" || occurrences[0].JobRunID != "" || occurrences[0].FinishedAt == nil {
 		t.Fatalf("empty occurrence = %+v, %v", occurrences, err)
 	}
+
+	// A run cancelled before the lister links its occurrence never changes
+	// status again: the occurrence must start cancelled, not queued.
+	cancelledFor := later.Add(time.Minute)
+	cancelledListing := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: accountID, TriggerKind: "scheduled", Spec: spec,
+		ScheduledFor: &cancelledFor, ScheduleRevision: 1}
+	cancelledRun, _, err := st.JobRunCreate(ctx, job.ID, accountID, "scheduled", nil, nil, nil, nil, 1, state.JobRunOptions{ID: cancelledListing.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.JobRunCancel(ctx, cancelledRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordJobPrefixOccurrence(ctx, state.JobPrefixOccurrence{Listing: cancelledListing, Status: "queued"}); err != nil {
+		t.Fatal(err)
+	}
+	occurrences, err = st.ScheduleOccurrenceListByJob(ctx, job.ID, 10, "")
+	if err != nil || len(occurrences) != 3 || occurrences[0].JobRunID != cancelledRun.ID || occurrences[0].Status != "cancelled" || occurrences[0].FinishedAt == nil {
+		t.Fatalf("occurrence of a run cancelled before its link = %+v, %v", occurrences, err)
+	}
 }

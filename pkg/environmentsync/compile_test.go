@@ -557,7 +557,7 @@ func TestCompileJobScheduleInputPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := compiled.Definition.Workloads["api"].Schedule.InputPrefix
-	if got == nil || got.PerTask != 1 || got.Bucket != "uploads" || got.Scope != api.DefaultEnvScope || !got.Incremental {
+	if got == nil || got.PerTask != 1 || got.Bucket != "uploads" || got.Scope != compiled.Definition.Environment || !got.Incremental {
 		t.Fatalf("input_prefix was not normalized: %+v", got)
 	}
 	explicit, err := Compile(prefixed(api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "in/", Include: []string{"**/*.jpg"},
@@ -576,6 +576,7 @@ func TestCompileJobScheduleInputPrefix(t *testing.T) {
 		{name: "missing bucket", in: api.EnvironmentJobInputPrefix{}},
 		{name: "invalid bucket", in: api.EnvironmentJobInputPrefix{Bucket: "Uploads"}},
 		{name: "invalid workload", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Workload: "Not A Slug"}},
+		{name: "undeclared workload", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Workload: "ingestr"}},
 		{name: "invalid scope", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Scope: "__all__"}},
 		{name: "leading slash", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "/in"}},
 		{name: "dot segment", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "in/../x"}},

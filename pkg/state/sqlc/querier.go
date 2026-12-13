@@ -4464,7 +4464,9 @@ type Querier interface {
 	JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobPrefixListingsForJobParams) ([]JobPrefixListingsForJobRow, error)
 	// A scheduled listing's occurrence (ADR-20261211103408 amendment 1), linked
 	// to its run when there is one; the job_runs trigger then moves it with the
-	// run. A retried listing finds the occurrence already recorded.
+	// run. A linked occurrence starts at the run's current status, because a run
+	// cancelled before the link never changes status again. A retried listing
+	// finds the occurrence already recorded.
 	JobPrefixOccurrenceRecord(ctx context.Context, db DBTX, arg JobPrefixOccurrenceRecordParams) error
 	// ADR-1330: an interactive image run's session, read by schedd at dispatch.
 	JobRunAttachSession(ctx context.Context, db DBTX, runID pgtype.UUID) (JobRunAttachSessionRow, error)

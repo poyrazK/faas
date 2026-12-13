@@ -175,11 +175,13 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 		return err
 	}
 	if sel.Tasks == 0 {
-		if err := s.recordJobPrefixOccurrence(ctx, st, l, "succeeded", "no objects to process"); err != nil {
-			return err
-		}
 		if err := st.FinishJobPrefixListing(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingEmpty); err != nil {
 			return err
+		}
+		// Only a committed empty listing is a succeeded occurrence: one that
+		// failed to finish may be retried and find objects.
+		if err := s.recordJobPrefixOccurrence(ctx, st, l, "succeeded", "no objects to process"); err != nil {
+			s.log.Error("record empty prefix occurrence failed", "run", l.RunID, "err", err)
 		}
 		s.notifyJobRun(ctx, "run_finished", l)
 		return nil

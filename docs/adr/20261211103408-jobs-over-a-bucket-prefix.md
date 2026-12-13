@@ -340,8 +340,8 @@ only declarative job is a scheduled workload of an environment definition
    | Field | Meaning |
    |---|---|
    | `bucket` | the bucket's name (required) |
-   | `workload` | the workload whose app owns the bucket; default, the scheduled workload itself |
-   | `scope` | the bucket's scope in that app; default `default`, as for manifest buckets |
+   | `workload` | the workload whose app owns the bucket, declared in the same definition; default, the scheduled workload itself |
+   | `scope` | the bucket's scope in that app; default the environment's slug, the scope gregale.yaml gives an environment deploy's buckets |
    | `prefix` | key prefix; empty lists the whole bucket |
    | `include`, `min_size`, `max_size`, `modified_after`, `skip_if_exists`, `per_task`, `output_prefix`, `presign`, `incremental` | as in §1 and §6 |
 
@@ -369,9 +369,13 @@ only declarative job is a scheduled workload of an environment definition
    the lister marks the listing `listed` it records a `schedule_occurrences`
    row linked to the run, so the existing trigger moves the occurrence with
    the run; schedd doesn't dispatch a prefix run's tasks before its listing
-   is `listed` (§2), so the occurrence exists before the run can start. An
-   `empty` listing records a `succeeded` occurrence without a run; a failed
-   or cancelled one records `failed` or `cancelled`. Scheduled listings
+   is `listed` (§2), so the occurrence exists before the run can start. The
+   linked occurrence starts at the run's current status, because a run
+   cancelled before the link never changes status again. An `empty`
+   listing records a `succeeded` occurrence without a run, after the
+   listing commits as empty (a listing that fails to finish may be retried
+   and find objects); a failed or cancelled one records `failed` or
+   `cancelled`. Scheduled listings
    carry the Job's environment overrides as the run's, as ordinary
    scheduled runs do.
 

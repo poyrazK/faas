@@ -105884,8 +105884,7 @@ components:
           example: web
         scope:
           type: string
-          description: The bucket's scope within that app.
-          default: default
+          description: The bucket's scope within that app. Defaults to the environment's slug, the scope the environment's deployments create their buckets in.
         prefix:
           type: string
           description: Key prefix to list; empty lists the whole bucket.

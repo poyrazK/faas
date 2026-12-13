@@ -409,8 +409,18 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 				"job_gitops_source_binding_missing", "source Job no longer has a reviewed workload binding")
 			return JobWakeResult{}, state.ErrConflict
 		}
+		var prefixRun bool
 		if intentErr == nil {
-			if !environmentGitOpsJobBindingIntentMatches(job, run, accountID, intent, e.environmentGitOpsPrefixRun(ctx, job, run, intent)) ||
+			var prefixErr error
+			if prefixRun, prefixErr = e.environmentGitOpsPrefixRun(ctx, job, run, intent); prefixErr != nil {
+				e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt,
+					effectiveJobRetryMax(job, run), "job_gitops_intent_lookup_failed",
+					"managed job runtime intent could not be verified; retry the run")
+				return JobWakeResult{}, fmt.Errorf("sched: WakeJob prefix run: %w", prefixErr)
+			}
+		}
+		if intentErr == nil {
+			if !environmentGitOpsJobBindingIntentMatches(job, run, accountID, intent, prefixRun) ||
 				e.validateEnvironmentGitOpsSourceJob(ctx, job, run, intent) != nil {
 				e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt,
 					effectiveJobRetryMax(job, run), "job_gitops_binding_contract_mismatch",
