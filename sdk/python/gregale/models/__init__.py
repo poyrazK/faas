@@ -54,6 +54,7 @@ from .after_restore_hook_identity import AfterRestoreHookIdentity
 from .agent_activity_entry import AgentActivityEntry
 from .agent_activity_entry_method import AgentActivityEntryMethod
 from .agent_activity_response import AgentActivityResponse
+from .agent_activity_run import AgentActivityRun
 from .agent_approval_channels_request import AgentApprovalChannelsRequest
 from .agent_approval_channels_response import AgentApprovalChannelsResponse
 from .agent_approval_pending_info import AgentApprovalPendingInfo
@@ -4329,6 +4330,7 @@ __all__ = (
     "AgentActivityEntry",
     "AgentActivityEntryMethod",
     "AgentActivityResponse",
+    "AgentActivityRun",
     "AgentApprovalChannelsRequest",
     "AgentApprovalChannelsResponse",
     "AgentApprovalPendingInfo",

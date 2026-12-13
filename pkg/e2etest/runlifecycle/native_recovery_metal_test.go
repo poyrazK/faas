@@ -305,5 +305,5 @@ func (f *runFixture) crashTemplate(t *testing.T, stage string) {
 	if err != nil {
 		t.Fatalf("post-crash physical leakcheck: %v: %s", err, output)
 	}
-	t.Logf("native recovery witness: phase=%s physical_retired=true catalog_ready=false orphan_collected=true cold_fallback=true", stage)
+	t.Logf("native recovery witness: phase=%s physical_retired=true catalog_ready=false orphan_collected=true cold_fallback=true post_capture_crash_leakcheck=pass", stage)
 }

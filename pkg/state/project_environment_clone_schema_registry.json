@@ -182,6 +182,7 @@
       "org_id",
       "path",
       "reason",
+      "run_token_id",
       "status"
     ],
     "kind": "operational"
@@ -5482,6 +5483,20 @@
     "kind": "operational"
   },
   {
+    "table": "customer_email_bindings",
+    "columns": [
+      "app_id",
+      "created_at",
+      "environment"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "production_only"
+    }
+  },
+  {
     "table": "customer_operation_webhook_bindings",
     "columns": [
       "account_id",
@@ -8809,6 +8824,7 @@
       "created_at",
       "execution_id",
       "finished_at",
+      "memory_mb",
       "output_bytes",
       "peak_memory_mb",
       "recorded_at",
@@ -8860,6 +8876,7 @@
       "max_output_bytes",
       "memory_mb",
       "network_mode",
+      "output_expired_at",
       "output_truncated",
       "peak_memory_mb",
       "pids_max",
@@ -9949,10 +9966,12 @@
       "namespace",
       "payload_fingerprint",
       "payload_pruned_at",
+      "pool",
       "producer_id",
       "sealed_payload",
       "send_at",
-      "sender_address"
+      "sender_address",
+      "sender_app"
     ],
     "kind": "operational"
   },
@@ -9969,6 +9988,39 @@
       "request_hash",
       "resource",
       "result"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_pool_days",
+    "columns": [
+      "day",
+      "pool",
+      "reserved"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_tenant_ramp",
+    "columns": [
+      "day",
+      "day_cap",
+      "namespace"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_tenant_standing",
+    "columns": [
+      "bounces",
+      "complaints",
+      "namespace",
+      "notified_revision",
+      "reason",
+      "revision",
+      "samples",
+      "state",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -15337,6 +15389,7 @@
     "columns": [
       "account_id",
       "agent_key_id",
+      "agent_run",
       "agent_scopes",
       "app_id",
       "audience",
@@ -21832,6 +21885,7 @@
       "kernel_digest",
       "mem_bytes",
       "memory_mb",
+      "node_id",
       "payload_free",
       "profile",
       "published_at",
@@ -23096,6 +23150,7 @@
       "builder_seconds",
       "cold_boot_count",
       "cpu_usec",
+      "execution_id",
       "instance_id",
       "job_execution_class",
       "job_id",

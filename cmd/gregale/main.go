@@ -590,6 +590,8 @@ func run(args []string) (status int) {
 		return cmdPostgres(args[1:])
 	case "redis":
 		return cmdRedis(args[1:])
+	case "email":
+		return cmdEmail(args[1:])
 	case "realtime":
 		return cmdRealtime(args[1:])
 	case dispatchDeploys:

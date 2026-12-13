@@ -22727,6 +22727,10 @@ const (
 	ExecutionTemplateCaptureConcurrency = 1
 	ExecutionTemplateShapesMax          = 32
 	ExecutionTemplateShapesMaxBytes     = 16 << 10
+	// ExecutionTemplateRetiredGrace is how long a superseded template's
+	// objects outlive its retirement (ADR-171 amendment 2): a run resolved just
+	// before retirement may still be restoring from it. Longer than any run.
+	ExecutionTemplateRetiredGrace = time.Hour
 )
 
 const ExecutionTemplateFCVersionMaxBytes = 64
@@ -22960,6 +22964,15 @@ const (
 	PostgresSchemaRunMaxBytes              = 1 << 20
 	PostgresSchemaRunDefaultTimeoutSeconds = 600
 	PostgresSchemaRunMaxTimeoutSeconds     = 1800
+)
+
+// Migration tunnels (ADR-20261201151132 amendment 1, `gregale data-api move`
+// and `data-api import`): a tunnel task runs
+// PostgresMigrationTunnelDefaultTimeoutSeconds unless the caller asks for up
+// to PostgresMigrationTunnelMaxTimeoutSeconds, on every plan.
+const (
+	PostgresMigrationTunnelDefaultTimeoutSeconds = 1800
+	PostgresMigrationTunnelMaxTimeoutSeconds     = 3600
 )
 
 // Database tasks (ADR-20261204214006): SQL on a database no app is bound to

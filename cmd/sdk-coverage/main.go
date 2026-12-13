@@ -726,6 +726,24 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Customer email (ADR-20261209094951): domain-named client methods.
+	"GET /v1/email/domains":                         "ListEmailDomains",
+	"POST /v1/email/domains":                        "CreateEmailDomain",
+	"POST /v1/email/test-domain":                    "CreateEmailTestDomain",
+	"GET /v1/email/domains/{id}":                    "GetEmailDomain",
+	"POST /v1/email/domains/{id}/verify":            "VerifyEmailDomain",
+	"DELETE /v1/email/domains/{id}":                 "DeleteEmailDomain",
+	"POST /v1/email/messages":                       "SendEmail",
+	"POST /v1/email/batch":                          "SendEmailBatch",
+	"GET /v1/email/messages":                        "ListEmailMessages",
+	"GET /v1/email/messages/{id}":                   "GetEmailMessage",
+	"GET /v1/email/messages/{id}/events":            "ListEmailEvents",
+	"GET /v1/email/suppressions":                    "ListEmailSuppressions",
+	"POST /v1/email/suppressions":                   "AddEmailSuppression",
+	"POST /v1/email/suppressions/release":           "ReleaseEmailSuppression",
+	"GET /v1/email/bindings":                        "ListEmailBindings",
+	"PUT /v1/email/bindings/{app}/{environment}":    "BindEmail",
+	"DELETE /v1/email/bindings/{app}/{environment}": "UnbindEmail",
 	// Release workflows use typed methods named for the operation.
 	"GET /v1/apps/{slug}/deployment-check-policy":                                                     "GetDeploymentCheckPolicy",
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/patch-runs/{run_id}":    "GetPromotionRepairPatch",

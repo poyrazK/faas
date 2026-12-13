@@ -157,10 +157,12 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
-	previewReviewLinks   map[string]PreviewReviewLink
-	previewFixTracks     map[previewFixTrackKey]PRPreviewFixTrack
-	previewBrowserGrants map[string]PreviewBrowserGrant
-	previewFeedback      map[string]map[string]memPreviewFeedback
+	// customerEmailBindings are keyless email bindings (created lazily).
+	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
+	previewReviewLinks    map[string]PreviewReviewLink
+	previewFixTracks      map[previewFixTrackKey]PRPreviewFixTrack
+	previewBrowserGrants  map[string]PreviewBrowserGrant
+	previewFeedback       map[string]map[string]memPreviewFeedback
 	// deploymentLayerUploads holds developer layers handed off before their
 	// upload (ADR-20261204195146), keyed by deployment id.
 	deploymentLayerUploads         map[string]DeploymentLayerUpload
@@ -2821,6 +2823,10 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 		row.Scopes = []string{api.ScopeDeployWrite}
 	}
 	row.AgentScopes = slices.Clone(t.AgentScopes)
+	if t.AgentRun != nil {
+		run := *t.AgentRun
+		row.AgentRun = &run
+	}
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row
 	return t.ID, nil

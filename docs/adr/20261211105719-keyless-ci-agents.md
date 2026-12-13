@@ -142,3 +142,30 @@ with the `agent` capability.
   the run's scopes.
 - **Skew:** the previous release writes NULL (all of the key's scopes) and
   never reads the column.
+
+## Amendment 2 (2026-12-12): activity names the run
+
+Every keyless run acts as its connection's key, so the connection's activity
+log cannot tell one run from another: the run's identity is only in the
+exchange's audit event. Owner decisions, all recommended options:
+
+- **What a row shows:** the full run identity, from the verified OIDC claims:
+  repository, workflow (`workflow_ref`), ref, commit SHA, run ID and attempt,
+  and a link to the run (`https://github.com/<repo>/actions/runs/<id>/attempts/<n>`).
+- **Storage:** once, on the run token. The exchange writes the identity to
+  `oidc_exchanged_tokens.agent_run jsonb`; an activity row written for a
+  request made with a run token records `agent_activity.run_token_id`. Reads
+  join the two. One token is one run attempt; re-exchanging for a long run
+  adds a token with the same run ID.
+- **Surface:** each activity entry has a `run` object when a run made it.
+  `?run=<run id>` (and `gregale mcp connection activity --run <run id>`) lists
+  one run's requests, every attempt and token included. The CLI table gains a
+  RUN column (`<run id>/<attempt>`) and prints the link under the row.
+- **Scope:** activity rows only. Sandboxes, deploys and other resources a run
+  creates do not record the run; each write that created one is in the
+  activity log with its run.
+- **Retention:** activity keeps its 7 days (`AgentActivityRetention`). A run
+  token row outlives the activity that points at it; if it is gone, the entry
+  has no `run`.
+- **Skew:** both columns are new and nullable. The previous release writes
+  neither and never reads them; its rows have no `run`.
