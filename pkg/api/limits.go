@@ -819,6 +819,21 @@ const (
 // (Gregale-Agent-Reason, ADR-20261110182236), in characters.
 const MaxAgentReasonChars = 280
 
+// Failure breaker for agent connections (ADR-20261213183141 §4):
+// AgentFailureBreakerThreshold failed writes in a row (status 400–599 but
+// 429) pause a connection's writes for AgentFailureBreakerCooldown. A
+// success resets the count, and so does AgentFailureBreakerWindow without a
+// failure. Its person hears at most once per
+// AgentFailureBreakerNotifyCooldown. AgentLimitsCacheTTL is how long an
+// apid instance trusts what it read of a connection's settings and pause.
+const (
+	AgentFailureBreakerThreshold      = 25
+	AgentFailureBreakerWindow         = 5 * time.Minute
+	AgentFailureBreakerCooldown       = 10 * time.Minute
+	AgentFailureBreakerNotifyCooldown = time.Hour
+	AgentLimitsCacheTTL               = 10 * time.Second
+)
+
 // Agent activity (ADR-20261107220000): an agent key's write requests are
 // kept AgentActivityRetention; a page holds DefaultAgentActivityPage rows
 // unless ?limit asks for up to MaxAgentActivityPage.
@@ -12838,6 +12853,26 @@ var (
 
 	// AgentRunVCPUMax caps a run's vCPUs (ADR-20261027090014 §3).
 	AgentRunVCPUMax = [4]int{0, 1, 2, 2}
+
+	// Runaway guardrails for agent connections (ADR-20261213183141). A
+	// person may set a connection's own value up to the ceiling.
+	//
+	// AgentConnectionSandboxesDefault caps the open sandbox sessions one
+	// connection created (§1); its ceiling is the account's own capacity,
+	// AgentConnectionSandboxesMax. Free has no sandboxes.
+	AgentConnectionSandboxesDefault = [4]int{0, 4, 15, 60}
+	AgentConnectionSandboxesMax     = [4]int{0, 22, 105, 1020}
+
+	// KeylessRunSandboxesDefault caps the open sessions one keyless CI run
+	// created across its attempts and tokens (§2); its ceiling is the
+	// connection's sandbox cap.
+	KeylessRunSandboxesDefault = [4]int{0, 2, 5, 20}
+
+	// AgentConnectionWritesPerMinuteDefault is a connection's write rate
+	// (§3): a token bucket that holds and refills this many writes a minute.
+	// AgentConnectionWritesPerMinuteMax is the ceiling a person may set.
+	AgentConnectionWritesPerMinuteDefault = [4]int{20, 60, 120, 300}
+	AgentConnectionWritesPerMinuteMax     = [4]int{60, 300, 600, 1200}
 
 	// Sandbox sessions (ADR-20261027090013 §7). Free is 0 everywhere (D9):
 	// a plan whose SandboxMaxLifetimeSec is 0 creates no session. A

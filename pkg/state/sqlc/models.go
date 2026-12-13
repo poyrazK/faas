@@ -372,6 +372,29 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+// ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.
+type AgentConnectionLimit struct {
+	KeyID           pgtype.UUID
+	AccountID       pgtype.UUID
+	Sandboxes       pgtype.Int4
+	RunSandboxes    pgtype.Int4
+	WritesPerMinute pgtype.Int4
+	UpdatedAt       pgtype.Timestamptz
+}
+
+// ADR-20261213183141 §4: the failure breaker's pause of one agent connection; apid is the only writer.
+type AgentConnectionPause struct {
+	KeyID       pgtype.UUID
+	AccountID   pgtype.UUID
+	PausedAt    pgtype.Timestamptz
+	PausedUntil pgtype.Timestamptz
+	Failures    int32
+	LastMethod  string
+	LastPath    string
+	LastStatus  int32
+	NotifiedAt  pgtype.Timestamptz
+}
+
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
 type AgentDelivery struct {
 	ID             pgtype.UUID
@@ -456,6 +479,24 @@ type AgentKeyBudget struct {
 	MonthlyCents pgtype.Int8
 	UpdatedAt    pgtype.Timestamptz
 	UpdatedBy    pgtype.UUID
+}
+
+// ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
+type AgentPauseNotification struct {
+	ID          pgtype.UUID
+	KeyID       pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentName   string
+	PausedUntil pgtype.Timestamptz
+	Failures    int32
+	LastMethod  string
+	LastPath    string
+	LastStatus  int32
+	State       string
+	Attempts    int32
+	AvailableAt pgtype.Timestamptz
+	LeaseUntil  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
@@ -19660,6 +19701,8 @@ type SandboxSession struct {
 	NetworkCredentialsUpdate bool
 	// ADR-20261210094342 the lease token that recorded network_live_update and network_credentials_update; they hold only under it.
 	NetworkLiveLease pgtype.Text
+	// ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.
+	CreatedByRunTokenID pgtype.UUID
 }
 
 // ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.

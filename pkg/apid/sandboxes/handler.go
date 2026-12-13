@@ -770,6 +770,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return problem
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
+	case errors.As(err, &limit) && (limit.Limit == agentstore.LimitAgentConnectionSandboxes || limit.Limit == agentstore.LimitKeylessRunSandboxes):
+		return api.ErrAgentSandboxCap(limit.Limit, limit.Max, limit.Observed)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrNotFound):

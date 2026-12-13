@@ -440,6 +440,23 @@ func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 		WithDocs(docsBase + "/plans")
 }
 
+// ErrAgentSandboxCap refuses a session past an agent connection's own cap,
+// or its keyless CI run's (ADR-20261213183141 §1, §2): a 429 that clears as
+// its sessions end.
+func ErrAgentSandboxCap(limit string, max, observed int) *Problem {
+	who := "This agent connection"
+	if limit == "KeylessRunSandboxes" {
+		who = "This keyless CI run"
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentLimit, "Agent sandbox limit reached",
+		fmt.Sprintf("%s may hold %d open sandboxes (%s); this request needs %d. Close one first, or a person raises the cap with gregale mcp connection limits.", who, max, limit, observed)).
+		WithLimit(int64(max), int64(observed)).
+		WithDocs(AgentGuardrailsDocsURL)
+}
+
+// AgentGuardrailsDocsURL explains an agent connection's runaway guardrails.
+const AgentGuardrailsDocsURL = docsBase + "/agent-guardrails"
+
 // ErrAgentCallbackRateLimited refuses a callback beyond the thread's limit.
 func ErrAgentCallbackRateLimited(limit, observed int) *Problem {
 	return NewProblem(http.StatusTooManyRequests, CodeAgentCallbackRateLimited, "Callback rate limit reached",

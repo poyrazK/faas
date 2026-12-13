@@ -54,6 +54,8 @@ type contractTestStore interface {
 	state.AgentApprovalNotificationStore
 	state.AgentApprovalChannelStore
 	state.AgentActivityStore
+	state.AgentGuardrailStore
+	state.AgentPauseNotificationStore
 	state.AgentBudgetStore
 	state.AgentUndoStore
 	state.NotificationChannelStore
