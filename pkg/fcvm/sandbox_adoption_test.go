@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,15 +164,41 @@ func TestPlanSandboxNetworkRevokesUnnamedGrantsOfAnAdoptedSession(t *testing.T) 
 	inst.sandboxGrantNamesUnknown = true
 	inst.resolvedEgress[netip.MustParseAddr("192.0.2.9")] = time.Now().Add(time.Minute)
 	sbnGrant(inst, "github.com", "192.0.2.1")
-	if plan := planSandboxNetwork(inst, nil, nil, nil); len(plan.revoke) != 0 || !inst.sandboxGrantNamesUnknown {
+	if plan := planSandboxNetwork(inst, nil, nil, nil, nil, nil, time.Now()); len(plan.revoke) != 0 || !inst.sandboxGrantNamesUnknown {
 		t.Fatalf("unchanged policy revoked %v", plan.revoke)
 	}
-	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil)
+	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil, nil, nil, time.Now())
 	if want := sbnAddrs("192.0.2.9"); !slices.Equal(plan.revoke, want) || !slices.Equal(plan.cut, want) {
 		t.Fatalf("revoke %v cut %v, want %v", plan.revoke, plan.cut, want)
 	}
 	if inst.sandboxGrantNamesUnknown {
 		t.Fatal("unknown grants still marked after the revoke")
+	}
+	if !plan.flushPairs {
+		t.Fatal("the adopted session's unnamed port pairs were not flushed")
+	}
+}
+
+// The flush keeps the pairs granted since the restart: they have names.
+func TestAdoptedSessionPairFlushKeepsNamedPairs(t *testing.T) {
+	inst := sbnWebInstance()
+	inst.sandboxGrantNamesUnknown = true
+	inst.webAllow = []string{"db.example.com:5432"}
+	db := netip.MustParseAddr("192.0.2.10")
+	recordSandboxGrantNames(inst, "db.example.com", []netip.Addr{db})
+	until := time.Now().Add(time.Minute)
+	inst.sandboxRulePairs = map[databaseEgressKey]time.Time{{db, 5432}: until}
+	plan := planSandboxNetwork(inst, []string{"db.example.com:5432", "example.org"}, nil, nil, nil, nil, time.Now())
+	plan.keepPairs = map[databaseEgressKey]time.Time{{db, 5432}: until}
+	var cmds []string
+	for _, argv := range plan.commands(inst.Net) {
+		cmds = append(cmds, strings.Join(argv, " "))
+	}
+	joined := strings.Join(cmds, "\n")
+	flush := strings.Index(joined, "flush set ip faas egress_rule_pairs")
+	readd := strings.Index(joined, "add element ip faas egress_rule_pairs { 192.0.2.10 . 5432")
+	if !plan.flushPairs || flush < 0 || readd < flush {
+		t.Fatalf("flush %d re-add %d:\n%s", flush, readd, joined)
 	}
 }
 
