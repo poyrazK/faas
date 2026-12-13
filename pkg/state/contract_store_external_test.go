@@ -132,6 +132,7 @@ type contractTestStore interface {
 	state.ObjectBucketReservationResultStore
 	state.ObjectBucketStore
 	state.JobPrefixRunStore
+	state.ScheduleOccurrenceHistoryStore
 	state.ObjectBucketWriteFenceStore
 	state.ObjectReadAdmissionStore
 	state.ObjectCapacityStore

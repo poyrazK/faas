@@ -105957,7 +105957,69 @@ components:
           $ref: '#/components/schemas/SchedulePolicy'
         failure_rules:
           $ref: '#/components/schemas/FailureRules'
+        input_prefix:
+          $ref: '#/components/schemas/EnvironmentJobInputPrefix'
       required: [cron]
+      additionalProperties: false
+    EnvironmentJobInputPrefix:
+      type: object
+      description: A bucket prefix every scheduled run lists (preview). Each selected object becomes a task input, and tasks read the bucket and write the output prefix through a run-scoped credential. Gregale resolves the bucket when the environment's workloads have deployed; the release doesn't activate until it resolves.
+      properties:
+        bucket:
+          type: string
+          description: The bucket's name.
+          example: uploads
+        workload:
+          type: string
+          description: The workload whose app owns the bucket. Empty means the scheduled workload itself.
+          example: web
+        scope:
+          type: string
+          description: The bucket's scope within that app. Defaults to the environment's slug, the scope the environment's deployments create their buckets in.
+        prefix:
+          type: string
+          description: Key prefix to list; empty lists the whole bucket.
+          example: incoming/
+        include:
+          type: array
+          description: Key globs, relative to the prefix, that select objects. `*` and `?` stay within one segment; `**` crosses segments.
+          items:
+            type: string
+        min_size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Smallest object size in bytes, inclusive.
+        max_size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Largest object size in bytes, inclusive.
+        modified_after:
+          type: string
+          format: date-time
+          description: Objects last modified at or before this time are skipped.
+        skip_if_exists:
+          type: string
+          description: Output key template ({key} {dir} {name} {stem} {ext}); an object whose output exists gets no task.
+          example: thumbs/{key}
+        per_task:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 1
+          description: Objects per task.
+        output_prefix:
+          type: string
+          description: The only key prefix the run's credential may write.
+          example: thumbs/
+        presign:
+          type: boolean
+          description: Give each scheduled task's object list presigned GET URLs.
+        incremental:
+          type: boolean
+          description: List only objects modified since the job's last successful prefix run.
+      required: [bucket]
       additionalProperties: false
     EnvironmentServiceBinding:
       type: object
