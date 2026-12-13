@@ -27,6 +27,7 @@ func TestAppendEnvironmentGitOpsJobServiceBindingsUsesFrozenTransport(t *testing
 	}
 }
 
+// adr: 20261211103408 amendment 1 (a prefix run proves a GitOps scheduled job with tasks>=1)
 func TestEnvironmentGitOpsJobBindingIntentRequiresExactRunSnapshot(t *testing.T) {
 	const accountID = "550e8400-e29b-41d4-a716-446655440001"
 	const appID = "550e8400-e29b-41d4-a716-446655440002"
