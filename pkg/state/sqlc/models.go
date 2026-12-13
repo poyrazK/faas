@@ -9888,6 +9888,8 @@ type JobPrefixListing struct {
 	ErrorDetail      pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 type JobRegistryCredential struct {
@@ -19751,6 +19753,11 @@ type SandboxStorageHour struct {
 	CreatedAt             pgtype.Timestamptz
 	BrowserProfileBytes   int64
 	BrowserRecordingBytes int64
+}
+
+type SandboxStorageSweep struct {
+	Hour    pgtype.Timestamptz
+	SweptAt pgtype.Timestamptz
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.

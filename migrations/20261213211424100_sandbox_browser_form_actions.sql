@@ -1,4 +1,4 @@
--- filename: 20261213183216100_sandbox_browser_form_actions.sql
+-- filename: 20261213211424100_sandbox_browser_form_actions.sql
 -- migration-compat: expand
 
 -- +goose Up

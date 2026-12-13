@@ -11333,6 +11333,8 @@
       "region",
       "run_id",
       "run_request",
+      "schedule_revision",
+      "scheduled_for",
       "selected_count",
       "skipped_existing",
       "spec",
@@ -20277,6 +20279,14 @@
       "hour",
       "paused_sessions",
       "volume_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_sweeps",
+    "columns": [
+      "hour",
+      "swept_at"
     ],
     "kind": "operational"
   },
