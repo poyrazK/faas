@@ -52,9 +52,10 @@ const (
 	adoptionKindQualification = "qualification"
 	adoptionKindBuilder       = "builder"
 	// adoptionKindSandbox is a sandbox session VM (ADR-20261122132055
-	// amendment "adoption across a vmmd restart"). This release only reads
-	// it and kills the VM, so the release that writes it can roll back to
-	// this one: the journal reader refuses an unknown kind.
+	// amendment "adoption across a vmmd restart"). A vmmd with
+	// WithSandboxAdoption writes and adopts it; one without kills the VM.
+	// Every release since step 1 reads it, as the journal reader refuses an
+	// unknown kind.
 	adoptionKindSandbox = "sandbox"
 
 	adoptionStateReady    = "ready"
@@ -96,10 +97,10 @@ type resourceAdoption struct {
 	DriveBase string `json:"drive_base,omitempty"`
 	// Bridge is the instance's bridge unit run (instance_bridge.go).
 	Bridge *resourceAdoptionBridge `json:"bridge,omitempty"`
-	// Sandbox is a sandbox session's state, present only on kind sandbox.
-	// It is kept raw: this release never adopts a session, and a raw block
-	// accepts whatever fields the release that does writes into it, where
-	// the strict reader would refuse the record and vmmd would not start.
+	// Sandbox is a sandbox session's state (resourceAdoptionSandbox),
+	// present only on kind sandbox. It stays raw in the journal reader, so a
+	// field a later release adds never stops vmmd from starting; adoption
+	// decodes it strictly and kills a session whose block it cannot read.
 	Sandbox json.RawMessage `json:"sandbox,omitempty"`
 }
 
@@ -620,6 +621,9 @@ func (m *Manager) adoptionBlockFor(inst *Instance, now time.Time) resourceAdopti
 	}
 	block.Lifecycle.Op = inst.adoptionOp.clone()
 	block.Bridge = inst.bridge.clone()
+	if raw, ok := m.sandboxAdoptionBlockLocked(inst); ok {
+		block.Kind, block.Sandbox = adoptionKindSandbox, raw
+	}
 	return block
 }
 

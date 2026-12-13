@@ -63,7 +63,20 @@ type Plan struct {
 	RollbackConfig  File            `json:"rollback_config"`
 	Artifacts       map[string]File `json:"artifacts"`
 	Acceptance      File            `json:"acceptance"`
+	// EvidencePolicy names the acceptance the plan relies on. Empty is the
+	// native policy: bare-metal evidence that is release eligible. ADR-171
+	// amendment 1 adds EvidencePolicyPreviewVirtualized for the code-runs
+	// preview only: reviewed functional evidence from a nested-KVM host. The
+	// result records the exception; beta and GA require the native policy.
+	EvidencePolicy string `json:"evidence_policy,omitempty"`
 }
+
+// EvidencePolicyPreviewVirtualized accepts a reviewed native-recovery summary
+// recorded on a nested-KVM host for the code-runs preview (ADR-171 amendment
+// 1). Only the bare-metal facts are relaxed: the summary must still pass
+// functionally on KVM and cover the source, release pins, every required
+// scenario, the leak exits and the execution ledger.
+const EvidencePolicyPreviewVirtualized = "preview-virtualized"
 
 // Config contains only release-relevant effective vmmd values. cmd/vmmd uses
 // its real LoadConfig, including environment overrides, to construct it.
@@ -180,6 +193,9 @@ func Evaluate(ctx context.Context, action string, in Inputs) Result {
 		r.add("artifact_"+name, err, "artifact bytes match reviewed release pin")
 	}
 	if action == "preflight" {
+		if in.Plan.EvidencePolicy == EvidencePolicyPreviewVirtualized {
+			r.add("evidence_policy", nil, "PREVIEW EXCEPTION (ADR-171 amendment 1): nested-KVM functional evidence accepted; beta or GA requires bare-metal evidence")
+		}
 		r.add("native_acceptance", verifyAcceptance(ctx, in.Plan), "native lifecycle evidence matches source, artifacts and complete Run coverage")
 	} else {
 		_, err := verifyFile(ctx, in.Plan.Acceptance, false)
@@ -216,6 +232,9 @@ func artifactNames() []string {
 func (p Plan) Validate() error {
 	if p.Schema != PlanSchema || !validHex(p.SourceCommit, 40) && !validHex(p.SourceCommit, 64) {
 		return errors.New("invalid plan schema or source commit")
+	}
+	if p.EvidencePolicy != "" && p.EvidencePolicy != EvidencePolicyPreviewVirtualized {
+		return fmt.Errorf("unknown evidence_policy %q; want empty (native) or %q", p.EvidencePolicy, EvidencePolicyPreviewVirtualized)
 	}
 	if len(p.Artifacts) != len(artifactNames()) {
 		return errors.New("exactly kernel, base, guest_executor, firecracker, jailer and jail_helper artifact pins required")
@@ -296,7 +315,11 @@ func verifyAcceptance(ctx context.Context, p Plan) error {
 	if err := DecodeObject(body, &evidence); err != nil {
 		return errors.New("invalid native acceptance summary")
 	}
-	if evidence["schema"] != "gregale.run-native-recovery-summary/v1" || evidence["functional_pass"] != true || evidence["bare_metal_host"] != true || evidence["p0_3_complete"] != true || evidence["runtime_release_eligibility"] != true || evidence["source_recovery_profile"] != "native_process_recovery_owner_v3" {
+	preview := p.EvidencePolicy == EvidencePolicyPreviewVirtualized
+	if evidence["schema"] != "gregale.run-native-recovery-summary/v1" || evidence["functional_pass"] != true || evidence["source_recovery_profile"] != "native_process_recovery_owner_v3" {
+		return errors.New("requires reviewed native Run release evidence")
+	}
+	if !preview && (evidence["bare_metal_host"] != true || evidence["p0_3_complete"] != true || evidence["runtime_release_eligibility"] != true) {
 		return errors.New("requires reviewed native Run release evidence; functional-only or virtualized evidence cannot enable production")
 	}
 	source, _ := evidence["source"].(map[string]any)
@@ -304,7 +327,8 @@ func verifyAcceptance(ctx context.Context, p Plan) error {
 		return errors.New("native acceptance source differs from release plan")
 	}
 	host, _ := evidence["host"].(map[string]any)
-	if host["architecture"] != "x86_64" || host["virtualization"] != "none" || host["kvm"] != true {
+	virtualization, _ := host["virtualization"].(string)
+	if host["architecture"] != "x86_64" || host["kvm"] != true || virtualization == "" || (!preview && virtualization != "none") {
 		return errors.New("native acceptance host is unsupported")
 	}
 	pins, _ := evidence["release_artifact_sha256"].(map[string]any)

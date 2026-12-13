@@ -29,6 +29,7 @@ request. A `?` means that part could not be read; `--json` names which.
 gregale mcp connection list                 # find the agent's id
 gregale mcp connection activity <id>
 gregale mcp connection activity <id> --org acme   # an agent acting in an organization
+gregale mcp connection activity <id> --run 12345678901   # one keyless CI run
 ```
 
 Pages hold 50 rows; pass the printed `--cursor` value for older ones.
@@ -41,6 +42,9 @@ Gregale keeps each agent's write requests (`POST`, `PUT`, `PATCH` and
 - when it happened, the method and path, and the response status;
 - the approval request it went through on, if any;
 - the reason the agent gave for it (`Gregale-Agent-Reason`), if any.
+- for a request a [keyless CI run](mcp.md) made, the run: repository,
+  workflow, branch, commit, GitHub Actions run ID and attempt, and a link to
+  the run. The CLI shows it as `<run id>/<attempt>` in the RUN column.
 
 Reads are not listed, except debugger attaches (`GET /v1/apps/{slug}/debug`,
 status `101`). Requests still waiting for approval are not listed either.

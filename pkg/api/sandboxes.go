@@ -267,6 +267,14 @@ const (
 	// not start its daemon (ADR-20261207161113 §1), for example an image
 	// without a Docker Engine; the session ends with the guest's reason.
 	CodeSandboxDockerUnavailable = "sandbox_docker_unavailable"
+	// CodeSandboxNetworkUpdateUnsupported: a running session's node
+	// predates live network updates (ADR-20261210094342 §2); nothing
+	// changed.
+	CodeSandboxNetworkUpdateUnsupported = "sandbox_network_update_unsupported"
+	// CodeSandboxNetworkUpdatePending: the change is recorded but the VM
+	// did not apply it within SandboxNetworkUpdateWaitSec; it still applies,
+	// or the session closes (ADR-20261210094342 §2).
+	CodeSandboxNetworkUpdatePending = "sandbox_network_update_pending"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -565,11 +573,13 @@ const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
 // ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
-// ADR-20261208072512 §2), as gregale-browser act takes them.
+// ADR-20261208072512 §2, ADR-20261210083758 §1), as gregale-browser act
+// takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
-	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF}
+	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF,
+	SandboxBrowserActionExtract}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -579,9 +589,42 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // desktop_steps runs several of the step kinds in order (amendment 23).
 // desktop_find_text reads where text is on the screen (amendment 25).
 // desktop_choose_file chooses a file in the open file dialog (amendment 26).
+// desktop_request_help asks a person for help and desktop_type_secret types
+// one of the session's typed credentials (amendment 27).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
-	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile}
+	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile,
+	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret}
+
+// SandboxDesktopActionRequestHelp is the desktop kind that asks a person
+// for help in the live view (ADR-20261124075005 amendment 27 §1). Its text
+// is one of SandboxDesktopHelpReasons.
+const SandboxDesktopActionRequestHelp = "desktop_request_help"
+
+// SandboxDesktopActionTypeSecret is the desktop kind that types one of the
+// session's typed credentials into the focused field (amendment 27 §2). Its
+// text is the credential's name; the value never enters the action.
+const SandboxDesktopActionTypeSecret = "desktop_type_secret"
+
+// SandboxDesktopHelpReasons are why an agent asks a person for help
+// (amendment 27 §1). A reason is one of these words, never the model's own
+// text: it reaches a person's email and channels.
+var SandboxDesktopHelpReasons = []string{"sign_in", "verification_code", "captcha", "confirmation", "other"}
+
+// SandboxDesktopHelpReasonText is how a notification names a help reason.
+func SandboxDesktopHelpReasonText(reason string) string {
+	switch reason {
+	case "sign_in":
+		return "a sign-in"
+	case "verification_code":
+		return "a verification code"
+	case "captcha":
+		return "a CAPTCHA"
+	case "confirmation":
+		return "a confirmation only a person should give"
+	}
+	return "something it cannot do itself"
+}
 
 // SandboxDesktopActionChooseFile is the desktop kind that chooses a file in
 // the open file dialog (ADR-20261124075005 amendment 26): the guest types
@@ -734,7 +777,12 @@ type SandboxEgress struct {
 	SandboxID string `json:"sandbox_id"`
 	Mode      string `json:"mode"`
 	SandboxEgressPolicy
-	Domains []SandboxEgressDomain `json:"domains"`
+	// Revision is the session's network policy revision, which each PATCH
+	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
+	// runs (ADR-20261210094342 §6).
+	Revision        int64                 `json:"revision"`
+	AppliedRevision int64                 `json:"applied_revision"`
+	Domains         []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -763,8 +811,9 @@ func SandboxEgressRuleMatches(rule, name string) bool {
 }
 
 // SandboxEgressAllows reports whether a policy of allow and deny rules
-// grants name (ADR-20261117091026 §1). Deny wins; an empty allow allows
-// every name the platform does.
+// grants name on the web ports (ADR-20261117091026 §1). Deny wins; an empty
+// allow allows every name the platform does. Rules with a port or a range
+// never match here; see SandboxEgressNamePorts.
 func SandboxEgressAllows(allow, deny []string, name string) bool {
 	for _, rule := range deny {
 		if SandboxEgressRuleMatches(rule, name) {
@@ -783,10 +832,19 @@ func SandboxEgressAllows(allow, deny []string, name string) bool {
 }
 
 // SandboxEgressRuleCovered reports whether rule falls under one of allow:
-// every name rule matches, some allow rule matches too.
+// every name rule matches, some allow rule matches too, on the same port;
+// a range lies inside an allow range with the same port
+// (ADR-20261211105334 §2).
 func SandboxEgressRuleCovered(rule string, allow []string) bool {
-	for _, a := range allow {
-		if SandboxEgressRuleMatches(a, rule) {
+	r, err := ParseSandboxEgressRule(rule)
+	for _, s := range allow {
+		if err != nil {
+			if SandboxEgressRuleMatches(s, rule) {
+				return true
+			}
+			continue
+		}
+		if a, aerr := ParseSandboxEgressRule(s); aerr == nil && sandboxEgressRuleCoveredBy(r, a) {
 			return true
 		}
 	}
@@ -1285,6 +1343,15 @@ type SandboxActionRequest struct {
 	StorageState *SandboxBrowserStorageState `json:"storage_state,omitempty"`
 	// PDF is a pdf action's file and print options (ADR-20261208072512 §2).
 	PDF *SandboxBrowserPDF `json:"pdf,omitempty"`
+	// Reason is a desktop_request_help action's reason, one of
+	// SandboxDesktopHelpReasons, and Name a desktop_type_secret action's
+	// typed credential (ADR-20261124075005 amendment 27). They are the only
+	// actions the API takes on a desktop session.
+	Reason string `json:"reason,omitempty"`
+	Name   string `json:"name,omitempty"`
+	// Extract is an extract action's integration, model, schema,
+	// instruction and selector (ADR-20261210083758 §1).
+	Extract *SandboxBrowserExtract `json:"extract,omitempty"`
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds

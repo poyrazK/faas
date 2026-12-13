@@ -148,6 +148,9 @@ const (
 	deploymentStatusFailed     = "failed"
 	deploymentStatusCancelled  = "cancelled"
 	deploymentStatusSuperseded = "superseded"
+	// deploymentStatusBuilt ends a build-only deployment: a Compose base image
+	// other services build from, which nothing runs (ADR-20261209221722).
+	deploymentStatusBuilt = "built"
 
 	// streamEventError is the SSE event name emitted by the build
 	// log stream when the upstream closes (5xx mid-stream, network
@@ -9241,6 +9244,9 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	case deploymentStatusSuperseded:
 		PrintWarn(osStderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
 		return 2
+	case deploymentStatusBuilt:
+		PrintOK(osStderr, "deployment %s built its image for the services that build from it; nothing runs it", d.ID)
+		return 0
 	}
 	// The SSE terminal frame can carry only the lifecycle status; a failed
 	// build then printed "Deploy failed: build exited 1" without the

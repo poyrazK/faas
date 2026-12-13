@@ -133,6 +133,7 @@ type workloadSeed struct {
 	extraHosts          []api.HostEntry
 	ulimits             []api.Ulimit
 	resources           *api.ComposeResources
+	scaledToZero        bool // Compose deploy.replicas or scale is 0
 	imageSet            bool // explicit image strategy, including a Compose source build
 	command             []string
 	commandShell        bool

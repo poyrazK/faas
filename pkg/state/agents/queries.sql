@@ -698,10 +698,12 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_session
  ORDER BY sb.created_at, sb.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF sb SKIP LOCKED;
 
 -- name: StartSandboxSession :execrows
--- A queued session starts; a paused one asked to resume resumes.
+-- A queued session starts; a paused one asked to resume resumes. The new VM
+-- has not said whether its node applies live network updates or brokers
+-- credentials, so a change waits for its boot (ADR-20261210094342 §2).
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
-  placed_node_id=NULL, placed_instance_id=NULL,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
   lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
   lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid
@@ -752,7 +754,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.locale, '')::text AS locale, coalesce(sb.timezone, '')::text AS timezone, sb.geo_latitude, sb.geo_longitude, sb.geo_accuracy_m,
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
-  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker
+  coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
+  sb.network_revision, sb.network_applied_revision
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -797,7 +800,8 @@ UPDATE sandbox_sessions SET lease_expires_at=now()+make_interval(secs=>sqlc.arg(
   EXISTS (SELECT 1 FROM sandbox_named_volumes v WHERE v.writer_session_id=sandbox_sessions.id
            AND v.version_requested_at IS NOT NULL AND v.deleted_at IS NULL)::boolean AS volume_version_requested,
   coalesce(close_reason_code, '')::text AS close_reason_code, coalesce(close_reason_message, '')::text AS close_reason_message,
-  now()::timestamptz AS renewed_at;
+  now()::timestamptz AS renewed_at,
+  network_revision;
 
 -- name: MarkSandboxSessionResumed :execrows
 -- A resumed session is ready again (ADR-20261122132055 §2): its capture is
@@ -1008,20 +1012,24 @@ UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_
 -- A live session whose replica stopped renewing has lost its VM with the
 -- replica's stream; it is never booted again. A running persistent
 -- session's VM waits on its node for a reattach until grace_seconds past
--- its lease (ADR-20261122132055 §7).
+-- its lease (ADR-20261122132055 §7), and so does an ephemeral one without a
+-- task when ephemeral_detach is on (amendment "adoption across a vmmd
+-- restart", step 3).
 UPDATE sandbox_sessions SET state='failed', outcome_code='lease_lost',
   outcome_message='agentd lost the session; its VM ended with it', lease_token=NULL, lease_expires_at=NULL, closed_at=now(), updated_at=now()
  WHERE state IN ('ready','frozen','pausing') AND lease_expires_at < now()
-   AND NOT (kind='persistent' AND state IN ('ready','frozen') AND node_id IS NOT NULL
+   AND NOT ((kind='persistent' OR sqlc.arg(ephemeral_detach)::boolean AND coalesce(task_kind, '')='')
+     AND state IN ('ready','frozen') AND node_id IS NOT NULL
      AND lease_expires_at > now()-make_interval(secs=>sqlc.arg(grace_seconds)::double precision));
 
 -- name: ClaimDetachedSandboxSession :one
 -- A running persistent session whose replica stopped renewing, within the
--- reattach grace: a replica takes it over and reattaches to its VM.
+-- reattach grace: a replica takes it over and reattaches to its VM. With
+-- ephemeral_detach, an ephemeral one without a task too.
 UPDATE sandbox_sessions SET lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
   lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
  WHERE id=(SELECT d.id FROM sandbox_sessions d
-   WHERE d.kind='persistent' AND d.state IN ('ready','frozen') AND d.node_id IS NOT NULL AND d.instance_id IS NOT NULL
+   WHERE (d.kind='persistent' OR sqlc.arg(ephemeral_detach)::boolean AND coalesce(d.task_kind, '')='') AND d.state IN ('ready','frozen') AND d.node_id IS NOT NULL AND d.instance_id IS NOT NULL
      AND d.lease_expires_at < now() AND d.lease_expires_at > now()-make_interval(secs=>sqlc.arg(grace_seconds)::double precision)
    ORDER BY d.lease_expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING id::text AS id, state, coalesce(node_id, '')::text AS node_id, coalesce(instance_id, '')::text AS instance_id;
@@ -1861,7 +1869,8 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
 
 -- name: EndOpenSandboxActions :one
 -- Ends a session's actions that will not run to their end: on a fresh
--- claim (a running action's VM is gone) and as the session ends. It counts
+-- claim (a running action's VM is gone) and as the session ends, with any
+-- extraction waiting on them. It counts
 -- the ended actions apid delivers into a thread (ADR-20261124075005
 -- amendment 20): an HTTP API action is settled as it ends.
 WITH ended AS (
@@ -1870,8 +1879,10 @@ WITH ended AS (
    FROM sandbox_sessions sb
    WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.state = ANY(sqlc.arg(states)::text[]) AND sb.id=a.session_id
    AND sb.lease_token=sqlc.arg(lease_token)::text
-   RETURNING a.endpoint_id
-)
+   RETURNING a.id, a.endpoint_id
+),
+-- An ended extract's page text goes with it (ADR-20261210083758 §3).
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
 SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended;
 
 -- name: SandboxActionThread :one
@@ -1884,6 +1895,8 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY(sqlc.arg(capture_kinds)::text[]))::integer AS capture_reads,
   -- ADR-20261208072512 §3: pdf actions have their own cap.
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
+  -- ADR-20261210083758 §5: so do extract actions.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'extract')::integer AS extracts,
   sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
@@ -1929,7 +1942,7 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- against max_actions alone; any other action counts the others, against
 -- the session's own max_actions too (ADR-20261206083500 amendment 1). A
 -- pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
--- §3). The count is checked in the same statement that takes the seq: two actions
+-- §3), an extract fewer than max_extracts (ADR-20261210083758 §5). The count is checked in the same statement that takes the seq: two actions
 -- racing for the last one read the same max(seq), so one of them fails on
 -- (session_id, seq) and retries against the new count. A session that
 -- ended or is full inserts nothing (no row, like a repeat).
@@ -1940,7 +1953,8 @@ SELECT sb.id, sb.account_id, n.next_seq,
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
    count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[])) AS actions,
-   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
+   count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -1948,6 +1962,7 @@ SELECT sb.id, sb.account_id, n.next_seq,
    THEN n.capture_reads < sqlc.arg(max_actions)::integer
    ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
  AND (sqlc.arg(kind)::text <> 'pdf' OR n.pdfs < sqlc.arg(max_pdfs)::integer)
+ AND (sqlc.arg(kind)::text <> 'extract' OR n.extracts < sqlc.arg(max_extracts)::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
 
@@ -2309,6 +2324,18 @@ SELECT sb.account_id, sb.id, sqlc.arg(provider)::text, sqlc.arg(page_origin)::te
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
                     WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
 
+-- name: RecordSandboxDesktopHelp :execrows
+-- agentd asks a person to help a desktop session's agent (ADR-20261124075005
+-- amendment 27 §1), under the session's lease and at most once per interval
+-- per session.
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
+SELECT sb.account_id, sb.id, 'desktop', sqlc.arg(page_origin)::text, 'desktop_help', sqlc.arg(reason)::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+
 -- name: ClaimSandboxBrowserChallenges :many
 -- meterd leases due challenge notifications.
 UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs => sqlc.arg(lease_sec)::integer)
@@ -2316,7 +2343,7 @@ UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs =
                  WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
                  ORDER BY d.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
 RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
-  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered;
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered, c.kind, COALESCE(c.reason, '')::text AS reason;
 
 -- name: MarkSandboxBrowserChallengeChannelsNotified :exec
 -- meterd sent the challenge to its channels; a retried email does not again.
@@ -2599,6 +2626,124 @@ SELECT EXISTS (
     SELECT 1 FROM runtime_config_entries
     WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
 ) AS enabled;
+
+-- ADR-20261210083758 §3: an extract action's model call. agentd inserts
+-- the row when the guest has read the page, outboundd's worker claims it and
+-- writes the answer, and agentd ends the action and deletes the row.
+
+-- name: InsertSandboxExtraction :execrows
+-- agentd hands a running extract action's page to outboundd, under its
+-- session's lease. A repeat (agentd retrying) inserts nothing.
+INSERT INTO sandbox_extractions (action_id, session_id, account_id, integration_id, model, schema, instruction,
+  page_url, page_title, page_text, page_truncated)
+SELECT a.id, a.session_id, a.account_id, sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.arg(schema)::jsonb,
+  sqlc.arg(instruction)::text, sqlc.arg(page_url)::text, sqlc.arg(page_title)::text, sqlc.arg(page_text)::text,
+  sqlc.arg(page_truncated)::boolean
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.id = sqlc.arg(action_id)::text::uuid AND a.state = 'running' AND a.kind = 'extract'
+ AND sb.lease_token = sqlc.arg(lease_token)::text
+ON CONFLICT (action_id) DO NOTHING;
+
+-- name: NotifySandboxExtractionCreated :exec
+SELECT pg_notify('sandbox_extraction_created', sqlc.arg(action_id)::text);
+
+-- name: ClaimSandboxExtraction :one
+-- outboundd's worker claims the oldest pending extraction.
+UPDATE sandbox_extractions e SET state = 'running', claimed_at = now()
+ WHERE e.action_id = (SELECT p.action_id FROM sandbox_extractions p WHERE p.state = 'pending'
+   ORDER BY p.created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING e.action_id::text AS action_id, e.session_id::text AS session_id, e.account_id::text AS account_id,
+  e.integration_id::text AS integration_id, e.model, e.schema, e.instruction, e.page_url, e.page_title, e.page_text,
+  e.page_truncated, e.created_at;
+
+-- name: CompleteSandboxExtraction :one
+-- outboundd's worker writes a claimed extraction's data or error and usage.
+UPDATE sandbox_extractions SET state = 'done', finished_at = now(), data = sqlc.narg(data)::jsonb,
+  error_code = sqlc.narg(error_code)::text, error_detail = sqlc.narg(error_detail)::text,
+  ai_request_id = sqlc.narg(ai_request_id)::text, input_tokens = sqlc.arg(input_tokens)::bigint,
+  output_tokens = sqlc.arg(output_tokens)::bigint, calls = sqlc.arg(calls)::integer
+ WHERE action_id = sqlc.arg(action_id)::text::uuid AND state = 'running'
+RETURNING session_id::text AS session_id;
+
+-- name: NotifySandboxExtractionDone :exec
+SELECT pg_notify('sandbox_extraction_done', sqlc.arg(session_id)::text);
+
+-- name: SandboxExtractionsToEnd :many
+-- agentd's extractions to end for its sessions: done ones, and ones older
+-- than the timeout, which end as timed out (§3).
+SELECT e.action_id::text AS action_id, e.session_id::text AS session_id, e.state, e.data, coalesce(e.error_code, '')::text AS error_code,
+  coalesce(e.error_detail, '')::text AS error_detail, coalesce(e.ai_request_id, '')::text AS ai_request_id,
+  e.integration_id::text AS integration_id, e.model, e.page_url, e.page_title, e.page_truncated,
+  e.input_tokens, e.output_tokens, e.calls
+ FROM sandbox_extractions e
+ WHERE e.session_id = ANY(sqlc.arg(session_ids)::text[]::uuid[])
+ AND (e.state = 'done' OR e.created_at < now() - make_interval(secs => sqlc.arg(timeout_sec)::integer))
+ ORDER BY e.created_at;
+
+-- name: DeleteSandboxExtraction :exec
+DELETE FROM sandbox_extractions WHERE action_id = sqlc.arg(action_id)::text::uuid;
+
+-- name: SandboxExtractionExists :one
+SELECT EXISTS (SELECT 1 FROM sandbox_extractions WHERE action_id = sqlc.arg(action_id)::text::uuid)::boolean;
+
+-- name: SweepOrphanSandboxExtractions :execrows
+-- Deletes extractions whose action ended without agentd deleting them (its
+-- session ended another way), and any older than an hour: page text never
+-- outlives its action (ADR-20261210083758 §3).
+DELETE FROM sandbox_extractions e USING sandbox_actions a
+ WHERE a.id = e.action_id AND (a.state = 'done' OR e.created_at < now() - interval '1 hour');
+
+-- name: UpdateSandboxSessionNetwork :one
+-- ADR-20261210094342 §1–§3: apid replaces a live session's domain policy
+-- and, when replace_credentials, its brokered credentials, and bumps
+-- network_revision for agentd. A session whose VM is booting or running on
+-- a node that does not apply live updates is left alone (no row), and so is
+-- one whose revision moved since apid read it: the change was built from an
+-- older policy and would undo the newer one. A change that gives a booting or
+-- running VM credentials also needs a VM that can take a broker. The VM's
+-- flags hold only under the lease that recorded them (network_live_lease).
+-- A pausing VM may still run on if its pause is refused, so it counts as
+-- running.
+UPDATE sandbox_sessions SET egress_allow=sqlc.narg(egress_allow)::text[], egress_deny=sqlc.narg(egress_deny)::text[],
+  credentials_sealed=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_sealed)::bytea ELSE credentials_sealed END,
+  credentials_set=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials_set)::text::uuid ELSE credentials_set END,
+  credentials=CASE WHEN sqlc.arg(replace_credentials)::boolean THEN sqlc.narg(credentials)::jsonb ELSE credentials END,
+  network_revision=network_revision+1, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ AND state IN ('queued','starting','ready','frozen','pausing','paused','resuming')
+ AND (state NOT IN ('starting','resuming','ready','frozen','pausing') OR (network_live_update AND network_live_lease = lease_token))
+ AND network_revision=sqlc.arg(expected_revision)::bigint
+ AND (NOT sqlc.arg(adds_credentials)::boolean OR state NOT IN ('starting','resuming','ready','frozen','pausing')
+   OR (network_credentials_update AND network_live_lease = lease_token))
+RETURNING network_revision, state;
+
+-- name: GetSandboxSessionNetworkState :one
+-- ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
+-- hold only under the lease that recorded them.
+SELECT state, network_revision, network_applied_revision,
+  coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
+ FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: GetSandboxSessionNetworkPolicy :one
+-- ADR-20261210094342 §3: the policy agentd sends a running session's VM.
+SELECT network_revision, coalesce(egress_allow, '{}')::text[] AS egress_allow, coalesce(egress_deny, '{}')::text[] AS egress_deny,
+  coalesce(credentials_sealed, ''::bytea)::bytea AS credentials_sealed, coalesce(credentials_set::text, '')::text AS credentials_set
+ FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
+
+-- name: MarkSandboxSessionNetworkApplied :execrows
+-- ADR-20261210094342 §3: the revision the session's VM runs; it only rises.
+UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_revision, least(sqlc.arg(revision)::bigint, network_revision)),
+  updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
+
+-- name: SetSandboxSessionNetworkLive :execrows
+-- ADR-20261210094342 §3: whether the VM's node applies live network updates.
+-- network_credentials_update: whether it can also take brokered credentials.
+UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean,
+  network_credentials_update=sqlc.arg(credentials)::boolean, network_live_lease=lease_token, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
 -- name: GetSandboxCheckpointSource :one
 -- ADR-20261209094558 §1.1: the session a checkpoint names, locked so the

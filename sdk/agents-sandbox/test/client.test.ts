@@ -856,3 +856,22 @@ test('browser pdf and full-page screenshots', async () => {
   await session.browserAction({ kind: 'snapshot', screenshot: true, fullPage: true });
   assert.deepEqual(fake.actions[2], { kind: 'snapshot', screenshot: true, full_page: true });
 });
+
+test('browser extract', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { browser: true } });
+  const integrationId = '4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11';
+  fake.actionResults.set(1, { kind: 'extract', exit_code: 0, result: { data: { price: 5 }, url: 'https://e.test/', page_truncated: true,
+    integration_id: integrationId, model: 'gpt-4o-mini', ai_request_id: 'air_1', usage: { input_tokens: 9, output_tokens: 2, calls: 1 } } });
+  const schema = { type: 'object', properties: { price: { type: 'number' } } };
+  const out = await session.extract<{ price: number }>({ integrationId, model: 'gpt-4o-mini', schema, selector: 'main' });
+  assert.deepEqual(fake.actions[0], { kind: 'extract', extract: { integration_id: integrationId, model: 'gpt-4o-mini', schema, selector: 'main' } });
+  assert.equal(out.data.price, 5);
+  assert.equal(out.pageTruncated, true);
+  assert.deepEqual(out.usage, { inputTokens: 9, outputTokens: 2, calls: 1 });
+
+  // A failed extraction throws its own words.
+  fake.actionResults.set(2, { kind: 'extract', exit_code: 1,
+    output: '{"code":"sandbox_extract_invalid_output","detail":"the model\'s answer does not match the schema"}' });
+  await assert.rejects(session.extract({ integrationId, model: 'm', schema }), /does not match the schema/);
+});

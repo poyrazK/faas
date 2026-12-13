@@ -489,6 +489,34 @@ class Sandbox:
         """
         return list(self._conn.json("PUT", "/env", json_body={"env": envs}, timeout=request_timeout)["names"])
 
+    def update_network(
+        self,
+        allow: Optional[List[str]] = None,
+        deny: Optional[List[str]] = None,
+        credentials: Optional[List[Dict[str, Any]]] = None,
+        request_timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Gregale only: changes the session's domain rules or brokered
+        credentials while it lives (ADR-20261210094342).
+
+        allow and deny replace the session's rules whole when either is
+        given; credentials replace its credentials whole, and [] removes
+        them. What is not given is kept. A running session applies the
+        change before this returns, cutting connections to addresses it no
+        longer allows; a paused one takes it when it resumes. Returns the
+        change: revision, applied ("live" or "next_start"), network and
+        credentials.
+        """
+        body: Dict[str, Any] = {}
+        if allow is not None or deny is not None:
+            body["network"] = {"allow": list(allow or []), "deny": list(deny or [])}
+        if credentials is not None:
+            body["credentials"] = list(credentials)
+        if not body:
+            raise InvalidArgumentException("give allow, deny or credentials")
+        # The control plane waits up to 20 s for the session to apply it.
+        return self._conn.control("PATCH", "/network", json_body=body, timeout=request_timeout or 30.0)
+
     def is_running(self) -> bool:
         try:
             return _is_live(self._conn.read())
@@ -829,6 +857,38 @@ class Sandbox:
             too_large = (res.get("result") or {}).get("screenshot_too_large")
             raise SandboxException("the page's image is over 1 MiB; take the viewport instead" if too_large else "the screenshot was not kept")
         return self._conn.control_bytes("GET", f"/actions/{res['seq']}/screenshot")
+
+    # Structured extraction (ADR-20261210083758).
+
+    def browser_extract(
+        self,
+        schema: Dict[str, Any],
+        *,
+        integration_id: str,
+        model: str,
+        instruction: Optional[str] = None,
+        selector: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Has a model read the browser's page, or the elements a CSS
+        selector matches, and answer JSON matching schema (its top level an
+        object), through one of the account's AI gateway integrations; its
+        provider bills that integration's account. Returns {data, url,
+        title, page_truncated, integration_id, model, ai_request_id, usage}.
+        data is page content a model read: it can be wrong. A failed
+        extraction raises with its code, such as
+        sandbox_extract_invalid_output. Needs browser=True."""
+        extract = {"integration_id": integration_id, "model": model, "schema": schema, "instruction": instruction, "selector": selector}
+        try:
+            res = self._browser_action({"kind": "extract", "extract": {k: v for k, v in extract.items() if v is not None}})
+        except SandboxException as err:
+            try:
+                failed = json.loads(str(err))
+            except ValueError:
+                raise
+            if not isinstance(failed, dict) or not failed.get("code"):
+                raise
+            raise SandboxException(f"{failed.get('detail') or 'browser extract failed'} ({failed['code']})") from None
+        return dict(res.get("result") or {})
 
     def _browser_capture(self, body: Dict[str, Any]) -> Dict[str, Any]:
         return dict(self._browser_action(body).get("result") or {})

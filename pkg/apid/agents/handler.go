@@ -98,6 +98,10 @@ type Handler struct {
 	// without both the tool answers that browser sessions are off.
 	BrowserOpen     BrowserOpener
 	BrowserSessions BrowserSessionStore
+	// BrowserExtract offers gregale_browser's extract action
+	// (ADR-20261210083758), FAAS_SANDBOX_BROWSER_EXTRACT. Unset, the tool
+	// neither lists nor takes it.
+	BrowserExtract bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration
@@ -119,6 +123,12 @@ type Handler struct {
 	// once schedd, agentd and vmmd run it and the desktop image has
 	// gregale-desktop choose-file. Unset, the tool neither lists nor takes it.
 	DesktopChooseFile bool
+	// DesktopHelp and DesktopTypeSecret offer gregale_desktop's request_help
+	// and type_secret actions, and typed credentials in open
+	// (ADR-20261124075005 amendment 27), FAAS_AGENT_DESKTOP_HELP and
+	// FAAS_AGENT_DESKTOP_TYPE_SECRET. Unset, the tool neither lists nor
+	// takes them.
+	DesktopHelp, DesktopTypeSecret bool
 	// ExecOpen admits gregale_sandbox's sessions (sandbox_tool.go), whose
 	// actions BrowserSessions records too; nil leaves the tool unlisted
 	// (ADR-20261207200000).

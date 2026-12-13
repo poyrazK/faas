@@ -9329,6 +9329,7 @@ func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan strin
 				PlatformTenantID:                     platformTenantID,
 				PlatformTenantSurfaceID:              platformTenantSurfaceID,
 				PlatformTenantJWTAuthorizationRuleID: platformTenantJWTAuthorizationRuleID,
+				SubjectHash:                          attr.SubjectHash,
 				NodeID:                               target.NodeID,
 				Region:                               target.Region,
 				CommitSHA:                            target.CommitSHA,

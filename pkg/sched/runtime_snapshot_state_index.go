@@ -46,6 +46,7 @@ func (i *StateRuntimeSnapshotIndex) LookupRuntimeSnapshot(ctx context.Context, c
 		MemoryMB:            record.MemoryMB,
 		EphemeralDiskMB:     record.EphemeralDiskMB,
 		FormatVersion:       record.FormatVersion,
+		NodeID:              record.NodeID,
 	}
 	if identity.Profile.Normalized() == api.ExecutionProfileStandard {
 		identity.Profile = ""

@@ -73,3 +73,68 @@ func ValidAppTaskSQLCommand(command []string, shell, interactive, tty bool) bool
 	_, ok := ParseAppTaskSQLCommand(command)
 	return ok
 }
+
+// AppTaskPgTunnelCommand is the reserved argv[0] of a migration tunnel
+// (ADR-20261201151132 amendment 1): a schema task that relays PostgreSQL
+// connections to the database with the migration credential in ENV_KEY,
+// which never leaves the task VM. argv is
+//
+//	__gregale_pg_tunnel_v1__ ENV_KEY
+//
+// guest-init serves the session as apptaskmux streams. For each stream it
+// reads the client's startup packet, connects and authenticates to the
+// database itself with the credential, and answers the client as if it had
+// authenticated, so the client's own user, database and password are never
+// used. It runs only as an interactive task without a tty or shell, and only
+// as kind schema: the task receives that one credential and nothing else.
+const AppTaskPgTunnelCommand = "__gregale_pg_tunnel_v1__"
+
+// PostgresMigrationTunnelAuditAction is the audit action apid records for
+// an admitted migration tunnel.
+const PostgresMigrationTunnelAuditAction = "postgres.migration_tunnel"
+
+// IsAppTaskPgTunnelCommand reports whether command names the tunnel
+// built-in, valid or not.
+func IsAppTaskPgTunnelCommand(command []string) bool {
+	return len(command) > 0 && command[0] == AppTaskPgTunnelCommand
+}
+
+// AppTaskPgTunnelCommandFor is the task argv of a tunnel that uses the
+// credential in envKey.
+func AppTaskPgTunnelCommandFor(envKey string) []string {
+	return []string{AppTaskPgTunnelCommand, envKey}
+}
+
+// ParseAppTaskPgTunnelCommand returns the environment key of a well-formed
+// tunnel argv.
+func ParseAppTaskPgTunnelCommand(command []string) (string, bool) {
+	if len(command) != 2 || command[0] != AppTaskPgTunnelCommand || ValidateEnvKey(command[1]) != nil {
+		return "", false
+	}
+	return command[1], true
+}
+
+// IsAppTaskSchemaCommand reports whether command names a built-in that runs
+// only as a schema task: the SQL built-in or the tunnel.
+func IsAppTaskSchemaCommand(command []string) bool {
+	return IsAppTaskSQLCommand(command) || IsAppTaskPgTunnelCommand(command)
+}
+
+// ValidAppTaskSchemaCommand checks a schema built-in's shape: interactive,
+// no tty, no shell, and a well-formed argv.
+func ValidAppTaskSchemaCommand(command []string, shell, interactive, tty bool) bool {
+	if shell || !interactive || tty {
+		return false
+	}
+	_, ok := AppTaskSchemaCommandEnvKey(command)
+	return ok
+}
+
+// AppTaskSchemaCommandEnvKey returns the migration credential's environment
+// key a well-formed schema built-in names.
+func AppTaskSchemaCommandEnvKey(command []string) (string, bool) {
+	if args, ok := ParseAppTaskSQLCommand(command); ok {
+		return args.EnvKey, true
+	}
+	return ParseAppTaskPgTunnelCommand(command)
+}

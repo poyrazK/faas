@@ -693,6 +693,7 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	env = StampWorkloadIdentityEnv(env)
 	env = StampEventPublishEnv(env)
 	env = StampOutboundRelayEnv(env)
+	env = StampEmailSubmissionEnv(env)
 	env = StampRuntimeConfigEnv(env)
 	if m.EffectivePort() != api.ProfileBridgePort() {
 		// Collectors would poll the app's own port where the bridge belongs.
@@ -1252,6 +1253,10 @@ func runBuildOnce(m api.BuildManifest) error {
 		// Staged local build contexts (ADR-20261209090000) leave the build
 		// context first, so flattening and the main context ignore them.
 		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
+		// Images of other services (ADR-20261209221722) staged by builderd.
+		if err := unpackServiceContexts(m, api.DockerfileBuildServiceContextsDir); err != nil {
 			return writeAndPoweroff(m, err, "")
 		}
 		// The legacy packer wraps a self-contained source directory in one

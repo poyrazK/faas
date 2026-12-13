@@ -62,6 +62,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"ai", "Configure the AI gateway", "Data"},
 	{"realtime", "Manage realtime endpoints, channels and connections", "Data"},
 	{"cron", "Schedule requests and commands", "Work"},
+	{"email", "Send transactional email from your verified domains", "Work"},
 	{"trigger", "Run apps from message brokers", "Work"},
 	{"job", "Manage jobs that run to completion", "Work"},
 	{"worker", "Inspect and scale background worker pools", "Work"},
@@ -198,6 +199,8 @@ var cliTreeAliases = []cliTreeAlias{
 	// ADR-20261122132055: sessions sit under `sandbox session`, since
 	// `sandbox` alone is the agent runs group (owner's call).
 	{"sandbox session repo import", "sandbox-sessions checkout"},
+	// ADR-20261210094342: a running session's network policy.
+	{"sandbox session network update", "sandbox-sessions network"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
@@ -213,6 +216,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser state export", "sandbox-browser save-state"},
 	{"sandbox browser pdf generate", "sandbox-browser pdf"},
 	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
+	{"sandbox browser data extract", "sandbox-browser extract"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
@@ -318,6 +322,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// Data.
 	{"postgres", "postgres"},
 	{"redis", "redis"},
+	{"email", "email"},
 	{"bucket multipart get", "bucket uploads status"},
 	{"bucket multipart cancel", "bucket uploads abort"},
 	{"bucket multipart", "bucket uploads"},
@@ -756,6 +761,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai request-policy get", "ai request-policy"},
 	{"ai request-policy set", "ai request-policy"},
 	{"api tenant activation get", "platform-tenants activation"},
+	{"api tenant ranking list", "platform-tenants ranking"},
 	{"api tenant activation wait", "platform-tenants activation"},
 	{"workflow stored recovery-policy get", "stored-workflows recovery-policy"},
 	{"workflow stored recovery-policy set", "stored-workflows recovery-policy"},

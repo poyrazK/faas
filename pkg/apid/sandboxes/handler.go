@@ -115,6 +115,10 @@ type Handler struct {
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
 	BrowserActions bool
+	// BrowserExtract is FAAS_SANDBOX_BROWSER_EXTRACT: the extract action
+	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
+	// Off, extract is sandbox_extract_unavailable.
+	BrowserExtract bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -179,6 +183,14 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+	// NetworkUpdate is FAAS_SANDBOX_NETWORK_UPDATE: PATCH
+	// /v1/sandboxes/{id}/network changes a running session's network
+	// (ADR-20261210094342 §7), on once vmmd, schedd and agentd carry it.
+	NetworkUpdate bool
+	// EgressAddressRules is FAAS_SANDBOX_EGRESS_ADDRESS_RULES: web-mode
+	// rules with a port or an address range (ADR-20261211105334 §4), on
+	// once vmmd, schedd and agentd enforce them.
+	EgressAddressRules bool
 	// EgressProxies is FAAS_SANDBOX_EGRESS_PROXIES: customer egress
 	// proxies (ADR-20261202083459 §1), on once vmmd, schedd and agentd
 	// carry them. SealEgressProxy seals a proxy URL to the fleet recipient
@@ -193,6 +205,12 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// TypeSecrets is FAAS_AGENT_DESKTOP_TYPE_SECRET: typed credentials and
+	// the type_secret action on desktops (ADR-20261124075005 amendment 27).
+	TypeSecrets bool
+	// DesktopHelp is FAAS_AGENT_DESKTOP_HELP: the request_help action on
+	// desktops (amendment 27 §1).
+	DesktopHelp bool
 
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}

@@ -68,6 +68,7 @@ type HandlerDeps struct {
 	Policies        OIDCTrustPolicyStore
 	Tokens          TokenExchangeStore
 	Lookups         AccountLookup    // narrow interface for account-by-OIDC-sub resolution (PR-A: stub)
+	AgentTrusts     AgentTrustLookup // keyless CI trusts (ADR-20261211105719); nil refuses the agent capability
 	Audit           AuditEmitter     // narrow interface for emit-on-success
 	Log             *slog.Logger     // nil-safe
 	Clock           func() time.Time // nil = time.Now
@@ -231,6 +232,14 @@ func (h Handler) serveLegacy(w http.ResponseWriter, r *http.Request) {
 	if req.Provider == "" || req.Token == "" || req.Audience == "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Validation failed", "provider, token, and aud are required"))
+		return
+	}
+	if req.Capability == CapabilityAgent {
+		h.serveAgentExchange(w, r, req)
+		return
+	}
+	if req.Connection != "" || len(req.Scopes) > 0 {
+		api.WriteProblem(w, api.ErrValidation("connection and scopes are taken only with the agent capability"))
 		return
 	}
 	scopes, err := OIDCBearerScopesForCapability(req.Capability)

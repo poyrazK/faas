@@ -171,6 +171,12 @@ type Config struct {
 	// SandboxRegistries, but its DNS goes to the public-names resolver and
 	// the DNS gate admits whatever that resolver answered.
 	SandboxWeb bool
+	// SandboxRuleRanges and SandboxRuleDeny are a web-mode session's allowed
+	// ranges (each with its port) and denied ranges (ADR-20261211105334 §3),
+	// rendered into egress_rule_ranges and egress_rule_deny when the
+	// namespace is built. A live update replaces both.
+	SandboxRuleRanges []SandboxEgressRuleRange
+	SandboxRuleDeny   []netip.Prefix
 	// GuestMAC, when set, is the only MAC the guest may send from: with it,
 	// an ingress guard on the tap accepts only IPv4 from GuestIP and ARP for
 	// GuestIP, both from GuestMAC, and drops every other frame
@@ -943,6 +949,9 @@ func (c Config) NftCommands() [][]string {
 	cmds = append(cmds, c.egressRateRule(nft, "ip")...)
 	cmds = append(cmds, c.egressNonTCPRule(nft, "ip"))
 	cmds = append(cmds, c.egressFlowRule(nft, "ip"))
+	// ADR-20261211105334: a sandbox session's deny ranges, then its allowed
+	// ranges and resolved port pairs, before the DNS gate.
+	cmds = append(cmds, c.sandboxRuleChainRules(nft, "ip")...)
 	// ADR-031 + ADR-032 per-app egress allowlist. Placed AFTER the
 	// lateral-movement deny but BEFORE the SMTP drop so explicitly
 	// allowlisted destinations can use submission ports 465/587.
@@ -1054,6 +1063,7 @@ func (c Config) NftCommands() [][]string {
 	cmds = append(cmds, c.egressRateRule(nft, "ip6")...)
 	cmds = append(cmds, c.egressNonTCPRule(nft, "ip6"))
 	cmds = append(cmds, c.egressFlowRule(nft, "ip6"))
+	cmds = append(cmds, c.sandboxRuleChainRules(nft, "ip6")...)
 	if !c.QualificationOnly {
 		if rule := c.ForwardAllowlistRule6(nft); rule != nil {
 			cmds = append(cmds, rule)
@@ -1208,6 +1218,7 @@ func (c Config) egressPolicyObjects(nft func(...string) []string, family string)
 	if elems := c.EgressPortElements(); elems != "" {
 		cmds = append(cmds, nft("add", "element", family, "faas", EgressPortsSet, "{", elems, "}"))
 	}
+	cmds = append(cmds, c.sandboxRuleSetsCommands(nft, family)...)
 	return append(cmds, c.egressDropChain(nft, family)...)
 }
 
@@ -1403,6 +1414,25 @@ func (c Config) DatabaseEgressAddCommands(addrs []netip.Addr, port uint16, ttl t
 	}
 	if len(v6) > 0 {
 		cmds = append(cmds, nft("add", "element", "ip6", "faas", EgressDatabaseSet, "{", strings.Join(v6, ", "), "}"))
+	}
+	return cmds
+}
+
+// ResolvedEgressDeleteCommands removes addresses from the egress_resolved
+// sets at once (ADR-20261210094342 §4). Each is added first with a short
+// timeout, so the delete never fails on an address that already expired.
+// Run the entire result in one atomic nft transaction.
+func (c Config) ResolvedEgressDeleteCommands(addrs []netip.Addr) [][]string {
+	var cmds [][]string
+	for _, add := range c.ResolvedEgressAddCommands(addrs, time.Second) {
+		del := append([]string(nil), add...)
+		del[5] = "delete"
+		keys := strings.Split(del[len(del)-2], ", ")
+		for i, key := range keys {
+			keys[i], _, _ = strings.Cut(key, " timeout ")
+		}
+		del[len(del)-2] = strings.Join(keys, ", ")
+		cmds = append(cmds, add, del)
 	}
 	return cmds
 }

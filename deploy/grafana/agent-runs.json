@@ -1389,7 +1389,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Sandbox browser CAPTCHA challenges (per hour)",
+      "title": "Sandbox CAPTCHA challenges and desktop help requests (per hour)",
       "id": 27,
       "gridPos": {
         "h": 8,
@@ -1406,6 +1406,11 @@
           "expr": "sum(increase(sandbox_browser_challenges_total[1h])) by (provider)",
           "legendFormat": "{{provider}}",
           "refId": "A"
+        },
+        {
+          "expr": "sum(increase(sandbox_desktop_help_requests_total[1h])) by (reason)",
+          "legendFormat": "desktop help: {{reason}}",
+          "refId": "B"
         }
       ],
       "fieldConfig": {

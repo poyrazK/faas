@@ -276,7 +276,7 @@ RULES = [
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
     (r"redis|valkey|^resp$", "Redis-compatible caches (Valkey)"),
-    (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool", "Data API"),
+    (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool|^pgtunnel$", "Data API"),
     (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
     # --- async
@@ -400,6 +400,8 @@ RULES = [
 # Checked before everything else, for every source: names a broad rule or the
 # infra list would misfile.
 PRIORITY_RULES = [
+    # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
+    (r"^customer-360$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
@@ -407,7 +409,17 @@ PRIORITY_RULES = [
     (r"^docs-and-trust$", "Docs site and trust pages"),
     # The AI budget alert guide is an alert rule guide, not a billing budget.
     (r"^alerts-ai-budget$", "Alerts, notification channels"),
+    # Scale-to-zero guides: hooks, warm snapshots and the warm floor have their
+    # own inventory rows; the generic words otherwise land on wake timeline.
+    (r"^scale-to-zero-(reconnect-after-wake|before-snapshot)$", "Snapshot lifecycle hooks"),
+    (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
+    (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # Release guides: the database rollback is a rollback, and the release diff
+    # guide is the deploy diff; the generic words otherwise land on Postgres
+    # restore and queues.
+    (r"^rollback-with-database$", "Rollback to a named revision"),
+    (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),

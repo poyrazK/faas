@@ -91,7 +91,7 @@ func TestAgentGateForGateways_DebuggerApprovalCoversAWindow(t *testing.T) {
 	if err := agents.RecordAgentActivity(ctx, row); err != nil {
 		t.Fatalf("RecordAgentActivity: %v", err)
 	}
-	rows, err := store.ListAgentActivity(ctx, agentKey.ID, time.Now().Add(-time.Hour), state.AgentActivityCursor{}, 10)
+	rows, err := store.ListAgentActivity(ctx, agentKey.ID, time.Now().Add(-time.Hour), state.AgentActivityCursor{}, 10, 0)
 	if err != nil || len(rows) != 1 || rows[0].Status != http.StatusSwitchingProtocols || rows[0].ApprovalID != approvalID {
 		t.Fatalf("activity = %+v %v; want the attach on its approval", rows, err)
 	}

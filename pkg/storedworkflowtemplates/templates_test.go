@@ -25,6 +25,8 @@ func TestStartersSimulateCompletely(t *testing.T) {
 			switch name {
 			case "approval-flow", "alert-incident-io":
 				expectedFiles = 8
+			case "issue-resolved-notify-customers":
+				expectedFiles = 5
 			}
 			if err != nil || len(files) != expectedFiles {
 				t.Fatalf("materialize: %v %v", files, err)
@@ -47,11 +49,15 @@ func TestStartersSimulateCompletely(t *testing.T) {
 			if err := yaml.Unmarshal(read("stored_workflow.yaml"), &request.Definition); err != nil {
 				t.Fatal(err)
 			}
-			if err := json.Unmarshal(read("mock-outputs.json"), &request.MockOutputs); err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(read("mock-attempts.json"), &request.MockAttempts); err != nil {
-				t.Fatal(err)
+			// A loop starter mocks its items instead of whole steps.
+			mocks := map[string]any{"mock-outputs.json": &request.MockOutputs, "mock-attempts.json": &request.MockAttempts, "mock-item-outputs.json": &request.MockItemOutputs}
+			for file, into := range mocks {
+				if _, err := os.Stat(filepath.Join(dir, file)); os.IsNotExist(err) {
+					continue
+				}
+				if err := json.Unmarshal(read(file), into); err != nil {
+					t.Fatal(err)
+				}
 			}
 			result, err := state.SimulateStoredWorkflow(context.Background(), request, api.PlanHobby)
 			if err != nil || !result.DefinitionValid || !result.Complete || len(result.Issues) != 0 || len(result.Warnings) != 0 {
@@ -86,6 +92,7 @@ func TestPlatformEventStartersUseManagedIntegrations(t *testing.T) {
 		{"alert-incident-io", "event gregale.alerts/alert.*"},
 		{"budget-stop-incident-io", "event gregale.budgets/budget.stopped"},
 		{"customer-lifecycle-slack", "event gregale.product/product.customer.*"},
+		{"issue-resolved-notify-customers", "event gregale.issues/issue.resolved"},
 		{"scheduled-report", "schedule 0 9 * * 1-5"},
 		{"contact-sync", "manual"},
 	}
@@ -117,6 +124,10 @@ func TestPlatformEventStartersUseManagedIntegrations(t *testing.T) {
 				t.Fatalf("README path prefix %q: %v", match[1], err)
 			}
 			for _, step := range bundle.Definition.Steps {
+				if step.ForEach != nil {
+					// A loop's action is the call; it runs once per item.
+					step = step.ForEach.Action.Step(step.Name)
+				}
 				if step.Outbound == nil || step.Path != "" || step.Run != "" {
 					t.Fatalf("step %s must be a managed outbound call", step.Name)
 				}

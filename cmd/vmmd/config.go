@@ -102,6 +102,13 @@ type Config struct {
 	// this process (docs/adr/20261018-runtime-admission-rebind.md). Off,
 	// they are refused and re-admitted. Requires adopt_running_vms.
 	AdoptAdmittedRuntimes bool `toml:"adopt_admitted_runtimes"`
+	// AdoptSandboxSessions records adoptable sandbox sessions, hands them
+	// to the successor at a stop and adopts them at startup
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart").
+	// Off, a stop evacuates every session. A release without the step 1
+	// reader cannot open a journal it wrote, so turn it on only once every
+	// rollback target reads kind sandbox. Requires adopt_running_vms.
+	AdoptSandboxSessions bool `toml:"adopt_sandbox_sessions"`
 	// AdoptionDriveBase writes each guest's drive layer key into its
 	// adoption block, so an adopted guest's park uploads a drive delta
 	// (ADR-20261115213230 amendment 1). Older vmmd binaries fail to open a
@@ -899,6 +906,7 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		{"FAAS_VMMD_ADOPTION_RECORD", &c.AdoptionRecord},
 		{"FAAS_VMMD_ADOPT_RUNNING_VMS", &c.AdoptRunningVMs},
 		{"FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES", &c.AdoptAdmittedRuntimes},
+		{"FAAS_VMMD_ADOPT_SANDBOX_SESSIONS", &c.AdoptSandboxSessions},
 		{"FAAS_VMMD_ADOPTION_DRIVE_BASE", &c.AdoptionDriveBase},
 		{"FAAS_VMMD_FLAT_TENANT_CGROUPS", &c.FlatTenantCgroups},
 	} {
@@ -913,6 +921,11 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_KERNEL_DIGEST")); v != "" {
 		c.KernelDigest = v
 	}
+	// ADR-171 amendment 2: code-run templates need the private native tree;
+	// the compute role sets it per node without editing vmmd.toml.
+	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT")); v != "" {
+		c.NativeRuntimeSnapshotRoot = v
+	}
 	if c.KernelDigest != "" && storagekey.KernelForDigest("v", c.KernelDigest) == "" {
 		return nil, fmt.Errorf("vmmd: kernel_digest must be 64 hexadecimal characters (got %q)", c.KernelDigest)
 	}
@@ -923,6 +936,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	}
 	if c.AdoptAdmittedRuntimes && !c.AdoptRunningVMs {
 		return nil, errors.New("vmmd: adopt_admitted_runtimes requires adopt_running_vms = true")
+	}
+	if c.AdoptSandboxSessions && !c.AdoptRunningVMs {
+		return nil, errors.New("vmmd: adopt_sandbox_sessions requires adopt_running_vms = true")
 	}
 	if c.FlatTenantCgroups && c.NativeProcessRecovery {
 		return nil, errors.New("vmmd: flat_tenant_cgroups is not supported with native_process_recovery")

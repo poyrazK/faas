@@ -157,10 +157,12 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
-	previewReviewLinks   map[string]PreviewReviewLink
-	previewFixTracks     map[previewFixTrackKey]PRPreviewFixTrack
-	previewBrowserGrants map[string]PreviewBrowserGrant
-	previewFeedback      map[string]map[string]memPreviewFeedback
+	// customerEmailBindings are keyless email bindings (created lazily).
+	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
+	previewReviewLinks    map[string]PreviewReviewLink
+	previewFixTracks      map[previewFixTrackKey]PRPreviewFixTrack
+	previewBrowserGrants  map[string]PreviewBrowserGrant
+	previewFeedback       map[string]map[string]memPreviewFeedback
 	// deploymentLayerUploads holds developer layers handed off before their
 	// upload (ADR-20261204195146), keyed by deployment id.
 	deploymentLayerUploads         map[string]DeploymentLayerUpload
@@ -195,6 +197,7 @@ type MemStore struct {
 	toolGrants                     map[string]api.ToolGrantRecord
 	toolOAuthConnections           map[string]ToolOAuthConnection
 	cacheSavedChecks               map[string][]memCacheSavedCheck
+	postgresDatabaseTasks          map[string]PostgresDatabaseTask
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest
@@ -877,6 +880,7 @@ type MemStore struct {
 	jobs                     map[string]Job
 	jobRuns                  map[string]JobRun
 	jobTasks                 map[string]map[int]JobTask // run_id → task_index → task
+	jobPrefix                *memJobPrefixState         // ADR-20261211103408, lazily created
 	jobTaskAttempts          map[string]map[int]map[int]JobTaskAttempt
 	scheduleOccurrences      map[string]ScheduleOccurrence
 	jobMaterializationClaims map[string]jobMaterializationClaim
@@ -1170,6 +1174,8 @@ type MemStore struct {
 	// store MAY garbage-collect expired rows on every read; the pg
 	// contract is "WHERE expires_at > NOW()".
 	oidcExchangedTokens map[string]OIDCExchangedToken
+	// agentGitHubActionsTrusts: keyless CI trusts by key id (ADR-20261211105719).
+	agentGitHubActionsTrusts map[string]AgentGitHubActionsTrust
 	// tenantSurfaces is keyed by TenantSurface.ID (uuid); the
 	// account-keyed lookup GetTenantSurfaceByName and the host-keyed
 	// TenantSurfaceByHostname linear-scan on demand. MemStore holds
@@ -2609,6 +2615,21 @@ func (m *MemStore) AuthenticateOIDCBearer(_ context.Context, hash []byte) (Accou
 		delete(m.oidcExchangedTokens, rowKey)
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	if row.AgentKeyID != "" {
+		// A keyless CI run token authenticates as its agent key
+		// (ADR-20261211105719).
+		k, ok := m.keys[row.AgentKeyID]
+		if !ok {
+			return Account{}, APIKey{}, ErrNotFound
+		}
+		acct, k, err := m.authenticateStoredKeyLocked(k)
+		if err != nil {
+			return acct, k, err
+		}
+		k.AgentRunTokenID = row.ID
+		k.Scopes = api.NarrowAgentRunScopes(slices.Clone(k.Scopes), row.AgentScopes)
+		return acct, k, nil
+	}
 	return acct, row.ToAPIKey(), nil
 }
 
@@ -2802,6 +2823,11 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 	if len(row.Scopes) == 0 {
 		row.Scopes = []string{api.ScopeDeployWrite}
 	}
+	row.AgentScopes = slices.Clone(t.AgentScopes)
+	if t.AgentRun != nil {
+		run := *t.AgentRun
+		row.AgentRun = &run
+	}
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row
 	return t.ID, nil
@@ -2848,6 +2874,12 @@ func (m *MemStore) AuthenticateKey(_ context.Context, hash []byte) (Account, API
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	return m.authenticateStoredKeyLocked(k)
+}
+
+// authenticateStoredKeyLocked is AuthenticateKey's account read and IAM-5
+// gate for a key already found.
+func (m *MemStore) authenticateStoredKeyLocked(k APIKey) (Account, APIKey, error) {
 	acct, ok := m.accounts[k.AccountID]
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound

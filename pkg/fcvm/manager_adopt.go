@@ -147,6 +147,8 @@ func (m *Manager) AdoptRestartSurvivors(ctx context.Context) (AdoptionDryRunRepo
 	c := adoptionClassifier{
 		procRoot: "/proc", cgroupRoot: cgroupRoot, netRoot: "/sys/class/net",
 		bootID: boot, api: firecrackerAPIState, pidfd: adoptionPidfdCheck, vethPeer: vethPeerInProcessNetns,
+
+		adoptSandboxes: m.adoptSandboxSessions,
 	}
 	return m.adoptClassified(ctx, adopter, c)
 }
@@ -366,6 +368,14 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 		}
 	}
 	id := r.Lease.Instance
+	var sandbox *resourceAdoptionSandbox
+	if r.Adoption.Kind == adoptionKindSandbox && restoreEgress {
+		b, err := decodeSandboxAdoption(r.Adoption)
+		if err != nil {
+			return err
+		}
+		sandbox = &b
+	}
 	if _, err := m.alloc.adoptQuarantined(id, r.Lease.Slot); err != nil {
 		return err
 	}
@@ -396,6 +406,9 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 		lease.cgroupParent = tenantCgroupParent(lease)
 	}
 	inst := m.adoptedInstance(lease, r.Adoption)
+	if sandbox != nil {
+		adoptedSandboxInstance(inst, *sandbox)
+	}
 	if restoreEgress {
 		if err := m.restoreAdoptedEgress(ctx, inst); err != nil {
 			m.alloc.unadopt(id)
@@ -638,6 +651,12 @@ func (m *Manager) resumeAdoptedGuest(ctx context.Context, adopter guestAdopter, 
 		if err := adopter.ResumeVM(ctx, inst.Lease); err != nil {
 			return fmt.Errorf("resume quiet-paused guest: %w", err)
 		}
+	}
+	if inst.SandboxID != "" {
+		// A session has no probe loops: Wake starts none for an
+		// execution-only VM.
+		m.markAdoptionDirty(id)
+		return nil
 	}
 	loops := context.WithoutCancel(ctx) //nolint:contextcheck // monitor loops belong to the daemon, not to the startup pass
 	if m.lifecycleCtx != nil {

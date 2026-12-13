@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -274,10 +275,31 @@ func (h *Harness) startGrantedComputeSchedd(t *testing.T, bin, tmp, dbURL, signP
 	env := append(testEnvCommon(dbURL), h.grants.computeEnv...)
 	env = append(env, "FAAS_SCHEDD_CONFIG="+cfgPath, "FAAS_SIGN_PUB="+signPub)
 	cmd := startProc(t, bin, "schedd", env)
-	h.procs = append(h.procs, cmd)
+	// Kept out of h.procs: KillSchedd and RestartSchedd act on the first
+	// process named schedd there, so the commit tests' restarts killed this
+	// one and left two control-plane schedds running. Registered here, early
+	// in Start, this cleanup runs after h.stop and checkGrantedComputeSchedd.
 	h.grants.computeSchedd = cmd
+	t.Cleanup(func() { stopGrantedComputeSchedd(cmd) })
 	waitUnix(t, sock, time.Minute)
 	t.Logf("e2etest: storage grants: compute-only schedd up on %s with no store key", grantedComputeScheddNode)
+}
+
+// stopGrantedComputeSchedd terminates the compute-only schedd and reaps it,
+// killing it if it does not exit within ten seconds.
+func stopGrantedComputeSchedd(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		<-done
+	}
 }
 
 // checkGrantedComputeSchedd fails the test unless the compute-only schedd

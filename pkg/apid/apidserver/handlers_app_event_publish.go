@@ -94,6 +94,13 @@ func (s *server) publishAppEvent(w http.ResponseWriter, r *http.Request, acct st
 		if !s.appEvents.ValidateEventSchemaForIngress(w, r, acct.ID, envelope) {
 			return
 		}
+		// A linked Auth app's organization changes its tenants first, so
+		// a failure leaves the event unaccepted and the app retries it
+		// with the same key (ADR-20261209093623 slice 2).
+		if problem := s.authCustomers.ApplyEvent(ctx, acct, app, req.Type, req.Data); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 		accepted, err = store.AcceptPublishedEvent(ctx, "apid", acct.ID, payload)
 	}
 	if err != nil {

@@ -257,8 +257,15 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			if a.GetScreenshot() {
 				shot = 2048
 			}
+			out, exit := []byte(`{"title":"`+a.GetKind()+`"}`), int32(0)
+			if a.GetKind() == "extract" {
+				out = []byte(`{"url":"https://example.com/","title":"Example","text":"# Example\n\nPrice: $5"}`)
+				if a.GetExtractSelector() == "#none" {
+					out, exit = []byte(`{"code":"sandbox_extract_selector_no_match","detail":"the selector matched nothing"}`), 1
+				}
+			}
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ActionDone{ActionDone: &scheddpb.SandboxRunActionDone{
-				ActionId: a.GetActionId(), Output: []byte(`{"title":"` + a.GetKind() + `"}`), ScreenshotBytes: shot}}})
+				ActionId: a.GetActionId(), Output: out, ExitCode: exit, ScreenshotBytes: shot}}})
 		case frame.GetFreeze() != nil:
 			f.mu.Lock()
 			f.freezes++

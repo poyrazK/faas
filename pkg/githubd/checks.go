@@ -694,7 +694,7 @@ func githubDeploymentStateForRollout(status, rolloutState string, canaryTotalSte
 		return "queued", true
 	case "building", "imaging", "snapshotting":
 		return "in_progress", true
-	case "live":
+	case "live", "built":
 		return "success", true
 	case "failed":
 		return "failure", true
