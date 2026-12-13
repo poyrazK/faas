@@ -34,8 +34,9 @@ WHERE p.job_id = sqlc.arg(job_id)
   AND l.listed_at > COALESCE(p.checkpoint_reset_at, 'epoch'::timestamptz);
 
 -- name: JobPrefixListingInsert :exec
-INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request)
-VALUES (sqlc.arg(run_id), sqlc.arg(job_id), sqlc.arg(account_id), sqlc.arg(trigger_kind), sqlc.arg(spec), sqlc.arg(run_request));
+INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request, scheduled_for, schedule_revision)
+VALUES (sqlc.arg(run_id), sqlc.arg(job_id), sqlc.arg(account_id), sqlc.arg(trigger_kind), sqlc.arg(spec), sqlc.arg(run_request),
+        sqlc.narg(scheduled_for), sqlc.narg(schedule_revision));
 
 -- name: JobPrefixListingClaim :one
 -- Lease the oldest due listing. A lapsed lease is reclaimed.
@@ -50,7 +51,8 @@ WHERE l.run_id = (
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING l.run_id, l.job_id, l.account_id, l.trigger_kind, l.spec, l.run_request, l.attempts, l.created_at;
+RETURNING l.run_id, l.job_id, l.account_id, l.trigger_kind, l.spec, l.run_request, l.attempts, l.created_at,
+          l.scheduled_for, l.schedule_revision;
 
 -- name: JobPrefixListingRecordResult :execrows
 -- The listing's outcome, written before the run is created, so a crash
@@ -94,14 +96,14 @@ RETURNING true::boolean AS held;
 -- name: JobPrefixListingGet :one
 SELECT run_id, job_id, account_id, trigger_kind, spec, status, attempts, listed_count, selected_count,
        skipped_existing, tasks, listing_started_at, listed_at, bucket_name, endpoint, region, versioned,
-       error_code, error_detail, created_at, finished_at
+       error_code, error_detail, created_at, finished_at, scheduled_for, schedule_revision
 FROM job_prefix_listings
 WHERE run_id = sqlc.arg(run_id) AND account_id = sqlc.arg(account_id);
 
 -- name: JobPrefixListingsForJob :many
 SELECT run_id, job_id, account_id, trigger_kind, spec, status, attempts, listed_count, selected_count,
        skipped_existing, tasks, listing_started_at, listed_at, bucket_name, endpoint, region, versioned,
-       error_code, error_detail, created_at, finished_at
+       error_code, error_detail, created_at, finished_at, scheduled_for, schedule_revision
 FROM job_prefix_listings
 WHERE job_id = sqlc.arg(job_id) AND account_id = sqlc.arg(account_id)
 ORDER BY created_at DESC
@@ -165,3 +167,54 @@ INSERT INTO object_storage_workload_credentials
 VALUES (sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(bucket_id), NULL, sqlc.arg(instance_id), sqlc.arg(access_key_id),
         sqlc.arg(secret_sealed), sqlc.arg(kid), sqlc.arg(permission), sqlc.narg(key_prefix),
         sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.arg(job_run_id), sqlc.arg(task_index), sqlc.narg(write_key_prefix));
+
+-- name: EnvironmentJobPrefixBucket :one
+-- The live bucket a GitOps schedule's input_prefix names
+-- (ADR-20261211103408 amendment 1).
+SELECT id, account_id, state
+FROM object_buckets
+WHERE app_id = sqlc.arg(app_id) AND scope = sqlc.arg(scope) AND name = sqlc.arg(name) AND state <> 'deleted';
+
+-- name: JobPrefixOccurrenceRecord :exec
+-- A scheduled listing's occurrence (ADR-20261211103408 amendment 1), linked
+-- to its run when there is one; the job_runs trigger then moves it with the
+-- run. A linked occurrence starts at the run's current status, because a run
+-- cancelled before the link never changes status again. A retried listing
+-- finds the occurrence already recorded.
+WITH linked_run AS (
+    SELECT r.id, r.aggregate_status, r.finished_at,
+        (SELECT min(t.started_at) FROM job_tasks t WHERE t.run_id = r.id) AS first_started
+    FROM job_runs r
+    WHERE r.id = sqlc.narg(job_run_id)::uuid
+), recorded AS (
+    INSERT INTO schedule_occurrences (account_id, job_id, schedule_revision, scheduled_for, start_deadline_at,
+        schedule_policy, status, reason, job_run_id, started_at, finished_at)
+    SELECT sqlc.arg(account_id)::uuid, sqlc.arg(job_id)::uuid, sqlc.arg(schedule_revision)::bigint,
+        sqlc.arg(scheduled_for)::timestamptz, sqlc.narg(start_deadline_at)::timestamptz, sqlc.arg(schedule_policy)::jsonb,
+        CASE
+            WHEN lr.id IS NULL THEN sqlc.arg(status)::text
+            WHEN lr.aggregate_status IN ('queued', 'running', 'succeeded', 'cancelled') THEN lr.aggregate_status
+            ELSE 'failed' END,
+        sqlc.arg(reason)::text, lr.id,
+        CASE WHEN lr.id IS NULL THEN sqlc.narg(finished_at)::timestamptz ELSE lr.first_started END,
+        CASE
+            WHEN lr.id IS NULL THEN sqlc.narg(finished_at)::timestamptz
+            WHEN lr.aggregate_status IN ('succeeded', 'failed', 'cancelled', 'dead_letter')
+                THEN COALESCE(lr.finished_at, clock_timestamp())
+            ELSE NULL END
+    FROM (SELECT 1) AS one
+    LEFT JOIN linked_run lr ON true
+    ON CONFLICT (job_id, schedule_revision, scheduled_for) WHERE job_id IS NOT NULL DO NOTHING
+    RETURNING id, job_run_id
+)
+UPDATE job_runs r SET occurrence_id = recorded.id
+FROM recorded
+WHERE r.id = recorded.job_run_id AND r.occurrence_id IS NULL;
+
+-- name: EnvironmentJobPrefixStored :one
+-- A managed Job's stored prefix and the bucket it names, for the GitOps
+-- readiness check (ADR-20261211103408 amendment 1).
+SELECT p.spec, p.incremental, b.app_id AS bucket_app_id, b.scope AS bucket_scope, b.name AS bucket_name
+FROM job_input_prefixes p
+LEFT JOIN object_buckets b ON b.id::text = p.spec->>'bucket_id'
+WHERE p.job_id = sqlc.arg(job_id);

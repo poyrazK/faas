@@ -89,6 +89,15 @@ func environmentGitOpsScheduledJobsReadyTx(ctx context.Context, tx sqlc.DBTX, gr
 		if !environmentGitOpsScheduledJobMatches(graph, member, intent, job, status) {
 			return false, nil
 		}
+		if lock {
+			// Activation binds the prefix its workloads' buckets now resolve.
+			if err := bindEnvironmentGitOpsJobPrefixTx(ctx, tx, graph, member, intent); err != nil {
+				return false, err
+			}
+		}
+		if ready, err := environmentGitOpsJobPrefixReadyTx(ctx, tx, graph, member, intent); err != nil || !ready {
+			return false, err
+		}
 	}
 	return true, nil
 }
@@ -136,7 +145,8 @@ func environmentGitOpsScheduledJobAcksTx(ctx context.Context, tx sqlc.DBTX, grap
 // Job identity. It always creates or updates the Job paused; qualification and
 // activation are a later, separate transition.
 func syncEnvironmentGitOpsJobTx(ctx context.Context, tx pgx.Tx, source EnvironmentGitSource, app gitOpsIntentApp,
-	intent EnvironmentWorkloadIntent, workload api.EnvironmentWorkload, plan api.Plan, attributeSource bool) (EnvironmentWorkloadIntent, error) {
+	intent EnvironmentWorkloadIntent, workload api.EnvironmentWorkload, snapshot gitOpsIntentSnapshot, attributeSource bool) (EnvironmentWorkloadIntent, error) {
+	plan := snapshot.Plan
 	if maps.Equal(app.Variables, workload.Variables) {
 		intent.Variables = maps.Clone(workload.Variables)
 	}
@@ -150,6 +160,9 @@ func syncEnvironmentGitOpsJobTx(ctx context.Context, tx pgx.Tx, source Environme
 	if intent.Schedule == nil {
 		if intent.JobID == "" {
 			return intent, nil
+		}
+		if err := syncEnvironmentGitOpsJobPrefixTx(ctx, tx, source.AccountID, intent.JobID, app.ID, nil, nil); err != nil {
+			return intent, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE jobs SET status='deleted',kind='batch',cron_schedule=NULL,
 			cron_timezone='UTC',schedule_policy=NULL,failure_rules=NULL,updated_at=now()
@@ -221,7 +234,7 @@ func syncEnvironmentGitOpsJobTx(ctx context.Context, tx pgx.Tx, source Environme
 			return intent, mapErr(err)
 		}
 		intent.JobID = created.ID
-		return intent, nil
+		return intent, syncEnvironmentGitOpsJobPrefixTx(ctx, tx, source.AccountID, intent.JobID, app.ID, intent.Schedule, snapshot.Resources)
 	}
 
 	var activeTasks bool
@@ -253,5 +266,5 @@ func syncEnvironmentGitOpsJobTx(ctx context.Context, tx pgx.Tx, source Environme
 	if _, err := scanJob(row); err != nil {
 		return intent, mapErr(err)
 	}
-	return intent, nil
+	return intent, syncEnvironmentGitOpsJobPrefixTx(ctx, tx, source.AccountID, intent.JobID, app.ID, intent.Schedule, snapshot.Resources)
 }
