@@ -15,14 +15,14 @@ func TestPlanAppCapabilities(t *testing.T) {
 		want    appCapabilityPlan
 		lastCap int
 	}{
-		{"nothing", nil, 1000, appCapabilityPlan{}},
+		{"nothing", nil, 1000, appCapabilityPlan{}, 0},
 		{"add for a non-root user", &api.ContainerOptions{CapAdd: []string{"NET_ADMIN", "NET_BIND_SERVICE"}}, 1000,
-			appCapabilityPlan{Ambient: []int{10, 12}}},
-		{"add for root changes nothing", &api.ContainerOptions{CapAdd: []string{"NET_ADMIN"}}, 0, appCapabilityPlan{}},
+			appCapabilityPlan{Ambient: []int{10, 12}}, 0},
+		{"add for root changes nothing", &api.ContainerOptions{CapAdd: []string{"NET_ADMIN"}}, 0, appCapabilityPlan{}, 0},
 		{"drop for root", &api.ContainerOptions{CapDrop: []string{"MKNOD", "NET_RAW"}}, 0,
-			appCapabilityPlan{Drop: []int{13, 27}}},
+			appCapabilityPlan{Drop: []int{13, 27}}, 0},
 		{"drop for a non-root user borrows SETPCAP", &api.ContainerOptions{CapDrop: []string{"MKNOD"}}, 1000,
-			appCapabilityPlan{Ambient: []int{8}, Drop: []int{27}, Lower: []int{8}}},
+			appCapabilityPlan{Ambient: []int{8}, Drop: []int{27}, Lower: []int{8}}, 0},
 		{"add wins over drop ALL", &api.ContainerOptions{CapAdd: []string{"SETPCAP"}, CapDrop: []string{"ALL"}}, 1000,
 			appCapabilityPlan{Ambient: []int{8}, Drop: []int{0, 1, 2, 3, 4, 5, 6, 7, 9, 10}}, 10},
 	} {
