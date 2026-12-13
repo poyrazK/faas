@@ -640,7 +640,7 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			ports:         ports,
 			portsLoopback: portsLoopback,
 			internalPorts: internalPorts,
-			envKeys:       mergeEnvKeys(envKeys(s.Environment), fileEnvKeys),
+			envKeys:       mergeEnvKeys(mergeEnvKeys(envKeys(s.Environment), fileEnvKeys), composeFileSecretKeys(secretFiles)),
 			source:        src + ": " + name,
 		})
 	}

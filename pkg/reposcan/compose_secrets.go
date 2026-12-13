@@ -12,9 +12,11 @@ import (
 // composeSecretFiles reads a service's secrets: a secret name, or {source,
 // target, mode, uid, gid}. Each source must be a top-level secret; one
 // declared with environment: NAME becomes the file /run/secrets/<target>
-// holding the app secret NAME (ADR-20261023090000). File and external
-// secrets are not uploaded, and a target outside /run/secrets is not written,
-// so those are left out with a warning.
+// holding the app secret NAME (ADR-20261023090000). One declared with file:
+// reads the app secret api.ComposeFileSecretName names, which `gregale
+// deploy` sets from the local file, and an external one the app secret of its
+// name: or source name (ADR-20261213183620). A target outside /run/secrets is
+// not written, so it is left out with a warning.
 func composeSecretFiles(raw any, definitions map[string]any) ([]api.SecretFile, []string, error) {
 	if raw == nil {
 		return nil, nil, nil
@@ -57,10 +59,13 @@ func composeSecretFiles(raw any, definitions map[string]any) ([]api.SecretFile, 
 			return nil, nil, fmt.Errorf("secret %q is not declared under the top-level secrets", source)
 		}
 		fields, _ := definition.(map[string]any)
-		name, _ := fields["environment"].(string)
-		if name = strings.TrimSpace(name); name == "" {
-			warnings = append(warnings, fmt.Sprintf("secret %q ignored: only secrets declared with environment: NAME are written to /run/secrets; "+
-				"declare it that way and set the value with `gregale secrets set NAME`", source))
+		name := composeSecretAppSecret(source, fields)
+		if name == "" {
+			warnings = append(warnings, fmt.Sprintf("secret %q ignored: only secrets declared with environment:, file: or external: are written to /run/secrets", source))
+			continue
+		}
+		if composeExternal(fields) && api.ValidateSecretKey(name) != nil {
+			warnings = append(warnings, fmt.Sprintf("secret %q ignored: external name %q is not an app secret name; set name: to letters, digits and '_', starting with a letter", source, name))
 			continue
 		}
 		file, inDir := composeSecretFileName(source, target)
@@ -74,6 +79,47 @@ func composeSecretFiles(raw any, definitions map[string]any) ([]api.SecretFile, 
 		return nil, nil, err
 	}
 	return out, warnings, nil
+}
+
+// composeSecretAppSecret names the app secret a top-level secret reads, or ""
+// when its declaration has no source Gregale can deliver.
+func composeSecretAppSecret(source string, fields map[string]any) string {
+	if name, _ := fields["environment"].(string); strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	if file, _ := fields["file"].(string); strings.TrimSpace(file) != "" {
+		return api.ComposeFileSecretName(source)
+	}
+	if composeExternal(fields) {
+		if name, _ := fields["name"].(string); strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+		return source
+	}
+	return ""
+}
+
+// composeExternal reads external: true (or the legacy external: {name: …}).
+func composeExternal(fields map[string]any) bool {
+	switch typed := fields["external"].(type) {
+	case bool:
+		return typed
+	case map[string]any:
+		return true
+	}
+	return false
+}
+
+// composeFileSecretKeys are the app secrets a service's file: secrets read,
+// which `gregale deploy` sets, so they count as the service's variables.
+func composeFileSecretKeys(files []api.SecretFile) []string {
+	var keys []string
+	for _, file := range files {
+		if strings.HasPrefix(file.Secret, "COMPOSE_SECRET_") {
+			keys = append(keys, file.Secret)
+		}
+	}
+	return keys
 }
 
 // composeSecretFileName returns the file name under /run/secrets. Compose

@@ -801,6 +801,9 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	if err := applyAppCapabilities(cmd, m.ContainerOptions, credential.Uid); err != nil {
 		return fmt.Errorf("run app: capabilities: %w", err)
 	}
+	if err := writeEnvironmentConfigFiles(m.ConfigFiles, cmd.Env, secrets, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
+	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
 	// The supervisor's Run() loop captures the cmd at every

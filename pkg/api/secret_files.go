@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
@@ -64,4 +65,21 @@ func ValidateSecretFiles(files []SecretFile) error {
 // CloneSecretFiles keeps nil distinct from empty.
 func CloneSecretFiles(files []SecretFile) []SecretFile {
 	return slices.Clone(files)
+}
+
+// ComposeFileSecretName is the app secret a Compose secret declared with
+// file: is read from (ADR-20261213183620): COMPOSE_SECRET_ and the source
+// name upper-cased, every character other than a letter or digit as '_'.
+// `gregale deploy` sets it from the local file.
+func ComposeFileSecretName(source string) string {
+	var b strings.Builder
+	b.WriteString("COMPOSE_SECRET_")
+	for _, r := range strings.ToUpper(source) {
+		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }

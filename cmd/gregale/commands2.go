@@ -3637,6 +3637,16 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 		}
 	}
+	// Compose secrets declared with file: are read from the checkout and
+	// sent with the deploy, never inside the source (ADR-20261213183620).
+	if sourceDir != "" && *image == "" {
+		fileSecrets, fileErr := composeFileSecrets(sourceDir, deploySecrets)
+		if fileErr != nil {
+			return printErr("Could not read a Compose secret file", fileErr)
+		}
+		deploySecrets = append(deploySecrets, fileSecrets.pairs...)
+		execution.extraSourceExcludes = append(execution.extraSourceExcludes, fileSecrets.paths...)
+	}
 	if !api.ValidAppSlug(slug) {
 		problem := api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid slug", "slug must be 3–40 chars, lowercase letters, digits, and hyphens")

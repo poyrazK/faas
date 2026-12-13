@@ -94,3 +94,16 @@ func TestTmpfsMountSize(t *testing.T) {
 		t.Errorf("sysctlPath = %q", got)
 	}
 }
+
+func TestEnvironmentConfigValue(t *testing.T) {
+	env := []string{"A=1", "B=first", "B=second"}
+	secrets := map[string]string{"C": "secret", "A": "ignored"}
+	for _, tc := range []struct {
+		name, want string
+		ok         bool
+	}{{"A", "1", true}, {"B", "second", true}, {"C", "secret", true}, {"D", "", false}} {
+		if got, ok := environmentConfigValue(env, secrets, tc.name); got != tc.want || ok != tc.ok {
+			t.Errorf("environmentConfigValue(%s) = %q, %v; want %q, %v", tc.name, got, ok, tc.want, tc.ok)
+		}
+	}
+}

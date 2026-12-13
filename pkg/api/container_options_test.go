@@ -78,3 +78,32 @@ func TestCapabilitiesGrantableAreKnown(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeFileSecretName(t *testing.T) {
+	for source, want := range map[string]string{"db_password": "COMPOSE_SECRET_DB_PASSWORD", "tls.key": "COMPOSE_SECRET_TLS_KEY", "a-b": "COMPOSE_SECRET_A_B"} {
+		got := ComposeFileSecretName(source)
+		if got != want || ValidateSecretKey(got) != nil {
+			t.Errorf("ComposeFileSecretName(%q) = %q, want a valid %q", source, got, want)
+		}
+	}
+}
+
+func TestEnvironmentConfigFiles(t *testing.T) {
+	if err := ValidateConfigFiles([]ConfigFile{{Target: "/etc/app.conf", Environment: "APP_CONF"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateConfigFiles([]ConfigFile{{Target: "/etc/app.conf", Environment: "APP_CONF", Content: []byte("x")}}); err == nil {
+		t.Fatal("content with an environment config accepted")
+	}
+	if err := ValidateConfigFiles([]ConfigFile{{Target: "/etc/app.conf", Environment: "bad-name"}}); err == nil {
+		t.Fatal("invalid variable name accepted")
+	}
+	baked := []ConfigFile{{Target: "/etc/app.conf", Content: []byte("x")}}
+	withEnv := []ConfigFile{{Target: "/etc/app.conf", Content: []byte("x")}, {Target: "/etc/b.conf", Environment: "B"}}
+	if ConfigFilesDigest(baked) == ConfigFilesDigest(withEnv) || EqualConfigFiles(withEnv, []ConfigFile{withEnv[0], {Target: "/etc/b.conf", Environment: "C"}}) {
+		t.Fatal("digest ignores the environment name")
+	}
+	if got := CloneConfigFiles(withEnv)[1].Environment; got != "B" {
+		t.Fatalf("clone lost Environment: %q", got)
+	}
+}

@@ -154,3 +154,20 @@ func tmpfsMountData(mode uint32, size int64) string {
 func sysctlPath(name string) string {
 	return path.Join("/proc/sys", strings.ReplaceAll(name, ".", "/"))
 }
+
+// environmentConfigValue returns the value an environment-backed Compose
+// config reads (ADR-20261213183620): the app's variable, last one winning as
+// in exec, else the app secret of that name.
+func environmentConfigValue(env []string, secrets map[string]string, name string) (string, bool) {
+	value, found := "", false
+	for _, entry := range env {
+		if key, v, ok := strings.Cut(entry, "="); ok && key == name {
+			value, found = v, true
+		}
+	}
+	if found {
+		return value, true
+	}
+	value, found = secrets[name]
+	return value, found
+}

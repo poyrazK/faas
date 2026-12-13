@@ -161,3 +161,39 @@ func applyOwnCapabilities(plan appCapabilityPlan) error {
 	}
 	return nil
 }
+
+// writeEnvironmentConfigFiles writes the Compose configs declared with
+// environment: or external: at their targets before the app starts
+// (ADR-20261213183620), owned by root with the config's mode like a baked
+// config. A variable without a value leaves no file; only its name is logged.
+func writeEnvironmentConfigFiles(files []api.ConfigFile, env []string, secrets map[string]string, log *slog.Logger) error {
+	for _, file := range files {
+		if file.Environment == "" {
+			continue
+		}
+		value, ok := environmentConfigValue(env, secrets, file.Environment)
+		if !ok {
+			log.Warn("guest-init: config file has no value; set the variable", "target", file.Target, "variable", file.Environment)
+			if err := os.Remove(file.Target); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("config %s: %w", file.Target, err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(file.Target), 0o755); err != nil {
+			return fmt.Errorf("config %s: %w", file.Target, err)
+		}
+		tmp := file.Target + ".guest-init.tmp"
+		if err := os.WriteFile(tmp, []byte(value), os.FileMode(file.EffectiveMode())); err != nil {
+			return fmt.Errorf("config %s: %w", file.Target, err)
+		}
+		if err := os.Chmod(tmp, os.FileMode(file.EffectiveMode())); err != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("config %s: %w", file.Target, err)
+		}
+		if err := os.Rename(tmp, file.Target); err != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("config %s: %w", file.Target, err)
+		}
+	}
+	return nil
+}
