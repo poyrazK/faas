@@ -5,7 +5,7 @@
 import type { Sysctl } from './Sysctl.js';
 import type { TmpfsMount } from './TmpfsMount.js';
 /**
- * A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process (ADR-20261213183620).
+ * A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process.
  */
 export type ContainerOptions = {
   /**

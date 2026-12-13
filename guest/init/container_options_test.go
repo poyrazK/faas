@@ -13,6 +13,7 @@ func TestPlanAppCapabilities(t *testing.T) {
 		options *api.ContainerOptions
 		uid     uint32
 		want    appCapabilityPlan
+		lastCap int
 	}{
 		{"nothing", nil, 1000, appCapabilityPlan{}},
 		{"add for a non-root user", &api.ContainerOptions{CapAdd: []string{"NET_ADMIN", "NET_BIND_SERVICE"}}, 1000,
@@ -23,10 +24,14 @@ func TestPlanAppCapabilities(t *testing.T) {
 		{"drop for a non-root user borrows SETPCAP", &api.ContainerOptions{CapDrop: []string{"MKNOD"}}, 1000,
 			appCapabilityPlan{Ambient: []int{8}, Drop: []int{27}, Lower: []int{8}}},
 		{"add wins over drop ALL", &api.ContainerOptions{CapAdd: []string{"SETPCAP"}, CapDrop: []string{"ALL"}}, 1000,
-			appCapabilityPlan{Ambient: []int{8}, Drop: []int{0, 1, 2, 3, 4, 5, 6, 7, 9, 10}}},
+			appCapabilityPlan{Ambient: []int{8}, Drop: []int{0, 1, 2, 3, 4, 5, 6, 7, 9, 10}}, 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := planAppCapabilities(tc.options, tc.uid, 10)
+			lastCap := tc.lastCap
+			if lastCap == 0 {
+				lastCap = capLastKnown
+			}
+			got, err := planAppCapabilities(tc.options, tc.uid, lastCap)
 			if err != nil {
 				t.Fatal(err)
 			}

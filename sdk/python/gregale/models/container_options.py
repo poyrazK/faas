@@ -18,10 +18,7 @@ T = TypeVar("T", bound="ContainerOptions")
 
 @_attrs_define
 class ContainerOptions:
-    """A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process
-    (ADR-20261213183620).
-
-    """
+    """A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."""
 
     sysctls: list[Sysctl] | Unset = UNSET
     """Kernel parameters set before the app starts, sorted by name."""

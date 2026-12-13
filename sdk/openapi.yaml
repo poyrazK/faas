@@ -60807,7 +60807,7 @@ components:
           description: "For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty."
     ContainerOptions:
       type: object
-      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process (ADR-20261213183620)."
+      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."
       properties:
         sysctls:
           type: array

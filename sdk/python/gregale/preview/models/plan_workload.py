@@ -100,8 +100,7 @@ class PlanWorkload:
     ulimits: list[Ulimit] | Unset = UNSET
     """The service's Compose ulimits, set on its app process."""
     container_options: ContainerOptions | Unset = UNSET
-    """A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process
-    (ADR-20261213183620)."""
+    """A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."""
     resources: ComposeResources | Unset = UNSET
     """A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields
     are undeclared and keep the app's own settings."""

@@ -141,8 +141,7 @@ class AppManifest:
     """Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits,
     sorted by name."""
     container_options: ContainerOptions | Unset = UNSET
-    """A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process
-    (ADR-20261213183620)."""
+    """A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."""
     stop_grace_period: None | str | Unset = UNSET
     """OCI StopGracePeriod as a Go duration string (e.g. "30s"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s)
     enforced by Validate."""
