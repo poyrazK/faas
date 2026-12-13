@@ -36,6 +36,7 @@ func TestTenantIPv6For(t *testing.T) {
 		{"builder", WakeRequest{AppID: "a", ExportDir: "/tmp/out"}, false},
 		{"quarantined app", WakeRequest{AppID: "a", Quarantine: true}, false},
 		{"rehearsal", WakeRequest{AppID: "a", RehearsalRunID: "r"}, false},
+		{"contained environment branch", WakeRequest{AppID: "a", environmentBranch: &environmentBranchContainment{}}, false},
 	} {
 		if got := m.tenantIPv6For(tc.req); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
@@ -190,5 +191,49 @@ func TestIPv6AddressOn(t *testing.T) {
 	}
 	if ok, _ := ipv6AddressOn(path, "br-other", addr); ok {
 		t.Fatal("address found on the wrong interface")
+	}
+}
+
+// adr: 20261213134629 §5, §8 — a revoked VM stays IPv4 to the resolver: a
+// later resume asks the guest to keep IPv6 off, and a hook answering after
+// the revoke cannot turn it back on.
+func TestTenantIPv6RevokeIsSticky(t *testing.T) {
+	runner := &fakeRunner{}
+	m := newTestManager(runner, &fakeVMM{})
+	inst := &Instance{Lease: Lease{Instance: "i-v", HostIP: netip.MustParseAddr("10.100.0.9")}, guestIPv6: true}
+	inst.Net.IPv6, inst.Net.Netns = true, "fc-i-v"
+	m.live["i-v"] = inst
+	err := m.resumeHookWithNetwork(t.Context(), inst, func(ctx context.Context) error {
+		m.revokeTenantIPv6(t.Context(), inst) // lands while the hook runs
+		resumeNetworkFromContext(ctx).guest.Store(true)
+		return nil
+	})
+	if err != nil || inst.guestIPv6 || !inst.ipv6Revoked {
+		t.Fatalf("after revoke mid-hook: guestIPv6=%v revoked=%v err=%v", inst.guestIPv6, inst.ipv6Revoked, err)
+	}
+	_ = m.resumeHookWithNetwork(t.Context(), inst, func(ctx context.Context) error {
+		if got := resumeNetworkIPv6(ctx); got == nil || *got {
+			t.Errorf("a resume after the revoke asked for IPv6: %v", got)
+		}
+		return nil
+	})
+	if id, ok := m.ResolveServiceCaller(inst.Lease.HostIP); !ok || id.IPv6 {
+		t.Fatalf("resolver identity after revoke: %+v %v", id, ok)
+	}
+	block := m.adoptionBlockFor(inst, time.Now())
+	if !block.Network.IPv6Revoked || m.adoptedInstance(inst.Lease, &block).ipv6Revoked != true {
+		t.Fatal("the revoke did not survive adoption")
+	}
+}
+
+// adr: 20261213134629 §5 — sandbox sessions wake as execution guests and
+// still report their IPv6 to the resolver.
+func TestServiceCallerIPv6ForSandboxSessions(t *testing.T) {
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	inst := &Instance{Lease: Lease{Instance: "s-1", HostIP: netip.MustParseAddr("10.100.0.10")}, ExecutionOnly: true, SandboxID: "sb", guestIPv6: true}
+	inst.Net.IPv6 = true
+	m.live["s-1"] = inst
+	if id, ok := m.ResolveServiceCaller(inst.Lease.HostIP); !ok || !id.IPv6 {
+		t.Fatalf("sandbox session identity: %+v %v", id, ok)
 	}
 }

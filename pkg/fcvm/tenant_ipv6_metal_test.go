@@ -78,7 +78,7 @@ func TestMetalTenantIPv6WebSession(t *testing.T) {
 	}
 
 	req := webMetalWake(t, base, "sbx-ipv6")
-	req.EgressAllow = []string{"v6.example"}
+	req.EgressAllow = []string{"v6.example.com"}
 	inst, err := m.WakeSandbox(ctx, req)
 	if err != nil {
 		t.Fatalf("wake: %v", err)
@@ -106,7 +106,7 @@ func TestMetalTenantIPv6WebSession(t *testing.T) {
 		t.Fatalf("before the grant:\n%s", out)
 	}
 	owner := resolvedOwner(t, m, inst.Net.HostIP)
-	if err := m.AllowResolvedEgressNamed(ctx, inst.Net.HostIP, owner, "v6.example", []netip.Addr{netip.MustParseAddr(ipv6MetalHost)}, time.Minute, 0); err != nil {
+	if err := m.AllowResolvedEgressNamed(ctx, inst.Net.HostIP, owner, "v6.example.com", []netip.Addr{netip.MustParseAddr(ipv6MetalHost)}, time.Minute, 0); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	want := ipv6MetalHost + " 443 open\n" + ipv6MetalDenied + " 443 closed\n"
