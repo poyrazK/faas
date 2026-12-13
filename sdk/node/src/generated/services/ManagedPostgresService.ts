@@ -10,6 +10,7 @@ import type { CreateDataAPIContractTaskRequest } from '../models/CreateDataAPICo
 import type { CreateManagedPostgresBindingRequest } from '../models/CreateManagedPostgresBindingRequest.js';
 import type { CreateManagedPostgresDatabaseRequest } from '../models/CreateManagedPostgresDatabaseRequest.js';
 import type { CreateManagedPostgresMaskedBranchRequest } from '../models/CreateManagedPostgresMaskedBranchRequest.js';
+import type { CreatePostgresDatabaseTaskRequest } from '../models/CreatePostgresDatabaseTaskRequest.js';
 import type { DataAPIChangeEventBatch } from '../models/DataAPIChangeEventBatch.js';
 import type { DataAPIChangeEventBatchResponse } from '../models/DataAPIChangeEventBatchResponse.js';
 import type { DataAPIChangeHookReport } from '../models/DataAPIChangeHookReport.js';
@@ -91,6 +92,7 @@ import type { ManagedPostgresTableHealth } from '../models/ManagedPostgresTableH
 import type { ManagedPostgresUpgradeRehearsal } from '../models/ManagedPostgresUpgradeRehearsal.js';
 import type { ManagedPostgresUsageResponse } from '../models/ManagedPostgresUsageResponse.js';
 import type { ManagedPostgresWakeWithApp } from '../models/ManagedPostgresWakeWithApp.js';
+import type { PostgresDatabaseTask } from '../models/PostgresDatabaseTask.js';
 import type { PostgresMigrationPullRequest } from '../models/PostgresMigrationPullRequest.js';
 import type { PostgresMigrationRehearsal } from '../models/PostgresMigrationRehearsal.js';
 import type { PostgresMigrationRehearsalRequest } from '../models/PostgresMigrationRehearsalRequest.js';
@@ -539,6 +541,77 @@ export class ManagedPostgresService {
       url: '/v1/postgres/databases/{id}/schema',
       path: {
         'id': id,
+      },
+    });
+  }
+  /**
+   * Run SQL on a database no app is bound to, as a database task.
+   * Requires the data:read scope (or admin) and MFA; write mode also
+   * requires postgres:manage. Admits a database task: the script runs
+   * in a task VM that belongs to
+   * the database, as a per-task platform login, and its results stream
+   * back over the attach session. The request names only the script's
+   * SHA-256 and size; the script itself travels over the session.
+   * Refused with postgres_database_bound once any app is bound to the
+   * database, with postgres_database_not_ready unless the database is
+   * ready, and with postgres_database_task_active while another task of
+   * it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+   * and size, never its text. Cache-Control no-store: the attach token
+   * is shown once.
+   *
+   * @returns Problem Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, or the rate limit.
+   * @returns PostgresDatabaseTask The admitted database task with its one-time attach credential.
+   * @throws ApiError
+   */
+  public static createPostgresDatabaseTask({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: CreatePostgresDatabaseTaskRequest,
+  }): CancelablePromise<Problem | PostgresDatabaseTask> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/tasks',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `An app is bound to the database (postgres_database_bound), the database is not ready (postgres_database_not_ready), or another task of it is in progress (postgres_database_task_active).`,
+      },
+    });
+  }
+  /**
+   * Read one database task.
+   * Requires the postgres:read scope (or admin) and MFA. Returns the task's status and outcome, never its script, rows or attach credential.
+   * @returns PostgresDatabaseTask The database task's status and outcome.
+   * @returns Problem Missing sign-in, scope or MFA, no such database task, database tasks not enabled, or the rate limit.
+   * @throws ApiError
+   */
+  public static getPostgresDatabaseTask({
+    id,
+    taskId,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * The database task's identifier, from the response that admitted it.
+     */
+    taskId: string,
+  }): CancelablePromise<PostgresDatabaseTask | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/postgres/databases/{id}/tasks/{task_id}',
+      path: {
+        'id': id,
+        'task_id': taskId,
       },
     });
   }
@@ -5280,6 +5353,89 @@ export class ManagedPostgresService {
       query: {
         'pid': pid,
         'backend_start': backendStart,
+      },
+    });
+  }
+  /**
+   * Run SQL on an organization database no app is bound to, as a database task.
+   * Requires the data:read scope (or admin) and MFA; write mode also
+   * requires postgres:manage. On the organization's database. Admits a database task: the script runs
+   * in a task VM that belongs to
+   * the database, as a per-task platform login, and its results stream
+   * back over the attach session. The request names only the script's
+   * SHA-256 and size; the script itself travels over the session.
+   * Refused with postgres_database_bound once any app is bound to the
+   * database, with postgres_database_not_ready unless the database is
+   * ready, and with postgres_database_task_active while another task of
+   * it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+   * and size, never its text. Cache-Control no-store: the attach token
+   * is shown once.
+   *
+   * @returns Problem Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, or the rate limit.
+   * @returns PostgresDatabaseTask The admitted database task with its one-time attach credential.
+   * @throws ApiError
+   */
+  public static createOrgPostgresDatabaseTask({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: CreatePostgresDatabaseTaskRequest,
+  }): CancelablePromise<Problem | PostgresDatabaseTask> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/tasks',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `An app is bound to the database (postgres_database_bound), the database is not ready (postgres_database_not_ready), or another task of it is in progress (postgres_database_task_active).`,
+      },
+    });
+  }
+  /**
+   * Read one database task of an organization database.
+   * Requires the postgres:read scope (or admin) and MFA. On the organization's database. Returns the task's status and outcome, never its script, rows or attach credential.
+   * @returns PostgresDatabaseTask The database task's status and outcome.
+   * @returns Problem Missing sign-in, scope or MFA, no such database task, database tasks not enabled, or the rate limit.
+   * @throws ApiError
+   */
+  public static getOrgPostgresDatabaseTask({
+    organization,
+    id,
+    taskId,
+  }: {
+    /**
+     * Slug of the organization that owns the native PostgreSQL resource.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    /**
+     * The database task's identifier, from the response that admitted it.
+     */
+    taskId: string,
+  }): CancelablePromise<PostgresDatabaseTask | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}',
+      path: {
+        'organization': organization,
+        'id': id,
+        'task_id': taskId,
       },
     });
   }
