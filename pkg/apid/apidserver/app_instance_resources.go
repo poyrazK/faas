@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/prometheus/common/model"
 	promlabels "github.com/prometheus/prometheus/model/labels"
 )
 
@@ -50,13 +51,13 @@ func (s *server) appInstanceResources(ctx context.Context, appID string, instanc
 		}
 		// Prometheus can return both target label sets after an address or
 		// metadata change. Keep all metrics for a sample on the same target.
-		key := string(promlabels.FromMap(labels).BytesWithoutLabels(nil, promlabels.MetricName))
+		key := string(promlabels.FromMap(labels).BytesWithoutLabels(nil, model.MetricNameLabel))
 		sample, ok := samples[key]
 		if !ok {
 			sample = targetSample{instance.ID, make(map[string]float64, len(metrics))}
 			samples[key] = sample
 		}
-		sample.metrics[labels[promlabels.MetricName]] = point.Value
+		sample.metrics[labels[model.MetricNameLabel]] = point.Value
 	}
 
 	now := time.Now()
