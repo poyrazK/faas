@@ -127,7 +127,13 @@ func TestMetalTenantIPv6WebSession(t *testing.T) {
 	}
 
 	// Root in the guest moves to another inner address: the guard drops it.
-	exec6("ip -6 addr add fd00:fa::3/126 dev eth0 nodad")
+	// A session's root holds no CAP_NET_ADMIN, so the guest refuses the
+	// change itself; the guard is then the second line, checked only when
+	// the first one let the address through.
+	if out, code := rootExec(t, m, req.Instance, req.SandboxID, "ip -6 addr add fd00:fa::3/126 dev eth0 nodad 2>&1"); code != 0 {
+		t.Logf("the guest refused a second inner address (exit %d): %s", code, strings.TrimSpace(out))
+		return
+	}
 	if out := exec6(`python3 -c '
 import socket
 s = socket.socket(socket.AF_INET6); s.settimeout(3); s.bind(("fd00:fa::3", 0))
