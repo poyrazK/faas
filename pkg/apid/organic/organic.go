@@ -1,4 +1,5 @@
-package apidserver
+// Package organic counts first-party search conversions with fixed metric labels.
+package organic
 
 import (
 	"encoding/json"
@@ -22,9 +23,9 @@ var organicLandings = []string{
 	"solutions", "research", "vs", "tools",
 }
 
-// Pre-initialize all 192 combinations. Otherwise the first conversion for a
+// InitCounters pre-initializes all 192 combinations. Otherwise the first conversion for a
 // low-volume page can be missed when computing increases between scrapes.
-func initOrganicCounters(count *prometheus.CounterVec) {
+func InitCounters(count *prometheus.CounterVec) {
 	for _, stage := range organicStages {
 		for _, engine := range organicEngines {
 			for _, landing := range organicLandings {
@@ -34,7 +35,8 @@ func initOrganicCounters(count *prometheus.CounterVec) {
 	}
 }
 
-func recordOrganic(w http.ResponseWriter, r *http.Request, count *prometheus.CounterVec) {
+// Record validates and counts a single event from the public site.
+func Record(w http.ResponseWriter, r *http.Request, count *prometheus.CounterVec) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Header.Get("Origin") != "https://gregale.dev" {
 		w.WriteHeader(http.StatusForbidden)

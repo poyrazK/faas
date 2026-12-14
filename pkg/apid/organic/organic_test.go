@@ -1,4 +1,4 @@
-package apidserver
+package organic
 
 import (
 	"net/http"
@@ -12,7 +12,7 @@ import (
 
 func TestOrganicCounters(t *testing.T) {
 	count := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_organic_total", Help: "Test events."}, []string{"stage", "engine", "landing"})
-	initOrganicCounters(count)
+	InitCounters(count)
 	if n := testutil.CollectAndCount(count); n != 192 {
 		t.Fatalf("initial series = %d", n)
 	}
@@ -36,7 +36,7 @@ func TestOrganicCounters(t *testing.T) {
 		r.Header.Set("Origin", tc.origin)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		recordOrganic(w, r, count)
+		Record(w, r, count)
 		if w.Code != tc.want {
 			t.Errorf("got %d, want %d for %s", w.Code, tc.want, tc.body)
 		}

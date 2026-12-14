@@ -18572,6 +18572,7 @@ paths:
 
   /v1/analytics/organic:
     post:
+      x-internal: true
       tags: [account]
       operationId: recordOrganicConversion
       summary: Count one browser-reported search conversion for the Gregale site.
