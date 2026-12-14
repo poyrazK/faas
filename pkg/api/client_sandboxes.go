@@ -49,6 +49,26 @@ func (c *Client) UpdateSandboxNetwork(ctx context.Context, id string, req Update
 	return out, c.do(ctx, "PATCH", "/v1/sandboxes/"+url.PathEscape(id)+"/network", req, &out)
 }
 
+// SandboxEgressPolicy reads the account's default web-mode egress policy
+// (ADR-20261117091026 §1).
+func (c *Client) SandboxEgressPolicy(ctx context.Context) (SandboxEgressPolicy, error) {
+	var out SandboxEgressPolicy
+	return out, c.do(ctx, "GET", "/v1/sandbox-egress-policy", nil, &out)
+}
+
+// PutSandboxEgressPolicy replaces the account's default web-mode egress
+// policy; empty lists clear it. Sessions admitted afterwards take it.
+func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPolicy) (SandboxEgressPolicy, error) {
+	if p.Allow == nil {
+		p.Allow = []string{}
+	}
+	if p.Deny == nil {
+		p.Deny = []string{}
+	}
+	var out SandboxEgressPolicy
+	return out, c.do(ctx, "PUT", "/v1/sandbox-egress-policy", p, &out)
+}
+
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
