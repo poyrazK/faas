@@ -2,7 +2,9 @@ package managedpostgres
 
 import (
 	"context"
+	"errors"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -97,6 +99,52 @@ func (s *Service) DisableConsoleLogin(ctx context.Context, database Database, mo
 		return err
 	}
 	return issuer.DisableConsoleLogin(ctx, request)
+}
+
+// SetConsoleLoginSealer sets how IssueSealedConsoleLogin seals a login: the
+// way binding credentials are sealed (ADR-20261204214006 §4). apid sets it
+// while wiring, before it serves requests.
+func (s *Service) SetConsoleLoginSealer(sealer CredentialSealer) { s.consoleLoginSealer = sealer }
+
+// IssueSealedConsoleLogin issues the console login of a database task and
+// seals it as the task VM's only secret, a connection URL under
+// api.PostgresDatabaseTaskEnvKey. The task stands in for a binding: the
+// envelope is bound to the database's account and named after the task. A
+// login that was issued but could not be sealed is turned off again, since
+// no task would hold its password.
+func (s *Service) IssueSealedConsoleLogin(ctx context.Context, database Database, mode api.PostgresTaskSQLMode, taskID string) ([]byte, error) {
+	if _, err := uuid.Parse(taskID); err != nil {
+		return nil, ErrInvalid
+	}
+	if s.consoleLoginSealer == nil {
+		return nil, ErrUnavailable
+	}
+	callCtx, cancel := context.WithTimeout(ctx, s.providerTimeout)
+	defer cancel()
+	material, err := s.IssueConsoleLogin(callCtx, database, mode)
+	if err != nil {
+		return nil, err
+	}
+	credential, err := ConsoleLoginRequest{ProviderResourceID: databaseDataResource(database), Mode: mode}.Credential()
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := s.consoleLoginSealer.SealCredential(ctx, Binding{
+		ID: taskID, AccountID: database.AccountID, DatabaseID: database.ID,
+		EnvironmentKey: api.PostgresDatabaseTaskEnvKey, Access: credential.Access, CredentialGeneration: 1,
+	}, material)
+	if err == nil && len(sealed.Ciphertext) == 0 {
+		err = ErrUnavailable
+	}
+	if err != nil {
+		offCtx, offCancel := context.WithTimeout(context.WithoutCancel(ctx), s.providerTimeout)
+		defer offCancel()
+		if offErr := s.DisableConsoleLogin(offCtx, database, mode); offErr != nil {
+			return nil, errors.Join(err, offErr)
+		}
+		return nil, err
+	}
+	return sealed.Ciphertext, nil
 }
 
 func (s *Service) consoleLoginIssuer(database Database, mode api.PostgresTaskSQLMode) (ConsoleLoginIssuer, ConsoleLoginRequest, error) {

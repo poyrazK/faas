@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -18,6 +19,11 @@ import (
 func TestPostgresDatabaseTasksMem(t *testing.T) {
 	store := state.NewMemStore()
 	postgresDatabaseTasksSuite(t, store, func(string) string { return uuid.NewString() })
+	postgresDatabaseTaskLoginsSuite(t, store, func(string) string { return uuid.NewString() }, func(id string, status state.PostgresDatabaseTaskStatus) {
+		if err := store.EndPostgresDatabaseTaskForTest(id, status); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestPostgresDatabaseTasksPG(t *testing.T) {
@@ -31,6 +37,12 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4,$5,$6,1)`, id, acc
 		return id
 	}
 	postgresDatabaseTasksSuite(t, s, func(accountID string) string { return insertDatabase(accountID, "ready") })
+	postgresDatabaseTaskLoginsSuite(t, s, func(accountID string) string { return insertDatabase(accountID, "ready") }, func(id string, status state.PostgresDatabaseTaskStatus) {
+		// As schedd will end a task; its lifecycle queries come with the VM.
+		if _, err := pool.Exec(ctx, `UPDATE postgres_database_tasks SET status = $2, finished_at = clock_timestamp() WHERE id = $1`, id, string(status)); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	// The PG store repeats apid's ready and bound checks under the database
 	// row lock, so a binding reserved after apid looked still refuses the task.
@@ -44,6 +56,7 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4,$5,$6,1)`, id, acc
 			AccountID: account.ID, DatabaseID: databaseID, Mode: api.PostgresTaskSQLRead,
 			ScriptSHA256: sha256.Sum256(script), ScriptBytes: len(script), MaxRows: 500, TimeoutSeconds: 30,
 			AttachTokenSHA256: sha256.Sum256([]byte("attach-token")),
+			ID:                uuid.NewString(), CredentialCiphertext: []byte("sealed-login"),
 		}
 	}
 	var notReady state.PostgresDatabaseTaskNotReadyError
@@ -100,6 +113,7 @@ func postgresDatabaseTasksSuite(t *testing.T, store postgresDatabaseTaskTestStor
 			AccountID: account.ID, DatabaseID: databaseID, Mode: api.PostgresTaskSQLWrite,
 			ScriptSHA256: sha256.Sum256(script), ScriptBytes: len(script), MaxRows: 500, TimeoutSeconds: 600,
 			AttachTokenSHA256: sha256.Sum256([]byte("attach-token")),
+			ID:                uuid.NewString(), CredentialCiphertext: []byte("sealed-login"),
 		}
 	}
 
@@ -108,7 +122,8 @@ func postgresDatabaseTasksSuite(t *testing.T, store postgresDatabaseTaskTestStor
 		t.Fatalf("CreatePostgresDatabaseTask: %v", err)
 	}
 	if task.Status != state.PostgresDatabaseTaskQueued || task.ScriptSHA256 != sha256.Sum256(script) || task.ScriptBytes != len(script) ||
-		task.Mode != api.PostgresTaskSQLWrite || task.StartedAt != nil || task.FinishedAt != nil {
+		task.Mode != api.PostgresTaskSQLWrite || task.StartedAt != nil || task.FinishedAt != nil ||
+		task.LoginIssuedAt == nil || task.LoginDisabledAt != nil {
 		t.Fatalf("created task = %+v", task)
 	}
 	if got, ok := api.ParsePostgresTaskSQLCommand(task.Command()); !ok || got.EnvKey != api.PostgresDatabaseTaskEnvKey || got.SHA256 != task.ScriptSHA256 {
@@ -147,11 +162,169 @@ func postgresDatabaseTasksSuite(t *testing.T, store postgresDatabaseTaskTestStor
 		},
 		"no attach token":   func(p *state.CreatePostgresDatabaseTaskParams) { p.AttachTokenSHA256 = [sha256.Size]byte{} },
 		"malformed account": func(p *state.CreatePostgresDatabaseTaskParams) { p.AccountID = "nope" },
+		"no task id":        func(p *state.CreatePostgresDatabaseTaskParams) { p.ID = "" },
+		"no sealed login":   func(p *state.CreatePostgresDatabaseTaskParams) { p.CredentialCiphertext = nil },
+		"sealed login too large": func(p *state.CreatePostgresDatabaseTaskParams) {
+			p.CredentialCiphertext = make([]byte, state.PostgresDatabaseTaskCredentialMaxBytes+1)
+		},
+		"task id in use": func(p *state.CreatePostgresDatabaseTaskParams) { p.ID = task.ID },
 	} {
 		p := params(newDatabase(account.ID))
 		mutate(&p)
 		if _, err := store.CreatePostgresDatabaseTask(ctx, p); !errors.Is(err, state.ErrPostgresDatabaseTaskInvalid) {
 			t.Fatalf("%s: err = %v, want ErrPostgresDatabaseTaskInvalid", name, err)
 		}
+	}
+}
+
+type postgresDatabaseTaskLoginTestStore interface {
+	postgresDatabaseTaskTestStore
+	state.PostgresDatabaseTaskLoginStore
+}
+
+// ADR-20261204214006 §4: the login lock is per database, a task in
+// progress holds the login, ended tasks are listed until their login is
+// recorded off, and a later task of the same database and mode supersedes
+// an earlier one's login.
+func postgresDatabaseTaskLoginsSuite(t *testing.T, store postgresDatabaseTaskLoginTestStore, newDatabase func(accountID string) string, end func(string, state.PostgresDatabaseTaskStatus)) {
+	ctx := context.Background()
+	account, err := store.CreateAccount(ctx, "db-task-logins-"+uuid.NewString()[:8]+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, other := newDatabase(account.ID), newDatabase(account.ID)
+
+	release, err := store.AcquirePostgresDatabaseTaskLoginLock(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	if _, err := store.AcquirePostgresDatabaseTaskLoginLock(waitCtx, database); err == nil {
+		t.Fatal("a second holder took a held login lock")
+	}
+	cancel()
+	releaseOther, err := store.AcquirePostgresDatabaseTaskLoginLock(ctx, other)
+	if err != nil {
+		t.Fatalf("another database's lock must not wait: %v", err)
+	}
+	releaseOther(ctx)
+	release(ctx)
+	if release, err = store.AcquirePostgresDatabaseTaskLoginLock(ctx, database); err != nil {
+		t.Fatalf("released lock: %v", err)
+	}
+	release(ctx)
+	if _, err := store.AcquirePostgresDatabaseTaskLoginLock(ctx, "not-a-uuid"); !errors.Is(err, state.ErrPostgresDatabaseTaskInvalid) {
+		t.Fatalf("malformed database id: %v", err)
+	}
+
+	script := []byte("select 1")
+	create := func(mode api.PostgresTaskSQLMode) state.PostgresDatabaseTask {
+		t.Helper()
+		task, err := store.CreatePostgresDatabaseTask(ctx, state.CreatePostgresDatabaseTaskParams{
+			ID: uuid.NewString(), AccountID: account.ID, DatabaseID: database, Mode: mode,
+			ScriptSHA256: sha256.Sum256(script), ScriptBytes: len(script), MaxRows: 500, TimeoutSeconds: 30,
+			AttachTokenSHA256: sha256.Sum256([]byte("attach-token")), CredentialCiphertext: []byte("sealed-login"),
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", mode, err)
+		}
+		return task
+	}
+	busy := func() bool {
+		t.Helper()
+		busy, err := store.PostgresDatabaseTaskInProgress(ctx, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return busy
+	}
+	listed := func(after state.PostgresDatabaseTaskLoginCursor, limit int) []string {
+		t.Helper()
+		refs, err := store.PostgresDatabaseTaskLoginsToTurnOff(ctx, after, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, ref := range refs {
+			if ref.DatabaseID == database {
+				ids = append(ids, ref.ID)
+			}
+		}
+		return ids
+	}
+	login := func(id string) state.PostgresDatabaseTaskLogin {
+		t.Helper()
+		login, err := store.PostgresDatabaseTaskLogin(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return login
+	}
+	mark := func(id string) bool {
+		t.Helper()
+		marked, err := store.MarkPostgresDatabaseTaskLoginOff(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return marked
+	}
+
+	if busy() {
+		t.Fatal("a database with no task is busy")
+	}
+	first := create(api.PostgresTaskSQLWrite)
+	if !busy() || len(listed(state.PostgresDatabaseTaskLoginCursor{}, 0)) != 0 || mark(first.ID) {
+		t.Fatal("a queued task must hold the login and stay unlisted")
+	}
+	end(first.ID, state.PostgresDatabaseTaskFailed)
+	if busy() {
+		t.Fatal("an ended task still holds the login")
+	}
+	if got := listed(state.PostgresDatabaseTaskLoginCursor{}, 0); len(got) != 1 || got[0] != first.ID {
+		t.Fatalf("listed = %v, want the ended task", got)
+	}
+	if got := login(first.ID); got.IssuedAt == nil || got.Superseded || !got.Ended() || got.Mode != api.PostgresTaskSQLWrite || got.AccountID != account.ID {
+		t.Fatalf("login = %+v", got)
+	}
+
+	second := create(api.PostgresTaskSQLWrite)
+	if !login(first.ID).Superseded || login(second.ID).Superseded {
+		t.Fatal("a later task's login must supersede the earlier one, and only that way round")
+	}
+	if !mark(first.ID) || mark(first.ID) {
+		t.Fatal("an ended task is marked off exactly once")
+	}
+	if got := login(first.ID); got.DisabledAt == nil {
+		t.Fatalf("marked login = %+v", got)
+	}
+	if got := listed(state.PostgresDatabaseTaskLoginCursor{}, 0); len(got) != 0 {
+		t.Fatalf("listed = %v, want none once marked", got)
+	}
+
+	// Another mode's login is another login: a read task supersedes no
+	// write task.
+	end(second.ID, state.PostgresDatabaseTaskSucceeded)
+	var reads []string
+	for range 3 {
+		task := create(api.PostgresTaskSQLRead)
+		end(task.ID, state.PostgresDatabaseTaskCancelled)
+		reads = append(reads, task.ID)
+	}
+	if login(second.ID).Superseded {
+		t.Fatal("a read task superseded a write task's login")
+	}
+	all := listed(state.PostgresDatabaseTaskLoginCursor{}, 0)
+	if want := append([]string{second.ID}, reads...); strings.Join(all, ",") != strings.Join(want, ",") {
+		t.Fatalf("listed = %v, want %v oldest first", all, want)
+	}
+	refs, err := store.PostgresDatabaseTaskLoginsToTurnOff(ctx, state.PostgresDatabaseTaskLoginCursor{}, 2)
+	if err != nil || len(refs) != 2 {
+		t.Fatalf("first page = %v, %v", refs, err)
+	}
+	if rest := listed(refs[1].Cursor(), 0); strings.Join(rest, ",") != strings.Join(all[2:], ",") {
+		t.Fatalf("next page = %v, want %v", rest, all[2:])
+	}
+	if _, err := store.PostgresDatabaseTaskLogin(ctx, uuid.NewString()); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("unknown task: %v", err)
 	}
 }

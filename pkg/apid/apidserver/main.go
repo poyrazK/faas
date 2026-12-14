@@ -937,6 +937,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxScenarios(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxSuites(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresBindingReconciler(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresDatabaseTaskLoginSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresMigrationRehearsals(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPreviewDatabaseSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCleanupReconciler(ctx) })
@@ -1946,6 +1947,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	srv.configureAgents(deps.pool)
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
+	}
+	if b := srv.sandboxStorageBilling; b != nil {
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
 	}
 	srv.configureDataAPIUsage(deps.pool)
 	srv.configureDataAPIMCP(deps.pool)

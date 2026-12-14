@@ -12985,6 +12985,15 @@ var (
 	SandboxBrowserExtractErrorDetailMaxBytes   = 2_000
 	SandboxBrowserExtractInvalidAnswerMaxBytes = 4 << 10
 	SandboxExtractWorkersPerNode               = 8
+	// ADR-20261211201414 §1–§5 (browser form and page actions): a CSS
+	// selector targeting an element is at most SandboxBrowserSelectorMaxChars
+	// characters; a click clicks at most SandboxBrowserClickCountMax times; a
+	// drag moves in SandboxBrowserDragSteps steps; a network_idle wait ends
+	// after SandboxBrowserNetworkIdleMS with no request in flight.
+	SandboxBrowserSelectorMaxChars = 500
+	SandboxBrowserClickCountMax    = 3
+	SandboxBrowserDragSteps        = 10
+	SandboxBrowserNetworkIdleMS    = 500
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -13396,8 +13405,14 @@ var (
 	SandboxRegistryCacheStreamsPerAccount = 64
 	SandboxRegistryCacheIdleSec           = 15
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
-	// (captures and volume backups) an account keeps free each month (§8).
-	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
+	// (captures, volume backups, browser profiles and recordings) an account
+	// keeps free each month (§8). Bytes above it are billed at
+	// SandboxStorageMillicentsPerGiBMonth (ADR-20261122132055 §8 amendment 2).
+	SandboxPausedBytesFreePerAccount = [4]int64{0, 10 << 30, 50 << 30, 250 << 30}
+	// SandboxStorageMillicentsPerGiBMonth prices stored sandbox bytes above
+	// SandboxPausedBytesFreePerAccount: the object-storage rate, $0.03 per
+	// GiB-month, so the product has one storage rate (owner, 2026-12-13).
+	SandboxStorageMillicentsPerGiBMonth = ObjectStorageMillicentsPerGiBMonth
 	// SandboxExposedPortsMax, SandboxPreviewRequestsPerSec and
 	// SandboxPublicPreview govern preview URLs (§11): ports per session,
 	// requests per second per session, and whether a port may be public.

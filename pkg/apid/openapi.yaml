@@ -11389,8 +11389,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -18569,6 +18572,33 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/analytics/organic:
+    post:
+      x-internal: true
+      tags: [account]
+      operationId: recordOrganicConversion
+      summary: Count one browser-reported search conversion for the Gregale site.
+      description: "First-party website telemetry. Use the production site origin and omit credentials. Only fixed labels are accepted, with a maximum request size of 256 bytes."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stage, engine, landing]
+              properties:
+                stage: { type: string, enum: [organic_landing, organic_product_click, organic_signup, organic_first_deploy] }
+                engine: { type: string, enum: [google, other] }
+                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools] }
+      responses:
+        '204': { description: Counted in aggregate. }
+        '400': { description: Invalid event. }
+        '403': { description: Unexpected origin. }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { description: Metrics unavailable. }
 
   /v1/account:
     get:
@@ -87956,8 +87986,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -117588,6 +117621,10 @@ components:
       properties:
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         email: { type: string, format: email }
+        created_at:
+          type: string
+          format: date-time
+          description: "Account creation time in UTC. Omitted when unavailable."
         email_verified: { type: boolean }
         display_name: { type: string, maxLength: 80, description: "Optional display name; absent when unset." }
         email_verification_grace_ends_at:
@@ -180737,7 +180774,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     CreatePostgresDatabaseTaskProblem:
-      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, or the rate limit.
+      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, a backend that cannot issue the task's login (postgres_database_task_unsupported, 501), managed PostgreSQL unavailable, or the rate limit.
       content:
         application/problem+json:
           schema:

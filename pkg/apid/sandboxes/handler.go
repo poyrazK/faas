@@ -119,6 +119,12 @@ type Handler struct {
 	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
 	// Off, extract is sandbox_extract_unavailable.
 	BrowserExtract bool
+	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
+	// CSS selectors, click buttons and counts, and the selector and
+	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
+	// base image carry them. Off, they are
+	// sandbox_browser_form_actions_unavailable.
+	BrowserFormActions bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
