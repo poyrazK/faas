@@ -5089,6 +5089,7 @@ export function requestRulesArgs(argv) {
       }
       case '--action-id':
       case '--timeout':
+      case '--max-chars':
         i++;
         break;
       default:
