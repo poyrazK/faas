@@ -52,6 +52,21 @@ func (s *Store) SandboxStorageByteHours(ctx context.Context, accountID string, f
 	return n, nil
 }
 
+// SandboxStorageUnclosedMonths lists, oldest first, the UTC months before
+// `before` in which some account has metered sandbox storage and no closed
+// record.
+func (s *Store) SandboxStorageUnclosedMonths(ctx context.Context, before time.Time) ([]time.Time, error) {
+	rows, err := s.q.SandboxStorageUnclosedMonths(ctx, s.pool, pgTime(before))
+	if err != nil {
+		return nil, fmt.Errorf("list unclosed sandbox storage months: %w", err)
+	}
+	months := make([]time.Time, 0, len(rows))
+	for _, r := range rows {
+		months = append(months, r.Time.UTC())
+	}
+	return months, nil
+}
+
 // SandboxStorageBillingPeriod returns the account's closed month starting
 // at periodStart, and false when it is not closed yet.
 func (s *Store) SandboxStorageBillingPeriod(ctx context.Context, accountID string, periodStart time.Time) (SandboxStorageBillingPeriod, bool, error) {

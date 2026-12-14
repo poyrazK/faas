@@ -3240,6 +3240,18 @@ SELECT COALESCE(sum(capture_bytes + volume_bytes + browser_profile_bytes + brows
 FROM sandbox_storage_hours
 WHERE account_id = sqlc.arg(account_id)::text::uuid AND hour >= sqlc.arg(from_hour)::timestamptz AND hour < sqlc.arg(to_hour)::timestamptz;
 
+-- name: SandboxStorageUnclosedMonths :many
+-- The UTC months before before_hour that hold metered sandbox storage of
+-- an account without a closed record for that month, oldest first.
+SELECT DISTINCT (date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::timestamptz AS month
+FROM sandbox_storage_hours h
+WHERE h.hour < sqlc.arg(before_hour)::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_periods p
+    WHERE p.account_id = h.account_id
+      AND p.period_start = date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+ORDER BY month;
+
 -- name: GetSandboxStorageBillingPeriod :one
 SELECT stored_byte_hours, included_byte_hours, millicents_per_gib_month, storage_millicents, finalized_at
 FROM sandbox_storage_billing_periods

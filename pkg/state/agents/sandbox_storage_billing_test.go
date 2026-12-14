@@ -35,11 +35,18 @@ func TestSandboxStorageBillingPeriod(t *testing.T) {
 	if _, ok, err := s.SandboxStorageBillingPeriod(ctx, account, nov); err != nil || ok {
 		t.Fatalf("open month read as closed (%v)", err)
 	}
+	// November and December hold hours; only months before `before` count.
+	if months, err := s.SandboxStorageUnclosedMonths(ctx, dec); err != nil || len(months) != 1 || !months[0].Equal(nov) {
+		t.Fatalf("unclosed months before December = %v (%v), want [November]", months, err)
+	}
 	p := agents.SandboxStorageBillingPeriod{AccountID: account, PeriodStart: nov, PeriodEnd: dec,
 		StoredByteHours: byteHours, IncludedByteHours: 10, MillicentsPerGiBMonth: 3000, StorageMillicents: 7}
 	got, err := s.RecordSandboxStorageBillingPeriod(ctx, p)
 	if err != nil || got.StorageMillicents != 7 || got.StoredByteHours != byteHours || got.FinalizedAt.IsZero() {
 		t.Fatalf("recorded %+v (%v)", got, err)
+	}
+	if months, err := s.SandboxStorageUnclosedMonths(ctx, dec.AddDate(0, 1, 0)); err != nil || len(months) != 1 || !months[0].Equal(dec) {
+		t.Fatalf("unclosed months after closing November = %v (%v), want [December]", months, err)
 	}
 	// A closed month is immutable: a second close keeps the first record.
 	p.StorageMillicents = 99

@@ -10774,6 +10774,39 @@ func (q *Queries) SandboxStorageByteHours(ctx context.Context, db DBTX, arg Sand
 	return byte_hours, err
 }
 
+const sandboxStorageUnclosedMonths = `-- name: SandboxStorageUnclosedMonths :many
+SELECT DISTINCT (date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::timestamptz AS month
+FROM sandbox_storage_hours h
+WHERE h.hour < $1::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_periods p
+    WHERE p.account_id = h.account_id
+      AND p.period_start = date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+ORDER BY month
+`
+
+// The UTC months before before_hour that hold metered sandbox storage of
+// an account without a closed record for that month, oldest first.
+func (q *Queries) SandboxStorageUnclosedMonths(ctx context.Context, db DBTX, beforeHour pgtype.Timestamptz) ([]pgtype.Timestamptz, error) {
+	rows, err := db.Query(ctx, sandboxStorageUnclosedMonths, beforeHour)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.Timestamptz{}
+	for rows.Next() {
+		var month pgtype.Timestamptz
+		if err := rows.Scan(&month); err != nil {
+			return nil, err
+		}
+		items = append(items, month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sandboxTaskCallByCall = `-- name: SandboxTaskCallByCall :one
 SELECT sandbox_id::text AS sandbox_id FROM agent_sandbox_task_calls
  WHERE endpoint_id=$1::text::uuid AND thread_id=$2::text
