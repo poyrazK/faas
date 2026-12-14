@@ -39,6 +39,15 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}
 	apidserver.QualifyObjectAccounting(t, e, bucket.ID)
 	name := apidserver.SeedJob(t, e, "thumbnails", "registry.example/worker:v1")
+	// A replay needs the job's image ready and captured by the source run.
+	seeded, err := store.JobGetByName(ctx, bucket.AccountID, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.JobSetImageMaterialization(ctx, seeded.ID, seeded.ImageRef, "ready",
+		"sha256:"+strings.Repeat("a", 64), "jobs/thumbnails.ext4", ""); err != nil {
+		t.Fatal(err)
+	}
 	path := "/v1/jobs/" + name + "/runs"
 	uri := fmt.Sprintf("obj://%s/%s/images/", bucket.AppID, bucket.ID)
 	request := api.CreateJobRunRequest{InputPrefix: &api.JobPrefixInput{URI: uri, Include: []string{"**/*.jpg"},
