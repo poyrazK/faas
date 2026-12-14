@@ -3452,7 +3452,7 @@ func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, ar
 
 const getSandboxSessionUsage = `-- name: GetSandboxSessionUsage :one
 SELECT method, samples, expected_samples, measured_ms, paused_ms, frozen_ms, private_mb_ms, unpaused_private_mb_ms,
-       billable_mb_ms, peak_private_mb, cold_boot, final
+       billable_mb_ms, peak_private_mb, cold_boot, final, updated_at
   FROM sandbox_session_usage WHERE sandbox_id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -3474,6 +3474,7 @@ type GetSandboxSessionUsageRow struct {
 	PeakPrivateMb       int64
 	ColdBoot            bool
 	Final               bool
+	UpdatedAt           pgtype.Timestamptz
 }
 
 func (q *Queries) GetSandboxSessionUsage(ctx context.Context, db DBTX, arg GetSandboxSessionUsageParams) (GetSandboxSessionUsageRow, error) {
@@ -3492,6 +3493,7 @@ func (q *Queries) GetSandboxSessionUsage(ctx context.Context, db DBTX, arg GetSa
 		&i.PeakPrivateMb,
 		&i.ColdBoot,
 		&i.Final,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

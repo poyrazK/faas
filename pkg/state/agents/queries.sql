@@ -941,7 +941,7 @@ ON CONFLICT (sandbox_id) DO UPDATE SET method=excluded.method, samples=excluded.
 
 -- name: GetSandboxSessionUsage :one
 SELECT method, samples, expected_samples, measured_ms, paused_ms, frozen_ms, private_mb_ms, unpaused_private_mb_ms,
-       billable_mb_ms, peak_private_mb, cold_boot, final
+       billable_mb_ms, peak_private_mb, cold_boot, final, updated_at
   FROM sandbox_session_usage WHERE sandbox_id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: RequeueSandboxSession :execrows

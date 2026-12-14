@@ -33,5 +33,9 @@ func MonthToDateSpendCents(ctx context.Context, store state.Store, provider bill
 	if err != nil {
 		return 0, fmt.Errorf("month spend: managed postgres: %w", err)
 	}
-	return saturatedAdd(saturatedAdd(saturatedAdd(compute, egress), storage), databases), nil
+	sandboxes, err := SpendCapSandboxStorageCents(ctx, store, acct.ID, now)
+	if err != nil {
+		return 0, fmt.Errorf("month spend: sandbox storage: %w", err)
+	}
+	return saturatedAdd(saturatedAdd(saturatedAdd(saturatedAdd(compute, egress), storage), databases), sandboxes), nil
 }

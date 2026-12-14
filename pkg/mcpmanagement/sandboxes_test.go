@@ -36,6 +36,7 @@ type sandboxAPI struct {
 	written         map[string]string
 	gone            bool
 	dataAuth        []string
+	statsReads      int
 	// execAnswer, when set, answers foreground execs instead of "hello".
 	execAnswer func(body map[string]any) (int, any)
 	// actions are the browser actions posted; actionAnswer ends each one
@@ -74,7 +75,7 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if op != "" {
 		op = "/" + op
 	}
-	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:list" || op == "/files:remove" || op == "/code"
+	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:list" || op == "/files:remove" || op == "/code" || op == "/stats"
 	if data {
 		f.dataAuth = append(f.dataAuth, r.Header.Get("Authorization"))
 		if r.Header.Get("Authorization") != "Bearer "+testSessionToken || f.gone {
@@ -178,6 +179,18 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		res := f.actionAnswer(f.actions[seq-1])
 		res.SandboxID, res.Seq, res.Kind, res.State = id, seq, f.actions[seq-1].Kind, "done"
 		_ = json.NewEncoder(w).Encode(res)
+	case op == "/usage" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(api.SandboxUsage{SandboxID: id, RunningSeconds: 60, GBHours: 0.5,
+			Estimate: api.SandboxUsageEstimate{AmountMillicents: 2500, RateMillicentsPerGBHour: 5000, Basis: "overage_rate"}})
+	case op == "/stats" && r.Method == http.MethodGet:
+		f.statsReads++
+		history := make([]api.SandboxStatsSample, 30)
+		for i := range history {
+			history[i] = api.SandboxStatsSample{At: time.Unix(int64(1_800_000_000+5*i), 0).UTC(), CPUPercent: float64(i)}
+		}
+		cur := history[29]
+		_ = json.NewEncoder(w).Encode(api.SandboxStats{SandboxID: id, State: "running", VCPUs: 2, MemoryLimitMB: 1024,
+			IntervalSeconds: 5, Current: &cur, History: history})
 	case op == "/files:list":
 		_ = json.NewEncoder(w).Encode(sandboxproto.FileList{Entries: []sandboxproto.FileInfo{{Path: "/workspace/main.go", Type: "file", Size: 13, Mode: 0o644}}})
 	case op == "/code":

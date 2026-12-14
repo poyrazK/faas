@@ -37,6 +37,7 @@ var localDataMethods = map[string]bool{
 	vmmdpb.Vmmd_SandboxCall_FullMethodName:               true,
 	vmmdpb.Vmmd_PersistSandboxWorkspace_FullMethodName:   true,
 	vmmdpb.Vmmd_SaveSandboxBrowserProfile_FullMethodName: true,
+	vmmdpb.Vmmd_SandboxStats_FullMethodName:              true,
 	vmmdpb.Vmmd_InflightRequestTrace_FullMethodName:      true,
 	vmmdpb.Vmmd_Logs_FullMethodName:                      true,
 	vmmdpb.Vmmd_ResolveServiceCaller_FullMethodName:      true,

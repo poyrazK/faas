@@ -459,6 +459,61 @@ export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
+/**
+ * A session's measured use so far and its estimated cost
+ * (GregaleSandboxSession.usage, ADR-20261214155209 §1). Sandbox sessions are
+ * not billed yet: the estimate prices gbHours at the overage rate, and
+ * estimate.billed is false. Figures lag the session by up to a minute.
+ */
+export interface GregaleSessionUsage {
+  measuredSeconds: number;
+  runningSeconds: number;
+  /** Paused time, frozen time included. */
+  pausedSeconds: number;
+  frozenSeconds: number;
+  /** GiB of private memory held for an hour while running. */
+  gbHours: number;
+  peakMemoryMb: number;
+  /** True once the session ended and its last report is in. */
+  final: boolean;
+  /** RFC 3339; absent before the first report. */
+  updatedAt?: string;
+  estimate: { amountMillicents: number; rateMillicentsPerGbHour: number; basis: string; billed: boolean };
+}
+
+/** One sampling interval of a running session. */
+export interface GregaleStatsSample {
+  /** RFC 3339. */
+  at: string;
+  /** CPU time as a share of the session's vCPUs; 100 = all busy. */
+  cpuPercent: number;
+  /** Private memory. */
+  memoryBytes: number;
+  rxBytes: number;
+  txBytes: number;
+}
+
+/**
+ * A running session's live stats (GregaleSandboxSession.stats,
+ * ADR-20261214155209 §2): samples every intervalSeconds over the last hour,
+ * oldest first, and how full /workspace was at the guest's last answer.
+ */
+export interface GregaleSessionStats {
+  state: 'running' | 'frozen';
+  vcpus: number;
+  memoryLimitMb: number;
+  intervalSeconds: number;
+  current?: GregaleStatsSample;
+  history: GregaleStatsSample[];
+  disk?: { usedBytes: number; totalBytes: number; at: string };
+}
+
+type StatsSampleView = { at: string; cpu_percent: number; memory_bytes: number; rx_bytes: number; tx_bytes: number };
+
+function statsSample(s: StatsSampleView): GregaleStatsSample {
+  return { at: s.at, cpuPercent: s.cpu_percent, memoryBytes: s.memory_bytes, rxBytes: s.rx_bytes, txBytes: s.tx_bytes };
+}
+
 /** A signed link to one workspace file (GregaleSandboxSession.fileLink). */
 export interface GregaleFileLink {
   /** Absolute URL; it carries the link's token. */
@@ -679,6 +734,76 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give allow, deny or credentials');
     const out = await this.#api.control<{ applied: 'live' | 'next_start' }>('PATCH', `/v1/sandboxes/${this.sandboxId}/network`, { json });
     return out.applied;
+  }
+
+  /**
+   * Gregale only: the session's measured use so far and its estimated cost
+   * (ADR-20261214155209 §1). Works for any session the key can still read,
+   * ended ones included.
+   */
+  async usage(): Promise<GregaleSessionUsage> {
+    const u = await this.#api.control<{
+      measured_seconds: number;
+      running_seconds: number;
+      paused_seconds: number;
+      frozen_seconds: number;
+      gb_hours: number;
+      peak_memory_mb: number;
+      final: boolean;
+      updated_at?: string;
+      estimate: { amount_millicents: number; rate_millicents_per_gb_hour: number; basis: string; billed: boolean };
+    }>('GET', `/v1/sandboxes/${this.sandboxId}/usage`);
+    return {
+      measuredSeconds: u.measured_seconds,
+      runningSeconds: u.running_seconds,
+      pausedSeconds: u.paused_seconds,
+      frozenSeconds: u.frozen_seconds,
+      gbHours: u.gb_hours,
+      peakMemoryMb: u.peak_memory_mb,
+      final: u.final,
+      ...(u.updated_at ? { updatedAt: u.updated_at } : {}),
+      estimate: {
+        amountMillicents: u.estimate.amount_millicents,
+        rateMillicentsPerGbHour: u.estimate.rate_millicents_per_gb_hour,
+        basis: u.estimate.basis,
+        billed: u.estimate.billed,
+      },
+    };
+  }
+
+  /**
+   * Gregale only: a running session's live CPU, memory, network and disk
+   * (ADR-20261214155209 §2), or undefined when it is not running. Reading
+   * them never resumes, thaws or keeps the session awake.
+   */
+  async stats(): Promise<GregaleSessionStats | undefined> {
+    const view = await this.refresh();
+    if (view.state !== 'ready' && view.state !== 'frozen') return undefined;
+    let s: {
+      state: 'running' | 'frozen';
+      vcpus: number;
+      memory_limit_mb: number;
+      interval_seconds: number;
+      current?: StatsSampleView;
+      history: StatsSampleView[];
+      disk?: { used_bytes: number; total_bytes: number; at: string };
+    };
+    try {
+      s = await this.#json<typeof s>('GET', '/stats');
+    } catch (err) {
+      // Paused or moved since the read, or a node without live stats.
+      if (err instanceof GregaleApiError && (err.code === 'sandbox_not_ready' || err.code === 'sandbox_unsupported')) return undefined;
+      throw err;
+    }
+    return {
+      state: s.state,
+      vcpus: s.vcpus,
+      memoryLimitMb: s.memory_limit_mb,
+      intervalSeconds: s.interval_seconds,
+      ...(s.current ? { current: statsSample(s.current) } : {}),
+      history: (s.history ?? []).map(statsSample),
+      ...(s.disk ? { disk: { usedBytes: s.disk.used_bytes, totalBytes: s.disk.total_bytes, at: s.disk.at } } : {}),
+    };
   }
 
   /** Asks for a paused persistent session's resume; waitReady then waits for it. */
