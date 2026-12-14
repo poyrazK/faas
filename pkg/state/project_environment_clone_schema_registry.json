@@ -16978,6 +16978,7 @@
     "table": "platform_tenant_rate_cards",
     "columns": [
       "account_id",
+      "ai_markup_basis_points",
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
@@ -17113,6 +17114,7 @@
     "table": "platform_tenant_statements",
     "columns": [
       "account_id",
+      "ai_coverage",
       "amount_millicents",
       "as_of",
       "billable_units",

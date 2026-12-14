@@ -324,7 +324,15 @@ func discoverBillingRunUsageItems(ctx context.Context, tx pgx.Tx, run BillingRun
 			        -- usage too (ADR-1322).
 			        or (p.created_at < $4 and exists (select 1 from platform_tenant_rate_cards r
 			             where r.account_id = $2::uuid and r.platform_tenant_id = p.id and r.effective_from < $4
-			               and (r.base_fee_millicents_per_month > 0 or r.minimum_millicents_per_month > 0))))
+			               and (r.base_fee_millicents_per_month > 0 or r.minimum_millicents_per_month > 0)))
+			        -- AI gateway use bills only under a card with a markup
+			        -- (ADR-20261212122309 slice 6).
+			        or (exists (select 1 from platform_tenant_rate_cards r
+			             where r.account_id = $2::uuid and r.platform_tenant_id = p.id and r.effective_from < $4
+			               and r.ai_markup_basis_points is not null)
+			            and exists (select 1 from platform_tenant_ai_usage_minutes a
+			             where a.account_id = $2::uuid and a.platform_tenant_id = p.id
+			               and a.window_start >= $3 and a.window_start < $4)))
 			on conflict do nothing`, runID, run.AccountID, run.PeriodStart, run.PeriodEnd, now); err != nil {
 			return fmt.Errorf("discover platform tenants: %w", err)
 		}

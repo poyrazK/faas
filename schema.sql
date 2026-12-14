@@ -63851,6 +63851,8 @@ CREATE TABLE public.platform_tenant_rate_cards (
     base_fee_millicents_per_month bigint DEFAULT 0 NOT NULL,
     minimum_millicents_per_month bigint DEFAULT 0 NOT NULL,
     prorate_monthly_fees boolean DEFAULT false NOT NULL,
+    ai_markup_basis_points integer,
+    CONSTRAINT platform_tenant_rate_cards_ai_markup_chk CHECK (((ai_markup_basis_points IS NULL) OR (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000)) AND (currency = 'USD'::text) AND (unit = 'request'::text)))),
     CONSTRAINT platform_tenant_rate_cards_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT platform_tenant_rate_cards_effective_from_check CHECK ((effective_from = (date_trunc('minute'::text, (effective_from AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
     CONSTRAINT platform_tenant_rate_cards_included_units_chk CHECK ((included_units_per_month >= 0)),
@@ -63882,6 +63884,13 @@ COMMENT ON COLUMN public.platform_tenant_rate_cards.tiers IS 'Graduated price la
 --
 
 COMMENT ON COLUMN public.platform_tenant_rate_cards.route_weights IS 'Units charged per consumer request on a route label ("METHOD /template" -> weight); unlisted routes and non-consumer subjects count 1.';
+
+
+--
+-- Name: COLUMN platform_tenant_rate_cards.ai_markup_basis_points; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.platform_tenant_rate_cards.ai_markup_basis_points IS 'AI gateway cost billed to the tenant at cost x (10000 + this) / 10000; NULL bills no AI (ADR-20261212122309).';
 
 
 --
@@ -64058,6 +64067,7 @@ CREATE TABLE public.platform_tenant_statements (
     coverage jsonb NOT NULL,
     fees jsonb DEFAULT '[]'::jsonb NOT NULL,
     credit_applied_millicents bigint DEFAULT 0 NOT NULL,
+    ai_coverage jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT platform_tenant_statements_amount_millicents_check CHECK ((amount_millicents >= 0)),
     CONSTRAINT platform_tenant_statements_billable_units_check CHECK ((billable_units >= 0)),
     CONSTRAINT platform_tenant_statements_check CHECK (((period_start = date_trunc('minute'::text, period_start)) AND (period_end = date_trunc('minute'::text, period_end)) AND (period_end > period_start))),

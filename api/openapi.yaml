@@ -122794,6 +122794,7 @@ components:
         base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Fixed charge per tenant per UTC month while this card is in force when the tenant's month starts. Statements for periods it prices must cover one calendar month." }
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Minimum usage charge per tenant per UTC month for this card's unit; statements top up the difference." }
         prorate_monthly_fees: { type: boolean, default: false, description: "Scale the base fee and minimum in the tenant's first month to the share of it left after the tenant was created." }
+        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, example: 2000, description: "Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000 per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be backdated. Omitted, AI use is not billed (ADR-20261212122309)." }
 
     PlatformTenantRateCardResponse:
       description: Immutable, versioned customer price shared across every app attributed to one platform tenant.
@@ -122807,6 +122808,7 @@ components:
         base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "The card's fixed monthly charge per tenant." }
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "The card's minimum monthly usage charge per tenant." }
         prorate_monthly_fees: { type: boolean, description: "Whether the first month's fees are prorated." }
+        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup this card bills; absent, AI use is not billed while it is in force." }
         price_millicents_per_unit: { type: integer, format: int64, minimum: 0 }
         included_units_per_month: { type: integer, format: int64, minimum: 0, description: "Free units per tenant per UTC calendar month." }
         tiers:
@@ -123092,7 +123094,23 @@ components:
         buckets:
           type: array
           items: { $ref: '#/components/schemas/PlatformTenantUsageBucketResponse' }
+        ai_tokens: { type: integer, format: int64, minimum: 0, description: "AI gateway input plus output tokens the tenant used in the window; no cost (ADR-20261212122309)." }
+        ai:
+          type: array
+          description: "AI gateway use per integration and calling app, tokens only."
+          items: { $ref: '#/components/schemas/PlatformTenantAIUsageResponse' }
         as_of: { type: string, format: date-time }
+
+    PlatformTenantAIUsageResponse:
+      description: A tenant's AI gateway use through one integration from one app in the window. app_id is absent for a caller outside Gregale.
+      type: object
+      required: [integration_id, requests, input_tokens, output_tokens]
+      properties:
+        integration_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        requests: { type: integer, format: int64, minimum: 0 }
+        input_tokens: { type: integer, format: int64, minimum: 0 }
+        output_tokens: { type: integer, format: int64, minimum: 0 }
 
     PlatformTenantActivityItem:
       description: One observed telemetry row and the app it belongs to. Request details contain no HTTP body or headers.
@@ -123131,14 +123149,15 @@ components:
           items: { $ref: '#/components/schemas/PlatformTenantActivityItem' }
 
     PlatformTenantStatementLineResponse:
-      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is.
+      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is their provider cost with the tenant card's markup, at price 0.
       type: object
-      required: [app_id, window_start, window_end, billable_units, amount_millicents]
+      required: [window_start, window_end, billable_units, amount_millicents]
       properties:
-        app_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid, description: "Absent only on an AI line for a caller outside Gregale." }
         consumer_id: { type: string, format: uuid }
         surface_id: { type: string, format: uuid }
         jwt_authorization_rule_id: { type: string, format: uuid }
+        ai_integration_id: { type: string, format: uuid, description: "The AI gateway integration of an AI line (ADR-20261212122309); never beside consumer_id, surface_id or jwt_authorization_rule_id." }
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time, description: Exclusive end after the latest included UTC minute; gaps inside the interval may have no usage. }
         billable_units: { type: integer, format: int64, description: "Units on this line; negative only in a re-priced month adjustment." }

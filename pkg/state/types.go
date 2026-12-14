@@ -1200,8 +1200,12 @@ type PlatformTenantRateCard struct {
 	BaseFeeMillicentsPerMonth int64
 	MinimumMillicentsPerMonth int64
 	ProrateMonthlyFees        bool
-	EffectiveFrom             time.Time
-	CreatedAt                 time.Time
+	// AIMarkupBasisPoints bills the tenant's AI gateway cost while this
+	// request card is in force, at cost × (10,000 + markup) / 10,000; nil
+	// bills no AI (ADR-20261212122309). Only USD request cards set it.
+	AIMarkupBasisPoints *int64
+	EffectiveFrom       time.Time
+	CreatedAt           time.Time
 }
 
 // MonthlyPricing reports whether statements must re-price whole months:

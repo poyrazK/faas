@@ -13695,6 +13695,17 @@ type OutboundAiCustomerLimit struct {
 	UpdatedAt                pgtype.Timestamptz
 }
 
+// Once-a-day markers of gregale.ai customer limit events (ADR-20261212122309); written by outboundd.
+type OutboundAiCustomerLimitEvent struct {
+	IntegrationID    pgtype.UUID
+	PlatformTenantID pgtype.UUID
+	UsageDate        pgtype.Date
+	LimitKind        string
+	Event            string
+	Percent          pgtype.Int4
+	CreatedAt        pgtype.Timestamptz
+}
+
 // AI gateway usage per integration, UTC day and platform tenant (ADR-20261212122309); written by outboundd.
 type OutboundAiCustomerUsageDaily struct {
 	IntegrationID     pgtype.UUID
@@ -14647,6 +14658,8 @@ type PlatformTenantRateCard struct {
 	BaseFeeMillicentsPerMonth int64
 	MinimumMillicentsPerMonth int64
 	ProrateMonthlyFees        bool
+	// AI gateway cost billed to the tenant at cost x (10000 + this) / 10000; NULL bills no AI (ADR-20261212122309).
+	AiMarkupBasisPoints pgtype.Int4
 }
 
 type PlatformTenantReconciliationReceipt struct {
@@ -14719,6 +14732,7 @@ type PlatformTenantStatement struct {
 	Coverage                []byte
 	Fees                    []byte
 	CreditAppliedMillicents int64
+	AiCoverage              []byte
 }
 
 type PlatformTenantStatementConsumer struct {

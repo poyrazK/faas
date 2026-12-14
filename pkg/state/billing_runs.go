@@ -528,6 +528,18 @@ func (m *MemStore) discoverUsageCustomersLocked(run BillingRun, tenantReason str
 				tenants[card.TenantID] = true
 			}
 		}
+		// AI gateway use bills only under a card with a markup
+		// (ADR-20261212122309 slice 6).
+		for _, row := range m.platformTenantAIUsage {
+			if row.accountID != run.AccountID || row.minute.WindowStart.Before(run.PeriodStart) || !row.minute.WindowStart.Before(run.PeriodEnd) {
+				continue
+			}
+			for _, card := range m.platformTenantRateCards {
+				if card.TenantID == row.tenantID && card.AIMarkupBasisPoints != nil && card.EffectiveFrom.Before(run.PeriodEnd) {
+					tenants[row.tenantID] = true
+				}
+			}
+		}
 		for tenantID := range tenants {
 			if tenant, ok := m.platformTenants[tenantID]; ok && tenant.AccountID == run.AccountID {
 				add(BillingRunItem{SourceKind: StatementSourcePlatformTenant, SourceID: tenant.ID, ExternalRef: tenant.ExternalRef, Outcome: BillingRunItemPending})

@@ -232,3 +232,23 @@ Each slice ships dark behind the AI gateway's existing release gate and the
    `OutboundAICustomerLimitEventRetentionDays` (2). `gregale.ai` joins the
    sources kept only when received. Account webhooks do not carry these
    events.
+6. **2026-12-14, slice 6.** The markup is taken from the tenant's
+   *request* card in force at each AI minute (the newest request card whose
+   `effective_from` is not after it): a card of another unit neither sets
+   nor stops it, and a newer request card without the field stops AI
+   billing from its minute. Only USD request cards carry it (422 otherwise,
+   also enforced by a CHECK), and such a card cannot be backdated, so AI
+   minutes no markup priced stay unbilled for good rather than being
+   charged by a later card. A statement keeps the AI minutes it billed in a
+   private `ai_coverage` column (tokens, USD cost, card, markup), beside the
+   request coverage; the plan reads the AI delta above finalized AI
+   coverage in the same snapshot, and AI lines are excluded wherever
+   earlier revisions' lines are diffed (legacy minute coverage, month
+   re-pricing, minimum top-ups), since AI is never re-priced. Lines are
+   grouped per app, integration and card; the cost is never on a line, so
+   the finalized-statement webhook, which copies lines, does not carry it.
+   A revision may bill AI alone, and billing runs include tenants with AI
+   use under a markup card. On an invoice export, AI lines become one item
+   per card, "N AI gateway tokens, billed at provider cost plus markup".
+   Tenant usage (owner and self-service) adds `ai_tokens` and per-integration
+   tokens from the slice 1 rollup. Tenant plans do not set a markup in v1.

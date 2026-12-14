@@ -289,6 +289,13 @@ The customer overview (`gregale api tenant overview`) shows the month's AI
 spend per integration and app, and adds it to the customer's estimated cost
 and margin (see [Platform tenants](platform-tenants.md)).
 
+Bill the spend on: a USD tenant rate card with `ai_markup_basis_points`
+(`--ai-markup-basis-points 2000` for cost plus 20%) adds an AI line per
+integration and app to that customer's statements, in tokens, at your
+provider cost with the markup. The customer's own usage endpoint shows their
+tokens, never your cost. See
+[Bill AI gateway use to the customer](platform-tenants.md#bill-ai-gateway-use-to-the-customer).
+
 Tag a call with `X-Gregale-AI-Tags: feature=search,tier=free` to see its
 usage by tag, and cap one tag's daily cost:
 

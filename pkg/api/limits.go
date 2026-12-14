@@ -4022,6 +4022,10 @@ const (
 	// OutboundAICustomerLimitEventRetentionDays.
 	OutboundAICustomerThresholdPercent        = 80
 	OutboundAICustomerLimitEventRetentionDays = 2
+	// PlatformTenantAIMarkupMaxBasisPoints caps a tenant rate card's
+	// ai_markup_basis_points (ADR-20261212122309 slice 6): 100,000 basis
+	// points bills AI gateway cost at 11 times cost; 0 bills it at cost.
+	PlatformTenantAIMarkupMaxBasisPoints = 100_000
 	// AI traces (ADR 20261020202035): the new traces one integration
 	// records per UTC day (with trace limits set, later new traces are
 	// refused), the distinct models a trace lists, the tool names kept per

@@ -4648,6 +4648,7 @@ var cliCommands = []cliCommand{
 				{Name: "minimum-millicents", Short: "minimum usage charge per tenant per UTC month; the statement tops up the difference", Value: "N"},
 				{Name: "prorate-monthly-fees", Short: "scale the fee and minimum in a tenant's first month to the share of it left after the tenant was created"},
 				{Name: "tier-mode", Short: "how tiers price a month: graduated (each unit at its step) or volume (every unit at the step the month reaches)", Value: "MODE", ClosedSet: []string{"graduated", "volume"}},
+				{Name: "ai-markup-basis-points", Short: "bill the tenant's AI gateway use at provider cost plus this markup while the card is in force; 2000 = 20%, 0 = at cost (USD request cards, from now on)", Value: "N"},
 			}},
 			{Name: "statements", Short: "List a period's cross-app statement revisions", Flags: []cliFlag{
 				platformTenantIDFlag,
