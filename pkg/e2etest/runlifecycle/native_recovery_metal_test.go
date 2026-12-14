@@ -183,6 +183,9 @@ func skipCheckpointOnReleaseBinaries(t *testing.T) {
 // publication, the state the checkpoint scenarios leave behind.
 func (f *runFixture) publishTemplateOnRelease(t *testing.T) sched.RuntimeSnapshot {
 	t.Helper()
+	// The skipped checkpoint scenarios are what normally create the template
+	// account; create it here so schedd's capture worker has one.
+	f.templateSpec(t)
 	for key, value := range map[string]string{"FAAS_EXECUTION_TEMPLATE_CAPTURE": "1", "FAAS_EXECUTION_TEMPLATE_ACCOUNT_ID": f.templateAccountID, "FAAS_EXECUTION_TEMPLATE_SHAPES": `[{"runtime":"node24","memory_mb":256,"ephemeral_disk_mb":64}]`} {
 		if err := f.h.SetScheddEnv(key, value); err != nil {
 			t.Fatal(err)
