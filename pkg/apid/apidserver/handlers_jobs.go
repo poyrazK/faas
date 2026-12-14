@@ -713,6 +713,11 @@ func (s *server) replayFailedJobRun(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrPlanJobsNotAllowed(acct.Plan))
 		return
 	}
+	// A prefix run is checked first: one whose listing never finished has
+	// no job run to resolve, but is still a run the caller can see.
+	if !s.allowJobPrefixReplay(w, r, acct, r.PathValue("id")) {
+		return
+	}
 	job, source, ok, err := s.resolveJobRun(r.Context(), r.PathValue("id"), acct)
 	if err != nil {
 		s.log.Error("replay failed run: resolve failed", "run", r.PathValue("id"), "err", err)
@@ -721,9 +726,6 @@ func (s *server) replayFailedJobRun(w http.ResponseWriter, r *http.Request, acct
 	}
 	if !ok || job.Name != r.PathValue("name") {
 		s.notFound(w, "no such run")
-		return
-	}
-	if !s.allowJobPrefixReplay(w, r, acct, source.ID) {
 		return
 	}
 	idx := acct.Plan.PlanIndex()

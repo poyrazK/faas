@@ -338,7 +338,7 @@ func (s *server) allowJobPrefixReplay(w http.ResponseWriter, r *http.Request, ac
 		return true
 	}
 	l, err := st.JobPrefixListing(r.Context(), acct.ID, runID)
-	if errors.Is(err, state.ErrNotFound) {
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrInvalidArgument) {
 		return true
 	}
 	if err != nil {
