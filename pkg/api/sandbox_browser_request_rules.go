@@ -42,7 +42,17 @@ const (
 	CodeSandboxBrowserRequestRulesUnsupported = "sandbox_browser_request_rules_unsupported"
 	CodeSandboxBrowserRequestRuleSecret       = "sandbox_browser_request_rule_secret"
 	CodeSandboxBrowserRequestRulesNotRunning  = "sandbox_browser_request_rules_not_running"
+	CodeSandboxBrowserRequestRulesFailed      = "sandbox_browser_request_rules_failed"
 )
+
+// ErrSandboxBrowserRequestRulesUnavailable refuses request rules while
+// FAAS_SANDBOX_BROWSER_REQUEST_RULES is off (§8): an older guest or vmmd
+// would drop them rather than refuse them.
+func ErrSandboxBrowserRequestRulesUnavailable() *Problem {
+	return NewProblem(http.StatusServiceUnavailable, CodeSandboxBrowserRequestRulesUnavailable,
+		"Browser request rules are not available",
+		"blocking, changing and mocking a browser session's requests is not switched on for this installation yet").WithDocs(SandboxBrowserDocsURL)
+}
 
 // SandboxBrowserActionRequestRules is the action kind the live route queues
 // (§3). It is not one of SandboxBrowserActionKinds: callers change rules

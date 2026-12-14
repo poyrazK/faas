@@ -125,6 +125,11 @@ type Handler struct {
 	// base image carry them. Off, they are
 	// sandbox_browser_form_actions_unavailable.
 	BrowserFormActions bool
+	// BrowserRequestRules is FAAS_SANDBOX_BROWSER_REQUEST_RULES: request
+	// rules on create and the request-rules route (ADR-20261214102716 §8),
+	// once vmmd and the agent base image carry them. Off, they are
+	// sandbox_browser_request_rules_unavailable.
+	BrowserRequestRules bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
