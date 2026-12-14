@@ -355,6 +355,14 @@ func (s *server) allowJobPrefixReplay(w http.ResponseWriter, r *http.Request, ac
 			"this prefix run's listing did not finish, so it has no inputs to replay; start a new run over the prefix"))
 		return false
 	}
+	// The replay doesn't list, so the lister's object cap is checked here,
+	// against the source's selection, as tasks_per_run is for any replay.
+	if limit := api.JobPrefixMaxObjectsPerRun[acct.Plan.PlanIndex()]; l.SelectedCount > limit {
+		api.WriteProblem(w, jobPrefixProblem(http.StatusForbidden, api.CodeJobPrefixTooLarge, "Run exceeds current plan",
+			fmt.Sprintf("this prefix run selected %d objects; the %s plan allows %d per run. Start a new run over a narrower prefix.",
+				l.SelectedCount, acct.Plan, limit)).WithLimit(int64(limit), int64(l.SelectedCount)))
+		return false
+	}
 	return s.authorizeJobPrefixBucket(w, r, acct, l.Spec)
 }
 

@@ -194,6 +194,43 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	if page := listRuns("?limit=1"); len(page.Runs) != 1 || page.Runs[0].ID != replay.ID {
 		t.Fatalf("a one-run page = %+v", page.Runs)
 	}
+
+	// A replay doesn't list, so the plan's object cap is checked against the
+	// source's selection: a run that selected more than the account's plan
+	// now allows is not replayed.
+	source, err := store.JobPrefixListing(ctx, bucket.AccountID, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := state.JobPrefixListing{RunID: uuid.NewString(), JobID: seeded.ID, AccountID: bucket.AccountID, TriggerKind: "manual",
+		Spec: source.Spec, RunRequest: []byte(`{}`)}
+	if err := store.CreateJobPrefixListing(ctx, big); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := store.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != big.RunID {
+		t.Fatalf("claim = %+v %v %v", claimed, ok, err)
+	}
+	if err := store.RecordJobPrefixListingResult(ctx, big.RunID, claimed.LeaseToken, state.JobPrefixListingResult{
+		Listed: 5000, Selected: 5000, Tasks: 1, BucketName: bucket.Name, ListedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.JobRunCreate(ctx, seeded.ID, bucket.AccountID, "manual", nil, nil, nil, nil, 1, state.JobRunOptions{ID: big.RunID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishJobPrefixListing(ctx, big.RunID, claimed.LeaseToken, state.JobPrefixListingListed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.JobRunCancel(ctx, big.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAccountPlan(ctx, bucket.AccountID, api.PlanHobby); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.Do(t, http.MethodPost, path+"/"+big.RunID+"/replay-failed", nil, nil); rec.Code != http.StatusForbidden ||
+		!strings.Contains(rec.Body.String(), api.CodeJobPrefixTooLarge) {
+		t.Fatalf("replay over the plan's object cap = %d: %s", rec.Code, rec.Body.String())
+	}
 }
 
 // A job stores its prefix; a run without a task selection lists it, and an
