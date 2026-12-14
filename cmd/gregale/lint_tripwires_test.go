@@ -902,6 +902,7 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeStageDependencyRestoreFailed,
 		api.CodeStageImageBuildOOM,
 		api.CodeStageImageBuildTimeout,
+		api.CodeBuildUndetected,
 		api.CodeBuildFailed,
 		api.CodeBuildInfrastructure,
 		api.CodeReleaseInfrastructure,
@@ -920,6 +921,8 @@ func TestEveryCodeHasWhycopyEntry(t *testing.T) {
 		api.CodeDeploymentVerificationContractFailed,
 		// A release that breaks a published MCP tool contract.
 		api.CodeMCPContractBreaking,
+		// An MCP contract check that cannot reach the probe secret (#8597).
+		api.CodeMCPProbeSecretMissing,
 	}
 
 	// Forward direction: every cluster-owned Code must have a

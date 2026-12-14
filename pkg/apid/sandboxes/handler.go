@@ -119,6 +119,12 @@ type Handler struct {
 	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
 	// Off, extract is sandbox_extract_unavailable.
 	BrowserExtract bool
+	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
+	// CSS selectors, click buttons and counts, and the selector and
+	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
+	// base image carry them. Off, they are
+	// sandbox_browser_form_actions_unavailable.
+	BrowserFormActions bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -187,6 +193,13 @@ type Handler struct {
 	// /v1/sandboxes/{id}/network changes a running session's network
 	// (ADR-20261210094342 §7), on once vmmd, schedd and agentd carry it.
 	NetworkUpdate bool
+	// EgressAddressRules is FAAS_SANDBOX_EGRESS_ADDRESS_RULES: web-mode
+	// rules with a port or an address range (ADR-20261211105334 §4), on
+	// once vmmd, schedd and agentd enforce them.
+	EgressAddressRules bool
+	// EgressIPv6 is FAAS_SANDBOX_EGRESS_IPV6: IPv6 ranges in those rules
+	// (ADR-20261213134629 §7), on once nodes have IPv6 egress.
+	EgressIPv6 bool
 	// EgressProxies is FAAS_SANDBOX_EGRESS_PROXIES: customer egress
 	// proxies (ADR-20261202083459 §1), on once vmmd, schedd and agentd
 	// carry them. SealEgressProxy seals a proxy URL to the fleet recipient

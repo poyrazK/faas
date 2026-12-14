@@ -20,6 +20,7 @@ var composeAppliedServiceKeys = map[string]bool{
 	"mem_limit": true, "ports": true, "profiles": true, "scale": true, "secrets": true, "configs": true,
 	"stop_grace_period": true, "stop_signal": true, "ulimits": true, "user": true, "working_dir": true,
 	"hostname": true, "extra_hosts": true,
+	"sysctls": true, "cap_add": true, "cap_drop": true, "shm_size": true, "tmpfs": true,
 }
 
 var composeHarmlessServiceKeys = map[string]bool{
@@ -27,7 +28,7 @@ var composeHarmlessServiceKeys = map[string]bool{
 }
 
 const (
-	composeVolumesReason   = "persistent volumes and bind mounts are not supported; each start gets a fresh filesystem (docs/container-qualification.md)"
+	composeVolumesReason   = "persistent volumes and bind mounts are not supported; each start gets a fresh filesystem (docs/container-qualification.md); entries of type: tmpfs are mounted"
 	composeNetworkReason   = "services reach each other through depends_on service bindings, not Compose networks"
 	composeResourcesReason = "only deploy.resources.limits (or mem_limit and cpus) and deploy.replicas set an app's memory, CPU and replicas"
 	composeKernelReason    = "each service runs in its own microVM; kernel, device and namespace controls are not configurable"
@@ -36,7 +37,6 @@ const (
 
 var composeServiceKeyReasons = map[string]string{
 	"volumes":         composeVolumesReason,
-	"tmpfs":           "tmpfs mounts are not supported; write scratch data under /tmp",
 	"cpu_shares":      composeResourcesReason,
 	"cpu_quota":       composeResourcesReason,
 	"cpuset":          composeResourcesReason,
@@ -49,17 +49,13 @@ var composeServiceKeyReasons = map[string]string{
 	"external_links":  composeNetworkReason,
 	"labels":          "container labels are not used",
 	"logging":         "the platform collects stdout and stderr; logging drivers are not used",
-	"cap_add":         composeKernelReason,
-	"cap_drop":        composeKernelReason,
 	"privileged":      composeKernelReason,
 	"security_opt":    composeKernelReason,
 	"devices":         composeKernelReason,
-	"sysctls":         composeKernelReason,
 	"pid":             composeKernelReason,
 	"ipc":             composeKernelReason,
 	"userns_mode":     composeKernelReason,
 	"cgroup_parent":   composeKernelReason,
-	"shm_size":        composeKernelReason,
 	"dns":             composeGuestNetReason,
 	"dns_search":      composeGuestNetReason,
 	"dns_opt":         composeGuestNetReason,
@@ -87,6 +83,8 @@ func composeServiceKeyWarnings(raw map[string]any) []string {
 		case composeAppliedServiceKeys[key], composeHarmlessServiceKeys[key], strings.HasPrefix(key, "x-"):
 			continue
 		case key == "platform" && fmt.Sprint(raw[key]) == "linux/amd64":
+			continue
+		case key == "volumes" && composeVolumesAllTmpfs(raw[key]):
 			continue
 		case composeServiceKeyReasons[key] != "":
 			warnings = append(warnings, fmt.Sprintf("%s ignored: %s", key, composeServiceKeyReasons[key]))

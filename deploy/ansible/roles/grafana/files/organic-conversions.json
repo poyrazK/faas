@@ -1,0 +1,841 @@
+{
+  "id": null,
+  "uid": "gregale-organic-conversions",
+  "title": "Gregale · Organic search conversions",
+  "description": "Estimated counts from first-party browser events. Filter by original search group and landing page. Sessions expire after 24 hours. Empty panels can indicate missing telemetry or no qualifying visits.",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "tags": [
+    "gregale",
+    "seo"
+  ],
+  "refresh": "15m",
+  "timezone": "browser",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "engine",
+        "label": "Search group",
+        "type": "custom",
+        "query": "google,other",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "google",
+            "value": "google",
+            "selected": false
+          },
+          {
+            "text": "other",
+            "value": "other",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "landing",
+        "label": "Landing page",
+        "type": "custom",
+        "query": "home,docker_hosting,railway_alternatives,railway_migration,railway_comparison,postgres_pricing,postgres_docs,mcp_comparison,mcp_hosting,websocket_comparison,realtime_hosting,scale_to_zero,cloud_run_timeout,go_deadline,compatibility,pricing,templates,articles,docs,features,solutions,research,vs,tools",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "home",
+            "value": "home",
+            "selected": false
+          },
+          {
+            "text": "docker_hosting",
+            "value": "docker_hosting",
+            "selected": false
+          },
+          {
+            "text": "railway_alternatives",
+            "value": "railway_alternatives",
+            "selected": false
+          },
+          {
+            "text": "railway_migration",
+            "value": "railway_migration",
+            "selected": false
+          },
+          {
+            "text": "railway_comparison",
+            "value": "railway_comparison",
+            "selected": false
+          },
+          {
+            "text": "postgres_pricing",
+            "value": "postgres_pricing",
+            "selected": false
+          },
+          {
+            "text": "postgres_docs",
+            "value": "postgres_docs",
+            "selected": false
+          },
+          {
+            "text": "mcp_comparison",
+            "value": "mcp_comparison",
+            "selected": false
+          },
+          {
+            "text": "mcp_hosting",
+            "value": "mcp_hosting",
+            "selected": false
+          },
+          {
+            "text": "websocket_comparison",
+            "value": "websocket_comparison",
+            "selected": false
+          },
+          {
+            "text": "realtime_hosting",
+            "value": "realtime_hosting",
+            "selected": false
+          },
+          {
+            "text": "scale_to_zero",
+            "value": "scale_to_zero",
+            "selected": false
+          },
+          {
+            "text": "cloud_run_timeout",
+            "value": "cloud_run_timeout",
+            "selected": false
+          },
+          {
+            "text": "go_deadline",
+            "value": "go_deadline",
+            "selected": false
+          },
+          {
+            "text": "compatibility",
+            "value": "compatibility",
+            "selected": false
+          },
+          {
+            "text": "pricing",
+            "value": "pricing",
+            "selected": false
+          },
+          {
+            "text": "templates",
+            "value": "templates",
+            "selected": false
+          },
+          {
+            "text": "articles",
+            "value": "articles",
+            "selected": false
+          },
+          {
+            "text": "docs",
+            "value": "docs",
+            "selected": false
+          },
+          {
+            "text": "features",
+            "value": "features",
+            "selected": false
+          },
+          {
+            "text": "solutions",
+            "value": "solutions",
+            "selected": false
+          },
+          {
+            "text": "research",
+            "value": "research",
+            "selected": false
+          },
+          {
+            "text": "vs",
+            "value": "vs",
+            "selected": false
+          },
+          {
+            "text": "tools",
+            "value": "tools",
+            "selected": false
+          }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Search landings",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_landing\"}[$__range]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Product clicks",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_product_click\"}[$__range]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 6,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 3,
+      "title": "New signups",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_signup\"}[$__range]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 4,
+      "title": "First live deployments",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_first_deploy\"}[$__range]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 18,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 5,
+      "title": "Product clicks per landing",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_product_click\"}[$__range])) / (sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_landing\"}[$__range])) > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 0,
+        "y": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "noValue": "No base"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      },
+      "description": "Ratio of event totals over this interval. Some visits cross the interval boundary."
+    },
+    {
+      "id": 6,
+      "title": "Signups per landing",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_signup\"}[$__range])) / (sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_landing\"}[$__range])) > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 6,
+        "y": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "noValue": "No base"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      },
+      "description": "Ratio of event totals over this interval. Some visits cross the interval boundary."
+    },
+    {
+      "id": 7,
+      "title": "Live deployments per signup",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_first_deploy\"}[$__range])) / (sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_signup\"}[$__range])) > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 12,
+        "y": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "noValue": "No base"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      },
+      "description": "Ratio of event totals over this interval. Some visits cross the interval boundary."
+    },
+    {
+      "id": 8,
+      "title": "Live deployments per landing",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_first_deploy\"}[$__range])) / (sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_landing\"}[$__range])) > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 6,
+        "h": 4,
+        "x": 18,
+        "y": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "noValue": "No base"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "colorMode": "value",
+        "textMode": "value"
+      },
+      "description": "Ratio of event totals over this interval. Some visits cross the interval boundary."
+    },
+    {
+      "id": 9,
+      "title": "Conversions over the previous 24 hours",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "w": 24,
+        "h": 8,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_landing\"}[1d]))",
+          "legendFormat": "Search landings",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_product_click\"}[1d]))",
+          "legendFormat": "Product clicks",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_signup\"}[1d]))",
+          "legendFormat": "New signups",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "D",
+          "expr": "sum (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_first_deploy\"}[1d]))",
+          "legendFormat": "First live deployments",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 5,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Search landings by landing page",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(sum by (landing) (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_landing\"}[$__range])) > 0)",
+          "legendFormat": "{{landing}}",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 12,
+        "h": 10,
+        "x": 0,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": false
+      }
+    },
+    {
+      "id": 11,
+      "title": "Product clicks by landing page",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(sum by (landing) (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_product_click\"}[$__range])) > 0)",
+          "legendFormat": "{{landing}}",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 12,
+        "h": 10,
+        "x": 12,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": false
+      }
+    },
+    {
+      "id": 12,
+      "title": "New signups by landing page",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(sum by (landing) (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_signup\"}[$__range])) > 0)",
+          "legendFormat": "{{landing}}",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 12,
+        "h": 10,
+        "x": 0,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": false
+      }
+    },
+    {
+      "id": 13,
+      "title": "First live deployments by landing page",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(sum by (landing) (increase(apid_organic_conversions_total{engine=~\"$engine\",landing=~\"$landing\",stage=\"organic_first_deploy\"}[$__range])) > 0)",
+          "legendFormat": "{{landing}}",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "gridPos": {
+        "w": 12,
+        "h": 10,
+        "x": 12,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": false
+      }
+    }
+  ]
+}

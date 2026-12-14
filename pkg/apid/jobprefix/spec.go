@@ -4,34 +4,43 @@
 package jobprefix
 
 import (
-	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/prefixmatch"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Limits of a prefix request's fields.
 const (
-	MaxPrefixBytes   = 512
-	MaxIncludeGlobs  = 20
-	MaxGlobBytes     = 256
-	MaxTemplateBytes = 512
+	MaxPrefixBytes   = prefixmatch.MaxPrefixBytes
+	MaxIncludeGlobs  = prefixmatch.MaxIncludeGlobs
+	MaxGlobBytes     = prefixmatch.MaxGlobBytes
+	MaxTemplateBytes = prefixmatch.MaxTemplateBytes
 )
 
 // ErrInvalid wraps every validation failure; its message is safe to return
 // to the caller.
-var ErrInvalid = errors.New("invalid input_prefix")
+var ErrInvalid = prefixmatch.ErrInvalid
 
-func invalid(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
-}
+// Glob and Template are prefixmatch's, kept here for the selector's callers.
+type (
+	Glob     = prefixmatch.Glob
+	Template = prefixmatch.Template
+)
+
+var (
+	// CompileGlob compiles one include glob.
+	CompileGlob = prefixmatch.CompileGlob
+	// ParseTemplate parses a skip_if_exists template.
+	ParseTemplate = prefixmatch.ParseTemplate
+	invalid       = prefixmatch.Invalid
+	validPrefix   = prefixmatch.ValidPrefix
+)
 
 // ParseURI splits obj://<app-id>/<bucket-id>/<prefix>. The prefix may be
 // empty (the whole bucket).
@@ -73,18 +82,6 @@ func URI(appID, bucketID, prefix string) string {
 	return "obj://" + appID + "/" + bucketID + "/" + prefix
 }
 
-func validPrefix(field, p string) error {
-	if len(p) > MaxPrefixBytes || !utf8.ValidString(p) || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00\r\n") {
-		return invalid("%s must be at most %d bytes of UTF-8, without a leading /", field, MaxPrefixBytes)
-	}
-	for _, segment := range strings.Split(p, "/") {
-		if segment == "." || segment == ".." {
-			return invalid("%s must not contain . or .. segments", field)
-		}
-	}
-	return nil
-}
-
 // Resolve validates in and returns the spec a listing stores. job is true for
 // a job's stored prefix, which may set incremental and not per-run extras.
 func Resolve(in api.JobPrefixInput, job bool) (state.JobPrefixSpec, error) {
@@ -95,31 +92,9 @@ func Resolve(in api.JobPrefixInput, job bool) (state.JobPrefixSpec, error) {
 	if in.Incremental && !job {
 		return state.JobPrefixSpec{}, invalid("incremental is set on a job's stored prefix, not on one run")
 	}
-	if len(in.Include) > MaxIncludeGlobs {
-		return state.JobPrefixSpec{}, invalid("include takes at most %d globs", MaxIncludeGlobs)
-	}
-	for _, g := range in.Include {
-		if _, err := CompileGlob(g); err != nil {
-			return state.JobPrefixSpec{}, err
-		}
-	}
-	if (in.MinSize != nil && *in.MinSize < 0) || (in.MaxSize != nil && *in.MaxSize < 0) ||
-		(in.MinSize != nil && in.MaxSize != nil && *in.MinSize > *in.MaxSize) {
-		return state.JobPrefixSpec{}, invalid("min_size and max_size must be non-negative, with min_size <= max_size")
-	}
-	if in.SkipIfExists != "" {
-		if _, err := ParseTemplate(in.SkipIfExists); err != nil {
-			return state.JobPrefixSpec{}, err
-		}
-	}
-	perTask := in.PerTask
-	if perTask == 0 {
-		perTask = 1
-	}
-	if perTask < 1 || perTask > api.JobPrefixMaxObjectsPerTask {
-		return state.JobPrefixSpec{}, invalid("per_task must be between 1 and %d", api.JobPrefixMaxObjectsPerTask)
-	}
-	if err := validPrefix("output_prefix", in.OutputPrefix); err != nil {
+	perTask, err := prefixmatch.Validate(prefixmatch.Fields{Include: in.Include, MinSize: in.MinSize, MaxSize: in.MaxSize,
+		SkipIfExists: in.SkipIfExists, PerTask: in.PerTask, OutputPrefix: in.OutputPrefix})
+	if err != nil {
 		return state.JobPrefixSpec{}, err
 	}
 	var modifiedAfter *time.Time

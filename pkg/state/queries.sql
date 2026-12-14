@@ -3913,9 +3913,9 @@ order by p.account_id, p.install_id;
 -- Returns the full row (with created_at server-stamped).
 insert into oidc_exchanged_tokens
     (id, account_id, token_hash, expires_at, issuer_url, subject,
-     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes)
+     audience, jti, scopes, app_id, github_push, agent_key_id, agent_scopes, agent_run)
 values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, sqlc.narg(app_id)::uuid, sqlc.narg(github_push)::jsonb,
-        sqlc.narg(agent_key_id)::uuid, sqlc.narg(agent_scopes)::text[])
+        sqlc.narg(agent_key_id)::uuid, sqlc.narg(agent_scopes)::text[], sqlc.narg(agent_run)::jsonb)
 returning id, account_id, token_hash, expires_at, issuer_url,
           subject, audience, coalesce(jti, '') as jti, scopes,
           created_at;
@@ -7957,16 +7957,40 @@ WHERE payload.execution_id = candidates.execution_id;
 -- makes retries/recovery harmless.
 INSERT INTO execution_usage_ledger (
     execution_id, account_id, runtime, status, wall_time_ms, cpu_time_ms,
-    peak_memory_mb, output_bytes, started_at, finished_at, created_at
+    peak_memory_mb, output_bytes, started_at, finished_at, created_at, memory_mb
 )
 SELECT id, account_id, runtime, status, wall_time_ms, cpu_time_ms,
        peak_memory_mb,
        (result_bytes + octet_length(stdout) + octet_length(stderr) + octet_length(artifacts))::bigint,
-       started_at, finished_at, created_at
+       started_at, finished_at, created_at, memory_mb
 FROM executions
 WHERE id = sqlc.arg(execution_id)
   AND status IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
 ON CONFLICT (execution_id) DO NOTHING;
+
+-- name: ExecutionUsageMinuteRecord :exec
+-- ADR-171 amendment 1: a run bills (memory_mb + 8) MB per running second,
+-- whole seconds rounded up, like app instances and job tasks. A run that never
+-- reached a VM (no started_at) costs nothing. The run is its own instance
+-- identity and its finishing minute the row's minute, so a retry or recovery
+-- of the terminal write is a no-op. Written in the transaction that records
+-- the ledger row; the usage_minutes triggers keep financial evidence and the
+-- month totals in step.
+INSERT INTO usage_minutes (
+    account_id, app_id, job_id, execution_id, meter_kind, instance_id, minute,
+    mb_seconds, requests, cpu_usec
+)
+SELECT e.account_id, NULL, NULL, e.id, 'execution', e.id,
+       date_trunc('minute', e.finished_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+       (e.memory_mb::bigint + sqlc.arg(overhead_mb)::bigint) * ceil(e.wall_time_ms / 1000.0)::bigint,
+       0, e.cpu_time_ms * 1000
+FROM executions e
+WHERE e.id = sqlc.arg(execution_id)
+  AND e.status IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled')
+  AND e.started_at IS NOT NULL
+  AND e.finished_at IS NOT NULL
+  AND e.wall_time_ms > 0
+ON CONFLICT (instance_id, minute) DO NOTHING;
 
 -- name: ExecutionUsageByAccount :one
 SELECT
@@ -7992,7 +8016,7 @@ INSERT INTO runtime_snapshots (
     fc_version, catalog_key, runtime, profile, architecture, kernel_digest, guest_executor_digest,
     base_image_digest, memory_mb, ephemeral_disk_mb, format_version,
     storage_key, snapshot_digest, mem_bytes, vm_state_bytes, sanitized,
-    payload_free, state, created_at, published_at, retired_at
+    payload_free, state, created_at, published_at, retired_at, node_id
 )
 VALUES (
     sqlc.arg(fc_version), sqlc.arg(catalog_key), sqlc.arg(runtime), sqlc.arg(profile), sqlc.arg(architecture),
@@ -8001,7 +8025,7 @@ VALUES (
     sqlc.arg(format_version), sqlc.arg(storage_key), sqlc.arg(snapshot_digest),
     sqlc.arg(mem_bytes), sqlc.arg(vm_state_bytes), sqlc.arg(sanitized),
     sqlc.arg(payload_free), sqlc.arg(state), sqlc.arg(created_at),
-    sqlc.arg(published_at), sqlc.arg(retired_at)
+    sqlc.arg(published_at), sqlc.arg(retired_at), sqlc.arg(node_id)
 )
 RETURNING *;
 

@@ -276,6 +276,9 @@ func (s *Service) confirmVerifiedDomain(ctx context.Context, d Domain) error {
 }
 
 func (s *Service) verifyCurrentDomain(ctx context.Context, d Domain, response DomainResponse) error {
+	if s.tenantDomains != nil {
+		return s.verifyTenantDomain(ctx, d)
+	}
 	if !s.reverificationEnabled() {
 		return s.verifyRecords(ctx, response)
 	}

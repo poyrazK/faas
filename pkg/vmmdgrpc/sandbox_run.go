@@ -1178,8 +1178,9 @@ func (s *Server) CaptureSandboxSnapshot(ctx context.Context, req *vmmdpb.Capture
 
 // sandboxEgressPolicy validates a start frame's domain policy
 // (ADR-20261117091026 §3) and puts it on the wake: rules only for a web-mode
-// session, each a domain rule, within SandboxEgressRulesMax (deny may hold
-// the account's and the session's).
+// session, each a domain rule or a port or range rule (ADR-20261211105334),
+// within SandboxEgressRulesMax (deny may hold the account's and the
+// session's).
 func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRequest, invalid func(string) *api.Problem) *api.Problem {
 	allow, deny := start.GetEgressAllow(), start.GetEgressDeny()
 	if len(allow)+len(deny) == 0 {
@@ -1188,13 +1189,8 @@ func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRe
 	if wake.Network != api.SandboxNetworkWeb {
 		return invalid("egress_allow and egress_deny need network_mode web")
 	}
-	if len(allow) > api.SandboxEgressRulesMax || len(deny) > 2*api.SandboxEgressRulesMax {
-		return invalid("the egress policy holds too many rules")
-	}
-	for _, rule := range append(slices.Clone(allow), deny...) {
-		if !api.ValidSandboxEgressRule(rule) {
-			return invalid("egress policy rule " + strconv.Quote(rule) + " is not a domain rule")
-		}
+	if why := fcvm.ValidSandboxEgressRules(allow, deny); why != "" {
+		return invalid(why)
 	}
 	wake.EgressAllow, wake.EgressDeny = slices.Clone(allow), slices.Clone(deny)
 	return nil
@@ -1320,6 +1316,27 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return v != "" && utf8.RuneCountInString(v) <= api.SandboxBrowserValueMaxChars && utf8.ValidString(v) &&
 			!strings.ContainsRune(v, 0)
 	}
+	// ADR-20261211201414 §1–§5: the selector, click's button and count,
+	// drag's target and check's state, checked as apid checked them.
+	form := api.SandboxBrowserForm{Selector: a.GetSelector(), ClickCount: int(a.GetClickCount()), ToRef: int(a.GetToRef()),
+		ToSelector: a.GetToSelector(), Checked: a.Checked}
+	if a.GetKind() != api.SandboxBrowserActionMCP && slices.Contains(api.SandboxBrowserActionKinds, a.GetKind()) {
+		if problem := api.ValidateSandboxBrowserForm(a.GetKind(), int(a.GetRef()), a.GetButton(), a.GetWaitFor(), form); problem != "" {
+			return nil, 0, 0, problem
+		}
+	}
+	selectorFlag := func(flag, sel string) {
+		argv = append(argv, flag, base64.StdEncoding.EncodeToString([]byte(sel)))
+	}
+	// target puts the element an action acts on: a CSS selector (base64,
+	// so it never reads as a flag) or a snapshot ref.
+	target := func() bool {
+		if form.Selector != "" {
+			selectorFlag("--selector-b64", form.Selector)
+			return true
+		}
+		return ref()
+	}
 	switch a.GetKind() {
 	case "navigate", "tab_open":
 		if !api.ValidSandboxActionURL(a.GetUrl(), network) {
@@ -1330,11 +1347,31 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--", a.GetUrl())
 	case "click", "hover":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
+		if b := a.GetButton(); b != "" && b != "left" {
+			argv = append(argv, "--button", b)
+		}
+		if n := form.ClickCount; n > 1 {
+			argv = append(argv, "--clicks", strconv.Itoa(n))
+		}
+	case api.SandboxBrowserActionDrag:
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if form.ToSelector != "" {
+			selectorFlag("--to-selector-b64", form.ToSelector)
+		} else {
+			argv = append(argv, "--to-ref", strconv.Itoa(form.ToRef))
+		}
+	case api.SandboxBrowserActionCheck:
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		argv = append(argv, "--checked", strconv.FormatBool(*form.Checked))
 	case "select":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if len(a.GetValues()) == 0 || len(a.GetValues()) > api.SandboxBrowserSelectValuesMax {
@@ -1348,7 +1385,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		argv = append(argv, "--")
 		argv = append(argv, a.GetValues()...)
 	case "upload":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if len(a.GetPaths()) == 0 || len(a.GetPaths()) > api.SandboxBrowserUploadPathsMax {
@@ -1378,9 +1415,11 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 				return nil, 0, 0, "wait_ms must be within the action's timeout"
 			}
 			argv = append(argv, "--ms", strconv.FormatInt(a.GetWaitMs(), 10))
-		case "load":
+		case api.SandboxBrowserWaitSelector:
+			selectorFlag("--selector-b64", form.Selector)
+		case "load", api.SandboxBrowserWaitNetworkIdle:
 		default:
-			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load or ms"
+			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load, ms, selector or network_idle"
 		}
 	case "tab_switch", "tab_close":
 		if a.GetTab() < 1 || int(a.GetTab()) > api.SandboxBrowserTabsMax {
@@ -1388,7 +1427,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--tab", strconv.Itoa(int(a.GetTab())))
 	case "type":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if utf8.RuneCountInString(a.GetText()) > api.SandboxBrowserTypeMaxChars || !utf8.ValidString(a.GetText()) ||

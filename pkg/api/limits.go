@@ -13007,6 +13007,15 @@ var (
 	SandboxBrowserExtractErrorDetailMaxBytes   = 2_000
 	SandboxBrowserExtractInvalidAnswerMaxBytes = 4 << 10
 	SandboxExtractWorkersPerNode               = 8
+	// ADR-20261211201414 §1–§5 (browser form and page actions): a CSS
+	// selector targeting an element is at most SandboxBrowserSelectorMaxChars
+	// characters; a click clicks at most SandboxBrowserClickCountMax times; a
+	// drag moves in SandboxBrowserDragSteps steps; a network_idle wait ends
+	// after SandboxBrowserNetworkIdleMS with no request in flight.
+	SandboxBrowserSelectorMaxChars = 500
+	SandboxBrowserClickCountMax    = 3
+	SandboxBrowserDragSteps        = 10
+	SandboxBrowserNetworkIdleMS    = 500
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -13176,6 +13185,15 @@ var (
 	// SandboxEgressRulesMax bounds each list of a web-mode domain policy
 	// (ADR-20261117091026 §1), an account's default and a session's own.
 	SandboxEgressRulesMax = 100
+	// SandboxEgressAddressRules says whether a plan's web-mode sessions may
+	// hold rules with a port or an address range (ADR-20261211105334 §2):
+	// arbitrary-port egress from Free signups is the common scanning path.
+	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxEgressRangeMinPrefixV4 and SandboxEgressRangeMinPrefixV6 are
+	// the widest ranges one rule may name (ADR-20261211105334 §1), so a rule
+	// cannot open a port to a large share of the internet.
+	SandboxEgressRangeMinPrefixV4 = 16
+	SandboxEgressRangeMinPrefixV6 = 32
 	// SandboxEgressRefusedLogMax bounds the refused domains one session's
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
@@ -13409,8 +13427,14 @@ var (
 	SandboxRegistryCacheStreamsPerAccount = 64
 	SandboxRegistryCacheIdleSec           = 15
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
-	// (captures and volume backups) an account keeps free each month (§8).
-	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
+	// (captures, volume backups, browser profiles and recordings) an account
+	// keeps free each month (§8). Bytes above it are billed at
+	// SandboxStorageMillicentsPerGiBMonth (ADR-20261122132055 §8 amendment 2).
+	SandboxPausedBytesFreePerAccount = [4]int64{0, 10 << 30, 50 << 30, 250 << 30}
+	// SandboxStorageMillicentsPerGiBMonth prices stored sandbox bytes above
+	// SandboxPausedBytesFreePerAccount: the object-storage rate, $0.03 per
+	// GiB-month, so the product has one storage rate (owner, 2026-12-13).
+	SandboxStorageMillicentsPerGiBMonth = ObjectStorageMillicentsPerGiBMonth
 	// SandboxExposedPortsMax, SandboxPreviewRequestsPerSec and
 	// SandboxPublicPreview govern preview URLs (§11): ports per session,
 	// requests per second per session, and whether a port may be public.
@@ -22145,6 +22169,16 @@ const BuildOnlyRetireBatch = 50
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
 
+// Compose container options a service's guest applies
+// (ADR-20261213183620): at most ComposeTmpfsMountsMax tmpfs mounts and
+// ComposeSysctlsMax sysctls, each value at most ComposeSysctlValueMaxLen
+// bytes.
+const (
+	ComposeTmpfsMountsMax    = 8
+	ComposeSysctlsMax        = 32
+	ComposeSysctlValueMaxLen = 256
+)
+
 // ConfigFilesMax caps the Compose configs one service bakes into its app
 // layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
 // ConfigFilesTotalMaxBytes all of a service's files together, and
@@ -22749,6 +22783,10 @@ const (
 	ExecutionTemplateCaptureConcurrency = 1
 	ExecutionTemplateShapesMax          = 32
 	ExecutionTemplateShapesMaxBytes     = 16 << 10
+	// ExecutionTemplateRetiredGrace is how long a superseded template's
+	// objects outlive its retirement (ADR-171 amendment 2): a run resolved just
+	// before retirement may still be restoring from it. Longer than any run.
+	ExecutionTemplateRetiredGrace = time.Hour
 )
 
 const ExecutionTemplateFCVersionMaxBytes = 64
@@ -22984,6 +23022,15 @@ const (
 	PostgresSchemaRunMaxTimeoutSeconds     = 1800
 )
 
+// Migration tunnels (ADR-20261201151132 amendment 1, `gregale data-api move`
+// and `data-api import`): a tunnel task runs
+// PostgresMigrationTunnelDefaultTimeoutSeconds unless the caller asks for up
+// to PostgresMigrationTunnelMaxTimeoutSeconds, on every plan.
+const (
+	PostgresMigrationTunnelDefaultTimeoutSeconds = 1800
+	PostgresMigrationTunnelMaxTimeoutSeconds     = 3600
+)
+
 // Database tasks (ADR-20261204214006): SQL on a database no app is bound to
 // runs in a task VM of PostgresDatabaseTaskRAMMB, on every plan that has
 // managed PostgreSQL. Each result keeps PostgresDatabaseTaskDefaultRows rows
@@ -23000,6 +23047,9 @@ const (
 	PostgresDatabaseTaskMaxNoticeBytes     = 64 << 10
 	PostgresDatabaseTaskReadTimeoutSeconds = 30
 )
+
+// PostgresDatabaseTaskDocsURL documents database tasks and their limits.
+const PostgresDatabaseTaskDocsURL = "https://gregale.dev/docs/postgres"
 
 // Sandbox MCP tool limits are constants so the tools compare them with
 // any integer type.

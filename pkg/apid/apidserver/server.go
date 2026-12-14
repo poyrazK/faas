@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/analyticsarchive"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/apid/devloop"
 	"github.com/onebox-faas/faas/pkg/apid/envvars"
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
@@ -83,6 +84,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/apid/operation"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
+	"github.com/onebox-faas/faas/pkg/apid/organic"
 	"github.com/onebox-faas/faas/pkg/apid/outboundai"
 	"github.com/onebox-faas/faas/pkg/apid/platformflagadmin"
 	"github.com/onebox-faas/faas/pkg/apid/postgresaccess"
@@ -165,7 +167,11 @@ type server struct {
 	// sandboxGroupSealer has secretd seal secret group values for sandbox
 	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
 	// once at startup, after the sandbox handler is built.
-	sandboxGroupSealer       atomic.Pointer[sandboxes.GroupCredentialSealer]
+	sandboxGroupSealer atomic.Pointer[sandboxes.GroupCredentialSealer]
+	// sandboxStorageBilling closes months of paused sandbox storage when
+	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
+	// amendment 2); nil while off.
+	sandboxStorageBilling    *sandboxes.StorageBilling
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
@@ -457,9 +463,12 @@ type server struct {
 	// verificationLinkOrigin is FAAS_INTERNAL_MAIL_VERIFICATION_ORIGIN, the
 	// origin the mail outbox builds verification links on; the confirm
 	// route accepts links from its host too.
-	verificationLinkOrigin              string
-	passwordResetMailOutboxRequested    func() bool
-	passwordResetCredentials            *mailoutbox.ResetCredentials
+	verificationLinkOrigin           string
+	passwordResetMailOutboxRequested func() bool
+	passwordResetCredentials         *mailoutbox.ResetCredentials
+	// customerEmailClient calls maild's tenant routes (ADR-20261209094951);
+	// nil unless maild's tenant gate is on.
+	customerEmailClient                 *customeremail.Client
 	magicLinkMailOutboxRequested        func() bool
 	mfaRecoveryAlertOutboxRequested     func() bool
 	mfaDisabledAlertOutboxRequested     func() bool
@@ -2247,6 +2256,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/data/pipelines/{id}/operations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.pipelineOperations))))
 	mux.HandleFunc("POST /v1/data/pipelines/{id}/schema-approval", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.pipelineApproveSchema))))
 	s.registerRedisRoutes(mux)
+	s.registerCustomerEmailRoutes(mux)
 	mux.HandleFunc("GET /v1/postgres/recovery", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getManagedPostgresRecoveryReport))))
 	mux.HandleFunc("GET /v1/postgres/databases", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.listManagedPostgresDatabases))))
 	mux.HandleFunc("POST /v1/apps/{slug}/postgres/rehearsals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.startPostgresMigrationRehearsal)))))
@@ -2279,6 +2289,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/postgres/databases/{id}/status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getDatabaseStatus))))
 	// ADR-20261117215858 §2: read-only SQL as the database's agent query login.
 	mux.HandleFunc("POST /v1/postgres/databases/{id}/query", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.queryManagedPostgresDatabase))))
+	// Database tasks (ADR-20261204214006): data:read for the route, and
+	// postgres:manage as well for write mode, checked in the handler.
+	mux.HandleFunc("POST /v1/postgres/databases/{id}/tasks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.createPostgresDatabaseTask))))
+	mux.HandleFunc("GET /v1/postgres/databases/{id}/tasks/{task_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getPostgresDatabaseTask))))
 	mux.HandleFunc("GET /v1/postgres/databases/{id}/schema", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.getManagedPostgresSchema))))
 	mux.HandleFunc("POST /v1/postgres/databases/{id}/data-api-catalog-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.previewManagedPostgresDataAPICatalog))))
 	mux.HandleFunc("DELETE /v1/postgres/databases/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.idempotent(s.deleteManagedPostgresDatabase)))))
@@ -2812,6 +2826,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsExportDestinations)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/export/destinations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsExportDestination))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/export/destinations/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteAnalyticsExportDestination))))
+	// First-party website counts have a separate limit from account and sign-in traffic.
+	mux.Handle("POST /v1/analytics/organic", middleware.AuthLimit(middleware.AuthLimitConfig{
+		Log: s.log, MaxFailures: 60, CountStatuses: []int{middleware.CountEveryAttempt},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.signupMetrics == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		organic.Record(w, r, s.signupMetrics.organic)
+	})))
 	// Ingest-key authenticated (ADR 20261205221000 §2); no account token.
 	mux.HandleFunc("OPTIONS /v1/events", ingestAnalyticsEventsPreflight)
 	mux.Handle("POST /v1/events", middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(s.ingestAnalyticsEvents)))

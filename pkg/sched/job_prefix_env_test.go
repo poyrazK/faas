@@ -3,6 +3,7 @@ package sched_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func TestScheduledPrefixJobRecordsOneListing(t *testing.T) {
 	}
 	job, err := store.JobCreateScheduledIfUnderQuota(ctx, state.Job{AccountID: acct.ID, Name: "nightly-ingest", Kind: "recurring",
 		ImageRef: "ghcr.io/example/worker:v1", Command: []string{"/app/run"}, RAMMB: 256, TaskTimeoutS: 60, MaxParallelism: 2, RetryMax: 1,
-		CronSchedule: "* * * * *", CronTimezone: "UTC"}, 10)
+		CronSchedule: "* * * * *", CronTimezone: "UTC", EnvOverrides: json.RawMessage(`{"MODE":"nightly"}`)}, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +132,16 @@ func TestScheduledPrefixJobRecordsOneListing(t *testing.T) {
 	listings, err := store.JobPrefixListingsForJob(ctx, acct.ID, job.ID, 10)
 	if err != nil || len(listings) != 1 || listings[0].TriggerKind != "scheduled" || !listings[0].Spec.Incremental || listings[0].Spec.Prefix != "drops/" {
 		t.Fatalf("scheduled listings = %+v, %v", listings, err)
+	}
+	// The listing keeps its occurrence and the job's environment for the run
+	// it becomes (ADR-20261211103408 amendment 1).
+	listing, err := store.JobPrefixListing(ctx, acct.ID, listings[0].RunID)
+	if err != nil || listing.ScheduledFor == nil || listing.ScheduleRevision < 1 || listing.ScheduledFor.After(now) {
+		t.Fatalf("scheduled listing occurrence = %+v, %v", listing, err)
+	}
+	var request api.CreateJobRunRequest
+	if err := json.Unmarshal(listing.RunRequest, &request); err != nil || request.EnvOverrides["MODE"] != "nightly" {
+		t.Fatalf("scheduled run request = %s, %v", listing.RunRequest, err)
 	}
 }
 

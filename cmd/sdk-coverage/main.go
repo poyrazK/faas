@@ -68,6 +68,7 @@ var monetizationConsoleRoutes = map[string]bool{
 // intentionally absent from OpenAPI also belong in
 // scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 var routeExclude = map[string]bool{
+	"POST /v1/analytics/organic":                              true, // first-party website events, no Go client credentials
 	"GET /v1/referrals/checkout":                              true, // private browser checkout hint; mounted in sales.go
 	"GET /v1/sales/templates":                                 true, // private sales message tools; session authentication
 	"POST /v1/sales/templates":                                true,
@@ -726,6 +727,24 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	// Customer email (ADR-20261209094951): domain-named client methods.
+	"GET /v1/email/domains":                         "ListEmailDomains",
+	"POST /v1/email/domains":                        "CreateEmailDomain",
+	"POST /v1/email/test-domain":                    "CreateEmailTestDomain",
+	"GET /v1/email/domains/{id}":                    "GetEmailDomain",
+	"POST /v1/email/domains/{id}/verify":            "VerifyEmailDomain",
+	"DELETE /v1/email/domains/{id}":                 "DeleteEmailDomain",
+	"POST /v1/email/messages":                       "SendEmail",
+	"POST /v1/email/batch":                          "SendEmailBatch",
+	"GET /v1/email/messages":                        "ListEmailMessages",
+	"GET /v1/email/messages/{id}":                   "GetEmailMessage",
+	"GET /v1/email/messages/{id}/events":            "ListEmailEvents",
+	"GET /v1/email/suppressions":                    "ListEmailSuppressions",
+	"POST /v1/email/suppressions":                   "AddEmailSuppression",
+	"POST /v1/email/suppressions/release":           "ReleaseEmailSuppression",
+	"GET /v1/email/bindings":                        "ListEmailBindings",
+	"PUT /v1/email/bindings/{app}/{environment}":    "BindEmail",
+	"DELETE /v1/email/bindings/{app}/{environment}": "UnbindEmail",
 	// Release workflows use typed methods named for the operation.
 	"GET /v1/apps/{slug}/deployment-check-policy":                                                     "GetDeploymentCheckPolicy",
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair-submission/patch-runs/{run_id}":    "GetPromotionRepairPatch",
@@ -1082,6 +1101,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/imports/{operation_id}":                                       "GetOrgManagedPostgresImport",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/sessions":                                                     "ListOrgManagedPostgresSessions",
 	"POST /v1/orgs/{organization}/postgres/databases/{id}/cancel-query":                                                "CancelOrgManagedPostgresQuery",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/tasks":                                                       "CreateOrgPostgresDatabaseTask", // ADR-20261204214006
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}":                                              "GetOrgPostgresDatabaseTask",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/autovacuum":                                                   "GetOrgManagedPostgresAutovacuum",
 	"PUT /v1/orgs/{organization}/postgres/databases/{id}/autovacuum":                                                   "SetOrgManagedPostgresAutovacuum",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/errors":                                                       "GetManagedPostgresErrorHistory",
@@ -2164,6 +2185,8 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/data-api-inspections":                                                           "CreateDataAPIInspection",
 	"GET /v1/apps/{slug}/data-api-inspections/{id}":                                                       "GetDataAPIInspection",
 	"POST /v1/postgres/databases/{id}/query":                                                              "QueryManagedPostgresDatabase", // ADR-20261117215858
+	"POST /v1/postgres/databases/{id}/tasks":                                                              "CreatePostgresDatabaseTask",   // ADR-20261204214006
+	"GET /v1/postgres/databases/{id}/tasks/{task_id}":                                                     "GetPostgresDatabaseTask",
 	"DELETE /v1/postgres/databases/{id}":                                                                  "DeleteManagedPostgresDatabase",
 	"PUT /v1/postgres/databases/{id}/recovery-region":                                                     "SetManagedPostgresRecoveryRegion",
 	"POST /v1/postgres/databases/{id}/restore":                                                            "RestoreManagedPostgresDatabase",

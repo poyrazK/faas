@@ -62,6 +62,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"ai", "Configure the AI gateway", "Data"},
 	{"realtime", "Manage realtime endpoints, channels and connections", "Data"},
 	{"cron", "Schedule requests and commands", "Work"},
+	{"email", "Send transactional email from your verified domains", "Work"},
 	{"trigger", "Run apps from message brokers", "Work"},
 	{"job", "Manage jobs that run to completion", "Work"},
 	{"worker", "Inspect and scale background worker pools", "Work"},
@@ -216,10 +217,14 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser pdf generate", "sandbox-browser pdf"},
 	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
 	{"sandbox browser data extract", "sandbox-browser extract"},
+	// ADR-20261211201414 §7: any page action.
+	{"sandbox browser action run", "sandbox-browser act"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
+	// ADR-20261211105334: the account's default web-mode egress policy.
+	{"sandbox egress policy", "sandbox-egress-policy"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -321,6 +326,7 @@ var cliTreeAliases = []cliTreeAlias{
 	// Data.
 	{"postgres", "postgres"},
 	{"redis", "redis"},
+	{"email", "email"},
 	{"bucket multipart get", "bucket uploads status"},
 	{"bucket multipart cancel", "bucket uploads abort"},
 	{"bucket multipart", "bucket uploads"},

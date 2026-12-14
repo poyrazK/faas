@@ -10530,8 +10530,24 @@ $$;
 CREATE FUNCTION public.enforce_execution_status_transition() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    kept executions;
 BEGIN
     IF OLD.status IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled') THEN
+        IF OLD.output_expired_at IS NULL AND NEW.output_expired_at IS NOT NULL
+           AND NEW.result IS NULL AND NEW.result_bytes = 0 AND NEW.stdout = '' AND NEW.stderr = ''
+           AND octet_length(NEW.artifacts) = 0 THEN
+            kept := OLD;
+            kept.result := NULL;
+            kept.result_bytes := 0;
+            kept.stdout := '';
+            kept.stderr := '';
+            kept.artifacts := '\x'::bytea;
+            kept.output_expired_at := NEW.output_expired_at;
+            IF ROW(kept.*) IS NOT DISTINCT FROM ROW(NEW.*) THEN
+                RETURN NEW;
+            END IF;
+        END IF;
         RAISE EXCEPTION 'terminal execution % is immutable', OLD.id USING ERRCODE = '23514';
     END IF;
 
@@ -13981,9 +13997,17 @@ JOIN LATERAL (
         AND run.env_overrides=managed_job.env_overrides
         AND run.effective_env_snapshot=managed_job.env_overrides || run.env_overrides
         AND run.failure_rules IS NOT DISTINCT FROM managed_job.failure_rules
-        AND run.execution_class='standard' AND run.failure_policy='continue' AND run.tasks=1
-        AND run.input_manifest_version=0 AND coalesce(run.input_digest,'')=''
+        AND run.execution_class='standard' AND run.failure_policy='continue'
         AND run.input_manifest_uri IS NULL AND run.input_manifest_sha256 IS NULL
+        AND (
+            (run.tasks=1 AND run.input_manifest_version=0 AND coalesce(run.input_digest,'')='')
+            -- A schedule with input_prefix proves serving with the listed
+            -- run of the Job's current stored prefix (ADR-20261211103408 am. 1).
+            OR (jsonb_typeof(intent.schedule->'input_prefix')='object' AND run.tasks>=1 AND EXISTS (
+                SELECT 1 FROM job_prefix_listings listing
+                JOIN job_input_prefixes stored ON stored.job_id=listing.job_id AND stored.spec=listing.spec
+                WHERE listing.run_id=run.id AND listing.job_id=managed_job.id AND listing.status='listed'))
+        )
     ORDER BY occurrence.finished_at,occurrence.id
     LIMIT 1
 ) proof ON true
@@ -27687,7 +27711,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes', 'gregale.ai') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai') $$;
 
 
 --
@@ -30083,6 +30107,63 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+
+
+--
+-- Name: publish_customer_email_platform_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_customer_email_platform_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $_$
+DECLARE
+    typ text;
+    recipient_status text;
+    message uuid;
+    domain text;
+    data jsonb;
+BEGIN
+    typ := CASE NEW.kind
+        WHEN 'accepted' THEN 'email.delivered'
+        WHEN 'bounced' THEN 'email.bounced'
+        WHEN 'complained' THEN 'email.complained'
+        WHEN 'deferred' THEN 'email.deferred'
+        WHEN 'expired' THEN 'email.expired'
+        WHEN 'suppressed' THEN 'email.suppressed'
+    END;
+    IF typ IS NULL OR NEW.namespace !~ '^t-[0-9a-f]{32}$' THEN
+        RETURN NULL;
+    END IF;
+    SELECT r.status, r.message_id, d.name INTO recipient_status, message, domain
+      FROM internal_mail_recipients r
+      JOIN internal_mail_messages m ON m.namespace = r.namespace AND m.id = r.message_id
+      JOIN internal_mail_domains d ON d.namespace = m.namespace AND d.id = m.domain_id
+     WHERE r.namespace = NEW.namespace AND r.id = NEW.recipient_id;
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    -- A report recorded out of order does not change the recipient: a late
+    -- acceptance after a bounce or complaint, or a bounce after a complaint.
+    -- A repeat report (a second acceptance, or a provider and Postfix both
+    -- reporting) under a new event ID leaves it as it was. The event row is
+    -- inserted before the recipient's status changes, so recipient_status is
+    -- the status before this report.
+    IF (NEW.kind = 'accepted' AND recipient_status IN ('bounced', 'complained'))
+       OR (NEW.kind = 'bounced' AND recipient_status = 'complained')
+       OR (NEW.kind IN ('accepted', 'bounced', 'complained') AND recipient_status = NEW.kind) THEN
+        RETURN NULL;
+    END IF;
+    data := jsonb_build_object('message_id', message::text, 'recipient_id', NEW.recipient_id::text,
+                               'domain', domain);
+    -- Only machine codes (dsn_5.1.1, smtp_450, recipient_suppressed); never
+    -- free diagnostic text from a provider or remote server.
+    IF NEW.code ~ '^[a-z0-9_.]{1,64}$' THEN
+        data := data || jsonb_build_object('code', NEW.code);
+    END IF;
+    PERFORM publish_platform_event(substr(NEW.namespace, 3)::uuid, 'gregale.email', typ, data, NULL, NULL);
+    RETURN NULL;
+END;
+$_$;
 
 
 --
@@ -36585,7 +36666,7 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         INSERT INTO usage_month_totals AS t (account_id, month, subject_id, minute_rows, mb_seconds, cpu_usec,
                                              requests, tx_bytes, net_tx_bytes, net_rx_bytes, cold_boot_count)
-        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id),
+        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id, r.account_id),
                count(*), sum(r.mb_seconds), sum(r.cpu_usec), sum(r.requests), sum(r.tx_bytes),
                sum(r.net_tx_bytes), sum(r.net_rx_bytes), sum(r.cold_boot_count)
           FROM usage_month_totals_new r
@@ -36609,14 +36690,14 @@ BEGIN
                sum(d.net_tx_bytes), sum(d.net_rx_bytes), sum(d.cold_boot_count)
           FROM (
                 SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS month,
-                       coalesce(r.app_id, r.job_id) AS subject_id, 1 AS n, r.mb_seconds, r.cpu_usec,
+                       coalesce(r.app_id, r.job_id, r.account_id) AS subject_id, 1 AS n, r.mb_seconds, r.cpu_usec,
                        r.requests::bigint AS requests, r.tx_bytes, r.net_tx_bytes, r.net_rx_bytes,
                        r.cold_boot_count::bigint AS cold_boot_count
                   FROM usage_month_totals_new r
                  WHERE r.minute >= v_from
                 UNION ALL
                 SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
-                       coalesce(r.app_id, r.job_id), -1, -r.mb_seconds, -r.cpu_usec,
+                       coalesce(r.app_id, r.job_id, r.account_id), -1, -r.mb_seconds, -r.cpu_usec,
                        -r.requests::bigint, -r.tx_bytes, -r.net_tx_bytes, -r.net_rx_bytes,
                        -r.cold_boot_count::bigint
                   FROM usage_month_totals_old r
@@ -36638,7 +36719,7 @@ BEGIN
     ELSE
         INSERT INTO usage_month_totals AS t (account_id, month, subject_id, minute_rows, mb_seconds, cpu_usec,
                                              requests, tx_bytes, net_tx_bytes, net_rx_bytes, cold_boot_count)
-        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id),
+        SELECT r.account_id, date_trunc('month', r.minute AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', coalesce(r.app_id, r.job_id, r.account_id),
                -count(*), -sum(r.mb_seconds), -sum(r.cpu_usec), -sum(r.requests), -sum(r.tx_bytes),
                -sum(r.net_tx_bytes), -sum(r.net_rx_bytes), -sum(r.cold_boot_count)
           FROM usage_month_totals_old r
@@ -37750,10 +37831,18 @@ CREATE TABLE public.agent_activity (
     approval_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     reason text,
+    run_token_id uuid,
     CONSTRAINT agent_activity_method_check CHECK ((method = ANY (ARRAY['POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text]))),
     CONSTRAINT agent_activity_path_check CHECK (((char_length(path) >= 1) AND (char_length(path) <= 512))),
     CONSTRAINT agent_activity_status_check CHECK (((status >= 100) AND (status <= 599)))
 );
+
+
+--
+-- Name: COLUMN agent_activity.run_token_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.agent_activity.run_token_id IS 'ADR-20261211105719 amendment 2: the keyless CI run token (oidc_exchanged_tokens.id) the request came through. NULL for a request made with the key itself.';
 
 
 --
@@ -45016,6 +45105,18 @@ ALTER TABLE public.customer_attention_signals ALTER COLUMN id ADD GENERATED ALWA
 
 
 --
+-- Name: customer_email_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_email_bindings (
+    app_id uuid NOT NULL,
+    environment text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT customer_email_bindings_environment_check CHECK ((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text))
+);
+
+
+--
 -- Name: customer_operation_approval_forms; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -51106,12 +51207,20 @@ CREATE TABLE public.execution_usage_ledger (
     finished_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone NOT NULL,
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    memory_mb integer,
     CONSTRAINT execution_usage_ledger_finished_check CHECK ((finished_at >= created_at)),
     CONSTRAINT execution_usage_ledger_nonnegative_check CHECK (((wall_time_ms >= 0) AND (cpu_time_ms >= 0) AND (peak_memory_mb >= 0) AND (output_bytes >= 0))),
     CONSTRAINT execution_usage_ledger_runtime_check CHECK ((runtime = ANY (ARRAY['node22'::text, 'node24'::text, 'python312'::text, 'python313'::text]))),
     CONSTRAINT execution_usage_ledger_started_check CHECK (((started_at IS NULL) OR ((started_at >= created_at) AND (finished_at >= started_at)))),
     CONSTRAINT execution_usage_ledger_status_check CHECK ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'out_of_memory'::text, 'cancelled'::text])))
 );
+
+
+--
+-- Name: COLUMN execution_usage_ledger.memory_mb; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.execution_usage_ledger.memory_mb IS 'Allocated memory of the run (executions.memory_mb); billing uses (memory_mb + 8) MB per running second. NULL on rows recorded before ADR-171 amendment 1.';
 
 
 --
@@ -51182,6 +51291,7 @@ CREATE TABLE public.executions (
     input_file_bytes bigint,
     execution_class text DEFAULT 'standard'::text NOT NULL,
     environment_id uuid,
+    output_expired_at timestamp with time zone,
     CONSTRAINT executions_artifacts_check CHECK (((octet_length(artifacts) = 0) OR ((status = 'succeeded'::text) AND (octet_length(artifacts) <= max_output_bytes)))),
     CONSTRAINT executions_class_timeout_ms_check CHECK (((timeout_ms >= 100) AND (((execution_class = 'standard'::text) AND (timeout_ms <= 30000)) OR ((execution_class = 'extended'::text) AND (timeout_ms <= 300000))))),
     CONSTRAINT executions_cpu_millicores_check CHECK ((cpu_millicores = ANY (ARRAY[250, 500, 1000]))),
@@ -51216,6 +51326,13 @@ CREATE TABLE public.executions (
     CONSTRAINT executions_usage_check CHECK (((wall_time_ms >= 0) AND (cpu_time_ms >= 0) AND (peak_memory_mb >= 0))),
     CONSTRAINT executions_workflow_id_check CHECK (((workflow_id IS NULL) OR (workflow_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$'::text)))
 );
+
+
+--
+-- Name: COLUMN executions.output_expired_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.executions.output_expired_at IS 'When the retention sweep cleared this finished run''s result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.';
 
 
 --
@@ -53389,6 +53506,8 @@ CREATE TABLE public.internal_mail_messages (
     sender_address text DEFAULT ''::text NOT NULL,
     send_at timestamp with time zone,
     expires_at timestamp with time zone,
+    pool text DEFAULT ''::text NOT NULL,
+    sender_app uuid,
     CONSTRAINT internal_mail_messages_fingerprint_check CHECK (((payload_fingerprint IS NULL) OR (octet_length(payload_fingerprint) = 32) OR ((octet_length(payload_fingerprint) = 103) AND (SUBSTRING(payload_fingerprint FROM 1 FOR 6) = convert_to('GMFP2:'::text, 'UTF8'::name)) AND (encode(SUBSTRING(payload_fingerprint FROM 7 FOR 64), 'escape'::text) ~ '^[0-9a-f]{64}$'::text) AND (SUBSTRING(payload_fingerprint FROM 71 FOR 1) = convert_to(':'::text, 'UTF8'::name))))),
     CONSTRAINT internal_mail_messages_idempotency_key_check CHECK (((length(idempotency_key) >= 1) AND (length(idempotency_key) <= 128))),
     CONSTRAINT internal_mail_messages_producer_check CHECK ((((producer_id = ''::text) AND (sender_address = ''::text)) OR ((producer_id ~ '^[a-z][a-z0-9_-]{0,31}$'::text) AND ((length(sender_address) >= 3) AND (length(sender_address) <= 254)) AND (POSITION(('@'::text) IN (sender_address)) > 1)))),
@@ -53420,6 +53539,19 @@ CREATE TABLE public.internal_mail_operations (
     CONSTRAINT internal_mail_operations_request_hash_check CHECK ((octet_length(request_hash) = 32)),
     CONSTRAINT internal_mail_operations_resource_check CHECK (((length(resource) >= 1) AND (length(resource) <= 64))),
     CONSTRAINT internal_mail_operations_result_check CHECK ((jsonb_typeof(result) = 'object'::text))
+);
+
+
+--
+-- Name: internal_mail_pool_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_pool_days (
+    pool text NOT NULL,
+    day date NOT NULL,
+    reserved bigint NOT NULL,
+    CONSTRAINT internal_mail_pool_days_pool_check CHECK ((pool = ANY (ARRAY['new'::text, 'established'::text]))),
+    CONSTRAINT internal_mail_pool_days_reserved_check CHECK ((reserved >= 0))
 );
 
 
@@ -53759,6 +53891,44 @@ CREATE TABLE public.internal_mail_suppressions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT internal_mail_suppressions_address_check CHECK ((address = lower(address))),
     CONSTRAINT internal_mail_suppressions_reason_check CHECK ((reason = ANY (ARRAY['bounced'::text, 'complained'::text, 'manual'::text])))
+);
+
+
+--
+-- Name: internal_mail_tenant_ramp; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_tenant_ramp (
+    namespace text NOT NULL,
+    day date NOT NULL,
+    day_cap bigint NOT NULL,
+    CONSTRAINT internal_mail_tenant_ramp_day_cap_check CHECK ((day_cap >= 1)),
+    CONSTRAINT internal_mail_tenant_ramp_namespace_check CHECK ((namespace ~ '^t-[0-9a-f]{32}$'::text))
+);
+
+
+--
+-- Name: internal_mail_tenant_standing; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.internal_mail_tenant_standing (
+    namespace text NOT NULL,
+    state text NOT NULL,
+    reason text NOT NULL,
+    samples bigint DEFAULT 0 NOT NULL,
+    bounces bigint DEFAULT 0 NOT NULL,
+    complaints bigint DEFAULT 0 NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    notified_revision bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT internal_mail_tenant_standing_bounces_check CHECK ((bounces >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_complaints_check CHECK ((complaints >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_namespace_check CHECK ((namespace ~ '^t-[0-9a-f]{32}$'::text)),
+    CONSTRAINT internal_mail_tenant_standing_notified_revision_check CHECK ((notified_revision >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_reason_check CHECK ((reason = ANY (ARRAY['none'::text, 'bounce_rate'::text, 'complaint_rate'::text, 'operator'::text, 'account_abuse'::text]))),
+    CONSTRAINT internal_mail_tenant_standing_revision_check CHECK ((revision >= 1)),
+    CONSTRAINT internal_mail_tenant_standing_samples_check CHECK ((samples >= 0)),
+    CONSTRAINT internal_mail_tenant_standing_state_check CHECK ((state = ANY (ARRAY['ok'::text, 'warned'::text, 'paused'::text, 'suspended'::text, 'held'::text])))
 );
 
 
@@ -55370,6 +55540,8 @@ CREATE TABLE public.job_prefix_listings (
     error_detail text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
+    scheduled_for timestamp with time zone,
+    schedule_revision integer,
     CONSTRAINT job_prefix_listings_attempts_check CHECK (((attempts >= 0) AND (attempts <= 1000))),
     CONSTRAINT job_prefix_listings_bucket_name_check CHECK (((bucket_name IS NULL) OR ((octet_length(bucket_name) >= 1) AND (octet_length(bucket_name) <= 255)))),
     CONSTRAINT job_prefix_listings_check CHECK (((lease_token IS NULL) = (lease_expires_at IS NULL))),
@@ -55380,6 +55552,7 @@ CREATE TABLE public.job_prefix_listings (
     CONSTRAINT job_prefix_listings_error_code_check CHECK (((error_code IS NULL) OR (error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT job_prefix_listings_error_detail_check CHECK (((error_detail IS NULL) OR (octet_length(error_detail) <= 2048))),
     CONSTRAINT job_prefix_listings_listed_count_check CHECK ((listed_count >= 0)),
+    CONSTRAINT job_prefix_listings_occurrence_check CHECK ((((scheduled_for IS NULL) = (schedule_revision IS NULL)) AND ((scheduled_for IS NULL) OR ((trigger_kind = 'scheduled'::text) AND (schedule_revision >= 1))))),
     CONSTRAINT job_prefix_listings_region_check CHECK (((region IS NULL) OR ((octet_length(region) >= 1) AND (octet_length(region) <= 128)))),
     CONSTRAINT job_prefix_listings_run_request_check CHECK (((jsonb_typeof(run_request) = 'object'::text) AND (octet_length((run_request)::text) <= 262144))),
     CONSTRAINT job_prefix_listings_selected_count_check CHECK (((selected_count >= 0) AND (selected_count <= 1000000))),
@@ -61567,6 +61740,8 @@ CREATE TABLE public.oidc_exchanged_tokens (
     github_push jsonb,
     agent_key_id uuid,
     agent_scopes text[],
+    agent_run jsonb,
+    CONSTRAINT oidc_exchanged_tokens_agent_run_check CHECK (((agent_run IS NULL) OR ((jsonb_typeof(agent_run) = 'object'::text) AND (octet_length((agent_run)::text) <= 4096)))),
     CONSTRAINT oidc_exchanged_tokens_scopes_v3_check CHECK (((scopes <@ ARRAY['deploy:write'::text, 'project_environments:read'::text, 'project_environments:qualify'::text, 'previews:read'::text, 'previews:verify'::text]) AND (cardinality(scopes) > 0)))
 );
 
@@ -61583,6 +61758,13 @@ COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_key_id IS 'ADR-202612111057
 --
 
 COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_scopes IS 'ADR-20261211105719 amendment 1: the scopes a keyless CI run token was narrowed to; requests get the agent key''s scopes also listed here. NULL: all of the key''s scopes.';
+
+
+--
+-- Name: COLUMN oidc_exchanged_tokens.agent_run; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.oidc_exchanged_tokens.agent_run IS 'ADR-20261211105719 amendment 2: the GitHub Actions run a keyless CI run token was exchanged for (repository, workflow_ref, ref, sha, run_id, run_attempt). NULL for every other token.';
 
 
 --
@@ -64293,6 +64475,71 @@ CREATE TABLE public.postgres_capacity_targets (
     CONSTRAINT postgres_capacity_targets_database_generation_check CHECK ((database_generation > 0)),
     CONSTRAINT postgres_capacity_targets_generation_check CHECK ((generation > 0))
 );
+
+
+--
+-- Name: postgres_database_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.postgres_database_tasks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    mode text NOT NULL,
+    script_sha256 bytea NOT NULL,
+    script_bytes integer NOT NULL,
+    max_rows integer NOT NULL,
+    timeout_seconds integer NOT NULL,
+    attach_token_sha256 bytea NOT NULL,
+    status text DEFAULT 'queued'::text NOT NULL,
+    lease_token uuid,
+    lease_owner text,
+    lease_expires_at timestamp with time zone,
+    cancel_requested_at timestamp with time zone,
+    exit_code integer,
+    failure_code text,
+    failure_message text,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    credential_ciphertext bytea,
+    login_issued_at timestamp with time zone,
+    login_disabled_at timestamp with time zone,
+    CONSTRAINT postgres_database_tasks_attach_token_chk CHECK ((octet_length(attach_token_sha256) = 32)),
+    CONSTRAINT postgres_database_tasks_exit_code_chk CHECK (((exit_code IS NULL) OR ((exit_code >= 0) AND (exit_code <= 255)))),
+    CONSTRAINT postgres_database_tasks_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((failure_code IS NULL) OR (status = ANY (ARRAY['failed'::text, 'timed_out'::text]))) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
+    CONSTRAINT postgres_database_tasks_lease_shape_chk CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
+    CONSTRAINT postgres_database_tasks_lease_status_chk CHECK (((status = ANY (ARRAY['starting'::text, 'running'::text])) = (lease_token IS NOT NULL))),
+    CONSTRAINT postgres_database_tasks_login_chk CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 16384)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))),
+    CONSTRAINT postgres_database_tasks_max_rows_chk CHECK (((max_rows >= 1) AND (max_rows <= 10000))),
+    CONSTRAINT postgres_database_tasks_mode_chk CHECK ((mode = ANY (ARRAY['read'::text, 'write'::text]))),
+    CONSTRAINT postgres_database_tasks_script_chk CHECK (((octet_length(script_sha256) = 32) AND ((script_bytes >= 1) AND (script_bytes <= 1048576)))),
+    CONSTRAINT postgres_database_tasks_status_chk CHECK ((status = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))),
+    CONSTRAINT postgres_database_tasks_timeout_chk CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 1800))),
+    CONSTRAINT postgres_database_tasks_timestamps_chk CHECK ((((status = 'queued'::text) AND (started_at IS NULL) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['starting'::text, 'running'::text])) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text])) AND (finished_at IS NOT NULL))))
+);
+
+
+--
+-- Name: COLUMN postgres_database_tasks.credential_ciphertext; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.credential_ciphertext IS 'The task''s console login as a connection URL sealed to the runtime domain (ADR-20261204214006 §4); NULL before it is issued and after the login is turned off.';
+
+
+--
+-- Name: COLUMN postgres_database_tasks.login_issued_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.login_issued_at IS 'When apid issued the task''s console login with a new password (ADR-20261204214006 §4); schedd runs only tasks with a login.';
+
+
+--
+-- Name: COLUMN postgres_database_tasks.login_disabled_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.login_disabled_at IS 'When apid''s sweep turned the ended task''s console login off, or found a later task had replaced its password (ADR-20261204214006 §4).';
 
 
 --
@@ -71580,6 +71827,7 @@ CREATE TABLE public.runtime_snapshots (
     retired_at timestamp with time zone,
     profile text DEFAULT 'standard'::text NOT NULL,
     fc_version text DEFAULT ''::text NOT NULL,
+    node_id text DEFAULT ''::text NOT NULL,
     CONSTRAINT runtime_snapshots_architecture_check CHECK ((architecture = ANY (ARRAY['amd64'::text, 'arm64'::text]))),
     CONSTRAINT runtime_snapshots_base_digest_check CHECK ((base_image_digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT runtime_snapshots_digest_check CHECK ((snapshot_digest ~ '^[0-9a-f]{64}$'::text)),
@@ -71589,6 +71837,7 @@ CREATE TABLE public.runtime_snapshots (
     CONSTRAINT runtime_snapshots_format_check CHECK ((format_version > 0)),
     CONSTRAINT runtime_snapshots_kernel_digest_check CHECK ((kernel_digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT runtime_snapshots_memory_check CHECK ((memory_mb = ANY (ARRAY[128, 256, 512, 1024]))),
+    CONSTRAINT runtime_snapshots_node_id_check CHECK (((node_id ~ '^[A-Za-z0-9._-]{0,64}$'::text) AND (node_id <> ALL (ARRAY['.'::text, '..'::text])))),
     CONSTRAINT runtime_snapshots_profile_check CHECK (((profile = 'standard'::text) OR ((profile = 'python-data-v1'::text) AND (runtime = 'python313'::text)))),
     CONSTRAINT runtime_snapshots_publication_order_check CHECK ((published_at >= created_at)),
     CONSTRAINT runtime_snapshots_retirement_check CHECK ((((state = 'ready'::text) AND (retired_at IS NULL)) OR ((state = 'retired'::text) AND (retired_at IS NOT NULL)))),
@@ -71597,6 +71846,13 @@ CREATE TABLE public.runtime_snapshots (
     CONSTRAINT runtime_snapshots_sizes_check CHECK (((mem_bytes > 0) AND (vm_state_bytes > 0))),
     CONSTRAINT runtime_snapshots_state_check CHECK ((state = ANY (ARRAY['ready'::text, 'retired'::text])))
 );
+
+
+--
+-- Name: COLUMN runtime_snapshots.node_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.runtime_snapshots.node_id IS 'Compute node whose private native tree holds the template (ADR-171 amendment 2); empty = fleet-wide scope of a single local-backend node.';
 
 
 --
@@ -72390,7 +72646,7 @@ CREATE TABLE public.sandbox_actions (
     pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v13_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
+    CONSTRAINT sandbox_actions_kind_v14_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'drag'::text, 'check'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
@@ -73408,6 +73664,29 @@ COMMENT ON COLUMN public.sandbox_sessions.network_live_lease IS 'ADR-20261210094
 
 
 --
+-- Name: sandbox_storage_billing_periods; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_storage_billing_periods (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    period_end timestamp with time zone NOT NULL,
+    stored_byte_hours bigint NOT NULL,
+    included_byte_hours bigint NOT NULL,
+    millicents_per_gib_month bigint NOT NULL,
+    storage_millicents bigint NOT NULL,
+    finalized_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_storage_billing_periods_check CHECK ((period_end = (period_start + '1 mon'::interval))),
+    CONSTRAINT sandbox_storage_billing_periods_included_byte_hours_check CHECK ((included_byte_hours >= 0)),
+    CONSTRAINT sandbox_storage_billing_periods_millicents_per_gib_month_check CHECK ((millicents_per_gib_month >= 0)),
+    CONSTRAINT sandbox_storage_billing_periods_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT sandbox_storage_billing_periods_storage_millicents_check CHECK ((storage_millicents >= 0)),
+    CONSTRAINT sandbox_storage_billing_periods_stored_byte_hours_check CHECK ((stored_byte_hours >= 0))
+);
+
+
+--
 -- Name: sandbox_storage_hours; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -73425,6 +73704,17 @@ CREATE TABLE public.sandbox_storage_hours (
     CONSTRAINT sandbox_storage_hours_capture_bytes_check CHECK ((capture_bytes >= 0)),
     CONSTRAINT sandbox_storage_hours_paused_sessions_check CHECK ((paused_sessions >= 0)),
     CONSTRAINT sandbox_storage_hours_volume_bytes_check CHECK ((volume_bytes >= 0))
+);
+
+
+--
+-- Name: sandbox_storage_sweeps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_storage_sweeps (
+    hour timestamp with time zone NOT NULL,
+    swept_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_storage_sweeps_hour_check CHECK ((hour = (date_trunc('hour'::text, (hour AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)))
 );
 
 
@@ -75937,8 +76227,8 @@ CREATE TABLE public.usage_daily (
     tail_seconds bigint DEFAULT 0 NOT NULL,
     meter_kind text DEFAULT 'app'::text NOT NULL,
     job_id uuid,
-    CONSTRAINT usage_daily_job_identity_check CHECK ((((meter_kind = 'app'::text) AND (job_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_id IS NOT NULL)))),
-    CONSTRAINT usage_daily_meter_kind_check CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text])))
+    CONSTRAINT usage_daily_job_identity_check_v2 CHECK ((((meter_kind = ANY (ARRAY['app'::text, 'execution'::text])) AND (job_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_id IS NOT NULL)))),
+    CONSTRAINT usage_daily_meter_kind_check_v2 CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text, 'execution'::text])))
 );
 
 
@@ -76002,9 +76292,10 @@ CREATE TABLE public.usage_minutes (
     job_run_id uuid,
     job_execution_class text,
     paused_mb_seconds bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT usage_minutes_app_or_job_chk CHECK ((((meter_kind = 'app'::text) AND (app_id IS NOT NULL) AND (job_id IS NULL)) OR ((meter_kind = 'job'::text) AND (app_id IS NULL) AND (job_id IS NOT NULL)))),
-    CONSTRAINT usage_minutes_job_execution_class_check CHECK ((((meter_kind = 'app'::text) AND (job_execution_class IS NULL) AND (job_run_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_execution_class = ANY (ARRAY['standard'::text, 'flexible'::text]))))),
-    CONSTRAINT usage_minutes_meter_kind_check CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text])))
+    execution_id uuid,
+    CONSTRAINT usage_minutes_app_or_job_chk_v2 CHECK ((((meter_kind = 'app'::text) AND (app_id IS NOT NULL) AND (job_id IS NULL) AND (execution_id IS NULL)) OR ((meter_kind = 'job'::text) AND (app_id IS NULL) AND (job_id IS NOT NULL) AND (execution_id IS NULL)) OR ((meter_kind = 'execution'::text) AND (app_id IS NULL) AND (job_id IS NULL) AND (execution_id IS NOT NULL)))),
+    CONSTRAINT usage_minutes_job_execution_class_check_v2 CHECK ((((meter_kind = 'app'::text) AND (job_execution_class IS NULL) AND (job_run_id IS NULL)) OR ((meter_kind = 'job'::text) AND (job_execution_class = ANY (ARRAY['standard'::text, 'flexible'::text]))) OR ((meter_kind = 'execution'::text) AND (job_execution_class IS NULL) AND (job_run_id IS NULL)))),
+    CONSTRAINT usage_minutes_meter_kind_check_v2 CHECK ((meter_kind = ANY (ARRAY['app'::text, 'job'::text, 'execution'::text])))
 );
 
 
@@ -76069,6 +76360,13 @@ COMMENT ON COLUMN public.usage_minutes.meter_kind IS 'Meter discriminator restor
 --
 
 COMMENT ON COLUMN public.usage_minutes.job_id IS 'jobs.id for meter_kind=job rows; NULL for app rows. The job may be deleted after metering.';
+
+
+--
+-- Name: COLUMN usage_minutes.execution_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.usage_minutes.execution_id IS 'executions.id for meter_kind=execution rows (ADR-171 amendment 1); NULL for app and job rows. The run may be purged after metering.';
 
 
 --
@@ -80569,6 +80867,14 @@ ALTER TABLE ONLY public.customer_attention_signals
 
 
 --
+-- Name: customer_email_bindings customer_email_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_email_bindings
+    ADD CONSTRAINT customer_email_bindings_pkey PRIMARY KEY (app_id, environment);
+
+
+--
 -- Name: customer_operation_approval_forms customer_operation_approval_for_app_id_scope_operation_step_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84345,6 +84651,14 @@ ALTER TABLE ONLY public.internal_mail_messages
 
 
 --
+-- Name: internal_mail_messages internal_mail_messages_pool_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.internal_mail_messages
+    ADD CONSTRAINT internal_mail_messages_pool_check CHECK ((pool = ANY (ARRAY[''::text, 'new'::text, 'established'::text]))) NOT VALID;
+
+
+--
 -- Name: internal_mail_messages internal_mail_messages_producer_idempotency_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84358,6 +84672,14 @@ ALTER TABLE ONLY public.internal_mail_messages
 
 ALTER TABLE ONLY public.internal_mail_operations
     ADD CONSTRAINT internal_mail_operations_pkey PRIMARY KEY (namespace, id);
+
+
+--
+-- Name: internal_mail_pool_days internal_mail_pool_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_pool_days
+    ADD CONSTRAINT internal_mail_pool_days_pkey PRIMARY KEY (pool, day);
 
 
 --
@@ -84510,6 +84832,22 @@ ALTER TABLE ONLY public.internal_mail_suppression_state
 
 ALTER TABLE ONLY public.internal_mail_suppressions
     ADD CONSTRAINT internal_mail_suppressions_pkey PRIMARY KEY (namespace, address);
+
+
+--
+-- Name: internal_mail_tenant_ramp internal_mail_tenant_ramp_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_tenant_ramp
+    ADD CONSTRAINT internal_mail_tenant_ramp_pkey PRIMARY KEY (namespace);
+
+
+--
+-- Name: internal_mail_tenant_standing internal_mail_tenant_standing_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.internal_mail_tenant_standing
+    ADD CONSTRAINT internal_mail_tenant_standing_pkey PRIMARY KEY (namespace);
 
 
 --
@@ -88913,6 +89251,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_database_sql_pins
 
 
 --
+-- Name: postgres_database_tasks postgres_database_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.postgres_database_tasks
+    ADD CONSTRAINT postgres_database_tasks_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: project_environment_clone_postgres_imports postgres_import_verification_identity; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -92865,11 +93211,35 @@ ALTER TABLE public.sandbox_sessions
 
 
 --
+-- Name: sandbox_storage_billing_periods sandbox_storage_billing_periods_account_id_period_start_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_billing_periods
+    ADD CONSTRAINT sandbox_storage_billing_periods_account_id_period_start_key UNIQUE (account_id, period_start);
+
+
+--
+-- Name: sandbox_storage_billing_periods sandbox_storage_billing_periods_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_billing_periods
+    ADD CONSTRAINT sandbox_storage_billing_periods_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_storage_hours sandbox_storage_hours_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_storage_hours
     ADD CONSTRAINT sandbox_storage_hours_pkey PRIMARY KEY (account_id, hour);
+
+
+--
+-- Name: sandbox_storage_sweeps sandbox_storage_sweeps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_sweeps
+    ADD CONSTRAINT sandbox_storage_sweeps_pkey PRIMARY KEY (hour);
 
 
 --
@@ -99965,6 +100335,13 @@ CREATE INDEX executions_lease_expiry_idx ON public.executions USING btree (lease
 
 
 --
+-- Name: executions_output_retention_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX executions_output_retention_idx ON public.executions USING btree (finished_at, id) WHERE ((finished_at IS NOT NULL) AND (output_expired_at IS NULL));
+
+
+--
 -- Name: executions_queue_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104547,6 +104924,27 @@ CREATE INDEX postgres_capacity_reservations_resource ON public.postgres_capacity
 --
 
 CREATE INDEX postgres_contents_account_holds ON public.project_environment_clone_postgres_contents USING btree (account_id);
+
+
+--
+-- Name: postgres_database_tasks_login_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX postgres_database_tasks_login_sweep_idx ON public.postgres_database_tasks USING btree (finished_at, id) WHERE ((login_disabled_at IS NULL) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text])));
+
+
+--
+-- Name: postgres_database_tasks_one_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX postgres_database_tasks_one_active_idx ON public.postgres_database_tasks USING btree (database_id) WHERE (status = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text]));
+
+
+--
+-- Name: postgres_database_tasks_queue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX postgres_database_tasks_queue_idx ON public.postgres_database_tasks USING btree (created_at, id) WHERE (status = 'queued'::text);
 
 
 --
@@ -113748,6 +114146,13 @@ CREATE TRIGGER instances_worker_admission_identity BEFORE UPDATE OF state, mode 
 
 
 --
+-- Name: internal_mail_events internal_mail_events_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER internal_mail_events_platform_events AFTER INSERT ON public.internal_mail_events FOR EACH ROW WHEN ((new.namespace ~~ 't-%'::text)) EXECUTE FUNCTION public.publish_customer_email_platform_events();
+
+
+--
 -- Name: event_subscriptions invalidate_canary_event_loss_matchers; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -122441,6 +122846,14 @@ ALTER TABLE ONLY public.customer_attention_signals
 
 ALTER TABLE ONLY public.customer_attention_signals
     ADD CONSTRAINT customer_attention_signals_dismissed_by_fkey FOREIGN KEY (dismissed_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: customer_email_bindings customer_email_bindings_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_email_bindings
+    ADD CONSTRAINT customer_email_bindings_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
@@ -131676,6 +132089,22 @@ ALTER TABLE ONLY public.postgres_capacity_targets
 
 
 --
+-- Name: postgres_database_tasks postgres_database_tasks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.postgres_database_tasks
+    ADD CONSTRAINT postgres_database_tasks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: postgres_database_tasks postgres_database_tasks_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.postgres_database_tasks
+    ADD CONSTRAINT postgres_database_tasks_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_environment_clone_postgres_imports postgres_imports_original_preparation; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -136697,6 +137126,14 @@ ALTER TABLE ONLY public.sandbox_sessions
 
 ALTER TABLE ONLY public.sandbox_sessions
     ADD CONSTRAINT sandbox_sessions_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_storage_billing_periods sandbox_storage_billing_periods_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_billing_periods
+    ADD CONSTRAINT sandbox_storage_billing_periods_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

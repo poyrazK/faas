@@ -62,6 +62,8 @@ func (s *server) registerOrgPostgresRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/orgs/{organization}/postgres/databases/{id}/autovacuum", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.managedPostgresAutovacuum))))
 	mux.HandleFunc("PUT /v1/orgs/{organization}/postgres/databases/{id}/autovacuum", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresAutovacuum)))))
 	mux.HandleFunc("GET /v1/orgs/{organization}/postgres/databases/{id}/sessions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.listManagedPostgresSessions))))
+	mux.HandleFunc("POST /v1/orgs/{organization}/postgres/databases/{id}/tasks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.createPostgresDatabaseTask))))
+	mux.HandleFunc("GET /v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getPostgresDatabaseTask))))
 	mux.HandleFunc("POST /v1/orgs/{organization}/postgres/databases/{id}/cancel-query", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.cancelManagedPostgresQuery)))))
 	mux.HandleFunc("PUT /v1/orgs/{organization}/postgres/databases/{id}/recovery-region", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.setManagedPostgresRecoveryRegion)))))
 	mux.HandleFunc("POST /v1/orgs/{organization}/postgres/databases/{id}/restore", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.idempotent(s.restoreManagedPostgresDatabase))))))

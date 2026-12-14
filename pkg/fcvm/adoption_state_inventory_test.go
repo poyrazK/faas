@@ -123,6 +123,8 @@ var adoptionInstanceInventory = map[string]string{
 	"Lease":                           "rebuilt",
 	"Net":                             "rebuilt",
 	"Method":                          "rebuilt",
+	"guestIPv6":                       "rebuilt", // the block's network.guest_ipv6 (ADR-20261213134629 §8)
+	"ipv6Revoked":                     "rebuilt", // the block's network.ipv6_revoked
 	"runtimeAdmissionReceipt":         "rebuilt", // the block's admission (ADR-595 extension)
 	"runtimeAdmissionEgress":          "rebuilt",
 	"admissionHeldFrom":               "rebuilt",
@@ -185,6 +187,7 @@ var adoptionInstanceInventory = map[string]string{
 	"Characterization":                "rebuilt", // ObservedClass only: the liveness contract of an undeclared worker
 	"Runtime":                         "rebuilt",
 	"FrameworkReadyAt":                "rebuilt",
+	"appResources":                    "reset", // the adopted guest continues sending live samples
 	"DiskUsedBytes":                   "reset", // sampled again
 	"DiskCapacityBytes":               "reset",
 	"DiskPressure":                    "reset",
@@ -215,6 +218,7 @@ var adoptionInstanceInventory = map[string]string{
 	"webRefusedLogged":         "reset",
 	"sandboxGrantNames":        "reset",   // names behind granted addresses (ADR-20261210094342 §4); sandboxGrantNamesUnknown revokes the unnamed ones at the next policy change
 	"sandboxGrantNamesUnknown": "rebuilt", // set for every adopted session
+	"sandboxRulePairs":         "reset",   // resolved port pairs (ADR-20261211105334 §3); the first policy change flushes the unnamed ones
 	"sandboxNetworkBroken":     "refused", // a session whose live update failed part way is not adoptable; its record says execution
 	"sandboxNetworkMu":         "reset",   // created at the first update
 	"sandboxNetworkRevision":   "rebuilt", // in the sandbox block; every update rewrites the record

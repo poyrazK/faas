@@ -122,13 +122,14 @@ func TestSandboxes(t *testing.T) {
 	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
 	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
 	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
+	s.check("checkpoints_and_volumes_cli", j.keepingMainAlive(j.checkpointsCLI))
 	s.step("close_session", j.close)
 }
 
 // create opens the journey's session, or skips where sessions are not
 // offered. The session is closed when the test ends, whatever happened.
 func (j *sandboxJourney) create(t *testing.T) {
-	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write")
+	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write", "sandboxes:write")
 	j.id = j.createSessionOwned(t, j.cleanupOwner(t), map[string]any{})
 }
 

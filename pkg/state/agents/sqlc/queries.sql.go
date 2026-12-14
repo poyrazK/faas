@@ -3415,7 +3415,8 @@ func (q *Queries) GetSandboxSessionNetworkPolicy(ctx context.Context, db DBTX, a
 const getSandboxSessionNetworkState = `-- name: GetSandboxSessionNetworkState :one
 SELECT state, network_revision, network_applied_revision,
   coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
-  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
  FROM sandbox_sessions WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -3430,6 +3431,7 @@ type GetSandboxSessionNetworkStateRow struct {
 	NetworkAppliedRevision   int64
 	NetworkLiveUpdate        bool
 	NetworkCredentialsUpdate bool
+	EgressProxied            bool
 }
 
 // ADR-20261210094342 §2: what apid waits on after a change. The VM's flags
@@ -3443,6 +3445,7 @@ func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, ar
 		&i.NetworkAppliedRevision,
 		&i.NetworkLiveUpdate,
 		&i.NetworkCredentialsUpdate,
+		&i.EgressProxied,
 	)
 	return i, err
 }
@@ -3539,6 +3542,38 @@ func (q *Queries) GetSandboxSnapshot(ctx context.Context, db DBTX, arg GetSandbo
 		&i.ReadyAt,
 		&i.RequiresAppRead,
 		&i.UnpackedBytes,
+	)
+	return i, err
+}
+
+const getSandboxStorageBillingPeriod = `-- name: GetSandboxStorageBillingPeriod :one
+SELECT stored_byte_hours, included_byte_hours, millicents_per_gib_month, storage_millicents, finalized_at
+FROM sandbox_storage_billing_periods
+WHERE account_id = $1::text::uuid AND period_start = $2::timestamptz
+`
+
+type GetSandboxStorageBillingPeriodParams struct {
+	AccountID   string
+	PeriodStart pgtype.Timestamptz
+}
+
+type GetSandboxStorageBillingPeriodRow struct {
+	StoredByteHours       int64
+	IncludedByteHours     int64
+	MillicentsPerGibMonth int64
+	StorageMillicents     int64
+	FinalizedAt           pgtype.Timestamptz
+}
+
+func (q *Queries) GetSandboxStorageBillingPeriod(ctx context.Context, db DBTX, arg GetSandboxStorageBillingPeriodParams) (GetSandboxStorageBillingPeriodRow, error) {
+	row := db.QueryRow(ctx, getSandboxStorageBillingPeriod, arg.AccountID, arg.PeriodStart)
+	var i GetSandboxStorageBillingPeriodRow
+	err := row.Scan(
+		&i.StoredByteHours,
+		&i.IncludedByteHours,
+		&i.MillicentsPerGibMonth,
+		&i.StorageMillicents,
+		&i.FinalizedAt,
 	)
 	return i, err
 }
@@ -4801,6 +4836,38 @@ func (q *Queries) InsertSandboxSnapshot(ctx context.Context, db DBTX, arg Insert
 	return err
 }
 
+const insertSandboxStorageBillingPeriod = `-- name: InsertSandboxStorageBillingPeriod :exec
+INSERT INTO sandbox_storage_billing_periods (account_id, period_start, period_end, stored_byte_hours,
+    included_byte_hours, millicents_per_gib_month, storage_millicents)
+VALUES ($1::text::uuid, $2::timestamptz, $3::timestamptz, $4,
+    $5, $6, $7)
+ON CONFLICT (account_id, period_start) DO NOTHING
+`
+
+type InsertSandboxStorageBillingPeriodParams struct {
+	AccountID             string
+	PeriodStart           pgtype.Timestamptz
+	PeriodEnd             pgtype.Timestamptz
+	StoredByteHours       int64
+	IncludedByteHours     int64
+	MillicentsPerGibMonth int64
+	StorageMillicents     int64
+}
+
+// A closed month is immutable: a second apid replica's insert is a no-op.
+func (q *Queries) InsertSandboxStorageBillingPeriod(ctx context.Context, db DBTX, arg InsertSandboxStorageBillingPeriodParams) error {
+	_, err := db.Exec(ctx, insertSandboxStorageBillingPeriod,
+		arg.AccountID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.StoredByteHours,
+		arg.IncludedByteHours,
+		arg.MillicentsPerGibMonth,
+		arg.StorageMillicents,
+	)
+	return err
+}
+
 const insertSandboxTaskCall = `-- name: InsertSandboxTaskCall :exec
 INSERT INTO agent_sandbox_task_calls (sandbox_id, account_id, endpoint_id, thread_id, tool_call_id, issued_at)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
@@ -4859,6 +4926,19 @@ func (q *Queries) InsertSandboxTemplate(ctx context.Context, db DBTX, arg Insert
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lastSandboxStorageSweep = `-- name: LastSandboxStorageSweep :one
+SELECT max(hour)::timestamptz AS hour FROM sandbox_storage_sweeps
+`
+
+// ADR-20261122132055 §8 amendment 1: the newest UTC hour a storage sweep
+// recorded; NULL before the first.
+func (q *Queries) LastSandboxStorageSweep(ctx context.Context, db DBTX) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, lastSandboxStorageSweep)
+	var hour pgtype.Timestamptz
+	err := row.Scan(&hour)
+	return hour, err
 }
 
 const listActiveAgents = `-- name: ListActiveAgents :many
@@ -8107,8 +8187,6 @@ SELECT x.account_id, x.volume_id::text, x.id::text, x.data_chunks
   FROM sandbox_named_volume_versions x
  WHERE x.state='stored'
 ) m
- WHERE NOT EXISTS (SELECT 1 FROM sandbox_storage_hours h WHERE h.account_id=m.account_id
-                    AND h.hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
 `
 
 type MeteredSandboxVolumeManifestsRow struct {
@@ -8120,8 +8198,8 @@ type MeteredSandboxVolumeManifestsRow struct {
 
 // The volume manifests RecordSandboxStorageHour meters: paused sessions'
 // newest backups, live checkpoints' backups and named volumes' stored
-// versions. owner_id is the manifest's volume in its key. Accounts this
-// UTC hour already metered are left out: their row stands.
+// versions. owner_id is the manifest's volume in its key. Every sweep reads
+// them all: a row keeps the hour's peak (§8 amendment 1).
 func (q *Queries) MeteredSandboxVolumeManifests(ctx context.Context, db DBTX) ([]MeteredSandboxVolumeManifestsRow, error) {
 	rows, err := db.Query(ctx, meteredSandboxVolumeManifests)
 	if err != nil {
@@ -9100,8 +9178,8 @@ func (q *Queries) RecordSandboxSessionUsage(ctx context.Context, db DBTX, arg Re
 const recordSandboxStorageHour = `-- name: RecordSandboxStorageHour :execrows
 WITH dedup AS (
   -- Two arrays of one length, zipped.
-  SELECT unnest($1::text[])::uuid AS account_id,
-    unnest($2::bigint[])::bigint AS volume_bytes
+  SELECT unnest($2::text[])::uuid AS account_id,
+    unnest($3::bigint[])::bigint AS volume_bytes
 ), paused AS (
   SELECT sb.account_id, count(*)::integer AS sessions,
     coalesce(sum(cap.bytes), 0)::bigint AS capture_bytes, coalesce(sum(vol.bytes), 0)::bigint AS volume_bytes
@@ -9141,7 +9219,7 @@ WITH dedup AS (
 )
 INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
   browser_recording_bytes)
-SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+SELECT m.account_id, $1::timestamptz,
   coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
   coalesce(dd.volume_bytes, coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0)), coalesce(pr.bytes, 0),
   coalesce(rc.bytes, 0)
@@ -9152,16 +9230,29 @@ SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE '
   LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
   LEFT JOIN named nv ON nv.account_id=m.account_id
   LEFT JOIN dedup dd ON dd.account_id=m.account_id
-ON CONFLICT (account_id, hour) DO NOTHING
+ON CONFLICT (account_id, hour) DO UPDATE SET
+  paused_sessions = GREATEST(sandbox_storage_hours.paused_sessions, excluded.paused_sessions),
+  capture_bytes = GREATEST(sandbox_storage_hours.capture_bytes, excluded.capture_bytes),
+  volume_bytes = GREATEST(sandbox_storage_hours.volume_bytes, excluded.volume_bytes),
+  browser_profile_bytes = GREATEST(sandbox_storage_hours.browser_profile_bytes, excluded.browser_profile_bytes),
+  browser_recording_bytes = GREATEST(sandbox_storage_hours.browser_recording_bytes, excluded.browser_recording_bytes)
+WHERE excluded.paused_sessions > sandbox_storage_hours.paused_sessions
+   OR excluded.capture_bytes > sandbox_storage_hours.capture_bytes
+   OR excluded.volume_bytes > sandbox_storage_hours.volume_bytes
+   OR excluded.browser_profile_bytes > sandbox_storage_hours.browser_profile_bytes
+   OR excluded.browser_recording_bytes > sandbox_storage_hours.browser_recording_bytes
 `
 
 type RecordSandboxStorageHourParams struct {
+	Hour             pgtype.Timestamptz
 	DedupAccountIds  []string
 	DedupVolumeBytes []int64
 }
 
 // ADR-20261122132055 §8: each account's paused sessions and the bytes they
-// keep stored this UTC hour; the first sweep of the hour wins. A capture
+// keep stored in the given UTC hour. §8 amendment 1: every sweep of the
+// hour records, and a row keeps each column's peak, so a session paused
+// after the hour's first sweep counts. A capture
 // counts its memory and vmstate bytes, a volume the data chunks of its
 // newest backup (4194304 is volbackup.ChunkBytes). ADR-20261128180713 §2:
 // an account's saved browser profiles count too, with or without paused
@@ -9176,11 +9267,23 @@ type RecordSandboxStorageHourParams struct {
 // from the manifests MeteredSandboxVolumeManifests lists; an account it
 // does not pass is summed per backup as before.
 func (q *Queries) RecordSandboxStorageHour(ctx context.Context, db DBTX, arg RecordSandboxStorageHourParams) (int64, error) {
-	result, err := db.Exec(ctx, recordSandboxStorageHour, arg.DedupAccountIds, arg.DedupVolumeBytes)
+	result, err := db.Exec(ctx, recordSandboxStorageHour, arg.Hour, arg.DedupAccountIds, arg.DedupVolumeBytes)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordSandboxStorageSweep = `-- name: RecordSandboxStorageSweep :exec
+INSERT INTO sandbox_storage_sweeps (hour) VALUES ($1::timestamptz)
+ON CONFLICT (hour) DO NOTHING
+`
+
+// The UTC hour a storage sweep metered, once every account's row for it is
+// written.
+func (q *Queries) RecordSandboxStorageSweep(ctx context.Context, db DBTX, hour pgtype.Timestamptz) error {
+	_, err := db.Exec(ctx, recordSandboxStorageSweep, hour)
+	return err
 }
 
 const recordSandboxTaskResult = `-- name: RecordSandboxTaskResult :execrows
@@ -10615,6 +10718,93 @@ func (q *Queries) SandboxSnapshotBytesUsed(ctx context.Context, db DBTX, account
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const sandboxStorageBilledAccounts = `-- name: SandboxStorageBilledAccounts :many
+SELECT DISTINCT account_id::text AS account_id FROM sandbox_storage_hours
+WHERE hour >= $1::timestamptz AND hour < $2::timestamptz
+ORDER BY account_id
+`
+
+type SandboxStorageBilledAccountsParams struct {
+	FromHour pgtype.Timestamptz
+	ToHour   pgtype.Timestamptz
+}
+
+// ADR-20261122132055 §8 amendment 2: the accounts with metered sandbox
+// storage in [from, to).
+func (q *Queries) SandboxStorageBilledAccounts(ctx context.Context, db DBTX, arg SandboxStorageBilledAccountsParams) ([]string, error) {
+	rows, err := db.Query(ctx, sandboxStorageBilledAccounts, arg.FromHour, arg.ToHour)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxStorageByteHours = `-- name: SandboxStorageByteHours :one
+SELECT COALESCE(sum(capture_bytes + volume_bytes + browser_profile_bytes + browser_recording_bytes), 0)::bigint AS byte_hours
+FROM sandbox_storage_hours
+WHERE account_id = $1::text::uuid AND hour >= $2::timestamptz AND hour < $3::timestamptz
+`
+
+type SandboxStorageByteHoursParams struct {
+	AccountID string
+	FromHour  pgtype.Timestamptz
+	ToHour    pgtype.Timestamptz
+}
+
+// An account's stored byte-hours in [from, to): each metered hour's bytes,
+// summed.
+func (q *Queries) SandboxStorageByteHours(ctx context.Context, db DBTX, arg SandboxStorageByteHoursParams) (int64, error) {
+	row := db.QueryRow(ctx, sandboxStorageByteHours, arg.AccountID, arg.FromHour, arg.ToHour)
+	var byte_hours int64
+	err := row.Scan(&byte_hours)
+	return byte_hours, err
+}
+
+const sandboxStorageUnclosedMonths = `-- name: SandboxStorageUnclosedMonths :many
+SELECT DISTINCT (date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::timestamptz AS month
+FROM sandbox_storage_hours h
+WHERE h.hour < $1::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_periods p
+    WHERE p.account_id = h.account_id
+      AND p.period_start = date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+ORDER BY month
+`
+
+// The UTC months before before_hour that hold metered sandbox storage of
+// an account without a closed record for that month, oldest first.
+func (q *Queries) SandboxStorageUnclosedMonths(ctx context.Context, db DBTX, beforeHour pgtype.Timestamptz) ([]pgtype.Timestamptz, error) {
+	rows, err := db.Query(ctx, sandboxStorageUnclosedMonths, beforeHour)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.Timestamptz{}
+	for rows.Next() {
+		var month pgtype.Timestamptz
+		if err := rows.Scan(&month); err != nil {
+			return nil, err
+		}
+		items = append(items, month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sandboxTaskCallByCall = `-- name: SandboxTaskCallByCall :one

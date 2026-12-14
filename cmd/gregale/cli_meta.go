@@ -5976,8 +5976,8 @@ var cliCommands = []cliCommand{
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
 			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
-				{Name: "allow", Short: "allow a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
-				{Name: "deny", Short: "deny a domain (repeatable); the rules replace the session's", Value: "DOMAIN"},
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
 				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
 				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
 				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
@@ -6042,6 +6042,21 @@ var cliCommands = []cliCommand{
 				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
 			}},
 			{Name: subRm, Short: "Delete a volume no live session attaches", Positionals: []string{"<name>"}},
+		},
+	},
+	{
+		// ADR-20261117091026 §1, rule forms ADR-20261211105334.
+		Name:    "sandbox-egress-policy",
+		DocSlug: "sandbox-egress-policy",
+		Short:   "Read or change the account's default egress policy for web sessions",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's egress policy"},
+			{Name: "set", Short: "Replace the account's egress policy", Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
+			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
+				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
+			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
 		},
 	},
 	{
@@ -6163,6 +6178,35 @@ var cliCommands = []cliCommand{
 					{Name: "instruction", Short: "what to extract, in words (default: the schema's descriptions)", Value: "TEXT"},
 					{Name: "selector", Short: "read only the elements this CSS selector matches (default: the whole page)", Value: "CSS"},
 				}, Examples: []string{"gregale sandbox browser data extract 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model gpt-4o-mini --schema @product.schema.json --selector main"}},
+			// ADR-20261211201414 §7: any page action.
+			{Name: "act", Short: "Run one action on a browser session's page and print the page it left", Positionals: []string{"<sandbox-id>", "<kind>"},
+				Notes: []string{"Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.",
+					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
+					"Refs change with every action; take a snapshot before using one."},
+				Flags: []cliFlag{
+					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
+					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
+					{Name: "url", Short: "navigate's and tab_open's URL", Value: "URL"},
+					{Name: "text", Short: "what type enters, or what --wait-for text or url_contains looks for", Value: "TEXT"},
+					{Name: "submit", Short: "type presses Enter after the text", Bool: true},
+					{Name: "key", Short: "press's key", Value: "KEY", ClosedSet: api.SandboxBrowserKeys},
+					{Name: "direction", Short: "scroll's direction", Value: "DIR", ClosedSet: []string{"up", "down"}},
+					{Name: "value", Short: "a select option, by value or visible label (repeat for several)", Value: "V"},
+					{Name: "path", Short: "a file under /workspace to upload (repeat for several)", Value: "PATH"},
+					{Name: "wait-for", Short: "wait's condition", Value: "C", ClosedSet: api.SandboxBrowserWaitFor},
+					{Name: "wait-ms", Short: "--wait-for ms's milliseconds", Value: "N"},
+					{Name: "tab", Short: "tab_switch's and tab_close's tab, from the snapshot's tabs", Value: "N"},
+					{Name: "button", Short: "click's mouse button (default left)", Value: "B", ClosedSet: api.SandboxBrowserButtons},
+					{Name: "clicks", Short: "click's count, 1 to 3: 2 double-clicks", Value: "N"},
+					{Name: "to-ref", Short: "drag's target element, from the last snapshot", Value: "N"},
+					{Name: "to-selector", Short: "drag's target element as a CSS selector", Value: "CSS"},
+					{Name: "checked", Short: "check ticks the element", Bool: true},
+					{Name: "unchecked", Short: "check unticks the element", Bool: true},
+					{Name: "screenshot", Short: "also capture the viewport and write the JPEG to this file", Value: "FILE"},
+				}, Examples: []string{"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 click --selector '#row-3' --clicks 2",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 drag --ref 4 --to-selector '#done'",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 check --selector '#terms' --checked",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 wait --wait-for network_idle"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
@@ -8115,6 +8159,66 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Value: "DURATION", Short: "replay deadline (default 5m, maximum 1h)"},
 				}, Examples: []string{"gregale data-api advanced replay notes-data --collection data-api.requests.json --identities data-api.identities.json --scenario notes-rls"}},
 			}},
+		},
+	},
+	{
+		Name:    "email",
+		DocSlug: "email",
+		Short:   "Send transactional email from your verified domains",
+		Subcommands: []cliSub{
+			{Name: "send", Short: "Send one message, or a batch from a JSON file", Common: true, Flags: []cliFlag{
+				{Name: "from", Short: "sender address on a verified domain", Value: "ADDRESS"},
+				{Name: "to", Short: "recipient address (repeat for up to 10)", Value: "ADDRESS"},
+				{Name: "subject", Short: "subject line", Value: "TEXT"},
+				{Name: "text", Short: "plain-text body", Value: "TEXT"},
+				{Name: "text-file", Short: "file holding the plain-text body", Value: "FILE"},
+				{Name: "html-file", Short: "file holding an HTML body", Value: "FILE"},
+				{Name: "idempotency-key", Short: "key that makes a retry return the first message instead of sending again", Value: "KEY"},
+				{Name: "batch", Short: "JSON file of up to 100 messages, each with its own idempotency_key", Value: "FILE"},
+			}, Notes: []string{
+				"A batch file is {\"messages\": [...]} or a bare array of messages with the fields of POST /v1/email/batch; each message is reported queued or refused, and a refused one doesn't stop the rest.",
+			}, Examples: []string{
+				"gregale email send --from orders@shop.example --to buyer@example.org --subject \"Your order shipped\" --text \"Order 1042 is on its way.\"",
+				"gregale email send --batch receipts.json",
+			}},
+			{Name: "domain", Short: "Add, verify and remove sending domains", Subcommands: []cliSub{
+				{Name: "list", Short: "List sending domains", Flags: emailPageCliFlags()},
+				{Name: "create", Short: "Add a sending domain and show its DNS records, or use the test domain", Positionals: []string{"[domain]"}, Flags: []cliFlag{
+					{Name: "test", Short: "use your Gregale test domain, which sends only to your own verified address"},
+				}, Examples: []string{"gregale email domain create shop.example", "gregale email domain create --test"}},
+				{Name: "get", Short: "Show a domain and its DNS records", Positionals: []string{"<id>"}},
+				{Name: "verify", Short: "Check a domain's DNS records now", Positionals: []string{"<id>"}},
+				{Name: "delete", Short: "Stop sending from a domain", Positionals: []string{"<id>"}},
+			}},
+			{Name: "message", Short: "Read the message log and delivery events", Subcommands: []cliSub{
+				{Name: "list", Short: "List messages newest first, with each recipient's status", Flags: append(emailPageCliFlags(),
+					cliFlag{Name: "status", Short: "only messages with a recipient in this status (for example bounced)", Value: "STATUS"}),
+					Examples: []string{"gregale email message list --status bounced"}},
+				{Name: "get", Short: "Show a message's recipients and their status", Positionals: []string{"<id>"}},
+				{Name: "events", Short: "List a message's delivery events", Positionals: []string{"<id>"}},
+			}},
+			{Name: "suppression", Short: "List, add and release suppressed addresses", Subcommands: []cliSub{
+				{Name: "list", Short: "List suppressed addresses", Flags: emailPageCliFlags()},
+				{Name: "create", Short: "Stop sending to an address", Positionals: []string{"<address>"}},
+				{Name: "delete", Short: "Send to an address again; spam complaints stay suppressed", Positionals: []string{"<address>"}},
+			}},
+			{Name: "binding", Short: "Let an app send email with its workload identity, without an API key", Subcommands: []cliSub{
+				{Name: "list", Short: "List an app's email bindings", Flags: []cliFlag{
+					{Name: "app", Short: "app whose bindings to list (defaults to the linked app)", Value: "APP"},
+				}},
+				{Name: "create", Short: "Bind email to an app in one environment and set GREGALE_EMAIL_URL", Flags: []cliFlag{
+					{Name: "app", Short: "app that sends the email (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment whose deployments may send (default production)", Value: "ENV"},
+					{Name: "no-env", Short: "don't set GREGALE_EMAIL_URL on the app"},
+				}, Notes: []string{
+					"The app sends to $GREGALE_EMAIL_URL/messages with a workload token for the gregale:email audience from $FAAS_WORKLOAD_IDENTITY_ENDPOINT; a token from another environment is refused.",
+				}, Examples: []string{"gregale email binding create --app web", "gregale email binding create --app web --env staging"}},
+				{Name: "delete", Short: "Stop an app sending email with its workload identity", Flags: []cliFlag{
+					{Name: "app", Short: "app that loses the binding (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment of the binding (default production)", Value: "ENV"},
+				}},
+			}},
+			{Name: "usage", Short: "Show this month's emails, today's limit and your sending standing"},
 		},
 	},
 	{
@@ -10316,3 +10420,11 @@ func pipelineSetupCLIFlags() []cliFlag {
 // work without it: help presented them as the SQL path on an installation
 // with interactive sessions off (prod hunt r95).
 const postgresSessionNote = "Needs interactive sessions; where they are off, run schema changes in release.command with a --access migration binding, or one-off SQL with `gregale app exec <app> -- psql \"$DATABASE_URL\" -c '<sql>'`."
+
+// emailPageCliFlags are the page flags of the `email` lists.
+func emailPageCliFlags() []cliFlag {
+	return []cliFlag{
+		{Name: "limit", Short: "items per page, up to 100 (default 50)", Value: "N"},
+		{Name: "cursor", Short: "cursor printed after the previous page", Value: "CURSOR"},
+	}
+}

@@ -54,6 +54,7 @@ from .after_restore_hook_identity import AfterRestoreHookIdentity
 from .agent_activity_entry import AgentActivityEntry
 from .agent_activity_entry_method import AgentActivityEntryMethod
 from .agent_activity_response import AgentActivityResponse
+from .agent_activity_run import AgentActivityRun
 from .agent_approval_channels_request import AgentApprovalChannelsRequest
 from .agent_approval_channels_response import AgentApprovalChannelsResponse
 from .agent_approval_pending_info import AgentApprovalPendingInfo
@@ -237,6 +238,7 @@ from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
 from .app_health_triage import AppHealthTriage
 from .app_health_triage_code import AppHealthTriageCode
+from .app_instance_resources import AppInstanceResources
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -587,6 +589,7 @@ from .consumer_credential_status import ConsumerCredentialStatus
 from .consumer_credentials_response import ConsumerCredentialsResponse
 from .consumer_identity import ConsumerIdentity
 from .consumer_identity_list_response import ConsumerIdentityListResponse
+from .container_options import ContainerOptions
 from .control_project_release_action import ControlProjectReleaseAction
 from .control_workflow_recovery_policy_request import ControlWorkflowRecoveryPolicyRequest
 from .control_workflow_recovery_policy_request_operation import ControlWorkflowRecoveryPolicyRequestOperation
@@ -3902,6 +3905,7 @@ from .summarize_account_workflow_attention_reason import SummarizeAccountWorkflo
 from .summarize_account_workflow_attention_sort import SummarizeAccountWorkflowAttentionSort
 from .summarize_account_workflow_outcomes_group_by import SummarizeAccountWorkflowOutcomesGroupBy
 from .suppress_workflow_recovery_automatic_action_request import SuppressWorkflowRecoveryAutomaticActionRequest
+from .sysctl import Sysctl
 from .template_deploy import TemplateDeploy
 from .template_deploy_type import TemplateDeployType
 from .template_view import TemplateView
@@ -3909,6 +3913,7 @@ from .template_view_category import TemplateViewCategory
 from .test_alert_preset_response import TestAlertPresetResponse
 from .test_alert_preset_response_status import TestAlertPresetResponseStatus
 from .test_notification_channel_response import TestNotificationChannelResponse
+from .tmpfs_mount import TmpfsMount
 from .tracing_config import TracingConfig
 from .tracing_forward import TracingForward
 from .traffic_runtime_feature_status import TrafficRuntimeFeatureStatus
@@ -4334,6 +4339,7 @@ __all__ = (
     "AgentActivityEntry",
     "AgentActivityEntryMethod",
     "AgentActivityResponse",
+    "AgentActivityRun",
     "AgentApprovalChannelsRequest",
     "AgentApprovalChannelsResponse",
     "AgentApprovalPendingInfo",
@@ -4517,6 +4523,7 @@ __all__ = (
     "AppHealthResponseStatus",
     "AppHealthTriage",
     "AppHealthTriageCode",
+    "AppInstanceResources",
     "AppliedBuild",
     "AppLogDrainAnalyticsBucket",
     "AppLogDrainAnalyticsResponse",
@@ -4865,6 +4872,7 @@ __all__ = (
     "ConsumerCredentialStatus",
     "ConsumerIdentity",
     "ConsumerIdentityListResponse",
+    "ContainerOptions",
     "ControlProjectReleaseAction",
     "ControlWorkflowRecoveryPolicyRequest",
     "ControlWorkflowRecoveryPolicyRequestOperation",
@@ -7958,6 +7966,7 @@ __all__ = (
     "SummarizeAccountWorkflowAttentionSort",
     "SummarizeAccountWorkflowOutcomesGroupBy",
     "SuppressWorkflowRecoveryAutomaticActionRequest",
+    "Sysctl",
     "TemplateDeploy",
     "TemplateDeployType",
     "TemplateView",
@@ -7965,6 +7974,7 @@ __all__ = (
     "TestAlertPresetResponse",
     "TestAlertPresetResponseStatus",
     "TestNotificationChannelResponse",
+    "TmpfsMount",
     "TracingConfig",
     "TracingForward",
     "TrafficRuntimeFeatureStatus",

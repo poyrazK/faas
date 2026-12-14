@@ -36,6 +36,8 @@ export type { AgentActivityBefore } from './models/AgentActivityBefore.js';
 export type { AgentActivityEntry } from './models/AgentActivityEntry.js';
 export type { AgentActivityLimit } from './models/AgentActivityLimit.js';
 export type { AgentActivityResponse } from './models/AgentActivityResponse.js';
+export type { AgentActivityRun } from './models/AgentActivityRun.js';
+export type { AgentActivityRunFilter } from './models/AgentActivityRunFilter.js';
 export type { AgentApprovalChannelsRequest } from './models/AgentApprovalChannelsRequest.js';
 export type { AgentApprovalChannelsResponse } from './models/AgentApprovalChannelsResponse.js';
 export type { AgentApprovalPendingInfo } from './models/AgentApprovalPendingInfo.js';
@@ -134,6 +136,7 @@ export type { AppHealthRequestPolicy } from './models/AppHealthRequestPolicy.js'
 export type { AppHealthRequests } from './models/AppHealthRequests.js';
 export type { AppHealthResponse } from './models/AppHealthResponse.js';
 export type { AppHealthTriage } from './models/AppHealthTriage.js';
+export type { AppInstanceResources } from './models/AppInstanceResources.js';
 export type { AppliedBuild } from './models/AppliedBuild.js';
 export type { AppLogDrainAnalyticsBucket } from './models/AppLogDrainAnalyticsBucket.js';
 export type { AppLogDrainAnalyticsResponse } from './models/AppLogDrainAnalyticsResponse.js';
@@ -313,6 +316,7 @@ export type { ConsumerCredentialsResponse } from './models/ConsumerCredentialsRe
 export type { ConsumerCredentialStatus } from './models/ConsumerCredentialStatus.js';
 export type { ConsumerIdentity } from './models/ConsumerIdentity.js';
 export type { ConsumerIdentityListResponse } from './models/ConsumerIdentityListResponse.js';
+export type { ContainerOptions } from './models/ContainerOptions.js';
 export type { ControlWorkflowRecoveryPolicyRequest } from './models/ControlWorkflowRecoveryPolicyRequest.js';
 export type { CookieSession } from './models/CookieSession.js';
 export type { CorsPresetListResponse } from './models/CorsPresetListResponse.js';
@@ -2078,10 +2082,12 @@ export type { StoredWorkflowTestReport } from './models/StoredWorkflowTestReport
 export type { StoredWorkflowTestStepResult } from './models/StoredWorkflowTestStepResult.js';
 export type { StoredWorkflowTestSuite } from './models/StoredWorkflowTestSuite.js';
 export type { SuppressWorkflowRecoveryAutomaticActionRequest } from './models/SuppressWorkflowRecoveryAutomaticActionRequest.js';
+export type { Sysctl } from './models/Sysctl.js';
 export type { TemplateDeploy } from './models/TemplateDeploy.js';
 export type { TemplateView } from './models/TemplateView.js';
 export type { TestAlertPresetResponse } from './models/TestAlertPresetResponse.js';
 export type { TestNotificationChannelResponse } from './models/TestNotificationChannelResponse.js';
+export type { TmpfsMount } from './models/TmpfsMount.js';
 export type { TracingConfig } from './models/TracingConfig.js';
 export type { TracingForward } from './models/TracingForward.js';
 export type { TrafficRuntimeFeatureStatus } from './models/TrafficRuntimeFeatureStatus.js';

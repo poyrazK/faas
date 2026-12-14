@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"sort"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
+	"github.com/onebox-faas/faas/pkg/workpolicy"
 )
 
 // Jobs over a bucket prefix (ADR-20261211103408). A prefix run is requested
@@ -68,6 +70,10 @@ type JobPrefixListing struct {
 	AccountID   string
 	TriggerKind string
 	Spec        JobPrefixSpec
+	// ScheduledFor and ScheduleRevision name a scheduled listing's
+	// occurrence (ADR-20261211103408 amendment 1); nil on other listings.
+	ScheduledFor     *time.Time
+	ScheduleRevision int64
 	// RunRequest is the run's parameters (parallelism, retries, environment,
 	// arguments, execution class) as the API accepted them.
 	RunRequest       json.RawMessage
@@ -168,6 +174,41 @@ type JobPrefixRunStore interface {
 	JobPrefixListingForDispatch(ctx context.Context, runID string) (JobPrefixListing, error)
 	JobRunObjectsForTask(ctx context.Context, runID string, taskIndex int) ([]JobRunObject, error)
 	JobTaskRuntime(ctx context.Context, runID string, taskIndex int) (JobTaskRuntime, error)
+	// RecordJobPrefixOccurrence records a scheduled listing's occurrence
+	// once; it does nothing for a listing without one. Status queued links
+	// it to the listing's run, which must exist.
+	RecordJobPrefixOccurrence(ctx context.Context, o JobPrefixOccurrence) error
+}
+
+// JobPrefixOccurrence is the occurrence of a scheduled listing.
+type JobPrefixOccurrence struct {
+	Listing JobPrefixListing
+	Policy  *workpolicy.SchedulePolicy
+	// Status is queued (the run exists), succeeded (nothing to process),
+	// failed or cancelled.
+	Status string
+	Reason string
+}
+
+func (o JobPrefixOccurrence) valid() bool {
+	l := o.Listing
+	return l.ScheduledFor != nil && l.ScheduleRevision >= 1 && l.TriggerKind == "scheduled" && validUUID(l.RunID) &&
+		validUUID(l.JobID) && validUUID(l.AccountID) &&
+		(o.Status == "queued" || o.Status == "succeeded" || o.Status == "failed" || o.Status == "cancelled")
+}
+
+func (o JobPrefixOccurrence) reason() string {
+	if len(o.Reason) > 4096 {
+		return strings.ToValidUTF8(o.Reason[:4096], "")
+	}
+	return o.Reason
+}
+
+func (o JobPrefixOccurrence) policy() workpolicy.SchedulePolicy {
+	if o.Policy == nil {
+		return workpolicy.SchedulePolicy{Version: workpolicy.Version, Overlap: "allow", MissedRuns: "skip"}
+	}
+	return *o.Policy
 }
 
 func validJobRunObjects(objects []JobRunObject) bool {
@@ -256,9 +297,43 @@ func (s *PgStore) CreateJobPrefixListing(ctx context.Context, l JobPrefixListing
 	if len(request) == 0 {
 		request = json.RawMessage("{}")
 	}
-	return mapErr(sqlc.New().JobPrefixListingInsert(ctx, s.pool, sqlc.JobPrefixListingInsertParams{
+	params := sqlc.JobPrefixListingInsertParams{
 		RunID: mustPgUUID(l.RunID), JobID: mustPgUUID(l.JobID), AccountID: mustPgUUID(l.AccountID),
-		TriggerKind: l.TriggerKind, Spec: spec, RunRequest: request}))
+		TriggerKind: l.TriggerKind, Spec: spec, RunRequest: request}
+	if l.ScheduledFor != nil {
+		if l.TriggerKind != "scheduled" || l.ScheduleRevision < 1 || l.ScheduleRevision > math.MaxInt32 {
+			return ErrInvalidArgument
+		}
+		params.ScheduledFor = pgtype.Timestamptz{Time: l.ScheduledFor.UTC(), Valid: true}
+		params.ScheduleRevision = pgtype.Int4{Int32: int32(l.ScheduleRevision), Valid: true}
+	}
+	return mapErr(sqlc.New().JobPrefixListingInsert(ctx, s.pool, params))
+}
+
+func (s *PgStore) RecordJobPrefixOccurrence(ctx context.Context, o JobPrefixOccurrence) error {
+	if o.Listing.ScheduledFor == nil {
+		return nil
+	}
+	if !o.valid() {
+		return ErrInvalidArgument
+	}
+	l, policy := o.Listing, o.policy()
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		return ErrInvalidArgument
+	}
+	params := sqlc.JobPrefixOccurrenceRecordParams{AccountID: mustPgUUID(l.AccountID), JobID: mustPgUUID(l.JobID),
+		ScheduleRevision: l.ScheduleRevision, ScheduledFor: pgtype.Timestamptz{Time: l.ScheduledFor.UTC(), Valid: true},
+		SchedulePolicy: raw, Status: o.Status, Reason: o.reason()}
+	if deadline := policy.Deadline(l.ScheduledFor.UTC()); deadline != nil {
+		params.StartDeadlineAt = pgtype.Timestamptz{Time: deadline.UTC(), Valid: true}
+	}
+	if o.Status == "queued" {
+		params.JobRunID = mustPgUUID(l.RunID)
+	} else {
+		params.FinishedAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+	}
+	return mapErr(sqlc.New().JobPrefixOccurrenceRecord(ctx, s.pool, params))
 }
 
 func (s *PgStore) ClaimJobPrefixListing(ctx context.Context, lease time.Duration) (JobPrefixListing, bool, error) {
@@ -273,7 +348,8 @@ func (s *PgStore) ClaimJobPrefixListing(ctx context.Context, lease time.Duration
 	}
 	l := JobPrefixListing{RunID: pgUUIDString(row.RunID), JobID: pgUUIDString(row.JobID), AccountID: pgUUIDString(row.AccountID),
 		TriggerKind: row.TriggerKind, RunRequest: append(json.RawMessage(nil), row.RunRequest...), Status: JobPrefixListingListing,
-		Attempts: int(row.Attempts), CreatedAt: row.CreatedAt.Time, LeaseToken: token}
+		Attempts: int(row.Attempts), CreatedAt: row.CreatedAt.Time, LeaseToken: token,
+		ScheduledFor: pgTimePtr(row.ScheduledFor), ScheduleRevision: int64(row.ScheduleRevision.Int32)}
 	if err := json.Unmarshal(row.Spec, &l.Spec); err != nil {
 		return JobPrefixListing{}, false, err
 	}
@@ -457,7 +533,8 @@ func jobPrefixListingFromRow(row sqlc.JobPrefixListingsForJobRow) (JobPrefixList
 		SelectedCount: int(row.SelectedCount), SkippedExisting: int(row.SkippedExisting), Tasks: int(row.Tasks),
 		ListingStartedAt: pgTimePtr(row.ListingStartedAt), ListedAt: pgTimePtr(row.ListedAt), BucketName: row.BucketName.String,
 		Endpoint: row.Endpoint.String, Region: row.Region.String, Versioned: row.Versioned, ErrorCode: row.ErrorCode.String,
-		ErrorDetail: row.ErrorDetail.String, CreatedAt: row.CreatedAt.Time, FinishedAt: pgTimePtr(row.FinishedAt)}
+		ErrorDetail: row.ErrorDetail.String, CreatedAt: row.CreatedAt.Time, FinishedAt: pgTimePtr(row.FinishedAt),
+		ScheduledFor: pgTimePtr(row.ScheduledFor), ScheduleRevision: int64(row.ScheduleRevision.Int32)}
 	if err := json.Unmarshal(row.Spec, &l.Spec); err != nil {
 		return JobPrefixListing{}, err
 	}
@@ -595,6 +672,9 @@ func (m *MemStore) CreateJobPrefixListing(_ context.Context, l JobPrefixListing)
 	st := m.jobPrefixLocked()
 	if _, exists := st.listings[l.RunID]; exists {
 		return ErrConflict
+	}
+	if l.ScheduledFor != nil && (l.TriggerKind != "scheduled" || l.ScheduleRevision < 1) {
+		return ErrInvalidArgument
 	}
 	l.Status, l.CreatedAt, l.LeaseToken = JobPrefixListingListing, time.Now().UTC(), ""
 	if len(l.RunRequest) == 0 {
@@ -879,4 +959,45 @@ func JobPrefixTaskCapabilityMatches(rt JobTaskRuntime, presented string) bool {
 	}
 	material := jobPrefixTaskCapabilityMaterial(rt.RunID, rt.TaskIndex, rt.InstanceID, rt.LeaseToken)
 	return credhash.For(credhash.FamilyScheduler).DerivedMatches(credTagJobPrefixTaskCapability, material, legacyJobPrefixTaskCapability(material), presented)
+}
+
+func (m *MemStore) RecordJobPrefixOccurrence(_ context.Context, o JobPrefixOccurrence) error {
+	if o.Listing.ScheduledFor == nil {
+		return nil
+	}
+	if !o.valid() {
+		return ErrInvalidArgument
+	}
+	l, policy := o.Listing, o.policy()
+	scheduledFor := l.ScheduledFor.UTC()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, existing := range m.scheduleOccurrences {
+		if existing.JobID == l.JobID && existing.ScheduleRevision == l.ScheduleRevision && existing.ScheduledFor.Equal(scheduledFor) {
+			return nil
+		}
+	}
+	now := time.Now().UTC()
+	occurrence := ScheduleOccurrence{ID: uuid.NewString(), AccountID: l.AccountID, JobID: l.JobID,
+		ScheduleRevision: l.ScheduleRevision, ScheduledFor: scheduledFor, StartDeadlineAt: policy.Deadline(scheduledFor),
+		SchedulePolicy: policy, Status: o.Status, Reason: o.reason(), CreatedAt: now, UpdatedAt: now}
+	if o.Status == "queued" {
+		run, ok := m.jobRuns[l.RunID]
+		if !ok {
+			return ErrNotFound
+		}
+		occurrence.JobRunID = run.ID
+		m.scheduleOccurrences[occurrence.ID] = occurrence
+		if run.OccurrenceID == "" {
+			run.OccurrenceID = occurrence.ID
+			m.jobRuns[run.ID] = run
+			// A run cancelled before the link never changes status again:
+			// start the occurrence at the run's current status.
+			m.syncJobOccurrenceLocked(run, now)
+		}
+		return nil
+	}
+	occurrence.StartedAt, occurrence.FinishedAt = &now, &now
+	m.scheduleOccurrences[occurrence.ID] = occurrence
+	return nil
 }

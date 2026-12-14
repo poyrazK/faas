@@ -14,6 +14,7 @@ def _get_kwargs(
     *,
     before: str | Unset = UNSET,
     limit: int | Unset = UNSET,
+    run: int | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
@@ -21,6 +22,8 @@ def _get_kwargs(
     params["before"] = before
 
     params["limit"] = limit
+
+    params["run"] = run
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -83,6 +86,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     before: str | Unset = UNSET,
     limit: int | Unset = UNSET,
+    run: int | Unset = UNSET,
 ) -> Response[AgentActivityResponse | Problem]:
     """Read the calling agent's own activity.
 
@@ -93,6 +97,7 @@ def sync_detailed(
     Args:
         before (str | Unset):
         limit (int | Unset):
+        run (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -105,6 +110,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         before=before,
         limit=limit,
+        run=run,
     )
 
     response = client.get_httpx_client().request(
@@ -119,6 +125,7 @@ def sync(
     client: AuthenticatedClient | Client,
     before: str | Unset = UNSET,
     limit: int | Unset = UNSET,
+    run: int | Unset = UNSET,
 ) -> AgentActivityResponse | Problem | None:
     """Read the calling agent's own activity.
 
@@ -129,6 +136,7 @@ def sync(
     Args:
         before (str | Unset):
         limit (int | Unset):
+        run (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,6 +150,7 @@ def sync(
         client=client,
         before=before,
         limit=limit,
+        run=run,
     ).parsed
 
 
@@ -150,6 +159,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     before: str | Unset = UNSET,
     limit: int | Unset = UNSET,
+    run: int | Unset = UNSET,
 ) -> Response[AgentActivityResponse | Problem]:
     """Read the calling agent's own activity.
 
@@ -160,6 +170,7 @@ async def asyncio_detailed(
     Args:
         before (str | Unset):
         limit (int | Unset):
+        run (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -172,6 +183,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         before=before,
         limit=limit,
+        run=run,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -184,6 +196,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     before: str | Unset = UNSET,
     limit: int | Unset = UNSET,
+    run: int | Unset = UNSET,
 ) -> AgentActivityResponse | Problem | None:
     """Read the calling agent's own activity.
 
@@ -194,6 +207,7 @@ async def asyncio(
     Args:
         before (str | Unset):
         limit (int | Unset):
+        run (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -208,5 +222,6 @@ async def asyncio(
             client=client,
             before=before,
             limit=limit,
+            run=run,
         )
     ).parsed

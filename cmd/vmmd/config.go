@@ -561,6 +561,10 @@ type ComputeNodeConfig struct {
 	// FAAS_TENANT_EGRESS_IFACE from the same host variable that renders
 	// /etc/nftables.conf, so runtime policy rebuilds keep the tunnel path.
 	TenantEgressIface string `toml:"tenant_egress_iface"`
+	// TenantIPv6 (ADR-20261213134629 §6) gives VMs leaving from the node
+	// IPv6 egress; the runtime host policy then masquerades
+	// netns.TenantIPv6Prefix out PublicIface, as Ansible renders it.
+	TenantIPv6 bool `toml:"tenant_ipv6"`
 	// AgentGatewayUplinkIface and AgentGatewayUplinkCIDR are a node-placed
 	// agent gateway's uplink (ADR-20261117185346 amendment 2026-12-06):
 	// the host end of the veth out of its namespace and the link's prefix.
@@ -921,6 +925,11 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_KERNEL_DIGEST")); v != "" {
 		c.KernelDigest = v
 	}
+	// ADR-171 amendment 2: code-run templates need the private native tree;
+	// the compute role sets it per node without editing vmmd.toml.
+	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT")); v != "" {
+		c.NativeRuntimeSnapshotRoot = v
+	}
 	if c.KernelDigest != "" && storagekey.KernelForDigest("v", c.KernelDigest) == "" {
 		return nil, fmt.Errorf("vmmd: kernel_digest must be 64 hexadecimal characters (got %q)", c.KernelDigest)
 	}
@@ -1026,6 +1035,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	}
 	if v := os.Getenv("FAAS_TENANT_EGRESS_IFACE"); v != "" {
 		c.ComputeNode.TenantEgressIface = v
+	}
+	if strings.TrimSpace(os.Getenv("FAAS_TENANT_IPV6")) == "1" {
+		c.ComputeNode.TenantIPv6 = true
 	}
 	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_IFACE"); v != "" {
 		c.ComputeNode.AgentGatewayUplinkIface = v
@@ -1711,6 +1723,9 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.TenantEgressIface = strings.TrimSpace(cfg.TenantEgressIface)
 	policy.MasqueradeCIDR = bridge.Masked().String()
+	if cfg.TenantIPv6 {
+		policy.MasqueradeCIDR6 = netns.TenantIPv6Prefix.String()
+	}
 	if iface := strings.TrimSpace(cfg.AgentGatewayUplinkIface); iface != "" {
 		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cfg.AgentGatewayUplinkCIDR)); err == nil {
 			policy.AgentGatewayUplink = &netns.LocalUplink{Iface: iface, Prefix: prefix.Masked()}

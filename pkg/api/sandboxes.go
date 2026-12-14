@@ -573,13 +573,13 @@ const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
 // ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
-// ADR-20261208072512 §2, ADR-20261210083758 §1), as gregale-browser act
-// takes them.
+// ADR-20261208072512 §2, ADR-20261210083758 §1, ADR-20261211201414 §3–§4),
+// as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
 	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF,
-	SandboxBrowserActionExtract}
+	SandboxBrowserActionExtract, SandboxBrowserActionDrag, SandboxBrowserActionCheck}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -674,7 +674,8 @@ func ValidSandboxDesktopElementAction(action string) bool {
 var SandboxDesktopButtons = []string{"left", "middle", "right"}
 
 // SandboxBrowserWaitFor are the conditions a wait action takes.
-var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms"}
+var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms",
+	SandboxBrowserWaitSelector, SandboxBrowserWaitNetworkIdle}
 
 // SandboxBrowserKeys are the keys a press action takes.
 var SandboxBrowserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -811,8 +812,9 @@ func SandboxEgressRuleMatches(rule, name string) bool {
 }
 
 // SandboxEgressAllows reports whether a policy of allow and deny rules
-// grants name (ADR-20261117091026 §1). Deny wins; an empty allow allows
-// every name the platform does.
+// grants name on the web ports (ADR-20261117091026 §1). Deny wins; an empty
+// allow allows every name the platform does. Rules with a port or a range
+// never match here; see SandboxEgressNamePorts.
 func SandboxEgressAllows(allow, deny []string, name string) bool {
 	for _, rule := range deny {
 		if SandboxEgressRuleMatches(rule, name) {
@@ -831,10 +833,19 @@ func SandboxEgressAllows(allow, deny []string, name string) bool {
 }
 
 // SandboxEgressRuleCovered reports whether rule falls under one of allow:
-// every name rule matches, some allow rule matches too.
+// every name rule matches, some allow rule matches too, on the same port;
+// a range lies inside an allow range with the same port
+// (ADR-20261211105334 §2).
 func SandboxEgressRuleCovered(rule string, allow []string) bool {
-	for _, a := range allow {
-		if SandboxEgressRuleMatches(a, rule) {
+	r, err := ParseSandboxEgressRule(rule)
+	for _, s := range allow {
+		if err != nil {
+			if SandboxEgressRuleMatches(s, rule) {
+				return true
+			}
+			continue
+		}
+		if a, aerr := ParseSandboxEgressRule(s); aerr == nil && sandboxEgressRuleCoveredBy(r, a) {
 			return true
 		}
 	}
@@ -1293,6 +1304,11 @@ type SandboxActionResult struct {
 	ScreenshotURL string `json:"screenshot_url,omitempty"`
 	// PDFURL serves a pdf action's kept PDF (ADR-20261208072512 §3).
 	PDFURL string `json:"pdf_url,omitempty"`
+	// Button and the form fields are a browser action's
+	// (ADR-20261211201414): its selector, click's button and count, drag's
+	// target and check's state.
+	Button string `json:"button,omitempty"`
+	SandboxBrowserForm
 }
 
 // SandboxActionRequest is POST /v1/sandboxes/{id}/actions
@@ -1342,6 +1358,12 @@ type SandboxActionRequest struct {
 	// Extract is an extract action's integration, model, schema,
 	// instruction and selector (ADR-20261210083758 §1).
 	Extract *SandboxBrowserExtract `json:"extract,omitempty"`
+	// Button is a click's mouse button (ADR-20261211201414 §2): left (the
+	// default), middle or right.
+	Button string `json:"button,omitempty"`
+	// The form and page action fields (ADR-20261211201414): a CSS selector
+	// beside ref, click's click count, drag's target and check's state.
+	SandboxBrowserForm
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds

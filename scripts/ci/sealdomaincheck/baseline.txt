@@ -171,6 +171,8 @@ plain platform_mail_producer_outbox.verification_token_hash
 plain platform_tenant_access_tokens.token_hash
 # ADR-20261209093623: HMAC-SHA256 of an end user's SHA-256(sub) under the account subject key; not a credential.
 plain platform_tenant_user_minutes.subject_digest
+plain postgres_database_tasks.attach_token_sha256
+plain postgres_database_tasks.script_sha256
 plain product_control_email_deliveries.unsubscribe_hash
 plain profile_capture_data.profile
 plain project_postgres_promotion_alert_policies.receiver_sha256
