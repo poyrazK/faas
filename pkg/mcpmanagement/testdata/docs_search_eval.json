@@ -150,6 +150,15 @@
     {"query": "verify the cached release in CI", "want": ["cache-ci#verify-the-cached-release", "cache#verify-the-current-cached-release-in-ci"]},
     {"query": "refresh the edge cache after a production deploy", "want": ["cache-after-deploy", "cache#refresh-after-production-deploy"]},
     {"query": "prepare cache before promoting a release", "want": ["cache-before-promote", "cache#check-cache-before-promoting", "cache#prepare-cache-for-promotion"]},
-    {"query": "purge cached responses by tag", "want": ["cache-purge#purge-by-tag", "cache#purge-entries"]}
+    {"query": "purge cached responses by tag", "want": ["cache-purge#purge-by-tag", "cache#purge-entries"]},
+    {"query": "save test cases for a stored workflow in the dashboard", "want": ["stored-workflows-test-cases", "stored-workflows-test-cases#write-test-cases-in-the-dashboard", "stored-workflow-testing#save-and-rerun-reusable-test-cases"]},
+    {"query": "verify a stored workflow case against real handlers", "want": ["stored-workflows-live-verification", "stored-workflows-live-verification#start-a-live-verification", "stored-workflow-testing#verify-one-saved-case-against-real-execution"]},
+    {"query": "run a live verification suite from CI and resume it", "want": ["stored-workflows-verify-from-ci", "stored-workflows-verify-from-ci#run-a-live-verification-suite-from-ci", "stored-workflows-verify-from-ci#resume-a-live-verification-suite", "stored-workflow-testing#run-a-resumable-live-verification-suite-from-ci"]},
+    {"query": "compare live verification suites between deployments", "want": ["stored-workflows-live-suites", "stored-workflows-live-suites#compare-two-suites", "stored-workflow-testing#compare-suites-between-deployments"]},
+    {"query": "fail CI when a stored workflow suite regresses", "want": ["stored-workflows-ci-gate", "stored-workflows-ci-gate#fail-ci-when-a-suite-fails-or-regresses", "stored-workflow-testing#gate-ci-on-retained-suite-evidence"]},
+    {"query": "promote a named baseline for stored workflow tests", "want": ["stored-workflows-baselines", "stored-workflows-baselines#promote-a-suite-from-the-cli", "stored-workflow-testing#promote-and-use-a-named-baseline"]},
+    {"query": "mock retries and failures when simulating a stored workflow", "want": ["stored-workflows-simulate", "stored-workflows-simulate#mock-retries-and-failures", "stored-workflow-testing#supply-sample-inputs-and-mocks"]},
+    {"query": "check stored workflow scenarios before publishing", "want": ["stored-workflows-scenarios", "stored-workflows-scenarios#check-scenarios-when-you-publish", "stored-workflow-testing#check-scenarios-before-publishing"]},
+    {"query": "require scenario coverage before publishing a stored workflow", "want": ["stored-workflows-coverage", "stored-workflows-coverage#require-coverage", "stored-workflow-testing#require-coverage-before-release"]}
   ]
 }
