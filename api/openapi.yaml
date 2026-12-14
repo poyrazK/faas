@@ -164997,7 +164997,7 @@ components:
       required: [key_id, agent_name, failures, last_method, last_path, last_status, paused_until]
       properties:
         key_id: { type: string, format: uuid, description: The paused agent key. }
-        org_id: { type: string, format: uuid, description: "The organization the key acts in, when it acts in one." }
+        org_id: { type: string, format: uuid, description: "The paused key's organization, if it acts in one." }
         agent_name: { type: string, description: The connection's label. }
         failures: { type: integer, description: Failed writes in a row that paused it. }
         last_method: { type: string, description: HTTP method of the last failed write. }

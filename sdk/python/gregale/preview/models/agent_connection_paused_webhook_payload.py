@@ -35,7 +35,7 @@ class AgentConnectionPausedWebhookPayload:
     paused_until: datetime.datetime
     """When its writes resume by themselves."""
     org_id: UUID | Unset = UNSET
-    """The organization the key acts in, when it acts in one."""
+    """The paused key's organization, if it acts in one."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
