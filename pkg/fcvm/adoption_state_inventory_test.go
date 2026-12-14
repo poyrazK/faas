@@ -123,6 +123,8 @@ var adoptionInstanceInventory = map[string]string{
 	"Lease":                           "rebuilt",
 	"Net":                             "rebuilt",
 	"Method":                          "rebuilt",
+	"guestIPv6":                       "rebuilt", // the block's network.guest_ipv6 (ADR-20261213134629 §8)
+	"ipv6Revoked":                     "rebuilt", // the block's network.ipv6_revoked
 	"runtimeAdmissionReceipt":         "rebuilt", // the block's admission (ADR-595 extension)
 	"runtimeAdmissionEgress":          "rebuilt",
 	"admissionHeldFrom":               "rebuilt",
