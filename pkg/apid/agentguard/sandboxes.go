@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -16,9 +15,6 @@ import (
 func (g *Guard) SandboxCaps(ctx context.Context, acct state.Account, key state.APIKey) (agentstore.CreatorCaps, error) {
 	if !key.ProjectLimitable() {
 		return agentstore.CreatorCaps{}, nil
-	}
-	if uuid.Validate(key.ID) != nil {
-		return agentstore.CreatorCaps{}, nil // not a stored key
 	}
 	limits, err := g.Limits(ctx, key.ID, acct.Plan)
 	if err != nil {
