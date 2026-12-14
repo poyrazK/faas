@@ -156,7 +156,7 @@ func composeTmpfsMounts(tmpfs, volumes any) ([]api.TmpfsMount, []string) {
 					opts = append(opts, "size="+composeText(size))
 				}
 				if mode, ok := settings["mode"]; ok {
-					opts = append(opts, "mode="+composeText(mode))
+					opts = append(opts, "mode="+composeTmpfsModeText(mode))
 				}
 			}
 			mount, warning := composeTmpfsMount(composeText(volume["target"]), opts)
@@ -202,7 +202,8 @@ func composeTmpfsMount(target string, opts []string) (api.TmpfsMount, string) {
 			}
 			mount.SizeBytes = int64(mb) << 20
 		case "mode":
-			mode, err := strconv.ParseUint(value, 8, 32)
+			digits := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(value), "0o"), "0O")
+			mode, err := strconv.ParseUint(digits, 8, 32)
 			if err != nil || mode > 0o7777 {
 				return api.TmpfsMount{}, fmt.Sprintf("tmpfs %s ignored: mode %q must be octal permission bits such as 1777", target, value)
 			}
@@ -216,6 +217,21 @@ func composeTmpfsMount(target string, opts []string) (api.TmpfsMount, string) {
 		}
 	}
 	return mount, ""
+}
+
+// composeTmpfsModeText writes a long-syntax tmpfs.mode as octal digits. YAML
+// has already decoded a number such as 0755 or 0o1777 into its value, the
+// permission bits themselves; a string keeps its octal digits.
+func composeTmpfsModeText(raw any) string {
+	switch typed := raw.(type) {
+	case int:
+		if typed >= 0 {
+			return strconv.FormatUint(uint64(typed), 8)
+		}
+	case uint64:
+		return strconv.FormatUint(typed, 8)
+	}
+	return composeText(raw)
 }
 
 // composeTmpfsSize keeps a plain byte count a number, so composeMemoryMB

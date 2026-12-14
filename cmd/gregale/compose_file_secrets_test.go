@@ -20,16 +20,22 @@ func TestComposeFileSecrets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	write(".env", "SECRETS_DIR=./secrets\n")
 	write("compose.yaml", `services:
   web:
     image: nginx:1.27
-    secrets: [db_password, {source: tls_key, target: key.pem}, missing]
+    ports: [80]
+    secrets: [db_password, {source: tls_key, target: key.pem}, missing, outside]
+  worker:
+    image: nginx:1.27
+    expose: [8080]
+    secrets: [db_password]
 secrets:
-  db_password: {file: ./secrets/db.txt}
+  db_password: {file: "${SECRETS_DIR}/db.txt"}
   tls_key: {file: ./secrets/key.pem}
   unused: {file: ./secrets/unused.txt}
   missing: {file: ./secrets/missing.txt}
-  from_env: {environment: X}
+  outside: {file: ../../.ssh/id_ed25519}
 `)
 	write("secrets/db.txt", "hunter2\n")
 	write("secrets/key.pem", "-----BEGIN KEY-----\n")
@@ -46,13 +52,31 @@ secrets:
 			t.Errorf("paths %v lack %s", got.paths, name)
 		}
 	}
-	if containsSuffix(got.paths, "unused.txt") {
-		t.Errorf("an unused secret file is excluded: %v", got.paths)
+	if containsSuffix(got.paths, "unused.txt") || containsSuffix(got.paths, "id_ed25519") {
+		t.Errorf("an unused or outside file is read: %v", got.paths)
+	}
+	owners := got.addTo(nil)
+	if !owners.targets("web", "COMPOSE_SECRET_TLS_KEY") || owners.targets("worker", "COMPOSE_SECRET_TLS_KEY") || !owners.targets("worker", "COMPOSE_SECRET_DB_PASSWORD") {
+		t.Fatalf("owners = %v", owners)
 	}
 
 	write("secrets/db.txt", "bin\x00ary")
 	if _, err := composeFileSecrets(root, nil); err == nil || !strings.Contains(err.Error(), "not text") {
 		t.Fatalf("binary file err = %v", err)
+	}
+
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "secrets/db.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "secrets/db.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := composeFileSecrets(root, nil); err == nil || !strings.Contains(err.Error(), "outside the project") {
+		t.Fatalf("symlink out of the project err = %v", err)
 	}
 }
 

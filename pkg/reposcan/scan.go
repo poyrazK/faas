@@ -143,6 +143,11 @@ type Workload struct {
 	// SecretFiles are the service's Compose secrets, written to /run/secrets
 	// (ADR-20261023090000). They name app secrets, never values.
 	SecretFiles []api.SecretFile
+	// SecretFileSources maps the app secret of each Compose secret declared
+	// with file: to that file, relative to the source root. `gregale deploy`
+	// reads them locally and sends the values (ADR-20261213183620); they are
+	// not part of the plan.
+	SecretFileSources map[string]string
 	// ConfigFiles are the service's Compose configs with their content, baked
 	// into its app layer (ADR-20261206120000).
 	ConfigFiles []api.ConfigFile

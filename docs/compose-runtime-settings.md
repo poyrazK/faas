@@ -77,9 +77,10 @@ The value is also in the app's environment under that name.
 
 - `target` is a file name in `/run/secrets`. A target elsewhere is left out
   with a warning. An undeclared name fails the scan.
-- A `file:` secret whose file is missing when you deploy is skipped with a
-  note. A file that is not text, or larger than your plan's secret size,
-  stops the deploy.
+- A `file:` secret must be a file inside the project: a path outside it, or a
+  symlink that leads outside it, is not read. A file that is missing when you
+  deploy is skipped with a note. A file that is not text, or larger than your
+  plan's secret size, stops the deploy.
 - `mode` defaults to `0444`. The file belongs to the user the service runs
   as; `uid` and `gid` are ignored.
 - The files are in memory and written before the service starts. A secret
@@ -111,8 +112,9 @@ configs:
   to the Compose file) or `content:`. Both take `${VAR}` values.
 - A config declared with `environment: NAME`, or `external: true` (read as
   `name:` or the config's own name), holds the value of the app's variable or
-  secret `NAME`. The guest writes it before the service starts, so it is not
-  part of the image; a variable with no value leaves no file.
+  secret `NAME`. The guest writes it before the service and its release
+  command or jobs start, so it is not part of the image. A variable with no
+  value writes nothing, and a file the image has there stays.
 - `target` is an absolute path, `/<source>` by default, and replaces any file
   the image has there. Targets under `/proc`, `/sys`, `/dev`, `/tmp`,
   `/run/secrets`, `/run/faas` or `/etc/faas` are left out with a warning.

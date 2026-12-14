@@ -56,7 +56,18 @@ func prepareContainerOptions(options *api.ContainerOptions, ramMB int, log *slog
 }
 
 // mountServiceTmpfs mounts one tmpfs unless an earlier start already did.
+// The target is resolved through the image's symlinks first: /var/run is a
+// link to /run in most images, and mount(2) would follow it over the
+// platform's own files.
 func mountServiceTmpfs(m api.TmpfsMount, ramMB int, log *slog.Logger) error {
+	target, err := resolveGuestPath(m.Target)
+	if err != nil {
+		return err
+	}
+	if problem := api.TmpfsTargetProblem(target); problem != "" {
+		return fmt.Errorf("resolves to %s: %s", target, problem)
+	}
+	m.Target = target
 	if err := os.MkdirAll(m.Target, 0o755); err != nil {
 		return err
 	}
@@ -74,6 +85,23 @@ func mountServiceTmpfs(m api.TmpfsMount, ramMB int, log *slog.Logger) error {
 		flags |= unix.MS_NOEXEC
 	}
 	return unix.Mount("tmpfs", m.Target, "tmpfs", flags, tmpfsMountData(m.EffectiveMode(), size))
+}
+
+// resolveGuestPath resolves the symlinks in the part of target that exists
+// and appends the rest, so the path a mount would land on can be checked.
+func resolveGuestPath(target string) (string, error) {
+	existing, rest := filepath.Clean(target), ""
+	for {
+		resolved, err := filepath.EvalSymlinks(existing)
+		if err == nil {
+			return filepath.Join(resolved, rest), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) || existing == "/" {
+			return "", err
+		}
+		rest = filepath.Join(filepath.Base(existing), rest)
+		existing = filepath.Dir(existing)
+	}
 }
 
 // isTmpfsMountpoint reports whether dir is the root of a tmpfs mount: a
@@ -165,7 +193,8 @@ func applyOwnCapabilities(plan appCapabilityPlan) error {
 // writeEnvironmentConfigFiles writes the Compose configs declared with
 // environment: or external: at their targets before the app starts
 // (ADR-20261213183620), owned by root with the config's mode like a baked
-// config. A variable without a value leaves no file; only its name is logged.
+// config. A variable without a value writes nothing and leaves a file the
+// image has there; only its name is logged.
 func writeEnvironmentConfigFiles(files []api.ConfigFile, env []string, secrets map[string]string, log *slog.Logger) error {
 	for _, file := range files {
 		if file.Environment == "" {
@@ -174,9 +203,6 @@ func writeEnvironmentConfigFiles(files []api.ConfigFile, env []string, secrets m
 		value, ok := environmentConfigValue(env, secrets, file.Environment)
 		if !ok {
 			log.Warn("guest-init: config file has no value; set the variable", "target", file.Target, "variable", file.Environment)
-			if err := os.Remove(file.Target); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("config %s: %w", file.Target, err)
-			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(file.Target), 0o755); err != nil {

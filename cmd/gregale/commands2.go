@@ -3639,8 +3639,10 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	// Compose secrets declared with file: are read from the checkout and
 	// sent with the deploy, never inside the source (ADR-20261213183620).
+	var fileSecrets composeFileSecretSet
 	if sourceDir != "" && *image == "" {
-		fileSecrets, fileErr := composeFileSecrets(sourceDir, deploySecrets)
+		var fileErr error
+		fileSecrets, fileErr = composeFileSecrets(sourceDir, deploySecrets)
 		if fileErr != nil {
 			return printErr("Could not read a Compose secret file", fileErr)
 		}
@@ -4602,7 +4604,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 
 		var secretOwners projectSecretOwners
 		if len(deploySecrets) > 0 {
-			secretOwners = projectSecretOwnersFor(sourceDir, plan.Workloads)
+			secretOwners = fileSecrets.addTo(projectSecretOwnersFor(sourceDir, plan.Workloads))
 		}
 		plan = withProvidedEnvKeys(plan, deploySecrets, secretOwners)
 		if execution.projectPlan != nil && plan.CanApply {

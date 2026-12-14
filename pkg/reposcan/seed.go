@@ -128,6 +128,7 @@ type workloadSeed struct {
 	ingressSettings     []IngressSetting
 	imageProcess        *api.ComposeProcess
 	secretFiles         []api.SecretFile
+	secretFileSources   map[string]string
 	configFiles         []api.ConfigFile
 	hostname            string
 	extraHosts          []api.HostEntry

@@ -99,7 +99,13 @@ workers, jobs and app tasks keep the guest defaults, as with `ulimits`.
     counts it against the container's memory. No disk, layer or snapshot
     format changes.
 
-Other `volumes` entries keep their warning.
+Other `volumes` entries keep their warning. A value in any of these keys that
+cannot be interpolated (an unset `${VAR:?}`) leaves the key out with a warning;
+it never fails the scan. guest-init resolves a tmpfs target through the
+image's symlinks and refuses one that lands on a platform path, since
+`/var/run` links to `/run` in most images; `/var/run` and `/var/lock` are
+refused by the scan too. An empty sysctl value is refused, as the kernel would
+reject it at every start.
 
 ### Secret and config sources
 
@@ -108,12 +114,22 @@ Other `volumes` entries keep their warning.
   `name:`. This is the same as `environment: NAME`.
 - **`secrets` with `file: PATH`** become the file from the app secret named
   `COMPOSE_SECRET_<SOURCE>`. The source is upper-cased and any character other
-  than a letter or digit becomes `_`. The scan records the key in the
-  workload's environment keys and lists it under **Needs a value**, as for
-  other variables without a value.
+  than a letter or digit becomes `_`. The scan interpolates the path as
+  Compose does and records it per workload (`Workload.SecretFileSources`,
+  not part of the plan). The key is not a required runtime key, so deploy
+  readiness never blocks on it; a missing value means no file, as for
+  `environment:` secrets.
   - `gregale deploy` reads the file from the local checkout and sends its
     content with the deploy's initial secrets, only to the services that
     declare the secret (`projectSecretOwners`).
+  - Only files inside the source are read. The scan leaves out an absolute
+    path or one that leaves the source, and the CLI refuses a symlink that
+    resolves outside it, so a cloned project cannot make a deploy upload a
+    file such as `~/.ssh/id_ed25519`.
+  - Two secrets whose names map to the same key (`db-password` and
+    `db_password`) are refused: the scan leaves the second out with a
+    warning, and the CLI fails if two services read one key from different
+    files.
   - The file is left out of the uploaded source, so the value never lands in
     the source archive, a layer or a build context.
   - A file larger than the plan's `SecretValueMaxBytes` fails the deploy in
@@ -125,10 +141,12 @@ Other `volumes` entries keep their warning.
   `name:` or the source) become an `api.ConfigFile` with `Environment` set and
   no `Content`.
   - imaged writes nothing into the layer for it.
-  - guest-init writes the file at `target` before the app starts, from the
-    variable or app secret it already received. The file is owned by root,
-    with the config's mode, as for `file:` configs.
-  - A variable without a value leaves no file, and the start logs the name.
+  - guest-init writes the file at `target` before the app starts, and before
+    an app task (a release command or job) runs, from the variable or app
+    secret it already received. The file is owned by root, with the
+    config's mode, as for `file:` configs.
+  - A variable without a value writes nothing, so a file the image has at the
+    target stays; the start logs the name.
 
 ## Release skew
 

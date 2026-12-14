@@ -161,8 +161,9 @@ func CapabilityGrantable(name string) bool {
 
 // containerOptionsReserved are paths a tmpfs may not cover, besides those a
 // config file may not be written to: mounting over one of their parents
-// would hide them.
-var containerOptionsReserved = []string{"/run/guest-init"}
+// would hide them. /var/run and /var/lock are symlinks into /run in most
+// images; guest-init also resolves symlinks before it mounts.
+var containerOptionsReserved = []string{"/run/guest-init", "/var/run", "/var/lock"}
 
 // TmpfsTargetProblem says why target cannot hold a tmpfs, or "" when it can:
 // an absolute clean path that is neither a platform path nor a parent of one.
@@ -211,6 +212,9 @@ func ValidateContainerOptions(o *ContainerOptions) error {
 		}
 		if i > 0 && o.Sysctls[i-1].Name >= s.Name {
 			return fmt.Errorf("sysctls must be sorted by name, each once")
+		}
+		if strings.TrimSpace(s.Value) == "" {
+			return fmt.Errorf("sysctl %q has no value", s.Name)
 		}
 		if len(s.Value) > ComposeSysctlValueMaxLen || strings.ContainsAny(s.Value, "\x00\n\r") {
 			return fmt.Errorf("sysctl %q value must be one line of at most %d bytes", s.Name, ComposeSysctlValueMaxLen)
