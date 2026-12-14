@@ -286,6 +286,47 @@ class CoverageTests(unittest.TestCase):
             failed = dict(exits); failed[key] = 1
             with self.subTest(key=key), self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, failed)
 
+    def split_inputs(self):
+        cases, exits = self.native_inputs()
+        checkpoints = {"TestSourceNativeRecoveryMetal/" + c for c in gate.CHECKPOINT_CASES}
+        release = [c for c in cases if c not in checkpoints]
+        self.write("template-clones", gate.SOURCE, release,
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": "recovery=native_process_recovery_owner_v3\n"} for _ in range(3)]
+                   + [{"Package": gate.SOURCE, "Action": "skip", "Test": c} for c in sorted(checkpoints)])
+        native = ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + c for c in gate.NATIVE_RECOVERY_CASES]
+        self.write("fault-injection", gate.SOURCE, native,
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": "recovery=native_process_recovery_owner_v3\n"}])
+        return release, native, dict(exits, fault_injection=0)
+
+    def test_split_release_run_skips_only_checkpoints(self):
+        _, _, exits = self.split_inputs()
+        result = gate.native_recovery_verdict(self.host, self.root, exits)
+        self.assertTrue(result["release_binaries"])
+        self.assertIn("TestSourceNativeRecoveryMetal/crash_after_pause", result["fault_injection_tests"])
+        self.assertFalse(result["runtime_release_eligibility"])
+
+    def test_split_requires_fault_exit_and_full_fault_coverage(self):
+        _, native, exits = self.split_inputs()
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, dict(exits, fault_injection=1))
+        missing = dict(exits); del missing["fault_injection"]
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, missing)
+        self.write("fault-injection", gate.SOURCE, native[:-1],
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": "recovery=native_process_recovery_owner_v3\n"}])
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+        self.write("fault-injection", gate.SOURCE, native)
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+
+    def test_split_refuses_skipping_a_release_scenario(self):
+        release, _, exits = self.split_inputs()
+        with (self.root / "template-clones.jsonl").open("a") as stream:
+            stream.write(json.dumps({"Package": gate.SOURCE, "Action": "skip", "Test": "TestSourceNativeRecoveryMetal/vmmd_restart_never_reexecutes_running_work"}) + "\n")
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+
+    def test_checkpoint_skip_refused_without_fault_pass(self):
+        _, _, exits = self.split_inputs()
+        (self.root / "fault-injection.jsonl").unlink()
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+
 
 if __name__ == "__main__":
     unittest.main()

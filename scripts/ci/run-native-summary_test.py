@@ -55,10 +55,25 @@ class Evidence:
     def write(self, name, text):
         (self.root / name).write_text(text)
 
+    def make_split(self, fault_vmmd="e" * 64, native_release_runs=6):
+        """ADR-171 amendment 3: release log without checkpoints, fault log with them."""
+        lines = (self.root / "template-clones.jsonl").read_text().splitlines()
+        native = [l for l in lines if "TestSourceNativeRecoveryMetal" in l]
+        release = [l for l in lines if "TestSourceNativeRecoveryMetal" not in l]
+        for run in range(native_release_runs):
+            release.append(event("TestSourceNativeRecoveryMetal/case", "output", f"    x.go:1: wake witness: run={RUN.format(100 + run)} method=restore jail_uid=20001 kvm_only_device=true\n"))
+        release.append(event("TestSourceNativeRecoveryMetal/payload_erasure", "output",
+                             f"    x.go:2: settlement witness: customer_runs={native_release_runs} usage_entries_per_run=1 retained_payload_rows=0 template_account_runs=0 pre_teardown_leakcheck=pass\n"))
+        self.write("template-clones.jsonl", "\n".join(release) + "\n")
+        self.write("fault-injection.jsonl", "\n".join(native) + "\n")
+        self.write("fault-injection-vmmd.sha256", fault_vmmd + "  (fault-injection)\n")
+        self.write("process-exits.json", json.dumps({"native_recovery": 0, "leakcheck_before": 0, "leakcheck_after": 0, "fault_injection": 0}))
+        self.write_report(release_binaries=True)
+
     def write_report(self, **override):
         report = {"schema": summary.FUNCTIONAL_SCHEMA, "functional_pass": True, "source_recovery_profile": summary.PROFILE,
                   "source": {"snapshot_commit": "a" * 40}, "host": {"architecture": "x86_64", "kvm": True, "virtualization": "amazon"},
-                  "sha256": {n: summary.sha256(self.root / n) for n in ("template-clones.jsonl", "process-exits.json")}, "limits": ["x"]}
+                  "sha256": {n: summary.sha256(self.root / n) for n in ("template-clones.jsonl", "process-exits.json", "fault-injection.jsonl") if (self.root / n).exists()}, "limits": ["x"]}
         report.update(override)
         self.write("report.json", json.dumps(report))
 
@@ -126,6 +141,40 @@ class SummaryTest(unittest.TestCase):
     def test_functional_only_cohort_is_refused(self):
         self.ev.write_report(schema="gregale.run-template-clones-functional/v1", source_recovery_profile="journal_adoption_v7")
         with self.assertRaisesRegex(summary.SummaryError, "not a passing native-recovery cohort"):
+            self.build()
+
+    def test_split_evidence_reports_both_builds(self):
+        self.ev.make_split()
+        got = self.build()
+        self.assertEqual(got["execution_ledger_assertions"]["native_recovery_customer_runs"], 6)
+        self.assertEqual(got["execution_ledger_assertions"]["total_customer_runs"], 22)
+        self.assertEqual(got["native_kvm_only_device_receipts"], 22)
+        self.assertEqual(got["post_capture_crash_leakchecks"], 0)
+        fault = got["fault_injection"]
+        self.assertEqual(fault["vmmd_sha256"], "e" * 64)
+        self.assertNotEqual(fault["vmmd_sha256"], got["release_artifact_sha256"]["vmmd"])
+        self.assertEqual(fault["execution_ledger_assertions"]["customer_runs"], 11)
+        self.assertEqual(fault["native_kvm_only_device_receipts"], 11)
+        self.assertEqual(fault["post_capture_crash_leakchecks"], 5)
+        self.assertEqual(fault["pre_teardown_leakchecks"], 1)
+        self.assertIn("TestSourceNativeRecoveryMetal/crash_before_boot", fault["passed_tests"])
+        self.assertEqual(got["process_exits"]["fault_injection"], 0)
+
+    def test_split_refuses_release_vmmd_as_fault_build(self):
+        self.ev.make_split(fault_vmmd=hashlib.sha256(b"artifact vmmd").hexdigest())
+        with self.assertRaisesRegex(summary.SummaryError, "must not be the fault-injection build"):
+            self.build()
+
+    def test_split_fault_log_must_be_the_judged_one(self):
+        self.ev.make_split()
+        with open(self.ev.root / "fault-injection.jsonl", "a") as f:
+            f.write(event("TestSourceNativeRecoveryMetal/x", "pass") + "\n")
+        with self.assertRaisesRegex(summary.SummaryError, "fault-injection.jsonl differs"):
+            self.build()
+
+    def test_split_fault_vmmd_hash_required(self):
+        self.ev.make_split(fault_vmmd="metal")
+        with self.assertRaisesRegex(summary.SummaryError, "fault-injection vmmd hash missing"):
             self.build()
 
     def test_cli_rejects_unknown_artifact(self):

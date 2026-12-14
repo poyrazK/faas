@@ -103,6 +103,20 @@ tested bytes, run the cohort against the candidate release's binaries, guest
 init and the node's runtime base, not a source build. Review the JSON before
 `prepare`.
 
+Release mode (ADR-171 amendment 3): copy the release's `vmmd`,
+`vmmd-jail-helper`, `init`, `vmlinux` and `runner-node24-amd64.ext4` (the
+signed generation the nodes use, not the plain S3 key) into one directory
+and run the cohort from the release's source commit with
+`FAAS_RUN_LIFECYCLE_RELEASE_DIR=<dir>`, `FAAS_TEST_KERNEL=<dir>/vmlinux` and
+the release Firecracker and jailer first on `PATH`. The matrix then runs on the
+release vmmd; the six capture-checkpoint scenarios skip there and run in a
+second pass on a `metal`-tagged vmmd built from the same commit. The summary
+gains a `fault_injection` section with that build's hash and its own counts.
+preflight takes checkpoint scenarios only from it and everything else only
+from the release section, refuses a fault-injection vmmd equal to the
+candidate, and expects 22 release-binary runs (six native) plus 11
+fault-injection runs with five post-crash leakchecks.
+
 `prepare` hashes files and emits JSON. It does not approve artifacts, execute
 the referenced rollback binary or attest qualification. Review the paths,
 source identity, hashes and release signatures independently before using
