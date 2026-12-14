@@ -83,14 +83,18 @@ func TestMetalComposeContainerOptions(t *testing.T) {
 	if bnd&(1<<netBindService) == 0 {
 		t.Errorf("CapBnd = %#x lost NET_BIND_SERVICE", bnd)
 	}
-	if got := probe["bind80"]; got != "ok" {
-		t.Errorf("non-root bind to port 80 = %q, want ok (cap_add NET_BIND_SERVICE)", got)
+	if got := probe["bindlow"]; got != "ok" {
+		t.Errorf("non-root bind to port 79 = %q, want ok (cap_add NET_BIND_SERVICE)", got)
 	}
 	scratch := probe["mount /scratch"]
-	for _, want := range []string{"tmpfs", "nosuid", "nodev", "noexec", "size=8192k", "mode=1777"} {
+	for _, want := range []string{"tmpfs", "nosuid", "nodev", "noexec", "size=8192k"} {
 		if !strings.Contains(scratch, want) {
 			t.Errorf("/scratch mount %q lacks %q", scratch, want)
 		}
+	}
+	// /proc/mounts omits tmpfs's default mode, so the probe stats it.
+	if got := probe["scratch_mode"]; got != "1777" {
+		t.Errorf("/scratch mode = %q, want 1777", got)
 	}
 	if shm := probe["mount /dev/shm"]; !strings.Contains(shm, "size=16384k") {
 		t.Errorf("/dev/shm mount %q, want size=16384k", shm)
@@ -114,10 +118,12 @@ func ensureContainerOptionsProbeLayer(t *testing.T, dir string) string {
 		bb + " grep -E '^Cap(Amb|Eff|Bnd):' /proc/self/status | " + bb + " sed 's/:[[:space:]]*/=/'",
 		bb + " awk '$2==\"/scratch\"||$2==\"/dev/shm\"{print \"mount \" $2 \"=\" $3 \",\" $4}' /proc/mounts",
 		"echo config=$(" + bb + " cat /etc/app/conf.txt)",
-		// nc holds port 80 until timeout kills it; any message on stderr
+		"echo scratch_mode=$(" + bb + " stat -c %a /scratch)",
+		// Port 79 is privileged and free in the guest (guest-init listens on
+		// 80). nc holds it until timeout kills it; any message on stderr
 		// (permission denied, missing applet) is the failure.
-		bb + " timeout 1 " + bb + " nc -l -p 80 </dev/null >/dev/null 2>/tmp/bind80.err",
-		"if [ -s /tmp/bind80.err ]; then echo bind80=$(" + bb + " cat /tmp/bind80.err); else echo bind80=ok; fi",
+		bb + " timeout 1 " + bb + " nc -l -p 79 </dev/null >/dev/null 2>/tmp/bindlow.err",
+		"if [ -s /tmp/bindlow.err ]; then echo bindlow=$(" + bb + " cat /tmp/bindlow.err); else echo bindlow=ok; fi",
 		"} > /tmp/probe.txt 2>&1",
 		"exec " + bb + " httpd -f -p 8080 -h /tmp",
 	}, "\n")
