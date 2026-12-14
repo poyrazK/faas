@@ -181,7 +181,7 @@ hangs a page.
 - API: `request_rules` and `block_resource_types` on create; the
   `GET`/`PUT /v1/sandboxes/{id}/browser/request-rules` route.
 - CLI: `gregale sandbox session create --request-rules <file>` (JSON) and
-  `--block <types>`; `gregale sandbox browser rules get|set|clear <id>`
+  `--block <types>`; `gregale sandbox browser rule get|set|clear <id>`
   (`set --file` or `--block`).
 - SDKs: agents-sandbox (TS) `requestRules` and `blockResourceTypes` on
   create, `browserRequestRules()` and `setBrowserRequestRules()`; the
