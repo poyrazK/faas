@@ -263,6 +263,7 @@ type EnqueueParams struct {
 	// shape as image deploys.
 	Sidecars                 json.RawMessage
 	OverrideEnv              json.RawMessage
+	MCPDeployBehavior        *api.MCPDeployBehaviorSpec
 	MCPTaskMigrationOverride bool
 	OverrideHealthcheck      json.RawMessage
 	OverrideLivenessProbe    json.RawMessage
@@ -780,6 +781,8 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		})
 	} else if p.PreviewResponseContractSHA != "" {
 		input.StageState, _ = json.Marshal(state.StageState{PreviewResponseContractSHA: p.PreviewResponseContractSHA})
+	} else if p.MCPDeployBehavior != nil {
+		input.StageState, _ = json.Marshal(state.StageState{MCPDeployBehavior: p.MCPDeployBehavior})
 	}
 	if p.ServiceRollout {
 		// Keep the predecessor live until schedd observes the new service

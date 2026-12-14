@@ -56,6 +56,7 @@ func retryDeploymentStageState(dep Deployment, from StageName, startedAt time.Ti
 		stages.StagedVerificationWorkflow = original.StagedVerificationWorkflow
 		stages.StagedPredecessorID = original.StagedPredecessorID
 		stages.PreviewResponseContractSHA = original.PreviewResponseContractSHA
+		stages.MCPDeployBehavior = original.MCPDeployBehavior
 	}
 	return stages
 }

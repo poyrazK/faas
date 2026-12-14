@@ -52,6 +52,7 @@ func canUseResumableUpload(sh shape, runtime, handler string, dockerfile bool, s
 		len(ann.OverrideEnv) == 0 &&
 		ann.LivenessProbe == nil && // the resumable session carries no liveness probe
 		ann.ReadinessProbe == nil && // nor a readiness probe
+		ann.MCPDeployBehavior == nil &&
 		!ann.MCPTaskMigrationOverride &&
 		trafficPercent < 0 &&
 		canaryPreset == "" &&

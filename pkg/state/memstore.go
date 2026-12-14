@@ -6909,6 +6909,9 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if err := d.checkStagedPreviewRouteTraffic(newPercent); err != nil {
 		return Deployment{}, err
 	}
+	if err := d.checkMCPDeployBehaviorTraffic(newPercent); err != nil {
+		return Deployment{}, err
+	}
 	if err := d.checkStagedBrowserTraffic(newPercent); err != nil {
 		return Deployment{}, err
 	}
@@ -10927,6 +10930,9 @@ func (m *MemStore) UpdateDeploymentStatus(ctx context.Context, id string, status
 	}
 
 	if status == DeployLive {
+		if err := d.requireMCPDeployBehaviorReceipt(); err != nil {
+			return err
+		}
 		if err := m.checkMCPReadinessLocked(d, d.TrafficPercent); err != nil {
 			return err
 		}
@@ -11155,6 +11161,9 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 	}
 	d, err = m.rollbackTrafficTargetLocked(ctx, d)
 	if err != nil {
+		return err
+	}
+	if err := d.requireMCPDeployBehaviorReceipt(); err != nil {
 		return err
 	}
 
@@ -12285,9 +12294,10 @@ func (m *MemStore) prepareDeploymentRollbackLocked(ctx context.Context, appID, t
 		_ = json.Unmarshal(target.StageState, &prior)
 	}
 	stage, err := json.Marshal(StageState{
-		Current:          StageSnapshotPrepare,
-		CurrentStartedAt: &now,
-		History:          prior.History,
+		Current:           StageSnapshotPrepare,
+		CurrentStartedAt:  &now,
+		History:           prior.History,
+		MCPDeployBehavior: prior.MCPDeployBehavior,
 	})
 	if err != nil {
 		return Deployment{}, fmt.Errorf("state: prepare rollback stage: %w", err)
@@ -12308,6 +12318,9 @@ func (m *MemStore) prepareDeploymentRollbackLocked(ctx context.Context, appID, t
 	target.RolloutAbortedAt = nil
 	target.RolloutAbortedReason = ""
 	target.StageState = stage
+	if prior.MCPDeployBehavior != nil {
+		target.APIHostingReceipt = nil
+	}
 	if err := m.checkMemTrafficDeploymentChangeLocked(ctx, target); err != nil {
 		return Deployment{}, err
 	}

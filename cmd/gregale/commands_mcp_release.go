@@ -387,6 +387,10 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 		"catalog_integrity":  catalogIntegrity,
 		"protocol_integrity": protocolIntegrity,
 	}
+	if smoke != nil && smoke.behavior != nil {
+		receipt["behavior_checks"] = smoke.behavior.receipt(id)
+		receipt["previous_serving_deployment_id"] = serving
+	}
 	if pinErr != nil {
 		receipt["promotion_error"] = pinErr.Error()
 	}
@@ -492,6 +496,21 @@ func finishMCPDeployWithSmoke(ctx context.Context, c *Client, path, slug, id str
 							return code
 						}
 						return 1
+					}
+				}
+				if smoke != nil && smoke.behavior != nil {
+					behavior := smoke.behavior.readReceipt(ctx, c, id)
+					receipt["behavior_checks"] = behavior
+					if behavior.Status != "passed" {
+						receipt["promotion_error"] = "MCP behavior check evidence did not pass; this command did not promote the candidate"
+						printMCPBehaviorDiagnostics(behavior)
+						if code := jsonOut(writeJSON(receipt)); code != 0 {
+							return code
+						}
+						return 1
+					}
+					if !jsonOutput {
+						PrintProgress(osStdout, "%d MCP behavior checks passed on candidate %s", behavior.Passed, id)
 					}
 				}
 				_, err = c.PatchDeploymentTrafficIfServingWithMCPAccess(ctx, id, 100, serving, policy)

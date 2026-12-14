@@ -76,6 +76,11 @@ func newMultipartWriterWithSourceRoot(dst *bytes.Buffer, slug string, dockerfile
 	if a.DisableStartupCPUBoost != nil {
 		_ = w.WriteField("disable_startup_cpu_boost", fmt.Sprintf("%t", *a.DisableStartupCPUBoost))
 	}
+	if a.MCPDeployBehavior != nil {
+		if raw, err := json.Marshal(a.MCPDeployBehavior); err == nil {
+			_ = w.WriteField("mcp_deploy_behavior", string(raw))
+		}
+	}
 	if a.MCPTaskMigrationOverride {
 		_ = w.WriteField("mcp_task_migration_override", "true")
 	}
@@ -185,6 +190,7 @@ type DeployAnnotations struct {
 	// semantics as image JSON deploys. The pointer preserves explicit zero.
 	TrafficPercent           *int
 	Canary                   *CanaryPresetSpec
+	MCPDeployBehavior        *MCPDeployBehaviorSpec
 	MCPTaskMigrationOverride bool
 	RollbackOn5xx            *bool
 	DisableStartupCPUBoost   *bool

@@ -941,6 +941,8 @@ type mcpDeployOptions struct {
 	publicationID                              string
 	smokeFixtures                              string
 	allowToolExecution                         bool
+	checkBehavior                              bool
+	platformBehavior                           *api.MCPDeployBehaviorSpec
 	path, slug, profile, tokenEnv, secretsFile string
 	releasePolicy, idempotencyKey              string
 	validateEndpoint                           string
@@ -988,6 +990,7 @@ func cmdMCPDeploy(args []string) int {
 	fs.StringVar(&o.secretsFile, "secrets-file", "", "sealed app secrets configured before deployment")
 	fs.StringVar(&o.smokeFixtures, "fixtures", "", "run reviewed MCP smoke fixtures against the candidate before promotion")
 	fs.BoolVar(&o.allowToolExecution, "allow-tool-execution", false, "execute reviewed tool fixtures once; requires --fixtures")
+	fs.BoolVar(&o.checkBehavior, "check-behavior", false, "run read-only gregale-mcp.tests.json checks on the zero-traffic candidate before promotion")
 	fs.StringVar(&o.validateEndpoint, "validate-url", "", "require a local MCP endpoint to pass compatibility before uploading source")
 	fs.StringVar(&o.releasePolicy, "release-policy", "", "role-specific catalog baselines to verify before promotion")
 	fs.StringVar(&o.accessAudit, "access-audit", "", "optional stored-policy promotion gate: gateway or guest-only")
@@ -1037,6 +1040,17 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	cfg, err := mcphosting.Load(dir)
 	if err != nil {
 		return printErr("MCP configuration", err)
+	}
+	behavior, err := loadMCPDeployBehaviorGate(dir, cfg, o)
+	if err != nil {
+		return printErr("MCP deploy behavior checks", err)
+	}
+	if behavior != nil {
+		if smoke == nil {
+			smoke = &mcpSmokeGate{}
+		}
+		smoke.behavior = behavior
+		o.platformBehavior = &behavior.spec
 	}
 	if o.requireReviewedTools && len(cfg.Auth.ToolScopes) == 0 {
 		return printErr("MCP review", errors.New("--require-reviewed-tools requires an explicit tool_scopes allowlist"))
@@ -1107,19 +1121,25 @@ func runMCPDeploy(o mcpDeployOptions) int {
 	deployArgs := mcpDeployArgs(o, dir, true)
 	// Preserve the existing ingress gate until the new app passes readiness.
 	var candidate api.DeploymentResponse
-	code := quietMCPDeploy(ctx, deployArgs, deployExecution{onQueued: func(dep api.DeploymentResponse) {
+	code := quietMCPDeploy(ctx, deployArgs, deployExecution{mcpDeployBehavior: o.platformBehavior, onQueued: func(dep api.DeploymentResponse) {
 		candidate = dep
 		if o.onCandidateQueued != nil {
 			o.onCandidateQueued(dep)
 		}
 	}})
 	if code != 0 {
+		if behavior != nil && candidate.ID != "" {
+			return reportMCPBehaviorSubmissionFailure(ctx, c, behavior, candidate.ID, code)
+		}
 		return code
 	}
 	discoveryID := candidate.ID
 	var pinReceipt *mcpCatalogPinReceipt
 	candidate, pinnedDigest, err := pinMCPCandidateRevision(ctx, c, o, dir, cfg, candidate)
 	if err != nil {
+		if behavior != nil && candidate.ID != "" {
+			return reportMCPBehaviorSubmissionFailure(ctx, c, behavior, candidate.ID, 1)
+		}
 		return printErr("MCP catalog pin", err)
 	}
 	if pinnedDigest != "" {
@@ -1185,6 +1205,7 @@ func pinMCPCandidateRevision(ctx context.Context, c *Client, o mcpDeployOptions,
 	return pinMCPCandidateRevisionWithSubmit(ctx, c, o, dir, cfg, candidate, func(args []string, env map[string]string) (api.DeploymentResponse, error) {
 		var pinned api.DeploymentResponse
 		code := quietMCPDeploy(ctx, args, deployExecution{
+			mcpDeployBehavior: o.platformBehavior,
 			onQueued: func(dep api.DeploymentResponse) {
 				pinned = dep
 				if o.onCandidateQueued != nil {
