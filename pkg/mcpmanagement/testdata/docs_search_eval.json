@@ -134,6 +134,14 @@
     {"query": "route different paths to different functions on one domain", "want": ["functions-one-address", "functions#one-address-for-a-function-set"]},
     {"query": "call one function from another function", "want": ["functions-call-another", "functions#call-another-function"]},
     {"query": "generate typed clients for function calls", "want": ["functions-call-another#check-input-and-generate-typed-clients", "functions#call-another-function"]},
-    {"query": "serve many concurrent requests from one python worker", "want": ["functions-concurrency", "functions#concurrent-requests-per-worker"]}
+    {"query": "serve many concurrent requests from one python worker", "want": ["functions-concurrency", "functions#concurrent-requests-per-worker"]},
+    {"query": "cache a public API response at the edge", "want": ["cache-create-rule", "cache#create-a-rule"]},
+    {"query": "stop cache refreshes from waking my parked app", "want": ["cache-keep-app-parked", "cache#keep-the-app-parked-during-refresh"]},
+    {"query": "check if a URL is cached without waking the app", "want": ["cache-inspect-without-waking", "cache#test-a-cache-rule"]},
+    {"query": "refresh cached routes after publishing new prices", "want": ["cache-refresh-on-publish", "cache#refresh-on-publish"]},
+    {"query": "verify the cached release in CI", "want": ["cache-ci#verify-the-cached-release", "cache#verify-the-current-cached-release-in-ci"]},
+    {"query": "refresh the edge cache after a production deploy", "want": ["cache-after-deploy", "cache#refresh-after-production-deploy"]},
+    {"query": "prepare cache before promoting a release", "want": ["cache-before-promote", "cache#check-cache-before-promoting", "cache#prepare-cache-for-promotion"]},
+    {"query": "purge cached responses by tag", "want": ["cache-purge#purge-by-tag", "cache#purge-entries"]}
   ]
 }
