@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
+	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -3056,6 +3057,27 @@ var (
 	WorkloadCallerResult        = workloadCallerResult
 	WorkloadCredentialResultFor = workloadCredentialResultFor
 )
+
+// DigestMailHarness is a server over store with a recording mailer and no
+// internal mail outbox, the production shape for account_digest_mail.go.
+func DigestMailHarness(store state.Store) (*server, *recordingMailer) {
+	mailer := &recordingMailer{}
+	srv := newServerWithDeps(store, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		"example.com", noopNotifier{}, "", mailer, nil, nil, nil, 0, "")
+	return srv, mailer
+}
+
+// NoticeSecretRotationDue runs the digest sweep's notify hook.
+func (s *server) NoticeSecretRotationDue(ctx context.Context, recipient string, notice secretrotation.DigestNotice) error {
+	return s.noticeSecretRotationDue(ctx, recipient, notice)
+}
+
+// SetSendErr makes every later send fail with err.
+func (m *recordingMailer) SetSendErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sendErr = err
+}
 
 // SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
 var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}
