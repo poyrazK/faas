@@ -84,6 +84,16 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(api.SandboxUsage{SandboxID: sessionID, MeasuredSeconds: 9000, RunningSeconds: 5400,
 				PausedSeconds: 3600, FrozenSeconds: 2400, GBHours: 3, PeakMemoryMB: 2100, Final: true, UpdatedAt: &at,
 				Estimate: api.SandboxUsageEstimate{AmountMillicents: 15000, RateMillicentsPerGBHour: 5000, Basis: "overage_rate"}})
+		case r.Method == http.MethodGet && r.URL.Path == base+"/stats":
+			if r.Header.Get("Authorization") != "Bearer sbx-secret" {
+				http.Error(w, "token", http.StatusUnauthorized)
+				return
+			}
+			at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+			cur := api.SandboxStatsSample{At: at, CPUPercent: 37.5, MemoryBytes: 812 << 20, RxBytes: 2048, TxBytes: 1024}
+			_ = json.NewEncoder(w).Encode(api.SandboxStats{SandboxID: sessionID, State: "running", VCPUs: 2, MemoryLimitMB: 2048,
+				IntervalSeconds: 5, Current: &cur, History: []api.SandboxStatsSample{cur},
+				Disk: &api.SandboxDiskUsage{UsedBytes: 700 << 20, TotalBytes: 4 << 30, At: at}})
 		case r.Method == http.MethodDelete && r.URL.Path == base:
 			f.state = "closed"
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -223,5 +233,25 @@ func TestSandboxSessionUsage(t *testing.T) {
 	}
 	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage"); code != 1 {
 		t.Errorf("usage without an id = %d, want 1", code)
+	}
+}
+
+// `gregale sandbox session stats` reads the data plane with the session
+// token; a paused session has none to show.
+func TestSandboxSessionStats(t *testing.T) {
+	f := &fakeSessionAPI{state: "ready"}
+	srv := f.serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "stats", sessionID)
+	for _, want := range []string{"cpu:     37.5% of 2 vCPU", "memory:  812.0 MiB of 2048 MB", "disk:    700.0 MiB of 4.0 GiB used", "received 2.0 KiB, sent 1.0 KiB in 5s"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("stats = %d %q, want %q", code, out, want)
+		}
+	}
+	if strings.Contains(out, "sbx-secret") {
+		t.Fatal("stats printed the session token")
+	}
+	f.state = "paused"
+	if code, _ := runSessionCLI(t, srv, "sandbox", "session", "stats", sessionID); code == 0 {
+		t.Fatal("stats of a paused session succeeded")
 	}
 }

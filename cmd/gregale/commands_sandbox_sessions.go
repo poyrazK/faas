@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|usage|pause|resume|fork|network|port-forward|rm> [args]"
+	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|usage|stats|pause|resume|fork|network|port-forward|rm> [args]"
 	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
@@ -63,6 +63,8 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionGet(args[1:])
 	case "usage":
 		return cmdSandboxSessionUsage(args[1:])
+	case "stats":
+		return cmdSandboxSessionStats(args[1:])
 	case "pause":
 		return cmdSandboxSessionPauseResume(args[1:], true)
 	case "resume":

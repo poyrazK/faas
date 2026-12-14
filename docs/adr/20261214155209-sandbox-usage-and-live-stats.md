@@ -81,51 +81,52 @@ The gateway's sandbox data plane takes the session token, like every data-plane 
 
 ```json
 {
-  "state": "running",
-  "vcpus": 2, "memory_limit_mb": 2048,
-  "current": {"at": "…", "cpu_percent": 37.5, "memory_mb": 812, "rx_bytes": 1048576, "tx_bytes": 65536,
-              "disk_used_bytes": 734003200, "disk_total_bytes": 4294967296},
-  "history": [{"at": "…", "cpu_percent": 12.0, "memory_mb": 640, "rx_bytes": 0, "tx_bytes": 0}],
-  "interval_seconds": 5
+  "sandbox_id": "…", "state": "running", "vcpus": 2, "memory_limit_mb": 2048, "interval_seconds": 5,
+  "current": {"at": "…", "cpu_percent": 37.5, "memory_bytes": 851443712, "rx_bytes": 2048, "tx_bytes": 1024},
+  "history": [{"at": "…", "cpu_percent": 12.0, "memory_bytes": 671088640, "rx_bytes": 0, "tx_bytes": 0}],
+  "disk": {"used_bytes": 734003200, "total_bytes": 4294967296, "at": "…"}
 }
 ```
 
-- **Sampling.** While a session VM runs, vmmd samples it every `SandboxStatsSampleSec` (5 s). It keeps `SandboxStatsHistory` (720) samples in memory, which is one hour.
-  - `cpu_percent` is the cgroup's `usage_usec` delta over wall time, as a share of the session's vCPUs: 100% means every vCPU is busy.
-  - `memory_mb` is private memory (anon + shmem), the measure billing uses.
-  - `rx_bytes` and `tx_bytes` are the session's network bytes in that interval, from the veth counters `netstats` already reads.
-  - All three are host-side reads. They never touch the guest, so sampling neither thaws a frozen session nor counts as activity.
-- **Disk.** Disk use comes from the guest: a new guest op, `fs_usage`, which is `statfs` on the overlay upper that holds `/workspace`. vmmd asks the guest only while the session runs and is not frozen, at most once per sample, and keeps the last answer.
-  - A frozen session reports its last value, and a guest without the op leaves the disk fields out.
-  - Disk is not kept in history. It changes slowly, and asking the guest every 5 s for an hour costs more than it tells.
-- **Lifetime of the history.** The history belongs to the VM run, so a pause, a resume, a move or a vmmd restart starts it again. A paused session answers `state: "paused"` with no `current` and no history.
-- **Calls do not count as activity.** A stats call is not activity: it never thaws a frozen session and never keeps one from freezing or idling out. `state` says `frozen` when the session is frozen.
-- **Old nodes.** A vmmd without the RPC answers Unimplemented, and the gateway answers `sandbox_unsupported` (501), like files watch.
+- **Sampling.** While RunSandbox keeps a session VM, vmmd samples it every `SandboxStatsSampleSec` (5 s). It keeps `SandboxStatsHistory` (720) samples in memory, which is one hour, oldest first. `current` is the newest sample.
+  - `cpu_percent` is the CPU time the VM's cgroup used over the interval (vmmd's cpustats cache), as a share of the session's vCPUs: 100 means every vCPU is busy.
+  - `memory_bytes` is private memory (anon + shmem of the VM cgroup) at the interval's end. It is the measure the usage record bills.
+  - `rx_bytes` and `tx_bytes` are what the session received and sent in the interval, from the root-side veth counters vmmd's netstats cache already reads.
+  - A counter that goes backwards (a recreated cgroup or veth) reads as zero for that interval.
+  - All of these are host-side reads: they never touch the guest, thaw a frozen VM or count as activity.
+- **Disk.** Disk use comes from the guest, through a new host-only guest op, `fs_usage`. It runs `statfs` on the filesystem holding `/workspace` and returns bytes used and the size an unprivileged writer can fill.
+  - vmmd dials the guest itself, every `SandboxStatsDiskSec` (30 s), and only while the VM is not frozen, quiet-paused or pausing. That dial is not a call: it marks no activity and thaws nothing.
+  - `disk` is the last answer, with its time. It is absent until the guest has answered, and on a guest-init from before the op.
+  - The host cannot read this itself: drive1 is mounted without `discard`, so its allocated blocks overstate what the guest uses.
+- **Only for a running VM.** The samples belong to the VM's run, so a pause, a resume, a move or a vmmd restart starts them again.
+  - The route has no call state, so it never resumes a paused session. A token that names no VM, or a node that no longer runs the session, answers `sandbox_not_ready` (409). For a paused session, use `/usage`.
+  - `state` is `running` or `frozen`; a frozen session still shows its samples.
+- **Older units.** A vmmd without the RPC answers Unimplemented, and the gateway answers `sandbox_unsupported` (422).
 
 ### 3. Surfaces
 
-- **CLI:**
-  - `gregale sandbox session usage ID` prints the usage and its estimate, with the "estimate, not billed" note.
-  - `gregale sandbox session stats ID [--watch]` prints current values and, with `--watch`, refreshes every 5 s.
-- **SDKs:**
-  - agents-sandbox TS gets `sandbox.usage()` and `sandbox.stats()`.
-  - The E2B TS shim implements `getMetrics()` and the Python shim `get_metrics()`, mapping the history to E2B's `SandboxMetrics` entries (`cpuUsedPct`, `cpuCount`, `memUsed`, `memTotal`, `diskUsed`, `diskTotal`, `timestamp`). They no longer refuse those calls.
-- **MCP:** a `gregale_sandbox_stats` tool in the `sandbox` toolset returns usage, the estimate and current stats, so an agent can see what its session costs and uses.
+- **CLI.**
+  - `gregale sandbox session usage ID` prints the usage and its estimate, with the "not billed" note.
+  - `gregale sandbox session stats ID [--watch]` prints the current values and, with `--watch`, refreshes every 5 s; `--json` prints the history too. A session that is not running is refused before any data-plane call.
+- **SDKs.**
+  - agents-sandbox TS gets `session.usage()` and `session.stats()`. `stats()` resolves `undefined` for a session that is not running.
+  - The E2B TS shim implements `getMetrics({ start, end })` and the Python shim `get_metrics(start, end)`. Both map the history to E2B's `SandboxMetrics` (`cpuUsedPct`, `cpuCount`, `memUsed`, `memTotal`, `diskUsed`, `diskTotal`, `timestamp`) and return an empty list for a session that is not running.
+- **MCP.** `gregale_sandbox_stats`, a read tool in the `sandbox` toolset, returns the usage with its estimate. While the session runs it also returns the newest live sample and disk; with `history: true`, the last two minutes of samples as well. It never resumes a paused session.
 
 ### 4. Limits
 
-`SandboxStatsSampleSec` (5) and `SandboxStatsHistory` (720) live in `pkg/api/limits.go`. The estimate rate is `OverageMillicentsPerGBHour`, so this ADR adds no new price.
+`SandboxStatsSampleSec` (5), `SandboxStatsHistory` (720) and `SandboxStatsDiskSec` (30) live in `pkg/api/limits.go`. The estimate rate is `OverageMillicentsPerGBHour`, so this ADR adds no new price.
 
 ## Compatibility
 
 - **Usage needs nothing new from older units.** It reads a table every release since `20261110153935721` already writes.
-- **Stats needs a new vmmd RPC and a new guest op.** An older vmmd answers `sandbox_unsupported`. An older guest leaves out the disk fields.
+- **Stats needs a new vmmd RPC and a new guest op.** An older vmmd answers `sandbox_unsupported`. An older guest leaves out `disk`. An older edge sends `/stats` to apid, which answers 404 until the edge carries `stats` in `IsSandboxDataPath`.
 - **Fields are additive.** The vmmd proto fields are new, and the new pkg/api JSON keys are `omitempty`.
 
 ## Consequences
 
 - Customers see a cost before anything bills them. The estimate could then differ from a later real price, so the response and docs say "estimate, not billed" and name the rate.
-- vmmd holds 720 small samples per running session, under 50 KB each, in memory only.
+- vmmd holds 720 small samples per running session, about 30 KB in all, in memory only.
 - Live stats sit on the data plane, so they need a session token, like exec and files. The CLI, SDKs and MCP tool already get one.
 
 ## Slices

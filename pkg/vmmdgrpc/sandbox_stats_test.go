@@ -1,0 +1,79 @@
+package vmmdgrpc
+
+// adr: 20261214155209 §2 — the session stats ring: CPU as a share of the
+// VM's vCPUs, network deltas, counters that reset, the history bound and
+// the disk cadence.
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+)
+
+func TestSandboxStatsObserve(t *testing.T) {
+	st := newSandboxStats(2, 2048, 5*time.Second)
+	t0 := time.Unix(1_800_000_000, 0)
+	at := func(i int) time.Time { return t0.Add(time.Duration(i) * 5 * time.Second) }
+	st.observe(sandboxStatsCounters{at: at(0), cpuSec: 10, cpuOK: true, rx: 100, tx: 50, netOK: true, memBytes: 1})
+	// 5 s of wall on 2 vCPUs: 5 CPU-seconds is half.
+	st.observe(sandboxStatsCounters{at: at(1), cpuSec: 15, cpuOK: true, rx: 300, tx: 80, netOK: true, memBytes: 2})
+	// The counters went backwards (a recreated cgroup and veth): zeros.
+	st.observe(sandboxStatsCounters{at: at(2), cpuSec: 1, cpuOK: true, rx: 5, tx: 5, netOK: true, memBytes: 3})
+	// No CPU reading: zero CPU, network still counted.
+	st.observe(sandboxStatsCounters{at: at(3), rx: 15, tx: 6, netOK: true, memBytes: 4})
+	resp := st.response(false)
+	if resp.GetVcpus() != 2 || resp.GetMemoryLimitMb() != 2048 || resp.GetIntervalSeconds() != 5 || len(resp.GetSamples()) != 3 {
+		t.Fatalf("response %+v", resp)
+	}
+	s := resp.GetSamples()
+	if math.Abs(s[0].GetCpuPercent()-50) > 1e-6 || s[0].GetRxBytes() != 200 || s[0].GetTxBytes() != 30 || s[0].GetMemoryBytes() != 2 ||
+		!s[0].GetAt().AsTime().Equal(at(1)) {
+		t.Errorf("first sample %+v", s[0])
+	}
+	if s[1].GetCpuPercent() != 0 || s[1].GetRxBytes() != 0 || s[1].GetTxBytes() != 0 || s[1].GetMemoryBytes() != 3 {
+		t.Errorf("sample after a reset %+v", s[1])
+	}
+	if s[2].GetCpuPercent() != 0 || s[2].GetRxBytes() != 10 || s[2].GetTxBytes() != 1 {
+		t.Errorf("sample without CPU %+v", s[2])
+	}
+	if resp.GetDiskAt() != nil {
+		t.Errorf("disk before any reading: %+v", resp)
+	}
+}
+
+func TestSandboxStatsKeepsTheNewestHistory(t *testing.T) {
+	st := newSandboxStats(0, 512, time.Second)
+	t0 := time.Unix(1_800_000_000, 0)
+	n := api.SandboxStatsHistory + 10
+	for i := 0; i <= n; i++ {
+		st.observe(sandboxStatsCounters{at: t0.Add(time.Duration(i) * time.Second), memBytes: int64(i)})
+	}
+	s := st.response(false).GetSamples()
+	if len(s) != api.SandboxStatsHistory || s[0].GetMemoryBytes() != int64(n-api.SandboxStatsHistory+1) || s[len(s)-1].GetMemoryBytes() != int64(n) {
+		t.Fatalf("%d samples, first %d, last %d", len(s), s[0].GetMemoryBytes(), s[len(s)-1].GetMemoryBytes())
+	}
+	for i := 1; i < len(s); i++ {
+		if !s[i].GetAt().AsTime().After(s[i-1].GetAt().AsTime()) {
+			t.Fatalf("samples out of order at %d", i)
+		}
+	}
+	if st.response(false).GetVcpus() != 1 {
+		t.Error("a VM with no vCPU count reads as one")
+	}
+}
+
+func TestSandboxStatsDiskCadence(t *testing.T) {
+	st := newSandboxStats(1, 512, time.Second)
+	t0 := time.Unix(1_800_000_000, 0)
+	if !st.wantDisk(t0) || st.wantDisk(t0.Add(time.Second)) || !st.wantDisk(t0.Add(api.SandboxStatsDiskSec*time.Second)) {
+		t.Fatal("disk cadence")
+	}
+	st.setDisk(sandboxproto.FsUsageResult{UsedBytes: 3, TotalBytes: 9}, t0)
+	resp := st.response(true)
+	if !resp.GetFrozen() || resp.GetDiskUsedBytes() != 3 || resp.GetDiskTotalBytes() != 9 || !resp.GetDiskAt().AsTime().Equal(t0) {
+		t.Fatalf("disk %+v", resp)
+	}
+}

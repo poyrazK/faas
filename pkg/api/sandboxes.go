@@ -921,6 +921,47 @@ type SandboxUsageEstimate struct {
 	Billed                  bool   `json:"billed"`
 }
 
+// SandboxStats is GET /v1/sandboxes/{id}/stats on the data plane
+// (ADR-20261214155209 §2): a running session VM's samples of the last
+// SandboxStatsHistory intervals, oldest first, and Current, the newest. State
+// is running or frozen. Disk is the guest's last answer, read every
+// SandboxStatsDiskSec while the VM is awake; nil until it answers.
+type SandboxStats struct {
+	SandboxID       string               `json:"sandbox_id"`
+	State           string               `json:"state"`
+	VCPUs           int                  `json:"vcpus"`
+	MemoryLimitMB   int64                `json:"memory_limit_mb"`
+	IntervalSeconds int                  `json:"interval_seconds"`
+	Current         *SandboxStatsSample  `json:"current,omitempty"`
+	History         []SandboxStatsSample `json:"history"`
+	Disk            *SandboxDiskUsage    `json:"disk,omitempty"`
+}
+
+// SandboxStatsSample is one interval: CPUPercent is the CPU time the VM used
+// as a share of its vCPUs (100 = all busy), MemoryBytes its private memory
+// at the interval's end, RxBytes and TxBytes what the session received and
+// sent during it.
+type SandboxStatsSample struct {
+	At          time.Time `json:"at"`
+	CPUPercent  float64   `json:"cpu_percent"`
+	MemoryBytes int64     `json:"memory_bytes"`
+	RxBytes     int64     `json:"rx_bytes"`
+	TxBytes     int64     `json:"tx_bytes"`
+}
+
+// SandboxDiskUsage is how full the filesystem holding /workspace was At.
+type SandboxDiskUsage struct {
+	UsedBytes  int64     `json:"used_bytes"`
+	TotalBytes int64     `json:"total_bytes"`
+	At         time.Time `json:"at"`
+}
+
+// Sandbox stats states.
+const (
+	SandboxStatsRunning = "running"
+	SandboxStatsFrozen  = "frozen"
+)
+
 // SandboxUsageEstimateBasisOverage is the estimate priced at
 // OverageMillicentsPerGBHour.
 const SandboxUsageEstimateBasisOverage = "overage_rate"
@@ -1145,7 +1186,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp":
+	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false

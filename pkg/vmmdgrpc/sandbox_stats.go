@@ -1,0 +1,221 @@
+package vmmdgrpc
+
+// Live stats of a session VM (ADR-20261214155209 §2). While RunSandbox
+// keeps the VM, a sampler records its CPU, private memory and network every
+// SandboxStatsSampleSec into a ring of SandboxStatsHistory samples, and asks
+// the guest how full /workspace is every SandboxStatsDiskSec unless the VM
+// is frozen, quiet-paused or pausing. Every read is host-side but the disk
+// one, and none of them counts as the session's activity.
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+)
+
+// sandboxStatsVMM is what the sampler reads. *fcvm.Manager implements it; a
+// VMM without it samples no session.
+type sandboxStatsVMM interface {
+	SandboxPrivateBytes(instance string) (int64, error)
+	SandboxFsUsage(ctx context.Context, instance, sandboxID string) (sandboxproto.FsUsageResult, error)
+	FrozenState(instance string) (bool, time.Time)
+	QuietPauseReport(instance string) fcvm.QuietPauseReport
+}
+
+// sandboxStatsDiskTimeout bounds one fs_usage call: a VM frozen between
+// the check and the dial must not hold the sampler.
+const sandboxStatsDiskTimeout = 2 * time.Second
+
+// sandboxStatsCounters is one reading of the cumulative counters.
+type sandboxStatsCounters struct {
+	at       time.Time
+	cpuSec   float64
+	cpuOK    bool
+	rx, tx   uint64
+	netOK    bool
+	memBytes int64
+}
+
+// sandboxStatsSample is one interval, kept small: a session holds
+// SandboxStatsHistory of them (about 30 KB).
+type sandboxStatsSample struct {
+	atUnixMilli int64
+	cpuPct      float32
+	mem, rx, tx int64
+}
+
+// sandboxStats is one session VM's samples and last disk reading.
+type sandboxStats struct {
+	vcpus, memLimitMB int
+	interval          time.Duration
+
+	mu       sync.Mutex
+	samples  []sandboxStatsSample // ring, next at head once full
+	head     int
+	last     sandboxStatsCounters
+	disk     sandboxproto.FsUsageResult
+	diskAt   time.Time
+	diskNext time.Time
+}
+
+func newSandboxStats(vcpus, memLimitMB int, interval time.Duration) *sandboxStats {
+	return &sandboxStats{vcpus: max(vcpus, 1), memLimitMB: memLimitMB, interval: interval}
+}
+
+// observe turns a reading into a sample against the previous one; the
+// first reading only sets the baseline. A counter that is missing or went
+// backwards (a recreated cgroup or veth) yields zero for the interval.
+func (st *sandboxStats) observe(c sandboxStatsCounters) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	prev := st.last
+	st.last = c
+	if prev.at.IsZero() || !c.at.After(prev.at) {
+		return
+	}
+	smp := sandboxStatsSample{atUnixMilli: c.at.UnixMilli(), mem: c.memBytes}
+	if c.cpuOK && prev.cpuOK && c.cpuSec >= prev.cpuSec {
+		wall := c.at.Sub(prev.at).Seconds()
+		smp.cpuPct = float32(min(100, 100*(c.cpuSec-prev.cpuSec)/(wall*float64(st.vcpus))))
+	}
+	if c.netOK && prev.netOK && c.rx >= prev.rx && c.tx >= prev.tx {
+		smp.rx, smp.tx = int64(c.rx-prev.rx), int64(c.tx-prev.tx)
+	}
+	if len(st.samples) < api.SandboxStatsHistory {
+		st.samples = append(st.samples, smp)
+		return
+	}
+	st.samples[st.head] = smp
+	st.head = (st.head + 1) % len(st.samples)
+}
+
+// wantDisk reports whether a disk reading is due at now and, if so, books
+// the next one.
+func (st *sandboxStats) wantDisk(now time.Time) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if now.Before(st.diskNext) {
+		return false
+	}
+	st.diskNext = now.Add(api.SandboxStatsDiskSec * time.Second)
+	return true
+}
+
+func (st *sandboxStats) setDisk(u sandboxproto.FsUsageResult, at time.Time) {
+	st.mu.Lock()
+	st.disk, st.diskAt = u, at
+	st.mu.Unlock()
+}
+
+// response renders the samples, oldest first.
+func (st *sandboxStats) response(frozen bool) *vmmdpb.SandboxStatsResponse {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := &vmmdpb.SandboxStatsResponse{Frozen: frozen, Vcpus: int32(st.vcpus), MemoryLimitMb: int64(st.memLimitMB),
+		IntervalSeconds: int32(st.interval / time.Second), Samples: make([]*vmmdpb.SandboxStatsSample, 0, len(st.samples))}
+	for _, part := range [][]sandboxStatsSample{st.samples[st.head:], st.samples[:st.head]} {
+		for _, smp := range part {
+			out.Samples = append(out.Samples, &vmmdpb.SandboxStatsSample{At: timestamppb.New(time.UnixMilli(smp.atUnixMilli)),
+				CpuPercent: float64(smp.cpuPct), MemoryBytes: smp.mem, RxBytes: smp.rx, TxBytes: smp.tx})
+		}
+	}
+	if !st.diskAt.IsZero() {
+		out.DiskUsedBytes, out.DiskTotalBytes, out.DiskAt = st.disk.UsedBytes, st.disk.TotalBytes, timestamppb.New(st.diskAt)
+	}
+	return out
+}
+
+// startSandboxStats samples the session VM until act ends. It returns nil,
+// sampling nothing, when the VMM cannot read the VM.
+func (s *Server) startSandboxStats(wake fcvm.SandboxWakeRequest, act *sandboxActivity) *sandboxStats {
+	vmm, ok := s.vmm.(sandboxStatsVMM)
+	if !ok {
+		return nil
+	}
+	interval := s.sandboxStatsEvery
+	if interval <= 0 {
+		interval = api.SandboxStatsSampleSec * time.Second
+	}
+	st := newSandboxStats(wake.VcpuCount, wake.MemSizeMiB, interval)
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		s.sampleSandboxStats(vmm, wake, act, st, time.Now())
+		for {
+			select {
+			case <-act.done:
+				return
+			case now := <-t.C:
+				s.sampleSandboxStats(vmm, wake, act, st, now)
+			}
+		}
+	}()
+	return st
+}
+
+func (s *Server) sampleSandboxStats(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity, st *sandboxStats, now time.Time) {
+	c := sandboxStatsCounters{at: now}
+	if s.cpuCache != nil {
+		if r, ok := s.cpuCache.Lookup(wake.Instance); ok && r.Valid {
+			c.cpuSec, c.cpuOK = r.CPUSeconds, true
+		}
+	}
+	if s.netCache != nil {
+		// The root-side veth's rx is what the guest sent, its tx what the
+		// guest received (pkg/fcvm/netstats).
+		if r, ok := s.netCache.Lookup(wake.Instance); ok && r.Valid {
+			c.tx, c.rx, c.netOK = r.CumulativeBytes, r.IngressCumulativeBytes, true
+		}
+	}
+	if b, err := vmm.SandboxPrivateBytes(wake.Instance); err == nil {
+		c.memBytes = b
+	}
+	st.observe(c)
+	if !st.wantDisk(now) || !sandboxGuestAwake(vmm, wake.Instance, act) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sandboxStatsDiskTimeout)
+	defer cancel()
+	if u, err := vmm.SandboxFsUsage(ctx, wake.Instance, wake.SandboxID); err == nil {
+		st.setDisk(u, now)
+	}
+}
+
+// sandboxGuestAwake reports whether the guest can answer without being
+// thawed or resumed: not frozen, not quiet-paused, not pausing.
+func sandboxGuestAwake(vmm sandboxStatsVMM, instance string, act *sandboxActivity) bool {
+	if frozen, _ := vmm.FrozenState(instance); frozen {
+		return false
+	}
+	if vmm.QuietPauseReport(instance).Paused {
+		return false
+	}
+	act.mu.Lock()
+	defer act.mu.Unlock()
+	return !act.pausing
+}
+
+// SandboxStats answers a session VM's samples (ADR-20261214155209 §2).
+func (s *Server) SandboxStats(_ context.Context, req *vmmdpb.SandboxStatsRequest) (*vmmdpb.SandboxStatsResponse, error) {
+	act := s.sandboxActivityFor(req.GetInstance())
+	if req.GetInstance() == "" || act == nil || act.sandboxID != req.GetSandboxId() {
+		return nil, status.Error(codes.NotFound, "no such sandbox session")
+	}
+	if act.stats == nil {
+		return nil, status.Error(codes.Unimplemented, "this vmmd samples no sandbox stats")
+	}
+	frozen := false
+	if vmm, ok := s.vmm.(sandboxStatsVMM); ok {
+		frozen, _ = vmm.FrozenState(req.GetInstance())
+	}
+	return act.stats.response(frozen), nil
+}

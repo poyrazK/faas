@@ -34,6 +34,17 @@ func (c *Client) SandboxUsage(ctx context.Context, id string) (SandboxUsage, err
 	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/usage", nil, &out)
 }
 
+// SandboxStats reads a running session's live CPU, memory, network and disk
+// with its session token (ADR-20261214155209 §2).
+func (c *Client) SandboxStats(ctx context.Context, id, token string) (SandboxStats, error) {
+	var out SandboxStats
+	raw, err := c.SandboxData(ctx, id, token, http.MethodGet, "/stats", nil, nil)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
 // ExposeSandboxPort gives a guest port a preview URL; a private port's
 // answer carries its preview token.
 func (c *Client) ExposeSandboxPort(ctx context.Context, id string, req ExposeSandboxPortRequest) (SandboxPort, error) {

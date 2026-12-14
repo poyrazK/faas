@@ -100,6 +100,9 @@ type sandboxActivity struct {
 	persists sandboxPersists
 	// usage measures the VM, or is nil when the VMM cannot.
 	usage fcvm.SandboxUsageMeter
+	// stats samples the VM for its live stats (ADR-20261214155209 §2), or
+	// is nil when the VMM cannot.
+	stats *sandboxStats
 	// runAction runs one browser action (ADR-20261117065818 §2), or is nil
 	// for a session that takes none; actionLock runs them and profile
 	// saves one at a time, its wait bounded by the caller's context.
@@ -431,6 +434,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
+	act.stats = s.startSandboxStats(wake, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {
