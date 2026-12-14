@@ -1358,6 +1358,26 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return err
 	}
 	mgr.WithManagedPostgresDrainNodeID(nodeID)
+	// ADR-20261213134629 §6: IPv6 egress for VMs leaving from the node, when
+	// the uplink holds a global IPv6 address and the IPv6 default route.
+	// Decided before adoption, which takes IPv6 from survivors when it is off.
+	if cfg.ComputeNode.TenantIPv6 {
+		uplink, err := fcvm.TenantIPv6Uplink()
+		if err == nil && uplink != hostPolicy.PublicIface {
+			// The host masquerades the tenant prefix and forwards br-tenants
+			// only out the public interface; IPv6 routed elsewhere is dropped.
+			err = fmt.Errorf("IPv6 default route is on %s, not the public interface %s", uplink, hostPolicy.PublicIface)
+		}
+		if err == nil {
+			err = mgr.PrepareTenantIPv6Bridge(ctx, parsedBridge.Masked().Addr().Next())
+		}
+		if err != nil {
+			log.Warn("vmmd: tenant IPv6 stays off", "event", "tenant_ipv6_unavailable", "err", err)
+		} else {
+			log.Info("vmmd: tenant VMs get IPv6 egress (FAAS_TENANT_IPV6=1)", "uplink", uplink)
+			mgr.WithTenantIPv6(true)
+		}
+	}
 	// ADR-472: preserve restart-survivor identities before a prepared pool
 	// or any Wake RPC can consume the new allocator's initially free slots.
 	if !cfg.NativeProcessRecovery {

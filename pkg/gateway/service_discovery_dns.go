@@ -216,7 +216,10 @@ type ResolvedEgressHook func(ctx context.Context, remoteAddr, name string, addrs
 
 // ResolvedEgressPreparation captures the query's runtime network owner before
 // an upstream exchange can outlive that owner. The returned hook is query-local.
-type ResolvedEgressPreparation func(ctx context.Context, remoteAddr, name string) (ResolvedEgressHook, error)
+// ipv6 reports whether the owner has IPv6 egress; the resolver strips AAAA
+// records from answers to an owner without it, or whose capture failed
+// (ADR-20261213134629 §5), so the guest never tries an unreachable address.
+type ResolvedEgressPreparation func(ctx context.Context, remoteAddr, name string) (hook ResolvedEgressHook, ipv6 bool, err error)
 
 func (h *ServiceDiscoveryDNSHandler) WithResolvedEgressPreparation(prepare ResolvedEgressPreparation) *ServiceDiscoveryDNSHandler {
 	h.prepareResolved = prepare
@@ -438,9 +441,12 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 	remote := remoteAddress(w)
 	name := strings.TrimSuffix(strings.ToLower(req.Question[0].Name), ".")
 	hook := h.onResolved
+	stripAAAA := false
 	if h.prepareResolved != nil {
 		var err error
-		hook, err = h.prepareResolved(ctx, remote, name)
+		var ipv6 bool
+		hook, ipv6, err = h.prepareResolved(ctx, remote, name)
+		stripAAAA = err != nil || !ipv6
 		if err != nil {
 			hook = nil
 			if h.egressWarns.admit("capture", remote, time.Now()) {
@@ -456,6 +462,9 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 		if h.refuseBlockedAnswer(ctx, w, req, resp) {
 			return
 		}
+		if stripAAAA {
+			stripAAAARecords(resp)
+		}
 		if resp.Rcode == dns.RcodeSuccess && hook != nil {
 			if addrs, ttl := answerAddresses(resp); len(addrs) > 0 {
 				if hookErr := hook(ctx, remote, name, addrs, ttl); hookErr != nil && h.egressWarns.admit("grant", remote, time.Now()) {
@@ -469,6 +478,23 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 	msg := new(dns.Msg)
 	msg.SetRcode(req, dns.RcodeServerFailure)
 	_ = w.WriteMsg(msg)
+}
+
+// stripAAAARecords drops the AAAA records from an answer for a guest without
+// IPv6 egress. An AAAA question then gets an empty NOERROR answer, so the
+// guest's resolver falls back to A instead of timing out on IPv6.
+func stripAAAARecords(resp *dns.Msg) {
+	keep := func(rrs []dns.RR) []dns.RR {
+		out := rrs[:0]
+		for _, rr := range rrs {
+			if _, ok := rr.(*dns.AAAA); !ok {
+				out = append(out, rr)
+			}
+		}
+		return out
+	}
+	resp.Answer = keep(resp.Answer)
+	resp.Extra = keep(resp.Extra)
 }
 
 func serviceDiscoveryName(name string) string {

@@ -129,7 +129,7 @@ func TestSandboxes(t *testing.T) {
 // create opens the journey's session, or skips where sessions are not
 // offered. The session is closed when the test ends, whatever happened.
 func (j *sandboxJourney) create(t *testing.T) {
-	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write")
+	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write", "sandboxes:write")
 	j.id = j.createSessionOwned(t, j.cleanupOwner(t), map[string]any{})
 }
 

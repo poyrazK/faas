@@ -1112,6 +1112,7 @@ from .consumer_signup_settings_response import ConsumerSignupSettingsResponse
 from .consumer_signup_settings_response_provider import ConsumerSignupSettingsResponseProvider
 from .consumer_upgrade_response import ConsumerUpgradeResponse
 from .consumer_upgrade_result import ConsumerUpgradeResult
+from .container_options import ContainerOptions
 from .control_application_standard_operation_request import ControlApplicationStandardOperationRequest
 from .control_data_pipeline_request import ControlDataPipelineRequest
 from .control_data_pipeline_request_action import ControlDataPipelineRequestAction
@@ -8342,6 +8343,7 @@ from .synthetic_check_response_method import SyntheticCheckResponseMethod
 from .synthetic_check_results import SyntheticCheckResults
 from .synthetic_check_run import SyntheticCheckRun
 from .synthetic_check_run_error_class import SyntheticCheckRunErrorClass
+from .sysctl import Sysctl
 from .task_release_review import TaskReleaseReview
 from .task_release_review_status import TaskReleaseReviewStatus
 from .task_release_review_tool_scopes import TaskReleaseReviewToolScopes
@@ -8425,6 +8427,7 @@ from .test_notification_channel_response import TestNotificationChannelResponse
 from .throttle_preview_row import ThrottlePreviewRow
 from .throttle_suggestion_row import ThrottleSuggestionRow
 from .throttle_suggestions_response import ThrottleSuggestionsResponse
+from .tmpfs_mount import TmpfsMount
 from .tool_grant_access import ToolGrantAccess
 from .tool_grant_credential import ToolGrantCredential
 from .tool_grant_credential_scope import ToolGrantCredentialScope
@@ -10056,6 +10059,7 @@ __all__ = (
     "ConsumerSignupSettingsResponseProvider",
     "ConsumerUpgradeResponse",
     "ConsumerUpgradeResult",
+    "ContainerOptions",
     "ControlApplicationStandardOperationRequest",
     "ControlDataPipelineRequest",
     "ControlDataPipelineRequestAction",
@@ -16894,6 +16898,7 @@ __all__ = (
     "SyntheticCheckResults",
     "SyntheticCheckRun",
     "SyntheticCheckRunErrorClass",
+    "Sysctl",
     "TaskReleaseReview",
     "TaskReleaseReviewStatus",
     "TaskReleaseReviewToolScopes",
@@ -16977,6 +16982,7 @@ __all__ = (
     "ThrottlePreviewRow",
     "ThrottleSuggestionRow",
     "ThrottleSuggestionsResponse",
+    "TmpfsMount",
     "ToolGrantAccess",
     "ToolGrantCredential",
     "ToolGrantCredentialScope",

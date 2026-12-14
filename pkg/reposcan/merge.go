@@ -95,10 +95,12 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		labels              map[string]string
 		imageProcess        *api.ComposeProcess
 		secretFiles         []api.SecretFile
+		secretFileSources   map[string]string
 		configFiles         []api.ConfigFile
 		hostname            string
 		extraHosts          []api.HostEntry
 		ulimits             []api.Ulimit
+		containerOptions    *api.ContainerOptions
 		resources           *api.ComposeResources
 		class               Class
 		command             []string
@@ -200,6 +202,7 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		}
 		if b.secretFiles == nil && s.secretFiles != nil {
 			b.secretFiles = api.CloneSecretFiles(s.secretFiles)
+			b.secretFileSources = maps.Clone(s.secretFileSources)
 		}
 		if b.configFiles == nil && s.configFiles != nil {
 			b.configFiles = api.CloneConfigFiles(s.configFiles)
@@ -212,6 +215,9 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 		}
 		if b.ulimits == nil && s.ulimits != nil {
 			b.ulimits = api.CloneUlimits(s.ulimits)
+		}
+		if b.containerOptions == nil && s.containerOptions != nil {
+			b.containerOptions = s.containerOptions.Clone()
 		}
 		if b.resources == nil && s.resources != nil {
 			b.resources = s.resources.Clone()
@@ -371,10 +377,12 @@ func mergeByKey(seeds []workloadSeed) []Workload {
 			Labels:              maps.Clone(b.labels),
 			ImageProcess:        b.imageProcess.Clone(),
 			SecretFiles:         api.CloneSecretFiles(b.secretFiles),
+			SecretFileSources:   maps.Clone(b.secretFileSources),
 			ConfigFiles:         api.CloneConfigFiles(b.configFiles),
 			Hostname:            b.hostname,
 			ExtraHosts:          api.CloneHostEntries(b.extraHosts),
 			Ulimits:             api.CloneUlimits(b.ulimits),
+			ContainerOptions:    b.containerOptions.Clone(),
 			Resources:           b.resources.Clone(),
 			DependsOn:           b.dependsOn,
 			DependsOnConditions: maps.Clone(b.dependsOnConditions),

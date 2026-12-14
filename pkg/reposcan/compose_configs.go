@@ -52,9 +52,10 @@ func resolveComposeConfigDefinitions(defs map[string]any, env map[string]string,
 // target, mode, uid, gid}. Each source must be a top-level config declared
 // with file: (a path in the uploaded source) or content: (inline text); imaged
 // writes it into the service's app layer at target, /<source> by default as
-// in Compose (ADR-20261206120000). environment: and external: configs are not
-// in the source, so they are left out with a warning, as is a file the source
-// does not hold and a target the platform manages.
+// in Compose (ADR-20261206120000). environment: and external: configs name a
+// variable or app secret guest-init writes at the target when the app starts
+// (ADR-20261213183620). A file the source does not hold and a target the
+// platform manages are left out with a warning.
 func composeConfigFiles(fsys fs.FS, raw any, definitions map[string]any) ([]api.ConfigFile, []string, error) {
 	if raw == nil {
 		return nil, nil, nil
@@ -108,6 +109,14 @@ func composeConfigFiles(fsys fs.FS, raw any, definitions map[string]any) ([]api.
 			return nil, nil, fmt.Errorf("config %q: %s", source, problem)
 		}
 		fields, _ := definition.(map[string]any)
+		if name := composeConfigVariable(source, fields); name != "" {
+			if api.ValidateSecretKey(name) != nil {
+				warnings = append(warnings, fmt.Sprintf("config %q ignored: %q is not a variable name; use letters, digits and '_', starting with a letter", source, name))
+				continue
+			}
+			out = append(out, api.ConfigFile{Target: target, Mode: mode, Environment: name})
+			continue
+		}
 		content, warning, err := composeConfigContent(fsys, source, fields)
 		if err != nil {
 			return nil, nil, err
@@ -135,6 +144,22 @@ func composeConfigOwnerWarning(source string, mode uint32) string {
 	return fmt.Sprintf("config %q: uid and gid ignored; the file is owned by root and readable by the service", source)
 }
 
+// composeConfigVariable names the variable or app secret a config declared
+// with environment: or external: reads (ADR-20261213183620): the
+// environment name, or an external config's name: or source name.
+func composeConfigVariable(source string, fields map[string]any) string {
+	if name, _ := fields["environment"].(string); strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	if composeExternal(fields) {
+		if name, _ := fields["name"].(string); strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+		return source
+	}
+	return ""
+}
+
 // composeConfigContent returns a top-level config's bytes, or a warning when
 // the scan cannot read them from the source.
 func composeConfigContent(fsys fs.FS, source string, fields map[string]any) ([]byte, string, error) {
@@ -143,8 +168,7 @@ func composeConfigContent(fsys fs.FS, source string, fields map[string]any) ([]b
 	}
 	file, _ := fields["file"].(string)
 	if file = strings.TrimSpace(file); file == "" {
-		return nil, fmt.Sprintf("config %q ignored: only configs declared with file: or content: are written; "+
-			"environment and external configs are not in the source", source), nil
+		return nil, fmt.Sprintf("config %q ignored: only configs declared with file:, content:, environment: or external: are written", source), nil
 	}
 	clean := normalizeComposeRelativePath(file)
 	if clean == "" || clean == "." || !fs.ValidPath(clean) || strings.HasPrefix(clean, "../") {

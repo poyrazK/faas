@@ -64,13 +64,23 @@ secrets:
     environment: API_KEY
 ```
 
-Each entry names a top-level secret declared with `environment: NAME`. The
-file holds the secret the app receives as `NAME`, which is also in its
-environment.
+Each entry names a top-level secret. Where the value comes from depends on how
+the secret is declared:
 
-- `target` is a file name in `/run/secrets`. A target elsewhere, and `file:`
-  or external sources, are left out with a warning. An undeclared name fails
-  the scan.
+| Declaration | The file holds |
+|---|---|
+| `environment: NAME` | The app secret `NAME` (`gregale env set NAME`) |
+| `file: ./path` | The local file's content. `gregale deploy` reads it from your checkout and stores it as the app secret `COMPOSE_SECRET_<NAME>`, with the name upper-cased and other characters turned into `_`. The file itself is never uploaded with the source. |
+| `external: true` | The app secret named by `name:`, or by the secret's own name |
+
+The value is also in the app's environment under that name.
+
+- `target` is a file name in `/run/secrets`. A target elsewhere is left out
+  with a warning. An undeclared name fails the scan.
+- A `file:` secret must be a file inside the project: a path outside it, or a
+  symlink that leads outside it, is not read. A file that is missing when you
+  deploy is skipped with a note. A file that is not text, or larger than your
+  plan's secret size, stops the deploy.
 - `mode` defaults to `0444`. The file belongs to the user the service runs
   as; `uid` and `gid` are ignored.
 - The files are in memory and written before the service starts. A secret
@@ -100,6 +110,11 @@ configs:
 
 - Declare each config with `file:` (a path in the uploaded source, relative
   to the Compose file) or `content:`. Both take `${VAR}` values.
+- A config declared with `environment: NAME`, or `external: true` (read as
+  `name:` or the config's own name), holds the value of the app's variable or
+  secret `NAME`. The guest writes it before the service and its release
+  command or jobs start, so it is not part of the image. A variable with no
+  value writes nothing, and a file the image has there stays.
 - `target` is an absolute path, `/<source>` by default, and replaces any file
   the image has there. Targets under `/proc`, `/sys`, `/dev`, `/tmp`,
   `/run/secrets`, `/run/faas` or `/etc/faas` are left out with a warning.

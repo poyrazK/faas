@@ -29,10 +29,10 @@ func TestServiceDiscoveryDNSWarnsOnceWhenTheGrantIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.WithResolvedEgressPreparation(func(context.Context, string, string) (ResolvedEgressHook, error) {
+	h.WithResolvedEgressPreparation(func(context.Context, string, string) (ResolvedEgressHook, bool, error) {
 		return func(context.Context, string, string, []netip.Addr, time.Duration) error {
 			return errors.New("vmmd refused the DNS grant")
-		}, nil
+		}, false, nil
 	})
 	resolver := startServiceDNSFixture(t, h)
 	for range 3 {

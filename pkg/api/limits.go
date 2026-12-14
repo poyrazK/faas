@@ -22147,6 +22147,16 @@ const BuildOnlyRetireBatch = 50
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
 
+// Compose container options a service's guest applies
+// (ADR-20261213183620): at most ComposeTmpfsMountsMax tmpfs mounts and
+// ComposeSysctlsMax sysctls, each value at most ComposeSysctlValueMaxLen
+// bytes.
+const (
+	ComposeTmpfsMountsMax    = 8
+	ComposeSysctlsMax        = 32
+	ComposeSysctlValueMaxLen = 256
+)
+
 // ConfigFilesMax caps the Compose configs one service bakes into its app
 // layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
 // ConfigFilesTotalMaxBytes all of a service's files together, and

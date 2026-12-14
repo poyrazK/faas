@@ -5274,6 +5274,10 @@ message ResolveServiceCallerResponse {
   // Opaque lifetime of this manager's current network owner, including
   // occupied builder/job slots that have no service-caller app identity.
   string network_generation = 8;
+  // The caller's VM has IPv6 egress (ADR-20261213134629 §5). The bridge
+  // resolver drops AAAA answers for a caller without it; an older vmmd
+  // never sets it, so its guests keep IPv4-only answers.
+  bool ipv6 = 9;
 }
 
 message DataRepairRehearsalIdentityRequest {}

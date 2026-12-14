@@ -330,7 +330,8 @@ RULES = [
     (r"retry", "Gateway request retry"),
     (r"circuit", "Circuit breaking"),
     (r"static-egress|reserved-ip|egress-ip", "Static egress IP"),
-    (r"egress-allowlist|egress-extra|egress", "Egress allowlist"),
+    # ADR-20261213134629: tenant IPv6 egress (vmmd FAAS_TENANT_IPV6).
+    (r"egress-allowlist|egress-extra|egress|tenant-ipv6", "Egress allowlist"),
     (r"data-placement|data-upstream", "Data upstream discovery"),
     (r"tcp|host-port", "TCP listeners"),
     (r"udp", "UDP listeners"),
