@@ -51,6 +51,9 @@ type StorageBilling struct {
 	Accounts StorageBillingAccounts
 	Log      *slog.Logger
 	Now      func() time.Time
+	// Sink delivers the charges to the billing provider under its policy;
+	// nil, or a sink whose policy is off, only records the months.
+	Sink billing.SandboxStorageLineItemSink
 
 	mu      sync.Mutex
 	scanned time.Time          // the newest ready month already searched for unclosed months
@@ -233,6 +236,9 @@ func (b *StorageBilling) CloseDue(ctx context.Context, now time.Time) error {
 		}
 		delete(b.pending, m)
 		b.Log.Info("sandbox storage billing period closed", "period", m.Format("2006-01"), "accounts", n)
+	}
+	if err := b.deliver(ctx, now); err != nil {
+		errs = append(errs, fmt.Errorf("deliver: %w", err))
 	}
 	return errors.Join(errs...)
 }

@@ -48,6 +48,25 @@ func TestSandboxStorageBillingPeriod(t *testing.T) {
 	if months, err := s.SandboxStorageUnclosedMonths(ctx, dec.AddDate(0, 1, 0)); err != nil || len(months) != 1 || !months[0].Equal(dec) {
 		t.Fatalf("unclosed months after closing November = %v (%v), want [December]", months, err)
 	}
+	// The closed month is owed its month-close step until the ledger closes
+	// it under that provider and mode.
+	if owed, err := s.SandboxStorageUndeliveredPeriods(ctx, "polar", "live", nov); err != nil || len(owed) != 1 || owed[0].StorageMillicents != 7 {
+		t.Fatalf("undelivered = %+v (%v), want November", owed, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO sandbox_storage_billing_progress (provider, account_id, period_start, mode,
+		delivered_millicents, pending_millicents, pending_fixed, closed_at, version) VALUES ('polar', $1, $2, 'live', 7, 0, false, now(), 1)`,
+		account, nov); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		mode string
+		from time.Time
+		want int
+	}{{"live", nov, 0}, {"shadow", nov, 1}, {"shadow", dec, 0}} {
+		if owed, err := s.SandboxStorageUndeliveredPeriods(ctx, "polar", c.mode, c.from); err != nil || len(owed) != c.want {
+			t.Fatalf("undelivered %s from %s = %+v (%v), want %d", c.mode, c.from.Format("2006-01"), owed, err, c.want)
+		}
+	}
 	// A closed month is immutable: a second close keeps the first record.
 	p.StorageMillicents = 99
 	if again, err := s.RecordSandboxStorageBillingPeriod(ctx, p); err != nil || again.StorageMillicents != 7 {

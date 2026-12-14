@@ -3252,6 +3252,19 @@ WHERE h.hour < sqlc.arg(before_hour)::timestamptz
       AND p.period_start = date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
 ORDER BY month;
 
+-- name: SandboxStorageUndeliveredPeriods :many
+-- ADR-20261122132055 §8 amendment 2: closed months from from_period on whose
+-- month-close step has not been delivered under this provider and mode.
+SELECT p.account_id::text AS account_id, p.period_start, p.stored_byte_hours, p.included_byte_hours,
+    p.millicents_per_gib_month, p.storage_millicents, p.finalized_at
+FROM sandbox_storage_billing_periods p
+WHERE p.period_start >= sqlc.arg(from_period)::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_progress g
+    WHERE g.provider = sqlc.arg(provider)::text AND g.mode = sqlc.arg(mode)::text
+      AND g.account_id = p.account_id AND g.period_start = p.period_start AND g.closed_at IS NOT NULL)
+ORDER BY p.period_start, p.account_id;
+
 -- name: GetSandboxStorageBillingPeriod :one
 SELECT stored_byte_hours, included_byte_hours, millicents_per_gib_month, storage_millicents, finalized_at
 FROM sandbox_storage_billing_periods
