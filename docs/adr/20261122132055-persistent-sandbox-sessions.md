@@ -97,7 +97,7 @@ Proposed values; the owner confirms them with the prices (§8).
 | `SandboxVolumeBackupSec` | 600 |
 | `SandboxPersistentRAMMBMax` | — / 2,048 / 8,192 / 16,384 (32,768 by contract) |
 | `SandboxPersistentVCPUMax` | — / 2 / 4 / 8 (16 by contract) |
-| `SandboxPausedBytesFreePerAccount` (§8) | — / 5 GB / 25 GB / 100 GB |
+| `SandboxPausedBytesFreePerAccount` (§8, amendment 2) | — / 10 GiB / 50 GiB / 250 GiB |
 
 ### 7. Moves, drains and restarts
 
@@ -109,7 +109,7 @@ Proposed values; the owner confirms them with the prices (§8).
 ### 8. Billing
 
 - **Running:** as for every session (ADR-20261027090013 §5, step 11). Average private memory by the conversion `k`, with quiet-paused and frozen seconds unbilled (D15).
-- **Paused and stored (owner's choice): per GB-month.** A session's stored bytes are its compressed memory capture (remote copy) plus its volume backup, deduplicated across a fork tree's shared base. Each account gets `SandboxPausedBytesFreePerAccount` free. Bytes above it are billed per GB-month, metered hourly by meterd (`sandbox_storage` meter kind) and shown on statements.
+- **Paused and stored (owner's choice): per GB-month.** A session's stored bytes are its compressed memory capture (remote copy) plus its volume backup, deduplicated across a fork tree's shared base. Each account gets `SandboxPausedBytesFreePerAccount` free. Bytes above it are billed per GB-month, metered hourly by meterd (`sandbox_storage` meter kind) and shown on statements. (Price, allowance and the billing path are settled by amendment 2 to §8: apid bills it, not meterd.)
 - **Volumes** are counted at their allocated size while running and at their backed-up size while paused.
 - **Fork:** each fork is a session and bills as one; the shared capture is stored once.
 - **The prices** (GB-month, and `k`) go into the financial model and pkg/api's price table. They are an open question tied to the `k` decision.
@@ -398,9 +398,26 @@ Decisions, built dark like step 9:
 
 Running sessions are still not metered here: their compute is.
 
+### Amendment 2 to §8: the storage price, the allowance and who bills it (2026-12-13)
+
+Owner's decisions, 2026-12-13. They answer open question 1 for stored bytes; `k` and the 256 MB floor stay open.
+
+- **Priced over an allowance, not limited only.** Paused sessions could hold about 580 GB on a Pro account and about 10.8 TB on a Scale account with nothing charging for it. Sandbox storage is therefore an exception to "sell compute only", as managed Postgres storage is.
+- **The price** is the object-storage rate, `SandboxStorageMillicentsPerGiBMonth` = `ObjectStorageMillicentsPerGiBMonth` ($0.03 per GiB-month, ADR-1430). Captures and volume backups are object copies, so the product has one storage rate.
+- **The allowance:** `SandboxPausedBytesFreePerAccount` is 10 / 50 / 250 GiB on Hobby / Pro / Scale (was 5 / 25 / 100 GB). It is separate from the plan's object-storage allowance, and Free has no persistent sessions.
+- **What counts:** each hour's `sandbox_storage_hours` row, i.e. capture + volume + browser profile + browser recording bytes, deduplicated as step 9 and amendment 1 describe. Checkpoints and named volumes add to it (ADR-20261209094558). **Fork captures stay unmetered.** They live about a minute, `SandboxForkMax` bounds them, and a peak would bill a whole hour.
+- **The charge** is the object-storage formula. Over a calendar month the hourly bytes sum to byte-hours. The allowance becomes byte-hours: the free bytes × 730, weighted by the share of the month each plan was held. The charge is `ceil(max(byte-hours − allowance, 0) × rate / (2^30 × 730))` millicents.
+- **apid bills it, not meterd.** It reuses the object-storage billing path. A loop in apid:
+  - keeps an immutable month record and delivers in-month progress steps;
+  - publishes cumulative charges to the billing provider under an `off` / `shadow` / `live` policy (default `off`);
+  - counts the charge in the spend cap and in month-to-date spend.
+
+  agentd stays the only writer of `sandbox_storage_hours`; apid only reads it. The "meterd, `sandbox_storage` meter kind" wording above is superseded.
+- **Shipping:** dark in three PRs: (1) this amendment and the limits; (2) the month records and the loop, policy `off`; (3) the provider meter, the spend cap and the `docs/plans.md` section. Customers see the price only once (3) is live. The financial model gets the same line.
+
 ## Open questions
 
-1. **Prices:** GB-month for stored bytes and the free allowance, alongside `k` and the 256 MB floor.
+1. **Prices:** `k` and the 256 MB floor. (Stored bytes: answered by amendment 2 to §8, $0.03 per GiB-month over 10 / 50 / 250 GiB.)
 2. **Fork tree storage:** dedup of shared capture pages across forks beyond the shared base image. Measure first.
 3. ~~**Diff snapshot chain length** before a background merge.~~ Answered by the diff capture amendment: captures merge at capture time, so there is no chain. The cost of dirty tracking measured within noise on Firecracker 1.17.
 4. **Cross-CPU restores:** a capture is pinned to `cpu_template`/`cpu_model` (ADR-20261024225612). On a pool with mixed CPUs, does resume prefer a matching node or fall back to cold? Proposed: prefer, then cold.
