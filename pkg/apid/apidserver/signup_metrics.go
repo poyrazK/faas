@@ -8,6 +8,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/onebox-faas/faas/pkg/apid/claim"
+	"github.com/onebox-faas/faas/pkg/apid/organic"
 )
 
 // Sign-up methods and sources (ADR-20261028205920). The source says where a
@@ -32,6 +33,7 @@ const (
 type signupMetrics struct {
 	registry prometheus.Registerer
 	signups  *prometheus.CounterVec
+	organic  *prometheus.CounterVec
 	// capped counts sign-ups refused by the daily caps, by scope: one
 	// address or network, or the whole platform (ADR 20261110120000).
 	capped *prometheus.CounterVec
@@ -63,6 +65,11 @@ func newSignupMetrics(reg prometheus.Registerer, prefix string) *signupMetrics {
 		}
 		m.signups = already.ExistingCollector.(*prometheus.CounterVec)
 	}
+	m.organic = registerCounterVec(reg, prometheus.CounterOpts{
+		Name: prefix + "_organic_conversions_total",
+		Help: "Browser-reported organic conversions by stage, search engine group and landing page.",
+	}, []string{"stage", "engine", "landing"})
+	organic.InitCounters(m.organic)
 	m.capped = registerCounterVec(reg, prometheus.CounterOpts{
 		Name: prefix + "_signups_capped_total",
 		Help: "Sign-ups refused by the daily caps, by scope: network (one address or network) or fleet (the platform's daily total).",
