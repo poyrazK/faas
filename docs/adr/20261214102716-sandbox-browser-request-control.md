@@ -188,7 +188,10 @@ hangs a page.
   Python e2b shim `request_rules=` and `block_resource_types=`,
   `browser_request_rules()` and `set_browser_request_rules()`.
 - `gregale_browser` agent tool: `request_rules` and
-  `block_resource_types` on `open`, and a `set_request_rules` operation.
+  `block_resource_types` on `open`. A live change from the agent tool
+  (a `set_request_rules` operation) is left for later: the tool's
+  actions run on the agent's own action path, and an agent that needs
+  different rules opens a new session or uses the API.
 - Hosted MCP: the create fields, and
   `gregale_sandbox_browser_request_rules` (get, or set when `rules` is
   given), as Playwright MCP's `browser_route` family.
