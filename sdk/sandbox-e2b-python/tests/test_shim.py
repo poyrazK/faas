@@ -527,6 +527,22 @@ class ShimTest(unittest.TestCase):
         with self.assertRaisesRegex(SandboxException, "over 1 MiB"):
             sbx.browser_screenshot(full_page=True)
 
+    def test_browser_act(self) -> None:
+        # adr: 20261211201414 §7
+        sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            2: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            3: {"exit_code": 1, "output": "the element of selector \"#terms\" is not a checkbox, radio button or switch"},
+        }
+        res = sbx.browser_act("click", selector="#row", button="right", click_count=2, screenshot=None)
+        self.assertEqual(res["result"], {"url": "https://a.test/"})
+        sbx.browser_act("drag", ref=3, to_selector="#done")
+        self.assertEqual(self.fake.actions[0], {"kind": "click", "selector": "#row", "button": "right", "click_count": 2})
+        self.assertEqual(self.fake.actions[1], {"kind": "drag", "ref": 3, "to_selector": "#done"})
+        with self.assertRaisesRegex(SandboxException, "not a checkbox"):
+            sbx.browser_act("check", selector="#terms", checked=True)
+
     def test_browser_extract(self) -> None:
         # adr: 20261210083758 §4
         sbx = Sandbox.create("base", network="web", browser=True, **self.opts)

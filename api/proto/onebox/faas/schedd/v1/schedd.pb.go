@@ -4776,8 +4776,19 @@ type SandboxRunAction struct {
 	// it matches (ADR-20261210083758 §2); empty reads the whole page. The
 	// integration, model and schema never reach the VM.
 	ExtractSelector string `protobuf:"bytes,27,opt,name=extract_selector,json=extractSelector,proto3" json:"extract_selector,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// ADR-20261211201414: selector names the element instead of ref (§1), or
+	// what a selector wait waits for (§5); button and click_count are a
+	// click's (§2); to_ref or to_selector is a drag's target (§3); checked is
+	// the state a check sets (§4). vmmd validates them with
+	// api.ValidateSandboxBrowserForm and passes selectors to the guest base64.
+	Selector      string `protobuf:"bytes,28,opt,name=selector,proto3" json:"selector,omitempty"`
+	Button        string `protobuf:"bytes,29,opt,name=button,proto3" json:"button,omitempty"`
+	ClickCount    int32  `protobuf:"varint,30,opt,name=click_count,json=clickCount,proto3" json:"click_count,omitempty"`
+	ToRef         int32  `protobuf:"varint,31,opt,name=to_ref,json=toRef,proto3" json:"to_ref,omitempty"`
+	ToSelector    string `protobuf:"bytes,32,opt,name=to_selector,json=toSelector,proto3" json:"to_selector,omitempty"`
+	Checked       *bool  `protobuf:"varint,33,opt,name=checked,proto3,oneof" json:"checked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxRunAction) Reset() {
@@ -4997,6 +5008,48 @@ func (x *SandboxRunAction) GetExtractSelector() string {
 		return x.ExtractSelector
 	}
 	return ""
+}
+
+func (x *SandboxRunAction) GetSelector() string {
+	if x != nil {
+		return x.Selector
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetButton() string {
+	if x != nil {
+		return x.Button
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetClickCount() int32 {
+	if x != nil {
+		return x.ClickCount
+	}
+	return 0
+}
+
+func (x *SandboxRunAction) GetToRef() int32 {
+	if x != nil {
+		return x.ToRef
+	}
+	return 0
+}
+
+func (x *SandboxRunAction) GetToSelector() string {
+	if x != nil {
+		return x.ToSelector
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetChecked() bool {
+	if x != nil && x.Checked != nil {
+		return *x.Checked
+	}
+	return false
 }
 
 // SandboxRunStorageState is a storage state action's workspace file and, for
@@ -13291,7 +13344,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tmax_chars\x18\x03 \x01(\x05R\bmaxChars\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\x03R\ttimeoutMs\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xc5\a\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xfd\b\n" +
 	"\x10SandboxRunAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -13323,7 +13376,17 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x04exec\x18\x18 \x01(\v2+.onebox.faas.schedd.v1.SandboxRunExecActionR\x04exec\x12\x1b\n" +
 	"\tfull_page\x18\x19 \x01(\bR\bfullPage\x12\x10\n" +
 	"\x03pdf\x18\x1a \x01(\fR\x03pdf\x12)\n" +
-	"\x10extract_selector\x18\x1b \x01(\tR\x0fextractSelector\"D\n" +
+	"\x10extract_selector\x18\x1b \x01(\tR\x0fextractSelector\x12\x1a\n" +
+	"\bselector\x18\x1c \x01(\tR\bselector\x12\x16\n" +
+	"\x06button\x18\x1d \x01(\tR\x06button\x12\x1f\n" +
+	"\vclick_count\x18\x1e \x01(\x05R\n" +
+	"clickCount\x12\x15\n" +
+	"\x06to_ref\x18\x1f \x01(\x05R\x05toRef\x12\x1f\n" +
+	"\vto_selector\x18  \x01(\tR\n" +
+	"toSelector\x12\x1d\n" +
+	"\achecked\x18! \x01(\bH\x00R\achecked\x88\x01\x01B\n" +
+	"\n" +
+	"\b_checked\"D\n" +
 	"\x16SandboxRunStorageState\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06remove\x18\x02 \x01(\bR\x06remove\"D\n" +
@@ -14559,6 +14622,7 @@ func file_onebox_faas_schedd_v1_schedd_proto_init() {
 		(*SandboxRunRequest_VolumeVersion)(nil),
 		(*SandboxRunRequest_Network)(nil),
 	}
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[46].OneofWrappers = []any{}
 	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[57].OneofWrappers = []any{
 		(*SandboxRunEvent_Placed)(nil),
 		(*SandboxRunEvent_Booted)(nil),
