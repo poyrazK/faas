@@ -20291,6 +20291,21 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_storage_billing_periods",
+    "columns": [
+      "account_id",
+      "finalized_at",
+      "id",
+      "included_byte_hours",
+      "millicents_per_gib_month",
+      "period_end",
+      "period_start",
+      "storage_millicents",
+      "stored_byte_hours"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_policies",
     "columns": [
       "account_id",

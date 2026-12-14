@@ -73522,6 +73522,29 @@ COMMENT ON COLUMN public.sandbox_sessions.network_live_lease IS 'ADR-20261210094
 
 
 --
+-- Name: sandbox_storage_billing_periods; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_storage_billing_periods (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    period_end timestamp with time zone NOT NULL,
+    stored_byte_hours bigint NOT NULL,
+    included_byte_hours bigint NOT NULL,
+    millicents_per_gib_month bigint NOT NULL,
+    storage_millicents bigint NOT NULL,
+    finalized_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_storage_billing_periods_check CHECK ((period_end = (period_start + '1 mon'::interval))),
+    CONSTRAINT sandbox_storage_billing_periods_included_byte_hours_check CHECK ((included_byte_hours >= 0)),
+    CONSTRAINT sandbox_storage_billing_periods_millicents_per_gib_month_check CHECK ((millicents_per_gib_month >= 0)),
+    CONSTRAINT sandbox_storage_billing_periods_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT sandbox_storage_billing_periods_storage_millicents_check CHECK ((storage_millicents >= 0)),
+    CONSTRAINT sandbox_storage_billing_periods_stored_byte_hours_check CHECK ((stored_byte_hours >= 0))
+);
+
+
+--
 -- Name: sandbox_storage_hours; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -93019,6 +93042,22 @@ ALTER TABLE public.sandbox_sessions
 
 ALTER TABLE public.sandbox_sessions
     ADD CONSTRAINT sandbox_sessions_task_url_check CHECK (((task_url IS NULL) OR ((char_length(task_url) >= 1) AND (char_length(task_url) <= 2048)))) NOT VALID;
+
+
+--
+-- Name: sandbox_storage_billing_periods sandbox_storage_billing_periods_account_id_period_start_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_billing_periods
+    ADD CONSTRAINT sandbox_storage_billing_periods_account_id_period_start_key UNIQUE (account_id, period_start);
+
+
+--
+-- Name: sandbox_storage_billing_periods sandbox_storage_billing_periods_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_billing_periods
+    ADD CONSTRAINT sandbox_storage_billing_periods_pkey PRIMARY KEY (id);
 
 
 --
@@ -136854,6 +136893,14 @@ ALTER TABLE ONLY public.sandbox_sessions
 
 ALTER TABLE ONLY public.sandbox_sessions
     ADD CONSTRAINT sandbox_sessions_tenant_fkey FOREIGN KEY (account_id, tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_storage_billing_periods sandbox_storage_billing_periods_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_billing_periods
+    ADD CONSTRAINT sandbox_storage_billing_periods_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

@@ -1948,6 +1948,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
 	}
+	if b := srv.sandboxStorageBilling; b != nil {
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
+	}
 	srv.configureDataAPIUsage(deps.pool)
 	srv.configureDataAPIMCP(deps.pool)
 	if err := srv.configureDataPipelines(*cfg, deps.pool); err != nil {
