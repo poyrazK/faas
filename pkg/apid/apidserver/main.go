@@ -937,6 +937,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxScenarios(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxSuites(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresBindingReconciler(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresDatabaseTaskLoginSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresMigrationRehearsals(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPreviewDatabaseSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCleanupReconciler(ctx) })

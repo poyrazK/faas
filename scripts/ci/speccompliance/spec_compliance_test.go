@@ -2018,6 +2018,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "api_sandbox_scenario.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_suite.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_webhook_partner.go"),
+		filepath.Join(root, "pkg", "api", "app_resources.go"),
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.

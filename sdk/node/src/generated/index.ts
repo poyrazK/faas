@@ -260,6 +260,7 @@ export type { AppHealthRequestPolicy } from './models/AppHealthRequestPolicy.js'
 export type { AppHealthRequests } from './models/AppHealthRequests.js';
 export type { AppHealthResponse } from './models/AppHealthResponse.js';
 export type { AppHealthTriage } from './models/AppHealthTriage.js';
+export type { AppInstanceResources } from './models/AppInstanceResources.js';
 export type { ApplicationStandardAdoption } from './models/ApplicationStandardAdoption.js';
 export type { ApplicationStandardAssignment } from './models/ApplicationStandardAssignment.js';
 export type { ApplicationStandardAssignmentList } from './models/ApplicationStandardAssignmentList.js';

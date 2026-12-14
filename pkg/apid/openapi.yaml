@@ -11389,8 +11389,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -40552,6 +40555,11 @@ paths:
           required: false
           schema: { type: boolean, default: false }
           description: "When true, include the newest 100 retained lifecycle rows; PARKED rows expire after 30 days by default."
+        - name: resources
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+          description: Include recent workload resource samples on active instances when available.
       responses:
         '200':
           description: Current instances, or the bounded retained history when `history=true`.
@@ -87951,8 +87959,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -140398,6 +140409,7 @@ components:
         state: { type: string }
         host_ip: { type: [string, "null"] }
         ram_mb: { type: integer, example: 256 }
+        resources: { $ref: '#/components/schemas/AppInstanceResources' }
         resident:
           type: boolean
           description: "True when this instance currently holds host memory. Historical parked, stopped, and failed rows report false."
@@ -140435,6 +140447,16 @@ components:
           enum: [startup_fail, readiness_fail, liveness_fail, crash_loop, oom, clean_exit, error_exit, null]
           description: "Reason for the most recent terminal transition. null when still running."
           example: null
+
+    AppInstanceResources:
+      description: Recent app cgroup resource usage. Omitted on instances without a fresh sample.
+      type: object
+      required: [sampled_at, memory_mb]
+      properties:
+        sampled_at: { type: string, format: date-time }
+        memory_mb: { type: integer, minimum: 0, description: App cgroup or estimated guest memory use in MiB. }
+        memory_limit_mb: { type: integer, minimum: 1, description: Memory limit in MiB for the same scope as memory_mb. }
+        cpu_peak_cores: { type: number, minimum: 0, description: Recent peak app cgroup CPU usage in cores. }
 
     MCPInstanceHealthProbeResponse:
       description: Bounded /healthz response from one exact replica with identity stamped by the platform.
@@ -180794,7 +180816,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     CreatePostgresDatabaseTaskProblem:
-      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, or the rate limit.
+      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, a backend that cannot issue the task's login (postgres_database_task_unsupported, 501), managed PostgreSQL unavailable, or the rate limit.
       content:
         application/problem+json:
           schema:
