@@ -40,6 +40,8 @@ class AccountResponse:
     app_count: int
     developer_app_count: int
     """Live `gregale dev` environments; these do not consume deployed_apps slots."""
+    created_at: datetime.datetime | Unset = UNSET
+    """Account creation time in UTC. Omitted when unavailable."""
     display_name: str | Unset = UNSET
     """Optional display name; absent when unset."""
     email_verification_grace_ends_at: datetime.datetime | Unset = UNSET
@@ -86,6 +88,10 @@ class AccountResponse:
         app_count = self.app_count
 
         developer_app_count = self.developer_app_count
+
+        created_at: str | Unset = UNSET
+        if not isinstance(self.created_at, Unset):
+            created_at = self.created_at.isoformat()
 
         display_name = self.display_name
 
@@ -150,6 +156,8 @@ class AccountResponse:
                 "developer_app_count": developer_app_count,
             }
         )
+        if created_at is not UNSET:
+            field_dict["created_at"] = created_at
         if display_name is not UNSET:
             field_dict["display_name"] = display_name
         if email_verification_grace_ends_at is not UNSET:
@@ -206,6 +214,13 @@ class AccountResponse:
         app_count = d.pop("app_count")
 
         developer_app_count = d.pop("developer_app_count")
+
+        _created_at = d.pop("created_at", UNSET)
+        created_at: datetime.datetime | Unset
+        if isinstance(_created_at, Unset):
+            created_at = UNSET
+        else:
+            created_at = datetime.datetime.fromisoformat(_created_at)
 
         display_name = d.pop("display_name", UNSET)
 
@@ -282,6 +297,7 @@ class AccountResponse:
             usage_gb_hours=usage_gb_hours,
             app_count=app_count,
             developer_app_count=developer_app_count,
+            created_at=created_at,
             display_name=display_name,
             email_verification_grace_ends_at=email_verification_grace_ends_at,
             github_install_id=github_install_id,

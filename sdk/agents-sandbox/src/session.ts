@@ -61,15 +61,32 @@ export type GregaleBrowserAction = {
     | 'storage_state_import'
     | 'storage_state_export'
     | 'pdf'
-    | 'extract';
+    | 'extract'
+    | 'drag'
+    | 'check';
   url?: string;
   ref?: number;
+  /**
+   * A CSS selector naming the element in place of `ref` (its first rendered
+   * match), on click, hover, type, select, upload, drag and check; or what a
+   * `waitFor: 'selector'` waits for (ADR-20261211201414 §1, §5).
+   */
+  selector?: string;
+  /** A click's mouse button; `left` by default (ADR-20261211201414 §2). */
+  button?: 'left' | 'middle' | 'right';
+  /** A click's count: 2 double-clicks; 1 by default (ADR-20261211201414 §2). */
+  clickCount?: number;
+  /** A drag's target: a ref from the last snapshot, or a CSS selector (ADR-20261211201414 §3). */
+  toRef?: number;
+  toSelector?: string;
+  /** The state a check sets: true ticks, false unticks (ADR-20261211201414 §4). */
+  checked?: boolean;
   text?: string;
   submit?: boolean;
   key?: string;
   direction?: 'up' | 'down';
   values?: string[];
-  waitFor?: 'text' | 'ref_gone' | 'url_contains' | 'load' | 'ms';
+  waitFor?: 'text' | 'ref_gone' | 'url_contains' | 'load' | 'ms' | 'selector' | 'network_idle';
   waitMs?: number;
   paths?: string[];
   tab?: number;
@@ -347,6 +364,12 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     path: a.path,
     dialog: a.dialog,
     storage_state: a.storageState,
+    selector: a.selector,
+    button: a.button,
+    click_count: a.clickCount,
+    to_ref: a.toRef,
+    to_selector: a.toSelector,
+    checked: a.checked,
   };
 }
 

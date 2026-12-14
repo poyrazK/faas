@@ -101,6 +101,10 @@ type SandboxActionArgs struct {
 	// ADR-20261210083758 §1: an extract action's integration, model,
 	// schema, instruction and selector.
 	Extract *api.SandboxBrowserExtract `json:"extract,omitempty"`
+	// ADR-20261211201414: a browser action's CSS selector beside Ref,
+	// click's count (its button is Button), drag's target and check's
+	// state.
+	api.SandboxBrowserForm
 	// ADR-20261124075005 amendment 23: a desktop_steps action's steps, in
 	// order; Screenshot and SettleMS above are the last step's.
 	Steps []SandboxDesktopStep `json:"steps,omitempty"`
@@ -164,6 +168,13 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 	if refusal := api.ValidateSandboxBrowserFullPage(kind, a.Screenshot, a.FullPage); refusal != "" {
 		return refusal
 	}
+	if slices.Contains(api.SandboxBrowserActionKinds, kind) {
+		// ADR-20261211201414 §1–§5: the target (ref or selector), click's
+		// button and count, drag's target and check's state.
+		if refusal := api.ValidateSandboxBrowserForm(kind, a.Ref, a.Button, a.WaitFor, a.SandboxBrowserForm); refusal != "" {
+			return refusal
+		}
+	}
 	switch kind {
 	case "navigate", "tab_open":
 		if !api.ValidSandboxActionURL(a.URL, network) {
@@ -172,14 +183,8 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			}
 			return "url must be an http URL on the session's own localhost (the session has no web access)"
 		}
-	case "click", "hover":
-		if a.Ref < 1 {
-			return kind + " needs the ref of an element from the last snapshot"
-		}
+	case "click", "hover", api.SandboxBrowserActionDrag, api.SandboxBrowserActionCheck:
 	case "type":
-		if a.Ref < 1 {
-			return "type needs a ref from the last snapshot and the text to enter"
-		}
 		if utf8.RuneCountInString(a.Text) > api.SandboxBrowserTypeMaxChars || !utf8.ValidString(a.Text) || strings.ContainsRune(a.Text, 0) {
 			return fmt.Sprintf("text is longer than %d characters", api.SandboxBrowserTypeMaxChars)
 		}
@@ -193,9 +198,6 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		}
 	case "back", "snapshot":
 	case "select":
-		if a.Ref < 1 {
-			return "select needs the ref of a select element from the last snapshot"
-		}
 		if len(a.Values) == 0 || len(a.Values) > api.SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("select takes 1-%d values (option values or labels)", api.SandboxBrowserSelectValuesMax)
 		}
@@ -205,9 +207,6 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			}
 		}
 	case "upload":
-		if a.Ref < 1 {
-			return "upload needs the ref of a file input from the last snapshot"
-		}
 		if len(a.Paths) == 0 || len(a.Paths) > api.SandboxBrowserUploadPathsMax {
 			return fmt.Sprintf("upload takes 1-%d paths", api.SandboxBrowserUploadPathsMax)
 		}
@@ -230,7 +229,7 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			if a.WaitMS < 1 || a.WaitMS > int64(timeoutSec)*1000 {
 				return fmt.Sprintf("wait_ms must be 1-%d", timeoutSec*1000)
 			}
-		case "load":
+		case "load", api.SandboxBrowserWaitSelector, api.SandboxBrowserWaitNetworkIdle:
 		default:
 			return "wait_for must be one of " + strings.Join(api.SandboxBrowserWaitFor, ", ")
 		}

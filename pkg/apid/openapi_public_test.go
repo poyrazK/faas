@@ -480,3 +480,18 @@ func TestFilterSpecHidesSharedPathOperations(t *testing.T) {
 		t.Error("visible flags lost POST /v1/events")
 	}
 }
+
+func TestOrganicTelemetryIsWebsiteOnly(t *testing.T) {
+	const path = "/v1/analytics/organic"
+	if _, ok := decodeSpec(t, OpenAPIYAML()).Paths[path]; !ok {
+		t.Fatal("browser event contract missing from the embedded specification")
+	}
+	for name, raw := range map[string][]byte{
+		"served": PublicOpenAPIYAMLFor(allVisible),
+		"sdk":    FilterSpec(OpenAPIYAML(), func(string) bool { return false }, Visibility{}),
+	} {
+		if _, ok := decodeSpec(t, raw).Paths[path]; ok {
+			t.Errorf("%s spec lists the site-only conversion endpoint", name)
+		}
+	}
+}
