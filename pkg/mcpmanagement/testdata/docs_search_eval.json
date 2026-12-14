@@ -126,6 +126,14 @@
     {"query": "change the email address I sign in with", "want": ["account-change-email-password", "account#profile-sign-in-and-sessions"]},
     {"query": "sign out of all my browser sessions", "want": ["account-sign-in-security#see-and-end-your-sessions", "account#profile-sign-in-and-sessions"]},
     {"query": "add another owner to my organization", "want": ["account-member-roles#add-another-owner", "account#changing-roles-removing-members-and-ownership"]},
-    {"query": "cancel my account deletion", "want": ["account-export-delete#change-your-mind", "account#export-and-deletion"]}
+    {"query": "cancel my account deletion", "want": ["account-export-delete#change-your-mind", "account#export-and-deletion"]},
+    {"query": "deploy several functions from one gregale.yaml", "want": ["functions-several-in-one-project", "functions#several-functions-in-one-project"]},
+    {"query": "declare a cron schedule in my handler code", "want": ["functions-config-in-code", "functions#config-in-code"]},
+    {"query": "run a function when a file is uploaded to a bucket", "want": ["functions-triggers#run-a-function-on-new-files-in-a-bucket"]},
+    {"query": "set secrets for each function in gregale.yaml", "want": ["functions-per-function-settings", "functions#per-function-settings"]},
+    {"query": "route different paths to different functions on one domain", "want": ["functions-one-address", "functions#one-address-for-a-function-set"]},
+    {"query": "call one function from another function", "want": ["functions-call-another", "functions#call-another-function"]},
+    {"query": "generate typed clients for function calls", "want": ["functions-call-another#check-input-and-generate-typed-clients", "functions#call-another-function"]},
+    {"query": "serve many concurrent requests from one python worker", "want": ["functions-concurrency", "functions#concurrent-requests-per-worker"]}
   ]
 }
