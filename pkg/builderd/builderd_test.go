@@ -697,9 +697,10 @@ func TestProcessOne_FrameworkDetectFailsFlipsDeployment(t *testing.T) {
 		t.Errorf("deployment Error = %q, want substring %q", dep.Error, "framework detect")
 	}
 	// adr: 20261029103512 — a plain build failure carries its class's code
-	// and guidance, not only the message.
-	if dep.ErrorCode != api.CodeBuildFailed || dep.ErrorHint == "" {
-		t.Errorf("deployment error_code=%q hint=%q, want %q with a hint", dep.ErrorCode, dep.ErrorHint, api.CodeBuildFailed)
+	// and guidance, not only the message. No app at the root is
+	// build_undetected (TestProcessOne_NoAppAtSourceRootIsBuildUndetected).
+	if dep.ErrorCode != api.CodeBuildUndetected || dep.ErrorHint == "" {
+		t.Errorf("deployment error_code=%q hint=%q, want %q with a hint", dep.ErrorCode, dep.ErrorHint, api.CodeBuildUndetected)
 	}
 }
 

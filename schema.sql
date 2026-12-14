@@ -13997,9 +13997,17 @@ JOIN LATERAL (
         AND run.env_overrides=managed_job.env_overrides
         AND run.effective_env_snapshot=managed_job.env_overrides || run.env_overrides
         AND run.failure_rules IS NOT DISTINCT FROM managed_job.failure_rules
-        AND run.execution_class='standard' AND run.failure_policy='continue' AND run.tasks=1
-        AND run.input_manifest_version=0 AND coalesce(run.input_digest,'')=''
+        AND run.execution_class='standard' AND run.failure_policy='continue'
         AND run.input_manifest_uri IS NULL AND run.input_manifest_sha256 IS NULL
+        AND (
+            (run.tasks=1 AND run.input_manifest_version=0 AND coalesce(run.input_digest,'')='')
+            -- A schedule with input_prefix proves serving with the listed
+            -- run of the Job's current stored prefix (ADR-20261211103408 am. 1).
+            OR (jsonb_typeof(intent.schedule->'input_prefix')='object' AND run.tasks>=1 AND EXISTS (
+                SELECT 1 FROM job_prefix_listings listing
+                JOIN job_input_prefixes stored ON stored.job_id=listing.job_id AND stored.spec=listing.spec
+                WHERE listing.run_id=run.id AND listing.job_id=managed_job.id AND listing.status='listed'))
+        )
     ORDER BY occurrence.finished_at,occurrence.id
     LIMIT 1
 ) proof ON true
@@ -55508,6 +55516,8 @@ CREATE TABLE public.job_prefix_listings (
     error_detail text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
+    scheduled_for timestamp with time zone,
+    schedule_revision integer,
     CONSTRAINT job_prefix_listings_attempts_check CHECK (((attempts >= 0) AND (attempts <= 1000))),
     CONSTRAINT job_prefix_listings_bucket_name_check CHECK (((bucket_name IS NULL) OR ((octet_length(bucket_name) >= 1) AND (octet_length(bucket_name) <= 255)))),
     CONSTRAINT job_prefix_listings_check CHECK (((lease_token IS NULL) = (lease_expires_at IS NULL))),
@@ -55518,6 +55528,7 @@ CREATE TABLE public.job_prefix_listings (
     CONSTRAINT job_prefix_listings_error_code_check CHECK (((error_code IS NULL) OR (error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT job_prefix_listings_error_detail_check CHECK (((error_detail IS NULL) OR (octet_length(error_detail) <= 2048))),
     CONSTRAINT job_prefix_listings_listed_count_check CHECK ((listed_count >= 0)),
+    CONSTRAINT job_prefix_listings_occurrence_check CHECK ((((scheduled_for IS NULL) = (schedule_revision IS NULL)) AND ((scheduled_for IS NULL) OR ((trigger_kind = 'scheduled'::text) AND (schedule_revision >= 1))))),
     CONSTRAINT job_prefix_listings_region_check CHECK (((region IS NULL) OR ((octet_length(region) >= 1) AND (octet_length(region) <= 128)))),
     CONSTRAINT job_prefix_listings_run_request_check CHECK (((jsonb_typeof(run_request) = 'object'::text) AND (octet_length((run_request)::text) <= 262144))),
     CONSTRAINT job_prefix_listings_selected_count_check CHECK (((selected_count >= 0) AND (selected_count <= 1000000))),
@@ -64321,6 +64332,46 @@ CREATE TABLE public.postgres_capacity_targets (
     generation bigint NOT NULL,
     CONSTRAINT postgres_capacity_targets_database_generation_check CHECK ((database_generation > 0)),
     CONSTRAINT postgres_capacity_targets_generation_check CHECK ((generation > 0))
+);
+
+
+--
+-- Name: postgres_database_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.postgres_database_tasks (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    database_id uuid NOT NULL,
+    mode text NOT NULL,
+    script_sha256 bytea NOT NULL,
+    script_bytes integer NOT NULL,
+    max_rows integer NOT NULL,
+    timeout_seconds integer NOT NULL,
+    attach_token_sha256 bytea NOT NULL,
+    status text DEFAULT 'queued'::text NOT NULL,
+    lease_token uuid,
+    lease_owner text,
+    lease_expires_at timestamp with time zone,
+    cancel_requested_at timestamp with time zone,
+    exit_code integer,
+    failure_code text,
+    failure_message text,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT postgres_database_tasks_attach_token_chk CHECK ((octet_length(attach_token_sha256) = 32)),
+    CONSTRAINT postgres_database_tasks_exit_code_chk CHECK (((exit_code IS NULL) OR ((exit_code >= 0) AND (exit_code <= 255)))),
+    CONSTRAINT postgres_database_tasks_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((failure_code IS NULL) OR (status = ANY (ARRAY['failed'::text, 'timed_out'::text]))) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
+    CONSTRAINT postgres_database_tasks_lease_shape_chk CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
+    CONSTRAINT postgres_database_tasks_lease_status_chk CHECK (((status = ANY (ARRAY['starting'::text, 'running'::text])) = (lease_token IS NOT NULL))),
+    CONSTRAINT postgres_database_tasks_max_rows_chk CHECK (((max_rows >= 1) AND (max_rows <= 10000))),
+    CONSTRAINT postgres_database_tasks_mode_chk CHECK ((mode = ANY (ARRAY['read'::text, 'write'::text]))),
+    CONSTRAINT postgres_database_tasks_script_chk CHECK (((octet_length(script_sha256) = 32) AND ((script_bytes >= 1) AND (script_bytes <= 1048576)))),
+    CONSTRAINT postgres_database_tasks_status_chk CHECK ((status = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))),
+    CONSTRAINT postgres_database_tasks_timeout_chk CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 1800))),
+    CONSTRAINT postgres_database_tasks_timestamps_chk CHECK ((((status = 'queued'::text) AND (started_at IS NULL) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['starting'::text, 'running'::text])) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text])) AND (finished_at IS NOT NULL))))
 );
 
 
@@ -73463,6 +73514,17 @@ CREATE TABLE public.sandbox_storage_hours (
     CONSTRAINT sandbox_storage_hours_capture_bytes_check CHECK ((capture_bytes >= 0)),
     CONSTRAINT sandbox_storage_hours_paused_sessions_check CHECK ((paused_sessions >= 0)),
     CONSTRAINT sandbox_storage_hours_volume_bytes_check CHECK ((volume_bytes >= 0))
+);
+
+
+--
+-- Name: sandbox_storage_sweeps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_storage_sweeps (
+    hour timestamp with time zone NOT NULL,
+    swept_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_storage_sweeps_hour_check CHECK ((hour = (date_trunc('hour'::text, (hour AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)))
 );
 
 
@@ -88975,6 +89037,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_database_sql_pins
 
 
 --
+-- Name: postgres_database_tasks postgres_database_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.postgres_database_tasks
+    ADD CONSTRAINT postgres_database_tasks_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: project_environment_clone_postgres_imports postgres_import_verification_identity; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -92932,6 +93002,14 @@ ALTER TABLE public.sandbox_sessions
 
 ALTER TABLE ONLY public.sandbox_storage_hours
     ADD CONSTRAINT sandbox_storage_hours_pkey PRIMARY KEY (account_id, hour);
+
+
+--
+-- Name: sandbox_storage_sweeps sandbox_storage_sweeps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_storage_sweeps
+    ADD CONSTRAINT sandbox_storage_sweeps_pkey PRIMARY KEY (hour);
 
 
 --
@@ -104588,6 +104666,20 @@ CREATE INDEX postgres_capacity_reservations_resource ON public.postgres_capacity
 --
 
 CREATE INDEX postgres_contents_account_holds ON public.project_environment_clone_postgres_contents USING btree (account_id);
+
+
+--
+-- Name: postgres_database_tasks_one_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX postgres_database_tasks_one_active_idx ON public.postgres_database_tasks USING btree (database_id) WHERE (status = ANY (ARRAY['queued'::text, 'starting'::text, 'running'::text]));
+
+
+--
+-- Name: postgres_database_tasks_queue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX postgres_database_tasks_queue_idx ON public.postgres_database_tasks USING btree (created_at, id) WHERE (status = 'queued'::text);
 
 
 --
@@ -131690,6 +131782,22 @@ ALTER TABLE ONLY public.postgres_capacity_sources
 
 ALTER TABLE ONLY public.postgres_capacity_targets
     ADD CONSTRAINT postgres_capacity_targets_resource_key_fkey FOREIGN KEY (resource_key) REFERENCES public.postgres_capacity_resources(resource_key);
+
+
+--
+-- Name: postgres_database_tasks postgres_database_tasks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.postgres_database_tasks
+    ADD CONSTRAINT postgres_database_tasks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: postgres_database_tasks postgres_database_tasks_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.postgres_database_tasks
+    ADD CONSTRAINT postgres_database_tasks_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
 
 
 --

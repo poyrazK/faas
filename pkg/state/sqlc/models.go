@@ -9888,6 +9888,8 @@ type JobPrefixListing struct {
 	ErrorDetail      pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 type JobRegistryCredential struct {
@@ -14841,6 +14843,30 @@ type PostgresCapacityTarget struct {
 	Generation         int64
 }
 
+type PostgresDatabaseTask struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	DatabaseID        pgtype.UUID
+	Mode              string
+	ScriptSha256      []byte
+	ScriptBytes       int32
+	MaxRows           int32
+	TimeoutSeconds    int32
+	AttachTokenSha256 []byte
+	Status            string
+	LeaseToken        pgtype.UUID
+	LeaseOwner        pgtype.Text
+	LeaseExpiresAt    pgtype.Timestamptz
+	CancelRequestedAt pgtype.Timestamptz
+	ExitCode          pgtype.Int4
+	FailureCode       pgtype.Text
+	FailureMessage    pgtype.Text
+	StartedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type PrPreviewBrowserGrant struct {
 	DeploymentID pgtype.UUID
 	AppID        pgtype.UUID
@@ -19727,6 +19753,11 @@ type SandboxStorageHour struct {
 	CreatedAt             pgtype.Timestamptz
 	BrowserProfileBytes   int64
 	BrowserRecordingBytes int64
+}
+
+type SandboxStorageSweep struct {
+	Hour    pgtype.Timestamptz
+	SweptAt pgtype.Timestamptz
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.

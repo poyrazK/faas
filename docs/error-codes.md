@@ -522,7 +522,9 @@ See [Troubleshooting](troubleshooting.md).
 
 ### `build_undetected`
 
-HTTP 400 Bad Request
+HTTP 400 Bad Request · No app found
+
+Gregale found no app to build in the source root, so no build step ran
 
 See [Troubleshooting](troubleshooting.md).
 
@@ -734,7 +736,7 @@ See [Safe releases](releases.md#rollbacks-that-restore-the-database).
 
 HTTP 429 Too Many Requests · Too many database switches in progress
 
-See [Safe releases](releases.md).
+See [Safe releases](releases.md), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
 
 ### `debug_regressions_unavailable`
 
@@ -788,7 +790,7 @@ HTTP 409 Conflict · Cannot cancel a live deployment
 
 Use 'gregale release rollback &lt;id>' to swap to a previous deployment.
 
-See [Deploys](deploys.md#cancel).
+See [Deploys](deploys.md#cancel), [Roll back to an earlier revision](rollback-to-revision.md).
 
 ### `deployment_cancel_not_cancellable`
 
@@ -1632,7 +1634,7 @@ HTTP 400 Bad Request · Invalid JSON body
 
 HTTP 422 Unprocessable Entity · Invalid canary preset; Invalid canary rollout
 
-See [Progressive rollouts](rollouts.md#canary-ladders).
+See [Progressive rollouts](rollouts.md#canary-ladders), [Choose how a release reaches traffic](rollouts-canary-ladders.md).
 
 ### `invalid_cooldown`
 
@@ -2088,7 +2090,7 @@ HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in p
 
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
-See [Plans and pricing](plans.md), [Managed PostgreSQL](postgres.md#usage-and-limits), [Safe releases](releases.md).
+See [Plans and pricing](plans.md), [Managed PostgreSQL](postgres.md#usage-and-limits), [Safe releases](releases.md), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
 
 ### `managed_postgres_unavailable`
 
@@ -4136,7 +4138,7 @@ HTTP 422 Unprocessable Entity
 
 Your release command exited non-zero or timed out; the previous release keeps serving
 
-See [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
+See [Fix a failed release command](release-command-failures.md), [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
 
 ### `release_comparison_window_expired`
 
@@ -4226,7 +4228,7 @@ Release command could not run
 
 A platform problem stopped the release task; your release command did not cause it
 
-See [Deploys](deploys.md), [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
+See [Deploys](deploys.md), [Fix a failed release command](release-command-failures.md), [Safe releases](releases.md), [Troubleshooting](troubleshooting.md).
 
 ### `release_not_parked`
 
@@ -4236,7 +4238,7 @@ HTTP 409 Conflict · Release cannot be scheduled
 
 HTTP 409 Conflict · Release outcome unknown
 
-See [Safe releases](releases.md).
+See [Fix a failed release command](release-command-failures.md), [Safe releases](releases.md).
 
 ### `release_phase_unavailable`
 
@@ -4340,7 +4342,7 @@ HTTP 409 Conflict · Rollback crosses release commands
 
 If the target is compatible with those changes, retry with acknowledge_releases (CLI: --acknowledge-releases). To undo database changes first, restore each listed database to its restore point.
 
-See [Safe releases](releases.md#releases-that-change-the-database), [Troubleshooting](troubleshooting.md).
+See [Safe releases](releases.md#releases-that-change-the-database), [Fix a failed release command](release-command-failures.md), [Roll back to an earlier revision](rollback-to-revision.md), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
 
 ### `rollback_deployment_changed`
 
@@ -4362,7 +4364,7 @@ HTTP 409 Conflict · Rollback target's database changes were undone; Rollback ta
 
 Deploy that code again; its release command runs before it serves.
 
-See [Safe releases](releases.md#rollbacks-that-restore-the-database).
+See [Safe releases](releases.md#rollbacks-that-restore-the-database), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
 
 ### `rollback_target_ineligible`
 
@@ -4878,7 +4880,7 @@ HTTP 503 Service Unavailable · Automatic capture is waiting
 
 HTTP 409 Conflict · Canary rollout controls traffic
 
-See [Progressive rollouts](rollouts.md#how-a-rollout-proceeds).
+See [Progressive rollouts](rollouts.md#how-a-rollout-proceeds), [Choose how a release reaches traffic](rollouts-canary-ladders.md).
 
 ### `traffic_deadline_invalid`
 
@@ -4928,13 +4930,13 @@ HTTP 403 Forbidden · Traffic revoked
 
 HTTP 409 Conflict · Production revision changed; Traffic split changed
 
-See [Progressive rollouts](rollouts.md).
+See [Progressive rollouts](rollouts.md), [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md).
 
 ### `traffic_split_release_limit`
 
 HTTP 422 Unprocessable Entity · Too many releases in the traffic split
 
-See [Progressive rollouts](rollouts.md), [Deploys](deploys.md).
+See [Progressive rollouts](rollouts.md), [Deploys](deploys.md), [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md).
 
 ### `transport_error`
 

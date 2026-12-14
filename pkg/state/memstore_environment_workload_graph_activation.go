@@ -77,6 +77,13 @@ func (m *MemStore) ActivateEnvironmentGitOpsWorkloadGraph(ctx context.Context, l
 		}
 		m.jobs[job.ID] = job
 	}
+	for _, member := range graph.Members {
+		if member.ExecutionMode == api.ExecutionModeJob && member.ScheduleConfigured {
+			// Activation binds the prefix its workloads' buckets now resolve.
+			m.bindEnvironmentGitOpsJobPrefixLocked(graph, member,
+				m.appEnvironmentWorkloadIntents[environmentWorkloadIntentKey{AppID: member.AppID, EnvironmentID: graph.EnvironmentID}])
+		}
+	}
 	if !m.environmentGitOpsScheduledJobsReadyLocked(memory, graph, "paused") {
 		return ProjectReleaseSet{}, false, nil
 	}

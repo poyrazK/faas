@@ -986,7 +986,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	} else {
 		fw, ver, err = b.detector.DetectWithVersionAtRoot(dep.SourcePath, dep.SourceRoot)
 		if err != nil {
-			b.markFailed(ctx, build, state.FailureUserError, "framework detect: "+err.Error(), buildStart)
+			b.markDetectFailed(ctx, build, dep.SourceRoot, err, buildStart)
 			return BuildResult{}, err
 		}
 		b.emitBuildLog(ctx, build.ID, "detected framework: "+string(fw)+"\n")
@@ -2084,10 +2084,11 @@ func (b *Builderd) failBuild(ctx context.Context, claim state.Build, fc state.Fa
 // gets error_code + error_hint/why/fix/relevant_logs stamped in
 // place of the bare error text flip.
 //
-// pkg is the package-manager discriminator for dep_install_failed
-// (the only cluster code that has one); empty for all other codes.
-// It flows through as the whycopy.Observed argument so the catalog
-// can render "npm install failed" vs "pip install failed" copy.
+// pkg is the observed value: the package-manager discriminator for
+// dep_install_failed, or the configured source root for
+// build_undetected; empty for all other codes. It flows through as the
+// whycopy.Observed argument so the catalog can render "npm install
+// failed" vs "pip install failed" copy.
 func (b *Builderd) markFailedEx(ctx context.Context, claim state.Build, fc state.FailureClass, code, pkg, msg string, buildStart time.Time) {
 	// 1. Run the legacy build-row / counters / metering path unchanged
 	// so all downstream observers (metrics, dashboard, build row
@@ -2109,6 +2110,22 @@ func (b *Builderd) markBuildExitFailed(ctx context.Context, claim state.Build, f
 		code = buildFailureCode(fc)
 	}
 	b.explainBuildFailureDetail(ctx, claim, code, pkg, msg, detail)
+}
+
+// markDetectFailed fails a build whose framework detection failed. No app at
+// the source root is build_undetected, with copy naming the root searched and
+// the files looked for: build_failed's copy would send the customer to a
+// build step that never ran. Any other detection error stays build_failed.
+func (b *Builderd) markDetectFailed(ctx context.Context, claim state.Build, sourceRoot string, err error, buildStart time.Time) {
+	msg := "framework detect: " + err.Error()
+	if !errors.Is(err, errNoAppMarkers) {
+		b.markFailed(ctx, claim, state.FailureUserError, msg, buildStart)
+		return
+	}
+	if isArchiveRoot(sourceRoot) {
+		sourceRoot = "" // the catalog's static copy names the repository root
+	}
+	b.markFailedEx(ctx, claim, state.FailureUserError, api.CodeBuildUndetected, sourceRoot, msg, buildStart)
 }
 
 // explainBuildFailure stamps code and its whycopy prose on the failed
