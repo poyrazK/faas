@@ -7,6 +7,8 @@ export {
   type GregaleBrowser,
   type GregaleBrowserAction,
   type GregaleBrowserDialog,
+  type GregaleRequestRule,
+  type GregaleRequestRules,
   type GregaleStorageState,
   type GregalePdf,
   type GregalePdfOptions,

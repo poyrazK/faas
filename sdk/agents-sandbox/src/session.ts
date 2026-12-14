@@ -211,6 +211,87 @@ export type GregaleConsoleEntry = {
 export type GregaleConsolePage = { entries: GregaleConsoleEntry[]; nextAfter: number; dropped: number };
 
 /** One request's kept body: text, or base64 when `encoding` says so. */
+/**
+ * A browser request rule (ADR-20261214102716): `url` is a glob over the whole
+ * URL (`**` anything, `*` anything but `/`); `resourceTypes` and `methods`
+ * narrow it. `block` fails the request, `modify` changes its headers or URL,
+ * `mock` answers it in the browser (only for hosts the session's network
+ * allows). A secret header (Authorization, Cookie, ...) takes only a
+ * brokered credential's placeholder.
+ */
+export type GregaleRequestRule = {
+  id: string;
+  url?: string;
+  resourceTypes?: string[];
+  methods?: string[];
+} & (
+  | { action: 'block' }
+  | { action: 'modify'; setHeaders?: Record<string, string>; removeHeaders?: string[]; redirectUrl?: string }
+  | { action: 'mock'; status?: number; headers?: Record<string, string>; body?: string; bodyBase64?: string; bodyPath?: string }
+);
+
+/** A browser session's request rules and, while its browser runs, each rule's hits. */
+export type GregaleRequestRules = {
+  rules: GregaleRequestRule[];
+  blockResourceTypes: string[];
+  revision: number;
+  appliedRevision: number;
+  hits: { id: string; hits: number }[];
+};
+
+type RequestRuleWire = Record<string, unknown> & { id: string; action: string };
+
+/** requestRulesWire is rules as the API takes them. */
+export function requestRulesWire(rules: GregaleRequestRule[] | undefined): RequestRuleWire[] | undefined {
+  if (!rules?.length) return undefined;
+  return rules.map((r) => {
+    const o: RequestRuleWire = { id: r.id, action: r.action };
+    if (r.url !== undefined) o.url = r.url;
+    if (r.resourceTypes?.length) o.resource_types = r.resourceTypes;
+    if (r.methods?.length) o.methods = r.methods;
+    if (r.action === 'modify') {
+      if (r.setHeaders) o.set_headers = r.setHeaders;
+      if (r.removeHeaders?.length) o.remove_headers = r.removeHeaders;
+      if (r.redirectUrl) o.redirect_url = r.redirectUrl;
+    } else if (r.action === 'mock') {
+      if (r.status !== undefined) o.status = r.status;
+      if (r.headers) o.headers = r.headers;
+      if (r.body !== undefined) o.body = r.body;
+      if (r.bodyBase64 !== undefined) o.body_base64 = r.bodyBase64;
+      if (r.bodyPath !== undefined) o.body_path = r.bodyPath;
+    }
+    return o;
+  });
+}
+
+function requestRuleFromWire(o: Record<string, any>): GregaleRequestRule {
+  const base = { id: o.id, ...(o.url !== undefined ? { url: o.url } : {}),
+    ...(o.resource_types ? { resourceTypes: o.resource_types } : {}), ...(o.methods ? { methods: o.methods } : {}) };
+  if (o.action === 'modify') {
+    return { ...base, action: 'modify', ...(o.set_headers ? { setHeaders: o.set_headers } : {}),
+      ...(o.remove_headers ? { removeHeaders: o.remove_headers } : {}), ...(o.redirect_url ? { redirectUrl: o.redirect_url } : {}) };
+  }
+  if (o.action === 'mock') {
+    return { ...base, action: 'mock', ...(o.status !== undefined ? { status: o.status } : {}), ...(o.headers ? { headers: o.headers } : {}),
+      ...(o.body !== undefined ? { body: o.body } : {}), ...(o.body_base64 !== undefined ? { bodyBase64: o.body_base64 } : {}),
+      ...(o.body_path !== undefined ? { bodyPath: o.body_path } : {}) };
+  }
+  return { ...base, action: 'block' };
+}
+
+type RequestRulesView = {
+  request_rules?: Record<string, any>[];
+  block_resource_types?: string[];
+  revision: number;
+  applied_revision: number;
+  hits?: { id: string; hits: number }[];
+};
+
+function requestRulesFromView(v: RequestRulesView): GregaleRequestRules {
+  return { rules: (v.request_rules ?? []).map(requestRuleFromWire), blockResourceTypes: v.block_resource_types ?? [],
+    revision: v.revision, appliedRevision: v.applied_revision, hits: v.hits ?? [] };
+}
+
 export type GregaleNetworkBody = { entry: number; mimeType: string; encoding: 'text' | 'base64'; body: string; truncated: boolean };
 
 /**
@@ -1141,6 +1222,24 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       entry,
     });
     return { entry: r.entry, mimeType: r.mime_type ?? '', encoding: r.encoding, body: r.body, truncated: r.truncated === true };
+  }
+
+  /**
+   * Reads the browser's request rules (ADR-20261214102716) and, while it
+   * runs, how many requests each rule handled.
+   */
+  async browserRequestRules(): Promise<GregaleRequestRules> {
+    return requestRulesFromView(await this.#api.control<RequestRulesView>('GET', `/v1/sandboxes/${this.sandboxId}/browser/request-rules`));
+  }
+
+  /**
+   * Replaces the running browser's request rules; `{}` clears them.
+   * `appliedRevision < revision` means the browser takes them once its
+   * queued actions are done.
+   */
+  async setBrowserRequestRules(set: { rules?: GregaleRequestRule[]; blockResourceTypes?: string[] }): Promise<GregaleRequestRules> {
+    const json = { request_rules: requestRulesWire(set.rules), block_resource_types: set.blockResourceTypes?.length ? set.blockResourceTypes : undefined };
+    return requestRulesFromView(await this.#api.control<RequestRulesView>('PUT', `/v1/sandboxes/${this.sandboxId}/browser/request-rules`, { json }));
   }
 
   /**

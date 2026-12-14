@@ -34,6 +34,7 @@ class FakeGregale {
   hydrated: Uint8Array[] = [];
   commands: Command[] = [];
   created?: Record<string, unknown>;
+  requestRules: Record<string, unknown> = {};
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
@@ -131,6 +132,10 @@ class FakeGregale {
       this.portReads.push(port);
       if (!this.exposed.has(port)) return json(404, { code: 'sandbox_not_found', status: 404 });
       return json(200, this.portView(port));
+    }
+    if (control && path === `${base}/browser/request-rules`) {
+      if (method === 'PUT') this.requestRules = JSON.parse(text);
+      return json(200, { ...this.requestRules, revision: 2, applied_revision: 2, hits: [{ id: 'img', hits: 3 }] });
     }
     if (control && method === 'POST' && path === `${base}/actions`) {
       this.actions.push(JSON.parse(text));
@@ -892,4 +897,25 @@ test('browser extract', async () => {
   fake.actionResults.set(2, { kind: 'extract', exit_code: 1,
     output: '{"code":"sandbox_extract_invalid_output","detail":"the model\'s answer does not match the schema"}' });
   await assert.rejects(session.extract({ integrationId, model: 'm', schema }), /does not match the schema/);
+});
+
+test('browser request rules: on create, set and read', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({
+    options: { browser: true, blockResourceTypes: ['image'], requestRules: [{ id: 'api', url: '*://api.test/**', action: 'mock', status: 201, body: '[]' }] },
+  });
+  assert.deepEqual(fake.created?.request_rules, [{ id: 'api', url: '*://api.test/**', action: 'mock', status: 201, body: '[]' }]);
+  assert.deepEqual(fake.created?.block_resource_types, ['image']);
+  const set = await session.setBrowserRequestRules({
+    rules: [{ id: 'h', url: '**', methods: ['GET'], action: 'modify', setHeaders: { 'X-Tenant': 'acme' }, removeHeaders: ['x-old'] }],
+  });
+  assert.deepEqual(fake.requestRules, { request_rules: [{ id: 'h', action: 'modify', url: '**', methods: ['GET'], set_headers: { 'X-Tenant': 'acme' }, remove_headers: ['x-old'] }] });
+  assert.deepEqual(set.rules, [{ id: 'h', url: '**', methods: ['GET'], action: 'modify', setHeaders: { 'X-Tenant': 'acme' }, removeHeaders: ['x-old'] }]);
+  assert.equal(set.appliedRevision, 2);
+  const read = await session.browserRequestRules();
+  assert.deepEqual(read.hits, [{ id: 'img', hits: 3 }]);
+  await session.setBrowserRequestRules({});
+  assert.deepEqual(fake.requestRules, {}, 'an empty set clears');
+  await client.create({ options: { browser: true } });
+  assert.equal(fake.created?.request_rules, undefined);
 });

@@ -18,7 +18,15 @@ import {
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, SandboxApi, type ApiOptions, type SandboxView } from './api.js';
 import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording } from './recording.js';
-import { GregaleSandboxSession, validateManifest, type GregaleSandboxSessionState, type GregaleSessionOptions, type GregaleStorageState } from './session.js';
+import {
+  GregaleSandboxSession,
+  requestRulesWire,
+  validateManifest,
+  type GregaleRequestRule,
+  type GregaleSandboxSessionState,
+  type GregaleSessionOptions,
+  type GregaleStorageState,
+} from './session.js';
 
 export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   /** The harness preset: codex (default), opencode or claude-code. */
@@ -120,6 +128,14 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
    * `dialog`). Unset: OK on alerts, Cancel on questions.
    */
   dialogs?: 'accept' | 'dismiss' | 'leave';
+  /**
+   * Request rules from the browser's first page (ADR-20261214102716):
+   * block, modify or mock requests; change them later with
+   * `setBrowserRequestRules`.
+   */
+  requestRules?: GregaleRequestRule[];
+  /** Resource types the browser blocks from its first page, e.g. `['image', 'media', 'font']`. */
+  blockResourceTypes?: string[];
   /**
    * Logins to load into the browser once it runs (ADR-20261206194509): a
    * Playwright storageState or its JSON text. Applied on top of a
@@ -452,6 +468,8 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     user_agent: options.userAgent || undefined,
     capture_bodies: options.captureBodies || undefined,
     dialogs: options.dialogs || undefined,
+    request_rules: requestRulesWire(options.requestRules),
+    block_resource_types: options.blockResourceTypes?.length ? options.blockResourceTypes : undefined,
     credentials: options.credentials?.length ? options.credentials : undefined,
   };
 }

@@ -49,6 +49,21 @@ func (c *Client) UpdateSandboxNetwork(ctx context.Context, id string, req Update
 	return out, c.do(ctx, "PATCH", "/v1/sandboxes/"+url.PathEscape(id)+"/network", req, &out)
 }
 
+// GetSandboxBrowserRequestRules reads a browser session's request rules and,
+// while its browser runs, each rule's hits (ADR-20261214102716 §3).
+func (c *Client) GetSandboxBrowserRequestRules(ctx context.Context, id string) (SandboxBrowserRequestRulesView, error) {
+	var out SandboxBrowserRequestRulesView
+	return out, c.do(ctx, "GET", "/v1/sandboxes/"+url.PathEscape(id)+"/browser/request-rules", nil, &out)
+}
+
+// SetSandboxBrowserRequestRules replaces a running browser session's
+// request rules; empty rules clear them. AppliedRevision below Revision
+// means the browser takes them once its queued actions are done.
+func (c *Client) SetSandboxBrowserRequestRules(ctx context.Context, id string, rules SandboxBrowserRequestRules) (SandboxBrowserRequestRulesView, error) {
+	var out SandboxBrowserRequestRulesView
+	return out, c.do(ctx, "PUT", "/v1/sandboxes/"+url.PathEscape(id)+"/browser/request-rules", rules, &out)
+}
+
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
