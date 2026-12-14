@@ -98,14 +98,14 @@ func captureFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunCaptureRead {
 		ErrorsOnly: c.ErrorsOnly, Level: c.Level, Entry: c.Entry, Path: c.Path}
 }
 
-// sandboxRequestRules is a browser session's effective request rules on its
-// start frame as JSON (ADR-20261214102716 §3), nil for none or any other
-// session.
+// sandboxRequestRules is a browser session's effective request rules and
+// their revision on its start frame, as a request_rules action's JSON
+// (ADR-20261214102716 §3), nil for none or any other session.
 func sandboxRequestRules(claim agentstore.SandboxClaim) []byte {
 	if !claim.Browser || len(claim.RequestRules) == 0 {
 		return nil
 	}
-	b, err := json.Marshal(claim.RequestRules)
+	b, err := json.Marshal(api.SandboxBrowserRequestRulesAction{Revision: max(claim.RequestRulesRevision, 1), Rules: claim.RequestRules})
 	if err != nil {
 		return nil
 	}

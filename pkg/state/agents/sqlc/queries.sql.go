@@ -7994,7 +7994,7 @@ func (q *Queries) MarkSandboxSessionPlaced(ctx context.Context, db DBTX, arg Mar
 
 const markSandboxSessionReady = `-- name: MarkSandboxSessionReady :execrows
 UPDATE sandbox_sessions SET state='ready', node_id=$1::text, instance_id=$2::text,
-  fork_capture_id=NULL, last_activity_at=now(), updated_at=now()
+  fork_capture_id=NULL, last_activity_at=now(), browser_request_rules_applied=browser_request_rules_revision, updated_at=now()
  WHERE id=$3::text::uuid AND lease_token=$4::text AND state='starting'
 `
 
@@ -8006,6 +8006,8 @@ type MarkSandboxSessionReadyParams struct {
 }
 
 // The VM is up: record where it runs, so a read mints a token that reaches it.
+// The browser started with the session's request rules (ADR-20261214102716
+// §3), which change only once it is ready, so their revision is applied.
 func (q *Queries) MarkSandboxSessionReady(ctx context.Context, db DBTX, arg MarkSandboxSessionReadyParams) (int64, error) {
 	result, err := db.Exec(ctx, markSandboxSessionReady,
 		arg.NodeID,
@@ -8052,6 +8054,10 @@ WITH session AS (
 UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=$3::boolean,
   outcome_code=NULL, outcome_message=NULL,
+  -- A cold resume started the browser with the stored request rules; a
+  -- restored one kept those it had (ADR-20261214102716 §3).
+  browser_request_rules_applied=CASE WHEN $3::boolean THEN sb.browser_request_rules_revision
+    ELSE sb.browser_request_rules_applied END,
   expires_at=now()+make_interval(secs=>$4::double precision), updated_at=now()
  WHERE sb.id IN (SELECT id FROM session)
 `

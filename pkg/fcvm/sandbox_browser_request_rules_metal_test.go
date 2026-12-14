@@ -74,7 +74,7 @@ func TestMetalSandboxBrowserRequestRules(t *testing.T) {
 			SetHeaders: map[string]string{"X-Test": "yes"}}},
 		BlockResourceTypes: []string{"image"},
 	}
-	raw, err := json.Marshal(start.Effective())
+	raw, err := json.Marshal(api.SandboxBrowserRequestRulesAction{Revision: 1, Rules: start.Effective()})
 	if err != nil {
 		t.Fatal(err)
 	}

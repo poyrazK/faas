@@ -1776,6 +1776,18 @@ test('act request_rules reads its flags', () => {
   assert.throws(() => rr.requestRulesArgs(['request_rules', '--nope']), /unknown flag/);
 });
 
+test('the environment gives the rules and the revision they start at', () => {
+  const env = (v) => ({ [rr.REQUEST_RULES_ENV]: Buffer.from(JSON.stringify(v)).toString('base64') });
+  const rules = [{ id: 'ads', url: '**/ads/**', action: 'block' }];
+  assert.deepEqual(rr.requestRulesFromEnv(env({ revision: 4, rules })), { rules, revision: 4 });
+  assert.deepEqual(rr.requestRulesFromEnv({}), { rules: [], revision: 0 });
+  // A bare list carries no revision, so it is refused.
+  assert.deepEqual(rr.requestRulesFromEnv(env(rules)), { rules: [], revision: 0 });
+  assert.deepEqual(rr.requestRulesFromEnv({ [rr.REQUEST_RULES_ENV]: 'not base64 json' }), { rules: [], revision: 0 });
+  const store = rr.requestRuleStore({ ...rr.requestRulesFromEnv(env({ revision: 4, rules })) });
+  return store.set([], 3).then((v) => assert.equal(v.revision, 4, 'an older live change does not replace the start rules'));
+});
+
 test('the capture socket gets and sets request rules', async () => {
   const socket = join(mkdtempSync(join(tmpdir(), 'gb-rsock-')), 'capture.sock');
   const rules = rr.requestRuleStore({ rules: [] });

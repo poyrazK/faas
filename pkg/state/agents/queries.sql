@@ -790,8 +790,10 @@ UPDATE sandbox_sessions SET placed_node_id=sqlc.arg(node_id)::text,
 
 -- name: MarkSandboxSessionReady :execrows
 -- The VM is up: record where it runs, so a read mints a token that reaches it.
+-- The browser started with the session's request rules (ADR-20261214102716
+-- §3), which change only once it is ready, so their revision is applied.
 UPDATE sandbox_sessions SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
-  fork_capture_id=NULL, last_activity_at=now(), updated_at=now()
+  fork_capture_id=NULL, last_activity_at=now(), browser_request_rules_applied=browser_request_rules_revision, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
 
 -- name: RenewSandboxSessionLease :one
@@ -824,6 +826,10 @@ WITH session AS (
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=sqlc.arg(resumed_cold)::boolean,
   outcome_code=NULL, outcome_message=NULL,
+  -- A cold resume started the browser with the stored request rules; a
+  -- restored one kept those it had (ADR-20261214102716 §3).
+  browser_request_rules_applied=CASE WHEN sqlc.arg(resumed_cold)::boolean THEN sb.browser_request_rules_revision
+    ELSE sb.browser_request_rules_applied END,
   expires_at=now()+make_interval(secs=>sqlc.arg(run_seconds)::double precision), updated_at=now()
  WHERE sb.id IN (SELECT id FROM session);
 

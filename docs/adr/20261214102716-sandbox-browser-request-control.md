@@ -120,7 +120,12 @@ Rules only shape traffic the session's network already allows:
   `sandbox_sessions.browser_request_rules` (jsonb, NULL when none), shown
   on reads, copied by forks and kept across resume. vmmd passes them to
   the guest as `GREGALE_BROWSER_REQUEST_RULES_B64`, so a page loaded
-  before any action is already handled.
+  before any action is already handled. The variable carries
+  `{revision, rules}`, the stored revision with the list: the guest
+  starts at that revision, so a live change older than the rules it
+  booted with does not replace them. A fresh start, and a resume that
+  had to cold boot, mark the stored revision applied; a resume from
+  memory keeps the guest's rules and their applied revision.
 - **Live:** `PUT /v1/sandboxes/{id}/browser/request-rules` replaces the
   whole list (`{request_rules, block_resource_types}`; an empty body
   clears it). apid stores it with a revision, then queues a

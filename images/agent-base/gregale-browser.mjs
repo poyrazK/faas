@@ -741,7 +741,7 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
       recordEvent('dialog', { type: e.type, answer: e.answer, by: e.by });
     } });
-  const rules = requestRuleStore({ rules: requestRulesFromEnv(), dir: stateDir(),
+  const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(),
     warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
   captureServer(capture, captureSocket(), undefined, dialogs, rules);
   watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
@@ -4871,18 +4871,24 @@ function rulesFile(dir = stateDir()) {
 }
 
 // requestRulesFromEnv is the create-time rule list, revision 0.
+// requestRulesFromEnv reads {revision, rules} from the environment; the
+// browser starts at that revision, so an older live change cannot replace
+// the rules it started with.
 export function requestRulesFromEnv(env = process.env) {
   const raw = env[REQUEST_RULES_ENV];
   if (!raw) {
-    return [];
+    return { rules: [], revision: 0 };
   }
   try {
     const v = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
-    return Array.isArray(v) ? v : [];
+    if (v && Array.isArray(v.rules) && Number.isInteger(v.revision) && v.revision >= 0) {
+      return { rules: v.rules, revision: v.revision };
+    }
   } catch {
-    console.error(`gregale-browser: ${REQUEST_RULES_ENV} is not a JSON list; the session runs without request rules`);
-    return [];
+    // Reported below.
   }
+  console.error(`gregale-browser: ${REQUEST_RULES_ENV} is not {revision, rules}; the session runs without request rules`);
+  return { rules: [], revision: 0 };
 }
 
 // requestRuleStore holds the session's rules, their hits and the CDP

@@ -1074,13 +1074,13 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		wake.Dialogs = d
 	}
 	if raw := start.GetBrowserRequestRules(); len(raw) > 0 {
-		// ADR-20261214102716 §3: the list reaches the guest's environment,
-		// so it is checked again here.
-		var rules []api.SandboxBrowserRequestRule
-		if !wake.Browser || json.Unmarshal(raw, &rules) != nil {
-			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules goes with a browser session and is a JSON rule list")
+		// ADR-20261214102716 §3: the list and its revision reach the guest's
+		// environment, so they are checked again here.
+		var rr api.SandboxBrowserRequestRulesAction
+		if !wake.Browser || json.Unmarshal(raw, &rr) != nil || rr.Get || rr.Revision < 1 {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules goes with a browser session and is {revision, rules}")
 		}
-		if problem := api.ValidateSandboxBrowserRequestRulesAction(&api.SandboxBrowserRequestRulesAction{Revision: 1, Rules: rules}); problem != "" {
+		if problem := api.ValidateSandboxBrowserRequestRulesAction(&rr); problem != "" {
 			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules: " + problem)
 		}
 		wake.RequestRules = raw

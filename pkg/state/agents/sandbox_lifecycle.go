@@ -86,6 +86,9 @@ type SandboxClaim struct {
 	// RequestRules is the browser's effective request rule list
 	// (ADR-20261214102716 §3), nil for none; its start command carries it.
 	RequestRules []api.SandboxBrowserRequestRule
+	// RequestRulesRevision is RequestRules' revision; the guest starts at it,
+	// so an older live change does not replace them.
+	RequestRulesRevision int64
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -301,6 +304,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRules:           claimRequestRules(row.BrowserRequestRules),
+		RequestRulesRevision:   row.BrowserRequestRulesRevision,
 		NetworkAppliedRevision: row.NetworkAppliedRevision,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil

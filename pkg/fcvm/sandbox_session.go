@@ -467,7 +467,8 @@ func sandboxDialogsEnv(policy string) string {
 }
 
 // sandboxRequestRulesEnv is the environment that gives the browser its
-// request rules from its first page (ADR-20261214102716 §3), base64 so the
+// request rules and their revision ({revision, rules}) from its first page
+// (ADR-20261214102716 §3), base64 so the
 // shell reads it as one word, or "" for none. A guest from before request
 // rules ignores it.
 func sandboxRequestRulesEnv(rules []byte) string {

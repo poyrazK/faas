@@ -29,11 +29,18 @@ func TestSandboxRequestRules(t *testing.T) {
 		t.Fatalf("an update before the browser runs = %v", err)
 	}
 	claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5))
-	if err != nil || !found || claim.ID != sb.ID || len(claim.RequestRules) != 2 {
+	if err != nil || !found || claim.ID != sb.ID || len(claim.RequestRules) != 2 || claim.RequestRulesRevision != 1 {
 		t.Fatalf("claim = %+v, %v, %v", claim.RequestRules, found, err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state = 'ready' WHERE id = $1`, sb.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET browser_request_rules_applied = 0 WHERE id = $1`, sb.ID); err != nil {
 		t.Fatal(err)
+	}
+	// The browser started with the stored rules: ready marks them applied.
+	if err := s.MarkSandboxReady(ctx, sb.ID, "tok", "node-1", "inst-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Sandbox(ctx, account, sb.ID); err != nil || got.RequestRulesAppliedRevision != 1 {
+		t.Fatalf("after ready = %d, %v", got.RequestRulesAppliedRevision, err)
 	}
 	rev, err := s.UpdateSandboxRequestRules(ctx, account, sb.ID, api.SandboxBrowserRequestRules{})
 	if err != nil || rev != 2 {
