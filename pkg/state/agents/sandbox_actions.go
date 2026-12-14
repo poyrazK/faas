@@ -767,6 +767,9 @@ type BrowserOpen struct {
 	// Dialogs is the session's dialog policy (ADR-20261206152828 §2); ""
 	// is auto.
 	Dialogs string
+	// RequestRules are the session's request rules from its first page
+	// (ADR-20261214102716 §6).
+	RequestRules api.SandboxBrowserRequestRules
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
