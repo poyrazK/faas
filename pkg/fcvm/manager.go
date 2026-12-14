@@ -5745,6 +5745,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// + veth pair wiring. Stays roughly constant per shape, so a
 	// sudden spike is a host-level signal not a workload signal.
 	phases.mark("pre_network")
+	if nc.IPv6 && req.Snapshot == nil {
+		m.watchGuestIPv6Boot(ctx, req.Instance, nc.Netns)
+	}
 	// Native recovery serializes host helpers and image staging under one
 	// owner. Starting network helpers alongside jail provisioning can leave a
 	// helper in flight when image staging checks the owner's retired effects.
@@ -5838,6 +5841,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		phases.mark("setup_network")
 		timings.prepare = phases.prepareTimings()
 		method, err = m.bringUp(ctx, lease, nc, req, &timings)
+	}
+	if err == nil && nc.IPv6 && req.Snapshot != nil && method == WakeColdBoot {
+		m.watchGuestIPv6Boot(ctx, req.Instance, nc.Netns) // a restore fell back
 	}
 	// Restore fallback replaces the process while retaining its physical lease.
 	// Receipt observation, later lifecycle calls and failed-boot cleanup must
@@ -6062,7 +6068,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		functionDestination: m.functionDestinationForWake(req),
 		publicForwardTarget: publicTarget,
 		Lease:               lease, Net: nc, Method: method, wakeID: wakeID, resumeIdentity: resumeIdentity,
-		guestIPv6:     nc.IPv6 && (method == WakeColdBoot || wakeNet.guest.Load()),
+		// A cold boot's guest confirms through its console
+		// (watchGuestIPv6Boot), a restore's through the resume hook.
+		guestIPv6:     nc.IPv6 && wakeNet.guest.Load(),
 		adoptionVCPUs: req.VcpuCount, adoptionMemSizeMiB: req.MemSizeMiB,
 		ExecutionOnly: req.ExecutionOnly, executionTemplateOnly: req.executionTemplateOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, SandboxID: req.sandboxID, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
 		ExecutionID:                     executionID,

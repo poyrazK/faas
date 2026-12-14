@@ -149,6 +149,74 @@ func resumeNetworkFromContext(ctx context.Context) *resumeNetwork {
 	return rn
 }
 
+// tenantIPv6StageMarker is the console line guest-init writes once eth0
+// holds the inner IPv6 link (guestStage("ipv6")).
+const tenantIPv6StageMarker = "guest-init: stage ipv6"
+
+// guestIPv6BootWatch bounds how long a cold boot's console is watched for
+// the marker; guest-init writes it before the workload starts.
+const guestIPv6BootWatch = 2 * time.Minute
+
+// consoleMarkerChecker reads a guest's console for a guest-init stage line;
+// *JailerVMM implements it.
+type consoleMarkerChecker interface {
+	consoleShows(instance, marker string) bool
+}
+
+// watchGuestIPv6Boot confirms a cold-booted guest's IPv6 link from its
+// console (ADR-20261213134629 §8): guest-init writes the stage line only
+// after the address and route are in place, so a guest whose link failed,
+// or an older guest-init that ignores faas.ipv6=1, stays IPv4 to the
+// resolver. It marks the booting network owner, or the published instance,
+// whichever holds the namespace when the line appears. A workload that
+// prints the line itself gains only AAAA answers for its own lookups.
+func (m *Manager) watchGuestIPv6Boot(ctx context.Context, id, netnsName string) {
+	checker, ok := m.vmm.(consoleMarkerChecker)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), guestIPv6BootWatch)
+	go func() {
+		defer cancel()
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		seen := false
+		for {
+			// Once seen, the line may scroll out of the console tail; wait
+			// for a network owner instead (a sandbox session has none until
+			// it is published).
+			seen = seen || checker.consoleShows(id, tenantIPv6StageMarker)
+			if seen && m.confirmGuestIPv6Boot(id, netnsName) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+}
+
+// confirmGuestIPv6Boot marks the owner of id's namespace as holding its IPv6
+// link, unless it lost IPv6 in the meantime. It reports false while the
+// namespace has no owner yet.
+func (m *Manager) confirmGuestIPv6Boot(id, netnsName string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	owner := m.resolvedEgressOwnerLocked(id)
+	if owner == nil || owner.Net.Netns != netnsName {
+		return false
+	}
+	if owner.Net.IPv6 && !owner.ipv6Revoked && !owner.guestIPv6 {
+		owner.guestIPv6 = true
+		if m.live[id] == owner {
+			m.markAdoptionDirty(id)
+		}
+	}
+	return true
+}
+
 // resumeNetworkIPv6 is the hook's ipv6 field: nil without a request, so
 // a hook sent outside a wake or resume leaves the guest's eth0 as is.
 func resumeNetworkIPv6(ctx context.Context) *bool {

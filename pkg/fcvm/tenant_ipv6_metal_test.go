@@ -114,6 +114,16 @@ func TestMetalTenantIPv6WebSession(t *testing.T) {
 	if out := exec6(ipv6Probe + ipv6MetalHost + " 443"); out != ipv6MetalHost+" 443 closed\n" {
 		t.Fatalf("before the grant:\n%s", out)
 	}
+	// guest-init's stage line confirms the link, so the resolver gives the
+	// session AAAA answers (ADR-20261213134629 §5, §8).
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if id, ok := m.ResolveServiceCaller(inst.Net.HostIP); ok && id.IPv6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the resolver never heard the session's IPv6")
+		}
+	}
 	owner := resolvedOwner(t, m, inst.Net.HostIP)
 	if err := m.AllowResolvedEgressNamed(ctx, inst.Net.HostIP, owner, "v6.example.com", []netip.Addr{netip.MustParseAddr(ipv6MetalHost)}, time.Minute, 0); err != nil {
 		t.Fatalf("grant: %v", err)

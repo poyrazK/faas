@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/netns"
 )
 
 func TestTenantIPv6For(t *testing.T) {
@@ -235,5 +237,49 @@ func TestServiceCallerIPv6ForSandboxSessions(t *testing.T) {
 	m.live["s-1"] = inst
 	if id, ok := m.ResolveServiceCaller(inst.Lease.HostIP); !ok || !id.IPv6 {
 		t.Fatalf("sandbox session identity: %+v %v", id, ok)
+	}
+}
+
+type consoleMarkerVMM struct {
+	*fakeVMM
+	shown atomic.Bool
+}
+
+func (v *consoleMarkerVMM) consoleShows(_, marker string) bool {
+	return marker == tenantIPv6StageMarker && v.shown.Load()
+}
+
+// adr: 20261213134629 §8 — a cold boot's guest is IPv6 to the resolver only
+// once guest-init writes its stage line; the booting owner carries the
+// confirmation to the published instance.
+func TestColdBootGuestIPv6NeedsTheStageLine(t *testing.T) {
+	vmm := &consoleMarkerVMM{fakeVMM: &fakeVMM{}}
+	m := newTestManager(&fakeRunner{}, vmm)
+	lease := Lease{Instance: "c-1", Netns: "fc-c-1", HostIP: netip.MustParseAddr("10.100.0.11")}
+	nc := netns.Config{Netns: "fc-c-1", IPv6: true}
+	m.registerBootingEgressOwner(lease, nc, WakeRequest{AppID: "a"}, false)
+	m.watchGuestIPv6Boot(t.Context(), "c-1", "fc-c-1")
+	time.Sleep(150 * time.Millisecond)
+	if id, _ := m.ResolveServiceCaller(lease.HostIP); id.IPv6 {
+		t.Fatal("IPv6 before guest-init confirmed its link")
+	}
+	vmm.shown.Store(true)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if id, _ := m.ResolveServiceCaller(lease.HostIP); id.IPv6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stage line never confirmed the booting owner")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	inst := &Instance{Lease: lease, Net: nc}
+	m.mu.Lock()
+	m.adoptBootingEgressLocked(inst)
+	m.live["c-1"] = inst
+	m.mu.Unlock()
+	if !inst.guestIPv6 {
+		t.Fatal("publication dropped the boot-time confirmation")
 	}
 }
