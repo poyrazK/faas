@@ -7,6 +7,7 @@ package agentd_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/agentd"
+	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/volbackup"
 )
@@ -289,4 +291,72 @@ func TestSandboxStorageMeterCountsSharedChunksOnce(t *testing.T) {
 		volumeBytes != (3+1)*volbackup.ChunkBytes {
 		t.Fatalf("metered volume bytes %d (want %d): %v", volumeBytes, (3+1)*volbackup.ChunkBytes, err)
 	}
+}
+
+// adr: 20261209094558 amendment 1 — a paused writer whose pause stored no
+// version of its named volume and whose node has not come back within
+// SandboxPinnedResumeWaitSec is refused, staying paused with
+// sandbox_volume_version_behind as its outcome; once the owner accepts the
+// older version it cold-boots from the newest one, and the pins clear so a
+// later loss is never taken as accepted.
+func TestSandboxNamedVolumeStaleResumeNeedsTheOwner(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	_, err := store.CreateSandboxNamedVolume(ctx, agentstore.SandboxNamedVolumeCreate{AccountID: account, Name: "data", SizeGB: 2, Max: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: agentstore.SandboxPersistent,
+		Preset: "codex", RAMMB: 2048, VCPU: 2, VolumeGB: 10, NetworkMode: "registries", IdleTimeoutSec: 600,
+		ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100, PersistentMax: 10,
+		Volumes: []agentstore.SandboxVolumeAttach{{Volume: "data", MountPath: "/data", Mode: agentstore.SandboxVolumeRW}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSandboxSchedd{}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{Workspaces: &memStore{blob: map[string][]byte{}}})
+	done := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
+	if _, err := store.PauseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	// The resume is asked while the node may still come back; by the claim
+	// the wait is over (the pause's version never reached the store).
+	if _, err := store.ResumeSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Duration(api.SandboxPinnedResumeWaitSec+60) * time.Second
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_session_volume_attachments SET pause_version_missing_at = now() - make_interval(secs => $2)
+		WHERE session_id = $1`, sb.ID, stale.Seconds()); err != nil {
+		t.Fatal(err)
+	}
+	done = holdSandbox(t, sbx)
+	waitFor(t, "refused", func() bool {
+		got := sandboxState(t, store, sb.ID)
+		return got.State == agentstore.SandboxPaused && got.ResumeRequestedAt == nil && got.OutcomeCode != ""
+	})
+	if got := sandboxState(t, store, sb.ID); got.OutcomeCode != api.CodeSandboxVolumeVersionBehind {
+		t.Fatalf("refused resume outcome = %q %q", got.OutcomeCode, got.OutcomeMessage)
+	}
+	// A plain resume asked now is refused at once.
+	if _, err := store.ResumeSandbox(ctx, account, sb.ID); !errors.Is(err, agentstore.ErrSandboxVolumeVersionBehind) {
+		t.Fatalf("plain resume after the wait = %v", err)
+	}
+	if _, err := store.ResumeSandboxAccepting(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "resumed cold", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
+	start := lastStart(t, fake, sb.ID)
+	if start.GetResume() != nil || len(start.GetNamedVolumes()) != 1 {
+		t.Fatalf("accepted resume start = %v", start)
+	}
+	waitFor(t, "pins cleared", func() bool {
+		atts, err := store.SandboxVolumeAttachments(ctx, sb.ID)
+		return err == nil && len(atts) == 1 && atts[0].PauseVersionMissingAt.IsZero() && atts[0].OlderVersionAcceptedAt.IsZero()
+	})
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
 }

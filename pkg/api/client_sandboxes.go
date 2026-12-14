@@ -58,8 +58,14 @@ func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
 
 // ResumeSandbox asks for a paused persistent session's resume.
 func (c *Client) ResumeSandbox(ctx context.Context, id string) (Sandbox, error) {
+	return c.ResumeSandboxWith(ctx, id, ResumeSandboxRequest{})
+}
+
+// ResumeSandboxWith is ResumeSandbox with options (ADR-20261209094558
+// amendment 1).
+func (c *Client) ResumeSandboxWith(ctx context.Context, id string, req ResumeSandboxRequest) (Sandbox, error) {
 	var out Sandbox
-	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/resume", struct{}{}, &out)
+	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/resume", req, &out)
 }
 
 // CreateSandbox queues one session (ADR-20261027090013 §3).

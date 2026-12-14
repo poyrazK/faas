@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acceptSandboxOlderVolumeVersions = `-- name: AcceptSandboxOlderVolumeVersions :execrows
+UPDATE sandbox_session_volume_attachments a SET older_version_accepted_at=now()
+  FROM sandbox_sessions s
+ WHERE a.session_id=s.id AND s.id=$1::text::uuid AND s.account_id=$2::text::uuid
+   AND a.mode='rw' AND a.pause_version_missing_at IS NOT NULL
+`
+
+type AcceptSandboxOlderVolumeVersionsParams struct {
+	SessionID string
+	AccountID string
+}
+
+// The owner accepts that a writer whose node copy is out of reach resumes
+// from its newest stored version, without the pause's capture.
+func (q *Queries) AcceptSandboxOlderVolumeVersions(ctx context.Context, db DBTX, arg AcceptSandboxOlderVolumeVersionsParams) (int64, error) {
+	result, err := db.Exec(ctx, acceptSandboxOlderVolumeVersions, arg.SessionID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const accountAgentLoad = `-- name: AccountAgentLoad :one
 SELECT a.plan,
   ((SELECT count(*) FROM agent_runs r WHERE r.account_id=a.id AND r.state IN ('starting','running','delivering'))
@@ -712,6 +734,19 @@ UPDATE sandbox_actions SET screenshot_key = NULL WHERE id = $1::text::uuid
 
 func (q *Queries) ClearSandboxScreenshot(ctx context.Context, db DBTX, id string) error {
 	_, err := db.Exec(ctx, clearSandboxScreenshot, id)
+	return err
+}
+
+const clearSandboxVolumePins = `-- name: ClearSandboxVolumePins :exec
+UPDATE sandbox_session_volume_attachments SET pause_version_missing_at=NULL, older_version_accepted_at=NULL
+ WHERE session_id=$1::text::uuid AND mode='rw'
+`
+
+// A writer resumed from its newest stored version without the capture: its
+// copy is current again, so neither the pin nor the acceptance carries over
+// to a later pause.
+func (q *Queries) ClearSandboxVolumePins(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, clearSandboxVolumePins, sessionID)
 	return err
 }
 
@@ -6284,22 +6319,24 @@ func (q *Queries) ListSandboxSessionDomains(ctx context.Context, db DBTX, arg Li
 
 const listSandboxSessionVolumeAttachments = `-- name: ListSandboxSessionVolumeAttachments :many
 SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
-  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at,
+  a.older_version_accepted_at
  FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
  WHERE a.session_id=$1::text::uuid
  ORDER BY a.position
 `
 
 type ListSandboxSessionVolumeAttachmentsRow struct {
-	VolumeID              string
-	Name                  string
-	Mode                  string
-	VersionID             string
-	MountPath             string
-	Position              int16
-	SizeGb                int32
-	LatestVersionID       string
-	PauseVersionMissingAt pgtype.Timestamptz
+	VolumeID               string
+	Name                   string
+	Mode                   string
+	VersionID              string
+	MountPath              string
+	Position               int16
+	SizeGb                 int32
+	LatestVersionID        string
+	PauseVersionMissingAt  pgtype.Timestamptz
+	OlderVersionAcceptedAt pgtype.Timestamptz
 }
 
 // A session's named volumes in drive order, with what vmmd needs to
@@ -6323,6 +6360,7 @@ func (q *Queries) ListSandboxSessionVolumeAttachments(ctx context.Context, db DB
 			&i.SizeGb,
 			&i.LatestVersionID,
 			&i.PauseVersionMissingAt,
+			&i.OlderVersionAcceptedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -7834,6 +7872,30 @@ func (q *Queries) MarkSandboxPauseVersions(ctx context.Context, db DBTX, arg Mar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const markSandboxResumeVolumeBehind = `-- name: MarkSandboxResumeVolumeBehind :exec
+UPDATE sandbox_sessions SET outcome_code=$1::text, outcome_message=$2::text, updated_at=now()
+ WHERE id=$3::text::uuid AND account_id=$4::text::uuid AND state='paused'
+`
+
+type MarkSandboxResumeVolumeBehindParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	SessionID      string
+	AccountID      string
+}
+
+// A paused session whose resume apid refused for an older volume version
+// shows why until it resumes (ADR-20261207161113 §1).
+func (q *Queries) MarkSandboxResumeVolumeBehind(ctx context.Context, db DBTX, arg MarkSandboxResumeVolumeBehindParams) error {
+	_, err := db.Exec(ctx, markSandboxResumeVolumeBehind,
+		arg.OutcomeCode,
+		arg.OutcomeMessage,
+		arg.SessionID,
+		arg.AccountID,
+	)
+	return err
 }
 
 const markSandboxSessionNetworkApplied = `-- name: MarkSandboxSessionNetworkApplied :execrows
@@ -10572,6 +10634,31 @@ func (q *Queries) SandboxNamedVolumeVersionSource(ctx context.Context, db DBTX, 
 	var i SandboxNamedVolumeVersionSourceRow
 	err := row.Scan(&i.VolumeID, &i.SizeGb)
 	return i, err
+}
+
+const sandboxResumeVolumeBehind = `-- name: SandboxResumeVolumeBehind :one
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_session_volume_attachments
+   WHERE session_id=$1::text::uuid AND mode='rw'
+     AND pause_version_missing_at <= now() - make_interval(secs => $2::double precision)
+     AND (older_version_accepted_at IS NULL OR older_version_accepted_at < pause_version_missing_at)
+)::boolean AS behind
+`
+
+type SandboxResumeVolumeBehindParams struct {
+	SessionID   string
+	WaitSeconds float64
+}
+
+// Whether a paused writer's resume would boot without its capture from an
+// older version than the pause's node holds: a written volume's pauses
+// stored no version for longer than wait_seconds, and its owner has not
+// accepted that since (ADR-20261209094558 amendment 1).
+func (q *Queries) SandboxResumeVolumeBehind(ctx context.Context, db DBTX, arg SandboxResumeVolumeBehindParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxResumeVolumeBehind, arg.SessionID, arg.WaitSeconds)
+	var behind bool
+	err := row.Scan(&behind)
+	return behind, err
 }
 
 const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one
