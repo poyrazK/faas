@@ -8,6 +8,9 @@ import type { FirstGitPreviewSecretEntry } from './FirstGitPreviewSecretEntry.js
 import type { FirstGitProductionActivation } from './FirstGitProductionActivation.js';
 import type { FirstGitProductionStage } from './FirstGitProductionStage.js';
 import type { PreviewVerificationResponse } from './PreviewVerificationResponse.js';
+/**
+ * The current first Git preview state, with its exact deployment and recorded response evidence.
+ */
 export type FirstGitPreview = {
   operation_id?: string;
   status: string;

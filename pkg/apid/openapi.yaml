@@ -27890,7 +27890,7 @@ paths:
             schema: { $ref: '#/components/schemas/FirstGitPreviewPlanRequest' }
       responses:
         '200':
-          description: First private preview result.
+          description: Reviewed first Git preview source and configuration requirements.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FirstGitPreview' }
@@ -27943,7 +27943,7 @@ paths:
             schema: { $ref: '#/components/schemas/FirstGitPreviewOperation' }
       responses:
         '200':
-          description: First private preview result.
+          description: Resumable first Git preview operation and its accepted deployment, when available.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FirstGitPreview' }
@@ -27967,7 +27967,7 @@ paths:
             schema: { $ref: '#/components/schemas/FirstGitPreviewOperation' }
       responses:
         '200':
-          description: First private preview result.
+          description: Exact preview or production response evidence from the approved check.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FirstGitPreview' }
@@ -28015,7 +28015,7 @@ paths:
             schema: { $ref: '#/components/schemas/FirstGitPreviewOperation' }
       responses:
         '200':
-          description: First private preview result.
+          description: Saved approval for future private GitHub pull request previews.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FirstGitPreview' }
@@ -40268,10 +40268,6 @@ paths:
         in: query
         description: Pushed branch name. Defaults to the app's production branch.
         schema: { type: string, maxLength: 255 }
-      - name: deployment_id
-        in: query
-        description: Exact deployment from a previous snapshot or an ambiguous match.
-        schema: { type: string, format: uuid }
       - name: run_id
         in: query
         description: Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
@@ -40291,6 +40287,11 @@ paths:
     get:
       tags: [github]
       operationId: getGitHubPushRelease
+      parameters:
+        - name: deployment_id
+          in: query
+          description: Exact deployment from a previous snapshot or an ambiguous match.
+          schema: { type: string, format: uuid }
       summary: Read the exact production release triggered by a GitHub push.
       description: |
         Follow a branch push through its exact deployment and build. A
@@ -125563,6 +125564,7 @@ components:
         source_root: {type: string}
         check_path: {type: string}
     FirstGitTrackingRequest:
+      description: Selectors and approval for enabling or following production pushes from the first connected repository.
       type: object
       required: [operation_id]
       properties:
@@ -125571,6 +125573,7 @@ components:
         commit_sha: {type: string}
         deployment_id: {type: string, format: uuid}
     FirstGitProductionTracking:
+      description: The saved production tracking review, repository binding, or exact push and response evidence.
       type: object
       required: [status, app, repository, branch, head_sha, serving_commit_sha, activation_deployment_id, production_url]
       properties:
@@ -125589,6 +125592,7 @@ components:
         release: { $ref: '#/components/schemas/GitHubPushRelease' }
         public_proof: { $ref: '#/components/schemas/PromotionServingVerification' }
     FirstGitPreviewOperation:
+      description: An exact Git preview operation that a developer or assistant can resume.
       type: object
       required: [operation_id]
       properties:
@@ -125598,6 +125602,7 @@ components:
         activate_production: {type: boolean, description: Review or recover first public activation of the verified production stage.}
         activation_review: {type: string, description: Signed review token required on apply after explicit approval of the public release.}
     FirstGitPreviewSecretEntry:
+      description: A signed-in owner handoff for a missing private preview configuration key.
       type: object
       required: [key, scope, entry_url, expires_at]
       properties:
@@ -125606,6 +125611,7 @@ components:
         entry_url: {type: string, format: uri}
         expires_at: {type: string, format: date-time}
     FirstGitPreview:
+      description: The current first Git preview state, with its exact deployment and recorded response evidence.
       type: object
       required: [status, commit_sha, source_root, framework, start_command, check_path, app, preview_app, visibility, verified]
       properties:
@@ -125645,6 +125651,7 @@ components:
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
     FirstGitProductionStage:
+      description: The production candidate built from the verified first Git preview.
       type: object
       required: [preview_deployment_id, scope, traffic_percent]
       properties:
@@ -125652,6 +125659,7 @@ components:
         scope: {type: string, enum: [default]}
         traffic_percent: {type: integer, minimum: 0, maximum: 0}
     FirstGitProductionActivation:
+      description: The review or retained receipt for activating the first public release.
       type: object
       required: [production_url, traffic_percent]
       properties:
@@ -125663,6 +125671,7 @@ components:
         accepted_at: {type: string, format: date-time}
         proof: { $ref: '#/components/schemas/PromotionServingVerification' }
     FirstGitPreviewQuota:
+      description: The account capacity available to start a first Git preview.
       type: object
       required: [app_slots_available, developer_slots_available, needs_app_slot, needs_developer_slot]
       properties:
@@ -155158,7 +155167,7 @@ components:
         parent_app_id: { type: string, format: uuid }
         preview_app: { type: string }
         preview_app_id: { type: string, format: uuid }
-        pr_number: { type: integer, minimum: 0, description: Zero for a repository preview without a pull request. }
+        pr_number: { type: integer, minimum: 0, description: GitHub pull request number with zero reserved for repository-level previews. }
         deployment_id: { type: string, format: uuid }
         commit_sha: { type: string }
         pr_head_sha:

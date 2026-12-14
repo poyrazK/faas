@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A signed-in owner handoff for a missing private preview configuration key.
+ */
 export type FirstGitPreviewSecretEntry = {
   key: string;
   scope: 'pr-preview' | 'default';

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { PromotionServingVerification } from './PromotionServingVerification.js';
+/**
+ * The review or retained receipt for activating the first public release.
+ */
 export type FirstGitProductionActivation = {
   production_url: string;
   visibility?: 'internal' | 'public';

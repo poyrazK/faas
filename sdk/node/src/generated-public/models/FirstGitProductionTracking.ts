@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { GitHubPushRelease } from './GitHubPushRelease.js';
 import type { PromotionServingVerification } from './PromotionServingVerification.js';
+/**
+ * The saved production tracking review, repository binding, or exact push and response evidence.
+ */
 export type FirstGitProductionTracking = {
   status: 'review_required' | 'tracking';
   app: string;

@@ -11,6 +11,8 @@ T = TypeVar("T", bound="FirstGitPreviewQuota")
 
 @_attrs_define
 class FirstGitPreviewQuota:
+    """The account capacity available to start a first Git preview."""
+
     app_slots_available: int
     developer_slots_available: int
     needs_app_slot: bool

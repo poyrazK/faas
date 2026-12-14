@@ -17,6 +17,8 @@ T = TypeVar("T", bound="FirstGitPreviewSecretEntry")
 
 @_attrs_define
 class FirstGitPreviewSecretEntry:
+    """A signed-in owner handoff for a missing private preview configuration key."""
+
     key: str
     scope: FirstGitPreviewSecretEntryScope
     entry_url: str

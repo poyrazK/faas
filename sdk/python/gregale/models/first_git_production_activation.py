@@ -22,6 +22,8 @@ T = TypeVar("T", bound="FirstGitProductionActivation")
 
 @_attrs_define
 class FirstGitProductionActivation:
+    """The review or retained receipt for activating the first public release."""
+
     production_url: str
     traffic_percent: int
     visibility: FirstGitProductionActivationVisibility | Unset = UNSET

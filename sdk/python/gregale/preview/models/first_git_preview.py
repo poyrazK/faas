@@ -24,6 +24,8 @@ T = TypeVar("T", bound="FirstGitPreview")
 
 @_attrs_define
 class FirstGitPreview:
+    """The current first Git preview state, with its exact deployment and recorded response evidence."""
+
     status: str
     commit_sha: str
     source_root: str
@@ -38,8 +40,11 @@ class FirstGitPreview:
     pull_request: str | Unset = UNSET
     repository_url: str | Unset = UNSET
     production: FirstGitProductionStage | Unset = UNSET
+    """The production candidate built from the verified first Git preview."""
     activation: FirstGitProductionActivation | Unset = UNSET
+    """The review or retained receipt for activating the first public release."""
     quota: FirstGitPreviewQuota | Unset = UNSET
+    """The account capacity available to start a first Git preview."""
     current_head_sha: str | Unset = UNSET
     head_status: str | Unset = UNSET
     base_branch: str | Unset = UNSET
@@ -48,6 +53,7 @@ class FirstGitPreview:
     review_url: str | Unset = UNSET
     missing_keys: list[str] | Unset = UNSET
     secret_entry: FirstGitPreviewSecretEntry | Unset = UNSET
+    """A signed-in owner handoff for a missing private preview configuration key."""
     review_expires_at: datetime.datetime | Unset = UNSET
     deployment_id: str | Unset = UNSET
     deployment_status: str | Unset = UNSET

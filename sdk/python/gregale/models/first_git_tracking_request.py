@@ -14,6 +14,8 @@ T = TypeVar("T", bound="FirstGitTrackingRequest")
 
 @_attrs_define
 class FirstGitTrackingRequest:
+    """Selectors and approval for enabling or following production pushes from the first connected repository."""
+
     operation_id: str
     review_token: str | Unset = UNSET
     commit_sha: str | Unset = UNSET

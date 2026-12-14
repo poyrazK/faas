@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * An exact Git preview operation that a developer or assistant can resume.
+ */
 export type FirstGitPreviewOperation = {
   operation_id: string;
   /**

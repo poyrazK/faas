@@ -15,7 +15,7 @@ export type ReleasePreview = {
   preview_app: string;
   preview_app_id: string;
   /**
-   * Zero for a repository preview without a pull request.
+   * GitHub pull request number with zero reserved for repository-level previews.
    */
   pr_number: number;
   deployment_id: string;

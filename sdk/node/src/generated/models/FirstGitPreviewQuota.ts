@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The account capacity available to start a first Git preview.
+ */
 export type FirstGitPreviewQuota = {
   app_slots_available: number;
   developer_slots_available: number;

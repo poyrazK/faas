@@ -41,7 +41,7 @@ export class PreviewsService {
   /**
    * Review a private first preview from a GitHub repository or pull request URL.
    * Requires account-wide deploy access. Resolves the exact head through the connected installation, reports quota for a repository preview, and inspects one FastAPI workload without allocating an app or build.
-   * @returns FirstGitPreview First private preview result.
+   * @returns FirstGitPreview Reviewed first Git preview source and configuration requirements.
    * @throws ApiError
    */
   public static planFirstGitPreview({
@@ -112,7 +112,7 @@ export class PreviewsService {
   /**
    * Review configuration or recover the accepted first Git deployment.
    * Requires account-wide deploy access and the operation ID. Reports missing keys in the requested scope before acceptance and the retained deployment identity afterward. Set activate_production to review or read the activation receipt without probing.
-   * @returns FirstGitPreview First private preview result.
+   * @returns FirstGitPreview Resumable first Git preview operation and its accepted deployment, when available.
    * @throws ApiError
    */
   public static getFirstGitPreviewStatus({
@@ -147,7 +147,7 @@ export class PreviewsService {
   /**
    * Verify the response of the exact first Git deployment.
    * Requires account-wide deploy access and the operation ID. Runs the reviewed GET against the accepted deployment once it is ready. With stage_production, the result contains the saved production response metadata. With activate_production, returns the activation review or checks the public response against the exact activated deployment. The application request may wake the app.
-   * @returns FirstGitPreview First private preview result.
+   * @returns FirstGitPreview Exact preview or production response evidence from the approved check.
    * @throws ApiError
    */
   public static verifyFirstGitPreview({
@@ -217,7 +217,7 @@ export class PreviewsService {
   /**
    * Enable automatic private previews after verifying the reviewed release.
    * Requires account-wide deploy access and explicit approval. Records the verified exact release and enables private builds on subsequent pushes to this pull request. With repository_scope, approves future same-repository pull requests targeting the reviewed base branch. The application check may wake the app.
-   * @returns FirstGitPreview First private preview result.
+   * @returns FirstGitPreview Saved approval for future private GitHub pull request previews.
    * @throws ApiError
    */
   public static enableFirstGitPreviewAutomation({

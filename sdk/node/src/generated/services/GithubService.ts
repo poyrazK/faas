@@ -262,11 +262,11 @@ export class GithubService {
     slug,
     commitSha,
     branch,
-    deploymentId,
     runId,
     runAttempt,
     deployRunId,
     deployRunAttempt,
+    deploymentId,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -280,10 +280,6 @@ export class GithubService {
      * Pushed branch name. Defaults to the app's production branch.
      */
     branch?: string,
-    /**
-     * Exact deployment from a previous snapshot or an ambiguous match.
-     */
-    deploymentId?: string,
     /**
      * Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
      */
@@ -300,6 +296,10 @@ export class GithubService {
      * Exact attempt of the selected downstream deploy run.
      */
     deployRunAttempt?: string,
+    /**
+     * Exact deployment from a previous snapshot or an ambiguous match.
+     */
+    deploymentId?: string,
   }): CancelablePromise<GitHubPushRelease> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -310,11 +310,11 @@ export class GithubService {
       },
       query: {
         'branch': branch,
-        'deployment_id': deploymentId,
         'run_id': runId,
         'run_attempt': runAttempt,
         'deploy_run_id': deployRunId,
         'deploy_run_attempt': deployRunAttempt,
+        'deployment_id': deploymentId,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
@@ -342,7 +342,6 @@ export class GithubService {
     commitSha,
     deploymentId,
     branch,
-    deploymentId,
     runId,
     runAttempt,
     deployRunId,
@@ -364,10 +363,6 @@ export class GithubService {
      * Pushed branch name. Defaults to the app's production branch.
      */
     branch?: string,
-    /**
-     * Exact deployment from a previous snapshot or an ambiguous match.
-     */
-    deploymentId?: string,
     /**
      * Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
      */
@@ -394,7 +389,6 @@ export class GithubService {
       },
       query: {
         'branch': branch,
-        'deployment_id': deploymentId,
         'run_id': runId,
         'run_attempt': runAttempt,
         'deploy_run_id': deployRunId,

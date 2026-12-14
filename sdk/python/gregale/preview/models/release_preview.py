@@ -29,7 +29,7 @@ class ReleasePreview:
     preview_app: str
     preview_app_id: UUID
     pr_number: int
-    """Zero for a repository preview without a pull request."""
+    """GitHub pull request number with zero reserved for repository-level previews."""
     deployment_id: UUID
     commit_sha: str
     status: str

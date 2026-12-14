@@ -13,6 +13,8 @@ T = TypeVar("T", bound="FirstGitPreviewOperation")
 
 @_attrs_define
 class FirstGitPreviewOperation:
+    """An exact Git preview operation that a developer or assistant can resume."""
+
     operation_id: str
     repository_scope: bool | Unset = UNSET
     """Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted

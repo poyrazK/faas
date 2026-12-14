@@ -24,6 +24,8 @@ T = TypeVar("T", bound="FirstGitProductionTracking")
 
 @_attrs_define
 class FirstGitProductionTracking:
+    """The saved production tracking review, repository binding, or exact push and response evidence."""
+
     status: FirstGitProductionTrackingStatus
     app: str
     repository: str

@@ -17,6 +17,8 @@ T = TypeVar("T", bound="FirstGitProductionStage")
 
 @_attrs_define
 class FirstGitProductionStage:
+    """The production candidate built from the verified first Git preview."""
+
     preview_deployment_id: UUID
     scope: FirstGitProductionStageScope
     traffic_percent: int
