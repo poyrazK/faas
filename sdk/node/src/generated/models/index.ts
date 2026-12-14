@@ -254,6 +254,7 @@ export type { AppHealthRequestPolicy } from './AppHealthRequestPolicy.js';
 export type { AppHealthRequests } from './AppHealthRequests.js';
 export type { AppHealthResponse } from './AppHealthResponse.js';
 export type { AppHealthTriage } from './AppHealthTriage.js';
+export type { AppInstanceResources } from './AppInstanceResources.js';
 export type { AppLogDrainAnalyticsBucket } from './AppLogDrainAnalyticsBucket.js';
 export type { AppLogDrainAnalyticsResponse } from './AppLogDrainAnalyticsResponse.js';
 export type { AppLogDrainAnalyticsSummary } from './AppLogDrainAnalyticsSummary.js';
@@ -723,6 +724,7 @@ export type { CreatePlatformTenantRequest } from './CreatePlatformTenantRequest.
 export type { CreatePlatformTenantSelfConsumerRequest } from './CreatePlatformTenantSelfConsumerRequest.js';
 export type { CreatePlatformTenantSelfHostnameRequest } from './CreatePlatformTenantSelfHostnameRequest.js';
 export type { CreatePlatformTenantWebhookRequest } from './CreatePlatformTenantWebhookRequest.js';
+export type { CreatePostgresDatabaseTaskRequest } from './CreatePostgresDatabaseTaskRequest.js';
 export type { CreatePreviewRequest } from './CreatePreviewRequest.js';
 export type { CreatePrivateNetworkPeeringRequest } from './CreatePrivateNetworkPeeringRequest.js';
 export type { CreatePrivateNetworkRequest } from './CreatePrivateNetworkRequest.js';
@@ -1199,6 +1201,7 @@ export type { EnvironmentGitRevisionApproval } from './EnvironmentGitRevisionApp
 export type { EnvironmentGitSource } from './EnvironmentGitSource.js';
 export type { EnvironmentGitSourceSpec } from './EnvironmentGitSourceSpec.js';
 export type { EnvironmentGitSourceUpdate } from './EnvironmentGitSourceUpdate.js';
+export type { EnvironmentJobInputPrefix } from './EnvironmentJobInputPrefix.js';
 export type { EnvironmentJobSchedule } from './EnvironmentJobSchedule.js';
 export type { EnvironmentJobSmoke } from './EnvironmentJobSmoke.js';
 export type { EnvironmentPolicy } from './EnvironmentPolicy.js';
@@ -3124,6 +3127,8 @@ export type { PostgresBackupVerificationRunID } from './PostgresBackupVerificati
 export type { PostgresChangeFeed } from './PostgresChangeFeed.js';
 export type { PostgresChangesPendingInstall } from './PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './PostgresChangesResponse.js';
+export type { PostgresDatabaseTask } from './PostgresDatabaseTask.js';
+export type { PostgresDatabaseTaskID } from './PostgresDatabaseTaskID.js';
 export type { PostgresEvidenceEnvironment } from './PostgresEvidenceEnvironment.js';
 export type { PostgresEvidenceProjectSlug } from './PostgresEvidenceProjectSlug.js';
 export type { PostgresEvidencePromotionID } from './PostgresEvidencePromotionID.js';

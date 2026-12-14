@@ -4582,6 +4582,7 @@ type AccountResponse struct {
 	AbuseHold     *AccountAbuseHold `json:"abuse_hold,omitempty"`
 	ID            string            `json:"id"`
 	Email         string            `json:"email"`
+	CreatedAt     *time.Time        `json:"created_at,omitempty"`
 	EmailVerified bool              `json:"email_verified"`
 	// DisplayName is the account's optional human name; omitted when unset.
 	DisplayName string `json:"display_name,omitempty"`
@@ -5252,7 +5253,8 @@ type InstanceResponse struct {
 	ParkedAt      string `json:"parked_at,omitempty"`
 	// Resident reports whether the row currently holds host memory. Historical
 	// parked/stopped/failed rows return false when explicitly requested.
-	Resident bool `json:"resident"`
+	Resident  bool                  `json:"resident"`
+	Resources *AppInstanceResources `json:"resources,omitempty"`
 	// WakeID is the per-wake stable identifier minted by schedd at
 	// CreateInstance time (UUIDv7). Distinct from `id` (the row PK):
 	// one row can carry many WakeIDs over its lifetime as the app is

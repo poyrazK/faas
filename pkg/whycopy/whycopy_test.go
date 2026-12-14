@@ -70,6 +70,8 @@ func TestDecorate_ObservedRenderer(t *testing.T) {
 		{api.CodeAppNotListening, "8080", "why", ":8080"},
 		{api.CodeEnvVarMissing, "DATABASE_URL", "fix", "DATABASE_URL"},
 		{api.CodeDepInstallFailed, "npm", "fix", "npm"},
+		{api.CodeBuildUndetected, "apps/web", "why", `source root, "apps/web"`},
+		{api.CodeBuildUndetected, "apps/web", "fix", `Dockerfile in "apps/web"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {
@@ -206,5 +208,46 @@ func TestDecorate_AppRuntimeOOM_NilObservedUsesStatic(t *testing.T) {
 	}
 	if strings.Contains(p.Fix, "at least") {
 		t.Errorf("static Fix should not contain templated 'at least N MB'; got %q", p.Fix)
+	}
+}
+
+// build_undetected names the root that was searched: the repository root, or
+// the configured source root (cut to fit the CLI's 512 bytes).
+func TestDecorate_BuildUndetected_NamesTheRootSearched(t *testing.T) {
+	long := strings.Repeat("deep/", 60) + "web"
+	tests := []struct {
+		name     string
+		observed any
+		wantWhy  string
+		wantFix  string
+	}{
+		{"repository root", nil, "the repository root", "add a Dockerfile at the root of the deployed source"},
+		{"empty source root", "", "the repository root", "add a Dockerfile at the root of the deployed source"},
+		{"source root", "apps/web", `source root, "apps/web"`, `add a Dockerfile in "apps/web"`},
+		{"long source root", long, `deep/web"`, `deep/web"`},
+		// A root never opens a backticked span, so it cannot become a
+		// runnable command.
+		{"backticks and a gregale command", "tools/`gregale apps delete x`", `"tools/'gregale apps delete x'"`, `"tools/'gregale apps delete x'"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := api.NewProblem(0, api.CodeBuildUndetected, "title", "detail")
+			Decorate(p, api.CodeBuildUndetected, tc.observed)
+			if !strings.Contains(p.Hint, "no build step ran") {
+				t.Errorf("hint = %q", p.Hint)
+			}
+			if !strings.Contains(p.Why, tc.wantWhy) || !strings.Contains(p.Why, "package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod or Dockerfile") {
+				t.Errorf("why = %q, want %q and the files looked for", p.Why, tc.wantWhy)
+			}
+			if !strings.Contains(p.Fix, tc.wantFix) || !strings.Contains(p.Fix, "`gregale deploy --project`") {
+				t.Errorf("fix = %q, want %q and the project deploy", p.Fix, tc.wantFix)
+			}
+			if got := Commands(p.Fix); len(got) != 1 || got[0] != "gregale deploy --project" {
+				t.Errorf("Commands(fix) = %q, want only the project deploy", got)
+			}
+			if len(p.Why) > 512 || len(p.Fix) > 512 {
+				t.Errorf("why %d bytes, fix %d bytes; the CLI caps each at 512", len(p.Why), len(p.Fix))
+			}
+		})
 	}
 }

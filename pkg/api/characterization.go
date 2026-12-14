@@ -7,6 +7,10 @@ package api
 // (ADR-20261018101500).
 const ProvenWorkerBootArg = "faas.worker=proven"
 
+// TenantIPv6BootArg tells guest-init to configure the fixed inner IPv6
+// link, fd00:fa::2/126 via fd00:fa::1 (ADR-20261213134629 §2).
+const TenantIPv6BootArg = "faas.ipv6=1"
+
 // RawTCPListenerBootArg is the kernel command-line flag vmmd adds to a cold
 // boot whose routed port is a raw TCP server (a managed Valkey cache, a
 // declared TCP port). Characterization's L7 probes would send an HTTP GET

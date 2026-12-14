@@ -75,8 +75,14 @@ type PostgresDatabaseTask struct {
 	FailureMessage    string
 	StartedAt         *time.Time
 	FinishedAt        *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// LoginIssuedAt is when apid issued the task's console login; a task
+	// recorded before logins were issued has none. LoginDisabledAt is when
+	// apid's sweep turned the login off after the task ended. The sealed
+	// login itself is never part of the task (ADR-20261204214006 §4).
+	LoginIssuedAt   *time.Time
+	LoginDisabledAt *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // Command is the argv the task VM runs: the database task SQL built-in with
@@ -86,7 +92,11 @@ func (t PostgresDatabaseTask) Command() []string {
 }
 
 // CreatePostgresDatabaseTaskParams is an admitted database task request.
+// apid issues the task's console login before it records the task, under
+// the database's login lock, so the task's ID is chosen first and the login
+// arrives sealed (ADR-20261204214006 §4).
 type CreatePostgresDatabaseTaskParams struct {
+	ID                string
 	AccountID         string
 	DatabaseID        string
 	Mode              api.PostgresTaskSQLMode
@@ -95,9 +105,22 @@ type CreatePostgresDatabaseTaskParams struct {
 	MaxRows           int
 	TimeoutSeconds    int
 	AttachTokenSHA256 [sha256.Size]byte
+	// CredentialCiphertext is the task's console login, sealed to the
+	// runtime domain.
+	CredentialCiphertext []byte
 }
 
+// PostgresDatabaseTaskCredentialMaxBytes bounds a sealed console login, as
+// the table's login CHECK does.
+const PostgresDatabaseTaskCredentialMaxBytes = 16 << 10
+
 func (p CreatePostgresDatabaseTaskParams) validate() error {
+	if _, err := uuid.Parse(p.ID); err != nil {
+		return fmt.Errorf("%w: task id", ErrPostgresDatabaseTaskInvalid)
+	}
+	if n := len(p.CredentialCiphertext); n == 0 || n > PostgresDatabaseTaskCredentialMaxBytes {
+		return fmt.Errorf("%w: sealed login", ErrPostgresDatabaseTaskInvalid)
+	}
 	if _, err := uuid.Parse(p.AccountID); err != nil {
 		return fmt.Errorf("%w: account id", ErrPostgresDatabaseTaskInvalid)
 	}
@@ -133,6 +156,7 @@ func (s *PgStore) CreatePostgresDatabaseTask(ctx context.Context, p CreatePostgr
 	if err := p.validate(); err != nil {
 		return PostgresDatabaseTask{}, err
 	}
+	taskID, _ := parsePgUUID(p.ID)
 	accountID, _ := parsePgUUID(p.AccountID)
 	databaseID, _ := parsePgUUID(p.DatabaseID)
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -161,14 +185,17 @@ func (s *PgStore) CreatePostgresDatabaseTask(ctx context.Context, p CreatePostgr
 		return PostgresDatabaseTask{}, ErrPostgresDatabaseTaskBound
 	}
 	row, err := q.InsertPostgresDatabaseTask(ctx, tx, taskdb.InsertPostgresDatabaseTaskParams{
-		AccountID: accountID, DatabaseID: databaseID, Mode: string(p.Mode),
+		ID: taskID, AccountID: accountID, DatabaseID: databaseID, Mode: string(p.Mode),
 		ScriptSha256: p.ScriptSHA256[:], ScriptBytes: int32(p.ScriptBytes), MaxRows: int32(p.MaxRows),
 		TimeoutSeconds: int32(p.TimeoutSeconds), AttachTokenSha256: p.AttachTokenSHA256[:],
+		CredentialCiphertext: p.CredentialCiphertext,
 	})
 	var pgErr *pgconn.PgError
 	switch {
 	case errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == postgresDatabaseTaskOneActiveIndex:
 		return PostgresDatabaseTask{}, ErrPostgresDatabaseTaskActive
+	case errors.As(err, &pgErr) && pgErr.Code == "23505":
+		return PostgresDatabaseTask{}, fmt.Errorf("%w: task id in use", ErrPostgresDatabaseTaskInvalid)
 	case errors.As(err, &pgErr) && pgErr.Code == "23503":
 		return PostgresDatabaseTask{}, ErrNotFound
 	case err != nil:
@@ -203,7 +230,8 @@ func pgPostgresDatabaseTask(row taskdb.PostgresDatabaseTask) PostgresDatabaseTas
 		TimeoutSeconds: int(row.TimeoutSeconds), Status: PostgresDatabaseTaskStatus(row.Status),
 		CancelRequestedAt: pgTimePtr(row.CancelRequestedAt), FailureCode: row.FailureCode.String,
 		FailureMessage: row.FailureMessage.String, StartedAt: pgTimePtr(row.StartedAt),
-		FinishedAt: pgTimePtr(row.FinishedAt), CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt),
+		FinishedAt: pgTimePtr(row.FinishedAt), LoginIssuedAt: pgTimePtr(row.LoginIssuedAt), LoginDisabledAt: pgTimePtr(row.LoginDisabledAt),
+		CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt),
 	}
 	copy(task.ScriptSHA256[:], row.ScriptSha256)
 	if row.ExitCode.Valid {
@@ -232,16 +260,21 @@ func (m *MemStore) CreatePostgresDatabaseTask(_ context.Context, p CreatePostgre
 			return PostgresDatabaseTask{}, ErrPostgresDatabaseTaskActive
 		}
 	}
-	now := time.Now().UTC()
+	if _, taken := m.postgresDatabaseTasks[p.ID]; taken {
+		return PostgresDatabaseTask{}, fmt.Errorf("%w: task id in use", ErrPostgresDatabaseTaskInvalid)
+	}
+	now := m.postgresDatabaseTaskNow()
 	task := PostgresDatabaseTask{
-		ID: uuid.NewString(), AccountID: p.AccountID, DatabaseID: p.DatabaseID, Mode: p.Mode,
+		ID: p.ID, AccountID: p.AccountID, DatabaseID: p.DatabaseID, Mode: p.Mode,
 		ScriptSHA256: p.ScriptSHA256, ScriptBytes: p.ScriptBytes, MaxRows: p.MaxRows, TimeoutSeconds: p.TimeoutSeconds,
-		Status: PostgresDatabaseTaskQueued, CreatedAt: now, UpdatedAt: now,
+		Status: PostgresDatabaseTaskQueued, LoginIssuedAt: &now, CreatedAt: now, UpdatedAt: now,
 	}
 	if m.postgresDatabaseTasks == nil {
 		m.postgresDatabaseTasks = make(map[string]PostgresDatabaseTask)
+		m.postgresDatabaseTaskLogins = make(map[string][]byte)
 	}
 	m.postgresDatabaseTasks[task.ID] = task
+	m.postgresDatabaseTaskLogins[task.ID] = append([]byte(nil), p.CredentialCiphertext...)
 	return task, nil
 }
 
@@ -253,4 +286,15 @@ func (m *MemStore) PostgresDatabaseTaskByID(_ context.Context, accountID, databa
 		return PostgresDatabaseTask{}, ErrNotFound
 	}
 	return task, nil
+}
+
+// postgresDatabaseTaskNow is the time now, after any time given to a task
+// before. The caller holds m.mu.
+func (m *MemStore) postgresDatabaseTaskNow() time.Time {
+	now := time.Now().UTC()
+	if !now.After(m.postgresDatabaseTaskClock) {
+		now = m.postgresDatabaseTaskClock.Add(time.Microsecond)
+	}
+	m.postgresDatabaseTaskClock = now
+	return now
 }

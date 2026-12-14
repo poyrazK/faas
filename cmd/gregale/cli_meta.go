@@ -6030,6 +6030,21 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261117091026 §1, rule forms ADR-20261211105334.
+		Name:    "sandbox-egress-policy",
+		DocSlug: "sandbox-egress-policy",
+		Short:   "Read or change the account's default egress policy for web sessions",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's egress policy"},
+			{Name: "set", Short: "Replace the account's egress policy", Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
+			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
+				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
+			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
+		},
+	},
+	{
 		// ADR-20261128180713: live view and saved browser profiles.
 		Name:    "sandbox-browser",
 		DocSlug: "sandbox-browser",
@@ -6148,6 +6163,35 @@ var cliCommands = []cliCommand{
 					{Name: "instruction", Short: "what to extract, in words (default: the schema's descriptions)", Value: "TEXT"},
 					{Name: "selector", Short: "read only the elements this CSS selector matches (default: the whole page)", Value: "CSS"},
 				}, Examples: []string{"gregale sandbox browser data extract 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model gpt-4o-mini --schema @product.schema.json --selector main"}},
+			// ADR-20261211201414 §7: any page action.
+			{Name: "act", Short: "Run one action on a browser session's page and print the page it left", Positionals: []string{"<sandbox-id>", "<kind>"},
+				Notes: []string{"Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.",
+					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
+					"Refs change with every action; take a snapshot before using one."},
+				Flags: []cliFlag{
+					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
+					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
+					{Name: "url", Short: "navigate's and tab_open's URL", Value: "URL"},
+					{Name: "text", Short: "what type enters, or what --wait-for text or url_contains looks for", Value: "TEXT"},
+					{Name: "submit", Short: "type presses Enter after the text", Bool: true},
+					{Name: "key", Short: "press's key", Value: "KEY", ClosedSet: api.SandboxBrowserKeys},
+					{Name: "direction", Short: "scroll's direction", Value: "DIR", ClosedSet: []string{"up", "down"}},
+					{Name: "value", Short: "a select option, by value or visible label (repeat for several)", Value: "V"},
+					{Name: "path", Short: "a file under /workspace to upload (repeat for several)", Value: "PATH"},
+					{Name: "wait-for", Short: "wait's condition", Value: "C", ClosedSet: api.SandboxBrowserWaitFor},
+					{Name: "wait-ms", Short: "--wait-for ms's milliseconds", Value: "N"},
+					{Name: "tab", Short: "tab_switch's and tab_close's tab, from the snapshot's tabs", Value: "N"},
+					{Name: "button", Short: "click's mouse button (default left)", Value: "B", ClosedSet: api.SandboxBrowserButtons},
+					{Name: "clicks", Short: "click's count, 1 to 3: 2 double-clicks", Value: "N"},
+					{Name: "to-ref", Short: "drag's target element, from the last snapshot", Value: "N"},
+					{Name: "to-selector", Short: "drag's target element as a CSS selector", Value: "CSS"},
+					{Name: "checked", Short: "check ticks the element", Bool: true},
+					{Name: "unchecked", Short: "check unticks the element", Bool: true},
+					{Name: "screenshot", Short: "also capture the viewport and write the JPEG to this file", Value: "FILE"},
+				}, Examples: []string{"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 click --selector '#row-3' --clicks 2",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 drag --ref 4 --to-selector '#done'",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 check --selector '#terms' --checked",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 wait --wait-for network_idle"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",

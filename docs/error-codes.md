@@ -522,7 +522,9 @@ See [Troubleshooting](troubleshooting.md).
 
 ### `build_undetected`
 
-HTTP 400 Bad Request
+HTTP 400 Bad Request · No app found
+
+Gregale found no app to build in the source root, so no build step ran
 
 See [Troubleshooting](troubleshooting.md).
 
@@ -1318,7 +1320,7 @@ See [Errors](errors.md), [Functions and runtimes](functions.md).
 
 The response's `title` and `detail` describe the failure.
 
-See [Errors](errors.md), [Functions and runtimes](functions.md).
+See [Errors](errors.md), [Call one function from another](functions-call-another.md), [Functions and runtimes](functions.md).
 
 ### `function_send_rate_limited`
 
@@ -5200,7 +5202,7 @@ HTTP 503 Service Unavailable · Workflow replay preview read timed out
 
 HTTP 404 Not Found
 
-See [Functions and runtimes](functions.md).
+See [Run a function as a durable workflow](functions-durable-workflow.md), [Functions and runtimes](functions.md).
 
 ### `workflow_not_running`
 

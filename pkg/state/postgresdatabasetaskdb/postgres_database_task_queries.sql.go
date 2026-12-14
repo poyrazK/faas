@@ -27,7 +27,7 @@ func (q *Queries) CountPostgresDatabaseTaskHoldingBindings(ctx context.Context, 
 }
 
 const getPostgresDatabaseTask = `-- name: GetPostgresDatabaseTask :one
-SELECT id, account_id, database_id, mode, script_sha256, script_bytes, max_rows, timeout_seconds, attach_token_sha256, status, lease_token, lease_owner, lease_expires_at, cancel_requested_at, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at FROM postgres_database_tasks
+SELECT id, account_id, database_id, mode, script_sha256, script_bytes, max_rows, timeout_seconds, attach_token_sha256, status, lease_token, lease_owner, lease_expires_at, cancel_requested_at, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, credential_ciphertext, login_issued_at, login_disabled_at FROM postgres_database_tasks
 WHERE account_id = $1
   AND database_id = $2
   AND id = $3
@@ -64,6 +64,52 @@ func (q *Queries) GetPostgresDatabaseTask(ctx context.Context, db DBTX, arg GetP
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CredentialCiphertext,
+		&i.LoginIssuedAt,
+		&i.LoginDisabledAt,
+	)
+	return i, err
+}
+
+const getPostgresDatabaseTaskLogin = `-- name: GetPostgresDatabaseTaskLogin :one
+SELECT t.id, t.account_id, t.database_id, t.mode, t.status, t.login_issued_at, t.login_disabled_at,
+       EXISTS (
+           SELECT 1 FROM postgres_database_tasks later
+           WHERE later.database_id = t.database_id
+             AND later.mode = t.mode
+             AND later.id <> t.id
+             AND later.login_issued_at > t.login_issued_at
+       )::boolean AS superseded
+FROM postgres_database_tasks t
+WHERE t.id = $1
+`
+
+type GetPostgresDatabaseTaskLoginRow struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	DatabaseID      pgtype.UUID
+	Mode            string
+	Status          string
+	LoginIssuedAt   pgtype.Timestamptz
+	LoginDisabledAt pgtype.Timestamptz
+	Superseded      bool
+}
+
+// Read again under the database's login lock. A later task of the same
+// database and mode whose login was issued since replaced this task's
+// password, and now owns turning the login off.
+func (q *Queries) GetPostgresDatabaseTaskLogin(ctx context.Context, db DBTX, id pgtype.UUID) (GetPostgresDatabaseTaskLoginRow, error) {
+	row := db.QueryRow(ctx, getPostgresDatabaseTaskLogin, id)
+	var i GetPostgresDatabaseTaskLoginRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.DatabaseID,
+		&i.Mode,
+		&i.Status,
+		&i.LoginIssuedAt,
+		&i.LoginDisabledAt,
+		&i.Superseded,
 	)
 	return i, err
 }
@@ -71,30 +117,36 @@ func (q *Queries) GetPostgresDatabaseTask(ctx context.Context, db DBTX, arg GetP
 const insertPostgresDatabaseTask = `-- name: InsertPostgresDatabaseTask :one
 
 INSERT INTO postgres_database_tasks (
-    account_id, database_id, mode, script_sha256, script_bytes, max_rows,
-    timeout_seconds, attach_token_sha256
+    id, account_id, database_id, mode, script_sha256, script_bytes, max_rows,
+    timeout_seconds, attach_token_sha256, credential_ciphertext, login_issued_at
 ) VALUES (
-    $1, $2, $3, $4,
-    $5, $6, $7, $8
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9,
+    $10, clock_timestamp()
 )
-RETURNING id, account_id, database_id, mode, script_sha256, script_bytes, max_rows, timeout_seconds, attach_token_sha256, status, lease_token, lease_owner, lease_expires_at, cancel_requested_at, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at
+RETURNING id, account_id, database_id, mode, script_sha256, script_bytes, max_rows, timeout_seconds, attach_token_sha256, status, lease_token, lease_owner, lease_expires_at, cancel_requested_at, exit_code, failure_code, failure_message, started_at, finished_at, created_at, updated_at, credential_ciphertext, login_issued_at, login_disabled_at
 `
 
 type InsertPostgresDatabaseTaskParams struct {
-	AccountID         pgtype.UUID
-	DatabaseID        pgtype.UUID
-	Mode              string
-	ScriptSha256      []byte
-	ScriptBytes       int32
-	MaxRows           int32
-	TimeoutSeconds    int32
-	AttachTokenSha256 []byte
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	DatabaseID           pgtype.UUID
+	Mode                 string
+	ScriptSha256         []byte
+	ScriptBytes          int32
+	MaxRows              int32
+	TimeoutSeconds       int32
+	AttachTokenSha256    []byte
+	CredentialCiphertext []byte
 }
 
 // ADR-20261204214006: database tasks. apid creates a task; schedd owns its
 // status from 'queued' on.
+// apid issues the task's console login before it records the task, so a
+// task row always carries its sealed login (ADR-20261204214006 §4).
 func (q *Queries) InsertPostgresDatabaseTask(ctx context.Context, db DBTX, arg InsertPostgresDatabaseTaskParams) (PostgresDatabaseTask, error) {
 	row := db.QueryRow(ctx, insertPostgresDatabaseTask,
+		arg.ID,
 		arg.AccountID,
 		arg.DatabaseID,
 		arg.Mode,
@@ -103,6 +155,7 @@ func (q *Queries) InsertPostgresDatabaseTask(ctx context.Context, db DBTX, arg I
 		arg.MaxRows,
 		arg.TimeoutSeconds,
 		arg.AttachTokenSha256,
+		arg.CredentialCiphertext,
 	)
 	var i PostgresDatabaseTask
 	err := row.Scan(
@@ -127,8 +180,60 @@ func (q *Queries) InsertPostgresDatabaseTask(ctx context.Context, db DBTX, arg I
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CredentialCiphertext,
+		&i.LoginIssuedAt,
+		&i.LoginDisabledAt,
 	)
 	return i, err
+}
+
+const listPostgresDatabaseTaskLoginsToTurnOff = `-- name: ListPostgresDatabaseTaskLoginsToTurnOff :many
+SELECT id, account_id, database_id, finished_at FROM postgres_database_tasks
+WHERE login_disabled_at IS NULL
+  AND status IN ('succeeded', 'failed', 'timed_out', 'cancelled')
+  AND (finished_at, id) > ($1::timestamptz, $2::uuid)
+ORDER BY finished_at, id
+LIMIT $3
+`
+
+type ListPostgresDatabaseTaskLoginsToTurnOffParams struct {
+	AfterFinishedAt pgtype.Timestamptz
+	AfterID         pgtype.UUID
+	PageSize        int32
+}
+
+type ListPostgresDatabaseTaskLoginsToTurnOffRow struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	DatabaseID pgtype.UUID
+	FinishedAt pgtype.Timestamptz
+}
+
+// Ended tasks whose login apid has not yet turned off, oldest first, read in
+// pages after (finished_at, id) by postgres_database_tasks_login_sweep_idx.
+func (q *Queries) ListPostgresDatabaseTaskLoginsToTurnOff(ctx context.Context, db DBTX, arg ListPostgresDatabaseTaskLoginsToTurnOffParams) ([]ListPostgresDatabaseTaskLoginsToTurnOffRow, error) {
+	rows, err := db.Query(ctx, listPostgresDatabaseTaskLoginsToTurnOff, arg.AfterFinishedAt, arg.AfterID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPostgresDatabaseTaskLoginsToTurnOffRow{}
+	for rows.Next() {
+		var i ListPostgresDatabaseTaskLoginsToTurnOffRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.DatabaseID,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockPostgresDatabaseTaskAccount = `-- name: LockPostgresDatabaseTaskAccount :one
@@ -168,4 +273,40 @@ func (q *Queries) LockPostgresDatabaseTaskDatabase(ctx context.Context, db DBTX,
 	var state string
 	err := row.Scan(&state)
 	return state, err
+}
+
+const markPostgresDatabaseTaskLoginOff = `-- name: MarkPostgresDatabaseTaskLoginOff :execrows
+UPDATE postgres_database_tasks
+SET login_disabled_at = clock_timestamp(),
+    credential_ciphertext = NULL,
+    updated_at = clock_timestamp()
+WHERE id = $1
+  AND login_disabled_at IS NULL
+  AND status IN ('succeeded', 'failed', 'timed_out', 'cancelled')
+`
+
+// The login is off, or another task owns it: drop the sealed login.
+func (q *Queries) MarkPostgresDatabaseTaskLoginOff(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, markPostgresDatabaseTaskLoginOff, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const postgresDatabaseTaskInProgress = `-- name: PostgresDatabaseTaskInProgress :one
+SELECT EXISTS (
+    SELECT 1 FROM postgres_database_tasks
+    WHERE database_id = $1
+      AND status IN ('queued', 'starting', 'running')
+)::boolean
+`
+
+// Read under the database's login lock before a new login is issued: a
+// task in progress holds the login, and a new password would cut it off.
+func (q *Queries) PostgresDatabaseTaskInProgress(ctx context.Context, db DBTX, databaseID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, postgresDatabaseTaskInProgress, databaseID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

@@ -1676,6 +1676,10 @@ func (s *server) accountResponse(ctx context.Context, acct state.Account, r *htt
 			TriggerTLSSkipVerifyAllowed: l.TLSSkipVerifyAllowed,
 		},
 	}
+	if !acct.CreatedAt.IsZero() {
+		created := acct.CreatedAt.UTC()
+		resp.CreatedAt = &created
+	}
 	if !acct.EmailVerified() {
 		graceEnds := verificationDeadline(acct)
 		resp.EmailVerificationGraceEndsAt = &graceEnds

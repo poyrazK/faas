@@ -260,6 +260,7 @@ export type { AppHealthRequestPolicy } from './models/AppHealthRequestPolicy.js'
 export type { AppHealthRequests } from './models/AppHealthRequests.js';
 export type { AppHealthResponse } from './models/AppHealthResponse.js';
 export type { AppHealthTriage } from './models/AppHealthTriage.js';
+export type { AppInstanceResources } from './models/AppInstanceResources.js';
 export type { ApplicationStandardAdoption } from './models/ApplicationStandardAdoption.js';
 export type { ApplicationStandardAssignment } from './models/ApplicationStandardAssignment.js';
 export type { ApplicationStandardAssignmentList } from './models/ApplicationStandardAssignmentList.js';
@@ -729,6 +730,7 @@ export type { CreatePlatformTenantRequest } from './models/CreatePlatformTenantR
 export type { CreatePlatformTenantSelfConsumerRequest } from './models/CreatePlatformTenantSelfConsumerRequest.js';
 export type { CreatePlatformTenantSelfHostnameRequest } from './models/CreatePlatformTenantSelfHostnameRequest.js';
 export type { CreatePlatformTenantWebhookRequest } from './models/CreatePlatformTenantWebhookRequest.js';
+export type { CreatePostgresDatabaseTaskRequest } from './models/CreatePostgresDatabaseTaskRequest.js';
 export type { CreatePreviewRequest } from './models/CreatePreviewRequest.js';
 export type { CreatePrivateNetworkPeeringRequest } from './models/CreatePrivateNetworkPeeringRequest.js';
 export type { CreatePrivateNetworkRequest } from './models/CreatePrivateNetworkRequest.js';
@@ -1204,6 +1206,7 @@ export type { EnvironmentGitRevisionApproval } from './models/EnvironmentGitRevi
 export type { EnvironmentGitSource } from './models/EnvironmentGitSource.js';
 export type { EnvironmentGitSourceSpec } from './models/EnvironmentGitSourceSpec.js';
 export type { EnvironmentGitSourceUpdate } from './models/EnvironmentGitSourceUpdate.js';
+export type { EnvironmentJobInputPrefix } from './models/EnvironmentJobInputPrefix.js';
 export type { EnvironmentJobSchedule } from './models/EnvironmentJobSchedule.js';
 export type { EnvironmentJobSmoke } from './models/EnvironmentJobSmoke.js';
 export type { EnvironmentPolicy } from './models/EnvironmentPolicy.js';
@@ -3130,6 +3133,8 @@ export type { PostgresBackupVerificationRunID } from './models/PostgresBackupVer
 export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
 export type { PostgresChangesPendingInstall } from './models/PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './models/PostgresChangesResponse.js';
+export type { PostgresDatabaseTask } from './models/PostgresDatabaseTask.js';
+export type { PostgresDatabaseTaskID } from './models/PostgresDatabaseTaskID.js';
 export type { PostgresEvidenceEnvironment } from './models/PostgresEvidenceEnvironment.js';
 export type { PostgresEvidenceProjectSlug } from './models/PostgresEvidenceProjectSlug.js';
 export type { PostgresEvidencePromotionID } from './models/PostgresEvidencePromotionID.js';
