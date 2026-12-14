@@ -3064,6 +3064,7 @@ export type { PlatformTenantActivationSurfaceResponse } from './models/PlatformT
 export type { PlatformTenantActivityFilters } from './models/PlatformTenantActivityFilters.js';
 export type { PlatformTenantActivityItem } from './models/PlatformTenantActivityItem.js';
 export type { PlatformTenantActivityResponse } from './models/PlatformTenantActivityResponse.js';
+export type { PlatformTenantAIUsageResponse } from './models/PlatformTenantAIUsageResponse.js';
 export type { PlatformTenantBillingPolicyResponse } from './models/PlatformTenantBillingPolicyResponse.js';
 export type { PlatformTenantConsumerProvisioningPolicyResponse } from './models/PlatformTenantConsumerProvisioningPolicyResponse.js';
 export type { PlatformTenantCredentialIntent } from './models/PlatformTenantCredentialIntent.js';

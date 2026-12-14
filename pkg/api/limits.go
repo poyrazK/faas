@@ -4013,6 +4013,12 @@ const (
 	OutboundAICustomerUsagePageMax       = 1_000
 	OutboundAICustomerCacheSeconds       = 30
 	OutboundAICustomerCacheEntries       = 10_000
+	// OutboundAICustomerMissCacheSeconds is how long outboundd remembers a
+	// value that named no active tenant, so a caller sending many unknown
+	// values cannot look each one up on every call (code review of #8792);
+	// short, so a tenant created a moment ago resolves soon. At most
+	// OutboundAICustomerCacheEntries misses are kept, apart from the hits.
+	OutboundAICustomerMissCacheSeconds = 5
 	// OutboundAICustomerLimitsPerIntegration caps the customers one AI
 	// integration gives limits of their own (ADR-20261212122309 slice 4).
 	OutboundAICustomerLimitsPerIntegration = 1_000

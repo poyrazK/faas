@@ -180,3 +180,18 @@ func (m *MemStore) planPlatformTenantAIUsageLocked(accountID, tenantID string, s
 	})
 	return out, nil
 }
+
+// tenantRequestCardAtLocked is the tenant's request card in force at minute.
+func (m *MemStore) tenantRequestCardAtLocked(tenantID string, minute time.Time) (PlatformTenantRateCard, bool) {
+	var current PlatformTenantRateCard
+	found := false
+	for _, card := range m.platformTenantRateCards {
+		if card.TenantID != tenantID || !card.PricesRequests() || card.EffectiveFrom.After(minute) {
+			continue
+		}
+		if !found || card.EffectiveFrom.After(current.EffectiveFrom) {
+			current, found = card, true
+		}
+	}
+	return current, found
+}

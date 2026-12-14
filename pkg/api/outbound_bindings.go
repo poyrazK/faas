@@ -152,6 +152,11 @@ type PutOutboundAIPolicyRequest struct {
 	// customer has limits of its own (ADR-20261212122309).
 	CustomerDailyTokenLimit          *int64 `json:"customer_daily_token_limit,omitempty"`
 	CustomerDailyCostLimitMillicents *int64 `json:"customer_daily_cost_limit_millicents,omitempty"`
+	// CustomerLimitsSet makes the two customer limits above authoritative,
+	// an absent one clearing it. Without it the stored ones are kept, so a
+	// client from before them does not clear them on every policy update
+	// (code review of #8792).
+	CustomerLimitsSet bool `json:"customer_limits_set,omitempty"`
 	// LogExport sends each settled call of an app to that app's log drains
 	// as one JSON line, without prompts or completions (ADR-1340).
 	LogExport bool `json:"log_export,omitempty"`

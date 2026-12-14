@@ -62,6 +62,10 @@ export type PutOutboundAIPolicyRequest = {
    */
   customer_daily_cost_limit_millicents?: number | null;
   /**
+   * Makes customer_daily_token_limit and customer_daily_cost_limit_millicents authoritative, so an omitted one is cleared. When false and neither is sent, the stored customer limits are kept, so a client that predates them does not clear them.
+   */
+  customer_limits_set?: boolean;
+  /**
    * Score a sample of answered app calls with a judge model. Requires ai_provider and request_log_content.
    */
   online_evaluation?: OutboundAIOnlineEvaluation;

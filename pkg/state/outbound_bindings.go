@@ -159,6 +159,9 @@ type OutboundAIPolicy struct {
 	// named by X-Gregale-AI-Customer per UTC day (ADR-20261212122309).
 	CustomerDailyTokenLimit *int64
 	CustomerDailyCostLimit  *int64
+	// KeepCustomerLimits keeps the stored customer limits instead of
+	// writing the two above: the request did not name them.
+	KeepCustomerLimits bool
 	// RequestLogContent also captures logged calls' bodies; it requires
 	// the request log (ADR-996).
 	RequestLogContent bool

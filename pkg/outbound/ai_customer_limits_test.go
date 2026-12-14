@@ -100,8 +100,14 @@ func TestAICustomerBudgetFit(t *testing.T) {
 	// Live reservations hold the rest: retry soon, not at the reset.
 	state := aiBudgetState{customerTokens: 60, inflightCustomerTokens: 30}
 	reason, retry, _, limited := aiBudgetFit(now, state, limits, aiReservation{tokens: 20})
-	if !limited || reason != ReasonCustomerDailyTokenLimit || retry != aiBudgetHeldRetry {
+	// The held refusal is not the limit reached: its own reason and code,
+	// and no refusal (so no event) naming the settled use.
+	if !limited || reason != ReasonCustomerDailyTokenLimit+ReasonHeldSuffix || retry != aiBudgetHeldRetry ||
+		aiCustomerRefusal(reason, state, limits) != nil || aiCustomerRefusal(ReasonCustomerDailyTokenLimit, state, limits) != nil {
 		t.Fatalf("held = %q %v %v", reason, retry, limited)
+	}
+	if code, _ := admissionRefusalProblem(reason); code != CodeAICustomerLimitHeld {
+		t.Fatalf("held code = %q", code)
 	}
 	// A reservation larger than the room is a reservation refusal, not
 	// the customer's use.
@@ -110,11 +116,28 @@ func TestAICustomerBudgetFit(t *testing.T) {
 		aiCustomerRefusal(reason, state, limits) != nil {
 		t.Fatalf("reservation = %q %+v", reason, left)
 	}
-	if refusal := aiCustomerRefusal(ReasonCustomerDailyTokenLimit, state, limits); refusal == nil ||
-		*refusal != (AICustomerLimitRefusal{Kind: "tokens", Limit: 100, Observed: 60}) {
+	reached := aiBudgetState{customerTokens: 100}
+	if refusal := aiCustomerRefusal(ReasonCustomerDailyTokenLimit, reached, limits); refusal == nil ||
+		*refusal != (AICustomerLimitRefusal{Kind: "tokens", Limit: 100, Observed: 100}) {
 		t.Fatalf("refusal = %+v", refusal)
 	}
 	if err := validateAIAdmissionSpec(AdmissionSpec{AICustomer: "ref:acme"}); err == nil {
 		t.Fatal("a non-UUID customer passed validation")
+	}
+}
+
+// A batch the customer's call created holds the customer's limit until it
+// settles (code review of #8792: batches bypassed per-customer limits).
+func TestAICustomerBatchHoldsLimit(t *testing.T) {
+	customer := uuid.NewString()
+	state := &memoryState{}
+	state.batches = map[string]*memoryBatch{
+		"b1": {batch: AIBatch{ID: "b1", ReservedTokens: 70, ReservedCostMillicents: 9, PlatformTenantID: customer}},
+		"b2": {batch: AIBatch{ID: "b2", ReservedTokens: 5, PlatformTenantID: uuid.NewString()}},
+		"b3": {batch: AIBatch{ID: "b3", ReservedTokens: 500, PlatformTenantID: customer}, settled: true},
+	}
+	got := state.inflightReservations("", "", customer)
+	if got.customerTokens != 70 || got.customerCost != 9 || got.tokens != 75 {
+		t.Fatalf("inflight = %+v", got)
 	}
 }

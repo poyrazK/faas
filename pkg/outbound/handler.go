@@ -508,6 +508,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if batch, ok = h.planBatch(w, r, integration, aiPlan, aiReq, path, appID, bindingAppID, metricIntegrationID); !ok {
 			return
 		}
+		// ADR-20261212122309: the batch's settled use is the customer's.
+		batch.PlatformTenantID = aiCustomer
 	}
 	var reserve aiReservation
 	var guard AIGuardrails
@@ -1317,6 +1319,8 @@ func admissionRefusalProblem(reason string) (code, title string) {
 		return CodeOutboundRateLimited, titleOutboundRateLimited
 	case reason == ReasonCustomerDailyTokenLimit || reason == ReasonCustomerDailyCostLimit:
 		return CodeAICustomerLimit, titleAICustomerLimit
+	case reason == ReasonCustomerDailyTokenLimit+ReasonHeldSuffix || reason == ReasonCustomerDailyCostLimit+ReasonHeldSuffix:
+		return CodeAICustomerLimitHeld, titleAICustomerLimitHeld
 	case reason == ReasonCircuitOpen || reason == ReasonProviderCooldown:
 		// The code the provider-requested cooldown already uses.
 		return CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown
@@ -1376,6 +1380,8 @@ func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundRateLimited, titleOutboundRateLimited, retry)
 	case CodeAICustomerLimit:
 		writeProblem(w, http.StatusTooManyRequests, CodeAICustomerLimit, titleAICustomerLimit, retry)
+	case CodeAICustomerLimitHeld:
+		writeProblem(w, http.StatusTooManyRequests, CodeAICustomerLimitHeld, titleAICustomerLimitHeld, retry)
 	case CodeOutboundProviderCooldown:
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown, retry)
 	default:

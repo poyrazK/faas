@@ -592,6 +592,10 @@ func (s *memoryState) inflightReservations(bindingApp, endUser, customer string)
 		if bindingApp != "" && batch.batch.BindingAppID == bindingApp {
 			out.bindingTokens += batch.batch.ReservedTokens
 		}
+		if customer != "" && batch.batch.PlatformTenantID == customer {
+			out.customerTokens += batch.batch.ReservedTokens
+			out.customerCost += batch.batch.ReservedCostMillicents
+		}
 	}
 	return out
 }

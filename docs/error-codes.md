@@ -2430,6 +2430,10 @@ HTTP 400 Bad Request · The gateway could not read the AI request body to apply 
 
 HTTP 429 Too Many Requests · The customer this AI call serves reached its daily limit on this integration
 
+### `outbound_ai_customer_limit_held`
+
+The customer's AI calls in flight hold the rest of its daily limit on this integration; retry shortly
+
 ### `outbound_ai_customer_limits_full`
 
 HTTP 409 Conflict · Too many customer limits

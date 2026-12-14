@@ -15,6 +15,9 @@ import (
 const (
 	ReasonCustomerDailyTokenLimit = "customer_daily_token_limit"
 	ReasonCustomerDailyCostLimit  = "customer_daily_cost_limit"
+	// ReasonHeldSuffix marks a customer limit whose rest is held by the
+	// customer's calls in flight: retry shortly, the limit is not reached.
+	ReasonHeldSuffix = "_held"
 )
 
 // Customer limit refusal code and title; writeAdmissionRefusal passes them
@@ -23,6 +26,10 @@ const (
 	CodeAICustomerLimit  = "outbound_ai_customer_limit"
 	titleAICustomerLimit = "The customer this AI call serves reached its daily limit on this integration"
 	aiCustomerLimitDocs  = "https://gregale.dev/docs/ai-gateway#spend-per-customer"
+	// CodeAICustomerLimitHeld refuses a call while the customer's calls in
+	// flight hold the rest of its daily limit; it frees as they settle.
+	CodeAICustomerLimitHeld  = "outbound_ai_customer_limit_held"
+	titleAICustomerLimitHeld = "The customer's AI calls in flight hold the rest of its daily limit on this integration; retry shortly"
 )
 
 // AICustomerLimitRefusal is the limit and the customer's settled UTC-day
@@ -41,14 +48,15 @@ type aiCustomerState struct {
 	heldTokens, heldCost  int64
 }
 
-// aiCustomerRefusal describes a refusal by one of the customer's limits;
-// nil for any other reason, including a reservation that does not fit
-// (that refusal names the reservation, not the customer's use).
+// aiCustomerRefusal describes a refusal by one of the customer's limits
+// once its settled use reached it; nil for any other reason, including a
+// reservation that does not fit and a limit held by calls in flight, which
+// is not reached and publishes no event (code review of #8792).
 func aiCustomerRefusal(reason string, state aiBudgetState, limits aiBudgetLimits) *AICustomerLimitRefusal {
 	switch {
-	case reason == ReasonCustomerDailyTokenLimit && limits.customerTokens != nil:
+	case reason == ReasonCustomerDailyTokenLimit && limits.customerTokens != nil && state.customerTokens >= *limits.customerTokens:
 		return &AICustomerLimitRefusal{Kind: "tokens", Limit: *limits.customerTokens, Observed: state.customerTokens}
-	case reason == ReasonCustomerDailyCostLimit && limits.customerCost != nil:
+	case reason == ReasonCustomerDailyCostLimit && limits.customerCost != nil && state.customerCost >= *limits.customerCost:
 		return &AICustomerLimitRefusal{Kind: "cost", Limit: *limits.customerCost, Observed: state.customerCost}
 	}
 	return nil
@@ -74,8 +82,9 @@ func writeAICustomerLimitRefusal(w http.ResponseWriter, refusal *AICustomerLimit
 }
 
 // queueAICustomerState reads the customer's effective limits (its own, or
-// the integration's), its settled UTC day and its live leases'
-// reservations. It joins the admission batch, so it adds no round trip.
+// the integration's), its settled UTC day and what its live leases and
+// unsettled AI batches reserve. It joins the admission batch, so it adds
+// no round trip.
 func queueAICustomerState(batch *pgx.Batch, integrationID uuid.UUID, today, now time.Time, customer uuid.UUID) {
 	batch.Queue(`
 		SELECT COALESCE(own.daily_token_limit, integration.ai_customer_daily_token_limit, 0)::bigint,
@@ -84,10 +93,14 @@ func queueAICustomerState(batch *pgx.Batch, integrationID uuid.UUID, today, now 
 		                  WHERE usage.integration_id = $1 AND usage.usage_date = $2::date AND usage.platform_tenant_id = $3), 0)::bigint,
 		       COALESCE((SELECT usage.cost_millicents FROM outbound_ai_customer_usage_daily usage
 		                  WHERE usage.integration_id = $1 AND usage.usage_date = $2::date AND usage.platform_tenant_id = $3), 0)::bigint,
-		       COALESCE((SELECT sum(lease.ai_reserved_tokens) FROM outbound_admission_leases lease
-		                  WHERE lease.integration_id = $1 AND lease.expires_at > $4 AND lease.ai_platform_tenant_id = $3), 0)::bigint,
-		       COALESCE((SELECT sum(lease.ai_reserved_cost_millicents) FROM outbound_admission_leases lease
-		                  WHERE lease.integration_id = $1 AND lease.expires_at > $4 AND lease.ai_platform_tenant_id = $3), 0)::bigint
+		       (COALESCE((SELECT sum(lease.ai_reserved_tokens) FROM outbound_admission_leases lease
+		                  WHERE lease.integration_id = $1 AND lease.expires_at > $4 AND lease.ai_platform_tenant_id = $3), 0) +
+		        COALESCE((SELECT sum(ai_batch.reserved_tokens) FROM outbound_ai_batches ai_batch
+		                  WHERE ai_batch.integration_id = $1 AND ai_batch.state <> 'settled' AND ai_batch.platform_tenant_id = $3), 0))::bigint,
+		       (COALESCE((SELECT sum(lease.ai_reserved_cost_millicents) FROM outbound_admission_leases lease
+		                  WHERE lease.integration_id = $1 AND lease.expires_at > $4 AND lease.ai_platform_tenant_id = $3), 0) +
+		        COALESCE((SELECT sum(ai_batch.reserved_cost_millicents) FROM outbound_ai_batches ai_batch
+		                  WHERE ai_batch.integration_id = $1 AND ai_batch.state <> 'settled' AND ai_batch.platform_tenant_id = $3), 0))::bigint
 		  FROM outbound_integrations integration
 		  LEFT JOIN outbound_ai_customer_limits own ON own.integration_id = integration.id AND own.platform_tenant_id = $3
 		 WHERE integration.id = $1`, integrationID, today, customer, now)

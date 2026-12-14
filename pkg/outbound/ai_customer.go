@@ -53,6 +53,9 @@ func (h *Handler) aiCallCustomer(ctx context.Context, r *http.Request, integrati
 		return "", errAICustomerUnknownProblem
 	}
 	if tenantID, ok := h.aiCustomers.get(integration.AccountID, values[0], time.Now()); ok {
+		if tenantID == "" {
+			return "", errAICustomerUnknownProblem
+		}
 		return tenantID, nil
 	}
 	resolver, ok := h.Backend.(AICustomerResolver)
@@ -62,6 +65,7 @@ func (h *Handler) aiCallCustomer(ctx context.Context, r *http.Request, integrati
 	tenantID, err := resolver.ResolveAICustomer(ctx, integration.AccountID, values[0])
 	switch {
 	case errors.Is(err, ErrAICustomerUnknown):
+		h.aiCustomers.putMiss(integration.AccountID, values[0], time.Now())
 		return "", errAICustomerUnknownProblem
 	case err != nil:
 		if h.Log != nil {
@@ -75,11 +79,13 @@ func (h *Handler) aiCallCustomer(ctx context.Context, r *http.Request, integrati
 
 // aiCustomerCache keeps resolved customer values for
 // OutboundAICustomerCacheSeconds, so a busy app does not look its tenant
-// up on every call. Unknown values are not cached: a tenant created a
-// moment ago resolves on its first call.
+// up on every call. Unknown values are kept apart, for only
+// OutboundAICustomerMissCacheSeconds, so a tenant created a moment ago
+// resolves soon and a flood of unknown values cannot evict known ones.
 type aiCustomerCache struct {
 	mu      sync.Mutex
 	entries map[aiCustomerKey]aiCustomerEntry
+	misses  map[aiCustomerKey]aiCustomerEntry
 }
 
 type aiCustomerKey struct{ accountID, customer string }
@@ -89,32 +95,56 @@ type aiCustomerEntry struct {
 	expires  time.Time
 }
 
+// get returns a cached resolution: a tenant ID, or "" for a value
+// recently found to name none. ok is false when nothing is cached.
 func (c *aiCustomerCache) get(accountID, customer string, now time.Time) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.entries[aiCustomerKey{accountID, customer}]
-	if !ok || !now.Before(entry.expires) {
-		return "", false
+	key := aiCustomerKey{accountID, customer}
+	if entry, ok := c.entries[key]; ok && now.Before(entry.expires) {
+		return entry.tenantID, true
 	}
-	return entry.tenantID, true
+	if entry, ok := c.misses[key]; ok && now.Before(entry.expires) {
+		return "", true
+	}
+	return "", false
 }
 
 func (c *aiCustomerCache) put(accountID, customer, tenantID string, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = make(map[aiCustomerKey]aiCustomerEntry)
+	key := aiCustomerKey{accountID, customer}
+	delete(c.misses, key)
+	c.entries = cacheCustomerEntry(c.entries, key, aiCustomerEntry{tenantID: tenantID,
+		expires: now.Add(api.OutboundAICustomerCacheSeconds * time.Second)}, now)
+}
+
+// putMiss remembers a value that named no active tenant.
+func (c *aiCustomerCache) putMiss(accountID, customer string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.misses = cacheCustomerEntry(c.misses, aiCustomerKey{accountID, customer},
+		aiCustomerEntry{expires: now.Add(api.OutboundAICustomerMissCacheSeconds * time.Second)}, now)
+}
+
+// cacheCustomerEntry stores entry in a map of at most
+// OutboundAICustomerCacheEntries, dropping expired entries, then all, when
+// it is full.
+func cacheCustomerEntry(entries map[aiCustomerKey]aiCustomerEntry, key aiCustomerKey, entry aiCustomerEntry,
+	now time.Time) map[aiCustomerKey]aiCustomerEntry {
+	if entries == nil {
+		entries = make(map[aiCustomerKey]aiCustomerEntry)
 	}
-	if len(c.entries) >= api.OutboundAICustomerCacheEntries {
-		for key, entry := range c.entries {
-			if !now.Before(entry.expires) {
-				delete(c.entries, key)
+	if len(entries) >= api.OutboundAICustomerCacheEntries {
+		for k, e := range entries {
+			if !now.Before(e.expires) {
+				delete(entries, k)
 			}
 		}
-		if len(c.entries) >= api.OutboundAICustomerCacheEntries {
-			clear(c.entries)
+		if len(entries) >= api.OutboundAICustomerCacheEntries {
+			clear(entries)
 		}
 	}
-	c.entries[aiCustomerKey{accountID, customer}] = aiCustomerEntry{tenantID: tenantID,
-		expires: now.Add(api.OutboundAICustomerCacheSeconds * time.Second)}
+	entries[key] = entry
+	return entries
 }

@@ -15827,6 +15827,7 @@
       "model",
       "next_check_at",
       "outcome",
+      "platform_tenant_id",
       "provider",
       "provider_batch_id",
       "request_path",

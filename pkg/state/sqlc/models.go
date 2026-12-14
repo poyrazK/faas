@@ -13710,6 +13710,7 @@ type OutboundAiBatch struct {
 	NextCheckAt            pgtype.Timestamptz
 	CreatedAt              pgtype.Timestamptz
 	SettledAt              pgtype.Timestamptz
+	PlatformTenantID       pgtype.UUID
 }
 
 type OutboundAiBudgetAlert struct {

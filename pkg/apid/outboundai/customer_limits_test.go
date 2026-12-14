@@ -93,3 +93,34 @@ func TestCustomerLimitsFull(t *testing.T) {
 		t.Fatalf("full = %d %s", w.Code, w.Body.String())
 	}
 }
+
+// A policy PUT that names no per-customer field keeps the stored defaults,
+// as an N-1 client's would; customer_limits_set with none clears them
+// (code review of #8792).
+func TestPolicyKeepsCustomerLimits(t *testing.T) {
+	service, _, acct, integrationID := newTestService(t)
+	put := func(body string) {
+		t.Helper()
+		if w := serve(service.PutPolicy, acct, http.MethodPut, "/v1/outbound/integrations/x/ai", integrationID, body); w.Code != http.StatusNoContent {
+			t.Fatalf("policy %s = %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	defaults := func() api.OutboundAICustomerLimits {
+		t.Helper()
+		var listed api.OutboundAICustomerLimits
+		w := serve(service.ListCustomerLimits, acct, http.MethodGet, "/v1/outbound/integrations/x/ai-customer-limits", integrationID, "")
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &listed) != nil {
+			t.Fatalf("list = %d %s", w.Code, w.Body.String())
+		}
+		return listed
+	}
+	put(`{"ai_provider":"openai","customer_daily_token_limit":500}`)
+	put(`{"ai_provider":"openai","daily_token_limit":100000}`)
+	if got := defaults(); got.CustomerDailyTokenLimit == nil || *got.CustomerDailyTokenLimit != 500 {
+		t.Fatalf("a PUT naming no customer field = %+v, want the default kept", got)
+	}
+	put(`{"ai_provider":"openai","customer_limits_set":true}`)
+	if got := defaults(); got.CustomerDailyTokenLimit != nil || got.CustomerDailyCostLimitMillicents != nil {
+		t.Fatalf("customer_limits_set with none = %+v, want cleared", got)
+	}
+}

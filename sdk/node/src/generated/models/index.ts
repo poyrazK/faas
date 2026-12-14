@@ -3051,6 +3051,7 @@ export type { PlatformFlagOptIns } from './PlatformFlagOptIns.js';
 export type { PlatformFlagRamp } from './PlatformFlagRamp.js';
 export type { PlatformFlagRule } from './PlatformFlagRule.js';
 export type { PlatformFlagSelfServe } from './PlatformFlagSelfServe.js';
+export type { PlatformTenantAIUsageResponse } from './PlatformTenantAIUsageResponse.js';
 export type { PlatformTenantAccessTokenListResponse } from './PlatformTenantAccessTokenListResponse.js';
 export type { PlatformTenantAccessTokenResponse } from './PlatformTenantAccessTokenResponse.js';
 export type { PlatformTenantActivationResponse } from './PlatformTenantActivationResponse.js';

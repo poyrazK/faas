@@ -5689,6 +5689,7 @@ from .platform_tenant_activation_surface_response import PlatformTenantActivatio
 from .platform_tenant_activity_filters import PlatformTenantActivityFilters
 from .platform_tenant_activity_item import PlatformTenantActivityItem
 from .platform_tenant_activity_response import PlatformTenantActivityResponse
+from .platform_tenant_ai_usage_response import PlatformTenantAIUsageResponse
 from .platform_tenant_billing_policy_response import PlatformTenantBillingPolicyResponse
 from .platform_tenant_consumer_provisioning_policy_response import PlatformTenantConsumerProvisioningPolicyResponse
 from .platform_tenant_credential_intent import PlatformTenantCredentialIntent
@@ -14389,6 +14390,7 @@ __all__ = (
     "PlatformTenantActivityFilters",
     "PlatformTenantActivityItem",
     "PlatformTenantActivityResponse",
+    "PlatformTenantAIUsageResponse",
     "PlatformTenantBillingPolicyResponse",
     "PlatformTenantConsumerProvisioningPolicyResponse",
     "PlatformTenantCredentialIntent",

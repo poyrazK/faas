@@ -252,3 +252,21 @@ Each slice ships dark behind the AI gateway's existing release gate and the
    per card, "N AI gateway tokens, billed at provider cost plus markup".
    Tenant usage (owner and self-service) adds `ai_tokens` and per-integration
    tokens from the slice 1 rollup. Tenant plans do not set a markup in v1.
+7. **2026-12-14, code review of #8792.** A customer's limit is reached only
+   by its settled use. A call refused because the customer's calls in
+   flight hold the rest answers `429 outbound_ai_customer_limit_held` with a
+   short retry, publishes no `ai.customer_limit_reached` and writes no
+   reached marker; this replaces amendment 5's "also when calls in flight
+   hold the rest". `outbound_ai_customer_limit` and its event now always
+   report a settled use at or above the limit.
+8. **2026-12-14, code review of #8792.** A batch created by a call naming a
+   customer carries that customer (`outbound_ai_batches.platform_tenant_id`):
+   its reservation counts against the customer's limits until it settles,
+   and its settled usage is attributed and billed to the customer. A policy
+   PUT that names neither per-customer field keeps the stored defaults, so
+   an N-1 client cannot wipe them; `customer_limits_set: true` clears them,
+   and the CLI always sends it. A value that names no customer is
+   remembered for `OutboundAICustomerMissCacheSeconds` (5) in a cache apart
+   from resolved ones. A billing run discovers a tenant for AI use only
+   when the request card in force at one of its AI minutes sets a markup,
+   matching what the statement bills.

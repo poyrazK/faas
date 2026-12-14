@@ -121,10 +121,11 @@ func (s *server) draftPlatformTenantStatement(ctx context.Context, acct state.Ac
 	if plan.HasLatest {
 		revision, priorStatus = plan.Latest.Revision+1, plan.Latest.Status
 	}
-	// With a revision already drafted and only AI use new, requests are not
-	// re-quoted, as before AI billing.
-	input, err := s.quotePlatformTenantStatement(ctx, acct.ID, tenantID, start, end, revision, priorStatus, plan,
-		len(plan.UsageDelta) > 0 || !plan.HasLatest)
+	// With a finalized revision and only AI use new, requests are not
+	// re-quoted, as before AI billing. A draft is: the new revision
+	// supersedes it, and must keep its monthly fees (code review of #8792).
+	quoteRequests := len(plan.UsageDelta) > 0 || !plan.HasLatest || plan.Latest.Status == state.APIConsumerUsageStatementDraft
+	input, err := s.quotePlatformTenantStatement(ctx, acct.ID, tenantID, start, end, revision, priorStatus, plan, quoteRequests)
 	if errors.Is(err, billing.ErrNoNewTenantUsage) && plan.HasLatest {
 		return plan.Latest, false, nil // only AI use no card bills
 	}

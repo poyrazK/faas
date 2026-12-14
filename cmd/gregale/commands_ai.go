@@ -201,7 +201,8 @@ func cmdAIPolicy(args []string) int {
 		RequestLogEnabled: current.AIRequestLogEnabled, UserDailyTokenLimit: current.AIUserDailyTokenLimit,
 		UserDailyCostLimitMillicents: current.AIUserDailyCostLimitMillicents, RequestLogContent: current.AIRequestLogContent,
 		CustomerDailyTokenLimit: current.AICustomerDailyTokenLimit, CustomerDailyCostLimitMillicents: current.AICustomerDailyCostLimitMillicents,
-		LogExport: current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
+		CustomerLimitsSet: true,
+		LogExport:         current.AILogExport, AllowUnmetered: current.AIAllowUnmetered, AutoPromptCache: current.AIAutoPromptCache,
 		TraceMaxCalls: current.AITraceMaxCalls, TraceMaxCostMillicents: current.AITraceMaxCostMillicents,
 		TraceMaxRepeatedToolCalls: current.AITraceMaxRepeatedToolCalls, OnlineEvaluation: current.AIOnlineEvaluation,
 		QualityAlerts: current.AIQualityAlerts, SemanticCache: current.AISemanticCache}

@@ -89,3 +89,52 @@ func TestPgPlatformTenantAIStatementCoverage(t *testing.T) {
 		t.Fatalf("late AI delta = %+v", late)
 	}
 }
+
+// A billing run discovers a tenant for AI use only in minutes its request
+// card in force marks up (code review of #8792: a markup card taking effect
+// after the use made a held item no card could bill).
+func TestPgBillingRunDiscoversMarkedUpAITenants(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, _ := seedPgAccountAndApp(t, s, ctx)
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	minute := start.Add(24 * time.Hour)
+	markup := int64(500)
+	tenants := map[string]time.Time{"billed": start, "later": minute.Add(time.Hour), "none": {}}
+	ids := map[string]string{}
+	for slug, cardFrom := range tenants {
+		tenant, _, err := s.CreatePlatformTenant(ctx, account.ID, slug, slug, 250)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[slug] = tenant.ID
+		if !cardFrom.IsZero() {
+			if _, err := s.CreatePlatformTenantRateCardVersion(ctx, state.PlatformTenantRateCardInput{AccountID: account.ID, TenantID: tenant.ID,
+				Currency: "USD", EffectiveFrom: cardFrom, AIMarkupBasisPoints: &markup}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO platform_tenant_ai_usage_minutes
+			(account_id,platform_tenant_id,integration_id,window_start,requests,input_tokens,output_tokens,cost_millicents)
+			VALUES($1,$2,$3,$4,1,10,10,100)`, account.ID, tenant.ID, uuid.NewString(), minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := s.CreateBillingRun(ctx, state.BillingRun{AccountID: account.ID, PeriodStart: start, PeriodEnd: end,
+		BillingRunOptions: state.BillingRunOptions{Sources: []string{state.BillingRunSourcePlatformTenants}, Export: state.BillingRunExportNone},
+		Trigger:           state.BillingRunTriggerAPI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := end.Add(24 * time.Hour)
+	if _, err := s.ClaimBillingRun(ctx, "owner", now, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DiscoverBillingRunItems(ctx, run.ID, "owner", "tenant", now); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.ListBillingRunItems(ctx, account.ID, run.ID, "", "", 10)
+	if err != nil || len(items) != 1 || items[0].SourceID != ids["billed"] {
+		t.Fatalf("items = %+v, %v; want only the tenant whose card marks up its use", items, err)
+	}
+}

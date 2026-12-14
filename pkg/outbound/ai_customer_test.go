@@ -173,3 +173,53 @@ func TestAICustomerCacheBounds(t *testing.T) {
 		t.Fatalf("cache grew to %d entries", len(cache.entries))
 	}
 }
+
+// An unknown customer value is remembered briefly, apart from the known
+// ones (code review of #8792: each unknown value cost a lookup per call).
+func TestAICustomerMissCache(t *testing.T) {
+	var cache aiCustomerCache
+	now := time.Now()
+	cache.putMiss("a", "ref:new", now)
+	if got, ok := cache.get("a", "ref:new", now.Add(time.Second)); !ok || got != "" {
+		t.Fatalf("cached miss = %q %v", got, ok)
+	}
+	if _, ok := cache.get("a", "ref:new", now.Add(api.OutboundAICustomerMissCacheSeconds*time.Second)); ok {
+		t.Fatal("an expired miss was served")
+	}
+	cache.put("a", "ref:new", "t", now)
+	if got, ok := cache.get("a", "ref:new", now); !ok || got != "t" {
+		t.Fatalf("a resolution after a miss = %q %v", got, ok)
+	}
+	for range api.OutboundAICustomerCacheEntries + 5 {
+		cache.putMiss("a", uuid.NewString(), now)
+	}
+	if got, ok := cache.get("a", "ref:new", now); !ok || got != "t" || len(cache.misses) > api.OutboundAICustomerCacheEntries {
+		t.Fatalf("misses evicted a known customer: %q %v %d", got, ok, len(cache.misses))
+	}
+}
+
+type countingAICustomerBackend struct {
+	*MemoryBackend
+	lookups int
+}
+
+func (b *countingAICustomerBackend) ResolveAICustomer(context.Context, string, string) (string, error) {
+	b.lookups++
+	return "", ErrAICustomerUnknown
+}
+
+func TestAICustomerUnknownIsCached(t *testing.T) {
+	backend := &countingAICustomerBackend{MemoryBackend: NewMemoryBackend()}
+	h := &Handler{Backend: backend}
+	integration := Integration{AIProvider: api.OutboundAIProviderOpenAI, OwnerKind: IntegrationOwnerCustomer, AccountID: uuid.NewString()}
+	for range 3 {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.Header.Set(api.OutboundAICustomerHeader, "ref:nobody")
+		if _, problem := h.aiCallCustomer(context.Background(), r, integration); problem != errAICustomerUnknownProblem {
+			t.Fatalf("unknown customer = %+v", problem)
+		}
+	}
+	if backend.lookups != 1 {
+		t.Fatalf("lookups = %d", backend.lookups)
+	}
+}

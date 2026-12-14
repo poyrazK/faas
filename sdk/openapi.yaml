@@ -42075,6 +42075,11 @@ components:
           maximum: 1000000000000
           description: >-
             Per-customer UTC-day cost limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it. Requires ai_provider.
+        customer_limits_set:
+          type: boolean
+          default: false
+          description: >-
+            Makes customer_daily_token_limit and customer_daily_cost_limit_millicents authoritative, so an omitted one is cleared. When false and neither is sent, the stored customer limits are kept, so a client that predates them does not clear them.
         online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'

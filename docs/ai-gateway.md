@@ -278,7 +278,11 @@ outbound_ai_customer_limit`, whose body carries `limit`, `observed` (the
 customer's settled use today) and `docs_url`; `Retry-After` points at the next
 UTC midnight. A call too large for what is left answers
 `outbound_ai_reservation_exceeds_budget` instead: set a smaller `max_tokens`.
-Calls without the header are not limited per customer.
+While the customer's calls in flight hold the rest of a limit, a call answers
+`429 outbound_ai_customer_limit_held` with a short `Retry-After`: the limit is
+not reached yet, and it frees as those calls settle. Batches count against the
+customer they were created for until they settle, and their usage is the
+customer's. Calls without the header are not limited per customer.
 
 Each limit also publishes [platform events](events.md) on source `gregale.ai`:
 `ai.customer_limit_threshold` when a customer's day first reaches 80% of a
@@ -489,6 +493,8 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. |
 | `400 outbound_ai_user_invalid`, `400 outbound_ai_tags_invalid` | `X-Gregale-AI-User`, `X-Gregale-AI-Session` or `X-Gregale-AI-Tags` is malformed. |
 | `400 outbound_ai_customer_unknown` | `X-Gregale-AI-Customer` does not name one active customer of your account. Use the tenant's UUID or `ref:<external-ref>`. |
+| `429 outbound_ai_customer_limit` | The customer reached its daily AI limit on this integration. `Retry-After` points at the next UTC midnight. |
+| `429 outbound_ai_customer_limit_held` | The customer's calls in flight hold the rest of its daily limit. Retry shortly. |
 | `503 outbound_ai_customer_unavailable` | The gateway could not look the customer up. Retry. |
 | `422 outbound_ai_response_blocked` | A response guardrail blocked the answer. The problem names the detector, never the content. |
 | `422 outbound_ai_response_flagged` | The response moderation check found a blocked category. |
