@@ -28,6 +28,7 @@ class FakeGregale {
   kind = 'ephemeral';
   controls: string[] = [];
   reads = 0;
+  statsRefusal = '';
   tokens = 0;
   staleTokens = new Set<string>();
   files = new Map<string, Uint8Array>();
@@ -246,6 +247,7 @@ class FakeGregale {
         this.desktopProfileSaves++;
         return json(200, { bytes: 4096, sha256: 'ef' });
       case 'GET /stats': {
+        if (this.statsRefusal) return json(409, { code: this.statsRefusal, title: 'x', detail: 'y' });
         const sample = { at: '2026-12-14T16:00:05Z', cpu_percent: 50, memory_bytes: 200, rx_bytes: 7, tx_bytes: 9 };
         return json(200, {
           sandbox_id: ID, state: 'running', vcpus: 2, memory_limit_mb: 1024, interval_seconds: 5, current: sample, history: [sample],
@@ -920,6 +922,9 @@ test('usage and stats read the session without resuming it', async () => {
   assert.deepEqual(stats?.current, { at: '2026-12-14T16:00:05Z', cpuPercent: 50, memoryBytes: 200, rxBytes: 7, txBytes: 9 });
   assert.deepEqual(stats?.disk, { usedBytes: 1000, totalBytes: 4000, at: '2026-12-14T16:00:05Z' });
   assert.equal(stats?.history.length, 1);
+  fake.statsRefusal = 'sandbox_not_ready';
+  assert.equal(await session.stats(), undefined);
+  fake.statsRefusal = '';
   fake.state = 'paused';
   assert.equal(await session.stats(), undefined);
   assert.equal(fake.controls.filter((c) => c.endsWith('/resume')).length, 0);

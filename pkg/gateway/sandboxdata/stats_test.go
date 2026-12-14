@@ -16,6 +16,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway/sandboxdata"
 )
 
 func (f *fakeVmmd) SandboxStats(_ context.Context, req *vmmdpb.SandboxStatsRequest) (*vmmdpb.SandboxStatsResponse, error) {
@@ -99,5 +100,22 @@ func TestStatsNeverResumesAPausedSession(t *testing.T) {
 	}
 	if got := res.asked(); len(got) != 0 {
 		t.Fatalf("stats asked to resume: %v", got)
+	}
+}
+
+// ADR-570: a stats answer is enrolled and stamped like any call's, though
+// the route never resumes.
+func TestStatsIsAdmittedAndStamped(t *testing.T) {
+	rec := &admitRecorder{}
+	f := newFixture(t, func(h *sandboxdata.Handler) { h.Admit = rec.admit })
+	f.vmmd.stats = &vmmdpb.SandboxStatsResponse{Vcpus: 1, IntervalSeconds: 5}
+	res := f.do(t, http.MethodGet, "/v1/sandboxes/sbx-1/stats", f.token(t, placed()), nil)
+	if res.Code != http.StatusOK || res.Header().Get("X-Faas-Traffic-Security") != "v1;test-acct-1" {
+		t.Fatalf("stats = %d, stamp %q", res.Code, res.Header().Get("X-Faas-Traffic-Security"))
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.accounts) != 1 || rec.released != 1 {
+		t.Fatalf("admit calls = %v, releases = %d", rec.accounts, rec.released)
 	}
 }

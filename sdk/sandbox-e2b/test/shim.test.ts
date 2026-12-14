@@ -49,6 +49,8 @@ class FakeGregale {
   code: Record<string, unknown>[] = [];
   watches: Record<string, string>[] = [];
   links: Record<string, unknown>[] = [];
+  /** A code /stats answers with instead of samples. */
+  statsRefusal?: { status: number; code: string };
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -243,6 +245,7 @@ class FakeGregale {
       case 'POST /workspace:persist':
         return json(200, { snapshot_id: 'snap-1' });
       case 'GET /stats':
+        if (this.statsRefusal) return json(this.statsRefusal.status, { code: this.statsRefusal.code, title: 'x', detail: 'y' });
         return json(200, {
           sandbox_id: ID, state: this.state === 'frozen' ? 'frozen' : 'running', vcpus: 2, memory_limit_mb: 2048, interval_seconds: 5,
           history: [
@@ -674,6 +677,13 @@ test('getMetrics maps the live stats history and is empty for a session that is 
   });
   const later = await sbx.getMetrics({ start: new Date('2026-12-14T16:00:01Z') });
   assert.equal(later.length, 1);
+  for (const refusal of [{ status: 409, code: 'sandbox_not_ready' }, { status: 422, code: 'sandbox_unsupported' }]) {
+    fake.statsRefusal = refusal;
+    assert.deepEqual(await sbx.getMetrics(), [], refusal.code);
+  }
+  fake.statsRefusal = { status: 503, code: 'internal' };
+  await assert.rejects(sbx.getMetrics());
+  fake.statsRefusal = undefined;
   fake.state = 'paused';
   assert.deepEqual(await sbx.getMetrics(), []);
 });

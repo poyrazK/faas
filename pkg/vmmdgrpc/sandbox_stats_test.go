@@ -5,10 +5,15 @@ package vmmdgrpc
 // the disk cadence.
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
@@ -75,5 +80,46 @@ func TestSandboxStatsDiskCadence(t *testing.T) {
 	resp := st.response(true)
 	if !resp.GetFrozen() || resp.GetDiskUsedBytes() != 3 || resp.GetDiskTotalBytes() != 9 || !resp.GetDiskAt().AsTime().Equal(t0) {
 		t.Fatalf("disk %+v", resp)
+	}
+}
+
+// The disk read's hold fences a pause without counting as a call; a pause
+// under way refuses the hold.
+func TestSandboxStatsHoldFencesAPause(t *testing.T) {
+	act := newSandboxActivity("sbx-1", api.PlanPro)
+	if !act.tryHold() {
+		t.Fatal("hold refused on an idle session")
+	}
+	if act.beginPause() {
+		t.Fatal("a pause began while vmmd read the guest")
+	}
+	if r, _ := act.report(); r != nil && r.GetCallsInFlight() != 0 {
+		t.Fatalf("the hold showed as a call: %+v", r)
+	}
+	act.release()
+	if !act.beginPause() {
+		t.Fatal("a pause was refused after the hold")
+	}
+	if act.tryHold() {
+		t.Fatal("a hold began during a pause")
+	}
+}
+
+// A session whose VM is gone or closing has no live stats.
+func TestSandboxStatsRefusesAGoneSession(t *testing.T) {
+	s := &Server{}
+	act := newSandboxActivity("sbx-1", api.PlanPro)
+	act.stats = newSandboxStats(1, 512, time.Second)
+	s.sandboxRuns.Store("vm-1", act)
+	req := &vmmdpb.SandboxStatsRequest{Instance: "vm-1", SandboxId: "sbx-1"}
+	if _, err := s.SandboxStats(context.Background(), req); err != nil {
+		t.Fatalf("stats of a live session: %v", err)
+	}
+	act.gone.Store(true)
+	if _, err := s.SandboxStats(context.Background(), req); status.Code(err) != codes.NotFound {
+		t.Fatalf("stats of a gone session = %v", err)
+	}
+	if _, err := s.SandboxStats(context.Background(), &vmmdpb.SandboxStatsRequest{Instance: "vm-1", SandboxId: "other"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("stats of another session = %v", err)
 	}
 }

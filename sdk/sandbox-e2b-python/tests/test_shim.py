@@ -304,6 +304,9 @@ class FakeGregale:
         if key == "POST /workspace:persist":
             return js(200, {"snapshot_id": "snap-1"})
         if key == "GET /stats":
+            if getattr(self, "stats_refusal", None):
+                status, code = self.stats_refusal
+                return js(status, {"code": code, "title": "x", "detail": "y"})
             return js(200, {
                 "sandbox_id": ID, "state": "running", "vcpus": 2, "memory_limit_mb": 2048, "interval_seconds": 5,
                 "history": [
@@ -334,6 +337,13 @@ class ShimTest(unittest.TestCase):
             mem_used=200, mem_total=2048 * 1024 * 1024, disk_used=1000, disk_total=4000))
         later = sbx.get_metrics(start=datetime(2026, 12, 14, 16, 0, 1, tzinfo=timezone.utc))
         self.assertEqual(len(later), 1)
+        for refusal in ((409, "sandbox_not_ready"), (422, "sandbox_unsupported")):
+            self.fake.stats_refusal = refusal
+            self.assertEqual(sbx.get_metrics(), [], refusal)
+        self.fake.stats_refusal = (503, "internal")
+        with self.assertRaises(SandboxException):
+            sbx.get_metrics()
+        self.fake.stats_refusal = None
         self.fake.state = "paused"
         self.assertEqual(sbx.get_metrics(), [])
 

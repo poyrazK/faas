@@ -180,7 +180,11 @@ func (s *Server) sampleSandboxStats(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 		c.memBytes = b
 	}
 	st.observe(c)
-	if !st.wantDisk(now) || !sandboxGuestAwake(vmm, wake.Instance, act) {
+	if !st.wantDisk(now) || !act.tryHold() {
+		return
+	}
+	defer act.release()
+	if !sandboxGuestAwake(vmm, wake.Instance) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sandboxStatsDiskTimeout)
@@ -191,17 +195,14 @@ func (s *Server) sampleSandboxStats(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 }
 
 // sandboxGuestAwake reports whether the guest can answer without being
-// thawed or resumed: not frozen, not quiet-paused, not pausing.
-func sandboxGuestAwake(vmm sandboxStatsVMM, instance string, act *sandboxActivity) bool {
+// thawed or resumed: not frozen, not quiet-paused. The caller holds the
+// activity, so no pause starts meanwhile; a freeze still can, which the
+// dial's short timeout bounds.
+func sandboxGuestAwake(vmm sandboxStatsVMM, instance string) bool {
 	if frozen, _ := vmm.FrozenState(instance); frozen {
 		return false
 	}
-	if vmm.QuietPauseReport(instance).Paused {
-		return false
-	}
-	act.mu.Lock()
-	defer act.mu.Unlock()
-	return !act.pausing
+	return !vmm.QuietPauseReport(instance).Paused
 }
 
 // SandboxStats answers a session VM's samples (ADR-20261214155209 §2).
@@ -210,12 +211,18 @@ func (s *Server) SandboxStats(_ context.Context, req *vmmdpb.SandboxStatsRequest
 	if req.GetInstance() == "" || act == nil || act.sandboxID != req.GetSandboxId() {
 		return nil, status.Error(codes.NotFound, "no such sandbox session")
 	}
+	if act.gone.Load() || act.closing.Load() {
+		// Paused, moved or closing: its VM is gone or going.
+		return nil, status.Error(codes.NotFound, "no such sandbox session")
+	}
 	if act.stats == nil {
 		return nil, status.Error(codes.Unimplemented, "this vmmd samples no sandbox stats")
 	}
 	frozen := false
 	if vmm, ok := s.vmm.(sandboxStatsVMM); ok {
+		// A quiet-paused VM is as still as a frozen one; both wake on a call.
 		frozen, _ = vmm.FrozenState(req.GetInstance())
+		frozen = frozen || vmm.QuietPauseReport(req.GetInstance()).Paused
 	}
 	return act.stats.response(frozen), nil
 }

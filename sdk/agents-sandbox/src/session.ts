@@ -779,7 +779,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   async stats(): Promise<GregaleSessionStats | undefined> {
     const view = await this.refresh();
     if (view.state !== 'ready' && view.state !== 'frozen') return undefined;
-    const s = await this.#json<{
+    let s: {
       state: 'running' | 'frozen';
       vcpus: number;
       memory_limit_mb: number;
@@ -787,7 +787,14 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       current?: StatsSampleView;
       history: StatsSampleView[];
       disk?: { used_bytes: number; total_bytes: number; at: string };
-    }>('GET', '/stats');
+    };
+    try {
+      s = await this.#json<typeof s>('GET', '/stats');
+    } catch (err) {
+      // Paused or moved since the read, or a node without live stats.
+      if (err instanceof GregaleApiError && (err.code === 'sandbox_not_ready' || err.code === 'sandbox_unsupported')) return undefined;
+      throw err;
+    }
     return {
       state: s.state,
       vcpus: s.vcpus,

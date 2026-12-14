@@ -752,7 +752,16 @@ class Sandbox:
         view = self._conn.read()
         if view.get("state") not in ("ready", "frozen"):
             return []
-        return _metrics_from(self._conn.json("GET", "/stats"), start, end)
+        try:
+            stats = self._conn.json("GET", "/stats")
+        except UnsupportedException:
+            return []  # a node without live stats
+        except SandboxException as err:
+            # Paused or moved since the read.
+            if getattr(err.__cause__, "code", "") == "sandbox_not_ready":
+                return []
+            raise
+        return _metrics_from(stats, start, end)
 
     def get_mcp_url(self) -> None:
         raise UnsupportedException("get_mcp_url", "sandbox MCP gateways are not available on Gregale")

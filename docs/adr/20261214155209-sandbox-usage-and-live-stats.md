@@ -95,12 +95,15 @@ The gateway's sandbox data plane takes the session token, like every data-plane 
   - A counter that goes backwards (a recreated cgroup or veth) reads as zero for that interval.
   - All of these are host-side reads: they never touch the guest, thaw a frozen VM or count as activity.
 - **Disk.** Disk use comes from the guest, through a new host-only guest op, `fs_usage`. It runs `statfs` on the filesystem holding `/workspace` and returns bytes used and the size an unprivileged writer can fill.
-  - vmmd dials the guest itself, every `SandboxStatsDiskSec` (30 s), and only while the VM is not frozen, quiet-paused or pausing. That dial is not a call: it marks no activity and thaws nothing.
+  - vmmd dials the guest itself, every `SandboxStatsDiskSec` (30 s), and only while the VM is not frozen, quiet-paused or pausing. That dial is not a call: it marks no activity and thaws nothing. While the dial is open, vmmd holds the session so that no pause capture starts. The hold is not counted in `calls_in_flight`. A freeze that lands mid-dial costs at most the dial's 2 s timeout.
   - `disk` is the last answer, with its time. It is absent until the guest has answered, and on a guest-init from before the op.
   - The host cannot read this itself: drive1 is mounted without `discard`, so its allocated blocks overstate what the guest uses.
 - **Only for a running VM.** The samples belong to the VM's run, so a pause, a resume, a move or a vmmd restart starts them again.
   - The route has no call state, so it never resumes a paused session. A token that names no VM, or a node that no longer runs the session, answers `sandbox_not_ready` (409). For a paused session, use `/usage`.
-  - `state` is `running` or `frozen`; a frozen session still shows its samples.
+  - `state` is `running` or `frozen`. A quiet-paused VM also reads as `frozen`. A frozen session still shows its samples.
+  - A session whose VM is gone or closing answers like one that is not running.
+  - The route is admitted and stamped like any data-plane call (ADR-570). Adopting a session after a vmmd restart starts its samples again.
+  - The SDKs return an empty result, rather than throwing, when `/stats` answers `sandbox_not_ready` or `sandbox_unsupported` between their read and the call.
 - **Older units.** A vmmd without the RPC answers Unimplemented, and the gateway answers `sandbox_unsupported` (422).
 
 ### 3. Surfaces

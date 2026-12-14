@@ -630,7 +630,14 @@ export class Sandbox {
   async getMetrics(opts: { start?: Date | number; end?: Date | number; signal?: AbortSignal } = {}): Promise<SandboxMetrics[]> {
     const view = await this.#conn.read({ signal: opts.signal });
     if (view.state !== 'ready' && view.state !== 'frozen') return [];
-    const stats = await this.#conn.json<StatsView>('GET', '/stats', { signal: opts.signal });
+    let stats: StatsView;
+    try {
+      stats = await this.#conn.json<StatsView>('GET', '/stats', { signal: opts.signal });
+    } catch (err) {
+      // Paused or moved since the read, or a node without live stats.
+      if (err instanceof UnsupportedError || (err instanceof SandboxError && err.message.endsWith('(sandbox_not_ready)'))) return [];
+      throw err;
+    }
     return metricsFrom(stats, opts.start, opts.end);
   }
 
