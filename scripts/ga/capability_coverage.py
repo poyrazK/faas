@@ -235,6 +235,10 @@ RULES = [
     # password guide is about sign-in, not notification mail.
     (r"^account-move-projects$", "Orgs:"),
     (r"^account-change-email-password$", "Signup, login"),
+    # Stored workflow guides: the dashboard and webhook guides are about
+    # building and starting stored workflows, not the dashboard or outbound
+    # webhooks.
+    (r"^stored-workflows-", "Stored workflows:"),
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),
