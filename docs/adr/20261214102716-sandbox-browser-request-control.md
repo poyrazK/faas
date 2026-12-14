@@ -48,7 +48,7 @@ request no rule matches goes ahead untouched. A rule is:
 | field | meaning |
 |---|---|
 | `id` | the caller's name for it, unique in the list: 1–64 of `a-z0-9_-` |
-| `url` | a URL glob: `*` matches any run of characters, `?` one. Matches the whole URL, query included. Optional when `resource_types` is set (then every URL). |
+| `url` | a URL glob, as Playwright's route globs: `**` matches any run of characters, `*` any run without a `/`, and everything else (`?` included) is literal. It matches the whole URL, query included, so `*://api.example.com/**` can't match `https://evil.test/?u=https://api.example.com/`. Optional when `resource_types` is set (then every URL). |
 | `resource_types` | optional: any of `document`, `stylesheet`, `image`, `media`, `font`, `script`, `xhr`, `fetch`, `websocket`, `manifest`, `other` |
 | `methods` | optional: HTTP methods, upper case |
 | `action` | `block`, `modify` or `mock` |
@@ -81,7 +81,7 @@ rules route is a shorthand: a list of resource types that becomes one
 `block` rule, `id` `preset`, after the caller's rules. `["image",
 "media", "font"]` is the usual one for reading pages. There is no ad or
 tracker list: Gregale doesn't keep one, and a caller blocks known hosts
-with `url` globs (`*://*.doubleclick.net/*`).
+with `url` globs (`*://*.doubleclick.net/**`).
 
 ### 2. Egress still wins
 

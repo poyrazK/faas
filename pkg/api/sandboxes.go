@@ -465,6 +465,12 @@ type CreateSandboxRequest struct {
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// RequestRules and BlockResourceTypes control the browser session's
+	// requests from its first page (ADR-20261214102716 §1, §3): rules
+	// matched in order, then one block rule for the resource types.
+	// Browser sessions only.
+	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
+	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -992,6 +998,10 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// RequestRules and BlockResourceTypes are the browser session's stored
+	// request rules (ADR-20261214102716 §3), live updates included.
+	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
+	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	// Credentials are the session's brokered credentials, never their
 	// values (ADR-20261208174206 §1).
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`

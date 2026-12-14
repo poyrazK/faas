@@ -12933,6 +12933,27 @@ var (
 	SandboxBrowserDialogTextMaxChars  = 1000
 	SandboxBrowserDialogClientGraceMs = 10_000
 	SandboxBrowserDialogLogMax        = 100
+	// ADR-20261214102716 §7: a browser session's request rules. At most
+	// SandboxBrowserRequestRulesMax rules, the whole list at most
+	// SandboxBrowserRequestRulesMaxBytes as JSON (it travels in the start
+	// command's environment); a URL glob at most
+	// SandboxBrowserRequestRuleGlobMaxChars; at most
+	// SandboxBrowserRequestRuleHeadersMax headers a rule, each value at most
+	// SandboxBrowserRequestRuleHeaderValueMaxChars; a mock body inline at
+	// most SandboxBrowserRequestRuleMockBodyMaxBytes, from a /workspace file
+	// at most SandboxBrowserRequestRuleMockFileMaxBytes. The live route
+	// waits SandboxBrowserRequestRulesWaitSec for the guest to apply a list;
+	// the guest caches a mock host's resolver answer for
+	// SandboxBrowserRequestRuleResolveCacheSec.
+	SandboxBrowserRequestRulesMax                = 100
+	SandboxBrowserRequestRulesMaxBytes           = 64 << 10
+	SandboxBrowserRequestRuleGlobMaxChars        = 2048
+	SandboxBrowserRequestRuleHeadersMax          = 32
+	SandboxBrowserRequestRuleHeaderValueMaxChars = 4096
+	SandboxBrowserRequestRuleMockBodyMaxBytes    = 16 << 10
+	SandboxBrowserRequestRuleMockFileMaxBytes    = 5 << 20
+	SandboxBrowserRequestRulesWaitSec            = 10
+	SandboxBrowserRequestRuleResolveCacheSec     = 30
 	// ADR-20261206194509 §7: a storage state file, imported or exported, is
 	// at most SandboxBrowserStorageStateMaxBytes, with at most
 	// SandboxBrowserStorageStateCookiesMax cookies (Chromium's own cap per

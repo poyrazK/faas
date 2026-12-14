@@ -86,6 +86,7 @@
 //                                            HAR (ADR-20261206083500 §4)
 //
 //   gregale-browser act storage_state_import --path P [--remove]
+//   gregale-browser act request_rules --get | --revision N --rules-b64 B
 //   gregale-browser act storage_state_export [--path P]
 //                                            load a Playwright storageState
 //                                            file into the default context,
@@ -118,6 +119,8 @@
 // (ADR-20261206083500 §3). GREGALE_BROWSER_DIALOGS (accept, dismiss or
 // leave; auto when unset) is how start answers the pages' JavaScript
 // dialogs (ADR-20261206152828 §2).
+// GREGALE_BROWSER_REQUEST_RULES_B64 (a JSON list, base64) is the session's
+// request rules from its first page (ADR-20261214102716 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -571,7 +574,7 @@ const localeWatch = {
 // granted to every origin: the page still asks for it. It also feeds every
 // page's network and console events, in every context, into capture
 // (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
-async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore()) {
+async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore(), rules = requestRuleStore()) {
   const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
   const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
   const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
@@ -588,7 +591,9 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       const clientPage = new Map();
       const roots = new Set();
       dialogs.reset();
+      rules.reset();
       watchCapture(cdp, tabOf, capture);
+      watchRequestRules(cdp, rules, capture);
       watchDialogs(cdp, tabOf, dialogs, (s) => clientPage.get(s) || false);
       cdp.on('Page.frameNavigated', ({ frame }, s) => {
         if (s && !clientPage.get(s) && frame && !frame.parentId) {
@@ -611,7 +616,8 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
             run();
             return;
           }
-          const child = capturePageCommands(type, capture.bodies, capture.bodiesMax);
+          const child = [...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...rules.pageCommands()];
+          rules.attach(sessionId, (m, p, s) => cdp.send(m, p, s));
           withinMs(apply(type === 'iframe' ? [...child, DIALOG_PAGE_COMMAND] : child, sessionId), 5_000).finally(run);
           return;
         }
@@ -621,6 +627,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         }
         tabOf.set(sessionId, targetInfo.targetId);
         roots.add(sessionId);
+        rules.attach(sessionId, (m, p, s) => cdp.send(m, p, s));
         // Target.getBrowserContexts lists the contexts clients created, not
         // the default one.
         const own = cdp.send('Target.getBrowserContexts')
@@ -633,7 +640,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         // The page runs once its overrides, capture and dialog watch are
         // applied, or after 5 s if one never answers, so no page stays
         // paused for good.
-        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), DIALOG_PAGE_COMMAND, ...list],
+        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...rules.pageCommands(), DIALOG_PAGE_COMMAND, ...list],
           sessionId)), 5_000).finally(run);
       });
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
@@ -642,6 +649,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         }
         tabOf.delete(sessionId);
         clientPage.delete(sessionId);
+        rules.detach(sessionId);
       });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
@@ -733,8 +741,10 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
       recordEvent('dialog', { type: e.type, answer: e.answer, by: e.by });
     } });
-  captureServer(capture, captureSocket(), undefined, dialogs);
-  watchLocale(CDP_PORT, localeSettings(), capture, dialogs).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const rules = requestRuleStore({ rules: requestRulesFromEnv(), dir: stateDir(),
+    warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
+  captureServer(capture, captureSocket(), undefined, dialogs, rules);
+  watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
@@ -3651,6 +3661,9 @@ export async function actionDownloads(deadline, dir = stateDir(), now = Date.now
 
 // CAPTURE_KINDS are act's capture reads, as api.SandboxBrowserCaptureKinds.
 export const CAPTURE_KINDS = ['network', 'console', 'network_body', 'har'];
+// CAPTURE_EARLY_HANDLED_MAX bounds request rule marks waiting for their
+// request to be logged (ADR-20261214102716 §5).
+export const CAPTURE_EARLY_HANDLED_MAX = 256;
 // The bounds as pkg/api/limits.go has them.
 export const CAPTURE_REQUESTS_MAX = 1000;
 export const CAPTURE_CONSOLE_MAX = 1000;
@@ -3821,6 +3834,8 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
   // opened, least recent first, for a storage state export
   // (ADR-20261206194509 §4).
   const visited = new Set();
+  // early: request rules' marks for requests not logged yet.
+  const early = new Map();
   let heldBytes = 0;
 
   const dropBody = (e) => {
@@ -3873,6 +3888,12 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       } else if (req.hasPostData) {
         e.requestBodyBytes = -1;
       }
+      const mark = early.get(key);
+      if (mark) {
+        early.delete(key);
+        e.rule = mark.rule;
+        e.handled = mark.how;
+      }
       requests.push(e);
       live.set(key, e);
       while (requests.length > requestsMax) {
@@ -3889,6 +3910,22 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       const e = live.get(key);
       if (e && p.response) {
         respond(e, p.response, p.type);
+      }
+    },
+    // handled marks the request a request rule handled
+    // (ADR-20261214102716 §5).
+    handled(key, rule, how) {
+      const e = live.get(key);
+      if (e) {
+        e.rule = rule;
+        e.handled = how;
+        e.version = ++version;
+        return;
+      }
+      // Paused before its request was logged: marked when it is.
+      early.set(key, { rule, how });
+      if (early.size > CAPTURE_EARLY_HANDLED_MAX) {
+        early.delete(early.keys().next().value);
       }
     },
     servedFromCache(key) {
@@ -4064,6 +4101,10 @@ function networkView(e) {
   }
   if (e.fromCache) {
     v.from_cache = true;
+  }
+  if (e.rule) {
+    v.rule = e.rule;
+    v.handled = e.handled;
   }
   v.request_headers = e.requestHeaders;
   if (e.responseHeaders) {
@@ -4453,14 +4494,17 @@ export function captureQuery(params) {
 // captureServer serves store, and dialogs' routes (ADR-20261206152828 §3),
 // on a unix socket only start's user reaches. A socket it cannot serve
 // leaves the browser running without capture reads.
-export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null) {
-  const server = http.createServer((req, res) => {
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null) {
+  const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
     let status = 200;
     let out;
     try {
       out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
+      if (out === undefined && rules && u.pathname === '/request-rules') {
+        out = await requestRulesRoute(rules, req.method, u.pathname, req.method === 'POST' ? await readRequestBody(req) : '');
+      }
       switch (out === undefined ? u.pathname : '') {
         case '':
           break;
@@ -4687,6 +4731,388 @@ async function captureActMain(argv) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
   process.exit(code);
+}
+
+// ---- Request control (ADR-20261214102716) ----------------------------------
+//
+// start applies the session's request rules to every page, iframe and
+// worker: when there are rules it turns on Fetch (request stage, every URL)
+// and answers each paused request by the first rule that matches it:
+// block fails it, modify continues it with header changes or another URL,
+// mock fulfils it in the browser after the session's resolver allowed the
+// host (§2). Without rules Fetch stays off. The list comes from
+// GREGALE_BROWSER_REQUEST_RULES_B64 at boot and from the request_rules
+// action over the capture socket, and is kept in the state directory.
+
+export const REQUEST_RULES_ENV = 'GREGALE_BROWSER_REQUEST_RULES_B64';
+export const REQUEST_RULE_MOCK_FILE_MAX = 5 << 20;
+export const REQUEST_RULE_RESOLVE_CACHE_MS = 30_000;
+export const REQUEST_RULE_ANSWER_MS = 5_000;
+// FETCH_PATTERNS pauses every request at the request stage.
+export const FETCH_PATTERNS = [{ urlPattern: '*', requestStage: 'Request' }];
+
+// ruleGlob compiles a rule's URL glob as Playwright's route globs: ** is
+// any run of characters, * any run without a /, everything else literal
+// (? included); it matches the whole URL.
+export function ruleGlob(glob) {
+  if (!glob) {
+    return null;
+  }
+  const esc = (t) => t.replace(/[\\^$.|?+()[\]{}]/g, '\\$&');
+  const src = glob.split('**').map((part) => part.split('*').map(esc).join('[^/]*')).join('.*');
+  return new RegExp(`^${src}$`, 's');
+}
+
+// requestResourceType is Chromium's resource type as a rule names it.
+export function requestResourceType(t) {
+  const n = String(t || '').toLowerCase();
+  return ['document', 'stylesheet', 'image', 'media', 'font', 'script', 'xhr', 'fetch', 'websocket', 'manifest'].includes(n) ? n : 'other';
+}
+
+// compileRules readies a rule list for matching; a mock's body_path is read
+// here, and one that can't be read answers with an empty body (warn says why).
+export function compileRules(rules, { read = readFileSync, warn = () => {} } = {}) {
+  return (Array.isArray(rules) ? rules : []).map((r) => {
+    const c = { ...r, re: ruleGlob(r.url), types: r.resource_types?.length ? new Set(r.resource_types) : null,
+      methods: r.methods?.length ? new Set(r.methods) : null };
+    if (r.action === 'mock') {
+      let body = Buffer.alloc(0);
+      try {
+        if (r.body_base64) {
+          body = Buffer.from(r.body_base64, 'base64');
+        } else if (r.body) {
+          body = Buffer.from(r.body, 'utf8');
+        } else if (r.body_path) {
+          if (!uploadPath(r.body_path)) {
+            throw new Error('body_path is not under /workspace');
+          }
+          body = read(r.body_path);
+          if (body.length > REQUEST_RULE_MOCK_FILE_MAX) {
+            throw new Error(`body_path is larger than ${REQUEST_RULE_MOCK_FILE_MAX} bytes`);
+          }
+        }
+      } catch (err) {
+        warn(`request rule ${r.id}: ${err.message}; it answers with an empty body`);
+        body = Buffer.alloc(0);
+      }
+      c.mockBody = body.toString('base64');
+    }
+    return c;
+  });
+}
+
+// matchRule is the first rule that handles a request, or null.
+export function matchRule(compiled, { url, resourceType, method }) {
+  const type = requestResourceType(resourceType);
+  for (const r of compiled) {
+    if ((r.re === null || r.re.test(url)) && (r.types === null || r.types.has(type)) && (r.methods === null || r.methods.has(method))) {
+      return r;
+    }
+  }
+  return null;
+}
+
+// modifiedHeaders is a request's headers after a modify rule, as
+// Fetch.continueRequest takes them.
+export function modifiedHeaders(headers, rule) {
+  const out = new Map();
+  for (const [k, v] of Object.entries(headers || {})) {
+    out.set(k.toLowerCase(), { name: k, value: String(v) });
+  }
+  for (const k of rule.remove_headers || []) {
+    out.delete(k.toLowerCase());
+  }
+  for (const [k, v] of Object.entries(rule.set_headers || {})) {
+    out.set(k.toLowerCase(), { name: k, value: v });
+  }
+  return [...out.values()];
+}
+
+// loopbackHost reports whether a URL's host is the session's own loopback.
+export function loopbackHost(host) {
+  const h = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
+// mockAllowed reports whether egress would let a request to url out, so a
+// mock may answer it (§2): the loopback always, an address never, a name
+// when the session's resolver resolves it. Answers are cached per name.
+export function mockGate({ lookup = (h) => import('node:dns').then((d) => d.promises.lookup(h)), now = Date.now,
+  ttl = REQUEST_RULE_RESOLVE_CACHE_MS } = {}) {
+  const cache = new Map();
+  return async (url) => {
+    let host;
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      return false;
+    }
+    if (loopbackHost(host)) {
+      return true;
+    }
+    if (net.isIP(host.replace(/^\[|\]$/g, ''))) {
+      return false;
+    }
+    const hit = cache.get(host);
+    if (hit && now() - hit.at < ttl) {
+      return hit.ok;
+    }
+    const ok = await lookup(host).then(() => true, () => false);
+    cache.set(host, { ok, at: now() });
+    if (cache.size > 1000) {
+      cache.delete(cache.keys().next().value);
+    }
+    return ok;
+  };
+}
+
+function rulesFile(dir = stateDir()) {
+  return join(dir, 'request-rules.json');
+}
+
+// requestRulesFromEnv is the create-time rule list, revision 0.
+export function requestRulesFromEnv(env = process.env) {
+  const raw = env[REQUEST_RULES_ENV];
+  if (!raw) {
+    return [];
+  }
+  try {
+    const v = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+    return Array.isArray(v) ? v : [];
+  } catch {
+    console.error(`gregale-browser: ${REQUEST_RULES_ENV} is not a JSON list; the session runs without request rules`);
+    return [];
+  }
+}
+
+// requestRuleStore holds the session's rules, their hits and the CDP
+// sessions Fetch is turned on for.
+export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = mockGate(), warn = () => {},
+  compile = compileRules } = {}) {
+  let list = rules;
+  let rev = revision;
+  let compiled = compile(list, { warn });
+  const hits = new Map();
+  const sessions = new Map(); // CDP session id -> send
+  if (dir) {
+    try {
+      const kept = JSON.parse(readFileSync(rulesFile(dir), 'utf8'));
+      if (Number.isInteger(kept.revision) && kept.revision >= rev && Array.isArray(kept.rules)) {
+        list = kept.rules;
+        rev = kept.revision;
+        compiled = compile(list, { warn });
+      }
+    } catch {
+      // No rules kept yet.
+    }
+  }
+  const fetchCommand = () => (compiled.length > 0 ? ['Fetch.enable', { patterns: FETCH_PATTERNS }] : ['Fetch.disable', {}]);
+  const store = {
+    get active() {
+      return compiled.length > 0;
+    },
+    get revision() {
+      return rev;
+    },
+    // pageCommands are what a newly attached page, iframe or worker runs.
+    pageCommands() {
+      return compiled.length > 0 ? [fetchCommand()] : [];
+    },
+    attach(sessionId, send) {
+      sessions.set(sessionId, send);
+    },
+    // reset forgets a closed browser connection's sessions.
+    reset() {
+      sessions.clear();
+    },
+    detach(sessionId) {
+      sessions.delete(sessionId);
+    },
+    view() {
+      return { revision: rev, rules: list, hits: list.map((r) => ({ id: r.id, hits: hits.get(r.id) || 0 })) };
+    },
+    // set replaces the list unless revision is older than the one held.
+    async set(rules, revision) {
+      if (!Number.isInteger(revision) || revision < rev) {
+        return store.view();
+      }
+      const next = compile(rules, { warn });
+      list = rules;
+      rev = revision;
+      compiled = next;
+      if (dir) {
+        writeFileSync(rulesFile(dir), JSON.stringify({ revision: rev, rules: list }), { mode: 0o600 });
+      }
+      const [m, p] = fetchCommand();
+      await Promise.all([...sessions].map(([s, send]) => withinMs(send(m, p, s).catch(() => {}), REQUEST_RULE_ANSWER_MS)));
+      return store.view();
+    },
+    // decide is what start does with a paused request: [command, params,
+    // rule id, handled], handled being blocked, modified, mocked,
+    // mock_refused or '' when no rule matched.
+    async decide(p) {
+      const req = p.request || {};
+      const url = `${req.url || ''}${req.urlFragment || ''}`;
+      const rule = matchRule(compiled, { url, resourceType: p.resourceType, method: req.method || 'GET' });
+      if (!rule) {
+        return ['Fetch.continueRequest', { requestId: p.requestId }, '', ''];
+      }
+      hits.set(rule.id, (hits.get(rule.id) || 0) + 1);
+      switch (rule.action) {
+        case 'block':
+          return ['Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }, rule.id, 'blocked'];
+        case 'modify': {
+          const params = { requestId: p.requestId, headers: modifiedHeaders(req.headers, rule) };
+          if (rule.redirect_url) {
+            params.url = rule.redirect_url;
+          }
+          return ['Fetch.continueRequest', params, rule.id, 'modified'];
+        }
+        default:
+          if (!(await gate(url))) {
+            return ['Fetch.failRequest', { requestId: p.requestId, errorReason: 'NameNotResolved' }, rule.id, 'mock_refused'];
+          }
+          return ['Fetch.fulfillRequest', { requestId: p.requestId, responseCode: rule.status || 200,
+            responseHeaders: Object.entries(rule.headers || {}).map(([name, value]) => ({ name, value })), body: rule.mockBody }, rule.id, 'mocked'];
+      }
+    },
+  };
+  return store;
+}
+
+// watchRequestRules answers every paused request on a browser connection
+// by rules. A request not answered within REQUEST_RULE_ANSWER_MS is let go
+// untouched (§4); capture learns which rule handled a request.
+export function watchRequestRules(cdp, rules, capture) {
+  cdp.on('Fetch.requestPaused', (p, s) => {
+    const answer = rules.decide(p).catch(() => ['Fetch.continueRequest', { requestId: p.requestId }, '', '']);
+    const answered = answer.then(([m, params, id, handled]) => {
+      if (handled && p.networkId) {
+        capture?.handled?.(`${s || ''}:${p.networkId}`, id, handled);
+      }
+      return cdp.send(m, params, s).then(() => true);
+    });
+    // Not answered in time, or the answer was refused: let it go untouched
+    // (a second answer to one Chromium already took is refused, harmlessly).
+    withinMs(answered, REQUEST_RULE_ANSWER_MS).then((ok) => ok === true, () => false).then((ok) => {
+      if (!ok) {
+        cdp.send('Fetch.continueRequest', { requestId: p.requestId }, s).catch(() => {});
+      }
+    });
+  });
+}
+
+// requestRulesRoute answers the capture socket's rules requests: GET
+// /request-rules, and POST /request-rules with {revision, rules}.
+export async function requestRulesRoute(rules, method, path, body) {
+  if (path !== '/request-rules') {
+    return undefined;
+  }
+  if (method !== 'POST') {
+    return rules.view();
+  }
+  const v = JSON.parse(body || '{}');
+  if (!Array.isArray(v.rules) || !Number.isInteger(v.revision)) {
+    throw new Error('request rules are {revision, rules}');
+  }
+  return rules.set(v.rules, v.revision);
+}
+
+// readRequestBody reads a capture socket request's body, at most 1 MiB.
+function readRequestBody(req, max = 1 << 20) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on('data', (c) => {
+      n += c.length;
+      if (n > max) {
+        reject(new Error('the request body is too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+// captureWrite POSTs a JSON body to the capture socket.
+export function captureWrite(path, body, socket = captureSocket()) {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const req = http.request({ socketPath: socket, path, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': data.length } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let out;
+        try {
+          out = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          reject(new Error('the capture answered with something that is not JSON'));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          reject(new Error(out.error || `the capture answered ${res.statusCode}`));
+          return;
+        }
+        resolve(out);
+      });
+    });
+    req.on('error', (err) => reject(err));
+    req.end(data);
+  });
+}
+
+// requestRulesArgs reads act request_rules' flags: --get, or --revision N
+// and --rules-b64 (the list as base64 JSON).
+export function requestRulesArgs(argv) {
+  if (argv[0] !== 'request_rules') {
+    throw new Error('gregale-browser act: kind must be request_rules');
+  }
+  const out = { get: false, revision: undefined, rules: undefined };
+  for (let i = 1; i < argv.length; i++) {
+    switch (argv[i]) {
+      case '--get':
+        out.get = true;
+        break;
+      case '--revision':
+        out.revision = Number(argv[++i]);
+        break;
+      case '--rules-b64': {
+        const v = JSON.parse(Buffer.from(argv[++i] || '', 'base64').toString('utf8'));
+        if (!Array.isArray(v)) {
+          throw new Error('gregale-browser act request_rules: --rules-b64 is a JSON list');
+        }
+        out.rules = v;
+        break;
+      }
+      case '--action-id':
+      case '--timeout':
+        i++;
+        break;
+      default:
+        throw new Error(`gregale-browser act request_rules: unknown flag ${argv[i]}`);
+    }
+  }
+  if (!out.get && (!Number.isInteger(out.revision) || out.revision < 1 || out.rules === undefined)) {
+    throw new Error('gregale-browser act request_rules: --get, or --revision N and --rules-b64');
+  }
+  return out;
+}
+
+async function requestRulesMain(argv) {
+  try {
+    const args = requestRulesArgs(argv);
+    const out = args.get ? await captureRead('/request-rules')
+      : await captureWrite('/request-rules', { revision: args.revision, rules: args.rules });
+    process.stdout.write(JSON.stringify(out) + '\n');
+    process.exit(0);
+  } catch (err) {
+    console.log(/ENOENT|ECONNREFUSED|no such capture read/.test(err.message)
+      ? "this session's browser predates request rules; create a new session" : err.message);
+    process.exit(err.message.includes('no such capture read') ? 3 : 1);
+  }
 }
 
 // ---- Storage state: import and export logins (ADR-20261206194509) ----------
@@ -5648,6 +6074,10 @@ async function main(argv) {
   }
   if (argv[0] === 'act' && argv[1] === 'pdf') {
     await pdfActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'request_rules') {
+    await requestRulesMain(argv.slice(1));
     return;
   }
   if (argv[0] === 'act' && argv[1] === 'extract') {
