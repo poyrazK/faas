@@ -3053,10 +3053,44 @@ VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.
 -- A session's named volumes in drive order, with what vmmd needs to
 -- prepare them: the size, and the newest version a writer starts from.
 SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
-  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at,
+  a.older_version_accepted_at
  FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
  WHERE a.session_id=sqlc.arg(session_id)::text::uuid
  ORDER BY a.position;
+
+-- name: SandboxResumeVolumeBehind :one
+-- Whether a paused writer's resume would boot without its capture from an
+-- older version than the pause's node holds: a written volume's pauses
+-- stored no version for longer than wait_seconds, and its owner has not
+-- accepted that since (ADR-20261209094558 amendment 1).
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_session_volume_attachments
+   WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw'
+     AND pause_version_missing_at <= now() - make_interval(secs => sqlc.arg(wait_seconds)::double precision)
+     AND (older_version_accepted_at IS NULL OR older_version_accepted_at < pause_version_missing_at)
+)::boolean AS behind;
+
+-- name: AcceptSandboxOlderVolumeVersions :execrows
+-- The owner accepts that a writer whose node copy is out of reach resumes
+-- from its newest stored version, without the pause's capture.
+UPDATE sandbox_session_volume_attachments a SET older_version_accepted_at=now()
+  FROM sandbox_sessions s
+ WHERE a.session_id=s.id AND s.id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid
+   AND a.mode='rw' AND a.pause_version_missing_at IS NOT NULL;
+
+-- name: ClearSandboxVolumePins :exec
+-- A writer resumed from its newest stored version without the capture: its
+-- copy is current again, so neither the pin nor the acceptance carries over
+-- to a later pause.
+UPDATE sandbox_session_volume_attachments SET pause_version_missing_at=NULL, older_version_accepted_at=NULL
+ WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw';
+
+-- name: MarkSandboxResumeVolumeBehind :exec
+-- A paused session whose resume apid refused for an older volume version
+-- shows why until it resumes (ADR-20261207161113 §1).
+UPDATE sandbox_sessions SET outcome_code=sqlc.arg(outcome_code)::text, outcome_message=sqlc.arg(outcome_message)::text, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='paused';
 
 -- name: MarkSandboxPauseVersions :execrows
 -- A pause stored a version of each volume in recorded and none of the
