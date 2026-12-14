@@ -64361,11 +64361,15 @@ CREATE TABLE public.postgres_database_tasks (
     finished_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    credential_ciphertext bytea,
+    login_issued_at timestamp with time zone,
+    login_disabled_at timestamp with time zone,
     CONSTRAINT postgres_database_tasks_attach_token_chk CHECK ((octet_length(attach_token_sha256) = 32)),
     CONSTRAINT postgres_database_tasks_exit_code_chk CHECK (((exit_code IS NULL) OR ((exit_code >= 0) AND (exit_code <= 255)))),
     CONSTRAINT postgres_database_tasks_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((failure_code IS NULL) OR (status = ANY (ARRAY['failed'::text, 'timed_out'::text]))) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
     CONSTRAINT postgres_database_tasks_lease_shape_chk CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT postgres_database_tasks_lease_status_chk CHECK (((status = ANY (ARRAY['starting'::text, 'running'::text])) = (lease_token IS NOT NULL))),
+    CONSTRAINT postgres_database_tasks_login_chk CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 16384)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))),
     CONSTRAINT postgres_database_tasks_max_rows_chk CHECK (((max_rows >= 1) AND (max_rows <= 10000))),
     CONSTRAINT postgres_database_tasks_mode_chk CHECK ((mode = ANY (ARRAY['read'::text, 'write'::text]))),
     CONSTRAINT postgres_database_tasks_script_chk CHECK (((octet_length(script_sha256) = 32) AND ((script_bytes >= 1) AND (script_bytes <= 1048576)))),
@@ -64373,6 +64377,27 @@ CREATE TABLE public.postgres_database_tasks (
     CONSTRAINT postgres_database_tasks_timeout_chk CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 1800))),
     CONSTRAINT postgres_database_tasks_timestamps_chk CHECK ((((status = 'queued'::text) AND (started_at IS NULL) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['starting'::text, 'running'::text])) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text])) AND (finished_at IS NOT NULL))))
 );
+
+
+--
+-- Name: COLUMN postgres_database_tasks.credential_ciphertext; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.credential_ciphertext IS 'The task''s console login as a connection URL sealed to the runtime domain (ADR-20261204214006 §4); NULL before it is issued and after the login is turned off.';
+
+
+--
+-- Name: COLUMN postgres_database_tasks.login_issued_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.login_issued_at IS 'When apid issued the task''s console login with a new password (ADR-20261204214006 §4); schedd runs only tasks with a login.';
+
+
+--
+-- Name: COLUMN postgres_database_tasks.login_disabled_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.login_disabled_at IS 'When apid''s sweep turned the ended task''s console login off, or found a later task had replaced its password (ADR-20261204214006 §4).';
 
 
 --
@@ -104666,6 +104691,13 @@ CREATE INDEX postgres_capacity_reservations_resource ON public.postgres_capacity
 --
 
 CREATE INDEX postgres_contents_account_holds ON public.project_environment_clone_postgres_contents USING btree (account_id);
+
+
+--
+-- Name: postgres_database_tasks_login_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX postgres_database_tasks_login_sweep_idx ON public.postgres_database_tasks USING btree (finished_at, id) WHERE ((login_disabled_at IS NULL) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text])));
 
 
 --

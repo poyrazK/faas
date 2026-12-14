@@ -231,6 +231,10 @@ RULES = [
     (r"gdpr|account/export|account-export|dpa|subprocessor|deletion|account-restore|deleted-account", "GDPR export"),
     (r"application-auth|gotrue|/v1/auth/|^auth$|auth-admin|auth-sdk|^/auth/|application_auth|end-user-auth", "Application Auth"),
     (r"application-standard|productstandards|^standards|org-standard", "Org application standards"),
+    # Account guides: moving projects is an org feature, and the email and
+    # password guide is about sign-in, not notification mail.
+    (r"^account-move-projects$", "Orgs:"),
+    (r"^account-change-email-password$", "Signup, login"),
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),

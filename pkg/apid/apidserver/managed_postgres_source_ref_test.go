@@ -119,7 +119,14 @@ func (s *sourceRefManagedPostgresSink) Delete(_ context.Context, binding managed
 
 func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, string) {
 	t.Helper()
-	provider := sourceRefManagedPostgresProvider{}
+	store, sink, _, databaseID := configureManagedPostgresWithProvider(t, env, sourceRefManagedPostgresProvider{})
+	return store, sink, databaseID
+}
+
+// configureManagedPostgresWithProvider wires managed PostgreSQL with one
+// test backend served by provider and creates a ready database "orders".
+func configureManagedPostgresWithProvider(t *testing.T, env sourceRefTestEnv, provider managedpostgres.Provider) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, *managedpostgres.Service, string) {
+	t.Helper()
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion:          "eu",
 		Defaults:               map[string]string{"eu": "test"},
@@ -167,7 +174,7 @@ func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*man
 		t.Fatalf("managed postgres binding service: %v", err)
 	}
 	env.srv.WithManagedPostgres(service, nil, bindingService, nil, nil, nil)
-	return store, sink, database.ID
+	return store, sink, service, database.ID
 }
 
 func TestSourceRef_ManagedPostgresBindingIsReadyBeforeDeployment(t *testing.T) {

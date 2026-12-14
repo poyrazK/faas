@@ -74,7 +74,7 @@ Creating or rotating a key emails you, so a key you did not make is noticed.
 3 on Free, 10 on Hobby, 50 on Pro and 200 on Scale. Keys still inside a
 rotation grace window count. Past the limit, creating a key fails with
 `409 api_key_limit_exceeded`. For keys an organization owns, see
-[organization API keys](account.md#organization-api-keys).
+[Create API keys for an organization](account-org-api-keys.md).
 
 ## Related
 
