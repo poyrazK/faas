@@ -142,6 +142,11 @@
     {"query": "verify the cached release in CI", "want": ["cache-ci#verify-the-cached-release", "cache#verify-the-current-cached-release-in-ci"]},
     {"query": "refresh the edge cache after a production deploy", "want": ["cache-after-deploy", "cache#refresh-after-production-deploy"]},
     {"query": "prepare cache before promoting a release", "want": ["cache-before-promote", "cache#check-cache-before-promoting", "cache#prepare-cache-for-promotion"]},
-    {"query": "purge cached responses by tag", "want": ["cache-purge#purge-by-tag", "cache#purge-entries"]}
+    {"query": "purge cached responses by tag", "want": ["cache-purge#purge-by-tag", "cache#purge-entries"]},
+    {"query": "why can't a failed stored workflow run be resumed", "want": ["stored-workflows-diagnose-run", "stored-workflows-diagnose-run#read-diagnostics-from-the-api", "stored-workflows-resume-run#what-cant-be-resumed"]},
+    {"query": "resume a failed stored workflow run with expected resume count", "want": ["stored-workflows-resume-run", "stored-workflows-resume-run#resume-with-the-api", "stored-workflow-recovery#resume-after-a-terminal-failure"]},
+    {"query": "recover missed scheduled starts with catch_up latest", "want": ["stored-workflows-missed-schedules", "stored-workflows-missed-schedules#recover-the-latest-missed-start", "stored-workflow-recovery#recovering-missed-scheduled-starts"]},
+    {"query": "resume many failed stored workflow runs after an outage", "want": ["stored-workflows-outage-recovery", "stored-workflows-outage-recovery#resume-a-selection", "stored-workflow-recovery#controlled-recovery-of-selected-runs"]},
+    {"query": "alert when stored workflow runs fail or back up", "want": ["stored-workflows-failure-alerts", "stored-workflows-failure-alerts#alert-on-failed-runs", "stored-workflows-failure-alerts#alert-on-a-backlog"]}
   ]
 }
