@@ -198,6 +198,15 @@ type MemStore struct {
 	toolOAuthConnections           map[string]ToolOAuthConnection
 	cacheSavedChecks               map[string][]memCacheSavedCheck
 	postgresDatabaseTasks          map[string]PostgresDatabaseTask
+	// postgresDatabaseTaskLogins are the tasks' sealed console logins by
+	// task id, dropped when the login is turned off.
+	postgresDatabaseTaskLogins map[string][]byte
+	// postgresDatabaseTaskLoginLocks are AcquirePostgresDatabaseTaskLoginLock's
+	// locks by database id.
+	postgresDatabaseTaskLoginLocks sync.Map
+	// postgresDatabaseTaskClock is the last time given to a database task,
+	// so tasks order as the PG store's clock_timestamp() orders them.
+	postgresDatabaseTaskClock time.Time
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest

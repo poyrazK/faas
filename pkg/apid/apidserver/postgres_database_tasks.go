@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/platformflags"
+	"github.com/onebox-faas/faas/pkg/reqbudget"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -22,15 +23,32 @@ import (
 // over the attach session, so the body holds only its digest and limits.
 const createPostgresDatabaseTaskMaxBody = 4096
 
+// postgresDatabaseTaskStores is the store database tasks need: the tasks
+// and their console logins.
+type postgresDatabaseTaskStores interface {
+	state.PostgresDatabaseTaskStore
+	state.PostgresDatabaseTaskLoginStore
+}
+
+// postgresDatabaseTaskStore returns the store when the request's account,
+// plan and organization have database tasks (ADR-20261204214006).
+func (s *server) postgresDatabaseTaskStore(r *http.Request, acct state.Account) (postgresDatabaseTaskStores, bool) {
+	store, ok := s.store.(postgresDatabaseTaskStores)
+	if !ok || !s.platformFlagFor(platformflags.PostgresDatabaseTasks, flagSubject(r, acct)) {
+		return nil, false
+	}
+	return store, true
+}
+
 // createPostgresDatabaseTask admits a database task (ADR-20261204214006):
 // the account has the feature, write mode carries postgres:manage and a
 // verified email, the database is ready and has no binding, and no other task
-// of it is in progress. It
-// returns the one-time attach credential the script travels over; apid never
-// sees the script, only its SHA-256 and size.
+// of it is in progress. It issues the task's console login and returns the
+// one-time attach credential the script travels over; apid never sees the
+// script, only its SHA-256 and size.
 func (s *server) createPostgresDatabaseTask(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.store.(state.PostgresDatabaseTaskStore)
-	if !ok || !s.platformFlagEnabled(platformflags.PostgresDatabaseTasks, acct) {
+	store, ok := s.postgresDatabaseTaskStore(r, acct)
+	if !ok {
 		s.notFound(w, "database tasks are not enabled for this account")
 		return
 	}
@@ -54,7 +72,9 @@ func (s *server) createPostgresDatabaseTask(w http.ResponseWriter, r *http.Reque
 		api.WriteProblem(w, problem)
 		return
 	}
-	task, err := store.CreatePostgresDatabaseTask(r.Context(), state.CreatePostgresDatabaseTaskParams{
+	ctx, cancel := reqbudget.Detached(r.Context(), postgresDatabaseTaskAdmitTimeout)
+	defer cancel()
+	task, err := s.recordPostgresDatabaseTask(ctx, store, database, state.CreatePostgresDatabaseTaskParams{
 		AccountID: acct.ID, DatabaseID: database.ID, Mode: resolved.Mode, ScriptSHA256: resolved.ScriptSHA256,
 		ScriptBytes: resolved.ScriptBytes, MaxRows: resolved.MaxRows, TimeoutSeconds: resolved.TimeoutSeconds,
 		AttachTokenSHA256: sha256.Sum256([]byte(token)),
@@ -75,8 +95,8 @@ func (s *server) createPostgresDatabaseTask(w http.ResponseWriter, r *http.Reque
 // getPostgresDatabaseTask returns one database task, without its attach
 // credential.
 func (s *server) getPostgresDatabaseTask(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.store.(state.PostgresDatabaseTaskStore)
-	if !ok || !s.platformFlagEnabled(platformflags.PostgresDatabaseTasks, acct) {
+	store, ok := s.postgresDatabaseTaskStore(r, acct)
+	if !ok {
 		s.notFound(w, "database tasks are not enabled for this account")
 		return
 	}
@@ -190,7 +210,10 @@ func bindingHoldsDatabase(binding managedpostgres.BindingState) bool {
 // binding or a lifecycle change that raced the checks above lands here.
 func (s *server) postgresDatabaseTaskCreateProblem(w http.ResponseWriter, r *http.Request, acct state.Account, err error) {
 	var notReady state.PostgresDatabaseTaskNotReadyError
+	var login postgresDatabaseTaskLoginError
 	switch {
+	case errors.As(err, &login):
+		postgresDatabaseTaskLoginProblem(w, login.err)
 	case errors.Is(err, state.ErrPostgresDatabaseTaskActive):
 		api.WriteProblem(w, api.ErrPostgresDatabaseTaskActive())
 	case errors.Is(err, state.ErrPostgresDatabaseTaskBound):
