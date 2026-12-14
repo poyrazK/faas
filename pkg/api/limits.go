@@ -13550,6 +13550,14 @@ const (
 	// VM's cumulative usage (ADR-20261027090013 step 11). A report lost
 	// with vmmd costs at most this much measurement.
 	SandboxUsageReportSec = 60
+	// SandboxStatsSampleSec is how often vmmd samples a running session
+	// VM's CPU, memory and network for its live stats, and
+	// SandboxStatsHistory how many samples it keeps in memory (one hour;
+	// ADR-20261214155209 §2). SandboxStatsDiskSec is how often it asks the
+	// guest how full /workspace is, never while the VM is frozen.
+	SandboxStatsSampleSec = 5
+	SandboxStatsHistory   = 720
+	SandboxStatsDiskSec   = 30
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.

@@ -154,6 +154,28 @@ export type SandboxConnectOpts = ConnectionOpts & Pick<SandboxOpts, 'envs' | 'po
 
 export type SandboxState = 'running' | 'paused';
 
+/** One sampling interval of a running session (E2B's SandboxMetrics). */
+export type SandboxMetrics = {
+  timestamp: Date;
+  /** CPU time used as a share of the session's vCPUs; 100 = all busy. */
+  cpuUsedPct: number;
+  cpuCount: number;
+  /** Private memory in bytes. */
+  memUsed: number;
+  memTotal: number;
+  /** /workspace's filesystem at the guest's last answer; 0 before one. */
+  diskUsed: number;
+  diskTotal: number;
+};
+
+/** Gregale's live stats view (ADR-20261214155209 §2). */
+type StatsView = {
+  vcpus: number;
+  memory_limit_mb: number;
+  history: { at: string; cpu_percent: number; memory_bytes: number }[];
+  disk?: { used_bytes: number; total_bytes: number };
+};
+
 export type SandboxInfo = {
   sandboxId: string;
   templateId: string;
@@ -600,6 +622,25 @@ export class Sandbox {
     }
   }
 
+  /**
+   * The session's samples of the last hour, one per 5 s, oldest first,
+   * within start and end when given. A session that is not running has
+   * none. Reading them never resumes, thaws or keeps the session awake.
+   */
+  async getMetrics(opts: { start?: Date | number; end?: Date | number; signal?: AbortSignal } = {}): Promise<SandboxMetrics[]> {
+    const view = await this.#conn.read({ signal: opts.signal });
+    if (view.state !== 'ready' && view.state !== 'frozen') return [];
+    let stats: StatsView;
+    try {
+      stats = await this.#conn.json<StatsView>('GET', '/stats', { signal: opts.signal });
+    } catch (err) {
+      // Paused or moved since the read, or a node without live stats.
+      if (err instanceof UnsupportedError || (err instanceof SandboxError && err.message.endsWith('(sandbox_not_ready)'))) return [];
+      throw err;
+    }
+    return metricsFrom(stats, opts.start, opts.end);
+  }
+
   async getMcpUrl(): Promise<never> {
     throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
   }
@@ -722,4 +763,21 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
       : undefined,
     credentials: opts.credentials?.length ? opts.credentials : undefined,
   };
+}
+
+/** Maps live stats to E2B's metrics, keeping samples within [start, end]. */
+export function metricsFrom(stats: StatsView, start?: Date | number, end?: Date | number): SandboxMetrics[] {
+  const from = start === undefined ? -Infinity : +start;
+  const to = end === undefined ? Infinity : +end;
+  return stats.history
+    .map((s) => ({
+      timestamp: new Date(s.at),
+      cpuUsedPct: s.cpu_percent,
+      cpuCount: stats.vcpus,
+      memUsed: s.memory_bytes,
+      memTotal: stats.memory_limit_mb * 1024 * 1024,
+      diskUsed: stats.disk?.used_bytes ?? 0,
+      diskTotal: stats.disk?.total_bytes ?? 0,
+    }))
+    .filter((m) => +m.timestamp >= from && +m.timestamp <= to);
 }
