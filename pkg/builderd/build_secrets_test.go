@@ -48,11 +48,78 @@ func TestLoadBuildSecrets(t *testing.T) {
 		t.Fatalf("staging scope = %+v, %v", got, err)
 	}
 	_, err = loadBuildSecrets(t.Context(), store, app, defaultDep, []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}, {ID: "gh", Secret: "GH_TOKEN"}})
-	if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), "GH_TOKEN not set in scope default") || strings.Contains(err.Error(), "sealed") {
+	if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), "GH_TOKEN not set in scope default of build-secrets") ||
+		!strings.Contains(err.Error(), "`gregale env set --app build-secrets --env default GH_TOKEN=<value>`") || strings.Contains(err.Error(), "sealed") {
 		t.Fatalf("missing secret error = %v", err)
 	}
 	if got, err := loadBuildSecrets(t.Context(), store, app, defaultDep, nil); err != nil || got != nil {
 		t.Fatalf("no secrets = %+v, %v", got, err)
+	}
+}
+
+// A PR preview never has its production app's secrets; it builds with the
+// production app's pr-preview scope, so a missing secret names that scope of
+// the production app (ADR-20261028090000), not the preview's default scope.
+func TestBuildSecretsMissingNamesWhereToSetThem(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		app                state.App
+		scope              string
+		keys               []string
+		wantErr, wantCmd   string
+		wantWhy, wantFixes string
+	}{
+		{
+			name:    "production app",
+			app:     state.App{Slug: "shop-api"},
+			scope:   api.DefaultEnvScope,
+			keys:    []string{"GH_TOKEN"},
+			wantErr: "build secrets are not set: GH_TOKEN not set in scope default of shop-api; set them with `gregale env set --app shop-api --env default GH_TOKEN=<value>`",
+			wantCmd: "`gregale env set --app shop-api --env default GH_TOKEN=<value>`",
+			wantWhy: "the build mounts GH_TOKEN, and shop-api has no secret by that name in scope default",
+		},
+		{
+			name:    "project environment, two keys",
+			app:     state.App{Slug: "shop-api"},
+			scope:   "staging",
+			keys:    []string{"GH_TOKEN", "NPM_TOKEN"},
+			wantErr: "build secrets are not set: GH_TOKEN, NPM_TOKEN not set in scope staging of shop-api",
+			wantCmd: "`gregale env set --app shop-api --env staging GH_TOKEN=<value> NPM_TOKEN=<value>`",
+			wantWhy: "the build mounts GH_TOKEN, NPM_TOKEN, and shop-api has no secrets by those names in scope staging",
+		},
+		{
+			name:      "PR preview",
+			app:       state.App{Slug: "pr-12-shop-api", PreviewOfSlug: "shop-api", PreviewPrNumber: 12},
+			scope:     api.DefaultEnvScope,
+			keys:      []string{"GH_TOKEN"},
+			wantErr:   "build secrets are not set: GH_TOKEN not set for PR preview pr-12-shop-api, which gets secrets only from the pr-preview scope of shop-api",
+			wantCmd:   "`gregale env set --app shop-api --env pr-preview GH_TOKEN=<value>`",
+			wantWhy:   "PR preview pr-12-shop-api does not have it: a pull-request preview never receives the secrets of shop-api, only the test values set in its pr-preview scope",
+			wantFixes: "push to the pull request again",
+		},
+		{
+			// An ad-hoc preview (no pull request) keeps its own scope.
+			name:    "developer preview",
+			app:     state.App{Slug: "dev-shop-api", PreviewOfSlug: "shop-api"},
+			scope:   api.DefaultEnvScope,
+			keys:    []string{"GH_TOKEN"},
+			wantErr: "GH_TOKEN not set in scope default of dev-shop-api",
+			wantCmd: "`gregale env set --app dev-shop-api --env default GH_TOKEN=<value>`",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := newBuildSecretsMissing(tc.app, tc.scope, tc.keys)
+			if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.wantCmd) {
+				t.Fatalf("error = %q; want %q and %q", err.Error(), tc.wantErr, tc.wantCmd)
+			}
+			hint, why, fix := err.copy()
+			if !strings.Contains(hint, "no build step ran") || !strings.Contains(why, tc.wantWhy) || !strings.Contains(fix, tc.wantCmd) || !strings.Contains(fix, tc.wantFixes) {
+				t.Fatalf("copy = %q / %q / %q", hint, why, fix)
+			}
+			if strings.Contains(why+fix, "exited non-zero") {
+				t.Fatalf("copy points at a build step that never ran: %q / %q", why, fix)
+			}
+		})
 	}
 }
 
@@ -170,6 +237,14 @@ func TestBuildSecretsReachTheBuilderWithoutAWarmVM(t *testing.T) {
 			if tc.wantErr {
 				if !errors.Is(err, errBuildSecretMissing) || vm.spawnCalls != 0 {
 					t.Fatalf("missing secret: err=%v spawns=%d", err, vm.spawnCalls)
+				}
+				row, err := store.DeploymentByID(t.Context(), dep.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if row.ErrorCode != api.CodeBuildFailed || !strings.Contains(row.ErrorHint, "no build step ran") || !strings.Contains(row.ErrorWhy, "the build mounts NPM_TOKEN") ||
+					!strings.Contains(row.ErrorFix, "`gregale env set --app secret-build --env default NPM_TOKEN=<value>`") {
+					t.Fatalf("deployment copy = %s / %q / %q / %q", row.ErrorCode, row.ErrorHint, row.ErrorWhy, row.ErrorFix)
 				}
 				return
 			}
