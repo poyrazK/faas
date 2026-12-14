@@ -45685,6 +45685,10 @@ components:
       properties:
         id: {type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef"}
         email: {type: string, format: email}
+        created_at:
+          type: string
+          format: date-time
+          description: "Account creation time in UTC. Omitted when unavailable."
         email_verified: {type: boolean}
         display_name: {type: string, maxLength: 80, description: "Optional display name; absent when unset."}
         email_verification_grace_ends_at:
