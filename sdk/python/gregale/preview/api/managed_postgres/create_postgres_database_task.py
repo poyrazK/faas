@@ -78,9 +78,11 @@ def sync_detailed(
     SHA-256 and size; the script itself travels over the session.
     Refused with postgres_database_bound once any app is bound to the
     database, with postgres_database_not_ready unless the database is
-    ready, and with postgres_database_task_active while another task of
-    it is in progress. Write mode also requires a verified email. The audit log records the script's
-    SHA-256
+    ready, with postgres_database_task_active while another task of
+    it is in progress, and with postgres_database_task_unsupported (501)
+    when the database's backend cannot issue the task's login. Each task
+    issues that login again with a new password, turned off when the task
+    ends. Write mode also requires a verified email. The audit log records the script's SHA-256
     and size, never its text. Cache-Control no-store: the attach token
     is shown once.
 
@@ -125,9 +127,11 @@ def sync(
     SHA-256 and size; the script itself travels over the session.
     Refused with postgres_database_bound once any app is bound to the
     database, with postgres_database_not_ready unless the database is
-    ready, and with postgres_database_task_active while another task of
-    it is in progress. Write mode also requires a verified email. The audit log records the script's
-    SHA-256
+    ready, with postgres_database_task_active while another task of
+    it is in progress, and with postgres_database_task_unsupported (501)
+    when the database's backend cannot issue the task's login. Each task
+    issues that login again with a new password, turned off when the task
+    ends. Write mode also requires a verified email. The audit log records the script's SHA-256
     and size, never its text. Cache-Control no-store: the attach token
     is shown once.
 
@@ -167,9 +171,11 @@ async def asyncio_detailed(
     SHA-256 and size; the script itself travels over the session.
     Refused with postgres_database_bound once any app is bound to the
     database, with postgres_database_not_ready unless the database is
-    ready, and with postgres_database_task_active while another task of
-    it is in progress. Write mode also requires a verified email. The audit log records the script's
-    SHA-256
+    ready, with postgres_database_task_active while another task of
+    it is in progress, and with postgres_database_task_unsupported (501)
+    when the database's backend cannot issue the task's login. Each task
+    issues that login again with a new password, turned off when the task
+    ends. Write mode also requires a verified email. The audit log records the script's SHA-256
     and size, never its text. Cache-Control no-store: the attach token
     is shown once.
 
@@ -212,9 +218,11 @@ async def asyncio(
     SHA-256 and size; the script itself travels over the session.
     Refused with postgres_database_bound once any app is bound to the
     database, with postgres_database_not_ready unless the database is
-    ready, and with postgres_database_task_active while another task of
-    it is in progress. Write mode also requires a verified email. The audit log records the script's
-    SHA-256
+    ready, with postgres_database_task_active while another task of
+    it is in progress, and with postgres_database_task_unsupported (501)
+    when the database's backend cannot issue the task's login. Each task
+    issues that login again with a new password, turned off when the task
+    ends. Write mode also requires a verified email. The audit log records the script's SHA-256
     and size, never its text. Cache-Control no-store: the attach token
     is shown once.
 
