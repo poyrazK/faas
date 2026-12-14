@@ -2216,7 +2216,8 @@ func buildArgv(m api.BuildManifest) []string {
 	}
 	// Keep mise out of the app image (ADR-20261213190000). Never fails the
 	// build: an unrewritten plan only keeps the binary.
-	prepare += " && { " + dependencyInputsHelperEnv + "=" + miseRuntimeHelperValue + " /proc/1/exe " + shellQuote(planPath) + " || true; }"
+	prepare += " && { " + dependencyInputsHelperEnv + "=" + miseRuntimeHelperValue + " /proc/1/exe " + shellQuote(planPath) + " " +
+		shellQuote(m.StartCommand) + " " + shellQuote(m.ReleaseCommand) + " || true; }"
 	if m.CacheExportOnly {
 		// Solve the plan the deferred run built, not a fresh one, so every
 		// step hits the BuildKit state it left on this drive.
