@@ -221,6 +221,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser action run", "sandbox-browser act"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
+	// ADR-20261214102716 §6: a session's request rules.
+	{"sandbox browser rule", "sandbox-browser rules"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
 	{"sandbox", "runs"},

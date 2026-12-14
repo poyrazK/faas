@@ -36,7 +36,7 @@ func (f *fakeStore) UpdateSandboxRequestRules(_ context.Context, accountID, sess
 func TestCreateStoresRequestRules(t *testing.T) {
 	f := newFixture(t)
 	f.h.Browser = true
-	body := `{"preset":"codex","browser":true,"request_rules":[{"url":"**/ads/**","action":"block"}],"block_resource_types":["image"]}`
+	body := `{"preset":"codex","browser":true,"request_rules":[{"id":"ads","url":"**/ads/**","action":"block"}],"block_resource_types":["image"]}`
 	if _, code := f.create(t, pro(), body); code != http.StatusServiceUnavailable {
 		t.Fatalf("switch off = %d, want 503", code)
 	}
@@ -48,9 +48,9 @@ func TestCreateStoresRequestRules(t *testing.T) {
 	for name, body := range map[string]string{
 		"no browser":     `{"preset":"codex","block_resource_types":["image"]}`,
 		"a bad type":     `{"preset":"codex","browser":true,"block_resource_types":["pictures"]}`,
-		"a bad action":   `{"preset":"codex","browser":true,"request_rules":[{"url":"**","action":"explode"}]}`,
-		"a raw secret":   `{"preset":"codex","browser":true,"request_rules":[{"url":"**","action":"modify","set_headers":{"Authorization":"Bearer sk-live"}}]}`,
-		"a fixed header": `{"preset":"codex","browser":true,"request_rules":[{"url":"**","action":"modify","set_headers":{"Host":"evil.example"}}]}`,
+		"a bad action":   `{"preset":"codex","browser":true,"request_rules":[{"id":"x","url":"**","action":"explode"}]}`,
+		"a raw secret":   `{"preset":"codex","browser":true,"request_rules":[{"id":"x","url":"**","action":"modify","set_headers":{"Authorization":"Bearer sk-live"}}]}`,
+		"a fixed header": `{"preset":"codex","browser":true,"request_rules":[{"id":"x","url":"**","action":"modify","set_headers":{"Host":"evil.example"}}]}`,
 	} {
 		if _, code := f.create(t, pro(), body); code != http.StatusBadRequest && code != http.StatusUnprocessableEntity {
 			t.Errorf("%s = %d, want a 4xx refusal", name, code)
@@ -78,7 +78,7 @@ func TestPutRequestRules(t *testing.T) {
 	if w := f.putRules(t, "sbx-plain", body); w.Code != http.StatusBadRequest && w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("a plain session = %d %s", w.Code, w.Body)
 	}
-	if w := f.putRules(t, "sbx-web", `{"request_rules":[{"url":"**","action":"explode"}]}`); w.Code < 400 || w.Code >= 500 {
+	if w := f.putRules(t, "sbx-web", `{"request_rules":[{"id":"x","url":"**","action":"explode"}]}`); w.Code < 400 || w.Code >= 500 {
 		t.Fatalf("a bad rule = %d %s", w.Code, w.Body)
 	}
 	zero := 0

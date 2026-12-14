@@ -21,7 +21,7 @@ func TestRequestRulesActionCommand(t *testing.T) {
 		return formAction(api.SandboxBrowserActionRequestRules, func(a *vmmdpb.RunSandboxAction) { a.RequestRules = []byte(body) })
 	}
 	head := []string{"gregale-browser", "act", "request_rules", "--max-chars", "4000", "--timeout", "30"}
-	rules := `[{"url":"**/*.png","action":"block"}]`
+	rules := `[{"id":"png","url":"**/*.png","action":"block"}]`
 	for _, tc := range []struct {
 		name string
 		a    *vmmdpb.RunSandboxAction
@@ -47,7 +47,7 @@ func TestRequestRulesActionCommand(t *testing.T) {
 	}{
 		{"no body", rr(``)},
 		{"not JSON", rr(`--revision`)},
-		{"a bad action", rr(`{"revision":1,"rules":[{"url":"**","action":"explode"}]}`)},
+		{"a bad action", rr(`{"revision":1,"rules":[{"id":"x","url":"**","action":"explode"}]}`)},
 		{"a screenshot", screenshot},
 		{"rules on a click", onClick},
 	} {
