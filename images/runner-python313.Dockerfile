@@ -24,7 +24,7 @@ RUN set -eu; mkdir -p /out/bin; cp /bin/busybox /out/busybox; \
     for applet in $(/bin/busybox --list); do ln -s ../busybox "/out/bin/$applet"; done; \
     chmod 0555 /out/busybox
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:6b818b54724b30d095379a7471d9a9b6428a51ff52be188676d1d6e5ea67a1e4
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:82b9256bd68ff9fe705d55c60f4775679cf25b3f901c11f4429d5d26bad301e4
 # Issue #197 B3.6 (extension): mutable tag pinned via images/Dockerfile.lock.
 # tzdata: Wolfi's Python has no system zoneinfo database, and apps such as
 # Django (USE_TZ) fail with ZoneInfoNotFoundError("UTC") without it. The
