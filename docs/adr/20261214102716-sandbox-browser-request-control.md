@@ -135,6 +135,12 @@ Rules only shape traffic the session's network already allows:
   over the same action).
 - Replacing rules affects requests that start after `start` has them. A
   request already paused under the old list finishes under it.
+- The route changes a session whose browser is running (`ready`, or
+  `frozen`, which an action wakes). Other states answer 409
+  `sandbox_browser_request_rules_not_running`: a queued session hasn't
+  read its rules yet, and a paused one resumes from memory with the
+  rules its guest held, so changing the stored list then would make the
+  two disagree. Create-time rules cover a session before it runs.
 
 `start` keeps the list in its private state directory, so a Chromium
 restart in place (a profile load) keeps it.

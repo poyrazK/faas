@@ -108,6 +108,9 @@ type SandboxActionArgs struct {
 	// ADR-20261124075005 amendment 23: a desktop_steps action's steps, in
 	// order; Screenshot and SettleMS above are the last step's.
 	Steps []SandboxDesktopStep `json:"steps,omitempty"`
+	// ADR-20261214102716 §3: a request_rules action's list and revision,
+	// or a read.
+	RequestRules *api.SandboxBrowserRequestRulesAction `json:"request_rules,omitempty"`
 }
 
 // SandboxDesktopStep is one step of a desktop_steps action
@@ -167,6 +170,9 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 	}
 	if refusal := api.ValidateSandboxBrowserFullPage(kind, a.Screenshot, a.FullPage); refusal != "" {
 		return refusal
+	}
+	if a.RequestRules != nil && kind != api.SandboxBrowserActionRequestRules {
+		return kind + " takes no request rules"
 	}
 	if slices.Contains(api.SandboxBrowserActionKinds, kind) {
 		// ADR-20261211201414 §1–§5: the target (ref or selector), click's
@@ -249,6 +255,11 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		if a.Screenshot {
 			return kind + " takes no screenshot"
 		}
+	case api.SandboxBrowserActionRequestRules:
+		if a.Screenshot {
+			return kind + " takes no screenshot"
+		}
+		return api.ValidateSandboxBrowserRequestRulesAction(a.RequestRules)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -561,6 +572,14 @@ func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitC
 	}
 	if err != nil {
 		return fmt.Errorf("finish sandbox action: %w", err)
+	}
+	// ADR-20261214102716 §3: a request_rules action that ran to a clean end
+	// means the guest runs its revision.
+	if row.Kind == api.SandboxBrowserActionRequestRules && exitCode != nil && *exitCode == 0 && row.RequestRulesRevision > 0 {
+		if _, err := s.q.MarkSandboxSessionRequestRulesApplied(ctx, s.pool, sqlc.MarkSandboxSessionRequestRulesAppliedParams{
+			SessionID: row.SessionID, Revision: row.RequestRulesRevision, LeaseToken: token}); err != nil {
+			return fmt.Errorf("mark sandbox request rules applied: %w", err)
+		}
 	}
 	// An HTTP API action is settled as it ends: apid has nothing to post.
 	if row.Deliver {

@@ -41,7 +41,53 @@ const (
 	CodeSandboxBrowserRequestRulesPending     = "sandbox_browser_request_rules_pending"
 	CodeSandboxBrowserRequestRulesUnsupported = "sandbox_browser_request_rules_unsupported"
 	CodeSandboxBrowserRequestRuleSecret       = "sandbox_browser_request_rule_secret"
+	CodeSandboxBrowserRequestRulesNotRunning  = "sandbox_browser_request_rules_not_running"
 )
+
+// SandboxBrowserActionRequestRules is the action kind the live route queues
+// (§3). It is not one of SandboxBrowserActionKinds: callers change rules
+// through the route, never as a posted action.
+const SandboxBrowserActionRequestRules = "request_rules"
+
+// SandboxBrowserRequestRulesAction is a request_rules action's fields: Get
+// reads the guest's list and hits; otherwise Rules (the effective list)
+// replaces it at Revision.
+type SandboxBrowserRequestRulesAction struct {
+	Get      bool                        `json:"get,omitempty"`
+	Revision int64                       `json:"revision,omitempty"`
+	Rules    []SandboxBrowserRequestRule `json:"rules,omitempty"`
+}
+
+// ValidateSandboxBrowserRequestRulesAction says why a is not a
+// request_rules action's fields, or "".
+func ValidateSandboxBrowserRequestRulesAction(a *SandboxBrowserRequestRulesAction) string {
+	switch {
+	case a == nil:
+		return "request_rules needs its rules or get"
+	case a.Get:
+		if a.Revision != 0 || a.Rules != nil {
+			return "request_rules get takes no rules"
+		}
+		return ""
+	case a.Revision < 1:
+		return "request_rules needs a revision of 1 or more"
+	}
+	// The effective list may hold the preset rule, which the caller's
+	// rules can't: check it as the guest gets it.
+	var own []SandboxBrowserRequestRule
+	var preset []string
+	for _, r := range a.Rules {
+		if r.ID == SandboxBrowserRequestRulePresetID {
+			preset = r.ResourceTypes
+			continue
+		}
+		own = append(own, r)
+	}
+	if p := ValidateSandboxBrowserRequestRules(SandboxBrowserRequestRules{RequestRules: own, BlockResourceTypes: preset}); p != nil {
+		return p.Detail
+	}
+	return ""
+}
 
 // SandboxBrowserRequestRule is one request rule (§1). URL is a glob over the
 // whole URL as Playwright's route globs (** any run, * any run without a /,

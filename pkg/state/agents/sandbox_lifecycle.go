@@ -7,6 +7,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -82,6 +83,9 @@ type SandboxClaim struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list
+	// (ADR-20261214102716 §3), nil for none; its start command carries it.
+	RequestRules []api.SandboxBrowserRequestRule
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -296,6 +300,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		RequestRules:           claimRequestRules(row.BrowserRequestRules),
 		NetworkAppliedRevision: row.NetworkAppliedRevision,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil
@@ -560,4 +565,16 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, failed, expired, fmt.Errorf("fail sessions without their image: %w", err)
 	}
 	return requeued, failed + unavailable, expired, nil
+}
+
+// claimRequestRules is a claimed session's effective request rule list. A
+// stored list that does not decode boots without rules rather than not at
+// all: apid checked it, so this is a store bug, and the session's reads
+// still show the stored list.
+func claimRequestRules(raw []byte) []api.SandboxBrowserRequestRule {
+	var r api.SandboxBrowserRequestRules
+	if len(raw) == 0 || json.Unmarshal(raw, &r) != nil {
+		return nil
+	}
+	return r.Effective()
 }
