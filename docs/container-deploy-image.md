@@ -90,7 +90,7 @@ gregale deploy --local-images --dry-run          # the plan, nothing built
 gregale deploy --local-images --atomic --verify  # one coordinated release
 ```
 
-See [project releases](project-releases.md#release-compose-images-and-source-together).
+See [atomic project releases](project-releases.md).
 
 ## What Gregale takes from the image
 
