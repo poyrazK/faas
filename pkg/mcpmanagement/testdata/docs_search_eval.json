@@ -142,6 +142,14 @@
     {"query": "start a workflow when a Stripe webhook arrives", "want": ["stored-workflows-webhooks", "stored-workflow-authoring#start-from-a-stripe-webhook"]},
     {"query": "skip a workflow step unless a condition is true", "want": ["stored-workflows-conditions", "stored-workflow-authoring#conditional-actions"]},
     {"query": "run a workflow step for every item in a list", "want": ["stored-workflows-for-each", "stored-workflow-authoring#process-a-list"]},
-    {"query": "restore an earlier published stored workflow", "want": ["stored-workflows-revisions", "stored-workflow-authoring#review-and-restore-published-revisions"]}
+    {"query": "restore an earlier published stored workflow", "want": ["stored-workflows-revisions", "stored-workflow-authoring#review-and-restore-published-revisions"]},
+    {"query": "cache a public API response at the edge", "want": ["cache-create-rule", "cache#create-a-rule"]},
+    {"query": "stop cache refreshes from waking my parked app", "want": ["cache-keep-app-parked", "cache#keep-the-app-parked-during-refresh"]},
+    {"query": "check if a URL is cached without waking the app", "want": ["cache-inspect-without-waking", "cache#test-a-cache-rule"]},
+    {"query": "refresh cached routes after publishing new prices", "want": ["cache-refresh-on-publish", "cache#refresh-on-publish"]},
+    {"query": "verify the cached release in CI", "want": ["cache-ci#verify-the-cached-release", "cache#verify-the-current-cached-release-in-ci"]},
+    {"query": "refresh the edge cache after a production deploy", "want": ["cache-after-deploy", "cache#refresh-after-production-deploy"]},
+    {"query": "prepare cache before promoting a release", "want": ["cache-before-promote", "cache#check-cache-before-promoting", "cache#prepare-cache-for-promotion"]},
+    {"query": "purge cached responses by tag", "want": ["cache-purge#purge-by-tag", "cache#purge-entries"]}
   ]
 }
