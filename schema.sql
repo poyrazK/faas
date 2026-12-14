@@ -13997,9 +13997,17 @@ JOIN LATERAL (
         AND run.env_overrides=managed_job.env_overrides
         AND run.effective_env_snapshot=managed_job.env_overrides || run.env_overrides
         AND run.failure_rules IS NOT DISTINCT FROM managed_job.failure_rules
-        AND run.execution_class='standard' AND run.failure_policy='continue' AND run.tasks=1
-        AND run.input_manifest_version=0 AND coalesce(run.input_digest,'')=''
+        AND run.execution_class='standard' AND run.failure_policy='continue'
         AND run.input_manifest_uri IS NULL AND run.input_manifest_sha256 IS NULL
+        AND (
+            (run.tasks=1 AND run.input_manifest_version=0 AND coalesce(run.input_digest,'')='')
+            -- A schedule with input_prefix proves serving with the listed
+            -- run of the Job's current stored prefix (ADR-20261211103408 am. 1).
+            OR (jsonb_typeof(intent.schedule->'input_prefix')='object' AND run.tasks>=1 AND EXISTS (
+                SELECT 1 FROM job_prefix_listings listing
+                JOIN job_input_prefixes stored ON stored.job_id=listing.job_id AND stored.spec=listing.spec
+                WHERE listing.run_id=run.id AND listing.job_id=managed_job.id AND listing.status='listed'))
+        )
     ORDER BY occurrence.finished_at,occurrence.id
     LIMIT 1
 ) proof ON true
@@ -55508,6 +55516,8 @@ CREATE TABLE public.job_prefix_listings (
     error_detail text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
+    scheduled_for timestamp with time zone,
+    schedule_revision integer,
     CONSTRAINT job_prefix_listings_attempts_check CHECK (((attempts >= 0) AND (attempts <= 1000))),
     CONSTRAINT job_prefix_listings_bucket_name_check CHECK (((bucket_name IS NULL) OR ((octet_length(bucket_name) >= 1) AND (octet_length(bucket_name) <= 255)))),
     CONSTRAINT job_prefix_listings_check CHECK (((lease_token IS NULL) = (lease_expires_at IS NULL))),
@@ -55518,6 +55528,7 @@ CREATE TABLE public.job_prefix_listings (
     CONSTRAINT job_prefix_listings_error_code_check CHECK (((error_code IS NULL) OR (error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT job_prefix_listings_error_detail_check CHECK (((error_detail IS NULL) OR (octet_length(error_detail) <= 2048))),
     CONSTRAINT job_prefix_listings_listed_count_check CHECK ((listed_count >= 0)),
+    CONSTRAINT job_prefix_listings_occurrence_check CHECK ((((scheduled_for IS NULL) = (schedule_revision IS NULL)) AND ((scheduled_for IS NULL) OR ((trigger_kind = 'scheduled'::text) AND (schedule_revision >= 1))))),
     CONSTRAINT job_prefix_listings_region_check CHECK (((region IS NULL) OR ((octet_length(region) >= 1) AND (octet_length(region) <= 128)))),
     CONSTRAINT job_prefix_listings_run_request_check CHECK (((jsonb_typeof(run_request) = 'object'::text) AND (octet_length((run_request)::text) <= 262144))),
     CONSTRAINT job_prefix_listings_selected_count_check CHECK (((selected_count >= 0) AND (selected_count <= 1000000))),
@@ -64350,11 +64361,15 @@ CREATE TABLE public.postgres_database_tasks (
     finished_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    credential_ciphertext bytea,
+    login_issued_at timestamp with time zone,
+    login_disabled_at timestamp with time zone,
     CONSTRAINT postgres_database_tasks_attach_token_chk CHECK ((octet_length(attach_token_sha256) = 32)),
     CONSTRAINT postgres_database_tasks_exit_code_chk CHECK (((exit_code IS NULL) OR ((exit_code >= 0) AND (exit_code <= 255)))),
     CONSTRAINT postgres_database_tasks_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((failure_code IS NULL) OR (status = ANY (ARRAY['failed'::text, 'timed_out'::text]))) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
     CONSTRAINT postgres_database_tasks_lease_shape_chk CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT postgres_database_tasks_lease_status_chk CHECK (((status = ANY (ARRAY['starting'::text, 'running'::text])) = (lease_token IS NOT NULL))),
+    CONSTRAINT postgres_database_tasks_login_chk CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 16384)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))),
     CONSTRAINT postgres_database_tasks_max_rows_chk CHECK (((max_rows >= 1) AND (max_rows <= 10000))),
     CONSTRAINT postgres_database_tasks_mode_chk CHECK ((mode = ANY (ARRAY['read'::text, 'write'::text]))),
     CONSTRAINT postgres_database_tasks_script_chk CHECK (((octet_length(script_sha256) = 32) AND ((script_bytes >= 1) AND (script_bytes <= 1048576)))),
@@ -64362,6 +64377,27 @@ CREATE TABLE public.postgres_database_tasks (
     CONSTRAINT postgres_database_tasks_timeout_chk CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 1800))),
     CONSTRAINT postgres_database_tasks_timestamps_chk CHECK ((((status = 'queued'::text) AND (started_at IS NULL) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['starting'::text, 'running'::text])) AND (finished_at IS NULL)) OR ((status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text])) AND (finished_at IS NOT NULL))))
 );
+
+
+--
+-- Name: COLUMN postgres_database_tasks.credential_ciphertext; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.credential_ciphertext IS 'The task''s console login as a connection URL sealed to the runtime domain (ADR-20261204214006 §4); NULL before it is issued and after the login is turned off.';
+
+
+--
+-- Name: COLUMN postgres_database_tasks.login_issued_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.login_issued_at IS 'When apid issued the task''s console login with a new password (ADR-20261204214006 §4); schedd runs only tasks with a login.';
+
+
+--
+-- Name: COLUMN postgres_database_tasks.login_disabled_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.postgres_database_tasks.login_disabled_at IS 'When apid''s sweep turned the ended task''s console login off, or found a later task had replaced its password (ADR-20261204214006 §4).';
 
 
 --
@@ -72468,7 +72504,7 @@ CREATE TABLE public.sandbox_actions (
     pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v13_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
+    CONSTRAINT sandbox_actions_kind_v14_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'drag'::text, 'check'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
@@ -104694,6 +104730,13 @@ CREATE INDEX postgres_capacity_reservations_resource ON public.postgres_capacity
 --
 
 CREATE INDEX postgres_contents_account_holds ON public.project_environment_clone_postgres_contents USING btree (account_id);
+
+
+--
+-- Name: postgres_database_tasks_login_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX postgres_database_tasks_login_sweep_idx ON public.postgres_database_tasks USING btree (finished_at, id) WHERE ((login_disabled_at IS NULL) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text])));
 
 
 --

@@ -169,6 +169,10 @@ const (
 	// CodePostgresDatabaseNotReady refuses a database task on a database
 	// that is provisioning, failed or being deleted.
 	CodePostgresDatabaseNotReady = "postgres_database_not_ready"
+	// CodePostgresDatabaseTaskUnsupported refuses a database task on a
+	// database whose backend cannot issue the console login a task runs as
+	// (ADR-20261204214006 §4).
+	CodePostgresDatabaseTaskUnsupported = "postgres_database_task_unsupported"
 )
 
 // CreatePostgresDatabaseTaskRequest asks to run a script on a managed
@@ -282,4 +286,13 @@ func ErrPostgresDatabaseNotReady(state string) *Problem {
 	return NewProblem(http.StatusConflict, CodePostgresDatabaseNotReady, "Database is not ready",
 		"this database is "+state+"; a database task runs only on a ready database").
 		WithHint("Check its state with `gregale postgres get <database>` and try again once it is ready.")
+}
+
+// ErrPostgresDatabaseTaskUnsupported refuses a database task on a database
+// whose backend cannot issue a task its own login.
+func ErrPostgresDatabaseTaskUnsupported() *Problem {
+	return NewProblem(http.StatusNotImplemented, CodePostgresDatabaseTaskUnsupported, "Database tasks are not supported",
+		"this database's backend cannot issue the login a database task runs as").
+		WithHint("Bind the database to an app and use `gregale postgres query <database> --app <app>`.").
+		WithDocs(PostgresDatabaseTaskDocsURL)
 }

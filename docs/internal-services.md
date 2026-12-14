@@ -2,6 +2,14 @@
 
 Apps in the same account call one another by name over a private network. This page covers calling a service, deadlines and retries, which callers a service accepts, and how a service verifies who is calling.
 
+## Guides
+
+- [Call another app from an app without a Compose file](internal-services-without-compose.md)
+- [Set a timeout and retries on calls between services](internal-services-deadlines-retries.md)
+- [Let only some apps call a service](internal-services-allowed-callers.md)
+- [Call a service that has scaled to zero](internal-services-parked-targets.md)
+- [Call one Compose service from another](compose-service-calls.md)
+
 ## Call another app by name
 
 
@@ -60,7 +68,7 @@ By default, `GREGALE_SERVICE_BILLING_URL` remains the legacy HTTP URL, and
 `GREGALE_SERVICE_BILLING_HTTPS_URL=https://billing.internal` is available as
 an explicit HTTPS alias. `GREGALE_SERVICE_BILLING_HOST=billing.svc.gregale`
 is the bare host for non-HTTP clients (see
-[Private TCP between services](#private-tcp-between-services)). A caller can opt into HTTPS-first transport for all
+[Private TCP between services](networking.md#private-tcp-between-services)). A caller can opt into HTTPS-first transport for all
 of its declared service bindings:
 
 ```yaml
@@ -120,121 +128,52 @@ hatch, set `x-gregale-service-policy: account` on the caller. Under the
 ## Deadlines, retries and call scopes
 
 Each declared outbound dependency can carry a request deadline and retry
-policy. For a project workload, put it beside `depends_on`:
-
-```yaml
-services:
-  public-api:
-    build: ./public-api
-    depends_on: [billing]
-    x-gregale-service-reliability:
-      billing:
-        timeout_ms: 1500
-        max_attempts: 2
-        min_remaining_ms: 200
-        retry_budget_percent: 10
-```
-
-The timeout covers routing, a cold wake, forwarding, and any retry after caller
-authorization. An earlier caller deadline takes precedence. `max_attempts: 1`
-disables proxy replay for that dependency; omitted settings keep platform
-defaults. Retries still require a safe method or an explicit
+policy: `x-gregale-service-reliability` beside `depends_on` in a project, or
+`service_reliability` for an app without Compose. The timeout covers routing,
+a cold wake, forwarding, and any retry after caller authorization, and an
+earlier caller deadline takes precedence. `max_attempts: 1` disables proxy
+replay. Retries still require a safe method or an explicit
 `allow_non_idempotent: true`, a replayable body, enough remaining time, and an
-available aggregate retry token. Only transport-stale attempts are retried.
-Policies can name only services in `depends_on`; on reapply, an omitted extension
-retains stored policies and removing a binding removes its policy. A WebSocket
-handshake uses the deadline, but an established session is not cut off by it.
+available aggregate retry token; only transport-stale attempts are retried.
+Policies can name only declared dependencies. See [Set a timeout and retries
+on calls between services](internal-services-deadlines-retries.md).
 
 The target can independently restrict who calls it with
-`x-gregale-allow-callers`. In the example, `billing` admits `public-api` but
-not other same-account apps, even if they declare a dependency on `billing`.
-An omitted list preserves legacy same-account reachability; `[]` denies every
-internal caller. The list accepts at most 100 logical app slugs, not generated
-PR preview names. In a project, a name in the list (or in
-`x-gregale-allow-call-scopes`) is a Compose service of the target's project,
-even when that service has a project-prefixed slug. An
-app outside the project matches by its slug only when no service of the
-target's project has that name. A deleted service keeps its name until it is
-purged (7 days after the delete, while it can still be restored): its siblings'
-`depends_on` names and caller lists neither resolve to nor admit an app outside
-the project that holds the name as a slug. After the purge, a sibling's
-`depends_on` binding still resolves only inside the project. Calls to the
-service fail as not found until it is restored or a project apply removes the
-dependency. This target check runs before routing or waking `billing`. Preview callers
-must also pass the existing project and target preview policies.
+`x-gregale-allow-callers`. An omitted list preserves legacy same-account
+reachability; `[]` denies every internal caller. The list accepts at most 100
+logical app slugs, not generated PR preview names. For least privilege,
+`x-gregale-allow-call-scopes` grants each caller only specific HTTP methods
+and path prefixes; it also acts as a caller allowlist, and when both are set
+both must allow the caller. A path prefix matches the exact path and its
+slash-delimited descendants, and ambiguous paths fail closed. These checks run
+before routing or waking the target. Preview callers must also pass the
+existing project and target preview policies. See [Let only some apps call
+a service](internal-services-allowed-callers.md).
 
-For least-privilege access, a target can grant each caller only specific HTTP
-methods and path prefixes:
+In a project, a name in either list is a Compose service of the target's
+project, even when that service has a project-prefixed slug. An app outside
+the project matches by its slug only when no service of the target's project
+has that name. A deleted service keeps its name until it is purged (7 days
+after the delete, while it can still be restored): its siblings' `depends_on`
+names and caller lists neither resolve to nor admit an app outside the project
+that holds the name as a slug. After the purge, a sibling's `depends_on`
+binding still resolves only inside the project. Calls to the service fail as
+not found until it is restored or a project apply removes the dependency.
 
-```yaml
-services:
-  billing:
-    build: ./billing
-    x-gregale-allow-call-scopes:
-      public-api:
-        methods: [GET, POST]
-        path_prefixes: [/v1/invoices, /v1/checkout]
-```
-
-When `x-gregale-allow-call-scopes` is present, it also acts as a caller
-allowlist: callers missing from the map are denied. If
-`x-gregale-allow-callers` is also set, both policies must allow the caller.
-Configured methods are normalized to uppercase and matched against the request
-method exactly; `*` explicitly permits every method. A path prefix matches the
-exact path and its slash-delimited descendants, so
-`/v1/invoices` allows `/v1/invoices/42` but not `/v1/invoices-archive`. Query
-strings do not affect the path check. Ambiguous paths such as dot-segments or
-duplicate separators fail closed, and the check runs before endpoint lookup or
-wake. The platform-owned `bindings verify` probe remains available because it
-does not invoke an application route.
-
-Standalone apps use the same target-side policy in `allowed_service_call_scopes`
-on `POST /v1/apps` or `PATCH /v1/apps/<slug>`. PATCH omission keeps the current
-map, `null` clears it, and `{}` denies every caller. Project-managed apps must
-set `x-gregale-allow-call-scopes` in source; they reject this PATCH just like
-the existing caller allowlist.
-
-For an app created outside a project, use the
-[service binding CLI](service-binding-configuration.md) to preview and apply
-these fields from a JSON policy file. The app API is also available: include
-`"allowed_service_callers": ["frontend"]` in `POST /v1/apps`, or PATCH
-`/v1/apps/customer-billing` with that field to replace the list. PATCH with `[]` denies
-all internal callers; PATCH with `null` restores same-account access. Omission
-leaves the current policy unchanged. Project-managed and preview apps cannot
-change this field through PATCH; edit `x-gregale-allow-callers` in the source.
-
-Standalone callers can declare outbound targets without a Compose project:
-
-```json
-{
-  "service_binding_targets": ["billing", "identity", "email"],
-  "service_binding_policy": "declared",
-  "service_reliability": {
-    "billing": {"timeout_ms": 1500, "max_attempts": 1}
-  }
-}
-```
-
-Send these fields on `POST /v1/apps` or `PATCH /v1/apps/frontend`. Gregale
-injects `GREGALE_SERVICE_BILLING_URL`, `GREGALE_SERVICE_IDENTITY_URL`, and
-`GREGALE_SERVICE_EMAIL_URL` into `frontend`; `GET /v1/apps/frontend` reports
-the generated `service_bindings`. Under `declared`, the gateway rejects any
-other internal target before waking it. Existing standalone apps stay on
-`account` reachability unless they opt in; adding targets alone is discovery
-only. A PATCH with `service_binding_targets: []` clears the bindings (and
-denies every internal target if the policy is `declared`); setting
-`service_binding_policy: "account"` restores same-account access. Target names
-may be forward references, but a call cannot succeed until the target app
-exists. Authorization changes take effect at the gateway immediately; new URL
-environment variables appear when the caller next starts or redeploys, while
-already-running instances retain their current environment. The generated
-`GREGALE_SERVICE_*_URL` namespace is platform-owned.
-For `service_reliability`, PATCH omission retains the map, `null` or `{}`
-clears it, and an object replaces it. A policy must name one of the app's
-declared `service_binding_targets`. Removing a binding also removes its
-stored policy when the reliability map is omitted from the same PATCH.
-Project-managed and preview apps reject changes to these fields on PATCH; edit the
-project source instead. Binding declarations do not expose services publicly.
+Standalone apps set the same target-side rules with `allowed_service_callers`
+and `allowed_service_call_scopes`, and declare their outbound targets,
+policy and reliability with `service_binding_targets`,
+`service_binding_policy` and `service_reliability`, through the [service
+binding CLI](service-binding-configuration.md) or `POST /v1/apps` and `PATCH
+/v1/apps/<slug>`. Under `declared`, the gateway rejects any other internal
+target before waking it; existing standalone apps stay on `account`
+reachability unless they opt in. Authorization changes take effect at the
+gateway immediately; new URL environment variables appear when the caller
+next starts or redeploys. The generated `GREGALE_SERVICE_*_URL` namespace is
+platform-owned. Project-managed and preview apps reject changes to these
+fields on PATCH; edit the project source instead. Binding declarations do not
+expose services publicly. See [Call another app from an app without a Compose
+file](internal-services-without-compose.md).
 
 ## The private `.internal` alias
 

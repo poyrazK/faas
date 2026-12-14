@@ -79,6 +79,9 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 	var p *api.Problem
 	if sb.Browser {
 		args, p = apiActionArgs(body, sb.NetworkMode, api.SandboxBrowserActionTimeoutSec[acct.Plan.PlanIndex()])
+		if p == nil {
+			p = h.formActionsRefusal(body, args)
+		}
 	} else {
 		args, p = desktopAPIActionArgs(body)
 	}
@@ -134,7 +137,7 @@ func apiActionArgs(body api.SandboxActionRequest, networkMode string, timeoutSec
 	args := agentstore.SandboxActionArgs{URL: body.URL, Ref: body.Ref, Submit: body.Submit, Key: body.Key, Direction: body.Direction,
 		MaxChars: body.MaxChars, Screenshot: body.Screenshot, Values: body.Values, WaitFor: body.WaitFor, WaitMS: body.WaitMS,
 		Paths: body.Paths, Tab: body.Tab, Dialog: body.Dialog, StorageState: body.StorageState, FullPage: body.FullPage, PDF: body.PDF,
-		Extract: body.Extract}
+		Extract: body.Extract, Button: body.Button, SandboxBrowserForm: body.SandboxBrowserForm}
 	if body.Text != nil {
 		args.Text = *body.Text
 	}
@@ -355,4 +358,17 @@ func desktopAPIActionArgs(body api.SandboxActionRequest) (agentstore.SandboxActi
 		return args, api.ErrValidation(refusal)
 	}
 	return args, nil
+}
+
+// formActionsRefusal refuses the browser form and page actions while this
+// control plane has them switched off (ADR-20261211201414 §8).
+func (h *Handler) formActionsRefusal(body api.SandboxActionRequest, args agentstore.SandboxActionArgs) *api.Problem {
+	if h.BrowserFormActions {
+		return nil
+	}
+	if api.UsesSandboxBrowserFormActions(body.Kind, args.Button, args.WaitFor, args.SandboxBrowserForm) ||
+		body.Kind == api.SandboxBrowserActionMCP && body.Tool == api.SandboxBrowserMCPDragTool {
+		return api.ErrSandboxBrowserFormActionsUnavailable()
+	}
+	return nil
 }

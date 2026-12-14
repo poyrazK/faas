@@ -81,6 +81,10 @@ type Service struct {
 	// wakeStarter, when running, re-reads its app list after a database
 	// opts in here.
 	wakeStarter *WakeStarter
+
+	// consoleLoginSealer seals a database task's console login
+	// (SetConsoleLoginSealer).
+	consoleLoginSealer CredentialSealer
 }
 
 // Registry is the provider registry the service places databases with; apid

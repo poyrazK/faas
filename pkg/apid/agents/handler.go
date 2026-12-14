@@ -102,6 +102,10 @@ type Handler struct {
 	// (ADR-20261210083758), FAAS_SANDBOX_BROWSER_EXTRACT. Unset, the tool
 	// neither lists nor takes it.
 	BrowserExtract bool
+	// BrowserFormActions offers gregale_browser's form and page actions
+	// (ADR-20261211201414 §6), FAAS_SANDBOX_BROWSER_FORM_ACTIONS. Unset, the
+	// tool neither lists nor takes them.
+	BrowserFormActions bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration

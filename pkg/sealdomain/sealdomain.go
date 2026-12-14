@@ -159,6 +159,10 @@ var registry = []Spec{
 		// value inside it resealed by secretd), opened by vmmd to register
 		// the session's VM with the agent egress gateway's broker.
 		cols("sandbox_sessions", "credentials_sealed"),
+		// ADR-20261204214006 §4: a database task's console login, sealed by
+		// apid to the runtime domain as binding credentials are, delivered
+		// by schedd and opened by vmmd as the task VM's only secret.
+		cols("postgres_database_tasks", "credential_ciphertext"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),

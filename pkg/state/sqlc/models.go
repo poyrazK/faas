@@ -9888,6 +9888,8 @@ type JobPrefixListing struct {
 	ErrorDetail      pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 type JobRegistryCredential struct {
@@ -14863,6 +14865,12 @@ type PostgresDatabaseTask struct {
 	FinishedAt        pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+	// The task's console login as a connection URL sealed to the runtime domain (ADR-20261204214006 §4); NULL before it is issued and after the login is turned off.
+	CredentialCiphertext []byte
+	// When apid issued the task's console login with a new password (ADR-20261204214006 §4); schedd runs only tasks with a login.
+	LoginIssuedAt pgtype.Timestamptz
+	// When apid's sweep turned the ended task's console login off, or found a later task had replaced its password (ADR-20261204214006 §4).
+	LoginDisabledAt pgtype.Timestamptz
 }
 
 type PrPreviewBrowserGrant struct {

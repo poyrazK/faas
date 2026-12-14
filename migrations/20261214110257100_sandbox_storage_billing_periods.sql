@@ -1,4 +1,4 @@
--- filename: 20261213193150403_sandbox_storage_billing_periods.sql
+-- filename: 20261214110257100_sandbox_storage_billing_periods.sql
 -- migration-compat: expand
 -- ADR-20261122132055 §8 amendment 2: apid closes each UTC month of paused
 -- sandbox storage into one immutable record per account. The rate and the
