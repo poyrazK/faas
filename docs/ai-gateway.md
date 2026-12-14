@@ -280,6 +280,11 @@ UTC midnight. A call too large for what is left answers
 `outbound_ai_reservation_exceeds_budget` instead: set a smaller `max_tokens`.
 Calls without the header are not limited per customer.
 
+Each limit also publishes [platform events](events.md) on source `gregale.ai`:
+`ai.customer_limit_threshold` when a customer's day first reaches 80% of a
+limit, and `ai.customer_limit_reached` on its first refused call of the day.
+Subscribe a workflow to email the customer or move them to a bigger plan.
+
 The customer overview (`gregale api tenant overview`) shows the month's AI
 spend per integration and app, and adds it to the customer's estimated cost
 and margin (see [Platform tenants](platform-tenants.md)).

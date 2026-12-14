@@ -43,6 +43,18 @@ func TestAICustomerDailyTokenLimit(t *testing.T) {
 	if len(*f.forwarded) != 2 {
 		t.Fatalf("the refused call reached the provider: %d calls", len(*f.forwarded))
 	}
+	// 50 of 100 tokens crossed nothing; 100 crossed 80% once; the refusal
+	// published reached once, however often the customer retries.
+	_ = f.call("ref:acme")
+	events := f.backend.AICustomerLimitEvents()
+	today := time.Now().UTC().Format("2006-01-02")
+	want := []AICustomerLimitEvent{
+		{IntegrationID: f.integration.ID, TenantID: f.tenant, UsageDate: today, Type: api.AIEventCustomerLimitThreshold, Limit: "tokens", Percent: 100},
+		{IntegrationID: f.integration.ID, TenantID: f.tenant, UsageDate: today, Type: api.AIEventCustomerLimitReached, Limit: "tokens"},
+	}
+	if len(events) != 2 || events[0] != want[0] || events[1] != want[1] {
+		t.Fatalf("events = %+v", events)
+	}
 	// Another customer and an unattributed call have their own room.
 	if got := f.call("ref:other"); got.Code != http.StatusOK {
 		t.Fatalf("other customer = %d", got.Code)

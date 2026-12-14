@@ -70,7 +70,10 @@ type memoryState struct {
 	bindingMinutes map[string]memoryMinute
 	// The limits of the latest admission, used to detect budget alerts at
 	// settlement (ADR-991), and the alerts and request log recorded.
-	aiLimits           aiBudgetLimits
+	aiLimits aiBudgetLimits
+	// customerDefaults are the integration's per-customer limits as the
+	// last admission named them, for the threshold events at settlement.
+	customerDefaults   memoryCustomerLimit
 	bindingTokenLimits map[string]*int64
 	aiAlerts           []AIBudgetAlert
 	aiRequestLog       []AIUsageRecord
@@ -142,6 +145,9 @@ type MemoryBackend struct {
 	// aiCustomerLimits are customers' own limits by integration/tenant
 	// (ADR-20261212122309).
 	aiCustomerLimits map[string]memoryCustomerLimit
+	// aiCustomerEvents are the customer limit events published, once per
+	// integration, customer, day, kind and event (ADR-20261212122309).
+	aiCustomerEvents []AICustomerLimitEvent
 }
 
 func NewMemoryBackend() *MemoryBackend {
@@ -291,11 +297,17 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 	}
 	limits := aiBudgetLimitsFromSpec(spec)
 	if spec.AICustomer != "" {
+		state.customerDefaults = memoryCustomerLimit{tokens: copyInt64Pointer(spec.CustomerDailyAITokenLimit),
+			cost: copyInt64Pointer(spec.CustomerDailyAICostLimit)}
 		b.customerState(state, spec, inflight).applyCustomer(&budget, &limits)
 	}
 	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, limits, reserve); limited {
-		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left,
-			AICustomerLimit: aiCustomerRefusal(reason, budget, limits)}, nil
+		refusal := aiCustomerRefusal(reason, budget, limits)
+		if refusal != nil {
+			b.publishCustomerLimitEvent(AICustomerLimitEvent{IntegrationID: spec.IntegrationID, TenantID: spec.AICustomer,
+				UsageDate: utcNow.Format("2006-01-02"), Limit: refusal.Kind, Type: api.AIEventCustomerLimitReached})
+		}
+		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left, AICustomerLimit: refusal}, nil
 	}
 	if spec.AITraceID != "" {
 		trace := state.traceState(spec.AITraceID, today, now)
@@ -729,6 +741,7 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 	}
 	if record.PlatformTenantID != "" {
 		state.recordCustomerUsage(record)
+		b.publishCustomerThresholdEvents(state, record.IntegrationID, record.PlatformTenantID, utcNow)
 	}
 	if record.EndUser != "" {
 		endUser, totals := state.recordUserUsage(record)

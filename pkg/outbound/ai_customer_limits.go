@@ -150,3 +150,59 @@ func (b *MemoryBackend) customerState(state *memoryState, spec AdmissionSpec, in
 	}
 	return out
 }
+
+// AICustomerLimitEvent is one gregale.ai customer limit event the memory
+// backend published; Percent is set on a threshold event only.
+type AICustomerLimitEvent struct {
+	IntegrationID, TenantID, UsageDate string
+	Type, Limit                        string
+	Percent                            int64
+}
+
+// AICustomerLimitEvents lists the published customer limit events, for
+// tests.
+func (b *MemoryBackend) AICustomerLimitEvents() []AICustomerLimitEvent {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]AICustomerLimitEvent(nil), b.aiCustomerEvents...)
+}
+
+// publishCustomerLimitEvent keeps the first event of its integration,
+// customer, day, limit kind and type, like the Postgres markers' key.
+// Callers hold b.mu.
+func (b *MemoryBackend) publishCustomerLimitEvent(event AICustomerLimitEvent) {
+	for _, seen := range b.aiCustomerEvents {
+		if seen.IntegrationID == event.IntegrationID && seen.TenantID == event.TenantID && seen.UsageDate == event.UsageDate &&
+			seen.Limit == event.Limit && seen.Type == event.Type {
+			return
+		}
+	}
+	b.aiCustomerEvents = append(b.aiCustomerEvents, event)
+}
+
+// publishCustomerThresholdEvents marks the customer's day once its use
+// reaches OutboundAICustomerThresholdPercent of an effective limit.
+// Callers hold b.mu.
+func (b *MemoryBackend) publishCustomerThresholdEvents(state *memoryState, integrationID, tenantID string, utcNow time.Time) {
+	own := b.aiCustomerLimits[integrationID+"/"+tenantID]
+	day := state.customerUsage[tenantID]
+	for _, check := range []struct {
+		kind       string
+		limit, own *int64
+		used       int64
+	}{
+		{"tokens", state.customerDefaults.tokens, own.tokens, day.InputTokens + day.OutputTokens},
+		{"cost", state.customerDefaults.cost, own.cost, day.CostMillicents},
+	} {
+		limit := check.limit
+		if check.own != nil {
+			limit = check.own
+		}
+		if limit == nil || check.used*100 < *limit*api.OutboundAICustomerThresholdPercent {
+			continue
+		}
+		b.publishCustomerLimitEvent(AICustomerLimitEvent{IntegrationID: integrationID, TenantID: tenantID,
+			UsageDate: utcNow.Format("2006-01-02"), Type: api.AIEventCustomerLimitThreshold, Limit: check.kind,
+			Percent: min(check.used*100 / *limit, 1_000_000)})
+	}
+}

@@ -16354,6 +16354,19 @@
     "kind": "operational"
   },
   {
+    "table": "outbound_ai_customer_limit_events",
+    "columns": [
+      "created_at",
+      "event",
+      "integration_id",
+      "limit_kind",
+      "percent",
+      "platform_tenant_id",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "outbound_ai_usage_daily",
     "columns": [
       "audio_seconds",

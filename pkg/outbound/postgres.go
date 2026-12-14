@@ -191,6 +191,15 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		reason = aiTraceRejection(state.trace, policy.traceLimits, reserve)
 	}
 	write := admissionWrite{integrationID: integrationID, today: today, thisMonth: thisMonth, state: state}
+	if customerRefusal != nil {
+		// ADR-20261212122309: the customer's first refused call of the day
+		// publishes ai.customer_limit_reached, through the marker's trigger.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO outbound_ai_customer_limit_events (integration_id, platform_tenant_id, usage_date, limit_kind, event)
+			VALUES ($1, $2, $3::date, $4, 'reached') ON CONFLICT DO NOTHING`, integrationID, customer, today, customerRefusal.Kind); err != nil {
+			return Decision{}, err
+		}
+	}
 	if reason != "" {
 		// Persist refill progress even when the request is rejected. This
 		// prevents repeated callers from repeatedly receiving a stale

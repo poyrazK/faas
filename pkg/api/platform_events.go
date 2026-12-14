@@ -20,6 +20,8 @@ const (
 	PostgresEventSource = "gregale.postgres"
 	DomainEventSource   = "gregale.domains"
 	SandboxEventSource  = "gregale.sandboxes"
+	// AIEventSource carries AI gateway events (ADR-20261212122309).
+	AIEventSource = "gregale.ai"
 
 	ProductEventCustomerCreated              = "product.customer.created"
 	ProductEventCustomerPlanChanged          = "product.customer.plan_changed"
@@ -55,6 +57,13 @@ const (
 	SandboxEventJobFinished       = "sandbox.job.finished"
 	SandboxEventActionFinished    = "sandbox.action.finished"
 	SandboxEventRecordingFinished = "sandbox.recording.finished"
+
+	// AI customer limit events (ADR-20261212122309): a customer's UTC day
+	// first crossing OutboundAICustomerThresholdPercent of a limit, and its
+	// first refused call. Each at most once per integration, customer, day
+	// and limit kind.
+	AIEventCustomerLimitThreshold = "ai.customer_limit_threshold"
+	AIEventCustomerLimitReached   = "ai.customer_limit_reached"
 )
 
 // PlatformEventDropsUnreceived reports whether an event of source is kept
@@ -64,7 +73,7 @@ func PlatformEventDropsUnreceived(source string) bool {
 	switch source {
 	case ObjectEventSource, DeploymentEventSource, ProductEventSource, IssueEventSource,
 		JobEventSource, BuildEventSource, AppEventSource, AlertEventSource, BudgetEventSource,
-		PostgresEventSource, DomainEventSource, SandboxEventSource:
+		PostgresEventSource, DomainEventSource, SandboxEventSource, AIEventSource:
 		return true
 	}
 	return false

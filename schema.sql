@@ -27687,7 +27687,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.ai') $$;
 
 
 --
@@ -29904,6 +29904,30 @@ begin
     delete from pr_preview_sets where root_app_id = new.id;
     return new;
 end;
+$$;
+
+
+--
+-- Name: publish_ai_customer_limit_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_ai_customer_limit_event() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    account uuid;
+BEGIN
+    SELECT integration.account_id INTO account FROM outbound_integrations integration WHERE integration.id = NEW.integration_id;
+    IF account IS NULL THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(account, 'gregale.ai',
+        CASE NEW.event WHEN 'threshold' THEN 'ai.customer_limit_threshold' ELSE 'ai.customer_limit_reached' END,
+        jsonb_strip_nulls(jsonb_build_object('integration_id', NEW.integration_id, 'tenant_id', NEW.platform_tenant_id,
+                                             'usage_date', NEW.usage_date, 'limit', NEW.limit_kind, 'percent', NEW.percent)),
+        NULL, NULL);
+    RETURN NULL;
+END;
 $$;
 
 
@@ -62173,6 +62197,30 @@ CREATE TABLE public.outbound_ai_budget_alerts (
 
 
 --
+-- Name: outbound_ai_customer_limit_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_customer_limit_events (
+    integration_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    limit_kind text NOT NULL,
+    event text NOT NULL,
+    percent integer,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbound_ai_customer_limit_events_event_chk CHECK ((((event = 'threshold'::text) AND ((percent >= 0) AND (percent <= 1000000))) OR ((event = 'reached'::text) AND (percent IS NULL)))),
+    CONSTRAINT outbound_ai_customer_limit_events_kind_chk CHECK ((limit_kind = ANY (ARRAY['tokens'::text, 'cost'::text])))
+);
+
+
+--
+-- Name: TABLE outbound_ai_customer_limit_events; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_customer_limit_events IS 'Once-a-day markers of gregale.ai customer limit events (ADR-20261212122309); written by outboundd.';
+
+
+--
 -- Name: outbound_ai_customer_limits; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -88015,6 +88063,14 @@ ALTER TABLE ONLY public.outbound_ai_budget_alerts
 
 
 --
+-- Name: outbound_ai_customer_limit_events outbound_ai_customer_limit_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_limit_events
+    ADD CONSTRAINT outbound_ai_customer_limit_events_pkey PRIMARY KEY (integration_id, platform_tenant_id, usage_date, limit_kind, event);
+
+
+--
 -- Name: outbound_ai_customer_limits outbound_ai_customer_limits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -103777,6 +103833,13 @@ CREATE INDEX outbound_ai_budget_alerts_recent_idx ON public.outbound_ai_budget_a
 
 
 --
+-- Name: outbound_ai_customer_limit_events_prune_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_customer_limit_events_prune_idx ON public.outbound_ai_customer_limit_events USING btree (usage_date);
+
+
+--
 -- Name: outbound_ai_customer_limits_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -115478,6 +115541,13 @@ CREATE TRIGGER orgs_request_sandbox_browser_profiles_delete AFTER DELETE ON publ
 --
 
 CREATE TRIGGER orgs_retain_billing_plan AFTER UPDATE OF plan ON public.orgs FOR EACH ROW EXECUTE FUNCTION public.retain_billing_plan_activation();
+
+
+--
+-- Name: outbound_ai_customer_limit_events outbound_ai_customer_limit_events_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER outbound_ai_customer_limit_events_platform_events AFTER INSERT ON public.outbound_ai_customer_limit_events FOR EACH ROW EXECUTE FUNCTION public.publish_ai_customer_limit_event();
 
 
 --
@@ -130665,6 +130735,14 @@ ALTER TABLE ONLY public.outbound_ai_budget_alerts
 
 ALTER TABLE ONLY public.outbound_ai_budget_alerts
     ADD CONSTRAINT outbound_ai_budget_alerts_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_customer_limit_events outbound_ai_customer_limit_events_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_limit_events
+    ADD CONSTRAINT outbound_ai_customer_limit_events_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
 
 
 --

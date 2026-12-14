@@ -4016,6 +4016,12 @@ const (
 	// OutboundAICustomerLimitsPerIntegration caps the customers one AI
 	// integration gives limits of their own (ADR-20261212122309 slice 4).
 	OutboundAICustomerLimitsPerIntegration = 1_000
+	// OutboundAICustomerThresholdPercent is the share of a customer's daily
+	// limit whose first crossing publishes ai.customer_limit_threshold;
+	// the once-a-day markers behind both customer limit events are kept
+	// OutboundAICustomerLimitEventRetentionDays.
+	OutboundAICustomerThresholdPercent        = 80
+	OutboundAICustomerLimitEventRetentionDays = 2
 	// AI traces (ADR 20261020202035): the new traces one integration
 	// records per UTC day (with trace limits set, later new traces are
 	// refused), the distinct models a trace lists, the tool names kept per

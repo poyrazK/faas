@@ -805,6 +805,8 @@ func (b *PostgresBackend) PruneAIUsage(ctx context.Context) (int64, error) {
 		// ADR-20261212122309: per-customer days. The per-minute tenant rows
 		// are billing evidence and stay, like platform_tenant_usage_minutes.
 		{`DELETE FROM outbound_ai_customer_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAICustomerUsageRetentionDays},
+		// Customer limit event markers only dedupe today's events.
+		{`DELETE FROM outbound_ai_customer_limit_events WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAICustomerLimitEventRetentionDays},
 		// ADR-1436: tag rows follow the per-user rollup retention.
 		{`DELETE FROM outbound_ai_tag_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAIUserUsageRetentionDays},
 		// ADR-995: end users' alerts follow the per-user rollup retention, and

@@ -219,3 +219,16 @@ Each slice ships dark behind the AI gateway's existing release gate and the
    smaller `max_tokens` fixes it. The CLI is `gregale ai policy
    --customer-daily-tokens/--customer-daily-cost` and `gregale ai
    customer-limits`.
+5. **2026-12-13, slice 5.** outboundd inserts a marker row in
+   `outbound_ai_customer_limit_events` (integration, tenant, UTC day, limit
+   kind, event) whose primary key gives "at most once", and an `AFTER INSERT`
+   trigger publishes the `gregale.ai` event in the same transaction, as the
+   budget alerts do. The threshold marker is written by the settlement
+   statement that adds the call to the customer's day, against the effective
+   limits (the customer's own, else the integration's); `percent` is the
+   share used when it was first crossed, so a call that jumps past the limit
+   reports more than 100. The reached marker is written by the refusing
+   admission, also when calls in flight hold the rest. Markers are kept
+   `OutboundAICustomerLimitEventRetentionDays` (2). `gregale.ai` joins the
+   sources kept only when received. Account webhooks do not carry these
+   events.

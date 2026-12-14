@@ -7,9 +7,12 @@ package outbound_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +102,11 @@ func TestPostgresAICustomerDailyLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// gregale.ai events are kept only when received: an app subscribes.
+	if _, _, err := state.Store(store).(state.EventSubscriptionStore).UpsertEventSubscription(ctx, account.ID, app.ID,
+		api.AIEventSource, "ai.*", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
 	held := admit(acme.ID, 30)
 	if !held.Granted {
 		t.Fatalf("acme's first admission = %+v", held)
@@ -120,6 +128,52 @@ func TestPostgresAICustomerDailyLimits(t *testing.T) {
 	if decision.Granted || decision.Reason != outbound.ReasonCustomerDailyTokenLimit || decision.AICustomerLimit == nil ||
 		*decision.AICustomerLimit != (outbound.AICustomerLimitRefusal{Kind: "tokens", Limit: 60, Observed: 60}) {
 		t.Fatalf("acme past its day = %+v (%+v)", decision, decision.AICustomerLimit)
+	}
+	_ = admit(acme.ID, 1)
+	// The day crossed 80% of 60 once (threshold, 100%) and was refused twice
+	// (reached once): each published one gregale.ai event.
+	works := state.Store(store).(state.PublishedEventWorkStore)
+	var published []string
+	for {
+		work, err := works.ClaimDuePublishedEvent(ctx, time.Now().Add(24*time.Hour))
+		if errors.Is(err, state.ErrNotFound) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envelope struct {
+			Source    string `json:"source"`
+			Type      string `json:"type"`
+			AccountID string `json:"accountid"`
+			Data      struct {
+				IntegrationID string `json:"integration_id"`
+				TenantID      string `json:"tenant_id"`
+				Limit         string `json:"limit"`
+				Percent       *int64 `json:"percent"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(work.Payload, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if err := works.FinishPublishedEvent(ctx, work.ID, work.ClaimToken, nil); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.Source != api.AIEventSource || envelope.AccountID != account.ID {
+			continue
+		}
+		if envelope.Data.TenantID != acme.ID || envelope.Data.IntegrationID != offer.ID {
+			t.Fatalf("event for another customer: %s", work.Payload)
+		}
+		entry := envelope.Type + " " + envelope.Data.Limit
+		if envelope.Data.Percent != nil {
+			entry += fmt.Sprintf(" %d", *envelope.Data.Percent)
+		}
+		published = append(published, entry)
+	}
+	sort.Strings(published)
+	if got := strings.Join(published, "|"); got != "ai.customer_limit_reached tokens|ai.customer_limit_threshold tokens 100" {
+		t.Fatalf("published = %q", got)
 	}
 	if decision := admit("", 40); !decision.Granted {
 		t.Fatalf("an unattributed call = %+v", decision)
