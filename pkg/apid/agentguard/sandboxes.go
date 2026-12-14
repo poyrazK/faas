@@ -17,8 +17,8 @@ func (g *Guard) SandboxCaps(ctx context.Context, acct state.Account, key state.A
 	if !key.ProjectLimitable() {
 		return agentstore.CreatorCaps{}, nil
 	}
-	if _, err := uuid.Parse(key.ID); err != nil {
-		return agentstore.CreatorCaps{}, nil
+	if uuid.Validate(key.ID) != nil {
+		return agentstore.CreatorCaps{}, nil // not a stored key
 	}
 	limits, err := g.Limits(ctx, key.ID, acct.Plan)
 	if err != nil {

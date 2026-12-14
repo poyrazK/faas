@@ -103,6 +103,12 @@ type AgentPauseNotificationStore interface {
 	FinishAgentPauseNotification(ctx context.Context, id, state string, retryAt time.Time) error
 }
 
+// validPgUUID parses s; false when it is no UUID, which no stored row has.
+func validPgUUID(s string) (pgtype.UUID, bool) {
+	id, err := parsePgUUID(s)
+	return id, err == nil
+}
+
 func optInt4(v *int) pgtype.Int4 {
 	if v == nil {
 		return pgtype.Int4{}
@@ -119,9 +125,9 @@ func int4Ptr(v pgtype.Int4) *int {
 }
 
 func (s *PgStore) AgentConnectionLimits(ctx context.Context, keyID string) (AgentConnectionLimits, bool, error) {
-	id, err := parsePgUUID(keyID)
-	if err != nil {
-		return AgentConnectionLimits{}, false, nil
+	id, ok := validPgUUID(keyID)
+	if !ok {
+		return AgentConnectionLimits{}, false, nil // no key has this id
 	}
 	row, err := sqlc.New().GetAgentConnectionLimits(ctx, s.pool, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -149,8 +155,8 @@ func (s *PgStore) SetAgentConnectionLimits(ctx context.Context, l AgentConnectio
 }
 
 func (s *PgStore) AgentConnectionPause(ctx context.Context, keyID string) (AgentConnectionPause, bool, error) {
-	id, err := parsePgUUID(keyID)
-	if err != nil {
+	id, ok := validPgUUID(keyID)
+	if !ok {
 		return AgentConnectionPause{}, false, nil
 	}
 	row, err := sqlc.New().GetAgentConnectionPause(ctx, s.pool, id)
@@ -210,8 +216,8 @@ func (s *PgStore) PauseAgentConnection(ctx context.Context, p AgentConnectionPau
 }
 
 func (s *PgStore) EndAgentConnectionPause(ctx context.Context, keyID string) (bool, error) {
-	id, err := parsePgUUID(keyID)
-	if err != nil {
+	id, ok := validPgUUID(keyID)
+	if !ok {
 		return false, nil
 	}
 	n, err := sqlc.New().EndAgentConnectionPause(ctx, s.pool, id)
@@ -219,8 +225,8 @@ func (s *PgStore) EndAgentConnectionPause(ctx context.Context, keyID string) (bo
 }
 
 func (s *PgStore) AgentRunTokenIDs(ctx context.Context, tokenID string) ([]string, error) {
-	id, err := parsePgUUID(tokenID)
-	if err != nil {
+	id, ok := validPgUUID(tokenID)
+	if !ok {
 		return nil, nil
 	}
 	ids, err := sqlc.New().ListAgentRunTokenIDs(ctx, s.pool, id)

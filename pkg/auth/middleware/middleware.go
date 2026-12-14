@@ -2325,7 +2325,7 @@ func (m *Middleware) serveAPIKey(w http.ResponseWriter, r *http.Request, acct st
 			m.recordAgentActivity(r, acct, key, aw.status, activity)
 		}
 		next(aw, r, acct)
-		m.recordAgentWrite(r, acct, key, aw.status)
+		m.recordAgentWrite(r, acct, key, aw.status) //nolint:contextcheck // the breaker write outlives the request, like the activity row
 		m.releaseAgentBudget(key.ID, activity) //nolint:contextcheck // the release outlives the request, like the activity row
 		if !recorded {
 			m.finishAgentUndo(r, undo, aw, activity.id)
