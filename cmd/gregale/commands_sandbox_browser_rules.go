@@ -78,7 +78,7 @@ func sandboxRequestRulesInput(file, block string, stdin io.Reader) (api.SandboxB
 		var raw []byte
 		var err error
 		if file == "-" {
-			raw, err = io.ReadAll(io.LimitReader(stdin, 2*api.SandboxBrowserRequestRulesMaxBytes+1))
+			raw, err = io.ReadAll(io.LimitReader(stdin, int64(2*api.SandboxBrowserRequestRulesMaxBytes+1)))
 		} else {
 			raw, err = os.ReadFile(file)
 		}

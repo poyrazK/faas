@@ -27,7 +27,7 @@ type RequestRulesStore interface {
 
 // requestRulesBodyMaxBytes bounds a PUT body: the list's JSON limit with
 // room for whitespace.
-const requestRulesBodyMaxBytes = 2 * api.SandboxBrowserRequestRulesMaxBytes
+var requestRulesBodyMaxBytes = int64(2 * api.SandboxBrowserRequestRulesMaxBytes)
 
 // validRequestRules records a browser session's create-time rules (§3).
 // Only a browser session (not a desktop one) takes them, and only while the
@@ -157,7 +157,7 @@ func (h *Handler) runRequestRulesAction(ctx context.Context, store RequestRulesS
 }
 
 func (h *Handler) waitForRequestRules(ctx context.Context, store ActionStore, accountID, id string, seq int) (agentstore.SandboxActionResult, error) {
-	deadline := h.now().Add(api.SandboxBrowserRequestRulesWaitSec * time.Second)
+	deadline := h.now().Add(time.Duration(api.SandboxBrowserRequestRulesWaitSec) * time.Second)
 	for {
 		res, err := store.SandboxActionResult(ctx, accountID, id, seq)
 		if err != nil || res.State == agentstore.SandboxActionDone || !h.now().Before(deadline) {
