@@ -205,6 +205,31 @@ func TestSecrets(t *testing.T) {
 			t.Errorf("secrets list printed the secret value")
 		}
 	})
+	// A sealed key with lower-case letters (ADR-20261128195037) reaches the
+	// app under its exact name. A platform that has not switched on
+	// mixed_case_secret_keys_enabled refuses new ones; that is a skip.
+	s.step("mixed_case_key_delivered", func(t *testing.T) {
+		const key = "E2E_mixedSecret"
+		mixed := randomHex(t, 32)
+		tg.addSensitive(mixed)
+		res := tg.run(t, 5*time.Minute, "env", "set", "--app", slug, key+"="+mixed, "--restart")
+		if res.exit != 0 && strings.Contains(res.problem(), "not enabled on this platform") {
+			t.Skip("lower-case sealed keys are not enabled on this platform")
+		}
+		if res.exit != 0 {
+			t.Fatalf("env set %s = exit %d, %s", key, res.exit, tg.redact(res.problem()))
+		}
+		sum := sha256.Sum256([]byte(mixed))
+		wantMixed := hex.EncodeToString(sum[:])
+		eventually(t, "lower-case sealed key delivered to the app", 3*time.Minute, 3*time.Second, func() (bool, string) {
+			r := get(base + "/env?key=" + key)
+			if r.status != http.StatusOK {
+				return false, r.String()
+			}
+			doc := jsonBody(t, r)
+			return str(doc, "sha256") == wantMixed, "app sees " + compact(doc)
+		})
+	})
 	if tg.tier == tierFull {
 		s.check("env_history", func(t *testing.T) {
 			res := tg.ok(t, time.Minute, "env", "history", "--app", slug)
