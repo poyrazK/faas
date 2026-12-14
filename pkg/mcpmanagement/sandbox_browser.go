@@ -237,6 +237,7 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 		})
 	registerSandboxBrowserCapture(s, m)
 	registerSandboxBrowserDialogs(s, m)
+	registerSandboxBrowserRequestRules(s, m)
 	registerSandboxBrowserStorageState(s, m)
 	registerSandboxBrowserPDF(s, m)
 	registerSandboxBrowserExtract(s, m)
