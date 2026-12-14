@@ -24,6 +24,17 @@ func TestIdleTailCountsTheWindowsIdleSuspends(t *testing.T) {
 	compute := func(id string, minCU float64, timeout int) map[string]any {
 		return map[string]any{"id": id, "project_id": "quiet-river-12345678", "type": "read_write", "autoscaling_limit_min_cu": minCU, "suspend_timeout_seconds": timeout}
 	}
+	computeOn := func(id, branchID string) map[string]any {
+		c := compute(id, 0.25, 120)
+		c["branch_id"] = branchID
+		return c
+	}
+	branches := []map[string]any{{"id": "br-main", "default": true}, {"id": "br-restore", "default": false}}
+	// A restore's branch beside its source: ops of both computes, a full
+	// page and the empty one past it.
+	restorePages := [][]map[string]any{{
+		op("o4", "suspend_compute", "finished", "ep-restore", 3000), op("o3", "start_compute", "finished", "ep-restore", 2800),
+		op("o2", "suspend_compute", "finished", "ep-primary", 1200), op("o1", "start_compute", "finished", "ep-primary", 900)}, {}}
 	reader := map[string]any{"id": "ep-reader", "project_id": "quiet-river-12345678", "type": "read_only", "autoscaling_limit_min_cu": 1, "suspend_timeout_seconds": 60}
 	tests := []struct {
 		name      string
@@ -37,6 +48,10 @@ func TestIdleTailCountsTheWindowsIdleSuspends(t *testing.T) {
 		// events are the returned starts and suspends as id:kind, in any
 		// order; nil skips the check.
 		events []string
+		// resource defaults to the project; branches, when set, is the
+		// project's branch list.
+		resource string
+		branches []map[string]any
 	}{
 		{
 			name:      "idle suspends over two pages; restarts, other computes and other windows are not",
@@ -115,10 +130,37 @@ func TestIdleTailCountsTheWindowsIdleSuspends(t *testing.T) {
 			want:      managedpostgres.IdleTail{Requests: 1},
 		},
 		{
-			name:      "a restore's second read-write compute is unsupported",
-			endpoints: []map[string]any{compute("ep-primary", 0.25, 120), compute("ep-restore", 0.25, 120)},
+			name:      "beside a restore's branch the source is unpriced but keeps its own starts",
+			endpoints: []map[string]any{computeOn("ep-primary", "br-main"), computeOn("ep-restore", "br-restore")},
+			branches:  branches,
+			pages:     restorePages,
+			want:      managedpostgres.IdleTail{Requests: 4},
+			err:       managedpostgres.ErrUnsupported,
+			events:    []string{"o1:start", "o2:suspend"},
+		},
+		{
+			name:      "a restore's branch keeps its own starts",
+			resource:  "quiet-river-12345678/br-restore",
+			endpoints: []map[string]any{computeOn("ep-primary", "br-main"), computeOn("ep-restore", "br-restore")},
+			pages:     restorePages,
+			want:      managedpostgres.IdleTail{Requests: 3},
+			err:       managedpostgres.ErrUnsupported,
+			events:    []string{"o3:start", "o4:suspend"},
+		},
+		{
+			name:        "beside a restore's branch with no budget for the branch list",
+			endpoints:   []map[string]any{computeOn("ep-primary", "br-main"), computeOn("ep-restore", "br-restore")},
+			noOps:       true,
+			maxRequests: 2,
+			want:        managedpostgres.IdleTail{Requests: 1},
+			err:         managedpostgres.ErrUnsupported,
+		},
+		{
+			name:      "two computes on the default branch are unsupported",
+			endpoints: []map[string]any{computeOn("ep-primary", "br-main"), computeOn("ep-other", "br-main")},
+			branches:  branches,
 			noOps:     true,
-			want:      managedpostgres.IdleTail{Requests: 1},
+			want:      managedpostgres.IdleTail{Requests: 2},
 			err:       managedpostgres.ErrUnsupported,
 		},
 		{
@@ -135,6 +177,11 @@ func TestIdleTailCountsTheWindowsIdleSuspends(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/v2/projects/quiet-river-12345678/endpoints":
 					writeResponse(t, w, http.StatusOK, map[string]any{"endpoints": tt.endpoints})
+				case "/api/v2/projects/quiet-river-12345678/branches":
+					if tt.branches == nil {
+						t.Errorf("unexpected branch list")
+					}
+					writeResponse(t, w, http.StatusOK, map[string]any{"branches": tt.branches})
 				case "/api/v2/projects/quiet-river-12345678/operations":
 					if tt.noOps {
 						t.Errorf("unexpected operations read")
@@ -160,7 +207,11 @@ func TestIdleTailCountsTheWindowsIdleSuspends(t *testing.T) {
 			if maxRequests == 0 {
 				maxRequests = 4
 			}
-			got, events, err := provider.IdleTail(context.Background(), "quiet-river-12345678", window, maxRequests)
+			resource := tt.resource
+			if resource == "" {
+				resource = "quiet-river-12345678"
+			}
+			got, events, err := provider.IdleTail(context.Background(), resource, window, maxRequests)
 			if !errors.Is(err, tt.err) || got != tt.want {
 				t.Fatalf("IdleTail = %+v, %v; want %+v, %v", got, err, tt.want, tt.err)
 			}
@@ -179,14 +230,11 @@ func TestIdleTailCountsTheWindowsIdleSuspends(t *testing.T) {
 	}
 }
 
-func TestIdleTailRefusesBranchesAndBadWindows(t *testing.T) {
+func TestIdleTailRefusesBadWindows(t *testing.T) {
 	provider := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s", r.URL)
 	}))
 	from := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
-	if _, _, err := provider.IdleTail(context.Background(), "quiet-river-12345678/br-restore-1234", managedpostgres.UsageWindow{From: from, To: from.Add(time.Hour)}, 4); !errors.Is(err, managedpostgres.ErrUnsupported) {
-		t.Fatalf("branch: %v", err)
-	}
 	if _, _, err := provider.IdleTail(context.Background(), "quiet-river-12345678", managedpostgres.UsageWindow{From: from, To: from}, 4); !errors.Is(err, managedpostgres.ErrInvalid) {
 		t.Fatalf("empty window: %v", err)
 	}
