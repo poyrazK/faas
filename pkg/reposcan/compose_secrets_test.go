@@ -9,7 +9,7 @@ import (
 )
 
 func TestComposeSecretFiles(t *testing.T) {
-	const top = "secrets:\n  db_password:\n    environment: DB_PASSWORD\n  api_key:\n    environment: API_KEY\n  local_file:\n    file: ./secret.txt\n"
+	const top = "secrets:\n  db_password:\n    environment: DB_PASSWORD\n  api_key:\n    environment: API_KEY\n  local_file:\n    file: ./secret.txt\n  vault:\n    external: true\n  named:\n    external: true\n    name: STRIPE_KEY\n  nothing:\n    labels: {a: b}\n  outside:\n    file: ../../.ssh/id_ed25519\n  dash-key:\n    file: ./a.txt\n  dash_key:\n    file: ./b.txt\n"
 	for _, tc := range []struct {
 		name, secrets string
 		want          []api.SecretFile
@@ -23,8 +23,16 @@ func TestComposeSecretFiles(t *testing.T) {
 			[]api.SecretFile{{Secret: "API_KEY", Name: "api"}}, ""},
 		{"string mode", "secrets:\n      - source: api_key\n        mode: \"0400\"",
 			[]api.SecretFile{{Secret: "API_KEY", Name: "api_key", Mode: 0o400}}, ""},
-		{"file secrets are not uploaded", "secrets: [db_password, local_file]",
-			[]api.SecretFile{{Secret: "DB_PASSWORD", Name: "db_password"}}, `secret "local_file" ignored: only secrets declared with environment: NAME`},
+		{"file secrets read the deploy-set app secret", "secrets: [db_password, local_file]",
+			[]api.SecretFile{{Secret: "DB_PASSWORD", Name: "db_password"}, {Secret: "COMPOSE_SECRET_LOCAL_FILE", Name: "local_file"}}, ""},
+		{"external secrets read the app secret of their name", "secrets: [vault, named]",
+			[]api.SecretFile{{Secret: "vault", Name: "vault"}, {Secret: "STRIPE_KEY", Name: "named"}}, ""},
+		{"a file outside the source is left out", "secrets: [outside, db_password]",
+			[]api.SecretFile{{Secret: "DB_PASSWORD", Name: "db_password"}}, `secret "outside" ignored: file "../../.ssh/id_ed25519" is outside the source`},
+		{"two secrets on one app secret", "secrets: [dash-key, dash_key]",
+			[]api.SecretFile{{Secret: "COMPOSE_SECRET_DASH_KEY", Name: "dash-key"}}, `secret "dash_key" ignored: it maps to the app secret COMPOSE_SECRET_DASH_KEY like secret "dash-key"`},
+		{"a secret with no source is left out", "secrets: [nothing, db_password]",
+			[]api.SecretFile{{Secret: "DB_PASSWORD", Name: "db_password"}}, `secret "nothing" ignored: only secrets declared with environment:, file: or external:`},
 		{"targets outside /run/secrets are not written", "secrets:\n      - source: api_key\n        target: /etc/app/key\n      - db_password",
 			[]api.SecretFile{{Secret: "DB_PASSWORD", Name: "db_password"}}, `secret "api_key" ignored: target "/etc/app/key" is not a file in /run/secrets`},
 		{"uid and gid are ignored", "secrets:\n      - source: api_key\n        uid: \"1000\"\n        gid: \"1000\"",
