@@ -124,7 +124,7 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 				"additionalProperties": false,
 			},
 			DisplayScript: `if args.until != () { "Sleeping until " + args.until } else { "Sleeping " + args.seconds + "s" }`,
-		}, runTool(), githubSubscribeTool(), browseTool(), browserTool(h.BrowserExtract)},
+		}, runTool(), githubSubscribeTool(), browseTool(), browserTool(h.BrowserExtract, h.BrowserFormActions)},
 	}
 	// gregale_desktop is listed once desktops are on (ADR-20261124075005
 	// amendment 4).
