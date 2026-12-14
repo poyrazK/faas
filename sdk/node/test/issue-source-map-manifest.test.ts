@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +13,8 @@ const map = { version: 3, sourceRoot: '../', sources: ['src/checkout.ts'], names
   mappings: 'AASAA', sourcesContent: ['PRIVATE_SOURCE_CONTENT'], producerSecret: 'PRIVATE_EXTENSION' };
 
 function tree(t: { after(fn: () => void): void }) {
-  const directory = mkdtempSync(join(tmpdir(), 'gregale-issue-discovery-'));
+  // realpath: the manifest resolves real paths, and macOS tmpdir() sits behind the /var symlink.
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'gregale-issue-discovery-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return directory;
 }
