@@ -7,6 +7,8 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/bits"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -887,6 +889,66 @@ type SandboxStorageUsage struct {
 	GBHours  float64              `json:"gb_hours"`
 	FreeGB   int64                `json:"free_gb"`
 	Billable bool                 `json:"billable"`
+}
+
+// SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
+// session VM's measured use so far, cumulative across pauses and resumes,
+// and what it would cost at the overage rate. Nothing bills it yet. Seconds
+// and GB-hours lag the VM by at most SandboxUsageReportSec; a session with
+// no record yet reads as zeros.
+type SandboxUsage struct {
+	SandboxID       string  `json:"sandbox_id"`
+	MeasuredSeconds float64 `json:"measured_seconds"`
+	RunningSeconds  float64 `json:"running_seconds"`
+	// PausedSeconds counts frozen time too; FrozenSeconds is its frozen part.
+	PausedSeconds float64 `json:"paused_seconds"`
+	FrozenSeconds float64 `json:"frozen_seconds"`
+	// GBHours is the billable measured memory: GiB of private memory held
+	// for an hour, paused and frozen time excluded.
+	GBHours      float64              `json:"gb_hours"`
+	PeakMemoryMB int64                `json:"peak_memory_mb"`
+	Final        bool                 `json:"final"`
+	UpdatedAt    *time.Time           `json:"updated_at,omitempty"`
+	Estimate     SandboxUsageEstimate `json:"estimate"`
+}
+
+// SandboxUsageEstimate prices a session's GB-hours. Basis names the price
+// used; Billed is false while sandbox sessions are not billed.
+type SandboxUsageEstimate struct {
+	AmountMillicents        int64  `json:"amount_millicents"`
+	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
+	Basis                   string `json:"basis"`
+	Billed                  bool   `json:"billed"`
+}
+
+// SandboxUsageEstimateBasisOverage is the estimate priced at
+// OverageMillicentsPerGBHour.
+const SandboxUsageEstimateBasisOverage = "overage_rate"
+
+// sandboxMBMillisPerGBHour is MiB·ms in one GiB-hour.
+const sandboxMBMillisPerGBHour = 1024 * 3_600_000
+
+// SandboxUsageGBHours converts billable MiB·ms to GiB-hours.
+func SandboxUsageGBHours(billableMBMillis int64) float64 {
+	return float64(billableMBMillis) / sandboxMBMillisPerGBHour
+}
+
+// SandboxUsageEstimateMillicents prices billable MiB·ms at rate millicents
+// per GiB-hour, rounded down: the sum an agent key's budget is charged for
+// the session (ADR-20261209153953 §3).
+func SandboxUsageEstimateMillicents(billableMBMillis, rate int64) int64 {
+	if billableMBMillis <= 0 || rate <= 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(uint64(billableMBMillis), uint64(rate))
+	if hi >= sandboxMBMillisPerGBHour {
+		return math.MaxInt64
+	}
+	q, _ := bits.Div64(hi, lo, sandboxMBMillisPerGBHour)
+	if q > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(q)
 }
 
 // ForkSandboxRequest forks a running or paused session

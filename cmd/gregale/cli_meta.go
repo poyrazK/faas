@@ -5948,6 +5948,9 @@ var cliCommands = []cliCommand{
 				{Name: "limit", Short: "sessions per page (default 50)", Value: "N"},
 			}, Examples: []string{"gregale sandbox session list --paused"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
+			{Name: "usage", Short: "Show a session's measured running, paused and memory use, and what it would cost", Positionals: []string{"<id>"},
+				Notes:    []string{"The cost is an estimate at the GB-hour overage rate: sandbox sessions are not billed yet. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
+				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json"}},
 			{Name: "pause", Short: "Pause a persistent session, keeping its memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},

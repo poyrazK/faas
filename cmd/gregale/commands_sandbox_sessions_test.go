@@ -79,6 +79,11 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == base+"/usage":
+			at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+			_ = json.NewEncoder(w).Encode(api.SandboxUsage{SandboxID: sessionID, MeasuredSeconds: 9000, RunningSeconds: 5400,
+				PausedSeconds: 3600, FrozenSeconds: 2400, GBHours: 3, PeakMemoryMB: 2100, Final: true, UpdatedAt: &at,
+				Estimate: api.SandboxUsageEstimate{AmountMillicents: 15000, RateMillicentsPerGBHour: 5000, Basis: "overage_rate"}})
 		case r.Method == http.MethodDelete && r.URL.Path == base:
 			f.state = "closed"
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -197,5 +202,26 @@ func TestSandboxSessionCreate(t *testing.T) {
 		if code, _ := runSessionCLI(t, srv, append([]string{"sandbox", "session", "create"}, args...)...); code != 1 {
 			t.Errorf("create %v = %d, want 1", args, code)
 		}
+	}
+}
+
+// `gregale sandbox session usage` prints the measured use and an estimate
+// it labels as not billed.
+func TestSandboxSessionUsage(t *testing.T) {
+	srv := (&fakeSessionAPI{state: "ready"}).serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "usage", sessionID)
+	for _, want := range []string{"running:   1h30m0s", "paused:    1h0m0s (40m0s frozen)", "3.0000 GB-hours, peak 2100 MB",
+		"$0.15 at $0.05/GB-hour, not billed", "final, 2026-12-14T16:00:00Z"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("usage = %d %q, want %q", code, out, want)
+		}
+	}
+	code, out = runSessionCLI(t, srv, "--json", "sandbox", "session", "usage", sessionID)
+	var u api.SandboxUsage
+	if code != 0 || json.Unmarshal([]byte(out), &u) != nil || u.Estimate.AmountMillicents != 15000 || u.Estimate.Billed {
+		t.Fatalf("usage --json = %d %q", code, out)
+	}
+	if code, _ = runSessionCLI(t, srv, "sandbox", "session", "usage"); code != 1 {
+		t.Errorf("usage without an id = %d, want 1", code)
 	}
 }

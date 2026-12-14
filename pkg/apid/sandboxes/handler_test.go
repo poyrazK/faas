@@ -84,6 +84,8 @@ type fakeStore struct {
 	actionErr  error
 	// storage are metered storage hours by account.
 	storage map[string][]agentstore.SandboxStorageHour
+	// usage is each session's measured usage record.
+	usage map[string]agentstore.SandboxUsage
 	// recordings are browser recordings by session, and recordingSegs
 	// their stored segments by recording.
 	recordings    map[string]agentstore.BrowserRecording
@@ -224,6 +226,13 @@ func (f *fakeStore) GrowPausedSandboxVolume(_ context.Context, accountID, id str
 }
 
 // SandboxStorageHours returns the metered hours in [from, to).
+func (f *fakeStore) SandboxSessionUsage(_ context.Context, accountID, id string) (agentstore.SandboxUsage, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.usage[accountID+"/"+id]
+	return u, ok, nil
+}
+
 func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, from, to time.Time) ([]agentstore.SandboxStorageHour, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
