@@ -8,11 +8,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-import faas_sdk.preview as sdk
-from faas_sdk.client import Client
-from faas_sdk.preview.models.binding_verification_review import BindingVerificationReview
-from faas_sdk.preview.models.project_binding_verification_review import ProjectBindingVerificationReview
-from faas_sdk.preview.models.restored_object_probe import RestoredObjectProbe
+import gregale.preview as sdk
+from gregale.client import Client
+from gregale.preview.models.binding_verification_review import BindingVerificationReview
+from gregale.preview.models.project_binding_verification_review import ProjectBindingVerificationReview
+from gregale.preview.models.restored_object_probe import RestoredObjectProbe
 
 TEMPLATE = json.loads((Path(__file__).resolve().parents[2] / "binding-runner-tests/creation.json").read_text())
 
@@ -290,7 +290,7 @@ def test_automatic_creation_reconciliation(graph, asynchronous, mode, monkeypatc
     import threading
     import time
 
-    import faas_sdk.preview._binding_creation as creation
+    import gregale.preview._binding_creation as creation
 
     f, run, options = fixture(graph)
     for receipt, review in [

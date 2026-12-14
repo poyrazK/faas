@@ -18,6 +18,15 @@ import (
 // changes the lookup identity, so neither browser nor exchange can widen a code.
 var errBrowserAuthInput = errors.New("invalid browser authorization request")
 
+// errBrowserAuthScopes refuses an MCP code request whose scopes are not
+// MCPCodeScopes, each once. Its problem detail names the grantable scopes,
+// which an apid before ADR-20261208082038 amendment 2 never says, so the
+// hosted bridge can tell that apid's refusal of sandboxes:write apart.
+var errBrowserAuthScopes = fmt.Errorf("%w: scopes", errBrowserAuthInput)
+
+// browserAuthScopesDetail is errBrowserAuthScopes' problem detail.
+const browserAuthScopesDetail = "scopes must each be a grantable MCP scope, listed once"
+
 // mintBrowserAuthCode mints the code the request asks for; device reports a
 // CLI login code to bind to a device code (H67). deviceCodes says whether the
 // store can bind one. Only a device-bound login code is short: a person types
@@ -72,11 +81,16 @@ func mintMCPAuthCode(input api.CliAuthCodeRequest) (string, []byte, error) {
 	case api.CliAuthPurposeMCP:
 		bits, ok := mcpScopeBits(input.Scopes)
 		if !ok {
-			return "", nil, errBrowserAuthInput
+			return "", nil, errBrowserAuthScopes
 		}
 		// One hex digit names the scope set (ADR-20261026195952).
 		prefix = "MCP" + strings.ToUpper(strconv.FormatUint(uint64(bits), 16))
-		if bits > 15 {
+		switch {
+		case bits > 0xff:
+			// Bit 8 and up (ADR-20261208082038 amendment 2) take three
+			// digits; shorter codes keep their permissions and hash.
+			prefix = "MC3" + strings.ToUpper(fmt.Sprintf("%03x", bits))
+		case bits > 15:
 			// Old one-digit codes retain their original permissions and hash.
 			prefix = "MC2" + strings.ToUpper(fmt.Sprintf("%02x", bits))
 		}
@@ -95,8 +109,8 @@ func mintMCPAuthCode(input api.CliAuthCodeRequest) (string, []byte, error) {
 
 // mcpScopeBits maps a requested scope set to the bits of the code's scope
 // digit; every scope must be grantable and appear once.
-func mcpScopeBits(scopes []string) (uint8, bool) {
-	var bits uint8
+func mcpScopeBits(scopes []string) (uint16, bool) {
+	var bits uint16
 	for _, scope := range scopes {
 		i := slices.Index(api.MCPCodeScopes, scope)
 		if i < 0 || bits&(1<<i) != 0 {
@@ -113,6 +127,10 @@ func isMCPAuthCode(raw string) bool {
 		bits, err := strconv.ParseUint(normalized[3:5], 16, 8)
 		return err == nil && bits > 15 && bits < 1<<len(api.MCPCodeScopes)
 	}
+	if len(normalized) == 70 && strings.HasPrefix(normalized, "MC3") {
+		bits, err := strconv.ParseUint(normalized[3:6], 16, 16)
+		return err == nil && bits > 0xff && bits < 1<<len(api.MCPCodeScopes)
+	}
 	return len(normalized) == 68 && strings.HasPrefix(normalized, "MCP") && strings.ContainsRune("RW0123456789ABCDEF", rune(normalized[3]))
 }
 
@@ -128,8 +146,11 @@ func mcpCodeScopes(raw string) []string {
 		scopes = append(scopes, api.ScopeDeployWrite)
 	default:
 		bits, _ := strconv.ParseUint(string(digit), 16, 8)
-		if strings.HasPrefix(raw, "MC2") {
+		switch {
+		case strings.HasPrefix(raw, "MC2"):
 			bits, _ = strconv.ParseUint(raw[3:5], 16, 8)
+		case strings.HasPrefix(raw, "MC3"):
+			bits, _ = strconv.ParseUint(raw[3:6], 16, 16)
 		}
 		for i, scope := range api.MCPCodeScopes {
 			if bits&(1<<i) == 0 {
@@ -167,6 +188,7 @@ func mcpCapabilities(raw string) []string {
 		api.ScopeUsageRead:             "read usage and billing cost summaries",
 		api.ScopeDataRead:              "read your app data: rows of managed PostgreSQL databases (read-only SQL), queued and dead-lettered message bodies, workflow inputs and outputs, object contents, and client IPs and user agents in edge events; with write access, it may also ask to change rows through a Data API, and you approve each change",
 		api.ScopeConnectApproval:       "deploy, promote, roll back, restart and undo its changes in production without asking you again each time; each one is recorded in your audit log",
+		api.ScopeSandboxesWrite:        "start sandboxes, computers that run code and reach the internet, billed by use",
 	}
 	var out []string
 	for _, scope := range mcpCodeScopes(raw) {

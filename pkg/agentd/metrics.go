@@ -53,6 +53,11 @@ type Metrics struct {
 	// browserChallenges counts CAPTCHAs a person was asked to solve, by
 	// provider (ADR-20261202083459 §3).
 	browserChallenges *prometheus.CounterVec
+	// desktopHelp counts desktop help requests a person was asked about,
+	// by reason (ADR-20261124075005 amendment 27 §1).
+	desktopHelp *prometheus.CounterVec
+	// Checkpoints (ADR-20261209094558).
+	checkpoints *prometheus.CounterVec
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -211,18 +216,29 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	}, []string{"outcome"})
 	m.sandboxStart = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "sandbox_session_start_seconds",
-		Help:    "Time a fresh sandbox session spent in one start stage (queue: create to claim; place: claim to placement; relay: placement to booted less vmm; vmm: vmmd's prepare and boot; total: create to ready), by source (preset, base, image, template, browser, fork) and method (restore, cold).",
+		Help:    "Time a fresh sandbox session spent in one start stage (queue: create to claim; place: claim to placement; relay: placement to booted less vmm; vmm: vmmd's prepare and boot; total: create to ready), by source (preset, base, image, template, browser, fork, checkpoint) and method (restore, cold).",
 		Buckets: []float64{.05, .1, .25, .35, .5, .75, 1, 1.5, 2, 3, 5, 10, 30, 60, 120},
 	}, []string{"stage", "source", "method"})
 	m.browserChallenges = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sandbox_browser_challenges_total",
 		Help: "CAPTCHAs sandbox browser sessions reached that a person was asked to solve, by provider (at most one per session per notify interval). ADR-20261202083459.",
 	}, []string{"provider"})
+	m.desktopHelp = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_desktop_help_requests_total",
+		Help: "Help requests sandbox desktop agents made that a person was asked about, by reason (at most one per session per notify interval). ADR-20261124075005 amendment 27.",
+	}, []string{"reason"})
 	for _, b := range []string{"1", "2-4", "5+"} {
 		m.forkSeconds.WithLabelValues(b)
 	}
 	for _, o := range []string{forkNode, forkRemote, forkCold, forkRefused, forkOrphaned} {
 		m.forks.WithLabelValues(o)
+	}
+	m.checkpoints = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_checkpoints_total",
+		Help: "Sandbox checkpoints by outcome: captured (vmmd captured the source), refused (vmmd refused for good, e.g. session_env_set) or orphaned (the source ended or the checkpoint timed out) (ADR-20261209094558).",
+	}, []string{"outcome"})
+	for _, o := range []string{checkpointCaptured, checkpointRefusedOutcome, checkpointOrphaned} {
+		m.checkpoints.WithLabelValues(o)
 	}
 	for _, source := range []string{resumeNode, resumeRemote, resumeCold} {
 		m.sandboxResume.WithLabelValues(source)
@@ -233,7 +249,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.checkpoints} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -443,6 +459,13 @@ func (m *Metrics) forkOutcome(outcome string, n int) {
 		return
 	}
 	m.forks.WithLabelValues(outcome).Add(float64(n))
+}
+
+func (m *Metrics) checkpointSaved(outcome string, n int) {
+	if m == nil || n <= 0 {
+		return
+	}
+	m.checkpoints.WithLabelValues(outcome).Add(float64(n))
 }
 
 func (m *Metrics) creditGranted(d time.Duration) {

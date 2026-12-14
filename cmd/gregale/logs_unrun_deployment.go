@@ -29,7 +29,7 @@ func buildLogsForUnrunDeployment(ctx context.Context, client *api.Client, slug, 
 		return 0, false
 	}
 	switch dep.Status {
-	case deploymentStatusFailed, "cancelled", "pending", "building", "imaging", "snapshotting":
+	case deploymentStatusFailed, "cancelled", "pending", "building", "imaging", "snapshotting", deploymentStatusBuilt:
 	default:
 		// live, superseded, or unknown: runtime (or archived) logs apply.
 		return 0, false

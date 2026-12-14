@@ -115,6 +115,16 @@ type Handler struct {
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
 	BrowserActions bool
+	// BrowserExtract is FAAS_SANDBOX_BROWSER_EXTRACT: the extract action
+	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
+	// Off, extract is sandbox_extract_unavailable.
+	BrowserExtract bool
+	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
+	// CSS selectors, click buttons and counts, and the selector and
+	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
+	// base image carry them. Off, they are
+	// sandbox_browser_form_actions_unavailable.
+	BrowserFormActions bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -142,6 +152,15 @@ type Handler struct {
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
 	Persistent bool
+	// Checkpoints is FAAS_SANDBOX_CHECKPOINTS: the checkpoint routes and
+	// create {checkpoint} (ADR-20261209094558 §1), once agentd and vmmd
+	// serve them. They need Persistent too. Off, they are
+	// sandbox_unsupported.
+	Checkpoints bool
+	// NamedVolumes is FAAS_SANDBOX_NAMED_VOLUMES: the volume routes and
+	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
+	// them. They need Persistent too. Off, they are sandbox_unsupported.
+	NamedVolumes bool
 	// CodeInterpreterImage is FAAS_SANDBOX_CODE_INTERPRETER_IMAGE: the
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.
@@ -170,6 +189,17 @@ type Handler struct {
 	// policies (ADR-20261117091026 §3). Off, a non-empty one is
 	// sandbox_unsupported.
 	EgressPolicy bool
+	// NetworkUpdate is FAAS_SANDBOX_NETWORK_UPDATE: PATCH
+	// /v1/sandboxes/{id}/network changes a running session's network
+	// (ADR-20261210094342 §7), on once vmmd, schedd and agentd carry it.
+	NetworkUpdate bool
+	// EgressAddressRules is FAAS_SANDBOX_EGRESS_ADDRESS_RULES: web-mode
+	// rules with a port or an address range (ADR-20261211105334 §4), on
+	// once vmmd, schedd and agentd enforce them.
+	EgressAddressRules bool
+	// EgressIPv6 is FAAS_SANDBOX_EGRESS_IPV6: IPv6 ranges in those rules
+	// (ADR-20261213134629 §7), on once nodes have IPv6 egress.
+	EgressIPv6 bool
 	// EgressProxies is FAAS_SANDBOX_EGRESS_PROXIES: customer egress
 	// proxies (ADR-20261202083459 §1), on once vmmd, schedd and agentd
 	// carry them. SealEgressProxy seals a proxy URL to the fleet recipient
@@ -184,6 +214,12 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// TypeSecrets is FAAS_AGENT_DESKTOP_TYPE_SECRET: typed credentials and
+	// the type_secret action on desktops (ADR-20261124075005 amendment 27).
+	TypeSecrets bool
+	// DesktopHelp is FAAS_AGENT_DESKTOP_HELP: the request_help action on
+	// desktops (amendment 27 §1).
+	DesktopHelp bool
 
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
@@ -235,6 +271,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	var body createBody
 	if !httpkit.DecodeJSONLimit(w, r, &body, int64(api.SandboxCreateRequestMaxBytes)) {
+		return
+	}
+	if body.Checkpoint != "" {
+		h.createFromCheckpoint(w, r, acct, body)
 		return
 	}
 	admission, prob := h.createAdmission(r, acct, &body)
@@ -461,7 +501,14 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	if !ok {
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, h.view(acct, sb, true))
+	out := h.view(acct, sb, true)
+	volumes, err := h.sessionVolumes(r.Context(), sb.ID)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.get", err))
+		return
+	}
+	out.Volumes = volumes
+	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
 // CanAccessLinkedApp reports whether the caller can read a personal app
@@ -563,7 +610,7 @@ func (h *Handler) growVolume(ctx context.Context, acct state.Account, sb agentst
 	}
 	if !grown {
 		return sb, api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Pause the session first",
-			"a volume grows only while its session is paused; pause it, set volume_gb, then resume it")
+			"a volume grows only while its session is paused and no checkpoint of it is saving; pause it, set volume_gb, then resume it")
 	}
 	h.audit(ctx, "sandbox.volume_grown", sb)
 	return h.Store.Sandbox(ctx, acct.ID, sb.ID)
@@ -678,8 +725,8 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,
-		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, StoredBytes: sb.StoredBytes,
-		CreatedByKeyID: sb.CreatedByKeyID}
+		PausedAt: sb.PausedAt, Durability: sb.Durability, ResumedCold: sb.ResumedCold, ForkedFrom: sb.ForkedFrom, CheckpointID: sb.CheckpointID,
+		StoredBytes: sb.StoredBytes, CreatedByKeyID: sb.CreatedByKeyID}
 	out.Locale, out.Timezone, out.Geolocation = localeView(sb.Locale)
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
@@ -730,6 +777,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	switch {
 	case errors.As(err, &problem):
 		return problem
+	case namedVolumeStoreProblem(err) != nil:
+		return namedVolumeStoreProblem(err)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrNotFound):

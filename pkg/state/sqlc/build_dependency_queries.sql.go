@@ -11,6 +11,21 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const buildImagePinned = `-- name: BuildImagePinned :one
+SELECT EXISTS (SELECT 1 FROM deployment_build_dependency_gates g JOIN deployments r ON r.id=g.deployment_id
+ WHERE r.status IN ('pending','building') AND r.deleted_at IS NULL
+   AND g.progress->'dependencies' @> jsonb_build_array(jsonb_build_object('deployment_id', $1::text)))::boolean AS pinned
+`
+
+// Whether a pending or building deployment's build gate pins the deployment's
+// kept image.
+func (q *Queries) BuildImagePinned(ctx context.Context, db DBTX, deploymentID string) (bool, error) {
+	row := db.QueryRow(ctx, buildImagePinned, deploymentID)
+	var pinned bool
+	err := row.Scan(&pinned)
+	return pinned, err
+}
+
 const deferBuildDependencyClaim = `-- name: DeferBuildDependencyClaim :exec
 UPDATE builds SET status='queued',started_at=NULL WHERE id=$1 AND status='running'
 `
@@ -18,6 +33,74 @@ UPDATE builds SET status='queued',started_at=NULL WHERE id=$1 AND status='runnin
 func (q *Queries) DeferBuildDependencyClaim(ctx context.Context, db DBTX, id pgtype.UUID) error {
 	_, err := db.Exec(ctx, deferBuildDependencyClaim, id)
 	return err
+}
+
+const latestBuiltDeploymentForScope = `-- name: LatestBuiltDeploymentForScope :one
+SELECT d.id::text FROM deployments d
+WHERE d.app_id=$1::uuid AND d.scope=$2::text
+ AND d.status='built' AND d.deleted_at IS NULL
+ORDER BY d.created_at DESC, d.id DESC LIMIT 1
+`
+
+type LatestBuiltDeploymentForScopeParams struct {
+	AppID pgtype.UUID
+	Scope string
+}
+
+// The newest build-only deployment of an app in a scope
+// (ADR-20261209221722 amendment 2).
+func (q *Queries) LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error) {
+	row := db.QueryRow(ctx, latestBuiltDeploymentForScope, arg.AppID, arg.Scope)
+	var d_id string
+	err := row.Scan(&d_id)
+	return d_id, err
+}
+
+const listReplacedBuiltDeployments = `-- name: ListReplacedBuiltDeployments :many
+SELECT d.id::text AS deployment_id, a.slug::text AS app_slug, coalesce(d.rootfs_key,'')::text AS rootfs_key
+FROM deployments d JOIN apps a ON a.id=d.app_id
+WHERE d.status='built' AND d.deleted_at IS NULL AND a.status<>'deleted'
+ AND EXISTS (SELECT 1 FROM deployments n WHERE n.app_id=d.app_id AND n.scope=d.scope
+   AND n.deleted_at IS NULL AND n.status IN ('built','live','superseded')
+   AND n.created_at<$1::timestamptz
+   AND (n.created_at>d.created_at OR (n.created_at=d.created_at AND n.id>d.id)))
+ AND NOT EXISTS (SELECT 1 FROM deployment_build_dependency_gates g JOIN deployments r ON r.id=g.deployment_id
+   WHERE r.status IN ('pending','building') AND r.deleted_at IS NULL
+     AND g.progress->'dependencies' @> jsonb_build_array(jsonb_build_object('deployment_id', d.id::text)))
+ORDER BY d.created_at, d.id LIMIT $2::int
+`
+
+type ListReplacedBuiltDeploymentsParams struct {
+	ReplacedBefore pgtype.Timestamptz
+	BatchLimit     int32
+}
+
+type ListReplacedBuiltDeploymentsRow struct {
+	DeploymentID string
+	AppSlug      string
+	RootfsKey    string
+}
+
+// Build-only deployments a newer deployment of their app and scope replaced
+// before replaced_before, that no unfinished build still reads.
+func (q *Queries) ListReplacedBuiltDeployments(ctx context.Context, db DBTX, arg ListReplacedBuiltDeploymentsParams) ([]ListReplacedBuiltDeploymentsRow, error) {
+	rows, err := db.Query(ctx, listReplacedBuiltDeployments, arg.ReplacedBefore, arg.BatchLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReplacedBuiltDeploymentsRow{}
+	for rows.Next() {
+		var i ListReplacedBuiltDeploymentsRow
+		if err := rows.Scan(&i.DeploymentID, &i.AppSlug, &i.RootfsKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const projectBuildDependencyGate = `-- name: ProjectBuildDependencyGate :exec
@@ -65,7 +148,8 @@ func (q *Queries) ReadBuildDependencyGate(ctx context.Context, db DBTX, deployme
 
 const readBuildDependencyTarget = `-- name: ReadBuildDependencyTarget :one
 SELECT d.status,d.traffic_percent,coalesce(d.parked_reason,'')::text AS parked_reason,
- NOT EXISTS (SELECT 1 FROM deployments newer WHERE newer.app_id=d.app_id AND newer.scope=d.scope AND newer.revision>d.revision)::boolean AS latest
+ NOT EXISTS (SELECT 1 FROM deployments newer WHERE newer.app_id=d.app_id AND newer.scope=d.scope AND newer.revision>d.revision)::boolean AS latest,
+ EXISTS (SELECT 1 FROM builds b WHERE b.deployment_id=d.id AND b.status='succeeded')::boolean AS built
 FROM deployments d JOIN apps a ON a.id=d.app_id
 JOIN deployments candidate ON candidate.id=$1::uuid
 JOIN apps owner ON owner.id=candidate.app_id
@@ -73,8 +157,8 @@ WHERE d.id=$2::uuid AND a.id=$3::uuid
  AND a.account_id=owner.account_id AND a.project_id=owner.project_id AND owner.project_id IS NOT NULL
  AND a.id<>owner.id AND a.workload_name=$4::text AND a.status<>'deleted'
  AND coalesce(a.preview_of_slug,'')='' AND coalesce(owner.preview_of_slug,'')=''
- AND a.workload_class<>'job' AND coalesce(a.manifest->>'execution_mode','')<>'job'
- AND d.scope=candidate.scope AND d.environment_workload_runtime IS NULL
+ AND ($5::boolean OR (a.workload_class<>'job' AND coalesce(a.manifest->>'execution_mode','')<>'job'))
+ AND d.scope=candidate.scope AND ($5::boolean OR d.environment_workload_runtime IS NULL)
 FOR SHARE OF d
 `
 
@@ -83,6 +167,7 @@ type ReadBuildDependencyTargetParams struct {
 	DependencyID    pgtype.UUID
 	DependencyAppID pgtype.UUID
 	Service         string
+	ImagePin        bool
 }
 
 type ReadBuildDependencyTargetRow struct {
@@ -90,6 +175,7 @@ type ReadBuildDependencyTargetRow struct {
 	TrafficPercent int32
 	ParkedReason   string
 	Latest         pgtype.Bool
+	Built          bool
 }
 
 func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg ReadBuildDependencyTargetParams) (ReadBuildDependencyTargetRow, error) {
@@ -98,6 +184,7 @@ func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg Re
 		arg.DependencyID,
 		arg.DependencyAppID,
 		arg.Service,
+		arg.ImagePin,
 	)
 	var i ReadBuildDependencyTargetRow
 	err := row.Scan(
@@ -105,8 +192,51 @@ func (q *Queries) ReadBuildDependencyTarget(ctx context.Context, db DBTX, arg Re
 		&i.TrafficPercent,
 		&i.ParkedReason,
 		&i.Latest,
+		&i.Built,
 	)
 	return i, err
+}
+
+const recordBuildDeploymentArtifact = `-- name: RecordBuildDeploymentArtifact :exec
+UPDATE deployments SET rootfs_path=$1::text, rootfs_key=$2::text,
+ rootfs_bytes=$3::bigint,
+ status=CASE WHEN $4::boolean THEN 'built' ELSE status END,
+ traffic_percent=CASE WHEN $4::boolean THEN 0 ELSE traffic_percent END
+WHERE id=$5::uuid
+`
+
+type RecordBuildDeploymentArtifactParams struct {
+	RootfsPath   string
+	RootfsKey    string
+	RootfsBytes  int64
+	BuildOnly    bool
+	DeploymentID pgtype.UUID
+}
+
+// A build-only deployment ends here as built (ADR-20261209221722 amendment
+// 2): nothing lists it for imaging and it never takes traffic.
+func (q *Queries) RecordBuildDeploymentArtifact(ctx context.Context, db DBTX, arg RecordBuildDeploymentArtifactParams) error {
+	_, err := db.Exec(ctx, recordBuildDeploymentArtifact,
+		arg.RootfsPath,
+		arg.RootfsKey,
+		arg.RootfsBytes,
+		arg.BuildOnly,
+		arg.DeploymentID,
+	)
+	return err
+}
+
+const retireBuiltDeployment = `-- name: RetireBuiltDeployment :execrows
+UPDATE deployments SET deleted_at=now(), deleted_by_principal='system'
+WHERE id=$1::uuid AND status='built' AND deleted_at IS NULL
+`
+
+func (q *Queries) RetireBuiltDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, retireBuiltDeployment, deploymentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const writeBuildDependencyGate = `-- name: WriteBuildDependencyGate :exec

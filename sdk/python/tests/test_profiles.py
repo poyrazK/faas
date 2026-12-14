@@ -1,7 +1,7 @@
 """Profile absence and recursive CPU stack wire compatibility."""
 
-from faas_sdk.preview.models import ProfileCompareRequest, ProfileFunctionDelta, ProfileResponse, ProfileStackDelta
-from faas_sdk.types import UNSET
+from gregale.preview.models import ProfileCompareRequest, ProfileFunctionDelta, ProfileResponse, ProfileStackDelta
+from gregale.types import UNSET
 
 
 def test_missing_samples_and_recursive_tree_round_trip():

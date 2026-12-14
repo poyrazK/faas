@@ -23,7 +23,7 @@ func TestFlagsInit(t *testing.T) {
 			wantOut: []string{"Created checkout-v2", `os.Getenv("GREGALE_API_URL")`, `"checkout-v2"`}},
 		{name: "python detected, existing flag kept", files: []string{"requirements.txt"}, args: []string{"init", "new-feature"}, existing: true,
 			wantOut: []string{"already exists", `os.environ["GREGALE_API_URL"]`}},
-		{name: "no-create prints only", args: []string{"init", "--no-create", "--lang", "python"}, wantOut: []string{"faas_sdk.preview"}},
+		{name: "no-create prints only", args: []string{"init", "--no-create", "--lang", "python"}, wantOut: []string{"gregale.preview"}},
 		{name: "unknown language", args: []string{"init", "--lang", "ruby"}, wantCode: 1},
 		{name: "invalid key", args: []string{"init", "Bad Key"}, wantCode: 1},
 	}

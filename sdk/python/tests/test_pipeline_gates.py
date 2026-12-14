@@ -7,9 +7,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import JobContract, JobInput
-from faas_sdk.job_runtime import job_value_hash
-from faas_sdk.preview import (
+from gregale import JobContract, JobInput
+from gregale.job_runtime import job_value_hash
+from gregale.preview import (
     PIPELINE_GATE_SCHEMA,
     JobPipeline,
     NativePipelineGateTransport,
@@ -22,8 +22,8 @@ from faas_sdk.preview import (
     PostgresPipelineGateStore,
     pipeline_gate_intent,
 )
-from faas_sdk.preview.live_jobs import LiveJobSnapshot
-from faas_sdk.workflows import WORKFLOW_CODE_PROTOCOL, run_workflow_invocation
+from gregale.preview.live_jobs import LiveJobSnapshot
+from gregale.workflows import WORKFLOW_CODE_PROTOCOL, run_workflow_invocation
 
 ROOT = Path(__file__).resolve().parents[1] / "request-contracts"
 if not ROOT.exists():

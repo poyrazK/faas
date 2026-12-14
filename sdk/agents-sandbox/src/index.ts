@@ -10,6 +10,8 @@ export {
   type GregaleStorageState,
   type GregalePdf,
   type GregalePdfOptions,
+  type GregaleExtractOptions,
+  type GregaleExtracted,
   type GregaleStorageStateLoaded,
   type GregaleBrowserActionResult,
   type GregaleLiveView,

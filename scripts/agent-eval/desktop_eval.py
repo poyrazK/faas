@@ -26,6 +26,9 @@ turns, tool use, tokens, cost and time. The variants:
   no-text  the tree variant's tools without find_text and clicks by text,
           as before amendment 25 (compare with tree; the image needs
           tesseract-ocr for tree's text answers)
+  no-choose-file  the tree variant's tools without choose_file, as before
+          amendment 26: the agent works file dialogs with the mouse and
+          keyboard (compare with tree on desktop_tasks_long.json)
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
@@ -60,7 +63,7 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "no-choose-file", "hosted")
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -98,6 +101,8 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
             if "content_file" in step:
                 # Beside the task file, wherever --task-file puts it.
                 step["content_file"] = str(path.parent.resolve() / step["content_file"])
+        if t.get("typed_credentials") is not None and not all({"name", "value", "sites"} <= set(c) for c in t["typed_credentials"]):
+            raise EvalError(f"task {t['id']}: each typed credential needs name, value and sites")
         if not t["checks"]:
             raise EvalError(f"task {t['id']} has no checks")
         for check in t["checks"]:
@@ -338,7 +343,8 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
     return use
 
 
-def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, sandbox: str, variant: str, budget: float, model: str | None) -> list[str]:
+def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, sandbox: str, variant: str, budget: float, model: str | None,
+                   typed: list | None = None) -> list[str]:
     if variant == "hosted":
         config = {"mcpServers": {SERVER: {"command": sys.executable, "args": [str(HERE / "desktop_bridge_mcp.py"), "--bridge", mcp_binary]}}}
         path = run_dir / "mcp.json"
@@ -358,6 +364,16 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
         args.append("-one-step")
     elif variant == "no-text":
         args.append("-no-text")
+    elif variant == "no-choose-file":
+        args.append("-no-choose-file")
+    if typed:
+        # The task's fixture typed credentials (ADR-20261124075005 amendment
+        # 27): only the eval server reads the file; the agent gets MCP tools
+        # alone, so it knows the names and never the values.
+        creds = run_dir / "typed-credentials.json"
+        creds.touch(mode=0o600)
+        creds.write_text(json.dumps(typed))
+        args += ["-typed-credentials", str(creds)]
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:
@@ -382,6 +398,8 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
     started = time.monotonic()
     backend = Bridge(options.bridge) if hosted else docker
     try:
+        if hosted and task.get("typed_credentials"):
+            raise EvalError(f"task {task['id']} uses typed credentials, which the hosted variant cannot hold")
         if hosted:
             sandbox, record["open_s"] = backend.open(getattr(options, "resolution", RESOLUTION))
             record["sandbox"] = sandbox
@@ -390,7 +408,7 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
         apply_setup(backend, sandbox, task["setup"])
         prompt = (HOSTED_PROMPT if hosted else PROMPT).format(sandbox=sandbox, task=task["prompt"])
         command = claude_command(prompt, run_dir, options.bridge if hosted else options.mcp_binary, docker, sandbox, variant,
-                                 task["budget_usd"], options.model)
+                                 task["budget_usd"], options.model, task.get("typed_credentials"))
         agent_started = time.monotonic()
         lines = agent_eval.invoke(command, run_dir, dict(os.environ), task["timeout_s"], record)
         record["agent_s"] = round(time.monotonic() - agent_started, 1)
@@ -454,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run tasks × variants")
     run.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
-    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set)")
+    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set; desktop_tasks_long.json: longer workflows; desktop_tasks_cross.json: across programs; desktop_tasks_secrets.json: signing in with typed credentials)")
     run.add_argument("--variants", default=",".join(VARIANTS))
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--image", default="gregale/sandbox-desktop:eval")

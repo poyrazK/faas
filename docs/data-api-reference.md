@@ -1633,9 +1633,13 @@ gregale data-api import shop-data orders orders.csv --dry-run
 gregale data-api import shop-data orders orders.csv
 ```
 
-By default the CLI streams rows with `COPY` through the same tunnel
-`gregale postgres connect` opens, using the API's migration binding. Any file
-size works, and RLS does not apply, as for any owner action. Rows commit in
+By default the CLI streams rows with `COPY` through a migration tunnel: a
+short-lived task VM of the API's app that holds the migration binding and
+signs in to the database for you, so the credential never reaches your
+machine. It needs the `postgres:manage` scope, runs at most an hour, waits for
+a release command or schema run of the same app to finish, and is recorded in
+the audit log. `data-api move` uses the same tunnel. Any file size works, and
+RLS does not apply, as for any owner action. Rows commit in
 batches of up to 5,000 rows (8 MiB).
 
 - **Dry run.** `--dry-run` loads the file inside a transaction that rolls

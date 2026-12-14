@@ -80,3 +80,6 @@ func (s *Server) WithSandboxReattachGrace(d time.Duration) *Server {
 // ActionOutput is a session action's output with its standard error as the
 // failure text, for its test.
 var ActionOutput = actionOutput
+
+// AddSandboxUsage is an adopted session's usage record: base, then more.
+func AddSandboxUsage(base, more fcvm.AgentRunUsage) fcvm.AgentRunUsage { return addUsage(base, more) }

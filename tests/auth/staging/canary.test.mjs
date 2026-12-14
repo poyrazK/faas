@@ -22,8 +22,8 @@ const sha = 'c'.repeat(64)
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 
 // world simulates the staging control plane, CLI and public edge.
-function world({ breakIsolation = false, plan = 'pro' } = {}) {
-  const apps = new Map(), deleted = [], created = []
+function world({ breakIsolation = false } = {}) {
+  const apps = new Map(), deleted = []
   const users = new Map(), notes = [], sessions = new Map()
   let adminCalls = 0, sessionSeq = 0, parkedSeen = false, woke = false, signing = '0A1B2C3D'
   const revoked = new Set()
@@ -74,9 +74,8 @@ function world({ breakIsolation = false, plan = 'pro' } = {}) {
   }
   const request = async (path, options = {}) => {
     const method = options.method ?? 'GET'
-    if (path === '/v1/account') return { id: 'canary-account', plan }
+    if (path === '/v1/account') return { id: 'canary-account' }
     if (path === '/v1/apps' && method === 'POST') {
-      created.push(options.body)
       const app = { id: `id-${options.body.slug}`, slug: options.body.slug, url: `https://${options.body.slug}.apps.example`, ram_mb: 128 }
       apps.set(app.slug, app)
       return app
@@ -150,13 +149,13 @@ function world({ breakIsolation = false, plan = 'pro' } = {}) {
     }
     return json(404, {})
   }
-  return { cli, request, publicFetch, deleted, apps, created }
+  return { cli, request, publicFetch, deleted, apps }
 }
 
-async function runner(t, simulated, config = raw) {
+async function runner(t, simulated) {
   const directory = await mkdtemp(join(tmpdir(), 'auth-canary-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  const canary = new AuthCanary(validateConfig(config, env), { evidence: join(directory, 'evidence.json'), cli: 'gregale', repoRoot, runCommand: simulated.cli, request: simulated.request })
+  const canary = new AuthCanary(validateConfig(raw, env), { evidence: join(directory, 'evidence.json'), cli: 'gregale', repoRoot, runCommand: simulated.cli, request: simulated.request })
   canary.publicFetch = simulated.publicFetch
   return canary
 }
@@ -185,24 +184,4 @@ test('a row-level security leak fails the canary and still cleans up', { timeout
   assert.deepEqual(canary.report.failure, { check: 'data_api_rls_isolation', code: 'cross_user_read_allowed' })
   assert.equal(canary.report.cleanup.result, 'passed')
   assert.ok(simulated.deleted.includes('db-1'))
-})
-
-test('the Free plan journey deploys Auth exempt and a second app beside it', { timeout: 60_000 }, async t => {
-  const simulated = world({ plan: 'free' })
-  const canary = await runner(t, simulated, { ...raw, free_plan_fit: true })
-  const report = await canary.run()
-  assert.equal(report.result, 'passed')
-  assert.deepEqual(report.checks, ['staging_account', 'database_ready', 'auth_native_build', 'auth_ready_with_es256_jwks', 'free_signup_issues_verifiable_tokens', 'free_second_app_beside_auth', 'free_plan_storage'])
-  assert.deepEqual(simulated.created.map(b => [b.slug, b.managed_kind]), [[`${canary.prefix}-auth`, 'auth'], [`${canary.prefix}-second`, undefined]])
-  assert.deepEqual(report.deployments.map(d => d.app), [`${canary.prefix}-auth`, `${canary.prefix}-second`])
-  assert.deepEqual(report.storage, { snapshot_bytes: 90e6, layer_bytes: 40e6 })
-  assert.equal(report.cleanup.result, 'passed')
-  assert.ok(simulated.deleted.includes('db-1') && simulated.deleted.includes(`${canary.prefix}-second`))
-})
-
-test('the Free plan journey refuses an account on another plan', { timeout: 60_000 }, async t => {
-  const canary = await runner(t, world(), { ...raw, free_plan_fit: true })
-  await assert.rejects(canary.run(), /staging_canary_failed/)
-  assert.deepEqual(canary.report.failure, { check: 'staging_account', code: 'free_plan_account_required' })
-  assert.throws(() => validateConfig({ ...raw, free_plan_fit: 'yes' }, env), /free_plan_fit_invalid/)
 })

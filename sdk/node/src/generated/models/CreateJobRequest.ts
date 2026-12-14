@@ -3,11 +3,13 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FailureRules } from './FailureRules.js';
+import type { JobPrefixInput } from './JobPrefixInput.js';
 import type { SchedulePolicy } from './SchedulePolicy.js';
 /**
  * Job creation payload — name + image + command + caps; schedule enables recurring runs.
  */
 export type CreateJobRequest = {
+  input_prefix?: JobPrefixInput;
   name: string;
   kind?: 'batch' | 'recurring';
   /**

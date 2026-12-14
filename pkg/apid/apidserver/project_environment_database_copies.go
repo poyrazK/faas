@@ -65,8 +65,11 @@ func (s *server) planProjectEnvironmentDatabaseCopies(ctx context.Context, acct 
 	if err := adoptLegacyProjectEnvironmentDatabaseCopies(copies, databases, bindings, project, target); err != nil {
 		return nil, err
 	}
-	point, err := projectEnvironmentDatabaseCopyPoint(copies, databases)
+	point, err := projectEnvironmentDatabaseCopyPoint(copies, databases, time.Now())
 	if err != nil {
+		return nil, err
+	}
+	if err := awaitProjectEnvironmentDatabaseCopyPoint(ctx, point); err != nil {
 		return nil, err
 	}
 	for id, copy := range copies {
@@ -110,7 +113,16 @@ func adoptLegacyProjectEnvironmentDatabaseCopies(copies map[string]projectEnviro
 	return nil
 }
 
-func projectEnvironmentDatabaseCopyPoint(copies map[string]projectEnvironmentDatabaseCopy, databases []managedpostgres.Database) (time.Time, error) {
+// environmentDatabaseCopyPointSettle is how old a copy's recovery point must
+// be before the provider is asked for it, so the point is never ahead of the
+// provider's clock.
+const environmentDatabaseCopyPointSettle = time.Second
+
+// The copy's recovery point is the moment the clone is prepared, and the copy
+// waits until that point has settled. It used to be "one second ago", which
+// left out writes committed in the second before the branch command (prod
+// journey 2026-12-10: a row written 0.5 s before branching was missing).
+func projectEnvironmentDatabaseCopyPoint(copies map[string]projectEnvironmentDatabaseCopy, databases []managedpostgres.Database, now time.Time) (time.Time, error) {
 	var point time.Time
 	for _, database := range databases {
 		for _, copy := range copies {
@@ -131,9 +143,27 @@ func projectEnvironmentDatabaseCopyPoint(copies map[string]projectEnvironmentDat
 	if point.IsZero() {
 		// PostgreSQL timestamps retain microseconds; use the same precision for
 		// reservation identity checks before and after persistence.
-		point = time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
+		point = now.UTC().Truncate(time.Microsecond)
 	}
 	return point, nil
+}
+
+// awaitProjectEnvironmentDatabaseCopyPoint returns once point is at least
+// environmentDatabaseCopyPointSettle old. A retry that adopts an older point
+// does not wait.
+func awaitProjectEnvironmentDatabaseCopyPoint(ctx context.Context, point time.Time) error {
+	wait := time.Until(point.Add(environmentDatabaseCopyPointSettle))
+	if wait <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (s *server) ensureProjectEnvironmentDatabaseClone(ctx context.Context, acct state.Account, copy projectEnvironmentDatabaseCopy, cleanup *[]func(context.Context) error) (managedpostgres.Database, error) {

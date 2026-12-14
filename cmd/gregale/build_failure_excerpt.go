@@ -70,7 +70,20 @@ func buildLogNoise(line string) bool {
 
 // printBuildFailureExcerpt adds the failing command's retained output.
 func printBuildFailureExcerpt(ctx context.Context, c *Client, w io.Writer, d api.DeploymentResponse) {
-	if jsonOutput || c == nil || !buildStageFailure(d) || d.ID == "" {
+	if jsonOutput || !buildStageFailure(d) || d.ID == "" {
+		return
+	}
+	if len(d.ErrorRelevantLogs) > 0 {
+		// builderd already picked the failed step's output; the log scan
+		// below starts at the first "ERROR:" line, which skips a cause
+		// printed before it, such as a missing secret mount.
+		_, _ = fmt.Fprintln(w, "  build output:")
+		for _, l := range d.ErrorRelevantLogs {
+			_, _ = fmt.Fprintf(w, "    %s\n", l.Message)
+		}
+		return
+	}
+	if c == nil {
 		return
 	}
 	readCtx, cancel := context.WithTimeout(ctx, buildLogExcerptTimeout)

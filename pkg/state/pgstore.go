@@ -77,6 +77,10 @@ type PgStore struct {
 	// executionAnswerGrace overrides api.ReleaseEventExecutionAnswerGrace
 	// (WithReleaseEventExecutionAnswerGrace); nil uses the limit.
 	executionAnswerGrace *time.Duration
+	// subjectKeys opens, creates and caches account_subject_keys
+	// (SubjectDigest). A pointer, because PgStore values are copied; nil (a
+	// zero PgStore) has no sealer and digests nothing.
+	subjectKeys *subjectKeyring
 }
 
 // NewPgStore wraps a pool. The pool is owned by the caller; PgStore does not
@@ -93,7 +97,7 @@ func NewPgStore(pool *pgxpool.Pool, options ...StoreOption) *PgStore {
 	}
 	return &PgStore{taskToolExecutionSlots: semaphore.NewWeighted(slots), pgCore: core, trafficAppsSuffix: configuredTrafficAppsSuffix(options),
 		trafficScopedBinding: configuredTrafficScopedBinding(options), realtimeEventSchemas: newRealtimeEventSchemaCache(),
-		finalUsage: newFinalUsageBeforeCache()}
+		finalUsage: newFinalUsageBeforeCache(), subjectKeys: &subjectKeyring{}}
 }
 
 // Ping tests database connectivity through the underlying connection pool.
@@ -569,7 +573,35 @@ func (s *PgStore) AuthenticateOIDCBearer(ctx context.Context, hash []byte) (Acco
 		// is racing a delete — treat the bearer as gone.
 		return Account{}, APIKey{}, err
 	}
-	return acct, oidcExchangedTokenFromRow(row).ToAPIKey(), nil
+	tok := oidcExchangedTokenFromRow(row)
+	if tok.AgentKeyID != "" {
+		return s.authenticateAgentRunToken(ctx, tok, row.AgentKeyHash)
+	}
+	return acct, tok.ToAPIKey(), nil
+}
+
+// authenticateAgentRunToken authenticates a keyless CI run token as its agent
+// key (ADR-20261211105719): the key's own revocation and expiry apply, and the
+// principal is the key, marked with the token it came through and narrowed to
+// the scopes the run asked for (amendment 1).
+func (s *PgStore) authenticateAgentRunToken(ctx context.Context, tok *OIDCExchangedToken, keyHash []byte) (Account, APIKey, error) {
+	if len(keyHash) == 0 {
+		return Account{}, APIKey{}, ErrNotFound
+	}
+	key, err := s.apiKeyByStoredHash(ctx, keyHash)
+	if err != nil {
+		return Account{}, APIKey{}, err
+	}
+	acct, err := s.accountByStoredKeyHash(ctx, key.Hash)
+	if err != nil {
+		return Account{}, APIKey{}, err
+	}
+	if err := s.refuseUnusableKey(ctx, key); err != nil {
+		return Account{}, refusedKey(key.ID, key.AccountID), err
+	}
+	key.AgentRunTokenID = tok.ID
+	key.Scopes = api.NarrowAgentRunScopes(key.Scopes, tok.AgentScopes)
+	return acct, key, nil
 }
 
 // AccountByOIDCSubject resolves an OIDC subject to the platform
@@ -745,18 +777,27 @@ func (s *PgStore) InsertOIDCExchangedToken(ctx context.Context, t *OIDCExchanged
 			return "", err
 		}
 	}
+	var agentRun []byte
+	if t.AgentRun != nil {
+		if agentRun, err = json.Marshal(t.AgentRun); err != nil {
+			return "", err
+		}
+	}
 	q := sqlc.New()
 	row, err := q.InsertOIDCExchangedToken(ctx, s.pool, sqlc.InsertOIDCExchangedTokenParams{
-		AccountID:  pgtypeFromUUID(accountUUID),
-		TokenHash:  storedCredential(credTagOIDCToken, t.TokenHash),
-		Scopes:     scopes,
-		ExpiresAt:  pgtypeFromTime(t.ExpiresAt),
-		IssuerUrl:  t.IssuerURL,
-		Subject:    t.Subject,
-		Audience:   t.Audience,
-		Jti:        pgtype.Text{String: t.JTI, Valid: t.JTI != ""},
-		GithubPush: githubPush,
-		AppID:      oidcBearerAppID(t.AppID),
+		AccountID:   pgtypeFromUUID(accountUUID),
+		TokenHash:   storedCredential(credTagOIDCToken, t.TokenHash),
+		Scopes:      scopes,
+		ExpiresAt:   pgtypeFromTime(t.ExpiresAt),
+		IssuerUrl:   t.IssuerURL,
+		Subject:     t.Subject,
+		Audience:    t.Audience,
+		Jti:         pgtype.Text{String: t.JTI, Valid: t.JTI != ""},
+		GithubPush:  githubPush,
+		AppID:       oidcBearerAppID(t.AppID),
+		AgentKeyID:  oidcBearerAppID(t.AgentKeyID),
+		AgentScopes: t.AgentScopes,
+		AgentRun:    agentRun,
 	})
 	if err != nil {
 		return "", err
@@ -836,8 +877,17 @@ func (s *pgCore) AuthenticateKey(ctx context.Context, hash []byte) (Account, API
 	}
 	// IAM-5 gate. Run before the success return so the
 	// middleware can translate the sentinel to the right 401.
+	if err := s.refuseUnusableKey(ctx, key); err != nil {
+		return Account{}, refusedKey(key.ID, key.AccountID), err
+	}
+	return acct, key, nil
+}
+
+// refuseUnusableKey is AuthenticateKey's IAM-5 gate: ErrAPIKeyRevoked for a
+// revoked key, ErrAPIKeyExpired for an expired one, which it marks revoked.
+func (s *pgCore) refuseUnusableKey(ctx context.Context, key APIKey) error {
 	if key.Status == string(APIKeyStatusRevoked) {
-		return Account{}, refusedKey(key.ID, key.AccountID), ErrAPIKeyRevoked
+		return ErrAPIKeyRevoked
 	}
 	if key.ExpiresAt != nil && !key.ExpiresAt.IsZero() && key.ExpiresAt.Before(time.Now()) {
 		// Lazy expiry: flip to revoked in a single UPDATE
@@ -852,9 +902,9 @@ func (s *pgCore) AuthenticateKey(ctx context.Context, hash []byte) (Account, API
 			    set status = 'revoked',
 			        revoked_at = coalesce(revoked_at, now())
 			  where id = $1 and status <> 'revoked'`, key.ID)
-		return Account{}, refusedKey(key.ID, key.AccountID), ErrAPIKeyExpired
+		return ErrAPIKeyExpired
 	}
-	return acct, key, nil
+	return nil
 }
 
 // scanAPIKey reads the eleven-column api_keys projection (id,
@@ -7337,6 +7387,7 @@ func (s *PgStore) DeleteGithubInstallBinding(ctx context.Context, appID string) 
 		     github_install_linked_at = null,
 		     github_production_trigger = null,
 		     github_ci_gate = null,
+		     github_native_preview_required = false,
 		     github_preview_enabled = null
 		 where id = $1`,
 		appID,
@@ -7666,6 +7717,7 @@ func (s *PgStore) RevokeGitHubInstallation(ctx context.Context, installationID i
 		       github_install_linked_at = null,
 		       github_production_trigger = null,
 		     github_ci_gate = null,
+		     github_native_preview_required = false,
 		       github_preview_enabled = null
 		 where github_install_id = $1`, installationID); err != nil {
 		return fmt.Errorf("state: clear GitHub bindings: %w", err)
@@ -7713,6 +7765,7 @@ func (s *PgStore) RemoveGitHubRepositories(ctx context.Context, installationID i
 		       github_install_linked_at = null,
 		       github_production_trigger = null,
 		     github_ci_gate = null,
+		     github_native_preview_required = false,
 		       github_preview_enabled = null
 		 where github_install_id = $1
 		   and github_repo_full_name = any($2::text[])`, installationID, repoFullNames); err != nil {
@@ -7842,6 +7895,21 @@ func (s *PgStore) SetGitHubAppProductionTrigger(ctx context.Context, appID, acco
 // without a project (ADR-20261101160300), in one statement. ErrNotFound when
 // the app is not bound to GitHub under accountID.
 func (s *PgStore) UpdateGitHubAppPolicy(ctx context.Context, appID, accountID string, patch GitHubAppPolicyPatch) error {
+	if patch.NativePreviewRequired == nil {
+		return updateGitHubAppPolicy(ctx, s.pool, appID, accountID, patch)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := updateGitHubAppPolicy(ctx, tx, appID, accountID, patch); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func updateGitHubAppPolicy(ctx context.Context, db sqlc.DBTX, appID, accountID string, patch GitHubAppPolicyPatch) error {
 	if appID == "" || accountID == "" {
 		return ErrNotFound
 	}
@@ -7859,21 +7927,81 @@ func (s *PgStore) UpdateGitHubAppPolicy(ctx context.Context, appID, accountID st
 	if patch.CIGate != nil {
 		ciGate = encodeGitHubCIGate(*patch.CIGate)
 	}
+	changedNative := false
+	if patch.NativePreviewRequired != nil {
+		var previous bool
+		err := db.QueryRow(ctx, `select github_native_preview_required from apps where id=$1 and account_id=$2
+			and github_install_id is not null for update`, appID, accountID).Scan(&previous)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		changedNative = previous != *patch.NativePreviewRequired
+	}
 	// NULL keeps each default: the webhook, and previews on.
-	tag, err := s.pool.Exec(ctx, `
+	tag, err := db.Exec(ctx, `
 		update apps
 		   set github_production_trigger = case when $3 then nullif($4, '') else github_production_trigger end,
 		       github_preview_enabled = case when $5 then nullif($6::boolean, true) else github_preview_enabled end,
-		       github_ci_gate = case when $7 then $8::jsonb else github_ci_gate end
+		       github_ci_gate = case when $7 then $8::jsonb else github_ci_gate end,
+		       github_native_preview_required = coalesce($9, github_native_preview_required)
 		 where id = $1
 		   and account_id = $2
 		   and github_install_id is not null`,
-		appID, accountID, patch.ProductionTrigger != nil, trigger, patch.PreviewEnabled != nil, previews, patch.CIGate != nil, ciGate)
+		appID, accountID, patch.ProductionTrigger != nil, trigger, patch.PreviewEnabled != nil, previews, patch.CIGate != nil, ciGate, patch.NativePreviewRequired)
 	if err != nil {
 		return fmt.Errorf("state: update GitHub app policy: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if changedNative {
+		return requeueNativePreviewChecks(ctx, db, appID, accountID)
+	}
+	return nil
+}
+
+func requeueNativePreviewChecks(ctx context.Context, db sqlc.DBTX, appID, accountID string) error {
+	// The outbox identifies the check by a current-head deployment. Even
+	// when this workload is pinned, githubd rebuilds at least one member.
+	_, err := db.Exec(ctx, `
+		insert into github_check_updates (deployment_id)
+		select distinct latest.id
+		  from apps parent
+		  join pr_preview_sets p on p.account_id=parent.account_id and p.installation_id=parent.github_install_id
+		    and lower(p.repo_full_name)=lower(parent.github_repo_full_name) and p.closed_at is null
+		  join apps member on member.account_id=p.account_id and member.preview_of_slug=parent.slug
+		    and member.id::text=any(p.member_app_ids)
+		  join lateral (
+		    select d.id from deployments d
+		    where d.app_id::text=any(p.member_app_ids) and d.kind='preview' and d.commit_sha=p.commit_sha
+		      and d.deleted_at is null
+		      and (p.member_pins_head is distinct from p.commit_sha
+		        or coalesce(p.member_pins ->> d.app_id::text, p.commit_sha)=p.commit_sha)
+		    order by d.created_at desc, d.id desc limit 1
+		  ) latest on true
+		 where parent.id=$1 and parent.account_id=$2
+		union
+		select branch_head.id
+		  from apps parent
+		  join project_environment_branches b on b.project_id=parent.project_id and b.account_id=parent.account_id
+		    and b.pull_request_number is not null and b.expires_at>now()
+		  join project_environments e on e.id=b.environment_id
+		  join lateral (
+		    select d.id from deployments d join apps app on app.id=d.app_id
+		     where app.project_id=b.project_id and app.account_id=b.account_id and app.preview_of_slug is null
+		       and d.pr_number=b.pull_request_number and d.kind='preview' and d.scope=e.slug
+		       and d.deleted_at is null and d.commit_sha is not null
+		     order by d.created_at desc, d.id desc limit 1
+		  ) branch_head on true
+		 where parent.id=$1 and parent.account_id=$2
+		on conflict (deployment_id) do update
+		    set generation=github_check_updates.generation+1, status='pending', attempts=0,
+		        next_attempt_at=now(), last_error='', processed_at=null, updated_at=now()`, appID, accountID)
+	if err != nil {
+		return fmt.Errorf("state: requeue GitHub checks after native preview policy change: %w", err)
 	}
 	return nil
 }
@@ -7899,12 +8027,12 @@ func (s *PgStore) GetGithubInstallBindingForApp(ctx context.Context, appID, acco
 		`select id, github_install_id, github_repo_full_name, github_owner_id,
 		        github_repo_id, github_production_branch,
 		        github_install_binding_id, github_install_account_id, github_install_linked_at,
-		        coalesce(github_production_trigger, ''), coalesce(github_preview_enabled, true) = false, github_ci_gate
+		        coalesce(github_production_trigger, ''), coalesce(github_preview_enabled, true) = false, github_ci_gate, github_native_preview_required
 		 from apps
 		 where id = $1
 		   and account_id = $2
 		   and github_install_id is not null`, appID, accountID,
-	).Scan(&b.AppID, &installID, &b.RepoFullName, &ownerID, &repoID, &branch, &bindingID, &b.AccountID, &linkedAt, &b.ProductionTrigger, &b.PreviewsOff, &ciGate)
+	).Scan(&b.AppID, &installID, &b.RepoFullName, &ownerID, &repoID, &branch, &bindingID, &b.AccountID, &linkedAt, &b.ProductionTrigger, &b.PreviewsOff, &ciGate, &b.NativePreviewRequired)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return GitHubBinding{}, ErrNotFound
@@ -20973,7 +21101,8 @@ func scanComputeNode(row pgx.Row) (ComputeNode, error) {
 		&n.ReleaseID, &n.ManifestHash, &n.HostCertificate, &n.CertFingerprint,
 		&n.Role, &n.Generation, &n.Lifecycle, &n.LifecycleGeneration,
 		&n.Readiness, &n.ReadinessReason,
-		&n.CPUTemplate, &n.CPUModel, &n.WakeBreakerOpenUntil, &n.WakeBreakerReason, &n.CPUPressureUntil); err != nil {
+		&n.CPUTemplate, &n.CPUModel, &n.WakeBreakerOpenUntil, &n.WakeBreakerReason, &n.CPUPressureUntil,
+		&n.ForwardTargetURL); err != nil {
 		return ComputeNode{}, mapErr(err)
 	}
 	return n, nil
@@ -20987,7 +21116,7 @@ func (s *pgCore) ActiveComputeNodes(ctx context.Context) ([]ComputeNode, error) 
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 where active = true
 		 order by name
@@ -21020,7 +21149,7 @@ func (s *PgStore) ListAllComputeNodes(ctx context.Context) ([]ComputeNode, error
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 order by name
 	`)
@@ -21047,7 +21176,7 @@ func (s *pgCore) ComputeNodeByID(ctx context.Context, id string) (ComputeNode, e
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 where id = $1
 	`, id)
@@ -21066,7 +21195,7 @@ func (s *PgStore) ComputeNodeByName(ctx context.Context, name string) (ComputeNo
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 		 where name = $1
 	`, name)
@@ -21793,7 +21922,7 @@ func (s *PgStore) CreateComputeNode(ctx context.Context, node ComputeNode) (Comp
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.OverlayIP, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, node.VCPUBudget, string(lifecycle),
 		node.Region, node.Zone, node.GatewayTargetURL,
@@ -21878,7 +22007,7 @@ func (s *PgStore) UpsertComputeNode(ctx context.Context, node ComputeNode) (Comp
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.OverlayIP, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, node.VCPUBudget,
 		node.Region, node.Zone, node.GatewayTargetURL,
@@ -21958,7 +22087,7 @@ func (s *PgStore) UpsertComputeNodeFromOperator(ctx context.Context, node Comput
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, vcpuBudget, lifecycle,
 		node.Region, node.Zone, node.ScheddTargetURL, node.GatewayTargetURL,
@@ -22051,13 +22180,16 @@ func (s *PgStore) UpsertComputeNodeFromVmmd(ctx context.Context, node ComputeNod
 		    (name, target_url, overlay_ip, vpcpus, mem_mb, max_concurrency, admission_ceiling_mb, vcpu_budget, lifecycle,
 		     region, zone, schedd_target_url, gateway_target_url,
 		     public_ip, public_ip_set_at,
-		     release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation)
+		     release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
+		     forward_target_url)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, 'active'::compute_node_lifecycle,
 		        $9, $10, $11,
 		        $12, $13,
-		        $14, $15, $16, $17, $18, $19, $20)
+		        $14, $15, $16, $17, $18, $19, $20,
+		        $21)
 		on conflict (name) do update
 		  set vpcpus              = excluded.vpcpus,
+		      forward_target_url  = excluded.forward_target_url,
 		      mem_mb              = excluded.mem_mb,
 		      max_concurrency     = excluded.max_concurrency,
 		      admission_ceiling_mb = excluded.admission_ceiling_mb,
@@ -22082,13 +22214,13 @@ func (s *PgStore) UpsertComputeNodeFromVmmd(ctx context.Context, node ComputeNod
 		          public_ip, public_ip_set_at,
 		          release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		          lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		          wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 	`, node.Name, node.TargetURL, node.OverlayIP, node.VPCPUs, node.MemMB, node.MaxConcurrency,
 		node.AdmissionCeilingMB, node.VCPUBudget,
 		node.Region, node.Zone, node.ScheddTargetURL, node.GatewayTargetURL,
 		node.PublicIp, node.PublicIpSetAt,
 		node.ReleaseID, node.ManifestHash, node.HostCertificate, node.CertFingerprint,
-		node.Role, node.Generation)
+		node.Role, node.Generation, node.ForwardTargetURL)
 	n, err := scanComputeNode(row)
 	if err != nil {
 		return ComputeNode{}, fmt.Errorf("state: upsert compute_node (vmmd) %q: %w", node.Name, err)
@@ -22344,7 +22476,7 @@ func (s *PgStore) ListComputeNodes(ctx context.Context, includeInactive bool) ([
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 	`
 	if !includeInactive {
@@ -22381,7 +22513,7 @@ func (s *PgStore) ListComputeNodesPage(ctx context.Context, includeInactive bool
 		       public_ip, public_ip_set_at,
 		       release_id, manifest_hash, host_certificate, cert_fingerprint, role, generation,
 		       lifecycle, lifecycle_generation, readiness, readiness_reason, cpu_template, cpu_model,
-		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until
+		       wake_breaker_open_until, wake_breaker_reason, cpu_pressure_until, forward_target_url
 		  from compute_nodes
 	`
 	if !includeInactive {
@@ -23930,7 +24062,7 @@ func (s *PgStore) UsageByMonth(ctx context.Context, accountID string, month time
 		    and minute_rows > 0
 		    and $2 >= (select tracked_from from tracking)
 		 union all
-		 select account_id, coalesce(app_id, job_id) as app_id,
+		 select account_id, coalesce(app_id, job_id, account_id) as app_id,
 		        $2::timestamptz as month,
 		        sum(mb_seconds)::bigint     as mb_seconds,
 		        sum(cpu_usec)::bigint       as cpu_usec,
@@ -23944,7 +24076,7 @@ func (s *PgStore) UsageByMonth(ctx context.Context, accountID string, month time
 		    and minute >= $2
 		    and minute <  $3
 		    and $2 < coalesce((select tracked_from from tracking), 'infinity'::timestamptz)
-		  group by account_id, coalesce(app_id, job_id)
+		  group by account_id, coalesce(app_id, job_id, account_id)
 		  order by app_id`,
 		accountID, monthStart, monthEnd)
 	if err != nil {
@@ -24849,7 +24981,7 @@ func (s *PgStore) CurrentMonthOverageCents(ctx context.Context, accountID string
 // per-hour egress dashboards feed off this without a re-roll.
 func (s *PgStore) UsageByHour(ctx context.Context, accountID string, start, end time.Time) ([]Usage, error) {
 	rows, err := s.pool.Query(ctx,
-		`select account_id, coalesce(app_id, job_id) as app_id,
+		`select account_id, coalesce(app_id, job_id, account_id) as app_id,
 		        date_trunc('hour', minute AT TIME ZONE 'UTC') as hour,
 		        sum(mb_seconds)::bigint      as mb_seconds,
 		        sum(cpu_usec)::bigint        as cpu_usec,
@@ -24860,8 +24992,8 @@ func (s *PgStore) UsageByHour(ctx context.Context, accountID string, start, end 
 		        sum(cold_boot_count)::bigint as cold_boot_count
 		 from usage_minutes
 		 where account_id = $1 and minute >= $2 and minute < $3
-		 group by account_id, coalesce(app_id, job_id), hour
-		 order by coalesce(app_id, job_id)`,
+		 group by account_id, coalesce(app_id, job_id, account_id), hour
+		 order by coalesce(app_id, job_id, account_id)`,
 		accountID, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
@@ -30401,20 +30533,20 @@ func (s *PgStore) UsageByAccount(ctx context.Context, accountID string, since ti
 	var err error
 	if since.IsZero() {
 		rows, err = s.pool.Query(ctx,
-			`select account_id, coalesce(app_id, job_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
+			`select account_id, coalesce(app_id, job_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
 			        sum(mb_seconds)::bigint, sum(requests)::bigint
 			 from usage_minutes
 			 where account_id = $1
-			 group by account_id, coalesce(app_id, job_id), month
-			 order by coalesce(app_id, job_id), month`, accountID)
+			 group by account_id, coalesce(app_id, job_id, account_id), month
+			 order by coalesce(app_id, job_id, account_id), month`, accountID)
 	} else {
 		rows, err = s.pool.Query(ctx,
-			`select account_id, coalesce(app_id, job_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
+			`select account_id, coalesce(app_id, job_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
 			        sum(mb_seconds)::bigint, sum(requests)::bigint
 			 from usage_minutes
 			 where account_id = $1 and minute >= $2
-			 group by account_id, coalesce(app_id, job_id), month
-			 order by coalesce(app_id, job_id), month`, accountID, since.UTC())
+			 group by account_id, coalesce(app_id, job_id, account_id), month
+			 order by coalesce(app_id, job_id, account_id), month`, accountID, since.UTC())
 	}
 	if err != nil {
 		return nil, err
@@ -32623,18 +32755,20 @@ func oidcExchangedTokenFromRow(row sqlc.GetOIDCExchangedTokenByHashRow) *OIDCExc
 	var githubPush GitHubPushRunIdentity
 	_ = json.Unmarshal(row.GithubPush, &githubPush)
 	return &OIDCExchangedToken{
-		GitHubPush: githubPush,
-		ID:         uuidFromPgtype(row.ID).String(),
-		AccountID:  uuidFromPgtype(row.AccountID).String(),
-		TokenHash:  row.TokenHash,
-		Scopes:     row.Scopes,
-		ExpiresAt:  timeFromPgtype(row.ExpiresAt),
-		IssuerURL:  row.IssuerUrl,
-		Subject:    row.Subject,
-		Audience:   row.Audience,
-		JTI:        row.Jti,
-		CreatedAt:  timeFromPgtype(row.CreatedAt),
-		AppID:      row.AppID,
+		GitHubPush:  githubPush,
+		ID:          uuidFromPgtype(row.ID).String(),
+		AccountID:   uuidFromPgtype(row.AccountID).String(),
+		TokenHash:   row.TokenHash,
+		Scopes:      row.Scopes,
+		ExpiresAt:   timeFromPgtype(row.ExpiresAt),
+		IssuerURL:   row.IssuerUrl,
+		Subject:     row.Subject,
+		Audience:    row.Audience,
+		JTI:         row.Jti,
+		CreatedAt:   timeFromPgtype(row.CreatedAt),
+		AppID:       row.AppID,
+		AgentKeyID:  row.AgentKeyID,
+		AgentScopes: row.AgentScopes,
 	}
 }
 

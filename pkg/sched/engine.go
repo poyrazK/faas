@@ -590,6 +590,10 @@ type Engine struct {
 	jobExitWaiter JobExitWaiter
 	// jobContext is the schedd lifecycle context used by exit supervisors.
 	jobContext context.Context
+	// jobExitWatches holds one key per claimed task attempt this process
+	// supervises (jobExitWatchKey), so dispatch and the restart re-arm in
+	// RearmJobExitWatches never wait on the same attempt twice.
+	jobExitWatches sync.Map
 
 	// rebalanceCooldownSeconds is the Tier A4 (ADR-064) cooldown
 	// between two successful reassignments of the same app. Default

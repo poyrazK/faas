@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from faas_sdk.preview import (
+from gregale.preview import (
     EventAcknowledgmentIntentResumeRetryBudgetOptions,
     EventAcknowledgmentIntentRetryBudget,
     EventAcknowledgmentIntentRetryPolicy,

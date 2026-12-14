@@ -19,6 +19,8 @@ const (
 	BudgetEventSource   = "gregale.budgets"
 	PostgresEventSource = "gregale.postgres"
 	DomainEventSource   = "gregale.domains"
+	SandboxEventSource  = "gregale.sandboxes"
+	EmailEventSource    = "gregale.email"
 
 	ProductEventCustomerCreated              = "product.customer.created"
 	ProductEventCustomerPlanChanged          = "product.customer.plan_changed"
@@ -45,6 +47,23 @@ const (
 	DomainEventVerified          = "domain.verified"
 	DomainEventCertificateIssued = "domain.certificate_issued"
 	DomainEventCertificateFailed = "domain.certificate_failed"
+
+	// Sandbox events (ADR-20261210083328). Account webhooks may name them too.
+	SandboxEventReady             = "sandbox.ready"
+	SandboxEventPaused            = "sandbox.paused"
+	SandboxEventResumed           = "sandbox.resumed"
+	SandboxEventEnded             = "sandbox.ended"
+	SandboxEventJobFinished       = "sandbox.job.finished"
+	SandboxEventActionFinished    = "sandbox.action.finished"
+	SandboxEventRecordingFinished = "sandbox.recording.finished"
+	// Customer email recipient events (ADR-20261209094951 §8), published by
+	// a trigger on internal_mail_events for customer namespaces only.
+	EmailEventDelivered  = "email.delivered"
+	EmailEventBounced    = "email.bounced"
+	EmailEventComplained = "email.complained"
+	EmailEventDeferred   = "email.deferred"
+	EmailEventExpired    = "email.expired"
+	EmailEventSuppressed = "email.suppressed"
 )
 
 // PlatformEventDropsUnreceived reports whether an event of source is kept
@@ -54,7 +73,7 @@ func PlatformEventDropsUnreceived(source string) bool {
 	switch source {
 	case ObjectEventSource, DeploymentEventSource, ProductEventSource, IssueEventSource,
 		JobEventSource, BuildEventSource, AppEventSource, AlertEventSource, BudgetEventSource,
-		PostgresEventSource, DomainEventSource:
+		PostgresEventSource, DomainEventSource, SandboxEventSource, EmailEventSource:
 		return true
 	}
 	return false

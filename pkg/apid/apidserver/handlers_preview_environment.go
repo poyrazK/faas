@@ -191,7 +191,11 @@ func (s *server) previewEnvironmentReadiness(w http.ResponseWriter, ctx context.
 func (s *server) previewWorkloadReadiness(ctx context.Context, environment state.PRPreviewEnvironment) (previewset.Result, []api.PreviewWorkloadVerification, error) {
 	set := environment.Set
 	result := previewset.EvaluateSet(set.PRNumber, set.RootAppID, environment.Members, set.SetupError)
-	checks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, s.store, set, environment.Members, dashboardAPIHost(s.platformHost()))
+	required, err := state.GitHubNativePreviewRequirements(ctx, s.store, set, environment.Members)
+	if err != nil {
+		return result, nil, err
+	}
+	checks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, s.store, set, environment.Members, dashboardAPIHost(s.platformHost()), required)
 	if err != nil {
 		return result, nil, err
 	}

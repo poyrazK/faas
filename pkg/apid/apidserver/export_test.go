@@ -303,6 +303,7 @@ const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
 const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
+const ForwarddMetricsDiscoveryPath = forwarddMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -711,6 +712,12 @@ var NewCloneCoordinatorFixture = newCloneCoordinatorFixture
 // fence; postgres binds a point-in-time-restorable managed database.
 func NewCloneSourceFixture(t *testing.T, postgres bool) cloneCoordinatorFixture {
 	return newCloneSourceFixture(t, cloneSourceData{postgres: postgres}, false)
+}
+
+// NewKeylessCloneSourceFixture builds a clone source whose first workload
+// holds a keyless binding to a bucket (ADR-20261208152756 amendment 1).
+func NewKeylessCloneSourceFixture(t *testing.T) cloneCoordinatorFixture {
+	return newCloneSourceFixture(t, cloneSourceData{objects: true, keylessBinding: true}, true)
 }
 
 var NewForceHarness = newForceHarness
@@ -1348,6 +1355,21 @@ func (r *server) ConfigureDurableEntities(p0 context.Context, p1 func(string) st
 func (r *server) ConfigureOperations(p0 Config, p1 func(string) string) error {
 	return r.configureOperations(p0, p1)
 }
+
+const RuntimeConfigOperationsGeneralAdmission = runtimeConfigOperationsGeneralAdmission
+const RuntimeConfigOperationsGeneralAdmissionKinds = runtimeConfigOperationsGeneralAdmissionKinds
+
+// SetRuntimeValueForTest stores a hot setting's JSON value and applies it, as
+// the runtime-config watcher would.
+func (r *server) SetRuntimeValueForTest(t *testing.T, key string, value json.RawMessage) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: value, ApplyMode: state.RuntimeConfigApplyHot, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
+}
 func (r *server) ConfigureQueueWorkload(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.configureQueueWorkload(p0, p1, p2)
 }
@@ -1733,6 +1755,9 @@ func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.
 }
 func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.agentproxydNodeMetricsDiscovery(p0, p1)
+}
+func (r *server) ForwarddMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.forwarddMetricsDiscovery(p0, p1)
 }
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)
@@ -3053,3 +3078,6 @@ func (m *recordingMailer) SetSendErr(err error) {
 	defer m.mu.Unlock()
 	m.sendErr = err
 }
+
+// SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
+var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}

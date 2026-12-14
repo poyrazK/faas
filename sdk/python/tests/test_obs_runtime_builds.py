@@ -1,11 +1,11 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeBuilds
 
 
 @pytest.mark.parametrize("state", ["empty", "waiting", "collection_failed", "stopping"])
 def test_handoff_evidence_roundtrip_preserves_false_zero_and_large_counts(state):
-    from faas_sdk.preview.models import ObsRuntimeHandoffHealth
+    from gregale.preview.models import ObsRuntimeHandoffHealth
 
     observed = "2026-11-15T12:00:00+00:00"
     counts = dict.fromkeys(("expected", "observed", "complete", "missing", "stale", "conflicting", "unavailable", "unexpected",
@@ -41,7 +41,7 @@ def test_handoff_evidence_roundtrip_preserves_false_zero_and_large_counts(state)
 
 
 def test_builder_progress_keeps_false_zero_and_partial_evidence():
-    from faas_sdk.preview.models import ObsRuntimeBuilderHealth
+    from gregale.preview.models import ObsRuntimeBuilderHealth
 
     observed = "2026-11-15T12:00:00+00:00"
     counts = dict.fromkeys(("expected", "observed", "complete", "missing", "stale", "conflicting", "unavailable",
@@ -140,7 +140,7 @@ def test_v2_build_profiles_preserve_extended_job_coverage(role, jobs):
 
 
 def test_sampled_process_continuity_roundtrip():
-    from faas_sdk.preview.models import ObsRuntimeProcess, ObsRuntimeProcessItem
+    from gregale.preview.models import ObsRuntimeProcess, ObsRuntimeProcessItem
     names = ("fresh", "missing", "stale", "conflicting", "unavailable", "compared", "changed", "unchanged",
              "same_revision_changes", "different_revision_changes", "unknown_revision_changes", "new_targets",
              "removed_targets", "repeated_samples", "comparison_unavailable")
@@ -158,7 +158,7 @@ def test_sampled_process_continuity_roundtrip():
 
 
 def test_loop_health_keeps_false_and_partial_stall_reports():
-    from faas_sdk.preview.models import ObsRuntimeLoopHealth
+    from gregale.preview.models import ObsRuntimeLoopHealth
     counts = {"expected": 6, "observed": 6, "no_reported_stall": 5, "stalled": 0,
               "missing": 1, "stale": 0, "conflicting": 0, "unavailable": 0,
               "reported_stalls": 1, "unexpected": 0}

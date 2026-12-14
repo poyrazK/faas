@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
 	"github.com/onebox-faas/faas/pkg/apid/orgpurge"
 
@@ -807,8 +808,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	deps.store = func() state.Store {
-		return state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
+		store := state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
 			state.WithTrafficScopedBindingGuard(scopedBinding), state.WithBackgroundPool(backgroundPool))
+		// Customer-user digest keys are account values only apid opens
+		// (ADR-20261209093623); the sealer reads the seal domains lazily.
+		store.SetSubjectKeySealer(subjectKeySealer{})
+		return store
 	}
 	// The first start of a release that knows the object storage timeline
 	// fence accepts the database's current timeline, so every later backup
@@ -851,6 +856,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// pool; the loops below start staggered so they do not tick together.
 		ctx = state.WithBackgroundWork(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
@@ -931,6 +937,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxScenarios(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxSuites(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresBindingReconciler(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresDatabaseTaskLoginSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresMigrationRehearsals(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPreviewDatabaseSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCleanupReconciler(ctx) })
@@ -1750,6 +1757,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureMailOutbox(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: producer mail outbox: %w", err)
 	}
+	customerEmailClient, err := customeremail.NewFromEnv(deps.getenv)
+	if err != nil {
+		return fmt.Errorf("apid: customer email: %w", err)
+	}
+	srv.customerEmailClient = customerEmailClient
 
 	if err := srv.configureCustomerSupport(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: customer support: %w", err)
@@ -1940,6 +1952,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	srv.configureAgents(deps.pool)
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
+	}
+	if b := srv.sandboxStorageBilling; b != nil {
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
 	}
 	srv.configureDataAPIUsage(deps.pool)
 	srv.configureDataAPIMCP(deps.pool)
@@ -2610,6 +2625,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)
 	go srv.runSupportAccessSummaries(ctx)
+	go srv.runCustomerEmailNotices(ctx)
 	go srv.runApplicationStandardWorker(ctx)
 	go srv.runMigrationVerificationWorker(ctx)
 	go srv.runMigrationCutoverWorker(ctx)

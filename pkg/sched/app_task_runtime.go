@@ -312,22 +312,22 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	}, nil
 }
 
-// schemaTaskSealedEnv keeps only the migration credential a schema run names
-// (ADR-20261201151132 §3): the task VM receives that one secret and no other
-// app or project secret.
+// schemaTaskSealedEnv keeps only the migration credential a schema run or
+// migration tunnel names (ADR-20261201151132 §3, amendment 1): the task VM
+// receives that one secret and no other app or project secret.
 func schemaTaskSealedEnv(task state.AppTask, entries []fcvm.SealedEnvEntry) ([]fcvm.SealedEnvEntry, error) {
-	args, ok := api.ParseAppTaskSQLCommand(task.Command)
+	envKey, ok := api.AppTaskSchemaCommandEnvKey(task.Command)
 	if !ok || task.CommandShell {
-		return nil, errors.New("sched: schema task command is not the SQL built-in")
+		return nil, errors.New("sched: schema task command is not the SQL or tunnel built-in")
 	}
 	var kept []fcvm.SealedEnvEntry
 	for _, entry := range entries {
-		if entry.Key == args.EnvKey {
+		if entry.Key == envKey {
 			kept = append(kept, entry)
 		}
 	}
 	if len(kept) == 0 {
-		return nil, fmt.Errorf("sched: schema task credential %s is not delivered to this deployment scope", args.EnvKey)
+		return nil, fmt.Errorf("sched: schema task credential %s is not delivered to this deployment scope", envKey)
 	}
 	return kept, nil
 }

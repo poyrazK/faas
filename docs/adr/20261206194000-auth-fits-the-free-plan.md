@@ -1,6 +1,6 @@
 # ADR-20261206194000 · Gregale Auth fits the Free plan
 
-- **Status:** accepted (owner 2026-12-06: "make it fit Free"; one exempt Auth app; builder injects the runner base)
+- **Status:** accepted (owner 2026-12-06: "make it fit Free"; one exempt Auth app; builder injects the runner base); amendment 3 (owner 2026-12-10): Auth needs Hobby, because Free has no managed PostgreSQL
 - **Date:** 2026-12-06
 - **Scope:** `pkg/state` app quota counts, apid app creation and deploy admission, `pkg/api` (`CreateAppRequest`, limits), `cmd/gregale` (`auth create`, `auth init`), builderd Dockerfile builds, `cmd/gregale/templates/auth`
 - **Related:** ADR-1190 (Gregale Auth), ADR-1500 (shared runtime bases for source-built container apps), ADR-147 (full-rootfs images), ADR-20261205152258 (shared upstream bases), spec §4.2 (deploy-time quotas), §4.6 (two-drive rootfs)
@@ -65,3 +65,10 @@ An Auth app keeps the plan's RAM. On Free it runs at 256 MB, verified as above.
 - The runner bases ship no npm. The template therefore installs dependencies and verifies GoTrue's migrations in a `deps` stage on the pinned `node:24-trixie-slim` image runner-node24 is built from. The final stage copies GoTrue, the verified migrations, `node_modules` and the code onto the runner base.
 - `ARG GREGALE_RUNNER_NODE24` defaults to that same pinned image. A builder from before slice 2, or a local `docker build`, still builds a working, self-contained image: larger, and placed with the existing full-rootfs fallback.
 - Slice 3's canary is the Auth canary's `free_plan_fit` mode (`tests/auth/staging`). The Auth app goes live on a Free account, which proves its layer is within 256 MB, because imaged refuses a larger one. A second, ordinary app then deploys beside it.
+
+## Amendment 3 (2026-12-10): Auth needs Hobby
+
+- **Decision (owner, 2026-12-10):** Gregale Auth runs on Hobby and above. The Free plan includes no managed PostgreSQL database (`docs/plans.md`), and an Auth app needs its own database with an `access=auth` binding. A Free account therefore can't run Auth, whatever §1–§2 do. The Context measured app count, layer size and RAM, and missed this. Giving Free an Auth-only database, or a platform-shared Auth database, was considered and not chosen.
+- §1 and §2 stay as built, because both help paid plans. The first Auth app doesn't take one of Hobby's 5 deployed-app slots. A Dockerfile, the Auth template included, can build on a runner base, so its layer holds only what it adds. Amendment 2's node24 template keeps the Auth layer well inside every plan's app layer limit.
+- The Free-plan items are dropped: the "1 app + 1 Auth app" financial-model change, and the Free fixture canary. Running Auth costs no plan more than before; on paid plans the exempt app was already bounded by the binding rule in §1.
+- The canary's `free_plan_fit` mode is removed. `TestAuthTemplateFitsFreeLayerMetal` keeps asserting the 256 MB bound, the tightest app layer limit, as a guard that the template stays on the runner base.

@@ -38,6 +38,9 @@ func TestDockerfileBuildContextsValidate(t *testing.T) {
 		{name: "unsorted", contexts: []api.DockerfileBuildContext{ok[2], ok[0]}, wantErr: "sorted"},
 		{name: "duplicate", contexts: []api.DockerfileBuildContext{ok[0], ok[0]}, wantErr: "sorted"},
 		{name: "too many", contexts: manyContexts(api.DockerfileBuildContextsMax + 1), wantErr: "the limit is"},
+		{name: "service", contexts: []api.DockerfileBuildContext{{Name: "base", Service: "base_image"}}},
+		{name: "service and image", contexts: []api.DockerfileBuildContext{{Name: "base", Service: "base", Image: "alpine"}}, wantErr: "exactly one source"},
+		{name: "bad service", contexts: []api.DockerfileBuildContext{{Name: "base", Service: "a/b"}}, wantErr: "not a service name"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -71,7 +74,7 @@ func TestDockerfileBuildContextsArgs(t *testing.T) {
 		{Name: "docs", URL: "https://github.com/acme/docs.git#main"},
 		{Name: "shared", Local: "libs/shared"},
 	}}
-	got := options.ContextBuildKitArgs(func(i int, c api.DockerfileBuildContext) string { return "/ctx/" + c.Local })
+	got := options.ContextBuildKitArgs(func(i int, c api.DockerfileBuildContext) string { return "/ctx/" + c.Local }, nil)
 	want := []string{
 		"--opt", "context:base=docker-image://alpine:3.20",
 		"--opt", "context:docs=https://github.com/acme/docs.git#main",
@@ -92,5 +95,49 @@ func TestDockerfileBuildContextsArgs(t *testing.T) {
 	}
 	if clone := options.Clone(); !slices.Equal(clone.Contexts, options.Contexts) || options.IsZero() {
 		t.Fatalf("Clone() or IsZero() dropped the contexts")
+	}
+}
+
+// A service:<name> context (ADR-20261209221722) reads the OCI layout builderd
+// staged for it; ExportImage stays with builderd.
+func TestDockerfileBuildServiceContexts(t *testing.T) {
+	t.Parallel()
+	options := &api.DockerfileBuildOptions{Contexts: []api.DockerfileBuildContext{
+		{Name: "base", Service: "base"},
+		{Name: "tools", Image: "alpine:3.20"},
+	}}
+	got := options.ContextBuildKitArgs(nil, func(i int, c api.DockerfileBuildContext) (string, string) {
+		return "/layouts/" + c.Service, "sha256:abc"
+	})
+	want := []string{
+		"--oci-layout", "gregale-context-0=/layouts/base", "--opt", "context:base=oci-layout://gregale-context-0@sha256:abc",
+		"--opt", "context:tools=docker-image://alpine:3.20",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ContextBuildKitArgs() = %q, want %q", got, want)
+	}
+	if names := options.ServiceContexts(); !slices.Equal(names, []string{"base"}) {
+		t.Fatalf("ServiceContexts() = %q", names)
+	}
+	if repos := options.RegistryRepositories(); !slices.Equal(repos, []string{"docker.io/library/alpine"}) {
+		t.Fatalf("RegistryRepositories() = %q", repos)
+	}
+	if got := api.DockerfileBuildServiceContextArchive(3); got != "/build/service-contexts/3.tar" {
+		t.Fatalf("DockerfileBuildServiceContextArchive(3) = %q", got)
+	}
+
+	exported := &api.DockerfileBuildOptions{ExportImage: true}
+	if exported.IsZero() || exported.SHA256() == "" {
+		t.Fatal("ExportImage alone must count as a build option")
+	}
+	if guest := exported.ForGuest(); guest != nil {
+		t.Fatalf("ForGuest() = %+v, want nil", guest)
+	}
+	exported.Target = "prod"
+	if guest := exported.ForGuest(); guest == nil || guest.ExportImage || guest.Target != "prod" || !exported.ExportImage {
+		t.Fatalf("ForGuest() = %+v, original %+v", guest, exported)
+	}
+	if guest := options.ForGuest(); guest != options {
+		t.Fatal("ForGuest() copied options without ExportImage")
 	}
 }

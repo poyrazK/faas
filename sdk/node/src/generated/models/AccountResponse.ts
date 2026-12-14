@@ -12,6 +12,10 @@ import type { KeyOrg } from './KeyOrg.js';
 export type AccountResponse = {
   id: string;
   email: string;
+  /**
+   * Account creation time in UTC. Omitted when unavailable.
+   */
+  created_at?: string;
   email_verified: boolean;
   /**
    * Optional display name; absent when unset.

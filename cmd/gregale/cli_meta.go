@@ -2614,7 +2614,7 @@ var cliCommands = []cliCommand{
 				{Name: "branch", Short: "production branch (defaults to the repository's default branch)", Value: "BRANCH"},
 				{Name: "deploy-branches", Short: "branch=scope mappings", Value: "MAPPINGS"},
 			}},
-			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
+			{Name: "setup", Short: "Bind GitHub, configure previews, and write an Actions workflow", Examples: []string{"gregale github setup my-api --repo acme/my-api --dry-run", "gregale github setup my-api --repo acme/my-api --verify-preview /healthz", "gregale github setup my-api --repo acme/my-api --native-preview-verification", "gregale github setup my-api --repo acme/my-api --wait-for CI"}, Positionals: []string{"<slug>"}, Flags: []cliFlag{
 				{Name: "repo", Short: "GitHub repository OWNER/NAME (required for a dry run)", Value: "OWNER/NAME"},
 				{Name: "production-branch", Short: "production branch (default: current binding or the repository's default branch)", Value: "BRANCH"},
 				{Name: "installation-id", Short: "GitHub App installation id (the app's, or the account's only one, when omitted)", Value: "ID"},
@@ -2627,6 +2627,7 @@ var cliCommands = []cliCommand{
 				{Name: "no-preview", Short: "disable pull-request previews"},
 				{Name: "browser-checks", Short: "run a repository-relative Playwright spec on every private PR deployment", Value: "SPEC"},
 				{Name: "require-preview-browser-check", Value: "SPEC", Short: "prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value"},
+				{Name: "native-preview-verification", Short: "enable native PR verification from an existing gregale.verify.yaml contract"},
 				{Name: "verify-preview", Short: "enable app-mode PR previews and verify this app-relative GET path in GitHub Actions", Value: "PATH"},
 				{Name: "verify-production", Short: "stage production releases at 0% and verify this app-relative GET path", Value: "PATH"},
 				{Name: "after-production-verified", Short: "run a GitHub Actions smoke job after exact production verification (requires --verify-production)"},
@@ -2894,9 +2895,21 @@ var cliCommands = []cliCommand{
 				{Name: "unschedule", Short: "remove recurring schedule"},
 				{Name: "schedule-policy", Value: "JSON", Short: "replace versioned recurring schedule policy JSON"},
 				{Name: "failure-rules", Value: "JSON", Short: "replace versioned exit-code and outcome retry rules JSON"},
+				{Name: "input-prefix", Value: "APP/BUCKET/PREFIX", Short: "run over the objects under a bucket prefix (names or IDs, or obj://APP-ID/BUCKET-ID/PREFIX)", Capability: "job-object-prefix-runs"},
+				{Name: "match", Value: "GLOB", Short: "repeatable key glob relative to the prefix (* ? ** [..])", Capability: "job-object-prefix-runs"},
+				{Name: "min-size", Value: "BYTES", Short: "skip smaller objects", Capability: "job-object-prefix-runs"},
+				{Name: "max-size", Value: "BYTES", Short: "skip larger objects", Capability: "job-object-prefix-runs"},
+				{Name: "modified-after", Value: "RFC3339", Short: "skip objects modified at or before this time", Capability: "job-object-prefix-runs"},
+				{Name: "skip-if-exists", Value: "TEMPLATE", Short: "skip an object whose output key exists, e.g. out/{stem}.json", Capability: "job-object-prefix-runs"},
+				{Name: "per-task", Value: "N", Short: "objects per task (default 1, at most 1000)", Capability: "job-object-prefix-runs"},
+				{Name: "output-prefix", Value: "PREFIX", Short: "the only key prefix tasks may write; without it tasks only read", Capability: "job-object-prefix-runs"},
+				{Name: "presign", Bool: true, Short: "add presigned GET URLs to each task's object list", Capability: "job-object-prefix-runs"},
+				{Name: "incremental", Bool: true, Short: "with --input-prefix: each run lists only objects changed since the last successful prefix run", Capability: "job-object-prefix-runs"},
+				{Name: "clear-input-prefix", Bool: true, Short: "remove the job's stored input prefix", Capability: "job-object-prefix-runs"},
+				{Name: "reset-checkpoint", Bool: true, Short: "make an incremental job's next run list the whole prefix", Capability: "job-object-prefix-runs"},
 			}},
 			{Name: "rm", Short: "Soft-delete one job", Positionals: []string{"[<name>]"}, Flags: []cliFlag{{Name: "interactive", Bool: true, Short: "choose a Job, review configuration, and confirm removal"}}, Examples: []string{"gregale job delete --interactive"}},
-			{Name: "run", Short: "Dispatch a new run (fan-out N tasks)", Positionals: []string{"[<job-name>]"}, Examples: []string{"gregale job run --interactive", "gregale job run <job-name>", "gregale job run nightly-report --tasks 10 --wait --wait-timeout 10m", "gregale job run nightly-report --tasks 10 --out-dir ./results", "gregale job run nightly-report --tasks 10 --results", "gregale job run --dry-run", "gregale job run --saved-job --dry-run", "gregale job run --wait-ready --results", "gregale job run export --lock exports --lock-key '\"customer-42\"'"}, Notes: []string{"With --lock, the run is submitted through the lock (what `gregale operations start-job` does) and takes only --tasks, --run-file and --idempotency-key."}, Flags: []cliFlag{
+			{Name: "run", Short: "Dispatch a new run (fan-out N tasks)", Positionals: []string{"[<job-name>]"}, Examples: []string{"gregale job run --interactive", "gregale job run <job-name>", "gregale job run nightly-report --tasks 10 --wait --wait-timeout 10m", "gregale job run nightly-report --tasks 10 --out-dir ./results", "gregale job run nightly-report --tasks 10 --results", "gregale job run --dry-run", "gregale job run --saved-job --dry-run", "gregale job run --wait-ready --results", "gregale job run export --lock exports --lock-key '\"customer-42\"'", "gregale job run thumbnails --prefix my-app/uploads/images/ --match '**/*.jpg' --skip-if-exists 'thumbs/{stem}.webp' --output-prefix thumbs/"}, Notes: []string{"With --lock, the run is submitted through the lock (what `gregale operations start-job` does) and takes only --tasks, --run-file and --idempotency-key."}, Flags: []cliFlag{
 				{Name: "lock", Short: "run one at a time per --lock-key under this managed operation policy", Value: "POLICY", Capability: "operations"},
 				{Name: "lock-key", Short: "JSON value that must run one at a time (requires --lock)", Value: "JSON", Capability: "operations"},
 				{Name: "saved-job", Bool: true, Short: "use local jobs defaults for the Job name and omitted settings; excludes a positional Job name"},
@@ -2924,6 +2937,15 @@ var cliCommands = []cliCommand{
 				{Name: "latest-start-at", Value: "RFC3339", Short: "latest task start"},
 				{Name: "fail-fast", Short: "cancel unstarted tasks after permanent failure"},
 				{Name: "failure-rules", Value: "JSON", Short: "override versioned exit-code and outcome retry rules for this run"},
+				{Name: "prefix", Value: "APP/BUCKET/PREFIX", Short: "run over the objects under a bucket prefix (names or IDs, or obj://APP-ID/BUCKET-ID/PREFIX)", Capability: "job-object-prefix-runs"},
+				{Name: "match", Value: "GLOB", Short: "repeatable key glob relative to the prefix (* ? ** [..])", Capability: "job-object-prefix-runs"},
+				{Name: "min-size", Value: "BYTES", Short: "skip smaller objects", Capability: "job-object-prefix-runs"},
+				{Name: "max-size", Value: "BYTES", Short: "skip larger objects", Capability: "job-object-prefix-runs"},
+				{Name: "modified-after", Value: "RFC3339", Short: "skip objects modified at or before this time", Capability: "job-object-prefix-runs"},
+				{Name: "skip-if-exists", Value: "TEMPLATE", Short: "skip an object whose output key exists, e.g. out/{stem}.json", Capability: "job-object-prefix-runs"},
+				{Name: "per-task", Value: "N", Short: "objects per task (default 1, at most 1000)", Capability: "job-object-prefix-runs"},
+				{Name: "output-prefix", Value: "PREFIX", Short: "the only key prefix tasks may write; without it tasks only read", Capability: "job-object-prefix-runs"},
+				{Name: "presign", Bool: true, Short: "add presigned GET URLs to each task's object list", Capability: "job-object-prefix-runs"},
 			}},
 			{Name: "runs", Short: "List runs (saved Job by default)", Positionals: []string{"[<name>]"}, Examples: []string{"gregale job runs", "gregale job runs --failed-only --all"}, Flags: []cliFlag{
 				{Name: "failed-only", Bool: true, Short: "show failed and dead-letter runs in fetched history; use --all for subsequent pages"},
@@ -4578,6 +4600,16 @@ var cliCommands = []cliCommand{
 				{Name: "since", Short: "usage window start (RFC3339)", Value: "RFC3339"},
 				{Name: "until", Short: "usage window end (RFC3339)", Value: "RFC3339"},
 			}},
+			{Name: "overview", Short: "Show one customer's billing, usage, cost, margin and issues", Notes: []string{"Covers identity, billing, usage, estimated cost and margin, issues and a timeline.", "Cost is an estimate: each app's Gregale cost shared by the customer's compute time."}, Flags: []cliFlag{
+				{Name: "id", Short: "platform tenant UUID", Value: "UUID"},
+				{Name: "external-ref", Short: "the customer's external reference, instead of --id", Value: "REF"},
+				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
+			}},
+			{Name: "ranking", Short: "Rank customers by issues, cost, margin, revenue or requests", Notes: []string{"Margin ranks the lowest first; customers with no statement come last."}, Flags: []cliFlag{
+				{Name: "sort", Short: "what to rank by", Value: "ORDER", ClosedSet: []string{"impact", "cost", "margin", "revenue", "requests"}},
+				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
+				{Name: "limit", Short: "customers to show (1..200)", Value: "N"},
+			}},
 			{Name: "activity", Short: "Show recent request activity across linked apps", Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "since", Short: "lookback (e.g. 24h)", Value: "DURATION"},
@@ -4837,6 +4869,7 @@ var cliCommands = []cliCommand{
 				{Name: "cors-allow-credentials", Short: "kind=cors: allow credentials"},
 				{Name: "cors-max-age-seconds", Short: "kind=cors: preflight max age", Value: "SECONDS"},
 				{Name: "jwt-platform-tenant-external-ref-claim", Short: "kind=jwt: claim containing the platform tenant external reference", Value: "CLAIM"},
+				{Name: "jwt-platform-tenant-unresolved", Short: "kind=jwt: reject (default) or pass a verified token whose customer claim names no tenant", Value: "reject|pass"},
 				{Name: "limit-max-body-bytes", Short: "kind=limit: buffered body cap (required; 1..25 MiB)", Value: "BYTES"},
 				{Name: "limit-max-body-bytes-streaming", Short: "kind=limit: streaming body cap (0 inherits buffered cap)", Value: "BYTES"},
 				{Name: "throttle-jwt-claim", Short: "kind=throttle: JWT claim when key-by is jwt_claim", Value: "CLAIM"},
@@ -4925,6 +4958,7 @@ var cliCommands = []cliCommand{
 				{Name: "jwt-algorithm", Short: "kind=jwt: allowed signing algorithm (repeatable)", Value: "ALG", Repeatable: true},
 				{Name: "jwt-required-claim", Short: "kind=jwt: required claim (repeatable)", Value: "NAME=VALUE", Repeatable: true},
 				{Name: "jwt-platform-tenant-external-ref-claim", Short: "kind=jwt: claim containing the platform tenant external reference", Value: "CLAIM"},
+				{Name: "jwt-platform-tenant-unresolved", Short: "kind=jwt: reject (default) or pass a verified token whose customer claim names no tenant", Value: "reject|pass"},
 				{Name: "ip-allow", Short: "kind=ip: allowed CIDR (repeatable)", Value: "CIDR", Repeatable: true},
 				{Name: "ip-deny", Short: "kind=ip: denied CIDR (repeatable)", Value: "CIDR", Repeatable: true},
 				{Name: "geo-allow", Short: "kind=geo: allowed country code (repeatable)", Value: "CC", Repeatable: true},
@@ -5818,6 +5852,8 @@ var cliCommands = []cliCommand{
 				{Name: "template", Short: "start from this sandbox template's newest build", Value: "T"},
 				{Name: "kind", Short: "ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 				{Name: "ram-mb", Short: "VM memory in MB, within the plan", Value: "N"},
+				{Name: "checkpoint", Short: "start from this checkpoint's memory and disk; it fixes the session's shape", Value: "NAME"},
+				{Name: "volume", Short: "attach a named volume NAME:/path[:rw|:ro[@VERSION]] (repeatable)", Value: "SPEC"},
 				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
 				{Name: "network", Short: "egress: none, registries (default) or web", Value: "MODE", ClosedSet: []string{"none", "registries", "web"}},
 				{Name: "egress-proxy", Short: "a web session leaves through this egress proxy (see sandbox browser proxies)", Value: "NAME"},
@@ -5845,6 +5881,10 @@ var cliCommands = []cliCommand{
 					Value: "ENV=GROUP/KEY@HOSTS", Repeatable: true},
 				{Name: "credential-value", Short: "broker the local variable ENV's value the same way; it never goes in argv",
 					Value: "ENV@HOSTS", Repeatable: true},
+				{Name: "type-credential", Short: "a desktop's typed credential from a secret group: its agent types it by NAME into a page on SITES and never sees it; :totp types the seed's current code",
+					Value: "NAME=GROUP/KEY@SITES[:totp]", Repeatable: true},
+				{Name: "type-credential-value", Short: "a desktop's typed credential from the local variable ENV, the same way",
+					Value: "NAME=ENV@SITES[:totp]", Repeatable: true},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com",
 				"OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com",
@@ -5920,6 +5960,19 @@ var cliCommands = []cliCommand{
 				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
 				{Name: "kind", Short: "the forks' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
 			}, Examples: []string{"gregale sandbox session fork 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --count 3"}},
+			{Name: "network", Short: "Change a running session's domain rules and brokered credentials", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable); the rules replace the session's", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable); the rules replace the session's", Value: "RULE"},
+				{Name: "clear-rules", Short: "drop the session's own rules, keeping the account's policy", Bool: true},
+				{Name: "credential", Short: "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
+				{Name: "credential-value", Short: "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable); replaces the session's credentials", Value: "SPEC"},
+				{Name: "clear-credentials", Short: "remove every brokered credential", Bool: true},
+			}, Notes: []string{"A running session applies the change before the command returns: connections to addresses it no longer allows are cut. A queued or paused session takes it when it next starts. The account's policy still bounds every rule."},
+				Examples: []string{"gregale sandbox session network update $SANDBOX_ID --allow github.com --allow pypi.org", "gregale sandbox session network update $SANDBOX_ID --clear-credentials"}},
+			{Name: "watch", Short: "Print a desktop session's live view link, to watch it or take over its mouse and keyboard", Positionals: []string{"<id>"},
+				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
+				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
+				Examples: []string{"gregale sandbox session watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
 			{Name: "port-forward", Short: "Forward a local port to a TCP port inside a session", Positionals: []string{"<id>", "<port>"},
 				Notes: []string{"Each local connection opens a TCP tunnel authorized by the session token; a paused persistent session resumes on the first one."},
 				Flags: []cliFlag{
@@ -5927,6 +5980,68 @@ var cliCommands = []cliCommand{
 					{Name: "address", Short: "local address to listen on (default 127.0.0.1)", Value: "ADDR"},
 				}, Examples: []string{"gregale sandbox session port-forward 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 5432"}},
 			{Name: subRm, Short: "Close a session; its memory and workspace go with it", Positionals: []string{"<id>"}},
+		},
+	},
+	{
+		// ADR-20261209094558 §1.
+		Name:    "sandbox-checkpoints",
+		DocSlug: "sandbox-checkpoints",
+		Short:   "Capture a running session's memory and disk once, then start sessions from it",
+		Subcommands: []cliSub{
+			{Name: subCreate, Short: "Checkpoint a running session and wait until it is ready", Positionals: []string{"<session-id>"}, Flags: []cliFlag{
+				{Name: "name", Short: "the checkpoint's name: lowercase letters, digits and hyphens", Value: "NAME", Req: true},
+				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox checkpoint create 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name warm"}},
+			{Name: subList, Short: "List checkpoints, newest first"},
+			{Name: subGet, Short: "Show one checkpoint", Positionals: []string{"<name>"}},
+			{Name: "start", Short: "Start sessions from a ready checkpoint, all or none", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "count", Short: "sessions to start, within the plan's SandboxForkMax", Value: "N"},
+				{Name: "kind", Short: "the sessions' kind: ephemeral (default) or persistent", Value: "KIND", ClosedSet: []string{"ephemeral", "persistent"}},
+				{Name: "label", Short: "label K=V (repeatable; default: the checkpoint's)", Value: "K=V"},
+			}, Examples: []string{"gregale sandbox checkpoint start warm --count 5"}},
+			{Name: subRm, Short: "Delete a checkpoint; sessions started from it keep running", Positionals: []string{"<name>"}},
+		},
+	},
+	{
+		// ADR-20261209094558 §2.
+		Name:    "sandbox-volumes",
+		DocSlug: "sandbox-volumes",
+		Short:   "Named volumes sessions share: one writer, or many readers of a version",
+		Subcommands: []cliSub{
+			{Name: subCreate, Short: "Create an empty named volume", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "size-gb", Short: "the volume's size in GB, within the plan", Value: "N", Req: true},
+				{Name: "label", Short: "label K=V (repeatable)", Value: "K=V"},
+			}, Examples: []string{"gregale sandbox volume create data --size-gb 10",
+				"gregale sandbox session create --volume data:/data",
+				"gregale sandbox session create --count 4 --volume data:/data:ro"}},
+			{Name: subList, Short: "List named volumes, newest first"},
+			{Name: subGet, Short: "Show one named volume", Positionals: []string{"<name>"}},
+			{Name: "versions", Short: "List a volume's stored versions, newest first", Positionals: []string{"<name>"}},
+			{Name: "publish", Short: "Have the volume's writer store a version now, for readers to start on", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "no-wait", Short: "ask and return without waiting for the version", Bool: true},
+				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+			}, Examples: []string{"gregale sandbox volume publish data"}},
+			{Name: "resize", Short: "Grow a volume no session writes; it never shrinks", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
+			}},
+			{Name: subRm, Short: "Delete a volume no live session attaches", Positionals: []string{"<name>"}},
+		},
+	},
+	{
+		// ADR-20261117091026 §1, rule forms ADR-20261211105334.
+		Name:    "sandbox-egress-policy",
+		DocSlug: "sandbox-egress-policy",
+		Short:   "Read or change the account's default egress policy for web sessions",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's egress policy"},
+			{Name: "set", Short: "Replace the account's egress policy", Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
+			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
+				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
+			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
 		},
 	},
 	{
@@ -6036,6 +6151,47 @@ var cliCommands = []cliCommand{
 					{Name: "full-page", Short: "the whole page, not the viewport", Bool: true},
 					{Name: "output", Short: "write it to this file, - for stdout (default screenshot-SEQ.jpg)", Value: "FILE"},
 				}, Examples: []string{"gregale sandbox browser screenshot capture 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --full-page --output page.jpg"}},
+			// ADR-20261210083758: structured extraction.
+			{Name: "extract", Short: "Have a model read a browser session's page and answer JSON that matches a schema", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"The model is called through one of the account's AI gateway integrations; its provider bills that integration's account, and the integration's budgets and guardrails apply.",
+					"The page is read as text and structure, not pixels. A page longer than 100,000 characters is cut to its start; --selector narrows it.",
+					"The data is page content a model read: it can be wrong. An answer that does not match the schema is asked for once more, then the command fails."},
+				Flags: []cliFlag{
+					{Name: "integration", Short: "the AI gateway integration to call the model through (gregale ai integration list)", Value: "ID"},
+					{Name: "model", Short: "the model to ask, as the integration's provider names it", Value: "MODEL"},
+					{Name: "schema", Short: "the answer's JSON Schema: inline JSON, @FILE, or - for stdin; its top level is an object", Value: "JSON"},
+					{Name: "instruction", Short: "what to extract, in words (default: the schema's descriptions)", Value: "TEXT"},
+					{Name: "selector", Short: "read only the elements this CSS selector matches (default: the whole page)", Value: "CSS"},
+				}, Examples: []string{"gregale sandbox browser data extract 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model gpt-4o-mini --schema @product.schema.json --selector main"}},
+			// ADR-20261211201414 §7: any page action.
+			{Name: "act", Short: "Run one action on a browser session's page and print the page it left", Positionals: []string{"<sandbox-id>", "<kind>"},
+				Notes: []string{"Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.",
+					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
+					"Refs change with every action; take a snapshot before using one."},
+				Flags: []cliFlag{
+					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
+					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
+					{Name: "url", Short: "navigate's and tab_open's URL", Value: "URL"},
+					{Name: "text", Short: "what type enters, or what --wait-for text or url_contains looks for", Value: "TEXT"},
+					{Name: "submit", Short: "type presses Enter after the text", Bool: true},
+					{Name: "key", Short: "press's key", Value: "KEY", ClosedSet: api.SandboxBrowserKeys},
+					{Name: "direction", Short: "scroll's direction", Value: "DIR", ClosedSet: []string{"up", "down"}},
+					{Name: "value", Short: "a select option, by value or visible label (repeat for several)", Value: "V"},
+					{Name: "path", Short: "a file under /workspace to upload (repeat for several)", Value: "PATH"},
+					{Name: "wait-for", Short: "wait's condition", Value: "C", ClosedSet: api.SandboxBrowserWaitFor},
+					{Name: "wait-ms", Short: "--wait-for ms's milliseconds", Value: "N"},
+					{Name: "tab", Short: "tab_switch's and tab_close's tab, from the snapshot's tabs", Value: "N"},
+					{Name: "button", Short: "click's mouse button (default left)", Value: "B", ClosedSet: api.SandboxBrowserButtons},
+					{Name: "clicks", Short: "click's count, 1 to 3: 2 double-clicks", Value: "N"},
+					{Name: "to-ref", Short: "drag's target element, from the last snapshot", Value: "N"},
+					{Name: "to-selector", Short: "drag's target element as a CSS selector", Value: "CSS"},
+					{Name: "checked", Short: "check ticks the element", Bool: true},
+					{Name: "unchecked", Short: "check unticks the element", Bool: true},
+					{Name: "screenshot", Short: "also capture the viewport and write the JPEG to this file", Value: "FILE"},
+				}, Examples: []string{"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 click --selector '#row-3' --clicks 2",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 drag --ref 4 --to-selector '#done'",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 check --selector '#terms' --checked",
+					"gregale sandbox browser action run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 wait --wait-for network_idle"}},
 			// ADR-20261205144118 §2: device presets for --device.
 			{Name: "devices", Short: "The device presets a browser session can render as", Subcommands: []cliSub{
 				{Name: subList, Short: "List the device presets: size, scale and whether each is mobile",
@@ -6118,7 +6274,7 @@ var cliCommands = []cliCommand{
 	{Name: "issues", DocSlug: "issues", Short: "Group failures into issues and track ownership and resolution", Examples: []string{"gregale debug issue list --app my-api", "gregale debug issue list --app my-api --assignee me", "gregale debug issue list --app my-api --assignee unassigned", "gregale debug issue list --app my-api --sort impact", "gregale debug issue impact-alert --app my-api --min-customers 5", "gregale debug issue ownership-rules --app my-api", "gregale debug issue ownership-rules --app my-api --rules-file issue-routing.json", "gregale debug issue get ISSUE_ID --app my-api", "gregale debug issue resolve ISSUE_ID --app my-api --release DEPLOYMENT_ID"}, Subcommands: []cliSub{
 		{Name: "list", Short: "List grouped issues", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "all", Bool: true, Short: "follow every page"}, cliFlag{Name: "limit", Value: "N", Short: "stop after N issues, following pages as needed"})}, {Name: "get", Short: "Read evidence and release history", Positionals: []string{"[<issue-id>]"}, Examples: []string{"gregale debug issue get --app my-api --interactive", "gregale debug issue get --app <SLUG> <issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "interactive", Bool: true, Short: "browse issues by state and order, then inspect one"}, cliFlag{Name: "since", Value: "TIME|DURATION", Short: "evidence window start, such as 7d (default: last 24h)"})}, {Name: "assign", Short: "Assign an issue to an account or team", Positionals: []string{"[<issue-id>]"}, Examples: []string{"gregale debug issue assign --app my-api --interactive"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "interactive", Bool: true, Short: "choose an open issue, assign to yourself or unassign, and confirm ownership"}, cliFlag{Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, cliFlag{Name: "assignee", Short: "owner account UUID (empty unassigns)", Value: "UUID"})}, {Name: "resolve", Short: "Resolve in a deployment", Positionals: []string{"[<issue-id>]"}, Examples: []string{"gregale debug issue resolve --app my-api --interactive"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "interactive", Bool: true, Short: "choose an open issue and fixing release, then confirm resolution"}, cliFlag{Name: "deployment", Short: "fixing deployment UUID or vN revision (required unless interactive)", Value: "UUID|vN"})}, {Name: "reopen", Short: "Reopen an issue", Positionals: []string{"[<issue-id>]"}, Examples: []string{"gregale debug issue reopen --app my-api --interactive"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "interactive", Bool: true, Short: "choose a resolved or ignored issue, review its state, and confirm reopening"})}, {Name: "ignore", Short: "Ignore until a timestamp", Positionals: []string{"[<issue-id>]"}, Examples: []string{"gregale debug issue ignore --app my-api --interactive"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "interactive", Bool: true, Short: "choose an open issue and duration, then confirm expiry"}, cliFlag{Name: "until", Short: "ignore until RFC3339 (required unless interactive)", Value: "RFC3339"})},
 		{Name: "merge", Short: "Merge an issue into another issue group", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "target", Short: "destination issue UUID", Value: "UUID", Req: true})},
-		{Name: "split", Short: "Split an original group back out of an issue", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "member", Short: "original group UUID to split out", Value: "UUID", Req: true})}, {Name: "impact-alert", Short: "Read or configure customer-impact alert threshold", Flags: issueAppFlags}, {Name: "compound-alerts", Short: "Manage and preview shared-window event and customer conditions", Subcommands: issueModeSubs(issueCompoundAlertFlags, "get", "Read the compound rules", "save", "Save a compound rule", "remove", "Remove a compound rule", "preview", "Preview a rule against retained events"), Flags: issueCompoundAlertFlags}, {Name: "tickets", Short: "Create tracker tickets or preview and apply lifecycle sync", Positionals: []string{"<create|sync|auto-sync|linear-connection>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "provider", Value: "PROVIDER"}, {Name: "target", Value: "TARGET"}, {Name: "title", Value: "TEXT"}, {Name: "request-id", Value: "UUID"}, {Name: "description", Value: "TEXT"}, {Name: "token-env", Value: "NAME"}, {Name: "journal-dir", Value: "PATH"}, {Name: "recover-url", Value: "URL"}, {Name: "recover", Bool: true}, {Name: "link", Value: "UUID"}, {Name: "direction", Value: "push|pull|outbound|inbound|both"}, {Name: "apply", Bool: true}, {Name: "deployment", Value: "UUID"}, {Name: "linear-state", Value: "UUID"}, {Name: "webhook-secret-env", Value: "NAME"}, {Name: "linear-open-state", Value: "UUID"}, {Name: "linear-resolved-state", Value: "UUID"}, {Name: "native", Bool: true}, {Name: "enable", Bool: true}, {Name: "disable", Bool: true}, {Name: "connect", Bool: true}, {Name: "disconnect", Bool: true}, {Name: "team", Value: "UUID"}}}, {Name: "links", Short: "Manage GitHub and Linear tracker references", Positionals: []string{"<list|save|delete>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "url", Value: "URL"}, {Name: "title", Value: "TEXT"}, {Name: "link", Value: "UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "teams", Short: "Manage team members and shared inboxes", Positionals: []string{"<list|get|save|delete|inbox>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "members", Value: "UUID,UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "codeowners", Short: "Preview or replace ownership rules from a bounded CODEOWNERS subset", Positionals: []string{"<preview|apply>"}, Flags: []cliFlag{{Name: "file", Value: "PATH", Req: true}, {Name: "bindings-file", Value: "PATH", Req: true}, {Name: "source-root", Value: "PATH", Req: true}, {Name: "app", Value: "SLUG"}, {Name: "replace", Bool: true, Short: "explicitly replace the existing policy"}}}, {Name: "views", Short: "Manage and apply shared saved issue inbox filters", Positionals: []string{"<list|get|save|delete|apply>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "state", Value: "STATE"}, {Name: "environment", Value: "NAME"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER"}, {Name: "sort", Value: "ORDER"}, {Name: "min-customers", Value: "N"}, {Name: "tag", Value: "KEY=VALUE"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "compare-releases", Short: "Compare observed request health and Issues across deployments", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "baseline", Value: "UUID", Req: true}, {Name: "candidate", Value: "UUID", Req: true}, {Name: "environment", Value: "NAME"}}}, {Name: "bulk", Short: "Atomically triage up to 50 selected issue groups", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issues", Value: "UUID,UUID", Req: true}, {Name: "action", Value: "ACTION", Req: true}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "UUID"}, {Name: "deployment", Value: "UUID"}, {Name: "until", Value: "RFC3339"}}}, {Name: "source-maps", Short: "Publish, inspect or retire deployment mapping artifacts", Subcommands: issueModeSubs(issueSourceMapFlags, "publish", "Publish a deployment's mapping artifact", "status", "Show a deployment's mapping artifact", "retire", "Retire a deployment's mapping artifact"), Flags: issueSourceMapFlags},
+		{Name: "split", Short: "Split an original group back out of an issue", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "member", Short: "original group UUID to split out", Value: "UUID", Req: true})}, {Name: "impact-alert", Short: "Read or configure customer-impact alert threshold", Flags: issueAppFlags}, {Name: "compound-alerts", Short: "Manage and preview shared-window event and customer conditions", Subcommands: issueModeSubs(issueCompoundAlertFlags, "get", "Read the compound rules", "save", "Save a compound rule", "remove", "Remove a compound rule", "preview", "Preview a rule against retained events"), Flags: issueCompoundAlertFlags}, {Name: "tickets", Short: "Create tracker tickets or preview and apply lifecycle sync", Positionals: []string{"<create|sync|auto-sync|linear-connection>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "provider", Value: "PROVIDER"}, {Name: "target", Value: "TARGET"}, {Name: "title", Value: "TEXT"}, {Name: "request-id", Value: "UUID"}, {Name: "description", Value: "TEXT"}, {Name: "token-env", Value: "NAME"}, {Name: "journal-dir", Value: "PATH"}, {Name: "recover-url", Value: "URL"}, {Name: "recover", Bool: true}, {Name: "link", Value: "UUID"}, {Name: "direction", Value: "push|pull|outbound|inbound|both"}, {Name: "apply", Bool: true}, {Name: "deployment", Value: "UUID"}, {Name: "linear-state", Value: "UUID"}, {Name: "webhook-secret-env", Value: "NAME"}, {Name: "linear-open-state", Value: "UUID"}, {Name: "linear-resolved-state", Value: "UUID"}, {Name: "native", Bool: true}, {Name: "enable", Bool: true}, {Name: "disable", Bool: true}, {Name: "connect", Bool: true}, {Name: "disconnect", Bool: true}, {Name: "team", Value: "UUID"}}}, {Name: "links", Short: "Manage GitHub and Linear tracker references", Positionals: []string{"<list|save|delete>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "url", Value: "URL"}, {Name: "title", Value: "TEXT"}, {Name: "link", Value: "UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "customers", Short: "Link the customers an issue hurt, for the resolved notice", Positionals: []string{"<list|link|unlink>"}, Examples: []string{"gregale debug issue customers link --app my-api --issue ISSUE_ID --affected", "gregale debug issue customers link --app my-api --issue ISSUE_ID --customer ref:acme"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issue", Value: "UUID", Req: true}, {Name: "customer", Value: "ID|ref:REF", Short: "customer tenant UUID or ref:EXTERNAL_REF (repeatable)"}, {Name: "affected", Bool: true, Short: "link every verified customer the issue has hurt so far"}}}, {Name: "teams", Short: "Manage team members and shared inboxes", Positionals: []string{"<list|get|save|delete|inbox>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "members", Value: "UUID,UUID"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "codeowners", Short: "Preview or replace ownership rules from a bounded CODEOWNERS subset", Positionals: []string{"<preview|apply>"}, Flags: []cliFlag{{Name: "file", Value: "PATH", Req: true}, {Name: "bindings-file", Value: "PATH", Req: true}, {Name: "source-root", Value: "PATH", Req: true}, {Name: "app", Value: "SLUG"}, {Name: "replace", Bool: true, Short: "explicitly replace the existing policy"}}}, {Name: "views", Short: "Manage and apply shared saved issue inbox filters", Positionals: []string{"<list|get|save|delete|apply>"}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "key", Value: "KEY"}, {Name: "name", Value: "NAME"}, {Name: "state", Value: "STATE"}, {Name: "environment", Value: "NAME"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER"}, {Name: "sort", Value: "ORDER"}, {Name: "min-customers", Value: "N"}, {Name: "tag", Value: "KEY=VALUE"}, {Name: "cursor", Value: "CURSOR"}}}, {Name: "compare-releases", Short: "Compare observed request health and Issues across deployments", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "baseline", Value: "UUID", Req: true}, {Name: "candidate", Value: "UUID", Req: true}, {Name: "environment", Value: "NAME"}}}, {Name: "bulk", Short: "Atomically triage up to 50 selected issue groups", Flags: []cliFlag{{Name: "app", Value: "SLUG", Req: true}, {Name: "issues", Value: "UUID,UUID", Req: true}, {Name: "action", Value: "ACTION", Req: true}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "UUID"}, {Name: "deployment", Value: "UUID"}, {Name: "until", Value: "RFC3339"}}}, {Name: "source-maps", Short: "Publish, inspect or retire deployment mapping artifacts", Subcommands: issueModeSubs(issueSourceMapFlags, "publish", "Publish a deployment's mapping artifact", "status", "Show a deployment's mapping artifact", "retire", "Retire a deployment's mapping artifact"), Flags: issueSourceMapFlags},
 		{Name: "lifecycle-alerts", Short: "Read, save or preview new-issue/regression alert filters", Subcommands: issueModeSubs(issueLifecycleAlertFlags, "get", "Read the alert filters", "save", "Save the alert filters", "preview", "Preview the alerts a draft would send"), Flags: issueLifecycleAlertFlags},
 		{Name: "ownership-rules", Short: "Read or replace automatic assignment rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON policy file to replace rules; use - for stdin", Value: "PATH"})}, {Name: "tokens", Short: "List ingest credentials", Flags: issueAppFlags}, {Name: "delete", Short: "Delete an issue and its retained events", Positionals: []string{"<issue-id>"}, Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "yes", Bool: true, Short: "confirm the delete", Req: true})}, {Name: "frequency-alerts", Short: "Read or replace event-rate alert rules", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "rules-file", Short: "JSON {\"rules\": [...]} to replace the rules; use - for stdin", Value: "PATH"})}, {Name: "create-token", Short: "Create a deployment-bound ingest credential (reporters outside Gregale; code on Gregale needs none)", Flags: append(append([]cliFlag{}, issueAppFlags...), cliFlag{Name: "deployment", Short: "deployment UUID or vN the credential is bound to", Req: true, Value: "UUID|vN"}, cliFlag{Name: "name", Short: "token name (default issues)", Value: "NAME"}, cliFlag{Name: "expires-in", Short: "token lifetime, at most 90 days (default 24h)", Value: "D"}, cliFlag{Name: "environment", Short: "project release environment (alias --env; default application)", Value: "ENV"})}, {Name: "revoke-token", Short: "Revoke an ingest credential", Positionals: []string{"<token-id>"}, Flags: issueAppFlags},
 	}, Flags: []cliFlag{{Name: "app", Value: "SLUG", Short: "application slug"}, {Name: "deployment", Value: "UUID", Short: "fixed or token-bound deployment"}, {Name: "state", Value: "STATE", Short: "filter issue state"}, {Name: "environment", Value: "ENV", Short: "environment filter"}, {Name: "cursor", Value: "CURSOR", Short: "issue-list or occurrence cursor"}, {Name: "release-cursor", Value: "CURSOR", Short: "release history cursor"}, {Name: "activity-cursor", Value: "CURSOR", Short: "activity history cursor"}, {Name: "team", Value: "UUID", Short: "team assignment or shared inbox"}, {Name: "assignee", Value: "OWNER", Short: "list filter me, unassigned, or account UUID; assignment owner UUID"}, {Name: "sort", Value: "ORDER", Short: "list order: recent or impact by verified customers in 24h"}, {Name: "tag", Value: "KEY=VALUE", Short: "allowed operational tag filter over retained occurrences in 24h"}, {Name: "min-customers", Value: "N", Short: "issue list threshold, or impact-alert policy threshold (0 disables)"}, {Name: "since", Value: "RFC3339", Short: "impact window start"}, {Name: "until", Value: "RFC3339", Short: "ignore until"}, {Name: "name", Value: "NAME", Short: "credential name"}, {Name: "expires-in", Value: "D", Short: "credential lifetime"}, {Name: "rules-file", Value: "PATH", Short: "ownership-rules JSON policy file to replace rules; use - for stdin"}}},
@@ -7212,7 +7368,7 @@ var cliCommands = []cliCommand{
 			}},
 			{Name: "admin-key", Short: "Manage owner keys for user and organization administration and imports", Subcommands: []cliSub{
 				{Name: "create", Short: "Create a key; it is shown once and only its hash is stored", Positionals: []string{"<name>"}, Flags: []cliFlag{{Name: "scope", Value: "SCOPE", Short: "environment scope"},
-					{Name: "scopes", Value: "SCOPES", Short: "what the key may do: all, or a comma-separated list of users:read, users:write, impersonate, sso, oauth-clients, service-accounts, emails"},
+					{Name: "scopes", Value: "SCOPES", Short: "what the key may do: all, or a comma-separated list of users:read, users:write, impersonate, sso, oauth-clients, service-accounts, emails, members:notify"},
 					{Name: "expires-in", Value: "DAYS", Short: "days until the key expires (default 365)"},
 					{Name: "no-expiry", Short: "the key lasts until revoked"}}},
 				{Name: "list", Short: "List admin keys with their scopes and expiry", Positionals: []string{"<name>"}, Flags: []cliFlag{{Name: "scope", Value: "SCOPE", Short: "environment scope"}}},
@@ -7988,6 +8144,66 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Value: "DURATION", Short: "replay deadline (default 5m, maximum 1h)"},
 				}, Examples: []string{"gregale data-api advanced replay notes-data --collection data-api.requests.json --identities data-api.identities.json --scenario notes-rls"}},
 			}},
+		},
+	},
+	{
+		Name:    "email",
+		DocSlug: "email",
+		Short:   "Send transactional email from your verified domains",
+		Subcommands: []cliSub{
+			{Name: "send", Short: "Send one message, or a batch from a JSON file", Common: true, Flags: []cliFlag{
+				{Name: "from", Short: "sender address on a verified domain", Value: "ADDRESS"},
+				{Name: "to", Short: "recipient address (repeat for up to 10)", Value: "ADDRESS"},
+				{Name: "subject", Short: "subject line", Value: "TEXT"},
+				{Name: "text", Short: "plain-text body", Value: "TEXT"},
+				{Name: "text-file", Short: "file holding the plain-text body", Value: "FILE"},
+				{Name: "html-file", Short: "file holding an HTML body", Value: "FILE"},
+				{Name: "idempotency-key", Short: "key that makes a retry return the first message instead of sending again", Value: "KEY"},
+				{Name: "batch", Short: "JSON file of up to 100 messages, each with its own idempotency_key", Value: "FILE"},
+			}, Notes: []string{
+				"A batch file is {\"messages\": [...]} or a bare array of messages with the fields of POST /v1/email/batch; each message is reported queued or refused, and a refused one doesn't stop the rest.",
+			}, Examples: []string{
+				"gregale email send --from orders@shop.example --to buyer@example.org --subject \"Your order shipped\" --text \"Order 1042 is on its way.\"",
+				"gregale email send --batch receipts.json",
+			}},
+			{Name: "domain", Short: "Add, verify and remove sending domains", Subcommands: []cliSub{
+				{Name: "list", Short: "List sending domains", Flags: emailPageCliFlags()},
+				{Name: "create", Short: "Add a sending domain and show its DNS records, or use the test domain", Positionals: []string{"[domain]"}, Flags: []cliFlag{
+					{Name: "test", Short: "use your Gregale test domain, which sends only to your own verified address"},
+				}, Examples: []string{"gregale email domain create shop.example", "gregale email domain create --test"}},
+				{Name: "get", Short: "Show a domain and its DNS records", Positionals: []string{"<id>"}},
+				{Name: "verify", Short: "Check a domain's DNS records now", Positionals: []string{"<id>"}},
+				{Name: "delete", Short: "Stop sending from a domain", Positionals: []string{"<id>"}},
+			}},
+			{Name: "message", Short: "Read the message log and delivery events", Subcommands: []cliSub{
+				{Name: "list", Short: "List messages newest first, with each recipient's status", Flags: append(emailPageCliFlags(),
+					cliFlag{Name: "status", Short: "only messages with a recipient in this status (for example bounced)", Value: "STATUS"}),
+					Examples: []string{"gregale email message list --status bounced"}},
+				{Name: "get", Short: "Show a message's recipients and their status", Positionals: []string{"<id>"}},
+				{Name: "events", Short: "List a message's delivery events", Positionals: []string{"<id>"}},
+			}},
+			{Name: "suppression", Short: "List, add and release suppressed addresses", Subcommands: []cliSub{
+				{Name: "list", Short: "List suppressed addresses", Flags: emailPageCliFlags()},
+				{Name: "create", Short: "Stop sending to an address", Positionals: []string{"<address>"}},
+				{Name: "delete", Short: "Send to an address again; spam complaints stay suppressed", Positionals: []string{"<address>"}},
+			}},
+			{Name: "binding", Short: "Let an app send email with its workload identity, without an API key", Subcommands: []cliSub{
+				{Name: "list", Short: "List an app's email bindings", Flags: []cliFlag{
+					{Name: "app", Short: "app whose bindings to list (defaults to the linked app)", Value: "APP"},
+				}},
+				{Name: "create", Short: "Bind email to an app in one environment and set GREGALE_EMAIL_URL", Flags: []cliFlag{
+					{Name: "app", Short: "app that sends the email (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment whose deployments may send (default production)", Value: "ENV"},
+					{Name: "no-env", Short: "don't set GREGALE_EMAIL_URL on the app"},
+				}, Notes: []string{
+					"The app sends to $GREGALE_EMAIL_URL/messages with a workload token for the gregale:email audience from $FAAS_WORKLOAD_IDENTITY_ENDPOINT; a token from another environment is refused.",
+				}, Examples: []string{"gregale email binding create --app web", "gregale email binding create --app web --env staging"}},
+				{Name: "delete", Short: "Stop an app sending email with its workload identity", Flags: []cliFlag{
+					{Name: "app", Short: "app that loses the binding (defaults to the linked app)", Value: "APP"},
+					{Name: "environment", Short: "environment of the binding (default production)", Value: "ENV"},
+				}},
+			}},
+			{Name: "usage", Short: "Show this month's emails, today's limit and your sending standing"},
 		},
 	},
 	{
@@ -10189,3 +10405,11 @@ func pipelineSetupCLIFlags() []cliFlag {
 // work without it: help presented them as the SQL path on an installation
 // with interactive sessions off (prod hunt r95).
 const postgresSessionNote = "Needs interactive sessions; where they are off, run schema changes in release.command with a --access migration binding, or one-off SQL with `gregale app exec <app> -- psql \"$DATABASE_URL\" -c '<sql>'`."
+
+// emailPageCliFlags are the page flags of the `email` lists.
+func emailPageCliFlags() []cliFlag {
+	return []cliFlag{
+		{Name: "limit", Short: "items per page, up to 100 (default 50)", Value: "N"},
+		{Name: "cursor", Short: "cursor printed after the previous page", Value: "CURSOR"},
+	}
+}

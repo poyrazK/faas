@@ -1,7 +1,8 @@
 // adr: 20261209153953 §1–§3 — a session records its creator key and lists by
 // it; closing a key's sessions closes queued ones and asks agentd to close
 // live ones; dead keys with open sessions are listed; measured use of agent
-// keys' sessions is charged once per change, by month.
+// keys' sessions is charged once per change, by month. Amendment 1: a live or
+// paused session closed for its key ends with the key's reason.
 package agents_test
 
 import (
@@ -107,14 +108,30 @@ func TestSandboxCreatorKey(t *testing.T) {
 	if got.State != agents.SandboxReady {
 		t.Fatalf("live session state %s; apid must leave it to agentd", got.State)
 	}
-	if lease, err := s.RenewSandbox(ctx, live.ID, "tok", ttl, time.Now()); err != nil || !lease.CloseRequested {
-		t.Fatalf("renew = %+v, %v; want the close requested", lease, err)
+	if lease, err := s.RenewSandbox(ctx, live.ID, "tok", ttl, time.Now()); err != nil || !lease.CloseRequested ||
+		lease.CloseCode != agents.SandboxOutcomeKeyRevoked || lease.CloseMessage != "revoked" {
+		t.Fatalf("renew = %+v, %v; want the close requested with the key's reason", lease, err)
 	}
 	if again, err := s.CloseSandboxesCreatedByKey(ctx, agentKey, agents.SandboxOutcomeKeyRevoked, "revoked"); err != nil || len(again) != 0 {
 		t.Fatalf("second close = %+v, %v; want nothing left", again, err)
 	}
 	if got, _ := s.Sandbox(ctx, account, signedIn.ID); got.State != agents.SandboxQueued {
 		t.Fatalf("a session without a key was closed: %s", got.State)
+	}
+
+	// A paused session has no VM: the sweep ends it with the reason.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='paused', kind='persistent', paused_at=now() WHERE id=$1`, plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	if refs, err := s.CloseSandboxesCreatedByKey(ctx, plainKey, agents.SandboxOutcomeBudgetExceeded, "over budget"); err != nil || len(refs) != 1 {
+		t.Fatalf("close paused = %+v, %v", refs, err)
+	}
+	if _, _, _, err := s.ExpireSandboxLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Sandbox(ctx, account, plain.ID); got.State != agents.SandboxClosed ||
+		got.OutcomeCode != agents.SandboxOutcomeBudgetExceeded || got.OutcomeMessage != "over budget" {
+		t.Fatalf("paused session = %s %q %q; want closed with the budget reason", got.State, got.OutcomeCode, got.OutcomeMessage)
 	}
 }
 

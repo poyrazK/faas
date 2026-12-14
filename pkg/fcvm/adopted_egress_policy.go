@@ -36,7 +36,10 @@ func (m *Manager) restoreAdoptedEgress(ctx context.Context, inst *Instance) erro
 		if err != nil {
 			return fmt.Errorf("read adopted %s egress policy: %w", family, err)
 		}
-		snapshot, err := parseAdoptedEgress(out, family, observed)
+		// A sandbox session's network declares no database egress set
+		// (applySandboxRegistriesEgress, applySandboxWebEgress).
+		sandbox := inst.Net.SandboxRegistries || inst.Net.SandboxWeb
+		snapshot, err := parseAdoptedEgress(out, family, observed, !sandbox)
 		if err != nil {
 			return fmt.Errorf("read adopted %s egress policy: %w", family, err)
 		}
@@ -47,8 +50,16 @@ func (m *Manager) restoreAdoptedEgress(ctx context.Context, inst *Instance) erro
 		return errors.New("surviving egress policy is inconsistent or missing DNS gating")
 	}
 	// Reapply the current plan's connection limits. Preserve the exact live
-	// ports only if they still satisfy that plan's canonical policy.
-	applyTenantEgressPolicy(&inst.Net, inst.Plan, v4.ports)
+	// ports only if they still satisfy that plan's canonical policy. A
+	// sandbox session's mode set its fixed ports and DNS gating already
+	// (adoptedSandboxInstance).
+	if inst.Net.SandboxRegistries || inst.Net.SandboxWeb {
+		if !v4.gated {
+			return errors.New("surviving sandbox egress policy is not DNS-gated")
+		}
+	} else {
+		applyTenantEgressPolicy(&inst.Net, inst.Plan, v4.ports)
+	}
 	canonical := slices.Clone(inst.Net.EgressPorts)
 	slices.Sort(canonical)
 	if !slices.Equal(canonical, v4.ports) {
@@ -83,7 +94,7 @@ type adoptedEgressSet struct {
 	Elem   []json.RawMessage `json:"elem"`
 }
 
-func parseAdoptedEgress(out []byte, family string, observed time.Time) (adoptedEgressSnapshot, error) {
+func parseAdoptedEgress(out []byte, family string, observed time.Time, requireDatabase bool) (adoptedEgressSnapshot, error) {
 	snapshot := adoptedEgressSnapshot{resolved: map[netip.Addr]time.Time{}, databases: map[databaseEgressKey]time.Time{}}
 	var doc struct {
 		Nftables []struct {
@@ -107,7 +118,7 @@ func parseAdoptedEgress(out []byte, family string, observed time.Time) (adoptedE
 			return snapshot, err
 		}
 	}
-	if !seen[netns.EgressPortsSet] || !seen[netns.EgressDatabaseSet] {
+	if !seen[netns.EgressPortsSet] || requireDatabase && !seen[netns.EgressDatabaseSet] {
 		return snapshot, errors.New("surviving egress sets are missing")
 	}
 	snapshot.gated = seen[netns.EgressResolvedSet]

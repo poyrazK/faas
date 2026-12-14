@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 )
 
 // AdoptionAdminSocket is where vmmd serves AdoptionAdmin. It is a file in
@@ -60,7 +62,7 @@ func (l *ownerOnlyListener) Accept() (net.Conn, error) {
 			_ = c.Close()
 			continue
 		}
-		if uid, err := unixPeerUID(uc); err != nil || uid != l.uid {
+		if uid, err := forwardstream.PeerUID(uc); err != nil || uid != l.uid {
 			_ = c.Close()
 			continue
 		}

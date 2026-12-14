@@ -34,8 +34,25 @@ gregale deploy check        # checks the source or image for known problems
 Code: `build_undetected`.
 
 Detection looks for `package.json`, `requirements.txt` or `pyproject.toml`,
-`go.mod`, or a `Dockerfile`. Run `gregale scan --explain` to see why nothing
-matched. Then add a `Dockerfile`, or set the start command in `gregale.yaml`:
+`go.mod`, or a `Dockerfile` at the source root: the root of the deployed
+source (the repository root for a GitHub deploy), unless the app's source
+root names a folder. When none is there, the deploy fails before any build
+step runs.
+
+If the app is in a subfolder, deploy the repository as a project. Gregale
+finds each app's folder and builds from it on every push:
+
+```sh
+gregale deploy --project                                # in a checkout
+gregale deploy --repo OWNER/NAME --ref BRANCH --project  # a connected repository
+```
+
+See [Deploy a Docker Compose project or monorepo](compose-deploy.md). To
+upload only that folder once, run `gregale deploy --path DIR`. A project's root
+app takes its folder from `gregale github setup <slug> --root-dir DIR`.
+
+Run `gregale scan --explain` to see why nothing matched. Then add a
+`Dockerfile`, or set the start command in `gregale.yaml`:
 
 ```yaml
 hosting:
@@ -61,8 +78,15 @@ private registry needs its credentials; see
 
 Code: `build_failed`.
 
-The build log names the step, for example `[build 3/5] RUN npm run build`.
-Run `docker build .` locally to reproduce it.
+The error names the failed step and the line that says why, for example
+`step "[build 3/5] RUN npm run build" failed: …`, and
+`gregale inspect <app> --errors` shows that step's last output lines. Run
+`docker build .` locally to reproduce it.
+
+A step that reads `/run/secrets/<id>` fails with `No such file or directory`
+when the deploy passes no build secret with that id: map the id to an app
+secret under `build.secrets` in `gregale.yaml`
+([Dockerfile builds](deploys.md#dockerfile-builds)).
 
 ### The build ran out of memory or time
 

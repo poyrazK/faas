@@ -107,6 +107,7 @@ type GitHubDeploymentPolicy struct {
 	PreviewBrowserSpec     string        `json:"preview_browser_spec,omitempty"`
 	PreviewBrowserAdvisory bool          `json:"preview_browser_advisory,omitempty"`
 	PreviewBrowserWorkflow string        `json:"preview_browser_workflow,omitempty"`
+	NativePreviewRequired  *bool         `json:"native_preview_required,omitempty"`
 }
 
 // GitHubDeploymentPolicyPatch is the partial update shape for the policy.
@@ -124,6 +125,7 @@ type GitHubDeploymentPolicyPatch struct {
 	PreviewBrowserSpec     *string                    `json:"preview_browser_spec,omitempty"`
 	PreviewBrowserWorkflow *string                    `json:"preview_browser_workflow,omitempty"`
 	RequirePreviewBrowser  *PreviewBrowserRequirement `json:"require_preview_browser,omitempty"`
+	NativePreviewRequired  *bool                      `json:"native_preview_required,omitempty"`
 }
 
 // OpenAPIContractDiffResponse is the read-only production contract check.

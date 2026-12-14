@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from faas_sdk import FaaSClient, ProjectVerificationOptions, ProjectVerificationTarget
+from gregale import FaaSClient, ProjectVerificationOptions, ProjectVerificationTarget
 from verification_checks import application_checks
 
 

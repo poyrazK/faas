@@ -247,14 +247,39 @@ func (f *customerJobFixture) start(t *testing.T, mode, key string) string {
 func (f *customerJobFixture) waitState(t *testing.T, id string, want api.OperationState) api.OperationResponse {
 	t.Helper()
 	var found api.OperationResponse
-	customerJobEventually(t, 3*time.Minute, "customer business state "+string(want), func() bool {
-		var err error
-		found, err = f.customer.GetPlatformTenantSelfOperation(t.Context(), id)
-		return err == nil && found.State == want
-	})
+	var lastErr error
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		found, lastErr = f.customer.GetPlatformTenantSelfOperation(t.Context(), id)
+		if lastErr == nil && found.State == want {
+			break
+		}
+		if time.Now().After(deadline) {
+			// Name where it stopped: the Operation's own state and the native
+			// task behind it settle in one transaction, so together they tell
+			// a lost exit from an unexpected outcome.
+			t.Logf("operation %s: state=%s failure=%q generation=%d err=%v", id, found.State, found.FailureCode, found.Generation, lastErr)
+			if executions, err := f.owner.GetOperationExecutions(t.Context(), f.app.Slug, id, 0, 10); err == nil {
+				for _, execution := range executions.Executions {
+					if task, err := f.store.JobTaskGet(context.Background(), execution.JobRunID, 0); err == nil {
+						t.Logf("native run %s task: status=%s attempt=%d error_class=%v exit_code=%v", execution.JobRunID, task.Status, task.Attempt, customerJobDeref(task.ErrorClass), customerJobDeref(task.ExitCode))
+					}
+				}
+			}
+			t.Fatalf("timed out waiting for customer business state %s", want)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	mustCustomerJob(t, f.rememberResultFiles(t.Context(), id))
 	return found
 }
+func customerJobDeref[T any](v *T) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func (f *customerJobFixture) waitProgress(t *testing.T, id string) {
 	t.Helper()
 	customerJobEventually(t, 2*time.Minute, "guest progress", func() bool {

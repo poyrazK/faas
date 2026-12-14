@@ -79,6 +79,7 @@ account the key acts for, as `gregale mcp connection budget` shows it.
 
 A live session closed for its key gets the ordinary close outcome: only
 queued sessions carry `key_revoked` or `budget_exhausted` in this change.
+Amendment 1 gives live and paused sessions the reason too.
 
 ## Consequences
 
@@ -88,3 +89,21 @@ queued sessions carry `key_revoked` or `budget_exhausted` in this change.
   ones; agentd still owns every other session transition.
 - An agent sees the sandbox share of its budget in `gregale mcp connection
   budget` through the existing spend figure.
+
+## Amendment 1 (2026-12-10): live and paused sessions end with the reason
+
+A running or paused session closed for its key or budget used to end with
+the ordinary `closed` outcome, so an agent or webhook consumer could not tell
+it from its own close. Now:
+
+- `sandbox_sessions` gains `close_reason_code` and `close_reason_message`
+  (expand migrations; their CHECKs are added NOT VALID, then validated).
+- apid writes them with `close_requested_at` when it closes a key's sessions.
+  A close the customer asks for leaves them NULL.
+- agentd reads them on lease renewal and ends the session with them as its
+  outcome; the sweep that ends paused sessions does the same. With no reason
+  the outcome stays `closed`.
+
+N-1 agentd ignores the columns and records `closed`, as before. Session end
+events read the session's outcome, so they carry the reason with no change.
+

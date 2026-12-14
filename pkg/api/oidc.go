@@ -16,12 +16,18 @@ package api
 // into one closed, narrower OIDC permission profile; omitted preserves the
 // historical deploy-only token.
 type OIDCExchangeRequest struct {
-	GitHubCI        *GitHubCIRunInput             `json:"github_ci,omitempty"`
-	Provider        string                        `json:"provider"`
-	Token           string                        `json:"token"`
-	Audience        string                        `json:"aud"`
-	App             string                        `json:"app,omitempty"`
-	Capability      string                        `json:"capability,omitempty"`
+	GitHubCI   *GitHubCIRunInput `json:"github_ci,omitempty"`
+	Provider   string            `json:"provider"`
+	Token      string            `json:"token"`
+	Audience   string            `json:"aud"`
+	App        string            `json:"app,omitempty"`
+	Capability string            `json:"capability,omitempty"`
+	// Connection is the agent connection's key id the agent capability
+	// exchanges for (ADR-20261211105719).
+	Connection string `json:"connection,omitempty"`
+	// Scopes narrows the agent capability's run token to these of the
+	// connection's scopes (ADR-20261211105719 amendment 1). Empty keeps all.
+	Scopes          []string                      `json:"scopes,omitempty"`
 	BrowserCheck    *PreviewBrowserCheckRequest   `json:"browser_check,omitempty"`
 	ProductionSmoke *GitHubProductionSmokeReport  `json:"production_smoke,omitempty"`
 	DeploymentCheck *StagedDeploymentCheckRequest `json:"deployment_check,omitempty"`

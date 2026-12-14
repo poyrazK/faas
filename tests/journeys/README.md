@@ -307,6 +307,22 @@ app in each account and verifies that one fixture push deploys both. It skips
 when the second credential is absent. Use disposable fixture accounts and a
 dedicated repository; the journey changes its `version.txt` on `main`.
 
+### Private-registry image runs
+
+`TestImageRunsPrivateRegistry` runs a private image with `gregale run
+--registry-username … --registry-password-stdin` and with `--docker-config`,
+and checks that the same image does not run without a credential. It skips
+unless all three are set:
+
+- `GREGALE_E2E_PRIVATE_IMAGE`: an image only the token can pull, on a
+  registry other than Docker Hub (for example
+  `ghcr.io/<org>/<private-repo>:tag`); it needs `sh` and `echo`.
+- `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
+  the registry user and a read-only token for it.
+
+`TestRunsFreePlanRefused` runs only on a Free account; the
+`free-plan-journeys` workflow runs it daily on the Free fixture.
+
 ### Payment journeys
 
 `TestBillingCheckout` and `TestBillingSubscription` change a subscription,

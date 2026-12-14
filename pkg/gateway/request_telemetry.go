@@ -131,6 +131,10 @@ type RequestTelemetryRow struct {
 	// Set only for anonymous traffic on an authoritative tenant surface.
 	PlatformTenantSurfaceID              string
 	PlatformTenantJWTAuthorizationRuleID string
+	// SubjectHash is api.SubjectHash of the verified JWT's sub, with a tenant
+	// only (ADR-20261209093623 slice 3c). Only exact rows keep it: a bucket
+	// representative is not one request, so collapse clears it.
+	SubjectHash string
 	// UsageOutboxed suppresses the debugger's legacy financial increment when
 	// usage is in the outbox or this is deliberately nonfinancial evidence
 	// (rejected admissions and internal dependency observations). It is not

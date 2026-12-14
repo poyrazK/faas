@@ -139,10 +139,13 @@ touch them. The tables below map each earlier name.
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
+| `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
+| `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
+| `gregale sandbox-volumes` | `gregale sandbox volume` |
 | `gregale scan` | `gregale deploy --plan` |
 | `gregale scheduled-releases` | `gregale release schedule` |
 | `gregale secrets` | `gregale env` |
@@ -612,6 +615,7 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants plan-history` | `gregale api tenant plan history` |
 | `gregale platform-tenants plan-update` | `gregale api tenant plan update` |
 | `gregale platform-tenants plans` | `gregale api tenant plan list` |
+| `gregale platform-tenants ranking` | `gregale api tenant ranking list` |
 | `gregale platform-tenants rate-card-create` | `gregale api tenant rate-card create` |
 | `gregale platform-tenants rate-cards` | `gregale api tenant rate-card list` |
 | `gregale platform-tenants set-plan` | `gregale api tenant plan set` |
@@ -713,7 +717,9 @@ touch them. The tables below map each earlier name.
 | `gregale run environments build` | `gregale sandbox environment publish` |
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
+| `gregale sandbox-browser act` | `gregale sandbox browser action run` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
+| `gregale sandbox-browser extract` | `gregale sandbox browser data extract` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
 | `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
@@ -724,7 +730,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
+| `gregale sandbox-sessions network` | `gregale sandbox session network update` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |

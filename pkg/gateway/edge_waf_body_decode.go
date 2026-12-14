@@ -129,7 +129,43 @@ var (
 // api.EdgeWAFBodyDecodeWait. The body is then scored as sent.
 var errWAFDecodeBusy = errors.New("brotli decode slots busy")
 
+// errWAFDecodeWindow: the brotli stream declares a window past
+// api.EdgeWAFBodyBrotliMaxWindowBits, uses the large-window extension, or has
+// no header. The body is then scored as sent.
+var errWAFDecodeWindow = errors.New("brotli window too large to decode in-path")
+
+// brotliWindowBits reads WBITS from a brotli stream header (RFC 7932
+// section 9.1). ok is false for an empty stream and for the large-window
+// extension, which a standard decoder refuses anyway.
+func brotliWindowBits(body []byte) (bits int, ok bool) {
+	if len(body) == 0 {
+		return 0, false
+	}
+	// Bits are read least significant first. A header needs at most 7 bits.
+	h := uint(body[0])
+	if len(body) > 1 {
+		h |= uint(body[1]) << 8
+	}
+	if h&1 == 0 {
+		return 16, true
+	}
+	if n := (h >> 1) & 7; n != 0 {
+		return 17 + int(n), true
+	}
+	switch m := (h >> 4) & 7; m {
+	case 0:
+		return 17, true
+	case 1:
+		return 0, false
+	default:
+		return 8 + int(m), true
+	}
+}
+
 func decodeWAFBrotli(body []byte, limit int) ([]byte, error) {
+	if bits, ok := brotliWindowBits(body); !ok || bits > api.EdgeWAFBodyBrotliMaxWindowBits {
+		return nil, errWAFDecodeWindow
+	}
 	select {
 	case wafBrotliDecodes <- struct{}{}:
 	default:

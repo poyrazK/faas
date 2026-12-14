@@ -28,7 +28,7 @@ for await (const row of rows.items(input, session,
 ```
 
 ```python
-from faas_sdk.preview import QueryTool
+from gregale.preview import QueryTool
 
 rows: QueryTool[Input, Row, Session] = QueryTool(
     contract, name="order_rows", description="Search rows from an owned order.",
