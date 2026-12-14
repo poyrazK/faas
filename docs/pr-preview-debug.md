@@ -144,7 +144,7 @@ current head, including when configuration blocks the build. Read it from
 preview slug and full `--head` SHA. Use a clean checkout at that commit and
 supply local test values for any required keys. The local command starts the
 recorded workload directory and supports source reloads. See
-[Run a preview locally](gregale-dev.md#reproduce-a-github-pr-preview).
+[Run a preview locally](preview-environments.md#reproduce-a-preview-locally).
 
 For a confirmed regression, **Copy local check command** selects the first
 failing release by deployment ID. Run it from a clean checkout at the

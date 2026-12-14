@@ -217,6 +217,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser pdf generate", "sandbox-browser pdf"},
 	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
 	{"sandbox browser data extract", "sandbox-browser extract"},
+	// ADR-20261211201414 §7: any page action.
+	{"sandbox browser action run", "sandbox-browser act"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
 	{"sandbox browser", "sandbox-browser"},

@@ -238,6 +238,7 @@ from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
 from .app_health_triage import AppHealthTriage
 from .app_health_triage_code import AppHealthTriageCode
+from .app_instance_resources import AppInstanceResources
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -4514,6 +4515,7 @@ __all__ = (
     "AppHealthResponseStatus",
     "AppHealthTriage",
     "AppHealthTriageCode",
+    "AppInstanceResources",
     "AppliedBuild",
     "AppLogDrainAnalyticsBucket",
     "AppLogDrainAnalyticsResponse",

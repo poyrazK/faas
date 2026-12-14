@@ -136,6 +136,7 @@ export type { AppHealthRequestPolicy } from './models/AppHealthRequestPolicy.js'
 export type { AppHealthRequests } from './models/AppHealthRequests.js';
 export type { AppHealthResponse } from './models/AppHealthResponse.js';
 export type { AppHealthTriage } from './models/AppHealthTriage.js';
+export type { AppInstanceResources } from './models/AppInstanceResources.js';
 export type { AppliedBuild } from './models/AppliedBuild.js';
 export type { AppLogDrainAnalyticsBucket } from './models/AppLogDrainAnalyticsBucket.js';
 export type { AppLogDrainAnalyticsResponse } from './models/AppLogDrainAnalyticsResponse.js';

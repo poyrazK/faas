@@ -231,6 +231,10 @@ RULES = [
     (r"gdpr|account/export|account-export|dpa|subprocessor|deletion|account-restore|deleted-account", "GDPR export"),
     (r"application-auth|gotrue|/v1/auth/|^auth$|auth-admin|auth-sdk|^/auth/|application_auth|end-user-auth", "Application Auth"),
     (r"application-standard|productstandards|^standards|org-standard", "Org application standards"),
+    # Account guides: moving projects is an org feature, and the email and
+    # password guide is about sign-in, not notification mail.
+    (r"^account-move-projects$", "Orgs:"),
+    (r"^account-change-email-password$", "Signup, login"),
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),
@@ -322,7 +326,8 @@ RULES = [
     (r"retry", "Gateway request retry"),
     (r"circuit", "Circuit breaking"),
     (r"static-egress|reserved-ip|egress-ip", "Static egress IP"),
-    (r"egress-allowlist|egress-extra|egress", "Egress allowlist"),
+    # ADR-20261213134629: tenant IPv6 egress (vmmd FAAS_TENANT_IPV6).
+    (r"egress-allowlist|egress-extra|egress|tenant-ipv6", "Egress allowlist"),
     (r"data-placement|data-upstream", "Data upstream discovery"),
     (r"tcp|host-port", "TCP listeners"),
     (r"udp", "UDP listeners"),
@@ -347,6 +352,8 @@ RULES = [
     (r"mcp", "MCP hosting"),
     (r"execution|disposable|image-run|interactive-run|run-artifact-deliver|run-(tasks|controls|history)|gregale-run-roadmap|^run(env|file|filestore|task)$", "Disposable isolated runs"),
     (r"companion|sidecar|extension", "Application companions"),
+    # Requests per function worker is a runtime setting, not autoscaling.
+    (r"^functions-concurrency$", "Function runtimes"),
     (r"reserved-concurrency|eviction-priority", "Reserved concurrency"),
     (r"warm-pool|warm-snapshot|warmpool", "Warm pool"),
     (r"scratch|disk-io|cpu-millicore|workload-class|vcpu|ram-mb|cpu-weight|cpu-quota|cpu-period|replica|node-sizing|resource-shape", "Resource sizing"),

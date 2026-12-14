@@ -222,3 +222,4 @@ cache_preflight_plan_changed
 postgres_database_bound
 postgres_database_task_active
 postgres_database_not_ready
+postgres_database_task_unsupported

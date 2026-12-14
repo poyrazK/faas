@@ -384,6 +384,13 @@ type Egress struct {
 	// dedicated gateway later is a manifest change: declare AgentGateway
 	// and turn on its vmmd switch, which takes precedence, then drop this.
 	SandboxNodeEgress bool `yaml:"sandbox_node_egress,omitempty"`
+
+	// TenantIPv6 (ADR-20261213134629) gives VMs that leave from their
+	// compute node IPv6 egress: vmmd FAAS_TENANT_IPV6, host IPv6
+	// forwarding, and the fd64:fa00::/96 masquerade out the uplink. A node
+	// whose uplink lacks a global IPv6 address or default route keeps
+	// IPv6 off. Fleets routing tenant egress through a gateway stay IPv4.
+	TenantIPv6 bool `yaml:"tenant_ipv6,omitempty"`
 }
 
 // TenantEgressGateway describes the operator-provisioned egress gateway.

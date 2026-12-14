@@ -43,6 +43,7 @@ func TestValidateSandboxBrowserMCPCall(t *testing.T) {
 		{"browser_tabs", `{"action":"list"}`, SandboxNetworkWeb, ""},
 		{"browser_file_upload", `{"paths":["/workspace/a.pdf"]}`, SandboxNetworkWeb, ""},
 		{"browser_file_upload", `{}`, SandboxNetworkWeb, ""},
+		{"browser_drag", `{"startTarget":"e3","endTarget":"e9","startElement":"card","endElement":"done column"}`, SandboxNetworkWeb, ""},
 		{"browser_take_screenshot", `{}`, SandboxNetworkWeb, ""},
 		{"browser_evaluate", `{}`, SandboxNetworkWeb, "tool must be one of"},
 		{"browser_run_code_unsafe", `{}`, SandboxNetworkWeb, "tool must be one of"},
@@ -60,6 +61,9 @@ func TestValidateSandboxBrowserMCPCall(t *testing.T) {
 		{"browser_select_option", `{"target":"e1","values":[]}`, SandboxNetworkWeb, "takes 1-"},
 		{"browser_select_option", `{"target":"e1","values":"a"}`, SandboxNetworkWeb, "array of strings"},
 		{"browser_file_upload", `{"paths":["/workspace/../etc/passwd"]}`, SandboxNetworkWeb, "/workspace"},
+		{"browser_drag", `{"startTarget":"e3"}`, SandboxNetworkWeb, "needs endTarget"},
+		{"browser_drag", `{"startTarget":1,"endTarget":"e9"}`, SandboxNetworkWeb, "startTarget must be a string"},
+		{"browser_drag", `{"startTarget":"e3","endTarget":"e9","modifiers":["Shift"]}`, SandboxNetworkWeb, "takes only"},
 		{"browser_click", `[]`, SandboxNetworkWeb, "JSON object"},
 		{"browser_click", `{"target":"` + strings.Repeat("x", SandboxBrowserMCPArgumentsMaxBytes) + `"}`, SandboxNetworkWeb, "larger than"},
 	} {
