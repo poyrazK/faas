@@ -22,13 +22,14 @@ T = TypeVar("T", bound="ReleasePreview")
 
 @_attrs_define
 class ReleasePreview:
-    """One exact PR preview deployment with its readiness and retained evidence."""
+    """One exact repository or PR preview deployment with its readiness and retained evidence."""
 
     parent_app: str
     parent_app_id: UUID
     preview_app: str
     preview_app_id: UUID
     pr_number: int
+    """Zero for a repository preview without a pull request."""
     deployment_id: UUID
     commit_sha: str
     status: str

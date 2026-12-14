@@ -343,6 +343,10 @@ func (s *PgStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, a
 		values ($1, $2, $3, $4, $5, $6, nullif($7, ''))
 		on conflict (account_id, installation_id, repo_full_name, pr_number)
 		do update set commit_sha = excluded.commit_sha, root_app_id = excluded.root_app_id,
+		first_preview_repository_id = case when pr_preview_sets.root_app_id = excluded.root_app_id
+		  then pr_preview_sets.first_preview_repository_id end,
+		first_preview_check_path = case when pr_preview_sets.root_app_id = excluded.root_app_id
+		  then pr_preview_sets.first_preview_check_path end,
 		member_app_ids = excluded.member_app_ids, closed_at = null, setup_error = null,
 		configuration_preflight = case when pr_preview_sets.commit_sha = excluded.commit_sha
 		  and pr_preview_sets.root_app_id = excluded.root_app_id then pr_preview_sets.configuration_preflight end,
@@ -539,6 +543,9 @@ func (m *MemStore) FailPRPreviewSetup(ctx context.Context, head PRPreviewHead, r
 	}
 	recorded := set.CommitSHA
 	set.CommitSHA, set.SetupError = head.CommitSHA, boundedSetupError(reason)
+	if previous := m.previewSets[key]; previous.RootAppID == set.RootAppID {
+		set.firstGitPreview = previous.firstGitPreview
+	}
 	m.previewSets[key] = set
 	if recorded != head.CommitSHA {
 		return nil
@@ -778,6 +785,9 @@ func (m *MemStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, 
 	}
 	if previous.RootAppID == set.RootAppID && previous.CommitSHA == set.CommitSHA {
 		set.Configuration = previous.Configuration
+	}
+	if previous := m.previewSets[key]; previous.RootAppID == set.RootAppID {
+		set.firstGitPreview = previous.firstGitPreview
 	}
 	m.previewSets[key] = set
 	return reserved, nil

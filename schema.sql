@@ -51860,6 +51860,23 @@ ALTER SEQUENCE public.financial_usage_evidence_id_seq OWNED BY public.financial_
 
 
 --
+-- Name: first_git_preview_repositories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.first_git_preview_repositories (
+    account_id uuid NOT NULL,
+    installation_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    repo_full_name text NOT NULL,
+    parent_app_id uuid NOT NULL,
+    base_branch text NOT NULL,
+    source_root text NOT NULL,
+    check_path text NOT NULL,
+    CONSTRAINT first_git_preview_repositories_repository_id_check CHECK ((repository_id > 0))
+);
+
+
+--
 -- Name: flag_conversion_daily; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -64570,6 +64587,8 @@ CREATE TABLE public.pr_preview_sets (
     branch_fallback text,
     response_verification jsonb,
     configuration_preflight jsonb,
+    first_preview_repository_id bigint,
+    first_preview_check_path text,
     CONSTRAINT pr_preview_sets_account_not_null CHECK ((account_id IS NOT NULL)),
     CONSTRAINT pr_preview_sets_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{7,64}$'::text)),
     CONSTRAINT pr_preview_sets_installation_id_check CHECK ((installation_id > 0)),
@@ -83581,6 +83600,14 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 
 --
+-- Name: first_git_preview_repositories first_git_preview_repositories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_repositories
+    ADD CONSTRAINT first_git_preview_repositories_pkey PRIMARY KEY (account_id, installation_id, repository_id);
+
+
+--
 -- Name: flag_conversion_daily flag_conversion_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98825,6 +98852,13 @@ CREATE INDEX deployments_failed_error_code_idx ON public.deployments USING btree
 
 
 --
+-- Name: deployments_first_git_activation_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployments_first_git_activation_pending_idx ON public.deployments USING btree ((((stage_state -> 'first_git_production_activation'::text) ->> 'next_check_at'::text)), id) WHERE (((stage_state -> 'first_git_production_activation'::text) ->> 'status'::text) = 'pending'::text);
+
+
+--
 -- Name: deployments_live_traffic_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -100306,6 +100340,13 @@ CREATE INDEX financial_usage_adjustment_original_idx ON public.financial_usage_e
 --
 
 CREATE INDEX financial_usage_instance_minute_idx ON public.financial_usage_evidence USING btree (instance_id, source_start, id);
+
+
+--
+-- Name: first_git_preview_repositories_repo_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX first_git_preview_repositories_repo_idx ON public.first_git_preview_repositories USING btree (lower(repo_full_name), installation_id);
 
 
 --
@@ -126285,6 +126326,22 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 ALTER TABLE ONLY public.financial_usage_evidence
     ADD CONSTRAINT financial_usage_evidence_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_repositories first_git_preview_repositories_account_id_installation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_repositories
+    ADD CONSTRAINT first_git_preview_repositories_account_id_installation_id_fkey FOREIGN KEY (account_id, installation_id) REFERENCES public.github_installations(account_id, installation_id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_repositories first_git_preview_repositories_parent_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_repositories
+    ADD CONSTRAINT first_git_preview_repositories_parent_app_id_fkey FOREIGN KEY (parent_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

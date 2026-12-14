@@ -18213,6 +18213,51 @@ func (q *Queries) EffectiveWorkflowDefinitions(ctx context.Context, db DBTX, arg
 	return column_1, err
 }
 
+const enableFirstGitPreviewRepository = `-- name: EnableFirstGitPreviewRepository :execrows
+INSERT INTO first_git_preview_repositories (
+    account_id, installation_id, repository_id, repo_full_name, parent_app_id, base_branch, source_root, check_path
+)
+SELECT $1::uuid, $2::bigint, $3::bigint,
+       $4::text, parent.id, $5::text, parent.root_dir,
+       $6::text
+FROM apps parent
+WHERE parent.id = $7::uuid AND parent.account_id = $1
+  AND parent.visibility = 'internal' AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.github_install_binding_id IS NULL AND parent.deleted_at IS NULL
+ON CONFLICT (account_id, installation_id, repository_id) DO UPDATE
+SET repo_full_name = EXCLUDED.repo_full_name
+WHERE first_git_preview_repositories.parent_app_id = EXCLUDED.parent_app_id
+  AND first_git_preview_repositories.base_branch = EXCLUDED.base_branch
+  AND first_git_preview_repositories.source_root = EXCLUDED.source_root
+  AND first_git_preview_repositories.check_path = EXCLUDED.check_path
+`
+
+type EnableFirstGitPreviewRepositoryParams struct {
+	AccountID      pgtype.UUID
+	InstallationID int64
+	RepositoryID   int64
+	RepoFullName   string
+	BaseBranch     string
+	CheckPath      string
+	ParentAppID    pgtype.UUID
+}
+
+func (q *Queries) EnableFirstGitPreviewRepository(ctx context.Context, db DBTX, arg EnableFirstGitPreviewRepositoryParams) (int64, error) {
+	result, err := db.Exec(ctx, enableFirstGitPreviewRepository,
+		arg.AccountID,
+		arg.InstallationID,
+		arg.RepositoryID,
+		arg.RepoFullName,
+		arg.BaseBranch,
+		arg.CheckPath,
+		arg.ParentAppID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const enqueueAppHealthNotification = `-- name: EnqueueAppHealthNotification :exec
 INSERT INTO app_webhook_event_outbox(account_id, app_id, event, source_id, payload, recipient_webhook_ids)
 VALUES($1::text::uuid, $2::text::uuid, 'app.health.changed',
@@ -55384,6 +55429,52 @@ func (q *Queries) ListFinishedWorkflowRunAttempts(ctx context.Context, db DBTX, 
 			&i.Attempt,
 			&i.StartedAt,
 			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFirstGitPreviewRepositories = `-- name: ListFirstGitPreviewRepositories :many
+SELECT r.account_id, r.installation_id, r.repository_id, r.repo_full_name, r.parent_app_id, r.base_branch, r.source_root, r.check_path FROM first_git_preview_repositories r
+JOIN apps parent ON parent.id = r.parent_app_id AND parent.account_id = r.account_id
+WHERE ($1::bigint = 0 OR r.installation_id = $1)
+  AND lower(r.repo_full_name) = lower($2::text)
+  AND ($3::text = '' OR r.account_id::text = $3)
+  AND parent.root_dir = r.source_root
+  AND parent.visibility = 'internal' AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.github_install_binding_id IS NULL AND parent.deleted_at IS NULL
+`
+
+type ListFirstGitPreviewRepositoriesParams struct {
+	InstallationID int64
+	RepoFullName   string
+	AccountID      string
+}
+
+func (q *Queries) ListFirstGitPreviewRepositories(ctx context.Context, db DBTX, arg ListFirstGitPreviewRepositoriesParams) ([]FirstGitPreviewRepository, error) {
+	rows, err := db.Query(ctx, listFirstGitPreviewRepositories, arg.InstallationID, arg.RepoFullName, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FirstGitPreviewRepository{}
+	for rows.Next() {
+		var i FirstGitPreviewRepository
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.InstallationID,
+			&i.RepositoryID,
+			&i.RepoFullName,
+			&i.ParentAppID,
+			&i.BaseBranch,
+			&i.SourceRoot,
+			&i.CheckPath,
 		); err != nil {
 			return nil, err
 		}
@@ -107487,6 +107578,52 @@ type RecordProjectFallbackWindowParams struct {
 func (q *Queries) RecordProjectFallbackWindow(ctx context.Context, db DBTX, arg RecordProjectFallbackWindowParams) error {
 	_, err := db.Exec(ctx, recordProjectFallbackWindow, arg.PreviousID, arg.ReleaseID)
 	return err
+}
+
+const recordRepositoryPreviewVerification = `-- name: RecordRepositoryPreviewVerification :execrows
+UPDATE deployments d
+SET stage_state = CASE
+    WHEN stage_state->'preview_verification'->>'verified' = 'true' THEN stage_state
+    ELSE coalesce(stage_state, '{}'::jsonb) || jsonb_build_object('preview_verification', $1::jsonb)
+END
+FROM apps preview
+JOIN apps parent ON parent.id = $7::uuid
+    AND parent.account_id = preview.account_id AND parent.org_id IS NOT DISTINCT FROM preview.org_id
+    AND parent.slug = preview.preview_of_slug AND parent.preview_of_slug IS NULL AND parent.deleted_at IS NULL
+    AND parent.root_dir IS NOT DISTINCT FROM preview.root_dir
+WHERE preview.id = $2::uuid AND preview.account_id = $3::uuid
+  AND preview.slug = $4::text AND preview.preview_pr_number IS NULL
+  AND preview.visibility = 'internal' AND preview.project_id IS NULL AND preview.preview_pr_state = 'open'
+  AND preview.deleted_at IS NULL AND preview.preview_expires_at > now()
+  AND d.id = $5::uuid AND d.app_id = preview.id AND d.pr_number IS NULL
+  AND d.kind = 'preview' AND d.scope = 'default' AND d.deleted_at IS NULL
+  AND d.status = 'live' AND d.commit_sha = $6::text
+`
+
+type RecordRepositoryPreviewVerificationParams struct {
+	Proof        []byte
+	PreviewAppID pgtype.UUID
+	AccountID    pgtype.UUID
+	PreviewSlug  string
+	DeploymentID pgtype.UUID
+	CommitSha    string
+	ParentAppID  pgtype.UUID
+}
+
+func (q *Queries) RecordRepositoryPreviewVerification(ctx context.Context, db DBTX, arg RecordRepositoryPreviewVerificationParams) (int64, error) {
+	result, err := db.Exec(ctx, recordRepositoryPreviewVerification,
+		arg.Proof,
+		arg.PreviewAppID,
+		arg.AccountID,
+		arg.PreviewSlug,
+		arg.DeploymentID,
+		arg.CommitSha,
+		arg.ParentAppID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordRequestIDJournal = `-- name: RecordRequestIDJournal :one

@@ -121,7 +121,8 @@ def sync_detailed(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and
@@ -179,7 +180,8 @@ def sync(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and
@@ -232,7 +234,8 @@ async def asyncio_detailed(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and
@@ -288,7 +291,8 @@ async def asyncio(
 
      Follow a branch push through its exact deployment and build. A
     successful HTTP check is the platform's recorded response for that
-    deployment. For a direct push handled by the default Gregale GitHub
+    deployment. When one deployment owns 100% of production traffic, the
+    result identifies it separately. For a direct push handled by the default Gregale GitHub
     Actions workflow, read the workflow attempt and any release it produced.
     With a configured CI gate, read the upstream CI attempt and its downstream
     deploy workflow. Repeat with the branch, deployment ID and exact CI and

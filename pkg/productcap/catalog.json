@@ -4849,6 +4849,7 @@
         "/v1/apps/{}/preview-fix-tracks",
         "/v1/apps/{}/preview-request",
         "/v1/apps/{}/previews",
+        "/v1/first-git-previews",
         "/v1/orgs/{}/previews",
         "/v1/preview",
         "/v1/previews",

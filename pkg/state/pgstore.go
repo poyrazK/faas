@@ -7210,6 +7210,27 @@ func (s *PgStore) UpsertGithubInstallBinding(ctx context.Context, b GitHubBindin
 			return fmt.Errorf("state: mark rebound app's PR previews stale: %w", err)
 		}
 	}
+	if err := writeGitHubInstallBinding(ctx, tx, b); err != nil {
+		return err
+	}
+	// A project left without an installation by a revoke or a repository
+	// removal takes the installation its app is reconnected through, for the
+	// same repository (ADR-20261102100001).
+	if _, err := tx.Exec(ctx, `
+		update projects p set install_id = $2, updated_at = now()
+		  from apps a
+		 where a.id = $1 and a.account_id = $4 and p.id = a.project_id and p.account_id = a.account_id
+		   and p.install_id is null and lower(p.repo_full_name) = lower($3)`,
+		b.AppID, b.InstallID, b.RepoFullName, b.AccountID); err != nil {
+		return fmt.Errorf("state: restore project GitHub installation: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("state: commit GitHub bind: %w", err)
+	}
+	return nil
+}
+
+func writeGitHubInstallBinding(ctx context.Context, tx pgx.Tx, b GitHubBinding) error {
 	tag, err := tx.Exec(ctx,
 		`update apps
 		 set github_install_id = $2,
@@ -7229,20 +7250,6 @@ func (s *PgStore) UpsertGithubInstallBinding(ctx context.Context, b GitHubBindin
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
-	}
-	// A project left without an installation by a revoke or a repository
-	// removal takes the installation its app is reconnected through, for the
-	// same repository (ADR-20261102100001).
-	if _, err := tx.Exec(ctx, `
-		update projects p set install_id = $2, updated_at = now()
-		  from apps a
-		 where a.id = $1 and a.account_id = $4 and p.id = a.project_id and p.account_id = a.account_id
-		   and p.install_id is null and lower(p.repo_full_name) = lower($3)`,
-		b.AppID, b.InstallID, b.RepoFullName, b.AccountID); err != nil {
-		return fmt.Errorf("state: restore project GitHub installation: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("state: commit GitHub bind: %w", err)
 	}
 	return nil
 }
@@ -9509,7 +9516,13 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, fmt.Errorf("state: update deployment traffic %d: %w", newPercent, ErrInvalidTrafficPercent)
 	}
 
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	var tx pgx.Tx
+	var err error
+	if target, ok := ctx.Value(firstGitActivationKey{}).(FirstGitActivationTarget); ok {
+		tx, err = s.beginAccountAppTrafficMutation(ctx, target.AccountID, target.AppID)
+	} else {
+		tx, err = s.pool.BeginTx(ctx, pgx.TxOptions{})
+	}
 	if err != nil {
 		return Deployment{}, fmt.Errorf("state: begin update traffic tx: %w", err)
 	}
@@ -9615,6 +9628,14 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 			return Deployment{}, ErrNotFound
 		}
 		return Deployment{}, fmt.Errorf("state: lock deployment %s: %w", id, err)
+	}
+
+	var firstActivation FirstGitActivation
+	if target, ok := ctx.Value(firstGitActivationKey{}).(FirstGitActivationTarget); ok {
+		firstActivation, err = pgAcceptFirstGitActivation(ctx, tx, target)
+		if err != nil {
+			return Deployment{}, err
+		}
 	}
 
 	// (2) Confirm the target row is 'live'. A superseded/failed row
@@ -9891,6 +9912,12 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 			return Deployment{}, ErrReleaseReviewChanged
 		}
 		if err := stampComparisonCanary(ctx, tx, *promotionReceipt, canaryLeaseExpiresAt); err != nil {
+			return Deployment{}, err
+		}
+	}
+
+	if firstActivation.Status != "" {
+		if err := pgWriteFirstGitActivation(ctx, tx, firstActivation, api.AppVisibilityPublic, 100); err != nil {
 			return Deployment{}, err
 		}
 	}

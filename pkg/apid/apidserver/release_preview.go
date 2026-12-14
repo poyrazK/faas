@@ -23,7 +23,7 @@ import (
 )
 
 func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, id string, narrow []string, source *api.PreviewReleaseSelector, head string, evidence bool, logs api.PreviewBuildLogCursor) (*api.ReleasePreview, error) {
-	if slug != "" && !api.ValidPreviewAppSlug(slug) {
+	if slug != "" && !api.ValidPreviewAppSlug(slug) && !api.ValidRepositoryPreviewSlug(slug) {
 		return nil, nil
 	}
 	ctx := r.Context()
@@ -34,7 +34,7 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	if err != nil {
 		return nil, err
 	}
-	if dep.Kind != state.DeploymentKindPreview || dep.Scope != api.DefaultEnvScope || dep.PRNumber <= 0 ||
+	if dep.Kind != state.DeploymentKindPreview || dep.Scope != api.DefaultEnvScope || dep.PRNumber < 0 ||
 		dep.DeletedAt != nil || !api.ValidSourceConfigurationCommit(dep.CommitSHA) {
 		return nil, nil
 	}
@@ -56,10 +56,20 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 	if err != nil {
 		return nil, err
 	}
-	expected, _ := api.PRPreviewSlug(preview.PreviewOfSlug, dep.PRNumber)
-	if expected == "" || preview.Slug != expected || preview.PreviewPrNumber != dep.PRNumber ||
+	if preview.PreviewPrNumber != dep.PRNumber || preview.PreviewOfSlug == "" ||
 		preview.Status == state.AppDeleted || slug != "" && preview.Slug != slug {
 		return nil, nil
+	}
+	if dep.PRNumber == 0 {
+		if !api.ValidRepositoryPreviewSlug(preview.Slug) || preview.Visibility != api.AppVisibilityInternal ||
+			preview.ProjectID != "" || head != "" && head != dep.CommitSHA {
+			return nil, nil
+		}
+	} else {
+		expected, err := api.PRPreviewSlug(preview.PreviewOfSlug, dep.PRNumber)
+		if err != nil || preview.Slug != expected {
+			return nil, nil
+		}
 	}
 	parent, err := s.store.AppBySlug(ctx, preview.PreviewOfSlug)
 	if errors.Is(err, state.ErrNotFound) {

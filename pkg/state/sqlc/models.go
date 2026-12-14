@@ -7861,6 +7861,17 @@ type FinancialUsageEvidence struct {
 	AdjustmentReason pgtype.Text
 }
 
+type FirstGitPreviewRepository struct {
+	AccountID      pgtype.UUID
+	InstallationID int64
+	RepositoryID   int64
+	RepoFullName   string
+	ParentAppID    pgtype.UUID
+	BaseBranch     string
+	SourceRoot     string
+	CheckPath      string
+}
+
 type FlagConversionDaily struct {
 	EnvironmentID pgtype.UUID
 	EventName     string
@@ -14966,21 +14977,23 @@ type PrPreviewReviewLink struct {
 }
 
 type PrPreviewSet struct {
-	InstallationID         int64
-	RepoFullName           string
-	PrNumber               int32
-	CommitSha              string
-	RootAppID              pgtype.UUID
-	MemberAppIds           []string
-	ClosedAt               pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	SetupError             pgtype.Text
-	AccountID              pgtype.UUID
-	MemberPins             []byte
-	MemberPinsHead         pgtype.Text
-	BranchFallback         pgtype.Text
-	ResponseVerification   []byte
-	ConfigurationPreflight []byte
+	InstallationID           int64
+	RepoFullName             string
+	PrNumber                 int32
+	CommitSha                string
+	RootAppID                pgtype.UUID
+	MemberAppIds             []string
+	ClosedAt                 pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	SetupError               pgtype.Text
+	AccountID                pgtype.UUID
+	MemberPins               []byte
+	MemberPinsHead           pgtype.Text
+	BranchFallback           pgtype.Text
+	ResponseVerification     []byte
+	ConfigurationPreflight   []byte
+	FirstPreviewRepositoryID pgtype.Int8
+	FirstPreviewCheckPath    pgtype.Text
 }
 
 type PreviewBrowserRetry struct {

@@ -7,13 +7,16 @@ import type { PreviewRequestLookup } from './PreviewRequestLookup.js';
 import type { PreviewVerificationResponse } from './PreviewVerificationResponse.js';
 import type { ReleasePreviewBuildLogs } from './ReleasePreviewBuildLogs.js';
 /**
- * One exact PR preview deployment with its readiness and retained evidence.
+ * One exact repository or PR preview deployment with its readiness and retained evidence.
  */
 export type ReleasePreview = {
   parent_app: string;
   parent_app_id: string;
   preview_app: string;
   preview_app_id: string;
+  /**
+   * Zero for a repository preview without a pull request.
+   */
   pr_number: number;
   deployment_id: string;
   commit_sha: string;

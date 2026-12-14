@@ -24,7 +24,14 @@ func (h *cliAuthHandlers) renderSecretEntryPage(w http.ResponseWriter, r *http.R
 		return
 	}
 	if _, _, _, ok := h.srv.secretEntryApp(r, acct, ticket); !ok {
-		h.renderSecretEntry(w, r, map[string]any{"Error": "The app changed. Ask the agent for a new request."})
+		message := "The app changed. Ask the agent for a new request."
+		if ticket.FirstGitPreview != nil {
+			message = "Preview secret entry is unavailable. Check the current preview review for its next step."
+			if ticket.FirstGitPreview.Production {
+				message = "Production secret entry is unavailable. Reopen the production staging review."
+			}
+		}
+		h.renderSecretEntry(w, r, map[string]any{"Error": message})
 		return
 	}
 	hash, _ := hex.DecodeString(ticket.ExchangeHash)

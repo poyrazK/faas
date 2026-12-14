@@ -84,6 +84,21 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 	}
+	firstPreview, _ := r.Context().Value(firstGitPreviewContextKey{}).(*firstGitPreviewPlan)
+	if firstPreview != nil && !firstPreview.matchesPreview(app) {
+		api.WriteProblem(w, api.ErrSourceRefStale("the private first preview changed before submission"))
+		return
+	}
+	production, _ := r.Context().Value(firstGitProductionContextKey{}).(*firstGitProductionSource)
+	reviewedFirstGit := firstPreview
+	if production != nil {
+		if !production.plan.matchesProductionApp(app) || req.Ref != production.plan.Receipt.CommitSHA ||
+			req.Repo != production.plan.Repo || req.PRNumber != 0 || req.TrafficPercent == nil || *req.TrafficPercent != 0 || !req.NoTriggers {
+			api.WriteProblem(w, api.ErrSourceRefStale("the reviewed first production stage changed before submission"))
+			return
+		}
+		reviewedFirstGit = &production.plan
+	}
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Ref = strings.TrimSpace(req.Ref)
 	req.SourceBranch = strings.TrimSpace(req.SourceBranch)
@@ -125,6 +140,10 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if problem := reviewedSourceStage(req, rolloutReq); problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	if production != nil {
+		rolloutReq.Scope = api.DefaultEnvScope
+		rolloutReq.ExpectedReview = &production.releaseReview
 	}
 	checkPolicy, checkPolicyProblem := s.sourceDeploymentCheckPolicy(r.Context(), app, req)
 	if checkPolicyProblem != nil {
@@ -173,7 +192,13 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, problem)
 		return
 	}
-	access, p := s.resolveSourceRefDeployAccess(r.Context(), acct, app, req)
+	var access sourceRefAccess
+	var p *api.Problem
+	if reviewedFirstGit == nil {
+		access, p = s.resolveSourceRefDeployAccess(r.Context(), acct, app, req)
+	} else {
+		access.installID, p = s.requireOwnedGitHubInstallation(r.Context(), acct.ID, reviewedFirstGit.InstallID)
+	}
 	if p != nil {
 		api.WriteProblem(w, p)
 		return
@@ -262,7 +287,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if stream.Stats != nil {
 		resolvedSHA = stream.Stats.ResolvedCommitSHA
 	}
-	if req.ExpectedSource != nil && (resolvedSHA != req.Ref || stream.Stats == nil || stream.Stats.BytesStreamed != spoolBytes) {
+	if (req.ExpectedSource != nil || reviewedFirstGit != nil) && (resolvedSHA != req.Ref || stream.Stats == nil || stream.Stats.BytesStreamed != spoolBytes) {
 		api.WriteProblem(w, api.ErrSourceRefStale("GitHub returned a different commit than the reviewed source"))
 		return
 	}
@@ -292,14 +317,14 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, problem)
 		return
 	}
-	if req.StageVerificationPath != "" {
+	if req.StageVerificationPath != "" || production != nil {
 		report := s.checkSourceConfiguration(r.Context(), app, resolvedSHA, spoolPath)
 		if report.Status != api.SourceConfigurationReady {
 			api.WriteProblem(w, sourceConfigurationProblem(report))
 			return
 		}
 	}
-	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil, s.agentStepsAllowed(acct))
+	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil || reviewedFirstGit != nil, s.agentStepsAllowed(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
@@ -309,7 +334,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, buildProblem)
 		return
 	}
-	releaseCommand, releaseProblem := reviewedSourceReleaseCommand(spoolPath, app, manifest, req.ExpectedSource != nil, s.releasePhaseOff)
+	releaseCommand, releaseProblem := reviewedSourceReleaseCommand(spoolPath, app, manifest, req.ExpectedSource != nil || reviewedFirstGit != nil, s.releasePhaseOff)
 	if releaseProblem != nil {
 		api.WriteProblem(w, releaseProblem)
 		return
@@ -334,6 +359,10 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	rollout, sched, rolloutProblem := s.prepareSourceDeploymentRollout(r, acct, app, manifest, rolloutReq)
 	if rolloutProblem != nil {
 		api.WriteProblem(w, rolloutProblem)
+		return
+	}
+	if production != nil && (!rollout.TrafficPercentExplicit || rollout.TrafficPercent != 0 || rollout.CanaryTotalSteps != 0) {
+		api.WriteProblem(w, api.ErrSourceRefStale("production staging requires explicit zero traffic"))
 		return
 	}
 	if !s.admitCanaryDeployment(w, r, rollout) {
@@ -374,6 +403,16 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
+	if reviewedFirstGit != nil {
+		if p := s.checkFirstGitPreviewRuntimeSecrets(r.Context(), *reviewedFirstGit, app); p != nil {
+			api.WriteProblem(w, p)
+			return
+		}
+		if p := s.checkFirstGitPreviewHead(r.Context(), *reviewedFirstGit); p != nil {
+			api.WriteProblem(w, p)
+			return
+		}
+	}
 	if !s.admitAccountDeploy(w, r, acct) {
 		return
 	}
@@ -396,6 +435,14 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 	}
+	if firstPreview != nil {
+		operationID = "first-git-preview-" + firstPreview.AttemptID
+	}
+	var productionPreviewID string
+	if production != nil {
+		operationID = "first-git-production-" + production.plan.AttemptID
+		productionPreviewID = production.previewID
+	}
 	var rebuildSource *api.DeploymentRebuildSource
 	if rebuild != nil {
 		checkBranch, operationID = rebuild.Branch, rebuildOperationID(rebuild.ID)
@@ -410,36 +457,41 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			RepositoryID: req.ExpectedSource.RepositoryID, InstallationID: installID, Branch: checkBranch,
 			DeploymentScoped: req.StageDeploymentCheck != "", DeploymentSelector: req.StageDeploymentCheck}
 	}
+	deploymentKind := state.DeploymentKindGitHub
+	if firstPreview != nil {
+		deploymentKind = state.DeploymentKindPreview
+	}
 	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
-		OperationID:                operationID,
-		Rebuild:                    rebuildSource,
-		PrepareBuild:               s.stagePostgresChangesForBuild(acct, app, stagedManifest),
-		ExpectedReview:             rolloutReq.ExpectedReview,
-		ReviewedRolloutMode:        req.NativeRollout,
-		ReviewedSettings:           reviewedSettings,
-		OperationDefinitions:       operationSpecs,
-		OperationAdmissionEnabled:  s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, operationSpecs),
-		Activity:                   s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "source_ref", "scope": rollout.Scope}),
-		AppID:                      app.ID,
-		Kind:                       state.DeploymentKindGitHub,
-		SourcePath:                 spoolPath,
-		SourceBytes:                spoolBytes,
-		SourceRoot:                 app.RootDir,
-		DockerfilePath:             sourceBuild.path,
-		DockerfileBuild:            sourceBuild.options,
-		SourceURL:                  fmt.Sprintf("github://%s@%s", req.Repo, resolvedSHA),
-		CommitSHA:                  resolvedSHA,
-		GitHubSourceRef:            branchRef,
-		GitHubInstallationID:       sourceInstallationID,
-		StagedResponsePath:         req.StageVerificationPath,
-		StagedBrowserCheckSpec:     req.StageBrowserCheckSpec,
-		StagedVerificationWorkflow: req.StageVerificationWorkflow,
-		StagedGitHubCheck:          githubCheck,
-		StagedCheckPolicyRevision:  checkPolicy.Revision,
-		Scope:                      rollout.Scope,
-		FunctionRuntime:            functionRuntimeForApp(app),
-		LogSpool:                   spoolRoot(),
-		Log:                        s.log,
+		OperationID:                 operationID,
+		Rebuild:                     rebuildSource,
+		PrepareBuild:                s.stagePostgresChangesForBuild(acct, app, stagedManifest),
+		ExpectedReview:              rolloutReq.ExpectedReview,
+		ReviewedRolloutMode:         req.NativeRollout,
+		ReviewedSettings:            reviewedSettings,
+		OperationDefinitions:        operationSpecs,
+		OperationAdmissionEnabled:   s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, operationSpecs),
+		Activity:                    s.newDeploymentActivity(r.Context(), r, acct, app, map[string]any{"source": "source_ref", "scope": rollout.Scope}),
+		AppID:                       app.ID,
+		Kind:                        deploymentKind,
+		SourcePath:                  spoolPath,
+		SourceBytes:                 spoolBytes,
+		SourceRoot:                  app.RootDir,
+		DockerfilePath:              sourceBuild.path,
+		DockerfileBuild:             sourceBuild.options,
+		SourceURL:                   fmt.Sprintf("github://%s@%s", req.Repo, resolvedSHA),
+		CommitSHA:                   resolvedSHA,
+		GitHubSourceRef:             branchRef,
+		GitHubInstallationID:        sourceInstallationID,
+		FirstGitProductionPreviewID: productionPreviewID,
+		StagedResponsePath:          req.StageVerificationPath,
+		StagedBrowserCheckSpec:      req.StageBrowserCheckSpec,
+		StagedVerificationWorkflow:  req.StageVerificationWorkflow,
+		StagedGitHubCheck:           githubCheck,
+		StagedCheckPolicyRevision:   checkPolicy.Revision,
+		Scope:                       rollout.Scope,
+		FunctionRuntime:             functionRuntimeForApp(app),
+		LogSpool:                    spoolRoot(),
+		Log:                         s.log,
 		// Issue #606 / SAFE-RELEASES-E.1: server-stamped actor
 		// attribution. The source-ref path is the dashboard +
 		// CLI flow that streams a GH repo through the apid
@@ -481,7 +533,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		// A queued source build may have committed even when its reply was
 		// lost. Retain reviewed source on ambiguous enqueue failure.
-		if req.ExpectedSource != nil && !errors.Is(err, state.ErrReleaseReviewChanged) {
+		if (req.ExpectedSource != nil || production != nil) && !errors.Is(err, state.ErrReleaseReviewChanged) {
 			sourceAccepted = true
 		}
 		s.writeDeploymentCreateError(w, err)

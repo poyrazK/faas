@@ -38,6 +38,11 @@ func toolInputSchema[In any]() *jsonschema.Schema {
 	if err != nil {
 		panic(fmt.Sprintf("mcpmanagement: input schema for %T: %v", *new(In), err))
 	}
+	// The shared app selector conveys this in the tool documentation.
+	// Keep help that specifies a permission, scope or fallback.
+	if app := schema.Properties["app"]; app != nil && (app.Description == "App slug" || app.Description == "app slug") {
+		app.Description = ""
+	}
 	actual, _ := toolInputSchemas.LoadOrStore(key, schema)
 	return actual.(*jsonschema.Schema)
 }

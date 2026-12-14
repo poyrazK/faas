@@ -2217,11 +2217,12 @@ gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --apply
 
 Follow a GitHub commit to its exact production or preview deployment
 
-`gregale release follow [--preview] [--repo <REPO>] [--logs] [--build-id <ID>] [--after-seq <SEQ>] [--app <SLUG>] [--commit <SHA>] [--branch <BRANCH>] [--release <ID>] [--run-id <ID>] [--run-attempt <N>] [--deploy-run-id <ID>] [--deploy-run-attempt <N>] [--no-wait] [--timeout <DURATION>]`
+`gregale release follow [--preview] [--verify] [--repo <REPO>] [--logs] [--build-id <ID>] [--after-seq <SEQ>] [--app <SLUG>] [--commit <SHA>] [--branch <BRANCH>] [--release <ID>] [--run-id <ID>] [--run-attempt <N>] [--deploy-run-id <ID>] [--deploy-run-attempt <N>] [--no-wait] [--timeout <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--preview` | follow a GitHub pull request preview |  |
+| `--verify` | verify the exact response on the canonical production URL |  |
 | `--repo <REPO>` | GitHub repository for --preview (defaults to origin) |  |
 | `--logs` | follow exact preview build output |  |
 | `--build-id <ID>` | pinned build ID for --logs |  |
@@ -2241,6 +2242,7 @@ Examples:
 
 ```sh
 gregale release follow
+gregale release follow --verify
 gregale release follow --preview --logs
 gregale release follow --preview --repo owner/repo --commit SHA --no-wait
 ```
@@ -2376,6 +2378,41 @@ Compare recorded HTTP checks, browser checks, or builds for a failed preview and
 Reads the stored checks without sending requests to either deployment.
 
 Reuse recheck from --json to compare the same releases after the PR advances. A fix wait returns its latest selectors on timeout or interrupt.
+
+### preview first
+
+Review and verify the first private preview of a GitHub repository or pull request
+
+`gregale preview first [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--check-path <PATH>` | application GET path to verify |  |
+| `--resume <OPERATION_ID>` | operation ID from the review |  |
+| `--yes` | submit the reviewed preview, production stage, or activation |  |
+| `--enable-previews` | enable automatic private previews for this pull request |  |
+| `--stage-production` | review or resume the first zero-traffic production build from the verified repository preview |  |
+| `--activate-production` | review or resume public activation of the exact staged production build |  |
+| `--activation-review <TOKEN>` | review token required when approving public activation |  |
+| `--track-production` | review or follow production branch tracking after verified activation |  |
+| `--tracking-review <TOKEN>` | review token required when approving production branch tracking |  |
+| `--follow-commit <SHA>` | full SHA of a production push to inspect |  |
+| `--follow-deployment <ID>` | deployment ID to pin when following a production push |  |
+| `--enable-repository-previews` | enable private previews on future pull requests into the reviewed base branch |  |
+
+Examples:
+
+```sh
+gregale preview first --check-path /ready https://github.com/acme/api
+gregale preview first --check-path /ready https://github.com/acme/api/pull/42
+gregale preview first --resume OPERATION_ID --yes
+gregale preview first --resume OPERATION_ID
+gregale preview first --resume OPERATION_ID --enable-previews
+gregale preview first --resume OPERATION_ID --enable-repository-previews
+gregale preview first --resume OPERATION_ID --activate-production
+gregale preview first --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
+```
 
 ### preview create
 

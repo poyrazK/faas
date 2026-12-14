@@ -206,17 +206,18 @@ type EnqueueParams struct {
 	// GitHubSourceRef is populated when a GitHub deployment was resolved from
 	// a mutable branch (source-ref request or webhook push). Imaged rechecks
 	// it immediately before promotion.
-	GitHubSourceRef            string
-	GitHubInstallationID       int64
-	Rebuild                    *api.DeploymentRebuildSource
-	StagedResponsePath         string
-	StagedBrowserCheckSpec     string
-	StagedVerificationWorkflow bool
-	StagedGitHubCheck          *state.StagedGitHubCheck
-	StagedCheckPolicyRevision  int64
-	PreviewResponseContractSHA string
-	Scope                      string
-	Handler                    string
+	GitHubSourceRef             string
+	GitHubInstallationID        int64
+	Rebuild                     *api.DeploymentRebuildSource
+	FirstGitProductionPreviewID string
+	StagedResponsePath          string
+	StagedBrowserCheckSpec      string
+	StagedVerificationWorkflow  bool
+	StagedGitHubCheck           *state.StagedGitHubCheck
+	StagedCheckPolicyRevision   int64
+	PreviewResponseContractSHA  string
+	Scope                       string
+	Handler                     string
 	// FunctionRuntime carries the app's explicit runtime for markerless
 	// function sources. It is used only when static profiling finds no
 	// framework marker; the runtime remains authoritative in builderd.
@@ -423,6 +424,12 @@ func hashSourceFile(path string) (string, error) {
 // <FAAS_SPOOL_ROOT>/projects/<acct>/<project>/<appID>.tar.gz (see
 // cmd/apid/scan_service.go + apply helper).
 func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
+	if p.FirstGitProductionPreviewID != "" && (!api.ValidDeploymentResponseCheckID(p.FirstGitProductionPreviewID) ||
+		p.Kind != state.DeploymentKindGitHub || p.ExpectedReview == nil || p.ExpectedReview.LatestDeploymentID != "" ||
+		len(p.ExpectedReview.ServingDeploymentIDs) != 0 || !p.TrafficPercentExplicit || p.TrafficPercent != 0 || p.CanaryTotalSteps != 0 ||
+		(p.Scope != "" && p.Scope != api.DefaultEnvScope) || p.StagedResponsePath != "") {
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: first production staging requires an empty production baseline and explicit zero traffic")
+	}
 	if p.StagedResponsePath != "" && (p.ExpectedReview == nil || len(p.ExpectedReview.ServingDeploymentIDs) != 1) {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: staged response verification requires one reviewed predecessor")
 	}
@@ -778,6 +785,8 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			StagedBrowserCheckSpec: p.StagedBrowserCheckSpec, StagedGitHubCheck: p.StagedGitHubCheck,
 			StagedVerificationWorkflow: p.StagedVerificationWorkflow, StagedCheckPolicyRevision: p.StagedCheckPolicyRevision,
 		})
+	} else if p.FirstGitProductionPreviewID != "" {
+		input.StageState, _ = json.Marshal(state.StageState{FirstGitProductionPreviewID: p.FirstGitProductionPreviewID})
 	} else if p.PreviewResponseContractSHA != "" {
 		input.StageState, _ = json.Marshal(state.StageState{PreviewResponseContractSHA: p.PreviewResponseContractSHA})
 	}

@@ -666,6 +666,9 @@ type MemStore struct {
 	scenarioPlatformCalls     []memScenarioCapturedPlatformCall
 	scenarioTestChaosPlans    map[string]chaos.Lease
 	scenarioTestChaosMatches  map[string]map[string]int64
+
+	firstGitPreviewRepositories map[firstGitPreviewRepositoryKey]FirstGitPreviewRepository
+
 	previewSets               map[string]PRPreviewSet
 	privateNetworkAttachments map[string]AppPrivateNetworkAttachment
 
@@ -6885,6 +6888,17 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 			return Deployment{}, promotionAttemptError(prior, *promotionReceipt)
 		}
 	}
+	var firstActivation FirstGitActivation
+	if target, ok := ctx.Value(firstGitActivationKey{}).(FirstGitActivationTarget); ok {
+		firstActivation, err = m.acceptFirstGitActivationLocked(target, d)
+		if err != nil {
+			return Deployment{}, err
+		}
+		if err := stampFirstGitActivation(&d, firstActivation); err != nil {
+			return Deployment{}, err
+		}
+	}
+
 	automation := releaseAutomationFenceFrom(ctx)
 	if automation != nil {
 		review, err := m.releaseReviewLocked(d.AppID, api.DefaultEnvScope)
@@ -7080,6 +7094,15 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if err != nil {
 		return Deployment{}, err
 	}
+	if firstActivation.Status != "" {
+		app := m.apps[d.AppID]
+		app.Visibility = api.AppVisibilityPublic
+		if err := m.validateMemAppTrafficChangeLocked(ctx, app); err != nil {
+			return Deployment{}, err
+		}
+		m.apps[app.ID] = app
+	}
+
 	m.putDeploymentLocked(id, d)
 	for i, sibling := range siblings {
 		other := m.deployments[sibling.ID]
