@@ -722,6 +722,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
 | `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
+| `gregale sandbox-browser rules` | `gregale sandbox browser rule` |
 | `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
 | `gregale sandbox-browser screenshot` | `gregale sandbox browser screenshot capture` |
 | `gregale sandbox-jobs artifact` | `gregale sandbox job artifact get` |

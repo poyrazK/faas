@@ -17,7 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxBrowserRulesUsage = "usage: gregale sandbox browser rules <get|set|clear> <sandbox-id> [--file FILE|-] [--block TYPES]"
+const sandboxBrowserRulesUsage = "usage: gregale sandbox browser rule <get|set|clear> <sandbox-id> [--file FILE|-] [--block TYPES]"
 
 func cmdSandboxBrowserRules(args []string) int {
 	flags, positional := splitArgsForFlags(args)
