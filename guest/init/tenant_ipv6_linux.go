@@ -114,11 +114,11 @@ func addTenantIPv6() error {
 	}
 	index := int32(ifreq.Uint32())
 	addr := in6Ifreq{Addr: netip.MustParseAddr(tenantIPv6Address).As16(), PrefixLen: tenantIPv6Prefix, Ifindex: index}
-	if err := ioctlPtr(fd, unix.SIOCSIFADDR, unsafe.Pointer(&addr)); err != nil && err != unix.EEXIST {
+	if err := ioctlPtr(fd, unix.SIOCSIFADDR, unsafe.Pointer(&addr)); err != nil && err != unix.EEXIST { //nolint:gosec // in6_ifreq, layout pinned by TestTenantIPv6IoctlLayout
 		return fmt.Errorf("add %s/%d on %s: %w", tenantIPv6Address, tenantIPv6Prefix, tenantIPv6Iface, err)
 	}
 	route := in6Rtmsg{Gateway: netip.MustParseAddr(tenantIPv6Gateway).As16(), Metric: 1, Flags: unix.RTF_UP | unix.RTF_GATEWAY, Ifindex: index}
-	if err := ioctlPtr(fd, unix.SIOCADDRT, unsafe.Pointer(&route)); err != nil && err != unix.EEXIST {
+	if err := ioctlPtr(fd, unix.SIOCADDRT, unsafe.Pointer(&route)); err != nil && err != unix.EEXIST { //nolint:gosec // in6_rtmsg, layout pinned by TestTenantIPv6IoctlLayout
 		return fmt.Errorf("add IPv6 default route via %s: %w", tenantIPv6Gateway, err)
 	}
 	return nil

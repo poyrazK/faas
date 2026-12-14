@@ -206,7 +206,7 @@ func TestTenantIPv6RevokeIsSticky(t *testing.T) {
 	inst.Net.IPv6, inst.Net.Netns = true, "fc-i-v"
 	m.live["i-v"] = inst
 	err := m.resumeHookWithNetwork(t.Context(), inst, func(ctx context.Context) error {
-		m.revokeTenantIPv6(t.Context(), inst) // lands while the hook runs
+		m.revokeTenantIPv6(ctx, inst) // lands while the hook runs
 		resumeNetworkFromContext(ctx).guest.Store(true)
 		return nil
 	})
