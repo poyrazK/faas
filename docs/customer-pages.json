@@ -4,6 +4,13 @@
   "routes": [
     {"path": "", "source": "docs/quickstart.md"},
     {"path": "account", "source": "docs/account.md"},
+    {"path": "account-invite-members", "source": "docs/account-invite-members.md"},
+    {"path": "account-member-roles", "source": "docs/account-member-roles.md"},
+    {"path": "account-org-api-keys", "source": "docs/account-org-api-keys.md"},
+    {"path": "account-move-projects", "source": "docs/account-move-projects.md"},
+    {"path": "account-sign-in-security", "source": "docs/account-sign-in-security.md"},
+    {"path": "account-change-email-password", "source": "docs/account-change-email-password.md"},
+    {"path": "account-export-delete", "source": "docs/account-export-delete.md"},
     {"path": "agents", "source": "docs/agents.md"},
     {"path": "agent-project-instructions", "source": "docs/agent-project-instructions.md"},
     {"path": "agent-cli", "source": "docs/agent-cli.md"},

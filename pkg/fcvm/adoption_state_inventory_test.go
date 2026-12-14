@@ -185,6 +185,7 @@ var adoptionInstanceInventory = map[string]string{
 	"Characterization":                "rebuilt", // ObservedClass only: the liveness contract of an undeclared worker
 	"Runtime":                         "rebuilt",
 	"FrameworkReadyAt":                "rebuilt",
+	"appResources":                    "reset", // the adopted guest continues sending live samples
 	"DiskUsedBytes":                   "reset", // sampled again
 	"DiskCapacityBytes":               "reset",
 	"DiskPressure":                    "reset",

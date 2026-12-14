@@ -429,6 +429,7 @@ from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
 from .app_health_triage import AppHealthTriage
 from .app_health_triage_code import AppHealthTriageCode
+from .app_instance_resources import AppInstanceResources
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -1334,6 +1335,8 @@ from .create_platform_tenant_webhook_request import CreatePlatformTenantWebhookR
 from .create_platform_tenant_webhook_request_delivery_format import CreatePlatformTenantWebhookRequestDeliveryFormat
 from .create_platform_tenant_webhook_request_event_filter_item import CreatePlatformTenantWebhookRequestEventFilterItem
 from .create_platform_tenant_webhook_request_retry_policy import CreatePlatformTenantWebhookRequestRetryPolicy
+from .create_postgres_database_task_request import CreatePostgresDatabaseTaskRequest
+from .create_postgres_database_task_request_mode import CreatePostgresDatabaseTaskRequestMode
 from .create_preview_request import CreatePreviewRequest
 from .create_private_network_peering_request import CreatePrivateNetworkPeeringRequest
 from .create_private_network_request import CreatePrivateNetworkRequest
@@ -2203,6 +2206,7 @@ from .environment_git_source_spec_mode import EnvironmentGitSourceSpecMode
 from .environment_git_source_spec_provider import EnvironmentGitSourceSpecProvider
 from .environment_git_source_update import EnvironmentGitSourceUpdate
 from .environment_git_source_update_mode import EnvironmentGitSourceUpdateMode
+from .environment_job_input_prefix import EnvironmentJobInputPrefix
 from .environment_job_schedule import EnvironmentJobSchedule
 from .environment_job_smoke import EnvironmentJobSmoke
 from .environment_policy import EnvironmentPolicy
@@ -5812,6 +5816,9 @@ from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
+from .postgres_database_task import PostgresDatabaseTask
+from .postgres_database_task_mode import PostgresDatabaseTaskMode
+from .postgres_database_task_status import PostgresDatabaseTaskStatus
 from .postgres_migration_lock_probe import PostgresMigrationLockProbe
 from .postgres_migration_lock_probe_outcome import PostgresMigrationLockProbeOutcome
 from .postgres_migration_lock_risk import PostgresMigrationLockRisk
@@ -9376,6 +9383,7 @@ __all__ = (
     "AppHealthResponseStatus",
     "AppHealthTriage",
     "AppHealthTriageCode",
+    "AppInstanceResources",
     "ApplicationStandardAdoption",
     "ApplicationStandardAssignment",
     "ApplicationStandardAssignmentList",
@@ -10256,6 +10264,8 @@ __all__ = (
     "CreatePlatformTenantWebhookRequestDeliveryFormat",
     "CreatePlatformTenantWebhookRequestEventFilterItem",
     "CreatePlatformTenantWebhookRequestRetryPolicy",
+    "CreatePostgresDatabaseTaskRequest",
+    "CreatePostgresDatabaseTaskRequestMode",
     "CreatePreviewRequest",
     "CreatePrivateNetworkPeeringRequest",
     "CreatePrivateNetworkRequest",
@@ -11104,6 +11114,7 @@ __all__ = (
     "EnvironmentGitSourceSpecProvider",
     "EnvironmentGitSourceUpdate",
     "EnvironmentGitSourceUpdateMode",
+    "EnvironmentJobInputPrefix",
     "EnvironmentJobSchedule",
     "EnvironmentJobSmoke",
     "EnvironmentPolicy",
@@ -14472,6 +14483,9 @@ __all__ = (
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
+    "PostgresDatabaseTask",
+    "PostgresDatabaseTaskMode",
+    "PostgresDatabaseTaskStatus",
     "PostgresMigrationLockProbe",
     "PostgresMigrationLockProbeOutcome",
     "PostgresMigrationLockRisk",
