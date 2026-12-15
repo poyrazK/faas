@@ -8,7 +8,7 @@
 -- retry resumes it. It cascades from its document and its account and has no
 -- app foreign key: billing records survive an app purge (ADR-20261020090607).
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE product_control_credit_note_exports (
+CREATE TABLE IF NOT EXISTS product_control_credit_note_exports (
     document_id uuid PRIMARY KEY REFERENCES product_control_billing_documents(id) ON DELETE CASCADE,
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     app_id uuid NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE product_control_credit_note_exports (
         (status = 'pending' AND provider_credit_note_id = '' AND completed_at IS NULL)
         OR (status = 'completed' AND provider_credit_note_id <> '' AND invoice_line_id <> '' AND amount_minor > 0 AND completed_at IS NOT NULL))
 );
-CREATE INDEX product_control_credit_note_exports_account ON product_control_credit_note_exports (account_id);
+CREATE INDEX IF NOT EXISTS product_control_credit_note_exports_account ON product_control_credit_note_exports (account_id);
 
 -- +goose Down
 DROP TABLE IF EXISTS product_control_credit_note_exports;
