@@ -342,6 +342,10 @@ func (m *MemStore) validateProjectReleaseFallbackForAppsLocked(appIDs []string, 
 var _ ProjectReleaseSetPromotionStore = (*MemStore)(nil)
 
 func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, allowGitOpsReplacement bool, stagedFlags *FeatureFlagVersion, bindingGrants ...*environmentBindingPublication) (ProjectReleaseSet, error) {
+	return m.publishProjectReleaseSetPinsLocked(accountID, projectID, environment, ttlSeconds, members, allowGitOpsReplacement, false, stagedFlags, bindingGrants...)
+}
+
+func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, allowGitOpsReplacement, pinsOptional bool, stagedFlags *FeatureFlagVersion, bindingGrants ...*environmentBindingPublication) (ProjectReleaseSet, error) {
 	if !validReleaseTTL(ttlSeconds) || len(members) == 0 && !allowGitOpsReplacement || len(members) > api.ProjectReleaseSetMaxMembers || !api.ValidProjectEnvironmentSlug(environment) {
 		return ProjectReleaseSet{}, ErrInvalidArgument
 	}
@@ -387,7 +391,7 @@ func (m *MemStore) publishProjectReleaseSetLocked(accountID, projectID, environm
 		}
 		count++
 		depID, exists := byApp[app.ID]
-		if !exists || app.Manifest.RevisionPinTTLSeconds < ttlSeconds {
+		if !exists || app.Manifest.RevisionPinTTLSeconds < releaseMemberPinRequired(ttlSeconds, pinsOptional) {
 			return ProjectReleaseSet{}, ErrConflict
 		}
 		dep, ok := m.deployments[depID]

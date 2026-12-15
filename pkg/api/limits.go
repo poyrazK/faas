@@ -13550,6 +13550,14 @@ const (
 	// VM's cumulative usage (ADR-20261027090013 step 11). A report lost
 	// with vmmd costs at most this much measurement.
 	SandboxUsageReportSec = 60
+	// SandboxStatsSampleSec is how often vmmd samples a running session
+	// VM's CPU, memory and network for its live stats, and
+	// SandboxStatsHistory how many samples it keeps in memory (one hour;
+	// ADR-20261214155209 §2). SandboxStatsDiskSec is how often it asks the
+	// guest how full /workspace is, never while the VM is frozen.
+	SandboxStatsSampleSec = 5
+	SandboxStatsHistory   = 720
+	SandboxStatsDiskSec   = 30
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -22147,6 +22155,16 @@ const BuildOnlyRetireBatch = 50
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
 
+// Compose container options a service's guest applies
+// (ADR-20261213183620): at most ComposeTmpfsMountsMax tmpfs mounts and
+// ComposeSysctlsMax sysctls, each value at most ComposeSysctlValueMaxLen
+// bytes.
+const (
+	ComposeTmpfsMountsMax    = 8
+	ComposeSysctlsMax        = 32
+	ComposeSysctlValueMaxLen = 256
+)
+
 // ConfigFilesMax caps the Compose configs one service bakes into its app
 // layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
 // ConfigFilesTotalMaxBytes all of a service's files together, and
@@ -22969,8 +22987,9 @@ const UnclaimedDeployTTLDefault = UnclaimedDeployTTLHoursDefault * time.Hour
 // its pause may take SandboxNamedVolumePauseSecPerGB longer per GB it writes.
 //
 // A resume pinned to its pause's node for a named volume that has no pause
-// version waits SandboxPinnedResumeWaitSec for that node, then boots from the
-// newest version without the capture.
+// version waits SandboxPinnedResumeWaitSec for that node, then is refused
+// (sandbox_volume_version_behind) until the owner accepts booting from the
+// newest version without the capture (ADR-20261209094558 amendment 1).
 const (
 	SandboxNamedVolumePauseSecPerGB = 15
 	SandboxPinnedResumeWaitSec      = 1800

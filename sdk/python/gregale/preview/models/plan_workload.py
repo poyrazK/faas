@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..models.compose_healthcheck import ComposeHealthcheck
     from ..models.compose_process import ComposeProcess
     from ..models.compose_resources import ComposeResources
+    from ..models.container_options import ContainerOptions
     from ..models.host_entry import HostEntry
     from ..models.plan_detected_by import PlanDetectedBy
     from ..models.plan_source_host import PlanSourceHost
@@ -98,6 +99,8 @@ class PlanWorkload:
     """The service's Compose extra_hosts, added to its guest's /etc/hosts."""
     ulimits: list[Ulimit] | Unset = UNSET
     """The service's Compose ulimits, set on its app process."""
+    container_options: ContainerOptions | Unset = UNSET
+    """A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."""
     resources: ComposeResources | Unset = UNSET
     """A Compose service's deploy.replicas and deploy.resources.limits, converted to app settings. Omitted fields
     are undeclared and keep the app's own settings."""
@@ -253,6 +256,10 @@ class PlanWorkload:
                 ulimits_item = ulimits_item_data.to_dict()
                 ulimits.append(ulimits_item)
 
+        container_options: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.container_options, Unset):
+            container_options = self.container_options.to_dict()
+
         resources: dict[str, Any] | Unset = UNSET
         if not isinstance(self.resources, Unset):
             resources = self.resources.to_dict()
@@ -400,6 +407,8 @@ class PlanWorkload:
             field_dict["extra_hosts"] = extra_hosts
         if ulimits is not UNSET:
             field_dict["ulimits"] = ulimits
+        if container_options is not UNSET:
+            field_dict["container_options"] = container_options
         if resources is not UNSET:
             field_dict["resources"] = resources
         if depends_on is not UNSET:
@@ -464,6 +473,7 @@ class PlanWorkload:
         from ..models.compose_healthcheck import ComposeHealthcheck
         from ..models.compose_process import ComposeProcess
         from ..models.compose_resources import ComposeResources
+        from ..models.container_options import ContainerOptions
         from ..models.host_entry import HostEntry
         from ..models.plan_detected_by import PlanDetectedBy
         from ..models.plan_source_host import PlanSourceHost
@@ -567,6 +577,13 @@ class PlanWorkload:
                 ulimits_item = Ulimit.from_dict(ulimits_item_data)
 
                 ulimits.append(ulimits_item)
+
+        _container_options = d.pop("container_options", UNSET)
+        container_options: ContainerOptions | Unset
+        if isinstance(_container_options, Unset):
+            container_options = UNSET
+        else:
+            container_options = ContainerOptions.from_dict(_container_options)
 
         _resources = d.pop("resources", UNSET)
         resources: ComposeResources | Unset
@@ -720,6 +737,7 @@ class PlanWorkload:
             hostname=hostname,
             extra_hosts=extra_hosts,
             ulimits=ulimits,
+            container_options=container_options,
             resources=resources,
             depends_on=depends_on,
             depends_on_conditions=depends_on_conditions,

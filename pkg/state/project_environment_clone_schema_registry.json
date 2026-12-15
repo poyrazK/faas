@@ -20260,6 +20260,7 @@
       "created_at",
       "mode",
       "mount_path",
+      "older_version_accepted_at",
       "pause_version_missing_at",
       "position",
       "session_id",
@@ -20302,6 +20303,22 @@
       "period_start",
       "storage_millicents",
       "stored_byte_hours"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_billing_progress",
+    "columns": [
+      "account_id",
+      "closed_at",
+      "delivered_millicents",
+      "mode",
+      "pending_fixed",
+      "pending_millicents",
+      "period_start",
+      "provider",
+      "updated_at",
+      "version"
     ],
     "kind": "operational"
   },

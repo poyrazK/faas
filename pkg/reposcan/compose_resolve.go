@@ -262,6 +262,28 @@ func interpolateComposeCandidate(candidate *composeCandidate, values map[string]
 		}
 		*field.value = resolved
 	}
+	// Keys ADR-20261213183620 started applying used to be ignored with a
+	// warning, so a value that cannot be interpolated leaves the key out
+	// with a warning instead of failing the scan.
+	for _, field := range []struct {
+		name  string
+		value *any
+	}{
+		{name: "sysctls", value: &candidate.Sysctls},
+		{name: "cap_add", value: &candidate.CapAdd},
+		{name: "cap_drop", value: &candidate.CapDrop},
+		{name: "shm_size", value: &candidate.ShmSize},
+		{name: "tmpfs", value: &candidate.Tmpfs},
+		{name: "volumes", value: &candidate.Volumes},
+	} {
+		resolved, err := interpolateComposeValue(*field.value, values, source, service, field.name)
+		if err != nil {
+			*field.value = nil
+			candidate.interpolationWarnings = append(candidate.interpolationWarnings, fmt.Sprintf("%s ignored: %v", field.name, err))
+			continue
+		}
+		*field.value = resolved
+	}
 	ports, err := interpolateComposeValue(candidate.Ports, values, source, service, "ports")
 	if err != nil {
 		return err

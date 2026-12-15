@@ -28,6 +28,7 @@ class FakeGregale {
   kind = 'ephemeral';
   controls: string[] = [];
   reads = 0;
+  statsRefusal = '';
   tokens = 0;
   staleTokens = new Set<string>();
   files = new Map<string, Uint8Array>();
@@ -87,6 +88,13 @@ class FakeGregale {
       this.created = JSON.parse(text);
       if (this.created?.kind) this.kind = String(this.created.kind);
       return json(201, this.view());
+    }
+    if (control && method === 'GET' && path === `${base}/usage`) {
+      return json(200, {
+        sandbox_id: ID, measured_seconds: 9000, running_seconds: 5400, paused_seconds: 3600, frozen_seconds: 2400, gb_hours: 3,
+        peak_memory_mb: 2100, final: true, updated_at: '2026-12-14T16:00:00Z',
+        estimate: { amount_millicents: 15000, rate_millicents_per_gb_hour: 5000, basis: 'overage_rate', billed: false },
+      });
     }
     if (control && method === 'POST' && path === `${base}/file-links`) {
       const req = JSON.parse(text);
@@ -238,6 +246,14 @@ class FakeGregale {
       case 'POST /desktop-profile:save':
         this.desktopProfileSaves++;
         return json(200, { bytes: 4096, sha256: 'ef' });
+      case 'GET /stats': {
+        if (this.statsRefusal) return json(409, { code: this.statsRefusal, title: 'x', detail: 'y' });
+        const sample = { at: '2026-12-14T16:00:05Z', cpu_percent: 50, memory_bytes: 200, rx_bytes: 7, tx_bytes: 9 };
+        return json(200, {
+          sandbox_id: ID, state: 'running', vcpus: 2, memory_limit_mb: 1024, interval_seconds: 5, current: sample, history: [sample],
+          disk: { used_bytes: 1000, total_bytes: 4000, at: '2026-12-14T16:00:05Z' },
+        });
+      }
       case 'POST /workspace:hydrate':
         this.hydrated.push(new Uint8Array(body as Uint8Array));
         return json(200, { bytes: 1, entries: 1 });
@@ -892,4 +908,24 @@ test('browser extract', async () => {
   fake.actionResults.set(2, { kind: 'extract', exit_code: 1,
     output: '{"code":"sandbox_extract_invalid_output","detail":"the model\'s answer does not match the schema"}' });
   await assert.rejects(session.extract({ integrationId, model: 'm', schema }), /does not match the schema/);
+});
+
+// adr: 20261214155209 §1, §2
+test('usage and stats read the session without resuming it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const usage = await session.usage();
+  assert.equal(usage.runningSeconds, 5400);
+  assert.equal(usage.gbHours, 3);
+  assert.deepEqual(usage.estimate, { amountMillicents: 15000, rateMillicentsPerGbHour: 5000, basis: 'overage_rate', billed: false });
+  const stats = await session.stats();
+  assert.deepEqual(stats?.current, { at: '2026-12-14T16:00:05Z', cpuPercent: 50, memoryBytes: 200, rxBytes: 7, txBytes: 9 });
+  assert.deepEqual(stats?.disk, { usedBytes: 1000, totalBytes: 4000, at: '2026-12-14T16:00:05Z' });
+  assert.equal(stats?.history.length, 1);
+  fake.statsRefusal = 'sandbox_not_ready';
+  assert.equal(await session.stats(), undefined);
+  fake.statsRefusal = '';
+  fake.state = 'paused';
+  assert.equal(await session.stats(), undefined);
+  assert.equal(fake.controls.filter((c) => c.endsWith('/resume')).length, 0);
 });

@@ -1054,6 +1054,13 @@ func (m *MemStore) JobRunReplayFailed(_ context.Context, sourceRunID, accountID 
 		fanned = append(fanned, created)
 		tasks[i] = created
 	}
+	sourceIndexes := make([]int, len(failed))
+	for i, task := range failed {
+		sourceIndexes[i] = task.TaskIndex
+	}
+	if err := m.replayJobPrefixRunLocked(sourceRunID, run.ID, sourceIndexes, now); err != nil {
+		return JobRun{}, nil, err
+	}
 	m.putJobRunLocked(run.ID, run)
 	m.jobTasks[run.ID] = tasks
 	return run, fanned, nil

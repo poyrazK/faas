@@ -33,7 +33,7 @@ from .filesystem import (
     WriteEntry,
     WriteInfo,
 )
-from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
+from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
     "DEFAULT_API_BASE",
@@ -72,6 +72,7 @@ __all__ = [
     "Sandbox",
     "SandboxException",
     "SandboxInfo",
+    "SandboxMetrics",
     "SandboxNotFoundException",
     "SandboxPaginator",
     "SandboxQuery",
