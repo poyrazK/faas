@@ -59,10 +59,12 @@ func TestFlagsFreePlan(t *testing.T) {
 		tg.ok(t, time.Minute, "flag", "rollout", "set", "checkout", "50", "--project", project)
 		tg.ok(t, time.Minute, "flag", "create", "journey-plan", "--project", project)
 		tg.ok(t, time.Minute, "flag", "rule", "create", "journey-plan", "--id", "pro", "--attr", "plan=pro", "--project", project)
-		res := tg.ok(t, time.Minute, "flag", "inspect", "--project", project, "--key", "journey-plan",
-			"--customer-id", "00000000-0000-4000-8000-0000000000f1", "--attr", "plan=pro")
-		if doc := object(t, res.stdout); field(doc, "value") != true {
-			t.Fatalf("inspect with plan=pro: %s", compact(doc))
+		// Free has no platform customers (the platform-tenants API is not on
+		// Free), so a rule never matches there: inspect explains the decision
+		// from the current configuration as customer_missing.
+		res := tg.ok(t, time.Minute, "flag", "inspect", "--project", project, "--key", "journey-plan", "--attr", "plan=pro")
+		if doc := object(t, res.stdout); num(doc, "config_version") < 1 || str(doc, "reason") != "customer_missing" {
+			t.Fatalf("inspect on Free: %s", compact(doc))
 		}
 		doc := object(t, tg.ok(t, time.Minute, "flag", "get", "--project", project).stdout)
 		flags, _ := field(doc, "flags").([]any)
