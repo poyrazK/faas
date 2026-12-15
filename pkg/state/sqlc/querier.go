@@ -548,6 +548,9 @@ type Querier interface {
 	// missing (pgx.ErrNoRows maps to state.ErrNotFound in pgstore).
 	BumpInstanceTailCount(ctx context.Context, db DBTX, arg BumpInstanceTailCountParams) (int32, error)
 	BumpReleaseHistoryAdmission(ctx context.Context, db DBTX, appID pgtype.UUID) error
+	// Preview the same output target as FinishAgentWork without writing a result.
+	// Sharing also needs the live producer checked by AgentWorkProducer.
+	CanFinishAgentWork(ctx context.Context, db DBTX, arg CanFinishAgentWorkParams) (bool, error)
 	CanaryEventLossPendingReceipts(ctx context.Context, db DBTX, arg CanaryEventLossPendingReceiptsParams) ([]CanaryEventLossPendingReceiptsRow, error)
 	CancelAgentWork(ctx context.Context, db DBTX, arg CancelAgentWorkParams) ([]pgtype.UUID, error)
 	// A queued fork has no instance yet and is cancelled directly. A restoring or
@@ -1539,10 +1542,9 @@ type Querier interface {
 	// ADR-20261031101000: replay resets attempts, so a keyed row whose pending
 	// deadline has passed would only expire again.
 	DeadLetterInvocationWorkExpired(ctx context.Context, db DBTX, invocationID pgtype.UUID) (bool, error)
-	// event_route entries cannot be replayed (DeadLetterReplayable), so they never
-	// take a page from replay-all. Neither does keyed work whose pending deadline
-	// has passed (ADR-20261031101000); replaying one entry by id still reaches it,
-	// so the refusal names the deadline.
+	// Keep failure history, but exclude unreplayable entries before paging.
+	// A cancelled contract or a pruned invocation must not block older work.
+	// Direct replay still reports the specific refusal for an expired keyed job.
 	DeadLetterReplayCandidateIDs(ctx context.Context, db DBTX, arg DeadLetterReplayCandidateIDsParams) ([]string, error)
 	// A person approves or denies a request that is still pending and unexpired;
 	// a denial may carry a note for the agent (ADR-20261107140000 §6). It returns

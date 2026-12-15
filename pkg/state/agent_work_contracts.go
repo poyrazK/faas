@@ -154,6 +154,27 @@ func validateContractArtifacts(ctx context.Context, tx pgx.Tx, p sqlc.StagedAgen
 	return nil
 }
 
+// Native jobs can be acknowledged, but have no agent work item to receive
+// results or files. Preview the destination without publishing or granting access.
+func previewAgentWorkOutput(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc.AgentQueueRouteRow, id string) error {
+	if in.Result == nil && len(in.ArtifactIDs) == 0 {
+		return nil
+	}
+	if _, err := ownedAgentWorkFiles(ctx, tx, in, r, in.ArtifactIDs, api.AgentWorkResultArtifacts); err != nil {
+		return err
+	}
+	ok, err := sqlc.New().CanFinishAgentWork(ctx, tx, sqlc.CanFinishAgentWorkParams{
+		MessageID: mustPgUUID(id), AccountID: mustPgUUID(in.AccountID), AppID: r.AppID,
+		BindingID: r.BindingID, OrgID: r.OrgID, ShareArtifacts: in.ShareArtifacts})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrAgentWorkMissing
+	}
+	return nil
+}
+
 // A preview never authorizes an acknowledgement. Completion validates
 // again under the invocation lock and atomically stages the final result.
 func checkAgentWorkOutput(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc.AgentQueueRouteRow, inv Invocation, expected bool) (AgentQueueResult, error) {
@@ -170,7 +191,7 @@ func checkAgentWorkOutput(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 		return out, nil
 	}
 	if in.Operation == AgentValidateWorkOutput {
-		if _, err = ownedAgentWorkFiles(ctx, tx, in, r, in.ArtifactIDs, api.AgentWorkResultArtifacts); err != nil {
+		if err = previewAgentWorkOutput(ctx, tx, in, r, inv.ID); err != nil {
 			return out, err
 		}
 	}

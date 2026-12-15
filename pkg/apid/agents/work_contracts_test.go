@@ -179,9 +179,62 @@ func TestAgentWorkContractWithoutPublications(t *testing.T) {
 	}
 }
 
+func TestAgentWorkContractSharedPreview(t *testing.T) {
+	f, src := newArtifactFixture(t)
+	bindAgentTestQueue(t, f)
+	file := saveFile(t, f, src, "save", []byte("report"))
+	queueResult(t, f.call(t, "producer", "enqueue", "submit", map[string]any{"queue": "jobs", "payload": 1}), "queued")
+	claim := publicationClaim(t, f, "worker", "claim")
+	args := map[string]any{"queue": "jobs", "claim_id": claim.ClaimID, "artifact_ids": []string{file}, "share_artifacts": true}
+	queueResult(t, f.call(t, "worker", "validate_work_output", "check", args), "valid")
+	queueFileRead(t, f, "producer", "preview", file, false)
+
+	f.sql(t, `INSERT INTO agent_callback_revocations(endpoint_id,thread_id,account_id,revoked_at)
+		VALUES ($1,'producer',$2,now()+interval '1 hour')`, eventEndpoint, callbackAccount)
+	for _, op := range []string{"validate_work_output", "complete_work"} {
+		if got := f.call(t, "worker", op, op, args); !strings.Contains(got, "work unavailable") {
+			t.Fatal(op, got)
+		}
+	}
+	queueResult(t, f.call(t, "worker", "complete_work", "plain", publicationArgs(claim.ClaimID)), "completed")
+}
+
+func TestAgentWorkContractNativeOutput(t *testing.T) {
+	f, src := newArtifactFixture(t)
+	s := bindAgentTestQueue(t, f)
+	file := saveFile(t, f, src, "save", []byte("report"))
+	bindings, err := s.ListQueueBindingsForApp(t.Context(), callbackAccount, eventApp)
+	if err != nil || len(bindings) != 1 {
+		t.Fatalf("bindings %d: %v", len(bindings), err)
+	}
+	_, err = s.EnqueueInvocation(t.Context(), state.Invocation{AccountID: callbackAccount, AppID: eventApp,
+		Source: state.InvocationQueue, QueueName: "jobs", QueueBindingID: bindings[0].ID,
+		Payload: []byte(`"native"`), DueAt: time.Now().Add(-time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := publicationClaim(t, f, "worker", "claim")
+	for field, value := range map[string]any{"result": 42, "artifact_ids": []string{file}} {
+		args := map[string]any{"queue": "jobs", "claim_id": claim.ClaimID, field: value}
+		for _, op := range []string{"validate_work_output", "complete_work"} {
+			if got := f.call(t, "worker", op, op+field, args); !strings.Contains(got, "work unavailable") {
+				t.Errorf("%s accepted %s for a native job: %s", op, field, got)
+			}
+		}
+	}
+	ref := publicationArgs(claim.ClaimID)
+	queueResult(t, f.call(t, "worker", "validate_work_output", "plain", ref), "valid")
+	queueResult(t, f.call(t, "worker", "complete_work", "ack", ref), "completed")
+}
+
 func TestAgentWorkContractExpiredDeadLetter(t *testing.T) {
 	f, _ := newArtifactFixture(t)
 	s := bindAgentTestQueue(t, f)
+	// A newer expired job must not keep an older, replayable failure
+	// out of a one-entry replay page.
+	queueResult(t, f.call(t, "producer", "enqueue", "plain", map[string]any{"queue": "jobs", "payload": 1}), "queued")
+	older := failAgentJob(t, f, "older")
+	f.sql(t, `UPDATE dead_letter_events SET last_failed_at=last_failed_at-interval '1 minute' WHERE source_id=$1`, older)
 	job := queueResult(t, f.call(t, "producer", "enqueue", "post", map[string]any{
 		"queue": "jobs", "payload": 0, "required_artifacts": []string{"report.pdf"},
 	}), "queued")
@@ -207,6 +260,12 @@ func TestAgentWorkContractExpiredDeadLetter(t *testing.T) {
 	})
 	if err != nil || len(leases) != 0 {
 		t.Fatal(leases, err)
+	}
+	if n, err := s.ReplayDeadLetterEvents(t.Context(), callbackAccount, eventApp, 1); err != nil || n != 1 {
+		t.Fatalf("replay behind expired job: %d, %v", n, err)
+	}
+	if err := f.pool.QueryRow(t.Context(), `SELECT state FROM invocations WHERE id=$1`, older).Scan(&status); err != nil || status != "pending" {
+		t.Fatal(status, err)
 	}
 }
 

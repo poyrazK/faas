@@ -274,6 +274,19 @@ UPDATE agent_work_contracts k SET checked_claim_id=sqlc.arg(claim_id)::uuid,
 FROM invocations i WHERE i.id=k.message_id AND k.message_id=sqlc.arg(message_id)::uuid
  AND i.state='dispatching' AND i.lease_expires_at>clock_timestamp();
 
+-- Preview the same output target as FinishAgentWork without writing a result.
+-- Sharing also needs the live producer checked by AgentWorkProducer.
+-- name: CanFinishAgentWork :one
+SELECT EXISTS (
+ SELECT 1 FROM agent_work_items w JOIN agent_queue_calls c ON c.id=w.producer_id
+ WHERE w.message_id=sqlc.arg(message_id)::uuid AND w.finished_at IS NULL
+ AND c.account_id=sqlc.arg(account_id)::uuid AND c.app_id=sqlc.arg(app_id)::uuid AND c.binding_id=sqlc.arg(binding_id)::uuid
+ AND c.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid
+ AND (NOT sqlc.arg(share_artifacts)::bool OR (c.created_at+interval '48 hours'>statement_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=c.endpoint_id
+   AND v.thread_id=c.thread_id AND v.revoked_at>=c.issued_at)))
+) AS eligible;
+
 -- name: FinishAgentWork :execrows
 UPDATE agent_work_items w SET result_data=sqlc.narg(result_data)::bytea,artifact_ids=sqlc.arg(artifact_ids)::uuid[],finished_at=clock_timestamp()
  FROM agent_queue_calls c WHERE c.id=w.producer_id AND w.message_id=sqlc.arg(message_id)::uuid

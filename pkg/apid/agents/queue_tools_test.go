@@ -214,6 +214,33 @@ func TestAgentQueueWakeAndRevocation(t *testing.T) {
 	queueResult(t, f.call(t, "worker", "claim_work", "after", map[string]string{"queue": "jobs"}), "claimed")
 }
 
+func TestAgentQueueWakeAfterSettlement(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	f.parkQueue(t, "worker", "wait")
+	queueResult(t, f.call(t, "sender", "enqueue", "put", map[string]any{"queue": "jobs", "payload": "job"}), "queued")
+	// An inbox outage, unlike a conflicting reply, must leave the waiter live.
+	f.sql(t, `UPDATE agent_queue_calls SET next_attempt_at=clock_timestamp() WHERE tool_call_id='wait'`)
+	f.h.Inbox = failingInbox{f.inbox}
+	if n, err := f.h.DeliverQueueWork(t.Context()); err == nil || n != 0 {
+		t.Fatalf("expected retryable delivery failure, got %d, %v", n, err)
+	}
+	f.h.Inbox = f.inbox
+	f.wakeQueue(t, 1)
+	claim := queueResult(t, resultText(t, f.inbox.messages[1]), "claimed")
+	// The worker saw the reply and finished before the dispatcher recovered
+	// from a lost acknowledgement. Its next reply would say the claim is stale.
+	queueResult(t, f.call(t, "worker", "complete_work", "done", publicationArgs(claim.ClaimID)), "completed")
+	f.sql(t, `UPDATE agent_queue_calls SET next_attempt_at=clock_timestamp() WHERE tool_call_id='wait'`)
+	f.wakeQueue(t, 0)
+	var waiting bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT next_attempt_at IS NOT NULL FROM agent_queue_calls WHERE tool_call_id='wait'`).Scan(&waiting); err != nil || waiting {
+		t.Fatal("answered claim still queued for delivery", waiting, err)
+	}
+	if len(f.inbox.messages) != 3 {
+		t.Fatal("unexpected extra reply")
+	}
+}
+
 func TestAgentQueueConcurrentClaims(t *testing.T) {
 	f, s := newAgentQueueFixture(t)
 	ctx := context.Background()

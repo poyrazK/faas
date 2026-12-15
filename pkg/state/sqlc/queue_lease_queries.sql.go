@@ -850,6 +850,43 @@ func (q *Queries) BindAgentWorkInputs(ctx context.Context, db DBTX, arg BindAgen
 	return items, nil
 }
 
+const canFinishAgentWork = `-- name: CanFinishAgentWork :one
+SELECT EXISTS (
+ SELECT 1 FROM agent_work_items w JOIN agent_queue_calls c ON c.id=w.producer_id
+ WHERE w.message_id=$1::uuid AND w.finished_at IS NULL
+ AND c.account_id=$2::uuid AND c.app_id=$3::uuid AND c.binding_id=$4::uuid
+ AND c.org_id IS NOT DISTINCT FROM $5::uuid
+ AND (NOT $6::bool OR (c.created_at+interval '48 hours'>statement_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=c.endpoint_id
+   AND v.thread_id=c.thread_id AND v.revoked_at>=c.issued_at)))
+) AS eligible
+`
+
+type CanFinishAgentWorkParams struct {
+	MessageID      pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	BindingID      pgtype.UUID
+	OrgID          pgtype.UUID
+	ShareArtifacts bool
+}
+
+// Preview the same output target as FinishAgentWork without writing a result.
+// Sharing also needs the live producer checked by AgentWorkProducer.
+func (q *Queries) CanFinishAgentWork(ctx context.Context, db DBTX, arg CanFinishAgentWorkParams) (bool, error) {
+	row := db.QueryRow(ctx, canFinishAgentWork,
+		arg.MessageID,
+		arg.AccountID,
+		arg.AppID,
+		arg.BindingID,
+		arg.OrgID,
+		arg.ShareArtifacts,
+	)
+	var eligible bool
+	err := row.Scan(&eligible)
+	return eligible, err
+}
+
 const cancelAgentWork = `-- name: CancelAgentWork :many
 UPDATE invocations i SET state='cancelled',completed_at=clock_timestamp(),lease_expires_at=NULL,instance_id=NULL
  FROM agent_work_items w WHERE i.id=w.message_id
