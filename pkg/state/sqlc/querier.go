@@ -7365,7 +7365,8 @@ type Querier interface {
 	ProductControlOwnedApp(ctx context.Context, db DBTX, arg ProductControlOwnedAppParams) (pgtype.UUID, error)
 	ProductControlPutRevision(ctx context.Context, db DBTX, arg ProductControlPutRevisionParams) error
 	// Marks a customer's ended trial resolved, moving them to fallback_plan when
-	// given (ADR-20261022180921).
+	// given (ADR-20261022180921), and records the outcome the inbox reports
+	// (amendment 1).
 	ProductControlResolveTrial(ctx context.Context, db DBTX, arg ProductControlResolveTrialParams) error
 	// A change of revision or plan is appended to the plan history in the same
 	// statement, so every writer records it (ADR-20261021154511). A customer

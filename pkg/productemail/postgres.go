@@ -26,7 +26,7 @@ func pgTime(at time.Time) pgtype.Timestamptz {
 }
 func stringID(id pgtype.UUID) string { return uuid.UUID(id.Bytes).String() }
 func subscription(row sqlc.ProductControlEmailSubscription) Subscription {
-	return Subscription{Key: Key{AccountID: stringID(row.AccountID), AppID: stringID(row.AppID), TenantID: stringID(row.TenantID), AuthAppID: stringID(row.AuthAppID), OrganizationID: stringID(row.OrganizationID), ActorID: stringID(row.ActorID)}, AppSlug: row.AppSlug, AuthSlug: row.AuthSlug, Version: row.Version, Work: row.WorkOutcomes, Help: row.HelpReplies, WorkSince: row.WorkSince.Time, HelpSince: row.HelpSince.Time, ExpiresAt: row.ExpiresAt.Time, Grant: row.GrantSealed, Cursor: row.ScanCursor, PauseReason: row.PauseReason, PausedAt: row.PausedAt.Time, Generation: row.RecipientGeneration, PauseRecipient: row.PauseRecipientSealed}
+	return Subscription{Key: Key{AccountID: stringID(row.AccountID), AppID: stringID(row.AppID), TenantID: stringID(row.TenantID), AuthAppID: stringID(row.AuthAppID), OrganizationID: stringID(row.OrganizationID), ActorID: stringID(row.ActorID)}, AppSlug: row.AppSlug, AuthSlug: row.AuthSlug, Version: row.Version, Work: row.WorkOutcomes, Help: row.HelpReplies, WorkSince: row.WorkSince.Time, HelpSince: row.HelpSince.Time, ExpiresAt: row.ExpiresAt.Time, Grant: row.GrantSealed, Cursor: row.ScanCursor, PauseReason: row.PauseReason, PausedAt: row.PausedAt.Time, Generation: row.RecipientGeneration, PauseRecipient: row.PauseRecipientSealed, Billing: row.BillingNotices, BillingSince: row.BillingSince.Time}
 }
 func delivery(row sqlc.ProductControlEmailDelivery) (Delivery, error) {
 	d := Delivery{ProductEmailDelivery: api.ProductEmailDelivery{ID: stringID(row.ID), Status: row.Status, Reason: row.Reason, Attempts: int(row.Attempts), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}, SubscriptionID: stringID(row.SubscriptionID), Version: row.PreferenceVersion, NextAt: row.NextAt.Time, Deadline: row.Deadline.Time}
@@ -98,7 +98,7 @@ func (p *Postgres) Put(ctx context.Context, s Subscription, expected int64, now 
 		}
 	}
 	grant := append([]byte{}, next.Grant...)
-	err = q.Put(ctx, tx, sqlc.PutParams{ID: pgID(next.ID()), AccountID: pgID(next.AccountID), AppID: pgID(next.AppID), TenantID: pgID(next.TenantID), AuthAppID: pgID(next.AuthAppID), OrganizationID: pgID(next.OrganizationID), ActorID: pgID(next.ActorID), AppSlug: next.AppSlug, AuthSlug: next.AuthSlug, Version: next.Version, WorkOutcomes: next.Work, HelpReplies: next.Help, WorkSince: pgTime(next.WorkSince), HelpSince: pgTime(next.HelpSince), ExpiresAt: pgTime(next.ExpiresAt), GrantSealed: grant})
+	err = q.Put(ctx, tx, sqlc.PutParams{ID: pgID(next.ID()), AccountID: pgID(next.AccountID), AppID: pgID(next.AppID), TenantID: pgID(next.TenantID), AuthAppID: pgID(next.AuthAppID), OrganizationID: pgID(next.OrganizationID), ActorID: pgID(next.ActorID), AppSlug: next.AppSlug, AuthSlug: next.AuthSlug, Version: next.Version, WorkOutcomes: next.Work, HelpReplies: next.Help, WorkSince: pgTime(next.WorkSince), HelpSince: pgTime(next.HelpSince), ExpiresAt: pgTime(next.ExpiresAt), GrantSealed: grant, BillingNotices: next.Billing, BillingSince: pgTime(next.BillingSince)})
 	if err == nil {
 		err = q.CancelPending(ctx, tx, sqlc.CancelPendingParams{SubscriptionID: pgID(next.ID()), UpdatedAt: pgTime(now)})
 	}

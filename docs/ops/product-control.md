@@ -857,6 +857,16 @@ file ([ADR-20261022180921](../adr/20261022180921-product-control-trial-conversio
   awaiting a card sees why new runs wait. The plan comparison and the owner's
   plan review name the requirement and the fallback. Customers show
   `payment_method_at` and `trial_resolved_at`.
+- **Reminders** (amendment 1). Members whose role grants `billing:manage` get
+  workspace updates (`trial/<tenant id>`):
+  - `trial_ends_soon` from 3 days before such a trial ends;
+  - `trial_ends_tomorrow` from 1 day before;
+  - `trial_converted` or `trial_fell_back` once the trial is resolved.
+
+  Each phase shows as unread again. A person who opts in to **Billing notices**
+  in the portal's email preferences (`billing_notices`, off by default) gets
+  each phase by email once. A trial whose plan changed after it ended gets no
+  outcome update.
 - **Paddle and Lago.** No payment method is recorded for them, so a customer the
   owner places on such a plan always falls back.
 

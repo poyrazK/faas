@@ -54,6 +54,26 @@ func productTrialFallback(r ProductTrialResolution, hasPaymentMethod, changedAft
 	return fallback
 }
 
+// Trial outcomes the customer inbox reports once a trial that required a
+// payment method resolves (ADR-20261022180921 amendment 1). A trial without
+// the requirement, or one whose plan changed after it ended, has none.
+const (
+	ProductTrialConverted = "converted"
+	ProductTrialFellBack  = "fell_back"
+)
+
+func productTrialOutcome(r ProductTrialResolution, hasPaymentMethod, changedAfter bool) string {
+	switch {
+	case !r.RequiresPaymentMethod || changedAfter:
+		return ""
+	case hasPaymentMethod:
+		return ProductTrialConverted
+	case r.FallbackPlan != "":
+		return ProductTrialFellBack
+	}
+	return ""
+}
+
 func (m *MemStore) SetProductCustomerPaymentMethod(_ context.Context, account, app, tenant string, onFile bool) (api.ProductCustomer, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -118,7 +138,14 @@ func (m *MemStore) ResolveProductTrials(_ context.Context, now time.Time) ([]Pro
 		for _, e := range d.planHistory[c.key] {
 			changedAfter = changedAfter || e.at.After(ended)
 		}
-		if r.FallbackPlan = productTrialFallback(r, customer.PaymentMethodAt != nil, changedAfter, plan.FallbackPlan); r.FallbackPlan != "" {
+		r.FallbackPlan = productTrialFallback(r, customer.PaymentMethodAt != nil, changedAfter, plan.FallbackPlan)
+		if outcome := productTrialOutcome(r, customer.PaymentMethodAt != nil, changedAfter); outcome != "" {
+			if d.trialOutcomes == nil {
+				d.trialOutcomes = map[string]string{}
+			}
+			d.trialOutcomes[c.key] = outcome
+		}
+		if r.FallbackPlan != "" {
 			m.invalidateProductPlanScheduleLocked(c.key)
 			customer.Plan = r.FallbackPlan
 			d.planHistory[c.key] = append(d.planHistory[c.key], productMemoryPlanEntry{account: r.AccountID, revision: customer.Revision, plan: r.FallbackPlan, at: ended})
@@ -189,7 +216,7 @@ func (s *PgStore) ResolveProductTrials(ctx context.Context, now time.Time) ([]Pr
 				}
 			}
 			if err := q.ProductControlResolveTrial(ctx, tx, sqlc.ProductControlResolveTrialParams{AccountID: row.AccountID, AppID: row.AppID, TenantID: row.TenantID,
-				ResolvedAt: pgTime(resolved), FallbackPlan: fallback}); err != nil {
+				ResolvedAt: pgTime(resolved), FallbackPlan: fallback, TrialOutcome: productTrialOutcome(r, row.PaymentMethodAt.Valid, row.ChangedAfterTrial)}); err != nil {
 				return err
 			}
 			out = append(out, r)
