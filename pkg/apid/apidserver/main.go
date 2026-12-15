@@ -1953,9 +1953,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
 	}
-	if b := srv.sandboxStorageBilling; b != nil {
-		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
-	}
 	srv.configureDataAPIUsage(deps.pool)
 	srv.configureDataAPIMCP(deps.pool)
 	if err := srv.configureDataPipelines(*cfg, deps.pool); err != nil {
@@ -2084,6 +2081,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Info("billing disabled; provider initialization skipped", "provider", provName)
 	}
 	srv.WithBillingProviderName(provName)
+	// The sandbox storage loop starts once the billing provider is attached:
+	// it delivers through the provider's own sandbox_storage_billing_mode
+	// (ADR-20261122132055 §8 amendment 2), and only records while that is off.
+	if b := srv.sandboxStorageBilling; b != nil {
+		b.Sink, _ = srv.billingProvider.(billing.SandboxStorageLineItemSink)
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
+	}
 
 	// Issue #299 / ADR-038 Phase 3: imagd stores CycloneDX JSON under
 	// sboms/<buildID>.cdx.json and records that storage key in provenance.
@@ -2445,7 +2449,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureProductEmail(deps.getenv); err != nil {
 		return fmt.Errorf("apid: configure product email: %w", err)
 	}
-	if srv.productControl.Enabled && srv.productControl.EmailTransport != nil {
+	if srv.productControl.EmailTransport != nil { // each step pauses while no account has Product Control
 		go srv.runProductEmail(ctx)
 	}
 

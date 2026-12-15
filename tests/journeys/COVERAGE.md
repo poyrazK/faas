@@ -57,6 +57,21 @@ tenant-attributed traffic through a consumer key or JWT rule), Auth
 organization linking, the `issue.resolved` event's `linked_customers` and the
 `issue-resolved-notify-customers` starter.
 
+AI spend per customer (ADR-20261212122309, dark behind the AI gateway) has
+`TestAICustomerSpend` (full tier; the run's shared probe as the provider):
+`customers_added` (stable `e2e-ai-customer-a`/`-b` tenants), `deploy_caller`,
+`add_ai`, `price` (72 millicents a call), `redeploy_caller`, `markup_card`
+(`api tenant rate-card-create --ai-markup-basis-points 2000`, waits until in
+force), `calls_name_customers` (`X-Gregale-AI-Customer: ref:...`),
+`usage_by_customer` (`ai customers`, `--customer`), `customer_own_limit`
+(`ai customer-limits --set ref:...:tokens=40`: 429
+`outbound_ai_customer_limit` with the limit and `Retry-After`, the other
+customer still served), `customer_360_ai` (skips while `customer-360` is
+hidden; `ai` part and AI cost in the estimate) and
+`statement_bills_ai_markup` (`api tenant statement-draft`: AI lines at cost
+plus 20%, half up). Not covered: SDK header forwarding from a signed-in
+request, `gregale.ai` limit events, held-limit refusals and invoices.
+
 Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
@@ -139,7 +154,7 @@ view: the SDK refresh error and the workload-identity and runtime-flags
 statuses. Subject units, ratio, percentile, bandit and segment results stay
 with the apidserver tests.
 `TestFlagsSDKs` runs the same contract against the Python and Go flags
-SDKs (`sdk/python/gregale/preview/flags.py`, `sdk/go`), each in its own
+SDKs (`sdk/python/gregale/flags.py`, `sdk/go`), each in its own
 one-service project built from the repository's source: the SDK's variant
 matches `flag inspect`, `track()` accepts a verified customer's conversion
 and drops nothing, and a kill serves the fallback until it is unset.
@@ -153,6 +168,13 @@ channel and reads it back, creates a flag that expired yesterday, waits up to
 records the refused send), and clears the setting. Experiment decisions,
 rollback alerts, the weekly digest's text and retries stay with the
 apidserver and `pkg/flagnotify` tests.
+
+`TestFlagsAnalyticsLoad` (ADR-20261210122852) is opt-in
+(`GREGALE_E2E_FLAGS_LOAD=1`) and is the beta's production load run, approved
+by the owner each time (`docs/ops/flags-analytics-load-runbook.md`): runtime
+reads from many instances across a configuration change, ingest at and above
+the key's rate limit, series and export counts against accepted events, and,
+on a Hobby account, events past the monthly quota dropped and never exported.
 
 Sandbox sessions (ADR-20261027090013) are switched off in production, so they
 are not a GA row either. `TestSandboxes` (full tier) skips when the sandbox

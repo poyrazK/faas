@@ -81,7 +81,7 @@ func TestProductOverduePolicyWorkerAndConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := &overdueTestHost{customerTestHost: customerTestHost{store: store}}
-	s := &Service{Host: host, Now: func() time.Time { return now }}
+	s := &Service{Host: host, Released: releaseAll, Now: func() time.Time { return now }}
 	call := func(handler func(http.ResponseWriter, *http.Request, state.Account), method, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "/", strings.NewReader(body))

@@ -33,12 +33,15 @@ type Subscription struct {
 	Version                         int64
 	Work, Help                      bool
 	WorkSince, HelpSince, ExpiresAt time.Time
-	Grant                           []byte
-	Cursor                          string
-	PauseReason                     string
-	PausedAt                        time.Time
-	Generation                      int64
-	PauseRecipient                  []byte
+	// Billing is the billing notices category (ADR-20261022180921 amendment 1).
+	Billing        bool
+	BillingSince   time.Time
+	Grant          []byte
+	Cursor         string
+	PauseReason    string
+	PausedAt       time.Time
+	Generation     int64
+	PauseRecipient []byte
 }
 
 type Delivery struct {
@@ -87,6 +90,9 @@ func Enabled(s Subscription, n api.ProductNotification, now time.Time) bool {
 	if strings.HasPrefix(n.Kind, "work_") {
 		return s.Work && n.OccurredAt.After(s.WorkSince)
 	}
+	if strings.HasPrefix(n.Kind, "trial_") {
+		return s.Billing && n.OccurredAt.After(s.BillingSince)
+	}
 	return strings.HasPrefix(n.Kind, "help_") && s.Help && n.OccurredAt.After(s.HelpSince)
 }
 
@@ -97,7 +103,7 @@ func update(old, next Subscription, expected int64, now time.Time) (Subscription
 	if next.AppSlug == "" || next.AuthSlug == "" || len(next.Grant) > api.ProductControlEmailCipherMaxBytes {
 		return next, ErrConflict
 	}
-	if next.Work || next.Help {
+	if next.Work || next.Help || next.Billing {
 		if len(next.Grant) == 0 || !next.ExpiresAt.After(now) || next.ExpiresAt.After(now.Add(time.Duration(api.ProductControlEmailGrantSeconds)*time.Second)) {
 			return next, ErrConflict
 		}
@@ -110,7 +116,13 @@ func update(old, next Subscription, expected int64, now time.Time) (Subscription
 	next.PauseRecipient = append([]byte{}, old.PauseRecipient...)
 	next.Generation = max(int64(1), old.Generation)
 	next.Cursor = ""
-	next.WorkSince, next.HelpSince = now, now
+	next.WorkSince, next.HelpSince, next.BillingSince = now, now, time.Time{}
+	if next.Billing {
+		next.BillingSince = now
+	}
+	if old.Billing && next.Billing && old.ExpiresAt.After(now) {
+		next.BillingSince = old.BillingSince
+	}
 	if old.Work && next.Work && old.ExpiresAt.After(now) {
 		next.WorkSince = old.WorkSince
 	}

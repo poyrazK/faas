@@ -40,10 +40,12 @@
 //                     lower-case words hashed into buckets, so texts sharing
 //                     words are near and a query equal to a row's text is
 //                     nearest
-//   GET  /ai?max_tokens=N  calls the AI gateway the way the OpenAI SDK does,
-//                     at OPENAI_BASE_URL with OPENAI_API_KEY (set by
-//                     gregale add ai), on a fixed request, and reports the
-//                     status, the answer and the gateway's headers
+//   GET  /ai?max_tokens=N&customer=C  calls the AI gateway the way the
+//                     OpenAI SDK does, at OPENAI_BASE_URL with OPENAI_API_KEY
+//                     (set by gregale add ai), on a fixed request, and
+//                     reports the status, the answer and the gateway's
+//                     headers; customer names the platform tenant the call
+//                     serves in X-Gregale-AI-Customer
 //   GET  /grow?mb=N   retains N more MB (1-128, at most 384 in all) and
 //                     reports it with the VM's memory, so a route split
 //                     journey sees which app, sized how, served it
@@ -323,17 +325,19 @@ function fakeChatCompletion(req, res) {
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
 // (never a caller-chosen target); maxTokens is a number or null.
-async function callAI(maxTokens) {
+async function callAI(maxTokens, customer) {
   const base = process.env.OPENAI_BASE_URL || "";
   if (!base) {
     return { configured: false };
   }
   const request = { model: "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
   if (maxTokens !== null) request.max_tokens = maxTokens;
+  const headers = { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` };
+  if (customer) headers["x-gregale-ai-customer"] = customer;
   try {
     const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` },
+      headers,
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(30000),
     });
@@ -503,7 +507,8 @@ const server = http.createServer((req, res) => {
       if (maxTokens !== null && !(Number.isInteger(maxTokens) && maxTokens > 0 && maxTokens <= 1000000)) {
         return json(res, 400, { error: "max_tokens must be a positive integer" });
       }
-      callAI(maxTokens).then((out) => json(res, 200, out));
+      const customer = url.searchParams.get("customer");
+      callAI(maxTokens, customer).then((out) => json(res, 200, out));
       return;
     }
     case "/entropy":

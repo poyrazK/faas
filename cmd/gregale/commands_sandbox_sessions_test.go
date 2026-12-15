@@ -25,6 +25,11 @@ type fakeSessionAPI struct {
 	fork      api.ForkSandboxRequest
 	created   api.CreateSandboxRequest
 	batch     api.CreateSandboxesRequest
+	resume    api.ResumeSandboxRequest
+	// refuseResume makes a plain resume settle back to paused with the
+	// volume-behind refusal as the outcome, as agentd answers one.
+	refuseResume bool
+	outcome      *api.SandboxOutcome
 }
 
 func (f *fakeSessionAPI) view() api.Sandbox {
@@ -32,6 +37,7 @@ func (f *fakeSessionAPI) view() api.Sandbox {
 	if f.state == "paused" {
 		at := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 		s.PausedAt, s.Durability, s.StoredBytes = &at, "remote", 300<<20
+		s.Outcome = f.outcome
 	}
 	return s
 }
@@ -53,6 +59,10 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 				f.state = "paused"
 			case "resuming":
 				f.state = "ready"
+				if f.refuseResume && !f.resume.AcceptOlderVolumeVersions {
+					f.state = "paused"
+					f.outcome = &api.SandboxOutcome{Code: api.CodeSandboxVolumeVersionBehind, Message: api.SandboxVolumeVersionBehindMessage}
+				}
 			}
 			_ = json.NewEncoder(w).Encode(f.view())
 		case r.Method == http.MethodPost && r.URL.Path == base+"/pause":
@@ -60,6 +70,8 @@ func (f *fakeSessionAPI) serve(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(f.view())
 		case r.Method == http.MethodPost && r.URL.Path == base+"/resume":
+			f.resume = api.ResumeSandboxRequest{}
+			_ = json.NewDecoder(r.Body).Decode(&f.resume)
 			f.state = "resuming"
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(f.view())
@@ -212,6 +224,23 @@ func TestSandboxSessionCreate(t *testing.T) {
 		if code, _ := runSessionCLI(t, srv, append([]string{"sandbox", "session", "create"}, args...)...); code != 1 {
 			t.Errorf("create %v = %d, want 1", args, code)
 		}
+	}
+}
+
+// A resume agentd refuses because a named volume's newer copy went with
+// its node fails at once with the refusal instead of waiting out the
+// timeout, and --accept-older-volume-versions sends the owner's acceptance
+// (ADR-20261209094558 amendment 1).
+func TestSandboxSessionResumeFromAnOlderVolumeVersion(t *testing.T) {
+	f := &fakeSessionAPI{state: "paused", refuseResume: true}
+	srv := f.serve(t)
+	code, out := runSessionCLI(t, srv, "sandbox", "session", "resume", sessionID, "--wait-timeout", "1m")
+	if code == 0 || f.state != "paused" || f.resume.AcceptOlderVolumeVersions {
+		t.Fatalf("refused resume = %d %q (request %+v)", code, out, f.resume)
+	}
+	code, out = runSessionCLI(t, srv, "sandbox", "session", "resume", sessionID, "--accept-older-volume-versions")
+	if code != 0 || !strings.Contains(out, "is ready") || !f.resume.AcceptOlderVolumeVersions {
+		t.Fatalf("accepting resume = %d %q (request %+v)", code, out, f.resume)
 	}
 }
 

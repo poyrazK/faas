@@ -23,7 +23,7 @@ const (
 // steps is retried; a held item is billed by a later run for the month once
 // the owner reconciles or waives its receipts.
 func (s *Service) billProductCustomer(ctx context.Context, acct state.Account, run state.BillingRun, item *state.BillingRunItem) *api.Problem {
-	if !s.Host.ProductControlEnabled() {
+	if !s.Host.ProductControlEnabled(acct.ID) {
 		item.Outcome, item.Reason = state.BillingRunItemHeld, productDisabledReason
 		return nil
 	}

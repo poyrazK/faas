@@ -170,7 +170,8 @@ gregale env version purge LEAKED_TOKEN --app my-api
 add `--restart` to restart the app so running instances read it now.
 Retained values are never shown or returned. After a leak, rotate the key,
 then `gregale env version purge KEY` destroys its earlier values and keeps the
-current one. To remove the key as well, `gregale env unset KEY --purge-history`
+current one; `gregale environment env version purge PROJECT ENV KEY` does the
+same for a sealed variable a project environment shares. To remove the key as well, `gregale env unset KEY --purge-history`
 deletes it with its earlier values.
 
 A project environment's configuration document keeps every version.

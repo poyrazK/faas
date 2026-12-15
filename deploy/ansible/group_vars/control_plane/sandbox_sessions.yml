@@ -7,9 +7,27 @@ faas_sandbox_persistent: true
 # renders them now and the converge retires the hand files.
 # ADR-20261112121456 §3, §6: sandbox network.mode web.
 faas_sandbox_web_network: true
+# ADR-20261117091026 §3: domain allow/deny policies for web mode; vmmd,
+# schedd and agentd enforce them since well before rc.406 (metal
+# WebEgressPolicy PASS 2026-12-12).
+faas_sandbox_egress_policy: true
+# ADR-20261211105334: port and public IPv4 range rules (metal PASS
+# 2026-12-12); IPv6 ranges stay off (FAAS_SANDBOX_EGRESS_IPV6).
+faas_sandbox_egress_address_rules: true
+# ADR-20261210094342: change a live session's network (metal PASS 2026-12-10).
+faas_sandbox_network_update: true
 # ADR-20261116182615 browser sessions (need web mode), with the actions API
 # (ADR-20261128180713 §3), saved profiles and recordings.
 faas_sandbox_browser: true
 faas_sandbox_browser_actions_api: true
 faas_sandbox_browser_profiles: true
 faas_sandbox_browser_recording: true
+
+# ADR-20261027090013 step 8: sandbox previews, https://<port>-<sandbox id>.<domain>.
+# Owner 2026-12-15: under the apps domain (gregale.app) for now; Caddy's
+# *.gregale.app site and its Cloudflare origin certificate already serve it,
+# and gatewayd-internal routes only hosts of exactly that form to previews,
+# ahead of app routing. faas_sandbox_preview_domain overrides the domain. Keep
+# this in step with group_vars/compute_nodes/sandbox_previews.yml: apid mints
+# the URLs, every compute node's gatewayd-internal serves them.
+faas_sandbox_previews: true

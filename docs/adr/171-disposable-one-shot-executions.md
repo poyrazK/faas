@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -130,3 +130,34 @@ tree. A second node could neither verify nor restore such a row.
 Disk cost per node is the configured shapes' captures (memory file, vm state,
 frozen drive) for the current release plus at most one superseded set for an
 hour. Cold boot remains the fallback for every miss.
+
+## Amendment 3 (2026-12-14): release evidence split across two vmmd builds
+
+`vmmd run-release preflight` requires the summary to pin the exact release
+vmmd and to show every required scenario. Six of them (the five capture
+crashes and `schedd_crash_during_capture`) stop a capture at a checkpoint that
+exists only in a `metal`-tagged vmmd
+(`pkg/fcvm/execution_template_checkpoint_metal.go`). The released vmmd is
+built without it and must stay that way, so no single run can satisfy both
+rules.
+
+**Decision (owner, 2026-12-14): split evidence.**
+
+1. With `FAAS_RUN_LIFECYCLE_RELEASE_DIR` the Run lifecycle cohort runs on the
+   release's own vmmd, jail helper, guest init, kernel and runner base (bytes
+   compared, never rebuilt). The checkpoint scenarios skip there, and only
+   they may skip.
+2. The same cohort then runs `TestSourceNativeRecoveryMetal` in full on a
+   `metal`-tagged vmmd built from the same source commit
+   (`fault-injection.jsonl`, exit `fault_injection`). Its vmmd hash is recorded.
+3. The summary carries a `fault_injection` section: that vmmd hash, its
+   passed tests and its own ledger, device receipts and leakchecks. The
+   release section counts only the release-binary runs.
+4. preflight accepts a checkpoint scenario only from the fault-injection
+   section, and every other scenario only from the release section. The
+   fault-injection vmmd must differ from the candidate, and both passes need
+   one usage entry per run, no retained payload and no template-account runs.
+
+The crash-recovery code under test is the same in both builds; only the
+checkpoint hooks differ. Evidence still does not set
+`runtime_release_eligibility`.

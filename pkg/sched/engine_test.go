@@ -1395,6 +1395,63 @@ func TestEngineWake_ColdBoot(t *testing.T) {
 	}
 }
 
+type wakeRelaySpy struct {
+	MemStore *state.MemStore
+	calls    int
+}
+
+func (s *wakeRelaySpy) RelayAppWebhookEventOutboxSource(ctx context.Context, event state.AppWebhookEvent, sourceID string) (bool, error) {
+	if event == state.AppWebhookEventAppWoken {
+		s.calls++
+	}
+	return s.MemStore.RelayAppWebhookEventOutboxSource(ctx, event, sourceID)
+}
+
+// adr: 343 — every completed wake is audited. Only a matching webhook needs a relay.
+func TestEnsureWake_RelaysOnlyQueuedWebhooks(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		event     state.AppWebhookEvent
+		wantCalls int
+	}{
+		{"no subscriptions", "", 0},
+		{"different event", state.AppWebhookEventAppParked, 0},
+		{"matching event", state.AppWebhookEventAppWoken, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mem := state.NewMemStore()
+			acct, app, _ := seedApp(t, mem, api.PlanPro, 512, 5)
+			parked := state.AppEvictedCold
+			if _, err := mem.UpdateApp(ctx, app.ID, state.UpdateAppParams{Status: &parked}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.event != "" {
+				if _, err := mem.CreateAppWebhook(ctx, state.AppWebhook{
+					AccountID: acct.ID, AppID: app.ID, TargetURL: "https://example.com/woken",
+					SecretSealed: []byte("sealed"), EventFilter: []string{string(tc.event)},
+					RetryPolicy: state.AppWebhookRetryDefault, Enabled: true,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			spy := &wakeRelaySpy{MemStore: mem}
+			store := statetest.NewMem(spy)
+			engine := newEngine(t, store, &fakeVMM{}, &fakeNotifier{}, "1.10.0").WithAudit(audit.New(store, testLog(), nil, "schedd"))
+			if _, err := engine.EnsureWake(ctx, app.ID, TriggerGateway); err != nil {
+				t.Fatal(err)
+			}
+			if spy.calls != tc.wantCalls {
+				t.Fatalf("app.woken relays = %d, want %d", spy.calls, tc.wantCalls)
+			}
+			events, err := mem.ListEventsBySubjectKind(ctx, acct.ID, "app.woken", time.Time{}, 10)
+			if err != nil || len(events) != 1 {
+				t.Fatalf("app.woken audit events = %d, err=%v, want one", len(events), err)
+			}
+		})
+	}
+}
+
 func TestEnsureWake_EvictedColdActivatesAndEmitsOneCompletedEvent(t *testing.T) {
 	store := state.NewMemStore()
 	acct, app, _ := seedApp(t, store, api.PlanPro, 512, 5)
@@ -1411,7 +1468,9 @@ func TestEnsureWake_EvictedColdActivatesAndEmitsOneCompletedEvent(t *testing.T) 
 		t.Fatal(err)
 	}
 	vmm := &fakeVMM{}
+	ops := wire.NewOpsMetrics("schedd")
 	e := newEngine(t, store, vmm, &fakeNotifier{}, "1.10.0").
+		WithOpsMetrics(ops).
 		WithAudit(audit.New(store, testLog(), nil, "schedd"))
 
 	const requestedWakeID = "0198f89a-0000-7000-8000-000000000001"
@@ -1459,6 +1518,11 @@ func TestEnsureWake_EvictedColdActivatesAndEmitsOneCompletedEvent(t *testing.T) 
 	}
 	if len(deliveries) != 1 {
 		t.Fatalf("deliveries after no-op wake = %d, want 1", len(deliveries))
+	}
+	for _, phase := range []string{"post_wake_verify", "post_wake_complete"} {
+		if got := readWakeRPC(t, ops, app.ID, phase, "count"); got != 1 {
+			t.Fatalf("%s observations after activation and no-op = %v, want 1", phase, got)
+		}
 	}
 }
 
@@ -1535,7 +1599,8 @@ func TestEnsureWakeConcurrentParkWinsWithoutWokenEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	vmm := &fakeVMM{bootStarted: make(chan struct{}, 1), bootRelease: make(chan struct{})}
-	e := newEngine(t, store, vmm, &fakeNotifier{}, "1.10.0")
+	ops := wire.NewOpsMetrics("schedd")
+	e := newEngine(t, store, vmm, &fakeNotifier{}, "1.10.0").WithOpsMetrics(ops)
 	done := make(chan error, 1)
 	go func() {
 		_, wakeErr := e.EnsureWake(context.Background(), app.ID, TriggerGateway)
@@ -1548,6 +1613,11 @@ func TestEnsureWakeConcurrentParkWinsWithoutWokenEvent(t *testing.T) {
 	close(vmm.bootRelease)
 	if err := <-done; err == nil || !errors.Is(err, ErrPermanentWake) {
 		t.Fatalf("EnsureWake error = %v, want later park to win", err)
+	}
+	for _, phase := range []string{"post_wake_verify", "post_wake_complete"} {
+		if got := readWakeRPC(t, ops, app.ID, phase, "count"); got != 0 {
+			t.Fatalf("%s observations after a superseding park = %v, want 0", phase, got)
+		}
 	}
 	instances, err := store.ListInstancesForApp(t.Context(), app.ID)
 	if err != nil {

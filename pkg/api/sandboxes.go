@@ -467,6 +467,12 @@ type CreateSandboxRequest struct {
 	// dialogs (ADR-20261206152828 §2): one of SandboxBrowserDialogPolicies,
 	// "" for auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// RequestRules and BlockResourceTypes control the browser session's
+	// requests from its first page (ADR-20261214102716 §1, §3): rules
+	// matched in order, then one block rule for the resource types.
+	// Browser sessions only.
+	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
+	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	// Pull and RegistryAuth go with Image, as on image runs: "always"
 	// re-pulls a cached image so a moved tag resolves again, and
 	// RegistryAuth is stored sealed on the image's runner job for its
@@ -880,8 +886,9 @@ type SandboxStorageHour struct {
 }
 
 // SandboxStorageUsage is GET /v1/sandbox-storage: the metered hours of a
-// window and their total in GB-hours (GiB stored for an hour). Stored bytes
-// are metered, not billed, until their price is set.
+// window and their total in GB-hours (GiB stored for an hour). Storage above
+// free_gb is billed at millicents_per_gib_month once billable is true
+// (ADR-20261122132055 §8 amendment 2).
 type SandboxStorageUsage struct {
 	From     time.Time            `json:"from"`
 	To       time.Time            `json:"to"`
@@ -889,6 +896,8 @@ type SandboxStorageUsage struct {
 	GBHours  float64              `json:"gb_hours"`
 	FreeGB   int64                `json:"free_gb"`
 	Billable bool                 `json:"billable"`
+	// MillicentsPerGiBMonth is the price above free_gb while billable.
+	MillicentsPerGiBMonth int64 `json:"millicents_per_gib_month,omitempty"`
 }
 
 // SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
@@ -1095,6 +1104,10 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// RequestRules and BlockResourceTypes are the browser session's stored
+	// request rules (ADR-20261214102716 §3), live updates included.
+	RequestRules       []SandboxBrowserRequestRule `json:"request_rules,omitempty"`
+	BlockResourceTypes []string                    `json:"block_resource_types,omitempty"`
 	// Credentials are the session's brokered credentials, never their
 	// values (ADR-20261208174206 §1).
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`

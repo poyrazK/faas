@@ -428,6 +428,9 @@ PRIORITY_RULES = [
     (r"^scale-to-zero-(reconnect-after-wake|before-snapshot)$", "Snapshot lifecycle hooks"),
     (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
     (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
+    # Runtime guides: sizing and health checks have their own inventory rows.
+    (r"^app-sizing$", "Resource sizing"),
+    (r"^health-checks$", "Health probes"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
@@ -437,6 +440,9 @@ PRIORITY_RULES = [
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
+    # ADR-20261207194149: tracker integrations stay preview while the rest of
+    # Issues is beta, so they have their own inventory row.
+    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
     # Edge rule task guides; without this, rate-limits reads as infra and
     # rule-testing as tooling, and the others match no rule.
@@ -569,7 +575,7 @@ def collect():
     src["platform_flags"] = set(re.findall(r'^\s+[A-Z][A-Za-z]+\s+=\s+"([a-z_.]+)"', pf, re.M))
     src["feature_env_flags"] = {e.replace("FAAS_", "").replace("GREGALE_", "") for e in envs}
     src["catalog"] = {c["id"] for c in json.load(open(os.path.join(ROOT, "pkg/productcap/catalog.json")))["capabilities"]}
-    sdk_go = glob.glob(os.path.join(ROOT, "sdk/go/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/preview/*.go"))
+    sdk_go = glob.glob(os.path.join(ROOT, "sdk/go/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/preview/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/flags/*.go"))
     src["sdk_go"] = {os.path.splitext(os.path.basename(p))[0] for p in sdk_go if not p.endswith("_test.go")}
     schema = open(os.path.join(ROOT, "schema.sql")).read()
     src["tables"] = {t.split(".")[-1] for t in re.findall(r"^CREATE TABLE (?:IF NOT EXISTS )?([a-z_0-9.]+)", schema, re.M)}

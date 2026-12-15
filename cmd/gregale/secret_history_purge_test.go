@@ -44,6 +44,9 @@ func secretHistoryServer(t *testing.T) *[]string {
 				out.ProjectEnvironment = "production"
 			}
 			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodDelete && strings.HasPrefix(path, "/v1/projects/shop/environments/production/secrets/"):
+			key := strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/shop/environments/production/secrets/"), "/versions")
+			_ = json.NewEncoder(w).Encode(api.SecretHistoryPurgeResponse{Project: "shop", Environment: "production", Key: key, Purged: 1})
 		case r.Method == http.MethodDelete && strings.HasSuffix(path, "/versions"):
 			key := strings.TrimSuffix(path[strings.LastIndex(path, "/values/")+len("/values/"):], "/versions")
 			_ = json.NewEncoder(w).Encode(api.SecretHistoryPurgeResponse{Group: "stripe-live", Key: key})
@@ -111,6 +114,7 @@ func TestPurgeHistoryNeedsConfirmation(t *testing.T) {
 	for _, args := range [][]string{
 		{"env", "version", "purge", "STRIPE_KEY", "--app", "api", "--scope", "default"},
 		{"secret-group", "version", "purge", "stripe-live", "STRIPE_KEY"},
+		{"environment", "env", "version", "purge", "shop", "production", "DATABASE_PASSWORD"},
 	} {
 		main.ResetJSONOut(t)
 		calls := secretHistoryServer(t)
@@ -170,7 +174,8 @@ func TestEnvPurgeHistoryWarnsAboutProjectEnvironment(t *testing.T) {
 	main.ResetJSONOut(t)
 	secretHistoryServer(t)
 	code, out := runSecrets(t, "env", "version", "purge", "SHARED", "--app", "api", "--scope", "default", "--yes")
-	if code != 0 || !strings.Contains(out, "SHARED is also a shared secret of project environment production") {
+	if code != 0 || !strings.Contains(out, "SHARED is also a shared secret of project environment production") ||
+		!strings.Contains(out, "gregale environment env version purge <project> production SHARED") {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
 }
@@ -186,5 +191,27 @@ func TestEnvRotateUndoRestartsOnlyItsEnvironment(t *testing.T) {
 	want := []string{"POST /v1/apps/api/secrets/STRIPE_KEY/undo?scope=staging", "POST /v1/apps/api/restart?fresh=true&scope=staging"}
 	if !slices.Equal(*calls, want) {
 		t.Fatalf("requests %v, want %v", *calls, want)
+	}
+}
+
+// `environment env version purge` destroys a shared project secret's earlier
+// values through its history route (ADR-20261128195037, amendment
+// 2026-12-15) and never unsets it.
+func TestEnvironmentEnvPurgeHistory(t *testing.T) {
+	main.ResetJSONOut(t)
+	calls := secretHistoryServer(t)
+	code, out := runSecrets(t, "environment", "env", "version", "purge", "shop", "production", "DATABASE_PASSWORD", "API_TOKEN", "--yes")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	want := []string{
+		"DELETE /v1/projects/shop/environments/production/secrets/DATABASE_PASSWORD/versions",
+		"DELETE /v1/projects/shop/environments/production/secrets/API_TOKEN/versions",
+	}
+	if !slices.Equal(*calls, want) {
+		t.Fatalf("requests %v, want %v", *calls, want)
+	}
+	if !strings.Contains(out, "Destroyed 1 earlier value of DATABASE_PASSWORD; its current value is unchanged.") {
+		t.Fatalf("output %q", out)
 	}
 }
