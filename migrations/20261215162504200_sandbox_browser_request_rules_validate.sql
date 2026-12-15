@@ -1,7 +1,7 @@
--- filename: 20261215112945200_sandbox_browser_request_rules_validate.sql
+-- filename: 20261215162504200_sandbox_browser_request_rules_validate.sql
 -- migration-compat: expand
 -- ADR-20261214102716 §8: validates the CHECKs added NOT VALID by
--- 20261215112945100, then drops kind CHECK v14, which refuses request_rules. Each
+-- 20261215162504100, then drops kind CHECK v14, which refuses request_rules. Each
 -- step is its own transaction, so the validations scan under a lock that
 -- never blocks writes, and only the drop takes a brief exclusive lock.
 -- +goose NO TRANSACTION
@@ -19,7 +19,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v14_c
 -- +goose Down
 SET lock_timeout = '5s';
 -- v14 comes back NOT VALID: request_rules rows may exist until
--- 20261215112945100's down deletes them.
+-- 20261215162504100's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN

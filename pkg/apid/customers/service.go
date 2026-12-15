@@ -73,6 +73,7 @@ func (s *Service) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	g.identity()
 	g.billing()
 	g.usage()
+	g.ai()
 	g.users()
 	g.issues()
 	g.deployments()

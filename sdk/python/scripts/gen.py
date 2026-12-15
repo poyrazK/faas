@@ -1198,6 +1198,7 @@ from .release_context import (
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
     current_gregale_async_hop,
+    current_gregale_customer,
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,
@@ -1356,6 +1357,7 @@ __all__ = (
     "GregaleReleaseTransport",
     "AsyncGregaleReleaseTransport",
     "current_gregale_release",
+    "current_gregale_customer",
     "with_gregale_release",
     "verify_webhook",
     "VerifiedWebhook",
@@ -1761,6 +1763,7 @@ from .operations import (
 from .operations_runtime import GregaleOperations, OperationExecutionContext, OperationHTTPError
 from .ai_gateway import (
     AI_CALL_HEADER,
+    AI_CUSTOMER_HEADER,
     AI_PROMPT_VERSION_HEADER,
     AI_SESSION_HEADER,
     AI_TAGS_HEADER,
@@ -1773,6 +1776,7 @@ from .ai_gateway import (
     ai_gateway_headers,
     ai_gateway_url,
     ai_prompt,
+    is_valid_ai_customer,
     is_valid_ai_user_id,
     opaque_ai_user_id,
 )
@@ -2273,6 +2277,7 @@ __all__ = (
     'FILE_PIPELINE_SCHEMA', 'FileCreatedEvent', 'FileDelivery', 'FilePipeline', 'FilePipelineError', 'FilePipelineInput', 'FilePipelineIntent', 'FilePipelineOptions', 'FilePipelineOutcome', 'FilePipelineOwner', 'FilePipelineReceipt', 'FilePipelineScope', 'FilePipelineStore', 'NativeFileVerifier', 'PostgresFilePipelineStore', 'file_event_invocation_id', 'file_pipeline_identity', 'parse_file_created_event',
     *_PACKAGE_ALL,
     "AI_CALL_HEADER",
+    "AI_CUSTOMER_HEADER",
     "AI_PROMPT_VERSION_HEADER",
     "AI_SESSION_HEADER",
     "AI_TAGS_HEADER",
@@ -2285,6 +2290,7 @@ __all__ = (
     "AIPrompt",
     "AIPromptResult",
     "ai_prompt",
+    "is_valid_ai_customer",
     "is_valid_ai_user_id",
     "opaque_ai_user_id",
     "IssueReporter",

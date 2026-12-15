@@ -1,0 +1,31 @@
+# ADR-20261215133653: Product Control is released by a platform flag
+
+- **Status:** accepted
+- **Date:** 2026-12-15
+- **Related:** ADR-1701 (Product Control), ADR-1700 (Platform Flags), ADR-20261021080640 (platform flag extensions), ADR-20261023115741 (a flag per product capability), ADR-20261020170649 (API monetization release flag)
+- **Supersedes:** the "internal services: `FAAS_PRODUCT_CONTROL_ENABLED`" bullet of ADR-20261021080640's "Not migrated" list, and ADR-1701's "behind `FAAS_PRODUCT_CONTROL_ENABLED`".
+- **Decision:** the `product_control` platform flag releases Product Control to accounts. It replaces the startup switch (`FAAS_PRODUCT_CONTROL_ENABLED`, the `product_control_enabled` TOML key).
+  - **One flag.** `product_control` was already generated for the `product-control` capability (ADR-20261023115741) and hid the owner routes for accounts outside it. It is now a hand-written catalog entry that claims that capability, so its key and any operator value stay the same.
+  - **Decided by the app owner's account only.** Plan and org rules are refused when written, because the workers that act on Product Control data know only the owning account. The decision follows the app's owner, not the caller:
+    - owner routes and the owner console: the app's account, once the app is resolved;
+    - customer portal and sign-in routes (`/v1/product-control/customer/{slug}/…`): the app's account, when the realm is resolved;
+    - platform-tenant routes (`/v1/platform-tenant-self/product…`): the authenticated account, which owns the app;
+    - product starts: the account that owns the operation definition;
+    - product emails: nothing new is queued for an account outside the flag, and a queued delivery is retried later instead of sent;
+    - billing runs: a `product_customers` source is refused, and an item is held, for an account outside the flag;
+    - statement invoices: the Product Control invoice workflow applies only while the flag includes the account.
+  - **Hidden while it reaches nobody.** While the flag cannot release any account (its kill switch is off, or it has no default, rule or self-serve opt-in), every Product Control route answers 404 before authentication and the email, trial and overdue workers pause, exactly as with the startup switch off.
+  - **Trial and overdue resolution run while any account has Product Control.** They are single set-based store passes over every account. An account turned off keeps its data; its trials still end and its holds still follow payments, so turning it back on does not replay a backlog of stale plan changes.
+  - **Boot fallback.** The retired switch seeds the flag's version 0, as every pre-ADR-1700 gate does: on releases every account, off leaves the kill switch off. The first operator write decides from then on.
+  - **Test override.** `WithProductControlEnabled(true)` still releases every account in tests and harnesses.
+- **Why:**
+  - Beta and pilots need Product Control for chosen accounts, changed at runtime and audited. The startup switch was all-or-nothing and needed an apid restart.
+  - Owner routes were already behind the generated capability flag, so releasing Product Control needed both the switch and a flag rule. One gate removes that double step.
+- **Consequences:**
+  - **Release.** An operator releases Product Control with `gregalectl flags` (account rules, a rollout or self-serve), with no deploy.
+  - **Turning one account off** answers 404 on its routes and its customers' portal, stops its starts and emails and holds its billing-run items. Its data, statements and invoices stay.
+  - **Release compatibility.** An N-1 apid keeps its startup switch and ignores the flag. The variable stays in the env contract as the boot fallback until a later release removes it.
+  - **Org members.** The capability route gate still decides owner routes for the caller's account. A member of an organization that owns the app needs the flag as well as the owner.
+- **Rejected alternatives:**
+  - **Keep the switch as an outer kill switch.** Two gates again; the flag's own kill switch does that job.
+  - **Plan and org targeting.** The workers would need the account and app loaded for every item, and a rule they could not evaluate would silently disagree with the routes.

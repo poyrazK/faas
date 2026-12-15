@@ -2449,7 +2449,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureProductEmail(deps.getenv); err != nil {
 		return fmt.Errorf("apid: configure product email: %w", err)
 	}
-	if srv.productControl.Enabled && srv.productControl.EmailTransport != nil {
+	if srv.productControl.EmailTransport != nil { // each step pauses while no account has Product Control
 		go srv.runProductEmail(ctx)
 	}
 

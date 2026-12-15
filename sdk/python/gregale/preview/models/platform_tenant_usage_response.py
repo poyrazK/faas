@@ -8,7 +8,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
+    from ..models.platform_tenant_ai_usage_response import PlatformTenantAIUsageResponse
     from ..models.platform_tenant_usage_bucket_response import PlatformTenantUsageBucketResponse
 
 
@@ -27,6 +30,10 @@ class PlatformTenantUsageResponse:
     billable_units: int
     buckets: list[PlatformTenantUsageBucketResponse]
     as_of: datetime.datetime
+    ai_tokens: int | Unset = UNSET
+    """AI gateway input plus output tokens the tenant used in the window; no cost."""
+    ai: list[PlatformTenantAIUsageResponse] | Unset = UNSET
+    """AI gateway use per integration and calling app, tokens only."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -49,6 +56,15 @@ class PlatformTenantUsageResponse:
 
         as_of = self.as_of.isoformat()
 
+        ai_tokens = self.ai_tokens
+
+        ai: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.ai, Unset):
+            ai = []
+            for ai_item_data in self.ai:
+                ai_item = ai_item_data.to_dict()
+                ai.append(ai_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -63,11 +79,16 @@ class PlatformTenantUsageResponse:
                 "as_of": as_of,
             }
         )
+        if ai_tokens is not UNSET:
+            field_dict["ai_tokens"] = ai_tokens
+        if ai is not UNSET:
+            field_dict["ai"] = ai
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.platform_tenant_ai_usage_response import PlatformTenantAIUsageResponse
         from ..models.platform_tenant_usage_bucket_response import PlatformTenantUsageBucketResponse
 
         d = dict(src_dict)
@@ -92,6 +113,17 @@ class PlatformTenantUsageResponse:
 
         as_of = datetime.datetime.fromisoformat(d.pop("as_of"))
 
+        ai_tokens = d.pop("ai_tokens", UNSET)
+
+        _ai = d.pop("ai", UNSET)
+        ai: list[PlatformTenantAIUsageResponse] | Unset = UNSET
+        if _ai is not UNSET:
+            ai = []
+            for ai_item_data in _ai:
+                ai_item = PlatformTenantAIUsageResponse.from_dict(ai_item_data)
+
+                ai.append(ai_item)
+
         platform_tenant_usage_response = cls(
             tenant_id=tenant_id,
             period_start=period_start,
@@ -101,6 +133,8 @@ class PlatformTenantUsageResponse:
             billable_units=billable_units,
             buckets=buckets,
             as_of=as_of,
+            ai_tokens=ai_tokens,
+            ai=ai,
         )
 
         platform_tenant_usage_response.additional_properties = d
