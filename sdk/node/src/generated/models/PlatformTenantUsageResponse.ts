@@ -16,7 +16,7 @@ export type PlatformTenantUsageResponse = {
   billable_units: number;
   buckets: Array<PlatformTenantUsageBucketResponse>;
   /**
-   * AI gateway input plus output tokens the tenant used in the window; no cost (ADR-20261212122309).
+   * AI gateway input plus output tokens the tenant used in the window; no cost.
    */
   ai_tokens?: number;
   /**

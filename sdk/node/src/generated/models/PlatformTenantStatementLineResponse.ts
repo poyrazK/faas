@@ -14,7 +14,7 @@ export type PlatformTenantStatementLineResponse = {
   surface_id?: string;
   jwt_authorization_rule_id?: string;
   /**
-   * The AI gateway integration of an AI line (ADR-20261212122309); never beside consumer_id, surface_id or jwt_authorization_rule_id.
+   * The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id.
    */
   ai_integration_id?: string;
   window_start: string;

@@ -123441,7 +123441,7 @@ components:
         base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Fixed charge per tenant per UTC month while this card is in force when the tenant's month starts. Statements for periods it prices must cover one calendar month." }
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Minimum usage charge per tenant per UTC month for this card's unit; statements top up the difference." }
         prorate_monthly_fees: { type: boolean, default: false, description: "Scale the base fee and minimum in the tenant's first month to the share of it left after the tenant was created." }
-        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, example: 2000, description: "Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000 per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be backdated. Omitted, AI use is not billed (ADR-20261212122309)." }
+        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, example: 2000, description: "Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000 per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be backdated. Omitted, AI use is not billed." }
 
     PlatformTenantRateCardResponse:
       description: Immutable, versioned customer price shared across every app attributed to one platform tenant.
@@ -123741,7 +123741,7 @@ components:
         buckets:
           type: array
           items: { $ref: '#/components/schemas/PlatformTenantUsageBucketResponse' }
-        ai_tokens: { type: integer, format: int64, minimum: 0, description: "AI gateway input plus output tokens the tenant used in the window; no cost (ADR-20261212122309)." }
+        ai_tokens: { type: integer, format: int64, minimum: 0, description: "AI gateway input plus output tokens the tenant used in the window; no cost." }
         ai:
           type: array
           description: "AI gateway use per integration and calling app, tokens only."
@@ -123804,7 +123804,7 @@ components:
         consumer_id: { type: string, format: uuid }
         surface_id: { type: string, format: uuid }
         jwt_authorization_rule_id: { type: string, format: uuid }
-        ai_integration_id: { type: string, format: uuid, description: "The AI gateway integration of an AI line (ADR-20261212122309); never beside consumer_id, surface_id or jwt_authorization_rule_id." }
+        ai_integration_id: { type: string, format: uuid, description: "The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id." }
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time, description: Exclusive end after the latest included UTC minute; gaps inside the interval may have no usage. }
         billable_units: { type: integer, format: int64, description: "Units on this line; negative only in a re-priced month adjustment." }

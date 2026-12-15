@@ -112,7 +112,7 @@ func TestPostgresAICustomerDailyLimits(t *testing.T) {
 		t.Fatalf("acme's first admission = %+v", held)
 	}
 	// acme's live reservation holds 30 of its 60; beta has its own 60.
-	if decision := admit(acme.ID, 40); decision.Granted || decision.Reason != outbound.ReasonCustomerDailyTokenLimit {
+	if decision := admit(acme.ID, 40); decision.Granted || decision.Reason != outbound.ReasonCustomerDailyTokenLimit+outbound.ReasonHeldSuffix {
 		t.Fatalf("acme past its live reservation = %+v", decision)
 	}
 	if decision := admit(beta.ID, 40); !decision.Granted {

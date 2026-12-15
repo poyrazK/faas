@@ -46,7 +46,7 @@ export type CreatePlatformTenantRateCardRequest = {
    */
   prorate_monthly_fees?: boolean;
   /**
-   * Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000 per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be backdated. Omitted, AI use is not billed (ADR-20261212122309).
+   * Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000 per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be backdated. Omitted, AI use is not billed.
    */
   ai_markup_basis_points?: number;
 };

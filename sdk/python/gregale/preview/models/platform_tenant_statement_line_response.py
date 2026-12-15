@@ -39,7 +39,7 @@ class PlatformTenantStatementLineResponse:
     surface_id: UUID | Unset = UNSET
     jwt_authorization_rule_id: UUID | Unset = UNSET
     ai_integration_id: UUID | Unset = UNSET
-    """The AI gateway integration of an AI line (ADR-20261212122309); never beside consumer_id, surface_id or
+    """The AI gateway integration of an AI line; never beside consumer_id, surface_id or
     jwt_authorization_rule_id."""
     rate_card_id: UUID | Unset = UNSET
     platform_tenant_rate_card_id: UUID | Unset = UNSET

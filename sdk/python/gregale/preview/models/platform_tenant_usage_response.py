@@ -31,7 +31,7 @@ class PlatformTenantUsageResponse:
     buckets: list[PlatformTenantUsageBucketResponse]
     as_of: datetime.datetime
     ai_tokens: int | Unset = UNSET
-    """AI gateway input plus output tokens the tenant used in the window; no cost (ADR-20261212122309)."""
+    """AI gateway input plus output tokens the tenant used in the window; no cost."""
     ai: list[PlatformTenantAIUsageResponse] | Unset = UNSET
     """AI gateway use per integration and calling app, tokens only."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
