@@ -101,9 +101,10 @@ def release_pins(root, artifacts):
     return pins
 
 
-def witnesses(root):
+def witnesses(root, log="template-clones.jsonl", fixtures=None):
+    fixtures = FIXTURES if fixtures is None else fixtures
     passed, settlements, wakes, crashes = [], {}, set(), 0
-    for event in events(root / "template-clones.jsonl"):
+    for event in events(root / log):
         test = event.get("Test") or ""
         if event.get("Package") != SOURCE or not test:
             continue
@@ -114,14 +115,14 @@ def witnesses(root):
         text = event.get("Output", "")
         fixture = test.split("/")[0]
         if m := SETTLEMENT.search(text):
-            if fixture not in FIXTURES or fixture in settlements:
+            if fixture not in fixtures or fixture in settlements:
                 raise SummaryError(f"unexpected settlement witness in {test}")
             settlements[fixture] = tuple(int(v) for v in m.groups())
         if m := WAKE.search(text):
             wakes.add(m.group(1))
         if CRASH.search(text):
             crashes += 1
-    missing = sorted(set(FIXTURES) - set(settlements))
+    missing = sorted(set(fixtures) - set(settlements))
     if missing:
         raise SummaryError("no settlement witness for " + ", ".join(missing))
     return sorted(set(passed)), settlements, wakes, crashes
@@ -129,6 +130,8 @@ def witnesses(root):
 
 def ledger(settlements):
     runs = {FIXTURES[name]: s[0] for name, s in settlements.items()}
+    if len(runs) == 1:
+        runs = {"customer_runs": next(iter(runs.values()))}
     per_run = {s[1] for s in settlements.values()}
     return dict(runs,
                 total_customer_runs=sum(runs.values()),
@@ -137,13 +140,37 @@ def ledger(settlements):
                 template_account_runs=sum(s[3] for s in settlements.values()))
 
 
+def fault_injection(root, report):
+    """ADR-171 amendment 3: checkpoint scenarios ran on a test-tagged vmmd."""
+    if report.get("sha256", {}).get("fault-injection.jsonl") != sha256(root / "fault-injection.jsonl"):
+        raise SummaryError("fault-injection.jsonl differs from the verdict's copy")
+    if report.get("sha256", {}).get("fault-injection-vmmd.sha256") != sha256(root / "fault-injection-vmmd.sha256"):
+        raise SummaryError("fault-injection-vmmd.sha256 differs from the verdict's copy")
+    line = (root / "fault-injection-vmmd.sha256").read_text().split()
+    if not line or not re.fullmatch(r"[0-9a-f]{64}", line[0]):
+        raise SummaryError("fault-injection vmmd hash missing")
+    native = {"TestSourceNativeRecoveryMetal": FIXTURES["TestSourceNativeRecoveryMetal"]}
+    passed, settlements, wakes, crashes = witnesses(root, "fault-injection.jsonl", native)
+    return {
+        "vmmd_sha256": line[0],
+        "passed_tests": passed,
+        "execution_ledger_assertions": ledger(settlements),
+        "native_kvm_only_device_receipts": len(wakes),
+        "post_capture_crash_leakchecks": crashes,
+        "pre_teardown_leakchecks": len(settlements),
+    }
+
+
 def build(root, artifacts):
     root = Path(root)
     report = verified_report(root)
     pins = release_pins(root, artifacts)
     passed, settlements, wakes, crashes = witnesses(root)
     host = report["host"]
-    return {
+    split = report.get("release_binaries") is True
+    if split and pins["vmmd"] == fault_injection(root, report)["vmmd_sha256"]:
+        raise SummaryError("the release vmmd must not be the fault-injection build")
+    summary = {
         "schema": SCHEMA,
         "functional_pass": True,
         "source_recovery_profile": PROFILE,
@@ -163,6 +190,9 @@ def build(root, artifacts):
         "functional_report_sha256": sha256(root / "report.json"),
         "limits": report.get("limits", []),
     }
+    if split:
+        summary["fault_injection"] = fault_injection(root, report)
+    return summary
 
 
 def main(argv=None):
