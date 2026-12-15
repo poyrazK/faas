@@ -5044,6 +5044,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				if dnsErr != nil {
 					return fmt.Errorf("gatewayd: service discovery DNS: %w", dnsErr)
 				}
+				if dnsPort == gateway.ServiceDiscoveryDNSPort {
+					dnsHandler.WithMetrics(handler.Metrics())
+				}
 				if dnsPort == gateway.RehearsalServiceDiscoveryDNSPort {
 					dnsHandler.WithPrivateServiceNamesOnly()
 				}

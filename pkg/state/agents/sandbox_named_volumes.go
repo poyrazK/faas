@@ -163,6 +163,16 @@ type SandboxVolumeAttachment struct {
 	// version, so only the pause's node holds the copy its capture
 	// expects; zero when the last pause stored one.
 	PauseVersionMissingAt time.Time
+	// OlderVersionAcceptedAt: when the owner accepted that the writer
+	// resumes from the newest stored version without its capture
+	// (ADR-20261209094558 amendment 1); zero when never.
+	OlderVersionAcceptedAt time.Time
+}
+
+// Accepted reports a writer whose owner accepted, since its pauses stopped
+// storing versions, resuming from the newest stored version.
+func (a SandboxVolumeAttachment) Accepted() bool {
+	return !a.OlderVersionAcceptedAt.IsZero() && !a.OlderVersionAcceptedAt.Before(a.PauseVersionMissingAt)
 }
 
 // CreateSandboxNamedVolume inserts an empty named volume.
@@ -436,9 +446,22 @@ func (s *Store) SandboxVolumeAttachments(ctx context.Context, sessionID string) 
 	for _, r := range rows {
 		out = append(out, SandboxVolumeAttachment{VolumeID: r.VolumeID, Name: r.Name, Mode: r.Mode, VersionID: r.VersionID,
 			MountPath: r.MountPath, Position: int(r.Position), SizeGB: int(r.SizeGb), LatestVersionID: r.LatestVersionID,
-			PauseVersionMissingAt: r.PauseVersionMissingAt.Time.UTC()})
+			PauseVersionMissingAt: r.PauseVersionMissingAt.Time.UTC(), OlderVersionAcceptedAt: r.OlderVersionAcceptedAt.Time.UTC()})
 	}
 	return out, nil
+}
+
+// ClearSandboxVolumePins forgets a session's writer pins and acceptances
+// once it resumed from its newest stored versions without the capture: its
+// copies are current again.
+func (s *Store) ClearSandboxVolumePins(ctx context.Context, sessionID string) error {
+	if !isUUID(sessionID) {
+		return nil
+	}
+	if err := s.q.ClearSandboxVolumePins(ctx, s.pool, sessionID); err != nil {
+		return fmt.Errorf("clear sandbox volume pins: %w", err)
+	}
+	return nil
 }
 
 // MarkSandboxPauseVersions records which written volumes a pause stored a

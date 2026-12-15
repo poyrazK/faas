@@ -1,0 +1,77 @@
+# Locating delays in DNS and first byte
+
+Keep caller location, workload, response, park status and connection reuse
+constant when comparing builds. Collect the client DNS, TCP, TLS and first-byte
+times alongside the gateway wake ID. A reused connection can skip all three
+setup steps. A lookup from outside Gregale will use the caller's resolver.
+
+## Guest DNS
+
+On the normal guest DNS listener, `gateway_guest_dns_duration_seconds` covers
+external questions that reach the forwarder. Local answers and names refused
+before forwarding are excluded. Query type is the first question's `a`, `aaaa`
+or `other`. The histogram has no hostname, tenant or IP labels.
+
+| Phase | Sample boundary |
+| --- | --- |
+| `capture` | Capture the network owner before resolution, when configured. |
+| `upstream` | One resolver started within the shared deadline, including any TCP fallback. |
+| `grant` | Register returned addresses for the captured owner, when called. Includes any database endpoint refresh. |
+| `forward` | One full call through the response write attempt, including retries and hooks. |
+
+Check the sample count before interpreting a percentile. Compare the same
+nodes and traffic window. The full call includes its phases, so keep those
+percentiles separate.
+
+```promql
+histogram_quantile(0.95,
+  sum by (instance, qtype, phase, outcome, le) (
+    rate(gateway_guest_dns_duration_seconds_bucket[15m])
+  )
+)
+```
+
+Average resolver attempts per forwarded question shows where the gateway is
+trying additional resolvers. A request that exhausts its budget during owner
+capture has zero attempts. A skipped backup contributes no sample. Compare
+active windows with enough completed calls.
+
+```promql
+sum by (instance, qtype) (rate(gateway_guest_dns_duration_seconds_count{phase="upstream"}[15m]))
+/
+sum by (instance, qtype) (rate(gateway_guest_dns_duration_seconds_count{phase="forward"}[15m]))
+```
+
+For A and AAAA, `nodata` means a successful response lacked a record of the
+requested type, even if it contained a CNAME. `nxdomain` means the resolver
+reported a missing name. A positive AAAA reply suppressed by guest IPv6
+policy has upstream outcome `answer` and forward outcome `filtered`.
+`blocked` indicates a denied answer. The forward outcome is `truncated` if the
+gateway wrote a partial UDP response requiring a guest TCP retry. A failed
+response write takes precedence as `write_error`, even for a blocked answer or
+SERVFAIL. Both outcomes preserve the original upstream sample. A successful
+write only confirms acceptance by the local writer.
+
+Check `capture` and `grant` errors
+independently because a guest can receive a DNS reply even when a hook fails.
+
+If upstream dominates, inspect the configured resolver and repeat A and AAAA
+probes across TTL boundaries before changing caching. If a local phase dominates,
+check the corresponding VM service RPC and database index refresh duration.
+
+## Wake selection
+
+Compare `pre_wake_environment_ms` on correlated `wake.boot_started` events for
+coordinated wakes. Direct admission resolves deployment policy in
+`pre_rpc_reads_ms`. Keep owner-cache hits, thaws, restores and cold boots in
+separate cohorts. Track database pool waits, admission failures, and gateway
+time to first upstream byte alongside these spans. Run the existing
+[restore performance gate](snapshot-restore-performance.md) for release evidence.
+
+For a repeatable local comparison, run the same benchmark on each revision with
+the test fixture present. Each simulated read waits 3 ms. This isolates scheduling
+overlap and cannot predict customer latency.
+
+```sh
+go test ./pkg/sched -run '^$' -bench '^BenchmarkWakePolicySelection$' -benchmem -benchtime=80x -count=5
+```
