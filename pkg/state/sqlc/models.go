@@ -15155,6 +15155,7 @@ type ProductControlCustomer struct {
 	TrialEndsAt        pgtype.Timestamptz
 	PaymentMethodAt    pgtype.Timestamptz
 	TrialResolvedAt    pgtype.Timestamptz
+	TrialOutcome       string
 }
 
 type ProductControlCustomerChange struct {
@@ -15221,6 +15222,7 @@ type ProductControlEmailRecovery struct {
 	WorkOutcomes       bool
 	HelpReplies        bool
 	RecoveredAt        pgtype.Timestamptz
+	BillingNotices     bool
 }
 
 type ProductControlEmailRetryReceipt struct {
@@ -15251,6 +15253,8 @@ type ProductControlEmailSubscription struct {
 	PausedAt             pgtype.Timestamptz
 	RecipientGeneration  int64
 	PauseRecipientSealed []byte
+	BillingNotices       bool
+	BillingSince         pgtype.Timestamptz
 }
 
 type ProductControlHead struct {

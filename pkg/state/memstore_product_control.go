@@ -24,6 +24,9 @@ type productMemory struct {
 	planChanges       map[string]productMemoryPlanChange
 	help              map[string]productHelpRow
 	notificationReads map[string]productNotificationRead
+	// trialOutcomes are resolved trials' outcomes by app/tenant
+	// (ADR-20261022180921 amendment 1).
+	trialOutcomes map[string]string
 	// overduePolicies are keyed by app, overdueHolds by app/tenant.
 	overduePolicies map[string]ProductOverduePolicy
 	overdueHolds    map[string]ProductOverdueHold

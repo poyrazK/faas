@@ -17503,6 +17503,7 @@
       "suspended",
       "tenant_id",
       "trial_ends_at",
+      "trial_outcome",
       "trial_resolved_at",
       "trial_starts_at"
     ],
@@ -17566,6 +17567,7 @@
   {
     "table": "product_control_email_recoveries",
     "columns": [
+      "billing_notices",
       "expected_version",
       "generation",
       "help_replies",
@@ -17596,6 +17598,8 @@
       "app_slug",
       "auth_app_id",
       "auth_slug",
+      "billing_notices",
+      "billing_since",
       "expires_at",
       "grant_sealed",
       "help_replies",

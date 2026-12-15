@@ -2348,6 +2348,10 @@ const (
 const (
 	ProductControlTrialResolutionInterval = time.Minute
 	ProductControlTrialResolutionBatch    = 100
+	// Members who can manage billing get an inbox update this long before
+	// such a trial ends, and again at the final reminder (amendment 1).
+	ProductControlTrialFirstReminder = 3 * 24 * time.Hour
+	ProductControlTrialFinalReminder = 24 * time.Hour
 )
 
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
