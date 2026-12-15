@@ -143,17 +143,17 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	// task request, a refusal apart from what was served.
 	for _, tc := range []struct {
 		name   string
-		labels []string
+		labels map[string]string
 		want   float64
 	}{
-		{"apid_job_prefix_listings_total", []string{"listed"}, 1},
-		{"apid_job_prefix_listings_total", []string{"failed"}, 0},
-		{"apid_job_prefix_task_requests_total", []string{"objects", "served"}, 1},
-		{"apid_job_prefix_task_requests_total", []string{"credentials", "served"}, 2},
-		{"apid_job_prefix_task_requests_total", []string{"credentials", "refused"}, 1},
-		{"apid_job_prefix_task_requests_total", []string{"credentials", "unavailable"}, 0},
+		{"apid_job_prefix_listings_total", map[string]string{"result": "listed"}, 1},
+		{"apid_job_prefix_listings_total", map[string]string{"result": "failed"}, 0},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "objects", "result": "served"}, 1},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "credentials", "result": "served"}, 2},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "credentials", "result": "refused"}, 1},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "credentials", "result": "unavailable"}, 0},
 	} {
-		if got := metricValue(t, metrics, tc.name, tc.labels...); got != tc.want {
+		if got := metricValue(t, metrics, tc.name, tc.labels); got != tc.want {
 			t.Errorf("%s%v = %v, want %v", tc.name, tc.labels, got, tc.want)
 		}
 	}
@@ -328,9 +328,8 @@ func decodeRun(t *testing.T, rec interface {
 	return run
 }
 
-// metricValue reads the counter name{labels...} from reg; label values are
-// matched in the order the metric declares them.
-func metricValue(t *testing.T, reg *prometheus.Registry, name string, labels ...string) float64 {
+// metricValue reads the counter name{labels} from reg.
+func metricValue(t *testing.T, reg *prometheus.Registry, name string, labels map[string]string) float64 {
 	t.Helper()
 	families, err := reg.Gather()
 	if err != nil {
@@ -345,8 +344,8 @@ func metricValue(t *testing.T, reg *prometheus.Registry, name string, labels ...
 			if len(m.GetLabel()) != len(labels) {
 				continue
 			}
-			for i, l := range m.GetLabel() {
-				if l.GetValue() != labels[i] {
+			for _, l := range m.GetLabel() {
+				if l.GetValue() != labels[l.GetName()] {
 					continue metrics
 				}
 			}
