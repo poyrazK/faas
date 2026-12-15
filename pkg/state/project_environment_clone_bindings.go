@@ -234,7 +234,7 @@ var (
 
 func validClonePostgresBinding(b ProjectEnvironmentClonePostgresBinding) bool {
 	return b.ID != "" && b.DatabaseID != "" && cloneBindingNameRE.MatchString(b.DatabaseName) && cloneBindingEnvironmentKeyRE.MatchString(b.EnvironmentKey) &&
-		(b.Access == "read_write" || b.Access == "read_only") && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
+		(b.Access == "read_write" || b.Access == "read_only" || b.Access == "migration") && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
 		cloneBindingFingerprintRE.MatchString(b.BackendFingerprint) && validCloneProviderIdentity(b.ProviderResourceID) && (b.DataResourceID == "" || validCloneProviderIdentity(b.DataResourceID)) && cloneBindingNameRE.MatchString(b.Region) && b.PostgresMajor >= 12 && b.PostgresMajor <= 99 &&
 		(b.ServiceClass == "development" || b.ServiceClass == "burstable" || b.ServiceClass == "production") && (b.Availability == "single_zone" || b.Availability == "high_availability") &&
 		b.StorageLimitBytes >= 0 && b.RestoreWindowSeconds > 0

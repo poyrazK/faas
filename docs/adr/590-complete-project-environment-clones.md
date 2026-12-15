@@ -10379,3 +10379,23 @@ TTL. No migration is needed.
 
 Verification: `TestPGDatalessFullClonePublishesWithoutRevisionPins`
 (pkg/apid/apidserver).
+
+## Amendment 2026-12-15: a clone copies migration logins
+
+A rehearsal shaped like a production Compose project (windmill) found that a
+data clone refused, at admission, any source whose workloads hold a managed
+PostgreSQL binding with `migration` access. Binding capture accepted only
+`read_write` and `read_only`, and the refusal surfaced as the generic
+`conflict`. Compose projects whose release command runs DDL bind such a login
+(`MIGRATION_DATABASE_URL`), so they could not be cloned.
+
+The clone now captures `migration` bindings like the others. The stage gets its
+own migration login on its restored database, issued at generation 1 with the
+same access, so a release command in the stage runs its DDL against the copy
+and never against the source. `data_api`, `auth`, `session` and
+`replica_only` bindings are still refused. No migration is needed.
+
+Verification: `TestPGDatabaseFullCloneOfComposeShapedProjectPublishes`
+(pkg/apid/apidserver): no revision pins, a worker, release commands, legacy
+`default` scope, two live deployments and a migration binding; the stage's
+`DATABASE_URL` and `MIGRATION_DATABASE_URL` both bind the restored copy.

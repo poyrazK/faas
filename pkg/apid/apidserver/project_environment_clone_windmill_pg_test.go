@@ -83,4 +83,14 @@ func TestPGDatabaseFullCloneOfComposeShapedProjectPublishes(t *testing.T) {
 			t.Fatalf("stage workload %s binds %s, want the restored copy %s", app.Slug, got, target)
 		}
 	}
+	// The release command's migration login follows the copy too.
+	var migrationDatabase, access string
+	if err := pool.QueryRow(ctx, `SELECT b.database_id::text, b.access FROM app_secrets s
+		JOIN managed_postgres_bindings b ON b.id = s.managed_postgres_binding_id
+		WHERE s.app_id = $1 AND s.scope = 'stage' AND s.key = 'MIGRATION_DATABASE_URL' AND b.state <> 'deleted'`, web.ID).Scan(&migrationDatabase, &access); err != nil {
+		t.Fatal("stage MIGRATION_DATABASE_URL: ", err)
+	}
+	if migrationDatabase != target || access != string(managedpostgres.CredentialMigration) {
+		t.Fatalf("stage migration login binds %s with %s access, want the restored copy %s with migration access", migrationDatabase, access, target)
+	}
 }

@@ -201,23 +201,7 @@ func TestPGDatalessFullCloneCompensatesFailedTarget(t *testing.T) {
 	d := newFullCloneFixture(t, false)
 	ctx := t.Context()
 	store := *d.f.Store()
-	pool := *d.f.Pool()
-	if _, err := pool.Exec(ctx, `
-		CREATE FUNCTION clone_test_refuse_stage_activation() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN
-			IF NEW.scope = 'stage' AND OLD.status = 'pending' AND NEW.status = 'live' THEN
-				RAISE EXCEPTION 'stage activation refused by test';
-			END IF;
-			RETURN NEW;
-		END $$;
-		CREATE TRIGGER clone_test_refuse_stage_activation BEFORE UPDATE OF status ON deployments
-			FOR EACH ROW EXECUTE FUNCTION clone_test_refuse_stage_activation();`); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.WithoutCancel(ctx), `DROP TRIGGER IF EXISTS clone_test_refuse_stage_activation ON deployments;
-			DROP FUNCTION IF EXISTS clone_test_refuse_stage_activation();`)
-	})
+	d.refuseStageActivation()
 	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
 	op := d.admitted("stage", "failing")
 	if current := d.step(op.OperationID); current.Status != state.CloneOperationCopying {
@@ -299,4 +283,30 @@ func TestPGDatalessFullClonePublishesWithoutRevisionPins(t *testing.T) {
 	if _, err := store.ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// refuseStageActivation keeps the stage's target deployments pending: copied
+// workloads go live dark in the pass that prepares them (ADR-590 amendment
+// 2026-12-09), so a test that fails a target must stop that activation.
+func (d fullCloneFixture) refuseStageActivation() {
+	d.t.Helper()
+	ctx := d.t.Context()
+	pool := *d.f.Pool()
+	t := d.t
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION clone_test_refuse_stage_activation() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.scope = 'stage' AND OLD.status = 'pending' AND NEW.status = 'live' THEN
+				RAISE EXCEPTION 'stage activation refused by test';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER clone_test_refuse_stage_activation BEFORE UPDATE OF status ON deployments
+			FOR EACH ROW EXECUTE FUNCTION clone_test_refuse_stage_activation();`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.WithoutCancel(ctx), `DROP TRIGGER IF EXISTS clone_test_refuse_stage_activation ON deployments;
+			DROP FUNCTION IF EXISTS clone_test_refuse_stage_activation();`)
+	})
 }
