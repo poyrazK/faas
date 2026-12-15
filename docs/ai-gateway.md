@@ -473,6 +473,14 @@ end user (`X-Gregale-AI-User`) has their own answers;
   provider.
 - The index is kept in memory; a gateway restart empties it.
 
+## Example repository
+
+[gregale-dev/ai-gateway-chat-node](https://github.com/gregale-dev/ai-gateway-chat-node)
+is a chat API with no SDK that calls the gateway through its
+OpenAI-compatible URL, attributes spend to each user with an opaque ID,
+tags requests by feature, sends feedback, and turns per-user budget
+refusals into a clear error.
+
 ## Limits and errors
 
 | Response | Meaning |
