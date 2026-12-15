@@ -353,8 +353,9 @@ if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-rec
     ((warm_oom_rc == 0)) || die 'template/clone matrix failed; inspect retained logs'
     if [[ -n $release_dir && $cohort == native-recovery ]]; then
       echo 'Run lifecycle acceptance: running checkpoint scenarios on the test-tagged vmmd (fault-injection pass)'
+      # Its own fixture root: the release pass retains source-fixture/<test>.
       set +e
-      FAAS_RUN_LIFECYCLE_RELEASE_BINARIES= FAAS_E2E_BIN_DIR=$stage/bin-fault "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run '^TestSourceNativeRecoveryMetal$' ./pkg/e2etest/runlifecycle >"$output/fault-injection.jsonl" 2>"$output/fault-injection.stderr"
+      FAAS_RUN_LIFECYCLE_RELEASE_BINARIES= FAAS_E2E_BIN_DIR=$stage/bin-fault FAAS_TEST_RUN_FIXTURE_ROOT=$stage/work/fault-fixture "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run '^TestSourceNativeRecoveryMetal$' ./pkg/e2etest/runlifecycle >"$output/fault-injection.jsonl" 2>"$output/fault-injection.stderr"
       fault_rc=$?
       set -e
       ((fault_rc == 0)) || die 'fault-injection checkpoint pass failed; inspect retained logs'
