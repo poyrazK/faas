@@ -136,6 +136,21 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	return true
 }
 
+// jobPrefixBucketStillReady reports whether the listing's bucket row still
+// says ready; a lookup error answers true, so the failure stays the
+// platform's.
+func (s *server) jobPrefixBucketStillReady(ctx context.Context, l state.JobPrefixListing) bool {
+	buckets, ok := s.store.(state.ObjectBucketStore)
+	if !ok {
+		return true
+	}
+	b, err := buckets.GetObjectBucket(ctx, l.AccountID, l.Spec.AppID, l.Spec.BucketID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false
+	}
+	return err != nil || b.State == "ready"
+}
+
 // jobPrefixStopResult is "cancelled" when the customer cancelled the
 // listing, and otherwise otherwise.
 func (s *server) jobPrefixStopResult(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, otherwise string) string {
@@ -223,6 +238,10 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 	sel, err := jobprefix.Select(ctx, src, l.Spec, since, jobprefix.Limits{MaxObjects: api.JobPrefixMaxObjectsPerRun[idx],
 		MaxTasks: api.JobMaxTasksPerRun[idx], MaxListed: api.JobPrefixMaxScannedPerRun}, alive)
 	if err != nil {
+		if errors.Is(err, objectstorage.ErrNotFound) && !s.jobPrefixBucketStillReady(ctx, l) {
+			// The customer deleted the bucket while it was being listed.
+			return false, jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the bucket is not ready or was deleted")
+		}
 		return false, jobPrefixSelectError(err)
 	}
 	if err := s.recordJobPrefixObjects(ctx, st, l, sel.Objects); err != nil {

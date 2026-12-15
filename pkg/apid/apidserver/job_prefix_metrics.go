@@ -1,11 +1,11 @@
 package apidserver
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -94,8 +94,12 @@ func (m *jobPrefixMetrics) task(route, result string) {
 // jobPrefixIssueResult names the result of a failed credential issue from
 // the status its problem answered with: a 4xx is the customer's bucket,
 // budget or limit; a 5xx is apid's or storage's unless the client gave up.
+// Storage missing behind a bucket the task found ready is the platform's
+// drift, though it answers 404.
 func jobPrefixIssueResult(r *http.Request, err error, status int) string {
 	switch {
+	case errors.Is(err, objectstorage.ErrNotFound) && r.Context().Err() == nil:
+		return "unavailable"
 	case status == http.StatusTooManyRequests, status == http.StatusPaymentRequired:
 		return "limit"
 	case status >= 400 && status < 500:
@@ -110,7 +114,9 @@ func jobPrefixIssueResult(r *http.Request, err error, status int) string {
 // (apid's fault, counted by FaasJobPrefixRunsFailing) otherwise.
 func jobPrefixFailureResult(r *http.Request, err error, notFound string) string {
 	switch {
-	case r.Context().Err() != nil || errors.Is(err, context.Canceled):
+	case r.Context().Err() != nil:
+		// Only the task's own request ending is the client's; a cancel from
+		// apid's side (a draining pool) is apid failing to serve.
 		return "canceled"
 	case errors.Is(err, state.ErrNotFound):
 		return notFound

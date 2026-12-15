@@ -15,8 +15,9 @@ import (
 )
 
 // ADR-20261215090000: only apid's own failures are "unavailable", the result
-// FaasJobPrefixRunsFailing counts. A task that gave up is "canceled", and a
-// row that is gone (a closed account, a deleted bucket) is a refusal.
+// FaasJobPrefixRunsFailing counts. A task that gave up is "canceled" (a
+// cancel from apid's side is not), and a row that is gone (a closed account,
+// a deleted bucket) is a refusal.
 func TestJobPrefixTaskRequestResults(t *testing.T) {
 	live := httptest.NewRequest(http.MethodGet, "/v1/runtime/job-runs/r/tasks/0/object-credentials", nil)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -31,7 +32,7 @@ func TestJobPrefixTaskRequestResults(t *testing.T) {
 	}{
 		{live, storeDown, "refused", "unavailable"},
 		{gone, storeDown, "refused", "canceled"},
-		{live, fmt.Errorf("query: %w", context.Canceled), "refused", "canceled"},
+		{live, fmt.Errorf("query: %w", context.Canceled), "refused", "unavailable"},
 		{live, fmt.Errorf("account: %w", state.ErrNotFound), "refused", "refused"},
 		{live, state.ErrNotFound, "bucket_unavailable", "bucket_unavailable"},
 	} {
@@ -50,7 +51,7 @@ func TestJobPrefixTaskRequestResults(t *testing.T) {
 		{live, state.ErrObjectBudget, "limit"},
 		{live, state.ErrConflict, "bucket_unavailable"},
 		{live, state.ErrNotFound, "bucket_unavailable"},
-		{live, fmt.Errorf("provider: %w", objectstorage.ErrNotFound), "bucket_unavailable"},
+		{live, fmt.Errorf("provider: %w", objectstorage.ErrNotFound), "unavailable"},
 		{gone, storeDown, "canceled"},
 		{live, storeDown, "unavailable"},
 	} {
