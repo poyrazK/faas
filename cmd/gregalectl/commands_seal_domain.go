@@ -451,7 +451,7 @@ func runSealDomainCheck(dsn, dbEnv string, d sealdomain.Domain, dir, fleetKey, h
 	// no fleet copies, so its check counts what consumer.age.previous still
 	// opens: secretd drops that identity once none remain.
 	legacyLabel := "the fleet or host identity"
-	var legacy []*age.X25519Identity
+	var legacy []*agekey.Identity
 	if d == sealdomain.Consumer {
 		legacyLabel = "the previous consumer identity"
 		legacy, err = sealdomain.LoadReaderIdentities(sealdomain.IdentityPath(dir, d) + ".previous")

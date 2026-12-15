@@ -121,7 +121,7 @@ func TestPersonalSecretGroupHistoryUndo(t *testing.T) {
 func TestSecretGroupHistoryPurgeKeepsTheCurrentValue(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	store, acct, ctx := *e.Store(), *e.Acct(), t.Context()
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -264,7 +264,7 @@ func (e *Evaluator) appSlug(ctx context.Context, appID string) string {
 // secrets; other meterd runners whose secrets are sealed to that domain
 // (analytics export destinations) open with them rather than loading keys
 // again.
-func (e *Evaluator) UnsealIdentities() []*age.X25519Identity {
+func (e *Evaluator) UnsealIdentities() []*agekey.Identity {
 	if e == nil {
 		return nil
 	}

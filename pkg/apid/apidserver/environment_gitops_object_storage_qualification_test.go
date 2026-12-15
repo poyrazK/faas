@@ -19,7 +19,7 @@ import (
 )
 
 func TestCandidateRestoredObjectUsesSealedDeliveryAndExactChecksum(t *testing.T) {
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestCandidateRestoredObjectUsesSealedDeliveryAndExactChecksum(t *testing.T)
 	spec, _ := probe.Spec(check.Prefix)
 	check.RestoredObjectRequirement = api.RestoredObjectPolicy(spec, probe.ExpiresAt)
 	check.RestoredObjectProbe = &probe
-	ids := []*age.X25519Identity{identity}
+	ids := []*agekey.Identity{identity}
 	called := 0
 	read := func(ctx context.Context, got objectreadprobe.Spec, getenv func(string) string) api.ObjectStorageReadProbeReport {
 		called++

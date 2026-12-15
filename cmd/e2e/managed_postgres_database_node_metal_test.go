@@ -140,7 +140,7 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 	t.Logf("node logs: %s", run)
 }
 
-func startDbNodeHarness(t *testing.T, pool *pgxpool.Pool, workdir, guestInit, bins string, extraEnv ...string) (*e2etest.Harness, managedpostgres.Backend, *age.X25519Identity, string, string) {
+func startDbNodeHarness(t *testing.T, pool *pgxpool.Pool, workdir, guestInit, bins string, extraEnv ...string) (*e2etest.Harness, managedpostgres.Backend, *agekey.Identity, string, string) {
 	t.Helper()
 	// Jail relay sockets must fit in 107 bytes, so the run directory has a
 	// short name (os.MkdirTemp adds up to ten digits).

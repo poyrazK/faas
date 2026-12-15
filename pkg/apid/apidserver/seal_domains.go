@@ -230,9 +230,9 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 // consumerDomainRecipient is the consumer domain's recipient once the
 // seal_domains role stages it; nil until then, and apid refuses to store
 // consumer credentials.
-var consumerDomainRecipient *age.X25519Recipient
+var consumerDomainRecipient *agekey.Recipient
 
-func consumerRecipient() *age.X25519Recipient { return consumerDomainRecipient }
+func consumerRecipient() *agekey.Recipient { return consumerDomainRecipient }
 
 func loadConsumerSealDomain(getenv func(string) string, log *slog.Logger) error {
 	consumerDomainRecipient = nil

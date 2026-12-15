@@ -206,16 +206,16 @@ type Server struct {
 	storage *storageGrants
 	// sandboxRecipient is the fleet recipient sandbox credentials are sealed
 	// to (ADR-20261208174206 §4); nil refuses SealSandboxCredential.
-	sandboxRecipient *age.X25519Recipient
+	sandboxRecipient *agekey.Recipient
 	// consumerIdentities open the consumer seal domain (ADR-20261206150000).
 	// Empty refuses OpenConsumerCredential.
-	consumerIdentities []*age.X25519Identity
+	consumerIdentities []*agekey.Identity
 }
 
 // WithConsumerIdentities lets secretd open consumer upstream credentials
 // (current first, then previous) for OpenConsumerCredential
 // (ADR-20261206150000).
-func (s *Server) WithConsumerIdentities(ids []*age.X25519Identity) *Server {
+func (s *Server) WithConsumerIdentities(ids []*agekey.Identity) *Server {
 	s.consumerIdentities = ids
 	return s
 }

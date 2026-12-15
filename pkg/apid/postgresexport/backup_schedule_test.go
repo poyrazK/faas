@@ -1049,7 +1049,7 @@ func TestScheduledBackupRetryRestoresPortableArchive(t *testing.T) {
 		source := &scheduledDumpSource{source: sourceDB, database: managedpostgres.Database{
 			AccountID: owner, OrgID: org, ID: second, ObservedGeneration: 1,
 		}}
-		batchExports := New(catalog, staging, backupBatchDumpSources{database: driver, second: source}, identity.Recipient, func() []*age.X25519Identity { return []*age.X25519Identity{identity} })
+		batchExports := New(catalog, staging, backupBatchDumpSources{database: driver, second: source}, identity.Recipient, func() []*agekey.Identity { return []*agekey.Identity{identity} })
 		batchSchedules := NewBackupSchedules(catalog, batchExports, objects)
 		if _, err := batchSchedules.Set(ctx, owner, second, "03:00", dest, nil); err != nil {
 			t.Fatal(err)
