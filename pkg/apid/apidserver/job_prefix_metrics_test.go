@@ -60,14 +60,15 @@ func TestJobPrefixTaskRequestResults(t *testing.T) {
 	}
 }
 
-// A listing that fails because the customer's bucket or budget refuses it
-// is the customer's (refused); a provider outage is retried.
+// A listing that fails because the customer's budget refuses it is the
+// customer's (refused); missing storage behind a ready bucket and provider
+// outages are the platform's.
 func TestJobPrefixListingErrorsCustomerVsPlatform(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		want bool
 	}{
-		{fmt.Errorf("list: %w", objectstorage.ErrNotFound), true},
+		{fmt.Errorf("list: %w", objectstorage.ErrNotFound), false},
 		{fmt.Errorf("record: %w", state.ErrObjectBudget), true},
 		{fmt.Errorf("list: %w", objectstorage.ErrUnavailable), false},
 		{errors.New("connection reset"), false},

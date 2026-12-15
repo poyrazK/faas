@@ -118,10 +118,16 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	case l.Attempts >= jobPrefixMaxAttempts:
 		s.countJobPrefixFailure(s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept failing; retry the run"), "failed")
 	default:
-		s.jobPrefixMetrics.listing("retrying", 0)
 		backoff := time.Duration(1<<min(l.Attempts, 6)) * 5 * time.Second
-		if rerr := st.RetryJobPrefixListing(ctx, l.RunID, l.LeaseToken, time.Now().Add(backoff), err.Error()); rerr != nil && !errors.Is(rerr, state.ErrConflict) {
+		rerr := st.RetryJobPrefixListing(ctx, l.RunID, l.LeaseToken, time.Now().Add(backoff), err.Error())
+		if rerr != nil && !errors.Is(rerr, state.ErrConflict) {
 			s.log.Error("retry prefix listing failed", "run", l.RunID, "err", rerr)
+		}
+		if errors.Is(rerr, state.ErrConflict) {
+			// the lease is gone: cancelled, or another apid counts it
+			s.jobPrefixMetrics.listing(s.jobPrefixStopResult(ctx, st, l, "lease_lost"), 0)
+		} else {
+			s.jobPrefixMetrics.listing("retrying", 0)
 		}
 	}
 	if err != nil && !errors.Is(err, jobprefix.ErrCancelled) {
@@ -139,25 +145,28 @@ func (s *server) jobPrefixStopResult(ctx context.Context, st state.JobPrefixRunS
 	return otherwise
 }
 
-// countJobPrefixFailure counts a listing this apid failed as result, or as
-// lease_lost when it no longer held the listing: the holder counts it.
-func (s *server) countJobPrefixFailure(committed bool, result string) {
-	if !committed {
+// countJobPrefixFailure counts a listing failJobPrefixListing tried to fail: result
+// when it was marked failed, lease_lost when another apid holds it (that
+// apid counts it), and retrying when the store failed: the lease lapses and
+// a later claim retries the listing, so it is not finished here.
+func (s *server) countJobPrefixFailure(failErr error, result string) {
+	switch {
+	case errors.Is(failErr, state.ErrConflict):
 		result = "lease_lost"
+	case failErr != nil:
+		result = "retrying"
 	}
 	s.jobPrefixMetrics.listing(result, 0)
 }
 
-// failJobPrefixListing marks the listing failed. It returns false only when
-// another apid holds the listing's lease: that apid counts the listing. A
-// store failure still counts here; the lease lapses and the listing retries.
-func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, code, detail string) bool {
+// failJobPrefixListing marks the listing failed and returns the store's
+// error: ErrConflict when another apid holds the listing's lease.
+func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, code, detail string) error {
 	if err := st.FailJobPrefixListing(ctx, l.RunID, l.LeaseToken, code, detail); err != nil {
-		if errors.Is(err, state.ErrConflict) {
-			return false
+		if !errors.Is(err, state.ErrConflict) {
+			s.log.Error("fail prefix listing failed", "run", l.RunID, "err", err)
 		}
-		s.log.Error("fail prefix listing failed", "run", l.RunID, "err", err)
-		return true
+		return err
 	}
 	// A run created before the listing could be marked listed never gets
 	// its task context (dispatch holds it back): cancel it with the listing.
@@ -171,7 +180,7 @@ func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRun
 	}
 	s.audit.Emit(ctx, "job.run.input_listing_failed", &l.AccountID, map[string]any{"job_id": l.JobID, "run_id": l.RunID, "code": code})
 	s.notifyJobRun(ctx, "run_finished", l)
-	return true
+	return nil
 }
 
 func (s *server) notifyJobRun(ctx context.Context, kind string, l state.JobPrefixListing) {
@@ -304,8 +313,10 @@ func jobPrefixSelectError(err error) error {
 	case errors.Is(err, jobprefix.ErrCancelled), errors.Is(err, context.Canceled):
 		return jobprefix.ErrCancelled
 	case errors.Is(err, objectstorage.ErrNotFound):
-		// The bucket's storage is gone while its row still says ready.
-		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the bucket no longer exists in storage")
+		// The bucket's storage is gone while its row still says ready: the
+		// platform's drift, not the customer's (a deleted bucket's row is
+		// refused before listing).
+		return jobPrefixPlatformFailure(api.CodeJobPrefixListingFailed, "the bucket's storage is missing; contact support")
 	case errors.Is(err, state.ErrObjectBudget):
 		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the account's object storage budget is reached")
 	}
