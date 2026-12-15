@@ -227,9 +227,10 @@ to refuse new placements.
   `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
   node pulls the image. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
-  Turning on `faas_sandbox_ubuntu` also launches hosted repair (GitHub repair
-  proposals and promotion repair patches on paid accounts run in Ubuntu
-  repair sandboxes): it has no switch of its own.
+  Hosted repair (GitHub repair proposals and promotion repair patches on
+  paid accounts, in Ubuntu repair sandboxes) has its own switch,
+  `faas_sandbox_repair` (apid `FAAS_SANDBOX_REPAIR`), which needs
+  `faas_sandbox_ubuntu` on.
 
 ## Sandbox CLI
 
