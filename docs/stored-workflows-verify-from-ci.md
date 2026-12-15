@@ -46,8 +46,9 @@ gregale workflow stored live wait --app billing --name paid-invoice \
 ```
 
 For a one-step job, add `--wait` (and optional wait settings) to `live start`.
-`gregale workflow stored live check` checks the result once: a queued, running
-or waiting run returns a pending result instead of waiting.
+`live check --app billing --name paid-invoice --run RUN_UUID` checks the result
+once: a queued, running or waiting run returns a pending result instead of
+waiting.
 
 `wait` defaults to 5 minutes and accepts up to 1 hour. It polls every 3 seconds
 (1 second to 1 minute) and gives each request 10 seconds. A failed request

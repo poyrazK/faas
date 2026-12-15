@@ -72,7 +72,7 @@ suites](stored-workflows-live-suites.md#compare-two-suites).
 
 ### Gate CI on retained suite evidence
 
-`gregale workflow stored live gate` passes (exit 0) only when every candidate
+`live gate` passes (exit 0) only when every candidate
 case passed, the candidate matches the pinned target, and nothing regressed
 against the baseline; failures exit 1 and inconclusive evidence exits 7. A
 policy file can require cases and, in version 2, limit evidence age. See
