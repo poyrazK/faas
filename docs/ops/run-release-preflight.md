@@ -104,11 +104,13 @@ init and the node's runtime base, not a source build. Review the JSON before
 `prepare`.
 
 Release mode (ADR-171 amendment 3): copy the release's `vmmd`,
-`vmmd-jail-helper`, `init`, `vmlinux` and `runner-node24-amd64.ext4` (the
-signed generation the nodes use, not the plain S3 key) into one directory
-and run the cohort from the release's source commit with
-`FAAS_RUN_LIFECYCLE_RELEASE_DIR=<dir>`, `FAAS_TEST_KERNEL=<dir>/vmlinux` and
-the release Firecracker and jailer first on `PATH`. The matrix then runs on the
+`vmmd-jail-helper`, `init`, `vmlinux`, `runner-node24-amd64.ext4` (the
+signed generation the nodes use, not the plain S3 key), `firecracker` and
+`jailer` into one directory as regular files, and run the cohort from the
+release's source commit with `FAAS_RUN_LIFECYCLE_RELEASE_DIR=<dir>` and
+`FAAS_TEST_KERNEL=<dir>/vmlinux`. The runner puts that Firecracker and jailer
+first on its own `PATH` and refuses to start if they are not the binaries it
+runs. The matrix then runs on the
 release vmmd; the six capture-checkpoint scenarios skip there and run in a
 second pass on a `metal`-tagged vmmd built from the same commit. The summary
 gains a `fault_injection` section with that build's hash and its own counts.

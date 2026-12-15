@@ -316,6 +316,12 @@ class CoverageTests(unittest.TestCase):
         self.write("fault-injection", gate.SOURCE, native)
         with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
 
+    def test_split_refuses_legacy_profile_in_fault_pass(self):
+        _, native, exits = self.split_inputs()
+        self.write("fault-injection", gate.SOURCE, native,
+                   [{"Package": gate.SOURCE, "Action": "output", "Output": out + "\n"} for out in ("recovery=native_process_recovery_owner_v3", "recovery=journal_adoption_v7")])
+        with self.assertRaises(ValueError): gate.native_recovery_verdict(self.host, self.root, exits)
+
     def test_split_refuses_skipping_a_release_scenario(self):
         release, _, exits = self.split_inputs()
         with (self.root / "template-clones.jsonl").open("a") as stream:

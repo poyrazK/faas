@@ -190,7 +190,7 @@ def native_recovery_verdict(host, root, exits):
         result["fault_injection_tests"] = coverage(fault_log, SOURCE,
                                                    ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + case for case in NATIVE_RECOVERY_CASES])
         fault_output = "".join(json.loads(line).get("Output", "") for line in fault_log.read_text().splitlines())
-        if fault_output.count("recovery=native_process_recovery_owner_v3") != 1:
+        if fault_output.count("recovery=native_process_recovery_owner_v3") != 1 or "recovery=journal_adoption_v7" in fault_output:
             raise ValueError("the fault-injection fixture must attest native recovery with version-3 launch owners")
     result["native_runtime_tests"] = coverage(root / "template-runtime-checks.jsonl", "github.com/onebox-faas/faas/pkg/fcvm", NATIVE_RECOVERY_UNIT_TESTS)
     result["native_scheduler_tests"] = coverage(root / "template-publisher-checks.jsonl", "github.com/onebox-faas/faas/pkg/sched", ("TestVMMClientExecutionRestoreWaitsForReconnectWithoutReplaying", "TestVMMClientDestroyWaitsForReconnectWithoutReplaying", "TestExecutionSessionDestroyRequiresConfirmedRetirement"))
@@ -395,7 +395,7 @@ def main():
             result = native_recovery_verdict(host, root, exits)
             log_names = ("template-device-checks.jsonl", "template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)
             if (root / "fault-injection.jsonl").exists():
-                log_names += ("fault-injection.jsonl",)
+                log_names += ("fault-injection.jsonl", "fault-injection-vmmd.sha256")
         elif args.cohort == "template-clones":
             result = template_clone_verdict(host, root, exits)
             log_names = ("template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)

@@ -73,7 +73,7 @@ class Evidence:
     def write_report(self, **override):
         report = {"schema": summary.FUNCTIONAL_SCHEMA, "functional_pass": True, "source_recovery_profile": summary.PROFILE,
                   "source": {"snapshot_commit": "a" * 40}, "host": {"architecture": "x86_64", "kvm": True, "virtualization": "amazon"},
-                  "sha256": {n: summary.sha256(self.root / n) for n in ("template-clones.jsonl", "process-exits.json", "fault-injection.jsonl") if (self.root / n).exists()}, "limits": ["x"]}
+                  "sha256": {n: summary.sha256(self.root / n) for n in ("template-clones.jsonl", "process-exits.json", "fault-injection.jsonl", "fault-injection-vmmd.sha256") if (self.root / n).exists()}, "limits": ["x"]}
         report.update(override)
         self.write("report.json", json.dumps(report))
 
@@ -170,6 +170,12 @@ class SummaryTest(unittest.TestCase):
         with open(self.ev.root / "fault-injection.jsonl", "a") as f:
             f.write(event("TestSourceNativeRecoveryMetal/x", "pass") + "\n")
         with self.assertRaisesRegex(summary.SummaryError, "fault-injection.jsonl differs"):
+            self.build()
+
+    def test_split_fault_vmmd_hash_must_be_the_judged_one(self):
+        self.ev.make_split()
+        self.ev.write("fault-injection-vmmd.sha256", "f" * 64 + "  (fault-injection)\n")
+        with self.assertRaisesRegex(summary.SummaryError, "fault-injection-vmmd.sha256 differs"):
             self.build()
 
     def test_split_fault_vmmd_hash_required(self):

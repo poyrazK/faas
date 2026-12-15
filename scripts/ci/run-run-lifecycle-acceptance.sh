@@ -32,7 +32,7 @@ release_dir=${FAAS_RUN_LIFECYCLE_RELEASE_DIR:-}
 if [[ -n $release_dir ]]; then
   [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-recovery ]] || die 'release mode covers the warm/OOM, template and native recovery cohorts only'
   [[ $release_dir == /* && -d $release_dir && ! -L $release_dir ]] || die 'release directory must be an absolute real directory'
-  for artifact in vmmd vmmd-jail-helper init vmlinux runner-node24-amd64.ext4; do
+  for artifact in vmmd vmmd-jail-helper init vmlinux runner-node24-amd64.ext4 firecracker jailer; do
     [[ -f $release_dir/$artifact && ! -L $release_dir/$artifact ]] || die "release artifact missing or a symlink: $artifact"
   done
   [[ $(realpath "${FAAS_TEST_KERNEL:-}") == "$release_dir/vmlinux" ]] || die 'release mode needs FAAS_TEST_KERNEL set to the release kernel'
@@ -81,6 +81,15 @@ export GOPATH=/var/cache/faas-native-e2e
 export GOTOOLCHAIN=local GOMEMLIMIT=6GiB
 go_bin_dir=$(dirname "$FAAS_RUN_LIFECYCLE_GO")
 export PATH="$go_bin_dir:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if [[ -n $release_dir ]]; then
+  # The release's own Firecracker and jailer, ahead of anything on the host.
+  mkdir -p "$stage/release-fc"
+  install -m 0755 "$release_dir/firecracker" "$release_dir/jailer" "$stage/release-fc/"
+  chmod 0755 "$stage/release-fc"
+  export PATH="$stage/release-fc:$PATH"
+  cmp "$(command -v firecracker)" "$release_dir/firecracker" || die 'firecracker on PATH is not the release binary'
+  cmp "$(command -v jailer)" "$release_dir/jailer" || die 'jailer on PATH is not the release binary'
+fi
 # Match the repository's bounded compiler settings for the largest packages.
 export GOFLAGS='-p=1 -trimpath -buildvcs=false "-gcflags=github.com/onebox-faas/faas/pkg/state=-c=1 -dwarf=false" "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-c=1 -dwarf=false" "-gcflags=github.com/onebox-faas/faas/pkg/sched=-c=1 -dwarf=false" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-c=1 -dwarf=false"'
 export FAAS_TEST_KERNEL=${FAAS_TEST_KERNEL:-/srv/fc/base/vmlinux-6.1.134}

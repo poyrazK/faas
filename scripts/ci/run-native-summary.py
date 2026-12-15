@@ -144,6 +144,8 @@ def fault_injection(root, report):
     """ADR-171 amendment 3: checkpoint scenarios ran on a test-tagged vmmd."""
     if report.get("sha256", {}).get("fault-injection.jsonl") != sha256(root / "fault-injection.jsonl"):
         raise SummaryError("fault-injection.jsonl differs from the verdict's copy")
+    if report.get("sha256", {}).get("fault-injection-vmmd.sha256") != sha256(root / "fault-injection-vmmd.sha256"):
+        raise SummaryError("fault-injection-vmmd.sha256 differs from the verdict's copy")
     line = (root / "fault-injection-vmmd.sha256").read_text().split()
     if not line or not re.fullmatch(r"[0-9a-f]{64}", line[0]):
         raise SummaryError("fault-injection vmmd hash missing")
