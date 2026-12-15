@@ -119170,14 +119170,6 @@ ALTER TABLE ONLY public.api_consumer_credit_grants
 
 
 --
--- Name: api_consumer_credit_grants api_consumer_credit_grants_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.api_consumer_credit_grants
-    ADD CONSTRAINT api_consumer_credit_grants_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
-
-
---
 -- Name: api_consumer_credit_pack_settings api_consumer_credit_pack_settings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -119199,22 +119191,6 @@ ALTER TABLE ONLY public.api_consumer_credit_pack_settings
 
 ALTER TABLE ONLY public.api_consumer_credit_purchases
     ADD CONSTRAINT api_consumer_credit_purchases_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
-
-
---
--- Name: api_consumer_credit_purchases api_consumer_credit_purchases_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.api_consumer_credit_purchases
-    ADD CONSTRAINT api_consumer_credit_purchases_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
-
-
---
--- Name: api_consumer_credit_purchases api_consumer_credit_purchases_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.api_consumer_credit_purchases
-    ADD CONSTRAINT api_consumer_credit_purchases_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
 
 
 --
@@ -119546,22 +119522,6 @@ ALTER TABLE ONLY public.api_consumer_usage_statement_handoffs
 
 
 --
--- Name: api_consumer_usage_statement_handoffs api_consumer_usage_statement_handoffs_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.api_consumer_usage_statement_handoffs
-    ADD CONSTRAINT api_consumer_usage_statement_handoffs_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
-
-
---
--- Name: api_consumer_usage_statement_handoffs api_consumer_usage_statement_handoffs_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.api_consumer_usage_statement_handoffs
-    ADD CONSTRAINT api_consumer_usage_statement_handoffs_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
-
-
---
 -- Name: api_consumer_usage_statement_handoffs api_consumer_usage_statement_handoffs_statement_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -119575,22 +119535,6 @@ ALTER TABLE ONLY public.api_consumer_usage_statement_handoffs
 
 ALTER TABLE ONLY public.api_consumer_usage_statements
     ADD CONSTRAINT api_consumer_usage_statements_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
-
-
---
--- Name: api_consumer_usage_statements api_consumer_usage_statements_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.api_consumer_usage_statements
-    ADD CONSTRAINT api_consumer_usage_statements_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
-
-
---
--- Name: api_consumer_usage_statements api_consumer_usage_statements_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.api_consumer_usage_statements
-    ADD CONSTRAINT api_consumer_usage_statements_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
 
 
 --

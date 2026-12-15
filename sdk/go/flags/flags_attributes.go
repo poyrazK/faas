@@ -1,4 +1,4 @@
-package preview
+package flags
 
 // Attribute targeting (ADR 20261114150000 §2): rule conditions on
 // gateway-verified gregale.* attributes and application-supplied app.*
