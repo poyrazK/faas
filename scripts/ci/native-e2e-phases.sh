@@ -348,7 +348,7 @@ native_e2e_lane_tests() {
     js-frameworks-free-only)
       # ADR-20261124160000: Next.js standalone and Bun builds that fit the
       # Free plan, without the whole deploy phase.
-      grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/js_framework_free_metal_test.go" "${root}/cmd/e2e/node_trace_real_apps_metal_test.go" |
+      grep -hoE '^func Test[A-Za-z0-9_]+\(' "${root}/cmd/e2e/js_framework_free_metal_test.go" "${root}/cmd/e2e/node_trace_real_apps_metal_test.go" "${root}/cmd/e2e/source_start_pin_metal_test.go" "${root}/cmd/e2e/shared_runtime_python_metal_test.go" |
         sed -E 's/^func //; s/\($//' | sort -u
       ;;
     dockerfile-runner-base-only)

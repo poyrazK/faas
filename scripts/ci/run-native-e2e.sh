@@ -521,7 +521,7 @@ if [[ -n "${phase}" ]]; then
     dev-loop-only) phase_timeout=60m ;;
     # Three builder-VM builds; the two Next.js builds install ~470 MB of
     # node_modules each.
-    js-frameworks-free-only) phase_timeout=75m ;;
+    js-frameworks-free-only) phase_timeout=180m ;;
     dockerfile-runner-base-only) phase_timeout=45m ;;
     twonode) phase_timeout=25m ;;
     *) phase_timeout=15m ;;
