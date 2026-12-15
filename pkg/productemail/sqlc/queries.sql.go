@@ -251,7 +251,7 @@ func (q *Queries) Finish(ctx context.Context, db DBTX, arg FinishParams) (int64,
 }
 
 const get = `-- name: Get :one
-SELECT id, account_id, app_id, tenant_id, auth_app_id, organization_id, actor_id, app_slug, auth_slug, version, work_outcomes, help_replies, work_since, help_since, expires_at, grant_sealed, scan_cursor, pause_reason, paused_at, recipient_generation, pause_recipient_sealed FROM product_control_email_subscriptions WHERE id=$1
+SELECT id, account_id, app_id, tenant_id, auth_app_id, organization_id, actor_id, app_slug, auth_slug, version, work_outcomes, help_replies, work_since, help_since, expires_at, grant_sealed, scan_cursor, pause_reason, paused_at, recipient_generation, pause_recipient_sealed, billing_notices, billing_since FROM product_control_email_subscriptions WHERE id=$1
 `
 
 func (q *Queries) Get(ctx context.Context, db DBTX, id pgtype.UUID) (ProductControlEmailSubscription, error) {
@@ -279,6 +279,8 @@ func (q *Queries) Get(ctx context.Context, db DBTX, id pgtype.UUID) (ProductCont
 		&i.PausedAt,
 		&i.RecipientGeneration,
 		&i.PauseRecipientSealed,
+		&i.BillingNotices,
+		&i.BillingSince,
 	)
 	return i, err
 }
@@ -344,7 +346,7 @@ func (q *Queries) InsertOptOut(ctx context.Context, db DBTX, arg InsertOptOutPar
 }
 
 const insertRecovery = `-- name: InsertRecovery :exec
-INSERT INTO product_control_email_recoveries(id,subscription_id,expected_version,previous_generation,version,generation,work_outcomes,help_replies,recovered_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+INSERT INTO product_control_email_recoveries(id,subscription_id,expected_version,previous_generation,version,generation,work_outcomes,help_replies,recovered_at,billing_notices) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 `
 
 type InsertRecoveryParams struct {
@@ -357,6 +359,7 @@ type InsertRecoveryParams struct {
 	WorkOutcomes       bool
 	HelpReplies        bool
 	RecoveredAt        pgtype.Timestamptz
+	BillingNotices     bool
 }
 
 func (q *Queries) InsertRecovery(ctx context.Context, db DBTX, arg InsertRecoveryParams) error {
@@ -370,6 +373,7 @@ func (q *Queries) InsertRecovery(ctx context.Context, db DBTX, arg InsertRecover
 		arg.WorkOutcomes,
 		arg.HelpReplies,
 		arg.RecoveredAt,
+		arg.BillingNotices,
 	)
 	return err
 }
@@ -390,7 +394,7 @@ func (q *Queries) InsertRetryReceipt(ctx context.Context, db DBTX, arg InsertRet
 }
 
 const list = `-- name: List :many
-SELECT id, account_id, app_id, tenant_id, auth_app_id, organization_id, actor_id, app_slug, auth_slug, version, work_outcomes, help_replies, work_since, help_since, expires_at, grant_sealed, scan_cursor, pause_reason, paused_at, recipient_generation, pause_recipient_sealed FROM product_control_email_subscriptions WHERE id>$1::uuid AND expires_at>$2 AND (work_outcomes OR help_replies) AND pause_reason='' ORDER BY id LIMIT $3
+SELECT id, account_id, app_id, tenant_id, auth_app_id, organization_id, actor_id, app_slug, auth_slug, version, work_outcomes, help_replies, work_since, help_since, expires_at, grant_sealed, scan_cursor, pause_reason, paused_at, recipient_generation, pause_recipient_sealed, billing_notices, billing_since FROM product_control_email_subscriptions WHERE id>$1::uuid AND expires_at>$2 AND (work_outcomes OR help_replies OR billing_notices) AND pause_reason='' ORDER BY id LIMIT $3
 `
 
 type ListParams struct {
@@ -430,6 +434,8 @@ func (q *Queries) List(ctx context.Context, db DBTX, arg ListParams) ([]ProductC
 			&i.PausedAt,
 			&i.RecipientGeneration,
 			&i.PauseRecipientSealed,
+			&i.BillingNotices,
+			&i.BillingSince,
 		); err != nil {
 			return nil, err
 		}
@@ -630,7 +636,7 @@ func (q *Queries) OwnerCounts(ctx context.Context, db DBTX, arg OwnerCountsParam
 }
 
 const ownerDeliveries = `-- name: OwnerDeliveries :many
-SELECT d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed,s.tenant_id,s.version,s.work_outcomes,s.help_replies,s.work_since,s.help_since,s.expires_at,s.pause_reason,s.paused_at
+SELECT d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed,s.tenant_id,s.version,s.work_outcomes,s.help_replies,s.work_since,s.help_since,s.expires_at,s.pause_reason,s.paused_at,s.billing_notices,s.billing_since
 FROM product_control_email_subscriptions s JOIN product_control_email_deliveries d ON d.subscription_id=s.id
 WHERE s.account_id=$1 AND s.app_id=$2
  AND (NOT $3::boolean OR s.tenant_id=$4) AND d.created_at>$5
@@ -663,6 +669,8 @@ type OwnerDeliveriesRow struct {
 	ExpiresAt                   pgtype.Timestamptz
 	PauseReason                 string
 	PausedAt                    pgtype.Timestamptz
+	BillingNotices              bool
+	BillingSince                pgtype.Timestamptz
 }
 
 func (q *Queries) OwnerDeliveries(ctx context.Context, db DBTX, arg OwnerDeliveriesParams) ([]OwnerDeliveriesRow, error) {
@@ -716,6 +724,8 @@ func (q *Queries) OwnerDeliveries(ctx context.Context, db DBTX, arg OwnerDeliver
 			&i.ExpiresAt,
 			&i.PauseReason,
 			&i.PausedAt,
+			&i.BillingNotices,
+			&i.BillingSince,
 		); err != nil {
 			return nil, err
 		}
@@ -728,7 +738,7 @@ func (q *Queries) OwnerDeliveries(ctx context.Context, db DBTX, arg OwnerDeliver
 }
 
 const ownerGet = `-- name: OwnerGet :one
-SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed,d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed
+SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed, s.billing_notices, s.billing_since,d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed
 FROM product_control_email_subscriptions s JOIN product_control_email_deliveries d ON d.subscription_id=s.id
 WHERE s.account_id=$1 AND s.app_id=$2 AND s.tenant_id=$3
  AND d.id=$4 AND d.created_at>$5
@@ -778,6 +788,8 @@ func (q *Queries) OwnerGet(ctx context.Context, db DBTX, arg OwnerGetParams) (Ow
 		&i.ProductControlEmailSubscription.PausedAt,
 		&i.ProductControlEmailSubscription.RecipientGeneration,
 		&i.ProductControlEmailSubscription.PauseRecipientSealed,
+		&i.ProductControlEmailSubscription.BillingNotices,
+		&i.ProductControlEmailSubscription.BillingSince,
 		&i.ProductControlEmailDelivery.ID,
 		&i.ProductControlEmailDelivery.SubscriptionID,
 		&i.ProductControlEmailDelivery.PreferenceVersion,
@@ -804,7 +816,7 @@ func (q *Queries) OwnerGet(ctx context.Context, db DBTX, arg OwnerGetParams) (Ow
 }
 
 const ownerLock = `-- name: OwnerLock :one
-SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed,d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed
+SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed, s.billing_notices, s.billing_since,d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed
 FROM product_control_email_subscriptions s JOIN product_control_email_deliveries d ON d.subscription_id=s.id
 WHERE s.account_id=$1 AND s.app_id=$2 AND s.tenant_id=$3
  AND d.id=$4 AND d.created_at>$5 FOR UPDATE OF d
@@ -854,6 +866,8 @@ func (q *Queries) OwnerLock(ctx context.Context, db DBTX, arg OwnerLockParams) (
 		&i.ProductControlEmailSubscription.PausedAt,
 		&i.ProductControlEmailSubscription.RecipientGeneration,
 		&i.ProductControlEmailSubscription.PauseRecipientSealed,
+		&i.ProductControlEmailSubscription.BillingNotices,
+		&i.ProductControlEmailSubscription.BillingSince,
 		&i.ProductControlEmailDelivery.ID,
 		&i.ProductControlEmailDelivery.SubscriptionID,
 		&i.ProductControlEmailDelivery.PreferenceVersion,
@@ -1030,7 +1044,7 @@ FROM product_control_email_subscriptions s
 WHERE d.id=$3 AND d.subscription_id=s.id AND d.status='leased'
  AND d.attempts=$4 AND d.next_at>$5 AND d.deadline>$5
  AND s.version=d.preference_version AND s.recipient_generation=d.recipient_generation
- AND s.expires_at>$5 AND (s.work_outcomes OR s.help_replies) AND s.pause_reason=''
+ AND s.expires_at>$5 AND (s.work_outcomes OR s.help_replies OR s.billing_notices) AND s.pause_reason=''
 RETURNING d.unsubscribe_sealed
 `
 
@@ -1157,9 +1171,9 @@ func (q *Queries) PruneRecoveries(ctx context.Context, db DBTX, arg PruneRecover
 }
 
 const put = `-- name: Put :exec
-INSERT INTO product_control_email_subscriptions(id,account_id,app_id,tenant_id,auth_app_id,organization_id,actor_id,app_slug,auth_slug,version,work_outcomes,help_replies,work_since,help_since,expires_at,grant_sealed,scan_cursor)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'')
-ON CONFLICT(id) DO UPDATE SET version=excluded.version,work_outcomes=excluded.work_outcomes,help_replies=excluded.help_replies,work_since=excluded.work_since,help_since=excluded.help_since,expires_at=excluded.expires_at,grant_sealed=excluded.grant_sealed,scan_cursor=''
+INSERT INTO product_control_email_subscriptions(id,account_id,app_id,tenant_id,auth_app_id,organization_id,actor_id,app_slug,auth_slug,version,work_outcomes,help_replies,work_since,help_since,expires_at,grant_sealed,scan_cursor,billing_notices,billing_since)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'',$17,$18)
+ON CONFLICT(id) DO UPDATE SET version=excluded.version,work_outcomes=excluded.work_outcomes,help_replies=excluded.help_replies,work_since=excluded.work_since,help_since=excluded.help_since,expires_at=excluded.expires_at,grant_sealed=excluded.grant_sealed,scan_cursor='',billing_notices=excluded.billing_notices,billing_since=excluded.billing_since
 `
 
 type PutParams struct {
@@ -1179,6 +1193,8 @@ type PutParams struct {
 	HelpSince      pgtype.Timestamptz
 	ExpiresAt      pgtype.Timestamptz
 	GrantSealed    []byte
+	BillingNotices bool
+	BillingSince   pgtype.Timestamptz
 }
 
 func (q *Queries) Put(ctx context.Context, db DBTX, arg PutParams) error {
@@ -1199,6 +1215,8 @@ func (q *Queries) Put(ctx context.Context, db DBTX, arg PutParams) error {
 		arg.HelpSince,
 		arg.ExpiresAt,
 		arg.GrantSealed,
+		arg.BillingNotices,
+		arg.BillingSince,
 	)
 	return err
 }
@@ -1228,7 +1246,7 @@ func (q *Queries) PutPendingFeedback(ctx context.Context, db DBTX, arg PutPendin
 }
 
 const ready = `-- name: Ready :one
-SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed FROM product_control_email_subscriptions s JOIN product_control_email_deliveries d ON d.subscription_id=s.id
+SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed, s.billing_notices, s.billing_since FROM product_control_email_subscriptions s JOIN product_control_email_deliveries d ON d.subscription_id=s.id
 WHERE d.id=$1 AND d.status='leased' AND d.attempts=$2 AND d.next_at>$3 AND d.deadline>$3 AND s.version=d.preference_version AND s.expires_at>$3
 `
 
@@ -1263,6 +1281,8 @@ func (q *Queries) Ready(ctx context.Context, db DBTX, arg ReadyParams) (ProductC
 		&i.PausedAt,
 		&i.RecipientGeneration,
 		&i.PauseRecipientSealed,
+		&i.BillingNotices,
+		&i.BillingSince,
 	)
 	return i, err
 }
@@ -1358,7 +1378,7 @@ func (q *Queries) Recent(ctx context.Context, db DBTX, arg RecentParams) ([]Prod
 }
 
 const recoverSubscription = `-- name: RecoverSubscription :exec
-UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='' WHERE id=$1
+UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='',billing_notices=$9,billing_since=CASE WHEN $9::boolean THEN $6 ELSE NULL END WHERE id=$1
 `
 
 type RecoverSubscriptionParams struct {
@@ -1370,6 +1390,7 @@ type RecoverSubscriptionParams struct {
 	WorkSince           pgtype.Timestamptz
 	ExpiresAt           pgtype.Timestamptz
 	GrantSealed         []byte
+	BillingNotices      bool
 }
 
 func (q *Queries) RecoverSubscription(ctx context.Context, db DBTX, arg RecoverSubscriptionParams) error {
@@ -1382,12 +1403,13 @@ func (q *Queries) RecoverSubscription(ctx context.Context, db DBTX, arg RecoverS
 		arg.WorkSince,
 		arg.ExpiresAt,
 		arg.GrantSealed,
+		arg.BillingNotices,
 	)
 	return err
 }
 
 const recoveries = `-- name: Recoveries :many
-SELECT r.id, r.subscription_id, r.expected_version, r.previous_generation, r.version, r.generation, r.work_outcomes, r.help_replies, r.recovered_at,s.tenant_id FROM product_control_email_recoveries r JOIN product_control_email_subscriptions s ON s.id=r.subscription_id
+SELECT r.id, r.subscription_id, r.expected_version, r.previous_generation, r.version, r.generation, r.work_outcomes, r.help_replies, r.recovered_at, r.billing_notices,s.tenant_id FROM product_control_email_recoveries r JOIN product_control_email_subscriptions s ON s.id=r.subscription_id
 WHERE s.account_id=$1 AND s.app_id=$2
  AND (NOT $3::boolean OR s.tenant_id=$4)
  AND (NOT $5::boolean OR s.id=$6)
@@ -1420,6 +1442,7 @@ type RecoveriesRow struct {
 	WorkOutcomes       bool
 	HelpReplies        bool
 	RecoveredAt        pgtype.Timestamptz
+	BillingNotices     bool
 	TenantID           pgtype.UUID
 }
 
@@ -1454,6 +1477,7 @@ func (q *Queries) Recoveries(ctx context.Context, db DBTX, arg RecoveriesParams)
 			&i.WorkOutcomes,
 			&i.HelpReplies,
 			&i.RecoveredAt,
+			&i.BillingNotices,
 			&i.TenantID,
 		); err != nil {
 			return nil, err
@@ -1467,7 +1491,7 @@ func (q *Queries) Recoveries(ctx context.Context, db DBTX, arg RecoveriesParams)
 }
 
 const recoveryReceipt = `-- name: RecoveryReceipt :one
-SELECT r.id, r.subscription_id, r.expected_version, r.previous_generation, r.version, r.generation, r.work_outcomes, r.help_replies, r.recovered_at,s.tenant_id FROM product_control_email_recoveries r JOIN product_control_email_subscriptions s ON s.id=r.subscription_id
+SELECT r.id, r.subscription_id, r.expected_version, r.previous_generation, r.version, r.generation, r.work_outcomes, r.help_replies, r.recovered_at, r.billing_notices,s.tenant_id FROM product_control_email_recoveries r JOIN product_control_email_subscriptions s ON s.id=r.subscription_id
 WHERE r.id=$1 AND r.subscription_id=$2 AND r.recovered_at>$3
 `
 
@@ -1487,6 +1511,7 @@ type RecoveryReceiptRow struct {
 	WorkOutcomes       bool
 	HelpReplies        bool
 	RecoveredAt        pgtype.Timestamptz
+	BillingNotices     bool
 	TenantID           pgtype.UUID
 }
 
@@ -1503,6 +1528,7 @@ func (q *Queries) RecoveryReceipt(ctx context.Context, db DBTX, arg RecoveryRece
 		&i.WorkOutcomes,
 		&i.HelpReplies,
 		&i.RecoveredAt,
+		&i.BillingNotices,
 		&i.TenantID,
 	)
 	return i, err
@@ -1547,7 +1573,7 @@ func (q *Queries) TryConsent(ctx context.Context, db DBTX, scope string) (bool, 
 }
 
 const unsubscribe = `-- name: Unsubscribe :exec
-UPDATE product_control_email_subscriptions SET version=$2,work_outcomes=false,help_replies=false,work_since=$3,help_since=$3,expires_at=NULL,grant_sealed='',scan_cursor='' WHERE id=$1
+UPDATE product_control_email_subscriptions SET version=$2,work_outcomes=false,help_replies=false,work_since=$3,help_since=$3,expires_at=NULL,grant_sealed='',scan_cursor='',billing_notices=false,billing_since=NULL WHERE id=$1
 `
 
 type UnsubscribeParams struct {
@@ -1562,7 +1588,7 @@ func (q *Queries) Unsubscribe(ctx context.Context, db DBTX, arg UnsubscribeParam
 }
 
 const unsubscribeDelivery = `-- name: UnsubscribeDelivery :one
-SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed,d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed FROM product_control_email_deliveries d
+SELECT s.id, s.account_id, s.app_id, s.tenant_id, s.auth_app_id, s.organization_id, s.actor_id, s.app_slug, s.auth_slug, s.version, s.work_outcomes, s.help_replies, s.work_since, s.help_since, s.expires_at, s.grant_sealed, s.scan_cursor, s.pause_reason, s.paused_at, s.recipient_generation, s.pause_recipient_sealed, s.billing_notices, s.billing_since,d.id, d.subscription_id, d.preference_version, d.source_revision, d.notification, d.status, d.reason, d.attempts, d.created_at, d.updated_at, d.next_at, d.deadline, d.provider_id, d.delivered_at, d.bounced_at, d.complained_at, d.hard_bounced, d.recipient_generation, d.recipient_sealed, d.unsubscribe_hash, d.unsubscribe_sealed FROM product_control_email_deliveries d
 JOIN product_control_email_subscriptions s ON s.id=d.subscription_id
 WHERE d.unsubscribe_hash=$1 AND d.created_at>$2
 `
@@ -1602,6 +1628,8 @@ func (q *Queries) UnsubscribeDelivery(ctx context.Context, db DBTX, arg Unsubscr
 		&i.ProductControlEmailSubscription.PausedAt,
 		&i.ProductControlEmailSubscription.RecipientGeneration,
 		&i.ProductControlEmailSubscription.PauseRecipientSealed,
+		&i.ProductControlEmailSubscription.BillingNotices,
+		&i.ProductControlEmailSubscription.BillingSince,
 		&i.ProductControlEmailDelivery.ID,
 		&i.ProductControlEmailDelivery.SubscriptionID,
 		&i.ProductControlEmailDelivery.PreferenceVersion,
