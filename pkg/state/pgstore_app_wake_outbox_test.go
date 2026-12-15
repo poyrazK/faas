@@ -78,6 +78,48 @@ func TestPgAppWakeTransitionRecoveryAndDedupes(t *testing.T) {
 	}
 }
 
+// Fail the last write after the park was superseded and the wake inserted.
+// A retry must still be able to claim the original park exactly once.
+func TestPgAppWakeTransitionActivationRollsBack(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	_, appID := seedConsumerKeyAccountApp(t, ctx, store)
+	park, changed, err := store.BeginAppParkTransition(ctx, appID, state.AppActive)
+	if err != nil || !changed {
+		t.Fatalf("park = %+v, changed=%v, err=%v", park, changed, err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE apps ADD CONSTRAINT reject_wake_activation_test
+		CHECK (wake_transition_id IS NULL) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	wake, changed, err := store.BeginAppWakeTransition(ctx, appID)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_wake_activation_test" || changed || wake.ID != "" {
+		t.Fatalf("failed activation = %+v, changed=%v, err=%v", wake, changed, err)
+	}
+	check := func(status state.AppStatus, wakeID string, superseded bool, count int) {
+		t.Helper()
+		var ok bool
+		if err := pool.QueryRow(ctx, `
+			SELECT a.status = $3 AND coalesce(a.wake_transition_id::text, '') = $4
+			       AND a.park_transition_id IS NOT DISTINCT FROM (CASE WHEN $5 THEN NULL ELSE p.id END)
+			       AND (p.superseded_at IS NOT NULL) = $5 AND p.completed_at IS NULL
+			       AND (SELECT count(*) FROM app_wake_transitions WHERE app_id=a.id) = $6
+			FROM apps a JOIN app_park_transitions p ON p.app_id=a.id
+			WHERE a.id=$1 AND p.id=$2`, appID, park.ID, string(status), wakeID, superseded, count).Scan(&ok); err != nil || !ok {
+			t.Fatalf("want status=%s wake=%q superseded=%v count=%d, ok=%v err=%v", status, wakeID, superseded, count, ok, err)
+		}
+	}
+	check(state.AppEvictedCold, "", false, 0)
+	if _, err := pool.Exec(ctx, `ALTER TABLE apps DROP CONSTRAINT reject_wake_activation_test`); err != nil {
+		t.Fatal(err)
+	}
+	wake, changed, err = store.BeginAppWakeTransition(ctx, appID)
+	if err != nil || !changed || wake.ID == "" {
+		t.Fatalf("retry = %+v, changed=%v, err=%v", wake, changed, err)
+	}
+	check(state.AppActive, wake.ID, true, 1)
+}
+
 func TestPgAppWakeTransitionFailureAndParkSupersede(t *testing.T) {
 	store, _, ctx := pgStoreWithPool(t)
 	_, appID := seedConsumerKeyAccountApp(t, ctx, store)

@@ -54,25 +54,25 @@ func (s *PgStore) BeginAppWakeTransition(ctx context.Context, appID string) (App
 	}
 
 	id := uuid.NewString()
-	if _, err := tx.Exec(ctx, `
+	// Keep the app lock and the original statement order. All three writes
+	// have their inputs now, so send them together and drain before commit.
+	var writes pgx.Batch
+	writes.Queue(`
 		update app_park_transitions
 		   set superseded_at = now()
 		 where id = (select park_transition_id from apps where id = $1::uuid)
 		   and completed_at is null and superseded_at is null
-	`, appID); err != nil {
-		return AppWakeTransition{}, false, fmt.Errorf("state: supersede app park transition for wake: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
+	`, appID)
+	writes.Queue(`
 		insert into app_wake_transitions (id, app_id) values ($1::uuid, $2::uuid)
-	`, id, appID); err != nil {
-		return AppWakeTransition{}, false, fmt.Errorf("state: record app wake transition: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
+	`, id, appID)
+	writes.Queue(`
 		update apps
 		   set status = $2, park_transition_id = null, wake_transition_id = $3::uuid
 		 where id = $1::uuid
-	`, appID, string(AppActive), id); err != nil {
-		return AppWakeTransition{}, false, fmt.Errorf("state: activate app for wake transition: %w", err)
+	`, appID, string(AppActive), id)
+	if err := tx.SendBatch(ctx, &writes).Close(); err != nil {
+		return AppWakeTransition{}, false, fmt.Errorf("state: apply app wake transition: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AppWakeTransition{}, false, fmt.Errorf("state: commit app wake transition: %w", err)
