@@ -87,6 +87,11 @@ _MAX_SUBJECT_ID_BYTES = 128
 _MAX_EVIDENCE = 32
 _MAX_BUNDLE_BYTES = 256 * 1024
 _MAX_IDENTITY_BYTES = 16 * 1024
+# The identity fetch has its own budget: guest-init may take up to 4 s to get
+# a token from the host on a cold instance.
+_IDENTITY_TIMEOUT_MS = 5_000
+# Tokens are reused until shortly before they expire, at most this long.
+_IDENTITY_CACHE_MAX_S = 3600
 _MAX_PROPAGATION_BYTES = 8 * 1024
 _MAX_PROPAGATION_HEADER_BYTES = 12 * 1024
 
@@ -864,6 +869,7 @@ class GregaleFlags:
         self._exposures: list[dict[str, Any]] = []
         self._exposed: dict[str, float] = {}
         self._events_dropped = 0
+        self._identity: tuple[str, float] | None = None
         self._flush_lock = asyncio.Lock()
         self._flush_task: asyncio.Task[None] | None = None
         self._refresh_ms = refresh_ms
@@ -949,16 +955,20 @@ class GregaleFlags:
             )
         return self._client
 
-    async def _get_json(self, url: str, maximum_bytes: int, headers: dict[str, str] | None = None) -> Any:
+    async def _get_json(
+        self, url: str, maximum_bytes: int, headers: dict[str, str] | None = None, timeout_ms: int | None = None
+    ) -> Any:
         client = self._http_client()
         content = bytearray()
         async with client.stream(
             "GET",
             url,
             headers=headers,
-            timeout=self._timeout_ms / 1000,
+            timeout=(timeout_ms or self._timeout_ms) / 1000,
             follow_redirects=False,
         ) as response:
+            if response.status_code == 401:
+                self._identity = None
             if not response.is_success:
                 raise RuntimeError(f"Flags request failed ({response.status_code})")
             async for chunk in response.aiter_bytes():
@@ -968,12 +978,23 @@ class GregaleFlags:
         return json.loads(content)
 
     async def _identity_token(self) -> str:
-        identity = await self._get_json(self._identity_url, _MAX_IDENTITY_BYTES)
+        """Return the workload identity token, cached until shortly before it expires."""
+        now = self._now()
+        if self._identity is not None and now < self._identity[1]:
+            return self._identity[0]
+        identity = await self._get_json(
+            self._identity_url, _MAX_IDENTITY_BYTES, timeout_ms=max(self._timeout_ms, _IDENTITY_TIMEOUT_MS)
+        )
         if not isinstance(identity, Mapping):
             raise ValueError("Invalid workload identity")
         token = identity.get("access_token")
         if not isinstance(token, str) or not token or len(token) > 8192:
             raise ValueError("Invalid workload identity")
+        expires_in = identity.get("expires_in")
+        self._identity = None
+        if _is_int(expires_in) and 0 < expires_in <= _IDENTITY_CACHE_MAX_S:
+            lifetime_ms = expires_in * 1000
+            self._identity = (token, now + max(lifetime_ms - 60_000, lifetime_ms / 2))
         return token
 
     def track(
@@ -1055,6 +1076,8 @@ class GregaleFlags:
                         timeout=self._timeout_ms / 1000,
                         follow_redirects=False,
                     )
+                    if response.status_code == 401:
+                        self._identity = None
                     if not response.is_success:
                         self._events_dropped += len(batch)
                         continue
