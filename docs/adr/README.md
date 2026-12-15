@@ -471,7 +471,7 @@
 - [Compose build secrets for Dockerfile builds](20261022185329-compose-build-secrets.md)
 - [ADR-20261023173624: Runtime secrets are bound to their account](20261023173624-runtime-secrets-bound-to-their-account.md) — vmmd opens a bound envelope only for its account; writers opt in with FAAS_RUNTIME_SECRET_BINDING
 - [ADR-20261023104734: Daemons log in as runtime roles, not the schema owner](20261023104734-database-runtime-roles.md) — faas_runtime group, per-daemon roles, opt-in FAAS_DB_ROLE
-- [Product Control trial-to-paid conversion](20261022180921-product-control-trial-conversion.md)
+- [Product Control trial-to-paid conversion](20261022180921-product-control-trial-conversion.md) — amendment 1: trial reminders (3 days, 1 day) and outcome in the customer inbox for `billing:manage` members, `billing_notices` email category
 - [Native runtime snapshot capture for park and warm](20261022184951-native-runtime-snapshot-capture.md)
 - [ADR-20261022184531: Wake failover away from a node that is up but not ready](20261022184531-node-wake-failover.md)
 - [ADR-20261022155043: Rehearsal evidence follows the run](20261022155043-rehearsal-evidence-follows-the-run.md)
