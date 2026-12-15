@@ -3055,6 +3055,13 @@ var (
 	JobPrefixFailureResult = jobPrefixFailureResult
 )
 
+// JobPrefixSelectRefusal reports whether a listing error is a terminal
+// refusal the customer caused (refused, not failed or retried).
+func JobPrefixSelectRefusal(err error) bool {
+	var terminal errJobPrefixTerminal
+	return errors.As(jobPrefixSelectError(err), &terminal) && !terminal.platform
+}
+
 // JobPrefixIssueResultFor writes the credential problem for err, as the
 // runtime handlers do, and names its result.
 func JobPrefixIssueResultFor(r *http.Request, err error) string {

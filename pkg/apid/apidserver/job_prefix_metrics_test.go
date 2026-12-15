@@ -59,3 +59,21 @@ func TestJobPrefixTaskRequestResults(t *testing.T) {
 		}
 	}
 }
+
+// A listing that fails because the customer's bucket or budget refuses it
+// is the customer's (refused); a provider outage is retried.
+func TestJobPrefixListingErrorsCustomerVsPlatform(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("list: %w", objectstorage.ErrNotFound), true},
+		{fmt.Errorf("record: %w", state.ErrObjectBudget), true},
+		{fmt.Errorf("list: %w", objectstorage.ErrUnavailable), false},
+		{errors.New("connection reset"), false},
+	} {
+		if got := apidserver.JobPrefixSelectRefusal(tc.err); got != tc.want {
+			t.Errorf("JobPrefixSelectRefusal(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+}

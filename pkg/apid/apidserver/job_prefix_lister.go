@@ -90,7 +90,8 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 		return true
 	}
 	claimed := time.Now()
-	empty, err := s.listJobPrefix(ctx, st, l)
+	hold := &jobPrefixHold{}
+	empty, err := s.listJobPrefix(context.WithValue(ctx, jobPrefixHoldKey{}, hold), st, l)
 	var terminal errJobPrefixTerminal
 	switch {
 	case err == nil && empty:
@@ -100,13 +101,13 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	case ctx.Err() != nil:
 		// apid is stopping: the lease lapses and another apid lists it. Not
 		// a listing failure, so not counted.
-	case errors.Is(err, jobprefix.ErrCancelled):
-		// The lister stops when its lease check fails: the customer cancelled,
-		// or the lease could not be renewed (a store error, or a stall long
-		// enough for it to lapse) and a later claim retries the listing.
-		s.jobPrefixMetrics.listing(s.jobPrefixStopResult(ctx, st, l, "retrying"), 0)
-	case errors.Is(err, state.ErrConflict):
-		// the lease moved on: the apid that holds it records the result
+	case errors.Is(err, jobprefix.ErrCancelled) && hold.err != nil:
+		// This apid could not renew its lease: the lease lapses and a later
+		// claim retries the listing.
+		s.jobPrefixMetrics.listing("retrying", 0)
+	case errors.Is(err, jobprefix.ErrCancelled), errors.Is(err, state.ErrConflict):
+		// The lease is gone: the customer cancelled the listing, or another
+		// apid took it over and counts its result.
 		s.jobPrefixMetrics.listing(s.jobPrefixStopResult(ctx, st, l, "lease_lost"), 0)
 	case errors.As(err, &terminal):
 		result := "refused"
@@ -302,6 +303,11 @@ func jobPrefixSelectError(err error) error {
 		return jobPrefixTerminal(api.CodeJobPrefixTooLarge, err.Error())
 	case errors.Is(err, jobprefix.ErrCancelled), errors.Is(err, context.Canceled):
 		return jobprefix.ErrCancelled
+	case errors.Is(err, objectstorage.ErrNotFound):
+		// The bucket's storage is gone while its row still says ready.
+		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the bucket no longer exists in storage")
+	case errors.Is(err, state.ErrObjectBudget):
+		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the account's object storage budget is reached")
 	}
 	return fmt.Errorf("list bucket: %w", err)
 }
@@ -313,7 +319,7 @@ func (s *server) recordJobPrefixObjects(ctx context.Context, st state.JobPrefixR
 	for start := 0; start < len(objects); start += jobPrefixObjectsBatch {
 		end := min(start+jobPrefixObjectsBatch, len(objects))
 		if start > 0 && start%(100*jobPrefixObjectsBatch) == 0 && !jobPrefixListingAlive(ctx, st, l) {
-			return state.ErrConflict
+			return jobprefix.ErrCancelled
 		}
 		if err := st.InsertJobRunObjects(ctx, l.RunID, l.LeaseToken, objects[start:end]); err != nil {
 			return fmt.Errorf("record run objects: %w", err)
@@ -394,8 +400,18 @@ func (s *server) finishJobPrefixRun(ctx context.Context, st state.JobPrefixRunSt
 // keeps its lease and another apid never lists it at the same time.
 func jobPrefixListingAlive(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) bool {
 	held, err := st.HoldJobPrefixListing(ctx, l.RunID, l.LeaseToken, jobPrefixListLease)
+	if h, ok := ctx.Value(jobPrefixHoldKey{}).(*jobPrefixHold); ok && err != nil {
+		h.err = err
+	}
 	return err == nil && held
 }
+
+// jobPrefixHold carries, on one listing attempt's context, the store error
+// a lease renewal hit: the attempt then stopped because this apid could not
+// renew, not because the lease is gone (apid_job_prefix_listings_total).
+type jobPrefixHold struct{ err error }
+
+type jobPrefixHoldKey struct{}
 
 // jobPrefixRunInputs names one object per task as the task's input: its
 // ordinal and an obj:// reference that pins the version when there is one.
