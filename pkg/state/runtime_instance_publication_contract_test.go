@@ -45,6 +45,13 @@ func seedPublicationBoost(t *testing.T, store state.Store, p *state.RuntimeInsta
 	return provisional
 }
 
+func assertReturnedBoost(t *testing.T, instance state.Instance, want time.Time) {
+	t.Helper()
+	if instance.StartupCPUBoostUntil == nil || !instance.StartupCPUBoostUntil.Equal(want) {
+		t.Fatalf("returned startup CPU deadline for %s = %v, want %v", instance.ID, instance.StartupCPUBoostUntil, want)
+	}
+}
+
 func assertPublicationBoost(t *testing.T, store state.Store, id string, want time.Time) {
 	t.Helper()
 	active, err := store.ListActiveInstanceStartupCPUBoosts(t.Context(), time.Time{})
@@ -251,6 +258,7 @@ func testWarmInstancePublicationOwnership(t *testing.T, store runtimeAppEnvTestS
 	}
 	warm, err := store.PublishOwnedInstanceRuntime(ctx, p)
 	assertPublicationBoost(t, store, p.InstanceID, provisional)
+	assertReturnedBoost(t, warm, provisional)
 	if err != nil || warm.State != string(state.StateWarm) || warm.Netns != p.Netns || warm.HostIP != p.HostIP || warm.GuestUID != p.GuestUID || warm.StartedAt.IsZero() {
 		t.Fatalf("owned paused publication: %+v %v", warm, err)
 	}
@@ -260,6 +268,7 @@ func testWarmInstancePublicationOwnership(t *testing.T, store runtimeAppEnvTestS
 	p.ExpectedState, p.TargetState = string(state.StateWarm), string(state.StateRunning)
 	running, err := store.PublishOwnedInstanceRuntime(ctx, p)
 	assertPublicationBoost(t, store, p.InstanceID, provisional)
+	assertReturnedBoost(t, running, provisional)
 	if err != nil || running.State != string(state.StateRunning) || running.NodeID != warm.NodeID || running.WakeID != warm.WakeID || running.DeploymentID != warm.DeploymentID {
 		t.Fatalf("owned resume publication: %+v %v", running, err)
 	}

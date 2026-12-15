@@ -243,7 +243,8 @@ func publishStandardBootRuntime(ctx context.Context, tx pgx.Tx, expectedState st
 }
 
 func standardPublishedInstance(row sqlc.GetPublishedApplicationStandardInstanceRow) Instance {
-	ins := Instance{ID: pgUUIDString(row.ID), AppID: pgUUIDString(row.AppID), DeploymentID: pgUUIDString(row.DeploymentID), NodeID: pgUUIDString(row.NodeID), WakeID: pgUUIDString(row.WakeID), State: row.State, Netns: row.Netns, GuestUID: int(row.GuestUid), HostIP: row.HostIp, RAMMB: int(row.RamMb), StartedAt: row.StartedAt.Time, LastRequestAt: row.LastRequestAt.Time, ParkedAt: row.ParkedAt.Time, TailCount: int(row.TailCount), Mode: row.Mode, RequestCount: row.RequestCount}
+	ins := Instance{ID: pgUUIDString(row.ID), AppID: pgUUIDString(row.AppID), DeploymentID: pgUUIDString(row.DeploymentID), NodeID: pgUUIDString(row.NodeID), WakeID: pgUUIDString(row.WakeID), State: row.State, Netns: row.Netns, GuestUID: int(row.GuestUid), HostIP: row.HostIp, RAMMB: int(row.RamMb), StartedAt: row.StartedAt.Time, LastRequestAt: row.LastRequestAt.Time, ParkedAt: row.ParkedAt.Time, TailCount: int(row.TailCount), Mode: row.Mode, RequestCount: row.RequestCount,
+		StartupCPUBoostUntil: timestamptzToTimePtr(row.StartupCpuBoostUntil)}
 	if row.FrameworkReadyAt.Valid {
 		value := row.FrameworkReadyAt.Time
 		ins.FrameworkReadyAt = &value

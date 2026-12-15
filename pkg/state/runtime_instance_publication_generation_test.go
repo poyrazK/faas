@@ -74,6 +74,20 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 		assertPublicationBoost(t, store, p.InstanceID, p.StartupCPUBoostUntil)
 	})
 
+	t.Run("no new deadline returns the provisional reservation", func(t *testing.T) {
+		p := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], node)
+		p.GenerationGuarded = true
+		provisional := seedPublicationBoost(t, store, &p)
+		p.StartupCPUBoostUntil = time.Time{}
+		ctx := state.WithRuntimeGenerationGuard(t.Context(), f.app.ID, generation(t))
+		got, err := store.PublishOwnedInstanceRuntime(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertReturnedBoost(t, got, provisional)
+		assertPublicationBoost(t, store, p.InstanceID, provisional)
+	})
+
 	t.Run("held generation publishes", func(t *testing.T) {
 		p := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], node)
 		p.GenerationGuarded = true
@@ -89,6 +103,7 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 			t.Fatalf("guarded publication = %+v, %v; want RUNNING with its runtime", published, err)
 		}
 		assertPublicationBoost(t, store, p.InstanceID, p.StartupCPUBoostUntil)
+		assertReturnedBoost(t, published, p.StartupCPUBoostUntil)
 		receipt, exists, err := store.(state.RuntimeConfigReceiptStore).InstanceRuntimeConfigReceipt(t.Context(), p.InstanceID)
 		if err != nil || !exists || receipt.Variables["MODE"] != "guarded" {
 			t.Fatalf("receipt after a guarded publication = %+v, %v, %v", receipt, exists, err)

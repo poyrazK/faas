@@ -24,6 +24,55 @@ func TestPgGenerationGuardedPublication(t *testing.T) {
 	testGenerationGuardedPublication(t, store)
 }
 
+// A live scheduler can retain a positive probe across a schema rollback.
+// Exercise the very first publication after losing only the new overload.
+func TestPgGuardedPublicationAfterOverloadRollback(t *testing.T) {
+	for _, generation := range []string{"current", "moved"} {
+		t.Run(generation, func(t *testing.T) {
+			store, ctx, pool := pgWithPool(t)
+			f := seedRuntimeAppEnv(t, store)
+			p := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], runtimeSecretNodeForTest(t, store))
+			p.GenerationGuarded = true
+			provisional := seedPublicationBoost(t, store, &p)
+			g, err := store.AppRuntimeGeneration(ctx, p.AppID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !state.GuardedPublicationUsable(ctx, store) {
+				t.Fatal("expected the deadline overload before rollback")
+			}
+			// pgWithPool isolates this test's schema. Leave the old signature
+			// and the independent admission functions installed.
+			if _, err := pool.Exec(ctx, `ALTER FUNCTION publish_instance_on_generation(
+				uuid, uuid, uuid, uuid, uuid, text, text, text, inet, integer, text, uuid, text, text, text,
+				jsonb, text, text, boolean, text, timestamptz, jsonb, jsonb, boolean, jsonb, jsonb, bigint, timestamptz)
+				RENAME TO rolled_back_publication`); err != nil {
+				t.Fatal(err)
+			}
+			if generation == "moved" {
+				g++ // No longer matches the database generation.
+			}
+			got, err := store.PublishOwnedInstanceRuntime(state.WithRuntimeGenerationGuard(ctx, p.AppID, g), p)
+			if generation == "moved" {
+				if !errors.Is(err, state.ErrRuntimeGenerationMoved) {
+					t.Fatalf("stale publication after rollback = %v", err)
+				}
+				assertRuntimePublicationUnchanged(ctx, t, store, p)
+				assertPublicationBoost(t, store, p.InstanceID, provisional)
+			} else {
+				if err != nil || got.State != string(state.StateRunning) {
+					t.Fatalf("publication after rollback = %+v, %v", got, err)
+				}
+				assertReturnedBoost(t, got, p.StartupCPUBoostUntil)
+				assertPublicationBoost(t, store, p.InstanceID, p.StartupCPUBoostUntil)
+			}
+			if state.GuardedPublicationUsable(ctx, store) || !state.AdmissionFunctionsUsable(ctx, store) {
+				t.Fatal("expected transaction publication and function admission after rollback")
+			}
+		})
+	}
+}
+
 // The statement-by-statement transaction, as on a database without the
 // ADR-1741 functions, behaves the same.
 func TestPgGenerationGuardedPublicationStatements(t *testing.T) {

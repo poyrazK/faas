@@ -82,6 +82,7 @@ func ownedStandardRuntimePublication(t *testing.T, s state.StandardConfigTestSto
 		t.Fatalf("owned native publication: %+v %v", actual, err)
 	}
 	assertPublicationBoost(t, s, p.InstanceID, p.StartupCPUBoostUntil)
+	assertReturnedBoost(t, actual, p.StartupCPUBoostUntil)
 	retained, err := s.GetInstanceApplicationStandardRuntimeReceipt(t.Context(), p.InstanceID)
 	if err != nil || !retained.Equal(receipt) {
 		t.Fatalf("native receipt missing after owner publication: %v", err)
@@ -95,9 +96,13 @@ func ownedStandardRuntimePublication(t *testing.T, s state.StandardConfigTestSto
 func ownedStandardWarmPromotion(t *testing.T, s state.StandardConfigTestStore) {
 	t.Helper()
 	p, parent := ownedStandardPublicationFixture(t, s, true)
-	if _, err := s.PublishOwnedInstanceRuntime(t.Context(), p); err != nil {
+	provisional := seedPublicationBoost(t, s, &p)
+	p.StartupCPUBoostUntil = time.Time{}
+	warm, err := s.PublishOwnedInstanceRuntime(t.Context(), p)
+	if err != nil {
 		t.Fatal(err)
 	}
+	assertReturnedBoost(t, warm, provisional)
 	grant, err := s.IssueInstanceApplicationStandardPromotion(t.Context(), state.PromotionTestGrant(t, parent))
 	if err != nil {
 		t.Fatal(err)
@@ -115,5 +120,6 @@ func ownedStandardWarmPromotion(t *testing.T, s state.StandardConfigTestStore) {
 		if err != nil || actual.State != string(state.StateRunning) {
 			t.Fatalf("owned warm promotion or exact retry: %+v %v", actual, err)
 		}
+		assertReturnedBoost(t, actual, provisional)
 	}
 }
