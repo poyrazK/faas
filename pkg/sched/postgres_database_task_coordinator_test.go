@@ -80,9 +80,9 @@ func newDatabaseTaskFixture(t *testing.T, timeoutSeconds int) databaseTaskFixtur
 	return databaseTaskFixture{store: store, task: task}
 }
 
-func (f databaseTaskFixture) row(t *testing.T) state.PostgresDatabaseTask {
+func (f databaseTaskFixture) row(ctx context.Context, t *testing.T) state.PostgresDatabaseTask {
 	t.Helper()
-	row, err := f.store.PostgresDatabaseTaskByID(context.Background(), f.task.AccountID, f.task.DatabaseID, f.task.ID)
+	row, err := f.store.PostgresDatabaseTaskByID(ctx, f.task.AccountID, f.task.DatabaseID, f.task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestPostgresDatabaseTaskCoordinatorRunsFencedAndDestroysBeforeCompletion(t 
 		}
 		return databaseTaskSessionFuncs{
 			execute: func(ctx context.Context, request PostgresDatabaseTaskExecuteRequest) (PostgresDatabaseTaskOutcome, error) {
-				if row := f.row(t); row.Status != state.PostgresDatabaseTaskRunning || row.StartedAt == nil {
+				if row := f.row(ctx, t); row.Status != state.PostgresDatabaseTaskRunning || row.StartedAt == nil {
 					t.Errorf("script reached the VM before the running fence: %s", row.Status)
 				}
 				want := sha256.Sum256([]byte("attach-token"))
@@ -134,7 +134,7 @@ func TestPostgresDatabaseTaskCoordinatorRunsFencedAndDestroysBeforeCompletion(t 
 	if err != nil || !processed {
 		t.Fatalf("ProcessNext = %v, %v", processed, err)
 	}
-	row := f.row(t)
+	row := f.row(context.Background(), t)
 	if row.Status != state.PostgresDatabaseTaskSucceeded || row.ExitCode == nil || *row.ExitCode != 0 || row.FailureCode != "" ||
 		row.LeaseToken != "" || row.FinishedAt == nil || !destroyed.Load() || store.complete.Load() != 1 {
 		t.Fatalf("completed task = %+v, destroyed=%v, completes=%d", row, destroyed.Load(), store.complete.Load())
@@ -169,7 +169,7 @@ func TestPostgresDatabaseTaskCoordinatorStartFailures(t *testing.T) {
 			if processed, err := coordinator.ProcessNext(context.Background()); err != nil || !processed {
 				t.Fatalf("ProcessNext = %v, %v", processed, err)
 			}
-			row := f.row(t)
+			row := f.row(context.Background(), t)
 			if row.Status != state.PostgresDatabaseTaskFailed || row.FailureCode != tc.wantCode || row.FailureMessage == "" || row.StartedAt != nil {
 				t.Fatalf("task = %+v, want failed %s before it started", row, tc.wantCode)
 			}
@@ -219,7 +219,7 @@ func TestPostgresDatabaseTaskCoordinatorCancellationStopsAndAcknowledgesAfterTea
 	case <-time.After(time.Second):
 		t.Fatal("cancelled database task did not stop")
 	}
-	if row := f.row(t); row.Status != state.PostgresDatabaseTaskCancelled || row.FailureCode != "" || !destroyed.Load() || store.complete.Load() != 1 {
+	if row := f.row(context.Background(), t); row.Status != state.PostgresDatabaseTaskCancelled || row.FailureCode != "" || !destroyed.Load() || store.complete.Load() != 1 {
 		t.Fatalf("cancelled task = %+v, destroyed=%v, completes=%d", row, destroyed.Load(), store.complete.Load())
 	}
 }
@@ -250,7 +250,7 @@ func TestPostgresDatabaseTaskCoordinatorTimeoutDestroysBeforeCompletion(t *testi
 	if elapsed := time.Since(start); elapsed < time.Second {
 		t.Fatalf("execution ended after %s, before the task's own timeout", elapsed)
 	}
-	if row := f.row(t); row.Status != state.PostgresDatabaseTaskTimedOut || row.FailureCode != "timeout" || !destroyed.Load() {
+	if row := f.row(context.Background(), t); row.Status != state.PostgresDatabaseTaskTimedOut || row.FailureCode != "timeout" || !destroyed.Load() {
 		t.Fatalf("timed-out task = %+v, destroyed=%v", row, destroyed.Load())
 	}
 }
@@ -269,7 +269,7 @@ func TestPostgresDatabaseTaskCoordinatorWithholdsOutcomeWhenTeardownFails(t *tes
 	if _, err := coordinator.ProcessNext(context.Background()); err == nil {
 		t.Fatal("ProcessNext succeeded although the VM was not destroyed")
 	}
-	row := f.row(t)
+	row := f.row(context.Background(), t)
 	if row.Status != state.PostgresDatabaseTaskRunning || row.LeaseToken == "" {
 		t.Fatalf("task = %+v, want still running under its lease", row)
 	}
@@ -278,7 +278,7 @@ func TestPostgresDatabaseTaskCoordinatorWithholdsOutcomeWhenTeardownFails(t *tes
 	if result, err := coordinator.SweepOnce(context.Background()); err != nil || result.FailedRuns != 1 {
 		t.Fatalf("sweep after expiry = %+v, %v", result, err)
 	}
-	if row := f.row(t); row.Status != state.PostgresDatabaseTaskFailed || row.FailureCode != "lease_expired" {
+	if row := f.row(context.Background(), t); row.Status != state.PostgresDatabaseTaskFailed || row.FailureCode != "lease_expired" {
 		t.Fatalf("swept task = %+v", row)
 	}
 }
@@ -287,9 +287,9 @@ func TestPostgresDatabaseTaskCoordinatorLostLeaseRecordsNothing(t *testing.T) {
 	f := newDatabaseTaskFixture(t, 10)
 	destroyed := &atomic.Bool{}
 	store := &teardownCheckingDatabaseTaskStore{PostgresDatabaseTaskStore: f.store}
-	backend := databaseTaskBackendFunc(func(context.Context, PostgresDatabaseTaskStartRequest) (PostgresDatabaseTaskSession, error) {
+	backend := databaseTaskBackendFunc(func(ctx context.Context, _ PostgresDatabaseTaskStartRequest) (PostgresDatabaseTaskSession, error) {
 		// Another schedd's sweep took the start back before the fence.
-		if _, err := f.store.SweepExpiredPostgresDatabaseTasks(context.Background(), time.Now().Add(time.Second)); err != nil {
+		if _, err := f.store.SweepExpiredPostgresDatabaseTasks(ctx, time.Now().Add(time.Second)); err != nil {
 			t.Error(err)
 		}
 		return databaseTaskSessionFuncs{
@@ -307,7 +307,7 @@ func TestPostgresDatabaseTaskCoordinatorLostLeaseRecordsNothing(t *testing.T) {
 	if _, err := coordinator.ProcessNext(context.Background()); !errors.Is(err, state.ErrPostgresDatabaseTaskLeaseLost) {
 		t.Fatalf("ProcessNext err = %v, want lease lost", err)
 	}
-	if row := f.row(t); row.Status != state.PostgresDatabaseTaskQueued || !destroyed.Load() || store.complete.Load() != 0 {
+	if row := f.row(context.Background(), t); row.Status != state.PostgresDatabaseTaskQueued || !destroyed.Load() || store.complete.Load() != 0 {
 		t.Fatalf("task = %+v, destroyed=%v, completes=%d", row, destroyed.Load(), store.complete.Load())
 	}
 }
