@@ -434,6 +434,7 @@ from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
 from .app_health_triage import AppHealthTriage
 from .app_health_triage_code import AppHealthTriageCode
+from .app_instance_resources import AppInstanceResources
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -1116,6 +1117,7 @@ from .consumer_signup_settings_response import ConsumerSignupSettingsResponse
 from .consumer_signup_settings_response_provider import ConsumerSignupSettingsResponseProvider
 from .consumer_upgrade_response import ConsumerUpgradeResponse
 from .consumer_upgrade_result import ConsumerUpgradeResult
+from .container_options import ContainerOptions
 from .control_application_standard_operation_request import ControlApplicationStandardOperationRequest
 from .control_data_pipeline_request import ControlDataPipelineRequest
 from .control_data_pipeline_request_action import ControlDataPipelineRequestAction
@@ -2210,6 +2212,7 @@ from .environment_git_source_spec_mode import EnvironmentGitSourceSpecMode
 from .environment_git_source_spec_provider import EnvironmentGitSourceSpecProvider
 from .environment_git_source_update import EnvironmentGitSourceUpdate
 from .environment_git_source_update_mode import EnvironmentGitSourceUpdateMode
+from .environment_job_input_prefix import EnvironmentJobInputPrefix
 from .environment_job_schedule import EnvironmentJobSchedule
 from .environment_job_smoke import EnvironmentJobSmoke
 from .environment_policy import EnvironmentPolicy
@@ -6968,6 +6971,10 @@ from .receive_inbound_webhook_body import ReceiveInboundWebhookBody
 from .reconcile_object_storage_compute_triggers_request import ReconcileObjectStorageComputeTriggersRequest
 from .record_dev_sync_request import RecordDevSyncRequest
 from .record_dev_sync_request_status import RecordDevSyncRequestStatus
+from .record_organic_conversion_body import RecordOrganicConversionBody
+from .record_organic_conversion_body_engine import RecordOrganicConversionBodyEngine
+from .record_organic_conversion_body_landing import RecordOrganicConversionBodyLanding
+from .record_organic_conversion_body_stage import RecordOrganicConversionBodyStage
 from .record_release_outcome_check_request import RecordReleaseOutcomeCheckRequest
 from .recover_rollout_request import RecoverRolloutRequest
 from .recover_rollout_request_action import RecoverRolloutRequestAction
@@ -8341,6 +8348,7 @@ from .synthetic_check_response_method import SyntheticCheckResponseMethod
 from .synthetic_check_results import SyntheticCheckResults
 from .synthetic_check_run import SyntheticCheckRun
 from .synthetic_check_run_error_class import SyntheticCheckRunErrorClass
+from .sysctl import Sysctl
 from .task_release_review import TaskReleaseReview
 from .task_release_review_status import TaskReleaseReviewStatus
 from .task_release_review_tool_scopes import TaskReleaseReviewToolScopes
@@ -8424,6 +8432,7 @@ from .test_notification_channel_response import TestNotificationChannelResponse
 from .throttle_preview_row import ThrottlePreviewRow
 from .throttle_suggestion_row import ThrottleSuggestionRow
 from .throttle_suggestions_response import ThrottleSuggestionsResponse
+from .tmpfs_mount import TmpfsMount
 from .tool_grant_access import ToolGrantAccess
 from .tool_grant_credential import ToolGrantCredential
 from .tool_grant_credential_scope import ToolGrantCredentialScope
@@ -9391,6 +9400,7 @@ __all__ = (
     "AppHealthResponseStatus",
     "AppHealthTriage",
     "AppHealthTriageCode",
+    "AppInstanceResources",
     "ApplicationStandardAdoption",
     "ApplicationStandardAssignment",
     "ApplicationStandardAssignmentList",
@@ -10059,6 +10069,7 @@ __all__ = (
     "ConsumerSignupSettingsResponseProvider",
     "ConsumerUpgradeResponse",
     "ConsumerUpgradeResult",
+    "ContainerOptions",
     "ControlApplicationStandardOperationRequest",
     "ControlDataPipelineRequest",
     "ControlDataPipelineRequestAction",
@@ -11121,6 +11132,7 @@ __all__ = (
     "EnvironmentGitSourceSpecProvider",
     "EnvironmentGitSourceUpdate",
     "EnvironmentGitSourceUpdateMode",
+    "EnvironmentJobInputPrefix",
     "EnvironmentJobSchedule",
     "EnvironmentJobSmoke",
     "EnvironmentPolicy",
@@ -15583,6 +15595,10 @@ __all__ = (
     "ReconcileObjectStorageComputeTriggersRequest",
     "RecordDevSyncRequest",
     "RecordDevSyncRequestStatus",
+    "RecordOrganicConversionBody",
+    "RecordOrganicConversionBodyEngine",
+    "RecordOrganicConversionBodyLanding",
+    "RecordOrganicConversionBodyStage",
     "RecordReleaseOutcomeCheckRequest",
     "RecoverRolloutRequest",
     "RecoverRolloutRequestAction",
@@ -16892,6 +16908,7 @@ __all__ = (
     "SyntheticCheckResults",
     "SyntheticCheckRun",
     "SyntheticCheckRunErrorClass",
+    "Sysctl",
     "TaskReleaseReview",
     "TaskReleaseReviewStatus",
     "TaskReleaseReviewToolScopes",
@@ -16975,6 +16992,7 @@ __all__ = (
     "ThrottlePreviewRow",
     "ThrottleSuggestionRow",
     "ThrottleSuggestionsResponse",
+    "TmpfsMount",
     "ToolGrantAccess",
     "ToolGrantCredential",
     "ToolGrantCredentialScope",

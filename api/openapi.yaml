@@ -11389,8 +11389,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -18569,6 +18572,33 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/analytics/organic:
+    post:
+      x-internal: true
+      tags: [account]
+      operationId: recordOrganicConversion
+      summary: Count one browser-reported search conversion for the Gregale site.
+      description: "First-party website telemetry. Use the production site origin and omit credentials. Only fixed labels are accepted, with a maximum request size of 256 bytes."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stage, engine, landing]
+              properties:
+                stage: { type: string, enum: [organic_landing, organic_product_click, organic_signup, organic_first_deploy] }
+                engine: { type: string, enum: [google, other] }
+                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools] }
+      responses:
+        '204': { description: Counted in aggregate. }
+        '400': { description: Invalid event. }
+        '403': { description: Unexpected origin. }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { description: Metrics unavailable. }
 
   /v1/account:
     get:
@@ -40552,6 +40582,11 @@ paths:
           required: false
           schema: { type: boolean, default: false }
           description: "When true, include the newest 100 retained lifecycle rows; PARKED rows expire after 30 days by default."
+        - name: resources
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+          description: Include recent workload resource samples on active instances when available.
       responses:
         '200':
           description: Current instances, or the bounded retained history when `history=true`.
@@ -88023,8 +88058,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -106029,7 +106067,69 @@ components:
           $ref: '#/components/schemas/SchedulePolicy'
         failure_rules:
           $ref: '#/components/schemas/FailureRules'
+        input_prefix:
+          $ref: '#/components/schemas/EnvironmentJobInputPrefix'
       required: [cron]
+      additionalProperties: false
+    EnvironmentJobInputPrefix:
+      type: object
+      description: A bucket prefix every scheduled run lists (preview). Each selected object becomes a task input, and tasks read the bucket and write the output prefix through a run-scoped credential. Gregale resolves the bucket when the environment's workloads have deployed; the release doesn't activate until it resolves.
+      properties:
+        bucket:
+          type: string
+          description: The bucket's name.
+          example: uploads
+        workload:
+          type: string
+          description: The workload whose app owns the bucket. Empty means the scheduled workload itself.
+          example: web
+        scope:
+          type: string
+          description: The bucket's scope within that app. Defaults to the environment's slug, the scope the environment's deployments create their buckets in.
+        prefix:
+          type: string
+          description: Key prefix to list; empty lists the whole bucket.
+          example: incoming/
+        include:
+          type: array
+          description: Key globs, relative to the prefix, that select objects. `*` and `?` stay within one segment; `**` crosses segments.
+          items:
+            type: string
+        min_size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Smallest object size in bytes, inclusive.
+        max_size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Largest object size in bytes, inclusive.
+        modified_after:
+          type: string
+          format: date-time
+          description: Objects last modified at or before this time are skipped.
+        skip_if_exists:
+          type: string
+          description: Output key template ({key} {dir} {name} {stem} {ext}); an object whose output exists gets no task.
+          example: thumbs/{key}
+        per_task:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 1
+          description: Objects per task.
+        output_prefix:
+          type: string
+          description: The only key prefix the run's credential may write.
+          example: thumbs/
+        presign:
+          type: boolean
+          description: Give each scheduled task's object list presigned GET URLs.
+        incremental:
+          type: boolean
+          description: List only objects modified since the job's last successful prefix run.
+      required: [bucket]
       additionalProperties: false
     EnvironmentServiceBinding:
       type: object
@@ -117593,6 +117693,10 @@ components:
       properties:
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         email: { type: string, format: email }
+        created_at:
+          type: string
+          format: date-time
+          description: "Account creation time in UTC. Omitted when unavailable."
         email_verified: { type: boolean }
         display_name: { type: string, maxLength: 80, description: "Optional display name; absent when unset." }
         email_verification_grace_ends_at:
@@ -128206,6 +128310,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -140406,6 +140512,7 @@ components:
         state: { type: string }
         host_ip: { type: [string, "null"] }
         ram_mb: { type: integer, example: 256 }
+        resources: { $ref: '#/components/schemas/AppInstanceResources' }
         resident:
           type: boolean
           description: "True when this instance currently holds host memory. Historical parked, stopped, and failed rows report false."
@@ -140443,6 +140550,16 @@ components:
           enum: [startup_fail, readiness_fail, liveness_fail, crash_loop, oom, clean_exit, error_exit, null]
           description: "Reason for the most recent terminal transition. null when still running."
           example: null
+
+    AppInstanceResources:
+      description: Recent app cgroup resource usage. Omitted on instances without a fresh sample.
+      type: object
+      required: [sampled_at, memory_mb]
+      properties:
+        sampled_at: { type: string, format: date-time }
+        memory_mb: { type: integer, minimum: 0, description: App cgroup or estimated guest memory use in MiB. }
+        memory_limit_mb: { type: integer, minimum: 1, description: Memory limit in MiB for the same scope as memory_mb. }
+        cpu_peak_cores: { type: number, minimum: 0, description: Recent peak app cgroup CPU usage in cores. }
 
     MCPInstanceHealthProbeResponse:
       description: Bounded /healthz response from one exact replica with identity stamped by the platform.
@@ -147947,6 +148064,75 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+        environment:
+          type: string
+          maxLength: 128
+          description: "For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty."
+    ContainerOptions:
+      type: object
+      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."
+      properties:
+        sysctls:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/Sysctl'
+          description: "Kernel parameters set before the app starts, sorted by name."
+        cap_add:
+          type: array
+          items:
+            type: string
+          description: "Capabilities granted to a non-root app user, without CAP_, sorted."
+        cap_drop:
+          type: array
+          items:
+            type: string
+          description: "Capabilities removed from the app's bounding set, without CAP_, or just ALL."
+        shm_size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size of /dev/shm; omitted keeps the kernel default."
+        tmpfs:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/TmpfsMount'
+          description: "RAM-backed directories mounted before the app starts, sorted by target."
+    Sysctl:
+      type: object
+      description: "One kernel parameter in dotted form."
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: "The parameter, such as net.core.somaxconn."
+        value:
+          type: string
+          maxLength: 256
+          description: "The value written under /proc/sys."
+    TmpfsMount:
+      type: object
+      description: "A Compose tmpfs mount."
+      required: [target]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute directory the tmpfs is mounted at."
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size in bytes, at most half the guest's RAM; omitted is the kernel default."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: "Permission bits; omitted means 01777."
+        noexec:
+          type: boolean
+          description: "Mount without execute permission."
     HostEntry:
       type: object
       description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
@@ -148110,6 +148296,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "The service's Compose ulimits, set on its app process."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -180792,7 +180980,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     CreatePostgresDatabaseTaskProblem:
-      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, or the rate limit.
+      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, a backend that cannot issue the task's login (postgres_database_task_unsupported, 501), managed PostgreSQL unavailable, or the rate limit.
       content:
         application/problem+json:
           schema:

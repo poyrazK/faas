@@ -61,8 +61,23 @@ func raiseInitHardLimit(s rlimitSetting) error {
 // runUlimitExecHelper sets the limits on itself and execs the app in its
 // place, keeping the pid, environment and descriptors. A limit it cannot set
 // fails the start, as under Docker.
+//
+// The same helper drops a Compose service's cap_drop from its bounding set
+// first when its arguments start with the capabilities (ADR-20261213183620).
 func runUlimitExecHelper(args []string) int {
-	limits, path, argv, err := parseUlimitHelperArgs(args)
+	caps, rest, withCaps, err := parseCapsHelperArg(args)
+	if err == nil && withCaps {
+		if err = applyOwnCapabilities(caps); err != nil {
+			fmt.Fprintf(os.Stderr, "guest-init: capabilities: %v\n", err)
+			return 126
+		}
+	}
+	var limits []api.Ulimit
+	var path string
+	var argv []string
+	if err == nil {
+		limits, path, argv, err = parseUlimitHelperArgs(rest)
+	}
 	if err == nil {
 		err = setOwnUlimits(limits)
 	}

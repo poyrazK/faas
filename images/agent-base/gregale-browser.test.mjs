@@ -12,7 +12,7 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
-const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
 const masked = (opcode, text, fin = true) => {
@@ -87,6 +87,48 @@ test('act reads the kinds ADR-20261128180713 adds', () => {
     ['tab_open', '--', 'javascript:alert(1)'], ['tab_switch'], ['tab_close', '--tab', '0']]) {
     assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
   }
+});
+
+test('act reads the form and page actions ADR-20261211201414 adds', () => {
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  assert.equal(actArgs(['click', '--selector-b64', b64('#buy -- now')]).selector, '#buy -- now');
+  const dbl = actArgs(['click', '--ref', '2', '--button', 'right', '--clicks', '2']);
+  assert.equal(dbl.button, 'right');
+  assert.equal(dbl.clicks, 2);
+  const drag = actArgs(['drag', '--selector-b64', b64('.card'), '--to-selector-b64', b64('#done')]);
+  assert.deepEqual([drag.selector, drag.toSelector], ['.card', '#done']);
+  assert.equal(actArgs(['drag', '--ref', '1', '--to-ref', '4']).toRef, 4);
+  assert.equal(actArgs(['check', '--ref', '3', '--checked', 'false']).checked, false);
+  assert.equal(actArgs(['check', '--selector-b64', b64('#terms'), '--checked', 'true']).checked, true);
+  assert.equal(actArgs(['type', '--selector-b64', b64('input[name=q]'), '--', 'shoes']).value, 'shoes');
+  assert.equal(actArgs(['wait', '--for', 'selector', '--selector-b64', b64('.results li')]).selector, '.results li');
+  assert.equal(actArgs(['wait', '--for', 'network_idle']).waitFor, 'network_idle');
+  for (const bad of [
+    ['click', '--ref', '2', '--selector-b64', b64('#buy')],
+    ['click', '--ref', '2', '--clicks', '4'],
+    ['click', '--ref', '2', '--button', 'back'],
+    ['hover', '--ref', '2', '--button', 'right'],
+    ['drag', '--ref', '1'],
+    ['drag', '--ref', '1', '--to-ref', '2', '--to-selector-b64', b64('#done')],
+    ['click', '--ref', '1', '--to-ref', '2'],
+    ['check', '--ref', '1'],
+    ['check', '--ref', '1', '--checked', 'yes'],
+    ['click', '--ref', '1', '--checked', 'true'],
+    ['wait', '--for', 'selector'],
+    ['wait', '--for', 'text', '--selector-b64', b64('a'), '--', 'x'],
+    ['navigate', '--selector-b64', b64('a'), '--', 'https://example.com/'],
+    ['click', '--selector-b64', b64('a\nb')],
+    ['click', '--selector-b64', b64('a'.repeat(501))],
+    ['click', '--selector-b64', '!!notbase64'],
+  ]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('pointScript and refQuery keep caller text out of page script', () => {
+  assert.equal(refQuery('3"]; alert(1); //'), '[data-gregale-ref="NaN"]');
+  assert.match(pointScript('[data-gregale-target]'), /document\.querySelector\('\[data-gregale-target\]'\)/);
+  assert.doesNotThrow(() => new Function(pointScript(refQuery(2))));
 });
 
 test('upload takes only clean paths under /workspace', () => {

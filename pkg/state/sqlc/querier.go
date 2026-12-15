@@ -715,6 +715,9 @@ type Querier interface {
 	// bound to this deployment first, else the oldest unbound one.
 	ClaimMCPContractOverride(ctx context.Context, db DBTX, arg ClaimMCPContractOverrideParams) (McpContractOverride, error)
 	ClaimMCPRouteEvent(ctx context.Context, db DBTX, arg ClaimMCPRouteEventParams) error
+	// Claims one unmailed notice for a direct send (ADR-20261125231222
+	// amendment 2026-12-10); zero rows when it was already mailed.
+	ClaimManagedPostgresAwakeNoticeMail(ctx context.Context, db DBTX, arg ClaimManagedPostgresAwakeNoticeMailParams) (int64, error)
 	ClaimManagedPostgresBindingRetirement(ctx context.Context, db DBTX, arg ClaimManagedPostgresBindingRetirementParams) (ClaimManagedPostgresBindingRetirementRow, error)
 	ClaimManagedPostgresComputeHold(ctx context.Context, db DBTX, arg ClaimManagedPostgresComputeHoldParams) (ManagedPostgresDatabase, error)
 	ClaimManagedPostgresConnectionCapacity(ctx context.Context, db DBTX, arg ClaimManagedPostgresConnectionCapacityParams) (int64, error)
@@ -820,6 +823,9 @@ type Querier interface {
 	ClaimScheduledCacheCandidateStart(ctx context.Context, db DBTX, arg ClaimScheduledCacheCandidateStartParams) (int64, error)
 	ClaimScheduledCachePreparation(ctx context.Context, db DBTX, arg ClaimScheduledCachePreparationParams) (int64, error)
 	ClaimScheduledCachePrestage(ctx context.Context, db DBTX, arg ClaimScheduledCachePrestageParams) (int64, error)
+	// Claims one weekly digest for a direct send (ADR-20261205144951 amendment
+	// 2026-12-10); zero rows when this owner, recipient and week was mailed.
+	ClaimSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ClaimSecretRotationDigestNoticeParams) (int64, error)
 	ClaimServiceRecovery(ctx context.Context, db DBTX, arg ClaimServiceRecoveryParams) (ServiceRecovery, error)
 	ClaimSpendCapNotice(ctx context.Context, db DBTX, arg ClaimSpendCapNoticeParams) (SpendCapNoticeOutbox, error)
 	// Persist ownership before returning. SKIP LOCKED alone would release the
@@ -1904,6 +1910,12 @@ type Querier interface {
 	EnvironmentGitOpsUnqualifiedWorkloads(ctx context.Context, db DBTX, sourceID pgtype.UUID) ([]EnvironmentGitOpsUnqualifiedWorkloadsRow, error)
 	EnvironmentGitSourceHealth(ctx context.Context, db DBTX, arg EnvironmentGitSourceHealthParams) (EnvironmentGitSourceHealthRow, error)
 	EnvironmentJobIsReleased(ctx context.Context, db DBTX, jobID pgtype.UUID) (bool, error)
+	// The live bucket a GitOps schedule's input_prefix names
+	// (ADR-20261211103408 amendment 1).
+	EnvironmentJobPrefixBucket(ctx context.Context, db DBTX, arg EnvironmentJobPrefixBucketParams) (EnvironmentJobPrefixBucketRow, error)
+	// A managed Job's stored prefix and the bucket it names, for the GitOps
+	// readiness check (ADR-20261211103408 amendment 1).
+	EnvironmentJobPrefixStored(ctx context.Context, db DBTX, jobID pgtype.UUID) (EnvironmentJobPrefixStoredRow, error)
 	// A stage-owned head without any production admission is not a production
 	// removal candidate. Keep legacy project members under the existing policy.
 	EnvironmentOnlyProjectAppIDs(ctx context.Context, db DBTX, arg EnvironmentOnlyProjectAppIDsParams) ([]string, error)
@@ -4472,8 +4484,22 @@ type Querier interface {
 	JobPrefixListingRecordResult(ctx context.Context, db DBTX, arg JobPrefixListingRecordResultParams) (int64, error)
 	// Extends a held lease; no row when the lease moved on or the listing ended.
 	JobPrefixListingRenew(ctx context.Context, db DBTX, arg JobPrefixListingRenewParams) (bool, error)
+	// A replay's listing (ADR-20261211103408 amendment 2): the source's spec,
+	// bucket and listing time, finished as listed. Keeping the source's
+	// listed_at makes the checkpoint a succeeded replay sets the one the
+	// source would have set.
+	JobPrefixListingReplayCopy(ctx context.Context, db DBTX, arg JobPrefixListingReplayCopyParams) (int64, error)
 	JobPrefixListingRetry(ctx context.Context, db DBTX, arg JobPrefixListingRetryParams) (int64, error)
+	// A replayed run's listing, held while its replay copies it
+	// (ADR-20261211103408 amendment 2).
+	JobPrefixListingStatusForReplay(ctx context.Context, db DBTX, runID pgtype.UUID) (string, error)
 	JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobPrefixListingsForJobParams) ([]JobPrefixListingsForJobRow, error)
+	// A scheduled listing's occurrence (ADR-20261211103408 amendment 1), linked
+	// to its run when there is one; the job_runs trigger then moves it with the
+	// run. A linked occurrence starts at the run's current status, because a run
+	// cancelled before the link never changes status again. A retried listing
+	// finds the occurrence already recorded.
+	JobPrefixOccurrenceRecord(ctx context.Context, db DBTX, arg JobPrefixOccurrenceRecordParams) error
 	// ADR-1330: an interactive image run's session, read by schedd at dispatch.
 	JobRunAttachSession(ctx context.Context, db DBTX, runID pgtype.UUID) (JobRunAttachSessionRow, error)
 	// Clears a listing's objects while lease holds it; held is false (and
@@ -4484,6 +4510,9 @@ type Querier interface {
 	// One page of a run's selection as a JSON array, written only while lease
 	// holds the listing; the lister writes at most 1,000 per call.
 	JobRunObjectsInsertBatch(ctx context.Context, db DBTX, arg JobRunObjectsInsertBatchParams) (bool, error)
+	// A replay's objects: those of the source's replayed tasks, the task at
+	// source_task_indexes[i] (1-based) becoming the replay's task i-1.
+	JobRunObjectsReplayCopy(ctx context.Context, db DBTX, arg JobRunObjectsReplayCopyParams) (int64, error)
 	// ADR-1330: the interactive job task an attach reaches, scoped to the account
 	// and job name, with the state and node of its current instance (if any).
 	JobTaskAttachTarget(ctx context.Context, db DBTX, arg JobTaskAttachTargetParams) (JobTaskAttachTargetRow, error)
@@ -9089,6 +9118,8 @@ type Querier interface {
 	// messages are not returned.
 	ReleaseGateNewErrorGroups(ctx context.Context, db DBTX, arg ReleaseGateNewErrorGroupsParams) ([]ReleaseGateNewErrorGroupsRow, error)
 	ReleaseGateProbeTotals(ctx context.Context, db DBTX, arg ReleaseGateProbeTotalsParams) (ReleaseGateProbeTotalsRow, error)
+	// Gives a claim back after its send failed, so the next pass retries it.
+	ReleaseManagedPostgresAwakeNoticeMail(ctx context.Context, db DBTX, arg ReleaseManagedPostgresAwakeNoticeMailParams) (int64, error)
 	ReleaseManagedPostgresComputeHold(ctx context.Context, db DBTX, arg ReleaseManagedPostgresComputeHoldParams) (int64, error)
 	ReleaseManagedPostgresCutover(ctx context.Context, db DBTX, arg ReleaseManagedPostgresCutoverParams) (int64, error)
 	ReleaseManagedPostgresDrainHostPorts(ctx context.Context, db DBTX, arg ReleaseManagedPostgresDrainHostPortsParams) error
@@ -9131,6 +9162,8 @@ type Querier interface {
 	ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg ReleaseRunsCrossedByParams) ([]ReleaseRunsCrossedByRow, error)
 	ReleaseSavedInsightLease(ctx context.Context, db DBTX, id pgtype.UUID) error
 	ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error
+	// Gives a claim back after its send failed, so the next pass retries it.
+	ReleaseSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ReleaseSecretRotationDigestNoticeParams) (int64, error)
 	ReleaseUnownedNotification(ctx context.Context, db DBTX, arg ReleaseUnownedNotificationParams) (int64, error)
 	ReleaseWorkerCandidateOwner(ctx context.Context, db DBTX, arg ReleaseWorkerCandidateOwnerParams) (ReleaseWorkerCandidateOwnerRow, error)
 	RememberDetachedEnvironmentJobOwners(ctx context.Context, db DBTX, sourceID pgtype.UUID) error

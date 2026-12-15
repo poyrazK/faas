@@ -545,6 +545,7 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/sandbox-volumes/{id}":                         true,
 	"DELETE /v1/sandbox-volumes/{id}":                        true,
 	"GET /v1/sandbox-storage":                                true,
+	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
 	"DELETE /v1/sandbox-snapshots/{id}":                      true,
@@ -2018,6 +2019,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "api_sandbox_scenario.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_suite.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_webhook_partner.go"),
+		filepath.Join(root, "pkg", "api", "app_resources.go"),
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
@@ -2046,6 +2048,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "config_files.go"),         // ADR-20261206120000 Compose configs baked into the app layer.
 		filepath.Join(root, "pkg", "api", "guest_hosts.go"),          // ADR-20261208090000 Compose hostname and extra_hosts.
 		filepath.Join(root, "pkg", "api", "ulimits.go"),              // ADR-20261208170000 Compose ulimits.
+		filepath.Join(root, "pkg", "api", "container_options.go"),    // ADR-20261213183620 Compose sysctls, capabilities, shm_size and tmpfs.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO

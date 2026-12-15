@@ -102,6 +102,41 @@ def _info(view: Dict[str, Any]) -> SandboxInfo:
     )
 
 
+@dataclass
+class SandboxMetrics:
+    """One sampling interval of a running session (E2B's SandboxMetrics).
+    cpu_used_pct is CPU time as a share of the session's vCPUs (100 = all
+    busy); mem_used is private memory in bytes; disk_used and disk_total are
+    /workspace's filesystem at the guest's last answer, 0 before one."""
+
+    timestamp: datetime
+    cpu_used_pct: float
+    cpu_count: int
+    mem_used: int
+    mem_total: int
+    disk_used: int
+    disk_total: int
+
+
+def _metrics_from(stats: Dict[str, Any], start: Optional[datetime], end: Optional[datetime]) -> List[SandboxMetrics]:
+    """Maps live stats (ADR-20261214155209 §2) to metrics within [start, end]."""
+    disk = stats.get("disk") or {}
+    out = []
+    for s in stats.get("history") or []:
+        m = SandboxMetrics(
+            timestamp=parse_time(s["at"]),
+            cpu_used_pct=float(s.get("cpu_percent", 0)),
+            cpu_count=int(stats.get("vcpus", 0)),
+            mem_used=int(s.get("memory_bytes", 0)),
+            mem_total=int(stats.get("memory_limit_mb", 0)) * 1024 * 1024,
+            disk_used=int(disk.get("used_bytes", 0)),
+            disk_total=int(disk.get("total_bytes", 0)),
+        )
+        if (start is None or m.timestamp >= start) and (end is None or m.timestamp <= end):
+            out.append(m)
+    return out
+
+
 def _is_live(view: Dict[str, Any]) -> bool:
     return view.get("state") in _LIVE and not view.get("close_requested_at")
 
@@ -709,6 +744,25 @@ class Sandbox:
             token_expires_at=view.get("preview_token_expires_at"),
         )
 
+    def get_metrics(self, start: Optional[datetime] = None, end: Optional[datetime] = None) -> List[SandboxMetrics]:
+        """The session's samples of the last hour, one per 5 s, oldest first,
+        within start and end when given (timezone-aware). A session that is
+        not running has none. Reading them never resumes, thaws or keeps the
+        session awake."""
+        view = self._conn.read()
+        if view.get("state") not in ("ready", "frozen"):
+            return []
+        try:
+            stats = self._conn.json("GET", "/stats")
+        except UnsupportedException:
+            return []  # a node without live stats
+        except SandboxException as err:
+            # Paused or moved since the read.
+            if getattr(err.__cause__, "code", "") == "sandbox_not_ready":
+                return []
+            raise
+        return _metrics_from(stats, start, end)
+
     def get_mcp_url(self) -> None:
         raise UnsupportedException("get_mcp_url", "sandbox MCP gateways are not available on Gregale")
 
@@ -857,6 +911,21 @@ class Sandbox:
             too_large = (res.get("result") or {}).get("screenshot_too_large")
             raise SandboxException("the page's image is over 1 MiB; take the viewport instead" if too_large else "the screenshot was not kept")
         return self._conn.control_bytes("GET", f"/actions/{res['seq']}/screenshot")
+
+    def browser_act(self, kind: str, **fields: Any) -> Dict[str, Any]:
+        """Runs one browser action to its end and returns it: {seq, kind,
+        result (the page snapshot), screenshot_url, ...}; a failed action
+        raises with its output. fields are the actions API's, in snake case:
+        url, ref, text, submit, key, direction, values, wait_for, wait_ms,
+        paths, tab, max_chars, screenshot, full_page, dialog, and the form
+        and page action fields (ADR-20261211201414): selector (a CSS selector
+        in place of ref), button and click_count (click), to_ref or
+        to_selector (drag) and checked (check). For example
+        browser_act("click", selector="#row", click_count=2),
+        browser_act("drag", ref=3, to_selector="#done"),
+        browser_act("check", selector="#terms", checked=True) or
+        browser_act("wait", wait_for="network_idle"). Needs browser=True."""
+        return self._browser_action({"kind": kind, **{k: v for k, v in fields.items() if v is not None}})
 
     # Structured extraction (ADR-20261210083758).
 

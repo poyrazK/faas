@@ -429,6 +429,18 @@
     - restart grafana-server
     - reload grafana provisioning
 
+# Aggregate organic search counts from the public site and apid.
+- name: grafana — drop organic search conversions dashboard JSON
+  ansible.builtin.copy:
+    src: organic-conversions.json
+    dest: "{{ gv_dashboards_dir }}/organic-conversions.json"
+    owner: grafana
+    group: grafana
+    mode: "0640"
+  notify:
+    - restart grafana-server
+    - reload grafana provisioning
+
 # ADR-20261023124955: per-slice CPU, memory, IO and pressure-stall time from
 # faas-cgroup-metrics. Byte-identical copy of
 # deploy/grafana/control-plane-resources.json (make grafana-mirror-check).

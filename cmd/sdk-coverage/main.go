@@ -68,6 +68,7 @@ var monetizationConsoleRoutes = map[string]bool{
 // intentionally absent from OpenAPI also belong in
 // scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 var routeExclude = map[string]bool{
+	"POST /v1/analytics/organic":                              true, // first-party website events, no Go client credentials
 	"GET /v1/referrals/checkout":                              true, // private browser checkout hint; mounted in sales.go
 	"GET /v1/sales/templates":                                 true, // private sales message tools; session authentication
 	"POST /v1/sales/templates":                                true,
@@ -371,6 +372,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}":                                    true,
 	"PATCH /v1/sandboxes/{id}":                                  true,
 	"DELETE /v1/sandboxes/{id}":                                 true,
+	"GET /v1/sandboxes/{id}/usage":                              true,
 	"GET /v1/sandbox-snapshots":                                 true,
 	"GET /v1/sandbox-snapshots/{id}":                            true,
 	"DELETE /v1/sandbox-snapshots/{id}":                         true,

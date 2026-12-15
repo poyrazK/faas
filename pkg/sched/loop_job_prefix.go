@@ -63,9 +63,21 @@ func (l *Loop) scheduleJobPrefixRun(ctx context.Context, store state.JobSchedule
 	}
 	spec := prefix.Spec
 	spec.Incremental = prefix.Incremental
-	request, _ := json.Marshal(api.CreateJobRunRequest{})
-	err = st.CreateJobPrefixListing(ctx, state.JobPrefixListing{RunID: runID, JobID: job.ID, AccountID: job.AccountID,
-		TriggerKind: "scheduled", Spec: spec, RunRequest: request})
+	// Like an ordinary scheduled run, the run carries the job's environment
+	// as its overrides; the occurrence is recorded when the run is created
+	// (ADR-20261211103408 amendment 1).
+	env := map[string]string{}
+	if len(job.EnvOverrides) > 0 {
+		_ = json.Unmarshal(job.EnvOverrides, &env)
+	}
+	request, _ := json.Marshal(api.CreateJobRunRequest{EnvOverrides: env})
+	scheduledFor := occurrence.UTC()
+	listing := state.JobPrefixListing{RunID: runID, JobID: job.ID, AccountID: job.AccountID,
+		TriggerKind: "scheduled", Spec: spec, RunRequest: request}
+	if job.ScheduleRevision >= 1 {
+		listing.ScheduledFor, listing.ScheduleRevision = &scheduledFor, job.ScheduleRevision
+	}
+	err = st.CreateJobPrefixListing(ctx, listing)
 	if err != nil && !errors.Is(err, state.ErrConflict) {
 		l.log.Warn("schedd: record scheduled prefix run failed", "job_id", job.ID, "err", err)
 		return true
@@ -98,8 +110,15 @@ func (l *Loop) jobPrefixScheduledActive(ctx context.Context, st state.JobPrefixR
 		if !cancelListings {
 			return true, nil
 		}
-		if _, err := st.CancelJobPrefixListing(ctx, job.AccountID, listing.RunID); err != nil {
+		cancelled, err := st.CancelJobPrefixListing(ctx, job.AccountID, listing.RunID)
+		if err != nil {
 			return false, err
+		}
+		if cancelled {
+			if err := st.RecordJobPrefixOccurrence(ctx, state.JobPrefixOccurrence{Listing: listing, Policy: job.SchedulePolicy,
+				Status: "cancelled", Reason: "replaced by a later occurrence"}); err != nil {
+				l.log.Warn("schedd: record replaced prefix occurrence failed", "job_id", job.ID, "run_id", listing.RunID, "err", err)
+			}
 		}
 	}
 	if cancelListings {

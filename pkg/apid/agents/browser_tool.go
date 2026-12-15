@@ -123,11 +123,20 @@ type browserArguments struct {
 	// Extract is an extract action's model, schema and page part
 	// (ADR-20261210083758 §1).
 	Extract *api.SandboxBrowserExtract `json:"extract"`
+	// Button, ClickCount, Selector, ToRef, ToSelector and Checked are the
+	// form and page action fields (ADR-20261211201414 §6).
+	Button     string `json:"button"`
+	ClickCount int    `json:"click_count"`
+	Selector   string `json:"selector"`
+	ToRef      int    `json:"to_ref"`
+	ToSelector string `json:"to_selector"`
+	Checked    *bool  `json:"checked"`
 }
 
 // browserTool is gregale_browser; extract lists the extract action, once
-// its switch is on (ADR-20261210083758 §7).
-func browserTool(extract bool) rapTool {
+// its switch is on (ADR-20261210083758 §7), and form the form and page
+// actions (ADR-20261211201414 §8).
+func browserTool(extract, form bool) rapTool {
 	tool := rapTool{
 		Name: toolBrowser,
 		Description: "Drive a headless browser on public web pages, one action per call; each result is the page's snapshot: " +
@@ -157,7 +166,7 @@ func browserTool(extract bool) rapTool {
 					"description": "What type enters, replacing the element's value; or what wait looks for (text, url_contains)"},
 				"values": map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": api.SandboxBrowserValueMaxChars},
 					"minItems": 1, "maxItems": api.SandboxBrowserSelectValuesMax, "description": "select's options, by value or visible label"},
-				"wait_for":  map[string]any{"type": "string", "enum": api.SandboxBrowserWaitFor, "description": "wait's condition"},
+				"wait_for":  map[string]any{"type": "string", "enum": browserWaitFor(form), "description": "wait's condition"},
 				"wait_ms":   map[string]any{"type": "integer", "minimum": 1, "description": "wait ms's milliseconds, within the action's timeout"},
 				"tab":       map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowserTabsMax, "description": "tab_switch's and tab_close's tab, from the snapshot's tabs"},
 				"submit":    map[string]any{"type": "boolean", "description": "type presses Enter after the text"},
@@ -233,6 +242,9 @@ func browserTool(extract bool) rapTool {
 		},
 		DisplayScript: `if args.action == "open" || args.action == "navigate" { "Browsing " + args.url } else { "Browser: " + args.action }`,
 	}
+	if form {
+		addBrowserFormActions(&tool)
+	}
 	if extract {
 		addBrowserExtract(&tool)
 	}
@@ -241,7 +253,7 @@ func browserTool(extract bool) rapTool {
 
 // browserArgs reads and checks a gregale_browser call's arguments; a
 // refusal is the text the agent gets back.
-func browserArgs(raw json.RawMessage, extract bool) (browserArguments, agentstore.SandboxActionArgs, string) {
+func browserArgs(raw json.RawMessage, extract, form bool) (browserArguments, agentstore.SandboxActionArgs, string) {
 	var args browserArguments
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -250,9 +262,15 @@ func browserArgs(raw json.RawMessage, extract bool) (browserArguments, agentstor
 	}
 	act := agentstore.SandboxActionArgs{URL: args.URL, Ref: args.Ref, Submit: args.Submit, Key: args.Key, Direction: args.Direction,
 		MaxChars: args.MaxChars, Screenshot: args.Screenshot, Values: args.Values, WaitFor: args.WaitFor, WaitMS: args.WaitMS, Tab: args.Tab,
-		Dialog: args.Dialog, FullPage: args.FullPage, PDF: args.PDF, Extract: args.Extract}
+		Dialog: args.Dialog, FullPage: args.FullPage, PDF: args.PDF, Extract: args.Extract, Button: args.Button,
+		SandboxBrowserForm: api.SandboxBrowserForm{Selector: args.Selector, ClickCount: args.ClickCount, ToRef: args.ToRef,
+			ToSelector: args.ToSelector, Checked: args.Checked}}
 	if args.Action == api.SandboxBrowserActionExtract && !extract {
 		return args, act, "extract is not switched on for this control plane yet"
+	}
+	if !form && api.UsesSandboxBrowserFormActions(args.Action, act.Button, act.WaitFor, act.SandboxBrowserForm) {
+		return args, act, "drag, check, selector, button, click_count and the selector and network_idle waits are not switched on " +
+			"for this control plane yet"
 	}
 	if args.Dialog != nil && (args.Action == "open" || args.Action == "close") {
 		return args, act, "dialog goes with a page action; open's dialogs sets how the session answers"
@@ -278,9 +296,10 @@ func browserArgs(raw json.RawMessage, extract bool) (browserArguments, agentstor
 	if act.MaxChars < 1 || act.MaxChars > api.SandboxBrowseMaxChars {
 		return args, act, fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
 	}
-	if args.Action != "open" && args.Action != "close" && !browserActions[args.Action] && args.Action != api.SandboxBrowserActionExtract {
+	if args.Action != "open" && args.Action != "close" && !browserActions[args.Action] && args.Action != api.SandboxBrowserActionExtract &&
+		!browserFormActions[args.Action] {
 		return args, act, "action must be open, navigate, click, hover, type, select, press, scroll, wait, back, snapshot, tab_open, " +
-			"tab_switch, tab_close, network, console, network_body, pdf, extract or close"
+			"tab_switch, tab_close, network, console, network_body, pdf, extract, drag, check or close"
 	}
 	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
 		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "" || args.CaptureBodies ||
@@ -321,7 +340,7 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 	if h.BrowserOpen == nil || h.BrowserSessions == nil {
 		return h.answerTool(ctx, grant, inv, toolBrowser+": browser sessions are not on for this control plane yet")
 	}
-	args, act, refusal := browserArgs(inv.Arguments, h.BrowserExtract)
+	args, act, refusal := browserArgs(inv.Arguments, h.BrowserExtract, h.BrowserFormActions)
 	if refusal != "" {
 		return h.answerTool(ctx, grant, inv, toolBrowser+": "+refusal)
 	}

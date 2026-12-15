@@ -265,6 +265,7 @@ export type { AppHealthRequestPolicy } from './models/AppHealthRequestPolicy.js'
 export type { AppHealthRequests } from './models/AppHealthRequests.js';
 export type { AppHealthResponse } from './models/AppHealthResponse.js';
 export type { AppHealthTriage } from './models/AppHealthTriage.js';
+export type { AppInstanceResources } from './models/AppInstanceResources.js';
 export type { ApplicationStandardAdoption } from './models/ApplicationStandardAdoption.js';
 export type { ApplicationStandardAssignment } from './models/ApplicationStandardAssignment.js';
 export type { ApplicationStandardAssignmentList } from './models/ApplicationStandardAssignmentList.js';
@@ -630,6 +631,7 @@ export type { ConsumerSignupResponse } from './models/ConsumerSignupResponse.js'
 export type { ConsumerSignupSettingsResponse } from './models/ConsumerSignupSettingsResponse.js';
 export type { ConsumerUpgradeResponse } from './models/ConsumerUpgradeResponse.js';
 export type { ConsumerUpgradeResult } from './models/ConsumerUpgradeResult.js';
+export type { ContainerOptions } from './models/ContainerOptions.js';
 export type { ControlApplicationStandardOperationRequest } from './models/ControlApplicationStandardOperationRequest.js';
 export type { ControlDataPipelineRequest } from './models/ControlDataPipelineRequest.js';
 export type { ControlEventExecutionLineageCaseBackfillRequest } from './models/ControlEventExecutionLineageCaseBackfillRequest.js';
@@ -1210,6 +1212,7 @@ export type { EnvironmentGitRevisionApproval } from './models/EnvironmentGitRevi
 export type { EnvironmentGitSource } from './models/EnvironmentGitSource.js';
 export type { EnvironmentGitSourceSpec } from './models/EnvironmentGitSourceSpec.js';
 export type { EnvironmentGitSourceUpdate } from './models/EnvironmentGitSourceUpdate.js';
+export type { EnvironmentJobInputPrefix } from './models/EnvironmentJobInputPrefix.js';
 export type { EnvironmentJobSchedule } from './models/EnvironmentJobSchedule.js';
 export type { EnvironmentJobSmoke } from './models/EnvironmentJobSmoke.js';
 export type { EnvironmentPolicy } from './models/EnvironmentPolicy.js';
@@ -4549,6 +4552,7 @@ export type { SweepStuckBuildsResponse } from './models/SweepStuckBuildsResponse
 export type { SyntheticCheckResponse } from './models/SyntheticCheckResponse.js';
 export type { SyntheticCheckResults } from './models/SyntheticCheckResults.js';
 export type { SyntheticCheckRun } from './models/SyntheticCheckRun.js';
+export type { Sysctl } from './models/Sysctl.js';
 export type { TaskReleaseReview } from './models/TaskReleaseReview.js';
 export type { TaskReviewLimits } from './models/TaskReviewLimits.js';
 export type { TaskToolQuarantine } from './models/TaskToolQuarantine.js';
@@ -4584,6 +4588,7 @@ export type { TestNotificationChannelResponse } from './models/TestNotificationC
 export type { ThrottlePreviewRow } from './models/ThrottlePreviewRow.js';
 export type { ThrottleSuggestionRow } from './models/ThrottleSuggestionRow.js';
 export type { ThrottleSuggestionsResponse } from './models/ThrottleSuggestionsResponse.js';
+export type { TmpfsMount } from './models/TmpfsMount.js';
 export type { ToolGrantAccess } from './models/ToolGrantAccess.js';
 export type { ToolGrantCredential } from './models/ToolGrantCredential.js';
 export type { ToolGrantIntent } from './models/ToolGrantIntent.js';

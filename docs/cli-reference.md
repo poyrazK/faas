@@ -4630,6 +4630,48 @@ Delete a volume no live session attaches
 
 `gregale sandbox volume delete <name>`
 
+### sandbox egress
+
+Read or change the account&#39;s default egress policy for web sessions
+
+#### sandbox egress policy
+
+Read or change the account&#39;s default egress policy for web sessions
+
+`gregale sandbox egress policy <get|set|clear>`
+
+##### sandbox egress policy get
+
+Show the account&#39;s egress policy
+
+`gregale sandbox egress policy get`
+
+##### sandbox egress policy set
+
+Replace the account&#39;s egress policy
+
+`gregale sandbox egress policy set [--allow <RULE>] [--deny <RULE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable) |  |
+| `--deny <RULE>` | deny a domain or a public range on every port (repeatable) |  |
+
+Examples:
+
+```sh
+gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
+gregale sandbox egress policy set --deny 198.51.100.7
+```
+
+The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session&#39;s own rules must stay inside it. Ports and address ranges need a paid plan.
+
+##### sandbox egress policy clear
+
+Remove the account&#39;s egress policy, so each session&#39;s own rules decide
+
+`gregale sandbox egress policy clear`
+
 
 ## invocation
 

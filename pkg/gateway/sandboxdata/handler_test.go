@@ -47,6 +47,9 @@ type fakeVmmd struct {
 	// them.
 	profileSaves []*vmmdpb.SaveSandboxBrowserProfileRequest
 	profileErr   error
+	// stats answers SandboxStats, or statsErr fails it.
+	stats    *vmmdpb.SandboxStatsResponse
+	statsErr error
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {

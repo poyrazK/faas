@@ -15,11 +15,14 @@ def _get_kwargs(
     slug: str,
     *,
     history: bool | Unset = False,
+    resources: bool | Unset = False,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["history"] = history
+
+    params["resources"] = resources
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -84,6 +87,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     history: bool | Unset = False,
+    resources: bool | Unset = False,
 ) -> Response[Problem | list[InstanceResponse]]:
     """Read-only instance list for an app.
 
@@ -99,6 +103,7 @@ def sync_detailed(
     Args:
         slug (str):
         history (bool | Unset):  Default: False.
+        resources (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,6 +116,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         history=history,
+        resources=resources,
     )
 
     response = client.get_httpx_client().request(
@@ -125,6 +131,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     history: bool | Unset = False,
+    resources: bool | Unset = False,
 ) -> Problem | list[InstanceResponse] | None:
     """Read-only instance list for an app.
 
@@ -140,6 +147,7 @@ def sync(
     Args:
         slug (str):
         history (bool | Unset):  Default: False.
+        resources (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -153,6 +161,7 @@ def sync(
         slug=slug,
         client=client,
         history=history,
+        resources=resources,
     ).parsed
 
 
@@ -161,6 +170,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     history: bool | Unset = False,
+    resources: bool | Unset = False,
 ) -> Response[Problem | list[InstanceResponse]]:
     """Read-only instance list for an app.
 
@@ -176,6 +186,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         history (bool | Unset):  Default: False.
+        resources (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,6 +199,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         history=history,
+        resources=resources,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -200,6 +212,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     history: bool | Unset = False,
+    resources: bool | Unset = False,
 ) -> Problem | list[InstanceResponse] | None:
     """Read-only instance list for an app.
 
@@ -215,6 +228,7 @@ async def asyncio(
     Args:
         slug (str):
         history (bool | Unset):  Default: False.
+        resources (bool | Unset):  Default: False.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -229,5 +243,6 @@ async def asyncio(
             slug=slug,
             client=client,
             history=history,
+            resources=resources,
         )
     ).parsed

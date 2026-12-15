@@ -9,6 +9,11 @@ faas_agentd_enabled: true
 # else agentd does not need). It is copied to /etc/faas/secrets/agentd/
 # agentd.env as 0400 root:root; systemd reads it, the faas user never does.
 faas_agentd_env_src: ""
+# Or agentd's DATABASE_URL itself, when it carries no secret: a local-socket
+# URL with peer authentication (postgres:///faas?host=/run/postgresql&user=
+# faas_shared, ADR-20261023104734 amendment). The role writes it to the same
+# agentd.env. A URL with a host or credentials needs faas_agentd_env_src.
+faas_agentd_database_url: ""
 
 # Runs one replica drives at once (1-256).
 faas_agentd_concurrency: 8

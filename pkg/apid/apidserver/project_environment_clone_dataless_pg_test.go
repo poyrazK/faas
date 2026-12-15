@@ -267,3 +267,36 @@ func TestPGDatalessFullCloneCompensatesFailedTarget(t *testing.T) {
 		t.Fatal("a retry replayed the compensated clone")
 	}
 }
+
+// Most apps never opt into revision pins. Their clone still publishes: the
+// stage's first release is recorded unpinned (ADR-590 amendment 2026-12-14).
+func TestPGDatalessFullClonePublishesWithoutRevisionPins(t *testing.T) {
+	d := newFullCloneFixture(t, false)
+	ctx := t.Context()
+	store := *d.f.Store()
+	if _, err := (*d.f.Pool()).Exec(ctx, `update apps set manifest = manifest - 'revision_pin_ttl_seconds' where project_id = $1`, d.project.ID); err != nil {
+		t.Fatal(err)
+	}
+	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
+	op := d.admitted("stage", "unpinned")
+	current := d.step(op.OperationID)
+	for range 3 {
+		if current.Status == state.CloneOperationReady {
+			break
+		}
+		current = d.step(op.OperationID)
+	}
+	if current.Status != state.CloneOperationReady || current.TargetReleaseSetID == "" || current.ErrorCode != "" {
+		t.Fatalf("an unpinned clone must publish: %+v", current)
+	}
+	var ttl int
+	if err := (*d.f.Pool()).QueryRow(ctx, `select ttl_seconds from project_release_sets where id = $1`, current.TargetReleaseSetID).Scan(&ttl); err != nil {
+		t.Fatal(err)
+	}
+	if ttl != state.UnpinnedCloneReleaseTTLSeconds {
+		t.Fatalf("unpinned clone release ttl = %d, want %d", ttl, state.UnpinnedCloneReleaseTTLSeconds)
+	}
+	if _, err := store.ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage"); err != nil {
+		t.Fatal(err)
+	}
+}

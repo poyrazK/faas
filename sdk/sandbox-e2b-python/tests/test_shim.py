@@ -25,6 +25,7 @@ from gregale_sandbox_e2b import (
     PtySize,
     Sandbox,
     SandboxException,
+    SandboxMetrics,
     VolumeAttach,
     SandboxNotFoundException,
     SandboxQuery,
@@ -302,6 +303,18 @@ class FakeGregale:
             return js(200, {})
         if key == "POST /workspace:persist":
             return js(200, {"snapshot_id": "snap-1"})
+        if key == "GET /stats":
+            if getattr(self, "stats_refusal", None):
+                status, code = self.stats_refusal
+                return js(status, {"code": code, "title": "x", "detail": "y"})
+            return js(200, {
+                "sandbox_id": ID, "state": "running", "vcpus": 2, "memory_limit_mb": 2048, "interval_seconds": 5,
+                "history": [
+                    {"at": "2026-12-14T16:00:00Z", "cpu_percent": 10, "memory_bytes": 100, "rx_bytes": 0, "tx_bytes": 0},
+                    {"at": "2026-12-14T16:00:05Z", "cpu_percent": 50, "memory_bytes": 200, "rx_bytes": 7, "tx_bytes": 9},
+                ],
+                "disk": {"used_bytes": 1000, "total_bytes": 4000, "at": "2026-12-14T16:00:05Z"},
+            })
         return js(404, {"code": "not_found"})
 
 
@@ -313,6 +326,26 @@ class ShimTest(unittest.TestCase):
         time_sleep = time.sleep
         self.addCleanup(setattr, time, "sleep", time_sleep)
         time.sleep = lambda s: None  # the fake starts queued; skip the backoff
+
+    # adr: 20261214155209 §2
+    def test_get_metrics_maps_live_stats(self) -> None:
+        sbx = Sandbox.create("base", **self.opts)
+        got = sbx.get_metrics()
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[1], SandboxMetrics(
+            timestamp=datetime(2026, 12, 14, 16, 0, 5, tzinfo=timezone.utc), cpu_used_pct=50.0, cpu_count=2,
+            mem_used=200, mem_total=2048 * 1024 * 1024, disk_used=1000, disk_total=4000))
+        later = sbx.get_metrics(start=datetime(2026, 12, 14, 16, 0, 1, tzinfo=timezone.utc))
+        self.assertEqual(len(later), 1)
+        for refusal in ((409, "sandbox_not_ready"), (422, "sandbox_unsupported")):
+            self.fake.stats_refusal = refusal
+            self.assertEqual(sbx.get_metrics(), [], refusal)
+        self.fake.stats_refusal = (503, "internal")
+        with self.assertRaises(SandboxException):
+            sbx.get_metrics()
+        self.fake.stats_refusal = None
+        self.fake.state = "paused"
+        self.assertEqual(sbx.get_metrics(), [])
 
     # adr: 20261209094558 §1, §2
     def test_checkpoints_and_named_volumes(self) -> None:
@@ -526,6 +559,22 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.actions[2], {"kind": "snapshot", "screenshot": True, "full_page": True})
         with self.assertRaisesRegex(SandboxException, "over 1 MiB"):
             sbx.browser_screenshot(full_page=True)
+
+    def test_browser_act(self) -> None:
+        # adr: 20261211201414 §7
+        sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            2: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            3: {"exit_code": 1, "output": "the element of selector \"#terms\" is not a checkbox, radio button or switch"},
+        }
+        res = sbx.browser_act("click", selector="#row", button="right", click_count=2, screenshot=None)
+        self.assertEqual(res["result"], {"url": "https://a.test/"})
+        sbx.browser_act("drag", ref=3, to_selector="#done")
+        self.assertEqual(self.fake.actions[0], {"kind": "click", "selector": "#row", "button": "right", "click_count": 2})
+        self.assertEqual(self.fake.actions[1], {"kind": "drag", "ref": 3, "to_selector": "#done"})
+        with self.assertRaisesRegex(SandboxException, "not a checkbox"):
+            sbx.browser_act("check", selector="#terms", checked=True)
 
     def test_browser_extract(self) -> None:
         # adr: 20261210083758 §4
