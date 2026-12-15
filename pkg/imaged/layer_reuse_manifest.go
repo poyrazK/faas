@@ -26,7 +26,7 @@ var layerContentFields = []string{"Entrypoint", "WorkingDir", "User", "Execution
 // layerRuntimeOnlyFields only change the embedded manifest.
 var layerRuntimeOnlyFields = []string{
 	"EnvSecrets", "Port", "ServiceBindingTransport", "Ports", "Healthz", "Healthcheck",
-	"StopSignal", "SecretReloadSignal", "SecretReloadReadiness", "SecretFiles", "StopGracePeriod",
+	"StopSignal", "SecretReloadSignal", "SecretReloadReadiness", "SecretFiles", "ContainerOptions", "StopGracePeriod",
 	"RestartPolicy", "AfterRestore", "BeforeCheckpoint", "Warmup", "Pause", "Profiling", "Tracing",
 	"ProfilingOnDemand", "StartupDeadlineS", "MaxRetries", "RequestTimeoutS", "FunctionConcurrency",
 	"ServiceReplicas", "WorkerReplicas", "Favicon", "RobotsTxt", "HeadWakes", "CrawlerPolicy",

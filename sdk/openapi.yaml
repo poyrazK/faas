@@ -49878,6 +49878,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -60818,6 +60820,75 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+        environment:
+          type: string
+          maxLength: 128
+          description: "For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty."
+    ContainerOptions:
+      type: object
+      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."
+      properties:
+        sysctls:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/Sysctl'
+          description: "Kernel parameters set before the app starts, sorted by name."
+        cap_add:
+          type: array
+          items:
+            type: string
+          description: "Capabilities granted to a non-root app user, without CAP_, sorted."
+        cap_drop:
+          type: array
+          items:
+            type: string
+          description: "Capabilities removed from the app's bounding set, without CAP_, or just ALL."
+        shm_size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size of /dev/shm; omitted keeps the kernel default."
+        tmpfs:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/TmpfsMount'
+          description: "RAM-backed directories mounted before the app starts, sorted by target."
+    Sysctl:
+      type: object
+      description: "One kernel parameter in dotted form."
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: "The parameter, such as net.core.somaxconn."
+        value:
+          type: string
+          maxLength: 256
+          description: "The value written under /proc/sys."
+    TmpfsMount:
+      type: object
+      description: "A Compose tmpfs mount."
+      required: [target]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute directory the tmpfs is mounted at."
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size in bytes, at most half the guest's RAM; omitted is the kernel default."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: "Permission bits; omitted means 01777."
+        noexec:
+          type: boolean
+          description: "Mount without execute permission."
     HostEntry:
       type: object
       description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
@@ -60980,6 +61051,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "The service's Compose ulimits, set on its app process."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:

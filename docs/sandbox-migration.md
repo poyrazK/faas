@@ -135,6 +135,31 @@ POST /v1/sandboxes
 - In the clients: `Sandbox.create({ kind: 'persistent' })`, `sandbox.betaPause()`, `Sandbox.connect(id)` and `sandbox.fork(n)` in the E2B clients (`kind="persistent"`, `beta_pause()` in Python); `options.kind`, `session.stop()` (which pauses a persistent session) and `client.resume(state)` in `@gregale/agents-sandbox`.
 - In the CLI: `gregale sandbox session list --paused`, `gregale sandbox session pause <id>`, `resume <id>`, `fork <id> --count N` and `delete <id>`.
 
+## See what a session uses
+
+`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes. It also shows what that would cost at the overage rate:
+
+```json
+{"sandbox_id": "…", "running_seconds": 5400, "paused_seconds": 3600, "frozen_seconds": 2400,
+ "gb_hours": 3, "peak_memory_mb": 2100, "final": true, "updated_at": "2026-12-14T16:00:00Z",
+ "estimate": {"amount_millicents": 15000, "rate_millicents_per_gb_hour": 5000, "basis": "overage_rate", "billed": false}}
+```
+
+- **What a GB-hour measures.** `gb_hours` counts the session's private memory (GiB held for an hour) while it runs. Paused and frozen time count nothing.
+- **The estimate is not a charge.** It prices `gb_hours` at $0.05 per GB-hour (`OverageMillicentsPerGBHour`), in integer millicents (100,000 per dollar). Sandbox sessions are not billed yet, so `billed` is `false`. An agent key's monthly budget is charged the same amount for the sessions the key starts.
+- **How current it is.** The figures lag a running session by up to a minute. A session that has not reported yet reads as zeros, with no `updated_at`. `final` is `true` once the session has ended and its last report is in.
+- **CLI.** `gregale sandbox session usage <id>` prints the same figures.
+
+`GET /v1/sandboxes/{id}/stats`, called with the session token like exec and files, shows a running session's live use. Its node samples the VM every 5 seconds and keeps the last hour:
+
+- **`current`** is the newest sample and **`history`** holds up to 720, oldest first.
+- **Each sample** has `cpu_percent` (a share of the session's vCPUs, 100 = all busy) and `memory_bytes` (private memory). It also has `rx_bytes` and `tx_bytes`, the bytes received and sent in that interval.
+- **`disk`** is how full `/workspace`'s filesystem was at the guest's last answer. The guest is asked every 30 seconds while the session is awake.
+- **Reading stats changes nothing.** It never resumes a paused session, thaws a frozen one or keeps one from idling out.
+  - A paused session answers `sandbox_not_ready`; use `/usage` for it.
+  - The history starts again after a pause and resume.
+- **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
+
 ## Desktops and computer use
 
 `preset: "desktop"` (Pro and Scale) boots a Linux desktop (Xfce) on a virtual screen, with Chromium, a terminal and a text editor. Computer-use agents drive it with screenshots, clicks and keys; people watch it, or take it over, in a browser. Desktops are off until the operator publishes the desktop image.
@@ -326,7 +351,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 On a paid plan, a `web` session's rules can open other TCP ports and public IPv4 ranges (ADR-20261211105334). Use them for your own database, SSH host or partner network:
 
 ```sh
-gregale sandbox session network $SANDBOX_ID \
+gregale sandbox session network update $SANDBOX_ID \
   --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
 ```
 
@@ -345,3 +370,13 @@ gregale sandbox session network $SANDBOX_ID \
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.
 - **Free plan.** Domain rules on ports 80 and 443 only; other rules answer 403 `agent_limit` naming `SandboxEgressAddressRules`.
 - **IPv6.** Sessions reach IPv4 only for now, so IPv6 ranges are refused.
+
+The account's egress policy holds the same rule forms. Web sessions started afterwards take it, and their own rules must stay inside its allow list:
+
+```sh
+gregale sandbox egress policy set --allow github.com --allow db.example.com:5432
+gregale sandbox egress policy get
+gregale sandbox egress policy clear    # each session's own rules decide again
+```
+
+`set` replaces the whole policy; running sessions keep the one they started with.

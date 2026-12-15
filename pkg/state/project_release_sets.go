@@ -69,6 +69,21 @@ func validReleaseTTL(seconds int) bool {
 	return seconds > 0 && seconds <= api.RevisionPinMaxTTLSeconds
 }
 
+// UnpinnedCloneReleaseTTLSeconds is the retention a full clone's first release
+// set records when a stage workload has not opted into revision pins
+// (ADR-590 amendment 2026-12-14). A clone's first release replaces nothing, so
+// it needs no rollback window; the column's minimum stands for "unpinned".
+const UnpinnedCloneReleaseTTLSeconds = 1
+
+// releaseMemberPinRequired is the revision-pin retention a release member's
+// app must have opted into. An unpinned clone release requires none.
+func releaseMemberPinRequired(ttlSeconds int, pinsOptional bool) int {
+	if pinsOptional {
+		return 0
+	}
+	return ttlSeconds
+}
+
 func releaseMemberDeployment(ctx context.Context, tx pgx.Tx, appID, deploymentID, scope string) error {
 	app, err := operationUUID(appID)
 	if err != nil {
@@ -673,6 +688,13 @@ func (s *PgStore) ResolveServiceRelease(ctx context.Context, callerAppID, caller
 }
 
 func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, expectedActiveID *string) (ProjectReleaseSet, error) {
+	return s.publishProjectReleaseSetPinsTx(ctx, tx, accountID, projectID, environment, ttlSeconds, members, expectedActiveID, false)
+}
+
+// publishProjectReleaseSetPinsTx publishes a release set. pinsOptional admits
+// members whose apps keep no revision pins; only a full clone's first release
+// passes it (ADR-590 amendment 2026-12-14).
+func (s *PgStore) publishProjectReleaseSetPinsTx(ctx context.Context, tx pgx.Tx, accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, expectedActiveID *string, pinsOptional bool) (ProjectReleaseSet, error) {
 	if !validReleaseTTL(ttlSeconds) || len(members) == 0 || len(members) > api.ProjectReleaseSetMaxMembers || !api.ValidProjectEnvironmentSlug(environment) {
 		return ProjectReleaseSet{}, ErrInvalidArgument
 	}
@@ -759,7 +781,7 @@ func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, acc
 		if err := json.Unmarshal(appRow.manifest, &manifest); err != nil {
 			return ProjectReleaseSet{}, err
 		}
-		if manifest.RevisionPinTTLSeconds < ttlSeconds {
+		if manifest.RevisionPinTTLSeconds < releaseMemberPinRequired(ttlSeconds, pinsOptional) {
 			return ProjectReleaseSet{}, ErrConflict
 		}
 		if err := releaseMemberDeployment(ctx, tx, appRow.id, depID, environment); err != nil {

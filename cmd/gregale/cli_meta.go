@@ -5950,6 +5950,13 @@ var cliCommands = []cliCommand{
 				{Name: "limit", Short: "sessions per page (default 50)", Value: "N"},
 			}, Examples: []string{"gregale sandbox session list --paused"}},
 			{Name: subGet, Short: "Show one session", Positionals: []string{"<id>"}},
+			{Name: "usage", Short: "Show a session's measured running, paused and memory use, and what it would cost", Positionals: []string{"<id>"},
+				Notes:    []string{"The cost is an estimate at the GB-hour overage rate: sandbox sessions are not billed yet. Paused and frozen time cost nothing. The figures lag the session by up to a minute and add up across pauses and resumes."},
+				Examples: []string{"gregale sandbox session usage $SANDBOX_ID --json"}},
+			{Name: "stats", Short: "Show a running session's live CPU, memory, network and disk", Positionals: []string{"<id>"},
+				Flags:    []cliFlag{{Name: "watch", Short: "refresh every sampling interval until interrupted", Bool: true}},
+				Notes:    []string{"The node samples a running session every 5 seconds and keeps the last hour; --json prints that history. Reading stats never resumes a paused session or keeps one from idling out."},
+				Examples: []string{"gregale sandbox session stats $SANDBOX_ID --watch"}},
 			{Name: "pause", Short: "Pause a persistent session, keeping its memory and /workspace", Positionals: []string{"<id>"}, Flags: []cliFlag{
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
@@ -6029,6 +6036,21 @@ var cliCommands = []cliCommand{
 				{Name: "size-gb", Short: "the new size in GB", Value: "N", Req: true},
 			}},
 			{Name: subRm, Short: "Delete a volume no live session attaches", Positionals: []string{"<name>"}},
+		},
+	},
+	{
+		// ADR-20261117091026 §1, rule forms ADR-20261211105334.
+		Name:    "sandbox-egress-policy",
+		DocSlug: "sandbox-egress-policy",
+		Short:   "Read or change the account's default egress policy for web sessions",
+		Subcommands: []cliSub{
+			{Name: subGet, Short: "Show the account's egress policy"},
+			{Name: "set", Short: "Replace the account's egress policy", Flags: []cliFlag{
+				{Name: "allow", Short: "allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable)", Value: "RULE"},
+				{Name: "deny", Short: "deny a domain or a public range on every port (repeatable)", Value: "RULE"},
+			}, Notes: []string{"The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session's own rules must stay inside it. Ports and address ranges need a paid plan."},
+				Examples: []string{"gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22", "gregale sandbox egress policy set --deny 198.51.100.7"}},
+			{Name: "clear", Short: "Remove the account's egress policy, so each session's own rules decide"},
 		},
 	},
 	{

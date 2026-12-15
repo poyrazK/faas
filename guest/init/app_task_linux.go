@@ -292,6 +292,13 @@ func prepareAppTaskCommand(req apptaskproto.Request, manifest api.AppManifest, s
 		failure := appTaskInfraFailure("command_start_failed", "working directory could not be prepared", 126)
 		return nil, nil, &failure
 	}
+	// Configs read from a variable are part of the app's filesystem, as
+	// baked ones are, so a release command or job reads them too
+	// (ADR-20261213183620).
+	if err := writeEnvironmentConfigFiles(manifest.ConfigFiles, env, secrets, slog.Default()); err != nil {
+		failure := appTaskInfraFailure("command_start_failed", "config files could not be written", 126)
+		return nil, nil, &failure
+	}
 	cmd.Env = env
 	return cmd, execProcessCredential(credential), nil
 }

@@ -171,6 +171,11 @@ service Vmmd {
   // SaveSandboxBrowserProfile saves a browser session's profile now
   // (ADR-20261128180713 §2).
   rpc SaveSandboxBrowserProfile(SaveSandboxBrowserProfileRequest) returns (SaveSandboxBrowserProfileResponse);
+  // SandboxStats returns a running session VM's sampled CPU, memory and
+  // network use, and its last disk reading (ADR-20261214155209 §2). It
+  // never thaws the VM or counts as its activity. NotFound when the node
+  // runs no such session.
+  rpc SandboxStats(SandboxStatsRequest) returns (SandboxStatsResponse);
 
   // WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
   // The caller supplies the deadline on the gRPC context.
@@ -4407,6 +4412,38 @@ message SaveSandboxBrowserProfileResponse {
   string sha256 = 2;
 }
 
+// SandboxStatsRequest names a session VM (ADR-20261214155209 §2).
+message SandboxStatsRequest {
+  string instance = 1;
+  string sandbox_id = 2;
+}
+
+// SandboxStatsSample is one sampling interval of a session VM.
+// cpu_percent is the interval's CPU time as a share of the VM's vCPUs
+// (100 = every vCPU busy); memory_bytes is private memory (anon + shmem)
+// at its end; rx_bytes and tx_bytes are the bytes the VM received and sent
+// during it.
+message SandboxStatsSample {
+  google.protobuf.Timestamp at = 1;
+  double cpu_percent = 2;
+  int64 memory_bytes = 3;
+  int64 rx_bytes = 4;
+  int64 tx_bytes = 5;
+}
+
+// SandboxStatsResponse is a session VM's samples, oldest first, and its last
+// disk reading. disk_at is unset when the guest has not answered one.
+message SandboxStatsResponse {
+  bool frozen = 1;
+  int32 vcpus = 2;
+  int64 memory_limit_mb = 3;
+  int32 interval_seconds = 4;
+  repeated SandboxStatsSample samples = 5;
+  int64 disk_used_bytes = 6;
+  int64 disk_total_bytes = 7;
+  google.protobuf.Timestamp disk_at = 8;
+}
+
 message PersistSandboxWorkspaceRequest {
   string instance = 1;
   string sandbox_id = 2;
@@ -5282,6 +5319,10 @@ message ResolveServiceCallerResponse {
   // Opaque lifetime of this manager's current network owner, including
   // occupied builder/job slots that have no service-caller app identity.
   string network_generation = 8;
+  // The caller's VM has IPv6 egress (ADR-20261213134629 §5). The bridge
+  // resolver drops AAAA answers for a caller without it; an older vmmd
+  // never sets it, so its guests keep IPv4-only answers.
+  bool ipv6 = 9;
 }
 
 message DataRepairRehearsalIdentityRequest {}

@@ -167,7 +167,11 @@ type server struct {
 	// sandboxGroupSealer has secretd seal secret group values for sandbox
 	// sessions (ADR-20261208174206 §4); nil refuses group credentials. Set
 	// once at startup, after the sandbox handler is built.
-	sandboxGroupSealer       atomic.Pointer[sandboxes.GroupCredentialSealer]
+	sandboxGroupSealer atomic.Pointer[sandboxes.GroupCredentialSealer]
+	// sandboxStorageBilling closes months of paused sandbox storage when
+	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
+	// amendment 2); nil while off.
+	sandboxStorageBilling    *sandboxes.StorageBilling
 	apiSandboxProbeClient    *http.Client
 	apiSandboxReceiverClient *http.Client
 	privateTools             *toolregistry.PrivateExecutor
@@ -294,9 +298,12 @@ type server struct {
 	// workloadVerifier is the cluster workload trust (ADR-1141); nil when unset.
 	workloadVerifier *workloadidentity.Verifier
 	// totp limits TOTP guesses per account (totp_guard.go).
-	totp                        *totpGuard
-	objectStorage               *objectstorage.Registry
-	managedPostgres             *managedpostgres.Service
+	totp            *totpGuard
+	objectStorage   *objectstorage.Registry
+	managedPostgres *managedpostgres.Service
+	// managedPostgresAwakeClaimer claims awake notices mailed through the
+	// platform mailer (account_digest_mail.go); nil without managed Postgres.
+	managedPostgresAwakeClaimer managedpostgres.AwakeNoticeMailClaimer
 	postgresExports             *postgresexport.Service
 	postgresBackupSchedules     *postgresexport.BackupSchedules
 	postgresBackupVerifications *postgresexport.BackupVerifications
@@ -4076,6 +4083,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).Create))))))
 	mux.HandleFunc("GET /v1/sandboxes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).List)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Get)))))
+	// ADR-20261214155209 §1: measured usage and its unbilled estimate.
+	mux.HandleFunc("GET /v1/sandboxes/{id}/usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).Usage)))))
 	mux.HandleFunc("PATCH /v1/sandboxes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Update)))))
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Close)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/checkout", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.idempotent(s.sandboxRoute((*sandboxes.Handler).Checkout)))))))

@@ -15,6 +15,7 @@ faas_schedd_agent_run_nodes:
   - bhs-2.faas
 faas_schedd_sandboxes: true
 faas_schedd_sandbox_measured_charge: true
-# Stays off until a release with #8722 is every node's rollback floor
-# (ADR-20261122132055 amendment "adoption across a vmmd restart", turn-on).
-faas_schedd_sandbox_ephemeral_detach: false
+# On since rc.405 (#8722) became every node's rollback floor
+# (ADR-20261122132055 amendment "adoption across a vmmd restart", turn-on
+# step 1). Must stay on while any node sets vmmd_adopt_sandbox_sessions.
+faas_schedd_sandbox_ephemeral_detach: true
