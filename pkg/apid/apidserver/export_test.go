@@ -3053,8 +3053,13 @@ func (r *server) WithJobPrefixMetrics(reg prometheus.Registerer) {
 // Prefix task request results (ADR-20261215090000).
 var (
 	JobPrefixFailureResult = jobPrefixFailureResult
-	JobPrefixIssueResult   = jobPrefixIssueResult
 )
+
+// JobPrefixIssueResultFor writes the credential problem for err, as the
+// runtime handlers do, and names its result.
+func JobPrefixIssueResultFor(r *http.Request, err error) string {
+	return jobPrefixIssueResult(r, err, jobPrefixCredentialProblem(httptest.NewRecorder(), err))
+}
 
 // Workload credential metrics (ADR-20261210085843).
 var WorkloadCredentialResult = workloadCredentialResult

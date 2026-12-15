@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/onebox-faas/faas/pkg/apid/object"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -92,15 +91,18 @@ func (m *jobPrefixMetrics) task(route, result string) {
 	m.tasks.WithLabelValues(route, result).Inc()
 }
 
-// jobPrefixIssueResult names the result of a failed credential issue.
-func jobPrefixIssueResult(r *http.Request, err error) string {
-	if errors.Is(err, object.ErrWorkloadCredentialLimit) {
+// jobPrefixIssueResult names the result of a failed credential issue from
+// the status its problem answered with: a 4xx is the customer's bucket,
+// budget or limit; a 5xx is apid's or storage's unless the client gave up.
+func jobPrefixIssueResult(r *http.Request, err error, status int) string {
+	switch {
+	case status == http.StatusTooManyRequests, status == http.StatusPaymentRequired:
 		return "limit"
-	}
-	if errors.Is(err, state.ErrConflict) {
+	case status >= 400 && status < 500:
 		return "bucket_unavailable"
+	default:
+		return jobPrefixFailureResult(r, err, "bucket_unavailable")
 	}
-	return jobPrefixFailureResult(r, err, "bucket_unavailable")
 }
 
 // jobPrefixFailureResult names the result of a failed lookup: canceled when

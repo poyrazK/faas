@@ -97,14 +97,17 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 		s.jobPrefixMetrics.listing("empty", time.Since(claimed))
 	case err == nil:
 		s.jobPrefixMetrics.listing("listed", time.Since(claimed))
-	case errors.Is(err, jobprefix.ErrCancelled):
-		s.jobPrefixMetrics.listing("cancelled", 0)
-	case errors.Is(err, state.ErrConflict):
-		// the lease moved on: the apid that holds it records the result
-		s.jobPrefixMetrics.listing("lease_lost", 0)
 	case ctx.Err() != nil:
 		// apid is stopping: the lease lapses and another apid lists it. Not
 		// a listing failure, so not counted.
+	case errors.Is(err, jobprefix.ErrCancelled):
+		// The lister stops when its lease check fails: the customer cancelled,
+		// or the lease could not be renewed (a store error, or a stall long
+		// enough for it to lapse) and a later claim retries the listing.
+		s.jobPrefixMetrics.listing(s.jobPrefixStopResult(ctx, st, l, "retrying"), 0)
+	case errors.Is(err, state.ErrConflict):
+		// the lease moved on: the apid that holds it records the result
+		s.jobPrefixMetrics.listing(s.jobPrefixStopResult(ctx, st, l, "lease_lost"), 0)
 	case errors.As(err, &terminal):
 		result := "refused"
 		if terminal.platform {
@@ -124,6 +127,15 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 		s.log.Warn("prefix listing did not finish", "run", l.RunID, "job", l.JobID, "attempt", l.Attempts, "err", err)
 	}
 	return true
+}
+
+// jobPrefixStopResult is "cancelled" when the customer cancelled the
+// listing, and otherwise otherwise.
+func (s *server) jobPrefixStopResult(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, otherwise string) string {
+	if cur, err := st.JobPrefixListing(ctx, l.AccountID, l.RunID); err == nil && cur.Status == state.JobPrefixListingCancelled {
+		return "cancelled"
+	}
+	return otherwise
 }
 
 // countJobPrefixFailure counts a listing this apid failed as result, or as
@@ -240,7 +252,9 @@ func (s *server) jobPrefixListingTargets(ctx context.Context, l state.JobPrefixL
 		return j, state.Account{}, bucket, nil, fmt.Errorf("load job: %w", err)
 	}
 	acct, err := s.store.AccountByID(ctx, l.AccountID)
-	if err != nil {
+	if errors.Is(err, state.ErrNotFound) {
+		return j, acct, bucket, nil, jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the account was closed")
+	} else if err != nil {
 		return j, acct, bucket, nil, fmt.Errorf("load account: %w", err)
 	}
 	if s.capGate != nil && !s.capGate.Enabled(api.JobPrefixCapability, jobPrefixSubject(acct)) {

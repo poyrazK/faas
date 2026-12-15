@@ -10,6 +10,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/apid/object"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -38,19 +39,23 @@ func TestJobPrefixTaskRequestResults(t *testing.T) {
 			t.Errorf("JobPrefixFailureResult(canceled %v, %v, %q) = %q, want %q", tc.r.Context().Err() != nil, tc.err, tc.notFound, got, tc.want)
 		}
 	}
+	// A credential issue's result follows the status its problem answered
+	// with: the customer's budget or limit, the customer's bucket, or apid.
 	for _, tc := range []struct {
 		r    *http.Request
 		err  error
 		want string
 	}{
 		{live, object.ErrWorkloadCredentialLimit, "limit"},
+		{live, state.ErrObjectBudget, "limit"},
 		{live, state.ErrConflict, "bucket_unavailable"},
 		{live, state.ErrNotFound, "bucket_unavailable"},
+		{live, fmt.Errorf("provider: %w", objectstorage.ErrNotFound), "bucket_unavailable"},
 		{gone, storeDown, "canceled"},
 		{live, storeDown, "unavailable"},
 	} {
-		if got := apidserver.JobPrefixIssueResult(tc.r, tc.err); got != tc.want {
-			t.Errorf("JobPrefixIssueResult(%v) = %q, want %q", tc.err, got, tc.want)
+		if got := apidserver.JobPrefixIssueResultFor(tc.r, tc.err); got != tc.want {
+			t.Errorf("JobPrefixIssueResultFor(%v) = %q, want %q", tc.err, got, tc.want)
 		}
 	}
 }

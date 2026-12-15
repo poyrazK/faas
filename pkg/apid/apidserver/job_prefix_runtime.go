@@ -147,8 +147,7 @@ func (s *server) getJobPrefixTaskCredential(w http.ResponseWriter, r *http.Reque
 	c, err := s.issueJobPrefixCredential(r, scope)
 	if err != nil {
 		s.log.Error("issue job task credential failed", "run", scope.runtime.RunID, "task", scope.runtime.TaskIndex, "err", err)
-		jobPrefixCredentialProblem(w, err)
-		s.jobPrefixMetrics.task("credentials", jobPrefixIssueResult(r, err))
+		s.jobPrefixMetrics.task("credentials", jobPrefixIssueResult(r, err, jobPrefixCredentialProblem(w, err)))
 		return
 	}
 	s.jobPrefixMetrics.task("credentials", "served")
@@ -178,8 +177,7 @@ func (s *server) getJobPrefixTaskObjects(w http.ResponseWriter, r *http.Request)
 	if scope.listing.Spec.Presign && len(objects) > 0 {
 		if cred, err = s.issueJobPrefixCredential(r, scope); err != nil {
 			s.log.Error("issue job task credential failed", "run", scope.runtime.RunID, "task", scope.runtime.TaskIndex, "err", err)
-			jobPrefixCredentialProblem(w, err)
-			s.jobPrefixMetrics.task("objects", jobPrefixIssueResult(r, err))
+			s.jobPrefixMetrics.task("objects", jobPrefixIssueResult(r, err, jobPrefixCredentialProblem(w, err)))
 			return
 		}
 	}
@@ -202,12 +200,15 @@ func (s *server) getJobPrefixTaskObjects(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// jobPrefixCredentialProblem writes why a task's credential was not issued.
-func jobPrefixCredentialProblem(w http.ResponseWriter, err error) {
+// jobPrefixCredentialProblem writes why a task's credential was not issued
+// and returns the response's status.
+func jobPrefixCredentialProblem(w http.ResponseWriter, err error) int {
+	rec := &statusRecorder{ResponseWriter: w}
 	if errors.Is(err, object.ErrWorkloadCredentialLimit) {
-		api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "workload_credential_limit", "Too many task credentials",
+		api.WriteProblem(rec, api.NewProblem(http.StatusTooManyRequests, "workload_credential_limit", "Too many task credentials",
 			fmt.Sprintf("this task attempt already holds %d unexpired credentials for the bucket; reuse one until it nears expiry", api.JobPrefixMaxLiveTaskCredentials)))
-		return
+	} else {
+		object.BucketProblem(rec, err)
 	}
-	object.BucketProblem(w, err)
+	return rec.status
 }
