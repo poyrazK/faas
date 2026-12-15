@@ -3050,6 +3050,12 @@ func (r *server) WithJobPrefixMetrics(reg prometheus.Registerer) {
 	r.jobPrefixMetrics = newJobPrefixMetrics(reg, "apid")
 }
 
+// Prefix task request results (ADR-20261215090000).
+var (
+	JobPrefixFailureResult = jobPrefixFailureResult
+	JobPrefixIssueResult   = jobPrefixIssueResult
+)
+
 // Workload credential metrics (ADR-20261210085843).
 var WorkloadCredentialResult = workloadCredentialResult
 

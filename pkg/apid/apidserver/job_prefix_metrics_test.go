@@ -1,0 +1,56 @@
+package apidserver_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/apid/object"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// ADR-20261215090000: only apid's own failures are "unavailable", the result
+// FaasJobPrefixRunsFailing counts. A task that gave up is "canceled", and a
+// row that is gone (a closed account, a deleted bucket) is a refusal.
+func TestJobPrefixTaskRequestResults(t *testing.T) {
+	live := httptest.NewRequest(http.MethodGet, "/v1/runtime/job-runs/r/tasks/0/object-credentials", nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	gone := live.WithContext(ctx)
+	storeDown := errors.New("pq: connection refused")
+	for _, tc := range []struct {
+		r        *http.Request
+		err      error
+		notFound string
+		want     string
+	}{
+		{live, storeDown, "refused", "unavailable"},
+		{gone, storeDown, "refused", "canceled"},
+		{live, fmt.Errorf("query: %w", context.Canceled), "refused", "canceled"},
+		{live, fmt.Errorf("account: %w", state.ErrNotFound), "refused", "refused"},
+		{live, state.ErrNotFound, "bucket_unavailable", "bucket_unavailable"},
+	} {
+		if got := apidserver.JobPrefixFailureResult(tc.r, tc.err, tc.notFound); got != tc.want {
+			t.Errorf("JobPrefixFailureResult(canceled %v, %v, %q) = %q, want %q", tc.r.Context().Err() != nil, tc.err, tc.notFound, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		r    *http.Request
+		err  error
+		want string
+	}{
+		{live, object.ErrWorkloadCredentialLimit, "limit"},
+		{live, state.ErrConflict, "bucket_unavailable"},
+		{live, state.ErrNotFound, "bucket_unavailable"},
+		{gone, storeDown, "canceled"},
+		{live, storeDown, "unavailable"},
+	} {
+		if got := apidserver.JobPrefixIssueResult(tc.r, tc.err); got != tc.want {
+			t.Errorf("JobPrefixIssueResult(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

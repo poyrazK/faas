@@ -94,13 +94,24 @@ func (m *jobPrefixMetrics) task(route, result string) {
 
 // jobPrefixIssueResult names the result of a failed credential issue.
 func jobPrefixIssueResult(r *http.Request, err error) string {
-	switch {
-	case errors.Is(err, object.ErrWorkloadCredentialLimit):
+	if errors.Is(err, object.ErrWorkloadCredentialLimit) {
 		return "limit"
+	}
+	if errors.Is(err, state.ErrConflict) {
+		return "bucket_unavailable"
+	}
+	return jobPrefixFailureResult(r, err, "bucket_unavailable")
+}
+
+// jobPrefixFailureResult names the result of a failed lookup: canceled when
+// the task's client gave up, notFound when the row is gone, and unavailable
+// (apid's fault, counted by FaasJobPrefixRunsFailing) otherwise.
+func jobPrefixFailureResult(r *http.Request, err error, notFound string) string {
+	switch {
 	case r.Context().Err() != nil || errors.Is(err, context.Canceled):
 		return "canceled"
-	case errors.Is(err, state.ErrNotFound), errors.Is(err, state.ErrConflict):
-		return "bucket_unavailable"
+	case errors.Is(err, state.ErrNotFound):
+		return notFound
 	default:
 		return "unavailable"
 	}

@@ -74,24 +74,31 @@ func (s *server) jobPrefixTask(w http.ResponseWriter, r *http.Request) (jobPrefi
 	scope.runtime, err = st.JobTaskRuntime(ctx, r.PathValue("run"), index)
 	if err != nil || !scope.runtime.Live(time.Now()) || !taskCapabilityMatches(scope.runtime, presented) {
 		jobPrefixRuntimeRefused(w)
-		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrInvalidArgument) {
-			s.log.Error("job task runtime lookup failed", "run", r.PathValue("run"), "err", err)
-			return scope, "unavailable"
+		if err == nil || errors.Is(err, state.ErrInvalidArgument) {
+			return scope, "refused"
 		}
-		return scope, "refused"
+		result := jobPrefixFailureResult(r, err, "refused")
+		if result == "unavailable" {
+			s.log.Error("job task runtime lookup failed", "run", r.PathValue("run"), "err", err)
+		}
+		return scope, result
 	}
 	scope.listing, err = st.JobPrefixListingForDispatch(ctx, scope.runtime.RunID)
 	if err != nil || scope.listing.Status != state.JobPrefixListingListed {
 		jobPrefixRuntimeRefused(w)
-		if err != nil && !errors.Is(err, state.ErrNotFound) {
-			return scope, "unavailable"
+		if err == nil {
+			return scope, "refused"
 		}
-		return scope, "refused"
+		return scope, jobPrefixFailureResult(r, err, "refused")
 	}
 	scope.account, err = s.store.AccountByID(ctx, scope.runtime.AccountID)
-	if err != nil {
+	if errors.Is(err, state.ErrNotFound) {
+		// The account was closed while its run's tasks still ran.
+		jobPrefixRuntimeRefused(w)
+		return scope, "refused"
+	} else if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not load the task's account"))
-		return scope, "unavailable"
+		return scope, jobPrefixFailureResult(r, err, "refused")
 	}
 	if s.capGate != nil && !s.capGate.Enabled(api.JobPrefixCapability, jobPrefixSubject(scope.account)) {
 		api.WriteProblem(w, jobPrefixProblem(http.StatusForbidden, api.CodeJobPrefixUnavailable, "Prefix runs unavailable",
@@ -106,10 +113,10 @@ func (s *server) jobPrefixTask(w http.ResponseWriter, r *http.Request) (jobPrefi
 	scope.bucket, err = buckets.GetObjectBucket(ctx, scope.account.ID, scope.listing.Spec.AppID, scope.listing.Spec.BucketID)
 	if err != nil || scope.bucket.State != "ready" {
 		object.BucketProblem(w, firstErr(err, state.ErrConflict))
-		if err != nil && !errors.Is(err, state.ErrNotFound) {
-			return scope, "unavailable"
+		if err == nil {
+			return scope, "bucket_unavailable"
 		}
-		return scope, "bucket_unavailable"
+		return scope, jobPrefixFailureResult(r, err, "bucket_unavailable")
 	}
 	return scope, ""
 }
@@ -161,7 +168,7 @@ func (s *server) getJobPrefixTaskObjects(w http.ResponseWriter, r *http.Request)
 	objects, err := st.JobRunObjectsForTask(r.Context(), scope.runtime.RunID, scope.runtime.TaskIndex)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read the task's objects"))
-		s.jobPrefixMetrics.task("objects", "unavailable")
+		s.jobPrefixMetrics.task("objects", jobPrefixFailureResult(r, err, "unavailable"))
 		return
 	}
 	resp := api.JobPrefixTaskObjectsResponse{RunID: scope.runtime.RunID, TaskIndex: scope.runtime.TaskIndex,
@@ -184,7 +191,7 @@ func (s *server) getJobPrefixTaskObjects(w http.ResponseWriter, r *http.Request)
 			if err != nil {
 				s.log.Error("presign job task object failed", "run", scope.runtime.RunID, "err", err)
 				api.WriteProblem(w, api.ErrCapacity("could not presign the task's objects"))
-				s.jobPrefixMetrics.task("objects", "unavailable")
+				s.jobPrefixMetrics.task("objects", jobPrefixFailureResult(r, err, "unavailable"))
 				return
 			}
 			item.URL, item.URLExpiresAt = url, &expires
