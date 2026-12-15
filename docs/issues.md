@@ -15,11 +15,10 @@ in the [Issues reference](issues-reference.md).
 
 Issues has three sources:
 
-- **Exceptions your code reports** through the Go SDK or the REST API. Start
-  here: these carry stack traces and group precisely.
-- **Exceptions exported over OpenTelemetry**, from any language with an
-  OpenTelemetry SDK. Node and Python apps use this or the REST API until their
-  reporters are on npm and PyPI.
+- **Exceptions your code reports** through the Node, Python or Go SDK, or
+  the REST API. Start here: these carry stack traces and group precisely.
+- **Exceptions exported over OpenTelemetry**, if your app already uses an
+  OpenTelemetry SDK.
 - **HTTP 5xx responses from your app**, recorded automatically by Gregale with no
   code changes. See [Automatic HTTP errors](#automatic-http-errors).
 
@@ -59,12 +58,7 @@ if err := generateExport(); err != nil {
 For Go worker panics, `defer issues.RecoverAndRepanic(preview.IssueContext{SourceKind: "worker", InvocationID: invocationID})`
 records the panic and re-panics with the original value.
 
-The Node and Python reporters below are not on npm and PyPI yet. Until they
-are, report from Node and Python through
-[OpenTelemetry](#send-exceptions-with-opentelemetry) or the
-[REST API](#rest-api).
-
-Node:
+Node (`npm install @gregale/sdk-node`, 0.1.2 or later):
 
 ```ts
 import { createIssueReporter } from '@gregale/sdk-node/preview';
@@ -83,7 +77,7 @@ try {
 await issues.close();
 ```
 
-Python:
+Python (`pip install gregale-sdk`, 0.1.2 or later):
 
 ```python
 from gregale.preview import IssueReporter
@@ -129,7 +123,7 @@ event ID with a different payload returns 409. See the
 [reference](issues-reference.md#connect-exception-reporting) and the OpenAPI
 description for every field.
 
-## Send exceptions with OpenTelemetry
+## Report exceptions over OTLP
 
 Point an OTLP/HTTP exporter at
 `https://api.gregale.dev/v1/apps/{slug}/issue-events/otlp/traces` (or
