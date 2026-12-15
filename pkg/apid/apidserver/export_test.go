@@ -3114,3 +3114,6 @@ func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Con
 
 // ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
 var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
+
+// CloneCoordinatorErrorCode is the stable failure category a clone records.
+var CloneCoordinatorErrorCode = cloneCoordinatorErrorCode

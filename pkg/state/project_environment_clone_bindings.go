@@ -21,8 +21,31 @@ var (
 	// a clone's point in time (ADR-20261024224230).
 	ErrProjectEnvironmentCloneRestoreWindowUnavailable  = fmt.Errorf("a bound managed database has no point-in-time restore window: %w", ErrProjectEnvironmentCloneBindingCapture)
 	ErrProjectEnvironmentCloneBindingCaptureUnavailable = fmt.Errorf("clone binding catalogue capture is unavailable: %w", ErrConflict)
-	ErrProjectEnvironmentCloneResourcePublicationProof  = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
+	// A managed database login whose access a stage cannot copy, such as a
+	// Data API or Auth login. ProjectEnvironmentCloneBindingAccessError names it.
+	ErrProjectEnvironmentCloneBindingAccessUnsupported = fmt.Errorf("a bound managed database login has an access a clone cannot copy: %w", ErrProjectEnvironmentCloneBindingCapture)
+	ErrProjectEnvironmentCloneResourcePublicationProof = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
 )
+
+// ProjectEnvironmentCloneBindingAccessError names the login a clone refused
+// because a stage cannot copy its access.
+type ProjectEnvironmentCloneBindingAccessError struct {
+	EnvironmentKey, Access string
+}
+
+func (e *ProjectEnvironmentCloneBindingAccessError) Error() string {
+	return fmt.Sprintf("binding %s has %s access: %v", e.EnvironmentKey, e.Access, ErrProjectEnvironmentCloneBindingAccessUnsupported)
+}
+
+func (e *ProjectEnvironmentCloneBindingAccessError) Unwrap() error {
+	return ErrProjectEnvironmentCloneBindingAccessUnsupported
+}
+
+// cloneablePostgresAccess lists the login access a stage can copy onto its
+// restored database (ADR-590 amendment 2026-12-15).
+func cloneablePostgresAccess(access string) bool {
+	return access == "read_write" || access == "read_only" || access == "migration"
+}
 
 // ProjectEnvironmentCloneBindings contains frozen resource definitions for a
 // worker. It contains no passwords, access keys or encrypted credential material.
@@ -138,6 +161,9 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 		if binding.RestoreWindowSeconds <= 0 {
 			return definitions, ErrProjectEnvironmentCloneRestoreWindowUnavailable
 		}
+		if !cloneablePostgresAccess(binding.Access) {
+			return definitions, &ProjectEnvironmentCloneBindingAccessError{EnvironmentKey: binding.EnvironmentKey, Access: binding.Access}
+		}
 		if !validClonePostgresBinding(binding) || (i > 0 && definitions.Postgres[i-1].ID == binding.ID) || keys[binding.EnvironmentKey] {
 			return definitions, ErrProjectEnvironmentCloneBindingCapture
 		}
@@ -234,7 +260,7 @@ var (
 
 func validClonePostgresBinding(b ProjectEnvironmentClonePostgresBinding) bool {
 	return b.ID != "" && b.DatabaseID != "" && cloneBindingNameRE.MatchString(b.DatabaseName) && cloneBindingEnvironmentKeyRE.MatchString(b.EnvironmentKey) &&
-		(b.Access == "read_write" || b.Access == "read_only" || b.Access == "migration") && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
+		cloneablePostgresAccess(b.Access) && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
 		cloneBindingFingerprintRE.MatchString(b.BackendFingerprint) && validCloneProviderIdentity(b.ProviderResourceID) && (b.DataResourceID == "" || validCloneProviderIdentity(b.DataResourceID)) && cloneBindingNameRE.MatchString(b.Region) && b.PostgresMajor >= 12 && b.PostgresMajor <= 99 &&
 		(b.ServiceClass == "development" || b.ServiceClass == "burstable" || b.ServiceClass == "production") && (b.Availability == "single_zone" || b.Availability == "high_availability") &&
 		b.StorageLimitBytes >= 0 && b.RestoreWindowSeconds > 0
