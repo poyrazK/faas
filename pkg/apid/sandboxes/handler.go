@@ -159,6 +159,9 @@ type Handler struct {
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
 	Persistent bool
+	// StorageBilling reports whether paused storage is billed now; nil is
+	// not billed (ADR-20261122132055 §8 amendment 2).
+	StorageBilling interface{ Billable() bool }
 	// Checkpoints is FAAS_SANDBOX_CHECKPOINTS: the checkpoint routes and
 	// create {checkpoint} (ADR-20261209094558 §1), once agentd and vmmd
 	// serve them. They need Persistent too. Off, they are

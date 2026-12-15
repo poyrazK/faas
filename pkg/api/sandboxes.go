@@ -886,8 +886,9 @@ type SandboxStorageHour struct {
 }
 
 // SandboxStorageUsage is GET /v1/sandbox-storage: the metered hours of a
-// window and their total in GB-hours (GiB stored for an hour). Stored bytes
-// are metered, not billed, until their price is set.
+// window and their total in GB-hours (GiB stored for an hour). Storage above
+// free_gb is billed at millicents_per_gib_month once billable is true
+// (ADR-20261122132055 §8 amendment 2).
 type SandboxStorageUsage struct {
 	From     time.Time            `json:"from"`
 	To       time.Time            `json:"to"`
@@ -895,6 +896,8 @@ type SandboxStorageUsage struct {
 	GBHours  float64              `json:"gb_hours"`
 	FreeGB   int64                `json:"free_gb"`
 	Billable bool                 `json:"billable"`
+	// MillicentsPerGiBMonth is the price above free_gb while billable.
+	MillicentsPerGiBMonth int64 `json:"millicents_per_gib_month,omitempty"`
 }
 
 // SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
