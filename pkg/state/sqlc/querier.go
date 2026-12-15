@@ -982,6 +982,10 @@ type Querier interface {
 	// Marks a claimed day done, if the claim is still the caller's and the
 	// account is not waiting for deletion.
 	CompleteAnalyticsArchiveDay(ctx context.Context, db DBTX, arg CompleteAnalyticsArchiveDayParams) (int64, error)
+	// ADR-343. The caller holds the app, transition and running instance locks.
+	// A wake completes even when no webhook matches. Only a new outbox row
+	// needs an immediate relay after commit.
+	CompleteAppWakeAndQueueWebhook(ctx context.Context, db DBTX, arg CompleteAppWakeAndQueueWebhookParams) (CompleteAppWakeAndQueueWebhookRow, error)
 	CompleteAutomaticRouteCheck(ctx context.Context, db DBTX, arg CompleteAutomaticRouteCheckParams) (int64, error)
 	CompleteCloneCheckpointUnusedObjectReservation(ctx context.Context, db DBTX, arg CompleteCloneCheckpointUnusedObjectReservationParams) (int64, error)
 	CompleteCloneTerminalCompensation(ctx context.Context, db DBTX, arg CompleteCloneTerminalCompensationParams) (int64, error)
