@@ -116,6 +116,10 @@ type browserArguments struct {
 	// dialogs, and Dialog an action's answer to one (ADR-20261206152828).
 	Dialogs string                          `json:"dialogs"`
 	Dialog  *api.SandboxBrowserDialogAnswer `json:"dialog"`
+	// RequestRules and BlockResourceTypes are an opened session's request
+	// rules (ADR-20261214102716 §6).
+	RequestRules       []api.SandboxBrowserRequestRule `json:"request_rules"`
+	BlockResourceTypes []string                        `json:"block_resource_types"`
 	// FullPage makes the screenshot the whole page, and PDF is a pdf
 	// action's print options (ADR-20261208072512).
 	FullPage bool                   `json:"full_page"`
@@ -226,6 +230,11 @@ func browserTool(extract, form bool) rapTool {
 				"entry": map[string]any{"type": "integer", "minimum": 1, "description": "network_body's request, by its seq from network"},
 				"dialogs": map[string]any{"type": "string", "enum": api.SandboxBrowserDialogPolicies,
 					"description": "How open's session answers JavaScript dialogs: accept all, dismiss all, or leave them for actions; OK on alerts and Cancel on questions when omitted"},
+				"request_rules": map[string]any{"type": "array", "maxItems": api.SandboxBrowserRequestRulesMax,
+					"description": "open's request rules, matched in order: {id, url (glob: ** anything, * anything but /), resource_types, methods, action: block|modify|mock, set_headers, remove_headers, redirect_url (modify), status, headers, body (mock)}. A mock answers only hosts the session may reach",
+					"items":       map[string]any{"type": "object"}},
+				"block_resource_types": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": api.SandboxBrowserRequestResourceTypes},
+					"description": "open's session blocks these resource types, e.g. image, media, font, to read pages faster"},
 				"dialog": map[string]any{"type": "object",
 					"description": "A page action's answer to the tab's open JavaScript dialog, or to the first one the action opens",
 					"properties": map[string]any{
@@ -303,9 +312,9 @@ func browserArgs(raw json.RawMessage, extract, form bool) (browserArguments, age
 	}
 	if (args.EgressProxy != "" || args.LifetimeS != 0 || args.MaxActions != 0 || args.Locale != "" || args.Timezone != "" ||
 		args.Geolocation != nil || args.Device != "" || args.Viewport != nil || args.UserAgent != "" || args.CaptureBodies ||
-		args.Dialogs != "") && args.Action != "open" {
+		args.Dialogs != "" || len(args.RequestRules) > 0 || len(args.BlockResourceTypes) > 0) && args.Action != "open" {
 		return args, act, "egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, " +
-			"capture_bodies and dialogs are open's; a session keeps what it opened with"
+			"capture_bodies, dialogs, request_rules and block_resource_types are open's; a session keeps what it opened with"
 	}
 	if args.Action != "open" && args.SessionID == "" {
 		return args, act, args.Action + " needs the session_id open returned"
@@ -349,7 +358,8 @@ func (h *Handler) startBrowser(ctx context.Context, grant CallbackToken, inv rap
 		sb, existing, problem := h.BrowserOpen(ctx, caller.Account, agentstore.BrowserOpen{URL: args.URL, MaxChars: act.MaxChars,
 			Record: args.Record, EgressProxy: args.EgressProxy, LifetimeS: args.LifetimeS, MaxActions: args.MaxActions,
 			Locale: args.Locale, Timezone: args.Timezone, Geolocation: args.Geolocation, Device: args.Device, Viewport: args.Viewport,
-			UserAgent: args.UserAgent, CaptureBodies: args.CaptureBodies, Dialogs: args.Dialogs}, call)
+			UserAgent: args.UserAgent, CaptureBodies: args.CaptureBodies, Dialogs: args.Dialogs,
+			RequestRules: api.SandboxBrowserRequestRules{RequestRules: args.RequestRules, BlockResourceTypes: args.BlockResourceTypes}}, call)
 		if problem != nil {
 			if problem.Status < http.StatusInternalServerError {
 				return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolBrowser, problem.Title, problem.Detail))

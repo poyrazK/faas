@@ -7,6 +7,7 @@ package fcvm
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -169,6 +170,9 @@ type SandboxWakeRequest struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list as JSON
+	// (ADR-20261214102716 §3), checked by vmmdgrpc; nil for none.
+	RequestRules []byte
 	// Docker starts the session's Docker Engine (docker_start) after the
 	// boot or restore, before it is ready (ADR-20261207161113 §3).
 	Docker bool
@@ -435,7 +439,7 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) +
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
 		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
 	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
@@ -460,6 +464,18 @@ func sandboxDialogsEnv(policy string) string {
 		return ""
 	}
 	return "GREGALE_BROWSER_DIALOGS=" + policy + " "
+}
+
+// sandboxRequestRulesEnv is the environment that gives the browser its
+// request rules and their revision ({revision, rules}) from its first page
+// (ADR-20261214102716 §3), base64 so the
+// shell reads it as one word, or "" for none. A guest from before request
+// rules ignores it.
+func sandboxRequestRulesEnv(rules []byte) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	return "GREGALE_BROWSER_REQUEST_RULES_B64=" + base64.StdEncoding.EncodeToString(rules) + " "
 }
 
 // sandboxBrowserStartCommand is the browser's start command on plan, with

@@ -1574,6 +1574,10 @@ message SandboxRunStart {
   bool docker = 37;
   // ADR-20261209094558 §2.4: the session's named volumes, in drive order.
   repeated SandboxRunNamedVolume named_volumes = 38;
+  // ADR-20261214102716 §3: the browser's effective request rules from its
+  // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
+  // for none. vmmd validates it and passes it to the guest base64.
+  bytes browser_request_rules = 47;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -1679,6 +1683,10 @@ message SandboxRunAction {
   int32 to_ref = 31;
   string to_selector = 32;
   optional bool checked = 33;
+  // ADR-20261214102716 §3: a request_rules action's list and revision, or
+  // a read, as the JSON of api.SandboxBrowserRequestRulesAction; vmmd
+  // validates it with api.ValidateSandboxBrowserRequestRulesAction.
+  bytes request_rules = 34;
 }
 
 // SandboxRunStorageState is a storage state action's workspace file and, for

@@ -124,6 +124,11 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
+	// RequestRules are the browser session's stored request rules, their
+	// revision and the one its guest runs (ADR-20261214102716 §3).
+	RequestRules                api.SandboxBrowserRequestRules
+	RequestRulesRevision        int64
+	RequestRulesAppliedRevision int64
 	// Credentials are the session's brokered credentials as GET shows
 	// them, never a value (ADR-20261208174206 §1).
 	Credentials []api.SandboxCredentialView
@@ -164,6 +169,9 @@ type SandboxAdmission struct {
 	// Dialogs is a browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string
+	// RequestRules are a browser session's request rules from its first
+	// page (ADR-20261214102716 §3); apid checked them.
+	RequestRules api.SandboxBrowserRequestRules
 	// CredentialsSealed, CredentialsSet and Credentials are the session's
 	// brokered credentials (ADR-20261208174206 §6): sealed by apid to the
 	// fleet recipient bound to the set, and the display fields.
@@ -377,6 +385,13 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
 		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID)}
+	if !a.RequestRules.Empty() {
+		rules, err := json.Marshal(a.RequestRules)
+		if err != nil {
+			return "", fmt.Errorf("encode sandbox request rules: %w", err)
+		}
+		params.BrowserRequestRules = rules
+	}
 	if len(a.CredentialsSealed) > 0 {
 		views, err := json.Marshal(a.Credentials)
 		if err != nil {
@@ -722,9 +737,13 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker}
+		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		RequestRulesRevision: row.BrowserRequestRulesRevision, RequestRulesAppliedRevision: row.BrowserRequestRulesApplied}
 	if err := json.Unmarshal(row.Labels, &sb.Labels); err != nil {
 		return Sandbox{}, fmt.Errorf("decode sandbox labels: %w", err)
+	}
+	if err := json.Unmarshal(row.BrowserRequestRules, &sb.RequestRules); err != nil {
+		return Sandbox{}, fmt.Errorf("decode sandbox request rules: %w", err)
 	}
 	if len(row.Credentials) > 0 && string(row.Credentials) != "[]" {
 		if err := json.Unmarshal(row.Credentials, &sb.Credentials); err != nil {

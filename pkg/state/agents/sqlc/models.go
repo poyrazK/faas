@@ -1022,6 +1022,9 @@ type SandboxSession struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserDialogs              pgtype.Text
+	BrowserRequestRules         []byte
+	BrowserRequestRulesRevision int64
+	BrowserRequestRulesApplied  int64
 	CredentialsSealed           []byte
 	CredentialsSet              pgtype.UUID
 	Credentials                 []byte

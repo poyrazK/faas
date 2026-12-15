@@ -10,7 +10,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 )
 
-// A database may already have the browser drag and check actions. Upgrading
+// A database may already support drag, check and browser request rules. Upgrading
 // and rolling back workspace actions must preserve the installed browser set.
 func TestAgentSandboxActionUpgrade(t *testing.T) {
 	files := []string{
@@ -23,11 +23,14 @@ func TestAgentSandboxActionUpgrade(t *testing.T) {
 		name         string
 		schema       string
 		dragAndCheck bool
+		requestRules bool
 	}{
 		{"v13", `CREATE TABLE sandbox_actions(kind text NOT NULL
-			CONSTRAINT sandbox_actions_kind_v13_check CHECK (kind IN ('navigate')))`, false},
+			CONSTRAINT sandbox_actions_kind_v13_check CHECK (kind IN ('navigate')))`, false, false},
 		{"v14", `CREATE TABLE sandbox_actions(kind text NOT NULL
-			CONSTRAINT sandbox_actions_kind_v14_check CHECK (kind IN ('navigate','drag','check')))`, true},
+			CONSTRAINT sandbox_actions_kind_v14_check CHECK (kind IN ('navigate','drag','check')))`, true, false},
+		{"v15", `CREATE TABLE sandbox_actions(kind text NOT NULL
+			CONSTRAINT sandbox_actions_kind_v15_check CHECK (kind IN ('navigate','drag','check','request_rules')))`, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -58,6 +61,7 @@ func TestAgentSandboxActionUpgrade(t *testing.T) {
 				accepts("navigate", true)
 				accepts("drag", tc.dragAndCheck)
 				accepts("check", tc.dragAndCheck)
+				accepts("request_rules", tc.requestRules)
 				accepts("workspace_checkpoint", upgraded)
 				accepts("artifact_save", upgraded)
 				accepts("artifact_import", upgraded)
