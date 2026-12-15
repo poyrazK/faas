@@ -103,6 +103,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
+		func() *api.Problem {
+			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
+		},
 		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
 		func() *api.Problem { return h.validVolumes(acct.Plan, &a, in.Volumes) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },

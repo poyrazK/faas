@@ -19773,7 +19773,10 @@ type SandboxSession struct {
 	// ADR-20261210094342 whether the running VM can take brokered credentials in a live update, recorded by agentd at boot.
 	NetworkCredentialsUpdate bool
 	// ADR-20261210094342 the lease token that recorded network_live_update and network_credentials_update; they hold only under it.
-	NetworkLiveLease pgtype.Text
+	NetworkLiveLease            pgtype.Text
+	BrowserRequestRules         []byte
+	BrowserRequestRulesRevision int64
+	BrowserRequestRulesApplied  int64
 	// ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.
 	CreatedByRunTokenID pgtype.UUID
 }

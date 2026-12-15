@@ -167,6 +167,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
 		// ADR-20261211201414: drag and check (kind CHECK v14).
 		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
+		// ADR-20261214102716: browser request rules (kind CHECK v15).
+		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql",
 		// ADR-20261213183141: the run token creating a session.
 		"20261215184216100_agent_runaway_guardrails.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
