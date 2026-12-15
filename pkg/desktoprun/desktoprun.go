@@ -321,3 +321,28 @@ func cut(s string, n int) string {
 	}
 	return string(r[:n])
 }
+
+// ToolUses reads the tool calls of a stored turn's content, in order.
+func ToolUses(content json.RawMessage) ([]ToolUse, error) {
+	var blocks []struct {
+		Type        string          `json:"type"`
+		ID          string          `json:"id"`
+		Name        string          `json:"name"`
+		ToolsetName string          `json:"toolset_name"`
+		Input       json.RawMessage `json:"input"`
+	}
+	if err := json.Unmarshal(content, &blocks); err != nil {
+		return nil, errors.New("desktoprun: a turn's content is not a list of blocks")
+	}
+	var uses []ToolUse
+	for _, b := range blocks {
+		if b.Type == "tool_use" {
+			uses = append(uses, ToolUse{ID: b.ID, Name: b.Name, Toolset: b.ToolsetName, Input: b.Input})
+		}
+	}
+	return uses, nil
+}
+
+// NotExecuted is the result of a call after one that failed in the same
+// turn: the toolset requires this exact text for its members.
+const NotExecuted = "Not executed: an earlier computer action in this turn failed."

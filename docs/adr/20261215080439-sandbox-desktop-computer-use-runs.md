@@ -54,7 +54,9 @@ POST /v1/sandboxes/{id}/runs
 
 - `goal`: 1 to `SandboxDesktopRunGoalMaxChars` (8,000) characters.
 - `integration_id`: an AI gateway integration of the account whose provider
-  is Anthropic (§3). `model` defaults to the integration's default model.
+  is Anthropic (§3). `model` is required: the run's tools and prompt are
+  written for the models that take the computer toolset, and an
+  integration's default model may be one that does not.
 - `schema` (optional): a JSON Schema, checked as extraction's is
   (`SandboxBrowserExtractSchemaMaxBytes`, the same keyword subset). Without
   one the answer is text.
@@ -109,7 +111,6 @@ credential; apid never runs either.
               "input_schema": {"type": "object", "additionalProperties": false, "required": ["reason"],
                                "properties": {"reason": {"enum": ["sign_in", "verification_code", "captcha", "confirmation", "other"]}}}},
              {"name": "type_secret", "description": "…", "strict": true, "input_schema": "{name}"}],
-   "output_config": {"format": "<the schema, when given>"},
    "cache_control": {"type": "ephemeral"},
    "messages": "<goal, then every turn so far>"}
   ```
@@ -129,8 +130,10 @@ credential; apid never runs either.
   guess, never to type a password it was not given through `type_secret`,
   and to answer only when the goal is done or cannot be done.
 - **The answer.** A response with no `tool_use` block ends the run. Without
-  a schema its text is the answer. With one, the text is checked against the
-  schema (`sandboxextract.Check`); a failure is sent back once, as for
+  a schema its text is the answer. With one, the first user message asks
+  for the answer as JSON that matches it (structured outputs are not used:
+  `output_config.format` would constrain every turn, tool turns included),
+  and the text is checked against the schema (`sandboxextract.Check`); a failure is sent back once, as for
   extraction, and a second failure fails the run with
   `sandbox_desktop_run_invalid_output`. `stop_reason: "refusal"` fails the
   run with `sandbox_desktop_run_refused` and the refusal's category;
@@ -161,7 +164,7 @@ retried hand-off acts once.
 | Member | Action |
 |---|---|
 | `screenshot` | `desktop_screenshot`, scaled to fit 1280x800 (amendment 16), JPEG |
-| `zoom` | no guest action: the region of the step's last kept screenshot, cut from the screen-pixel original and scaled to fit 1280x800, as amendment 19's crop endpoint does |
+| `zoom` | a fresh `desktop_screenshot`; agentd cuts the region from the screen-pixel original and scales it to fit 1280x800, as amendment 19's crop endpoint does |
 | `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | `desktop_click` with `button`, `double`, `triple` |
 | `left_click_drag` | `desktop_drag` |
 | `mouse_move` | `desktop_move` |
@@ -173,11 +176,10 @@ retried hand-off acts once.
 | `request_help` | `desktop_request_help` (§5) |
 | `type_secret` | `desktop_type_secret` |
 
-- **Batches.** Consecutive screen-changing members go as one
-  `desktop_steps` action (amendment 23, at most 10 steps), so the screen
-  settles between them; a `screenshot` right after them becomes that
-  action's screenshot. A `zoom`, `wait`, `request_help` or `type_secret`
-  ends the group.
+- **One action per member.** Each member runs as its own action, which
+  settles the screen before the next. Grouping consecutive members into one
+  `desktop_steps` action (amendment 23) saves round trips and is a later
+  change; it alters no API.
 - **Coordinates.** The model's points are in the pixels of the screenshots
   it was sent, which are scaled; agentd scales them to the screen with the
   last screenshot's scale (amendment 16), as the act tool does.
@@ -200,25 +202,29 @@ retried hand-off acts once.
 2. agentd checks the guest every `SandboxDesktopRunHelpPollSec` (15) with a
    new read-only action kind, `desktop_help_status` (`gregale-desktop act --
    help-status`: `pending`, `controlled`, and once the request is over,
-   `ended: "handed_back" | "expired"`). It is exempt from the action caps and
-   kept out of the recording.
+   `ended: "handed_back" | "expired"`). Only agentd sends it (the actions
+   API refuses it), and it is exempt from the action caps.
 3. On `handed_back` agentd takes a screenshot and answers the call: "The
-   person handed control back." with the screen. The run goes to
+   person handed the desktop back." with the screen. The run goes to
    `thinking`.
 4. On `expired` (the guest's `SandboxDesktopHelpHoldSec`, 1800 s, amendment
    27 §1.5) the run fails with `sandbox_desktop_run_help_expired`.
-5. The guest writes `/tmp/gregale-desktop/help-ended.json` with the reason
-   when it removes `help.json`, so `help-status` can tell the two apart.
+5. The guest's hand-back watch writes `/tmp/gregale-desktop/help-ended.json`
+   (`{"ended": "handed_back"}`) when it removes `help.json`; `request-help`
+   clears it. A `help.json` older than the hold, or gone with no hand-back,
+   is `expired`. A guest without `help-status` (an older image) fails the
+   action, and the run fails as expired once the hold has passed.
 6. While a run waits, `GET` shows `waiting_for_person` with the reason and
    how to open the live view (`gregale sandbox session watch <id>`).
 
 ### 6. One driver at a time
 
-While a session has an active run, the actions API, `gregale_desktop` and
-the MCP act tools refuse actions on it with 409
-`sandbox_desktop_run_active`, naming the run. Read-only actions
-(`desktop_screenshot`, `desktop_windows`, `desktop_tree`) are allowed, so a
-caller can watch. A person in the live view is the exception that §5 and
+While a session has an active run, the actions API refuses desktop actions
+on it with 409 `sandbox_desktop_run_active`, naming the run (the only
+desktop actions it takes are `request_help` and `type_secret`; the others
+go through exec and the screenshot endpoint, which stay open so a caller
+can watch). `gregale_desktop` drives sessions an agent thread owns, and a
+run refuses such a session, so the two never share one. A person in the live view is the exception that §5 and
 amendment 27 already handle.
 
 ### 7. The trace and the answer

@@ -130,6 +130,11 @@ type SandboxDesktopRun struct {
 	Trace         []SandboxDesktopRunStep `json:"trace,omitempty"`
 }
 
+// SandboxDesktopRunList is GET /v1/sandboxes/{id}/runs, newest first.
+type SandboxDesktopRunList struct {
+	Runs []SandboxDesktopRun `json:"runs"`
+}
+
 // Run codes (§1, §3, §5, §6). A gateway refusal fails the run with the
 // gateway's own outbound_ai_* code.
 const (

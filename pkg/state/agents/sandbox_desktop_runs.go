@@ -524,3 +524,17 @@ func (s *Store) ClearEndedSandboxDesktopRunImages(ctx context.Context, limit int
 func (s *Store) clearSandboxDesktopRunImages(ctx context.Context, runID string) {
 	_ = s.q.ClearSandboxDesktopRunImages(ctx, s.pool, []string{runID})
 }
+
+// SandboxDesktopRunIntegration is the provider of the account's enabled
+// customer AI integration id, with found false when it is not one (§1).
+func (s *Store) SandboxDesktopRunIntegration(ctx context.Context, accountID, integrationID string) (provider string, found bool, err error) {
+	rows, err := s.q.ListAgentModelIntegrations(ctx, s.pool, sqlc.ListAgentModelIntegrationsParams{AccountID: accountID,
+		Ids: []string{integrationID}})
+	if err != nil {
+		return "", false, fmt.Errorf("read desktop run integration: %w", err)
+	}
+	if len(rows) != 1 {
+		return "", false, nil
+	}
+	return rows[0].AiProvider, true, nil
+}

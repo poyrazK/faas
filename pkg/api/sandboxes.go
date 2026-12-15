@@ -593,10 +593,12 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // desktop_choose_file chooses a file in the open file dialog (amendment 26).
 // desktop_request_help asks a person for help and desktop_type_secret types
 // one of the session's typed credentials (amendment 27).
+// desktop_help_status reads how the last help request ended; only agentd
+// sends it, for a computer-use run that waits (ADR-20261215080439 §5).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
 	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile,
-	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret}
+	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret, SandboxDesktopActionHelpStatus}
 
 // SandboxDesktopActionRequestHelp is the desktop kind that asks a person
 // for help in the live view (ADR-20261124075005 amendment 27 §1). Its text

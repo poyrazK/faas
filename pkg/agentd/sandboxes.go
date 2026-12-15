@@ -154,6 +154,10 @@ type SandboxConfig struct {
 	// (ADR-20261027090013 step 7); the sweep deletes their archives from
 	// it. Without it sessions persist nothing.
 	Workspaces storage.StorageBackend
+	// DesktopRuns has the replica act hosted computer-use runs' turns on
+	// the desktop sessions it holds (ADR-20261215080439;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
+	DesktopRuns bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
@@ -254,6 +258,9 @@ type Sandboxes struct {
 	// claimable wakes the claim loop when a session becomes claimable
 	// (ADR-20261124075005 amendment 21).
 	claimable chan struct{}
+	// desktopRuns is the computer-use runs the replica works now
+	// (sandbox_desktop_runs.go).
+	desktopRuns desktopRuns
 }
 
 // NewSandboxes returns a replica's session driver; cfg is the replica's

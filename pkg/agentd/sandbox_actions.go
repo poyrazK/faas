@@ -198,6 +198,7 @@ func (s *Sandboxes) PumpActionsOnce(ctx context.Context) error {
 		}
 	}
 	s.endExtractions(ctx, extracting)
+	s.pumpDesktopRuns(ctx)
 	if len(idle) == 0 {
 		return nil
 	}
@@ -299,7 +300,8 @@ func execFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunExecAction {
 // desktopReadOnlyKinds are the desktop actions that change nothing on the
 // screen; their settle wait defaults to none (ADR-20261124075005 amendment
 // 15), as the guest would wait its whole bound for a change.
-var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree", api.SandboxDesktopActionFindText}
+var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree", api.SandboxDesktopActionFindText,
+	api.SandboxDesktopActionHelpStatus}
 
 // desktopActionFrame is a desktop_ action's fields on the stream, or nil
 // for a browser action. A point is sent when the action has one; the
