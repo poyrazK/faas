@@ -173,3 +173,48 @@ func TestValidateQuerySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRestoreDrillQueriesUseBoundKeysAndRejectFilteredRows(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE public.drill_integers (id bigint PRIMARY KEY);
+		INSERT INTO public.drill_integers VALUES (1001);
+		CREATE VIEW public.drill_view AS SELECT id FROM public.drill_integers WHERE false;
+		CREATE TABLE public.drill_text (id text PRIMARY KEY);
+		INSERT INTO public.drill_text VALUES ('customer''s marker');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	for _, test := range []struct {
+		table, kind, key, status, code string
+	}{
+		{"public.drill_integers", api.RestoreDrillRowExists, "1001", "passed", "restore_drill_row_check_passed"},
+		{"public.drill_integers", api.RestoreDrillRowAbsent, "1002", "passed", "restore_drill_row_check_passed"},
+		{"public.drill_integers", api.RestoreDrillRowExists, "1002", "failed", "restore_drill_row_missing"},
+		{"public.drill_text", api.RestoreDrillRowExists, "customer's marker", "passed", "restore_drill_row_check_passed"},
+		{"public.drill_view", api.RestoreDrillRowAbsent, "1001", "error", "restore_drill_row_check_unavailable"},
+	} {
+		check := api.ManagedPostgresRestoreDrillRowCheck{Name: "marker", Kind: test.kind, Table: test.table, KeyColumn: "id", KeyValue: test.key}
+		result, err := RunReadOnlyStatement(ctx, conn, restoreDrillRowQuery(check))
+		verdict := restoreDrillRowVerdict(check, result, err)
+		if verdict.Status != test.status || verdict.Code != test.code {
+			t.Errorf("%s %s: got %+v, want %s %s (%v)", test.kind, test.table, verdict, test.status, test.code, err)
+		}
+	}
+
+	if _, err := conn.Exec(ctx, `ALTER TABLE public.drill_integers ENABLE ROW LEVEL SECURITY; SET ROLE pg_read_all_data`); err != nil {
+		t.Fatal(err)
+	}
+	check := api.ManagedPostgresRestoreDrillRowCheck{Name: "marker", Kind: api.RestoreDrillRowAbsent,
+		Table: "public.drill_integers", KeyColumn: "id", KeyValue: "1001"}
+	result, err := RunReadOnlyStatement(ctx, conn, restoreDrillRowQuery(check))
+	if verdict := restoreDrillRowVerdict(check, result, err); verdict.Status != "error" {
+		t.Fatalf("RLS filtered an existing row into an absence verdict: %+v", verdict)
+	}
+}

@@ -6,7 +6,7 @@
 INSERT INTO release_database_switches (
   id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids,
   source_database_id, target_database_id, target_name, restore_point, migration_operation_id, phase, requested_by,
-  phase_started_at, retry_at, created_at, updated_at, lease_token, lease_until
+  phase_started_at, retry_at, created_at, updated_at, lease_token, lease_until, reviewed_source_hash, rehearsal_run_id
 )
 SELECT
   sqlc.arg(id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text,
@@ -16,7 +16,8 @@ SELECT
   CASE WHEN sqlc.narg(migration_operation_id)::uuid IS NULL THEN 'restoring' ELSE 'staging' END, sqlc.arg(requested_by)::text,
   sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz,
   CASE WHEN sqlc.narg(migration_operation_id)::uuid IS NOT NULL THEN 'migration-worker' END,
-  CASE WHEN sqlc.narg(migration_operation_id)::uuid IS NOT NULL THEN 'infinity'::timestamptz END
+  CASE WHEN sqlc.narg(migration_operation_id)::uuid IS NOT NULL THEN 'infinity'::timestamptz END,
+  sqlc.arg(reviewed_source_hash)::text, sqlc.narg(rehearsal_run_id)::uuid
  WHERE (SELECT count(*) FROM release_database_switches active
          WHERE active.account_id = sqlc.arg(account_id)::uuid
            AND active.phase NOT IN ('completed', 'failed', 'cancelled')) < sqlc.arg(max_active)::integer
@@ -25,6 +26,33 @@ RETURNING *;
 -- name: GetReleaseDatabaseSwitch :one
 SELECT * FROM release_database_switches
  WHERE id = sqlc.arg(id)::uuid AND account_id = sqlc.arg(account_id)::uuid;
+
+-- name: SaveReleaseDatabaseSwitchVerification :one
+-- Each attempt updates the latest slot and, when passing, the last-pass slot
+-- in one statement. A delayed older attempt can fill the pass slot without
+-- replacing a newer outcome.
+WITH owned_switch AS (
+    SELECT id FROM release_database_switches
+     WHERE id = sqlc.arg(switch_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
+       AND app_id = sqlc.arg(app_id)::uuid AND scope = sqlc.arg(scope)::text
+     FOR KEY SHARE
+), saved_receipt AS (
+    INSERT INTO release_database_switch_verifications AS existing (switch_id, slot, attempted_at, attempt_id, receipt)
+    SELECT owned_switch.id, slots.slot, sqlc.arg(attempted_at)::timestamptz, sqlc.arg(attempt_id)::uuid, sqlc.arg(receipt)::jsonb
+      FROM owned_switch CROSS JOIN (VALUES ('latest_attempt'::text), ('last_pass'::text)) AS slots(slot)
+     WHERE slots.slot = 'latest_attempt' OR sqlc.arg(passed)::boolean
+     ORDER BY slots.slot
+    ON CONFLICT (switch_id, slot) DO UPDATE
+      SET attempted_at = excluded.attempted_at, attempt_id = excluded.attempt_id, receipt = excluded.receipt
+    WHERE (existing.attempted_at, existing.attempt_id) < (excluded.attempted_at, excluded.attempt_id)
+)
+SELECT EXISTS (SELECT 1 FROM owned_switch);
+
+-- name: ListReleaseDatabaseSwitchVerifications :many
+SELECT COALESCE(v.slot, '')::text AS slot, v.receipt
+  FROM release_database_switches sw
+  LEFT JOIN release_database_switch_verifications v ON sw.id = v.switch_id
+ WHERE sw.id = sqlc.arg(switch_id)::uuid AND sw.account_id = sqlc.arg(account_id)::uuid;
 
 -- name: ListReleaseDatabaseSwitches :many
 SELECT * FROM release_database_switches

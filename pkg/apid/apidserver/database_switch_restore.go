@@ -48,10 +48,58 @@ func (s *server) createDatabaseSwitch(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, api.ErrValidation("invalid database switch request: "+err.Error()))
 		return
 	}
-	sw, problem := s.keepReleaseSwitchFor(r, acct, app, req)
-	if problem != nil {
-		api.WriteProblem(w, problem)
+	if target := req.ExpectedRehearsalTarget; target != nil &&
+		(req.ExpectedPlanHash == "" || !api.ValidPostgresAppRehearsalID(req.RehearsalRunID) || !target.Valid(req.Scope)) {
+		api.WriteProblem(w, api.ErrValidation("expected_rehearsal_target requires a reviewed rehearsal and valid target identities"))
 		return
+	}
+	var sw state.DatabaseSwitch
+	if req.ExpectedPlanHash == "" {
+		if req.RehearsalRunID != "" {
+			api.WriteProblem(w, api.ErrValidation("applying with rehearsal_run_id requires the reviewed restore switch plan hash"))
+			return
+		}
+		selection, problem := s.keepReleaseSwitchFor(r, acct, app, req)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		if problem := s.databaseSwitchRoom(r.Context(), acct); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		sw = selection.intent
+	} else {
+		// Read the already-reviewed inputs again under the existing apply
+		// authorization. The worker also checks the source pin before fencing.
+		expires, valid := api.ParseDatabaseRestoreSwitchPlanHash(req.ExpectedPlanHash)
+		now := time.Now().UTC()
+		if !valid {
+			api.WriteProblem(w, api.ErrValidation("expected_plan_hash must come from a restore switch preview"))
+			return
+		}
+		if !expires.After(now) || expires.After(now.Add(restoreSwitchPlanTTL)) {
+			api.WriteProblem(w, restoreSwitchPlanChanged())
+			return
+		}
+		preview, selection, problem := s.inspectRestoreSwitch(r, acct, app, req, switches)
+		if problem != nil {
+			if problem.Status == http.StatusConflict || problem.Status == http.StatusNotFound {
+				problem = restoreSwitchPlanChanged()
+			}
+			api.WriteProblem(w, problem)
+			return
+		}
+		if evidence := preview.Rehearsal; evidence != nil && evidence.Status != "matched" {
+			api.WriteProblem(w, rehearsalConflict(evidence.Code, evidence.Detail).WithHint(evidence.NextAction))
+			return
+		}
+		if preview.PlanHash == "" || reviewedRestoreSwitchHash(selection.intent, preview, expires) != req.ExpectedPlanHash || !expires.After(time.Now().UTC()) {
+			api.WriteProblem(w, restoreSwitchPlanChanged())
+			return
+		}
+		sw = selection.intent
+		sw.RehearsalRunID = req.RehearsalRunID
 	}
 	created, err := switches.CreateDatabaseSwitch(r.Context(), sw)
 	if problem := databaseSwitchCreateProblem(app, err); problem != nil {
@@ -65,90 +113,96 @@ func (s *server) createDatabaseSwitch(w http.ResponseWriter, r *http.Request, ac
 	writeJSON(w, http.StatusAccepted, s.databaseSwitchView(r.Context(), created))
 }
 
-// keepReleaseSwitchFor checks a restore switch and builds it: the live
-// release is both where it starts and its target, and it undoes no release.
-func (s *server) keepReleaseSwitchFor(r *http.Request, acct state.Account, app state.App, req api.CreateDatabaseSwitchRequest) (state.DatabaseSwitch, *api.Problem) {
+type restoreSwitchSelection struct {
+	intent    state.DatabaseSwitch
+	source    managedpostgres.Database
+	bindings  []managedpostgres.Binding
+	otherApps []string
+	outside   int
+}
+
+// keepReleaseSwitchFor resolves the same release, source and binding set for
+// preview and apply. It makes no reservations.
+func (s *server) keepReleaseSwitchFor(r *http.Request, acct state.Account, app state.App, req api.CreateDatabaseSwitchRequest) (restoreSwitchSelection, *api.Problem) {
 	ctx := r.Context()
-	name, scope := strings.TrimSpace(req.Name), strings.TrimSpace(req.Scope)
-	if scope == "" {
-		scope = state.DefaultEnvScope
-	}
+	name, scope := strings.TrimSpace(req.Name), recoveryScope(strings.TrimSpace(req.Scope))
 	point, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(req.PointInTime))
+	var out restoreSwitchSelection
 	switch {
 	case strings.TrimSpace(req.DatabaseID) == "":
-		return state.DatabaseSwitch{}, api.ErrValidation("database_id is required")
-	case name == "" || len(name) > 63:
-		return state.DatabaseSwitch{}, api.ErrValidation("name is required: the restored copy's name, 1 to 63 characters")
+		return out, api.ErrValidation("database_id is required")
+	case !api.ValidManagedPostgresDatabaseName(name):
+		return out, api.ErrValidation("name must be a valid managed PostgreSQL database name")
 	case err != nil:
-		return state.DatabaseSwitch{}, api.ErrValidation("point_in_time must be an RFC3339 time inside the database's restore range")
+		return out, api.ErrValidation("point_in_time must be an RFC3339 time inside the database's restore range")
 	}
-	point = point.UTC()
+	out.intent = state.DatabaseSwitch{AccountID: acct.ID, AppID: app.ID, Scope: scope,
+		UndoneDeploymentIDs: []string{}, SourceDatabaseID: strings.TrimSpace(req.DatabaseID), TargetName: name,
+		RestorePoint: point.UTC().Truncate(time.Microsecond), RequestedBy: releaseApprovalActorLabel(r, acct), CreatedAt: time.Now().UTC()}
+	source, err := s.managedPostgres.Get(ctx, acct.ID, out.intent.SourceDatabaseID)
+	if err != nil {
+		return out, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such managed PostgreSQL database")
+	}
+	bindings, err := s.managedPostgresBindings.List(ctx, acct.ID, source.ID)
+	if err != nil {
+		return out, customerCapacityProblem(s.log, "list database bindings", "Database switch temporarily unavailable",
+			"Gregale could not list the database's bindings.", "Retry the request in a moment.", err)
+	}
+	otherApps := map[string]struct{}{}
+	for _, b := range bindings {
+		if b.State == managedpostgres.BindingStateDeleted {
+			continue
+		}
+		switch {
+		case b.AppID != app.ID:
+			otherApps[b.AppID] = struct{}{}
+		case recoveryScope(b.Scope) != scope:
+			out.outside++
+		default:
+			out.bindings = append(out.bindings, b)
+		}
+	}
+	if len(out.bindings) == 0 {
+		return out, api.ErrDatabaseSwitchUnavailable(
+			fmt.Sprintf("%s has no binding to this database in the %s scope.", app.Slug, scope),
+			"Restore the database with gregale postgres restore and attach the copy.")
+	}
+	out.source = source
+	for id := range otherApps {
+		out.otherApps = append(out.otherApps, id)
+	}
+	out.intent.SourceDatabaseID = source.ID
 	live, err := s.store.LiveDeploymentForScope(ctx, app.ID, scope)
 	if errors.Is(err, state.ErrNotFound) {
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable(
+		return out, api.ErrDatabaseSwitchUnavailable(
 			fmt.Sprintf("%s has no live release in the %s scope, so there is nothing to switch.", app.Slug, scope),
 			"Restore the database with gregale postgres restore and attach the copy.")
 	}
 	if err != nil {
-		return state.DatabaseSwitch{}, customerCapacityProblem(s.log, "read live deployment", "Database switch temporarily unavailable",
+		return out, customerCapacityProblem(s.log, "read live deployment", "Database switch temporarily unavailable",
 			"Gregale could not read the app's live release.", "Retry the request in a moment.", err)
 	}
+	out.intent.FromDeploymentID, out.intent.TargetDeploymentID = live.ID, live.ID
 	if split, ok := s.trafficSplitEarlierRelease(ctx, app.ID, scope); ok {
-		return state.DatabaseSwitch{}, api.ErrDatabaseSwitchUnavailable(
+		return out, api.ErrDatabaseSwitchUnavailable(
 			"More than one release serves this scope, so the app cannot be switched as one.",
 			fmt.Sprintf("Return all traffic to one release (gregale release traffic rollback %s --to %s), then switch.", app.Slug, split.earlier))
 	}
-	source, problem := s.keepReleaseSwitchSource(ctx, acct, app, scope, strings.TrimSpace(req.DatabaseID), point)
-	if problem != nil {
-		return state.DatabaseSwitch{}, problem
-	}
-	return state.DatabaseSwitch{AccountID: acct.ID, AppID: app.ID, Scope: scope, FromDeploymentID: live.ID,
-		TargetDeploymentID: live.ID, UndoneDeploymentIDs: []string{}, SourceDatabaseID: source.ID, TargetName: name,
-		RestorePoint: point, RequestedBy: releaseApprovalActorLabel(r, acct), CreatedAt: time.Now().UTC()}, nil
-}
-
-// keepReleaseSwitchSource checks the database a restore switch restores: the
-// app binds it in the scope, the plan allows restoring it, the copy fits
-// inside the plan's database limit, and the point is inside its restore
-// range.
-func (s *server) keepReleaseSwitchSource(ctx context.Context, acct state.Account, app state.App, scope, databaseID string, point time.Time) (managedpostgres.Database, *api.Problem) {
-	source, err := s.managedPostgres.Get(ctx, acct.ID, databaseID)
-	if err != nil {
-		return managedpostgres.Database{}, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such managed PostgreSQL database")
-	}
-	bound, err := s.appBindsDatabase(ctx, acct, app, scope, source.ID)
-	if err != nil {
-		return managedpostgres.Database{}, customerCapacityProblem(s.log, "list database bindings", "Database switch temporarily unavailable",
-			"Gregale could not list the database's bindings.", "Retry the request in a moment.", err)
-	}
-	if !bound {
-		return managedpostgres.Database{}, api.ErrDatabaseSwitchUnavailable(
-			fmt.Sprintf("%s has no binding to %s in the %s scope, so there is nothing to move to the copy.", app.Slug, source.Name, scope),
-			"Restore the database with gregale postgres restore and attach the copy.")
-	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok || limits.DatabasesMax == 0 || !managedPostgresPlanAllows(limits, source.Spec) {
-		return managedpostgres.Database{}, api.ErrDatabaseSwitchUnavailable("The account's plan does not allow restoring this database.", "Upgrade the plan.")
+		return out, api.ErrDatabaseSwitchUnavailable("The account's plan does not allow restoring this database.", "Upgrade the plan.")
 	}
-	if problem := s.databaseSwitchRoom(ctx, acct); problem != nil {
-		return managedpostgres.Database{}, problem
+	if source.State != managedpostgres.StateReady {
+		return out, api.ErrDatabaseSwitchUnavailable(
+			fmt.Sprintf("%s is %s. A new restore requires a ready database.", source.Name, source.State), "")
 	}
 	now := time.Now().UTC()
-	if source.State != managedpostgres.StateReady {
-		return managedpostgres.Database{}, api.ErrDatabaseSwitchUnavailable(
-			fmt.Sprintf("%s is %s; only a ready database can be restored.", source.Name, source.State), "")
-	}
-	// The provider applies the same bounds when the range is unknown here.
 	earliest, latest, ok := source.RestoreRange(now)
 	if point.After(now) || ok && (point.Before(earliest) || point.After(latest)) {
-		detail := fmt.Sprintf("%s is not a past moment %s can be restored to.", point.Format(time.RFC3339), source.Name)
-		if ok {
-			detail = fmt.Sprintf("%s is outside %s's restore range, %s to %s.", point.Format(time.RFC3339), source.Name,
-				earliest.UTC().Format(time.RFC3339), latest.UTC().Format(time.RFC3339))
-		}
-		return managedpostgres.Database{}, api.ErrDatabaseSwitchUnavailable(detail, "Pick a point inside the range gregale postgres get shows.")
+		return out, api.ErrDatabaseSwitchUnavailable("The selected restore point is outside the database's configured restore window.",
+			"Pick a point inside the range gregale postgres get shows.")
 	}
-	return source, nil
+	return out, nil
 }
 
 // appBindsDatabase reports whether the app has a live binding to the

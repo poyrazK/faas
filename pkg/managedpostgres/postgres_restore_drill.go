@@ -2,7 +2,9 @@ package managedpostgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,12 +16,12 @@ import (
 
 var _ restoreDrillStore = (*PostgresStore)(nil)
 
-func restoreDrillFromSQL(row sqlc.ManagedPostgresRestoreDrill) restoreDrillRun {
+func restoreDrillFromSQL(row sqlc.ManagedPostgresRestoreDrill) (restoreDrillRun, error) {
 	out := restoreDrillRun{
 		ManagedPostgresRestoreDrillRun: api.ManagedPostgresRestoreDrillRun{
 			RunID: databaseUUID(row.RunID), SourceDatabaseID: databaseUUID(row.SourceDatabaseID),
 			PointInTime: row.PointInTime.Time.UTC(), ExpectTable: row.ExpectTable,
-			Status: row.Status, Step: row.Step, Code: row.Code,
+			Status: row.Status, Step: row.Step, Code: row.Code, ScheduleRevision: databaseUUID(row.ScheduleRevision),
 			CreatedAt: row.CreatedAt.Time.UTC(), ExpiresAt: row.ExpiresAt.Time.UTC(),
 		},
 		account: databaseUUID(row.AccountID), org: databaseUUID(row.OrgID), policySubject: databaseUUID(row.PolicySubjectID),
@@ -35,7 +37,26 @@ func restoreDrillFromSQL(row sqlc.ManagedPostgresRestoreDrill) restoreDrillRun {
 		at := row.CleanedAt.Time.UTC()
 		out.CleanedAt = &at
 	}
-	return out
+	if len(row.RowCheckState) != 0 {
+		if err := json.Unmarshal(row.RowCheckState, &out.checks); err != nil || out.checks.Digest == "" {
+			return restoreDrillRun{}, ErrConflict
+		}
+		out.CheckResults = append(slices.Clone(out.checks.Results),
+			out.checks.pendingResults("pending", "restore_drill_row_check_pending")...)
+	}
+	return out, nil
+}
+
+func (c restoreDrillStoredChecks) marshalForStep(step string) ([]byte, error) {
+	if c.Digest == "" {
+		return nil, nil
+	}
+	if step == "cleanup" || step == "complete" {
+		c.Results = append(c.Results, c.pendingResults("not_run", "restore_drill_row_check_not_run")...)
+		// Keep the receipt and replay identity after the checks are settled.
+		c.Definitions = nil
+	}
+	return json.Marshal(c)
 }
 
 func (s *PostgresStore) insertRestoreDrill(ctx context.Context, r restoreDrillRun, limit int) (bool, error) {
@@ -78,12 +99,17 @@ func (s *PostgresStore) reserveRestoreDrill(ctx context.Context, r restoreDrillR
 		}
 		return false, mapPostgresError(err)
 	}
+	checkState, err := r.checks.marshalForStep("restore")
+	if err != nil {
+		return false, err
+	}
 	count, err := q.InsertManagedPostgresRestoreDrill(ctx, tx, sqlc.InsertManagedPostgresRestoreDrillParams{
 		SourceDatabaseID: databaseNullableUUID(r.SourceDatabaseID), RunID: databaseNullableUUID(r.RunID),
 		AccountID: databaseNullableUUID(r.account), OrgID: databaseNullableUUID(r.org),
 		PolicySubjectID: databaseNullableUUID(r.policySubject), TargetDatabaseID: databaseNullableUUID(r.targetID),
 		SourceBackendID: r.backend, SourceBackendFingerprint: r.fingerprint, SourceResourceID: r.sourceResource,
-		PointInTime: databaseNullableTime(r.PointInTime), ExpectTable: r.ExpectTable,
+		PointInTime: databaseNullableTime(r.PointInTime), ExpectTable: r.ExpectTable, RowCheckState: checkState,
+		ScheduleRevision: databaseNullableUUID(r.ScheduleRevision),
 	})
 	if err != nil {
 		return false, mapPostgresError(err)
@@ -108,12 +134,18 @@ func (s *PostgresStore) getRestoreDrill(ctx context.Context, source Database, ru
 		SourceDatabaseID: databaseNullableUUID(source.ID), RunID: id,
 		AccountID: databaseNullableUUID(source.AccountID), OrgID: databaseNullableUUID(source.OrgID),
 	})
-	return restoreDrillFromSQL(row), mapPostgresError(err)
+	if err != nil {
+		return restoreDrillRun{}, mapPostgresError(err)
+	}
+	return restoreDrillFromSQL(row)
 }
 
 func (s *PostgresStore) claimRestoreDrill(ctx context.Context) (restoreDrillRun, error) {
 	row, err := sqlc.New().ClaimManagedPostgresRestoreDrill(ctx, s.catalog, databaseNullableUUID(uuid.NewString()))
-	return restoreDrillFromSQL(row), mapPostgresError(err)
+	if err != nil {
+		return restoreDrillRun{}, mapPostgresError(err)
+	}
+	return restoreDrillFromSQL(row)
 }
 
 func (s *PostgresStore) saveRestoreDrill(ctx context.Context, r restoreDrillRun, deferred bool) error {
@@ -127,10 +159,14 @@ func (s *PostgresStore) saveRestoreDrill(ctx context.Context, r restoreDrillRun,
 	if r.CleanedAt != nil {
 		cleaned = *r.CleanedAt
 	}
+	checkState, err := r.checks.marshalForStep(r.Step)
+	if err != nil {
+		return err
+	}
 	count, err := sqlc.New().SaveManagedPostgresRestoreDrill(ctx, s.catalog, sqlc.SaveManagedPostgresRestoreDrillParams{
 		SourceDatabaseID: databaseNullableUUID(r.SourceDatabaseID), RunID: databaseNullableUUID(r.RunID),
 		LeaseToken: databaseNullableUUID(r.leaseToken), Status: r.Status, Step: r.Step, Code: r.Code,
-		CheckedAt: databaseNullableTime(checked), CleanedAt: databaseNullableTime(cleaned), Deferred: deferred,
+		CheckedAt: databaseNullableTime(checked), CleanedAt: databaseNullableTime(cleaned), Deferred: deferred, RowCheckState: checkState,
 	})
 	if err == nil && count != 1 {
 		return ErrConflict
@@ -156,10 +192,13 @@ func (s *PostgresStore) listRestoreDrills(ctx context.Context, source Database, 
 		return page, mapPostgresError(err)
 	}
 	for _, row := range rows[:min(len(rows), limit)] {
-		run := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill).ManagedPostgresRestoreDrillRun
+		run, err := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill)
+		if err != nil {
+			return page, err
+		}
 		current := row.MatchesCurrentSource
 		run.MatchesCurrentSource = &current
-		page.Items = append(page.Items, run)
+		page.Items = append(page.Items, run.ManagedPostgresRestoreDrillRun)
 	}
 	if len(rows) > limit {
 		page.NextCursor = page.Items[len(page.Items)-1].RunID
@@ -191,7 +230,11 @@ func readRestoreDrillSummaries(ctx context.Context, db sqlc.DBTX, params sqlc.Re
 	}
 	summaries := make(map[string]restoreDrillSummaryEvidence, len(params.SourceDatabaseIds))
 	for _, row := range rows {
-		run := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill).ManagedPostgresRestoreDrillRun
+		decoded, err := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill)
+		if err != nil {
+			return nil, err
+		}
+		run := decoded.ManagedPostgresRestoreDrillRun
 		evidence := summaries[run.SourceDatabaseID]
 		if row.Kind == "attempt" {
 			evidence.attempt = &run

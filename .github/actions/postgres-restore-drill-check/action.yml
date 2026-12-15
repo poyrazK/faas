@@ -1,0 +1,53 @@
+name: Gregale PostgreSQL restore drill check
+description: Gate a release on fresh PostgreSQL restore drill evidence for the reviewed schedule
+author: Gregale
+
+inputs:
+  database:
+    description: Exact Gregale PostgreSQL database UUID for a single-database check
+    required: false
+  organization:
+    description: Organization slug for an organization database
+    required: false
+  verification-receipt:
+    description: Path to the passing schedule verification receipt from this trusted release workflow
+    required: false
+  max-age:
+    description: Maximum age for live restore drill evidence in a single-database check
+    required: false
+  policy:
+    description: Path to a reviewed restore drill policy file for a multi-database check
+    required: false
+  api-key:
+    description: Gregale API key with postgres:read and access to the database
+    required: true
+
+outputs:
+  status:
+    description: Live verdict or error
+    value: ${{ steps.check.outputs.status }}
+  code:
+    description: Machine-readable reason for the decision
+    value: ${{ steps.check.outputs.code }}
+  report-file:
+    description: Path to the versioned JSON report in runner temporary storage
+    value: ${{ steps.check.outputs.report-file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: '22'
+        package-manager-cache: false
+    - id: check
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_DATABASE: ${{ inputs.database }}
+        INPUT_ORGANIZATION: ${{ inputs.organization }}
+        INPUT_VERIFICATION_RECEIPT: ${{ inputs.verification-receipt }}
+        INPUT_MAX_AGE: ${{ inputs.max-age }}
+        INPUT_POLICY: ${{ inputs.policy }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+      run: node "$ACTION_PATH/src/check.mjs"

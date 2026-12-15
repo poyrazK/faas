@@ -1,0 +1,54 @@
+# Copy to .github/workflows/postgres-restore-drill-gate.yml in the release repository.
+name: PostgreSQL restore evidence gate
+
+on:
+  workflow_call:
+    inputs:
+      database:
+        description: Gregale PostgreSQL database UUID for a single-database check
+        type: string
+        required: false
+      organization:
+        description: Gregale organization slug
+        type: string
+        required: false
+      max-age:
+        description: Maximum live evidence age for a single-database check, such as 48h
+        type: string
+        required: false
+      policy:
+        description: Reviewed multi-database policy file relative to the downloaded artifact
+        type: string
+        required: false
+    secrets:
+      postgres-read-token:
+        description: Gregale key with postgres:read and database access
+        required: true
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the reviewed verification receipt
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: postgres-drill-verification
+          path: recovery-evidence
+      - name: Check PostgreSQL restore drill evidence
+        id: drill
+        uses: poyrazK/faas/.github/actions/postgres-restore-drill-check@PINNED_RELEASE_COMMIT_SHA
+        with:
+          database: ${{ inputs.database }}
+          organization: ${{ inputs.organization }}
+          max-age: ${{ inputs.max-age }}
+          verification-receipt: ${{ !inputs.policy && 'recovery-evidence/verification.json' || '' }}
+          policy: ${{ inputs.policy && format('recovery-evidence/{0}', inputs.policy) || '' }}
+          api-key: ${{ secrets.postgres-read-token }}
+      - name: Upload the gate report
+        if: ${{ !cancelled() && steps.drill.outputs.report-file != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: postgres-restore-drill-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.drill.outputs.report-file }}

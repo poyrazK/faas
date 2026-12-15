@@ -25,6 +25,13 @@ func (s *MemoryStore) ReserveBinding(ctx context.Context, binding Binding) (Bind
 	if !exists || database.AccountID != binding.DatabaseNamespace() || database.EnvironmentCloneOperationID != "" {
 		return Binding{}, false, ErrNotFound
 	}
+	if isRestoreDrillDatabase(database) {
+		copy := binding.rehearsalCopy
+		if copy == nil || !copy.valid() || !copy.ownsBinding(binding) ||
+			database.RestoreSourceDatabaseID != copy.SourceID || !database.RestorePointInTime.Equal(copy.PointInTime) {
+			return Binding{}, false, ErrNotFound
+		}
+	}
 	if database.State != StateReady && database.State != StateProvisioning {
 		return Binding{}, false, ErrConflict
 	}
@@ -64,6 +71,7 @@ func (s *MemoryStore) ReserveBinding(ctx context.Context, binding Binding) (Bind
 		}
 	}
 	binding.appBindingLimit = 0
+	binding.rehearsalCopy = nil
 	if binding.RetryAt.IsZero() {
 		binding.RetryAt = binding.CreatedAt
 	}

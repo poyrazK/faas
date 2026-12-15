@@ -836,6 +836,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres drill status", "postgres restore-drill-status"},
 	{"postgres drill list", "postgres restore-drill-list"},
 	{"postgres drill check", "postgres restore-drill-check"},
+	{"postgres drill policy", "postgres restore-drill-policy"},
 	{"postgres drill plan", "postgres restore-drill-plan"},
 	{"postgres incident get", "postgres incident"},
 	{"postgres migration check", "postgres migration preflight"},

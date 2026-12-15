@@ -22,6 +22,9 @@ func VisibleAppsContext(ctx context.Context, store Store, actor state.Account, a
 	_, key, _ := authmw.AccountFromCtx(ctx)
 	visible := make([]state.App, 0, len(apps))
 	for _, app := range apps {
+		if state.IsPostgresAppRehearsal(app) {
+			continue
+		}
 		if key != nil && (key.AppID != "" && key.AppID != app.ID || key.OrgID != "" && app.OrgID != "" && key.OrgID != app.OrgID || authmw.AppOutsideKeyProjects(key, app)) {
 			continue
 		}

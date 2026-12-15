@@ -444,3 +444,50 @@ func TestPostgresRuntimeConfigReceiptServingCredentialAudience(t *testing.T) {
 	}
 	assertAudience()
 }
+
+func TestPostgresReviewedRestoreSwitchRejectsDriftBeforeFencing(t *testing.T) {
+	s, ps, c, _ := admissionCutoverFixture(t)
+	ctx := t.Context()
+	live, err := ps.CreateDeployment(ctx, state.Deployment{
+		AppID: c.AppID, Scope: "default", Kind: state.DeploymentKindImage,
+		Status: state.DeployLive, ImageDigest: "sha256:" + strings.Repeat("a", 64),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := s.Get(ctx, c.AccountID, c.Source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := s.ListBindings(ctx, c.AccountID, c.Source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := RestoreSwitchSourceHash(source, bindings)
+	if _, err := ps.CreateDatabaseSwitch(ctx, state.DatabaseSwitch{
+		ID: c.ID, AccountID: c.AccountID, AppID: c.AppID, Scope: c.Scope, FromDeploymentID: live.ID, TargetDeploymentID: live.ID,
+		SourceDatabaseID: source.ID, TargetName: "restore", RestorePoint: time.Now().UTC().Add(-time.Minute),
+		ReviewedSourceHash: "stale",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertUnfenced := func() {
+		t.Helper()
+		if _, err := s.FenceCutoverAdmission(ctx, c.AccountID, c.ID); !errors.Is(err, ErrRestoreSwitchPlanChanged) {
+			t.Fatalf("stale review fence error = %v", err)
+		}
+		var fenced bool
+		if err := s.pool.QueryRow(ctx, `SELECT managed_postgres_admission_cutover_id IS NOT NULL FROM apps WHERE id=$1`, c.AppID).Scan(&fenced); err != nil || fenced {
+			t.Fatalf("stale review fenced traffic: %t (%v)", fenced, err)
+		}
+	}
+	assertUnfenced()
+	if _, err := s.pool.Exec(ctx, `UPDATE release_database_switches SET reviewed_source_hash=$2 WHERE id=$1`, c.ID, pin); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.MarkDeploymentSuperseded(ctx, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertUnfenced()
+}

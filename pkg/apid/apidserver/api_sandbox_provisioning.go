@@ -183,6 +183,13 @@ func (s *server) stageAPISandboxRelease(ctx context.Context, app state.App, op *
 	if err != nil {
 		return err
 	}
+	if state.IsPostgresAppRehearsal(app) {
+		ready, err := s.stagePostgresAppRehearsal(ctx, app, op)
+		if err != nil || !ready {
+			return err
+		}
+		return s.enqueueAPISandboxRelease(ctx, acct, app, op)
+	}
 	if err := s.store.UpsertAppEnvInScope(ctx, acct.ID, app.ID, api.DefaultEnvScope, "GREGALE_API_SANDBOX", "1"); err != nil {
 		return err
 	}
@@ -225,6 +232,9 @@ func (s *server) enqueueAPISandboxRelease(ctx context.Context, acct state.Accoun
 	store := s.store.(state.APISandboxDeploymentStore)
 	deployment, err := store.CreateAPISandboxDeployment(ctx, acct.ID, app.ID, app.Manifest.APISandboxSourceDeploymentID)
 	switch {
+	case errors.Is(err, state.ErrReleaseReviewChanged) && state.IsPostgresAppRehearsal(app):
+		failAPISandboxOperation(op, "rehearsal_environment_review_changed", "The source environment or its serving release changed before the sandbox booted.")
+		return nil
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, state.ErrConflict), errors.Is(err, state.ErrLayerArtifactRetired):
 		code := "release_unavailable"
 		if app.Manifest.APISandboxReplay != nil {

@@ -201,6 +201,9 @@ func AuthorizeRoute(r *http.Request, store Store, audit authz.AuditEmitter, acto
 }
 
 func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor state.Account, app state.App) (state.Account, *api.Problem) {
+	if state.IsPostgresAppRehearsal(app) {
+		return state.Account{}, notFound(r)
+	}
 	_, key, _, ok := authmw.PrincipalFrom(r)
 	if !ok {
 		return state.Account{}, api.ErrCapacity("application authorization requires an authenticated principal")

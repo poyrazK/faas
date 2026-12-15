@@ -39,7 +39,7 @@ func RunReadOnlyStatement(ctx context.Context, conn *pgx.Conn, req ReadOnlyQuery
 	// The platform catalog query must not resolve operators or aggregates
 	// from a customer-controlled search_path. Keep arbitrary user queries'
 	// existing search_path behavior unchanged.
-	if req.SQL == api.DataAPICatalogPreviewSQL || req.SQL == api.ManagedPostgresSchemaSQL {
+	if req.SQL == api.DataAPICatalogPreviewSQL || req.SQL == api.ManagedPostgresSchemaSQL || req.RestoreDrillTable != "" {
 		if _, err := tx.Exec(ctx, "SET LOCAL search_path = pg_catalog"); err != nil {
 			return ReadOnlyQueryResult{}, ErrUnavailable
 		}
@@ -50,9 +50,18 @@ func RunReadOnlyStatement(ctx context.Context, conn *pgx.Conn, req ReadOnlyQuery
 	if _, err := tx.Exec(ctx, "SELECT 1"); err != nil {
 		return ReadOnlyQueryResult{}, ErrUnavailable
 	}
+	if req.RestoreDrillTable != "" {
+		if err := validateRestoreDrillQueryTable(ctx, tx, req.RestoreDrillTable); err != nil {
+			return ReadOnlyQueryResult{}, err
+		}
+	}
 	// Describe-exec sends the statement with Parse/Bind/Execute: one
 	// statement only, no plan cache left behind, every column in text form.
-	rows, err := tx.Query(ctx, req.SQL, pgx.QueryExecModeDescribeExec, pgx.QueryResultFormats{pgx.TextFormatCode})
+	args := []any{pgx.QueryExecModeDescribeExec, pgx.QueryResultFormats{pgx.TextFormatCode}}
+	for _, argument := range req.Arguments {
+		args = append(args, argument)
+	}
+	rows, err := tx.Query(ctx, req.SQL, args...)
 	if err != nil {
 		return ReadOnlyQueryResult{}, queryError(err)
 	}
@@ -106,6 +115,31 @@ func RunReadOnlyStatement(ctx context.Context, conn *pgx.Conn, req ReadOnlyQuery
 	}
 	result.RowCount = len(result.Rows)
 	return result, nil
+}
+
+// The check must see the full local table. PostgreSQL raises an error if
+// row-security filtering would hide any rows from this query login.
+func validateRestoreDrillQueryTable(ctx context.Context, tx pgx.Tx, table string) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL row_security = off"); err != nil {
+		return ErrUnavailable
+	}
+	var local bool
+	err := tx.QueryRow(ctx, `
+WITH RECURSIVE tree(oid) AS (
+    SELECT pg_catalog.to_regclass($1)::oid
+    UNION
+    SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN tree ON tree.oid = i.inhparent
+)
+SELECT EXISTS (SELECT 1 FROM tree WHERE oid IS NOT NULL)
+   AND NOT EXISTS (SELECT 1 FROM tree JOIN pg_catalog.pg_class c USING (oid) WHERE c.relkind NOT IN ('r', 'p'))
+`, table).Scan(&local)
+	if err != nil {
+		return queryError(err)
+	}
+	if !local {
+		return ErrInvalid
+	}
+	return nil
 }
 
 // queryError keeps what PostgreSQL said about the statement and hides

@@ -2,6 +2,8 @@ package managedpostgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,6 +23,30 @@ type restoreDrillRun struct {
 	account, org, policySubject, targetID string
 	backend, fingerprint, sourceResource  string
 	leaseToken                            string
+	sourceHash                            string // Rehearsals pin the reviewed source generation.
+	checks                                restoreDrillStoredChecks
+}
+
+type restoreDrillStoredChecks struct {
+	Digest      string                                          `json:"digest"`
+	Definitions []api.ManagedPostgresRestoreDrillRowCheck       `json:"definitions,omitempty"`
+	Results     []api.ManagedPostgresRestoreDrillRowCheckResult `json:"results,omitempty"`
+}
+
+func restoreDrillChecksDigest(checks []api.ManagedPostgresRestoreDrillRowCheck) string {
+	if len(checks) == 0 {
+		return ""
+	}
+	encoded, _ := json.Marshal(checks) // Checks contain only bounded strings.
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+}
+
+func (c restoreDrillStoredChecks) pendingResults(status, code string) []api.ManagedPostgresRestoreDrillRowCheckResult {
+	results := make([]api.ManagedPostgresRestoreDrillRowCheckResult, 0, len(c.Definitions))
+	for _, check := range c.Definitions[min(len(c.Results), len(c.Definitions)):] {
+		results = append(results, api.ManagedPostgresRestoreDrillRowCheckResult{Name: check.Name, Status: status, Code: code})
+	}
+	return results
 }
 
 type restoreDrillStore interface {
@@ -45,7 +71,8 @@ func isRestoreDrillDatabase(d Database) bool {
 
 func (r restoreDrillRun) matchesSource(d Database) bool {
 	return d.ID == r.SourceDatabaseID && d.AccountID == r.account && d.OrgID == r.org &&
-		d.BackendID == r.backend && d.BackendFingerprint == r.fingerprint && databaseDataResource(d) == r.sourceResource
+		d.BackendID == r.backend && d.BackendFingerprint == r.fingerprint && databaseDataResource(d) == r.sourceResource &&
+		(r.sourceHash == "" || RestoreSwitchSourceHash(d, nil) == r.sourceHash)
 }
 
 func (r restoreDrillRun) ownsCopy(d Database) bool {
@@ -67,6 +94,9 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 	if err != nil || id == uuid.Nil || id.String() != req.RunID || req.PointInTime.IsZero() || !api.ValidManagedPostgresRestoreDrillTable(req.ExpectTable) {
 		return zero, false, fmt.Errorf("%w: supply a run UUID, an RFC3339 point in time and an optional schema.table name", ErrInvalid)
 	}
+	if err := api.ValidateManagedPostgresRestoreDrillChecks(req.Checks); err != nil {
+		return zero, false, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
 	source, err := customerDatabase(ctx, s.store, accountID, sourceID)
 	if err != nil {
 		return zero, false, err
@@ -74,7 +104,7 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 	point := req.PointInTime.UTC().Truncate(time.Microsecond)
 	existing, err := store.getRestoreDrill(ctx, source, req.RunID)
 	if err == nil {
-		return replayRestoreDrill(existing, point, req.ExpectTable)
+		return replayRestoreDrill(existing, point, req)
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return zero, false, err
@@ -110,7 +140,7 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 		return zero, created, err
 	}
 	if !created {
-		return replayRestoreDrill(existing, point, req.ExpectTable)
+		return replayRestoreDrill(existing, point, req)
 	}
 	return existing.ManagedPostgresRestoreDrillRun, true, nil
 }
@@ -121,6 +151,7 @@ func newRestoreDrillRun(source Database, subject string, req api.StartManagedPos
 		account:                        source.AccountID, org: source.OrgID, policySubject: subject,
 		targetID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("gregale-postgres-restore-drill:"+source.ID+":"+req.RunID)).String(),
 		backend:  source.BackendID, fingerprint: source.BackendFingerprint, sourceResource: databaseDataResource(source),
+		checks: restoreDrillStoredChecks{Digest: restoreDrillChecksDigest(req.Checks), Definitions: req.Checks},
 	}
 }
 
@@ -173,9 +204,9 @@ func (s *Service) validateRestoreDrillPoint(ctx context.Context, source Database
 	return nil
 }
 
-func replayRestoreDrill(run restoreDrillRun, point time.Time, table string) (api.ManagedPostgresRestoreDrillRun, bool, error) {
-	if !run.PointInTime.Equal(point) || run.ExpectTable != table {
-		return api.ManagedPostgresRestoreDrillRun{}, false, fmt.Errorf("%w: this run ID already has a different restore point or table check", ErrConflict)
+func replayRestoreDrill(run restoreDrillRun, point time.Time, req api.StartManagedPostgresRestoreDrillRequest) (api.ManagedPostgresRestoreDrillRun, bool, error) {
+	if !run.PointInTime.Equal(point) || run.ExpectTable != req.ExpectTable || run.checks.Digest != restoreDrillChecksDigest(req.Checks) {
+		return api.ManagedPostgresRestoreDrillRun{}, false, fmt.Errorf("%w: this run ID already has a different restore point or checks", ErrConflict)
 	}
 	return run.ManagedPostgresRestoreDrillRun, false, nil
 }
@@ -359,6 +390,9 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 		run.Status, run.Code, run.Step = "failed", "restore_drill_copy_unavailable", "cleanup"
 		return false, nil
 	}
+	if run.checks.Digest != "" && (run.ExpectTable == "" || len(run.checks.Results) != 0) {
+		return s.checkRestoreDrillRows(ctx, run, copy)
+	}
 	statement := "SELECT 1"
 	if run.ExpectTable != "" {
 		if !api.ValidManagedPostgresRestoreDrillTable(run.ExpectTable) {
@@ -376,14 +410,82 @@ func (s *Service) checkRestoreDrillCopy(ctx context.Context, run *restoreDrillRu
 	if retryableRestoreDrillQuery(err) {
 		return true, nil
 	}
-	run.Step = "cleanup"
 	if err != nil {
-		run.Status, run.Code = "failed", "restore_drill_sql_check_failed"
+		run.Status, run.Code, run.Step = "failed", "restore_drill_sql_check_failed", "cleanup"
 		return false, nil //nolint:nilerr // Record a safe failure code and continue to cleanup.
 	}
+	if run.checks.Digest != "" {
+		return s.checkRestoreDrillRows(ctx, run, copy)
+	}
 	now := s.now().UTC()
-	run.Status, run.Code, run.CheckedAt = "passed", "restore_drill_sql_check_passed", &now
+	run.Status, run.Code, run.Step, run.CheckedAt = "passed", "restore_drill_sql_check_passed", "cleanup", &now
 	return false, nil
+}
+
+func (s *Service) checkRestoreDrillRows(ctx context.Context, run *restoreDrillRun, copy Database) (bool, error) {
+	if restoreDrillChecksDigest(run.checks.Definitions) != run.checks.Digest ||
+		api.ValidateManagedPostgresRestoreDrillChecks(run.checks.Definitions) != nil ||
+		len(run.checks.Results) >= len(run.checks.Definitions) {
+		run.Status, run.Code, run.Step = "failed", "restore_drill_row_checks_unavailable", "cleanup"
+		return false, nil
+	}
+	// Save progress between queries so each claim stays within the lease
+	// even when connecting to a cold copy takes most of the query timeout.
+	check := run.checks.Definitions[len(run.checks.Results)]
+	result, err := s.queryReadOnly(ctx, copy, restoreDrillRowQuery(check))
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if retryableRestoreDrillQuery(err) {
+		return true, nil
+	}
+	run.checks.Results = append(run.checks.Results, restoreDrillRowVerdict(check, result, err))
+	if len(run.checks.Results) < len(run.checks.Definitions) {
+		return false, nil
+	}
+	run.Step = "cleanup"
+	for _, verdict := range run.checks.Results {
+		if verdict.Status != "passed" {
+			run.Status, run.Code = "failed", "restore_drill_row_checks_failed"
+			return false, nil
+		}
+	}
+	now := s.now().UTC()
+	run.Status, run.Code, run.CheckedAt = "passed", "restore_drill_row_checks_passed", &now
+	return false, nil
+}
+
+func restoreDrillRowQuery(check api.ManagedPostgresRestoreDrillRowCheck) ReadOnlyQueryRequest {
+	table := pgx.Identifier(strings.Split(check.Table, ".")).Sanitize()
+	column := pgx.Identifier{check.KeyColumn}.Sanitize()
+	return ReadOnlyQueryRequest{
+		SQL:       "SELECT EXISTS (SELECT 1 FROM " + table + " WHERE " + column + " = $1)",
+		Arguments: []string{check.KeyValue}, RestoreDrillTable: table,
+		MaxRows: 1, MaxBytes: 16,
+	}
+}
+
+func restoreDrillRowVerdict(check api.ManagedPostgresRestoreDrillRowCheck, result ReadOnlyQueryResult, err error) api.ManagedPostgresRestoreDrillRowCheckResult {
+	verdict := api.ManagedPostgresRestoreDrillRowCheckResult{Name: check.Name, Status: "error", Code: "restore_drill_row_check_unavailable"}
+	if err != nil || result.Truncated || len(result.Rows) != 1 || len(result.Rows[0]) != 1 || result.Rows[0][0] == nil {
+		return verdict
+	}
+	switch *result.Rows[0][0] {
+	case "t":
+		if check.Kind == api.RestoreDrillRowAbsent {
+			verdict.Status, verdict.Code = "failed", "restore_drill_row_unexpected"
+			return verdict
+		}
+	case "f":
+		if check.Kind == api.RestoreDrillRowExists {
+			verdict.Status, verdict.Code = "failed", "restore_drill_row_missing"
+			return verdict
+		}
+	default:
+		return verdict
+	}
+	verdict.Status, verdict.Code = "passed", "restore_drill_row_check_passed"
+	return verdict
 }
 
 func retryableRestoreDrillQuery(err error) bool {

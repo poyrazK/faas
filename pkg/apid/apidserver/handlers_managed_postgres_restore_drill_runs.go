@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -114,10 +113,22 @@ func (s *server) checkManagedPostgresRestoreDrill(w http.ResponseWriter, r *http
 		managedPostgresProblem(w, fmt.Errorf("%w: %w", managedpostgres.ErrInvalid, err))
 		return
 	}
-	check, err := s.managedPostgres.CheckRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), maxAge)
+	required := r.URL.Query()["require_scheduled_checks"]
+	if len(required) > 1 || len(required) == 1 && required[0] != "true" && required[0] != "false" {
+		managedPostgresProblem(w, fmt.Errorf("%w: require_scheduled_checks must be true or false", managedpostgres.ErrInvalid))
+		return
+	}
+	checkDrill := s.managedPostgres.CheckRestoreDrill
+	if len(required) == 1 && required[0] == "true" {
+		checkDrill = s.managedPostgres.CheckScheduledRestoreDrill
+	}
+	check, err := checkDrill(r.Context(), acct.ID, r.PathValue("id"), maxAge)
 	if err != nil {
 		managedPostgresProblem(w, err)
 		return
+	}
+	if check.Status == "missing" {
+		check.RunNowCommandArgs = check.ScheduledRunNowArgs(r.PathValue("organization"))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, check)
@@ -147,16 +158,15 @@ func (s *server) planManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.
 	if company && !grant.Org.ResourceOwnershipEnabled && grant.Owner.ID != grant.Actor.ID {
 		plan.BranchCapacity = nil
 	}
-	if plan.Status == "ready" {
-		args := []string{"gregale"}
-		if company {
-			args = append(args, "--org", grant.Org.Slug)
-		}
-		args = append(args, "postgres", "restore-drill-run", plan.SourceDatabaseID, "--point-in-time", plan.PointInTime.Format(time.RFC3339Nano))
-		if plan.ExpectTable != "" {
-			args = append(args, "--expect-table", plan.ExpectTable)
-		}
-		plan.CommandArgs = append(args, "--run-id", uuid.NewString(), "--wait", "--json")
+	organization := ""
+	if company {
+		organization = grant.Org.Slug
+	}
+	switch {
+	case plan.Status == "ready":
+		plan.CommandArgs = plan.StartCommandArgs(organization, uuid.NewString())
+	case plan.CanVerifyPolicyPoint():
+		plan.VerificationCommandArgs = plan.StartCommandArgs(organization, uuid.NewString())
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, plan)

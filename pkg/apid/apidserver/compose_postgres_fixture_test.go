@@ -46,14 +46,18 @@ func (p composeTestProvider) Capabilities() managedpostgres.Capabilities {
 // provider, and returns their store so tests can inspect what apply created.
 func attachTestManagedPostgres(t *testing.T, srv *server, maxDatabases int) *managedpostgres.MemoryStore {
 	t.Helper()
-	provider := composeTestProvider{}
+	return attachManagedPostgresProvider(t, srv, maxDatabases, "test", composeTestProvider{})
+}
+
+func attachManagedPostgresProvider(t *testing.T, srv *server, maxDatabases int, driver string, provider managedpostgres.Provider) *managedpostgres.MemoryStore {
+	t.Helper()
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion: "eu", Defaults: map[string]string{"eu": "test"},
 		MaxDatabasesPerAccount: maxDatabases, ProvisioningEnabled: true,
-		Backends: []managedpostgres.BackendConfig{{ID: "test", Driver: "test", Region: "eu", Namespace: "compose",
+		Backends: []managedpostgres.BackendConfig{{ID: "test", Driver: driver, Region: "eu", Namespace: "compose",
 			Settings: map[string]string{"database_name": "gregale"}}},
 	}, func(string) string { return "" }, map[string]managedpostgres.Factory{
-		"test": func(managedpostgres.BackendConfig, func(string) string) (managedpostgres.Provider, error) {
+		driver: func(managedpostgres.BackendConfig, func(string) string) (managedpostgres.Provider, error) {
 			return provider, nil
 		},
 	})

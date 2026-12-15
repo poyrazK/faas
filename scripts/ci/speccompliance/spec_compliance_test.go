@@ -961,6 +961,8 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
+	"ManagedPostgresRestoreDrillPinnedCheck": true, // Client-side verdict for CLI and MCP. The REST response is ManagedPostgresRestoreDrillCheck.
+
 	"DeploymentRebuildSource":           true, // Inline in DeploymentStageState and embedded in DeploymentRebuild.
 	"GitHubPushRunSelection":            true, // Client-side query options.
 	"PreviewBrowserFixRequest":          true, // Path and query parameters of the browser comparison.
@@ -1148,9 +1150,11 @@ var dtoExclude = map[string]bool{
 	"AppWebhookDeliveryRow":                           true,
 	"ListAppWebhookDeliveriesOptions":                 true,
 	"ListAppWebhookDeliveryAttemptsOptions":           true,
+	"PostgresAppRehearsalTarget":                      true, // typed admission query parameters, not a JSON body
 	"ListPlatformTenantReconciliationReceiptsOptions": true, // client-only pagination query parameters, not a wire DTO
 	"ListPlatformTenantOffboardingReceiptsOptions":    true, // client-only pagination query parameters, not a wire DTO
 	"PlatformTenantActivityOptions":                   true, // client-only query parameters; the response DTOs are in the public spec
+	"ManagedPostgresRestoreDrillCheckOptions":         true, // typed query parameters; the check response has a schema
 	"ManagedPostgresRestoreDrillPlanRequest":          true, // typed query parameters; the plan response has a schema
 	"OperationMilestoneListOptions":                   true, // client-only milestone query selectors
 	"OperationListOptions":                            true, // client-only history query parameters; OperationListResponse is the wire DTO
@@ -2025,6 +2029,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
+		filepath.Join(root, "pkg", "api", "database_restore_switch_preview.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_probe.go"),
 		filepath.Join(root, "pkg", "api", "postgres_migration_rehearsal.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_runs.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_schedule.go"),

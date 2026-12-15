@@ -48,10 +48,18 @@ func (s *Service) planRestoreDrill(ctx context.Context, source Database, req api
 	}
 	policyOnly := readiness.Code == "restore_history_bounds_unverified"
 	point := req.PointInTime.UTC().Truncate(time.Microsecond)
+	var policyPoint *time.Time
 	if policyOnly {
-		earliest, latest, ok := restorePolicyBounds(source, readiness, plan.EvaluatedAt)
-		if ok && !point.IsZero() && (point.Before(earliest) || !point.Before(latest)) {
-			return result("blocked", "restore_drill_point_outside_window", "Choose a point within the provider's retention policy.", "choose_restore_point")
+		if earliest, latest, ok := restorePolicyBounds(source, readiness, plan.EvaluatedAt); ok {
+			explicit := !point.IsZero()
+			if !explicit {
+				point = latest.Add(-LatestRestoreLag).Truncate(time.Microsecond)
+			}
+			if !point.Before(earliest) && point.Before(latest) {
+				policyPoint = &point
+			} else if explicit {
+				return result("blocked", "restore_drill_point_outside_window", "Choose a point within the provider's retention policy.", "choose_restore_point")
+			}
 		}
 	} else if readiness.Range != nil {
 		earliest, latest, ok := restoreReadinessBounds(readiness)
@@ -102,6 +110,9 @@ func (s *Service) planRestoreDrill(ctx context.Context, source Database, req api
 		return result("blocked", "restore_drill_queue_full", ErrRestoreDrillQueueFull.Error(), "wait_for_restore_drills")
 	}
 	if policyOnly {
+		// Admission and capacity are known. The selected point is based on
+		// retention policy, and a drill still has to verify it.
+		plan.PointInTime = policyPoint
 		return result("unknown", readiness.Code, readiness.Detail, "verify_restore_point")
 	}
 	if readiness.Range == nil {

@@ -2,7 +2,10 @@ package managedpostgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,5 +180,203 @@ func TestRecoveryAlertStaleEvidenceAfterOptIn(t *testing.T) {
 	success.CheckedAt = &at
 	if got := staleRecoveryAlert(policy, &success, at); got.resolution != "verified" {
 		t.Fatalf("fresh evidence did not resolve staleness: %+v", got)
+	}
+}
+
+func TestPostgresRecoveryAlertsRequireCurrentScheduledChecks(t *testing.T) {
+	store, _, ctx, account := postgresStoreFixture(t)
+	const marker = "private-order-marker"
+	provider := &restoreDrillTestProvider{
+		fakeProvider: fakeProvider{capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, deleteDone: true},
+		rowExists:    map[string]bool{},
+	}
+	clock := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	service, err := NewService(testRegistry(t, provider, nil), store, ServiceOptions{
+		Now: func() time.Time { return clock }, ProvisioningEnabled: func() bool { return true },
+		MaxBranchesPerAccount:      func(context.Context, string) (int, error) { return 1, nil },
+		AdmitScheduledRestoreDrill: func(context.Context, string, Database) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := service.Create(ctx, CreateRequest{AccountID: account, Name: "scheduled-alerts", Spec: testSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Minute)
+	scheduleRequest := api.SetManagedPostgresRestoreDrillScheduleRequest{
+		EverySeconds: 3600, Checks: []api.ManagedPostgresRestoreDrillRowCheck{
+			{Name: "order_marker", Kind: api.RestoreDrillRowExists, Table: "public.orders", KeyColumn: "id", KeyValue: marker},
+		},
+	}
+	setSchedule := func() string {
+		t.Helper()
+		schedule, err := service.SetRestoreDrillSchedule(ctx, account, source.ID, scheduleRequest)
+		if err != nil || schedule.ScheduleRevision == "" {
+			t.Fatalf("set schedule: %+v %v", schedule, err)
+		}
+		return schedule.ScheduleRevision
+	}
+	revision := setSchedule()
+	setPolicy := func(value *bool) api.ManagedPostgresRecoveryAlerts {
+		t.Helper()
+		policy := api.ManagedPostgresRecoveryAlertPolicy{MaxAgeSeconds: 300, BlockedAfterSeconds: 60, RequireScheduledChecks: value}
+		view, err := service.SetRecoveryAlertPolicy(ctx, account, source.ID, policy)
+		if err != nil || view.Policy == nil {
+			t.Fatalf("set policy: %+v %v", view, err)
+		}
+		return view
+	}
+	required := true
+	setPolicy(&required)
+	if view := setPolicy(nil); view.Policy.RequireScheduledChecks == nil || !*view.Policy.RequireScheduledChecks {
+		t.Fatalf("omitting the mode reset the policy: %+v", view.Policy)
+	}
+	evaluate := func() api.ManagedPostgresRecoveryAlerts {
+		t.Helper()
+		if err := service.EvaluateRecoveryAlerts(ctx); err != nil {
+			t.Fatal(err)
+		}
+		view, err := service.GetRecoveryAlerts(ctx, account, source.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	sweep := func() {
+		t.Helper()
+		if err := service.sweepRestoreDrills(ctx, 8); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runSchedule := func() string {
+		t.Helper()
+		run, created, err := service.RunRestoreDrillSchedule(ctx, account, source.ID, api.RunManagedPostgresRestoreDrillScheduleRequest{
+			RequestID: uuid.NewString(), ScheduleRevision: revision,
+		})
+		if err != nil || !created {
+			t.Fatalf("run schedule: %+v %t %v", run, created, err)
+		}
+		sweep()
+		return run.RunID
+	}
+	gate := func(status, runID string) {
+		t.Helper()
+		check, err := service.CheckScheduledRestoreDrill(ctx, account, source.ID, 5*time.Minute)
+		if err != nil || check.Status != status || check.Passed != (status == "passed") ||
+			check.ScheduleRevision != revision || check.LatestAttempt == nil || check.LatestAttempt.RunID != runID {
+			t.Fatalf("strict gate wanted %s on %s: %+v %v", status, runID, check, err)
+		}
+	}
+
+	if view := evaluate(); len(view.Alerts) != 0 {
+		t.Fatalf("initial grace period opened an alert: %+v", view.Alerts)
+	}
+	clock = clock.Add(time.Minute)
+	failedRun := runSchedule()
+	gate("failed", failedRun)
+	view := evaluate()
+	if len(view.Alerts) != 1 {
+		t.Fatalf("expected one failed alert: %+v", view.Alerts)
+	}
+	failure := view.Alerts[0]
+	if !failure.ScheduledChecks || failure.ScheduleRevision != revision || failure.RunID != failedRun ||
+		failure.Condition != "failed" || failure.ResolvedAt != nil || !slices.Equal(failure.FailedCheckNames, []string{"order_marker"}) {
+		t.Fatalf("wrong failure evidence: %+v", failure)
+	}
+	if command := failure.FollowUpAction(source.ID, "orders-team"); command == nil ||
+		!slices.Equal(command.CommandArgs, []string{"gregale", "--org", "orders-team", "postgres", "drill", "status", source.ID, failedRun, "--json"}) {
+		t.Fatalf("wrong failure command: %+v", command)
+	}
+	encoded, err := json.Marshal(view)
+	if err != nil || strings.Contains(string(encoded), marker) || strings.Contains(string(encoded), "public.orders") {
+		t.Fatalf("alert receipt exposed a check definition: %v", err)
+	}
+
+	clock = clock.Add(time.Minute)
+	manual := api.StartManagedPostgresRestoreDrillRequest{RunID: uuid.NewString(), PointInTime: clock.Add(-time.Minute)}
+	if _, created, err := service.StartRestoreDrill(ctx, account, source.ID, manual, nil); err != nil || !created {
+		t.Fatalf("manual drill: %t %v", created, err)
+	}
+	sweep()
+	generic, err := service.CheckRestoreDrill(ctx, account, source.ID, 5*time.Minute)
+	if err != nil || !generic.Passed || generic.LatestAttempt == nil || generic.LatestAttempt.RunID != manual.RunID {
+		t.Fatalf("manual drill should pass general checks: %+v %v", generic, err)
+	}
+	gate("failed", failedRun)
+	brief, err := service.ReadRecoveryStatus(ctx, account, source.ID, time.Hour)
+	if err != nil || brief.Database.Status != "failed" || !brief.Database.NeedsAttention ||
+		brief.Database.Evidence == nil || !brief.Database.Evidence.Passed || brief.Database.Evidence.LatestAttempt.RunID != manual.RunID {
+		t.Fatalf("the manual pass masked the failure or the general receipt was lost: %+v %v", brief, err)
+	}
+	proof := brief.Database.ScheduledEvidence
+	if proof == nil || proof.Passed || proof.ScheduleRevision != revision || proof.MaxAgeSeconds != 300 ||
+		proof.LatestAttempt == nil || proof.LatestAttempt.RunID != failedRun || len(proof.LatestAttempt.CheckResults) != 1 ||
+		proof.LatestAttempt.CheckResults[0].Name != "order_marker" {
+		t.Fatalf("brief lost the scheduled evidence or policy age: %+v", proof)
+	}
+	action := RecoveryAction(brief.Database, "orders-team")
+	if action == nil || !slices.Equal(action.CommandArgs,
+		[]string{"gregale", "--org", "orders-team", "postgres", "drill", "status", source.ID, failedRun, "--json"}) {
+		t.Fatalf("brief did not link the failed scheduled run: %+v", action)
+	}
+	report, err := service.ReadRecoveryReport(ctx, account, time.Hour)
+	if err != nil || report.NeedsAttentionCount != 1 || len(report.Items) != 1 || report.Items[0].Status != "failed" ||
+		report.Items[0].ScheduledEvidence == nil || report.Items[0].ScheduledEvidence.ScheduleRevision != revision {
+		t.Fatalf("fleet report masked the failure: %+v %v", report, err)
+	}
+	if view := evaluate(); len(view.Alerts) != 1 || view.Alerts[0].AlertID != failure.AlertID || view.Alerts[0].ResolvedAt != nil {
+		t.Fatalf("manual pass cleared the scheduled alert: %+v", view.Alerts)
+	}
+
+	clock = clock.Add(time.Minute)
+	provider.rowExists[marker] = true
+	passedRun := runSchedule()
+	gate("passed", passedRun)
+	brief, err = service.ReadRecoveryStatus(ctx, account, source.ID, time.Hour)
+	if err != nil || brief.Database.NeedsAttention || brief.Database.Status != "passed" || brief.Database.ScheduledEvidence == nil ||
+		!brief.Database.ScheduledEvidence.Passed || brief.Database.ScheduledEvidence.LatestAttempt.RunID != passedRun ||
+		RecoveryAction(brief.Database, "") != nil {
+		t.Fatalf("passing scheduled run did not verify readiness: %+v %v", brief, err)
+	}
+	if view := evaluate(); len(view.Alerts) != 1 || view.Alerts[0].AlertID != failure.AlertID ||
+		view.Alerts[0].ResolvedAt == nil || view.Alerts[0].Resolution != "verified" {
+		t.Fatalf("current scheduled pass did not clear the alert: %+v", view.Alerts)
+	}
+
+	clock = clock.Add(6 * time.Minute)
+	scheduleRequest.Checks[0].KeyValue = "edited-marker"
+	edited := setSchedule()
+	if edited == revision || setSchedule() != edited {
+		t.Fatal("schedule revision must change only on edit")
+	}
+	brief, err = service.ReadRecoveryStatus(ctx, account, source.ID, time.Hour)
+	if err != nil || brief.Database.Status != "missing" || !brief.Database.NeedsAttention ||
+		brief.Database.ScheduledGraceUntil == nil || !brief.Database.ScheduledGraceUntil.Equal(clock.Add(5*time.Minute)) ||
+		brief.Database.ScheduledEvidence == nil || brief.Database.ScheduledEvidence.ScheduleRevision != edited ||
+		brief.Database.ScheduledEvidence.LatestAttempt != nil {
+		t.Fatalf("edited schedule reused proof or lost its grace deadline: %+v %v", brief, err)
+	}
+	if view := evaluate(); len(view.Alerts) != 1 || view.Alerts[0].ResolvedAt == nil {
+		t.Fatalf("schedule edit did not start a fresh grace period: %+v", view.Alerts)
+	}
+	clock = clock.Add(6 * time.Minute)
+	brief, err = service.ReadRecoveryStatus(ctx, account, source.ID, time.Hour)
+	if err != nil || brief.Database.Status != "missing" || brief.Database.ScheduledGraceUntil != nil {
+		t.Fatalf("expired grace remained visible: %+v %v", brief, err)
+	}
+	view = evaluate()
+	if len(view.Alerts) != 2 || view.Alerts[0].Condition != "stale" || view.Alerts[0].ScheduleRevision != edited || view.Alerts[0].ResolvedAt != nil {
+		t.Fatalf("missing current proof did not alert after grace expired: %+v", view.Alerts)
+	}
+	if command := view.Alerts[0].FollowUpAction(source.ID, ""); command == nil ||
+		!slices.Equal(command.CommandArgs, []string{"gregale", "postgres", "drill", "schedule", "run-now", source.ID, "--schedule-revision", edited, "--wait", "--json"}) {
+		t.Fatalf("wrong stale-evidence command: %+v", command)
+	}
+	required = false
+	view = setPolicy(&required)
+	if view.Policy.RequireScheduledChecks != nil && *view.Policy.RequireScheduledChecks ||
+		len(view.Alerts) != 2 || view.Alerts[0].Resolution != "condition_cleared" {
+		t.Fatalf("disabling strict mode left its alert open: %+v", view)
 	}
 }

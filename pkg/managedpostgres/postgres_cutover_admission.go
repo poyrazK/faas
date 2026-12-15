@@ -2,8 +2,10 @@ package managedpostgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -54,6 +56,12 @@ func (s *PostgresStore) FenceCutoverAdmission(ctx context.Context, account, id s
 			return CutoverAdmissionFence{}, ErrConflict
 		}
 	} else {
+		// Reviewed restore switches pin their source and serving release
+		// until admission is fenced. The app lock serializes this check with
+		// deployment promotion and new binding reservations.
+		if err := checkReviewedRestoreSwitch(ctx, tx, account, c); err != nil {
+			return CutoverAdmissionFence{}, err
+		}
 		// The database trigger checks every member's verification against its
 		// own clock after the locks, including time spent waiting for them.
 		stamp, err := q.FenceManagedPostgresCutoverAdmission(ctx, tx, sqlc.FenceManagedPostgresCutoverAdmissionParams{AppID: appID, CutoverID: id})
@@ -63,4 +71,56 @@ func (s *PostgresStore) FenceCutoverAdmission(ctx context.Context, account, id s
 		fence.FencedAt = bindingDeliveryTime(stamp)
 	}
 	return fence, mapPostgresError(tx.Commit(ctx))
+}
+
+func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, cutover sqlc.ManagedPostgresCutover) error {
+	id, app, source := cutoverUUID(cutover.ID), cutoverUUID(cutover.AppID), cutoverUUID(cutover.SourceDatabaseID)
+	var hash, deployment string
+	err := tx.QueryRow(ctx, `
+		SELECT reviewed_source_hash, from_deployment_id::text
+		FROM release_database_switches
+		WHERE id = $1::uuid AND account_id = $2::uuid AND app_id = $3::uuid AND scope = $4
+		  AND source_database_id = $5::uuid AND reviewed_source_hash <> ''`, id, account, app, cutover.Scope, source).Scan(&hash, &deployment)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return mapPostgresError(err)
+	}
+	var releaseMatches bool
+	err = tx.QueryRow(ctx, `
+		SELECT count(*) = 1 AND coalesce(bool_and(id = $3::uuid), false)
+		FROM deployments WHERE app_id = $1::uuid AND scope = $2 AND status = 'live'`, app, cutover.Scope, deployment).Scan(&releaseMatches)
+	if err != nil {
+		return mapPostgresError(err)
+	}
+	if !releaseMatches {
+		return ErrRestoreSwitchPlanChanged
+	}
+	q := sqlc.New()
+	databases, err := q.LockManagedPostgresCutoverDatabases(ctx, tx, []string{source})
+	if err != nil {
+		return mapPostgresError(err)
+	}
+	if len(databases) != 1 {
+		return ErrRestoreSwitchPlanChanged
+	}
+	bindings, err := q.LockManagedPostgresCutoverBindings(ctx, tx, sqlc.LockManagedPostgresCutoverBindingsParams{
+		AccountID: account, AppID: app, DatabaseID: source, Scope: cutover.Scope,
+	})
+	if err != nil {
+		return mapPostgresError(err)
+	}
+	if restoreSwitchSQLSourceHash(databases[0], bindings) != hash {
+		return ErrRestoreSwitchPlanChanged
+	}
+	return nil
+}
+
+func restoreSwitchSQLSourceHash(source sqlc.ManagedPostgresDatabase, bindings []sqlc.ManagedPostgresBinding) string {
+	members := make([]Binding, 0, len(bindings))
+	for _, binding := range bindings {
+		members = append(members, bindingFromSQL(binding))
+	}
+	return RestoreSwitchSourceHash(databaseFromSQL(source), members)
 }

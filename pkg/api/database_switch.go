@@ -146,6 +146,26 @@ type CreateDatabaseSwitchRequest struct {
 	// Scope is the environment whose bindings move; empty is the default
 	// scope.
 	Scope string `json:"scope,omitempty"`
+	// ExpectedPlanHash binds the request to a reviewed restore preview.
+	ExpectedPlanHash string `json:"expected_plan_hash,omitempty"`
+	// RehearsalRunID attaches a completed app recovery rehearsal to the review.
+	RehearsalRunID string `json:"rehearsal_run_id,omitempty"`
+	// ExpectedRehearsalTarget checks the identities shown in a saved switch plan.
+	ExpectedRehearsalTarget *DatabaseRestoreSwitchTarget `json:"expected_rehearsal_target,omitempty"`
+}
+
+// DatabaseRestoreSwitchTarget pins the app and release identities from a saved
+// rehearsal-backed switch preview, including the lifetime of a named environment.
+type DatabaseRestoreSwitchTarget struct {
+	AppID         string `json:"app_id"`
+	DeploymentID  string `json:"deployment_id"`
+	ProjectID     string `json:"project_id,omitempty"`
+	EnvironmentID string `json:"environment_id,omitempty"`
+}
+
+func (t DatabaseRestoreSwitchTarget) Valid(scope string) bool {
+	return ValidDeploymentResponseCheckID(t.AppID) && ValidDeploymentResponseCheckID(t.DeploymentID) &&
+		ValidPostgresAppRehearsalEnvironment(scope, t.ProjectID, t.EnvironmentID)
 }
 
 // CreateDatabaseSwitch restores a database and moves the app to the copy,

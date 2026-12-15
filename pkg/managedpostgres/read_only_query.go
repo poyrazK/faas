@@ -40,6 +40,8 @@ type ReadOnlyQueryRequest struct {
 	SQL                string
 	MaxRows            int
 	MaxBytes           int
+	Arguments          []string
+	RestoreDrillTable  string // Require a local table and refuse row-security filtering.
 }
 
 // QueryColumn is one result column: its name and PostgreSQL type name.
@@ -164,13 +166,17 @@ func ValidateQuerySQL(sql string) error {
 // ErrUnsupported when the database's backend cannot run queries, and
 // ErrQueryBusy while another query of the database runs.
 func (s *Service) QueryReadOnly(ctx context.Context, database Database, sql string, maxRows int) (ReadOnlyQueryResult, error) {
-	if err := ValidateQuerySQL(sql); err != nil {
+	return s.queryReadOnly(ctx, database, ReadOnlyQueryRequest{SQL: sql, MaxRows: maxRows, MaxBytes: QueryMaxValueBytes})
+}
+
+func (s *Service) queryReadOnly(ctx context.Context, database Database, req ReadOnlyQueryRequest) (ReadOnlyQueryResult, error) {
+	if err := ValidateQuerySQL(req.SQL); err != nil {
 		return ReadOnlyQueryResult{}, err
 	}
-	if maxRows == 0 {
-		maxRows = QueryDefaultRows
+	if req.MaxRows == 0 {
+		req.MaxRows = QueryDefaultRows
 	}
-	if maxRows < 1 || maxRows > QueryMaxRows {
+	if req.MaxRows < 1 || req.MaxRows > QueryMaxRows {
 		return ReadOnlyQueryResult{}, fmt.Errorf("max_rows must be from 1 to %d: %w", QueryMaxRows, ErrInvalid)
 	}
 	if database.State != StateReady || database.ProviderResourceID == "" {
@@ -191,7 +197,8 @@ func (s *Service) QueryReadOnly(ctx context.Context, database Database, sql stri
 	callCtx, cancel := context.WithTimeout(ctx, queryCallTimeout)
 	defer cancel()
 	started := time.Now()
-	result, err := querier.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: database.ProviderResourceID, SQL: sql, MaxRows: maxRows, MaxBytes: QueryMaxValueBytes})
+	req.ProviderResourceID = database.ProviderResourceID
+	result, err := querier.QueryReadOnly(callCtx, req)
 	result.Duration = time.Since(started)
 	return result, err
 }
