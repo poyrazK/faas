@@ -155,7 +155,7 @@ event and changes no memberships, prices or customer assignments.
 For the internal pilot, upgrade the Application Auth template with its appended
 `sql/0010_reviewed_team_actions.sql`, run its normal release migration, and
 explicitly set **`AUTH_PRODUCT_CONTROL_TEAM_ENABLED=1` on that Auth app**. Keep
-the existing default-off **`FAAS_PRODUCT_CONTROL_ENABLED=1` apid gate** separate.
+the **`product_control` platform flag** (default off) separate.
 Restart/redeploy the affected service after changing its startup flag. An older
 or disabled Auth boundary returns `product_team_unavailable` through Product
 Control. Enabling the apid flag alone grants no team authority. Existing Auth
@@ -1689,7 +1689,7 @@ past due) and `GET /v1/apps/{slug}/product/billing/overdue-holds`.
   CLI or API; the console does not edit it. The customer portal explains the
   hold with the due date and a **View and pay invoice** link, disables new runs,
   and its usage guidance marks features `invoice_overdue`.
-- **Rollback.** With `FAAS_PRODUCT_CONTROL_ENABLED` off, holds are not
+- **Rollback.** With the `product_control` flag reaching no account, holds are not
   recomputed or enforced, because no new Product Control starts are admitted.
 
 ### Bill every customer in a billing run
@@ -2019,8 +2019,8 @@ capability or message content. There is no owner or CLI resume action. History
 cascades with source delivery retention and is bounded by the existing delivery
 cap; an opt-out is never rejected merely because a separate receipt quota is full.
 
-Everything remains gated by `FAAS_PRODUCT_CONTROL_ENABLED=1`; its default remains
-off. While Product Control is enabled, unsubscribe works even if email mode is
+Everything remains gated by the `product_control` platform flag; its default remains
+off. While the flag reaches any account, unsubscribe works even if email mode is
 disabled, Auth is down or a sealing key has been retired. Mail sending still has
 its independent existing switches. Real provider/mailbox qualification includes
 DKIM signing of the two unsubscribe headers, link/tracking behavior, proxy log
@@ -2063,7 +2063,7 @@ waiver reasons, handoff references, work prices or billing snapshots. Help and
 plan history additionally check the recorded organization; work/billing follow
 the currently mapped tenant's existing reader permissions.
 
-Everything remains behind the default-off `FAAS_PRODUCT_CONTROL_ENABLED` flag.
+Everything remains behind the default-off `product_control` platform flag.
 No provider credentials, deployment, migration, extra worker or email enablement
 are required. Owners retain their existing console activity view and
 `gregale product customers activity --app exports --tenant CUSTOMER_UUID`.
@@ -2075,7 +2075,7 @@ See [ADR-1725](../adr/1725-product-control-workspace-activity.md).
 `GET /v1/product-control/customer/{slug}/operations/{operation}/details` and a
 Run details panel in Recent work. Work entries in Updates → Workspace activity
 open the same panel. Both the read API and `portal-run.js` require the existing
-`FAAS_PRODUCT_CONTROL_ENABLED` switch, which remains off by default.
+`product_control` platform flag, which remains off by default.
 
 Use the live customer session and `X-Product-Organization` workspace selection.
 The API accepts no query selectors. View work is mandatory; View billing alone
