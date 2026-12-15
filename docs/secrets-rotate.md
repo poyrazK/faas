@@ -49,6 +49,12 @@ leaked value back. The current value stays:
 gregale env version purge STRIPE_SECRET_KEY --app api
 ```
 
+A key shared by every service of a project environment keeps its own history:
+
+```bash
+gregale environment env version purge shop production DATABASE_PASSWORD
+```
+
 ## Rotate a key in a secret group
 
 A key in a [secret group](secret-groups.md) rotates the same way, and
