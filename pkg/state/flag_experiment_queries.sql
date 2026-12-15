@@ -519,3 +519,81 @@ SELECT x.treated, count(*)::bigint AS exposed,
 FROM exposures x
 GROUP BY x.treated
 ORDER BY x.treated;
+
+-- name: FoldFlagExperimentAISpend :execrows
+-- Adds the AI gateway use of minutes in [window_from, window_until) to each
+-- customer unit: calls from the experiment's project's apps, from the
+-- minute of first exposure on (ADR-20261215190241 §1). Calls from outside
+-- Gregale have no app and are left out.
+UPDATE flag_experiment_units u
+SET ai_requests = u.ai_requests + s.requests,
+    ai_tokens = u.ai_tokens + s.tokens,
+    ai_cost_millicents = u.ai_cost_millicents + s.cost
+FROM (
+    SELECT u2.customer_id, sum(m.requests)::bigint AS requests,
+           sum(m.input_tokens + m.output_tokens)::bigint AS tokens,
+           sum(m.cost_millicents)::bigint AS cost
+    FROM flag_experiment_units u2
+    JOIN platform_tenant_ai_usage_minutes m
+      ON m.account_id = sqlc.arg(account_id)::uuid AND m.platform_tenant_id = u2.customer_id
+    JOIN apps a ON a.id = m.app_id
+    WHERE u2.experiment_id = sqlc.arg(experiment_id)::uuid AND u2.subject_hash IS NULL
+      AND a.project_id = sqlc.arg(project_id)::uuid
+      AND m.window_start >= sqlc.arg(window_from)::timestamptz
+      AND m.window_start < sqlc.arg(window_until)::timestamptz
+      AND m.window_start >= date_trunc('minute', u2.first_exposed_at)
+    GROUP BY u2.customer_id
+) s
+WHERE u.experiment_id = sqlc.arg(experiment_id)::uuid AND u.customer_id = s.customer_id AND u.subject_hash IS NULL;
+
+-- name: FoldFlagExperimentIssueSpend :execrows
+-- Adds the issue events received in [window_from, window_until) to each
+-- customer unit: events of the customer from the experiment environment's
+-- deployments, from first exposure on. An issue-day counts at the
+-- customer's first event of that issue in that UTC day, so it is counted
+-- once however the windows split the day (ADR-20261215190241 §2).
+UPDATE flag_experiment_units u
+SET issue_events = u.issue_events + s.events,
+    issue_days = u.issue_days + s.days
+FROM (
+    SELECT u2.customer_id, sum(e.occurrence_count)::bigint AS events,
+           (count(*) FILTER (WHERE NOT EXISTS (
+               SELECT 1 FROM issue_events p
+               WHERE p.issue_id = e.issue_id AND p.verified_platform_tenant_id = e.verified_platform_tenant_id
+                 AND p.received_at >= GREATEST(u2.first_exposed_at,
+                       date_trunc('day', e.received_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                 AND (p.received_at, p.id) < (e.received_at, e.id))))::bigint AS days
+    FROM flag_experiment_units u2
+    JOIN issue_events e ON e.verified_platform_tenant_id = u2.customer_id
+    JOIN apps a ON a.id = e.app_id
+    JOIN deployments d ON d.id = e.deployment_id
+    WHERE u2.experiment_id = sqlc.arg(experiment_id)::uuid AND u2.subject_hash IS NULL
+      AND a.project_id = sqlc.arg(project_id)::uuid
+      AND (d.scope = sqlc.arg(environment_slug)::text OR (d.scope = 'default' AND sqlc.arg(environment_slug)::text = 'production'))
+      AND e.received_at >= sqlc.arg(window_from)::timestamptz
+      AND e.received_at < sqlc.arg(window_until)::timestamptz
+      AND e.received_at >= u2.first_exposed_at
+    GROUP BY u2.customer_id
+) s
+WHERE u.experiment_id = sqlc.arg(experiment_id)::uuid AND u.customer_id = s.customer_id AND u.subject_hash IS NULL;
+
+-- name: SetFlagExperimentSpendThrough :exec
+UPDATE flag_experiments SET spend_through = sqlc.arg(spend_through)::timestamptz
+WHERE id = sqlc.arg(id)::uuid AND status = 'running';
+
+-- name: FlagExperimentSpendArms :many
+-- Per variant: exposed customer units (crossed ones left out) and their
+-- folded AI use and issue events (ADR-20261215190241 §3).
+SELECT variant::text AS variant,
+       count(*)::bigint AS exposed,
+       (count(*) FILTER (WHERE ai_requests > 0))::bigint AS customers_with_ai,
+       COALESCE(sum(ai_requests), 0)::bigint AS ai_requests,
+       COALESCE(sum(ai_tokens), 0)::bigint AS ai_tokens,
+       COALESCE(sum(ai_cost_millicents), 0)::bigint AS ai_cost_millicents,
+       (count(*) FILTER (WHERE issue_events > 0))::bigint AS customers_with_issues,
+       COALESCE(sum(issue_events), 0)::bigint AS issue_events,
+       COALESCE(sum(issue_days), 0)::bigint AS issue_days
+FROM flag_experiment_units
+WHERE experiment_id = sqlc.arg(experiment_id)::uuid AND NOT crossed AND subject_hash IS NULL
+GROUP BY variant
+ORDER BY variant;
