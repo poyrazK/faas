@@ -206,6 +206,8 @@ to refuse new placements.
   store sizing and a billing decision.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
 - **Desktops:** after previews.
+- **Checkpoints and named volumes:** see
+  [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`

@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CommandExitError, FilesystemEventType, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError, type FilesystemEvent } from '../src/index.js';
+import { CommandExitError, FilesystemEventType, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError, VolumeVersionBehindError, type FilesystemEvent } from '../src/index.js';
 
 const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
@@ -34,6 +34,10 @@ class FakeGregale {
   forkReq?: Record<string, unknown>;
   checkpointReq?: Record<string, unknown>;
   checkpointPolls = 0;
+  /** ADR-20261209094558 amendment 1: resume bodies, and agentd's refusal. */
+  resumeBodies: Record<string, unknown>[] = [];
+  refuseResume = false;
+  outcome?: { code: string; message?: string };
   created?: Record<string, unknown>;
   patched?: Record<string, unknown>;
   deleted = 0;
@@ -80,7 +84,16 @@ class FakeGregale {
         const op = path.slice(base.length);
         this.controls.push(op);
         if (op === '/pause') this.state = 'pausing';
-        else if (op === '/resume') this.state = 'resuming';
+        else if (op === '/resume') {
+          const req = text ? JSON.parse(text) : {};
+          this.resumeBodies.push(req);
+          this.state = 'resuming';
+          this.outcome = undefined;
+          if (this.refuseResume && !req.accept_older_volume_versions) {
+            this.state = 'paused';
+            this.outcome = { code: 'sandbox_volume_version_behind', message: 'accept the older version' };
+          }
+        }
         else if (op === '/fork') {
           this.forkReq = JSON.parse(text);
           return json(201, { forks: [{ ...this.view(), id: FORK, state: 'queued', kind: 'ephemeral', forked_from: ID }] });
@@ -270,6 +283,7 @@ class FakeGregale {
       expires_at: '2026-11-05T04:00:00Z',
       created_at: '2026-11-05T00:00:00Z',
       labels: { team: 'evals' },
+      ...(this.outcome ? { outcome: this.outcome } : {}),
       ...(this.state !== 'ready' && this.state !== 'frozen' && this.state !== 'queued' ? {} : { token: 'sbx-1', token_expires_at: new Date(Date.now() + 900_000).toISOString() }),
     };
   }
@@ -686,4 +700,20 @@ test('getMetrics maps the live stats history and is empty for a session that is 
   fake.statsRefusal = undefined;
   fake.state = 'paused';
   assert.deepEqual(await sbx.getMetrics(), []);
+});
+
+// adr: 20261209094558 amendment 1 — a resume refused because a written
+// volume's newer copy went with its node throws VolumeVersionBehindError at
+// once; acceptOlderVolumeVersions sends the owner's acceptance.
+test('connect needs acceptOlderVolumeVersions for an older volume version', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create({ ...opts, kind: 'persistent' });
+  await sbx.betaPause();
+  fake.refuseResume = true;
+  await assert.rejects(Sandbox.connect(ID, opts), (err) => err instanceof VolumeVersionBehindError && /sandbox_volume_version_behind/.test(err.message));
+  assert.equal(fake.state, 'paused');
+  await assert.rejects(sbx.connect(), VolumeVersionBehindError);
+  const back = await Sandbox.connect(ID, { ...opts, acceptOlderVolumeVersions: true });
+  assert.deepEqual(fake.resumeBodies, [{}, {}, { accept_older_volume_versions: true }]);
+  assert.equal(await back.isRunning(), true);
 });
