@@ -1680,6 +1680,10 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 		return actionDone(a.GetActionId(), "the session is closing")
 	}
 	defer act.unlockActions()
+	if a.GetKind() == api.SandboxExecActionCheckpoint {
+		// Persist performs its own activity, thaw and readiness checks.
+		return s.checkpointAction(ctx, wake, a.GetActionId())
+	}
 	if !act.tryBegin() {
 		return actionDone(a.GetActionId(), "the session is pausing")
 	}

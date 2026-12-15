@@ -452,6 +452,9 @@ func ErrAgentCallbackRateLimited(limit, observed int) *Problem {
 // (ADR-20261030125501 §2). Its consumer group orders messages by thread_id.
 const AgentInboxChannel = "agent-inbox"
 
+// AgentSchedulePrefix names recurring inbox events from gregale_create_schedule.
+const AgentSchedulePrefix = "agent-sched-"
+
 // Agent callback message kinds (ADR-20261030125501 §3).
 const (
 	AgentCallbackKindToolResult = "tool_result"

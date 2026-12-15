@@ -25,6 +25,18 @@ func (s *PgStore) LeaseQueueMessages(ctx context.Context, req QueueLeaseRequest)
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	leases, err := leaseQueueMessagesTx(ctx, tx, req, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("state: lease queue messages: %w", err)
+	}
+	return leases, nil
+}
+
+// A hosted agent also records the requesting thread in this transaction.
+func leaseQueueMessagesTx(ctx context.Context, tx pgx.Tx, req QueueLeaseRequest, hosted bool) ([]QueueLease, error) {
 	account, err := readEnvironmentQueueDeliveryAccount(ctx, tx, req.AccountID, req.AppID)
 	if err != nil {
 		return nil, err
@@ -47,10 +59,11 @@ func (s *PgStore) LeaseQueueMessages(ctx context.Context, req QueueLeaseRequest)
 	}
 	messages = min(messages, int(binding.MaxConcurrency)-int(active))
 	if messages <= 0 {
-		return []QueueLease{}, tx.Commit(ctx)
+		return []QueueLease{}, nil
 	}
 	candidates, err := q.QueueLeaseCandidates(ctx, tx, sqlc.QueueLeaseCandidatesParams{
-		AppID: app, BindingID: binding.ID, QueueName: binding.QueueName, CandidateLimit: int32(messages * 4)})
+		Hosted: hosted,
+		AppID:  app, BindingID: binding.ID, QueueName: binding.QueueName, CandidateLimit: int32(messages * 4)})
 	if err != nil {
 		return nil, err
 	}
@@ -79,9 +92,6 @@ func (s *PgStore) LeaseQueueMessages(ctx context.Context, req QueueLeaseRequest)
 			leases = append(leases, lease)
 			usedBytes += queueLeaseBytes(lease.Invocation)
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("state: lease queue messages: %w", err)
 	}
 	return leases, nil
 }
@@ -172,15 +182,17 @@ func leaseQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app,
 }
 
 func (s *PgStore) AckQueueLeases(ctx context.Context, accountID, appID, queueName string, receipts []string) (QueueLeaseOutcome, error) {
-	return s.settleQueueLeases(ctx, accountID, appID, queueName, receipts, func(ctx context.Context, tx pgx.Tx, inv Invocation, _ time.Time) (bool, error) {
-		if _, err := s.completeInvocationTx(ctx, tx, inv.ID, inv.Attempts, nil, true); err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return false, nil
-			}
-			return false, err
+	return s.settleQueueLeases(ctx, accountID, appID, queueName, receipts, s.ackQueueLeaseTx)
+}
+
+func (s *PgStore) ackQueueLeaseTx(ctx context.Context, tx pgx.Tx, inv Invocation, _ time.Time) (bool, error) {
+	if _, err := s.completeInvocationTx(ctx, tx, inv.ID, inv.Attempts, nil, true); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
 		}
-		return true, sqlc.New().DeleteQueueLeaseReceipt(ctx, tx, mustPgUUID(inv.ID))
-	})
+		return false, err
+	}
+	return true, sqlc.New().DeleteQueueLeaseReceipt(ctx, tx, mustPgUUID(inv.ID))
 }
 
 func (s *PgStore) NackQueueLeases(ctx context.Context, accountID, appID, queueName string, receipts []string, delay time.Duration, lastError string) (QueueLeaseOutcome, error) {
@@ -193,22 +205,26 @@ func (s *PgStore) NackQueueLeases(ctx context.Context, accountID, appID, queueNa
 		if err != nil {
 			return false, err
 		}
-		args := sqlc.RetryQueueLeaseInvocationParams{State: string(next.State), LastError: next.LastError,
-			DueAt: pgtype.Timestamptz{Time: next.DueAt, Valid: true}, ID: mustPgUUID(inv.ID),
-			Attempt: int32(inv.Attempts), ReplayGeneration: inv.ReplayGeneration}
-		if next.Outcome != nil {
-			args.Outcome = pgtype.Text{String: string(*next.Outcome), Valid: true}
-		}
-		if next.CompletedAt != nil {
-			args.CompletedAt = pgtype.Timestamptz{Time: *next.CompletedAt, Valid: true}
-		}
-		q := sqlc.New()
-		count, err := q.RetryQueueLeaseInvocation(ctx, tx, args)
-		if err != nil || count != 1 {
-			return false, err
-		}
-		return true, q.DeleteQueueLeaseReceipt(ctx, tx, mustPgUUID(inv.ID))
+		return retryQueueLeaseTx(ctx, tx, inv, next)
 	})
+}
+
+func retryQueueLeaseTx(ctx context.Context, tx pgx.Tx, inv, next Invocation) (bool, error) {
+	args := sqlc.RetryQueueLeaseInvocationParams{State: string(next.State), LastError: next.LastError,
+		DueAt: pgtype.Timestamptz{Time: next.DueAt, Valid: true}, ID: mustPgUUID(inv.ID),
+		Attempt: int32(inv.Attempts), ReplayGeneration: inv.ReplayGeneration}
+	if next.Outcome != nil {
+		args.Outcome = pgtype.Text{String: string(*next.Outcome), Valid: true}
+	}
+	if next.CompletedAt != nil {
+		args.CompletedAt = pgtype.Timestamptz{Time: *next.CompletedAt, Valid: true}
+	}
+	q := sqlc.New()
+	count, err := q.RetryQueueLeaseInvocation(ctx, tx, args)
+	if err != nil || count != 1 {
+		return false, err
+	}
+	return true, q.DeleteQueueLeaseReceipt(ctx, tx, mustPgUUID(inv.ID))
 }
 
 func (s *PgStore) ExtendQueueLeases(ctx context.Context, accountID, appID, queueName string, receipts []string, visibilitySeconds int) (QueueLeaseOutcome, error) {
@@ -233,16 +249,22 @@ func (s *PgStore) ExtendQueueLeases(ctx context.Context, accountID, appID, queue
 		if !ok {
 			return false, nil
 		}
-		until, err := q.ExtendQueueLeaseInvocation(ctx, tx, sqlc.ExtendQueueLeaseInvocationParams{LeaseSeconds: int32(seconds),
-			ID: mustPgUUID(inv.ID), Attempt: int32(inv.Attempts), ReplayGeneration: inv.ReplayGeneration})
+		_, err = extendQueueLeaseTx(ctx, tx, inv, seconds)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
-		if err != nil {
-			return false, err
-		}
-		return true, q.ExtendQueueLeaseReceipt(ctx, tx, sqlc.ExtendQueueLeaseReceiptParams{LeaseExpiresAt: until, InvocationID: mustPgUUID(inv.ID)})
+		return err == nil, err
 	})
+}
+
+func extendQueueLeaseTx(ctx context.Context, tx pgx.Tx, inv Invocation, seconds int) (time.Time, error) {
+	q := sqlc.New()
+	until, err := q.ExtendQueueLeaseInvocation(ctx, tx, sqlc.ExtendQueueLeaseInvocationParams{LeaseSeconds: int32(seconds),
+		ID: mustPgUUID(inv.ID), Attempt: int32(inv.Attempts), ReplayGeneration: inv.ReplayGeneration})
+	if err != nil {
+		return time.Time{}, err
+	}
+	return until.Time.UTC(), q.ExtendQueueLeaseReceipt(ctx, tx, sqlc.ExtendQueueLeaseReceiptParams{LeaseExpiresAt: until, InvocationID: mustPgUUID(inv.ID)})
 }
 
 // settleQueueLeases applies one receipt at a time, each in its own

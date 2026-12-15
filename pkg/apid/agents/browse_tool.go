@@ -156,8 +156,7 @@ func (h *Handler) deliverTaskEnd(ctx context.Context, end agentstore.SandboxTask
 	}
 	if live {
 		post := h.browseEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
-		_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
-			callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+		err = h.appendToolReply(ctx, grant, toolBrowse, post)
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
 			return fmt.Errorf("publish browse end: %w", err)
 		}

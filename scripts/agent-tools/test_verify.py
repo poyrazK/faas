@@ -1,0 +1,48 @@
+import unittest
+
+from verify import check, INVENTORY, INVOKE
+
+
+class ReleaseInventory(unittest.TestCase):
+    def setUp(self):
+        self.origin = "https://api.example.test"
+        self.manifest = {
+            "name": "gregale",
+            "endpoint": self.origin + INVOKE,
+            "tools": [{"name": name, "description": "test",
+                       "inputSchema": {"type": "object", "properties": {}}}
+                      for name in INVENTORY["core"]],
+        }
+
+    def test_minimal_host_requires_explicit_profile(self):
+        self.assertTrue(check(self.manifest, ["core"], self.origin)["ready"])
+        full = check(self.manifest, None, self.origin)
+        self.assertFalse(full["ready"])
+        self.assertIn("gregale_get_work_contract", full["missing"])
+
+    def test_same_count_wrong_tools(self):
+        self.manifest["tools"][0] = self.manifest["tools"][1]
+        report = check(self.manifest, ["core"], self.origin)
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["missing"], ["gregale_sleep"])
+        self.assertEqual(report["duplicate"], ["gregale_run"])
+
+    def test_wrong_target_and_unexpected_tools(self):
+        self.manifest["tools"].append({"name": "other"})
+        report = check(self.manifest, ["core"], "https://other.example.test")
+        self.assertFalse(report["ready"])
+        self.assertTrue(report["errors"])
+        self.assertEqual(report["unexpected"], ["other"])
+
+    def test_enqueue_compatibility(self):
+        self.manifest["tools"].append({"name": "gregale_enqueue", "description": "enqueue",
+            "inputSchema": {"type": "object", "properties": {
+                "result_schema": {}, "required_artifacts": {"type": "array"}},
+                "required": ["result_schema"]}})
+        report = check(self.manifest, None, self.origin)
+        self.assertIn("gregale_enqueue missing optional result_schema", report["errors"])
+
+    def test_invalid_response(self):
+        for manifest in (None, [], {}, {"name": "gregale", "tools": [None]}):
+            with self.assertRaises(ValueError):
+                check(manifest, None, self.origin)

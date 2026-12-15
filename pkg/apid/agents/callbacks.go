@@ -222,6 +222,10 @@ func (h *Handler) publish(ctx context.Context, grant CallbackToken, post api.Age
 	if err != nil {
 		return message, h.callbackPublishProblem(grant, err)
 	}
+	if o := observingTool(ctx); o != nil && post.Kind == api.AgentCallbackKindToolResult && post.MessageID == o.messageID {
+		o.answered = true
+		o.replyBytes = len(post.Data)
+	}
 	return message, nil
 }
 
@@ -261,7 +265,7 @@ func (h *Handler) grantFor(w http.ResponseWriter, r *http.Request, token string)
 
 // RevokeCallbacks handles POST /v1/agent-callbacks/revocations: every
 // callback URL issued for the thread until now stops working, and the
-// thread's pending sleeps are cancelled (tools.go). A URL issued later
+// thread's sleeps and recurring schedules are cancelled (tools.go). A URL issued later
 // works, so a thread can reopen.
 func (h *Handler) RevokeCallbacks(w http.ResponseWriter, r *http.Request, caller CallbackCaller) {
 	if !h.callbacksConfigured() {

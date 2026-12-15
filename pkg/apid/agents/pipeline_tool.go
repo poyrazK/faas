@@ -98,7 +98,7 @@ func (h *Handler) deliverPipelineCallback(ctx context.Context, link state.Execut
 		if p != nil {
 			return p
 		}
-		_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+		err = h.appendToolReply(ctx, grant, toolPipeline, post)
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
 			return err
 		}

@@ -564,6 +564,7 @@ var templateNames13 = []string{
 	"data-api-teams",
 	"data-api-support-console",
 	"flags-node",
+	"web-watch",
 }
 
 var rolloutRecoverFlags = []cliFlag{
@@ -6245,8 +6246,20 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Approve or deny the tool calls a hosted agent run waits on",
+		Short:   "Answer hosted agent questions and decide run approvals",
 		Subcommands: []cliSub{
+			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
+				{Name: subList, Short: "List pending questions, earliest deadline first",
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent input list"}},
+				{Name: "respond", Short: "Send a non-secret reply to one pending question", Positionals: []string{"<input-id>"},
+					Flags: []cliFlag{
+						{Name: "text", Short: "Text or one exact choice", Value: "TEXT"},
+						{Name: "fields", Short: "JSON object of named string answers", Value: "JSON"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging"}},
+			}},
 			{Name: "runs", Short: "Decide a run's tool calls that need approval", Subcommands: []cliSub{
 				{Name: "approvals", Short: "List a run's approvals, oldest first", Positionals: []string{"<run-id>"},
 					Notes:    []string{"ARGUMENTS is the agent's own summary of the call, shortened to one line; --json prints it whole with the SHA-256 of the exact arguments."},

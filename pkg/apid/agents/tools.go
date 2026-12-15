@@ -1,14 +1,13 @@
 package agents
 
-// Gregale's RAP toolset (ADR-20261030125501 §4). A stateless agent loads it
+// Gregale's RAP toolset (ADR-20261030125501 `4). A stateless agent loads it
 // like any RAP tool server: GET /v1/agent-tools/.well-known/rap-toolset
 // describes the tools, and the runtime posts each invocation to
 // /v1/agent-tools/invoke. The invocation's callback_url names its thread: it
 // must be a callback URL apid issued for the invocation's own thread
 // (callbacks.go), so a tool can only answer the thread that called it. An
 // invocation may also carry the app's credential, which must then own the
-// callback's endpoint; gregale_run (run_tool.go) and gregale_github_subscribe
-// (github_subscribe_tool.go) require it.
+// callback's endpoint. Runs, subscriptions, handoffs, human input and locks require it.
 //
 // gregale_sleep wakes the thread later. The wake-up is the call's tool result,
 // held as a realtime schedule on the endpoint's agent inbox until it is due,
@@ -99,6 +98,14 @@ type rapTool struct {
 	DisplayScript string         `json:"displayScript,omitempty"`
 }
 
+func objectTool(name, description string, props map[string]any, required ...string) rapTool {
+	schema := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return rapTool{Name: name, Description: description, InputSchema: schema, DisplayScript: fmt.Sprintf("%q", name)}
+}
+
 // Toolset handles GET /v1/agent-tools/.well-known/rap-toolset. The manifest
 // is static and names no account, like an API description.
 func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
@@ -106,6 +113,10 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 		api.WriteProblem(w, api.ErrCapacity("agent tools are unavailable on this control-plane host"))
 		return
 	}
+	httpkit.WriteJSON(w, http.StatusOK, h.toolset())
+}
+
+func (h *Handler) toolset() rapToolset {
 	manifest := rapToolset{
 		Name:        "gregale",
 		Description: "Gregale platform tools for stateless agents. Each result arrives at the call's callback URL.",
@@ -135,13 +146,43 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 	if h.ExecOpen != nil {
 		manifest.Tools = append(manifest.Tools, sandboxTool())
 	}
+	if h.artifactStore() != nil {
+		manifest.Tools = append(manifest.Tools, artifactTools()...)
+		if h.WorkQueues != nil {
+			manifest.Tools = append(manifest.Tools, workPublicationTools()...)
+		}
+	}
 	if h.PipelineToolEnabled {
 		manifest.Tools = append(manifest.Tools, pipelineTool())
 	}
 	if h.TaskToolEnabled {
 		manifest.Tools = append(manifest.Tools, taskTool())
 	}
-	httpkit.WriteJSON(w, http.StatusOK, manifest)
+	if h.EventSubscriptions != nil {
+		manifest.Tools = append(manifest.Tools, eventTools()...)
+	}
+	if h.handoffStore() != nil {
+		manifest.Tools = append(manifest.Tools, handoffTools()...)
+	}
+	if h.inputStore() != nil {
+		manifest.Tools = append(manifest.Tools, inputTools()...)
+	}
+	if h.lockStore() != nil {
+		manifest.Tools = append(manifest.Tools, lockTools()...)
+	}
+	if h.memoryStore() != nil {
+		manifest.Tools = append(manifest.Tools, memoryTools()...)
+	}
+	if h.WorkQueues != nil {
+		manifest.Tools = append(manifest.Tools, queueTools()...)
+	}
+	if h.workerPools() != nil {
+		manifest.Tools = append(manifest.Tools, workerPoolTools()...)
+	}
+	if h.scheduleHistory() != nil {
+		manifest.Tools = append(manifest.Tools, scheduleTools()...)
+	}
+	return manifest
 }
 
 // InvokeTool handles POST /v1/agent-tools/invoke. As RAP asks, it
@@ -170,16 +211,7 @@ func (h *Handler) InvokeTool(w http.ResponseWriter, r *http.Request, caller *Cal
 	if !ok {
 		return
 	}
-	problem := checkInvocation(grant, inv)
-	if problem == nil {
-		problem = h.admit(r.Context(), grant)
-	}
-	if problem == nil && caller != nil {
-		_, problem = caller.endpoint(r.Context(), h.Inbox, grant.EndpointID)
-	}
-	if problem == nil {
-		problem = h.runTool(r.Context(), grant, inv, caller)
-	}
+	problem := h.invokeObserved(r.Context(), grant, inv, caller)
 	if problem != nil {
 		writeCallbackProblem(w, r, problem)
 		return
@@ -213,33 +245,74 @@ func checkInvocation(grant CallbackToken, inv rapInvocation) *api.Problem {
 	return nil
 }
 
-func (h *Handler) runTool(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller) *api.Problem {
-	switch inv.Operation {
+type toolHandler func(context.Context, CallbackToken, rapInvocation, *CallbackCaller) *api.Problem
+
+// The routing switch is also the allowlist for telemetry. Never use a
+// caller-supplied name as a label unless dispatch recognizes it.
+func (h *Handler) toolHandler(operation string) toolHandler {
+	switch operation {
 	case toolSleep:
-		return h.sleep(ctx, grant, inv)
+		return h.sleep
+	case toolCreateSchedule, toolListSchedules, toolGetSchedule, toolCancelSchedule:
+		return h.scheduleTool
 	case toolPipeline:
-		return h.startPipeline(ctx, grant, inv, caller)
+		return h.startPipeline
 	case toolTask:
-		return h.startTask(ctx, grant, inv, caller)
+		return h.startTask
 	case toolRun:
-		return h.startRun(ctx, grant, inv, caller)
+		return h.startRun
 	case toolGitHubSubscribe:
-		return h.subscribeGitHub(ctx, grant, inv, caller)
+		return h.subscribeGitHub
+	case toolCreateWebhook, toolSubscribeEvent, toolListSubscriptions, toolGetEvents, toolCancelSubscription:
+		return h.eventTool
+	case toolHandoff, toolAcceptHandoff, toolGetHandoff, toolCompleteHandoff, toolCancelHandoff:
+		return h.handoffTool
+	case toolAskHuman, toolGetInput, toolCancelInput:
+		return h.inputTool
+	case toolAcquireLock, toolRenewLock, toolReleaseLock, toolGetLock:
+		return h.lockTool
+	case toolRemember, toolRecall, toolListMemories, toolSearchMemory, toolForget:
+		return h.memoryTool
+	case toolCreatePool, toolGetPool, toolScalePool, toolPausePool, toolDeletePool:
+		return h.workerPoolTool
+	case toolEnqueue, toolClaimWork, toolExtendWork, toolCompleteWork, toolRetryWork, toolQueueStatus,
+		toolEnqueueBatch, toolGetWorkResult, toolGetBatch, toolWaitForResults, toolCancelBatch,
+		toolListFailedWork, toolGetWorkFailure, toolReplayWork, toolReplayFailedBatch,
+		toolCheckpointWork, toolGetWorkCheckpoint, toolGetWorkProgress, toolClearWorkCheckpoint,
+		toolEnqueueAfter, toolGetWorkDependencies, toolGetDependencyResults, toolCancelWork,
+		toolGetWorkContract, toolValidateWorkOutput, toolGetWorkValidationErrors:
+		return h.queueTool
+	case toolPublishWorkArtifact, toolListDependencyArtifacts, toolGetArtifactLineage, toolImportDependencyArtifact:
+		return h.workFileTool
+	case toolSaveArtifact, toolGetArtifact, toolListArtifacts, toolShareArtifact, toolDeleteArtifact:
+		return h.artifactTool
 	case toolBrowse:
-		return h.startBrowse(ctx, grant, inv, caller)
+		return h.startBrowse
 	case toolBrowser:
-		return h.startBrowser(ctx, grant, inv, caller)
+		return h.startBrowser
 	case toolDesktop:
-		return h.startDesktop(ctx, grant, inv, caller)
+		return h.startDesktop
 	case toolSandbox:
-		return h.startSandbox(ctx, grant, inv, caller)
+		return h.startSandbox
 	}
-	tools := []string{toolSleep, toolRun, toolGitHubSubscribe, toolBrowse, toolBrowser}
-	if h.DesktopOpen != nil {
-		tools = append(tools, toolDesktop)
+	return nil
+}
+
+func (h *Handler) workFileTool(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller) *api.Problem {
+	if h.WorkQueues == nil || h.artifactStore() == nil {
+		return h.answerTool(ctx, grant, inv, "Queue artifact tools are unavailable here.")
 	}
-	if h.ExecOpen != nil {
-		tools = append(tools, toolSandbox)
+	if inv.Operation == toolImportDependencyArtifact {
+		return h.artifactTool(ctx, grant, inv, caller)
+	}
+	return h.queueTool(ctx, grant, inv, caller)
+}
+
+func (h *Handler) unknownTool(ctx context.Context, grant CallbackToken, inv rapInvocation, _ *CallbackCaller) *api.Problem {
+	manifest := h.toolset()
+	tools := make([]string, len(manifest.Tools))
+	for i, tool := range manifest.Tools {
+		tools[i] = tool.Name
 	}
 	return h.answerTool(ctx, grant, inv, fmt.Sprintf("unknown operation %q; the gregale toolset has %s and %s", inv.Operation,
 		strings.Join(tools[:len(tools)-1], ", "), tools[len(tools)-1]))
@@ -267,7 +340,7 @@ func toolResultPost(grant CallbackToken, inv rapInvocation, text string) (api.Ag
 
 // sleep schedules the call's tool result on the inbox for the wake-up time.
 // A retried invocation finds its schedule already there.
-func (h *Handler) sleep(ctx context.Context, grant CallbackToken, inv rapInvocation) *api.Problem {
+func (h *Handler) sleep(ctx context.Context, grant CallbackToken, inv rapInvocation, _ *CallbackCaller) *api.Problem {
 	now := h.now()
 	wake, text, err := sleepWake(inv.Arguments, now)
 	if err != nil {
@@ -362,7 +435,7 @@ func sleepScheduleID(threadID, callID string) string {
 	return sleepSchedulePrefix + hex.EncodeToString(sum[:16])
 }
 
-// cancelSleeps cancels the thread's pending sleeps, so a revoked thread does
+// cancelSleeps cancels sleeps and recurring wake-ups, so a revoked thread does
 // not wake. A wake-up the schedule worker publishes at this moment may still
 // land, as a post racing the revocation would. A sleep whose version moves
 // under the cancel (a failed publish rescheduled it) is read again.
@@ -377,7 +450,8 @@ func (h *Handler) cancelSleeps(ctx context.Context, endpointID, threadID string)
 		}
 		moved := false
 		for _, row := range rows {
-			if !strings.HasPrefix(row.ID, sleepSchedulePrefix) || row.Metadata["thread_id"] != threadID || row.Status != "pending" {
+			if (!strings.HasPrefix(row.ID, sleepSchedulePrefix) && !row.IsAgentSchedule()) ||
+				row.Metadata["thread_id"] != threadID || (row.Status != "pending" && row.Status != "paused") {
 				continue
 			}
 			_, err := h.Sleeps.UpdateManagedRealtimeSchedule(ctx, endpointID, api.AgentInboxChannel, row.ID, row.Version, nil)

@@ -1,0 +1,111 @@
+# Release and observe hosted agent tools
+
+The hosted RAP endpoint advertises the tools a control-plane host offers.
+The coding-agent MCP server has a separate catalog. Discovery requires
+no credentials. Calling a hosted tool still requires a live thread and
+the applicable authorization.
+
+## Verify a candidate
+
+1. Run `make agent-tools-readiness` from the repository root. This checks
+   the [release inventory](../scripts/agent-tools/inventory.json) against
+   actual handler responses with full and partial configuration. It checks
+   dispatch routes, unique names, required arguments, and compatibility
+   with jobs submitted without output contracts.
+2. Use a disposable PostgreSQL database and run
+   `go test -count=1 ./pkg/apid/agents ./pkg/state/agents`. Start with an
+   empty public schema. Run `make migration-lint` and
+   `make version-skew-check` against the intended base. After integrating
+   main, regenerate the schema snapshot and SQL clients before building
+   the release. The [compatibility guide](release-compatibility.md) explains
+   deployment order.
+3. Apply the data migrations first. Verify the sandbox action check
+   preserves all browser actions already present. Upgrade control-plane
+   hosts and the affected sandbox workers before enabling new producers.
+   Keep the previous worker configuration available through the canary.
+4. Capture discovery from the **target** host. Supply its own HTTPS origin.
+   The checker verifies the invocation URL so a staging response pointing
+   to production fails the gate.
+
+```sh
+origin=https://api.gregale.dev
+curl -fsS "$origin/v1/agent-tools/.well-known/rap-toolset" > manifest.json
+python3 scripts/agent-tools/verify.py --origin "$origin" manifest.json
+```
+
+Without `--group` the check expects the full inventory. For a staged rollout
+use repeated `--group` arguments to select exactly the enabled groups.
+Core is always included. Use `--group core` for the original five tools.
+Missing, unexpected, duplicate and malformed entries fail the check. Exit
+status 1 means a mismatch. Exit status 2 means invalid input.
+
+| Group | What to verify on the target |
+| --- | --- |
+| Core | Callback signing, inbox delivery, sleep scheduler, browser and run services |
+| Task and pipeline | Execution API, V2 and task switches, plus pipelines for pipeline calls |
+| Desktop and sandbox | Respective session openers and compatible worker versions |
+| Artifacts and publications | Exec sessions, browser session store and object storage. Publications also require queues |
+| Schedules | Retained history and schedule delivery |
+| Events, handoffs, human input, locks and memory | Agent store, callback delivery, thread revocation and cleanup |
+| Queues and pools | PostgreSQL queue store, pull binding and configured worker endpoint |
+
+## Canary a job before rollout
+
+Discovery proves which tools are offered. Verify execution separately with
+a private test app and dedicated pull queue. Use a canary account that
+has the agents capability. Do not post tokens or tool arguments in the
+release record.
+
+1. Use [the output contract example](agent-work-queues.md#require-job-outputs)
+   and submit a dependent job. Claim the first job from a worker thread.
+2. Omit a required field or file at completion. Expect `invalid`, a usable
+   claim and a blocked child. Repeat the same call ID and arguments to
+   verify the original reply survives retries.
+3. Submit a corrected result with a fresh call ID on the same claim.
+   Verify one completed attempt, an accessible named output and an eligible
+   child. Verify that another thread cannot read the old claim.
+4. Repeat with [a worker pool](agent-worker-pools.md), then complete a job
+   without a contract. Check the thread trace and control-plane metrics.
+   Record the release revision, selected groups, pass/fail and timestamps.
+
+Hold rollout if any host fails discovery, a callback cannot be delivered,
+a bad result releases a child, or a worker cannot settle ordinary work.
+Pause new producers and pools, drain or cancel contracted jobs, and keep
+compatible consumers running for outstanding leases. Roll binaries back
+with the expanded schema in place. Dropping the contract table cancels
+unfinished contracted jobs. See the [contract decision](adr/20261215160800-agent-work-contracts.md).
+
+## Diagnose a call
+
+For an individual thread, open the authenticated
+[Rust starter trace](../cmd/gregale/templates/agent-infinity-rust/README.md#inspect-tool-calls).
+Inspect the oldest waiting calls and the latest failed validation. A long
+sleep or an intentional wait for human input may be healthy.
+
+On the control plane, find the structured `agent tool` log entry. Search
+for its `call_key` to follow the same invocation through retries and
+background replies across replicas. The key is a digest scoped to the
+account, endpoint, thread and result message. It is a correlation aid,
+never a credential. Spans named `agent.tool.invoke` and
+`agent.tool.deliver` carry the same key, operation and outcome. They
+record byte counts without arguments, result content or callback URLs.
+
+The metrics below use the daemon's configured prefix. Labels use known
+tool names or `unknown`. The call key stays out of metric labels.
+
+| Metric suffix | Interpretation |
+| --- | --- |
+| `agent_tool_requests_total` | Attempts reaching dispatch after callback verification, by tool and outcome. A repeated request counts again |
+| `agent_tool_dispatch_seconds` | Histogram of admission and dispatch time by tool. A deferred operation's later wait is excluded |
+| `agent_tool_in_flight` | Dispatches currently running on this replica |
+| `agent_tool_deliveries_total` | Attempts to publish delayed run, task, pipeline, browse, browser, desktop, sandbox and queue replies |
+
+An `answered` request received an immediate reply. A `deferred` request
+returned before the reply. Neither proves successful business execution.
+Queue outcomes include `invalid`, `blocked`, `stale`, `limited`, `waiting`,
+`timeout` and `completed`. A delivery can be `published`, `gone`,
+`conflict` or `error`. A conflict means the message ID already has a
+different reply. Inspect repeated errors before retrying external work.
+A scheduled sleep or subscription event uses a separate delivery path.
+Request counts and byte counts are operational signals. They do not
+measure tokens, compute time or charges.

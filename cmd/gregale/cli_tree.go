@@ -79,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Approve or deny the tool calls hosted agent runs wait on", "Agents"},
+	{"agent", "Answer hosted agent questions and decide run approvals", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -488,10 +488,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client wait", "mcp task-wait"},
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
-	// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
+	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
+	{"agent input list", "agents inputs list"},
+	{"agent input respond", "agents inputs respond"},
 
 	// Account.
 	{"account mfa", "mfa"},

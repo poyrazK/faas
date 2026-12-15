@@ -170,7 +170,7 @@ func (s *Service) runScheduleRound(ctx context.Context, store state.ManagedRealt
 
 // publishDueSchedule publishes one admitted due schedule and fans it out.
 func (s *Service) publishDueSchedule(ctx context.Context, store state.ManagedRealtimeScheduleStore, log *slog.Logger, schedule state.ManagedRealtimeSchedule) {
-	msg, err := store.PublishManagedRealtimeSchedule(ctx, schedule)
+	msg, err := s.publishCheckedSchedule(ctx, store, schedule)
 	if errors.Is(err, state.ErrManagedRealtimeScheduleSkipped) || errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNotFound) {
 		return
 	}
@@ -197,4 +197,24 @@ func (s *Service) publishDueSchedule(ctx context.Context, store state.ManagedRea
 	} else if _, err := s.Owner.Publish(ctx, msg.EndpointID, msg.Channel, payload); err != nil {
 		log.Warn("scheduled realtime publish live fanout failed", "schedule_id", schedule.ID, "sequence", msg.Sequence, "err", err)
 	}
+}
+
+func (s *Service) publishCheckedSchedule(ctx context.Context, store state.ManagedRealtimeScheduleStore, row state.ManagedRealtimeSchedule) (state.ManagedRealtimeChannelMessage, error) {
+	if row.IsAgentSchedule() {
+		if s.CheckAgentSchedule == nil {
+			return state.ManagedRealtimeChannelMessage{}, errors.New("agent schedule checks unavailable")
+		}
+		allowed, err := s.CheckAgentSchedule(ctx, row)
+		if err != nil {
+			return state.ManagedRealtimeChannelMessage{}, err
+		}
+		if !allowed {
+			_, err = store.UpdateManagedRealtimeSchedule(ctx, row.EndpointID, row.Channel, row.ID, row.Version, nil)
+			if err == nil {
+				err = state.ErrManagedRealtimeScheduleSkipped
+			}
+			return state.ManagedRealtimeChannelMessage{}, err
+		}
+	}
+	return store.PublishManagedRealtimeSchedule(ctx, row)
 }

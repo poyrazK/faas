@@ -48,9 +48,10 @@ type Handler struct {
 	Store Store
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files storage.StorageBackend
-	Audit func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log   *slog.Logger
+	Files       storage.StorageBackend
+	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
+	Log         *slog.Logger
+	ToolMetrics *ToolMetrics
 	// Agent callbacks (ADR-20261030125501 §3, callbacks.go). Callbacks signs
 	// tokens and Inbox publishes them; without both the callback routes
 	// answer capacity_unavailable. CallbackBaseURL is the public API origin
@@ -71,6 +72,8 @@ type Handler struct {
 	// Sleeps holds gregale_sleep's wake-ups (ADR-20261030125501 §4,
 	// tools.go); without it the toolset routes answer capacity_unavailable.
 	Sleeps SleepSchedules
+	// SchedulesEnabled follows the retained realtime worker switch.
+	SchedulesEnabled func() bool
 	// RunCallbacks lists and settles finished gregale_run runs (run_tool.go);
 	// without it no apid delivers them.
 	RunCallbacks           RunCallbackStore
@@ -88,6 +91,9 @@ type Handler struct {
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore
+	// EventSubscriptions persists thread-scoped platform and webhook subscriptions.
+	EventSubscriptions EventSubscriptionStore
+	WorkQueues         WorkQueueStore
 	// Browse admits gregale_browse's browser tasks (browse_tool.go) and
 	// SandboxTasks lists and settles the ended ones; without Browse the
 	// tool answers that browser sandboxes are off.

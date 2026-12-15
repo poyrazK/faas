@@ -34,8 +34,11 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	}
 	if pool != nil {
 		h.Store = agentstore.New(pool)
+		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
 	}
 	s.configureAgentCallbacks(h)
+	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
+	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.agentAPI = h
 }
 
@@ -86,6 +89,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	}
 	if subs, ok := h.Store.(agents.GitHubSubscriptionStore); ok {
 		h.GitHubSubscriptions = subs
+	}
+	if subs, ok := h.Store.(agents.EventSubscriptionStore); ok {
+		h.EventSubscriptions = subs
 	}
 	if s.sessions != nil {
 		if signer, err := agents.NewCallbackSigner(s.sessions.BindingKey()); err == nil {
@@ -141,6 +147,18 @@ func (s *server) withAgentOutputFiles(backend storage.StorageBackend) {
 	if s.sandboxAPI != nil {
 		s.sandboxAPI.Files = backend
 	}
+}
+
+func (s *server) downloadAgentArtifact(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	h.DownloadAgentArtifact(w, r, app.AccountID, app.ID)
 }
 
 func (s *server) getAgentRunOutputFile(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -222,6 +240,15 @@ func (s *server) agentCallbackCallerRoute(next func(http.ResponseWriter, *http.R
 			return s.authorizeCallbackEndpoint(r, acct, endpoint)
 		}, Issuer: func(endpoint state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
 			return s.callbackIssuer(r, acct, endpoint)
+		}, ResolveEventApp: func(slug string) (string, *api.Problem) {
+			app, err := s.store.AppBySlug(r.Context(), slug)
+			if errors.Is(err, state.ErrNotFound) || err == nil && app.AccountID != acct.ID {
+				return "", api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
+			}
+			if err != nil {
+				return "", api.ErrCapacity("could not resolve event app")
+			}
+			return app.ID, s.authorizeNamedApp(r, acct, app)
 		}})
 	})))
 	workload := middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
@@ -333,6 +360,22 @@ func (s *server) getAgentToolset(w http.ResponseWriter, r *http.Request) {
 	s.agentAPI.Toolset(w, r)
 }
 
+func (s *server) receiveAgentWebhook(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.ReceiveWebhook(w, r)
+}
+
+func (s *server) agentWebhookKey(w http.ResponseWriter, r *http.Request, caller agents.CallbackCaller) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.WebhookKey(w, r, caller)
+}
+
 // agentToolInvokeRoute serves an invocation with or without the app's
 // credential. A credential goes through the callback issuers' chain, so a
 // bad one is refused as it is there; gregale_run requires one.
@@ -371,6 +414,23 @@ func (s *server) closeAgentToolThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agentAPI.CloseThread(w, r)
+}
+
+// The answer surface accepts authenticated account users. Workload
+// tokens only reach the separate RAP invocation surface.
+func (s *server) agentInputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	caller := agents.CallbackCaller{Account: acct, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
+		return s.authorizeCallbackEndpoint(r, acct, endpoint)
+	}}
+	if r.Method == http.MethodPost {
+		h.AnswerInput(w, r, caller)
+		return
+	}
+	h.ListInputs(w, r, caller)
 }
 
 func (s *server) listAgentRunApprovals(w http.ResponseWriter, r *http.Request, acct state.Account) {

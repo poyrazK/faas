@@ -11,6 +11,1051 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const ackAgentPoolDelivery = `-- name: AckAgentPoolDelivery :exec
+UPDATE agent_pool_workers SET next_attempt_at=NULL WHERE claim_id=$1
+`
+
+func (q *Queries) AckAgentPoolDelivery(ctx context.Context, db DBTX, claimID pgtype.UUID) error {
+	_, err := db.Exec(ctx, ackAgentPoolDelivery, claimID)
+	return err
+}
+
+const ackAgentQueueWaiter = `-- name: AckAgentQueueWaiter :exec
+WITH ack AS (UPDATE agent_result_calls SET next_attempt_at=NULL WHERE id=$1::uuid)
+UPDATE agent_queue_calls SET next_attempt_at=NULL WHERE id=$1::uuid
+`
+
+func (q *Queries) AckAgentQueueWaiter(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, ackAgentQueueWaiter, id)
+	return err
+}
+
+const agentFailedWork = `-- name: AgentFailedWork :many
+SELECT w.message_id,w.position_index,i.state,i.attempts,i.replay_generation,i.completed_at,
+ coalesce(convert_from(c.receipt,'UTF8')::jsonb->>'batch_id','')::text AS batch_id,
+ agent_work_failure_reason(left(i.last_error,1024),i.outcome_code,i.state)::text AS reason,
+ CASE WHEN i.replay_generation>=$1::bigint THEN 'replay_limit'
+      WHEN i.deadline_at<=statement_timestamp() OR i.start_deadline_at<=statement_timestamp() THEN 'deadline_expired'
+      WHEN i.quota_reserved OR i.work_policy_name IS NOT NULL OR i.operation_id IS NOT NULL
+        OR i.outcome='uncertain' OR EXISTS (SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
+        THEN 'ineligible'
+      WHEN i.state='dead_letter' AND NOT EXISTS (
+        SELECT 1 FROM production_dead_letter_events d WHERE d.source='invocation' AND d.source_id=i.id
+        AND d.app_id=c.app_id AND d.account_id=c.account_id AND d.replayed_at IS NULL) THEN 'ledger_unavailable'
+      WHEN coalesce((convert_from(c.routing,'UTF8')::jsonb->'input_counts'->>(w.position_index-1))::integer,0)
+        > (SELECT count(*) FROM agent_work_files g WHERE g.message_id=w.message_id AND g.direction='input')
+        OR EXISTS (SELECT 1 FROM agent_work_files g WHERE g.message_id=w.message_id AND g.direction='input'
+        AND NOT EXISTS (SELECT 1 FROM agent_ready_artifacts f WHERE f.id=g.artifact_id
+         AND f.account_id=c.account_id AND f.app_id=c.app_id AND f.endpoint_id=c.endpoint_id AND f.thread_id=c.thread_id
+         AND f.issuer_account=$2::text AND f.issuer_org=$3::text
+         AND f.issuer_revision=$4::bigint)) THEN 'input_unavailable'
+      ELSE '' END::text AS blocked
+FROM agent_queue_calls c JOIN agent_work_items w ON w.producer_id=c.id
+ JOIN production_invocation_work i ON i.id=w.message_id AND i.source='queue' AND i.account_id=c.account_id
+    AND i.app_id=c.app_id AND i.queue_binding_id=c.binding_id AND i.queue_name=c.queue_name
+WHERE c.account_id=$5::uuid AND c.app_id=$6::uuid
+ AND c.org_id IS NOT DISTINCT FROM $7::uuid AND c.binding_id=$8::uuid
+ AND c.endpoint_id=$9::uuid AND c.thread_id=$10::text
+ AND c.operation='enqueue' AND c.issued_at>$11::timestamptz
+ AND c.created_at+interval '48 hours'>statement_timestamp()
+ AND convert_from(c.routing,'UTF8')::jsonb->>'IssuerAccount'=$2::text
+ AND convert_from(c.routing,'UTF8')::jsonb->>'IssuerOrg'=$3::text
+ AND convert_from(c.routing,'UTF8')::jsonb->>'IssuerRevision'=$4::bigint::text
+ AND w.finished_at IS NULL AND i.state IN ('failed','dead_letter')
+ AND ($12::uuid IS NULL OR c.id=$12::uuid)
+ AND ($13::uuid IS NULL OR w.message_id=$13::uuid)
+ AND ($14::uuid IS NULL OR w.message_id<$14::uuid)
+ORDER BY w.message_id DESC LIMIT $15::integer
+`
+
+type AgentFailedWorkParams struct {
+	MaxReplays      int64
+	IssuerAccount   string
+	IssuerOrg       string
+	IssuerRevision  int64
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	OrgID           pgtype.UUID
+	BindingID       pgtype.UUID
+	EndpointID      pgtype.UUID
+	ThreadID        string
+	RevokedBefore   pgtype.Timestamptz
+	BatchID         pgtype.UUID
+	MessageID       pgtype.UUID
+	BeforeMessageID pgtype.UUID
+	PageSize        int32
+}
+
+type AgentFailedWorkRow struct {
+	MessageID        pgtype.UUID
+	PositionIndex    int32
+	State            string
+	Attempts         int32
+	ReplayGeneration int64
+	CompletedAt      pgtype.Timestamptz
+	BatchID          string
+	Reason           string
+	Blocked          string
+}
+
+// ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
+func (q *Queries) AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedWorkParams) ([]AgentFailedWorkRow, error) {
+	rows, err := db.Query(ctx, agentFailedWork,
+		arg.MaxReplays,
+		arg.IssuerAccount,
+		arg.IssuerOrg,
+		arg.IssuerRevision,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+		arg.BindingID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.RevokedBefore,
+		arg.BatchID,
+		arg.MessageID,
+		arg.BeforeMessageID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentFailedWorkRow{}
+	for rows.Next() {
+		var i AgentFailedWorkRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.PositionIndex,
+			&i.State,
+			&i.Attempts,
+			&i.ReplayGeneration,
+			&i.CompletedAt,
+			&i.BatchID,
+			&i.Reason,
+			&i.Blocked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentPoolCallByKey = `-- name: AgentPoolCallByKey :one
+SELECT endpoint_id, thread_id, tool_call_id, pool_id, request_hash, receipt, created_at FROM agent_worker_pool_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3
+`
+
+type AgentPoolCallByKeyParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+}
+
+func (q *Queries) AgentPoolCallByKey(ctx context.Context, db DBTX, arg AgentPoolCallByKeyParams) (AgentWorkerPoolCall, error) {
+	row := db.QueryRow(ctx, agentPoolCallByKey, arg.EndpointID, arg.ThreadID, arg.ToolCallID)
+	var i AgentWorkerPoolCall
+	err := row.Scan(
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.ToolCallID,
+		&i.PoolID,
+		&i.RequestHash,
+		&i.Receipt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const agentPoolProgress = `-- name: AgentPoolProgress :one
+SELECT count(*)::int AS started,
+ count(*) FILTER (WHERE status='active')::int AS active,
+ count(*) FILTER (WHERE status='completed')::int AS completed,
+ count(*) FILTER (WHERE status='expired')::int AS expired,
+ count(*) FILTER (WHERE status='cancelled')::int AS cancelled,
+ count(*) FILTER (WHERE status='retried')::int AS retried,
+ count(*) FILTER (WHERE status='dead_letter')::int AS dead_letter,
+ coalesce(array_agg(thread_id ORDER BY thread_id) FILTER (WHERE status='active'),'{}')::text[] AS active_threads,
+ EXISTS (SELECT 1 FROM agent_eligible_pools e WHERE e.id=$1::uuid)::boolean AS eligible
+FROM agent_pool_attempts WHERE pool_id=$1::uuid
+`
+
+type AgentPoolProgressRow struct {
+	Started       int32
+	Active        int32
+	Completed     int32
+	Expired       int32
+	Cancelled     int32
+	Retried       int32
+	DeadLetter    int32
+	ActiveThreads []string
+	Eligible      bool
+}
+
+func (q *Queries) AgentPoolProgress(ctx context.Context, db DBTX, poolID pgtype.UUID) (AgentPoolProgressRow, error) {
+	row := db.QueryRow(ctx, agentPoolProgress, poolID)
+	var i AgentPoolProgressRow
+	err := row.Scan(
+		&i.Started,
+		&i.Active,
+		&i.Completed,
+		&i.Expired,
+		&i.Cancelled,
+		&i.Retried,
+		&i.DeadLetter,
+		&i.ActiveThreads,
+		&i.Eligible,
+	)
+	return i, err
+}
+
+const agentPoolUsage = `-- name: AgentPoolUsage :one
+SELECT (SELECT count(*)::int FROM agent_worker_pools p WHERE p.account_id=$1::uuid
+        AND p.state<>'deleted' AND p.expires_at>statement_timestamp())::int AS pools,
+       (SELECT count(*)::int FROM agent_worker_pool_calls c JOIN agent_worker_pools p ON p.id=c.pool_id
+        WHERE p.account_id=$1::uuid AND c.created_at>statement_timestamp()-interval '24 hours')::int AS calls
+`
+
+type AgentPoolUsageRow struct {
+	Pools int32
+	Calls int32
+}
+
+func (q *Queries) AgentPoolUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentPoolUsageRow, error) {
+	row := db.QueryRow(ctx, agentPoolUsage, accountID)
+	var i AgentPoolUsageRow
+	err := row.Scan(&i.Pools, &i.Calls)
+	return i, err
+}
+
+const agentPoolWorkerRoute = `-- name: AgentPoolWorkerRoute :one
+SELECT w.endpoint_id FROM agent_worker_routes w
+ JOIN managed_realtime_endpoints e ON e.id=$1::uuid
+ WHERE w.account_id=$2::uuid AND w.app_id=$3::uuid
+ AND w.org_id IS NOT DISTINCT FROM $4::uuid AND w.worker=$5::text
+ AND w.endpoint_id<>e.id AND coalesce(e.slug,'') NOT LIKE 'worker-%'
+`
+
+type AgentPoolWorkerRouteParams struct {
+	OwnerEndpoint pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	OrgID         pgtype.UUID
+	Worker        string
+}
+
+// ADR-20261215074800. Administrative calls and assignments take the same
+// account admission lock as ordinary pull claims.
+func (q *Queries) AgentPoolWorkerRoute(ctx context.Context, db DBTX, arg AgentPoolWorkerRouteParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, agentPoolWorkerRoute,
+		arg.OwnerEndpoint,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+		arg.Worker,
+	)
+	var endpoint_id pgtype.UUID
+	err := row.Scan(&endpoint_id)
+	return endpoint_id, err
+}
+
+const agentQueueCallByKey = `-- name: AgentQueueCallByKey :one
+SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at FROM agent_queue_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3 FOR UPDATE
+`
+
+type AgentQueueCallByKeyParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+}
+
+func (q *Queries) AgentQueueCallByKey(ctx context.Context, db DBTX, arg AgentQueueCallByKeyParams) (AgentQueueCall, error) {
+	row := db.QueryRow(ctx, agentQueueCallByKey, arg.EndpointID, arg.ThreadID, arg.ToolCallID)
+	var i AgentQueueCall
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.OrgID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.ToolCallID,
+		&i.BindingID,
+		&i.QueueName,
+		&i.Operation,
+		&i.IssuedAt,
+		&i.RequestHash,
+		&i.Routing,
+		&i.WaitUntil,
+		&i.NextAttemptAt,
+		&i.Receipt,
+		&i.LeaseFingerprint,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const agentQueueCallUsage = `-- name: AgentQueueCallUsage :one
+SELECT count(*)::int AS calls,count(*) FILTER (WHERE next_attempt_at IS NOT NULL)::int AS waiting
+ FROM (
+ SELECT next_attempt_at FROM agent_queue_calls WHERE account_id=$1::uuid AND created_at>statement_timestamp()-interval '24 hours'
+ UNION ALL
+ SELECT next_attempt_at FROM agent_result_calls WHERE account_id=$1::uuid AND created_at>statement_timestamp()-interval '24 hours'
+ ) calls
+`
+
+type AgentQueueCallUsageRow struct {
+	Calls   int32
+	Waiting int32
+}
+
+func (q *Queries) AgentQueueCallUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentQueueCallUsageRow, error) {
+	row := db.QueryRow(ctx, agentQueueCallUsage, accountID)
+	var i AgentQueueCallUsageRow
+	err := row.Scan(&i.Calls, &i.Waiting)
+	return i, err
+}
+
+const agentQueueClaimByID = `-- name: AgentQueueClaimByID :one
+SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at FROM agent_queue_calls WHERE id=$1 AND endpoint_id=$2 AND thread_id=$3 AND operation='claim_work' FOR UPDATE
+`
+
+type AgentQueueClaimByIDParams struct {
+	ID         pgtype.UUID
+	EndpointID pgtype.UUID
+	ThreadID   string
+}
+
+func (q *Queries) AgentQueueClaimByID(ctx context.Context, db DBTX, arg AgentQueueClaimByIDParams) (AgentQueueCall, error) {
+	row := db.QueryRow(ctx, agentQueueClaimByID, arg.ID, arg.EndpointID, arg.ThreadID)
+	var i AgentQueueCall
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.OrgID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.ToolCallID,
+		&i.BindingID,
+		&i.QueueName,
+		&i.Operation,
+		&i.IssuedAt,
+		&i.RequestHash,
+		&i.Routing,
+		&i.WaitUntil,
+		&i.NextAttemptAt,
+		&i.Receipt,
+		&i.LeaseFingerprint,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const agentQueueDepth = `-- name: AgentQueueDepth :one
+SELECT count(*) FILTER (WHERE i.state='pending')::bigint AS pending,
+       count(*) FILTER (WHERE i.state='pending' AND i.due_at>statement_timestamp())::bigint AS delayed,
+       count(*) FILTER (WHERE i.state='dispatching' AND i.lease_expires_at>statement_timestamp())::bigint AS in_flight,
+       count(*) FILTER (WHERE i.state='dead_letter')::bigint AS dead_letter
+FROM production_invocation_work i
+WHERE i.app_id=$1::uuid AND i.account_id=$2::uuid AND i.source='queue'
+ AND i.state IN ('pending','dispatching','dead_letter')
+ AND (i.queue_binding_id=$3::uuid OR (i.queue_binding_id IS NULL AND i.queue_name=$4::text))
+`
+
+type AgentQueueDepthParams struct {
+	AppID     pgtype.UUID
+	AccountID pgtype.UUID
+	BindingID pgtype.UUID
+	QueueName string
+}
+
+type AgentQueueDepthRow struct {
+	Pending    int64
+	Delayed    int64
+	InFlight   int64
+	DeadLetter int64
+}
+
+func (q *Queries) AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDepthParams) (AgentQueueDepthRow, error) {
+	row := db.QueryRow(ctx, agentQueueDepth,
+		arg.AppID,
+		arg.AccountID,
+		arg.BindingID,
+		arg.QueueName,
+	)
+	var i AgentQueueDepthRow
+	err := row.Scan(
+		&i.Pending,
+		&i.Delayed,
+		&i.InFlight,
+		&i.DeadLetter,
+	)
+	return i, err
+}
+
+const agentQueueRoute = `-- name: AgentQueueRoute :one
+SELECT r.app_id,r.org_id,b.id AS binding_id,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy
+FROM agent_lock_routes r JOIN apps a ON a.id=r.app_id
+ JOIN queue_bindings b ON b.app_id=r.app_id AND b.account_id=r.account_id
+WHERE r.account_id=$1 AND r.endpoint_id=$2
+ AND b.queue_name=$3 AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
+ AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=r.endpoint_id
+   AND c.thread_id=$4 AND c.revoked_at>=$5::timestamptz)
+ORDER BY b.created_at,b.id LIMIT 1
+`
+
+type AgentQueueRouteParams struct {
+	AccountID  pgtype.UUID
+	EndpointID pgtype.UUID
+	QueueName  string
+	ThreadID   string
+	IssuedAt   pgtype.Timestamptz
+}
+
+type AgentQueueRouteRow struct {
+	AppID          pgtype.UUID
+	OrgID          pgtype.UUID
+	BindingID      pgtype.UUID
+	MaxConcurrency int32
+	RetryPolicy    []byte
+	AppRetryPolicy []byte
+}
+
+// ADR-20261214193800. Validate the live production endpoint and callback
+// cutoff for both synchronous calls and resumed waiters.
+func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error) {
+	row := db.QueryRow(ctx, agentQueueRoute,
+		arg.AccountID,
+		arg.EndpointID,
+		arg.QueueName,
+		arg.ThreadID,
+		arg.IssuedAt,
+	)
+	var i AgentQueueRouteRow
+	err := row.Scan(
+		&i.AppID,
+		&i.OrgID,
+		&i.BindingID,
+		&i.MaxConcurrency,
+		&i.RetryPolicy,
+		&i.AppRetryPolicy,
+	)
+	return i, err
+}
+
+const agentResultCallByKey = `-- name: AgentResultCallByKey :one
+SELECT id, account_id, endpoint_id, thread_id, tool_call_id, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, created_at FROM agent_result_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3 FOR UPDATE
+`
+
+type AgentResultCallByKeyParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+}
+
+func (q *Queries) AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error) {
+	row := db.QueryRow(ctx, agentResultCallByKey, arg.EndpointID, arg.ThreadID, arg.ToolCallID)
+	var i AgentResultCall
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.ToolCallID,
+		&i.Operation,
+		&i.IssuedAt,
+		&i.RequestHash,
+		&i.Routing,
+		&i.WaitUntil,
+		&i.NextAttemptAt,
+		&i.Receipt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const agentSharedWorkOutputs = `-- name: AgentSharedWorkOutputs :many
+SELECT g.message_id,g.artifact_id FROM agent_work_files g
+JOIN agent_file_access a ON a.message_id=g.message_id AND a.id=g.artifact_id AND a.direction=g.direction
+JOIN agent_ready_artifacts f ON f.id=g.artifact_id
+WHERE g.direction='output' AND g.message_id=ANY($1::uuid[])
+ AND a.endpoint_id=$2::uuid AND a.thread_id=$3::text
+ AND a.issuer_org=$4::text AND a.issuer_account=$5::text
+ AND a.issuer_revision=$6::bigint
+ORDER BY g.message_id,g.position_index
+`
+
+type AgentSharedWorkOutputsParams struct {
+	MessageIds     []pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+}
+
+type AgentSharedWorkOutputsRow struct {
+	MessageID  pgtype.UUID
+	ArtifactID pgtype.UUID
+}
+
+func (q *Queries) AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error) {
+	rows, err := db.Query(ctx, agentSharedWorkOutputs,
+		arg.MessageIds,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentSharedWorkOutputsRow{}
+	for rows.Next() {
+		var i AgentSharedWorkOutputsRow
+		if err := rows.Scan(&i.MessageID, &i.ArtifactID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentWorkArtifactLineage = `-- name: AgentWorkArtifactLineage :many
+SELECT o.id,o.name,o.artifact_id,o.published_at,u.consumer_id,u.imported_at
+ FROM agent_work_publications o LEFT JOIN agent_work_artifact_uses u ON u.publication_id=o.id
+ WHERE o.message_id=$1::uuid AND o.published_at IS NOT NULL
+ AND ($2::uuid IS NULL OR o.artifact_id=$2::uuid)
+ ORDER BY o.slot,u.imported_at,u.consumer_id
+ LIMIT $4::int OFFSET $3::int
+`
+
+type AgentWorkArtifactLineageParams struct {
+	MessageID  pgtype.UUID
+	ArtifactID pgtype.UUID
+	AfterRow   int32
+	PageSize   int32
+}
+
+type AgentWorkArtifactLineageRow struct {
+	ID          pgtype.UUID
+	Name        string
+	ArtifactID  pgtype.UUID
+	PublishedAt pgtype.Timestamptz
+	ConsumerID  pgtype.UUID
+	ImportedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) AgentWorkArtifactLineage(ctx context.Context, db DBTX, arg AgentWorkArtifactLineageParams) ([]AgentWorkArtifactLineageRow, error) {
+	rows, err := db.Query(ctx, agentWorkArtifactLineage,
+		arg.MessageID,
+		arg.ArtifactID,
+		arg.AfterRow,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentWorkArtifactLineageRow{}
+	for rows.Next() {
+		var i AgentWorkArtifactLineageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ArtifactID,
+			&i.PublishedAt,
+			&i.ConsumerID,
+			&i.ImportedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentWorkArtifactOwned = `-- name: AgentWorkArtifactOwned :one
+SELECT EXISTS (SELECT 1 FROM agent_ready_artifacts f
+ WHERE f.id=$1 AND f.account_id=$2 AND f.app_id=$3 AND f.endpoint_id=$4 AND f.thread_id=$5
+ AND f.issuer_org=$6 AND f.issuer_account=$7 AND f.issuer_revision=$8)::boolean AS owned
+`
+
+type AgentWorkArtifactOwnedParams struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+}
+
+func (q *Queries) AgentWorkArtifactOwned(ctx context.Context, db DBTX, arg AgentWorkArtifactOwnedParams) (bool, error) {
+	row := db.QueryRow(ctx, agentWorkArtifactOwned,
+		arg.ID,
+		arg.AccountID,
+		arg.AppID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+	)
+	var owned bool
+	err := row.Scan(&owned)
+	return owned, err
+}
+
+const agentWorkFailureHistory = `-- name: AgentWorkFailureHistory :many
+SELECT id, message_id, replay_generation, attempt, outcome, reason, failed_at FROM agent_work_failures
+ WHERE message_id=$1::uuid AND ($2::bigint=0 OR id<$2::bigint)
+ ORDER BY id DESC LIMIT $3::integer
+`
+
+type AgentWorkFailureHistoryParams struct {
+	MessageID pgtype.UUID
+	BeforeID  int64
+	PageSize  int32
+}
+
+func (q *Queries) AgentWorkFailureHistory(ctx context.Context, db DBTX, arg AgentWorkFailureHistoryParams) ([]AgentWorkFailure, error) {
+	rows, err := db.Query(ctx, agentWorkFailureHistory, arg.MessageID, arg.BeforeID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentWorkFailure{}
+	for rows.Next() {
+		var i AgentWorkFailure
+		if err := rows.Scan(
+			&i.ID,
+			&i.MessageID,
+			&i.ReplayGeneration,
+			&i.Attempt,
+			&i.Outcome,
+			&i.Reason,
+			&i.FailedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentWorkProducer = `-- name: AgentWorkProducer :one
+SELECT p.id,p.routing FROM agent_work_items w JOIN agent_queue_calls p ON p.id=w.producer_id
+WHERE w.message_id=$1 AND p.created_at+interval '48 hours'>statement_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=p.endpoint_id
+   AND v.thread_id=p.thread_id AND v.revoked_at>=p.issued_at)
+`
+
+type AgentWorkProducerRow struct {
+	ID      pgtype.UUID
+	Routing []byte
+}
+
+func (q *Queries) AgentWorkProducer(ctx context.Context, db DBTX, messageID pgtype.UUID) (AgentWorkProducerRow, error) {
+	row := db.QueryRow(ctx, agentWorkProducer, messageID)
+	var i AgentWorkProducerRow
+	err := row.Scan(&i.ID, &i.Routing)
+	return i, err
+}
+
+const agentWorkRows = `-- name: AgentWorkRows :many
+SELECT w.message_id,w.position_index,w.result_data,w.artifact_ids,w.finished_at,
+ c.id AS producer_id,c.routing,c.issued_at,c.created_at,d.prerequisite_ids,
+ coalesce(k.version,0)::bigint AS checkpoint_version,coalesce(k.completed,0)::int AS checkpoint_completed,
+ coalesce(k.total,0)::int AS checkpoint_total,k.updated_at AS checkpoint_updated_at,
+ CASE WHEN i.state='pending' AND cardinality(d.remaining_ids)>0 THEN 'blocked'
+ ELSE coalesce(i.state,'unavailable') END::text AS job_state,coalesce(i.attempts,0)::int AS attempts
+ FROM agent_work_items w JOIN agent_queue_calls c ON c.id=w.producer_id
+ LEFT JOIN agent_work_dependencies d ON d.message_id=w.message_id
+ LEFT JOIN agent_work_checkpoints k ON k.message_id=w.message_id AND $1::bool
+ LEFT JOIN invocations i ON i.id=w.message_id AND i.account_id=c.account_id
+ AND i.app_id=c.app_id AND i.queue_binding_id=c.binding_id AND i.source='queue'
+ WHERE c.account_id=$2::uuid AND c.app_id=$3::uuid
+ AND c.org_id IS NOT DISTINCT FROM $4::uuid AND c.binding_id=$5::uuid
+ AND c.endpoint_id=$6::uuid AND c.thread_id=$7::text
+ AND c.queue_name=$8::text AND c.operation='enqueue'
+ AND (NOT $9::bool OR (c.created_at+interval '48 hours'>statement_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=c.endpoint_id
+   AND v.thread_id=c.thread_id AND v.revoked_at>=c.issued_at)))
+ AND (c.id=$10::uuid OR w.message_id=ANY($11::uuid[]))
+ ORDER BY array_position($11::uuid[],w.message_id),w.position_index
+`
+
+type AgentWorkRowsParams struct {
+	WithProgress bool
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	OrgID        pgtype.UUID
+	BindingID    pgtype.UUID
+	EndpointID   pgtype.UUID
+	ThreadID     string
+	QueueName    string
+	RequireLive  bool
+	BatchID      pgtype.UUID
+	Ids          []pgtype.UUID
+}
+
+type AgentWorkRowsRow struct {
+	MessageID           pgtype.UUID
+	PositionIndex       int32
+	ResultData          []byte
+	ArtifactIds         []pgtype.UUID
+	FinishedAt          pgtype.Timestamptz
+	ProducerID          pgtype.UUID
+	Routing             []byte
+	IssuedAt            pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	PrerequisiteIds     []pgtype.UUID
+	CheckpointVersion   int64
+	CheckpointCompleted int32
+	CheckpointTotal     int32
+	CheckpointUpdatedAt pgtype.Timestamptz
+	JobState            string
+	Attempts            int32
+}
+
+func (q *Queries) AgentWorkRows(ctx context.Context, db DBTX, arg AgentWorkRowsParams) ([]AgentWorkRowsRow, error) {
+	rows, err := db.Query(ctx, agentWorkRows,
+		arg.WithProgress,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+		arg.BindingID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.QueueName,
+		arg.RequireLive,
+		arg.BatchID,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentWorkRowsRow{}
+	for rows.Next() {
+		var i AgentWorkRowsRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.PositionIndex,
+			&i.ResultData,
+			&i.ArtifactIds,
+			&i.FinishedAt,
+			&i.ProducerID,
+			&i.Routing,
+			&i.IssuedAt,
+			&i.CreatedAt,
+			&i.PrerequisiteIds,
+			&i.CheckpointVersion,
+			&i.CheckpointCompleted,
+			&i.CheckpointTotal,
+			&i.CheckpointUpdatedAt,
+			&i.JobState,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const bindAgentWorkInputs = `-- name: BindAgentWorkInputs :many
+WITH reset_outputs AS (
+ DELETE FROM agent_work_publications WHERE message_id=$1::uuid
+   AND published_at IS NULL AND claim_id<>$2::uuid
+), dependencies AS (
+ UPDATE agent_work_dependencies SET reader_call_id=$2::uuid,
+   issuer_org=$3::text,issuer_account=$4::text,
+   issuer_revision=$5::bigint
+ WHERE message_id=$1::uuid AND cardinality(remaining_ids)=0
+), bound AS (
+ UPDATE agent_work_files g SET reader_call_id=$2::uuid,issuer_org=$3::text,
+   issuer_account=$4::text,issuer_revision=$5::bigint
+ FROM agent_work_items w JOIN agent_queue_calls p ON p.id=w.producer_id
+ WHERE g.message_id=w.message_id AND g.message_id=$1::uuid AND g.direction='input'
+ AND p.account_id=$6::uuid AND p.app_id=$7::uuid AND p.binding_id=$8::uuid
+ AND p.org_id IS NOT DISTINCT FROM $9::uuid
+ AND p.created_at+interval '48 hours'>statement_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=p.endpoint_id
+    AND v.thread_id=p.thread_id AND v.revoked_at>=p.issued_at)
+ RETURNING g.artifact_id,g.position_index
+)
+SELECT artifact_id FROM bound ORDER BY position_index
+`
+
+type BindAgentWorkInputsParams struct {
+	MessageID      pgtype.UUID
+	ClaimID        pgtype.UUID
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	BindingID      pgtype.UUID
+	OrgID          pgtype.UUID
+}
+
+func (q *Queries) BindAgentWorkInputs(ctx context.Context, db DBTX, arg BindAgentWorkInputsParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, bindAgentWorkInputs,
+		arg.MessageID,
+		arg.ClaimID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+		arg.AccountID,
+		arg.AppID,
+		arg.BindingID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var artifact_id pgtype.UUID
+		if err := rows.Scan(&artifact_id); err != nil {
+			return nil, err
+		}
+		items = append(items, artifact_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cancelAgentWork = `-- name: CancelAgentWork :many
+UPDATE invocations i SET state='cancelled',completed_at=clock_timestamp(),lease_expires_at=NULL,instance_id=NULL
+ FROM agent_work_items w WHERE i.id=w.message_id
+ AND (w.producer_id=$1::uuid OR w.message_id=$2::uuid)
+ AND i.account_id=$3::uuid AND i.app_id=$4::uuid AND i.queue_binding_id=$5::uuid
+ AND i.state IN ('pending','dispatching') AND i.source='queue' AND NOT i.quota_reserved AND i.work_policy_name IS NULL
+ RETURNING i.id
+`
+
+type CancelAgentWorkParams struct {
+	BatchID   pgtype.UUID
+	MessageID pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	BindingID pgtype.UUID
+}
+
+func (q *Queries) CancelAgentWork(ctx context.Context, db DBTX, arg CancelAgentWorkParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, cancelAgentWork,
+		arg.BatchID,
+		arg.MessageID,
+		arg.AccountID,
+		arg.AppID,
+		arg.BindingID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimAgentPoolDeliveries = `-- name: ClaimAgentPoolDeliveries :many
+WITH due AS (
+ UPDATE agent_pool_workers w SET next_attempt_at=clock_timestamp()+interval '30 seconds'
+ WHERE w.claim_id IN (
+   SELECT d.claim_id FROM agent_pool_workers d WHERE d.next_attempt_at<=statement_timestamp()
+   ORDER BY d.next_attempt_at,d.claim_id LIMIT $1::integer FOR UPDATE SKIP LOCKED)
+ RETURNING w.claim_id,w.pool_id
+)
+SELECT a.claim_id,a.thread_id AS worker_thread,a.endpoint_id AS worker_endpoint,a.issued_at AS worker_issued,
+ a.status,p.account_id,p.endpoint_id,p.thread_id,p.issued_at,p.issuer_org,p.issuer_account,p.issuer_revision,p.queue_name,
+ EXISTS (SELECT 1 FROM agent_eligible_pools e WHERE e.id=p.id)::boolean AS eligible
+FROM due d JOIN agent_pool_attempts a ON a.claim_id=d.claim_id JOIN agent_worker_pools p ON p.id=d.pool_id
+`
+
+type ClaimAgentPoolDeliveriesRow struct {
+	ClaimID        pgtype.UUID
+	WorkerThread   string
+	WorkerEndpoint pgtype.UUID
+	WorkerIssued   pgtype.Timestamptz
+	Status         string
+	AccountID      pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuedAt       pgtype.Timestamptz
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	QueueName      string
+	Eligible       bool
+}
+
+func (q *Queries) ClaimAgentPoolDeliveries(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentPoolDeliveriesRow, error) {
+	rows, err := db.Query(ctx, claimAgentPoolDeliveries, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAgentPoolDeliveriesRow{}
+	for rows.Next() {
+		var i ClaimAgentPoolDeliveriesRow
+		if err := rows.Scan(
+			&i.ClaimID,
+			&i.WorkerThread,
+			&i.WorkerEndpoint,
+			&i.WorkerIssued,
+			&i.Status,
+			&i.AccountID,
+			&i.EndpointID,
+			&i.ThreadID,
+			&i.IssuedAt,
+			&i.IssuerOrg,
+			&i.IssuerAccount,
+			&i.IssuerRevision,
+			&i.QueueName,
+			&i.Eligible,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimAgentQueueWaiters = `-- name: ClaimAgentQueueWaiters :many
+WITH results AS (
+ UPDATE agent_result_calls c SET next_attempt_at=clock_timestamp()+interval '30 seconds'
+ WHERE c.id IN (SELECT w.id FROM agent_result_calls w WHERE w.next_attempt_at<=statement_timestamp()
+ ORDER BY w.next_attempt_at,w.id LIMIT $1::int FOR UPDATE SKIP LOCKED)
+ RETURNING c.id,c.routing,c.issued_at
+), claims AS (
+UPDATE agent_queue_calls c SET next_attempt_at=clock_timestamp()+interval '30 seconds'
+ WHERE c.id IN (SELECT w.id FROM agent_queue_calls w WHERE w.next_attempt_at<=statement_timestamp()
+ ORDER BY w.next_attempt_at,w.id LIMIT $1::int FOR UPDATE SKIP LOCKED)
+ RETURNING c.id,c.routing,c.issued_at
+)
+SELECT id,routing,issued_at FROM claims UNION ALL SELECT id,routing,issued_at FROM results
+`
+
+type ClaimAgentQueueWaitersRow struct {
+	ID       pgtype.UUID
+	Routing  []byte
+	IssuedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimAgentQueueWaiters(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentQueueWaitersRow, error) {
+	rows, err := db.Query(ctx, claimAgentQueueWaiters, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimAgentQueueWaitersRow{}
+	for rows.Next() {
+		var i ClaimAgentQueueWaitersRow
+		if err := rows.Scan(&i.ID, &i.Routing, &i.IssuedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimDueAgentPools = `-- name: ClaimDueAgentPools :many
+UPDATE agent_worker_pools p SET next_check_at=clock_timestamp()+interval '5 seconds'
+ WHERE p.id IN (
+   SELECT a.id FROM agent_worker_pools a JOIN agent_eligible_pools e ON e.id=a.id
+   WHERE a.state='active' AND a.expires_at>statement_timestamp() AND a.next_check_at<=statement_timestamp()
+     AND EXISTS (SELECT 1 FROM production_invocation_work i WHERE i.account_id=a.account_id AND i.app_id=a.app_id
+       AND i.source='queue' AND i.state='pending' AND i.due_at<=statement_timestamp()
+       AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d WHERE d.message_id=i.id AND cardinality(d.remaining_ids)>0)
+       AND (i.queue_binding_id=a.binding_id OR (i.queue_binding_id IS NULL AND i.queue_name=a.queue_name AND i.work_policy_name IS NULL))
+       AND NOT i.quota_reserved AND (i.deadline_at IS NULL OR i.deadline_at>statement_timestamp()))
+   ORDER BY a.next_check_at,a.id LIMIT $1::integer FOR UPDATE OF a SKIP LOCKED)
+ RETURNING p.id, p.account_id, p.app_id, p.org_id, p.endpoint_id, p.thread_id, p.issued_at, p.issuer_org, p.issuer_account, p.issuer_revision, p.binding_id, p.queue_name, p.worker_endpoint, p.worker, p.state, p.max_workers, p.max_jobs, p.visibility_seconds, p.created_at, p.expires_at, p.next_check_at
+`
+
+func (q *Queries) ClaimDueAgentPools(ctx context.Context, db DBTX, batchSize int32) ([]AgentWorkerPool, error) {
+	rows, err := db.Query(ctx, claimDueAgentPools, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentWorkerPool{}
+	for rows.Next() {
+		var i AgentWorkerPool
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AppID,
+			&i.OrgID,
+			&i.EndpointID,
+			&i.ThreadID,
+			&i.IssuedAt,
+			&i.IssuerOrg,
+			&i.IssuerAccount,
+			&i.IssuerRevision,
+			&i.BindingID,
+			&i.QueueName,
+			&i.WorkerEndpoint,
+			&i.Worker,
+			&i.State,
+			&i.MaxWorkers,
+			&i.MaxJobs,
+			&i.VisibilitySeconds,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.NextCheckAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteQueueLeaseReceipt = `-- name: DeleteQueueLeaseReceipt :exec
 DELETE FROM invocation_queue_lease_receipts WHERE invocation_id=$1
 `
@@ -55,6 +1100,20 @@ func (q *Queries) ExhaustExpiredQueueLease(ctx context.Context, db DBTX, arg Exh
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const expireHeldAgentWork = `-- name: ExpireHeldAgentWork :exec
+UPDATE invocations SET state='cancelled',completed_at=clock_timestamp() WHERE id IN (
+ SELECT d.message_id FROM agent_work_dependencies d JOIN invocations i ON i.id=d.message_id
+ WHERE cardinality(d.remaining_ids)>0 AND d.expires_at<=statement_timestamp()
+ AND i.state='pending' AND i.source='queue'
+ ORDER BY d.expires_at,d.message_id LIMIT 512 FOR UPDATE OF i SKIP LOCKED
+)
+`
+
+func (q *Queries) ExpireHeldAgentWork(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, expireHeldAgentWork)
+	return err
 }
 
 const expiredQueueLeases = `-- name: ExpiredQueueLeases :many
@@ -152,6 +1211,660 @@ func (q *Queries) ExtendQueueLeaseReceipt(ctx context.Context, db DBTX, arg Exte
 	return err
 }
 
+const finishAgentPoolWorker = `-- name: FinishAgentPoolWorker :exec
+UPDATE agent_pool_workers SET outcome=$2,next_attempt_at=NULL WHERE claim_id=$1 AND outcome='active'
+`
+
+type FinishAgentPoolWorkerParams struct {
+	ClaimID pgtype.UUID
+	Outcome string
+}
+
+func (q *Queries) FinishAgentPoolWorker(ctx context.Context, db DBTX, arg FinishAgentPoolWorkerParams) error {
+	_, err := db.Exec(ctx, finishAgentPoolWorker, arg.ClaimID, arg.Outcome)
+	return err
+}
+
+const finishAgentWork = `-- name: FinishAgentWork :execrows
+UPDATE agent_work_items w SET result_data=$1::bytea,artifact_ids=$2::uuid[],finished_at=clock_timestamp()
+ FROM agent_queue_calls c WHERE c.id=w.producer_id AND w.message_id=$3::uuid
+ AND c.account_id=$4::uuid AND c.app_id=$5::uuid AND c.binding_id=$6::uuid
+ AND c.org_id IS NOT DISTINCT FROM $7::uuid AND w.finished_at IS NULL
+`
+
+type FinishAgentWorkParams struct {
+	ResultData  []byte
+	ArtifactIds []pgtype.UUID
+	MessageID   pgtype.UUID
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	BindingID   pgtype.UUID
+	OrgID       pgtype.UUID
+}
+
+func (q *Queries) FinishAgentWork(ctx context.Context, db DBTX, arg FinishAgentWorkParams) (int64, error) {
+	result, err := db.Exec(ctx, finishAgentWork,
+		arg.ResultData,
+		arg.ArtifactIds,
+		arg.MessageID,
+		arg.AccountID,
+		arg.AppID,
+		arg.BindingID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const hasAgentWorkContract = `-- name: HasAgentWorkContract :one
+SELECT EXISTS(SELECT 1 FROM agent_work_contracts WHERE message_id=$1) AS configured
+`
+
+// ADR-20261215160800. Immutable requirements follow the producer receipt.
+func (q *Queries) HasAgentWorkContract(ctx context.Context, db DBTX, messageID pgtype.UUID) (bool, error) {
+	row := db.QueryRow(ctx, hasAgentWorkContract, messageID)
+	var configured bool
+	err := row.Scan(&configured)
+	return configured, err
+}
+
+const holdAgentWork = `-- name: HoldAgentWork :execrows
+UPDATE invocations SET due_at='9999-12-31 00:00:00+00'::timestamptz
+ WHERE id=$1 AND state='pending' AND source='queue' AND attempts=0
+`
+
+// A distant due time also keeps the job out of due indexes on older hosts.
+func (q *Queries) HoldAgentWork(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, holdAgentWork, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertAgentPoolCall = `-- name: InsertAgentPoolCall :exec
+INSERT INTO agent_worker_pool_calls(endpoint_id,thread_id,tool_call_id,pool_id,request_hash,receipt)
+VALUES ($1,$2,$3,$4,$5,$6)
+`
+
+type InsertAgentPoolCallParams struct {
+	EndpointID  pgtype.UUID
+	ThreadID    string
+	ToolCallID  string
+	PoolID      pgtype.UUID
+	RequestHash []byte
+	Receipt     []byte
+}
+
+func (q *Queries) InsertAgentPoolCall(ctx context.Context, db DBTX, arg InsertAgentPoolCallParams) error {
+	_, err := db.Exec(ctx, insertAgentPoolCall,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+		arg.PoolID,
+		arg.RequestHash,
+		arg.Receipt,
+	)
+	return err
+}
+
+const insertAgentPoolWorker = `-- name: InsertAgentPoolWorker :exec
+INSERT INTO agent_pool_workers(claim_id,pool_id,message_id) VALUES ($1,$2,$3)
+`
+
+type InsertAgentPoolWorkerParams struct {
+	ClaimID   pgtype.UUID
+	PoolID    pgtype.UUID
+	MessageID pgtype.UUID
+}
+
+func (q *Queries) InsertAgentPoolWorker(ctx context.Context, db DBTX, arg InsertAgentPoolWorkerParams) error {
+	_, err := db.Exec(ctx, insertAgentPoolWorker, arg.ClaimID, arg.PoolID, arg.MessageID)
+	return err
+}
+
+const insertAgentQueueCall = `-- name: InsertAgentQueueCall :one
+INSERT INTO agent_queue_calls(account_id,app_id,org_id,endpoint_id,thread_id,tool_call_id,binding_id,queue_name,
+ operation,issued_at,request_hash,routing,wait_until)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at
+`
+
+type InsertAgentQueueCallParams struct {
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	OrgID       pgtype.UUID
+	EndpointID  pgtype.UUID
+	ThreadID    string
+	ToolCallID  string
+	BindingID   pgtype.UUID
+	QueueName   string
+	Operation   string
+	IssuedAt    pgtype.Timestamptz
+	RequestHash []byte
+	Routing     []byte
+	WaitUntil   pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAgentQueueCall(ctx context.Context, db DBTX, arg InsertAgentQueueCallParams) (AgentQueueCall, error) {
+	row := db.QueryRow(ctx, insertAgentQueueCall,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+		arg.BindingID,
+		arg.QueueName,
+		arg.Operation,
+		arg.IssuedAt,
+		arg.RequestHash,
+		arg.Routing,
+		arg.WaitUntil,
+	)
+	var i AgentQueueCall
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.OrgID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.ToolCallID,
+		&i.BindingID,
+		&i.QueueName,
+		&i.Operation,
+		&i.IssuedAt,
+		&i.RequestHash,
+		&i.Routing,
+		&i.WaitUntil,
+		&i.NextAttemptAt,
+		&i.Receipt,
+		&i.LeaseFingerprint,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertAgentResultCall = `-- name: InsertAgentResultCall :one
+INSERT INTO agent_result_calls(account_id,endpoint_id,thread_id,tool_call_id,operation,issued_at,request_hash,routing,wait_until)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, account_id, endpoint_id, thread_id, tool_call_id, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, created_at
+`
+
+type InsertAgentResultCallParams struct {
+	AccountID   pgtype.UUID
+	EndpointID  pgtype.UUID
+	ThreadID    string
+	ToolCallID  string
+	Operation   string
+	IssuedAt    pgtype.Timestamptz
+	RequestHash []byte
+	Routing     []byte
+	WaitUntil   pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAgentResultCall(ctx context.Context, db DBTX, arg InsertAgentResultCallParams) (AgentResultCall, error) {
+	row := db.QueryRow(ctx, insertAgentResultCall,
+		arg.AccountID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+		arg.Operation,
+		arg.IssuedAt,
+		arg.RequestHash,
+		arg.Routing,
+		arg.WaitUntil,
+	)
+	var i AgentResultCall
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.ToolCallID,
+		&i.Operation,
+		&i.IssuedAt,
+		&i.RequestHash,
+		&i.Routing,
+		&i.WaitUntil,
+		&i.NextAttemptAt,
+		&i.Receipt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertAgentWorkContract = `-- name: InsertAgentWorkContract :exec
+INSERT INTO agent_work_contracts(message_id,result_schema,required_artifacts)
+VALUES ($1::uuid,$2::bytea,$3::text[])
+`
+
+type InsertAgentWorkContractParams struct {
+	MessageID         pgtype.UUID
+	ResultSchema      []byte
+	RequiredArtifacts []string
+}
+
+func (q *Queries) InsertAgentWorkContract(ctx context.Context, db DBTX, arg InsertAgentWorkContractParams) error {
+	_, err := db.Exec(ctx, insertAgentWorkContract, arg.MessageID, arg.ResultSchema, arg.RequiredArtifacts)
+	return err
+}
+
+const insertAgentWorkDependencies = `-- name: InsertAgentWorkDependencies :exec
+INSERT INTO agent_work_dependencies(message_id,prerequisite_ids,remaining_ids,expires_at) VALUES ($1,$2,$3,$4)
+`
+
+type InsertAgentWorkDependenciesParams struct {
+	MessageID       pgtype.UUID
+	PrerequisiteIds []pgtype.UUID
+	RemainingIds    []pgtype.UUID
+	ExpiresAt       pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAgentWorkDependencies(ctx context.Context, db DBTX, arg InsertAgentWorkDependenciesParams) error {
+	_, err := db.Exec(ctx, insertAgentWorkDependencies,
+		arg.MessageID,
+		arg.PrerequisiteIds,
+		arg.RemainingIds,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const insertAgentWorkFile = `-- name: InsertAgentWorkFile :exec
+INSERT INTO agent_work_files(message_id,artifact_id,direction,position_index,reader_call_id,issuer_org,issuer_account,issuer_revision)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+`
+
+type InsertAgentWorkFileParams struct {
+	MessageID      pgtype.UUID
+	ArtifactID     pgtype.UUID
+	Direction      string
+	PositionIndex  int32
+	ReaderCallID   pgtype.UUID
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+}
+
+// ADR-20261215071800. Attachments and reader changes run inside the
+// corresponding enqueue, claim or completion transaction.
+func (q *Queries) InsertAgentWorkFile(ctx context.Context, db DBTX, arg InsertAgentWorkFileParams) error {
+	_, err := db.Exec(ctx, insertAgentWorkFile,
+		arg.MessageID,
+		arg.ArtifactID,
+		arg.Direction,
+		arg.PositionIndex,
+		arg.ReaderCallID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+	)
+	return err
+}
+
+const insertAgentWorkItem = `-- name: InsertAgentWorkItem :exec
+INSERT INTO agent_work_items(message_id,producer_id,position_index) VALUES ($1,$2,$3)
+`
+
+type InsertAgentWorkItemParams struct {
+	MessageID     pgtype.UUID
+	ProducerID    pgtype.UUID
+	PositionIndex int32
+}
+
+// ADR-20261214201500. Agent producers retain only an ordered index into
+// the native queue and the explicit output submitted with a successful ack.
+func (q *Queries) InsertAgentWorkItem(ctx context.Context, db DBTX, arg InsertAgentWorkItemParams) error {
+	_, err := db.Exec(ctx, insertAgentWorkItem, arg.MessageID, arg.ProducerID, arg.PositionIndex)
+	return err
+}
+
+const insertAgentWorkerPool = `-- name: InsertAgentWorkerPool :one
+INSERT INTO agent_worker_pools(account_id,app_id,org_id,endpoint_id,thread_id,issued_at,issuer_org,issuer_account,
+ issuer_revision,binding_id,queue_name,worker_endpoint,worker,max_workers,max_jobs,visibility_seconds,expires_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id, account_id, app_id, org_id, endpoint_id, thread_id, issued_at, issuer_org, issuer_account, issuer_revision, binding_id, queue_name, worker_endpoint, worker, state, max_workers, max_jobs, visibility_seconds, created_at, expires_at, next_check_at
+`
+
+type InsertAgentWorkerPoolParams struct {
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	OrgID             pgtype.UUID
+	EndpointID        pgtype.UUID
+	ThreadID          string
+	IssuedAt          pgtype.Timestamptz
+	IssuerOrg         string
+	IssuerAccount     string
+	IssuerRevision    int64
+	BindingID         pgtype.UUID
+	QueueName         string
+	WorkerEndpoint    pgtype.UUID
+	Worker            string
+	MaxWorkers        int32
+	MaxJobs           int32
+	VisibilitySeconds int32
+	ExpiresAt         pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAgentWorkerPool(ctx context.Context, db DBTX, arg InsertAgentWorkerPoolParams) (AgentWorkerPool, error) {
+	row := db.QueryRow(ctx, insertAgentWorkerPool,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.IssuedAt,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+		arg.BindingID,
+		arg.QueueName,
+		arg.WorkerEndpoint,
+		arg.Worker,
+		arg.MaxWorkers,
+		arg.MaxJobs,
+		arg.VisibilitySeconds,
+		arg.ExpiresAt,
+	)
+	var i AgentWorkerPool
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.OrgID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.BindingID,
+		&i.QueueName,
+		&i.WorkerEndpoint,
+		&i.Worker,
+		&i.State,
+		&i.MaxWorkers,
+		&i.MaxJobs,
+		&i.VisibilitySeconds,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.NextCheckAt,
+	)
+	return i, err
+}
+
+const listAgentDependencyArtifacts = `-- name: ListAgentDependencyArtifacts :many
+SELECT publication_id,producer_id,name,artifact_id,position_index::int AS position_index,
+ expires_at::timestamptz AS expires_at,receipt FROM agent_dependency_artifacts
+ WHERE claim_id=$1::uuid AND message_id=$2::uuid
+ AND position_index>$3::int ORDER BY position_index LIMIT $4::int
+`
+
+type ListAgentDependencyArtifactsParams struct {
+	ClaimID   pgtype.UUID
+	MessageID pgtype.UUID
+	AfterSlot int32
+	PageSize  int32
+}
+
+type ListAgentDependencyArtifactsRow struct {
+	PublicationID pgtype.UUID
+	ProducerID    pgtype.UUID
+	Name          string
+	ArtifactID    pgtype.UUID
+	PositionIndex int32
+	ExpiresAt     pgtype.Timestamptz
+	Receipt       []byte
+}
+
+func (q *Queries) ListAgentDependencyArtifacts(ctx context.Context, db DBTX, arg ListAgentDependencyArtifactsParams) ([]ListAgentDependencyArtifactsRow, error) {
+	rows, err := db.Query(ctx, listAgentDependencyArtifacts,
+		arg.ClaimID,
+		arg.MessageID,
+		arg.AfterSlot,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentDependencyArtifactsRow{}
+	for rows.Next() {
+		var i ListAgentDependencyArtifactsRow
+		if err := rows.Scan(
+			&i.PublicationID,
+			&i.ProducerID,
+			&i.Name,
+			&i.ArtifactID,
+			&i.PositionIndex,
+			&i.ExpiresAt,
+			&i.Receipt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAgentFailureEvent = `-- name: LockAgentFailureEvent :one
+SELECT d.id, d.account_id, d.app_id, d.source, d.source_id, d.origin, d.trigger_id, d.event_payload, d.headers, d.error_kind, d.error_detail, d.retry_count, d.first_failed_at, d.last_failed_at, d.replayed_at, d.created_at, d.environment_owned FROM dead_letter_events d JOIN production_dead_letter_events p ON p.id=d.id
+ WHERE d.source='invocation' AND d.source_id=$1 AND d.account_id=$2 AND d.app_id=$3
+ AND d.replayed_at IS NULL FOR UPDATE OF d SKIP LOCKED
+`
+
+type LockAgentFailureEventParams struct {
+	SourceID  pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+}
+
+// An operator can hold the ledger row before locking an unkeyed job.
+// Refuse that race instead of waiting for a lock held in reverse order.
+func (q *Queries) LockAgentFailureEvent(ctx context.Context, db DBTX, arg LockAgentFailureEventParams) (DeadLetterEvent, error) {
+	row := db.QueryRow(ctx, lockAgentFailureEvent, arg.SourceID, arg.AccountID, arg.AppID)
+	var i DeadLetterEvent
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.Source,
+		&i.SourceID,
+		&i.Origin,
+		&i.TriggerID,
+		&i.EventPayload,
+		&i.Headers,
+		&i.ErrorKind,
+		&i.ErrorDetail,
+		&i.RetryCount,
+		&i.FirstFailedAt,
+		&i.LastFailedAt,
+		&i.ReplayedAt,
+		&i.CreatedAt,
+		&i.EnvironmentOwned,
+	)
+	return i, err
+}
+
+const lockAgentPool = `-- name: LockAgentPool :one
+SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, issued_at, issuer_org, issuer_account, issuer_revision, binding_id, queue_name, worker_endpoint, worker, state, max_workers, max_jobs, visibility_seconds, created_at, expires_at, next_check_at FROM agent_worker_pools WHERE id=$1 FOR UPDATE
+`
+
+func (q *Queries) LockAgentPool(ctx context.Context, db DBTX, id pgtype.UUID) (AgentWorkerPool, error) {
+	row := db.QueryRow(ctx, lockAgentPool, id)
+	var i AgentWorkerPool
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.OrgID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.BindingID,
+		&i.QueueName,
+		&i.WorkerEndpoint,
+		&i.Worker,
+		&i.State,
+		&i.MaxWorkers,
+		&i.MaxJobs,
+		&i.VisibilitySeconds,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.NextCheckAt,
+	)
+	return i, err
+}
+
+const lockAgentPrerequisites = `-- name: LockAgentPrerequisites :many
+SELECT i.id,(SELECT count(*) FROM agent_work_dependencies d
+ WHERE d.remaining_ids @> ARRAY[i.id])::int AS dependents
+FROM invocations i
+WHERE i.id=ANY($1::uuid[]) AND i.source='queue'
+ AND i.account_id=$2::uuid AND i.app_id=$3::uuid
+ AND i.queue_binding_id=$4::uuid
+ORDER BY i.id FOR SHARE OF i
+`
+
+type LockAgentPrerequisitesParams struct {
+	Ids       []pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	BindingID pgtype.UUID
+}
+
+type LockAgentPrerequisitesRow struct {
+	ID         pgtype.UUID
+	Dependents int32
+}
+
+// ADR-20261215125900. Serialize dependency registration with native acks.
+// A later statement sees any completion that raced the lock acquisition.
+func (q *Queries) LockAgentPrerequisites(ctx context.Context, db DBTX, arg LockAgentPrerequisitesParams) ([]LockAgentPrerequisitesRow, error) {
+	rows, err := db.Query(ctx, lockAgentPrerequisites,
+		arg.Ids,
+		arg.AccountID,
+		arg.AppID,
+		arg.BindingID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockAgentPrerequisitesRow{}
+	for rows.Next() {
+		var i LockAgentPrerequisitesRow
+		if err := rows.Scan(&i.ID, &i.Dependents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAgentQueueCalls = `-- name: LockAgentQueueCalls :exec
+SELECT pg_advisory_xact_lock(hashtextextended('agent-queues:' || $1::text,0))
+`
+
+func (q *Queries) LockAgentQueueCalls(ctx context.Context, db DBTX, accountID string) error {
+	_, err := db.Exec(ctx, lockAgentQueueCalls, accountID)
+	return err
+}
+
+const lockAgentWorkCheckpoint = `-- name: LockAgentWorkCheckpoint :one
+SELECT coalesce(k.version,0)::bigint AS version,k.state_data,
+ coalesce(k.completed,0)::int AS completed,coalesce(k.total,0)::int AS total,k.updated_at
+ FROM agent_work_items w JOIN agent_queue_calls p ON p.id=w.producer_id
+ LEFT JOIN agent_work_checkpoints k ON k.message_id=w.message_id
+ WHERE w.message_id=$1::uuid AND w.finished_at IS NULL
+ AND p.account_id=$2::uuid AND p.app_id=$3::uuid
+ AND p.org_id IS NOT DISTINCT FROM $4::uuid AND p.binding_id=$5::uuid
+ AND p.operation='enqueue' AND p.created_at+interval '48 hours'>statement_timestamp()
+ AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=p.endpoint_id
+   AND v.thread_id=p.thread_id AND v.revoked_at>=p.issued_at)
+ FOR UPDATE OF w
+`
+
+type LockAgentWorkCheckpointParams struct {
+	MessageID pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	OrgID     pgtype.UUID
+	BindingID pgtype.UUID
+}
+
+type LockAgentWorkCheckpointRow struct {
+	Version   int64
+	StateData []byte
+	Completed int32
+	Total     int32
+	UpdatedAt pgtype.Timestamptz
+}
+
+// ADR-20261215113800. The caller locked and verified the worker's claim
+// and native invocation. Retain the producer row through the checkpoint write.
+func (q *Queries) LockAgentWorkCheckpoint(ctx context.Context, db DBTX, arg LockAgentWorkCheckpointParams) (LockAgentWorkCheckpointRow, error) {
+	row := db.QueryRow(ctx, lockAgentWorkCheckpoint,
+		arg.MessageID,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+		arg.BindingID,
+	)
+	var i LockAgentWorkCheckpointRow
+	err := row.Scan(
+		&i.Version,
+		&i.StateData,
+		&i.Completed,
+		&i.Total,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const lockAgentWorkContract = `-- name: LockAgentWorkContract :one
+SELECT k.result_schema,k.required_artifacts,k.checked_claim_id,k.validation_errors,
+  (p.created_at+interval '48 hours'>clock_timestamp()
+   AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=p.endpoint_id
+    AND v.thread_id=p.thread_id AND v.revoked_at>=p.issued_at))::bool AS live
+FROM agent_work_contracts k JOIN agent_work_items w ON w.message_id=k.message_id
+ JOIN agent_queue_calls p ON p.id=w.producer_id
+WHERE k.message_id=$1 FOR UPDATE OF k
+`
+
+type LockAgentWorkContractRow struct {
+	ResultSchema      []byte
+	RequiredArtifacts []string
+	CheckedClaimID    pgtype.UUID
+	ValidationErrors  []byte
+	Live              bool
+}
+
+// The caller has verified the matching claim and locked the invocation.
+// Never treat an expired or revoked contract as unconstrained work.
+func (q *Queries) LockAgentWorkContract(ctx context.Context, db DBTX, messageID pgtype.UUID) (LockAgentWorkContractRow, error) {
+	row := db.QueryRow(ctx, lockAgentWorkContract, messageID)
+	var i LockAgentWorkContractRow
+	err := row.Scan(
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
+		&i.CheckedClaimID,
+		&i.ValidationErrors,
+		&i.Live,
+	)
+	return i, err
+}
+
 const lockQueueLeaseInvocation = `-- name: LockQueueLeaseInvocation :one
 SELECT i.id, i.app_id, i.account_id, i.source, i.state, i.payload, i.headers, i.due_at, i.method, i.path, i.cron_id, i.scheduled_at, i.ack_url, i.result, i.lease_expires_at, i.received_at, i.completed_at, i.instance_id, i.attempts, i.last_error, i.created_at, i.org_id, i.outcome, i.deadline_at, i.retry_policy, i.result_retention_until, i.replayed_from_invocation_id, i.last_replayed_at, i.on_success_destination_id, i.on_failure_destination_id, i.queue_name, i.quota_reserved, i.work_policy_name, i.work_key_digest, i.work_expires_at, i.work_sequence, i.work_policy_revision, i.work_fairness_digest, i.work_fairness_limit, i.platform_tenant_id, i.failure_rules, i.occurrence_id, i.start_deadline_at, i.work_decision, i.operation_id, i.deployment_scope, i.queue_binding_id, i.replay_generation, i.outcome_code, i.environment_id, i.replay_root_invocation_id, i.replay_root_created_at, i.async_quota_subject_id, i.edge_jwt_issuer, i.edge_jwt_subject FROM invocations i WHERE i.id=$1 FOR UPDATE OF i
 `
@@ -216,6 +1929,67 @@ func (q *Queries) LockQueueLeaseInvocation(ctx context.Context, db DBTX, id pgty
 		&i.EdgeJwtIssuer,
 		&i.EdgeJwtSubject,
 	)
+	return i, err
+}
+
+const publishAgentWorkArtifacts = `-- name: PublishAgentWorkArtifacts :one
+WITH published AS (
+ UPDATE agent_work_publications SET published_at=clock_timestamp()
+ WHERE message_id=$1 AND claim_id=$2 AND published_at IS NULL RETURNING artifact_id
+)
+SELECT NOT EXISTS (SELECT 1 FROM published p
+ LEFT JOIN agent_ready_artifacts f ON f.id=p.artifact_id WHERE f.id IS NULL OR f.expires_at<=clock_timestamp()
+) AS valid
+`
+
+type PublishAgentWorkArtifactsParams struct {
+	MessageID pgtype.UUID
+	ClaimID   pgtype.UUID
+}
+
+func (q *Queries) PublishAgentWorkArtifacts(ctx context.Context, db DBTX, arg PublishAgentWorkArtifactsParams) (bool, error) {
+	row := db.QueryRow(ctx, publishAgentWorkArtifacts, arg.MessageID, arg.ClaimID)
+	var valid bool
+	err := row.Scan(&valid)
+	return valid, err
+}
+
+const putAgentWorkCheckpoint = `-- name: PutAgentWorkCheckpoint :one
+INSERT INTO agent_work_checkpoints AS k(message_id,version,state_data,completed,total)
+ SELECT i.id,1,$1::bytea,$2::int,$3::int
+ FROM invocations i WHERE i.id=$4::uuid AND i.state='dispatching'
+ AND i.lease_expires_at>clock_timestamp()
+ ON CONFLICT (message_id) DO UPDATE SET version=k.version+1,state_data=excluded.state_data,
+ completed=excluded.completed,total=excluded.total,updated_at=clock_timestamp()
+ WHERE k.version=$5::bigint
+ RETURNING k.version,k.updated_at
+`
+
+type PutAgentWorkCheckpointParams struct {
+	StateData []byte
+	Completed int32
+	Total     int32
+	MessageID pgtype.UUID
+	IfVersion int64
+}
+
+type PutAgentWorkCheckpointRow struct {
+	Version   int64
+	UpdatedAt pgtype.Timestamptz
+}
+
+// A clear leaves a higher version but no bytes. The invocation lock
+// blocks redelivery and settlement. Recheck wall time after taking locks.
+func (q *Queries) PutAgentWorkCheckpoint(ctx context.Context, db DBTX, arg PutAgentWorkCheckpointParams) (PutAgentWorkCheckpointRow, error) {
+	row := db.QueryRow(ctx, putAgentWorkCheckpoint,
+		arg.StateData,
+		arg.Completed,
+		arg.Total,
+		arg.MessageID,
+		arg.IfVersion,
+	)
+	var i PutAgentWorkCheckpointRow
+	err := row.Scan(&i.Version, &i.UpdatedAt)
 	return i, err
 }
 
@@ -295,21 +2069,28 @@ SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.wo
                  AND o.state IN ('pending','dispatching')
                  AND (o.work_sequence<w.work_sequence OR o.state='dispatching')))
          AND w.queue_binding_id=$2::uuid
-     ORDER BY w.due_at, w.created_at, w.id LIMIT $3::integer)
+         AND ($3::bool OR NOT EXISTS
+             (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
+         AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
+             WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $4::integer)
     UNION ALL
     (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit FROM production_invocation_work w
      WHERE w.app_id=$1::uuid AND w.source='queue' AND w.state='pending'
          AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
          AND w.work_policy_name IS NULL AND NOT w.quota_reserved
-         AND w.queue_binding_id IS NULL AND w.queue_name=$4::text
-     ORDER BY w.due_at, w.created_at, w.id LIMIT $3::integer)
+         AND w.queue_binding_id IS NULL AND w.queue_name=$5::text
+         AND ($3::bool OR NOT EXISTS
+             (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $4::integer)
 ) c
-ORDER BY c.due_at, c.created_at, c.id LIMIT $3::integer
+ORDER BY c.due_at, c.created_at, c.id LIMIT $4::integer
 `
 
 type QueueLeaseCandidatesParams struct {
 	AppID          pgtype.UUID
 	BindingID      pgtype.UUID
+	Hosted         bool
 	CandidateLimit int32
 	QueueName      string
 }
@@ -333,6 +2114,7 @@ func (q *Queries) QueueLeaseCandidates(ctx context.Context, db DBTX, arg QueueLe
 	rows, err := db.Query(ctx, queueLeaseCandidates,
 		arg.AppID,
 		arg.BindingID,
+		arg.Hosted,
 		arg.CandidateLimit,
 		arg.QueueName,
 	)
@@ -369,6 +2151,8 @@ FROM lease_clock
 WHERE i.id=$3::uuid AND i.app_id=$4::uuid AND i.source='queue'
     AND i.state='pending' AND NOT i.quota_reserved AND i.environment_id IS NULL
     AND i.due_at<=lease_clock.at AND (i.deadline_at IS NULL OR i.deadline_at>lease_clock.at)
+    AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
+        WHERE d.message_id=i.id AND cardinality(d.remaining_ids)>0)
     -- ADR-20261112200000: a push verification canary left behind by a
     -- push-to-pull switch is not a job for a pull worker.
     AND NOT EXISTS (SELECT 1 FROM queue_binding_canaries c WHERE c.id=i.id)
@@ -563,6 +2347,27 @@ func (q *Queries) ReadQueueLeaseReceipt(ctx context.Context, db DBTX, invocation
 	return i, err
 }
 
+const recordAgentWorkValidation = `-- name: RecordAgentWorkValidation :execrows
+UPDATE agent_work_contracts k SET checked_claim_id=$1::uuid,
+ validation_errors=$2::bytea
+FROM invocations i WHERE i.id=k.message_id AND k.message_id=$3::uuid
+ AND i.state='dispatching' AND i.lease_expires_at>clock_timestamp()
+`
+
+type RecordAgentWorkValidationParams struct {
+	ClaimID          pgtype.UUID
+	ValidationErrors []byte
+	MessageID        pgtype.UUID
+}
+
+func (q *Queries) RecordAgentWorkValidation(ctx context.Context, db DBTX, arg RecordAgentWorkValidationParams) (int64, error) {
+	result, err := db.Exec(ctx, recordAgentWorkValidation, arg.ClaimID, arg.ValidationErrors, arg.MessageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const releaseQueueLeaseInvocation = `-- name: ReleaseQueueLeaseInvocation :execrows
 UPDATE invocations SET state='pending', attempts=attempts-1, lease_expires_at=NULL, instance_id=NULL
 WHERE id=$1::uuid AND app_id=$2::uuid AND source='queue' AND state='dispatching'
@@ -625,6 +2430,241 @@ func (q *Queries) RetryQueueLeaseInvocation(ctx context.Context, db DBTX, arg Re
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveAgentQueueResult = `-- name: SaveAgentQueueResult :exec
+UPDATE agent_queue_calls SET receipt=$2,lease_fingerprint=$3,next_attempt_at=$4 WHERE id=$1
+`
+
+type SaveAgentQueueResultParams struct {
+	ID               pgtype.UUID
+	Receipt          []byte
+	LeaseFingerprint []byte
+	NextAttemptAt    pgtype.Timestamptz
+}
+
+func (q *Queries) SaveAgentQueueResult(ctx context.Context, db DBTX, arg SaveAgentQueueResultParams) error {
+	_, err := db.Exec(ctx, saveAgentQueueResult,
+		arg.ID,
+		arg.Receipt,
+		arg.LeaseFingerprint,
+		arg.NextAttemptAt,
+	)
+	return err
+}
+
+const saveAgentResultCall = `-- name: SaveAgentResultCall :exec
+UPDATE agent_result_calls SET receipt=$2,next_attempt_at=$3 WHERE id=$1
+`
+
+type SaveAgentResultCallParams struct {
+	ID            pgtype.UUID
+	Receipt       []byte
+	NextAttemptAt pgtype.Timestamptz
+}
+
+func (q *Queries) SaveAgentResultCall(ctx context.Context, db DBTX, arg SaveAgentResultCallParams) error {
+	_, err := db.Exec(ctx, saveAgentResultCall, arg.ID, arg.Receipt, arg.NextAttemptAt)
+	return err
+}
+
+const stageAgentWorkArtifact = `-- name: StageAgentWorkArtifact :one
+INSERT INTO agent_work_publications(message_id,claim_id,artifact_id,name,slot)
+ SELECT w.message_id,$1::uuid,$2::uuid,$3::text,$4::int
+ FROM agent_work_items w JOIN agent_queue_calls p ON p.id=w.producer_id
+ JOIN invocations i ON i.id=w.message_id AND i.state='dispatching'
+ WHERE w.message_id=$5::uuid AND w.finished_at IS NULL
+   AND p.account_id=$6::uuid AND p.app_id=$7::uuid
+   AND p.binding_id=$8::uuid AND p.org_id IS NOT DISTINCT FROM $9::uuid
+   AND p.created_at+interval '48 hours'>clock_timestamp() AND i.lease_expires_at>clock_timestamp()
+   AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=p.endpoint_id
+      AND v.thread_id=p.thread_id AND v.revoked_at>=p.issued_at)
+ RETURNING id
+`
+
+type StageAgentWorkArtifactParams struct {
+	ClaimID    pgtype.UUID
+	ArtifactID pgtype.UUID
+	Name       string
+	Slot       int32
+	MessageID  pgtype.UUID
+	AccountID  pgtype.UUID
+	AppID      pgtype.UUID
+	BindingID  pgtype.UUID
+	OrgID      pgtype.UUID
+}
+
+func (q *Queries) StageAgentWorkArtifact(ctx context.Context, db DBTX, arg StageAgentWorkArtifactParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, stageAgentWorkArtifact,
+		arg.ClaimID,
+		arg.ArtifactID,
+		arg.Name,
+		arg.Slot,
+		arg.MessageID,
+		arg.AccountID,
+		arg.AppID,
+		arg.BindingID,
+		arg.OrgID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const stageFailedAgentWork = `-- name: StageFailedAgentWork :execrows
+UPDATE invocations i SET state='dead_letter'
+FROM production_invocation_work p
+ WHERE p.id=i.id AND i.id=$1 AND i.account_id=$2 AND i.app_id=$3 AND i.queue_binding_id=$4
+ AND i.replay_generation=$5 AND i.source='queue' AND i.state='failed'
+ AND i.work_policy_name IS NULL AND NOT i.quota_reserved AND i.operation_id IS NULL
+ AND i.outcome IS DISTINCT FROM 'uncertain'
+ AND NOT EXISTS (SELECT 1 FROM customer_operation_executions e WHERE e.invocation_id=i.id)
+`
+
+type StageFailedAgentWorkParams struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	QueueBindingID   pgtype.UUID
+	ReplayGeneration int64
+}
+
+// Ordinary pull retries already enter the dead-letter ledger. A terminal
+// failed job must enter it before the native generation-fenced transition.
+func (q *Queries) StageFailedAgentWork(ctx context.Context, db DBTX, arg StageFailedAgentWorkParams) (int64, error) {
+	result, err := db.Exec(ctx, stageFailedAgentWork,
+		arg.ID,
+		arg.AccountID,
+		arg.AppID,
+		arg.QueueBindingID,
+		arg.ReplayGeneration,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const stagedAgentWorkArtifacts = `-- name: StagedAgentWorkArtifacts :many
+SELECT p.id,p.name,p.artifact_id,p.slot,
+ EXISTS(SELECT 1 FROM agent_ready_artifacts f WHERE f.id=p.artifact_id AND f.expires_at>clock_timestamp()) AS available
+ FROM agent_work_publications p
+ WHERE p.message_id=$1 AND p.claim_id=$2 AND p.published_at IS NULL ORDER BY p.slot
+`
+
+type StagedAgentWorkArtifactsParams struct {
+	MessageID pgtype.UUID
+	ClaimID   pgtype.UUID
+}
+
+type StagedAgentWorkArtifactsRow struct {
+	ID         pgtype.UUID
+	Name       string
+	ArtifactID pgtype.UUID
+	Slot       int32
+	Available  bool
+}
+
+// ADR-20261215140800. The caller holds the native lease lock. Only a
+// successful completion by this exact claim can expose a publication.
+func (q *Queries) StagedAgentWorkArtifacts(ctx context.Context, db DBTX, arg StagedAgentWorkArtifactsParams) ([]StagedAgentWorkArtifactsRow, error) {
+	rows, err := db.Query(ctx, stagedAgentWorkArtifacts, arg.MessageID, arg.ClaimID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StagedAgentWorkArtifactsRow{}
+	for rows.Next() {
+		var i StagedAgentWorkArtifactsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ArtifactID,
+			&i.Slot,
+			&i.Available,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const stopAgentPoolChecks = `-- name: StopAgentPoolChecks :exec
+UPDATE agent_worker_pools SET next_check_at=expires_at WHERE id=$1
+`
+
+func (q *Queries) StopAgentPoolChecks(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, stopAgentPoolChecks, id)
+	return err
+}
+
+const sweepAgentQueueCalls = `-- name: SweepAgentQueueCalls :exec
+WITH swept AS (DELETE FROM agent_result_calls WHERE id IN (
+ SELECT c.id FROM agent_result_calls c WHERE c.created_at<$1::timestamptz
+ ORDER BY c.created_at LIMIT 512 FOR UPDATE SKIP LOCKED))
+DELETE FROM agent_queue_calls WHERE id IN (
+ SELECT c.id FROM agent_queue_calls c WHERE c.created_at<$1::timestamptz
+ ORDER BY c.created_at LIMIT 512 FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) SweepAgentQueueCalls(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error {
+	_, err := db.Exec(ctx, sweepAgentQueueCalls, cutoff)
+	return err
+}
+
+const sweepAgentWorkerPools = `-- name: SweepAgentWorkerPools :exec
+DELETE FROM agent_worker_pools WHERE id IN (
+ SELECT id FROM agent_worker_pools WHERE expires_at<$1::timestamptz
+ ORDER BY expires_at LIMIT 128 FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) SweepAgentWorkerPools(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error {
+	_, err := db.Exec(ctx, sweepAgentWorkerPools, cutoff)
+	return err
+}
+
+const updateAgentPool = `-- name: UpdateAgentPool :one
+UPDATE agent_worker_pools SET state=$2,max_workers=$3,next_check_at=clock_timestamp()
+ WHERE id=$1 RETURNING id, account_id, app_id, org_id, endpoint_id, thread_id, issued_at, issuer_org, issuer_account, issuer_revision, binding_id, queue_name, worker_endpoint, worker, state, max_workers, max_jobs, visibility_seconds, created_at, expires_at, next_check_at
+`
+
+type UpdateAgentPoolParams struct {
+	ID         pgtype.UUID
+	State      string
+	MaxWorkers int32
+}
+
+func (q *Queries) UpdateAgentPool(ctx context.Context, db DBTX, arg UpdateAgentPoolParams) (AgentWorkerPool, error) {
+	row := db.QueryRow(ctx, updateAgentPool, arg.ID, arg.State, arg.MaxWorkers)
+	var i AgentWorkerPool
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.AppID,
+		&i.OrgID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.BindingID,
+		&i.QueueName,
+		&i.WorkerEndpoint,
+		&i.Worker,
+		&i.State,
+		&i.MaxWorkers,
+		&i.MaxJobs,
+		&i.VisibilitySeconds,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.NextCheckAt,
+	)
+	return i, err
 }
 
 const upsertQueueLeaseReceipt = `-- name: UpsertQueueLeaseReceipt :exec

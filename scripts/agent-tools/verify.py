@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Check a saved, credential-free RAP discovery response against a release profile."""
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+from urllib.parse import urlsplit
+
+INVENTORY = json.loads(Path(__file__).with_name("inventory.json").read_text())
+INVOKE = "/v1/agent-tools/invoke"
+
+
+def check_schema(name, schema):
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        return "expected an object input schema"
+    props, required = schema.get("properties"), schema.get("required", [])
+    if not isinstance(props, dict) or not isinstance(required, list) or any(
+        not isinstance(key, str) or key not in props for key in required
+    ):
+        return "missing or invalid input properties"
+    if name in {"gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"}:
+        for key in ("result_schema", "required_artifacts"):
+            if key in required or not isinstance(props.get(key), dict):
+                return "missing optional " + key
+        if props["required_artifacts"].get("type") != "array":
+            return "expected an array of required_artifacts"
+    if name in {"gregale_get_work_contract", "gregale_validate_work_output",
+                "gregale_get_work_validation_errors", "gregale_complete_work"}:
+        if not {"queue", "claim_id"}.issubset(required):
+            return "missing required queue or claim_id"
+        if name in {"gregale_validate_work_output", "gregale_complete_work"}:
+            if "result" not in props or "result" in required:
+                return "missing optional result"
+    return None
+
+
+def check(manifest, groups, origin):
+    if not isinstance(manifest, dict) or manifest.get("name") != "gregale":
+        raise ValueError("expected a Gregale RAP toolset")
+    tools = manifest.get("tools")
+    if not isinstance(tools, list):
+        raise ValueError("expected a list of tools")
+    errors, names = [], []
+    if manifest.get("endpoint") != origin.rstrip("/") + INVOKE:
+        errors.append("invocation endpoint differs from the target API")
+    for pos, item in enumerate(tools):
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise ValueError(f"invalid tool at position {pos}")
+        name = item["name"]
+        names.append(name)
+        if not isinstance(item.get("description"), str) or not item["description"].strip():
+            errors.append(f"missing description for {name}")
+        issue = check_schema(name, item.get("inputSchema"))
+        if issue:
+            errors.append(f"{name} {issue}")
+    selected = set(groups) | {"core"} if groups else set(INVENTORY)
+    expected = {name for group in selected for name in INVENTORY[group]}
+    got = set(names)
+    report = {
+        "expected": len(expected),
+        "advertised": len(got),
+        "missing": sorted(expected - got),
+        "unexpected": sorted(got - expected),
+        "duplicate": sorted(name for name, count in Counter(names).items() if count > 1),
+        "errors": errors,
+    }
+    report["ready"] = not any(report[k] for k in ("missing", "unexpected", "duplicate", "errors"))
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--origin", required=True, help="expected API origin, including https://")
+    parser.add_argument("--group", choices=sorted(INVENTORY), action="append",
+                        help="require exactly core and the named groups, repeatable. Default is all")
+    parser.add_argument("manifest", nargs="?", type=argparse.FileType("r"), default=sys.stdin)
+    args = parser.parse_args()
+    try:
+        parsed = urlsplit(args.origin)
+        if (not parsed.hostname or parsed.scheme != "https" or parsed.username is not None
+                or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+            raise ValueError("expected an HTTPS API origin without credentials or path")
+        doc = json.load(args.manifest)
+        report = check(doc, args.group, args.origin)
+    except (ValueError, OSError, RecursionError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["ready"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

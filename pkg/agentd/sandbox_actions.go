@@ -259,6 +259,20 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	}
 	s.actions.mu.Unlock()
 	s.actions.touch(s.now())
+	if api.IsArtifactTransfer(a.Kind) {
+		// The queue may have waited past an artifact or grant deadline.
+		access, ok := store.(interface {
+			CanTransferAgentArtifact(context.Context, string) (bool, error)
+		})
+		allowed := false
+		if ok && as.ss.claim.Exec {
+			allowed, err = access.CanTransferAgentArtifact(ctx, a.ID)
+		}
+		if !allowed || err != nil {
+			s.endAction(ctx, as, a.ID, nil, []byte("the artifact transfer is no longer authorized"), agentstore.SandboxActionKept{})
+			return
+		}
+	}
 	maxChars := a.Args.MaxChars
 	if maxChars <= 0 {
 		maxChars = api.SandboxBrowserSnapshotDefaultChars

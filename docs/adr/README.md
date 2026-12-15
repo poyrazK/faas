@@ -2653,3 +2653,24 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261210122852: Feature flags, experiments and product analytics join beta](20261210122852-flags-experiments-analytics-beta.md) — proposed (owner decisions 2026-12-10); `feature-flags`, `product-analytics`, `saved-insights` and `flag-notifications` go from internal straight to beta (edge routing inside `feature-flags`); all plans, Free = flags, rollouts, edge routing and notifications only (experiment/ingest key/saved insight create answer 402 plan_feature_gated); stable SDK imports (`@gregale/sdk-node/flags`, `gregale.flags`, Go `flags`) with deprecated preview aliases; docs split into guide/reference/operator notes; flip after prod journeys (incl. export_to_bucket after #8679), cold-tier check, approved load run, cohort delay bound, SDK publish; amendment 1 (2026-12-15): the cold tier is checked by `TestAnalyticsColdTier` before the flip and on production after the first day passes 90 (~2027-03-08); the five platform flags' stored operator values are rewritten to the new defaults as a step of the flip
 - [ADR-20261213134307: API monetization billing records survive app purge](20261213134307-api-monetization-billing-records-survive-app-purge.md) — accepted; an app purge keeps its API consumer usage statements, invoice handoffs, credit grants and applications, and credit-pack purchases (their `app_id`/`consumer_id` foreign keys dropped); consumers and configuration still go with the app; account deletion erases everything; completes ADR-20261020090607 for API monetization
 - [ADR-20261215133653: Product Control is released by a platform flag](20261215133653-product-control-platform-flag.md) — accepted; the `product_control` platform flag (now hand-written, claiming the `product-control` capability, same key) replaces the `FAAS_PRODUCT_CONTROL_ENABLED` startup switch; decided by the app owner's account only (owner routes, customer portal and sign-in, platform-tenant routes, starts, emails, billing runs, invoices); 404 before auth and workers paused while it reaches no account; trial and overdue passes run while any account has it; the switch seeds version 0; supersedes ADR-20261021080640's "not migrated" bullet
+
+## Hosted agent tools
+
+- [ADR-20261213215500 · Signed webhook subscriptions for hosted agent threads](20261213215500-agent-event-subscriptions.md) — proposed
+- [ADR-20261214074800 · Platform event subscriptions for hosted agents](20261214074800-native-agent-platform-events.md) — proposed
+- [ADR-20261214085700 · Handoffs between hosted agents](20261214085700-agent-handoffs.md) — proposed
+- [ADR-20261214104700 · Human input for hosted agent threads](20261214104700-agent-human-input.md) — proposed
+- [ADR-20261214124000 · Cooperative resource locks for hosted agents](20261214124000-agent-resource-locks.md) — proposed
+- [ADR-20261214133500 · Workspace checkpoints for hosted agents](20261214133500-agent-workspace-checkpoints.md) — proposed
+- [ADR-20261214153100 · Private files for hosted agent handoffs](20261214153100-agent-artifacts.md) — proposed
+- [ADR-20261214175700 · Recurring wake-ups for hosted agents](20261214175700-agent-schedules.md) — proposed
+- [ADR-20261214191500 · Scoped memory for hosted agents](20261214191500-agent-memory.md) — proposed
+- [ADR-20261214193800 · Hosted agent work queues](20261214193800-agent-work-queues.md) — proposed
+- [ADR-20261214201500 · Collect results from hosted agent queues](20261214201500-agent-work-results.md) — proposed
+- [ADR-20261215071800 · File sharing for queued agent jobs](20261215071800-agent-queue-files.md) — proposed
+- [ADR-20261215074800 · Hosted agent worker pools](20261215074800-agent-worker-pools.md) — proposed
+- [ADR-20261215085200 · Recovery for agent-submitted queue work](20261215085200-agent-work-recovery.md) — proposed
+- [ADR-20261215113800 · Checkpoints for hosted queue jobs](20261215113800-agent-work-checkpoints.md) — proposed
+- [ADR-20261215125900 · Dependencies between agent queue jobs](20261215125900-agent-work-dependencies.md) — proposed
+- [ADR-20261215140800 · Named artifact outputs for dependent queue jobs](20261215140800-agent-work-publications.md) — proposed
+- [ADR-20261215160800 · Output contracts for hosted queue work](20261215160800-agent-work-contracts.md) — proposed

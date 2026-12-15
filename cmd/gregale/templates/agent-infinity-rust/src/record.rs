@@ -8,10 +8,10 @@
 // - kind event with data {"infinity_input": ...}: the runtime's loopback
 //   (platform.rs), an InputMessage it sent itself.
 
-use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use infinity_agent_core::message::InputMessage;
-use infinity_rap_bridge::{CallbackDelivery, prepare_callback};
+use infinity_rap_bridge::{prepare_callback, CallbackDelivery};
 use rap_protocol::RapCallback;
 use serde::Deserialize;
 
@@ -126,12 +126,29 @@ mod tests {
 
         let looped =
             serde_json::json!({ "infinity_input": InputMessage::user_text("t-1", "again") });
-        assert!(
-            parse(&record("event", "t-1", looped))
-                .unwrap()
-                .input
-                .is_some()
-        );
+        assert!(parse(&record("event", "t-1", looped))
+            .unwrap()
+            .input
+            .is_some());
+    }
+
+    #[test]
+    fn repeated_schedule_events_keep_distinct_inbox_ids() {
+        let tick = serde_json::json!({
+            "type":"subscription_event","group_id":"t-1","tool_call_id":"c",
+            "text":serde_json::json!({"type":"schedule.tick","schedule_id":"agent-sched-a","task":"report"}).to_string()
+        });
+        for n in 1..=2 {
+            let mut raw: serde_json::Value =
+                serde_json::from_slice(&record("event", "t-1", tick.clone())).unwrap();
+            let id = format!("agent-sched-a-{n}");
+            raw["metadata"]["message_id"] = serde_json::json!(id);
+            raw["metadata"]["schedule_id"] = serde_json::json!("agent-sched-a");
+            raw["metadata"]["schedule_occurrence"] = serde_json::json!(n.to_string());
+            let parsed = parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+            assert_eq!(parsed.message_id, id);
+            assert!(parsed.input.is_some());
+        }
     }
 
     #[test]

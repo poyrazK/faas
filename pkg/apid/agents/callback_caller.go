@@ -24,6 +24,9 @@ type CallbackCaller struct {
 	// AppID is set for a workload token: only this app's endpoints are the
 	// caller's.
 	AppID string
+	// Only an app-authorized API key can name a separate event producer.
+	// Workload callers leave this nil and can subscribe to their own app.
+	ResolveEventApp func(slug string) (string, *api.Problem)
 	// Authorize, when set, decides whether the caller may act on an endpoint
 	// of its account. An API key gets the organization check its app's
 	// routes get, so a creator removed from, demoted in or suspended with the

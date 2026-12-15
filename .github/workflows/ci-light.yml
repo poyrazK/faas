@@ -380,6 +380,7 @@ jobs:
           make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
+          make agent-tools-check-test
           python3 scripts/ci/check_migration_expand_contract_test.py
           python3 scripts/ci/slo_gate_test.py
           python3 scripts/migrations_land_test.py
