@@ -175,7 +175,7 @@ cd -- "$dir"
 tmp=$(mktemp -d "$dir/.init.XXXXXX")
 trap '\''rm -rf -- "$tmp"'\'' EXIT
 "$gregalectl" seal-domain init --domain "$domain" --dir "$tmp" >/dev/null
-grep -qE "^AGE-SECRET-KEY-1[0-9A-Z]+\$" "$tmp/$domain.age" || { echo "gregalectl wrote no age identity" >&2; exit 5; }
+grep -qE "^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+\$" "$tmp/$domain.age" || { echo "gregalectl wrote no age identity" >&2; exit 5; }
 grep -qE "^age1[0-9a-z]+\$" "$tmp/$domain.age.pub" || { echo "gregalectl wrote no age recipient" >&2; exit 5; }
 chmod 0400 "$tmp/$domain.age"
 mv -n -- "$tmp/$domain.age" "$name.age"
