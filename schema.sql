@@ -27711,7 +27711,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes', 'gregale.email') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai') $$;
 
 
 --
@@ -29928,6 +29928,30 @@ begin
     delete from pr_preview_sets where root_app_id = new.id;
     return new;
 end;
+$$;
+
+
+--
+-- Name: publish_ai_customer_limit_event(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_ai_customer_limit_event() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    account uuid;
+BEGIN
+    SELECT integration.account_id INTO account FROM outbound_integrations integration WHERE integration.id = NEW.integration_id;
+    IF account IS NULL THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_platform_event(account, 'gregale.ai',
+        CASE NEW.event WHEN 'threshold' THEN 'ai.customer_limit_threshold' ELSE 'ai.customer_limit_reached' END,
+        jsonb_strip_nulls(jsonb_build_object('integration_id', NEW.integration_id, 'tenant_id', NEW.platform_tenant_id,
+                                             'usage_date', NEW.usage_date, 'limit', NEW.limit_kind, 'percent', NEW.percent)),
+        NULL, NULL);
+    RETURN NULL;
+END;
 $$;
 
 
@@ -62303,6 +62327,7 @@ CREATE TABLE public.outbound_admission_leases (
     ai_end_user text,
     ai_tags text[],
     ai_trace_id text,
+    ai_platform_tenant_id uuid,
     CONSTRAINT outbound_admission_leases_ai_end_user_chk CHECK (((ai_end_user IS NULL) OR (ai_end_user ~ '^[A-Za-z0-9._:@+=/|-]{1,64}$'::text))),
     CONSTRAINT outbound_admission_leases_ai_reservation_chk CHECK (((ai_reserved_tokens >= 0) AND (ai_reserved_cost_millicents >= 0))),
     CONSTRAINT outbound_admission_leases_ai_tags_chk CHECK (((ai_tags IS NULL) OR (array_to_string(ai_tags, ','::text) ~ '^[a-z][a-z0-9_.-]{0,31}=[A-Za-z0-9._:@+/-]{1,64}(,[a-z][a-z0-9_.-]{0,31}=[A-Za-z0-9._:@+/-]{1,64}){0,4}$'::text))),
@@ -62393,6 +62418,7 @@ CREATE TABLE public.outbound_ai_batches (
     next_check_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     settled_at timestamp with time zone,
+    platform_tenant_id uuid,
     CONSTRAINT outbound_ai_batches_state_chk CHECK ((((state = 'pending'::text) AND (provider_batch_id IS NULL) AND (settled_at IS NULL)) OR ((state = 'open'::text) AND (provider_batch_id IS NOT NULL) AND (settled_at IS NULL)) OR ((state = 'settled'::text) AND (settled_at IS NOT NULL) AND (outcome = ANY (ARRAY['known'::text, 'unknown'::text, 'error'::text])) AND (settled_tokens >= 0) AND (settled_cost_millicents >= 0)))),
     CONSTRAINT outbound_ai_batches_values_chk CHECK (((provider = ANY (ARRAY['openai'::text, 'azure_openai'::text, 'anthropic'::text])) AND ((caller = 'runs'::text) OR (caller ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text)) AND ((provider_batch_id IS NULL) OR (((length(provider_batch_id) >= 1) AND (length(provider_batch_id) <= 128)) AND (provider_batch_id ~ '^[A-Za-z0-9_-]+$'::text))) AND ((length(request_path) >= 1) AND (length(request_path) <= 2048)) AND (length(request_query) <= 2048) AND ((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text) AND (requests >= 0) AND (reserved_tokens >= 0) AND (reserved_cost_millicents >= 0) AND (checks >= 0)))
 );
@@ -62422,6 +62448,79 @@ CREATE TABLE public.outbound_ai_budget_alerts (
     CONSTRAINT outbound_ai_budget_alerts_threshold_chk CHECK ((threshold_percent = ANY (ARRAY[80, 100]))),
     CONSTRAINT outbound_ai_budget_alerts_values_chk CHECK (((limit_value >= 1) AND (used_value >= 0)))
 );
+
+
+--
+-- Name: outbound_ai_customer_limit_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_customer_limit_events (
+    integration_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    limit_kind text NOT NULL,
+    event text NOT NULL,
+    percent integer,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbound_ai_customer_limit_events_event_chk CHECK ((((event = 'threshold'::text) AND ((percent >= 0) AND (percent <= 1000000))) OR ((event = 'reached'::text) AND (percent IS NULL)))),
+    CONSTRAINT outbound_ai_customer_limit_events_kind_chk CHECK ((limit_kind = ANY (ARRAY['tokens'::text, 'cost'::text])))
+);
+
+
+--
+-- Name: TABLE outbound_ai_customer_limit_events; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_customer_limit_events IS 'Once-a-day markers of gregale.ai customer limit events (ADR-20261212122309); written by outboundd.';
+
+
+--
+-- Name: outbound_ai_customer_limits; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_customer_limits (
+    integration_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    daily_token_limit bigint,
+    daily_cost_limit_millicents bigint,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbound_ai_customer_limits_values_chk CHECK ((((daily_token_limit IS NOT NULL) OR (daily_cost_limit_millicents IS NOT NULL)) AND ((daily_token_limit IS NULL) OR ((daily_token_limit >= 1) AND (daily_token_limit <= '100000000000'::bigint))) AND ((daily_cost_limit_millicents IS NULL) OR ((daily_cost_limit_millicents >= 1) AND (daily_cost_limit_millicents <= '1000000000000'::bigint)))))
+);
+
+
+--
+-- Name: TABLE outbound_ai_customer_limits; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_customer_limits IS 'Per-customer daily AI limits overriding the integration''s (ADR-20261212122309); written by apid.';
+
+
+--
+-- Name: outbound_ai_customer_usage_daily; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_customer_usage_daily (
+    integration_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    requests bigint DEFAULT 0 NOT NULL,
+    error_requests bigint DEFAULT 0 NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    cached_input_tokens bigint DEFAULT 0 NOT NULL,
+    cache_write_tokens bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbound_ai_customer_usage_daily_values_chk CHECK (((requests >= 0) AND ((error_requests >= 0) AND (error_requests <= requests)) AND (input_tokens >= 0) AND (output_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (cost_millicents >= 0)))
+);
+
+
+--
+-- Name: TABLE outbound_ai_customer_usage_daily; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.outbound_ai_customer_usage_daily IS 'AI gateway usage per integration, UTC day and platform tenant (ADR-20261212122309); written by outboundd.';
 
 
 --
@@ -62874,6 +62973,7 @@ CREATE TABLE public.outbound_ai_request_log (
     evaluation_score smallint,
     prompt_id uuid,
     prompt_version integer,
+    platform_tenant_id uuid,
     CONSTRAINT outbound_ai_request_log_caller_chk CHECK (((length(caller) >= 1) AND (length(caller) <= 64))),
     CONSTRAINT outbound_ai_request_log_end_user_chk CHECK (((end_user IS NULL) OR (end_user ~ '^[A-Za-z0-9._:@+=/|-]{1,64}$'::text))),
     CONSTRAINT outbound_ai_request_log_model_chk CHECK ((((length(model) >= 1) AND (length(model) <= 128)) AND (model ~ '^[ -~]+$'::text))),
@@ -63285,11 +63385,14 @@ CREATE TABLE public.outbound_integrations (
     ai_online_eval_rubric text,
     ai_quality_alerts boolean DEFAULT false NOT NULL,
     ai_semantic_cache jsonb,
+    ai_customer_daily_token_limit bigint,
+    ai_customer_daily_cost_limit_millicents bigint,
     CONSTRAINT outbound_customer_integration_policy_chk CHECK (((owner_kind <> 'customer'::text) OR ((provider_auth_mode = 'managed'::text) AND (credential_source = 'customer_sealed'::text) AND ((cardinality(allowed_methods) >= 1) AND (cardinality(allowed_methods) <= 6)) AND ((cardinality(allowed_path_prefixes) >= 1) AND (cardinality(allowed_path_prefixes) <= 32))))),
     CONSTRAINT outbound_integrations_ai_allow_unmetered_chk CHECK (((NOT ai_allow_unmetered) OR (ai_provider IS NOT NULL))),
     CONSTRAINT outbound_integrations_ai_auto_prompt_cache_chk CHECK (((NOT ai_auto_prompt_cache) OR (ai_provider IS NOT NULL))),
     CONSTRAINT outbound_integrations_ai_content_policy_chk CHECK (((ai_content_email = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (ai_content_payment_card = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (ai_content_iban = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (ai_content_secret = ANY (ARRAY['off'::text, 'redact'::text, 'block'::text])) AND (cardinality(ai_content_blocked_terms) <= 32) AND ((ai_provider IS NOT NULL) OR ((ai_content_email = 'off'::text) AND (ai_content_payment_card = 'off'::text) AND (ai_content_iban = 'off'::text) AND (ai_content_secret = 'off'::text) AND (cardinality(ai_content_blocked_terms) = 0))))),
     CONSTRAINT outbound_integrations_ai_cost_limits_chk CHECK ((((ai_daily_cost_limit_millicents IS NULL) AND (ai_monthly_cost_limit_millicents IS NULL)) OR ((ai_provider IS NOT NULL) AND ((ai_daily_cost_limit_millicents IS NULL) OR ((ai_daily_cost_limit_millicents >= 1) AND (ai_daily_cost_limit_millicents <= '1000000000000'::bigint))) AND ((ai_monthly_cost_limit_millicents IS NULL) OR ((ai_monthly_cost_limit_millicents >= 1) AND (ai_monthly_cost_limit_millicents <= '1000000000000'::bigint)))))),
+    CONSTRAINT outbound_integrations_ai_customer_limits_chk CHECK ((((ai_customer_daily_token_limit IS NULL) OR ((ai_provider IS NOT NULL) AND ((ai_customer_daily_token_limit >= 1) AND (ai_customer_daily_token_limit <= '100000000000'::bigint)))) AND ((ai_customer_daily_cost_limit_millicents IS NULL) OR ((ai_provider IS NOT NULL) AND ((ai_customer_daily_cost_limit_millicents >= 1) AND (ai_customer_daily_cost_limit_millicents <= '1000000000000'::bigint)))))),
     CONSTRAINT outbound_integrations_ai_daily_token_limit_chk CHECK (((ai_daily_token_limit IS NULL) OR ((ai_provider IS NOT NULL) AND ((ai_daily_token_limit >= 1) AND (ai_daily_token_limit <= '100000000000'::bigint))))),
     CONSTRAINT outbound_integrations_ai_log_export_chk CHECK (((NOT ai_log_export) OR (ai_provider IS NOT NULL))),
     CONSTRAINT outbound_integrations_ai_moderation_chk CHECK (((ai_moderation_action = ANY (ARRAY['off'::text, 'flag'::text, 'block'::text])) AND (ai_moderation_on_error = ANY (ARRAY['allow'::text, 'block'::text])) AND ((ai_moderation_kind IS NULL) OR (ai_moderation_kind = ANY (ARRAY['openai_moderation'::text, 'classifier'::text]))) AND ((ai_moderation_model IS NULL) OR (((length(ai_moderation_model) >= 1) AND (length(ai_moderation_model) <= 128)) AND (ai_moderation_model ~ '^[ -~]+$'::text))) AND (ai_moderation_categories <@ ARRAY['prompt_injection'::text, 'harassment'::text, 'hate'::text, 'self_harm'::text, 'sexual'::text, 'violence'::text, 'illicit'::text]) AND ((ai_moderation_action = 'off'::text) OR ((ai_provider IS NOT NULL) AND (ai_moderation_kind IS NOT NULL) AND ((cardinality(ai_moderation_categories) >= 1) AND (cardinality(ai_moderation_categories) <= 7)) AND ((ai_moderation_kind = 'openai_moderation'::text) OR (ai_moderation_model IS NOT NULL)) AND ((ai_moderation_kind = 'classifier'::text) OR (NOT ('prompt_injection'::text = ANY (ai_moderation_categories)))))))),
@@ -63718,6 +63821,36 @@ CREATE TABLE public.platform_tenant_access_tokens (
 
 
 --
+-- Name: platform_tenant_ai_usage_minutes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_ai_usage_minutes (
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    app_id uuid,
+    window_start timestamp with time zone NOT NULL,
+    requests bigint DEFAULT 0 NOT NULL,
+    error_requests bigint DEFAULT 0 NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    cached_input_tokens bigint DEFAULT 0 NOT NULL,
+    cache_write_tokens bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_ai_usage_minutes_minute_chk CHECK ((window_start = (date_trunc('minute'::text, (window_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT platform_tenant_ai_usage_minutes_values_chk CHECK (((requests >= 0) AND ((error_requests >= 0) AND (error_requests <= requests)) AND (input_tokens >= 0) AND (output_tokens >= 0) AND (cached_input_tokens >= 0) AND (cache_write_tokens >= 0) AND (cost_millicents >= 0)))
+);
+
+
+--
+-- Name: TABLE platform_tenant_ai_usage_minutes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.platform_tenant_ai_usage_minutes IS 'AI gateway usage per platform tenant, integration, calling app and UTC minute (ADR-20261212122309); written by outboundd.';
+
+
+--
 -- Name: platform_tenant_billing_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63972,6 +64105,8 @@ CREATE TABLE public.platform_tenant_rate_cards (
     base_fee_millicents_per_month bigint DEFAULT 0 NOT NULL,
     minimum_millicents_per_month bigint DEFAULT 0 NOT NULL,
     prorate_monthly_fees boolean DEFAULT false NOT NULL,
+    ai_markup_basis_points integer,
+    CONSTRAINT platform_tenant_rate_cards_ai_markup_chk CHECK (((ai_markup_basis_points IS NULL) OR (((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000)) AND (currency = 'USD'::text) AND (unit = 'request'::text)))),
     CONSTRAINT platform_tenant_rate_cards_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT platform_tenant_rate_cards_effective_from_check CHECK ((effective_from = (date_trunc('minute'::text, (effective_from AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
     CONSTRAINT platform_tenant_rate_cards_included_units_chk CHECK ((included_units_per_month >= 0)),
@@ -64003,6 +64138,13 @@ COMMENT ON COLUMN public.platform_tenant_rate_cards.tiers IS 'Graduated price la
 --
 
 COMMENT ON COLUMN public.platform_tenant_rate_cards.route_weights IS 'Units charged per consumer request on a route label ("METHOD /template" -> weight); unlisted routes and non-consumer subjects count 1.';
+
+
+--
+-- Name: COLUMN platform_tenant_rate_cards.ai_markup_basis_points; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.platform_tenant_rate_cards.ai_markup_basis_points IS 'AI gateway cost billed to the tenant at cost x (10000 + this) / 10000; NULL bills no AI (ADR-20261212122309).';
 
 
 --
@@ -64179,6 +64321,7 @@ CREATE TABLE public.platform_tenant_statements (
     coverage jsonb NOT NULL,
     fees jsonb DEFAULT '[]'::jsonb NOT NULL,
     credit_applied_millicents bigint DEFAULT 0 NOT NULL,
+    ai_coverage jsonb DEFAULT '[]'::jsonb NOT NULL,
     CONSTRAINT platform_tenant_statements_amount_millicents_check CHECK ((amount_millicents >= 0)),
     CONSTRAINT platform_tenant_statements_billable_units_check CHECK ((billable_units >= 0)),
     CONSTRAINT platform_tenant_statements_check CHECK (((period_start = date_trunc('minute'::text, period_start)) AND (period_end = date_trunc('minute'::text, period_end)) AND (period_end > period_start))),
@@ -72618,7 +72761,7 @@ CREATE TABLE public.sandbox_actions (
     pdf_bytes bigint,
     CONSTRAINT sandbox_actions_args_check CHECK (((jsonb_typeof(args) = 'object'::text) AND (octet_length((args)::text) <= 8192))),
     CONSTRAINT sandbox_actions_check CHECK (((state = 'done'::text) = (finished_at IS NOT NULL))),
-    CONSTRAINT sandbox_actions_kind_v14_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'drag'::text, 'check'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
+    CONSTRAINT sandbox_actions_kind_v15_check CHECK ((kind = ANY (ARRAY['navigate'::text, 'click'::text, 'type'::text, 'press'::text, 'scroll'::text, 'back'::text, 'snapshot'::text, 'select'::text, 'hover'::text, 'wait'::text, 'upload'::text, 'tab_open'::text, 'tab_switch'::text, 'tab_close'::text, 'mcp'::text, 'network'::text, 'console'::text, 'network_body'::text, 'har'::text, 'storage_state_import'::text, 'storage_state_export'::text, 'pdf'::text, 'extract'::text, 'drag'::text, 'check'::text, 'request_rules'::text, 'desktop_screenshot'::text, 'desktop_click'::text, 'desktop_move'::text, 'desktop_drag'::text, 'desktop_mouse_down'::text, 'desktop_mouse_up'::text, 'desktop_scroll'::text, 'desktop_type'::text, 'desktop_key'::text, 'desktop_launch'::text, 'desktop_open'::text, 'desktop_windows'::text, 'desktop_tree'::text, 'desktop_element'::text, 'desktop_steps'::text, 'desktop_find_text'::text, 'desktop_choose_file'::text, 'desktop_request_help'::text, 'desktop_type_secret'::text, 'exec'::text, 'file_read'::text, 'file_write'::text, 'file_list'::text]))),
     CONSTRAINT sandbox_actions_origin_check CHECK ((((endpoint_id IS NOT NULL) AND (thread_id IS NOT NULL) AND (tool_call_id IS NOT NULL) AND (issued_at IS NOT NULL) AND (idempotency_key IS NULL)) OR ((endpoint_id IS NULL) AND (thread_id IS NULL) AND (tool_call_id IS NULL) AND (issued_at IS NULL) AND (idempotency_key IS NOT NULL) AND ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255))))),
     CONSTRAINT sandbox_actions_output_check CHECK (((output IS NULL) OR (octet_length(output) <= 262144))),
     CONSTRAINT sandbox_actions_pdf_bytes_check CHECK (((pdf_bytes IS NULL) OR ((pdf_bytes >= 1) AND (pdf_bytes <= 26214400)))),
@@ -73451,8 +73594,12 @@ CREATE TABLE public.sandbox_sessions (
     network_live_update boolean DEFAULT false NOT NULL,
     network_credentials_update boolean DEFAULT false NOT NULL,
     network_live_lease text,
+    browser_request_rules jsonb,
+    browser_request_rules_revision bigint DEFAULT 0 NOT NULL,
+    browser_request_rules_applied bigint DEFAULT 0 NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
+    CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
     CONSTRAINT sandbox_sessions_close_reason_code_check CHECK (((close_reason_code IS NULL) OR (close_reason_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT sandbox_sessions_close_reason_message_check CHECK (((close_reason_message IS NULL) OR (length(close_reason_message) <= 1024))),
     CONSTRAINT sandbox_sessions_closed_check CHECK (((state = ANY (ARRAY['closed'::text, 'expired'::text, 'failed'::text])) = (closed_at IS NOT NULL))),
@@ -88408,6 +88555,30 @@ ALTER TABLE ONLY public.outbound_ai_batches
 
 ALTER TABLE ONLY public.outbound_ai_budget_alerts
     ADD CONSTRAINT outbound_ai_budget_alerts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbound_ai_customer_limit_events outbound_ai_customer_limit_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_limit_events
+    ADD CONSTRAINT outbound_ai_customer_limit_events_pkey PRIMARY KEY (integration_id, platform_tenant_id, usage_date, limit_kind, event);
+
+
+--
+-- Name: outbound_ai_customer_limits outbound_ai_customer_limits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_limits
+    ADD CONSTRAINT outbound_ai_customer_limits_pkey PRIMARY KEY (integration_id, platform_tenant_id);
+
+
+--
+-- Name: outbound_ai_customer_usage_daily outbound_ai_customer_usage_daily_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_usage_daily
+    ADD CONSTRAINT outbound_ai_customer_usage_daily_pkey PRIMARY KEY (integration_id, usage_date, platform_tenant_id);
 
 
 --
@@ -104212,6 +104383,27 @@ CREATE INDEX outbound_ai_budget_alerts_recent_idx ON public.outbound_ai_budget_a
 
 
 --
+-- Name: outbound_ai_customer_limit_events_prune_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_customer_limit_events_prune_idx ON public.outbound_ai_customer_limit_events USING btree (usage_date);
+
+
+--
+-- Name: outbound_ai_customer_limits_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_customer_limits_tenant_idx ON public.outbound_ai_customer_limits USING btree (platform_tenant_id);
+
+
+--
+-- Name: outbound_ai_customer_usage_daily_prune_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_customer_usage_daily_prune_idx ON public.outbound_ai_customer_usage_daily USING btree (usage_date);
+
+
+--
 -- Name: outbound_ai_deployment_minutes_app; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -104741,6 +104933,13 @@ CREATE INDEX platform_tenant_access_tokens_active_name_idx ON public.platform_te
 --
 
 CREATE INDEX platform_tenant_access_tokens_tenant_idx ON public.platform_tenant_access_tokens USING btree (account_id, platform_tenant_id, created_at DESC, id DESC);
+
+
+--
+-- Name: platform_tenant_ai_usage_minutes_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX platform_tenant_ai_usage_minutes_key ON public.platform_tenant_ai_usage_minutes USING btree (account_id, platform_tenant_id, window_start, integration_id, app_id) NULLS NOT DISTINCT;
 
 
 --
@@ -115941,6 +116140,13 @@ CREATE TRIGGER orgs_request_sandbox_browser_profiles_delete AFTER DELETE ON publ
 --
 
 CREATE TRIGGER orgs_retain_billing_plan AFTER UPDATE OF plan ON public.orgs FOR EACH ROW EXECUTE FUNCTION public.retain_billing_plan_activation();
+
+
+--
+-- Name: outbound_ai_customer_limit_events outbound_ai_customer_limit_events_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER outbound_ai_customer_limit_events_platform_events AFTER INSERT ON public.outbound_ai_customer_limit_events FOR EACH ROW EXECUTE FUNCTION public.publish_ai_customer_limit_event();
 
 
 --
@@ -131080,6 +131286,38 @@ ALTER TABLE ONLY public.outbound_ai_budget_alerts
 
 ALTER TABLE ONLY public.outbound_ai_budget_alerts
     ADD CONSTRAINT outbound_ai_budget_alerts_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_customer_limit_events outbound_ai_customer_limit_events_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_limit_events
+    ADD CONSTRAINT outbound_ai_customer_limit_events_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_customer_limits outbound_ai_customer_limits_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_limits
+    ADD CONSTRAINT outbound_ai_customer_limits_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_customer_limits outbound_ai_customer_limits_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_limits
+    ADD CONSTRAINT outbound_ai_customer_limits_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_customer_usage_daily outbound_ai_customer_usage_daily_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_customer_usage_daily
+    ADD CONSTRAINT outbound_ai_customer_usage_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
 
 
 --

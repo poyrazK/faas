@@ -33897,3 +33897,29 @@ SELECT rs.environment_slug::text AS environment FROM project_release_members rm
  JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = sqlc.arg(app_id)
 UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = sqlc.arg(app_id) AND d.scope NOT IN ('', 'production', 'default')
 UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = sqlc.arg(app_id);
+
+-- name: CompleteAppWakeAndQueueWebhook :one
+-- ADR-343. The caller holds the app, transition and running instance locks.
+-- A wake completes even when no webhook matches. Only a new outbox row
+-- needs an immediate relay after commit.
+WITH completed AS (
+    UPDATE app_wake_transitions AS t
+       SET completed_at = sqlc.arg(completed_at)::timestamptz,
+           instance_id = sqlc.arg(instance_id)::uuid, wake_id = sqlc.arg(wake_id)::uuid
+     WHERE t.id = sqlc.arg(transition_id)::uuid
+       AND t.completed_at IS NULL AND t.superseded_at IS NULL
+    RETURNING t.id, t.app_id
+), queued AS (
+    INSERT INTO app_webhook_event_outbox
+        (account_id, app_id, event, source_id, payload, recipient_webhook_ids)
+    SELECT h.account_id, c.app_id, 'app.woken', c.id, sqlc.arg(payload)::jsonb, array_agg(h.id ORDER BY h.id)
+      FROM completed c
+      JOIN app_webhooks h ON h.app_id = c.app_id AND h.account_id = sqlc.arg(account_id)::uuid
+     WHERE h.scope = 'app' AND h.enabled
+       AND (cardinality(h.event_filter) = 0 OR 'app.woken' = ANY(h.event_filter))
+     GROUP BY h.account_id, c.app_id, c.id
+    ON CONFLICT (event, source_id) DO NOTHING
+    RETURNING id
+)
+SELECT EXISTS (SELECT 1 FROM completed) AS completed,
+       EXISTS (SELECT 1 FROM queued) AS webhook_queued;

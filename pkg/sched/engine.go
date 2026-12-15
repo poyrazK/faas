@@ -2789,7 +2789,9 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		}
 		return out, out.Err
 	}
+	var verifyStarted time.Time
 	if lifecycleChanged {
+		verifyStarted = time.Now()
 		latestApp, readErr := e.store.AppByID(leaderCtx, appID)
 		if readErr != nil {
 			out.Err = fmt.Errorf("sched: EnsureWake: verify app lifecycle after boot: %w", readErr)
@@ -2816,6 +2818,7 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		out.Additional = append(out.Additional, coordinateWakeResult(result))
 	}
 	if lifecycleChanged && out.Instance != nil {
+		completionStarted := time.Now()
 		eventRecorded := false
 		payload := map[string]any{
 			"app_id":      appID,
@@ -2826,14 +2829,14 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 			"occurred_at": time.Now().UTC(),
 		}
 		if hasWakeTransitions && wakeTransition.ID != "" {
-			completed, completeErr := wakeTransitions.CompleteReadyAppWakeTransition(
-				leaderCtx, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
+			completion, completeErr := state.CompleteReadyAppWake(
+				leaderCtx, wakeTransitions, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
 			)
 			if completeErr != nil {
 				e.log.Warn("sched: complete ready app wake transition", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", completeErr)
-			} else if completed {
+			} else if completion.Completed {
 				eventRecorded = true
-				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok {
+				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok && completion.WebhookQueued {
 					if _, relayErr := outbox.RelayAppWebhookEventOutboxSource(leaderCtx, state.AppWebhookEventAppWoken, wakeTransition.ID); relayErr != nil {
 						e.log.Warn("sched: relay app.woken webhook outbox", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", relayErr)
 					}
@@ -2849,8 +2852,23 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		if eventRecorded && e.audit != nil {
 			e.audit.Emit(leaderCtx, "app.woken", &loadedApp.AccountID, payload)
 		}
+		if e.ops != nil {
+			e.observeWakeCompletion(appID, out.Instance.WakeID, completionStarted.Sub(verifyStarted), time.Since(completionStarted))
+		}
 	}
 	return out, nil
+}
+
+// Only the leader that claimed the park pays these costs. Completion includes
+// any immediate relay and audit before the coordinator releases its followers.
+func (e *Engine) observeWakeCompletion(appID, wakeID string, verify, complete time.Duration) {
+	exemplar := prometheus.Labels{"wake_id": wakeID}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_verify").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(verify.Seconds(), exemplar)
+	}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_complete").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(complete.Seconds(), exemplar)
+	}
 }
 
 type appStatusCompareAndSetter interface {

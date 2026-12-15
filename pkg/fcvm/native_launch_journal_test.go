@@ -18,7 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-func preparedNativeJournal(t *testing.T) (*nativeLaunchJournal, Lease) {
+func preparedNativeJournal(t testing.TB) (*nativeLaunchJournal, Lease) {
 	t.Helper()
 	j := nativeJournalFixture(filepath.Join(t.TempDir(), "journal"))
 	lease := leaseForSlot("qualification-journal", 3)

@@ -5513,6 +5513,10 @@ from .outbound_ai_content_policy_email import OutboundAIContentPolicyEmail
 from .outbound_ai_content_policy_iban import OutboundAIContentPolicyIban
 from .outbound_ai_content_policy_payment_card import OutboundAIContentPolicyPaymentCard
 from .outbound_ai_content_policy_secret import OutboundAIContentPolicySecret
+from .outbound_ai_customer_limit import OutboundAICustomerLimit
+from .outbound_ai_customer_limits import OutboundAICustomerLimits
+from .outbound_ai_customer_usage_item import OutboundAICustomerUsageItem
+from .outbound_ai_customer_usage_response import OutboundAICustomerUsageResponse
 from .outbound_ai_evaluation import OutboundAIEvaluation
 from .outbound_ai_evaluation_item import OutboundAIEvaluationItem
 from .outbound_ai_evaluation_item_verdict import OutboundAIEvaluationItemVerdict
@@ -5685,6 +5689,7 @@ from .platform_tenant_activation_surface_response import PlatformTenantActivatio
 from .platform_tenant_activity_filters import PlatformTenantActivityFilters
 from .platform_tenant_activity_item import PlatformTenantActivityItem
 from .platform_tenant_activity_response import PlatformTenantActivityResponse
+from .platform_tenant_ai_usage_response import PlatformTenantAIUsageResponse
 from .platform_tenant_billing_policy_response import PlatformTenantBillingPolicyResponse
 from .platform_tenant_consumer_provisioning_policy_response import PlatformTenantConsumerProvisioningPolicyResponse
 from .platform_tenant_credential_intent import PlatformTenantCredentialIntent
@@ -6780,6 +6785,7 @@ from .put_mcp_listing_request_behavior_checks import PutMCPListingRequestBehavio
 from .put_mcp_listing_request_contract import PutMCPListingRequestContract
 from .put_operation_webhook_binding_request import PutOperationWebhookBindingRequest
 from .put_operation_webhook_binding_request_mode import PutOperationWebhookBindingRequestMode
+from .put_outbound_ai_customer_limit_request import PutOutboundAICustomerLimitRequest
 from .put_outbound_ai_feedback_request import PutOutboundAIFeedbackRequest
 from .put_outbound_ai_feedback_request_rating import PutOutboundAIFeedbackRequestRating
 from .put_outbound_ai_policy_request import PutOutboundAIPolicyRequest
@@ -14208,6 +14214,10 @@ __all__ = (
     "OutboundAIContentPolicyIban",
     "OutboundAIContentPolicyPaymentCard",
     "OutboundAIContentPolicySecret",
+    "OutboundAICustomerLimit",
+    "OutboundAICustomerLimits",
+    "OutboundAICustomerUsageItem",
+    "OutboundAICustomerUsageResponse",
     "OutboundAIEvaluation",
     "OutboundAIEvaluationItem",
     "OutboundAIEvaluationItemVerdict",
@@ -14380,6 +14390,7 @@ __all__ = (
     "PlatformTenantActivityFilters",
     "PlatformTenantActivityItem",
     "PlatformTenantActivityResponse",
+    "PlatformTenantAIUsageResponse",
     "PlatformTenantBillingPolicyResponse",
     "PlatformTenantConsumerProvisioningPolicyResponse",
     "PlatformTenantCredentialIntent",
@@ -15405,6 +15416,7 @@ __all__ = (
     "PutMCPListingRequestContract",
     "PutOperationWebhookBindingRequest",
     "PutOperationWebhookBindingRequestMode",
+    "PutOutboundAICustomerLimitRequest",
     "PutOutboundAIFeedbackRequest",
     "PutOutboundAIFeedbackRequestRating",
     "PutOutboundAIPolicyRequest",

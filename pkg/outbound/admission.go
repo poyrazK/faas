@@ -150,6 +150,11 @@ type Integration struct {
 	// call names with X-Gregale-AI-User per UTC day (ADR-994).
 	AIUserDailyTokenLimit *int64
 	AIUserDailyCostLimit  *int64
+	// AICustomerDailyTokenLimit and AICustomerDailyCostLimit cap each
+	// customer a call names with X-Gregale-AI-Customer per UTC day, unless
+	// the customer has limits of its own (ADR-20261212122309).
+	AICustomerDailyTokenLimit *int64
+	AICustomerDailyCostLimit  *int64
 	// AITagDailyCostLimits caps the UTC-day cost of exact usage tags
 	// (ADR-1436).
 	AITagDailyCostLimits map[string]int64
@@ -287,6 +292,9 @@ func (i Integration) Validate() error {
 	if !i.AIContentPolicy.Valid() || (i.AIContentPolicy.Active() && i.AIProvider == "") {
 		return fmt.Errorf("%w: the AI content policy is invalid", ErrInvalidIntegration)
 	}
+	if !api.ValidOutboundAIUserLimits(i.AIProvider, i.AICustomerDailyTokenLimit, i.AICustomerDailyCostLimit) {
+		return fmt.Errorf("%w: per-customer AI limits are invalid", ErrInvalidIntegration)
+	}
 	if !api.ValidOutboundAIUserLimits(i.AIProvider, i.AIUserDailyTokenLimit, i.AIUserDailyCostLimit) {
 		return fmt.Errorf("%w: per-end-user AI limits are invalid", ErrInvalidIntegration)
 	}
@@ -391,6 +399,14 @@ type AdmissionSpec struct {
 	AIEndUser             string
 	UserDailyAITokenLimit *int64
 	UserDailyAICostLimit  *int64
+	// AICustomer is the platform tenant the call serves
+	// (ADR-20261212122309); its lease carries it. CustomerDailyAITokenLimit
+	// and CustomerDailyAICostLimit are the integration's per-customer
+	// limits, which a customer's own replace; the Postgres backend reads
+	// the stored ones.
+	AICustomer                string
+	CustomerDailyAITokenLimit *int64
+	CustomerDailyAICostLimit  *int64
 	// AITags are the call's usage tags (ADR-1436). AITagDailyCostLimits caps
 	// a tag's UTC day; the Postgres backend reads the stored limits.
 	AITags               []string
@@ -451,6 +467,9 @@ type Decision struct {
 	// A call that names no output ceiling is retried with one that fits
 	// (ADR-20261128190000).
 	AIBudgetLeft *AIBudgetLeft
+	// AICustomerLimit is the limit and use behind a refusal by one of the
+	// call's customer's limits (ADR-20261212122309).
+	AICustomerLimit *AICustomerLimitRefusal
 }
 
 // AIBudgetLeft is the room the AI budgets leave after settled usage and the
@@ -547,6 +566,8 @@ func NewStaticResolver(items []Integration) (*StaticResolver, error) {
 		copyItem.AIPrices = append([]AIPrice(nil), item.AIPrices...)
 		copyItem.AIUserDailyTokenLimit = copyInt64Pointer(item.AIUserDailyTokenLimit)
 		copyItem.AIUserDailyCostLimit = copyInt64Pointer(item.AIUserDailyCostLimit)
+		copyItem.AICustomerDailyTokenLimit = copyInt64Pointer(item.AICustomerDailyTokenLimit)
+		copyItem.AICustomerDailyCostLimit = copyInt64Pointer(item.AICustomerDailyCostLimit)
 		copyItem.BindingAIGuardrails = copyAIGuardrails(item.BindingAIGuardrails)
 		copyItem.BindingDailyRequestLimits = copyInt64PointerMap(item.BindingDailyRequestLimits)
 		copyItem.AllowedMethods = append([]string(nil), item.AllowedMethods...)
@@ -580,6 +601,8 @@ func (r *StaticResolver) Integration(ctx context.Context, id string) (Integratio
 	i.AIPrices = append([]AIPrice(nil), i.AIPrices...)
 	i.AIUserDailyTokenLimit = copyInt64Pointer(i.AIUserDailyTokenLimit)
 	i.AIUserDailyCostLimit = copyInt64Pointer(i.AIUserDailyCostLimit)
+	i.AICustomerDailyTokenLimit = copyInt64Pointer(i.AICustomerDailyTokenLimit)
+	i.AICustomerDailyCostLimit = copyInt64Pointer(i.AICustomerDailyCostLimit)
 	i.BindingAIGuardrails = copyAIGuardrails(i.BindingAIGuardrails)
 	i.BindingDailyRequestLimits = copyInt64PointerMap(i.BindingDailyRequestLimits)
 	i.AllowedMethods = append([]string(nil), i.AllowedMethods...)

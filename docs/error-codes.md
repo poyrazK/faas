@@ -190,7 +190,7 @@ HTTP 422 Unprocessable Entity · App_healthz_unauthorized; Health endpoint retur
 
 Your /healthz is gated behind auth — we treat that as 'down'
 
-See [Troubleshooting](troubleshooting.md).
+See [Health checks and restarts](health-checks.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_layer_too_large`
 
@@ -240,7 +240,7 @@ HTTP 422 Unprocessable Entity · No process listening on $PORT; App listens on a
 
 Your app isn't accepting traffic on the port we expect
 
-See [Deployment overrides](deploy-overrides.md), [Errors](errors.md), [Deploy a web framework](frameworks.md), [Troubleshooting](troubleshooting.md).
+See [Deployment overrides](deploy-overrides.md), [Errors](errors.md), [Deploy a web framework](frameworks.md), [Health checks and restarts](health-checks.md).
 
 ### `app_not_purgeable`
 
@@ -270,7 +270,7 @@ HTTP 422 Unprocessable Entity or 503 Service Unavailable · Container out of mem
 
 Your app used more than its RAM limit and was killed
 
-See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Size an app: RAM, CPU and instances](app-sizing.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_startup_crash`
 
@@ -278,7 +278,7 @@ HTTP 422 Unprocessable Entity · App exited during startup
 
 Your app crashed before it became ready
 
-See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Errors](errors.md), [Health checks and restarts](health-checks.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_startup_timeout`
 
@@ -2474,6 +2474,18 @@ The response's `title` and `detail` describe the failure.
 
 HTTP 400 Bad Request · The gateway could not read the AI request body to apply the content policy
 
+### `outbound_ai_customer_limit`
+
+HTTP 429 Too Many Requests · The customer this AI call serves reached its daily limit on this integration
+
+### `outbound_ai_customer_limit_held`
+
+The customer's AI calls in flight hold the rest of its daily limit on this integration; retry shortly
+
+### `outbound_ai_customer_limits_full`
+
+HTTP 409 Conflict · Too many customer limits
+
 ### `outbound_ai_endpoint_unmetered`
 
 HTTP 403 Forbidden · The gateway cannot meter this AI call against the integration's caps; set allow_unmetered in the AI policy to let such calls through
@@ -3214,7 +3226,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 402 Payment Required · Per-app metrics unavailable on this plan
 
-See [Plans and pricing](plans.md).
+See [Plans and pricing](plans.md), [Read the wake timeline](wake-timeline.md).
 
 ### `plan_private_network_not_allowed`
 
@@ -5056,7 +5068,7 @@ HTTP 401 Unauthorized · Many operations send this code; the response's `title` 
 
 Migration unavailable
 
-See [Apps](apps.md), [Billing](billing.md), [Jobs from the CLI](cli-jobs.md), [Secrets and required configuration](cli-secrets.md).
+See [Apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
 
 ### `undo_plan_changed`
 

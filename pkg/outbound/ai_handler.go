@@ -136,6 +136,9 @@ type aiSettlement struct {
 	// X-Gregale-AI-Tags (ADR-1436).
 	endUser string
 	tags    []string
+	// customer is the platform tenant the call serves
+	// (ADR-20261212122309).
+	customer string
 	// traceID is the call's AI trace when its integration records traces
 	// (ADR 20261020202035).
 	traceID string
@@ -366,6 +369,7 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
 		CostFraction: exact.Fraction,
 		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
+		PlatformTenantID:           settlement.customer,
 		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
@@ -430,7 +434,8 @@ func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration,
 		caller = AIUsageCallerRuns
 	}
 	record := AIUsageRecord{IntegrationID: integration.ID, Caller: caller, Outcome: AIUsageOutcomeKnown,
-		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID}
+		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID,
+		PlatformTenantID: settlement.customer}
 	write := func(ctx context.Context) ([]AIBudgetAlert, error) { return nil, recorder.RecordAIUsage(ctx, record) }
 	if _, err := h.recordAIUsage(context.WithoutCancel(ctx), record, metricIntegrationID, write); err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")

@@ -10617,6 +10617,61 @@ func (q *Queries) CompensateCloneCheckpointPostgresFence(ctx context.Context, db
 	return result.RowsAffected(), nil
 }
 
+const completeAppWakeAndQueueWebhook = `-- name: CompleteAppWakeAndQueueWebhook :one
+WITH completed AS (
+    UPDATE app_wake_transitions AS t
+       SET completed_at = $1::timestamptz,
+           instance_id = $2::uuid, wake_id = $3::uuid
+     WHERE t.id = $4::uuid
+       AND t.completed_at IS NULL AND t.superseded_at IS NULL
+    RETURNING t.id, t.app_id
+), queued AS (
+    INSERT INTO app_webhook_event_outbox
+        (account_id, app_id, event, source_id, payload, recipient_webhook_ids)
+    SELECT h.account_id, c.app_id, 'app.woken', c.id, $5::jsonb, array_agg(h.id ORDER BY h.id)
+      FROM completed c
+      JOIN app_webhooks h ON h.app_id = c.app_id AND h.account_id = $6::uuid
+     WHERE h.scope = 'app' AND h.enabled
+       AND (cardinality(h.event_filter) = 0 OR 'app.woken' = ANY(h.event_filter))
+     GROUP BY h.account_id, c.app_id, c.id
+    ON CONFLICT (event, source_id) DO NOTHING
+    RETURNING id
+)
+SELECT EXISTS (SELECT 1 FROM completed) AS completed,
+       EXISTS (SELECT 1 FROM queued) AS webhook_queued
+`
+
+type CompleteAppWakeAndQueueWebhookParams struct {
+	CompletedAt  pgtype.Timestamptz
+	InstanceID   pgtype.UUID
+	WakeID       pgtype.UUID
+	TransitionID pgtype.UUID
+	Payload      []byte
+	AccountID    pgtype.UUID
+}
+
+type CompleteAppWakeAndQueueWebhookRow struct {
+	Completed     bool
+	WebhookQueued bool
+}
+
+// ADR-343. The caller holds the app, transition and running instance locks.
+// A wake completes even when no webhook matches. Only a new outbox row
+// needs an immediate relay after commit.
+func (q *Queries) CompleteAppWakeAndQueueWebhook(ctx context.Context, db DBTX, arg CompleteAppWakeAndQueueWebhookParams) (CompleteAppWakeAndQueueWebhookRow, error) {
+	row := db.QueryRow(ctx, completeAppWakeAndQueueWebhook,
+		arg.CompletedAt,
+		arg.InstanceID,
+		arg.WakeID,
+		arg.TransitionID,
+		arg.Payload,
+		arg.AccountID,
+	)
+	var i CompleteAppWakeAndQueueWebhookRow
+	err := row.Scan(&i.Completed, &i.WebhookQueued)
+	return i, err
+}
+
 const completeAutomaticRouteCheck = `-- name: CompleteAutomaticRouteCheck :execrows
 UPDATE automatic_route_checks SET latest_check = $1::jsonb,
     latest_changes = $2::jsonb, finding_baseline = $3::jsonb,

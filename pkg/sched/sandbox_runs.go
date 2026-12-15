@@ -89,6 +89,9 @@ type SandboxAdmission struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list as JSON
+	// (ADR-20261214102716 §3); nil for none.
+	RequestRules []byte
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -337,6 +340,9 @@ type SandboxAction struct {
 	// validates both.
 	FullPage bool
 	PDF      []byte
+	// RequestRules is a request_rules action's fields as JSON
+	// (ADR-20261214102716 §3).
+	RequestRules []byte
 	// ExtractSelector narrows an extract action's page (ADR-20261210083758
 	// §2).
 	ExtractSelector string
@@ -453,6 +459,9 @@ type SandboxSpec struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list as JSON
+	// (ADR-20261214102716 §3); nil for none.
+	RequestRules []byte
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -831,7 +840,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: r.detachable(a)}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a)}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -1037,6 +1046,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
 		BrowserDialogs:       sandboxDialogsForVMM(spec),
+		BrowserRequestRules:  sandboxRequestRulesForVMM(spec),
 		Docker:               spec.Docker,
 		Task:                 sandboxTaskToProto(spec.Task),
 		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
@@ -1268,7 +1278,7 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
 				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
 				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
-				FullPage: a.FullPage, Pdf: a.PDF, ExtractSelector: a.ExtractSelector, Selector: a.Form.Selector, Button: a.Button,
+				FullPage: a.FullPage, Pdf: a.PDF, ExtractSelector: a.ExtractSelector, RequestRules: a.RequestRules, Selector: a.Form.Selector, Button: a.Button,
 				ClickCount: int32(a.Form.ClickCount), ToRef: int32(a.Form.ToRef), ToSelector: a.Form.ToSelector, //nolint:gosec // G115: validated by apid.
 				Checked: a.Form.Checked}}}
 		}
@@ -1398,6 +1408,15 @@ func sandboxExecToVMMProto(e *api.SandboxExecAction) *vmmdpb.RunSandboxExecActio
 	}
 	return &vmmdpb.RunSandboxExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
 		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid and vmmd.
+}
+
+// sandboxRequestRulesForVMM is a browser session's request rules for vmmd
+// (ADR-20261214102716 §3), nil for any other session.
+func sandboxRequestRulesForVMM(spec SandboxSpec) []byte {
+	if !spec.Browser {
+		return nil
+	}
+	return spec.RequestRules
 }
 
 // sandboxDialogsForVMM is a browser session's dialog policy for vmmd

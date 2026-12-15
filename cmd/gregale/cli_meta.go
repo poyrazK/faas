@@ -1159,6 +1159,9 @@ var cliCommands = []cliCommand{
 			"gregale ai policy <integration-id> --user-daily-tokens 200000 --user-daily-cost 2",
 			"gregale ai users <integration-id> --limit 20",
 			"gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv",
+			"gregale ai customers <integration-id> --customer ref:acme",
+			"gregale ai policy <integration-id> --customer-daily-tokens 500000 --customer-daily-cost 5",
+			"gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20",
 			"gregale ai catalog openai --model gpt-4o-mini",
 			"gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4",
 			"gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50",
@@ -1193,6 +1196,8 @@ var cliCommands = []cliCommand{
 				{Name: "request-log-content", Short: "also keep the first 32 KiB of each logged call's bodies for 3 days", Value: "on|off", ClosedSet: []string{"on", "off"}},
 				{Name: "user-daily-tokens", Short: "each end user's UTC-day token limit (X-Gregale-AI-User), or none", Value: "N"},
 				{Name: "user-daily-cost", Short: "each end user's UTC-day cost limit in USD, or none", Value: "USD"},
+				{Name: "customer-daily-tokens", Short: "each customer's UTC-day token limit, or none", Value: "N"},
+				{Name: "customer-daily-cost", Short: "each customer's UTC-day cost limit in USD, or none", Value: "USD"},
 				{Name: "log-export", Short: "send each app call's metadata to the app's log drains", Value: "on|off", ClosedSet: []string{"on", "off"}},
 				{Name: "allow-unmetered", Short: "let through calls the gateway cannot meter (realtime client secrets, vector stores, fine-tuning), outside the caps", Value: "on|off", ClosedSet: []string{"on", "off"}},
 				{Name: "prompt-cache", Short: "add prompt-cache breakpoints to Claude requests that carry none: after a repeated system prompt or tools, and after a continuing conversation", Value: "on|off", ClosedSet: []string{"on", "off"}},
@@ -1292,6 +1297,15 @@ var cliCommands = []cliCommand{
 				{Name: "from", Short: "export: first UTC day within the last 31 days (default today)", Value: "YYYY-MM-DD"},
 				{Name: "to", Short: "export: last UTC day (default today)", Value: "YYYY-MM-DD"},
 				{Name: "format", Short: "export format", Value: "csv|ndjson", ClosedSet: []string{"csv", "ndjson"}},
+			}},
+			{Name: "customers", Short: "Show one UTC day of usage by customer (platform tenant)", Notes: []string{"Customers come from the X-Gregale-AI-Customer header, most expensive first."}, Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
+				{Name: "date", Short: "UTC day within the last 90 days", Value: "YYYY-MM-DD"},
+				{Name: "customer", Short: "show only this customer: tenant UUID or ref:EXTERNAL_REF", Value: "CUSTOMER"},
+				{Name: "limit", Short: "customers to show, 1 to 1000", Value: "N"},
+			}},
+			{Name: "customer-limits", Short: "Show or change customers' own daily AI limits", Notes: []string{"A customer's own limit replaces the integration's --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept."}, Positionals: []string{"<integration-id>"}, Flags: []cliFlag{
+				{Name: "set", Short: "give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat)", Value: "SPEC"},
+				{Name: "remove", Short: "remove a customer's own limits: tenant UUID or ref:EXTERNAL_REF (repeat)", Value: "CUSTOMER"},
 			}},
 			{Name: "routes", Short: "Manage AI routes, run a model canary, or show target stats", Notes: []string{"List, create, update (set) or delete (rm) routes."}, Positionals: []string{"<list|create|set|rm|canary|stats>", "[<route-id>]", "[status|promote|stop]"}, Flags: []cliFlag{
 				{Name: "name", Short: "route name for create", Value: "NAME"},
@@ -4634,6 +4648,7 @@ var cliCommands = []cliCommand{
 				{Name: "minimum-millicents", Short: "minimum usage charge per tenant per UTC month; the statement tops up the difference", Value: "N"},
 				{Name: "prorate-monthly-fees", Short: "scale the fee and minimum in a tenant's first month to the share of it left after the tenant was created"},
 				{Name: "tier-mode", Short: "how tiers price a month: graduated (each unit at its step) or volume (every unit at the step the month reaches)", Value: "MODE", ClosedSet: []string{"graduated", "volume"}},
+				{Name: "ai-markup-basis-points", Short: "bill the tenant's AI gateway use at provider cost plus this markup while the card is in force; 2000 = 20%, 0 = at cost (USD request cards, from now on)", Value: "N"},
 			}},
 			{Name: "statements", Short: "List a period's cross-app statement revisions", Flags: []cliFlag{
 				platformTenantIDFlag,
@@ -5875,6 +5890,8 @@ var cliCommands = []cliCommand{
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
+				{Name: "request-rules", Short: "the browser's request rules from its first page: a JSON file (see sandbox browser rules)", Value: "FILE"},
+				{Name: "block", Short: "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)", Value: "TYPES"},
 				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
 				{Name: "storage-state", Short: "load these logins (a Playwright storageState file) into the browser once it runs", Value: "FILE"},
 				{Name: "credential", Short: "broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS",
@@ -5960,6 +5977,7 @@ var cliCommands = []cliCommand{
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},
 			{Name: "resume", Short: "Resume a paused session", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "accept-older-volume-versions", Short: "boot from a named volume's newest stored version when its newer copy was lost with its node", Bool: true},
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},
@@ -6122,6 +6140,23 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"A session answers dialogs itself unless it was created with --dialogs leave or a person holds control in its live view."},
 				Flags:    []cliFlag{{Name: "text", Short: "with accept: the answer to a prompt", Value: "TEXT"}},
 				Examples: []string{"gregale sandbox browser respond 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 accept --text 'Ada Lovelace'"}},
+			// ADR-20261214102716: block, change or mock the browser's requests.
+			{Name: "rules", Short: "Read, set or clear a browser session's request rules (block, modify, mock)",
+				Notes: []string{"Rules are a JSON list, matched in order; the first that matches a request handles it: block fails it, modify changes its headers or URL, mock answers it in the browser.",
+					"url is a glob over the whole URL: ** matches anything, * anything but /.",
+					"A mock answers only hosts the session's network allows. A secret header (Authorization, Cookie, ...) takes only a brokered credential's placeholder."},
+				Subcommands: []cliSub{
+					{Name: "get", Short: "Show the rules, and each rule's hits while the browser runs", Positionals: []string{"<sandbox-id>"},
+						Examples: []string{"gregale sandbox browser rule get 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
+					{Name: "set", Short: "Replace every rule", Positionals: []string{"<sandbox-id>"},
+						Flags: []cliFlag{
+							{Name: "file", Short: "the rules, a JSON list or {request_rules, block_resource_types} (- reads stdin)", Value: "FILE"},
+							{Name: "block", Short: "block these resource types, comma-separated (e.g. image,media,font)", Value: "TYPES"},
+						},
+						Examples: []string{"gregale sandbox browser rule set 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --block image,media,font",
+							"gregale sandbox browser rule set 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --file rules.json"}},
+					{Name: "clear", Short: "Remove every rule", Positionals: []string{"<sandbox-id>"}},
+				}},
 			// ADR-20261206194509: logins in and out as Playwright storageState.
 			{Name: "load-state", Short: "Load logins from a Playwright storageState file into a browser session", Positionals: []string{"<sandbox-id>", "<file|->"},
 				Notes:    []string{"Cookies and localStorage are applied on top of the session's own, over a saved profile's too. The file passes through the session's workspace and is deleted once read; Gregale keeps no copy."},

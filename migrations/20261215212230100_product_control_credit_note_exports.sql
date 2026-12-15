@@ -1,4 +1,4 @@
--- filename: 20261215162338100_product_control_credit_note_exports.sql
+-- filename: 20261215212230100_product_control_credit_note_exports.sql
 -- migration-compat: expand
 --
 -- +goose Up

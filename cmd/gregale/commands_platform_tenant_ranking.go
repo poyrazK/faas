@@ -55,14 +55,14 @@ func printCustomerRanking(out api.Customer360ListResponse) {
 	_, _ = fmt.Fprintf(osStdout, "Customers by %s, %s – %s (cost is an estimate)\n\n", out.Sort,
 		out.PeriodStart.Format(time.DateOnly), out.PeriodEnd.Format(time.RFC3339))
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "CUSTOMER\tREF\tOPEN ISSUES\tREQUESTS\tERRORS\tREVENUE\tEST. COST\tMARGIN")
+	_, _ = fmt.Fprintln(tw, "CUSTOMER\tREF\tOPEN ISSUES\tREQUESTS\tERRORS\tAI TOKENS\tREVENUE\tEST. COST\tMARGIN")
 	for _, c := range out.Customers {
 		margin := "-"
 		if c.MarginMillicents != nil {
 			margin = formatMillicents(c.CostCurrency, *c.MarginMillicents)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d/%d\t%d\t%d\t%s\t%s\t%s\n", c.Customer.Name, c.Customer.ExternalRef, c.OpenIssues, c.Issues,
-			c.Requests, c.Errors, formatMillicents(c.RevenueCurrency, c.RevenueMillicents),
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d/%d\t%d\t%d\t%d\t%s\t%s\t%s\n", c.Customer.Name, c.Customer.ExternalRef, c.OpenIssues, c.Issues,
+			c.Requests, c.Errors, c.AITokens, formatMillicents(c.RevenueCurrency, c.RevenueMillicents),
 			formatMillicents(c.CostCurrency, c.CostMillicents), margin)
 	}
 	_ = tw.Flush()

@@ -17,7 +17,7 @@ import (
 var platformTenantBillingVerbs = map[string][]string{
 	"rate-cards": {"id"},
 	"rate-card-create": {"id", "currency", "price-millicents", "included-units", "tier", "weight", "effective-from", "unit", "tier-mode",
-		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees"},
+		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-markup-basis-points"},
 	"statements":         {"id", "month", "period-start", "period-end"},
 	"statement-draft":    {"id", "month", "period-start", "period-end"},
 	"statement-show":     {"id", "statement-id"},
@@ -56,6 +56,7 @@ type platformTenantBillingFlags struct {
 	month, periodStart, periodEnd string
 	baseFee, minimum              int64
 	prorate                       bool
+	aiMarkup                      int64
 	days, blockAfterDays          int
 	endsAt                        string
 	creditID, expires, note       string
@@ -86,6 +87,7 @@ func cmdPlatformTenantBilling(verb string, args []string) (handled bool, code in
 	fs.Int64Var(&f.baseFee, "base-fee-millicents", 0, "fixed charge per tenant per UTC month; 100000 = 1.00")
 	fs.Int64Var(&f.minimum, "minimum-millicents", 0, "minimum usage charge per tenant per UTC month, topped up when usage costs less")
 	fs.BoolVar(&f.prorate, "prorate-monthly-fees", false, "scale the fee and minimum in a tenant's first month to the share left after it was created")
+	fs.Int64Var(&f.aiMarkup, "ai-markup-basis-points", -1, "bill the tenant's AI gateway use at provider cost plus this markup; 2000 = 20%, 0 = at cost (USD request cards)")
 	fs.IntVar(&f.days, "days", 0, "trial length in days from its start (trial-set)")
 	fs.StringVar(&f.endsAt, "ends-at", "", "trial end, RFC3339 UTC minute (trial-set)")
 	fs.IntVar(&f.blockAfterDays, "block-overdue-after-days", -1, "days past an invoice's due date before the tenant is refused (billing-policy-set)")
@@ -188,6 +190,7 @@ func runPlatformTenantBilling(verb string, f platformTenantBillingFlags) int {
 			IncludedUnitsPerMonth: rateCard.IncludedUnitsPerMonth, Tiers: rateCard.Tiers, RouteWeights: rateCard.RouteWeights,
 			Unit: strings.TrimSpace(f.unit), TierMode: strings.TrimSpace(f.tierMode),
 			BaseFeeMillicentsPerMonth: f.baseFee, MinimumMillicentsPerMonth: f.minimum, ProrateMonthlyFees: f.prorate,
+			AIMarkupBasisPoints: optionalAIMarkup(f.aiMarkup),
 		})
 	case "statements":
 		out, err = client.ListPlatformTenantStatements(ctx, f.id, start, end)
@@ -308,6 +311,9 @@ func printPlatformTenantBilling(out any) error {
 	case api.PlatformTenantRateCardResponse:
 		_, _ = fmt.Fprintf(tw, "Rate card\t%s\nEffective from\t%s\nPrice per request\t%s\nIncluded per month\t%d requests across the tenant's apps\n",
 			v.ID, v.EffectiveFrom.Format(time.RFC3339), formatTenantRateCardPrice(v), v.IncludedUnitsPerMonth)
+		if v.AIMarkupBasisPoints != nil {
+			_, _ = fmt.Fprintf(tw, "AI gateway use\tprovider cost plus %s\n", formatBasisPoints(*v.AIMarkupBasisPoints))
+		}
 	case api.PlatformTenantStatementListResponse:
 		_, _ = fmt.Fprintln(tw, "ID\tREVISION\tUNITS\tAMOUNT")
 		for _, s := range v.Statements {
@@ -339,4 +345,13 @@ func printPlatformTenantBilling(out any) error {
 		}
 	}
 	return tw.Flush()
+}
+
+// optionalAIMarkup is --ai-markup-basis-points: -1, its default, leaves the
+// card without AI billing (ADR-20261212122309).
+func optionalAIMarkup(basisPoints int64) *int64 {
+	if basisPoints < 0 {
+		return nil
+	}
+	return &basisPoints
 }

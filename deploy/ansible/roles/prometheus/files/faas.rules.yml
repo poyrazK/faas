@@ -3788,6 +3788,35 @@ groups:
           description: "Ready job tasks kept failing to start for 15m because of node capacity, an unavailable compute authority or a wake error. Customer concurrency caps, spend caps, budgets and capability flags are not counted."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasJobsQueueBacklog.md"
 
+      # ADR-20261215090000 (jobs over a prefix, beta gate): a listing that
+      # keeps failing or retrying stops prefix runs from starting; a task
+      # that cannot get its run-scoped credential or object list fails.
+      # Customer refusals (refused, not_enabled, bucket_unavailable, limit),
+      # cancellations and lost leases are in neither side of either ratio.
+      - alert: FaasJobPrefixRunsFailing
+        expr: |
+          (
+            sum(rate(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_listings_total{result=~"listed|empty|failed|retrying"}[10m])), 1e-9) > 0.05
+            and sum(increase(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m])) >= 2
+          )
+          or
+          (
+            sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_task_requests_total{result=~"served|unavailable"}[10m])), 1e-9) > 0.05
+            and sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m])) > 0.01
+          )
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: job_dispatch
+          public_status: internal
+        annotations:
+          summary: "Prefix-run listings or task credentials are failing"
+          description: "More than 5% of prefix-run listings failed or retried, or more than 5% of task credential and object-list requests apid should have served failed, over 10m. Prefix runs start late or their tasks fail without reaching the bucket."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasWorkflowsAndJobs.md"
+
       - alert: FaasWorkflowDispatchSaturated
         expr: min_over_time(workflow_dispatch_slots_busy[5m]) >= workflow_dispatch_slots
         for: 10m
