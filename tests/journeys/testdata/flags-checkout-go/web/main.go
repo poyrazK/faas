@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gregale-dev/gregale-go/preview"
+	gflags "github.com/gregale-dev/gregale-go/flags"
 )
 
 type config struct {
@@ -41,7 +41,7 @@ func main() {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		log.Fatal(err)
 	}
-	flags, err := preview.NewGregaleFlags(preview.GregaleFlagsOptions{
+	flags, err := gflags.NewGregaleFlags(gflags.GregaleFlagsOptions{
 		APIURL: cfg.APIURL, RefreshInterval: 2 * time.Second, MaxStale: 10 * time.Second,
 	})
 	if err != nil {
@@ -85,7 +85,7 @@ func send(w http.ResponseWriter, body any) {
 }
 
 // debug reports what the SDK's refresh sees, without the token.
-func debug(ctx context.Context, flags *preview.GregaleFlags, apiURL string) map[string]any {
+func debug(ctx context.Context, flags *gflags.GregaleFlags, apiURL string) map[string]any {
 	endpoint := os.Getenv("FAAS_WORKLOAD_IDENTITY_ENDPOINT")
 	out := map[string]any{"identity_endpoint": endpoint != ""}
 	if err := flags.Refresh(ctx); err != nil {

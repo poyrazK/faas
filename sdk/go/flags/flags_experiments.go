@@ -1,4 +1,4 @@
-package preview
+package flags
 
 // Rule experiments: layer slices, the environment holdout and subject
 // exposures (ADR 20261119173702).
