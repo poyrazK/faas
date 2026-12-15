@@ -5906,6 +5906,8 @@ var cliCommands = []cliCommand{
 				{Name: "capture-bodies", Short: "the browser also keeps response and request bodies in its network capture", Bool: true},
 				{Name: "dialogs", Short: "how the browser answers pages' JavaScript dialogs (default: OK alerts, cancel questions)", Value: "POLICY",
 					ClosedSet: []string{"accept", "dismiss", "leave"}},
+				{Name: "request-rules", Short: "the browser's request rules from its first page: a JSON file (see sandbox browser rules)", Value: "FILE"},
+				{Name: "block", Short: "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)", Value: "TYPES"},
 				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
 				{Name: "storage-state", Short: "load these logins (a Playwright storageState file) into the browser once it runs", Value: "FILE"},
 				{Name: "credential", Short: "broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS",
@@ -6153,6 +6155,23 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"A session answers dialogs itself unless it was created with --dialogs leave or a person holds control in its live view."},
 				Flags:    []cliFlag{{Name: "text", Short: "with accept: the answer to a prompt", Value: "TEXT"}},
 				Examples: []string{"gregale sandbox browser respond 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 accept --text 'Ada Lovelace'"}},
+			// ADR-20261214102716: block, change or mock the browser's requests.
+			{Name: "rules", Short: "Read, set or clear a browser session's request rules (block, modify, mock)",
+				Notes: []string{"Rules are a JSON list, matched in order; the first that matches a request handles it: block fails it, modify changes its headers or URL, mock answers it in the browser.",
+					"url is a glob over the whole URL: ** matches anything, * anything but /.",
+					"A mock answers only hosts the session's network allows. A secret header (Authorization, Cookie, ...) takes only a brokered credential's placeholder."},
+				Subcommands: []cliSub{
+					{Name: "get", Short: "Show the rules, and each rule's hits while the browser runs", Positionals: []string{"<sandbox-id>"},
+						Examples: []string{"gregale sandbox browser rule get 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
+					{Name: "set", Short: "Replace every rule", Positionals: []string{"<sandbox-id>"},
+						Flags: []cliFlag{
+							{Name: "file", Short: "the rules, a JSON list or {request_rules, block_resource_types} (- reads stdin)", Value: "FILE"},
+							{Name: "block", Short: "block these resource types, comma-separated (e.g. image,media,font)", Value: "TYPES"},
+						},
+						Examples: []string{"gregale sandbox browser rule set 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --block image,media,font",
+							"gregale sandbox browser rule set 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --file rules.json"}},
+					{Name: "clear", Short: "Remove every rule", Positionals: []string{"<sandbox-id>"}},
+				}},
 			// ADR-20261206194509: logins in and out as Playwright storageState.
 			{Name: "load-state", Short: "Load logins from a Playwright storageState file into a browser session", Positionals: []string{"<sandbox-id>", "<file|->"},
 				Notes:    []string{"Cookies and localStorage are applied on top of the session's own, over a saved profile's too. The file passes through the session's workspace and is deleted once read; Gregale keeps no copy."},

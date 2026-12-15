@@ -28,8 +28,9 @@ default branch changes before apply, review its new commit.
 
 In hosted MCP, pass `repository_url` to `gregale_plan_first_git_preview`.
 Reuse the operation ID with `gregale_continue_first_git_preview` to apply
-and verify. When a missing test secret blocks the preview, use the same
-owner entry flow described below.
+and verify. If submission was interrupted before the build queued, apply the
+same operation again to finish queuing the accepted deployment. When a missing
+test secret blocks the preview, use the owner entry flow described below.
 
 After verification, the deployment retains the exact check. Reopen it from
 a fresh MCP connection with `gregale_open_release`, the repo URL as `repo`,
@@ -61,7 +62,8 @@ zero traffic. Production secret values come from the default scope. The
 production check pins the new deployment and saves its HTTP status,
 deployment ID, and check time. A fresh connection can recover the accepted
 deployment and saved check with the operation ID even if the branch has
-moved since submission.
+moved since submission. If staging was interrupted before the build queued,
+apply the same production stage again.
 
 ## Activate the first production release
 

@@ -52,7 +52,7 @@ func TestCanRestageFirstGitProduction(t *testing.T) {
 				FirstGitProductionPreviewID: row.previewID, FirstGitProductionActivation: row.activation,
 				FirstGitProductionProof: row.verification,
 			})
-			if got := canRestageFirstGitProduction(app, candidate); got != row.want {
+			if got := state.CanRestageFirstGitProduction(app, candidate); got != row.want {
 				t.Fatalf("can restage = %v, want %v", got, row.want)
 			}
 		})

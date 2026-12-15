@@ -805,7 +805,7 @@ jobs:
           "$RUNNER_TEMP/first-preview-python/bin/python" -m pip install fastapi==0.168.0 uvicorn==0.56.0
           GREGALE_TEST_FASTAPI_PYTHON="$RUNNER_TEMP/first-preview-python/bin/python" \
             go test -p 1 -vet=off -ldflags='-s -w' ./pkg/apid/apidserver \
-              -run '^(TestFirstGitPreviewReconnectsToExactPrivateFastAPI|TestFirstGitRepositoryPreviewWithoutPullRequest|TestFirstGitProductionTrackingFastAPI|TestCanRestageFirstGitProduction|TestMCPSecretEntryStoresTheValueOnlyThroughTheOwnersSession)$' -count=1 -v
+              -run '^(TestFirstGitPreviewReconnectsToExactPrivateFastAPI|TestFirstGitRepositoryPreviewWithoutPullRequest|TestFirstGitApplyRecoversInterruptedBuildAndRestages|TestFirstGitProductionTrackingFastAPI|TestCanRestageFirstGitProduction|TestMCPSecretEntryStoresTheValueOnlyThroughTheOwnersSession)$' -count=1 -v
       # Sandbox session SDKs (ADR-20261027090013 §8, §12): the OpenAI Agents
       # SDK backend and the E2B-compatible clients. Each runs only when its
       # directory, the Makefile or this workflow changed.

@@ -60,6 +60,17 @@ func (s *server) firstGitProduction(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	if stage.ID != "" {
+		if apply && stage.Status == state.DeployPending && stage.BuildID == "" {
+			if problem := s.resumeFirstGitBuild(r, acct, p, app, stage, state.DeploymentKindGitHub); problem != nil {
+				api.WriteProblem(w, problem)
+				return
+			}
+			stage, problem = s.acceptedFirstGitProduction(ctx, p, app)
+			if problem != nil {
+				api.WriteProblem(w, problem)
+				return
+			}
+		}
 		s.respondFirstGitProduction(w, r, p, app, stage, verify)
 		return
 	}
@@ -108,33 +119,10 @@ func (s *server) firstGitProductionBaseline(ctx context.Context, acct state.Acco
 	if err != nil {
 		return review, api.ErrCapacity("could not read the previous production stage")
 	}
-	if !canRestageFirstGitProduction(app, latest) {
+	if !state.CanRestageFirstGitProduction(app, latest) {
 		return review, api.ErrSourceRefStale("the latest production release is not a failed or withdrawn first Git stage")
 	}
 	return review, nil
-}
-
-// A fresh approved preview can replace a failed first stage. The old
-// operation retains its original deployment and any activation receipt.
-func canRestageFirstGitProduction(app state.App, dep state.Deployment) bool {
-	var stage state.StageState
-	if dep.AppID != app.ID || dep.Scope != api.DefaultEnvScope || dep.Kind != state.DeploymentKindGitHub ||
-		dep.DeletedAt != nil || !dep.TrafficPercentExplicit || dep.TrafficPercent != 0 ||
-		json.Unmarshal(dep.StageState, &stage) != nil || !api.ValidDeploymentResponseCheckID(stage.FirstGitProductionPreviewID) {
-		return false
-	}
-	if activation := stage.FirstGitProductionActivation; activation != nil {
-		return activation.Status == api.FirstGitActivationWithdrawn && activation.DeploymentID == dep.ID
-	}
-	if dep.PromotedAt != nil || dep.ServingEndedAt != nil {
-		return false
-	}
-	if dep.Status == state.DeployFailed || dep.Status == state.DeployCancelled {
-		return true
-	}
-	proof := stage.FirstGitProductionProof
-	return dep.Status == state.DeployLive && proof != nil && !proof.Verified && proof.HTTPStatus >= 300 &&
-		proof.HTTPStatus <= 599 && proof.Matches(app.Slug, dep.CommitSHA, dep.ID)
 }
 
 func (s *server) reviewFirstGitProduction(w http.ResponseWriter, r *http.Request, acct state.Account, p firstGitPreviewPlan, app state.App, previewID string, apply bool) {
@@ -183,7 +171,7 @@ func (s *server) reviewFirstGitProduction(w http.ResponseWriter, r *http.Request
 	submit.Body = io.NopCloser(bytes.NewReader(body))
 	submit.ContentLength = int64(len(body))
 	submit.Header.Set(api.DeploymentAttemptHeader, p.AttemptID)
-	submit.Header.Set("Idempotency-Key", "first-git-production-"+p.AttemptID)
+	submit.Header.Set("Idempotency-Key", p.buildOperationID(state.DeploymentKindGitHub))
 	s.withDeploymentSubmission(s.idempotent(s.handleSourceRefDeploy))(w, submit, acct)
 }
 

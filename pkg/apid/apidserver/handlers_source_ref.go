@@ -436,11 +436,11 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		}
 	}
 	if firstPreview != nil {
-		operationID = "first-git-preview-" + firstPreview.AttemptID
+		operationID = firstPreview.buildOperationID(state.DeploymentKindPreview)
 	}
 	var productionPreviewID string
 	if production != nil {
-		operationID = "first-git-production-" + production.plan.AttemptID
+		operationID = production.plan.buildOperationID(state.DeploymentKindGitHub)
 		productionPreviewID = production.previewID
 	}
 	var rebuildSource *api.DeploymentRebuildSource
@@ -533,8 +533,19 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		// A queued source build may have committed even when its reply was
 		// lost. Retain reviewed source on ambiguous enqueue failure.
-		if (req.ExpectedSource != nil || production != nil) && !errors.Is(err, state.ErrReleaseReviewChanged) {
+		if req.ExpectedSource != nil && !errors.Is(err, state.ErrReleaseReviewChanged) {
 			sourceAccepted = true
+		}
+		if reviewedFirstGit != nil && !errors.Is(err, state.ErrReleaseReviewChanged) {
+			// A committed operation can resume its build. Preserve its
+			// settings and any spool referenced by that deployment.
+			id, _ := apidsource.OperationIDs(operationID, app.ID)
+			readCtx, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			accepted, readErr := s.store.DeploymentByID(readCtx, id)
+			stop()
+			manifestCommitted = readErr == nil && accepted.AppID == app.ID && accepted.CommitSHA == resolvedSHA
+			sourceAccepted = manifestCommitted && accepted.SourcePath == spoolPath ||
+				readErr != nil && !errors.Is(readErr, state.ErrNotFound)
 		}
 		s.writeDeploymentCreateError(w, err)
 		return

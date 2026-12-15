@@ -69,3 +69,33 @@ func (m *MemStore) RecordFirstGitProductionVerification(_ context.Context, accou
 	m.putDeploymentLocked(dep.ID, dep)
 	return proof, nil
 }
+
+// CanRestageFirstGitProduction reports whether a fresh approved preview can
+// replace a failed first stage while retaining the previous operation's receipt.
+func CanRestageFirstGitProduction(app App, dep Deployment) bool {
+	var stage StageState
+	if dep.AppID != app.ID || dep.Scope != api.DefaultEnvScope || dep.Kind != DeploymentKindGitHub ||
+		dep.DeletedAt != nil || !dep.TrafficPercentExplicit || dep.TrafficPercent != 0 ||
+		json.Unmarshal(dep.StageState, &stage) != nil || !api.ValidDeploymentResponseCheckID(stage.FirstGitProductionPreviewID) {
+		return false
+	}
+	if activation := stage.FirstGitProductionActivation; activation != nil {
+		return activation.Status == api.FirstGitActivationWithdrawn && activation.DeploymentID == dep.ID
+	}
+	if dep.PromotedAt != nil || dep.ServingEndedAt != nil {
+		return false
+	}
+	if dep.Status == DeployFailed || dep.Status == DeployCancelled {
+		return true
+	}
+	proof := stage.FirstGitProductionProof
+	return dep.Status == DeployLive && proof != nil && !proof.Verified && proof.HTTPStatus >= 300 &&
+		proof.HTTPStatus <= 599 && proof.Matches(app.Slug, dep.CommitSHA, dep.ID)
+}
+
+// firstGitProductionStage reports whether the source enqueuer marked a candidate
+// as part of the first Git production workflow.
+func (d Deployment) firstGitProductionStage() bool {
+	var stage StageState
+	return json.Unmarshal(d.StageState, &stage) == nil && api.ValidDeploymentResponseCheckID(stage.FirstGitProductionPreviewID)
+}

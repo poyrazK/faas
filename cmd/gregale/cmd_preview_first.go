@@ -140,6 +140,9 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 	if out.Status == "review_required" || out.Status == "configuration_required" {
 		fmt.Fprintf(osStdout, "Apply: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
 	}
+	if out.Status == "pending" && out.DeploymentState == "pending" && out.OperationID != "" {
+		fmt.Fprintf(osStdout, "If submission was interrupted: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
+	}
 	if out.Status == "review_stale" {
 		fmt.Fprintln(osStdout, "Review the current GitHub source before applying.")
 	}

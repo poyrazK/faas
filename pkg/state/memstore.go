@@ -9382,6 +9382,10 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		if err := checkReleaseReview(*d.ExpectedReview, review); err != nil {
 			return Deployment{}, 0, err
 		}
+		if review.LatestDeploymentID != "" && d.firstGitProductionStage() &&
+			!CanRestageFirstGitProduction(app, m.deployments[review.LatestDeploymentID]) {
+			return Deployment{}, 0, ErrReleaseReviewChanged
+		}
 		if err := validateReviewedRebuild(d, m.deploymentCheckPolicyLocked(d.AppID)); err != nil {
 			return Deployment{}, 0, err
 		}

@@ -304,6 +304,143 @@ func testFirstGitPreviewReconnect(t *testing.T, needsSecret bool) {
 	}
 }
 
+type firstGitInterruptedBuildStore struct {
+	*state.MemStore
+	failNext atomic.Bool
+}
+
+func (s *firstGitInterruptedBuildStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, logPath string) (state.Build, error) {
+	if s.failNext.Swap(false) {
+		return state.Build{}, errors.New("fixture interrupted before queue commit")
+	}
+	return s.MemStore.CreateBuildWithID(ctx, id, deploymentID, kind, size, logPath)
+}
+
+func (s *firstGitInterruptedBuildStore) CreateBuildWithIDAndActivity(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, logPath string, activity state.OrgActivity) (state.Build, int64, error) {
+	if s.failNext.Swap(false) {
+		return state.Build{}, 0, errors.New("fixture interrupted before queue commit")
+	}
+	return s.MemStore.CreateBuildWithIDAndActivity(ctx, id, deploymentID, kind, size, logPath, activity)
+}
+
+func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
+	ctx := t.Context()
+	head, archive, dir := firstPreviewFixtureArchive(t, false)
+	g := &firstPreviewGitHubFixture{archive: archive}
+	g.head.Store(&head)
+	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
+	interrupted := &firstGitInterruptedBuildStore{MemStore: store}
+	s.store = interrupted
+	var target atomic.Pointer[firstPreviewGatewayTarget]
+	var probes atomic.Int32
+	var wrong atomic.Bool
+	s.WithGatewaydControlURL(firstPreviewTestGateway(t, &target, &probes, &wrong).URL)
+	backend := httptest.NewServer(s.handler())
+	t.Cleanup(backend.Close)
+	client := api.NewClient(backend.URL, token)
+	firstPreviewGit(t, dir, "commit", "--quiet", "--allow-empty", "--no-gpg-sign", "-m", "Advance after acceptance")
+	moved := strings.TrimSpace(string(firstPreviewGit(t, dir, "rev-parse", "HEAD")))
+	review := func() api.FirstGitPreview {
+		t.Helper()
+		out, err := client.PlanFirstGitPreview(ctx, api.FirstGitPreviewPlanRequest{RepositoryURL: "https://github.com/" + firstPreviewTestRepo, CheckPath: "/ready"})
+		if err != nil || out.Status != "review_required" {
+			t.Fatalf("review first preview: %s %v", out.Status, err)
+		}
+		return out
+	}
+	accepted := func(slug, operation string) state.Deployment {
+		t.Helper()
+		plan, problem := decodeFirstGitPreview(operation, hostHMACKeyBytes(), acct)
+		if problem != nil {
+			t.Fatal(problem)
+		}
+		app, err := store.AppBySlug(ctx, slug)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, err := store.DeploymentSubmission(ctx, app.ID, plan.AttemptID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep, err := store.DeploymentByID(ctx, receipt.DeploymentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dep
+	}
+	reopen := func(plan api.FirstGitPreview, prod bool, slug string, prior state.Deployment) {
+		t.Helper()
+		if prior.BuildID != "" || prior.Status != state.DeployPending {
+			t.Fatalf("fixture did not interrupt the accepted deployment: %s %s", prior.Status, prior.BuildID)
+		}
+		g.head.Store(&moved)
+		streams := g.streams.Load()
+		session, _ := startFirstPreviewMCP(t, backend.URL, firstPreviewTestKey(t, store, acct))
+		args := map[string]any{"operation_id": plan.OperationID, "stage_production": prod, "apply": true}
+		out := callFirstPreviewTool(t, session, "gregale_continue_first_git_preview", args)
+		if out.DeploymentID != prior.ID || out.CommitSHA != head || g.streams.Load() != streams {
+			t.Fatalf("resume replaced or refetched accepted source: %+v", out)
+		}
+		queued := accepted(slug, plan.OperationID)
+		build, err := store.BuildByID(ctx, queued.BuildID)
+		if err != nil || build.DeploymentID != prior.ID || build.Status != state.BuildQueued {
+			t.Fatalf("resume did not queue the accepted deployment: %+v %v", build, err)
+		}
+		replayed := callFirstPreviewTool(t, session, "gregale_continue_first_git_preview", args)
+		if replayed.DeploymentID != prior.ID || accepted(slug, plan.OperationID).BuildID != build.ID {
+			t.Fatal("replay replaced the recovered build")
+		}
+		g.head.Store(&head)
+	}
+	verify := func(plan api.FirstGitPreview, dep state.Deployment, prod bool) {
+		t.Helper()
+		finishFirstPreviewFixtureDeployment(t, store, dep.ID)
+		target.Store(&firstPreviewGatewayTarget{deployment: dep, guest: serveFirstPreviewFixture(t, []byte(firstPreviewFixture))})
+		check := client.ContinueFirstGitPreview
+		if prod {
+			check = client.ContinueFirstGitProduction
+		}
+		proof, err := check(ctx, plan.OperationID)
+		if err != nil || !proof.Verified || proof.Proof == nil || proof.Proof.DeploymentID != dep.ID || proof.Proof.HTTPStatus != http.StatusOK {
+			t.Fatalf("resumed verification did not prove the exact release: %+v %v", proof, err)
+		}
+	}
+	plan := review()
+	interrupted.failNext.Store(true)
+	if _, err := client.ApplyFirstGitPreview(ctx, plan.OperationID); err == nil {
+		t.Fatal("the test did not interrupt first preview apply")
+	}
+	preview := accepted(plan.PreviewApp, plan.OperationID)
+	reopen(plan, false, plan.PreviewApp, preview)
+	verify(plan, preview, false)
+
+	interrupted.failNext.Store(true)
+	if _, err := client.StageFirstGitProduction(ctx, plan.OperationID); err == nil {
+		t.Fatal("the test did not interrupt production stage apply")
+	}
+	stage := accepted(plan.App, plan.OperationID)
+	reopen(plan, true, plan.App, stage)
+	if _, err := store.SetDeploymentFailed(ctx, stage.ID, api.CodeDeployFailed, "fixture first stage failed"); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement := review()
+	applied, err := client.ApplyFirstGitPreview(ctx, replacement.OperationID)
+	if err != nil || applied.DeploymentID == preview.ID || applied.DeploymentID == "" {
+		t.Fatalf("replacement preview was not accepted: %+v %v", applied, err)
+	}
+	verify(replacement, accepted(replacement.PreviewApp, replacement.OperationID), false)
+	out, err := client.StageFirstGitProduction(ctx, replacement.OperationID)
+	if err != nil || out.DeploymentID == "" || out.DeploymentID == stage.ID || out.Production == nil || out.Production.TrafficPercent != 0 {
+		t.Fatalf("apply did not replace the failed stage at zero traffic: %+v %v", out, err)
+	}
+	old := accepted(plan.App, plan.OperationID)
+	if old.ID != stage.ID || old.Status != state.DeployFailed {
+		t.Fatal("restaging lost the original failure receipt")
+	}
+	verify(replacement, accepted(replacement.App, replacement.OperationID), true)
+}
+
 func TestFirstGitRepositoryPreviewWithoutPullRequest(t *testing.T) {
 	ctx := t.Context()
 	head, archive, dir := firstPreviewFixtureArchive(t, true)

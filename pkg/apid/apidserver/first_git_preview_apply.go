@@ -72,6 +72,10 @@ func (s *server) applyFirstGitPreview(w http.ResponseWriter, r *http.Request, ac
 	case problem != nil:
 		api.WriteProblem(w, problem)
 	case dep.ID != "":
+		if problem := s.resumeFirstGitBuild(r, acct, p, app, dep, state.DeploymentKindPreview); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 		writeJSON(w, http.StatusAccepted, s.deploymentResponse(r.Context(), dep, app))
 	default:
 		s.enqueueFirstGitPreview(w, r, acct, p)
@@ -118,7 +122,7 @@ func (s *server) enqueueFirstGitPreview(w http.ResponseWriter, r *http.Request, 
 	submit.Body = io.NopCloser(bytes.NewReader(body))
 	submit.ContentLength = int64(len(body))
 	submit.Header.Set(api.DeploymentAttemptHeader, p.AttemptID)
-	submit.Header.Set("Idempotency-Key", "first-git-preview-"+p.AttemptID)
+	submit.Header.Set("Idempotency-Key", p.buildOperationID(state.DeploymentKindPreview))
 	// The native attempt is attached in the deployment transaction. Even a
 	// missed HTTP reply or failed build therefore retains one accepted ID.
 	s.withDeploymentSubmission(s.idempotent(s.handleSourceRefDeploy))(w, submit, acct)

@@ -1292,6 +1292,30 @@ HTTP 422 Unprocessable Entity · Strict compute activation unavailable; Job comp
 
 HTTP 503 Service Unavailable · Compute admission unavailable
 
+### `first_preview_configuration_changed`
+
+HTTP 409 Conflict · Preview configuration changed
+
+### `first_preview_expired`
+
+HTTP 410 Gone · First preview expired
+
+### `first_preview_quota_blocked`
+
+HTTP 409 Conflict · Repository preview quota reached
+
+### `first_preview_review_expired`
+
+HTTP 410 Gone · First preview review expired
+
+### `first_preview_scope_required`
+
+HTTP 403 Forbidden · Account deploy consent required; Personal workspace required
+
+### `first_preview_verification_required`
+
+HTTP 409 Conflict · Verified private preview required
+
 ### `first_run_webhook_unavailable`
 
 HTTP 409 Conflict · First-run webhook unavailable

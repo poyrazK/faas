@@ -387,6 +387,23 @@ func PublishReviewedSource(ctx context.Context, buildID, path, expectedSHA256 st
 	return publishSource(ctx, backend, buildID, path)
 }
 
+// OpenOperationSource opens the archive retained before an operation's
+// deployment was accepted. The caller checks it against the saved digest.
+func OpenOperationSource(ctx context.Context, buildID, path string) (io.ReadCloser, error) {
+	if !api.ValidDeploymentResponseCheckID(buildID) {
+		return nil, state.ErrInvalidArgument
+	}
+	backend, err := sourceBackendFromEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if backend != nil {
+		return backend.Get(ctx, "sources/"+buildID+".tar.gz")
+	}
+	//nolint:forbidigo // The deployment's SourcePath is a server-created spool path.
+	return os.Open(path)
+}
+
 func hashSourceFile(path string) (string, error) {
 	//nolint:forbidigo // SourcePath is a server-created spool path.
 	f, err := os.Open(path)
@@ -425,10 +442,10 @@ func hashSourceFile(path string) (string, error) {
 // cmd/apid/scan_service.go + apply helper).
 func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
 	if p.FirstGitProductionPreviewID != "" && (!api.ValidDeploymentResponseCheckID(p.FirstGitProductionPreviewID) ||
-		p.Kind != state.DeploymentKindGitHub || p.ExpectedReview == nil || p.ExpectedReview.LatestDeploymentID != "" ||
+		p.Kind != state.DeploymentKindGitHub || p.ExpectedReview == nil || p.ExpectedReview.EnvironmentID != "" || p.ExpectedReview.Protected ||
 		len(p.ExpectedReview.ServingDeploymentIDs) != 0 || !p.TrafficPercentExplicit || p.TrafficPercent != 0 || p.CanaryTotalSteps != 0 ||
 		(p.Scope != "" && p.Scope != api.DefaultEnvScope) || p.StagedResponsePath != "") {
-		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: first production staging requires an empty production baseline and explicit zero traffic")
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: first production staging requires an empty, unprotected serving set and explicit zero traffic")
 	}
 	if p.StagedResponsePath != "" && (p.ExpectedReview == nil || len(p.ExpectedReview.ServingDeploymentIDs) != 1) {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: staged response verification requires one reviewed predecessor")
@@ -828,11 +845,24 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		prev = state.Deployment{}
 	}
 
-	if err := installSourceOperations(ctx, store, d, p.OperationDefinitions); err != nil {
-		_ = store.FailSourceDeployment(context.WithoutCancel(ctx), d.ID, "operation contract installation failed")
-		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: operation definitions: %w", err)
-	}
+	return finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
+}
 
+// ResumeOperationBuild finishes the build handoff for an already accepted
+// operation. It uses the same build identity and never creates a deployment.
+func ResumeOperationBuild(ctx context.Context, store Store, notif Notifier, p EnqueueParams, d state.Deployment) (EnqueueResult, error) {
+	id, buildID := OperationIDs(p.OperationID, p.AppID)
+	if p.OperationID == "" || id != d.ID || d.AppID != p.AppID || d.Status != state.DeployPending || d.DeletedAt != nil {
+		return EnqueueResult{}, state.ErrConflict
+	}
+	if len(p.OperationDefinitions) > 0 && !p.OperationAdmissionEnabled {
+		return EnqueueResult{}, api.ErrCapacity("new operation admission is disabled")
+	}
+	p.Kind, p.SourceBytes = d.Kind, d.SourceBytes
+	return finishSourceEnqueue(ctx, store, notif, p, d, state.Deployment{}, buildID, true)
+}
+
+func finishSourceEnqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams, d, prev state.Deployment, buildID string, replayable bool) (EnqueueResult, error) {
 	if replayable {
 		if reader, ok := store.(interface {
 			BuildByID(context.Context, string) (state.Build, error)
@@ -847,6 +877,11 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, readErr)
 			}
 		}
+	}
+
+	if err := installSourceOperations(ctx, store, d, p.OperationDefinitions); err != nil {
+		_ = store.FailSourceDeployment(context.WithoutCancel(ctx), d.ID, "operation contract installation failed")
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: operation definitions: %w", err)
 	}
 
 	if p.PrepareBuild != nil {
@@ -873,7 +908,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			"deployment", d.ID, "app", p.AppID, "dir", logDir, "err", err)
 	} else {
 		logPath := filepath.Join(logDir, "build.log")
-		if f, err := os.Create(logPath); err != nil {
+		if f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE, 0o666); err != nil {
 			p.Log.Warn("apidsource.Enqueue: create build.log (builderd will create on demand)",
 				"deployment", d.ID, "app", p.AppID, "path", logPath, "err", err)
 		} else {
@@ -885,6 +920,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	// builderd's railpack/dockerfile/tarball detector picks the
 	// pipeline at build time.
 	var build state.Build
+	var err error
 	var activityOutboxID int64
 	var activity *state.OrgActivity
 	if p.Activity != nil {

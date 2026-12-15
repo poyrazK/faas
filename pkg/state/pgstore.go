@@ -8416,6 +8416,19 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 		if err := checkReleaseReview(*d.ExpectedReview, review); err != nil {
 			return Deployment{}, 0, err
 		}
+		if review.LatestDeploymentID != "" && d.firstGitProductionStage() {
+			app, err := appByIDDB(ctx, tx, d.AppID)
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+			previous, err := pgFirstGitActivationDeployment(ctx, tx, review.LatestDeploymentID)
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+			if !CanRestageFirstGitProduction(app, previous) {
+				return Deployment{}, 0, ErrReleaseReviewChanged
+			}
+		}
 		if d.RebuildSource() != nil {
 			policy, err := readDeploymentCheckPolicy(ctx, tx, d.AppID)
 			if err != nil {
