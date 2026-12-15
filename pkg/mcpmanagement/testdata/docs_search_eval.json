@@ -190,7 +190,7 @@
     {"query": "how many instances can my app run at once", "want": ["app-sizing#how-many-instances", "app-sizing"]},
     {"query": "take an unhealthy instance out of routing with a readiness probe", "want": ["health-checks#take-a-struggling-instance-out-of-routing", "health-checks"]},
     {"query": "why was my instance replaced after failed health checks", "want": ["health-checks#replace-an-instance-that-stops-answering", "health-checks#when-an-app-keeps-failing", "health-checks"]},
-    {"query": "set the stop signal and shutdown grace period", "want": ["health-checks#how-an-instance-shuts-down", "health-checks"]},
+    {"query": "how long an instance gets to shut down before SIGKILL", "want": ["health-checks#how-an-instance-shuts-down", "health-checks"]},
     {"query": "list the running instances of my app", "want": ["app-instances", "app-instances#list-instances"]},
     {"query": "what does a browser see while my app is waking", "want": ["scale-to-zero-wake-page", "scale-to-zero-wake-page#what-the-page-does", "scale-to-zero-wake-page#which-requests-get-the-page"]},
     {"query": "find out why one wake was slow", "want": ["wake-timeline", "wake-timeline#read-one-wake", "wake-timeline#read-the-latest-wake"]}

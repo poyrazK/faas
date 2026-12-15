@@ -11,8 +11,7 @@ wake or restart them.
 gregale app instances my-api
 ```
 
-`gregale ps my-api` is the same command. Without an app name it uses the linked
-app.
+Without an app name it uses the app linked to the current directory.
 
 | Column | Meaning |
 |---|---|

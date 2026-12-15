@@ -1,4 +1,4 @@
-# The wake timeline
+# Read the wake timeline
 
 The wake timeline shows what happened while a parked app woke up: how long the
 request waited, whether the instance was restored from a snapshot or
@@ -12,25 +12,27 @@ gregale app wake-timeline my-api
 ```
 
 With only an app name, the command shows the app's most recent wake.
-`gregale wake-timeline` is the same command. The first line sums up the wake:
+The output starts with what triggered the wake, then a `cold start:` line that
+times each phase:
 
 | Phase | Meaning |
 |---|---|
 | `queue_to_admit` | how long the request waited before the wake was admitted |
-| `restore` or `cold_boot` | restoring from a snapshot, or booting without one, with the CPU it used |
+| `restore` or `cold_boot` | restoring from a snapshot, or booting without one; `cpu` shows the CPU the boot ran with |
 | `readiness` | until the app passed its [startup check](health-checks.md#check-that-a-new-instance-is-ready) |
-| `first_byte` | until the app's first response byte reached Gregale |
+| `first_byte` | how long the first request sent to the new instance waited for the app's first response byte |
 | `wake_to_running` | the whole wake |
 
-Below it, each row shows what triggered the wake, why it was a cold boot
-rather than a restore (`cold_reason`), how many requests were queued (`q`) and
+Below it, one row per event shows its time, the component that recorded it
+and the event, with details such as why the wake was a cold boot rather than a
+restore (`cold_reason`), how many requests were queued (`q`) and
 how many were in flight when it was admitted (`c`). `--verbose` breaks each
 phase down further.
 
 ## Read one wake
 
-Pass a wake ID, from a response's `X-Faas-Wake-Id` header,
-[`gregale app instances`](app-instances.md) or a restart:
+Pass a wake ID, from the `X-Faas-Wake-Id` header of a response that woke the
+app, [`gregale app instances`](app-instances.md) or a restart:
 
 ```sh
 gregale app wake-timeline my-api "$WAKE_ID"
