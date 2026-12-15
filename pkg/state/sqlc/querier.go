@@ -7389,6 +7389,10 @@ type Querier interface {
 	// customers are locked; a concurrent step skips them.
 	ProductControlUnresolvedTrials(ctx context.Context, db DBTX, arg ProductControlUnresolvedTrialsParams) ([]ProductControlUnresolvedTrialsRow, error)
 	ProductControlUsage(ctx context.Context, db DBTX, arg ProductControlUsageParams) ([]ProductControlUsageRow, error)
+	ProductCreditNoteExportComplete(ctx context.Context, db DBTX, arg ProductCreditNoteExportCompleteParams) (ProductControlCreditNoteExport, error)
+	ProductCreditNoteExportGet(ctx context.Context, db DBTX, arg ProductCreditNoteExportGetParams) (ProductControlCreditNoteExport, error)
+	// ADR-20261215162338: Product Control credit notes issued in the owner's Stripe.
+	ProductCreditNoteExportStart(ctx context.Context, db DBTX, arg ProductCreditNoteExportStartParams) (ProductControlCreditNoteExport, error)
 	// One statement observes all sources with one PostgreSQL snapshot. No customer
 	// Operations or Auth journals are read; no signed reviews, inputs or result payloads are returned.
 	// Source IDs identify retained receipts; kind disambiguates their milestones.

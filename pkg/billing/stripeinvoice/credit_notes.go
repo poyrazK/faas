@@ -2,6 +2,7 @@ package stripeinvoice
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -38,14 +39,21 @@ type creditNoteResponse struct {
 	Total    int64             `json:"total"`
 	Livemode bool              `json:"livemode"`
 	Metadata map[string]string `json:"metadata"`
-	// CustomerBalanceTransaction is set when part of the credit went to the
-	// customer's balance; its amount is not expanded, so CreditAmountMinor
-	// comes from the request.
-	CustomerBalanceTransaction string `json:"customer_balance_transaction"`
+	// CustomerBalanceTransaction is the expanded balance transaction, set
+	// when part of the credit went to the customer's balance; its amount is
+	// negative (a credit).
+	CustomerBalanceTransaction json.RawMessage `json:"customer_balance_transaction"`
 }
 
 func (r creditNoteResponse) creditNote() CreditNote {
-	return CreditNote{ID: r.ID, Invoice: r.Invoice, Status: r.Status, TotalMinor: r.Total, DocumentID: r.Metadata[CreditNoteDocumentMetadataKey], Livemode: r.Livemode}
+	note := CreditNote{ID: r.ID, Invoice: r.Invoice, Status: r.Status, TotalMinor: r.Total, DocumentID: r.Metadata[CreditNoteDocumentMetadataKey], Livemode: r.Livemode}
+	var txn struct {
+		Amount int64 `json:"amount"`
+	}
+	if len(r.CustomerBalanceTransaction) > 0 && r.CustomerBalanceTransaction[0] == '{' && json.Unmarshal(r.CustomerBalanceTransaction, &txn) == nil && txn.Amount < 0 {
+		note.CreditAmountMinor = -txn.Amount
+	}
+	return note
 }
 
 // CreditNoteDashboardURL links to a credit note in the Stripe dashboard.
@@ -129,7 +137,7 @@ func (c *Client) exportedItem(ctx context.Context, key, invoiceID, line string) 
 func (c *Client) FindCreditNote(ctx context.Context, key, invoiceID, documentID string) (CreditNote, bool, error) {
 	after := ""
 	for page := 0; page < 10; page++ {
-		q := url.Values{"invoice": {invoiceID}, "limit": {"100"}}
+		q := url.Values{"invoice": {invoiceID}, "limit": {"100"}, "expand[]": {"data.customer_balance_transaction"}}
 		if after != "" {
 			q.Set("starting_after", after)
 		}
@@ -180,6 +188,7 @@ func (p CreditNoteParams) form(preview bool) url.Values {
 			form.Set("memo", p.Memo)
 		}
 		form.Set("metadata["+CreditNoteDocumentMetadataKey+"]", p.DocumentID)
+		form.Set("expand[]", "customer_balance_transaction")
 	}
 	return form
 }
@@ -196,7 +205,5 @@ func (c *Client) PreviewCreditNote(ctx context.Context, key string, p CreditNote
 func (c *Client) CreateCreditNote(ctx context.Context, key, idempotencyKey string, p CreditNoteParams) (CreditNote, error) {
 	var out creditNoteResponse
 	err := c.do(ctx, key, http.MethodPost, "/v1/credit_notes", idempotencyKey, p.form(false), &out)
-	note := out.creditNote()
-	note.CreditAmountMinor = p.CreditAmountMinor
-	return note, err
+	return out.creditNote(), err
 }

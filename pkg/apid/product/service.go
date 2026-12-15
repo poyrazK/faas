@@ -72,6 +72,12 @@ type Service struct {
 	// DocumentInvoice reads a scoped statement's export by account and
 	// document, nil before one starts.
 	DocumentInvoice func(context.Context, string, string) (*api.StatementInvoiceExportResponse, error)
+	// ExportCreditNote and CreditNoteExport issue and read a credit note's
+	// Stripe credit note; DocumentCreditNote reads it for the document list
+	// and the handoff guard, nil before one starts (ADR-20261215162338).
+	ExportCreditNote   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, *api.Problem)
+	CreditNoteExport   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, *api.Problem)
+	DocumentCreditNote func(context.Context, string, string) (*api.ProductCreditNoteExport, error)
 	// Now pins the overdue recomputation clock in tests.
 	Now func() time.Time
 	// signIns limits failed portal sign-ins per product and email.

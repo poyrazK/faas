@@ -57,7 +57,7 @@ func billingConflict(err error) *api.Problem {
 	case errors.Is(err, state.ErrProductBillingOpenPeriod):
 		code, detail = "product_billing_period_open", "Only a closed UTC month can be finalized."
 	case errors.Is(err, errDocumentExported):
-		code, detail = "product_billing_exported", "This statement was exported to your billing provider, which records its invoice as the handoff. Read it with statements export-status."
+		code, detail = "product_billing_exported", "This document was exported to your billing provider, which records its invoice or credit note as the handoff. Read it with statements export-status or export-credit-status."
 	case errors.Is(err, state.ErrConflict):
 		code, detail = "product_billing_conflict", "This change conflicts with retained billing evidence. Finalize charges before crediting; preserve credit IDs and invoice references on retries."
 	}
@@ -221,6 +221,50 @@ func (s *Service) BillingExport(w http.ResponseWriter, r *http.Request, acct sta
 		return
 	}
 	value, problem := s.ExportStatement(r.Context(), acct, scope, r.PathValue("document"), req.Provider, req.Customer)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, value)
+}
+
+// BillingExportCreditNote issues a credit note as a Stripe credit note on the
+// invoice its statement was exported to (ADR-20261215162338). A retry resumes
+// the same credit note.
+func (s *Service) BillingExportCreditNote(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	var req api.ProductCreditNoteExportRequest
+	if !operation.DecodeOperationBody(w, r, &req, api.ProductControlAuthBodyBytes) {
+		return
+	}
+	_, scope, ok := s.billing(w, r, acct, req.TenantID, requestPeriod(r))
+	if !ok {
+		return
+	}
+	if s.ExportCreditNote == nil {
+		api.WriteProblem(w, api.ErrCapacity("credit note exports are unavailable"))
+		return
+	}
+	value, problem := s.ExportCreditNote(r.Context(), acct, scope, r.PathValue("document"))
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	s.Host.EmitAudit(r.Context(), "product.billing.credit_note_exported", &acct.ID, map[string]any{"app_id": scope.AppID, "tenant_id": scope.TenantID,
+		"document_id": value.DocumentID, "credit_note_id": value.CreditNoteID, "customer_balance_minor": value.CustomerBalanceMinor})
+	httpkit.WriteJSON(w, http.StatusOK, value)
+}
+
+// BillingGetCreditNoteExport reads a credit note's Stripe credit note.
+func (s *Service) BillingGetCreditNoteExport(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	_, scope, ok := s.billing(w, r, acct, r.URL.Query().Get("tenant_id"), requestPeriod(r))
+	if !ok {
+		return
+	}
+	if s.CreditNoteExport == nil {
+		api.WriteProblem(w, api.ErrCapacity("credit note exports are unavailable"))
+		return
+	}
+	value, problem := s.CreditNoteExport(r.Context(), acct, scope, r.PathValue("document"))
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
