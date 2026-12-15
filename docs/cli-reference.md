@@ -6861,7 +6861,29 @@ Read status and command_args to act on the plan.
 
 Schedule recurring PostgreSQL restore drills
 
-`gregale postgres drill schedule <plan|setup|verify|set|update|status|disable|run-now>`
+`gregale postgres drill schedule <run|plan|setup|verify|set|update|status|disable>`
+
+##### postgres drill schedule run
+
+Run the active restore drill schedule immediately
+
+`gregale postgres drill schedule run [--schedule-revision <UUID>] [--request-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schedule-revision <UUID>` | require this active schedule revision |  |
+| `--request-id <UUID>` | reuse this UUID after an uncertain request |  |
+| `--wait` | wait for the check and cleanup to finish |  |
+| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
+| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule run orders --wait --json
+```
+
+Runs the saved checks and preserves the next recurring slot. Reuse the request ID to read the same run.
 
 ##### postgres drill schedule plan
 
@@ -6995,28 +7017,6 @@ gregale postgres drill schedule status orders --json
 Stop scheduling new restore drills
 
 `gregale postgres drill schedule disable <database>`
-
-##### postgres drill schedule run-now
-
-Run the active restore drill schedule immediately
-
-`gregale postgres drill schedule run-now [--schedule-revision <UUID>] [--request-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--schedule-revision <UUID>` | require this active schedule revision |  |
-| `--request-id <UUID>` | reuse this UUID after an uncertain request |  |
-| `--wait` | wait for the check and cleanup to finish |  |
-| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
-| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
-
-Examples:
-
-```sh
-gregale postgres drill schedule run-now orders --wait --json
-```
-
-Runs the saved checks and preserves the next recurring slot. Reuse the request ID to read the same run.
 
 ### postgres incident
 
@@ -7554,6 +7554,177 @@ Disable recovery alert monitoring
 
 `gregale postgres recovery alerts disable <database>`
 
+### postgres rehearsal
+
+Rehearse HTTP app recovery on a temporary PostgreSQL copy
+
+#### postgres rehearsal switch
+
+Preview a restore switch at the rehearsed point
+
+`gregale postgres rehearsal switch <plan>`
+
+##### postgres rehearsal switch plan
+
+Preview a restore switch at the rehearsed point
+
+`gregale postgres rehearsal switch plan [--app <SLUG>] [--env <SCOPE>] --name <NAME> <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--name <NAME>` | name for the restored database | required |
+
+Save the --json output, review it, then apply with gregale postgres restore --plan FILE --yes.
+
+#### postgres rehearsal probe
+
+Compare the reviewed probe with one live application response
+
+`gregale postgres rehearsal probe <verify>`
+
+##### postgres rehearsal probe verify
+
+Compare the reviewed probe with one live application response
+
+`gregale postgres rehearsal probe verify --plan <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
+
+Sends one authorized GET that can wake the app. The result is advisory for the restore rehearsal.
+
+#### postgres rehearsal plan
+
+Review the serving release, restore point and binding
+
+`gregale postgres rehearsal plan [--app <SLUG>] [--env <SCOPE>] --point-in-time <RFC3339|latest> [--path <PATH>] [--expect-sha256 <SHA256>] [--expect-body-file <FILE>] [--probe-from <SOURCE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--point-in-time <RFC3339|latest>` | exact RFC3339 restore point or latest | required |
+| `--path <PATH>` | app-relative GET path for the database-backed check |  |
+| `--expect-sha256 <SHA256>` | SHA-256 of the expected response body |  |
+| `--expect-body-file <FILE>` | hash a local file containing the exact expected response body |  |
+| `--probe-from <SOURCE>` | reuse a completed passing rehearsal&#39;s HTTP check by run ID or last-passing |  |
+
+Read-only preflight. Save the JSON output to approve a hosted run.
+
+#### postgres rehearsal run
+
+Start a hosted rehearsal from a reviewed plan
+
+`gregale postgres rehearsal run --plan <FILE> [--run-id <UUID>] --yes [--wait] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
+| `--run-id <UUID>` | reuse a specific rehearsal UUID for retries |  |
+| `--yes` | approve the temporary restore and isolated app | required |
+| `--wait` | wait for the HTTP verdict and cleanup |  |
+| `--timeout <DURATION>` | maximum wait after submission with --wait (default 25m) |  |
+
+#### postgres rehearsal status
+
+Read the HTTP verdict and cleanup status
+
+`gregale postgres rehearsal status [--app <SLUG>] [--wait] [--timeout <DURATION>] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--wait` | wait for the HTTP verdict and cleanup |  |
+| `--timeout <DURATION>` | maximum wait with --wait (default 25m) |  |
+
+#### postgres rehearsal check
+
+Check current app recovery rehearsal evidence
+
+`gregale postgres rehearsal check [--app <SLUG>] [--env <SCOPE>] --max-age <DURATION> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding environment scope (defaults to the linked environment or default) (also --scope) |  |
+| `--max-age <DURATION>` | maximum age of the successful HTTP check | required |
+
+### postgres switch
+
+Verify a restore switch and read its recorded results
+
+#### postgres switch verify
+
+Check the restored binding and run the rehearsed app probe
+
+`gregale postgres switch verify [--app <SLUG>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--wait` | wait for the switch to complete before verifying |  |
+| `--timeout <DURATION>` | maximum wait for the switch (default 1h, with --wait) |  |
+| `--poll-interval <DURATION>` | delay between status reads (default 2s, with --wait) |  |
+
+Examples:
+
+```sh
+gregale postgres switch verify SWITCH_ID --app checkout --json
+gregale postgres switch verify SWITCH_ID --app checkout --wait --timeout 20m --json
+```
+
+Sends one authorized GET after the switch completes. Requires deploy access and postgres:read.
+
+With --wait, reads the switch status until it completes. An interrupted wait returns the switch ID and last observed phase.
+
+The switch phase and application verification outcome are reported separately.
+
+#### postgres switch status
+
+Read the switch, latest verification attempt, and last pass
+
+`gregale postgres switch status [--app <SLUG>] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+
+Examples:
+
+```sh
+gregale postgres switch status SWITCH_ID --app checkout --json
+```
+
+Reads saved evidence from the control plane. Requires app read access and postgres:read.
+
+#### postgres switch check
+
+Require a fresh passing verification for a completed restore switch
+
+`gregale postgres switch check [--app <SLUG>] --max-age <DURATION> [--require-current] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--max-age <DURATION>` | maximum age of the latest passing probe | required |
+| `--require-current` | require the verified release and restored database binding to still match |  |
+
+Examples:
+
+```sh
+gregale postgres switch check SWITCH_ID --app checkout --max-age 30m --json
+gregale postgres switch check SWITCH_ID --app checkout --max-age 30m --require-current --json
+```
+
+Evaluates saved evidence with the control-plane clock and requires app read access and postgres:read.
+
+With --require-current, also reads the current environment, release and binding metadata.
+
+Exits 0 for a fresh pass or 1 for a blocked gate.
+
 ### postgres schema
 
 Save a PostgreSQL schema baseline and check for drift
@@ -8016,168 +8187,9 @@ With --switch the app moves to the copy without changing its code: it stops serv
 
 Writes after the restore point stay only in the source database, which keeps every write.
 
-Save the JSON from rehearsal preview-switch, then apply it with --plan FILE --yes.
+Save the JSON from rehearsal switch plan, then apply it with --plan FILE --yes.
 
 Follow or cancel the switch with `gregale release rollback status &lt;app&gt; &lt;switch-id&gt;`.
-
-### postgres restore-switch
-
-Verify a restore switch and read its recorded results
-
-#### postgres restore-switch verify
-
-Check the restored binding and run the rehearsed app probe
-
-`gregale postgres restore-switch verify [--app <SLUG>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <switch-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--wait` | wait for the switch to complete before verifying |  |
-| `--timeout <DURATION>` | maximum wait for the switch (default 1h, with --wait) |  |
-| `--poll-interval <DURATION>` | delay between status reads (default 2s, with --wait) |  |
-
-Examples:
-
-```sh
-gregale postgres restore-switch verify SWITCH_ID --app checkout --json
-gregale postgres restore-switch verify SWITCH_ID --app checkout --wait --timeout 20m --json
-```
-
-Sends one authorized GET after the switch completes. Requires deploy access and postgres:read.
-
-With --wait, reads the switch status until it completes. An interrupted wait returns the switch ID and last observed phase.
-
-The switch phase and application verification outcome are reported separately.
-
-#### postgres restore-switch status
-
-Read the switch, latest verification attempt, and last pass
-
-`gregale postgres restore-switch status [--app <SLUG>] <switch-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-
-Examples:
-
-```sh
-gregale postgres restore-switch status SWITCH_ID --app checkout --json
-```
-
-Reads saved evidence from the control plane. Requires app read access and postgres:read.
-
-#### postgres restore-switch check
-
-Require a fresh passing verification for a completed restore switch
-
-`gregale postgres restore-switch check [--app <SLUG>] --max-age <DURATION> [--require-current] <switch-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--max-age <DURATION>` | maximum age of the latest passing probe | required |
-| `--require-current` | require the verified release and restored database binding to still match |  |
-
-Examples:
-
-```sh
-gregale postgres restore-switch check SWITCH_ID --app checkout --max-age 30m --json
-gregale postgres restore-switch check SWITCH_ID --app checkout --max-age 30m --require-current --json
-```
-
-Evaluates saved evidence with the control-plane clock and requires app read access and postgres:read.
-
-With --require-current, also reads the current environment, release and binding metadata.
-
-Exits 0 for a fresh pass or 1 for a blocked gate.
-
-### postgres rehearsal
-
-Rehearse HTTP app recovery on a temporary PostgreSQL copy
-
-#### postgres rehearsal plan
-
-Review the serving release, restore point and binding
-
-`gregale postgres rehearsal plan [--app <SLUG>] [--env <SCOPE>] --point-in-time <RFC3339|latest> [--path <PATH>] [--expect-sha256 <SHA256>] [--expect-body-file <FILE>] [--probe-from <SOURCE>] <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
-| `--point-in-time <RFC3339|latest>` | exact RFC3339 restore point or latest | required |
-| `--path <PATH>` | app-relative GET path for the database-backed check |  |
-| `--expect-sha256 <SHA256>` | SHA-256 of the expected response body |  |
-| `--expect-body-file <FILE>` | hash a local file containing the exact expected response body |  |
-| `--probe-from <SOURCE>` | reuse a completed passing rehearsal&#39;s HTTP check by run ID or last-passing |  |
-
-Read-only preflight. Save the JSON output to approve a hosted run.
-
-#### postgres rehearsal verify-probe
-
-Compare the reviewed probe with one live application response
-
-`gregale postgres rehearsal verify-probe --plan <FILE>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
-
-Sends one authorized GET that can wake the app. The result is advisory for the restore rehearsal.
-
-#### postgres rehearsal run
-
-Start a hosted rehearsal from a reviewed plan
-
-`gregale postgres rehearsal run --plan <FILE> [--run-id <UUID>] --yes [--wait] [--timeout <DURATION>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
-| `--run-id <UUID>` | reuse a specific rehearsal UUID for retries |  |
-| `--yes` | approve the temporary restore and isolated app | required |
-| `--wait` | wait for the HTTP verdict and cleanup |  |
-| `--timeout <DURATION>` | maximum wait after submission with --wait (default 25m) |  |
-
-#### postgres rehearsal status
-
-Read the HTTP verdict and cleanup status
-
-`gregale postgres rehearsal status [--app <SLUG>] [--wait] [--timeout <DURATION>] <run-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--wait` | wait for the HTTP verdict and cleanup |  |
-| `--timeout <DURATION>` | maximum wait with --wait (default 25m) |  |
-
-#### postgres rehearsal check
-
-Check current app recovery rehearsal evidence
-
-`gregale postgres rehearsal check [--app <SLUG>] [--env <SCOPE>] --max-age <DURATION> <database>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--env <SCOPE>` | binding environment scope (defaults to the linked environment or default) (also --scope) |  |
-| `--max-age <DURATION>` | maximum age of the successful HTTP check | required |
-
-#### postgres rehearsal preview-switch
-
-Preview a restore switch at the rehearsed point
-
-`gregale postgres rehearsal preview-switch [--app <SLUG>] [--env <SCOPE>] --name <NAME> <run-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
-| `--name <NAME>` | name for the restored database | required |
-
-Save the --json output, review it, then apply with gregale postgres restore --plan FILE --yes.
 
 ### postgres branch
 

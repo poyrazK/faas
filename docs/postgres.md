@@ -1169,7 +1169,7 @@ be passed directly to `drill check --verification-receipt`.
 To verify a new or edited schedule immediately, run its saved checks with
 
 ```sh
-gregale postgres drill schedule run-now orders --wait --json
+gregale postgres drill schedule run orders --wait --json
 ```
 
 The run uses standard branch allowance and billing and preserves the next
@@ -1292,7 +1292,7 @@ what to do next. Hosted starts require the operator to enable
 ### Verify the rehearsal probe on the live deployment
 
 ```sh
-gregale postgres rehearsal verify-probe --plan rehearsal.json --json
+gregale postgres rehearsal probe verify --plan rehearsal.json --json
 ```
 
 This optional check sends one owner-authorized GET to the deployment and
@@ -1446,7 +1446,7 @@ gregale postgres recovery alerts status orders --json
 The policy uses the same evidence as `postgres drill check --require-scheduled-checks`.
 A failing scheduled drill opens an alert. A passing scheduled drill on
 the current revision clears failure and stale-evidence alerts. You can
-start a new scheduled drill immediately with `postgres drill schedule run-now`.
+start a new scheduled drill immediately with `postgres drill schedule run`.
 Passing manual drills leave these alerts open.
 
 Gregale gives each new schedule revision a full `--max-age` window to
@@ -1732,7 +1732,7 @@ To preview a switch at the exact point recorded in a rehearsal, supply the
 run ID and choose a name for the restored database.
 
 ```sh
-gregale postgres rehearsal preview-switch "$RUN_ID" --app checkout \
+gregale postgres rehearsal switch plan "$RUN_ID" --app checkout \
   --env staging --name orders-recovered --json > switch.json
 ```
 
@@ -1779,7 +1779,7 @@ confirms the serving deployment and its restored binding, and runs the
 rehearsal's deployment-specific GET with the original expected response digest.
 
 ```sh
-gregale postgres restore-switch verify "$SWITCH_ID" --app checkout --json
+gregale postgres switch verify "$SWITCH_ID" --app checkout --json
 ```
 
 The probe requires deploy access and `postgres:read`. It can wake the app and
@@ -1797,7 +1797,7 @@ verified while the rehearsal is retained.
 To go from cutover to verification in one command, add `--wait`.
 
 ```sh
-gregale postgres restore-switch verify "$SWITCH_ID" --app checkout --wait --timeout 20m --json
+gregale postgres switch verify "$SWITCH_ID" --app checkout --wait --timeout 20m --json
 ```
 
 The wait reads the switch status until it completes. It defaults to one hour
@@ -1819,7 +1819,7 @@ Use the app and switch ID from the restore receipt to pick up verification
 from another terminal or a CI job.
 
 ```sh
-gregale postgres restore-switch status "$SWITCH_ID" --app checkout --json
+gregale postgres switch status "$SWITCH_ID" --app checkout --json
 ```
 
 `switch.phase` shows current cutover progress. `latest_attempt` shows the
@@ -1837,7 +1837,7 @@ Agents can read the same receipts and a structured next action with
 ### Check restore-switch verification in CI
 
 ```sh
-gregale postgres restore-switch check "$SWITCH_ID" --app checkout --max-age 30m --json
+gregale postgres switch check "$SWITCH_ID" --app checkout --max-age 30m --json
 ```
 
 Use a credential with app read access and `postgres:read`. Gregale evaluates
@@ -1858,7 +1858,7 @@ serves in the rehearsed environment and its application binding still points to
 the restored database.
 
 ```sh
-gregale postgres restore-switch check "$SWITCH_ID" --app checkout --max-age 30m --require-current --json
+gregale postgres switch check "$SWITCH_ID" --app checkout --max-age 30m --require-current --json
 ```
 
 The current-target gate uses control-plane metadata and the retained rehearsal.

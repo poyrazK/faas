@@ -8889,7 +8889,7 @@ var cliCommands = []cliCommand{
 				"To create a copy directly at a timestamp, supply DATABASE, --name, and --point-in-time.",
 				"With --switch the app moves to the copy without changing its code: it stops serving while it is fenced and drained, then cold starts on the copy.",
 				"Writes after the restore point stay only in the source database, which keeps every write.",
-				"Save the JSON from rehearsal preview-switch, then apply it with --plan FILE --yes.",
+				"Save the JSON from rehearsal switch plan, then apply it with --plan FILE --yes.",
 				"Follow or cancel the switch with `gregale release rollback status <app> <switch-id>`.",
 			}, Examples: []string{
 				"gregale postgres restore orders --name orders-before-import --point-in-time 2026-10-30T09:00:00Z",
@@ -9099,7 +9099,7 @@ var cliCommands = []cliCommand{
 					{Name: "wait", Short: "wait for the check and cleanup to finish", Bool: true},
 					{Name: "timeout", Short: "with --wait, how long to wait (default 10m)", Value: "DURATION"},
 					{Name: "poll-interval", Short: "with --wait, time between status reads (default 2s)", Value: "DURATION"},
-				}, Examples: []string{"gregale postgres drill schedule run-now orders --wait --json"},
+				}, Examples: []string{"gregale postgres drill schedule run orders --wait --json"},
 					Notes: []string{"Runs the saved checks and preserves the next recurring slot. Reuse the request ID to read the same run."}},
 			}},
 			{Name: "branch", Short: "Make, list and delete copy-on-write branches of a database", Notes: []string{
