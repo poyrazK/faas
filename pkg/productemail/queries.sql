@@ -8,15 +8,15 @@ SELECT * FROM product_control_email_subscriptions WHERE id=$1;
 SELECT count(*) FROM product_control_email_subscriptions WHERE account_id=$1 AND app_id=$2 AND tenant_id=$3;
 
 -- name: Put :exec
-INSERT INTO product_control_email_subscriptions(id,account_id,app_id,tenant_id,auth_app_id,organization_id,actor_id,app_slug,auth_slug,version,work_outcomes,help_replies,work_since,help_since,expires_at,grant_sealed,scan_cursor)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'')
-ON CONFLICT(id) DO UPDATE SET version=excluded.version,work_outcomes=excluded.work_outcomes,help_replies=excluded.help_replies,work_since=excluded.work_since,help_since=excluded.help_since,expires_at=excluded.expires_at,grant_sealed=excluded.grant_sealed,scan_cursor='';
+INSERT INTO product_control_email_subscriptions(id,account_id,app_id,tenant_id,auth_app_id,organization_id,actor_id,app_slug,auth_slug,version,work_outcomes,help_replies,work_since,help_since,expires_at,grant_sealed,scan_cursor,billing_notices,billing_since)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'',$17,$18)
+ON CONFLICT(id) DO UPDATE SET version=excluded.version,work_outcomes=excluded.work_outcomes,help_replies=excluded.help_replies,work_since=excluded.work_since,help_since=excluded.help_since,expires_at=excluded.expires_at,grant_sealed=excluded.grant_sealed,scan_cursor='',billing_notices=excluded.billing_notices,billing_since=excluded.billing_since;
 
 -- name: CancelPending :exec
 UPDATE product_control_email_deliveries SET status='cancelled',reason='preferences_changed',updated_at=$2 WHERE subscription_id=$1 AND status='queued';
 
 -- name: List :many
-SELECT * FROM product_control_email_subscriptions WHERE id>sqlc.arg(after_id)::uuid AND expires_at>sqlc.arg(observed_at) AND (work_outcomes OR help_replies) AND pause_reason='' ORDER BY id LIMIT sqlc.arg(page_limit);
+SELECT * FROM product_control_email_subscriptions WHERE id>sqlc.arg(after_id)::uuid AND expires_at>sqlc.arg(observed_at) AND (work_outcomes OR help_replies OR billing_notices) AND pause_reason='' ORDER BY id LIMIT sqlc.arg(page_limit);
 
 -- name: Progress :execrows
 UPDATE product_control_email_subscriptions SET scan_cursor=$3 WHERE id=$1 AND version=$2;
@@ -68,7 +68,7 @@ WHERE s.account_id=sqlc.arg(account_id) AND s.app_id=sqlc.arg(app_id)
  AND (NOT sqlc.arg(filter_tenant)::boolean OR s.tenant_id=sqlc.arg(tenant_id)) AND d.created_at>sqlc.arg(window_start);
 
 -- name: OwnerDeliveries :many
-SELECT sqlc.embed(d),s.tenant_id,s.version,s.work_outcomes,s.help_replies,s.work_since,s.help_since,s.expires_at,s.pause_reason,s.paused_at
+SELECT sqlc.embed(d),s.tenant_id,s.version,s.work_outcomes,s.help_replies,s.work_since,s.help_since,s.expires_at,s.pause_reason,s.paused_at,s.billing_notices,s.billing_since
 FROM product_control_email_subscriptions s JOIN product_control_email_deliveries d ON d.subscription_id=s.id
 WHERE s.account_id=sqlc.arg(account_id) AND s.app_id=sqlc.arg(app_id)
  AND (NOT sqlc.arg(filter_tenant)::boolean OR s.tenant_id=sqlc.arg(tenant_id)) AND d.created_at>sqlc.arg(window_start)
@@ -153,10 +153,10 @@ DELETE FROM product_control_email_recoveries r USING expired WHERE r.id=expired.
 SELECT count(*) FROM product_control_email_recoveries WHERE subscription_id=$1 AND recovered_at>sqlc.arg(window_start);
 
 -- name: InsertRecovery :exec
-INSERT INTO product_control_email_recoveries(id,subscription_id,expected_version,previous_generation,version,generation,work_outcomes,help_replies,recovered_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9);
+INSERT INTO product_control_email_recoveries(id,subscription_id,expected_version,previous_generation,version,generation,work_outcomes,help_replies,recovered_at,billing_notices) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
 
 -- name: RecoverSubscription :exec
-UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='' WHERE id=$1;
+UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='',billing_notices=$9,billing_since=CASE WHEN $9::boolean THEN $6 ELSE NULL END WHERE id=$1;
 
 -- name: Recoveries :many
 SELECT r.*,s.tenant_id FROM product_control_email_recoveries r JOIN product_control_email_subscriptions s ON s.id=r.subscription_id
@@ -178,7 +178,7 @@ FROM product_control_email_subscriptions s
 WHERE d.id=sqlc.arg(delivery_id) AND d.subscription_id=s.id AND d.status='leased'
  AND d.attempts=sqlc.arg(attempts) AND d.next_at>sqlc.arg(observed_at) AND d.deadline>sqlc.arg(observed_at)
  AND s.version=d.preference_version AND s.recipient_generation=d.recipient_generation
- AND s.expires_at>sqlc.arg(observed_at) AND (s.work_outcomes OR s.help_replies) AND s.pause_reason=''
+ AND s.expires_at>sqlc.arg(observed_at) AND (s.work_outcomes OR s.help_replies OR s.billing_notices) AND s.pause_reason=''
 RETURNING d.unsubscribe_sealed;
 
 -- name: UnsubscribeDelivery :one
@@ -196,7 +196,7 @@ WHERE r.subscription_id=$1 AND r.expected_version=$2 AND d.created_at>sqlc.arg(w
 INSERT INTO product_control_email_opt_outs(id,subscription_id,delivery_id,expected_version,version,generation,unsubscribed_at) VALUES($1,$2,$3,$4,$5,$6,$7);
 
 -- name: Unsubscribe :exec
-UPDATE product_control_email_subscriptions SET version=$2,work_outcomes=false,help_replies=false,work_since=$3,help_since=$3,expires_at=NULL,grant_sealed='',scan_cursor='' WHERE id=$1;
+UPDATE product_control_email_subscriptions SET version=$2,work_outcomes=false,help_replies=false,work_since=$3,help_since=$3,expires_at=NULL,grant_sealed='',scan_cursor='',billing_notices=false,billing_since=NULL WHERE id=$1;
 
 -- name: CancelUnsubscribedPending :exec
 UPDATE product_control_email_deliveries SET status='cancelled',reason='unsubscribed',updated_at=$2 WHERE subscription_id=$1 AND status='queued';
