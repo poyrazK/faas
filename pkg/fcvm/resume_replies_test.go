@@ -2,6 +2,7 @@
 package fcvm
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -53,8 +54,8 @@ func TestResumeReplyReads(t *testing.T) {
 			}
 			counter := &resumeReadCounter{r: src}
 			replies := newResumeReplyReader(counter)
-			if ok, err := readConnectAck(replies); err != nil || ok != "OK" {
-				t.Fatalf("CONNECT = %q, %v", ok, err)
+			if err := readResumeConnectAck(replies); err != nil {
+				t.Fatal(err)
 			}
 			if ack, err := replies.ReadByte(); err != nil || ack != 0 {
 				t.Fatalf("ACK = %d, %v", ack, err)
@@ -67,6 +68,17 @@ func TestResumeReplyReads(t *testing.T) {
 				t.Fatalf("underlying reads = %d, want two", counter.reads)
 			}
 		})
+	}
+}
+
+func TestResumeConnectRejectsPrematureReply(t *testing.T) {
+	for _, early := range [][]byte{{0}, {0, resumeCapUserspaceReseed}, timedResumeReply(t)} {
+		// A single underlying read contains both the CONNECT line and data
+		// that arrived before the host could send its request.
+		replies := newResumeReplyReader(bytes.NewReader(append([]byte(resumeConnectLine), early...)))
+		if err := readResumeConnectAck(replies); !errors.Is(err, errPrematureResumeReply) {
+			t.Fatalf("CONNECT with %d trailing bytes: got %v, want premature reply", len(early), err)
+		}
 	}
 }
 
@@ -114,22 +126,32 @@ func BenchmarkResumeReplyReads(b *testing.B) {
 			src := &resumeReadCounter{r: client}
 			b.ReportAllocs()
 			for b.Loop() {
-				var r io.Reader = src
-				if mode == "buffered" {
-					r = newResumeReplyReader(src)
-				}
 				if _, err := peer.Write(connect); err != nil {
 					b.Fatal(err)
 				}
-				if ok, err := readConnectAck(r); err != nil || ok != "OK" {
+				var r io.Reader = src
+				var replies *bufio.Reader
+				if mode == "buffered" {
+					replies = newResumeReplyReader(src)
+					if err := readResumeConnectAck(replies); err != nil {
+						b.Fatal(err)
+					}
+					r = replies
+				} else if ok, err := readConnectAck(src); err != nil || ok != "OK" {
 					b.Fatalf("CONNECT = %q, %v", ok, err)
 				}
 				if _, err := peer.Write(frame); err != nil {
 					b.Fatal(err)
 				}
-				var ack [1]byte
-				if _, err := io.ReadFull(r, ack[:]); err != nil || ack[0] != 0 {
-					b.Fatalf("ACK = %d, %v", ack[0], err)
+				if replies != nil {
+					if ack, err := replies.ReadByte(); err != nil || ack != 0 {
+						b.Fatalf("ACK = %d, %v", ack, err)
+					}
+				} else {
+					var ack [1]byte
+					if _, err := io.ReadFull(src, ack[:]); err != nil || ack[0] != 0 {
+						b.Fatalf("ACK = %d, %v", ack[0], err)
+					}
 				}
 				if got, err := readResumeCapabilities(r); err != nil || got == nil || got.TotalUs != 1234 {
 					b.Fatalf("timings = %+v, %v", got, err)

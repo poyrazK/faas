@@ -3136,9 +3136,27 @@ var ErrGuestLacksRestoreReseed = errors.New("vmm: restored guest-init lacks the 
 
 // A single reader owns the replies for one resume attempt, from Firecracker's
 // CONNECT line through the guest ACK. Guest-init writes the ACK, capability,
-// length and timing body together. Keep any read-ahead for the next field.
+// length and timing body together. Preserve read-ahead within that frame.
 func newResumeReplyReader(r io.Reader) *bufio.Reader {
 	return bufio.NewReaderSize(r, 2+4+resumetimingproto.MaxBodyBytes)
+}
+
+var errPrematureResumeReply = errors.New("vmm: unexpected data after CONNECT before resume request")
+
+func readResumeConnectAck(replies *bufio.Reader) error {
+	ack, err := readConnectAck(replies)
+	if err != nil {
+		return err
+	}
+	if ack != "OK" {
+		return errors.New("vmm: resume CONNECT rejected")
+	}
+	// Only Firecracker can reply at this point. Bytes already read cannot
+	// acknowledge the fresh entropy we have yet to send.
+	if replies.Buffered() != 0 {
+		return errPrematureResumeReply
+	}
+	return nil
 }
 
 // readResumeCapabilities reads the capability byte after an OK ack and, when
@@ -3339,11 +3357,14 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 				// that the response starts with "OK ".
 				connectSent = time.Now()
 				replies = newResumeReplyReader(c)
-				var connectAck string
-				connectAck, err = readConnectAck(replies)
-				if err == nil && connectAck == "OK" {
+				err = readResumeConnectAck(replies)
+				if err == nil {
 					conn = c
 					break
+				}
+				if errors.Is(err, errPrematureResumeReply) {
+					_ = c.Close()
+					return err
 				}
 			}
 			_ = c.Close()
