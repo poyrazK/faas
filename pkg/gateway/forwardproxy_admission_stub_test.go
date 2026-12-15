@@ -95,4 +95,9 @@ func (*stubVmmdClient) AdoptionInventory(context.Context, *vmmdpb.AdoptionInvent
 	return nil, status.Error(codes.Unimplemented, "gateway forwarding stub does not list adoption inventory")
 }
 
+// adr: 20261214155209
+func (*stubVmmdClient) SandboxStats(context.Context, *vmmdpb.SandboxStatsRequest, ...grpc.CallOption) (*vmmdpb.SandboxStatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "gateway forwarding stub does not report sandbox stats")
+}
+
 var _ vmmdpb.VmmdClient = (*stubVmmdClient)(nil)
