@@ -190,7 +190,7 @@ HTTP 422 Unprocessable Entity · App_healthz_unauthorized; Health endpoint retur
 
 Your /healthz is gated behind auth — we treat that as 'down'
 
-See [Troubleshooting](troubleshooting.md).
+See [Health checks and restarts](health-checks.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_layer_too_large`
 
@@ -240,7 +240,7 @@ HTTP 422 Unprocessable Entity · No process listening on $PORT; App listens on a
 
 Your app isn't accepting traffic on the port we expect
 
-See [Deployment overrides](deploy-overrides.md), [Errors](errors.md), [Deploy a web framework](frameworks.md), [Troubleshooting](troubleshooting.md).
+See [Deployment overrides](deploy-overrides.md), [Errors](errors.md), [Deploy a web framework](frameworks.md), [Health checks and restarts](health-checks.md).
 
 ### `app_not_purgeable`
 
@@ -270,7 +270,7 @@ HTTP 422 Unprocessable Entity or 503 Service Unavailable · Container out of mem
 
 Your app used more than its RAM limit and was killed
 
-See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Size an app: RAM, CPU and instances](app-sizing.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_startup_crash`
 
@@ -278,7 +278,7 @@ HTTP 422 Unprocessable Entity · App exited during startup
 
 Your app crashed before it became ready
 
-See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Errors](errors.md), [Health checks and restarts](health-checks.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_startup_timeout`
 
@@ -3250,7 +3250,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 402 Payment Required · Per-app metrics unavailable on this plan
 
-See [Plans and pricing](plans.md).
+See [Plans and pricing](plans.md), [Read the wake timeline](wake-timeline.md).
 
 ### `plan_private_network_not_allowed`
 

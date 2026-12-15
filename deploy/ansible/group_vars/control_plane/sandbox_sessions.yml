@@ -22,3 +22,12 @@ faas_sandbox_browser: true
 faas_sandbox_browser_actions_api: true
 faas_sandbox_browser_profiles: true
 faas_sandbox_browser_recording: true
+
+# ADR-20261027090013 step 8: sandbox previews, https://<port>-<sandbox id>.<domain>.
+# Owner 2026-12-15: under the apps domain (gregale.app) for now; Caddy's
+# *.gregale.app site and its Cloudflare origin certificate already serve it,
+# and gatewayd-internal routes only hosts of exactly that form to previews,
+# ahead of app routing. faas_sandbox_preview_domain overrides the domain. Keep
+# this in step with group_vars/compute_nodes/sandbox_previews.yml: apid mints
+# the URLs, every compute node's gatewayd-internal serves them.
+faas_sandbox_previews: true
