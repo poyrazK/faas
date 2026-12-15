@@ -91,7 +91,7 @@ func (m *Memory) List(ctx context.Context, after string, now time.Time) ([]Subsc
 	m.prune(now)
 	out := []Subscription{}
 	for id, s := range m.subscriptions {
-		if id > after && s.PauseReason == "" && s.ExpiresAt.After(now) && (s.Work || s.Help) {
+		if id > after && s.PauseReason == "" && s.ExpiresAt.After(now) && (s.Work || s.Help || s.Billing) {
 			out = append(out, clone(s))
 		}
 	}

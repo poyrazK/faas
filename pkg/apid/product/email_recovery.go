@@ -60,7 +60,7 @@ func (s *Service) recoverCustomerEmail(ctx context.Context, c emailCustomer, req
 		return out, state.ErrProductBindingUnavailable
 	}
 	next := old
-	next.Work, next.Help = *req.WorkOutcomes, *req.HelpReplies
+	next.Work, next.Help, next.Billing = *req.WorkOutcomes, *req.HelpReplies, req.BillingNotices != nil && *req.BillingNotices
 	next, err = s.emailConsent(ctx, c, next)
 	if err != nil {
 		return out, err

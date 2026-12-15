@@ -75,7 +75,7 @@ func (s *Service) emailCustomer(r *http.Request) (emailCustomer, error) {
 	return c, nil
 }
 func (s *Service) emailPreferences(v productemail.Subscription) api.ProductEmailPreferences {
-	out := api.ProductEmailPreferences{DeliveryPageSize: api.ProductControlEmailBatchSize, WorkOutcomes: v.Work, HelpReplies: v.Help, Version: v.Version, Mode: "disabled", Available: s.EmailTransport != nil && s.EmailSeal != nil && s.EmailOpen != nil && (s.EmailReady == nil || s.EmailReady())}
+	out := api.ProductEmailPreferences{DeliveryPageSize: api.ProductControlEmailBatchSize, WorkOutcomes: v.Work, HelpReplies: v.Help, BillingNotices: v.Billing, Version: v.Version, Mode: "disabled", Available: s.EmailTransport != nil && s.EmailSeal != nil && s.EmailOpen != nil && (s.EmailReady == nil || s.EmailReady())}
 	out.PauseReason = v.PauseReason
 	out.Generation = max(int64(1), v.Generation)
 	if v.PauseReason != "" {
@@ -146,7 +146,12 @@ func (s *Service) CustomerEmailUpdate(w http.ResponseWriter, r *http.Request, _ 
 		next.Key = c.key
 		next.AppSlug, next.AuthSlug = c.realm.app.Slug, c.realm.authApp.Slug
 		next.Work, next.Help = *req.WorkOutcomes, *req.HelpReplies
-		if next.Work || next.Help {
+		// Omitted billing_notices keeps the current choice (amendment 1 of
+		// ADR-20261022180921), so an older portal cannot clear it.
+		if req.BillingNotices != nil {
+			next.Billing = *req.BillingNotices
+		}
+		if next.Work || next.Help || next.Billing {
 			next, e = s.emailConsent(ctx, c, next)
 			if e != nil {
 				return e

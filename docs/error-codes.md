@@ -4120,7 +4120,7 @@ HTTP 409 Conflict · Promotion regression webhook unavailable
 
 HTTP 501 Not Implemented · Rehearsal capability not enabled
 
-See [Application scenario tests](scenario-tests.md).
+See [Rehearse two revisions before you deploy](scenario-tests-rehearse.md).
 
 ### `release_approval_canary_required`
 
