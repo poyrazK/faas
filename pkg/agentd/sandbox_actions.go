@@ -271,6 +271,7 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a),
 		Dialog: dialogFrame(a), StorageState: storageStateFrame(a), Exec: execFrame(a), FullPage: a.Args.FullPage, Pdf: pdfFrame(a),
 		ExtractSelector: extractSelector(a)}}}
+	browserFormFrame(a, frame.GetAction())
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxActionKept{})
 	}

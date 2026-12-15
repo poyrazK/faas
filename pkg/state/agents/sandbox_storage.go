@@ -2,8 +2,8 @@ package agents
 
 // Sandbox storage metering (ADR-20261122132055 §8): agentd records, once
 // per UTC hour, each account's paused sessions and the bytes they keep
-// stored. Metered dark: nothing prices or bills the hours until the
-// GB-month price is set.
+// stored. apid closes them into billed months (sandbox_storage_billing.go,
+// §8 amendment 2).
 
 import (
 	"context"

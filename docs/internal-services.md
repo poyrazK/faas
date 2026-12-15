@@ -68,7 +68,7 @@ By default, `GREGALE_SERVICE_BILLING_URL` remains the legacy HTTP URL, and
 `GREGALE_SERVICE_BILLING_HTTPS_URL=https://billing.internal` is available as
 an explicit HTTPS alias. `GREGALE_SERVICE_BILLING_HOST=billing.svc.gregale`
 is the bare host for non-HTTP clients (see
-[Private TCP between services](#private-tcp-between-services)). A caller can opt into HTTPS-first transport for all
+[Private TCP between services](networking.md#private-tcp-between-services)). A caller can opt into HTTPS-first transport for all
 of its declared service bindings:
 
 ```yaml

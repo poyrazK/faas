@@ -39,6 +39,7 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 | `running`, `stop`, `shutdown`, `close`, `delete` | `GET` / `DELETE /v1/sandboxes/{id}`; `stop` pauses a persistent session instead |
 | `options.kind: 'persistent'` (with `volumeGb`, `vcpu`) | a session whose memory and `/workspace` survive pauses (ADR-20261122132055) |
 | `session.pause()` (Gregale only), `client.resume(state)` | `…/pause`; `resume` calls `…/resume` for a paused session, then waits for it |
+| `session.usage()`, `session.stats()` (Gregale only) | `GET …/usage` (measured use and an unbilled estimate); `GET …/stats` on the data plane, `undefined` for a session that is not running, which it never resumes (ADR-20261214155209) |
 | `serializeSessionState` | `{ sandboxId, apiBase }` only. `resume` re-mints the session token with your API key, and refuses state for another API origin |
 
 ## Options

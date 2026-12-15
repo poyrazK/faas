@@ -4582,6 +4582,7 @@ type AccountResponse struct {
 	AbuseHold     *AccountAbuseHold `json:"abuse_hold,omitempty"`
 	ID            string            `json:"id"`
 	Email         string            `json:"email"`
+	CreatedAt     *time.Time        `json:"created_at,omitempty"`
 	EmailVerified bool              `json:"email_verified"`
 	// DisplayName is the account's optional human name; omitted when unset.
 	DisplayName string `json:"display_name,omitempty"`
@@ -8133,6 +8134,9 @@ type PlanWorkload struct {
 	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
 	// Ulimits are the service's Compose ulimits (ADR-20261208170000).
 	Ulimits []Ulimit `json:"ulimits,omitempty"`
+	// ContainerOptions are the service's Compose sysctls, capabilities,
+	// shm_size and tmpfs (ADR-20261213183620).
+	ContainerOptions *ContainerOptions `json:"container_options,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`

@@ -273,6 +273,7 @@ func jobPrefixRunsSuite(t *testing.T, st jobPrefixTestStore, nodeID string) {
 		t.Fatalf("failed listing = %+v, %v", got, err)
 	}
 	jobPrefixOccurrenceSuite(t, st, job, b.AccountID, spec)
+	jobPrefixReplaySuite(t, st, job, b.AccountID, spec)
 	if err := st.DeleteJobInputPrefix(ctx, b.AccountID, job.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -345,5 +346,79 @@ func jobPrefixOccurrenceSuite(t *testing.T, st jobPrefixTestStore, job state.Job
 	occurrences, err = st.ScheduleOccurrenceListByJob(ctx, job.ID, 10, "")
 	if err != nil || len(occurrences) != 3 || occurrences[0].JobRunID != cancelledRun.ID || occurrences[0].Status != "cancelled" || occurrences[0].FinishedAt == nil {
 		t.Fatalf("occurrence of a run cancelled before its link = %+v, %v", occurrences, err)
+	}
+}
+
+// A replay of a prefix run's failed inputs gets the source's listing,
+// finished as listed with the source's listing time, and the failed tasks'
+// objects under the replay's indexes (ADR-20261211103408 amendment 2).
+func jobPrefixReplaySuite(t *testing.T, st jobPrefixTestStore, job state.Job, accountID string, spec state.JobPrefixSpec) {
+	ctx := context.Background()
+	images, ok := st.(state.JobImageMaterializationStore)
+	if !ok {
+		t.Fatal("store cannot materialize job images")
+	}
+	if _, err := images.JobSetImageMaterialization(ctx, job.ID, job.ImageRef, "ready",
+		"sha256:"+strings.Repeat("b", 64), "jobs/prefix-replay.ext4", ""); err != nil {
+		t.Fatal(err)
+	}
+	listing := state.JobPrefixListing{RunID: uuid.NewString(), JobID: job.ID, AccountID: accountID, TriggerKind: "manual", Spec: spec, RunRequest: []byte(`{}`)}
+	if err := st.CreateJobPrefixListing(ctx, listing); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := st.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != listing.RunID {
+		t.Fatalf("claim = %+v %v %v", claimed, ok, err)
+	}
+	objects := []state.JobRunObject{
+		{Ordinal: 0, TaskIndex: 0, Key: "in/a.txt", Size: 1},
+		{Ordinal: 1, TaskIndex: 1, Key: "in/b.txt", Size: 2, VersionID: "v2"},
+		{Ordinal: 2, TaskIndex: 1, Key: "in/c.txt", Size: 3},
+		{Ordinal: 3, TaskIndex: 2, Key: "in/d.txt", Size: 4},
+	}
+	if err := st.InsertJobRunObjects(ctx, listing.RunID, claimed.LeaseToken, objects); err != nil {
+		t.Fatal(err)
+	}
+	listedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	if err := st.RecordJobPrefixListingResult(ctx, listing.RunID, claimed.LeaseToken, state.JobPrefixListingResult{
+		Listed: 9, Selected: 4, Tasks: 3, BucketName: "replay-bucket", Endpoint: "https://s3.example.test", Region: "us-east-1", ListedAt: listedAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := st.JobRunCreate(ctx, job.ID, accountID, "manual", nil, nil, nil, nil, 3, state.JobRunOptions{ID: listing.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishJobPrefixListing(ctx, listing.RunID, claimed.LeaseToken, state.JobPrefixListingListed); err != nil {
+		t.Fatal(err)
+	}
+	for index, status := range []string{"succeeded", "failed", "succeeded"} {
+		exit, class, message := 0, "", ""
+		if status == "failed" {
+			exit, class, message = 1, "failed", "boom"
+		}
+		if err := st.JobTaskMarkTerminal(ctx, run.ID, index, status, exit, class, message, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.JobRunRecompute(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	replay, fanned, err := st.JobRunReplayFailed(ctx, run.ID, accountID)
+	if err != nil || len(fanned) != 1 || fanned[0].SourceTaskIndex == nil || *fanned[0].SourceTaskIndex != 1 {
+		t.Fatalf("replay = %+v, tasks %+v, %v", replay, fanned, err)
+	}
+	got, err := st.JobPrefixListing(ctx, accountID, replay.ID)
+	if err != nil || got.Status != state.JobPrefixListingListed || got.TriggerKind != "manual" || got.Tasks != 1 || got.SelectedCount != 2 ||
+		got.ListedAt == nil || !got.ListedAt.Equal(listedAt) || got.BucketName != "replay-bucket" || got.Spec.OutputPrefix != spec.OutputPrefix ||
+		got.ScheduledFor != nil {
+		t.Fatalf("replay listing = %+v, %v", got, err)
+	}
+	replayed, err := st.JobRunObjectsForTask(ctx, replay.ID, 0)
+	if err != nil || len(replayed) != 2 || replayed[0].Key != "in/b.txt" || replayed[0].VersionID != "v2" || replayed[1].Key != "in/c.txt" {
+		t.Fatalf("replay objects = %+v, %v", replayed, err)
+	}
+	if none, err := st.JobRunObjectsForTask(ctx, replay.ID, 1); err != nil || len(none) != 0 {
+		t.Fatalf("replay has objects beyond its tasks: %+v, %v", none, err)
 	}
 }

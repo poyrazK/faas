@@ -1,0 +1,67 @@
+package sandboxes
+
+// adr: 20261214155209 §1 — GET /v1/sandboxes/{id}/usage shows a session
+// VM's measured use (sandbox_session_usage, ADR-20261027090013 step 11)
+// and an unbilled estimate at the overage rate.
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// SandboxUsageStore reads a session's measured usage. A Store without it
+// answers sandbox_unsupported on the usage route.
+type SandboxUsageStore interface {
+	SandboxSessionUsage(ctx context.Context, accountID, id string) (agentstore.SandboxUsage, bool, error)
+}
+
+// Usage handles GET /v1/sandboxes/{id}/usage.
+func (h *Handler) Usage(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !h.configured(w) {
+		return
+	}
+	store, ok := h.Store.(SandboxUsageStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("usage", "session usage is not available on this platform"))
+		return
+	}
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.usage")
+	if !ok {
+		return
+	}
+	u, found, err := store.SandboxSessionUsage(r.Context(), acct.ID, sb.ID)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.usage", err))
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, sandboxUsageView(sb.ID, u, found))
+}
+
+// sandboxUsageView renders a usage record; with none, every figure is zero.
+func sandboxUsageView(id string, u agentstore.SandboxUsage, found bool) api.SandboxUsage {
+	rate := int64(api.OverageMillicentsPerGBHour)
+	out := api.SandboxUsage{SandboxID: id, Estimate: api.SandboxUsageEstimate{RateMillicentsPerGBHour: rate,
+		Basis: api.SandboxUsageEstimateBasisOverage}}
+	if !found {
+		return out
+	}
+	const ms = 1000.0
+	out.MeasuredSeconds = float64(u.MeasuredMillis) / ms
+	out.RunningSeconds = float64(u.MeasuredMillis-u.PausedMillis) / ms
+	out.PausedSeconds = float64(u.PausedMillis) / ms
+	out.FrozenSeconds = float64(u.FrozenMillis) / ms
+	out.GBHours = api.SandboxUsageGBHours(u.BillableMBMillis)
+	out.PeakMemoryMB = u.PeakPrivateMB
+	out.Final = u.Final
+	if !u.UpdatedAt.IsZero() {
+		at := u.UpdatedAt.UTC()
+		out.UpdatedAt = &at
+	}
+	out.Estimate.AmountMillicents = api.SandboxUsageEstimateMillicents(u.BillableMBMillis, rate)
+	return out
+}

@@ -3395,7 +3395,10 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 		// ADR-20261031193635: reload the environment branch's identity
 		// through after_restore and echo its digest in the timing frame.
 		IdentityReload bool `json:"identityReload,omitempty"`
-	}{HostTimeUnixNano: hostTimeUnixNano, Entropy: base64.StdEncoding.EncodeToString(entropy), Traceparent: traceparent, EventPublishVerdict: true,
+		// ADR-20261213134629 §8: whether the namespace carries IPv6; the
+		// guest matches eth0 to it and answers in the timing frame.
+		IPv6 *bool `json:"ipv6,omitempty"`
+	}{IPv6: resumeNetworkIPv6(ctx), HostTimeUnixNano: hostTimeUnixNano, Entropy: base64.StdEncoding.EncodeToString(entropy), Traceparent: traceparent, EventPublishVerdict: true,
 		QualificationReceipt: qualificationReceipt, Identity: resumeIdentityWireFromContext(ctx), IdentityReload: l.restoreIdentity.pending()})
 	if err != nil {
 		return fmt.Errorf("vmm: marshal resume body: %w", err)
@@ -3448,6 +3451,9 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	guestIdentity := ""
 	if guest != nil {
 		guestIdentity = guest.IdentityDigest
+	}
+	if rn := resumeNetworkFromContext(ctx); rn != nil {
+		rn.guest.Store(guest != nil && guest.IPv6)
 	}
 	if err := checkRestoreIdentityAck(l.restoreIdentity, guestIdentity); err != nil {
 		return err

@@ -135,6 +135,31 @@ POST /v1/sandboxes
 - In the clients: `Sandbox.create({ kind: 'persistent' })`, `sandbox.betaPause()`, `Sandbox.connect(id)` and `sandbox.fork(n)` in the E2B clients (`kind="persistent"`, `beta_pause()` in Python); `options.kind`, `session.stop()` (which pauses a persistent session) and `client.resume(state)` in `@gregale/agents-sandbox`.
 - In the CLI: `gregale sandbox session list --paused`, `gregale sandbox session pause <id>`, `resume <id>`, `fork <id> --count N` and `delete <id>`.
 
+## See what a session uses
+
+`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes. It also shows what that would cost at the overage rate:
+
+```json
+{"sandbox_id": "…", "running_seconds": 5400, "paused_seconds": 3600, "frozen_seconds": 2400,
+ "gb_hours": 3, "peak_memory_mb": 2100, "final": true, "updated_at": "2026-12-14T16:00:00Z",
+ "estimate": {"amount_millicents": 15000, "rate_millicents_per_gb_hour": 5000, "basis": "overage_rate", "billed": false}}
+```
+
+- **What a GB-hour measures.** `gb_hours` counts the session's private memory (GiB held for an hour) while it runs. Paused and frozen time count nothing.
+- **The estimate is not a charge.** It prices `gb_hours` at $0.05 per GB-hour (`OverageMillicentsPerGBHour`), in integer millicents (100,000 per dollar). Sandbox sessions are not billed yet, so `billed` is `false`. An agent key's monthly budget is charged the same amount for the sessions the key starts.
+- **How current it is.** The figures lag a running session by up to a minute. A session that has not reported yet reads as zeros, with no `updated_at`. `final` is `true` once the session has ended and its last report is in.
+- **CLI.** `gregale sandbox session usage <id>` prints the same figures.
+
+`GET /v1/sandboxes/{id}/stats`, called with the session token like exec and files, shows a running session's live use. Its node samples the VM every 5 seconds and keeps the last hour:
+
+- **`current`** is the newest sample and **`history`** holds up to 720, oldest first.
+- **Each sample** has `cpu_percent` (a share of the session's vCPUs, 100 = all busy) and `memory_bytes` (private memory). It also has `rx_bytes` and `tx_bytes`, the bytes received and sent in that interval.
+- **`disk`** is how full `/workspace`'s filesystem was at the guest's last answer. The guest is asked every 30 seconds while the session is awake.
+- **Reading stats changes nothing.** It never resumes a paused session, thaws a frozen one or keeps one from idling out.
+  - A paused session answers `sandbox_not_ready`; use `/usage` for it.
+  - The history starts again after a pause and resume.
+- **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
+
 ## Desktops and computer use
 
 `preset: "desktop"` (Pro and Scale) boots a Linux desktop (Xfce) on a virtual screen, with Chromium, a terminal and a text editor. Computer-use agents drive it with screenshots, clicks and keys; people watch it, or take it over, in a browser. Desktops are off until the operator publishes the desktop image.
@@ -213,6 +238,7 @@ A session created with `"browser": true` runs Chromium. Besides its DevTools por
 - **Bring logins in and take them out as Playwright storageState.** A session loads a Playwright `storageState` file (cookies, and localStorage per origin) on top of its own, a profile's included: `gregale sandbox session create --browser --storage-state state.json`, `gregale sandbox browser state import <id> state.json`, SDK `storageState` on create or `session.loadStorageState(state)`, Python `storage_state=` or `browser_load_storage_state(state)`. `gregale sandbox browser state export <id> --output state.json`, `session.storageState()` and `browser_storage_state()` return the browser's cookies and the localStorage of the origins it has visited, in the same format, for Playwright's `newContext({ storageState })`. The file passes through a temporary `/workspace` file that is deleted once read; Gregale keeps no copy. Over the API it is the `storage_state_import` and `storage_state_export` actions with `storage_state: {"path": "/workspace/...", "remove": true}`; on the hosted MCP server, `gregale_sandbox_browser_storage_state_import` and `_export`, which answer counts and the path, never cookie values. A file is at most 4 MiB, 3000 cookies and 200 origins (`SandboxBrowserStorageState*`). It holds session cookies: keep it like a password (ADR-20261206194509).
 - **Print to PDF and capture the whole page.** The `pdf` action prints the active tab with Playwright's `page.pdf()` options in snake case (`format` Letter–A6, or `width`/`height`; `landscape`, `scale`, `print_background`, `page_ranges`, `margin`, `display_header_footer` with `header_template`/`footer_template`, `prefer_css_page_size`, `outline`, `tagged`). It writes the file into `/workspace` (`pdf.path`, `/workspace/page.pdf` by default) and Gregale keeps a copy for a day after the session ends, served as `application/pdf` at the action's `pdf_url` (`GET /v1/sandboxes/{id}/actions/{seq}/pdf`). A PDF is at most 25 MiB. Any page action that takes `screenshot: true` also takes `full_page: true` for the whole page instead of the viewport: each side at most 16,384 CSS pixels (a longer page is cut and the result says `screenshot_clipped`), within the 1 MiB screenshot cap (one over it is not kept and the result says `screenshot_too_large`). Use the CLI (`gregale sandbox browser pdf generate <id> --format A4 --print-background --margin 1cm --output invoice.pdf`, `gregale sandbox browser screenshot capture <id> --full-page --output page.jpg`), the SDKs (`session.pdf({ format: 'A4' })` and `fullPage` on `browserAction`; Python `browser_pdf(format="A4")` and `browser_screenshot(full_page=True)`), `gregale_browser` (`pdf` action, `full_page`) or the hosted MCP tools (`gregale_sandbox_browser_pdf`, `full_page` on `gregale_sandbox_browser_screenshot`) (ADR-20261208072512).
 - **Extract structured data.** The `extract` action has a model read the page and answer JSON that matches your JSON Schema: `extract.integration_id` (one of your AI gateway integrations; its provider bills your account, and its budgets and guardrails apply), `extract.model`, `extract.schema` (an object at the top level, at most 16 KiB, no remote `$ref`), and optionally `extract.instruction` and `extract.selector` (a CSS selector; only the matching elements are read). The page is read as text and structure, not pixels, cut at 100,000 characters (`page_truncated`). An answer that does not match the schema is asked for once more; a second miss ends the action with `sandbox_extract_invalid_output`. The result is `{data, url, title, page_truncated, integration_id, model, ai_request_id, usage}`; a session runs at most 50 extracts, and each has 120 seconds for the model's answer. `data` is page content a model read: it can be wrong. Use the CLI (`gregale sandbox browser data extract <id> --integration <id> --model gpt-4o-mini --schema @schema.json`), the SDKs (`session.extract({ integrationId, model, schema })`; Python `browser_extract(schema, integration_id=..., model=...)`), `gregale_browser` (`extract` action) or the hosted MCP tool `gregale_sandbox_browser_extract` (ADR-20261210083758).
+- **Form and page actions.** Any action that takes a `ref` can instead take `selector`, a CSS selector (at most 500 characters; the first rendered match is used), never both. `click` takes `button` (`left`, `right`, `middle`) and `click_count` (1–3, so 2 is a double click). `drag` moves `ref`/`selector` onto `to_ref`/`to_selector`, for both HTML5 draggable elements and pointer-driven ones. `check` sets a checkbox, radio or ARIA switch to `checked` (true or false) and leaves it alone when it already is. `wait` takes `wait_for: "selector"` (until `selector` matches a rendered element) and `wait_for: "network_idle"` (no request in flight for 500 ms). Use the CLI (`gregale sandbox browser action run <id> drag --selector '#card' --to-selector '#done'`), the SDKs (`session.browserAction({ kind: 'check', selector: '#terms', checked: true })`; Python `browser_act("click", ref=4, click_count=2)`), `gregale_browser` or the hosted MCP tool `gregale_sandbox_browser_drag`. These need `FAAS_SANDBOX_BROWSER_FORM_ACTIONS` on the control plane; without it they are refused with `sandbox_browser_form_actions_unavailable` (ADR-20261211201414).
 - **Share logins across an organization.** In an organization that owns its resources, an owner or admin creates a shared profile with `gregale sandbox browser profiles create crm --org acme` (`POST /v1/orgs/acme/browser-profiles`). Owners, admins and developers then start sessions on it with `"browser_profile": {"name": "crm", "org": "acme"}` (CLI `gregale sandbox session create --browser --profile crm --profile-org acme`, SDK `browserProfile: { name: 'crm', org: 'acme' }`, Python `browser_profile="crm", browser_profile_org="acme"`). The session is still yours; the profile, its storage and its limits are the organization's. One session at a time saves it, as with your own. `profiles list --org acme` and `rm crm --org acme` manage them.
 - **Cap a session.** `lifetime_s` ends a session sooner than the plan's longest, and `max_actions` stops a browser or desktop session's actions below the plan's `SandboxBrowserActionsMax` (CLI `--lifetime 30m --max-actions 50`, SDK `maxActions`, Python `max_actions`; `gregale_browser` `open` takes `lifetime_s` and `max_actions`). A session past its actions stays readable until it idles out.
 - **Locale, timezone and location.** A browser or desktop session takes `locale` (BCP 47, such as `de-DE`), `timezone` (IANA, such as `Europe/Berlin`) and, for browser sessions, `geolocation` `{latitude, longitude, accuracy}` (metres, 100 by default): Chromium's language and `Accept-Language`, `Intl` and `Date`, and what the Geolocation API answers (CLI `--locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405`, SDK `locale`/`timezone`/`geolocation`, Python `geolocation=(lat, long)`; `gregale_browser` `open` takes them too). An egress proxy added with `--country DE` gives its sessions that country's locale and timezone unless they name their own; a location is never derived. Unset, a session is en-US in UTC with no location (ADR-20261204171327).
@@ -324,7 +350,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 On a paid plan, a `web` session's rules can open other TCP ports and public IPv4 ranges (ADR-20261211105334). Use them for your own database, SSH host or partner network:
 
 ```sh
-gregale sandbox session network $SANDBOX_ID \
+gregale sandbox session network update $SANDBOX_ID \
   --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
 ```
 
@@ -343,3 +369,13 @@ gregale sandbox session network $SANDBOX_ID \
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.
 - **Free plan.** Domain rules on ports 80 and 443 only; other rules answer 403 `agent_limit` naming `SandboxEgressAddressRules`.
 - **IPv6.** Sessions reach IPv4 only for now, so IPv6 ranges are refused.
+
+The account's egress policy holds the same rule forms. Web sessions started afterwards take it, and their own rules must stay inside its allow list:
+
+```sh
+gregale sandbox egress policy set --allow github.com --allow db.example.com:5432
+gregale sandbox egress policy get
+gregale sandbox egress policy clear    # each session's own rules decide again
+```
+
+`set` replaces the whole policy; running sessions keep the one they started with.

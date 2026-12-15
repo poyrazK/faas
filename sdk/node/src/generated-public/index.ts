@@ -316,6 +316,7 @@ export type { ConsumerCredentialsResponse } from './models/ConsumerCredentialsRe
 export type { ConsumerCredentialStatus } from './models/ConsumerCredentialStatus.js';
 export type { ConsumerIdentity } from './models/ConsumerIdentity.js';
 export type { ConsumerIdentityListResponse } from './models/ConsumerIdentityListResponse.js';
+export type { ContainerOptions } from './models/ContainerOptions.js';
 export type { ControlWorkflowRecoveryPolicyRequest } from './models/ControlWorkflowRecoveryPolicyRequest.js';
 export type { CookieSession } from './models/CookieSession.js';
 export type { CorsPresetListResponse } from './models/CorsPresetListResponse.js';
@@ -2076,10 +2077,12 @@ export type { StoredWorkflowTestReport } from './models/StoredWorkflowTestReport
 export type { StoredWorkflowTestStepResult } from './models/StoredWorkflowTestStepResult.js';
 export type { StoredWorkflowTestSuite } from './models/StoredWorkflowTestSuite.js';
 export type { SuppressWorkflowRecoveryAutomaticActionRequest } from './models/SuppressWorkflowRecoveryAutomaticActionRequest.js';
+export type { Sysctl } from './models/Sysctl.js';
 export type { TemplateDeploy } from './models/TemplateDeploy.js';
 export type { TemplateView } from './models/TemplateView.js';
 export type { TestAlertPresetResponse } from './models/TestAlertPresetResponse.js';
 export type { TestNotificationChannelResponse } from './models/TestNotificationChannelResponse.js';
+export type { TmpfsMount } from './models/TmpfsMount.js';
 export type { TracingConfig } from './models/TracingConfig.js';
 export type { TracingForward } from './models/TracingForward.js';
 export type { TrafficRuntimeFeatureStatus } from './models/TrafficRuntimeFeatureStatus.js';

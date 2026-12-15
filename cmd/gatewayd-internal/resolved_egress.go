@@ -37,27 +37,27 @@ type resolvedEgressOwner struct {
 // captured compute_nodes.id. Bound database ports use the captured app identity.
 // An old vmmd without ownership fences leaves new permissions closed.
 func newResolvedEgressHook(clients vmmdClientLookup, localNode *localNodeID, databases *databaseEgressIndex) gateway.ResolvedEgressPreparation {
-	return func(ctx context.Context, remote, name string) (gateway.ResolvedEgressHook, error) {
+	return func(ctx context.Context, remote, name string) (gateway.ResolvedEgressHook, bool, error) {
 		host := remote
 		if h, _, err := net.SplitHostPort(remote); err == nil {
 			host = h
 		}
 		nodeID, err := localNode.Get(ctx)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		cli, closer, ok := clients.ClientFor(ctx, nodeID)
 		if !ok {
 			localNode.Forget()
-			return nil, fmt.Errorf("local vmmd %s (%s) unavailable", localNode.name, nodeID)
+			return nil, false, fmt.Errorf("local vmmd %s (%s) unavailable", localNode.name, nodeID)
 		}
 		defer func() { _ = closer.Close() }()
 		identity, err := cli.ResolveServiceCaller(ctx, &vmmdpb.ResolveServiceCallerRequest{SourceIp: host})
 		if err != nil {
-			return nil, fmt.Errorf("capture DNS network owner: %w", err)
+			return nil, false, fmt.Errorf("capture DNS network owner: %w", err)
 		}
 		if !identity.GetMatched() || identity.GetInstanceId() == "" || identity.GetNetworkGeneration() == "" {
-			return nil, fmt.Errorf("DNS source has no fenced runtime owner")
+			return nil, false, fmt.Errorf("DNS source has no fenced runtime owner")
 		}
 		owner := resolvedEgressOwner{identity.GetInstanceId(), identity.GetNetworkGeneration(), identity.GetAppId()}
 		return func(ctx context.Context, _, _ string, addrs []netip.Addr, ttl time.Duration) error {
@@ -72,7 +72,7 @@ func newResolvedEgressHook(clients vmmdClientLookup, localNode *localNodeID, dat
 			}
 			defer func() { _ = lease.Close() }()
 			return allowResolvedEgress(ctx, client, host, name, owner, addrs, ttl, databasePort)
-		}, nil
+		}, identity.GetIpv6(), nil
 	}
 }
 
