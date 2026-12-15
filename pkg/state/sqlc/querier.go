@@ -1551,7 +1551,8 @@ type Querier interface {
 	// deadline has passed would only expire again.
 	DeadLetterInvocationWorkExpired(ctx context.Context, db DBTX, invocationID pgtype.UUID) (bool, error)
 	// Keep failure history, but exclude unreplayable entries before paging.
-	// A cancelled contract or a pruned invocation must not block older work.
+	// Skip cancelled and pruned invocations. A running invocation can have a
+	// failure writer in flight, so keep it for the source locks and recheck.
 	// Direct replay still reports the specific refusal for an expired keyed job.
 	DeadLetterReplayCandidateIDs(ctx context.Context, db DBTX, arg DeadLetterReplayCandidateIDsParams) ([]string, error)
 	// A person approves or denies a request that is still pending and unexpired;

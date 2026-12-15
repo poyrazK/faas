@@ -90,14 +90,15 @@ WHERE (l.app_id,l.policy_name,l.key_digest) IN (
 
 -- name: DeadLetterReplayCandidateIDs :many
 -- Keep failure history, but exclude unreplayable entries before paging.
--- A cancelled contract or a pruned invocation must not block older work.
+-- Skip cancelled and pruned invocations. A running invocation can have a
+-- failure writer in flight, so keep it for the source locks and recheck.
 -- Direct replay still reports the specific refusal for an expired keyed job.
 SELECT d.id::text FROM production_dead_letter_events d
 WHERE d.account_id=sqlc.arg(account_id)::uuid AND d.replayed_at IS NULL AND d.source<>'event_route'
   AND (sqlc.narg(expected_app_id)::uuid IS NULL OR d.app_id=sqlc.narg(expected_app_id)::uuid)
   AND (sqlc.narg(expected_event_id)::uuid IS NULL OR d.id=sqlc.narg(expected_event_id)::uuid)
   AND (sqlc.narg(expected_event_id)::uuid IS NOT NULL OR d.source<>'invocation' OR EXISTS (
-    SELECT 1 FROM invocations i WHERE i.id=d.source_id AND i.state='dead_letter'
+    SELECT 1 FROM invocations i WHERE i.id=d.source_id AND i.state<>'cancelled'
       AND (i.work_policy_name IS NULL OR i.work_expires_at IS NULL OR i.work_expires_at>now())))
 ORDER BY d.last_failed_at DESC,d.id DESC LIMIT sqlc.arg(candidate_limit)::integer;
 
