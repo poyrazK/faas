@@ -248,25 +248,35 @@ func (j *nativeTunBindJournal) stage(ctx context.Context, expected nativeLaunchR
 }
 
 func (j *nativeTunBindJournal) require(owner nativeLaunchRecord, removed bool) error {
+	_, err := j.checkedBinding(owner, removed)
+	return err
+}
+
+// Scan and validate the entire journal as usual. Only the original owner's
+// binding is stable under its VM lock. Callers that need a TUN must reject nil.
+func (j *nativeTunBindJournal) checkedBinding(owner nativeLaunchRecord, removed bool) (*nativeTunBindRecord, error) {
 	records, err := j.records()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, record := range records {
-		if !sameNativeTunOwner(record, owner) {
+	for i := range records {
+		record := &records[i]
+		if !sameNativeTunOwner(*record, owner) {
 			continue
 		}
 		if removed && !record.Removed || !removed && (!record.Ready || record.Removed) {
-			return errors.New("native TUN bind: original reference has no required preparation or retirement proof")
+			return nil, errors.New("native TUN bind: original reference has no required preparation or retirement proof")
 		}
 		if j.backend == nil {
-			return errors.New("native TUN bind: native proof backend is unavailable")
+			return nil, errors.New("native TUN bind: native proof backend is unavailable")
 		}
-		if err := j.backend.Check(record, removed); err != nil {
-			return err
+		if err := j.backend.Check(*record, removed); err != nil {
+			return nil, err
 		}
+		// records validates a unique filename per generation.
+		return record, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func (j *nativeTunBindJournal) retire(ctx context.Context, expected nativeLaunchRecord) (err error) {

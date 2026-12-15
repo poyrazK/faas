@@ -428,6 +428,9 @@ PRIORITY_RULES = [
     (r"^scale-to-zero-(reconnect-after-wake|before-snapshot)$", "Snapshot lifecycle hooks"),
     (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
     (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
+    # Runtime guides: sizing and health checks have their own inventory rows.
+    (r"^app-sizing$", "Resource sizing"),
+    (r"^health-checks$", "Health probes"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
