@@ -37791,7 +37791,7 @@ CREATE TABLE public.account_subject_keys (
     account_id uuid NOT NULL,
     key_sealed bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT account_subject_keys_key_sealed_chk CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 4096)))
+    CONSTRAINT account_subject_keys_key_sealed_chk CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 7168)))
 );
 
 
@@ -44706,8 +44706,8 @@ CREATE TABLE public.consumer_credentials (
     key_id text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT consumer_credentials_key_id_chk CHECK ((char_length(key_id) <= 128)),
-    CONSTRAINT consumer_credentials_sealed_chk CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 16384)))
+    CONSTRAINT consumer_credentials_key_id_chk CHECK ((char_length(key_id) <= 2048)),
+    CONSTRAINT consumer_credentials_sealed_chk CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 19456)))
 );
 
 
@@ -64585,7 +64585,7 @@ CREATE TABLE public.postgres_database_tasks (
     CONSTRAINT postgres_database_tasks_failure_shape_chk CHECK ((((failure_code IS NULL) = (failure_message IS NULL)) AND ((failure_code IS NULL) OR (status = ANY (ARRAY['failed'::text, 'timed_out'::text]))) AND ((failure_code IS NULL) OR ((octet_length(failure_code) >= 1) AND (octet_length(failure_code) <= 64))) AND ((failure_message IS NULL) OR (octet_length(failure_message) <= 4096)))),
     CONSTRAINT postgres_database_tasks_lease_shape_chk CHECK ((((lease_token IS NULL) AND (lease_owner IS NULL) AND (lease_expires_at IS NULL)) OR ((lease_token IS NOT NULL) AND (lease_owner IS NOT NULL) AND (lease_expires_at IS NOT NULL)))),
     CONSTRAINT postgres_database_tasks_lease_status_chk CHECK (((status = ANY (ARRAY['starting'::text, 'running'::text])) = (lease_token IS NOT NULL))),
-    CONSTRAINT postgres_database_tasks_login_chk CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 16384)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))),
+    CONSTRAINT postgres_database_tasks_login_chk CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 19456)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))),
     CONSTRAINT postgres_database_tasks_max_rows_chk CHECK (((max_rows >= 1) AND (max_rows <= 10000))),
     CONSTRAINT postgres_database_tasks_mode_chk CHECK ((mode = ANY (ARRAY['read'::text, 'write'::text]))),
     CONSTRAINT postgres_database_tasks_script_chk CHECK (((octet_length(script_sha256) = 32) AND ((script_bytes >= 1) AND (script_bytes <= 1048576)))),
@@ -65170,6 +65170,7 @@ CREATE TABLE public.product_control_email_subscriptions (
     CONSTRAINT product_control_email_subscriptions_auth_slug_check CHECK (((octet_length(auth_slug) >= 1) AND (octet_length(auth_slug) <= 63))),
     CONSTRAINT product_control_email_subscriptions_billing_since_chk CHECK ((((billing_since IS NULL) OR isfinite(billing_since)) AND ((NOT billing_notices) OR (billing_since IS NOT NULL)))),
     CONSTRAINT product_control_email_subscriptions_check1 CHECK (((expires_at IS NULL) OR (isfinite(expires_at) AND (octet_length(grant_sealed) > 0)))),
+    CONSTRAINT product_control_email_subscriptions_consent_v2 CHECK (((work_outcomes OR help_replies OR billing_notices) = (expires_at IS NOT NULL))),
     CONSTRAINT product_control_email_subscriptions_grant_sealed_check CHECK ((octet_length(grant_sealed) <= 7168)),
     CONSTRAINT product_control_email_subscriptions_help_since_check CHECK (isfinite(help_since)),
     CONSTRAINT product_control_email_subscriptions_organization_id_check CHECK ((organization_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -73175,7 +73176,7 @@ CREATE TABLE public.sandbox_job_secrets (
     key text NOT NULL,
     ciphertext bytea NOT NULL,
     version bigint DEFAULT 1 NOT NULL,
-    CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192))),
+    CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 11264))),
     CONSTRAINT sandbox_job_secrets_key_check CHECK ((key ~ '^[A-Za-z][A-Za-z0-9_]{0,127}$'::text)),
     CONSTRAINT sandbox_job_secrets_version_check CHECK ((version > 0))
 );
