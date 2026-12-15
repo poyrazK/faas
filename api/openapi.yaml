@@ -18717,8 +18717,8 @@ paths:
               required: [stage, engine, landing]
               properties:
                 stage: { type: string, enum: [organic_landing, organic_product_click, organic_signup, organic_first_deploy] }
-                engine: { type: string, enum: [google, other] }
-                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools] }
+                engine: { type: string, enum: [google, other, chatgpt, claude, perplexity, gemini, copilot] }
+                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools, free_backend, discord_hosting, integration_claude_code, integration_chatgpt] }
       responses:
         '204': { description: Counted in aggregate. }
         '400': { description: Invalid event. }

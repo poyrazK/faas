@@ -31494,28 +31494,29 @@ func (q *Queries) GetPrivateNetworkTransportIdentity(ctx context.Context, db DBT
 const getPublishedApplicationStandardInstance = `-- name: GetPublishedApplicationStandardInstance :one
 SELECT id,app_id,deployment_id,state,COALESCE(netns,'')::text AS netns,COALESCE(guest_uid,0)::integer AS guest_uid,
  COALESCE(host(host_ip),'')::text AS host_ip,ram_mb,started_at,last_request_at,parked_at,node_id,wake_id,
- framework_ready_at,tail_count,mode,request_count
+ framework_ready_at,tail_count,mode,request_count, startup_cpu_boost_until
 FROM instances WHERE id=$1::uuid
 `
 
 type GetPublishedApplicationStandardInstanceRow struct {
-	ID               pgtype.UUID
-	AppID            pgtype.UUID
-	DeploymentID     pgtype.UUID
-	State            string
-	Netns            string
-	GuestUid         int32
-	HostIp           string
-	RamMb            int32
-	StartedAt        pgtype.Timestamptz
-	LastRequestAt    pgtype.Timestamptz
-	ParkedAt         pgtype.Timestamptz
-	NodeID           pgtype.UUID
-	WakeID           pgtype.UUID
-	FrameworkReadyAt pgtype.Timestamptz
-	TailCount        int32
-	Mode             string
-	RequestCount     int64
+	ID                   pgtype.UUID
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	State                string
+	Netns                string
+	GuestUid             int32
+	HostIp               string
+	RamMb                int32
+	StartedAt            pgtype.Timestamptz
+	LastRequestAt        pgtype.Timestamptz
+	ParkedAt             pgtype.Timestamptz
+	NodeID               pgtype.UUID
+	WakeID               pgtype.UUID
+	FrameworkReadyAt     pgtype.Timestamptz
+	TailCount            int32
+	Mode                 string
+	RequestCount         int64
+	StartupCpuBoostUntil pgtype.Timestamptz
 }
 
 func (q *Queries) GetPublishedApplicationStandardInstance(ctx context.Context, db DBTX, instanceID pgtype.UUID) (GetPublishedApplicationStandardInstanceRow, error) {
@@ -31539,6 +31540,7 @@ func (q *Queries) GetPublishedApplicationStandardInstance(ctx context.Context, d
 		&i.TailCount,
 		&i.Mode,
 		&i.RequestCount,
+		&i.StartupCpuBoostUntil,
 	)
 	return i, err
 }
@@ -87401,24 +87403,27 @@ func (q *Queries) PublishInstanceApplicationStandardPromotion(ctx context.Contex
 
 const publishInstanceApplicationStandardRuntime = `-- name: PublishInstanceApplicationStandardRuntime :execrows
 UPDATE instances SET application_standard_boot_token=$1::uuid,netns=$2::text,
- host_ip=$3::inet,guest_uid=$4::integer,state=$5::text,started_at=clock_timestamp()
-WHERE id=$6::uuid AND state=$7::text
+ startup_cpu_boost_until=COALESCE($3::timestamptz,startup_cpu_boost_until),
+ host_ip=$4::inet,guest_uid=$5::integer,state=$6::text,started_at=clock_timestamp()
+WHERE id=$7::uuid AND state=$8::text
 `
 
 type PublishInstanceApplicationStandardRuntimeParams struct {
-	Token         pgtype.UUID
-	Netns         string
-	HostIp        netip.Addr
-	GuestUid      int32
-	NextState     string
-	InstanceID    pgtype.UUID
-	ExpectedState string
+	Token                pgtype.UUID
+	Netns                string
+	StartupCpuBoostUntil pgtype.Timestamptz
+	HostIp               netip.Addr
+	GuestUid             int32
+	NextState            string
+	InstanceID           pgtype.UUID
+	ExpectedState        string
 }
 
 func (q *Queries) PublishInstanceApplicationStandardRuntime(ctx context.Context, db DBTX, arg PublishInstanceApplicationStandardRuntimeParams) (int64, error) {
 	result, err := db.Exec(ctx, publishInstanceApplicationStandardRuntime,
 		arg.Token,
 		arg.Netns,
+		arg.StartupCpuBoostUntil,
 		arg.HostIp,
 		arg.GuestUid,
 		arg.NextState,
@@ -87502,53 +87507,56 @@ func (q *Queries) PublishInstanceRuntimeConfig(ctx context.Context, db DBTX, arg
 const publishOwnedInstanceRuntime = `-- name: PublishOwnedInstanceRuntime :one
 UPDATE instances SET netns=$1::text, host_ip=$2::inet,
     guest_uid=$3::integer, started_at=clock_timestamp(), state=$4::text,
-    last_request_at=CASE WHEN $5::text IN ('warm','frozen') THEN clock_timestamp() ELSE last_request_at END
-WHERE id=$6::uuid AND app_id=$7::uuid
-    AND deployment_id=$8::uuid AND node_id=$9::uuid
-    AND wake_id=$10::uuid AND state=$5::text
-    AND ($5::text NOT IN ('warm','frozen') OR EXISTS (
+    startup_cpu_boost_until=COALESCE($5::timestamptz,startup_cpu_boost_until),
+    last_request_at=CASE WHEN $6::text IN ('warm','frozen') THEN clock_timestamp() ELSE last_request_at END
+WHERE id=$7::uuid AND app_id=$8::uuid
+    AND deployment_id=$9::uuid AND node_id=$10::uuid
+    AND wake_id=$11::uuid AND state=$6::text
+    AND ($6::text NOT IN ('warm','frozen') OR EXISTS (
         SELECT 1 FROM runtime_instance_config_proofs proof WHERE proof.instance_id=instances.id
             AND proof.wake_id=instances.wake_id AND proof.node_id=instances.node_id
             AND proof.deployment_id=instances.deployment_id
-            AND proof.config_fingerprint=$11::text))
+            AND proof.config_fingerprint=$12::text))
 RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deployment_id,
     state, coalesce(netns,'')::text AS netns, coalesce(guest_uid,0)::integer AS guest_uid,
     coalesce(host(host_ip),'')::text AS host_ip, ram_mb, started_at, last_request_at, parked_at,
-    node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count
+    node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count, startup_cpu_boost_until
 `
 
 type PublishOwnedInstanceRuntimeParams struct {
-	Netns             string
-	HostIp            netip.Addr
-	GuestUid          int32
-	TargetState       string
-	ExpectedState     string
-	InstanceID        pgtype.UUID
-	AppID             pgtype.UUID
-	DeploymentID      pgtype.UUID
-	NodeID            pgtype.UUID
-	WakeID            pgtype.UUID
-	ConfigFingerprint string
+	Netns                string
+	HostIp               netip.Addr
+	GuestUid             int32
+	TargetState          string
+	StartupCpuBoostUntil pgtype.Timestamptz
+	ExpectedState        string
+	InstanceID           pgtype.UUID
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	NodeID               pgtype.UUID
+	WakeID               pgtype.UUID
+	ConfigFingerprint    string
 }
 
 type PublishOwnedInstanceRuntimeRow struct {
-	ID               string
-	AppID            string
-	DeploymentID     string
-	State            string
-	Netns            string
-	GuestUid         int32
-	HostIp           string
-	RamMb            int32
-	StartedAt        pgtype.Timestamptz
-	LastRequestAt    pgtype.Timestamptz
-	ParkedAt         pgtype.Timestamptz
-	NodeID           string
-	WakeID           string
-	FrameworkReadyAt pgtype.Timestamptz
-	TailCount        int32
-	Mode             string
-	RequestCount     int64
+	ID                   string
+	AppID                string
+	DeploymentID         string
+	State                string
+	Netns                string
+	GuestUid             int32
+	HostIp               string
+	RamMb                int32
+	StartedAt            pgtype.Timestamptz
+	LastRequestAt        pgtype.Timestamptz
+	ParkedAt             pgtype.Timestamptz
+	NodeID               string
+	WakeID               string
+	FrameworkReadyAt     pgtype.Timestamptz
+	TailCount            int32
+	Mode                 string
+	RequestCount         int64
+	StartupCpuBoostUntil pgtype.Timestamptz
 }
 
 // A thawed frozen VM or a promoted warm one resumes for a wake: that is its
@@ -87561,6 +87569,7 @@ func (q *Queries) PublishOwnedInstanceRuntime(ctx context.Context, db DBTX, arg 
 		arg.HostIp,
 		arg.GuestUid,
 		arg.TargetState,
+		arg.StartupCpuBoostUntil,
 		arg.ExpectedState,
 		arg.InstanceID,
 		arg.AppID,
@@ -87588,6 +87597,7 @@ func (q *Queries) PublishOwnedInstanceRuntime(ctx context.Context, db DBTX, arg 
 		&i.TailCount,
 		&i.Mode,
 		&i.RequestCount,
+		&i.StartupCpuBoostUntil,
 	)
 	return i, err
 }
@@ -121628,7 +121638,7 @@ WITH generation_lock AS (
     RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deployment_id,
         state, coalesce(netns,'')::text AS netns, coalesce(guest_uid,0)::integer AS guest_uid,
         coalesce(host(host_ip),'')::text AS host_ip, ram_mb, started_at, last_request_at, parked_at,
-        node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count
+        node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count, startup_cpu_boost_until
 ), transition_event AS (
     INSERT INTO events(actor,kind,subject,data)
     SELECT 'schedd',$8::text,thawed.id::uuid,$9::jsonb FROM thawed
@@ -121638,7 +121648,7 @@ WITH generation_lock AS (
     SELECT pg_notify($10::text,$11::text) FROM thawed
     WHERE $10::text IS NOT NULL
 )
-SELECT thawed.id, thawed.app_id, thawed.deployment_id, thawed.state, thawed.netns, thawed.guest_uid, thawed.host_ip, thawed.ram_mb, thawed.started_at, thawed.last_request_at, thawed.parked_at, thawed.node_id, thawed.wake_id, thawed.framework_ready_at, thawed.tail_count, thawed.mode, thawed.request_count, (SELECT count(*) FROM transition_event)::integer AS events_recorded,
+SELECT thawed.id, thawed.app_id, thawed.deployment_id, thawed.state, thawed.netns, thawed.guest_uid, thawed.host_ip, thawed.ram_mb, thawed.started_at, thawed.last_request_at, thawed.parked_at, thawed.node_id, thawed.wake_id, thawed.framework_ready_at, thawed.tail_count, thawed.mode, thawed.request_count, thawed.startup_cpu_boost_until, (SELECT count(*) FROM transition_event)::integer AS events_recorded,
     (SELECT count(*) FROM notification)::integer AS notifications_sent
 FROM thawed
 `
@@ -121658,25 +121668,26 @@ type ThawFrozenInstanceParams struct {
 }
 
 type ThawFrozenInstanceRow struct {
-	ID                string
-	AppID             string
-	DeploymentID      string
-	State             string
-	Netns             string
-	GuestUid          int32
-	HostIp            string
-	RamMb             int32
-	StartedAt         pgtype.Timestamptz
-	LastRequestAt     pgtype.Timestamptz
-	ParkedAt          pgtype.Timestamptz
-	NodeID            string
-	WakeID            string
-	FrameworkReadyAt  pgtype.Timestamptz
-	TailCount         int32
-	Mode              string
-	RequestCount      int64
-	EventsRecorded    int32
-	NotificationsSent int32
+	ID                   string
+	AppID                string
+	DeploymentID         string
+	State                string
+	Netns                string
+	GuestUid             int32
+	HostIp               string
+	RamMb                int32
+	StartedAt            pgtype.Timestamptz
+	LastRequestAt        pgtype.Timestamptz
+	ParkedAt             pgtype.Timestamptz
+	NodeID               string
+	WakeID               string
+	FrameworkReadyAt     pgtype.Timestamptz
+	TailCount            int32
+	Mode                 string
+	RequestCount         int64
+	StartupCpuBoostUntil pgtype.Timestamptz
+	EventsRecorded       int32
+	NotificationsSent    int32
 }
 
 // ADR-1740, ADR-1741: a ticketed thaw's one control-plane round trip. The
@@ -121723,6 +121734,7 @@ func (q *Queries) ThawFrozenInstance(ctx context.Context, db DBTX, arg ThawFroze
 		&i.TailCount,
 		&i.Mode,
 		&i.RequestCount,
+		&i.StartupCpuBoostUntil,
 		&i.EventsRecorded,
 		&i.NotificationsSent,
 	)
