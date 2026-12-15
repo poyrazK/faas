@@ -1,0 +1,107 @@
+package apidserver
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/apid/object"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// jobPrefixMetrics count prefix listings and the run-scoped task requests
+// (ADR-20261215090000, the beta gate): the load run and
+// FaasJobPrefixRunsFailing read them.
+type jobPrefixMetrics struct {
+	listings *prometheus.CounterVec
+	duration prometheus.Histogram
+	tasks    *prometheus.CounterVec
+}
+
+var (
+	// One listing attempt's result. refused is a terminal answer the
+	// customer's job, bucket or plan caused; failed is one the platform
+	// caused or that kept failing; retrying is a transient error retried
+	// later; lease_lost is an attempt another apid took over.
+	jobPrefixListingResults = []string{"listed", "empty", "cancelled", "lease_lost", "refused", "retrying", "failed"}
+	jobPrefixTaskRoutes     = []string{"credentials", "objects"}
+	// One runtime request's result. refused is a task that is not live or
+	// presented the wrong capability; canceled a request its client gave up.
+	jobPrefixTaskResults = []string{"served", "refused", "not_enabled", "bucket_unavailable", "limit", "canceled", "unavailable"}
+)
+
+func newJobPrefixMetrics(reg prometheus.Registerer, prefix string) *jobPrefixMetrics {
+	m := &jobPrefixMetrics{
+		listings: registerOrExisting(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_job_prefix_listings_total",
+			Help: "Prefix-run listing attempts by result.",
+		}, []string{"result"})),
+		duration: registerOrExisting(reg, prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    prefix + "_job_prefix_listing_duration_seconds",
+			Help:    "Time a prefix-run listing attempt took from claim to a listed or empty result.",
+			Buckets: []float64{0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600},
+		})),
+		tasks: registerOrExisting(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: prefix + "_job_prefix_task_requests_total",
+			Help: "Prefix-run task runtime requests (run-scoped credential or object list) by route and result.",
+		}, []string{"route", "result"})),
+	}
+	for _, result := range jobPrefixListingResults {
+		m.listings.WithLabelValues(result)
+	}
+	for _, route := range jobPrefixTaskRoutes {
+		for _, result := range jobPrefixTaskResults {
+			m.tasks.WithLabelValues(route, result)
+		}
+	}
+	return m
+}
+
+// registerOrExisting registers c, or returns the collector already
+// registered under its name (a server rebuilt on the same registry).
+func registerOrExisting[C prometheus.Collector](reg prometheus.Registerer, c C) C {
+	if err := reg.Register(c); err != nil {
+		var already prometheus.AlreadyRegisteredError
+		if !errors.As(err, &already) {
+			panic(err)
+		}
+		return already.ExistingCollector.(C)
+	}
+	return c
+}
+
+// listing counts one listing attempt; took is observed for listed and empty
+// results. A nil receiver (no metrics registry) is a no-op.
+func (m *jobPrefixMetrics) listing(result string, took time.Duration) {
+	if m == nil {
+		return
+	}
+	m.listings.WithLabelValues(result).Inc()
+	if result == "listed" || result == "empty" {
+		m.duration.Observe(took.Seconds())
+	}
+}
+
+// task counts one runtime request; a nil receiver is a no-op.
+func (m *jobPrefixMetrics) task(route, result string) {
+	if m == nil {
+		return
+	}
+	m.tasks.WithLabelValues(route, result).Inc()
+}
+
+// jobPrefixIssueResult names the result of a failed credential issue.
+func jobPrefixIssueResult(r *http.Request, err error) string {
+	switch {
+	case errors.Is(err, object.ErrWorkloadCredentialLimit):
+		return "limit"
+	case r.Context().Err() != nil || errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, state.ErrNotFound), errors.Is(err, state.ErrConflict):
+		return "bucket_unavailable"
+	default:
+		return "unavailable"
+	}
+}

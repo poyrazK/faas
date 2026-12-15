@@ -31,13 +31,22 @@ const (
 	jobPrefixPageSize     = 1000
 )
 
-// errJobPrefixTerminal marks a failure that a retry cannot fix.
-type errJobPrefixTerminal struct{ code, detail string }
+// errJobPrefixTerminal marks a failure that a retry cannot fix. platform
+// marks one the platform caused, not the customer's job, bucket or plan:
+// it counts as failed, not refused, in apid_job_prefix_listings_total.
+type errJobPrefixTerminal struct {
+	code, detail string
+	platform     bool
+}
 
 func (e errJobPrefixTerminal) Error() string { return e.code + ": " + e.detail }
 
 func jobPrefixTerminal(code, detail string) error {
 	return errJobPrefixTerminal{code: code, detail: detail}
+}
+
+func jobPrefixPlatformFailure(code, detail string) error {
+	return errJobPrefixTerminal{code: code, detail: detail, platform: true}
 }
 
 // runJobPrefixLister claims and lists prefix runs until ctx ends.
@@ -78,18 +87,34 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 		// Each claim after a lapsed lease counts: a listing whose lister
 		// keeps stopping mid-way fails instead of being claimed forever.
 		s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept stopping before it finished; retry the run")
+		s.jobPrefixMetrics.listing("failed", 0)
 		return true
 	}
-	err = s.listJobPrefix(ctx, st, l)
+	claimed := time.Now()
+	empty, err := s.listJobPrefix(ctx, st, l)
 	var terminal errJobPrefixTerminal
 	switch {
-	case err == nil, errors.Is(err, jobprefix.ErrCancelled), errors.Is(err, state.ErrConflict):
-		// done, cancelled, or the lease moved on: nothing to record
+	case err == nil && empty:
+		s.jobPrefixMetrics.listing("empty", time.Since(claimed))
+	case err == nil:
+		s.jobPrefixMetrics.listing("listed", time.Since(claimed))
+	case errors.Is(err, jobprefix.ErrCancelled):
+		s.jobPrefixMetrics.listing("cancelled", 0)
+	case errors.Is(err, state.ErrConflict):
+		// the lease moved on: the apid that holds it records the result
+		s.jobPrefixMetrics.listing("lease_lost", 0)
 	case errors.As(err, &terminal):
 		s.failJobPrefixListing(ctx, st, l, terminal.code, terminal.detail)
+		result := "refused"
+		if terminal.platform {
+			result = "failed"
+		}
+		s.jobPrefixMetrics.listing(result, 0)
 	case l.Attempts >= jobPrefixMaxAttempts:
 		s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept failing; retry the run")
+		s.jobPrefixMetrics.listing("failed", 0)
 	default:
+		s.jobPrefixMetrics.listing("retrying", 0)
 		backoff := time.Duration(1<<min(l.Attempts, 6)) * 5 * time.Second
 		if rerr := st.RetryJobPrefixListing(ctx, l.RunID, l.LeaseToken, time.Now().Add(backoff), err.Error()); rerr != nil && !errors.Is(rerr, state.ErrConflict) {
 			s.log.Error("retry prefix listing failed", "run", l.RunID, "err", rerr)
@@ -129,18 +154,18 @@ func (s *server) notifyJobRun(ctx context.Context, kind string, l state.JobPrefi
 
 // listJobPrefix runs one listing to its end. Errors other than
 // errJobPrefixTerminal are retried.
-func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) error {
+func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing) (bool, error) {
 	j, acct, bucket, provider, err := s.jobPrefixListingTargets(ctx, l)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// A run created by an earlier attempt that stopped before marking the
 	// listing listed keeps the objects that attempt recorded: listing again
 	// would renumber them under a run whose tasks are already fixed.
 	if _, err := s.store.JobRunGetByID(ctx, l.RunID); err == nil {
-		return s.finishJobPrefixRun(ctx, st, l)
+		return false, s.finishJobPrefixRun(ctx, st, l)
 	} else if !errors.Is(err, state.ErrNotFound) {
-		return fmt.Errorf("check run: %w", err)
+		return false, fmt.Errorf("check run: %w", err)
 	}
 	versioned := s.jobPrefixBucketVersioned(ctx, bucket)
 	var src jobprefix.Source = providerListing{provider: provider, physical: bucket.PhysicalName, before: s.object.CustomerObjectRequestRecorder(bucket)}
@@ -153,7 +178,7 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 	if l.Spec.Incremental {
 		since, err = st.JobPrefixCheckpoint(ctx, j.ID)
 		if err != nil && !errors.Is(err, state.ErrNotFound) {
-			return fmt.Errorf("read checkpoint: %w", err)
+			return false, fmt.Errorf("read checkpoint: %w", err)
 		}
 	}
 	idx := acct.Plan.PlanIndex()
@@ -162,21 +187,21 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 	sel, err := jobprefix.Select(ctx, src, l.Spec, since, jobprefix.Limits{MaxObjects: api.JobPrefixMaxObjectsPerRun[idx],
 		MaxTasks: api.JobMaxTasksPerRun[idx], MaxListed: api.JobPrefixMaxScannedPerRun}, alive)
 	if err != nil {
-		return jobPrefixSelectError(err)
+		return false, jobPrefixSelectError(err)
 	}
 	if err := s.recordJobPrefixObjects(ctx, st, l, sel.Objects); err != nil {
-		return err
+		return false, err
 	}
 	if err := st.RecordJobPrefixListingResult(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingResult{
 		Listed: sel.Listed, Selected: len(sel.Objects), SkippedExisting: sel.SkippedExisting, Tasks: sel.Tasks,
 		BucketName: bucket.Name, Endpoint: s.objectStorage.PublicEndpoint, Region: s.objectStorage.PublicRegion,
 		Versioned: versioned, ListedAt: started,
 	}); err != nil {
-		return err
+		return false, err
 	}
 	if sel.Tasks == 0 {
 		if err := st.FinishJobPrefixListing(ctx, l.RunID, l.LeaseToken, state.JobPrefixListingEmpty); err != nil {
-			return err
+			return false, err
 		}
 		// Only a committed empty listing is a succeeded occurrence: one that
 		// failed to finish may be retried and find objects.
@@ -184,9 +209,9 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 			s.log.Error("record empty prefix occurrence failed", "run", l.RunID, "err", err)
 		}
 		s.notifyJobRun(ctx, "run_finished", l)
-		return nil
+		return true, nil
 	}
-	return s.createJobPrefixRun(ctx, st, l, j, sel)
+	return false, s.createJobPrefixRun(ctx, st, l, j, sel)
 }
 
 // jobPrefixListingTargets loads what a listing needs, refusing one whose
@@ -209,7 +234,7 @@ func (s *server) jobPrefixListingTargets(ctx context.Context, l state.JobPrefixL
 	}
 	buckets, ok := s.store.(state.ObjectBucketStore)
 	if !ok || !s.object.ObjectStorageEnabled() {
-		return j, acct, bucket, nil, jobPrefixTerminal(api.CodeJobPrefixUnavailable, "object storage is unavailable")
+		return j, acct, bucket, nil, jobPrefixPlatformFailure(api.CodeJobPrefixUnavailable, "object storage is unavailable")
 	}
 	bucket, err = buckets.GetObjectBucket(ctx, acct.ID, l.Spec.AppID, l.Spec.BucketID)
 	if errors.Is(err, state.ErrNotFound) || err == nil && bucket.State != "ready" {
@@ -279,7 +304,7 @@ func (s *server) createJobPrefixRun(ctx context.Context, st state.JobPrefixRunSt
 	}
 	var req api.CreateJobRunRequest
 	if err := json.Unmarshal(l.RunRequest, &req); err != nil {
-		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the run request could not be read")
+		return jobPrefixPlatformFailure(api.CodeJobPrefixListingFailed, "the run request could not be read")
 	}
 	envOverrides, prob := encodeEnvOverrides(req.EnvOverrides)
 	if prob != nil {

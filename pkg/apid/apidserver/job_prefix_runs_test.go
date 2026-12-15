@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // A run over a bucket prefix lists the bucket after it is accepted, skips
@@ -29,6 +30,8 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}, nil)
 	(*e.S()).WithObjectStorage(apidserver.ObjectRegistry(t, provider, newStorageTestObjectProvider(nil, nil), "external"))
 	apidserver.SetS3Flag(t, e, true)
+	metrics := prometheus.NewRegistry()
+	(*e.S()).WithJobPrefixMetrics(metrics)
 	store, ctx := *e.Store(), t.Context()
 	bucket := apidserver.ReserveRecoveryBucket(t, e)
 	if _, err := store.ClaimObjectBucket(ctx, bucket.AccountID, bucket.AppID, bucket.ID, "prefix-seed", "provisioning"); err != nil {
@@ -135,6 +138,27 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}
 	if rec := e.Do(t, http.MethodGet, runtime+"object-credentials", nil, map[string]string{"Authorization": capability}); rec.Code != http.StatusForbidden {
 		t.Fatalf("credential after the attempt = %d: %s", rec.Code, rec.Body.String())
+	}
+	// ADR-20261215090000: the beta gate's metrics count the listing and every
+	// task request, a refusal apart from what was served.
+	for _, tc := range []struct {
+		name   string
+		labels []string
+		want   float64
+	}{
+		{"apid_job_prefix_listings_total", []string{"listed"}, 1},
+		{"apid_job_prefix_listings_total", []string{"failed"}, 0},
+		{"apid_job_prefix_task_requests_total", []string{"objects", "served"}, 1},
+		{"apid_job_prefix_task_requests_total", []string{"credentials", "served"}, 2},
+		{"apid_job_prefix_task_requests_total", []string{"credentials", "refused"}, 1},
+		{"apid_job_prefix_task_requests_total", []string{"credentials", "unavailable"}, 0},
+	} {
+		if got := metricValue(t, metrics, tc.name, tc.labels...); got != tc.want {
+			t.Errorf("%s%v = %v, want %v", tc.name, tc.labels, got, tc.want)
+		}
+	}
+	if n := histogramCount(t, metrics, "apid_job_prefix_listing_duration_seconds"); n != 1 {
+		t.Errorf("listing durations observed = %d, want 1", n)
 	}
 
 	// Replaying the run's failed inputs (ADR-20261211103408 amendment 2)
@@ -302,4 +326,47 @@ func decodeRun(t *testing.T, rec interface {
 		t.Fatalf("run response = %d, want %d", res.StatusCode, want)
 	}
 	return run
+}
+
+// metricValue reads the counter name{labels...} from reg; label values are
+// matched in the order the metric declares them.
+func metricValue(t *testing.T, reg *prometheus.Registry, name string, labels ...string) float64 {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+	metrics:
+		for _, m := range f.GetMetric() {
+			if len(m.GetLabel()) != len(labels) {
+				continue
+			}
+			for i, l := range m.GetLabel() {
+				if l.GetValue() != labels[i] {
+					continue metrics
+				}
+			}
+			return m.GetCounter().GetValue()
+		}
+	}
+	t.Fatalf("no series %s%v", name, labels)
+	return 0
+}
+
+func histogramCount(t *testing.T, reg *prometheus.Registry, name string) uint64 {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() == name && len(f.GetMetric()) == 1 {
+			return f.GetMetric()[0].GetHistogram().GetSampleCount()
+		}
+	}
+	return 0
 }
