@@ -1,0 +1,7 @@
+# ADR-20261027090013 step 8: every compute node's gatewayd-internal serves
+# sandbox previews, since gatewayd-public hands a request to any of them and
+# the preview handler routes it to the session's node. The domain is the
+# deployment's apps domain unless faas_sandbox_preview_domain names another.
+# Keep this in step with faas_sandbox_previews in
+# group_vars/control_plane/sandbox_sessions.yml (apid mints the URLs).
+faas_sandbox_previews: true

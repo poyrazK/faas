@@ -29,6 +29,7 @@ import {
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
 import type { GregaleSandboxCredential } from './client.js';
 import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
+import { checkpoint as checkpointOf, type CheckpointView, type GregaleCheckpoint } from './storage.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
 
 /** The workspace every Gregale session has. */
@@ -707,6 +708,8 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   readonly #processes = new Map<number, Process>();
   #nextProcess = 1;
   #closed = false;
+  /** Set once this session asked for a resume, so a refusal ends the wait. */
+  #resumeAsked = false;
 
   constructor(args: { state: GregaleSandboxSessionState; api: SandboxApi; options?: GregaleSessionOptions }) {
     this.state = args.state;
@@ -749,6 +752,14 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
         );
       }
       if (states.has(view.state) && this.#token) return;
+      if (this.#resumeAsked && view.state === 'paused' && !view.resume_requested_at && view.outcome) {
+        // agentd refused the resume and put the session back to paused,
+        // saying why (ADR-20261209094558 amendment 1).
+        throw new SandboxLifecycleError(
+          `Gregale sandbox ${this.sandboxId} did not resume: ${view.outcome.code}${view.outcome.message ? ` (${view.outcome.message})` : ''}`,
+          { sandboxId: this.sandboxId, state: view.state, code: view.outcome.code },
+        );
+      }
       if (Date.now() >= deadline) {
         throw new SandboxLifecycleError(`Gregale sandbox ${this.sandboxId} did not start within ${this.#options.readyTimeoutMs ?? 120_000} ms`, {
           sandboxId: this.sandboxId,
@@ -887,13 +898,57 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     };
   }
 
-  /** Asks for a paused persistent session's resume; waitReady then waits for it. */
-  async resumeIfPaused(): Promise<void> {
+  /**
+   * Asks for a paused persistent session's resume; waitReady then waits for
+   * it, and throws if the resume is refused. acceptOlderVolumeVersions
+   * accepts booting a session whose named volume's newer copy was lost with
+   * its node from the newest stored version (ADR-20261209094558 amendment 1);
+   * without it that resume throws a GregaleApiError or SandboxLifecycleError
+   * with code sandbox_volume_version_behind.
+   */
+  async resumeIfPaused(options: { acceptOlderVolumeVersions?: boolean } = {}): Promise<void> {
     if (this.#closed) return;
     const view = await this.refresh();
     if (view.state === 'paused' || view.state === 'pausing') {
-      await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/resume`);
+      this.#resumeAsked = true;
+      await this.#api.control('POST', `/v1/sandboxes/${this.sandboxId}/resume`, {
+        json: options.acceptOlderVolumeVersions ? { accept_older_volume_versions: true } : {},
+      });
     }
+  }
+
+  /**
+   * Gregale only: saves the running session as a reusable checkpoint, its
+   * memory, root filesystem and /workspace captured without stopping it
+   * (ADR-20261209094558 §1). Resolves once the checkpoint is ready, or at
+   * once with wait false (state saving). client.startCheckpoint(name) and
+   * create's options.checkpoint start sessions from it.
+   */
+  async checkpoint(
+    name: string,
+    options: { labels?: Record<string, string>; wait?: boolean; timeoutMs?: number } = {},
+  ): Promise<GregaleCheckpoint> {
+    let k = checkpointOf(
+      await this.#api.control<CheckpointView>('POST', `/v1/sandboxes/${this.sandboxId}/checkpoints`, { json: { name, labels: options.labels } }),
+    );
+    if (options.wait === false) return k;
+    const timeout = options.timeoutMs ?? 600_000;
+    const deadline = Date.now() + timeout;
+    for (let delay = 500; k.state === 'saving'; delay = Math.min(delay * 2, 5_000)) {
+      if (Date.now() >= deadline) {
+        throw new SandboxLifecycleError(`checkpoint ${name} was not ready within ${timeout} ms`, { sandboxId: this.sandboxId, checkpoint: name });
+      }
+      await sleep(delay);
+      k = checkpointOf(await this.#api.control<CheckpointView>('GET', `/v1/sandbox-checkpoints/${encodeURIComponent(k.id)}`));
+    }
+    if (k.state === 'failed') {
+      throw new SandboxLifecycleError(`checkpoint ${name} failed${k.error ? `: ${k.error.code}${k.error.message ? ` (${k.error.message})` : ''}` : ''}`, {
+        sandboxId: this.sandboxId,
+        checkpoint: name,
+        code: k.error?.code,
+      });
+    }
+    return k;
   }
 
   /** Closes the session; its VM and workspace go with it. */
