@@ -3055,11 +3055,11 @@ var (
 	JobPrefixFailureResult = jobPrefixFailureResult
 )
 
-// JobPrefixSelectRefusal reports whether a listing error is a terminal
-// refusal the customer caused (refused, not failed or retried).
-func JobPrefixSelectRefusal(err error) bool {
+// JobPrefixListingRetry reports whether a listing error is retried (not
+// terminal) and the result its attempt counts as.
+func JobPrefixListingRetry(err error) (bool, string) {
 	var terminal errJobPrefixTerminal
-	return errors.As(jobPrefixSelectError(err), &terminal) && !terminal.platform
+	return !errors.As(jobPrefixSelectError(err), &terminal), jobPrefixRetryResult(err, "retrying")
 }
 
 // JobPrefixIssueResultFor writes the credential problem for err, as the

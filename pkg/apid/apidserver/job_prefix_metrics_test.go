@@ -61,21 +61,22 @@ func TestJobPrefixTaskRequestResults(t *testing.T) {
 	}
 }
 
-// A listing that fails because the customer's budget refuses it is the
-// customer's (refused); missing storage behind a ready bucket and provider
-// outages are the platform's.
+// Listing errors a retry may fix are retried with backoff whoever caused
+// them; a reached budget counts as the customer's (refused), missing storage
+// behind a ready bucket and provider outages as the platform's.
 func TestJobPrefixListingErrorsCustomerVsPlatform(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
-		want bool
+		want string
 	}{
-		{fmt.Errorf("list: %w", objectstorage.ErrNotFound), false},
-		{fmt.Errorf("record: %w", state.ErrObjectBudget), true},
-		{fmt.Errorf("list: %w", objectstorage.ErrUnavailable), false},
-		{errors.New("connection reset"), false},
+		{fmt.Errorf("record: %w", state.ErrObjectBudget), "refused"},
+		{fmt.Errorf("list: %w", objectstorage.ErrNotFound), "retrying"},
+		{fmt.Errorf("list: %w", objectstorage.ErrUnavailable), "retrying"},
+		{errors.New("connection reset"), "retrying"},
 	} {
-		if got := apidserver.JobPrefixSelectRefusal(tc.err); got != tc.want {
-			t.Errorf("JobPrefixSelectRefusal(%v) = %v, want %v", tc.err, got, tc.want)
+		retried, got := apidserver.JobPrefixListingRetry(tc.err)
+		if !retried || got != tc.want {
+			t.Errorf("JobPrefixListingRetry(%v) = %v %q, want retried %q", tc.err, retried, got, tc.want)
 		}
 	}
 }

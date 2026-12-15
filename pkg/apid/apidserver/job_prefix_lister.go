@@ -116,7 +116,7 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 		}
 		s.countJobPrefixFailure(s.failJobPrefixListing(ctx, st, l, terminal.code, terminal.detail), result)
 	case l.Attempts >= jobPrefixMaxAttempts:
-		s.countJobPrefixFailure(s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept failing; retry the run"), "failed")
+		s.countJobPrefixFailure(s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept failing; retry the run"), jobPrefixRetryResult(err, "failed"))
 	default:
 		backoff := time.Duration(1<<min(l.Attempts, 6)) * 5 * time.Second
 		rerr := st.RetryJobPrefixListing(ctx, l.RunID, l.LeaseToken, time.Now().Add(backoff), err.Error())
@@ -127,7 +127,7 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 			// the lease is gone: cancelled, or another apid counts it
 			s.jobPrefixMetrics.listing(s.jobPrefixStopResult(ctx, st, l, "lease_lost"), 0)
 		} else {
-			s.jobPrefixMetrics.listing("retrying", 0)
+			s.jobPrefixMetrics.listing(jobPrefixRetryResult(err, "retrying"), 0)
 		}
 	}
 	if err != nil && !errors.Is(err, jobprefix.ErrCancelled) {
@@ -136,19 +136,28 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	return true
 }
 
-// jobPrefixBucketStillReady reports whether the listing's bucket row still
-// says ready; a lookup error answers true, so the failure stays the
-// platform's.
-func (s *server) jobPrefixBucketStillReady(ctx context.Context, l state.JobPrefixListing) bool {
+// jobPrefixBucketGone reports whether the listing's bucket row is gone or
+// no longer ready. A lookup error answers false: the listing is retried.
+func (s *server) jobPrefixBucketGone(ctx context.Context, l state.JobPrefixListing) bool {
 	buckets, ok := s.store.(state.ObjectBucketStore)
 	if !ok {
-		return true
+		return false
 	}
 	b, err := buckets.GetObjectBucket(ctx, l.AccountID, l.Spec.AppID, l.Spec.BucketID)
 	if errors.Is(err, state.ErrNotFound) {
-		return false
+		return true
 	}
-	return err != nil || b.State == "ready"
+	return err == nil && b.State != "ready"
+}
+
+// jobPrefixRetryResult counts a listing attempt that failed in a way a
+// retry may fix: refused when the customer's budget stopped it (it may
+// clear), otherwise result.
+func jobPrefixRetryResult(err error, result string) string {
+	if errors.Is(err, state.ErrObjectBudget) {
+		return "refused"
+	}
+	return result
 }
 
 // jobPrefixStopResult is "cancelled" when the customer cancelled the
@@ -238,8 +247,9 @@ func (s *server) listJobPrefix(ctx context.Context, st state.JobPrefixRunStore, 
 	sel, err := jobprefix.Select(ctx, src, l.Spec, since, jobprefix.Limits{MaxObjects: api.JobPrefixMaxObjectsPerRun[idx],
 		MaxTasks: api.JobMaxTasksPerRun[idx], MaxListed: api.JobPrefixMaxScannedPerRun}, alive)
 	if err != nil {
-		if errors.Is(err, objectstorage.ErrNotFound) && !s.jobPrefixBucketStillReady(ctx, l) {
+		if errors.Is(err, objectstorage.ErrNotFound) && s.jobPrefixBucketGone(ctx, l) {
 			// The customer deleted the bucket while it was being listed.
+			// Missing storage behind a ready bucket is retried instead.
 			return false, jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the bucket is not ready or was deleted")
 		}
 		return false, jobPrefixSelectError(err)
@@ -331,13 +341,6 @@ func jobPrefixSelectError(err error) error {
 		return jobPrefixTerminal(api.CodeJobPrefixTooLarge, err.Error())
 	case errors.Is(err, jobprefix.ErrCancelled), errors.Is(err, context.Canceled):
 		return jobprefix.ErrCancelled
-	case errors.Is(err, objectstorage.ErrNotFound):
-		// The bucket's storage is gone while its row still says ready: the
-		// platform's drift, not the customer's (a deleted bucket's row is
-		// refused before listing).
-		return jobPrefixPlatformFailure(api.CodeJobPrefixListingFailed, "the bucket's storage is missing; contact support")
-	case errors.Is(err, state.ErrObjectBudget):
-		return jobPrefixTerminal(api.CodeJobPrefixListingFailed, "the account's object storage budget is reached")
 	}
 	return fmt.Errorf("list bucket: %w", err)
 }

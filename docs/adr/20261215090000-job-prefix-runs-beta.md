@@ -47,12 +47,14 @@ What is missing for beta:
 3. **Measure first** (this change). apid counts:
    - `apid_job_prefix_listings_total{result}`, one per listing attempt.
      `result` is `listed`, `empty`, `cancelled`, `lease_lost`, `refused`,
-     `retrying` or `failed`. `refused` is a terminal answer the customer's
-     job, bucket or plan caused (the bucket was deleted, the selection is
-     over the plan's caps); `failed` is one the platform caused (object
-     storage unavailable, an unreadable run request) or a listing that kept
-     failing until its attempts ran out; `retrying` is a transient error the
-     lister retries later.
+     `retrying` or `failed`. `refused` is an attempt the customer's job,
+     bucket or plan stopped (the bucket was deleted, the selection is over
+     the plan's caps, the object-storage budget is reached; a reached budget
+     is still retried, since it may clear); `failed` is one the platform
+     caused (object storage unavailable, an unreadable run request) or a
+     listing that kept failing until its attempts ran out; `retrying` is a
+     transient error the lister retries later. Which result an attempt
+     counts as never changes whether it is retried.
    - `apid_job_prefix_listing_duration_seconds`, from claim to a `listed` or
      `empty` result.
    - `apid_job_prefix_task_requests_total{route, result}`, one per runtime

@@ -20,10 +20,11 @@ type jobPrefixMetrics struct {
 }
 
 var (
-	// One listing attempt's result. refused is a terminal answer the
-	// customer's job, bucket or plan caused; failed is one the platform
-	// caused or that kept failing; retrying is a transient error retried
-	// later; lease_lost is an attempt another apid took over.
+	// One listing attempt's result. refused is an attempt the customer's
+	// job, bucket, plan or budget stopped (a budget is still retried);
+	// failed is one the platform caused or that kept failing; retrying is a
+	// transient error retried later; lease_lost is an attempt another apid
+	// took over.
 	jobPrefixListingResults = []string{"listed", "empty", "cancelled", "lease_lost", "refused", "retrying", "failed"}
 	jobPrefixTaskRoutes     = []string{"credentials", "objects"}
 	// One runtime request's result. refused is a task that is not live or
