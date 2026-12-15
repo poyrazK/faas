@@ -8861,6 +8861,36 @@ Show or change per-tag daily cost limits (unchanged limits are kept)
 | `--remove <TAG>` | remove a tag&#39;s limit (repeat) |  |
 | `--clear` | remove every limit before applying --set |  |
 
+### ai customer-limit
+
+get · set
+
+#### ai customer-limit get
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit get [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
+#### ai customer-limit set
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit set [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
 ### ai app-limit
 
 Set or clear one app&#39;s own daily AI token limit
@@ -9146,19 +9176,6 @@ Show one UTC day of usage by customer (platform tenant)
 | `--limit <N>` | customers to show, 1 to 1000 |  |
 
 Customers come from the X-Gregale-AI-Customer header, most expensive first.
-
-### ai customer-limits
-
-Show or change customers&#39; own daily AI limits
-
-`gregale ai customer-limits [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
-| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
-
-A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
 
 ### ai routes
 

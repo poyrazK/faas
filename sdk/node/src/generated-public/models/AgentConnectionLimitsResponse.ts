@@ -5,7 +5,7 @@
 import type { AgentConnectionPauseView } from './AgentConnectionPauseView.js';
 import type { AgentLimitValue } from './AgentLimitValue.js';
 /**
- * An agent connection's runaway guardrails (ADR-20261213183141).
+ * An agent connection's limits: open sandboxes, writes a minute, the failure breaker and any pause.
  */
 export type AgentConnectionLimitsResponse = {
   key_id: string;

@@ -18,7 +18,7 @@ T = TypeVar("T", bound="AgentConnectionLimitsResponse")
 
 @_attrs_define
 class AgentConnectionLimitsResponse:
-    """An agent connection's runaway guardrails (ADR-20261213183141)."""
+    """An agent connection's limits: open sandboxes, writes a minute, the failure breaker and any pause."""
 
     key_id: str
     sandboxes: AgentLimitValue
