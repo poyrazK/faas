@@ -23,7 +23,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
-	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"io"
