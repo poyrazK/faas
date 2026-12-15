@@ -11,7 +11,7 @@
 -- name still find it; re-runnable. The rename makes this a contract
 -- migration: between the drop and the rename the old name is missing, so only
 -- a full release applies it. Plaintext limits do not change.
--- 56 constraints; the two on platform_mail_producer_outbox are in
+-- 61 constraints; the two on platform_mail_producer_outbox are in
 -- 20261215210644200_post_quantum_mail_outbox_limits.sql.
 -- +goose NO TRANSACTION
 
@@ -577,6 +577,56 @@ BEGIN
 END
 $pq56$;
 -- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq57$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'account_subject_keys'::regclass AND conname = 'account_subject_keys_key_sealed_chk_pq') THEN
+    ALTER TABLE account_subject_keys ADD CONSTRAINT account_subject_keys_key_sealed_chk_pq
+      CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 7168))) NOT VALID;
+  END IF;
+END
+$pq57$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq58$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'consumer_credentials'::regclass AND conname = 'consumer_credentials_sealed_chk_pq') THEN
+    ALTER TABLE consumer_credentials ADD CONSTRAINT consumer_credentials_sealed_chk_pq
+      CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 19456))) NOT VALID;
+  END IF;
+END
+$pq58$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq59$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'postgres_database_tasks'::regclass AND conname = 'postgres_database_tasks_login_chk_pq') THEN
+    ALTER TABLE postgres_database_tasks ADD CONSTRAINT postgres_database_tasks_login_chk_pq
+      CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 19456)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))) NOT VALID;
+  END IF;
+END
+$pq59$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq60$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_job_secrets'::regclass AND conname = 'sandbox_job_secrets_ciphertext_check_pq') THEN
+    ALTER TABLE sandbox_job_secrets ADD CONSTRAINT sandbox_job_secrets_ciphertext_check_pq
+      CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 11264))) NOT VALID;
+  END IF;
+END
+$pq60$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+DO $pq61$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'consumer_credentials'::regclass AND conname = 'consumer_credentials_key_id_chk_pq') THEN
+    ALTER TABLE consumer_credentials ADD CONSTRAINT consumer_credentials_key_id_chk_pq
+      CHECK ((char_length(key_id) <= 2048)) NOT VALID;
+  END IF;
+END
+$pq61$;
+-- +goose StatementEnd
 ALTER TABLE agent_execution_workflows VALIDATE CONSTRAINT agent_execution_workflows_payload_kid_check_pq;
 ALTER TABLE application_standard_log_destinations VALIDATE CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq;
 ALTER TABLE crash_captures VALIDATE CONSTRAINT crash_captures_encryption_chk_pq;
@@ -633,6 +683,11 @@ ALTER TABLE secret_group_values VALIDATE CONSTRAINT secret_group_values_kid_shap
 ALTER TABLE snapshots VALIDATE CONSTRAINT snapshots_sealed_key_check_pq;
 ALTER TABLE tool_oauth_authorizations VALIDATE CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_pq;
 ALTER TABLE sandbox_egress_proxies VALIDATE CONSTRAINT sandbox_egress_proxies_sealed_url_check_pq;
+ALTER TABLE account_subject_keys VALIDATE CONSTRAINT account_subject_keys_key_sealed_chk_pq;
+ALTER TABLE consumer_credentials VALIDATE CONSTRAINT consumer_credentials_sealed_chk_pq;
+ALTER TABLE postgres_database_tasks VALIDATE CONSTRAINT postgres_database_tasks_login_chk_pq;
+ALTER TABLE sandbox_job_secrets VALIDATE CONSTRAINT sandbox_job_secrets_ciphertext_check_pq;
+ALTER TABLE consumer_credentials VALIDATE CONSTRAINT consumer_credentials_key_id_chk_pq;
 ALTER TABLE agent_execution_workflows DROP CONSTRAINT IF EXISTS agent_execution_workflows_payload_kid_check;
 ALTER TABLE application_standard_log_destinations DROP CONSTRAINT IF EXISTS application_standard_log_destinations_auth_header_sealed_check;
 ALTER TABLE crash_captures DROP CONSTRAINT IF EXISTS crash_captures_encryption_chk;
@@ -689,6 +744,11 @@ ALTER TABLE secret_group_values DROP CONSTRAINT IF EXISTS secret_group_values_ki
 ALTER TABLE snapshots DROP CONSTRAINT IF EXISTS snapshots_sealed_key_check;
 ALTER TABLE tool_oauth_authorizations DROP CONSTRAINT IF EXISTS tool_oauth_authorizations_flow_ciphertext_check;
 ALTER TABLE sandbox_egress_proxies DROP CONSTRAINT IF EXISTS sandbox_egress_proxies_sealed_url_check;
+ALTER TABLE account_subject_keys DROP CONSTRAINT IF EXISTS account_subject_keys_key_sealed_chk;
+ALTER TABLE consumer_credentials DROP CONSTRAINT IF EXISTS consumer_credentials_sealed_chk;
+ALTER TABLE postgres_database_tasks DROP CONSTRAINT IF EXISTS postgres_database_tasks_login_chk;
+ALTER TABLE sandbox_job_secrets DROP CONSTRAINT IF EXISTS sandbox_job_secrets_ciphertext_check;
+ALTER TABLE consumer_credentials DROP CONSTRAINT IF EXISTS consumer_credentials_key_id_chk;
 ALTER TABLE agent_execution_workflows RENAME CONSTRAINT agent_execution_workflows_payload_kid_check_pq TO agent_execution_workflows_payload_kid_check;
 ALTER TABLE application_standard_log_destinations RENAME CONSTRAINT application_standard_log_destinations_auth_header_sealed_che_pq TO application_standard_log_destinations_auth_header_sealed_check;
 ALTER TABLE crash_captures RENAME CONSTRAINT crash_captures_encryption_chk_pq TO crash_captures_encryption_chk;
@@ -745,6 +805,11 @@ ALTER TABLE secret_group_values RENAME CONSTRAINT secret_group_values_kid_shape_
 ALTER TABLE snapshots RENAME CONSTRAINT snapshots_sealed_key_check_pq TO snapshots_sealed_key_check;
 ALTER TABLE tool_oauth_authorizations RENAME CONSTRAINT tool_oauth_authorizations_flow_ciphertext_check_pq TO tool_oauth_authorizations_flow_ciphertext_check;
 ALTER TABLE sandbox_egress_proxies RENAME CONSTRAINT sandbox_egress_proxies_sealed_url_check_pq TO sandbox_egress_proxies_sealed_url_check;
+ALTER TABLE account_subject_keys RENAME CONSTRAINT account_subject_keys_key_sealed_chk_pq TO account_subject_keys_key_sealed_chk;
+ALTER TABLE consumer_credentials RENAME CONSTRAINT consumer_credentials_sealed_chk_pq TO consumer_credentials_sealed_chk;
+ALTER TABLE postgres_database_tasks RENAME CONSTRAINT postgres_database_tasks_login_chk_pq TO postgres_database_tasks_login_chk;
+ALTER TABLE sandbox_job_secrets RENAME CONSTRAINT sandbox_job_secrets_ciphertext_check_pq TO sandbox_job_secrets_ciphertext_check;
+ALTER TABLE consumer_credentials RENAME CONSTRAINT consumer_credentials_key_id_chk_pq TO consumer_credentials_key_id_chk;
 
 -- +goose Down
 SET lock_timeout = '5s';
@@ -910,6 +975,21 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM sandbox_egress_proxies WHERE NOT (((octet_length(sealed_url) >= 1) AND (octet_length(sealed_url) <= 8192)))) THEN
     blocked := array_append(blocked, 'sandbox_egress_proxies');
+  END IF;
+  IF EXISTS (SELECT 1 FROM account_subject_keys WHERE NOT (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 4096)))) THEN
+    blocked := array_append(blocked, 'account_subject_keys');
+  END IF;
+  IF EXISTS (SELECT 1 FROM consumer_credentials WHERE NOT (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 16384)))) THEN
+    blocked := array_append(blocked, 'consumer_credentials');
+  END IF;
+  IF EXISTS (SELECT 1 FROM postgres_database_tasks WHERE NOT ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 16384)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL))))) THEN
+    blocked := array_append(blocked, 'postgres_database_tasks');
+  END IF;
+  IF EXISTS (SELECT 1 FROM sandbox_job_secrets WHERE NOT (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192)))) THEN
+    blocked := array_append(blocked, 'sandbox_job_secrets');
+  END IF;
+  IF EXISTS (SELECT 1 FROM consumer_credentials WHERE NOT ((char_length(key_id) <= 128))) THEN
+    blocked := array_append(blocked, 'consumer_credentials');
   END IF;
   IF cardinality(blocked) > 0 THEN
     RAISE EXCEPTION 'ADR-20261203090749 rollback: rows in % need the hybrid limits; re-seal them to a classic key first', array_to_string(blocked, ', ');
@@ -1590,3 +1670,63 @@ $restore56$;
 -- +goose StatementEnd
 ALTER TABLE sandbox_egress_proxies DROP CONSTRAINT IF EXISTS sandbox_egress_proxies_sealed_url_check;
 ALTER TABLE sandbox_egress_proxies RENAME CONSTRAINT sandbox_egress_proxies_sealed_url_check_v0 TO sandbox_egress_proxies_sealed_url_check;
+-- +goose StatementBegin
+DO $restore57$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'account_subject_keys'::regclass AND conname = 'account_subject_keys_key_sealed_chk_v0') THEN
+    ALTER TABLE account_subject_keys ADD CONSTRAINT account_subject_keys_key_sealed_chk_v0
+      CHECK (((octet_length(key_sealed) >= 1) AND (octet_length(key_sealed) <= 4096))) NOT VALID;
+  END IF;
+END
+$restore57$;
+-- +goose StatementEnd
+ALTER TABLE account_subject_keys DROP CONSTRAINT IF EXISTS account_subject_keys_key_sealed_chk;
+ALTER TABLE account_subject_keys RENAME CONSTRAINT account_subject_keys_key_sealed_chk_v0 TO account_subject_keys_key_sealed_chk;
+-- +goose StatementBegin
+DO $restore58$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'consumer_credentials'::regclass AND conname = 'consumer_credentials_sealed_chk_v0') THEN
+    ALTER TABLE consumer_credentials ADD CONSTRAINT consumer_credentials_sealed_chk_v0
+      CHECK (((octet_length(sealed_value) >= 1) AND (octet_length(sealed_value) <= 16384))) NOT VALID;
+  END IF;
+END
+$restore58$;
+-- +goose StatementEnd
+ALTER TABLE consumer_credentials DROP CONSTRAINT IF EXISTS consumer_credentials_sealed_chk;
+ALTER TABLE consumer_credentials RENAME CONSTRAINT consumer_credentials_sealed_chk_v0 TO consumer_credentials_sealed_chk;
+-- +goose StatementBegin
+DO $restore59$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'postgres_database_tasks'::regclass AND conname = 'postgres_database_tasks_login_chk_v0') THEN
+    ALTER TABLE postgres_database_tasks ADD CONSTRAINT postgres_database_tasks_login_chk_v0
+      CHECK ((((credential_ciphertext IS NULL) OR ((login_issued_at IS NOT NULL) AND ((octet_length(credential_ciphertext) >= 1) AND (octet_length(credential_ciphertext) <= 16384)))) AND ((login_disabled_at IS NULL) OR (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'timed_out'::text, 'cancelled'::text]))) AND ((login_disabled_at IS NULL) OR (credential_ciphertext IS NULL)))) NOT VALID;
+  END IF;
+END
+$restore59$;
+-- +goose StatementEnd
+ALTER TABLE postgres_database_tasks DROP CONSTRAINT IF EXISTS postgres_database_tasks_login_chk;
+ALTER TABLE postgres_database_tasks RENAME CONSTRAINT postgres_database_tasks_login_chk_v0 TO postgres_database_tasks_login_chk;
+-- +goose StatementBegin
+DO $restore60$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_job_secrets'::regclass AND conname = 'sandbox_job_secrets_ciphertext_check_v0') THEN
+    ALTER TABLE sandbox_job_secrets ADD CONSTRAINT sandbox_job_secrets_ciphertext_check_v0
+      CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192))) NOT VALID;
+  END IF;
+END
+$restore60$;
+-- +goose StatementEnd
+ALTER TABLE sandbox_job_secrets DROP CONSTRAINT IF EXISTS sandbox_job_secrets_ciphertext_check;
+ALTER TABLE sandbox_job_secrets RENAME CONSTRAINT sandbox_job_secrets_ciphertext_check_v0 TO sandbox_job_secrets_ciphertext_check;
+-- +goose StatementBegin
+DO $restore61$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'consumer_credentials'::regclass AND conname = 'consumer_credentials_key_id_chk_v0') THEN
+    ALTER TABLE consumer_credentials ADD CONSTRAINT consumer_credentials_key_id_chk_v0
+      CHECK ((char_length(key_id) <= 128)) NOT VALID;
+  END IF;
+END
+$restore61$;
+-- +goose StatementEnd
+ALTER TABLE consumer_credentials DROP CONSTRAINT IF EXISTS consumer_credentials_key_id_chk;
+ALTER TABLE consumer_credentials RENAME CONSTRAINT consumer_credentials_key_id_chk_v0 TO consumer_credentials_key_id_chk;
