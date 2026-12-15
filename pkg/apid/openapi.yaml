@@ -70777,6 +70777,67 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-tools/inputs:
+    get:
+      tags: [keys]
+      operationId: listAgentInputs
+      summary: List pending hosted agent questions for the signed-in account.
+      description: Requires the agents capability and app access. Use a dashboard session or a non-agent account key with deploy write scope.
+      responses:
+        '200':
+          description: Questions in earliest deadline order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AgentHumanInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/agent-tools/inputs/{id}/answer:
+    post:
+      tags: [keys]
+      operationId: answerAgentInput
+      summary: Answer one open hosted agent question.
+      description: Requires the same account and app access as listing. A reply supplies data only. It never approves an action.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              additionalProperties: false
+              properties:
+                answer: { $ref: '#/components/schemas/AgentHumanAnswer' }
+      responses:
+        '200':
+          description: The answered question.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentHumanInput' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/agent-approvals:
     get:
       tags: [keys]
@@ -153326,6 +153387,50 @@ components:
         run_id: { type: integer, format: int64, description: "The GitHub Actions run ID." }
         run_attempt: { type: integer, format: int64, description: "The run's attempt, from 1." }
         url: { type: string, format: uri, description: "The run attempt on GitHub." }
+    AgentHumanAnswer:
+      description: A nonblank reply, an exact choice, or a map of field names to string answers. Maximum 1120 bytes after RAP escaping. Do not submit secrets.
+      oneOf:
+        - { type: string, minLength: 1 }
+        - type: object
+          minProperties: 1
+          maxProperties: 8
+          additionalProperties: { type: string, minLength: 1 }
+
+    AgentHumanInput:
+      type: object
+      required: [input_id, app, thread_id, state, created_at, expires_at, question, untrusted]
+      properties:
+        input_id: { type: string, format: uuid }
+        app: { type: string }
+        thread_id: { type: string }
+        state: { type: string, enum: [pending, answered, cancelled, expired] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        question: { type: string }
+        untrusted: { type: boolean }
+        answer: { $ref: '#/components/schemas/AgentHumanAnswer' }
+        choices:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items: { type: string }
+        fields:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: object
+            required: [name, label, type]
+            properties:
+              name: { type: string }
+              label: { type: string }
+              type: { type: string, enum: [text, choice] }
+              required: { type: boolean }
+              choices:
+                type: array
+                items: { type: string }
+
     AgentApprovalResponse:
       description: "One request of an agent connection that needed a person's approval."
       type: object
