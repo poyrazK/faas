@@ -336,15 +336,8 @@ func (s *firstGitInterruptedBuildStore) CreateBuildWithIDAndActivity(ctx context
 
 func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	ctx := t.Context()
-	_, _, dir := firstPreviewFixtureArchive(t, false)
-	const config = "work_policies:\n  - name: fixture\n    max_running_per_key: 1\n"
-	if err := os.WriteFile(filepath.Join(dir, "api", "gregale.yaml"), []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	firstPreviewGit(t, dir, "add", ".")
-	firstPreviewGit(t, dir, "commit", "--quiet", "--no-gpg-sign", "-m", "Configure request work policy")
-	head := strings.TrimSpace(string(firstPreviewGit(t, dir, "rev-parse", "HEAD")))
-	g := &firstPreviewGitHubFixture{archive: firstPreviewGit(t, dir, "archive", "--format=tar.gz", "--prefix=fixture/", head)}
+	head, archive, dir := firstPreviewFixtureArchive(t, false)
+	g := &firstPreviewGitHubFixture{archive: archive}
 	g.head.Store(&head)
 	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
 	interrupted := &firstGitInterruptedBuildStore{MemStore: store}
@@ -405,10 +398,6 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		if err != nil || build.DeploymentID != prior.ID || build.Status != state.BuildQueued {
 			t.Fatalf("resume did not queue the accepted deployment: %+v %v", build, err)
 		}
-		policies, err := store.ListAppWorkPolicies(ctx, queued.AppID)
-		if err != nil || len(policies) != 1 || policies[0].Policy.Name != "fixture" {
-			t.Fatalf("resume lost manifest settings after an ambiguous acceptance lookup: %+v %v", policies, err)
-		}
 		replayed := callFirstPreviewTool(t, session, "gregale_continue_first_git_preview", args)
 		if replayed.DeploymentID != prior.ID || accepted(slug, plan.OperationID).BuildID != build.ID {
 			t.Fatal("replay replaced the recovered build")
@@ -430,7 +419,32 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		}
 	}
 	plan := review()
-	t.Run("failed source storage rolls back the manifest", func(t *testing.T) {
+	previewPlan, problem := decodeFirstGitPreview(plan.OperationID, hostHMACKeyBytes(), acct)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	setup := httptest.NewRequestWithContext(middleware.WithPrincipal(ctx, acct, nil, nil), http.MethodPost, "/", nil)
+	if problem := s.prepareFirstGitPreview(setup, acct, previewPlan); problem != nil {
+		t.Fatal(problem)
+	}
+	previewID := previewPlan.previewID().String()
+	previewApp, err := store.AppByID(ctx, previewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reviewed source ignores the incoming manifest. Its access step still
+	// clears an existing declaration, which must roll back before acceptance.
+	if err := s.writeAppAccess(ctx, previewApp, false, api.AppPublicAuthModeOpen, api.ServiceAccessPublic); err != nil {
+		t.Fatal(err)
+	}
+	checkAccess := func(t *testing.T, declared, mode string, requireAuthn bool) {
+		t.Helper()
+		app, err := store.AppByID(t.Context(), previewID)
+		if err != nil || app.Visibility != api.AppVisibilityInternal || app.Manifest.DeclaredAccess != declared || app.PublicAuthMode != mode || app.RequireAuthn != requireAuthn {
+			t.Fatalf("preview access declaration %q, mode %q, require auth %v: %v", app.Manifest.DeclaredAccess, app.PublicAuthMode, app.RequireAuthn, err)
+		}
+	}
+	t.Run("failed source storage rolls back manifest access", func(t *testing.T) {
 		t.Setenv("FAAS_STORAGE_BACKEND", "oci")
 		t.Setenv("FAAS_OCI_REGISTRY", "")
 		interrupted.loseRead.Store(true)
@@ -438,18 +452,11 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		if _, err := client.ApplyFirstGitPreview(t.Context(), plan.OperationID); err == nil {
 			t.Fatal("expected a source storage failure")
 		}
-		app, err := store.AppBySlug(t.Context(), plan.PreviewApp)
-		if err != nil {
-			t.Fatalf("source handoff failed before the preview app was prepared: %v", err)
-		}
-		policies, err := store.ListAppWorkPolicies(t.Context(), app.ID)
-		if err != nil || len(policies) != 0 {
-			t.Fatalf("failed source handoff kept the staged work policy: %+v %v", policies, err)
-		}
+		checkAccess(t, api.ServiceAccessPublic, api.AppPublicAuthModeOpen, false)
 		if !interrupted.loseRead.Load() {
 			t.Fatal("a failure before acceptance must not attempt an acceptance lookup")
 		}
-		if _, err := store.LatestDeployment(t.Context(), app.ID); !errors.Is(err, state.ErrNotFound) {
+		if _, err := store.LatestDeployment(t.Context(), previewID); !errors.Is(err, state.ErrNotFound) {
 			t.Fatalf("source handoff failure created a deployment: %v", err)
 		}
 	})
@@ -458,6 +465,7 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		t.Fatal("the test did not interrupt first preview apply")
 	}
 	preview := accepted(plan.PreviewApp, plan.OperationID)
+	checkAccess(t, "", api.AppPublicAuthModeBearer, true)
 	reopen(plan, false, plan.PreviewApp, preview)
 	verify(plan, preview, false)
 
