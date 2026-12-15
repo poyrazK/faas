@@ -122,6 +122,23 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// like the consumers themselves.
 	"DELETE /v1/apps/{slug}/consumer-identities/{id}": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/consumer-identities":         authz.OrgActionManageAppSecurity,
+	// consumer-credential-fields: the fields a sold MCP server asks each
+	// customer for (ADR-20261206150000); they shape what customers hand over,
+	// so they manage app security like the consumers themselves.
+	"GET /v1/apps/{slug}/consumer-credential-fields":           authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/consumer-credential-fields/{name}":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/consumer-credential-fields/{name}": authz.OrgActionManageAppSecurity,
+	// auth-customers: links an app's auth users to its paying customers
+	// (Customer 360, ADR-20261209093623); customer identity, like
+	// consumer-identities.
+	"GET /v1/apps/{slug}/auth-customers":    authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/auth-customers":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/auth-customers": authz.OrgActionManageAppSecurity,
+	// issues/{issue_id}/customers: the customers an issue affects
+	// (ADR-20261209093623); read like the issue, linked like issue actions.
+	"GET /v1/apps/{slug}/issues/{issue_id}/customers":               authz.OrgActionReadAppLogs,
+	"POST /v1/apps/{slug}/issues/{issue_id}/customers":              authz.OrgActionConfigureApp,
+	"DELETE /v1/apps/{slug}/issues/{issue_id}/customers/{customer}": authz.OrgActionConfigureApp,
 	// consumer-overdue-holds
 	"GET /v1/apps/{slug}/consumer-overdue-holds": authz.OrgActionReadApp,
 	// consumer-plans
