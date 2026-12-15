@@ -20264,6 +20264,7 @@
       "created_at",
       "mode",
       "mount_path",
+      "older_version_accepted_at",
       "pause_version_missing_at",
       "position",
       "session_id",

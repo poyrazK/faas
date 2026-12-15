@@ -36,7 +36,22 @@ const (
 	// CodeSandboxVolumeCopying: the volume's copy of another volume's
 	// version (from_version) is not stored yet; retry shortly.
 	CodeSandboxVolumeCopying = "sandbox_volume_copying"
+	// CodeSandboxVolumeVersionBehind: a paused session writes a named volume
+	// whose newest copy only its pause's node holds, and that node has not
+	// taken the resume back within SandboxPinnedResumeWaitSec. It resumes
+	// only once the owner accepts booting from the newest stored version
+	// (ADR-20261209094558 amendment 1).
+	CodeSandboxVolumeVersionBehind = "sandbox_volume_version_behind"
 )
+
+// ResumeSandboxRequest is POST /v1/sandboxes/{id}/resume's optional body.
+type ResumeSandboxRequest struct {
+	// AcceptOlderVolumeVersions accepts that a session refused with
+	// sandbox_volume_version_behind boots from its written volumes' newest
+	// stored versions, without its memory, losing what it wrote since
+	// them.
+	AcceptOlderVolumeVersions bool `json:"accept_older_volume_versions,omitempty"`
+}
 
 // SandboxVolumeAttach is one named volume a new session attaches.
 type SandboxVolumeAttach struct {
@@ -214,3 +229,17 @@ func ErrSandboxVolumeRWAttached() *Problem {
 	return NewProblem(http.StatusConflict, CodeSandboxVolumeRWAttached, "Sandbox holds named volumes",
 		"a fork or checkpoint carries read-only volume versions only; this session writes a named volume, or reads one that had no version")
 }
+
+// ErrSandboxVolumeVersionBehind is a resume of a session whose written
+// volume's newest copy is on a node that has not taken the resume back.
+func ErrSandboxVolumeVersionBehind() *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeVersionBehind, "Sandbox volume copy unavailable",
+		SandboxVolumeVersionBehindMessage)
+}
+
+// SandboxVolumeVersionBehindMessage says what a session refused with
+// sandbox_volume_version_behind can do.
+const SandboxVolumeVersionBehindMessage = "this session writes a named volume whose newest copy is only on the node it paused on, " +
+	"and that node has not come back. Resume with accept_older_volume_versions (gregale sandbox session resume <id> " +
+	"--accept-older-volume-versions) to boot from the newest stored version without the session's memory, losing what it " +
+	"wrote since that version; or wait for the node, or delete the session"
