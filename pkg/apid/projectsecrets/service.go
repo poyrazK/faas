@@ -1,5 +1,6 @@
 // Package projectsecrets is apid's surface for secrets shared by every
-// service of a project environment (ADR-1139): list, set, rotate and delete.
+// service of a project environment (ADR-1139): list, set, rotate, delete and
+// purge a key's retained earlier values.
 // Values are write-only; responses carry metadata only.
 //
 // adr: 1139
@@ -169,6 +170,37 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	s.audit(r.Context(), "project.secret.deleted", acct, project, environment, map[string]any{"key": key})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// PurgeHistory serves DELETE …/secrets/{key}/versions (ADR-20261128195037,
+// amendment 2026-12-15): it destroys every retained earlier value of a shared
+// key and keeps the current one, so a leaked value goes without unsetting a
+// key the environment's services still read. A key already unset is purged
+// too: its retained values outlive it.
+func (s Service) PurgeHistory(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	key := r.PathValue("key")
+	if problem := api.ValidateSecretKey(key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	_, project, environment, ok := s.load(w, r, acct)
+	if !ok {
+		return
+	}
+	versions, ok := s.Host.Store().(state.ProjectEnvironmentSecretVersionStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrCapacity("secret history is unavailable"))
+		return
+	}
+	purged, err := versions.PurgeProjectEnvironmentSecretVersions(r.Context(), acct.ID, project.ID, environment.Slug, key)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not purge the key's retained versions; retry"))
+		return
+	}
+	s.audit(r.Context(), "project.secret.history_purged", acct, project, environment, map[string]any{"key": key, "versions": purged})
+	httpkit.WriteJSON(w, http.StatusOK, api.SecretHistoryPurgeResponse{
+		Project: project.Slug, Environment: environment.Slug, Key: key, Purged: purged,
+	})
 }
 
 func (s Service) load(w http.ResponseWriter, r *http.Request, acct state.Account) (state.ProjectEnvironmentSecretStore, state.Project, state.ProjectEnvironment, bool) {

@@ -15,12 +15,12 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
 | Short untrusted code (playgrounds, judges, user scripts) | Sandbox sessions, or functions and image runs | Available at launch |
 | Custom templates (`e2b.Dockerfile`, `e2b.toml`) | `gregale sandbox template publish` builds the template; sessions start from it by name, or from your own OCI image (`image` on create) | Available at launch |
-| Open internet egress | The `web` network mode | Not yet: `none` and `registries` (package registries and GitHub over 443) only |
-| Headless browser agents | A browser preset, Pro and up | After the agent egress gateway |
-| Code interpreter: stateful Python cells and charts | A stateful kernel preset | Follow-up; until then, run Python with `commands.run` and files |
+| Open internet egress | The `web` network mode: public hosts over HTTP and HTTPS (TCP 80 and 443), with account and session domain rules | Available |
+| Headless browser agents | `"browser": true` in `web` mode, Hobby and up: CDP, browser actions, live view, profiles and recordings | Available |
+| Code interpreter: stateful Python cells and charts | `Sandbox.create('code-interpreter')`: Jupyter kernels behind `runCode` / `run_code` | Built; off until the operator publishes the code-interpreter image. Until then, run Python with `commands.run` and files |
 | Evals and RL rollouts, hundreds or thousands in parallel | Sessions fanned out from one snapshot | By contract, above the plan's concurrency |
-| Long-lived agents with memory-keeping pause and volumes | Persistent sessions: pause, resume, fork and a `/workspace` volume (ADR-20261122132055) | Built; off until switched on |
-| Docker inside the sandbox | Not designed yet | Later |
+| Long-lived agents with memory-keeping pause and volumes | Persistent sessions: pause, resume, fork and a `/workspace` volume, Hobby and up (ADR-20261122132055) | Available |
+| Docker inside the sandbox | `"docker": true`: Docker Engine with compose and buildx (ADR-20261207161113) | Available |
 | Desktop and computer use (VNC) | Preset `desktop`: Xfce on a virtual screen, `gregale-desktop` actions, a noVNC live view (ADR-20261124075005), Pro and Scale | Built; off until the operator publishes the desktop image |
 | GPU workloads | Out of scope: no GPU passthrough | — |
 | Windows, or custom kernels | Out of scope | — |
@@ -73,7 +73,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 
 **Python client differences:**
 
-- Synchronous only: use `Sandbox`; there is no `AsyncSandbox` yet.
+- `AsyncSandbox` works as in E2B: `await AsyncSandbox.create(...)`, `await sbx.commands.run(...)`, `async with`. Output handlers may be `async def`; they run on your event loop.
 - A background command's `on_stdout` and `on_stderr` run while you `wait()` on the handle or iterate it (`for stdout, stderr, _ in handle`), not on a thread of their own.
 - A terminal from `pty.create(PtySize(rows, cols))` gives its output the same way: as the third item when you iterate the handle, or to `handle.wait(on_pty=...)`.
 - Pass `api_base` instead of `domain`. Unsupported calls raise `UnsupportedException`; a non-zero exit raises `CommandExitException`.
@@ -269,7 +269,7 @@ Create the session with `"docker": true` (CLI `gregale sandbox session create --
 |---|---|
 | `none` | Nothing |
 | `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, the Alpine, Debian and Ubuntu mirrors, and the container registries Docker pulls from, over HTTPS only |
-| `web` | Not available yet |
+| `web` | Public hosts over HTTP and HTTPS (TCP 80 and 443) only. Private, link-local and metadata ranges, mail ports and QUIC stay blocked. An account's domain policy and a session's `allow`/`deny` lists narrow it |
 
 ## React to sandbox events
 

@@ -982,6 +982,10 @@ type Querier interface {
 	// Marks a claimed day done, if the claim is still the caller's and the
 	// account is not waiting for deletion.
 	CompleteAnalyticsArchiveDay(ctx context.Context, db DBTX, arg CompleteAnalyticsArchiveDayParams) (int64, error)
+	// ADR-343. The caller holds the app, transition and running instance locks.
+	// A wake completes even when no webhook matches. Only a new outbox row
+	// needs an immediate relay after commit.
+	CompleteAppWakeAndQueueWebhook(ctx context.Context, db DBTX, arg CompleteAppWakeAndQueueWebhookParams) (CompleteAppWakeAndQueueWebhookRow, error)
 	CompleteAutomaticRouteCheck(ctx context.Context, db DBTX, arg CompleteAutomaticRouteCheckParams) (int64, error)
 	CompleteCloneCheckpointUnusedObjectReservation(ctx context.Context, db DBTX, arg CompleteCloneCheckpointUnusedObjectReservationParams) (int64, error)
 	CompleteCloneTerminalCompensation(ctx context.Context, db DBTX, arg CompleteCloneTerminalCompensationParams) (int64, error)
@@ -1411,6 +1415,9 @@ type Querier interface {
 	// Run after locking the claim: an allowlist writer may have committed while
 	// that lock was being acquired, so this read needs its own fresh snapshot.
 	CustomDomainTLSAdmissionAllowed(ctx context.Context, db DBTX, arg CustomDomainTLSAdmissionAllowedParams) (bool, error)
+	// Every tenant's AI gateway tokens and cost over the window, for the
+	// ranked list.
+	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
 	// How many distinct canonical issues reached each tenant in the window,
 	// and how many of them are still open.
 	Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error)
@@ -1440,6 +1447,9 @@ type Querier interface {
 	// SLO burn alert episodes of the given apps that opened or resolved in a
 	// window, most recent change first (slice 1c).
 	Customer360SLOEpisodes(ctx context.Context, db DBTX, arg Customer360SLOEpisodesParams) ([]Customer360SLOEpisodesRow, error)
+	// The tenant's AI gateway usage per integration and calling app over the
+	// window (ADR-20261212122309); an external caller has no app.
+	Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Customer360TenantAIUsageParams) ([]Customer360TenantAIUsageRow, error)
 	// The tenant's usage per app over the window.
 	Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error)
 	// Each app's distinct users of the tenant over the window, and how many of
@@ -1699,6 +1709,7 @@ type Querier interface {
 	DeleteOperationApprovalForm(ctx context.Context, db DBTX, arg DeleteOperationApprovalFormParams) (int64, error)
 	DeleteOperationConcurrencyPolicy(ctx context.Context, db DBTX, arg DeleteOperationConcurrencyPolicyParams) (int64, error)
 	DeleteOperationWebhookBinding(ctx context.Context, db DBTX, arg DeleteOperationWebhookBindingParams) (int64, error)
+	DeleteOutboundAICustomerLimit(ctx context.Context, db DBTX, arg DeleteOutboundAICustomerLimitParams) (int64, error)
 	DeleteOutboundBindingProbePolicy(ctx context.Context, db DBTX, arg DeleteOutboundBindingProbePolicyParams) (int64, error)
 	DeleteOwnedProject(ctx context.Context, db DBTX, arg DeleteOwnedProjectParams) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
@@ -5245,6 +5256,8 @@ type Querier interface {
 	ListOrgsForAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListOrgsForAccountRow, error)
 	// ADR-421: keyset paging advances even when a candidate cannot fit.
 	ListOrphanedAppsPage(ctx context.Context, db DBTX, arg ListOrphanedAppsPageParams) ([]ListOrphanedAppsPageRow, error)
+	// An integration's per-customer limits by tenant name.
+	ListOutboundAICustomerLimits(ctx context.Context, db DBTX, arg ListOutboundAICustomerLimitsParams) ([]ListOutboundAICustomerLimitsRow, error)
 	ListOutboundBindingProbeSnapshots(ctx context.Context, db DBTX, arg ListOutboundBindingProbeSnapshotsParams) ([]ListOutboundBindingProbeSnapshotsRow, error)
 	// Called with the channel locked, serializing it against new fire claims.
 	ListPagerDutyChannelIncidents(ctx context.Context, db DBTX, arg ListPagerDutyChannelIncidentsParams) ([]ListPagerDutyChannelIncidentsRow, error)
@@ -5958,6 +5971,9 @@ type Querier interface {
 	LockOrgInvitationTarget(ctx context.Context, db DBTX, id pgtype.UUID) (LockOrgInvitationTargetRow, error)
 	// Pin the incoming plan while deciding whether a transfer consumes a Free slot.
 	LockOrgOwnershipTransferTarget(ctx context.Context, db DBTX, id pgtype.UUID) (LockOrgOwnershipTransferTargetRow, error)
+	// Locks a managed AI integration of the account while one customer's
+	// limits change, so the per-integration cap holds.
+	LockOutboundAICustomerLimitIntegration(ctx context.Context, db DBTX, arg LockOutboundAICustomerLimitIntegrationParams) (bool, error)
 	LockOwnedActiveOperationJobTasksForPurge(ctx context.Context, db DBTX, arg LockOwnedActiveOperationJobTasksForPurgeParams) ([]LockOwnedActiveOperationJobTasksForPurgeRow, error)
 	LockOwnedInvoiceSnapshot(ctx context.Context, db DBTX, arg LockOwnedInvoiceSnapshotParams) (LockOwnedInvoiceSnapshotRow, error)
 	// Lifecycle writers take incompatible locks, held until the transfer commits.
@@ -7207,6 +7223,19 @@ type Querier interface {
 	// Archived or claimed days of environments that no longer exist or of
 	// accounts on a plan without a cold tier.
 	OrphanAnalyticsArchiveDays(ctx context.Context, db DBTX, arg OrphanAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
+	// A managed AI integration of the account and its per-customer defaults.
+	OutboundAICustomerLimitDefaults(ctx context.Context, db DBTX, arg OutboundAICustomerLimitDefaultsParams) (OutboundAICustomerLimitDefaultsRow, error)
+	// The account's tenant a customer value names: its UUID or external ref.
+	OutboundAICustomerLimitTenant(ctx context.Context, db DBTX, arg OutboundAICustomerLimitTenantParams) (OutboundAICustomerLimitTenantRow, error)
+	// One UTC day's customers, most expensive first. A non-empty tenant_id or
+	// external_ref reads that customer only; a tenant deleted since has no ref
+	// or name.
+	OutboundAICustomerUsage(ctx context.Context, db DBTX, arg OutboundAICustomerUsageParams) ([]OutboundAICustomerUsageRow, error)
+	// AI spend per customer reads (ADR-20261212122309). outboundd writes the
+	// rollups; apid only reads them, scoped to one account's integration.
+	// Whether the integration is one of the account's managed AI integrations,
+	// and how many customers have usage on the day.
+	OutboundAICustomerUsageTracked(ctx context.Context, db DBTX, arg OutboundAICustomerUsageTrackedParams) (OutboundAICustomerUsageTrackedRow, error)
 	OwnEnvironmentGitOpsField(ctx context.Context, db DBTX, arg OwnEnvironmentGitOpsFieldParams) (int64, error)
 	OwnsPrivateNetworkService(ctx context.Context, db DBTX, arg OwnsPrivateNetworkServiceParams) (bool, error)
 	ParkAPISandboxWebhookPartnerRun(ctx context.Context, db DBTX, arg ParkAPISandboxWebhookPartnerRunParams) (int64, error)
@@ -7678,6 +7707,9 @@ type Querier interface {
 	// An environment's teardown takes its apps' retained sealed values with it
 	// (ADR-20261128195037 §2.5): removal must not keep leaked values.
 	PurgeEnvironmentAppSecretVersions(ctx context.Context, db DBTX, arg PurgeEnvironmentAppSecretVersionsParams) error
+	// One shared key's retained earlier values (ADR-20261128195037 amendment
+	// 2026-12-15); the live value in project_environment_secrets stays.
+	PurgeProjectEnvironmentSecretKeyVersions(ctx context.Context, db DBTX, arg PurgeProjectEnvironmentSecretKeyVersionsParams) (int64, error)
 	PurgeProjectEnvironmentSecretVersions(ctx context.Context, db DBTX, arg PurgeProjectEnvironmentSecretVersionsParams) error
 	PurgeSLOHoursBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	PurgeSecretGroupValueVersions(ctx context.Context, db DBTX, arg PurgeSecretGroupValueVersionsParams) (int64, error)
@@ -10756,6 +10788,9 @@ type Querier interface {
 	// under the rule's name, so purge does not depend on the ID.)
 	UpsertObjectDeriveRule(ctx context.Context, db DBTX, arg UpsertObjectDeriveRuleParams) error
 	UpsertOrgAgentPolicy(ctx context.Context, db DBTX, arg UpsertOrgAgentPolicyParams) (OrgAgentPolicy, error)
+	// Sets one customer's limits while the integration has fewer than the cap,
+	// or the customer already has a row. No row back means the cap is full.
+	UpsertOutboundAICustomerLimit(ctx context.Context, db DBTX, arg UpsertOutboundAICustomerLimitParams) (pgtype.Timestamptz, error)
 	// ADR-20261019120004 amendment 2: the Compose datastore services a project's
 	// last non-atomic deploy declared.
 	UpsertProjectComposeDatastores(ctx context.Context, db DBTX, arg UpsertProjectComposeDatastoresParams) (int64, error)

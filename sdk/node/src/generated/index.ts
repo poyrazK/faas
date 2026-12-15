@@ -2958,6 +2958,10 @@ export type { OutboundAIBudgetAlertList } from './models/OutboundAIBudgetAlertLi
 export type { OutboundAIBudgetThresholdWebhookPayload } from './models/OutboundAIBudgetThresholdWebhookPayload.js';
 export type { OutboundAIContentBody } from './models/OutboundAIContentBody.js';
 export type { OutboundAIContentPolicy } from './models/OutboundAIContentPolicy.js';
+export type { OutboundAICustomerLimit } from './models/OutboundAICustomerLimit.js';
+export type { OutboundAICustomerLimits } from './models/OutboundAICustomerLimits.js';
+export type { OutboundAICustomerUsageItem } from './models/OutboundAICustomerUsageItem.js';
+export type { OutboundAICustomerUsageResponse } from './models/OutboundAICustomerUsageResponse.js';
 export type { OutboundAIEvaluation } from './models/OutboundAIEvaluation.js';
 export type { OutboundAIEvaluationItem } from './models/OutboundAIEvaluationItem.js';
 export type { OutboundAIEvaluationList } from './models/OutboundAIEvaluationList.js';
@@ -3060,6 +3064,7 @@ export type { PlatformTenantActivationSurfaceResponse } from './models/PlatformT
 export type { PlatformTenantActivityFilters } from './models/PlatformTenantActivityFilters.js';
 export type { PlatformTenantActivityItem } from './models/PlatformTenantActivityItem.js';
 export type { PlatformTenantActivityResponse } from './models/PlatformTenantActivityResponse.js';
+export type { PlatformTenantAIUsageResponse } from './models/PlatformTenantAIUsageResponse.js';
 export type { PlatformTenantBillingPolicyResponse } from './models/PlatformTenantBillingPolicyResponse.js';
 export type { PlatformTenantConsumerProvisioningPolicyResponse } from './models/PlatformTenantConsumerProvisioningPolicyResponse.js';
 export type { PlatformTenantCredentialIntent } from './models/PlatformTenantCredentialIntent.js';
@@ -3673,6 +3678,7 @@ export type { PutJobRegistryCredentialRequest } from './models/PutJobRegistryCre
 export type { PutManagedPostgresCustomRoleRequest } from './models/PutManagedPostgresCustomRoleRequest.js';
 export type { PutMCPListingRequest } from './models/PutMCPListingRequest.js';
 export type { PutOperationWebhookBindingRequest } from './models/PutOperationWebhookBindingRequest.js';
+export type { PutOutboundAICustomerLimitRequest } from './models/PutOutboundAICustomerLimitRequest.js';
 export type { PutOutboundAIFeedbackRequest } from './models/PutOutboundAIFeedbackRequest.js';
 export type { PutOutboundAIPolicyRequest } from './models/PutOutboundAIPolicyRequest.js';
 export type { PutOutboundAIPricesRequest } from './models/PutOutboundAIPricesRequest.js';

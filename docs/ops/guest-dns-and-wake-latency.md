@@ -75,3 +75,43 @@ overlap and cannot predict customer latency.
 ```sh
 go test ./pkg/sched -run '^$' -bench '^BenchmarkWakePolicySelection$' -benchmem -benchtime=80x -count=5
 ```
+
+## Startup CPU reservation
+
+For a boosted wake, the scheduler reserves the peak CPU quota before boot.
+The update that marks the instance running also records the shorter deadline
+based on the VM response. If publication rolls back, the provisional deadline
+remains in place until cleanup or retry.
+
+Compare boosted cold boots and restores separately. For each wake, add
+`post_rpc_pre_commit_ms` and `post_rpc_publish_ms` before calculating percentiles.
+Check the full RPC-to-running interval and client first-byte time too. Use wakes
+without a boost as a control. Keep the database location and connection reuse
+constant across builds.
+
+## Restored guest handshake
+
+Match the successful `resume hook timing` record to the restore by instance
+and time. Compare one-attempt handshakes separately from retries. An outer
+transport retry starts a fresh `attempts` count.
+
+| Field | What it measures |
+| --- | --- |
+| `connect_ms` | All dial and CONNECT attempts for this call, including retry waits. |
+| `connect_wait_us` | Time from writing the successful CONNECT to parsing its reply. Already included in `connect_ms`. |
+| `write_ms` | Preparing and sending the resume request. |
+| `ack_ms` | Time from sending the request to reading the guest acknowledgement. |
+| `post_ack_us` | Reading capabilities and optional timings, completing validation and recording any receipt. |
+
+If `ack_ms` dominates and the guest reports timings, compare `guest_total_us`
+with `guest_outside_us` on the same wake. The latter estimates the wait outside
+the guest handler, including transport and scheduling. If the handler dominates,
+check its individual stages, including `guest_userspace_reseed_us`. A missing
+timing frame leaves these values unknown.
+
+This benchmark isolates the two replies on a connected Unix socket. It includes
+the peer writes and decoding. Measure VM resume and client first byte separately.
+
+```sh
+go test ./pkg/fcvm -run '^$' -bench '^BenchmarkResumeReplyReads$' -benchmem -benchtime=3000x -count=5
+```

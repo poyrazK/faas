@@ -29,6 +29,8 @@ const (
 	// timeline; PartSLO: SLO burn episodes (slice 1c).
 	PartActivity = "activity"
 	PartSLO      = "slo"
+	// PartAI: AI gateway spend (ADR-20261212122309).
+	PartAI = "ai"
 	// PartFlagsTruncated: the account has more flag decisions than one
 	// overview reads (api.Customer360MaxFlags).
 	PartFlagsTruncated = "flags_truncated"
@@ -205,6 +207,28 @@ func (g *gather) usage() {
 	if g.in.AppCostMillicents, g.in.CostCurrency, err = g.s.Host.AppCosts(g.ctx, g.acct, g.in.Start, g.in.End); err != nil {
 		g.missing(PartCost, err)
 	}
+}
+
+// ai reads the customer's AI gateway spend. A store without AI reads
+// leaves the part empty, as on a platform without the AI gateway.
+func (g *gather) ai() {
+	store, ok := g.s.Host.Store().(state.Customer360AIStore)
+	if !ok {
+		return
+	}
+	usage, err := store.Customer360TenantAIUsage(g.ctx, g.acct.ID, g.in.Tenant.ID, g.in.Start, g.in.End)
+	if err != nil {
+		g.missing(PartAI, err)
+		return
+	}
+	g.in.AI = usage
+	apps := make([]string, 0, len(usage))
+	for _, u := range usage {
+		if u.AppID != "" {
+			apps = append(apps, u.AppID)
+		}
+	}
+	g.names(apps)
 }
 
 // users counts each app's end users and reads the selected user, if any.

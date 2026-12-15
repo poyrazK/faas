@@ -224,6 +224,7 @@ export {
   currentGregaleRelease,
   currentGregaleAsyncHop,
   currentGregaleRequestDeadline,
+  currentGregaleCustomer,
   gregaleReleaseMetaTag,
   gregaleRequestTimeRemainingMs,
   withGregaleReleaseContext,
@@ -277,6 +278,7 @@ export {
 
 // AI gateway helpers for apps: relay URLs, end-user and session headers (ADR-995).
 export {
+  AI_CUSTOMER_HEADER,
   AI_SESSION_HEADER,
   AI_USER_HEADER,
   AI_TAGS_HEADER,
@@ -291,6 +293,7 @@ export {
   type AIPromptRunOptions,
   aiGatewayHeaders,
   aiGatewayURL,
+  isValidAICustomer,
   isValidAIUserId,
   opaqueAIUserId,
   withAIGatewayHeaders,

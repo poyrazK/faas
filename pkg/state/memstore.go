@@ -622,6 +622,8 @@ type MemStore struct {
 	outboundAIPromptVersions      map[string][]OutboundAIPromptVersion
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
 	outboundAIUserUsage           map[string][]OutboundAIUserUsageItem
+	outboundAICustomerUsage       map[string][]OutboundAICustomerUsageItem
+	outboundAICustomerLimits      map[string]map[string]api.OutboundAICustomerLimit
 	outboundAITagUsage            map[string][]OutboundAITagUsageItem
 	outboundAITagLimits           map[string][]api.OutboundAITagLimit
 	outboundAITraces              map[string][]OutboundAITrace
@@ -1422,6 +1424,9 @@ type MemStore struct {
 	// routePriorities holds ADR-978 saved route priorities keyed by app ID.
 	routePriorities     map[string]memRoutePriorities
 	platformTenantUsage map[string]APIConsumerUsageBucket
+	// platformTenantAIUsage stands in for outboundd's tenant AI rollup
+	// (ADR-20261212122309); tests seed it with SeedPlatformTenantAIUsage.
+	platformTenantAIUsage []memPlatformTenantAIUsage
 	// platformTenantSourceRouteUsage counts surface and JWT-rule requests per
 	// route (ADR-1310).
 	platformTenantSourceRouteUsage map[string]PlatformTenantSourceRouteUsageBucket
