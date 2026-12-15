@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -46,6 +47,10 @@ func TestDesktopActionCommands(t *testing.T) {
 			Double: true, Triple: true, SettleMs: 500}), []string{"click", "3", "4", "--button", "left", "--triple"}},
 		{"drag", desktopAction("desktop_drag", "", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true, ToX: 30, ToY: 40, SettleMs: 500}),
 			[]string{"drag", "1", "2", "30", "40"}},
+		{"mouse down", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"down", "--button", "left"}},
+		{"mouse up at", desktopAction("desktop_mouse_up", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, Button: "right", SettleMs: 500}),
+			[]string{"up", "--button", "right"}},
 		{"scroll at", desktopAction("desktop_scroll", "", "down", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true, SettleMs: 500}),
 			[]string{"scroll", "down", "3", "--at", "5", "6"}},
 		{"type a flag", desktopAction("desktop_type", "--help; rm -rf /", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
@@ -56,6 +61,12 @@ func TestDesktopActionCommands(t *testing.T) {
 			SettleMs: 500}), []string{"launch", "firefox", "--", "-new-tab", "https://e.com"}},
 		{"open", desktopAction("desktop_open", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "/workspace/a.pdf", SettleMs: 500}),
 			[]string{"open", "/workspace/a.pdf"}},
+		{"choose file", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "-a b.pdf", SettleMs: 500}),
+			[]string{"choose-file", "--", "-a b.pdf"}},
+		{"request help", desktopAction("desktop_request_help", "sign_in", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"request-help"}},
+		{"type secret", desktopAction("desktop_type_secret", "acme-2fa", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"type-secret", "--name", "acme-2fa"}},
 		{"windows", desktopAction("desktop_windows", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}), []string{"windows"}},
 		{"tree", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
 			[]string{"tree", "--scope", "window"}},
@@ -65,6 +76,14 @@ func TestDesktopActionCommands(t *testing.T) {
 			SettleMs: 500}), []string{"element", "12", "expand or contract"}},
 		{"element set_text", desktopAction("desktop_element", "--help; rm -rf /", "", &vmmdpb.RunSandboxDesktopAction{Ref: 3,
 			ElementAction: "set_text", SettleMs: 500}), []string{"element", "3", "set_text", "--", "--help; rm -rf /"}},
+		{"find text", desktopAction("desktop_find_text", "--help Save", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"find-text", "--", "--help Save"}},
+		{"click text", desktopAction("desktop_click", "Save", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"click-text", "--button", "left", "--", "Save"}},
+		{"double right click text", desktopAction("desktop_click", "OK", "", &vmmdpb.RunSandboxDesktopAction{Button: "right", Double: true, SettleMs: 500}),
+			[]string{"click-text", "--button", "right", "--double", "--", "OK"}},
+		{"click a point, not text", desktopAction("desktop_click", "OK", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true, SettleMs: 500}),
+			[]string{"click", "1", "2", "--button", "left"}},
 	} {
 		argv, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake())
 		want := slices.Clone(head)
@@ -74,6 +93,64 @@ func TestDesktopActionCommands(t *testing.T) {
 		if problem != "" || !slices.Equal(argv, want) {
 			t.Errorf("%s: argv %q, problem %q; want %q", tc.name, argv, problem, want)
 		}
+	}
+}
+
+// A mouse_down or mouse_up at a point moves there in a command of its own
+// first, which a desktop on any image takes; down|up --at is newer
+// (ADR-20261124075005 amendment 22).
+func TestDesktopPointerMoveBeforeAPress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    *vmmdpb.RunSandboxAction
+		want []string
+	}{
+		{"down at", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true}),
+			[]string{"gregale-desktop", "move", "5", "6"}},
+		{"up at", desktopAction("desktop_mouse_up", "", "", &vmmdpb.RunSandboxDesktopAction{X: 0, Y: 799, HasPoint: true}),
+			[]string{"gregale-desktop", "move", "0", "799"}},
+		{"down where the pointer is", desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{}), nil},
+		{"click", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true}), nil},
+	} {
+		if got := vmmdgrpc.DesktopPointerMove(tc.a); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if _, problem := vmmdgrpc.SessionActionCommand(desktopAction("desktop_mouse_up", "", "",
+		&vmmdpb.RunSandboxDesktopAction{X: 1920, Y: 1, HasPoint: true}), desktopWake()); !strings.Contains(problem, "on the screen") {
+		t.Errorf("an off-screen release: problem %q", problem)
+	}
+}
+
+// The move and the press share the action's timeout: the press gets what
+// the move left, and a move that fails or uses it all ends the action.
+func TestDesktopPointerMoveSharesTheTimeout(t *testing.T) {
+	down := desktopAction("desktop_mouse_down", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true})
+	var ran [][]string
+	left, done := vmmdgrpc.RunDesktopPointerMove(t.Context(), func(argv []string, _ time.Duration) (fcvm.SandboxTaskResult, error) {
+		ran = append(ran, argv)
+		time.Sleep(20 * time.Millisecond)
+		return fcvm.SandboxTaskResult{}, nil
+	}, down, time.Second)
+	if done != nil || left > time.Second-20*time.Millisecond || left <= 0 || len(ran) != 1 || ran[0][1] != "move" {
+		t.Fatalf("left %s, done %+v, ran %q", left, done, ran)
+	}
+	_, done = vmmdgrpc.RunDesktopPointerMove(t.Context(), func([]string, time.Duration) (fcvm.SandboxTaskResult, error) {
+		return fcvm.SandboxTaskResult{ExitCode: 1, Output: []byte("no display")}, nil
+	}, down, time.Second)
+	if got := done.GetActionDone(); got.GetExitCode() != 1 || string(got.GetOutput()) != "no display" {
+		t.Fatalf("failed move = %+v", done)
+	}
+	_, done = vmmdgrpc.RunDesktopPointerMove(t.Context(), func([]string, time.Duration) (fcvm.SandboxTaskResult, error) {
+		time.Sleep(15 * time.Millisecond)
+		return fcvm.SandboxTaskResult{}, nil
+	}, down, 10*time.Millisecond)
+	if !done.GetActionDone().GetTimedOut() {
+		t.Fatalf("a move that used the whole timeout = %+v", done)
+	}
+	click := desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 5, Y: 6, HasPoint: true})
+	if left, done := vmmdgrpc.RunDesktopPointerMove(t.Context(), nil, click, time.Second); left != time.Second || done != nil {
+		t.Fatalf("a click: left %s, done %+v", left, done)
 	}
 }
 
@@ -107,10 +184,45 @@ func TestDesktopActionRefusals(t *testing.T) {
 			desktopWake(), "element_action"},
 		{"text for click", desktopAction("desktop_element", "x", "", &vmmdpb.RunSandboxDesktopAction{Ref: 1, ElementAction: "click"}),
 			desktopWake(), "only set_text"},
+		{"find no text", desktopAction("desktop_find_text", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"find two lines", desktopAction("desktop_find_text", "a\nb", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"find long text", desktopAction("desktop_find_text", strings.Repeat("a", api.SandboxDesktopFindTextMaxChars+1), "",
+			&vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"click two lines", desktopAction("desktop_click", "a\nb", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
+		{"choose no file", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "target"},
+		{"choose two lines", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "a\nb"}), desktopWake(), "target"},
+		{"help in free text", desktopAction("desktop_request_help", "please email me at x@y", "", &vmmdpb.RunSandboxDesktopAction{}),
+			desktopWake(), "reason must be one of"},
+		{"secret by flag", desktopAction("desktop_type_secret", "--site", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "typed credential"},
 		{"unknown", desktopAction("desktop_exec", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "no browser actions"},
 	} {
 		if argv, problem := vmmdgrpc.SessionActionCommand(tc.a, tc.wake); !strings.Contains(problem, tc.want) {
 			t.Errorf("%s: argv %q, problem %q; want %q", tc.name, argv, problem, tc.want)
+		}
+	}
+}
+
+// Reading the screen's text (amendment 25) runs within
+// SandboxDesktopTextTimeoutSec; a click at a point keeps the plan's time.
+func TestDesktopTextActionTimeout(t *testing.T) {
+	long := int64(api.SandboxDesktopTextTimeoutSec) * 1000
+	for _, tc := range []struct {
+		name string
+		a    *vmmdpb.RunSandboxAction
+		ok   bool
+	}{
+		{"find text", desktopAction("desktop_find_text", "Save", "", &vmmdpb.RunSandboxDesktopAction{}), true},
+		{"click text", desktopAction("desktop_click", "Save", "", &vmmdpb.RunSandboxDesktopAction{}), true},
+		{"click a point", desktopAction("desktop_click", "", "", &vmmdpb.RunSandboxDesktopAction{X: 1, Y: 2, HasPoint: true}), false},
+	} {
+		tc.a.TimeoutMs = long
+		_, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake())
+		if tc.ok != (problem == "") {
+			t.Errorf("%s with %d ms: problem %q", tc.name, long, problem)
+		}
+		tc.a.TimeoutMs = long + 1
+		if _, problem := vmmdgrpc.SessionActionCommand(tc.a, desktopWake()); !strings.Contains(problem, "timeout_ms") {
+			t.Errorf("%s past the text time: problem %q", tc.name, problem)
 		}
 	}
 }

@@ -36,7 +36,10 @@ func From(ctx context.Context) (Grant, bool) { g, ok := ctx.Value(grantKey{}).(G
 
 func Wrap(store Store, audit authz.AuditEmitter, service func() *managedpostgres.Service, next authmw.AccountHandler) authmw.AccountHandler {
 	return func(w http.ResponseWriter, r *http.Request, actor state.Account) {
-		if !strings.HasPrefix(r.URL.Path, "/v1/postgres/") && (r.PathValue("organization") == "" || !strings.Contains(r.URL.Path, "/postgres/")) && r.URL.Path != "/v1/account/managed-postgres-usage" {
+		if r.Pattern != OrganizationDashboardPattern &&
+			!strings.HasPrefix(r.URL.Path, "/v1/postgres/") &&
+			(r.PathValue("organization") == "" || !strings.Contains(r.URL.Path, "/postgres/")) &&
+			r.URL.Path != "/v1/account/managed-postgres-usage" {
 			next(w, r, actor)
 			return
 		}

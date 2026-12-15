@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 62rem; margin: auto; padding: 0 1.5rem 2rem; }
+    nav { display: flex; gap: 1rem; padding: 1rem 0; border-bottom: 1px solid #8886; }
+    .observations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); gap: 1.25rem; }
+    section { border: 1px solid #8886; padding: 1rem; border-radius: .5rem; }
+    section h2 { margin-top: 0; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .65rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+{{with .Data}}
+<nav aria-label="Breadcrumb">
+  <a href="/dashboard/">Gregale</a>
+  <a href="/dashboard/apps/{{.Before.App}}">{{.Before.App}}</a>
+</nav>
+<main>
+  <h1>Preview request comparison</h1>
+  <p>{{if .Recovered}}The same GET returned a successful response.{{else}}The same GET still returned an unsuccessful response.{{end}} Workload <strong>{{.Before.WorkloadApp}}</strong>.</p>
+  <div class="observations">
+    <section>
+      <h2>Original failure</h2>
+      {{template "preview_route_observation" .Before}}
+    </section>
+    <section>
+      <h2>Selected release</h2>
+      {{template "preview_route_observation" .After}}
+    </section>
+  </div>
+  {{if or .PublicationLabel (and .Publish .CSRF)}}
+  <h2>GitHub publication</h2>
+  {{if .PublicationLabel}}<p role="status">{{.PublicationLabel}}{{with .Publication}}{{if .GitHubCheckURL}} · <a href="{{.GitHubCheckURL}}" rel="noreferrer">Open GitHub check</a>{{end}}{{end}}</p>{{end}}
+  {{if and .Publish .CSRF}}
+  <form method="post" action="{{.Action}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <p>Share the HTTP status summary and signed-in comparison link on this release’s preview check.</p>
+    <button type="submit">{{if .Retry}}Retry publication{{else}}Publish comparison to PR{{end}}</button>
+  </form>
+  {{end}}
+  {{end}}
+  {{if .Production}}
+  <section>
+    <h2>Staged production release</h2>
+    <dl>
+      <dt>GitHub merge commit</dt><dd><code>{{.Production.MergeCommitSHA}}</code></dd>
+      {{if .Production.DeploymentID}}<dt>Deployment</dt><dd><code>{{.Production.DeploymentID}}</code></dd>{{end}}
+    </dl>
+    {{if not .Production.DeploymentID}}<p>Waiting for the original staged production release.</p>{{end}}
+    {{with .Production.Check}}
+    <p role="status">{{if eq .Status "pending"}}Route check pending.{{else if eq .Status "passed"}}Route passed with HTTP {{.HTTPStatus}}.{{else if eq .Status "failed"}}Route returned HTTP {{.HTTPStatus}}. Promotion is held.{{else}}Route check unavailable. Promotion is held.{{end}}</p>
+    {{end}}
+    {{if .Production.PromotionReviewURL}}<p><a href="{{.Production.PromotionReviewURL}}">Review promotion</a></p>{{end}}
+    {{if and .PromotionReview .ProductionAttempt .CSRF}}
+    <form method="post" action="{{.Action}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <input type="hidden" name="intent" value="promote-staged-route">
+      <input type="hidden" name="attempt_id" value="{{.ProductionAttempt}}">
+      <input type="hidden" name="deployment_id" value="{{.Production.DeploymentID}}">
+      <input type="hidden" name="check_id" value="{{.Production.CheckID}}">
+      <input type="hidden" name="configuration_hash" value="{{.PromotionReview.ConfigurationHash}}">
+      <input type="hidden" name="predecessor_id" value="{{index .PromotionReview.ServingDeploymentIDs 0}}">
+      <p>Send 100% of production traffic to this deployment, replacing <code>{{index .PromotionReview.ServingDeploymentIDs 0}}</code>. Gregale will check the confirmed GET on the production URL.</p>
+      <label for="promotion-route-path">Original GET path</label>
+      <input id="promotion-route-path" name="path" type="text" required maxlength="2048" autocomplete="off">
+      <button type="submit" name="rollout" value="balanced">Start balanced rollout at 1%</button>
+      <button type="submit">Promote and verify route</button>
+    </form>
+    {{end}}
+    {{with .Production.Promotion}}
+    <h3>Production verification</h3>
+    <p>Promotion attempt <code>{{.AttemptID}}</code></p>
+    {{with .ServingVerification.Production}}
+    <p role="status">{{.Status}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}{{if .ObservedDeploymentID}} · deployment <code>{{.ObservedDeploymentID}}</code>{{end}}</p>
+    {{end}}
+    <p><a href="/dashboard/releases/{{.DeploymentID}}">View production release</a></p>
+    {{end}}
+    {{with .Production.SavedRollout}}
+    <h3>Balanced rollout</h3>
+    <p role="status">{{.Rollout.Status}} · {{.Rollout.TrafficPercent}}% traffic · GET <code>{{.Path}}</code></p>
+    {{with .Rollout.Check}}
+    {{if eq .Status "pending"}}<p>Waiting for the original GET from the candidate and predecessor.</p>{{end}}
+    {{with .Candidate}}<p>Candidate · HTTP {{.HTTPStatus}} · <code>{{.ObservedDeploymentID}}</code></p>{{end}}
+    {{with .Predecessor}}<p>Predecessor · HTTP {{.HTTPStatus}} · <code>{{.ObservedDeploymentID}}</code></p>{{end}}
+    {{with .Restoration}}<p>Restoration {{.Status}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}} · <code>{{.ExpectedDeploymentID}}</code></p>{{end}}
+    {{end}}
+    {{end}}
+    {{if and .CSRF (or .RolloutAdvance .RolloutAbort)}}
+    <form method="post" action="{{.Action}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <input type="hidden" name="attempt_id" value="{{.Production.Promotion.AttemptID}}">
+      <input type="hidden" name="check_id" value="{{.Production.CheckID}}">
+      <input type="hidden" name="step" value="{{.Production.SavedRollout.Rollout.Step}}">
+      {{with .RolloutAdvance}}<button type="submit" name="intent" value="advance-saved-rollout">Approve next stage at {{.Guard.NextTrafficPercent}}%</button>{{end}}
+      {{with .RolloutAbort}}<button type="submit" name="intent" value="abort-saved-rollout">Abort and restore predecessor</button>{{end}}
+    </form>
+    {{end}}
+    {{with .Production.Rollback}}
+    <h3>Rollback</h3>
+    <p role="status">{{.Status}}{{with .ServingVerification}} · route {{.Status}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}{{if .ObservedDeploymentID}} · deployment <code>{{.ObservedDeploymentID}}</code>{{end}}{{end}}</p>
+    {{end}}
+    {{if and .RollbackReady .ProductionAttempt .CSRF}}
+    <form method="post" action="{{.Action}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <input type="hidden" name="intent" value="rollback-staged-route">
+      <input type="hidden" name="attempt_id" value="{{.ProductionAttempt}}">
+      <input type="hidden" name="promotion_attempt_id" value="{{.Production.Promotion.AttemptID}}">
+      <input type="hidden" name="predecessor_id" value="{{.Production.Promotion.ExpectedServingDeploymentID}}">
+      <p>Restore <code>{{.Production.Promotion.ExpectedServingDeploymentID}}</code> and verify the same GET on the production URL.</p>
+      <button type="submit">Roll back and verify route</button>
+    </form>
+    {{end}}
+    {{if and .CheckStaged .CSRF}}
+    <form method="post" action="{{.Action}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <input type="hidden" name="intent" value="check-staged-route">
+      <input type="hidden" name="deployment_id" value="{{.Production.DeploymentID}}">
+      <p>Confirm the original GET path to run it on this release at 0% production traffic.</p>
+      <label for="staged-route-path">Original GET path</label>
+      <input id="staged-route-path" name="path" type="text" required maxlength="2048" autocomplete="off">
+      <button type="submit">Check route on staged release</button>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+</main>
+{{end}}
+</body>
+</html>
+{{define "preview_route_observation"}}
+<p><strong>HTTP {{.HTTPStatus}}</strong> · <time datetime="{{.ObservedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.ObservedAt.Format "2006-01-02 15:04:05 MST"}}</time></p>
+<dl>
+  <dt>Deployment</dt><dd><a href="/dashboard/releases/{{.DeploymentID}}"><code>{{.DeploymentID}}</code></a></dd>
+  <dt>Commit</dt><dd><code>{{.CommitSHA}}</code></dd>
+</dl>
+<a href="{{.EvidenceURL}}" rel="noreferrer">View request evidence</a>
+{{end}}

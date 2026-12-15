@@ -399,6 +399,7 @@ export class OrgsService {
     id,
     before,
     limit,
+    run,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -416,6 +417,10 @@ export class OrgsService {
      * Activity rows per page, 1 to 200. Default 50.
      */
     limit?: number,
+    /**
+     * Only the requests of this keyless CI run: its GitHub Actions run ID, every attempt included.
+     */
+    run?: number,
   }): CancelablePromise<AgentActivityResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -427,6 +432,7 @@ export class OrgsService {
       query: {
         'before': before,
         'limit': limit,
+        'run': run,
       },
       errors: {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,

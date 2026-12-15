@@ -26,6 +26,7 @@ import (
 var issueEnvironmentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 func (s *server) registerIssueRoutes(mux *http.ServeMux) {
+	s.registerIssueCustomerRoutes(mux)
 	mux.HandleFunc("GET /v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/native-linear-status", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getNativeLinearIssueTrackerStatus)))
 	mux.HandleFunc("POST /v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/native-linear-status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateNativeLinearIssueTrackerStatus))))
 	mux.HandleFunc("POST /v1/apps/{slug}/issues/{issue_id}/native-linear-tickets", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createNativeLinearIssueTicket))))
@@ -252,7 +253,7 @@ func (s *server) authenticateIssueIngest(w http.ResponseWriter, r *http.Request,
 }
 
 // authenticateIssueWorkload accepts a gregale:issues workload-identity token
-// from a live instance of the app (ADR-20261206120000). The deployment is the
+// from a live instance of the app (ADR-20261206183000). The deployment is the
 // one the instance runs, so a report can never be filed under a stale or
 // rolled-back release, and there is no stored credential to rotate or expire.
 func (s *server) authenticateIssueWorkload(w http.ResponseWriter, r *http.Request, fail func() (state.IssueCredential, state.Account, bool)) (state.IssueCredential, state.Account, bool) {

@@ -1,0 +1,16 @@
+# imaged_agent_base_ref (ADR-20261027090010 §2): the digest-pinned
+# linux/amd64 agent-base image (images/agent-base.Dockerfile) every compute
+# node's imaged stages when it starts, with the platform agent and sandbox
+# layers. node_join.yml renders it into imaged's zz-faas-agent-base.conf.
+#
+# Apps and sandbox sessions share compute nodes (ADR-20261205174347
+# amendment 2), so every node stages it. Without it a node's first session
+# waits for vmmd to fetch and unpack the 3.75 GB base on demand: about
+# 207 s on bhs-2 on 2026-12-09, against 3 s with a warm cache.
+#
+# This is the digest production has run since 2026-12-04 (bhs-3's hand
+# drop-in imaged 60-agents.conf). A release manifest that carries
+# release.agent_base_digest pins the image that release was built with, and
+# compute join renders that one instead (faas_join_agent_base_ref); this pin
+# is the fallback for releases that carry none. Empty stages nothing.
+imaged_agent_base_ref: "ghcr.io/poyrazk/agent-base@sha256:dedc4f2fd5781ad3591bce3943af806fe75902d48b498c3b6a1c98317ef52229"

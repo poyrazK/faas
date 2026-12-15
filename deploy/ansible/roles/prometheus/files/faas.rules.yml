@@ -1152,16 +1152,20 @@ groups:
   - name: postgres_capacity
     interval: 30s
     rules:
+      # postgres_capacity sizes the ordinary-client ceiling at 4/3 of the
+      # fleet's steady pool budget, so a fleet whose pools are all full sits
+      # at 75% by design. The warning starts above that, at 85%, where
+      # sessions have outgrown the plan rather than filled it.
       - alert: FaasPostgresConnectionsHigh
-        expr: max(faas_postgres_client_connections) / clamp_min(max(faas_postgres_ordinary_connection_capacity), 1) > 0.75
+        expr: max(faas_postgres_client_connections) / clamp_min(max(faas_postgres_ordinary_connection_capacity), 1) > 0.85
         for: 10m
         labels:
           severity: warn
           component: postgres
           family: database_capacity
         annotations:
-          summary: "PostgreSQL ordinary connection use is above 75%"
-          description: "Daemon sessions have consumed more than 75% of PostgreSQL's ordinary-client capacity for 10m. Identify oversized pools by application_name and recover headroom before rollouts or bursts exhaust the remaining slots."
+          summary: "PostgreSQL ordinary connection use is above 85%"
+          description: "Daemon sessions have consumed more than 85% of PostgreSQL's ordinary-client capacity for 10m. Identify oversized pools by application_name and recover headroom before rollouts or bursts exhaust the remaining slots."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasPostgresConnectionsHigh.md"
 
       - alert: FaasPostgresConnectionsCritical
@@ -1535,6 +1539,39 @@ groups:
   # Production validation artifacts are bounded to 5 GiB per host. The
   # node-exporter textfile collector provides one series per host, so the
   # instance label identifies the cleanup owner without adding path cardinality.
+  # The unit-release build runner on the control plane (roles/
+  # github_actions_runner, faas-build-runner-reap.timer). Its unit is capped at
+  # MemoryHigh; held there, every job's worker is throttled until it loses
+  # contact with GitHub and no unit release builds (2026-12-08..10).
+  - name: faas_build_runner
+    interval: 60s
+    rules:
+      - alert: FaasBuildRunnerMemoryPinned
+        expr: faas_build_runner_memory_anon_bytes >= 0.9 * faas_build_runner_memory_high_bytes
+        for: 30m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The unit-release build runner on {{ $labels.instance }} has sat at its memory limit for 30 minutes"
+          description: "faas-build-runner holds anonymous memory at 90% of its MemoryHigh, which no healthy build keeps for 30 minutes and page cache does not count toward. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
+      - alert: FaasBuildRunnerReaperStale
+        expr: time() - faas_build_runner_reap_last_run_timestamp_seconds > 1800
+        for: 15m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The build runner reaper on {{ $labels.instance }} has not swept for 30 minutes"
+          description: "faas-build-runner-reap.timer runs every 5 minutes. Without it nothing clears Go processes a dead build job left, and the build runner can be held at its memory limit again."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
   - name: faas_canary_artifacts
     interval: 30s
     rules:
@@ -3750,6 +3787,35 @@ groups:
           summary: "schedd on {{ $labels.instance }} has failed to start ready job tasks for 15m"
           description: "Ready job tasks kept failing to start for 15m because of node capacity, an unavailable compute authority or a wake error. Customer concurrency caps, spend caps, budgets and capability flags are not counted."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasJobsQueueBacklog.md"
+
+      # ADR-20261215090000 (jobs over a prefix, beta gate): a listing that
+      # keeps failing or retrying stops prefix runs from starting; a task
+      # that cannot get its run-scoped credential or object list fails.
+      # Customer refusals (refused, not_enabled, bucket_unavailable, limit),
+      # cancellations and lost leases are in neither side of either ratio.
+      - alert: FaasJobPrefixRunsFailing
+        expr: |
+          (
+            sum(rate(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_listings_total{result=~"listed|empty|failed|retrying"}[10m])), 1e-9) > 0.05
+            and sum(increase(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m])) >= 2
+          )
+          or
+          (
+            sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_task_requests_total{result=~"served|unavailable"}[10m])), 1e-9) > 0.05
+            and sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m])) > 0.01
+          )
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: job_dispatch
+          public_status: internal
+        annotations:
+          summary: "Prefix-run listings or task credentials are failing"
+          description: "More than 5% of prefix-run listings failed or retried, or more than 5% of task credential and object-list requests apid should have served failed, over 10m. Prefix runs start late or their tasks fail without reaching the bucket."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasWorkflowsAndJobs.md"
 
       - alert: FaasWorkflowDispatchSaturated
         expr: min_over_time(workflow_dispatch_slots_busy[5m]) >= workflow_dispatch_slots
@@ -8969,6 +9035,28 @@ groups:
 
   - name: faas_object_storage
     rules:
+      # ADR-20261210085843 (amendment 1): keyless bindings and uses: grants
+      # need apid to issue workload credentials; an app that cannot get one
+      # loses its bucket within 30 minutes. Only "unavailable" (apid or its
+      # store failed) counts. Customer refusals (not_granted, bucket_required,
+      # bucket_not_found, limit, caller_refused) and abandoned requests
+      # (canceled) are in neither side of the ratio: a refused guest retries
+      # every 30 s while a served one asks every ~25 min, so one misconfigured
+      # app would otherwise outweigh every healthy one.
+      - alert: FaasWorkloadObjectCredentialsFailing
+        expr: |
+          sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m]))
+            / clamp_min(sum(rate(apid_workload_object_credentials_total{result=~"issued|unavailable"}[10m])), 1e-9) > 0.05
+          and sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "apid is failing to issue workload object-storage credentials"
+          description: "More than 5% of workload credential requests apid should have served failed over 10m. Apps on keyless bindings or uses: grants keep their current credential for up to 30 minutes, then lose bucket access."
       # ADR-20261023223000: a bucket whose inventory keeps failing becomes
       # stale and refuses its own transfers; other buckets keep working.
       - alert: FaasObjectStorageInventoryFailing
@@ -9073,6 +9161,83 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "Bucket creates and deletes keep failing"
           description: "apid retried bucket creates or deletes over the last 2h and none succeeded. Customers see buckets stuck in provisioning or deleting. apid logs each attempt as 'object storage operation deferred' with its error_code."
+      # apid replicas observe the same PostgreSQL queue. Use one fresh
+      # observation per backend so counts and slot status stay coherent.
+      - record: faas_object_storage_multipart_recovery:backend_fresh_observer
+        expr: |
+          topk by (backend) (1,
+            (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds > 0)
+            and (time() - faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds <= 120)
+          )
+      - record: faas_object_storage_multipart_recovery:backend_due_uploads
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_due_uploads
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_waiting_for_slot_uploads
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_oldest_due_seconds
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_oldest_due_seconds
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_slot_busy
+        expr: |
+          max by (backend) (
+            faas_object_storage_multipart_recovery_backend_slot_busy
+            and faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - record: faas_object_storage_multipart_recovery:backend_oldest_failure_seconds
+        expr: |
+          max by (backend, operation, error_code) (
+            faas_object_storage_multipart_recovery_backend_oldest_failure_seconds
+            and ignoring (operation, error_code) faas_object_storage_multipart_recovery:backend_fresh_observer
+          )
+      - alert: FaasObjectStorageMultipartRecoveryBacklog
+        expr: faas_object_storage_multipart_recovery:backend_oldest_due_seconds > 300
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery is falling behind on {{ $labels.backend }}"
+          description: "The oldest due multipart upload has waited over five minutes for five consecutive minutes. Check the backend's due count, slot wait count, and slot occupancy."
+      - alert: FaasObjectStorageMultipartRecoveryObservationStale
+        expr: |
+          max by (backend) (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds) == 0
+          or (time() - max by (backend) (faas_object_storage_multipart_recovery_backend_last_success_timestamp_seconds) > 120)
+        for: 2m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery observations are stale on {{ $labels.backend }}"
+          description: "No apid replica has a recent successful multipart recovery observation for this backend. Check apid logs and PostgreSQL connectivity."
+      - alert: FaasObjectStorageMultipartRecoveryRetryStalled
+        expr: max by (backend) (faas_object_storage_multipart_recovery:backend_oldest_failure_seconds) > 900
+        for: 2m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
+          summary: "Multipart recovery has an unresolved failure on {{ $labels.backend }}"
+          description: >-
+            The oldest unresolved multipart operation has been failing for {{ $value | humanizeDuration }}.
+            {{ with query (printf "faas_object_storage_multipart_recovery:backend_oldest_failure_seconds{backend=%q}" $labels.backend) -}}
+            Latest failure code {{ label "error_code" (first .) }} during {{ label "operation" (first .) }}.
+            {{- end }}
       - alert: FaasS3GatewayErrorRateHigh
         expr: |
           sum(rate(s3_gateway_ops_total{op="s3_request",code="5xx"}[10m]))
@@ -11200,14 +11365,26 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasNeond.md"
 
   # ADR-20261117185346 amendment 2026-11-19: the egress gateway hosts, scraped
-  # over wg-obs. agentproxyd fails closed, so a down proxy is an agent web
-  # egress outage. Refusals are agentproxyd's own policy outcomes;
+  # over wg-obs, and (amendment N6) the gateways in compute nodes' faas-agentgw
+  # namespaces, scraped through each node's relay; both are job="agentproxyd".
+  # agentproxyd fails closed, so a down proxy is an agent web egress outage. Refusals are agentproxyd's own policy outcomes;
   # upstream_error (the destination failed) is not one.
   - name: faas_egress_gateways
     interval: 30s
     rules:
+      # A gateway host's targets have no node label. A compute node's (N6)
+      # count only once the node has its relay socket: the control plane
+      # converges first, and a node still on the previous release has neither
+      # relay nor firewall rule yet, which is a rollout, not an outage.
       - alert: FaasAgentProxyDown
-        expr: up{job="agentproxyd"} == 0
+        expr: |
+          up{job="agentproxyd",node=""} == 0
+          or
+          (
+            up{job="agentproxyd",node!=""} == 0
+            and on(node)
+            node_systemd_unit_state{job="node-compute",name="faas-agentgw-metrics.socket",state="active"}
+          )
         for: 3m
         labels:
           severity: page
@@ -11215,7 +11392,36 @@ groups:
           family: egress_gateways
         annotations:
           summary: "agentproxyd on {{ $labels.gateway }} is down"
-          description: "Control-plane Prometheus cannot scrape agentproxyd on {{ $labels.gateway }} over wg-obs. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. If FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy."
+          description: "Control-plane Prometheus cannot scrape agentproxyd on {{ $labels.gateway }}. While the proxy is down, agent TCP 80 and 443 are refused (it fails closed), so sandbox sessions with web egress reach no site. On a gateway host, if FaasEgressGatewayUnreachable fires too, the host or wg-obs is down rather than the proxy. On a compute node's gateway, if FaasAgentProxyMetricsRelayDown fires too, only the metrics relay is down."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      # N6: a node gateway's namespace, firewall or tunnel unit is down. The
+      # units exist only on nodes placed with a gateway.
+      - alert: FaasAgentNodeGatewayDown
+        expr: node_systemd_unit_state{job="node-compute",name=~"faas-agentgw-(netns|firewall|wg)[.]service",state="active"} == 0
+        for: 3m
+        labels:
+          severity: page
+          component: agent-egress-gateway
+          family: egress_gateways
+        annotations:
+          summary: "The agent egress gateway on {{ $labels.node }} is down: {{ $labels.name }} is not active"
+          description: "{{ $labels.name }} on {{ $labels.node }} has not been active for 3 minutes. The node's agent egress gateway runs in its faas-agentgw namespace, so without its namespace, firewall or tunnel the node's sandbox sessions with web or registries egress reach nothing (they fail closed) and vmmd refuses to boot new ones. systemctl status {{ $labels.name }} and journalctl -u {{ $labels.name }} on the node show why."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
+      # N6: the relay that carries a node gateway's metrics is down; the proxy
+      # itself may be fine, but nothing watches it. It fires before
+      # FaasAgentProxyDown (2m against 3m), so the page arrives with it.
+      - alert: FaasAgentProxyMetricsRelayDown
+        expr: node_systemd_unit_state{job="node-compute",name="faas-agentgw-metrics.socket",state="active"} == 0
+        for: 2m
+        labels:
+          severity: warn
+          component: agent-egress-gateway
+          family: egress_gateways
+        annotations:
+          summary: "The agentproxyd metrics relay on {{ $labels.node }} is down"
+          description: "faas-agentgw-metrics.socket on {{ $labels.node }} has not been active for 2 minutes, so the control plane cannot scrape that node's agentproxyd, and FaasAgentProxyDown fires for it a minute later whether or not the proxy is up. The relay does not depend on the proxy, so while this alert fires the proxy may be fine: check it on the node (curl -s http://10.79.255.6:9473/metrics) before treating the page as an outage. systemctl restart faas-agentgw-metrics.socket on the node, or re-run node_join."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
 
       - alert: FaasEgressGatewayUnreachable

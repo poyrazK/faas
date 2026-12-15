@@ -1,8 +1,9 @@
 package main
 
-// adr: 20261205174347 §5 — sandbox squeeze-and-compress on freeze reaches
-// every compute node's restarted vmmd on each rollout, on for the fleet
-// because apps and sandbox sessions share compute nodes.
+// adr: 20261205174347 §5, amendments 1 and 2 — sandbox squeeze-and-compress
+// on freeze, the sandbox CPU slice, agent runs and published VM charges reach
+// every compute node's restarted vmmd and schedd on each rollout, on for the
+// fleet because apps and sandbox sessions share compute nodes.
 
 import (
 	"os"
@@ -28,6 +29,19 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	if !strings.Contains(content, wantSlice) {
 		t.Fatalf("drop-in does not render FAAS_SANDBOX_CPU_SLICE from vmmd_sandbox_cpu_slice:\n%s", content)
 	}
+	wantRuns := "Environment=FAAS_VMMD_AGENT_RUNS={{ '1' if (vmmd_agent_runs | default(false) | bool) else '0' }}"
+	if !strings.Contains(content, wantRuns) {
+		t.Fatalf("drop-in does not render FAAS_VMMD_AGENT_RUNS from vmmd_agent_runs:\n%s", content)
+	}
+	charge := nodeJoinTask(t, "Install schedd's sandbox measured charge switch")
+	chargeArgs, ok := charge["ansible.builtin.copy"].(map[string]any)
+	if !ok || chargeArgs["dest"] != "/etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-charge.conf" {
+		t.Fatalf("sandbox measured charge drop-in task = %v", charge)
+	}
+	wantCharge := "Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE={{ '1' if (schedd_sandbox_measured_charge | default(false) | bool) else '0' }}"
+	if c, _ := chargeArgs["content"].(string); !strings.Contains(c, wantCharge) {
+		t.Fatalf("drop-in does not render FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE from schedd_sandbox_measured_charge:\n%s", c)
+	}
 	playbook := nodeJoinPlaybook(t)
 	if strings.Index(playbook, "zz-faas-sandbox-density.conf") > strings.Index(playbook, "- adoption-check") {
 		t.Fatal("the sandbox density drop-in is rendered after the adoption check")
@@ -43,9 +57,12 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	if vars["vmmd_sandbox_freeze_reclaim"] != true {
 		t.Fatalf("vmmd_sandbox_freeze_reclaim = %v, want true for every compute node", vars["vmmd_sandbox_freeze_reclaim"])
 	}
-	// An older vmmd does not look in the sandbox slice (ADR-20261205174347
-	// amendment 2): it stays off until every rollback target reads it.
-	if vars["vmmd_sandbox_cpu_slice"] != false {
-		t.Fatalf("vmmd_sandbox_cpu_slice = %v, want false until every rollback target reads the slice", vars["vmmd_sandbox_cpu_slice"])
+	// rc.400 is the first release every compute node ran with a vmmd that
+	// reads the sandbox slice (ADR-20261205174347 amendment 2), so the
+	// releases after it, and their rollback target, all read it.
+	for _, k := range []string{"vmmd_sandbox_cpu_slice", "vmmd_agent_runs", "schedd_sandbox_measured_charge"} {
+		if vars[k] != true {
+			t.Errorf("%s = %v, want true for every compute node", k, vars[k])
+		}
 	}
 }

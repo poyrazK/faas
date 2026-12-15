@@ -12,9 +12,11 @@ import (
 	"time"
 )
 
-// Managed Redis (ADR-20261116192126) is dark-launched: apid serves it only
-// to accounts the managed-redis capability admits. The journey skips while
-// the account's capabilities report it hidden.
+// Redis-compatible caches (ADR-20261116192126) are a preview on Hobby, Pro
+// and Scale; ADR-20261208222405 moves them to beta once this journey passes
+// on production. apid serves them only to accounts the managed-redis
+// capability admits, and the journey skips while the account's capabilities
+// report it hidden.
 
 // redisJourney is the state TestManagedRedis's steps share.
 type redisJourney struct {
@@ -27,8 +29,10 @@ type redisJourney struct {
 
 // TestManagedRedis is a customer's managed Redis journey through the CLI and
 // an app's public URL: create a cache, bind it to an app, write through the
-// app, then check the data survives the cache parking and waking, a
-// restart, and a resize (which copies the data to a new VM).
+// app, read through `redis connect --read-only` (which refuses a write with
+// NOPERM), then check the data survives the cache parking and waking, a
+// restart, and a resize (which copies the data to a new VM). Last, `redis
+// export` and `redis import --replace` bring back exactly the exported data.
 func TestManagedRedis(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -36,13 +40,11 @@ func TestManagedRedis(t *testing.T) {
 	j := &redisJourney{tg: tg}
 	j.app = tg.app(t, "redis-app")
 	j.base = tg.appURL(j.app)
-	// The cache is an app of the account, so it takes an app slot too.
-	tg.acquireAppSlot(t)
+	// A cache counts in its own pool (api.RedisCachesMax), not the plan's
+	// app slots (ADR-20261116192126 amendment 4, shipped before rc.400 and
+	// so on every target the journeys run against), so it takes no app slot.
 	j.cache = tg.slug("redis")
-	t.Cleanup(func() {
-		defer func() { <-tg.appSlots }()
-		j.cleanupCache(t)
-	})
+	t.Cleanup(func() { j.cleanupCache(t) })
 	s := newStory(t)
 	s.step("create_cache", j.createCache)
 	s.step("bind_and_deploy", j.bindAndDeploy)
@@ -51,6 +53,8 @@ func TestManagedRedis(t *testing.T) {
 	s.check("data_kept_across_park_and_wake", j.parkAndWake)
 	s.check("data_kept_across_restart", j.restart)
 	s.check("data_kept_across_resize", j.resize)
+	// Last: it rewrites the keys the checks above read.
+	s.check("export_then_import_restores_data", j.exportImport)
 }
 
 func (j *redisJourney) createCache(t *testing.T) {
@@ -143,6 +147,38 @@ func (j *redisJourney) resize(t *testing.T) {
 		return strings.Contains(replies[0], want+"\r\n"), "no " + want + " yet"
 	})
 	j.expectKept(t, "after resize")
+}
+
+// exportImport dumps the cache to an RDB file (`gregale redis export`),
+// changes the data, and loads the file back (`gregale redis import`): an
+// import into a cache that holds keys is refused without --merge or
+// --replace, and --replace brings back exactly the exported data.
+func (j *redisJourney) exportImport(t *testing.T) {
+	// A check runs even after an earlier one failed; start from known data
+	// so a failure here is about export and import.
+	j.expectKept(t, "before export")
+	dump := filepath.Join(t.TempDir(), "cache.rdb")
+	j.tg.ok(t, 4*time.Minute, "redis", "export", j.cache, "--output", dump)
+	b, err := os.ReadFile(dump)
+	// Valkey 9 (RDB 80+) writes a VALKEY header, older ones REDIS.
+	if err != nil || (!strings.HasPrefix(string(b), "REDIS") && !strings.HasPrefix(string(b), "VALKEY")) {
+		t.Fatalf("redis export wrote no RDB file (%v, %d bytes)", err, len(b))
+	}
+	got := j.redis(t, "change the data", "SET greeting gone", "DEL counter", "SET extra 1")
+	// The batch is retried while the cache settles, so a retry may find
+	// counter already deleted.
+	if got[0] != "+OK\r\n" || (got[1] != ":1\r\n" && got[1] != ":0\r\n") || got[2] != "+OK\r\n" {
+		t.Fatalf("change the data: %q", got)
+	}
+	refused := j.tg.run(t, 4*time.Minute, "redis", "import", j.cache, dump)
+	if refused.exit == 0 || !strings.Contains(string(refused.stdout)+string(refused.stderr), "--merge") {
+		t.Fatalf("import into a cache with keys was not refused (exit %d): %q %s", refused.exit, refused.stdout, refused.problem())
+	}
+	j.tg.ok(t, 4*time.Minute, "redis", "import", j.cache, dump, "--replace", "--yes")
+	j.expectKept(t, "after import --replace")
+	if got := j.redis(t, "after import --replace", "EXISTS extra"); got[0] != ":0\r\n" {
+		t.Fatalf("import --replace kept a key the dump did not have: EXISTS extra = %q", got[0])
+	}
 }
 
 // expectKept reads both keys the write step set.

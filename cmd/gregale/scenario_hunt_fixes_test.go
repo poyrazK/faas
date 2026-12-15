@@ -81,7 +81,7 @@ func TestRegisterScenarioTestRunMarksRunAndFallsBackForOlderServers(t *testing.T
 }
 
 func TestScenarioTestsOptInHintOnlyForNotFound(t *testing.T) {
-	if hint := main.ScenarioTestsOptInHint(problem(http.StatusNotFound, "no such API route")); !strings.Contains(hint, "gregale feature join scenario_tests") {
+	if hint := main.ScenarioTestsOptInHint(problem(http.StatusNotFound, "no such API route")); !strings.Contains(hint, "turned off for this account") {
 		t.Fatalf("404 hint = %q", hint)
 	}
 	for _, err := range []error{nil, errors.New("dial tcp: refused"), problem(http.StatusForbidden, "forbidden"), problem(http.StatusNotFound, "test developer session is unavailable")} {
@@ -103,7 +103,7 @@ func TestScenarioPreflightExplainsOptInAndSlots(t *testing.T) {
 		check        string
 		wantDetail   string
 	}{
-		{"not joined", pro, optedOut, "scenario tests", "gregale feature join scenario_tests"},
+		{"turned off", pro, optedOut, "scenario tests", "turned off for this account"},
 		{"plan too small", hobby, api.CapabilitiesResponse{}, "developer environments", "upgrade the plan"},
 		{"slots in use", pro, api.CapabilitiesResponse{}, "developer environments", "gregale dev list"},
 	}

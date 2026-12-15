@@ -2,6 +2,7 @@ package agentproxy
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
 	"log/slog"
@@ -34,6 +35,9 @@ type Proxy struct {
 	// system resolver (ADR-20261202083459 §1).
 	Resolve     func(ctx context.Context, host string) ([]netip.Addr, error)
 	PeekTimeout time.Duration
+	// UpstreamRoots verify brokered hosts' certificates; nil is the
+	// system roots (ADR-20261208174206 §3).
+	UpstreamRoots *x509.CertPool
 	// ConnLog receives one line per connection, accepted or refused
 	// (ADR-20261117185346 §5).
 	ConnLog *slog.Logger
@@ -136,6 +140,9 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	}
 	defer release()
 	rec.Egress = p.addressFor(reg.Addr)
+	if dst.Port() == 443 && reg.Broker.Brokers(host) {
+		return p.serveBrokered(ctx, conn, prefix, host, dst, reg, rec)
+	}
 	var upstream net.Conn
 	if reg.Upstream != nil {
 		// The customer's proxy carries it (ADR-20261202083459 §1).

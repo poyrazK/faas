@@ -9,6 +9,7 @@ package imaged
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/verifycontract"
+	"github.com/onebox-faas/faas/pkg/wire"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // verificationSessionGrace covers opening the candidate session (publishing
@@ -60,22 +64,32 @@ type VerificationSecretOpener interface {
 // opened is unavailable evidence, which the caller retries through its
 // recovery window like any other unavailable smoke.
 func ApplyVerificationContract(ctx context.Context, cv ContractVerification, app state.App, dep state.Deployment, smoke apihostingreceipt.SmokeResult) (apihostingreceipt.SmokeResult, error) {
-	if smoke.Status != apihostingreceipt.SmokeVerified || cv.Released == nil {
+	if smoke.Status != apihostingreceipt.SmokeVerified {
+		return smoke, nil
+	}
+	previewDigest := dep.PreviewResponseContractSHA()
+	if cv.Released == nil && previewDigest == "" {
 		return smoke, nil
 	}
 	contracts, ok := cv.Store.(state.VerificationContractStore)
 	if !ok {
+		if previewDigest != "" {
+			return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, errors.New("the preview verification contract store is unavailable"))
+		}
 		return smoke, nil
 	}
 	acct, err := state.AppResourceAccount(ctx, cv.Store, app)
 	if err != nil {
 		return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, fmt.Errorf("read account: %w", err))
 	}
-	if !cv.Released(platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID}) {
+	if cv.Released == nil || !cv.Released(platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan), OrgID: app.OrgID}) {
+		if previewDigest != "" {
+			return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, errors.New("verification contracts are unavailable for this preview"))
+		}
 		return smoke, nil
 	}
 	stored, err := contracts.AppVerificationContract(ctx, app.ID)
-	if errors.Is(err, state.ErrNotFound) {
+	if errors.Is(err, state.ErrNotFound) && previewDigest == "" {
 		return smoke, nil
 	}
 	if err != nil {
@@ -86,6 +100,9 @@ func ApplyVerificationContract(ctx context.Context, cv ContractVerification, app
 		// apid validated it on write; a stored contract that no longer
 		// validates is the platform's problem, not the candidate's.
 		return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, fmt.Errorf("stored verification contract: %w", err))
+	}
+	if previewDigest != "" && (stored.SHA256 != previewDigest || contract.PreviewResponseCheck == "") {
+		return contractUnavailable(smoke, apihostingreceipt.SmokeErrorContractUnavailable, errors.New("the selected pull request verification contract changed"))
 	}
 	budget := time.Duration(contract.Timeout())*time.Second + verificationSessionGrace
 	runCtx, cancel := context.WithTimeout(ctx, budget)
@@ -102,6 +119,26 @@ func ApplyVerificationContract(ctx context.Context, cv ContractVerification, app
 		return contractUnavailable(smoke, apihostingreceipt.SmokeErrorGatewayUnavailable, err)
 	}
 	exec := &contractExecutor{session: session, app: app, dep: dep, poll: cv.QueryPoll}
+	if previewDigest != "" {
+		for _, check := range contract.Checks {
+			if check.Name != contract.PreviewResponseCheck {
+				continue
+			}
+			path := check.HTTP.Path
+			if strings.Contains(path, "?") {
+				path = ""
+			}
+			exec.previewCheck = &apihostingreceipt.PreviewResponseCheck{Name: check.Name, Path: path}
+			break
+		}
+		if api.MustLimitsFor(acct.Plan).DebugTelemetryEnabled {
+			parent, err := cv.Store.AppBySlug(runCtx, app.PreviewOfSlug)
+			if err == nil && parent.PreviewOfSlug == "" && parent.Status != state.AppDeleted && parent.AccountID == app.AccountID &&
+				parent.OrgID == app.OrgID && parent.ProjectID == app.ProjectID && !dep.CreatedAt.Before(parent.CreatedAt) {
+				exec.previewParentID = parent.ID
+			}
+		}
+	}
 	if refs := contract.SecretRefs(); len(refs) > 0 {
 		release, err := openVerificationSecrets(runCtx, cv, app, dep, refs, budget, exec)
 		if err != nil {
@@ -124,6 +161,9 @@ func ApplyVerificationContract(ctx context.Context, cv ContractVerification, app
 		return smoke, ctx.Err()
 	}
 	smoke.VerificationContract = &report
+	if exec.previewCheck != nil {
+		smoke.PreviewResponseCheck = exec.previewCheck
+	}
 	// A run whose only blocking checks could not reach the candidate or the
 	// database is the platform's outage, not the candidate's verdict: retry
 	// it through the hosting verification recovery window like other
@@ -163,11 +203,12 @@ func contractUnavailable(smoke apihostingreceipt.SmokeResult, code string, cause
 func openVerificationSecrets(ctx context.Context, cv ContractVerification, app state.App, dep state.Deployment, refs []string, budget time.Duration, exec *contractExecutor) (func(), error) {
 	leases, ok := cv.Store.(state.VerificationLeaseStore)
 	if cv.Secrets == nil || cv.NodeName == "" || !ok {
-		return nil, errors.New("this node cannot open the secrets the verification contract references")
+		return nil, &apihostingreceipt.PublicReasonError{Reason: "the platform cannot open the secrets your verification contract references on this node (a Gregale issue, not your app)"}
 	}
 	until := time.Now().Add(budget + api.VerificationLeaseGrace)
 	if err := leases.PutDeploymentVerificationLease(ctx, dep.ID, app.ID, cv.NodeName, until); err != nil {
-		return nil, fmt.Errorf("record verification lease: %w", err)
+		return nil, &apihostingreceipt.PublicReasonError{Reason: "the platform could not record the verification lease for your contract's secrets (a Gregale issue, not your app)",
+			Err: fmt.Errorf("record verification lease: %w", err)}
 	}
 	release := func() {
 		clear(exec.secrets)
@@ -178,24 +219,27 @@ func openVerificationSecrets(ctx context.Context, cv ContractVerification, app s
 	values, _, err := cv.Secrets.OpenVerificationSecrets(ctx, app.ID, dep.ID, refs)
 	if err != nil {
 		release()
-		return nil, fmt.Errorf("open verification secrets: %w", err)
+		return nil, &apihostingreceipt.PublicReasonError{Reason: "the platform's secret service could not open the secrets your verification contract references (a Gregale issue, not your app)",
+			Err: fmt.Errorf("open verification secrets: %w", err)}
 	}
 	exec.secrets = values
 	return release, nil
 }
 
 type contractExecutor struct {
-	session *apihostingreceipt.CandidateSession
-	queries state.VerificationQueryStore
-	app     state.App
-	dep     state.Deployment
-	poll    time.Duration
+	session         *apihostingreceipt.CandidateSession
+	queries         state.VerificationQueryStore
+	app             state.App
+	dep             state.Deployment
+	poll            time.Duration
+	previewCheck    *apihostingreceipt.PreviewResponseCheck
+	previewParentID string
 	// secrets holds the referenced app secrets; a reference it lacks is a
 	// secret the deployment's scope does not hold.
 	secrets map[string]string
 }
 
-func (e *contractExecutor) HTTP(ctx context.Context, check verifycontract.HTTPCheck) (verifycontract.HTTPResponse, error) {
+func (e *contractExecutor) HTTP(ctx context.Context, name string, check verifycontract.HTTPCheck) (verifycontract.HTTPResponse, error) {
 	var body io.Reader
 	contentType := ""
 	switch {
@@ -223,6 +267,11 @@ func (e *contractExecutor) HTTP(ctx context.Context, check verifycontract.HTTPCh
 	if contentType != "" && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	selected := e.previewCheck != nil && e.previewCheck.Name == name
+	traceID := ""
+	if selected && e.previewParentID != "" && req.Header.Get(api.RequestIDHeader) == "" && req.Header.Get("Traceparent") == "" {
+		traceID = tracePreviewVerification(req)
+	}
 	started := time.Now()
 	resp, err := e.session.Client().Do(req)
 	if err != nil {
@@ -237,11 +286,42 @@ func (e *contractExecutor) HTTP(ctx context.Context, check verifycontract.HTTPCh
 	if readErr != nil {
 		return verifycontract.HTTPResponse{}, &verifycontract.CheckError{Code: verifycontract.CodeRequestFailed, Message: "the response body could not be read"}
 	}
+	if selected {
+		e.previewCheck.CheckedAt = started.Add(latency).UTC()
+		if id := api.ResponseRequestID(resp.Header); traceID != "" && resp.StatusCode >= http.StatusMultipleChoices && len(id) == 32 {
+			if _, ok := wire.RequestIDMintedAt(id); ok {
+				e.previewCheck.Failure = &apihostingreceipt.PreviewResponseFailure{
+					ParentAppID: e.previewParentID, RequestID: id, TraceID: traceID, LatencyMS: int(latency.Milliseconds()),
+				}
+			}
+		}
+	}
 	truncated := len(raw) > verifycontract.MaxResponseBytes
 	if truncated {
 		raw = raw[:verifycontract.MaxResponseBytes]
 	}
 	return verifycontract.HTTPResponse{StatusCode: resp.StatusCode, Header: resp.Header, Body: raw, BodyTruncated: truncated, Latency: latency}, nil
+}
+
+// tracePreviewVerification gives this attempt its own W3C context so a
+// later read can correlate runtime logs from the proven candidate response.
+func tracePreviewVerification(req *http.Request) string {
+	var id trace.TraceID
+	var span trace.SpanID
+	if _, err := rand.Read(id[:]); err != nil {
+		return ""
+	}
+	if _, err := rand.Read(span[:]); err != nil {
+		return ""
+	}
+	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: id, SpanID: span, TraceFlags: trace.FlagsSampled})
+	if !sc.IsValid() {
+		return ""
+	}
+	*req = *req.WithContext(trace.ContextWithSpanContext(req.Context(), sc))
+	req.Header.Del("Tracestate")
+	propagation.TraceContext{}.Inject(req.Context(), propagation.HeaderCarrier(req.Header))
+	return id.String()
 }
 
 func requestFailure(err error) string {

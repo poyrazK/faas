@@ -58,10 +58,10 @@ func acknowledgmentCanProgress(item api.AppBindingInventoryItem, now time.Time) 
 		return false
 	}
 	a := bindingcheck.SummarizeApplicationAdoption(*item.ApplicationAdoption, now)
-	if a.Source != "application_ack" || !a.Complete || a.ObservedAt.IsZero() || a.ObservedAt.After(now) || a.SecretsExpected != len(api.BindingCredentialSecretKeys(item.Type, item.Binding)) || a.SecretsExpected == 0 || a.SecretsObserved != a.SecretsExpected || a.Status == "failed" {
+	if a.Source != "application_ack" || !a.Complete || a.ObservedAt.IsZero() || a.ObservedAt.After(now) || a.SecretsExpected != len(api.BindingItemCredentialSecretKeys(item)) || a.SecretsExpected == 0 || a.SecretsObserved != a.SecretsExpected || a.Status == "failed" {
 		return false
 	}
-	keys := api.BindingCredentialSecretKeys(item.Type, item.Binding)
+	keys := api.BindingItemCredentialSecretKeys(item)
 	for _, t := range a.Targets {
 		if !slices.Contains(keys, t.Key) || t.ReloadSupport != "enabled" || len(t.ProcessGeneration) != 32 || strings.Trim(t.ProcessGeneration, "0123456789abcdef") != "" || !slices.Contains([]string{"current", "stale"}, t.ReloadStatus) || t.ApplicationAck == "failed" {
 			return false

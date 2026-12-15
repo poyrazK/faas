@@ -21,6 +21,10 @@ export type PostgresMigrationRehearsal = {
    * Current or final rehearsal step.
    */
   step: string;
+  /**
+   * PostgreSQL major of the database that executed the rehearsal.
+   */
+  tested_postgres_major?: number;
   code?: string;
   sqlstate?: string;
   base_smoke?: PostgresMigrationSmoke;

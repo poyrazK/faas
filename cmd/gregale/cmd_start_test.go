@@ -118,7 +118,7 @@ func startTestAPI(t *testing.T, handler http.HandlerFunc, compatibility ...http.
 	return srv
 }
 
-func TestCmdStartJSONRejectsWithoutNetwork(t *testing.T) {
+func TestCmdStartJSONRequiresReviewTargetWithoutNetwork(t *testing.T) {
 	stdout, stderr := startTestEnvironment(t)
 	jsonOutput = true
 	t.Setenv("FAAS_API", "http://127.0.0.1:1")
@@ -129,7 +129,7 @@ func TestCmdStartJSONRejectsWithoutNetwork(t *testing.T) {
 	if err := json.Unmarshal([]byte(stderr()), &problem); err != nil {
 		t.Fatalf("expected structured JSON error: %v; %s", err, stderr())
 	}
-	if stdout.Len() != 0 || !strings.Contains(problem.Detail, "does not support --json") {
+	if stdout.Len() != 0 || !strings.Contains(problem.Detail, "start [path] --name APP") {
 		t.Fatalf("unexpected output: stdout=%s problem=%+v", stdout, problem)
 	}
 }
@@ -160,9 +160,10 @@ func TestCmdStartRejectsOptionsBeforeNetwork(t *testing.T) {
 	}
 }
 
-func TestCmdStartHelpHasNoCommandFlags(t *testing.T) {
+func TestCmdStartHelpListsReviewAndResumeFlags(t *testing.T) {
 	stdout, stderr := startTestEnvironment(t)
-	if code := run([]string{"start", "--help"}); code != 0 || !strings.Contains(stdout.String(), "gregale start [path]") || strings.Contains(stdout.String(), "Flags:") || strings.Contains(stdout.String(), "[flags]") {
+	if code := run([]string{"start", "--help"}); code != 0 || !strings.Contains(stdout.String(), "gregale start [path]") || !strings.Contains(stdout.String(), "--name") || !strings.Contains(stdout.String(), "--resume") ||
+		!strings.Contains(stdout.String(), "--yes") || !strings.Contains(stdout.String(), "--check-path") {
 		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr())
 	}
 }

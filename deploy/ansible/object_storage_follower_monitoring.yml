@@ -1,0 +1,7 @@
+---
+- name: Converge owned object storage follower monitoring
+  hosts: object_storage_followers
+  gather_facts: false
+  become: true
+  roles:
+    - object_storage_follower_monitoring

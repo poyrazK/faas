@@ -5,9 +5,11 @@ integration. Your app uses the provider's own SDK with a Gregale base URL; the
 gateway holds the provider key, enforces token and cost caps before a call
 reaches the provider, and records usage and cost per app, model and end user.
 
-The AI gateway is in **preview** on Hobby, Pro and Scale. It is enabled per
-account during the preview; contact support to have it turned on for yours.
-`GET /v1/capabilities` shows whether it is available to your account.
+The AI gateway and managed prompts ([SDK helpers](#sdk-helpers)) are in
+**beta** on Hobby, Pro and Scale. `gregale feature list` (or
+`GET /v1/capabilities`) shows whether they are on for your account. Access
+tokens ([Outside Gregale](#outside-gregale)) are still in preview and are
+enabled per account; contact support to have them turned on.
 
 ## What you get
 
@@ -54,7 +56,7 @@ account during the preview; contact support to have it turned on for yours.
 - **Evaluations.** Before a canary, replay your latest real calls on the new
   model and let a judge model compare its answers with the current ones. A
   passing evaluation can start the canary for you.
-- **Access tokens.** Call the gateway from your laptop, CI or a notebook as one
+- **Access tokens (preview).** Call the gateway from your laptop, CI or a notebook as one
   of your apps, with the same caps and usage, using an expiring token in place
   of the provider key.
 - **Batches.** OpenAI, Azure OpenAI and Anthropic batch jobs are capped before
@@ -164,6 +166,36 @@ To do the same through the API:
    ANTHROPIC_BASE_URL="$GREGALE_OUTBOUND_URL/i/$INTEGRATION_ID"   ANTHROPIC_API_KEY=unused
    ```
 
+### Gemini
+
+```sh
+GEMINI_API_KEY=... gregale add ai --app my-api --provider gemini
+```
+
+Gemini has no base-URL variable its SDK reads, so `gregale add ai` sets
+`GREGALE_AI_GEMINI_BASE_URL` and the app calls the Gemini REST API under it.
+Use that variable rather than `GREGALE_AI_BASE_URL`, which keeps pointing at
+another provider's AI integration when the app already has one. The app sends
+no key; the gateway adds the stored one:
+
+```js
+const base = process.env.GREGALE_AI_GEMINI_BASE_URL;
+const res = await fetch(`${base}/v1beta/models/gemini-3.5-flash-lite:generateContent`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: 'Say hello' }] }],
+    generationConfig: { maxOutputTokens: 64 },
+  }),
+});
+const answer = (await res.json()).candidates[0].content.parts.map((p) => p.text).join('');
+```
+
+Streaming works the same way on
+`/v1beta/models/<model>:streamGenerateContent?alt=sse`. Without
+`maxOutputTokens`, the gateway sets the largest output your caps allow and
+answers with `X-Gregale-AI-Output-Capped`.
+
 ### Timeouts
 
 The integration's request timeout bounds the wait for a response's headers,
@@ -208,8 +240,67 @@ gregale ai routes canary <route-id> --position 2 --percent 10
 gregale ai usage <id>
 ```
 
+Costs are counted in millicents (USD 0.00001) at your price list, exactly: a
+call worth less than a whole millicent keeps the rest, and the day counts a
+millicent each time those remainders fill one. One call's logged cost is
+therefore its whole millicents or one more, and a day's total is within a
+millicent of the price list per caller and model.
+
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
+
+### Spend per customer
+
+If you resell to your own customers, name the customer a call serves with
+`X-Gregale-AI-Customer: ref:<external-ref>` (or the tenant's UUID) and see AI
+spend per customer. The Node, Python and Go SDKs fill the header in for you
+when your app handles a signed-in customer's request: use `createGregaleFetch`
+or `withAIGatewayHeaders` (Node), `GregaleReleaseTransport` (Python) or
+`NewGregaleReleaseTransport` (Go) for the AI client's HTTP calls. A header you
+set yourself wins.
+
+```sh
+gregale ai customers <id>
+gregale ai customers <id> --customer ref:acme --date 2026-12-01
+```
+
+Cap what each customer can spend per UTC day, and give a paying customer more
+than a trial one:
+
+```sh
+gregale ai policy <id> --customer-daily-tokens 500000 --customer-daily-cost 5
+gregale ai customer-limits <id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
+gregale ai customer-limits <id> --remove ref:acme
+```
+
+A customer's own limit replaces the integration's for that kind; at most
+1,000 customers per integration have their own. A call for a customer that
+reached a limit is refused before the provider with `429
+outbound_ai_customer_limit`, whose body carries `limit`, `observed` (the
+customer's settled use today) and `docs_url`; `Retry-After` points at the next
+UTC midnight. A call too large for what is left answers
+`outbound_ai_reservation_exceeds_budget` instead: set a smaller `max_tokens`.
+While the customer's calls in flight hold the rest of a limit, a call answers
+`429 outbound_ai_customer_limit_held` with a short `Retry-After`: the limit is
+not reached yet, and it frees as those calls settle. Batches count against the
+customer they were created for until they settle, and their usage is the
+customer's. Calls without the header are not limited per customer.
+
+Each limit also publishes [platform events](events.md) on source `gregale.ai`:
+`ai.customer_limit_threshold` when a customer's day first reaches 80% of a
+limit, and `ai.customer_limit_reached` on its first refused call of the day.
+Subscribe a workflow to email the customer or move them to a bigger plan.
+
+The customer overview (`gregale api tenant overview`) shows the month's AI
+spend per integration and app, and adds it to the customer's estimated cost
+and margin (see [Platform tenants](platform-tenants.md)).
+
+Bill the spend on: a USD tenant rate card with `ai_markup_basis_points`
+(`--ai-markup-basis-points 2000` for cost plus 20%) adds an AI line per
+integration and app to that customer's statements, in tokens, at your
+provider cost with the markup. The customer's own usage endpoint shows their
+tokens, never your cost. See
+[Bill AI gateway use to the customer](platform-tenants.md#bill-ai-gateway-use-to-the-customer).
 
 Tag a call with `X-Gregale-AI-Tags: feature=search,tier=free` to see its
 usage by tag, and cap one tag's daily cost:
@@ -217,7 +308,7 @@ usage by tag, and cap one tag's daily cost:
 ```sh
 gregale ai tags <id> --key feature
 gregale ai tag-limits <id> --set feature=search:20     # USD per UTC day
-gregale ai tags export <id> --from 2026-10-01 --to 2026-10-31 > ai-tags.csv
+gregale ai tags export <id> --since 2026-10-01 --until 2026-10-31 > ai-tags.csv
 ```
 
 Send `X-Gregale-AI-Trace: <task-id>` on every call of one agent task (or just
@@ -246,7 +337,7 @@ Score a sample of calls with a judge model of your choice, and get
 gregale ai policy <id> --request-log-content on --online-eval-percent 5 \
   --online-eval-judge <openai-id> --online-eval-model gpt-5-mini --quality-alerts on
 gregale ai usage <id>            # QUALITY and SCORE columns
-gregale ai quality-alerts <id>
+gregale ai quality-alert list <id>
 ```
 
 ### SDK helpers
@@ -266,7 +357,7 @@ await aiGatewayFeedback({ integration: id, callId: response.headers.get('x-grega
 ```
 
 ```python
-from faas_sdk.preview import ai_gateway_url, ai_gateway_headers, ai_gateway_feedback
+from gregale.preview import ai_gateway_url, ai_gateway_headers, ai_gateway_feedback
 
 client = OpenAI(base_url=ai_gateway_url(integration=id) + "/v1", api_key="unused")
 headers = ai_gateway_headers(user=user, tags={"feature": "search"}, trace=task_id)
@@ -287,7 +378,7 @@ const stream = await aiPrompt('support-reply').stream({ question }); // OpenAI c
 ```
 
 ```python
-from faas_sdk.preview import ai_prompt
+from gregale.preview import ai_prompt
 
 result = ai_prompt("support-reply").run({"question": question}, user=user)
 print(result.text, result.version)
@@ -319,7 +410,7 @@ canary only if the new model does not do worse.
 ### By deployment
 
 Each call from one of your app's instances counts toward the deployment that
-instance runs (ADR 20261022153155). List the last 14 days by deployment:
+instance runs. List the last 14 days by deployment:
 
 ```bash
 gregale ai deployments --app my-api
@@ -337,7 +428,7 @@ back a release, whose error rate, flagged rate, cost per call or time to first
 byte rises past a bound over the previous release's:
 
 ```bash
-gregale release-gates add --app my-api --name ai-cost --ai cost_per_call --max-increase 30
+gregale release gate create --app my-api --name ai-cost --ai cost_per_call --max-increase 30
 ```
 
 ### In the dashboard
@@ -380,7 +471,7 @@ end user (`X-Gregale-AI-User`) has their own answers;
   `X-Gregale-AI-Cache: semantic` and `X-Gregale-AI-Similarity`. If the
   embedding call fails or takes longer than 1 second, the call goes to the
   provider.
-- Each outboundd node keeps its own index, in memory; a restart empties it.
+- The index is kept in memory; a gateway restart empties it.
 
 ## Limits and errors
 
@@ -403,6 +494,10 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | `400 outbound_ai_max_tokens_exceeded` | The request asks for more output tokens than the app's guardrails allow. |
 | `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. |
 | `400 outbound_ai_user_invalid`, `400 outbound_ai_tags_invalid` | `X-Gregale-AI-User`, `X-Gregale-AI-Session` or `X-Gregale-AI-Tags` is malformed. |
+| `400 outbound_ai_customer_unknown` | `X-Gregale-AI-Customer` does not name one active customer of your account. Use the tenant's UUID or `ref:<external-ref>`. |
+| `429 outbound_ai_customer_limit` | The customer reached its daily AI limit on this integration. `Retry-After` points at the next UTC midnight. |
+| `429 outbound_ai_customer_limit_held` | The customer's calls in flight hold the rest of its daily limit. Retry shortly. |
+| `503 outbound_ai_customer_unavailable` | The gateway could not look the customer up. Retry. |
 | `422 outbound_ai_response_blocked` | A response guardrail blocked the answer. The problem names the detector, never the content. |
 | `422 outbound_ai_response_flagged` | The response moderation check found a blocked category. |
 | `502 outbound_ai_response_unchecked` | A response guardrail could not check the answer. |
@@ -427,9 +522,12 @@ The OpenAI and Anthropic SDKs retry a 429 twice by default. A refusal that canno
 
 A model with no price in the integration's list or the built-in catalog
 costs nothing in usage reports; under a cost cap it is refused (above).
-Request bodies a content policy must inspect are limited to 4 MiB. Usage,
-alerts, the request log and captures each have their own retention; see the
-[operator guide](ops/outbound-integrations.md) for the full reference.
+Request bodies a content policy must inspect are limited to 4 MiB.
+
+Retention: daily usage and budget alerts 90 days, per-end-user and per-tag
+usage and quality alerts 31 days, evaluations 30 days, usage by deployment 14
+days, the request log, traces and batches 7 days, captured content and replays
+3 days.
 
 ## Plans
 
@@ -449,7 +547,7 @@ your own price list can set them per model, for example
 `--price model=claude,input=3,output=15,cache-write-1h=6,long-context=200000:200:150`
 (above 200,000 input tokens, input costs 2x and output 1.5x).
 
-## Preview notes
+## Beta notes
 
 - Calls for one integration share its admission state, so very high call rates
   are better spread across integrations, up to the account's AI rate.

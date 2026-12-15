@@ -49,6 +49,10 @@ type runtimeConfigRequest struct {
 	// PatchApplyMS is how long the guest took to apply a patch; only valid
 	// on dev_patch_ack requests.
 	PatchApplyMS int64 `json:"patch_apply_ms,omitempty"`
+	// Ticket and CredentialName redeem a fetch-mode consumer credential
+	// (ADR-20261206150000 §5); only valid on consumer_credential requests.
+	Ticket         string `json:"ticket,omitempty"`
+	CredentialName string `json:"credential_name,omitempty"`
 }
 
 type runtimeConfigResponse struct {
@@ -62,6 +66,8 @@ type runtimeConfigResponse struct {
 	Accepted  bool             `json:"accepted,omitempty"`
 	Error     string           `json:"error,omitempty"`
 	DevPatch  *runtimeDevPatch `json:"dev_patch,omitempty"`
+	// Credential is a redeemed consumer credential value.
+	Credential *string `json:"credential,omitempty"`
 }
 
 type runtimeConfigStore interface {
@@ -127,6 +133,8 @@ type runtimeConfigReceiver struct {
 	diverged        *vmmdgrpc.DivergedInstances
 	devPatchEnabled bool
 	devPatchMetrics *devPatchMetrics
+	// consumerCredentials redeems fetch-mode tickets (ADR-20261206150000).
+	consumerCredentials consumerCredentialRedeemerSlot
 }
 
 func (*runtimeConfigReceiver) Close() {}
@@ -160,6 +168,15 @@ func (r *runtimeConfigReceiver) handleGuestStream(instance string, conn net.Conn
 	if err := json.Unmarshal(body, &req); err != nil || (req.Scope != "" && req.Scope != api.DefaultEnvScope) {
 		_ = writeRuntimeConfigResponse(conn, runtimeConfigResponse{Error: "unsupported_scope"})
 		return "protocol", errors.New("runtime config request has unsupported scope")
+	}
+	if req.Kind == runtimeConsumerCredentialKind {
+		if !validConsumerCredentialRequest(req) || req.PatchGeneration != 0 || req.PatchApplyMS != 0 {
+			return responseRuntimeConfig(r.log, conn, runtimeConfigResponse{Error: "invalid_request"})
+		}
+		return r.handleConsumerCredential(instance, req, conn)
+	}
+	if req.Ticket != "" || req.CredentialName != "" {
+		return responseRuntimeConfig(r.log, conn, runtimeConfigResponse{Error: "invalid_request"})
 	}
 	if req.Kind == runtimeDevPatchKind {
 		if req.Scope != "" || req.PatchGeneration < 0 || req.PatchApplyMS != 0 || req.WorkloadName != "" || req.Revision != "" || req.Projection != "" || req.Signal != "" ||
@@ -458,6 +475,7 @@ func selectRuntimeSecretRowsForWorkload(ctx context.Context, store runtimeSecret
 			requested[row.Key] = api.SecretRefPrefix + row.Key
 		}
 	}
+	buildOnly := state.BuildOnlySecretKeys(rows)
 	rows, err = state.SelectAppSecretsForDelivery(rows, requested, false)
 	if err != nil {
 		return runtimeSecretSelection{}, err
@@ -491,7 +509,8 @@ func selectRuntimeSecretRowsForWorkload(ctx context.Context, store runtimeSecret
 	if allowedKeys != nil {
 		var missing []string
 		for key := range allowedKeys {
-			if _, ok := foundKeys[key]; !ok {
+			// A granted build-only secret is withheld, not missing.
+			if _, ok := foundKeys[key]; !ok && !buildOnly[key] {
 				missing = append(missing, key)
 			}
 		}

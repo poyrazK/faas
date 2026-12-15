@@ -32,33 +32,57 @@ desktops are still off.
   (see the `LABEL dev.gregale.base.setuid` comment in
   `images/agent-base.Dockerfile`).
 
-## 1. vmmd on each agent-pool node
+## 1. vmmd and schedd on each compute node
 
-```ini
-# /etc/systemd/system/faas-vmmd.service.d/60-agents.conf
-[Service]
-Environment=FAAS_VMMD_AGENT_RUNS=1
-```
+`node_join` renders both on every compute node from
+`group_vars/compute_nodes/vmmd_sandbox_density.yml`; a rollout's drained
+restart applies them:
 
-Restart vmmd the way a release does, never with a plain
-`systemctl restart`: on hosts without adoption, that quarantines the node's
-running VMs.
+- `vmmd_agent_runs: true` sets `FAAS_VMMD_AGENT_RUNS=1` in vmmd's
+  `zz-faas-sandbox-density.conf`;
+- `schedd_sandbox_measured_charge: true` sets
+  `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1` in schedd's
+  `zz-faas-sandbox-charge.conf`, so the node publishes each VM's charge for
+  the control plane's schedd (ADR-20261205174347 amendment 1).
+
+Never restart vmmd with a plain `systemctl restart`: on hosts without
+adoption, that quarantines the node's running VMs. A hand
+`60-agents.conf` from before these vars can be deleted once the node runs a
+release that renders them.
 
 ## 2. schedd on the control plane
 
-No Ansible template renders these yet. Write the drop-in by hand:
+`roles/control_plane_service` renders schedd's
+`60-faas-schedd-agents.conf` from the control-plane vars (production's are
+in `group_vars/control_plane/agent_runs.yml`):
 
-```ini
-# /etc/systemd/system/faas-schedd.service.d/60-agents.conf
-[Service]
-Environment=FAAS_SCHEDD_AGENT_RUNS=1
-Environment=FAAS_SCHEDD_AGENT_RUN_NODES=<agent-pool node name, e.g. bhs-3.faas>
-Environment=FAAS_SCHEDD_SANDBOXES=1
+```yaml
+faas_schedd_agent_runs: true
+faas_schedd_agent_run_nodes: [bhs-3.faas, bhs-2.faas]   # schedd node names
+faas_schedd_sandboxes: true
+faas_schedd_sandbox_measured_charge: true
+faas_schedd_sandbox_ephemeral_detach: false
 ```
+
+List a node only once it runs a release with `vmmd_agent_runs` on: an
+older vmmd refuses the session. Turn measured charge on only once every
+listed node publishes its charges (step 1); until then sessions are
+charged `ram_mb` + 8 MB once their start grace ends.
+
+Converge only this role; it restarts schedd when the drop-in changes:
 
 ```bash
-systemctl daemon-reload && systemctl restart faas-schedd
+ansible-playbook -i deploy/ansible/.generated/inventory/hosts.ini deploy/ansible/bootstrap.yml \
+  --limit control_plane -e '{"faas_cp_converge_roles": ["control_plane_service"]}'
 ```
+
+With `faas_schedd_agent_runs` on, the role deletes the 2026-12-04 hand
+drop-in `/etc/systemd/system/faas-schedd.service.d/60-agents.conf`, and
+refuses to while that file sets anything the managed drop-in does not render
+(move such settings, e.g. `FAAS_SCHEDD_AGENT_STEPS`, to their own drop-in
+first). Names that are not compute nodes of the converged inventory are dropped.
+Off, or with none of the listed nodes in the inventory, it renders nothing and
+leaves a hand drop-in alone.
 
 ## 3. agentd on the control plane
 
@@ -66,7 +90,10 @@ systemctl daemon-reload && systemctl restart faas-schedd
 
 ```yaml
 faas_agentd_managed: true
-faas_agentd_env_src: <controller-local file>   # DATABASE_URL=postgres:///faas?host=/run/postgresql&user=faas_shared
+# DATABASE_URL: a local-socket URL with peer authentication carries no
+# secret, so it can live in group_vars; any other URL goes in a
+# controller-local file (faas_agentd_env_src). Set exactly one.
+faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
 faas_agentd_sandboxes: true
 # Optional: sessions this replica holds at once, 1-1000 (default 64). Size it
 # to the sandbox nodes' memory (ADR-20261205174347 §3).
@@ -94,17 +121,51 @@ For a `tcp://` target, the role:
 
 `pki_renew.yml` renews it.
 
-**From the 2026-12-04 hand setup:** delete these stopgap drop-ins after the
-role's first run, then `systemctl daemon-reload && systemctl restart faas-agentd`:
+Production's values are in `group_vars/control_plane/agentd.yml` (managed only
+when `faas_environment` is `production`), so a release's control-plane
+converge runs this role.
 
-- `/etc/systemd/system/faas-agentd.service.d/55-faas-agentd-db.conf`:
-  `faas_agentd_env_src` replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/56-faas-agentd-schedd.conf`:
-  agentd borrowed meterd's leaf; the role's own leaf replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/60-sandboxes.conf`:
-  `faas_agentd_sandboxes` replaces it.
+**From the 2026-12-04 hand setup:** the role retires these drop-ins itself,
+and refuses while one sets anything it does not render
+(`roles/_shared/tasks/retire_hand_dropin.yml`):
 
-Keep `50-faas-agentd.conf`: the role renders that one.
+- `55-faas-agentd-db.conf`: the role's `agentd.env` replaces it;
+- `56-faas-agentd-schedd.conf`, which lent agentd meterd's leaf: retired only
+  for a `tcp://` target, once agentd has its own;
+- `60-sandboxes.conf`, `61-sandbox-concurrency.conf`,
+  `62-sandbox-workspaces.conf`: `50-faas-agentd.conf` renders them.
+
+apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
+way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
+`FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
+`faas_sandbox_web_network` and `faas_sandbox_browser*`, and
+`FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
+`faas_sandbox_egress_policy`, which needs web mode on;
+`FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
+policies on) from `faas_sandbox_egress_address_rules`; and
+`FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
+mode) from `faas_sandbox_network_update`
+(`group_vars/control_plane/sandbox_sessions.yml`).
+
+### Previews
+
+`faas_sandbox_previews` (`group_vars/control_plane/sandbox_sessions.yml` for
+apid, `group_vars/compute_nodes/sandbox_previews.yml` for every compute
+node's gatewayd-internal; keep them equal) sets `FAAS_SANDBOX_PREVIEW_DOMAIN`.
+The domain is the deployment's apps domain (`gatewayd_apps_domain`,
+`gregale.app` in production, owner 2026-12-15) unless
+`faas_sandbox_preview_domain` names another. A preview is
+`https://<port>-<sandbox id>.<domain>`: Caddy's `*.gregale.app` site and its
+Cloudflare origin certificate serve it, gatewayd-public hands it to any
+compute node, and gatewayd-internal routes hosts of exactly that form to the
+session's node ahead of app routing. A different domain needs its own
+wildcard DNS record, edge certificate and Caddy site first.
+
+Verify: create a session with `"ports": [3000]`, run
+`python3 -m http.server 3000` in the background, then fetch the port's `url`:
+without its preview token it answers 404; with
+`?gregale_preview_token=<token>` it sets a host-only cookie and redirects
+(303) to the same URL, which then answers the directory listing.
 
 ## 4. Release to an account
 
@@ -143,10 +204,20 @@ to refuse new placements.
 
 - **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
   store sizing and a billing decision.
-- **Previews and public TCP ports:** need a preview domain (DNS and TLS) for
-  gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
-  security stamp shipped in #8468.
+- **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
 - **Desktops:** after previews.
+- **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
+  `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
+  each renders its digest-pinned image into apid's `zz-faas-environment.conf`
+  (`FAAS_SANDBOX_CODE_INTERPRETER_IMAGE`, `FAAS_SANDBOX_UBUNTU_IMAGE`). Turn
+  one on, converge the control plane, then create a session with
+  `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
+  `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
+  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  the image's `:latest` from GHCR.
+  Turning on `faas_sandbox_ubuntu` also launches hosted repair (GitHub repair
+  proposals and promotion repair patches on paid accounts run in Ubuntu
+  repair sandboxes): it has no switch of its own.
 
 ## Sandbox CLI
 

@@ -16,17 +16,22 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/postgresrehearsal"
+	"github.com/onebox-faas/faas/pkg/postgresrehearsal/lockrisk"
 )
 
 type postgresMigrationPreflightReport struct {
-	App            string                        `json:"app,omitempty"`
-	Root           string                        `json:"root"`
-	BaseSHA        string                        `json:"base_sha,omitempty"`
-	HeadSHA        string                        `json:"head_sha,omitempty"`
-	Status         string                        `json:"status"`
-	BaseMigrations int                           `json:"base_migrations"`
-	NewMigrations  int                           `json:"new_migrations"`
-	Findings       []postgresrehearsal.PRFinding `json:"findings"`
+	App              string                                 `json:"app,omitempty"`
+	Root             string                                 `json:"root"`
+	BaseSHA          string                                 `json:"base_sha,omitempty"`
+	HeadSHA          string                                 `json:"head_sha,omitempty"`
+	Status           string                                 `json:"status"`
+	BaseMigrations   int                                    `json:"base_migrations"`
+	NewMigrations    int                                    `json:"new_migrations"`
+	Findings         []postgresrehearsal.PRFinding          `json:"findings"`
+	LockRisks        []lockrisk.Finding                     `json:"lock_risks"`
+	TrafficSetup     *api.PostgresMigrationTrafficSetup     `json:"traffic_setup,omitempty"`
+	TrafficCoverage  *api.PostgresMigrationTrafficCoverage  `json:"traffic_coverage,omitempty"`
+	TrafficWorkloads []api.PostgresMigrationTrafficWorkload `json:"traffic_workloads,omitempty"`
 }
 
 func cmdPostgresMigrationPreflight(args []string) int {
@@ -63,15 +68,14 @@ func cmdPostgresMigrationPreflight(args []string) int {
 			_, _ = fmt.Fprintf(osStdout, "Migrations: %d base, %d new\n", report.BaseMigrations, report.NewMigrations)
 		}
 		for _, finding := range report.Findings {
-			_, _ = fmt.Fprintln(osStdout, finding.Code)
-			if finding.Path != "" {
-				_, _ = fmt.Fprintf(osStdout, "  File: %q\n", finding.Path)
+			if report.TrafficSetup == nil || finding != trafficSetupFinding(report.TrafficSetup) {
+				renderPostgresMigrationPreflightFinding(osStdout, finding)
 			}
-			if finding.Revision != "" {
-				_, _ = fmt.Fprintf(osStdout, "  Revision: %s\n", finding.Revision)
-			}
-			_, _ = fmt.Fprintf(osStdout, "  %s\n", finding.NextAction)
 		}
+		renderPostgresMigrationTrafficSetup(osStdout, report.TrafficSetup)
+		renderPostgresMigrationLockRisks(osStdout, report.LockRisks)
+		printPostgresMigrationTrafficCoverage(osStdout, report.TrafficCoverage)
+		printPostgresMigrationTrafficWorkloads(osStdout, report.TrafficWorkloads)
 	}
 	if report.Status == "blocked" {
 		return 1
@@ -79,14 +83,86 @@ func cmdPostgresMigrationPreflight(args []string) int {
 	return 0
 }
 
+func trafficSetupFinding(setup *api.PostgresMigrationTrafficSetup) postgresrehearsal.PRFinding {
+	return postgresrehearsal.PRFinding{Code: setup.Code, Path: setup.Path, Revision: setup.Revision, NextAction: setup.NextAction}
+}
+
+func renderPostgresMigrationTrafficSetup(w io.Writer, setup *api.PostgresMigrationTrafficSetup) {
+	if setup == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Traffic setup: %s\n", setup.Status)
+	renderPostgresMigrationPreflightFinding(w, trafficSetupFinding(setup))
+	if measurement := setup.Measurement; measurement != nil {
+		_, _ = fmt.Fprintf(w, "Traffic measurement: %s (%s)\n  %s\n", measurement.Status, measurement.Code, measurement.NextAction)
+	}
+}
+
+func renderPostgresMigrationPreflightFinding(w io.Writer, finding postgresrehearsal.PRFinding) {
+	_, _ = fmt.Fprintln(w, finding.Code)
+	if finding.Path != "" {
+		_, _ = fmt.Fprintf(w, "  File: %q\n", finding.Path)
+	}
+	if finding.Revision != "" {
+		_, _ = fmt.Fprintf(w, "  Revision: %s\n", finding.Revision)
+	}
+	_, _ = fmt.Fprintf(w, "  %s\n", finding.NextAction)
+}
+
+func renderPostgresMigrationLockRisks(w io.Writer, findings []api.PostgresMigrationLockRisk) {
+	for _, finding := range findings {
+		_, _ = fmt.Fprintf(w, "  Advisory %s at %q", finding.Code, finding.Path)
+		if finding.Line > 0 {
+			_, _ = fmt.Fprintf(w, " line %d", finding.Line)
+		}
+		if finding.Schema != "" {
+			_, _ = fmt.Fprintf(w, " · %q.%q", finding.Schema, finding.Table)
+		} else if finding.Table != "" {
+			_, _ = fmt.Fprintf(w, " · %q", finding.Table)
+		}
+		_, _ = fmt.Fprintf(w, "\n  %s\n", finding.NextAction)
+	}
+}
+
 func inspectPostgresMigrationPreflight(ctx context.Context, app, root, baseRef, headRef string) postgresMigrationPreflightReport {
-	report := postgresMigrationPreflightReport{App: app, Root: root, Status: "blocked", Findings: []postgresrehearsal.PRFinding{}}
-	addFinding := func(finding postgresrehearsal.PRFinding) postgresMigrationPreflightReport {
+	report, plan := planLocalPostgresMigration(ctx, app, root, baseRef, headRef)
+	if plan.Traffic != nil && (plan.Traffic.Coverage == api.PostgresMigrationTrafficAllFlagged || len(plan.Traffic.Workloads) != 0) {
+		risks, truncated := localPostgresMigrationLockRisks(root, plan)
+		report.LockRisks = risks
+		if len(plan.Traffic.Workloads) == 0 {
+			report.TrafficCoverage = postgresrehearsal.PlanTraffic(plan.Traffic, plan.HeadFiles, root, risks, truncated).CoveragePlan()
+		}
+		for _, workload := range postgresrehearsal.PlanNamedTraffic(plan.Traffic, plan.HeadFiles, root, risks, truncated) {
+			report.TrafficWorkloads = append(report.TrafficWorkloads, api.PostgresMigrationTrafficWorkload{
+				Name: workload.Name, Status: "scheduled", Path: workload.Plan.Path, TrafficCoverage: workload.Plan.CoveragePlan(),
+			})
+		}
+		return report
+	}
+	for i, name := range plan.HeadFiles {
+		report.LockRisks = append(report.LockRisks, lockrisk.Analyze(path.Join(root, "migrations", name), plan.Request.HeadMigrations[i])...)
+	}
+	return report
+}
+
+func localPostgresMigrationLockRisks(root string, plan postgresrehearsal.NamedPRPlan) ([]lockrisk.Finding, bool) {
+	return lockrisk.HostedFindings(root, plan.HeadFiles, func(i int, _ string) string { return plan.Request.HeadMigrations[i] })
+}
+
+func localPostgresMigrationTrafficPlan(root string, plan postgresrehearsal.NamedPRPlan) *postgresrehearsal.TrafficPlan {
+	risks, truncated := localPostgresMigrationLockRisks(root, plan)
+	return postgresrehearsal.PlanTraffic(plan.Traffic, plan.HeadFiles, root, risks, truncated)
+}
+
+func planLocalPostgresMigration(ctx context.Context, app, root, baseRef, headRef string) (postgresMigrationPreflightReport, postgresrehearsal.NamedPRPlan) {
+	report := postgresMigrationPreflightReport{App: app, Root: root, Status: "blocked",
+		Findings: []postgresrehearsal.PRFinding{}, LockRisks: []lockrisk.Finding{}}
+	addFinding := func(finding postgresrehearsal.PRFinding) (postgresMigrationPreflightReport, postgresrehearsal.NamedPRPlan) {
 		if finding.Path != "" {
 			finding.Path = path.Join(root, finding.Path)
 		}
 		report.Findings = append(report.Findings, finding)
-		return report
+		return report, postgresrehearsal.NamedPRPlan{}
 	}
 	if !validPostgresMigrationRoot(root) {
 		return addFinding(postgresrehearsal.PRFinding{Code: "invalid_app_root",
@@ -117,22 +193,22 @@ func inspectPostgresMigrationPreflight(ctx context.Context, app, root, baseRef, 
 		*rev.sha = resolved.Commit
 	}
 
-	var base, head postgresrehearsal.PRSource
-	for i, rev := range revisions {
-		source, finding := readLocalPostgresRehearsalSource(ctx, repo, *rev.sha, root, rev.role)
-		if finding != nil {
+	base, finding := readLocalPostgresRehearsalSource(ctx, repo, report.BaseSHA, root, "base")
+	report.TrafficSetup = postgresrehearsal.DescribeTrafficSetup(root, base, finding, nil)
+	if finding != nil {
+		return addFinding(*finding)
+	}
+	var head postgresrehearsal.PRSource
+	if base.Config != nil || report.TrafficSetup == nil {
+		head, finding = readLocalPostgresRehearsalSource(ctx, repo, report.HeadSHA, root, "head")
+		if report.TrafficSetup == nil && (finding == nil || finding.Code == "app_root_missing") {
+			report.TrafficSetup = postgresrehearsal.DescribeTrafficSetup(root, base, nil, &head.CandidateTraffic)
+		}
+		if finding != nil && base.Config != nil {
 			return addFinding(*finding)
 		}
-		if i == 0 {
-			base = source
-			if base.Config == nil {
-				break
-			}
-		} else {
-			head = source
-		}
 	}
-	plan, err := postgresrehearsal.BuildPRPlan(base, head, uuid.NewString(), report.BaseSHA, report.HeadSHA)
+	plan, err := postgresrehearsal.BuildNamedPRPlan(base, head, uuid.NewString(), report.BaseSHA, report.HeadSHA)
 	if err != nil {
 		if errors.Is(err, postgresrehearsal.ErrPRNoMigration) || errors.Is(err, postgresrehearsal.ErrPRNotOptedIn) {
 			report.Status = "skipped"
@@ -145,8 +221,8 @@ func inspectPostgresMigrationPreflight(ctx context.Context, app, root, baseRef, 
 			NextAction: "Review the migration, seed, and smoke inputs for these commits."})
 	}
 	report.Status = "ready"
-	report.BaseMigrations, report.NewMigrations = len(plan.BaseMigrations), len(plan.HeadMigrations)
-	return report
+	report.BaseMigrations, report.NewMigrations = len(plan.BaseFiles), len(plan.HeadFiles)
+	return report, plan
 }
 
 func validPostgresMigrationRoot(root string) bool {
@@ -180,7 +256,7 @@ func readLocalPostgresRehearsalSource(ctx context.Context, repo, sha, root, revi
 	if readErr != nil || waitErr != nil {
 		return source, unavailable
 	}
-	source, err = postgresrehearsal.ReadPRSource(bytes.NewReader(packed), root, revision == "base")
+	source, err = postgresrehearsal.ReadPRSourceWithTrafficPreview(bytes.NewReader(packed), root, revision == "base")
 	if err != nil {
 		var problem *postgresrehearsal.PRInputError
 		if errors.As(err, &problem) {

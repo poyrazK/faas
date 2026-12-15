@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -28,14 +29,15 @@ type AgentBudgetStore interface {
 	// returns the key to its plan's default.
 	SetAgentKeyBudget(ctx context.Context, keyID string, budget AgentKeyBudget, updatedBy string) error
 	// AgentBudgetSpent is the always-on cost the key's changes keep running
-	// (cost-control review 2026-11-19, N10). It does not reset each month;
-	// at is unused.
+	// (cost-control review 2026-11-19, N10), which does not reset, plus the
+	// measured sandbox use its sessions had in at's UTC month
+	// (ADR-20261209153953 §3).
 	AgentBudgetSpent(ctx context.Context, keyID string, at time.Time) (int64, error)
 	// AddAgentBudgetSpend adds a signed change to the key's standing cost: a
 	// change that lowers cost gives budget back, never below zero.
 	AddAgentBudgetSpend(ctx context.Context, keyID string, at time.Time, millicents int64) error
 	// ReserveAgentBudget adds millicents (> 0) only while the standing cost
-	// stays within limitMillicents, atomically, so concurrent requests
+	// and this month's sandbox use stay within limitMillicents, atomically, so concurrent requests
 	// cannot both pass a check of the same total (N9). ok false means the
 	// change is past the budget and nothing was added.
 	ReserveAgentBudget(ctx context.Context, keyID string, millicents, limitMillicents int64) (ok bool, err error)
@@ -147,15 +149,28 @@ func (s *PgStore) SetAgentKeyBudget(ctx context.Context, keyID string, budget Ag
 	}))
 }
 
-func (s *PgStore) AgentBudgetSpent(ctx context.Context, keyID string, _ time.Time) (int64, error) {
+func (s *PgStore) AgentBudgetSpent(ctx context.Context, keyID string, at time.Time) (int64, error) {
 	spent, err := sqlc.New().GetAgentBudgetStanding(ctx, s.pool, mustPgUUID(keyID))
 	if err != nil {
-		if err = mapErr(err); errors.Is(err, ErrNotFound) {
-			return 0, nil
+		if err = mapErr(err); !errors.Is(err, ErrNotFound) {
+			return 0, err
 		}
+		spent = 0
+	}
+	sandbox, err := s.agentSandboxSpend(ctx, keyID, at)
+	if err != nil {
 		return 0, err
 	}
-	return spent, nil
+	return spent + sandbox, nil
+}
+
+// agentSandboxSpend is the key's measured sandbox use in at's UTC month
+// (ADR-20261209153953 §3).
+func (s *PgStore) agentSandboxSpend(ctx context.Context, keyID string, at time.Time) (int64, error) {
+	spent, err := sqlc.New().GetAgentSandboxSpend(ctx, s.pool, sqlc.GetAgentSandboxSpendParams{
+		KeyID: mustPgUUID(keyID), Month: pgtype.Date{Time: budgetMonth(at), Valid: true},
+	})
+	return spent, mapErr(err)
 }
 
 func (s *PgStore) AddAgentBudgetSpend(ctx context.Context, keyID string, _ time.Time, millicents int64) error {
@@ -171,6 +186,7 @@ func (s *PgStore) ReserveAgentBudget(ctx context.Context, keyID string, millicen
 	if millicents <= 0 {
 		return true, nil
 	}
+	// One statement checks standing plus this month's sandbox spend (N9).
 	rows, err := sqlc.New().ReserveAgentBudgetStanding(ctx, s.pool, sqlc.ReserveAgentBudgetStandingParams{
 		KeyID: mustPgUUID(keyID), Millicents: millicents, LimitMillicents: limitMillicents,
 	})

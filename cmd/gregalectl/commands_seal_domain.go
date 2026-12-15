@@ -285,7 +285,7 @@ func verifySealDomainRecipient(d sealdomain.Domain, dir, dsn, dbEnv string, json
 func runSealDomainMigrate(args []string) error {
 	fs := flag.NewFlagSet("seal-domain migrate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	domainName := fs.String("domain", "", "seal domain to migrate (outbound, runtime, source, build, edge, alerting, storage, control, delivery or account)")
+	domainName := fs.String("domain", "", "seal domain to migrate (outbound, runtime, source, build, edge, alerting, storage, control, delivery, account or consumer)")
 	dir := fs.String("dir", sealdomain.DefaultDir, "directory holding <domain>.age")
 	fleetKey := fs.String("fleet-key", secretbox.DefaultFleetKeyPath, "fleet.age identity (its .previous twin is loaded when present)")
 	hostKey := fs.String("host-key", secretbox.DefaultHostKeyPath, "host.age identity for legacy rows (optional)")
@@ -306,9 +306,9 @@ func runSealDomainMigrate(args []string) error {
 	if *check {
 		switch d {
 		case sealdomain.Outbound, sealdomain.Storage, sealdomain.Alerting, sealdomain.Source, sealdomain.Build, sealdomain.Runtime,
-			sealdomain.Edge, sealdomain.Delivery, sealdomain.Control:
+			sealdomain.Edge, sealdomain.Delivery, sealdomain.Control, sealdomain.Consumer:
 		default:
-			return errors.New("--check applies to --domain outbound, storage, alerting, source, build, runtime, edge, delivery and control only in this release")
+			return errors.New("--check applies to --domain outbound, storage, alerting, source, build, runtime, edge, delivery, control and consumer only in this release")
 		}
 		return runSealDomainCheck(*dsn, *dbEnv, d, *dir, *fleetKey, *hostKey, *jsonOut || jsonOutput)
 	}
@@ -325,9 +325,9 @@ func runSealDomainMigrate(args []string) error {
 		return runRuntimeBindingPass(*dsn, *dbEnv, *dir, *fleetKey, *hostKey, *runtimeSigningKey, *jsonOut || jsonOutput)
 	}
 	switch d {
-	case sealdomain.Outbound, sealdomain.Runtime, sealdomain.Source, sealdomain.Build, sealdomain.Edge, sealdomain.Alerting, sealdomain.Storage, sealdomain.Control, sealdomain.Delivery, sealdomain.Account:
+	case sealdomain.Outbound, sealdomain.Runtime, sealdomain.Source, sealdomain.Build, sealdomain.Edge, sealdomain.Alerting, sealdomain.Storage, sealdomain.Control, sealdomain.Delivery, sealdomain.Account, sealdomain.Consumer:
 	default:
-		return fmt.Errorf("domain %s is not wired in this release; only outbound, runtime, source, build, edge, alerting, storage, control, delivery and account migrate", d)
+		return fmt.Errorf("domain %s is not wired in this release; only outbound, runtime, source, build, edge, alerting, storage, control, delivery, account and consumer migrate", d)
 	}
 	fleet, err := secretbox.LoadHostKey(*fleetKey)
 	if err != nil {
@@ -404,6 +404,13 @@ func runSealDomainMigrate(args []string) error {
 			return errors.New("re-sealed runtime secrets no longer open with the fleet identity; pass --readers-verified once every vmmd reports faas_seal_domain_loaded{domain=\"runtime\"} 1 and the previous release left the rollback window")
 		}
 		report, err = migrateDomain(ctx, store, d, *dir, *fleetKey, *hostKey)
+	case sealdomain.Consumer:
+		// The consumer domain has no fleet copies; this is the rotation
+		// re-seal (ADR-20261206150000 §2).
+		if !*readersVerified {
+			return errors.New("re-sealed consumer credentials open only with the new consumer identity; pass --readers-verified once every secretd loaded it (faas_seal_domain_loaded{domain=\"consumer\"} 1 after the rotation converge) beside consumer.age.previous")
+		}
+		report, err = migrateDomain(ctx, store, d, *dir, *fleetKey, *hostKey)
 	}
 	if err != nil {
 		return err
@@ -440,8 +447,17 @@ func runSealDomainCheck(dsn, dbEnv string, d sealdomain.Domain, dir, fleetKey, h
 		return err
 	}
 	// Only the identities the readers drop count: the domain's own
-	// .previous stays with them through a rotation.
-	legacy, err := sealdomain.LoadReaderIdentities("", fleetKey, hostKey)
+	// .previous stays with them through a rotation. The consumer domain has
+	// no fleet copies, so its check counts what consumer.age.previous still
+	// opens: secretd drops that identity once none remain.
+	legacyLabel := "the fleet or host identity"
+	var legacy []*age.X25519Identity
+	if d == sealdomain.Consumer {
+		legacyLabel = "the previous consumer identity"
+		legacy, err = sealdomain.LoadReaderIdentities(sealdomain.IdentityPath(dir, d) + ".previous")
+	} else {
+		legacy, err = sealdomain.LoadReaderIdentities("", fleetKey, hostKey)
+	}
 	if err != nil && !errors.Is(err, sealdomain.ErrNoIdentity) {
 		return err
 	}
@@ -463,6 +479,8 @@ func runSealDomainCheck(dsn, dbEnv string, d sealdomain.Domain, dir, fleetKey, h
 		report, err = sealmigrate.CheckDelivery(ctx, store, domain, legacy)
 	case sealdomain.Control:
 		report, err = sealmigrate.CheckControl(ctx, store, domain, legacy)
+	case sealdomain.Consumer:
+		report, err = sealmigrate.CheckConsumer(ctx, store, domain, legacy)
 	default:
 		report, err = sealmigrate.CheckOutbound(ctx, store, domain, legacy)
 	}
@@ -474,14 +492,14 @@ func runSealDomainCheck(dsn, dbEnv string, d sealdomain.Domain, dir, fleetKey, h
 			return err
 		}
 	} else {
-		PrintOK(osStdout, "Seal domain %s checked: %d scanned, %d still open with the fleet or host identity, %d current, %d failed\n",
-			report.Domain, report.Scanned, report.Pending, report.Current, report.Failed)
+		PrintOK(osStdout, "Seal domain %s checked: %d scanned, %d still open with %s, %d current, %d failed\n",
+			report.Domain, report.Scanned, report.Pending, legacyLabel, report.Current, report.Failed)
 		if report.Skipped > 0 {
 			PrintOK(osStdout, "%d left on the fleet key: %s\n", report.Skipped, skippedReason(d))
 		}
 	}
 	if report.Pending > 0 {
-		return fmt.Errorf("%d %s values still open with the fleet or host identity; run seal-domain migrate --domain %s --readers-verified until none remain before its readers drop those identities", report.Pending, d, d)
+		return fmt.Errorf("%d %s values still open with %s; run seal-domain migrate --domain %s --readers-verified until none remain before its readers drop those identities", report.Pending, d, legacyLabel, d)
 	}
 	if report.Skipped > 0 {
 		return fmt.Errorf("%d %s values are left on the fleet key (%s); wait for them before its readers drop the fleet and host identities", report.Skipped, d, skippedReason(d))
@@ -623,6 +641,8 @@ func migrateDomain(ctx context.Context, store *state.PgStore, d sealdomain.Domai
 		return sealmigrate.MigrateDelivery(ctx, store, domain, legacy)
 	case sealdomain.Account:
 		return sealmigrate.MigrateAccount(ctx, store, domain, legacy)
+	case sealdomain.Consumer:
+		return sealmigrate.MigrateConsumer(ctx, store, domain, legacy)
 	}
 	return sealmigrate.MigrateOutbound(ctx, store, domain, legacy)
 }

@@ -121,7 +121,7 @@ func (s *sandboxServer) startCodeDriver() error {
 	if d.python != "" {
 		argv = append([]string{d.python}, argv...)
 	}
-	spec := sandboxCommandSpec{argv: argv, env: sandboxEnv(s.home, "app", false, nil), dir: s.workspace}
+	spec := sandboxCommandSpec{argv: argv, env: sandboxEnv(s.home, "app", false, s.commandEnv(nil)), dir: s.workspace}
 	proc, err := s.runner.start(spec)
 	if err != nil {
 		return sandboxError(sandboxproto.CodeStartFailed, "start the code interpreter: %s", err.Error())

@@ -136,6 +136,9 @@ type aiSettlement struct {
 	// X-Gregale-AI-Tags (ADR-1436).
 	endUser string
 	tags    []string
+	// customer is the platform tenant the call serves
+	// (ADR-20261212122309).
+	customer string
 	// traceID is the call's AI trace when its integration records traces
 	// (ADR 20261020202035).
 	traceID string
@@ -277,7 +280,7 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 		h.Metrics.ObserveAIUnpriced(metricIntegrationID)
 	}
 	if estimated, estimatedCost, ok := estimatedAIUsage(outcome, usage, settlement); ok {
-		usage, cost = estimated, estimatedCost
+		usage, cost = estimated, aiExactCost{Millicents: estimatedCost}
 		span.SetAttributes(attribute.Bool("gregale.ai.usage_estimated", true))
 	}
 	settled := settledAIUsage{usage: usage, outcome: outcome, cost: cost, timeToFirstByte: timeToFirstByte, capture: observer.capture}
@@ -294,7 +297,7 @@ func (h *Handler) settleAIUsage(ctx context.Context, integration Integration, ap
 type settledAIUsage struct {
 	usage           AIUsage
 	outcome         AIUsageOutcome
-	cost            int64
+	cost            aiExactCost
 	timeToFirstByte time.Duration
 	capture         *aiContentCapture
 	// toolCalls and toolSignature are the tool calls the response requested
@@ -310,14 +313,27 @@ type settledAIUsage struct {
 // Ordinary calls and realtime responses (ADR 20261019072722) share it.
 func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integration, appID string, settlement aiSettlement,
 	settled settledAIUsage, span oteltrace.Span, metricIntegrationID string) {
-	usage, outcome, cost, timeToFirstByte := settled.usage, settled.outcome, settled.cost, settled.timeToFirstByte
+	usage, outcome, exact, timeToFirstByte := settled.usage, settled.outcome, settled.cost, settled.timeToFirstByte
+	// A run's spend cap keeps the call's cost rounded up; the usage record
+	// carries it exactly, and the backend reports what it settled at, which
+	// the metric, the span and a replay or evaluation outcome then show, as
+	// the usage totals and the request log do (ADR-20261207081550). A
+	// backend that reports nothing leaves the rounded-up cost.
+	cost := exact.roundedUp()
+	settledCost := cost
+	var settledOutcome *replayOutcome
+	defer func() {
+		h.Metrics.ObserveAICost(metricIntegrationID, settledCost)
+		if settledCost > 0 {
+			span.SetAttributes(attribute.Int64("gregale.ai.cost_millicents", settledCost))
+		}
+		if settledOutcome != nil {
+			settledOutcome.cost = settledCost
+		}
+	}()
 	h.Metrics.ObserveAIUsage(metricIntegrationID, outcome, usage, timeToFirstByte)
-	h.Metrics.ObserveAICost(metricIntegrationID, cost)
 	h.settleAgentRunSpend(ctx, settlement.leaseID, cost, metricIntegrationID)
 	span.SetAttributes(aiSpanAttributes(integration.AIProvider, outcome, usage, timeToFirstByte)...)
-	if cost > 0 {
-		span.SetAttributes(attribute.Int64("gregale.ai.cost_millicents", cost))
-	}
 	if settlement.response != nil && settlement.response.result != "" {
 		span.SetAttributes(attribute.String("gregale.ai.response_check", settlement.response.result))
 	}
@@ -334,11 +350,13 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		caller = internal.caller
 		if internal.outcome != nil {
 			*internal.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
+			settledOutcome = internal.outcome
 		}
 	case replaying:
 		caller = AIUsageCallerReplay
 		if replay.outcome != nil {
 			*replay.outcome = replayOutcome{settled: true, outcome: outcome, usage: usage, cost: cost}
+			settledOutcome = replay.outcome
 		}
 	case caller == "":
 		caller = AIUsageCallerRuns
@@ -348,11 +366,14 @@ func (h *Handler) recordSettledAIUsage(ctx context.Context, integration Integrat
 		instanceID = settlement.instanceID
 	}
 	record := AIUsageRecord{
-		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: cost,
-		EndUser: settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
+		IntegrationID: integration.ID, Caller: caller, Outcome: outcome, Usage: usage, CostMillicents: exact.Millicents,
+		CostFraction: exact.Fraction,
+		EndUser:      settlement.endUser, Tags: settlement.tags, LeaseID: settlement.leaseID,
+		PlatformTenantID:           settlement.customer,
 		PromptCacheSavedMillicents: promptCacheSavedMillicents(integration, usage, cost),
 		TraceID:                    settlement.traceID, ToolCalls: settled.toolCalls, ToolSignature: settled.toolSignature,
 		CallID: settlement.callID, QualityFlags: settled.qualityFlags, InstanceID: instanceID,
+		settledCost: &settledCost,
 	}
 	if timeToFirstByte > 0 {
 		ttfb := timeToFirstByte.Milliseconds()
@@ -413,7 +434,8 @@ func (h *Handler) settleAICacheHit(ctx context.Context, integration Integration,
 		caller = AIUsageCallerRuns
 	}
 	record := AIUsageRecord{IntegrationID: integration.ID, Caller: caller, Outcome: AIUsageOutcomeKnown,
-		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID}
+		Usage: AIUsage{Model: usage.Model, Known: true}, Cached: true, CacheSavedMillicents: saved, LeaseID: settlement.leaseID,
+		PlatformTenantID: settlement.customer}
 	write := func(ctx context.Context) ([]AIBudgetAlert, error) { return nil, recorder.RecordAIUsage(ctx, record) }
 	if _, err := h.recordAIUsage(context.WithoutCancel(ctx), record, metricIntegrationID, write); err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "state_error")

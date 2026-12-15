@@ -11,10 +11,14 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const (
 	PRConfigPath       = ".gregale/postgres-rehearsal.json"
+	PRLockProbePath    = ".gregale/postgres-lock-probe.json"
+	PRTrafficPath      = ".gregale/postgres-migration-traffic.json"
 	PRFixturePath      = "rehearsal/seed.sql"
 	PRSmokePath        = "rehearsal/smoke.sql"
 	PRMaxArchiveBytes  = 16 << 20
@@ -67,16 +71,37 @@ func ParsePRConfig(data []byte) (PRConfig, error) {
 }
 
 type PRSource struct {
-	Config            *PRConfig
-	Migrations        map[string]string
-	Fixture           string
-	Smoke             string
-	AppDirectoryFound bool
+	Config                  *PRConfig
+	LockProbe               bool
+	Traffic                 *TrafficWorkload
+	CandidateTraffic        PRTrafficPreview
+	WriterFixtures          map[string]string
+	WriterFixturesTruncated bool
+	Migrations              map[string]string
+	Fixture                 string
+	Smoke                   string
+	AppDirectoryFound       bool
+}
+
+// PRTrafficPreview carries candidate-side metadata without retaining SQL.
+type PRTrafficPreview struct {
+	Present bool
+	Finding *PRFinding
 }
 
 // ReadPRSource reads just the SQL inputs and, on the base revision, the
 // opt-in configuration from a source archive. It never extracts files.
 func ReadPRSource(input io.Reader, appDirectory string, base bool) (PRSource, error) {
+	return readPRSource(input, appDirectory, base, false)
+}
+
+// ReadPRSourceWithTrafficPreview also checks a candidate workload for diagnostics.
+// Only the base revision can supply the rehearsal's Traffic workload.
+func ReadPRSourceWithTrafficPreview(input io.Reader, appDirectory string, base bool) (PRSource, error) {
+	return readPRSource(input, appDirectory, base, !base)
+}
+
+func readPRSource(input io.Reader, appDirectory string, base, previewCandidateTraffic bool) (PRSource, error) {
 	revision := "head"
 	if base {
 		revision = "base"
@@ -135,9 +160,21 @@ func ReadPRSource(input io.Reader, appDirectory string, base bool) (PRSource, er
 			}
 			source.AppDirectoryFound = true
 		}
+		if previewCandidateTraffic && (name == PRTrafficPath || name == PRTrafficPath+"/") {
+			if err := source.CandidateTraffic.inspect(archive, entry); err != nil {
+				return PRSource{}, err
+			}
+			continue
+		}
+		if previewCandidateTraffic && strings.HasPrefix(name, stagedWriterFixtureDir) {
+			if err := source.readWriterFixture(archive, entry, name); err != nil {
+				return PRSource{}, err
+			}
+			continue
+		}
 		migration, inMigrations := strings.CutPrefix(name, "migrations/")
 		isMigration := inMigrations && !strings.Contains(migration, "/") && strings.HasSuffix(migration, ".sql")
-		isBaseInput := base && (name == PRConfigPath || name == PRFixturePath)
+		isBaseInput := base && (name == PRConfigPath || name == PRFixturePath || name == PRLockProbePath || name == PRTrafficPath)
 		if !isMigration && name != PRSmokePath && !isBaseInput {
 			continue
 		}
@@ -163,6 +200,23 @@ func ReadPRSource(input io.Reader, appDirectory string, base bool) (PRSource, er
 					"Use a JSON object containing only source_database_id with the managed database UUID.")
 			}
 			source.Config = &config
+		case PRLockProbePath:
+			var probe struct {
+				Enabled *bool `json:"enabled"`
+			}
+			decoder := json.NewDecoder(bytes.NewReader(data))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&probe) != nil || probe.Enabled == nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+				return PRSource{}, prInputError(ErrPRSourceInvalid, "invalid_lock_probe_config", revision, name,
+					"Set enabled to true or false in the lock probe configuration.")
+			}
+			source.LockProbe = *probe.Enabled
+		case PRTrafficPath:
+			workload, err := ParseTrafficWorkload(data)
+			if err != nil {
+				return PRSource{}, &PRInputError{PRFinding: invalidTrafficWorkloadFinding(revision), cause: ErrPRSourceInvalid}
+			}
+			source.Traffic = &workload
 		case PRFixturePath:
 			source.Fixture = string(data)
 		case PRSmokePath:
@@ -178,6 +232,66 @@ func ReadPRSource(input io.Reader, appDirectory string, base bool) (PRSource, er
 		return PRSource{}, prExpandedLimitError(revision)
 	}
 	return source, nil
+}
+
+// Keep malformed optional fixtures separate from the ordinary SQL plan.
+func (source *PRSource) readWriterFixture(archive *tar.Reader, entry *tar.Header, name string) error {
+	name = strings.TrimSuffix(name, "/")
+	filename := strings.TrimPrefix(name, stagedWriterFixtureDir)
+	if filename == "" || strings.Contains(filename, "/") || !strings.HasSuffix(filename, ".json") ||
+		!api.ValidPostgresMigrationLockRiskPath(strings.TrimSuffix(filename, ".json")+".sql") {
+		return nil
+	}
+	if source.WriterFixtures == nil {
+		source.WriterFixtures = make(map[string]string)
+	}
+	if _, duplicate := source.WriterFixtures[name]; duplicate {
+		source.WriterFixtures[name] = ""
+		return nil
+	}
+	if len(source.WriterFixtures) >= maxPlanMigrations {
+		source.WriterFixturesTruncated = true
+		return nil
+	}
+	source.WriterFixtures[name] = ""
+	if entry.Typeflag != tar.TypeReg || entry.Size < 1 || entry.Size > MaxStagedWriterConfigBytes {
+		return nil
+	}
+	raw, err := io.ReadAll(archive)
+	if err != nil || int64(len(raw)) != entry.Size {
+		return ErrPRSourceInvalid
+	}
+	source.WriterFixtures[name] = string(raw)
+	return nil
+}
+
+func (p *PRTrafficPreview) inspect(archive *tar.Reader, entry *tar.Header) error {
+	if p.Present || entry.Typeflag != tar.TypeReg || entry.Size < 1 {
+		p.Present = true
+		p.Finding = &PRFinding{Code: "invalid_rehearsal_file", Revision: "head", Path: PRTrafficPath,
+			NextAction: "Commit one nonempty regular file at this path."}
+		return nil
+	}
+	p.Present = true
+	if entry.Size > MaxTrafficConfigBytes {
+		finding := invalidTrafficWorkloadFinding("head")
+		p.Finding = &finding
+		return nil
+	}
+	data, err := io.ReadAll(archive)
+	if err != nil || int64(len(data)) != entry.Size {
+		return ErrPRSourceInvalid
+	}
+	if _, err := ParseTrafficWorkload(data); err != nil {
+		finding := invalidTrafficWorkloadFinding("head")
+		p.Finding = &finding
+	}
+	return nil
+}
+
+func invalidTrafficWorkloadFinding(revision string) PRFinding {
+	return PRFinding{Code: InvalidTrafficWorkloadCode, Revision: revision, Path: PRTrafficPath,
+		NextAction: api.PostgresMigrationTrafficSetupAction(api.PostgresMigrationTrafficSetupInvalid, InvalidTrafficWorkloadCode)}
 }
 
 func prExpandedLimitError(revision string) error {
@@ -202,18 +316,13 @@ func PRMigrations(base, head PRSource) ([]string, []string, error) {
 
 func prMigrationNames(base, head PRSource) ([]string, []string, error) {
 	baseNames := slices.Sorted(maps.Keys(base.Migrations))
-	headNames := make([]string, 0, len(head.Migrations))
 	for _, name := range baseNames {
 		if sql, exists := head.Migrations[name]; !exists || sql != base.Migrations[name] {
 			return nil, nil, prInputError(ErrPRHistoryChanged, "migration_history_changed", "head", path.Join("migrations", name),
 				"Restore the base version of this migration and put the change in a new SQL file.")
 		}
 	}
-	for name := range head.Migrations {
-		if _, existed := base.Migrations[name]; !existed {
-			headNames = append(headNames, name)
-		}
-	}
+	headNames := CandidateMigrationNames(base, head)
 	if len(headNames) == 0 {
 		return nil, nil, prInputError(ErrPRNoMigration, "no_new_migrations", "head", "migrations",
 			"Only require a hosted rehearsal for changes that add a migration.")
@@ -232,8 +341,19 @@ func prMigrationNames(base, head PRSource) ([]string, []string, error) {
 		return nil, nil, prInputError(ErrPRSourceInvalid, "missing_rehearsal_smoke", "head", PRSmokePath,
 			"Commit a query on the candidate branch that returns one true boolean when the new release is compatible.")
 	}
-	slices.Sort(headNames)
 	return baseNames, headNames, nil
+}
+
+// CandidateMigrationNames returns new migration filenames in rehearsal order.
+func CandidateMigrationNames(base, head PRSource) []string {
+	names := make([]string, 0, len(head.Migrations))
+	for name := range head.Migrations {
+		if _, existed := base.Migrations[name]; !existed {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 func migrationSQL(source PRSource, names []string) []string {

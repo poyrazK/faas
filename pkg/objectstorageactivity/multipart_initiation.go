@@ -3,8 +3,10 @@ package objectstorageactivity
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -12,7 +14,7 @@ import (
 // ExecuteMultipartInitiation retains the original receipt through dispatch,
 // observation and activation. Unknown replies cannot cause a second creation.
 // A nil dispatch callback is reserved for ordinary legacy admission.
-func ExecuteMultipartInitiation(ctx context.Context, store, journal any, bucket state.ObjectBucket, u state.ObjectMultipartUpload, call func(context.Context, func(context.Context) error) (string, error)) (string, error) {
+func ExecuteMultipartInitiation(ctx context.Context, store, journal any, bucket state.ObjectBucket, u state.ObjectMultipartUpload, call func(context.Context, func(context.Context) error) (string, error), provider objectstorage.Provider) (string, error) {
 	legacy := func(callCtx context.Context) (string, error) { return call(callCtx, nil) }
 	st, ok := journal.(state.ObjectMultipartInitiationStore)
 	if !ok {
@@ -33,9 +35,40 @@ func ExecuteMultipartInitiation(ctx context.Context, store, journal any, bucket 
 		if d.ProviderUploadID != "" {
 			return d.ProviderUploadID, nil
 		}
-		// No listing, timeout or new lease proves ownership of an unknown native
-		// upload. Retain the original receipt until stronger proof is available.
-		return "", objectstorage.ErrUnavailable
+		recovery, ok := journal.(state.ObjectMultipartInitiationRecoveryStore)
+		request := objectrecovery.MultipartInitiation{
+			ReceiptID: u.ID, Bucket: bucket.PhysicalName, Key: u.Key,
+		}
+		prove := objectstorage.OwnedMultipartInitiationProver(provider, request, time.Time{})
+		if !ok || prove == nil || d.DispatchToken == "" {
+			return "", objectstorage.ErrUnavailable
+		}
+		metrics, ok := store.(state.ObjectStorageProviderUsageStore)
+		if !ok {
+			return "", objectstorage.ErrConfiguration
+		}
+		probe := func(lookup func(context.Context) (objectrecovery.MultipartInitiationProof, error)) (objectrecovery.MultipartInitiationProof, error) {
+			if err := metrics.RecordObjectStorageProviderRequest(ctx, bucket.ID, time.Now().UTC()); err != nil {
+				return objectrecovery.MultipartInitiationProof{}, err
+			}
+			return lookup(ctx)
+		}
+		proof, err := probe(prove)
+		if errors.Is(err, objectstorage.ErrNotFound) {
+			if _, bounded := objectrecovery.IssuedAt(u.ID); !bounded || u.ExpiresAt.After(time.Now()) {
+				return "", objectstorage.ErrUnavailable
+			}
+			proof, err = probe(objectstorage.OwnedMultipartInitiationProver(provider, request, u.ExpiresAt))
+		}
+		if err != nil {
+			return "", err
+		}
+		observeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectMutationObservationTimeout)
+		defer cancel()
+		if err := recovery.ObserveRecoveredObjectMultipartInitiation(observeCtx, u, proof); err != nil {
+			return "", err
+		}
+		return proof.UploadID, nil
 	}
 	id, err := call(ctx, func(dispatchCtx context.Context) error {
 		return st.DispatchObjectMultipartInitiation(dispatchCtx, u)

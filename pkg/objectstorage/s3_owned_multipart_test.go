@@ -8,8 +8,42 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/google/uuid"
 )
+
+func TestS3OwnedMultipartPreFreezeRejectionRequiresExactProof(t *testing.T) {
+	for _, tt := range []struct {
+		name, code          string
+		status              int
+		attempts, manifests []string
+		want                bool
+	}{
+		{name: "confirmed", code: "SlowDown", status: 503, attempts: []string{"attempt"}, manifests: []string{"manifest"}, want: true},
+		{name: "missing attempt", code: "SlowDown", status: 503, manifests: []string{"manifest"}},
+		{name: "foreign attempt", code: "SlowDown", status: 503, attempts: []string{"foreign"}, manifests: []string{"manifest"}},
+		{name: "duplicate attempt", code: "SlowDown", status: 503, attempts: []string{"attempt", "attempt"}, manifests: []string{"manifest"}},
+		{name: "foreign manifest", code: "SlowDown", status: 503, attempts: []string{"attempt"}, manifests: []string{"foreign"}},
+		{name: "duplicate manifest", code: "SlowDown", status: 503, attempts: []string{"attempt"}, manifests: []string{"manifest", "manifest"}},
+		{name: "different error", code: "ServiceUnavailable", status: 503, attempts: []string{"attempt"}, manifests: []string{"manifest"}},
+		{name: "different status", code: "SlowDown", status: 500, attempts: []string{"attempt"}, manifests: []string{"manifest"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			response := &http.Response{StatusCode: tt.status, Header: make(http.Header)}
+			for _, value := range tt.attempts {
+				response.Header.Add(OwnedNodeMultipartAttemptHeader, value)
+			}
+			for _, value := range tt.manifests {
+				response.Header.Add(OwnedNodeMultipartManifestHeader, value)
+			}
+			err := &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: response}, Err: &smithy.GenericAPIError{Code: tt.code}}
+			if got := isOwnedMultipartPreFreezeRejection(err, "attempt", "manifest"); got != tt.want {
+				t.Fatalf("accepted proof = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestS3OwnedMultipartRequiresExactManifest(t *testing.T) {
 	id := uuid.NewString()

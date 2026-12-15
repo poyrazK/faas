@@ -3,6 +3,6 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Time range in seconds to include in the pooled error history.
+ * Relative lookback in seconds (defaults to 3600). Use from and until for an exact window.
  */
 export type ManagedPostgresErrorHistoryWindow = number;

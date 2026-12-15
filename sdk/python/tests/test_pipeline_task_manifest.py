@@ -4,15 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from faas_sdk.preview import (
+from gregale.preview import (
     PIPELINE_TASK_MANIFEST_URI,
     JobContract,
     PipelineTaskManifestError,
     parse_pipeline_task_manifest,
     read_pipeline_task_manifest,
 )
-from faas_sdk.preview.pipeline_task_manifest import _build_manifest
-from faas_sdk.preview.pipeline_task_types import generate_pipeline_task_types
+from gregale.preview.pipeline_task_manifest import _build_manifest
+from gregale.preview.pipeline_task_types import generate_pipeline_task_types
 
 ROOT = Path(__file__).parents[1] / "request-contracts"
 if not ROOT.exists():

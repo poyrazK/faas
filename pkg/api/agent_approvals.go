@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -121,7 +122,39 @@ type AgentApprovalResponse struct {
 	Note string `json:"note,omitempty"`
 	// Reason is what the agent said the request is for, when it said
 	// (ADR-20261110182236). Untrusted agent text.
-	Reason string `json:"reason,omitempty"`
+	Reason              string                       `json:"reason,omitempty"`
+	ComparisonExecution *ComparisonApprovalExecution `json:"comparison_execution,omitempty"`
+}
+
+const (
+	ComparisonApprovalQueued   = "queued"
+	ComparisonApprovalApplying = "applying"
+	ComparisonApprovalApplied  = "applied"
+	ComparisonApprovalStale    = "stale"
+	ComparisonApprovalBlocked  = "blocked"
+	ComparisonApprovalExpired  = "expired"
+)
+
+// ComparisonApprovalExecution tracks the exact canary advance accepted in the browser.
+type ComparisonApprovalExecution struct {
+	Status  string `json:"status"`
+	AuditID string `json:"audit_id,omitempty"`
+	Code    string `json:"code,omitempty"`
+}
+
+func (e ComparisonApprovalExecution) Problem() *Problem {
+	switch e.Status {
+	case ComparisonApprovalStale:
+		return ComparisonCanaryAdvanceChanged()
+	case ComparisonApprovalBlocked:
+		return NewProblem(http.StatusConflict, e.Code, "Approved advance blocked",
+			"Open the approval page or release timeline to review this advance.")
+	case ComparisonApprovalExpired:
+		return NewProblem(http.StatusGone, CodeApprovalExpired, "Approved advance expired",
+			"Gregale did not apply this advance before its approval expired. Review the current stage before asking again.")
+	default:
+		return nil
+	}
 }
 
 // AgentApprovalChannelsRequest replaces the notification channels that get

@@ -86,7 +86,7 @@ func (h *Handler) DeleteSnapshot(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	id := r.PathValue("id")
-	if err := h.Store.RequestSandboxSnapshotDelete(r.Context(), acct.ID, id); err != nil {
+	if err := h.Store.CancelSandboxSnapshot(r.Context(), acct.ID, id); err != nil {
 		api.WriteProblem(w, h.snapshotProblem(acct, "sandbox.snapshot.delete", err))
 		return
 	}
@@ -104,6 +104,9 @@ func (h *Handler) snapshotProblem(acct state.Account, operation string, err erro
 }
 
 func snapshotView(s agentstore.SandboxSnapshot) api.SandboxSnapshot {
+	if s.SandboxID == "00000000-0000-0000-0000-000000000000" {
+		s.SandboxID = ""
+	}
 	return api.SandboxSnapshot{ID: s.ID, SandboxID: s.SandboxID, State: s.State, Bytes: s.Bytes, SHA256: s.SHA256,
 		ExpiresAt: s.ExpiresAt, CreatedAt: s.CreatedAt, ReadyAt: s.ReadyAt}
 }

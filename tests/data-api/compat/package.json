@@ -1,0 +1,10 @@
+{
+  "name": "gregale-data-api-compat",
+  "private": true,
+  "description": "Pinned Supabase clients the Data API must work with unchanged (ADR-20261208120000). Bump deliberately.",
+  "type": "module",
+  "dependencies": {
+    "@supabase/postgrest-js": "2.120.0",
+    "@supabase/supabase-js": "2.120.0"
+  }
+}

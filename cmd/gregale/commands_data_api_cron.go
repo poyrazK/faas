@@ -278,8 +278,10 @@ func upsertDataAPIJobCron(ctx context.Context, client *api.Client, slug, appID s
 		cron, err := client.UpdateCron(ctx, existing.CronID, update)
 		return cron, false, err
 	}
+	// A path cron takes no timeout_seconds (apid refuses it: command crons
+	// only); the job runs within the Data API's request deadline.
 	cron, err := client.CreateCron(ctx, slug, api.CreateCronRequest{AppID: appID, Schedule: spec.Schedule, Path: path, Timezone: spec.Timezone,
-		TimeoutSeconds: int(api.DataAPIJobCronTimeout / time.Second), SkipIfRunning: &skip})
+		SkipIfRunning: &skip})
 	return cron, true, err
 }
 

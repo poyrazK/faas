@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 58rem; margin: auto; padding: 0 1.5rem 2rem; }
+    nav { display: flex; flex-wrap: wrap; gap: 1rem; padding: 1rem 0; border-bottom: 1px solid #8886; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .65rem; }
+    code { overflow-wrap: anywhere; }
+    li { margin: .5rem 0; }
+  </style>
+</head>
+<body>
+{{with .Data}}
+<nav aria-label="Breadcrumb">
+  <a href="/dashboard/">Gregale</a>
+  <a href="/dashboard/apps/{{.App}}">{{.App}}</a>
+  <a href="/dashboard/releases/{{.DeploymentID}}">Exact release</a>
+</nav>
+<main>
+  <h1>Preview request evidence</h1>
+  <p>{{.Method}} returned <strong>HTTP {{.HTTPStatus}}</strong> in {{.LatencyMS}} ms.</p>
+  <dl>
+    <dt>Observed at</dt><dd><time datetime="{{.ObservedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.ObservedAt.Format "2006-01-02 15:04:05 MST"}}</time></dd>
+    <dt>Workload</dt><dd>{{.WorkloadApp}}</dd>
+    <dt>Deployment</dt><dd><code>{{.DeploymentID}}</code></dd>
+    <dt>Commit</dt><dd><code>{{.CommitSHA}}</code></dd>
+    <dt>Request</dt><dd><code>{{.RequestID}}</code></dd>
+    <dt>Trace</dt><dd><code>{{.TraceID}}</code></dd>
+  </dl>
+  <section aria-labelledby="runtime-logs">
+    <h2 id="runtime-logs">Runtime logs</h2>
+    {{if .Logs}}
+    <ul>{{range .Logs}}<li><code>{{.OccurredAt}} {{.Level}} {{.Message}}</code></li>{{end}}</ul>
+    {{if .LogsTruncated}}<p>Runtime log lines truncated.</p>{{end}}
+    {{else if eq .LogsStatus "unavailable"}}
+    <p>Runtime logs are unavailable for this request.</p>
+    {{else}}
+    <p>No correlated runtime logs were found.</p>
+    {{end}}
+  </section>
+</main>
+{{end}}
+</body>
+</html>

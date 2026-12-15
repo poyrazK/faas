@@ -72,7 +72,7 @@ func (e *Engine) refreshRuntimeConfigRolling(ctx context.Context, appID, wakeID 
 		}
 	}
 	if (refreshScope != "" || standardRefresh) && len(resident) == 0 {
-		return CoordOutcome{}, nil
+		return CoordOutcome{}, e.releaseScopedRefreshClaim(ctx, app, instances)
 	}
 	live := make([]state.Deployment, 0, len(deployments))
 	liveByID := make(map[string]state.Deployment)
@@ -415,6 +415,28 @@ func splitRoutedDeployments(live []state.Deployment) (routed, unrouted []state.D
 
 func runtimeConfigInstanceStale(instance state.Instance, boundary time.Time) bool {
 	return !runtimeConfigResolvedAt(instance).After(boundary)
+}
+
+// releaseScopedRefreshClaim returns an app to active when a scoped refresh
+// finds nothing of its scope resident. apid claimed the whole app (active →
+// evicted_cold) when it queued the refresh; the full path activates it again
+// before rolling, but this early return used to leave it parked while
+// another environment's instances kept serving, and the reaper stops a
+// parked app's instances. With nothing resident anywhere the app is idle and
+// stays parked.
+func (e *Engine) releaseScopedRefreshClaim(ctx context.Context, app state.App, instances []state.Instance) error {
+	if app.Status != state.AppEvictedCold {
+		return nil
+	}
+	for _, instance := range instances {
+		if runtimeConfigResident(instance) {
+			if _, err := compareAndSetAppStatus(ctx, e.store, app.ID, state.AppEvictedCold, state.AppActive); err != nil {
+				return fmt.Errorf("sched: runtime config restart: activate app %s: %w", app.ID, err)
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 func runtimeConfigResident(instance state.Instance) bool {

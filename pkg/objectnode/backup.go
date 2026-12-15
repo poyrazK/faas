@@ -124,7 +124,7 @@ func openBackupSource(ctx context.Context, source string) (*Store, error) {
 	if readJSON(filepath.Join(source, "format.json"), &format) != nil || format.Engine != "gregale-object-node" || format.Version < 3 || format.Version > 5 {
 		return fail(errors.New("object backup: source must be an initialized format-3, format-4 or format-5 primary directory"))
 	}
-	if err = s.initialize(); err != nil {
+	if err = s.initialize(context.WithoutCancel(ctx)); err != nil {
 		return fail(fmt.Errorf("object backup: recover source: %w", err))
 	}
 	if err = s.validateBackupCatalog(ctx); err != nil {

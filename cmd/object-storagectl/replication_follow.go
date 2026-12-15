@@ -22,10 +22,11 @@ type replicationFollowStats struct {
 
 type replicationFollowProgress struct {
 	objectnode.ReplicationProgress
-	Follow     replicationFollowStats      `json:"follow"`
-	Compaction objectnode.CompactionStatus `json:"compaction"`
-	ObservedAt time.Time                   `json:"observed_at"`
-	Error      string                      `json:"error,omitempty"`
+	Follow     replicationFollowStats          `json:"follow"`
+	Compaction objectnode.CompactionStatus     `json:"compaction"`
+	Scrub      *replicationFollowScrubProgress `json:"scrub,omitempty"`
+	ObservedAt time.Time                       `json:"observed_at"`
+	Error      string                          `json:"error,omitempty"`
 }
 
 func (s *replicationFollowStats) success(p objectnode.ReplicationProgress) {
@@ -45,6 +46,22 @@ func (s *replicationFollowStats) wait(ctx context.Context, source objectnode.Rep
 	started := time.Now()
 	_, err := waiter.WaitForChange(ctx, *cursor)
 	s.WaitMS += float64(time.Since(started)) / float64(time.Millisecond)
+	return err
+}
+
+func (s *replicationFollowStats) waitUntil(ctx context.Context, source objectnode.ReplicationSource, cursor *objectnode.ReplicationWaitCursor, next time.Time) error {
+	if next.IsZero() {
+		return s.wait(ctx, source, cursor)
+	}
+	if !time.Now().Before(next) {
+		return ctx.Err()
+	}
+	waitCtx, cancel := context.WithDeadline(ctx, next)
+	defer cancel()
+	err := s.wait(waitCtx, source, cursor)
+	if ctx.Err() == nil && errors.Is(waitCtx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
 	return err
 }
 

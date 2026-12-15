@@ -1,0 +1,113 @@
+<section aria-labelledby="rebuild-heading" data-rebuild-deployment="{{.Data.Deployment.ID}}" data-rebuild-app="{{.Data.App.Slug}}" id="deployment-rebuild">
+  <h2 id="rebuild-heading">Rebuild this deployment</h2>
+  <p>The rebuild uses this deployment's GitHub commit and stages a new release at 0% production traffic.</p>
+  <label for="rebuild-cache">Build cache</label>
+  <select id="rebuild-cache">
+    <option value="reuse">Use existing build cache</option>
+    <option value="bypass">Skip build cache</option>
+  </select>
+  <button class="btn" type="button" id="rebuild-review">Review rebuild</button>
+  <p id="rebuild-status" role="status" aria-live="polite"></p>
+  <dl id="rebuild-details" hidden></dl>
+  <button class="btn" type="button" id="rebuild-apply" hidden>Start rebuild</button>
+  <button class="btn" type="button" id="rebuild-refresh" hidden>Refresh rebuild</button>
+  <a id="rebuilt-release" hidden>View the rebuilt release</a>
+</section>
+<script nonce="{{.Nonce}}">
+(() => {
+  'use strict';
+  const el = (id) => document.getElementById(id);
+  const root = el('deployment-rebuild');
+  const original = root.dataset.rebuildDeployment;
+  const endpoint = '/v1/deployments/' + encodeURIComponent(original) + '/rebuilds';
+  const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  let receiptID = new URL(location.href).searchParams.get('rebuild') || '';
+  if (!uuid.test(receiptID)) receiptID = '';
+  let waiting = false;
+  const status = el('rebuild-status');
+  const apply = el('rebuild-apply');
+  const refresh = el('rebuild-refresh');
+  const review = el('rebuild-review');
+  const cache = el('rebuild-cache');
+  const details = el('rebuild-details');
+  const link = el('rebuilt-release');
+  function show(receipt) {
+    if (!uuid.test(receipt.id) || receipt.original_deployment_id !== original || receipt.app !== root.dataset.rebuildApp)
+      throw new Error('Unexpected rebuild receipt');
+    receiptID = receipt.id;
+    cache.value = receipt.cache_mode;
+    const page = new URL(location.href);
+    page.searchParams.set('rebuild', receiptID);
+    history.replaceState(null, '', page);
+    details.replaceChildren();
+    const append = (label, value) => {
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = label;
+      description.textContent = value;
+      details.append(term, description);
+    };
+    append('Commit', receipt.repository + '@' + receipt.commit_sha);
+    append('Build root', receipt.source_root || '.');
+    append('Cache', receipt.cache_mode === 'bypass' ? 'Skip build cache' : 'Use existing build cache');
+    append('Staging', 'GET ' + receipt.probe_path + ' · 0% production traffic');
+    append('Current serving release', receipt.predecessor_deployment_id);
+    if (receipt.required_checks.length) append('Required jobs', receipt.required_checks.join(', '));
+    if (receipt.browser_check_spec) append('Browser check', receipt.browser_check_spec);
+    append('Receipt', receiptID);
+    if (receipt.build_id) append('Build', receipt.build_id + ' · ' + receipt.build_status);
+    if (receipt.build_cache_status) append('Builder cache result', receipt.build_cache_status);
+    details.hidden = false;
+    link.hidden = !uuid.test(receipt.deployment_id || '');
+    if (!link.hidden) link.href = '/dashboard/releases/' + encodeURIComponent(receipt.deployment_id);
+    const messages = {
+      planned: 'Review the source and cache choice before starting.',
+      submitting: 'Gregale is submitting the rebuild. Refresh to check its receipt.',
+      resume_available: 'Submission was interrupted. Continue with this saved receipt.',
+      expired: 'This review expired. Review the rebuild again.',
+      accepted: 'Gregale accepted the build. Deployment status is ' + receipt.deployment_status + '.'
+    };
+    status.textContent = messages[receipt.status] || receipt.status;
+    apply.hidden = !['planned', 'resume_available'].includes(receipt.status);
+    apply.textContent = receipt.status === 'resume_available' ? 'Resume rebuild' : 'Start rebuild';
+  }
+  async function request(suffix, body) {
+    if (waiting) return;
+    waiting = true;
+    review.disabled = refresh.disabled = cache.disabled = true;
+    apply.hidden = true;
+    status.textContent = 'Reading the rebuild receipt…';
+    try {
+      const options = {credentials: 'same-origin', cache: 'no-store'};
+      if (body !== undefined) {
+        options.method = 'POST';
+        options.headers = {'Content-Type': 'application/json'};
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(endpoint + suffix, options);
+      if (!response.ok) {
+        const problem = await response.json();
+        status.textContent = problem.detail || problem.title || 'Rebuild request failed.';
+        return;
+      }
+      show(await response.json());
+    } catch (_) {
+      status.textContent = receiptID ? 'Refresh the saved receipt to see the rebuild status.' : 'Could not review the rebuild. Try again.';
+    } finally {
+      review.disabled = refresh.disabled = cache.disabled = false;
+      refresh.hidden = !receiptID;
+      waiting = false;
+    }
+  }
+  cache.addEventListener('change', () => {
+    if (apply.hidden) return;
+    apply.hidden = true;
+    status.textContent = 'Review the selected cache option before starting.';
+  });
+  review.addEventListener('click', () => request('', {cache_mode: cache.value}));
+  apply.addEventListener('click', () => { if (receiptID) request('/' + receiptID + '/apply', {}); });
+  const loadReceipt = () => { if (receiptID) request('/' + receiptID); };
+  refresh.addEventListener('click', loadReceipt);
+  loadReceipt();
+})();
+</script>

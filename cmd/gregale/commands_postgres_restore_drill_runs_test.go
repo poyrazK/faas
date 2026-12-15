@@ -25,13 +25,36 @@ func TestPostgresRestoreDrillCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reads atomic.Int32
-	var plans atomic.Int32
+	var plans, scheduleReads, scheduleWrites, scheduleDeletes atomic.Int32
 	var checkPassed atomic.Bool
 	checkPassed.Store(true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		result := api.ManagedPostgresRestoreDrillRun{RunID: runID, SourceDatabaseID: id, PointInTime: stamp,
 			ExpectTable: "public.orders", Status: "running", Step: "restore"}
 		switch {
+		case r.URL.Path == restoreDrills+"/schedule":
+			due := stamp.Add(24 * time.Hour)
+			schedule := api.ManagedPostgresRestoreDrillSchedule{SourceDatabaseID: id, Enabled: true, Status: "scheduled",
+				Code: "restore_drill_schedule_active", NextAction: "wait_for_schedule", Billing: "standard_branch_usage",
+				EverySeconds: 86400, ExpectTable: "public.orders", NextDueAt: &due}
+			switch r.Method {
+			case http.MethodGet:
+				scheduleReads.Add(1)
+			case http.MethodPut:
+				scheduleWrites.Add(1)
+				var req api.SetManagedPostgresRestoreDrillScheduleRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ExpectTable != schedule.ExpectTable || req.EverySeconds != schedule.EverySeconds {
+					t.Errorf("invalid schedule request: %+v %v", req, err)
+				}
+			case http.MethodDelete:
+				scheduleDeletes.Add(1)
+				schedule = api.ManagedPostgresRestoreDrillSchedule{SourceDatabaseID: id, Status: "disabled",
+					Code: "restore_drill_schedule_disabled", NextAction: "set_schedule", Billing: "standard_branch_usage"}
+			default:
+				t.Errorf("unexpected schedule method %s", r.Method)
+			}
+			_ = json.NewEncoder(w).Encode(schedule)
+			return
 		case r.Method == http.MethodGet && r.URL.Path == restoreDrills+"/plan":
 			plans.Add(1)
 			if r.URL.Query().Get("point_in_time") != point || r.URL.Query().Get("expect_table") != "public.orders" {
@@ -137,5 +160,29 @@ func TestPostgresRestoreDrillCLI(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil || plan.Status != "ready" || plan.NextAction != "start_restore_drill" ||
 		plan.BranchCapacity == nil || plan.BranchCapacity.Available != 1 || !slices.Contains(plan.CommandArgs, runID) || plans.Load() != 1 {
 		t.Fatalf("plan omitted the proposed run: %s (%v)", &stdout, err)
+	}
+	for _, tc := range []struct {
+		command []string
+		enabled bool
+	}{
+		{[]string{"set", id, "--every", "1d", "--expect-table", "public.orders"}, true},
+		{[]string{"status", id}, true},
+		{[]string{"disable", id}, false},
+	} {
+		stdout.Reset()
+		args := append(prefix, "restore-drill-schedule")
+		if exit := main.Run(append(args, tc.command...)); exit != 0 {
+			t.Fatalf("schedule %s exit=%d output=%s", tc.command[0], exit, &stdout)
+		}
+		var got api.ManagedPostgresRestoreDrillSchedule
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || got.Enabled != tc.enabled || got.SourceDatabaseID != id {
+			t.Fatalf("schedule %s output: %s (%v)", tc.command[0], &stdout, err)
+		}
+	}
+	if exit := main.Run(append(prefix, "restore-drill-schedule", "set", id, "--every", "1ms")); exit == 0 {
+		t.Fatal("sub-hour schedule succeeded")
+	}
+	if scheduleReads.Load() != 1 || scheduleWrites.Load() != 1 || scheduleDeletes.Load() != 1 {
+		t.Fatal("schedule commands used the wrong routes or sent an invalid cadence")
 	}
 }

@@ -12,7 +12,7 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
-const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
 const masked = (opcode, text, fin = true) => {
@@ -87,6 +87,48 @@ test('act reads the kinds ADR-20261128180713 adds', () => {
     ['tab_open', '--', 'javascript:alert(1)'], ['tab_switch'], ['tab_close', '--tab', '0']]) {
     assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
   }
+});
+
+test('act reads the form and page actions ADR-20261211201414 adds', () => {
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  assert.equal(actArgs(['click', '--selector-b64', b64('#buy -- now')]).selector, '#buy -- now');
+  const dbl = actArgs(['click', '--ref', '2', '--button', 'right', '--clicks', '2']);
+  assert.equal(dbl.button, 'right');
+  assert.equal(dbl.clicks, 2);
+  const drag = actArgs(['drag', '--selector-b64', b64('.card'), '--to-selector-b64', b64('#done')]);
+  assert.deepEqual([drag.selector, drag.toSelector], ['.card', '#done']);
+  assert.equal(actArgs(['drag', '--ref', '1', '--to-ref', '4']).toRef, 4);
+  assert.equal(actArgs(['check', '--ref', '3', '--checked', 'false']).checked, false);
+  assert.equal(actArgs(['check', '--selector-b64', b64('#terms'), '--checked', 'true']).checked, true);
+  assert.equal(actArgs(['type', '--selector-b64', b64('input[name=q]'), '--', 'shoes']).value, 'shoes');
+  assert.equal(actArgs(['wait', '--for', 'selector', '--selector-b64', b64('.results li')]).selector, '.results li');
+  assert.equal(actArgs(['wait', '--for', 'network_idle']).waitFor, 'network_idle');
+  for (const bad of [
+    ['click', '--ref', '2', '--selector-b64', b64('#buy')],
+    ['click', '--ref', '2', '--clicks', '4'],
+    ['click', '--ref', '2', '--button', 'back'],
+    ['hover', '--ref', '2', '--button', 'right'],
+    ['drag', '--ref', '1'],
+    ['drag', '--ref', '1', '--to-ref', '2', '--to-selector-b64', b64('#done')],
+    ['click', '--ref', '1', '--to-ref', '2'],
+    ['check', '--ref', '1'],
+    ['check', '--ref', '1', '--checked', 'yes'],
+    ['click', '--ref', '1', '--checked', 'true'],
+    ['wait', '--for', 'selector'],
+    ['wait', '--for', 'text', '--selector-b64', b64('a'), '--', 'x'],
+    ['navigate', '--selector-b64', b64('a'), '--', 'https://example.com/'],
+    ['click', '--selector-b64', b64('a\nb')],
+    ['click', '--selector-b64', b64('a'.repeat(501))],
+    ['click', '--selector-b64', '!!notbase64'],
+  ]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('pointScript and refQuery keep caller text out of page script', () => {
+  assert.equal(refQuery('3"]; alert(1); //'), '[data-gregale-ref="NaN"]');
+  assert.match(pointScript('[data-gregale-target]'), /document\.querySelector\('\[data-gregale-target\]'\)/);
+  assert.doesNotThrow(() => new Function(pointScript(refQuery(2))));
 });
 
 test('upload takes only clean paths under /workspace', () => {
@@ -1252,4 +1294,539 @@ test('the live page\'s script parses', async () => {
   const vm = await import('node:vm');
   assert.doesNotThrow(() => new vm.Script(script));
   assert.match(LIVE_PAGE, /id="dialog"/);
+});
+
+// ---- Storage state (ADR-20261206194509) ------------------------------------
+
+test('storage_state act flags', () => {
+  assert.deepEqual(capture.storageStateArgs(['storage_state_import', '--path', '/workspace/s.json', '--remove']),
+    { kind: 'storage_state_import', timeout: 30, remove: true, path: '/workspace/s.json' });
+  assert.deepEqual(capture.storageStateArgs(['storage_state_export']), { kind: 'storage_state_export', timeout: 30, remove: false });
+  assert.throws(() => capture.storageStateArgs(['storage_state_import']), /missing --path/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--remove']), /goes with storage_state_import/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/etc/passwd']), /under \/workspace/);
+  assert.throws(() => capture.storageStateArgs(['storage_state_export', '--path', '/workspace/../x']), /under \/workspace/);
+});
+
+test('a storageState file reads into CDP cookies and localStorage per origin', () => {
+  const now = Date.UTC(2026, 11, 6);
+  const later = now / 1000 + 3600;
+  const state = capture.parseStorageState(JSON.stringify({
+    cookies: [
+      { name: 'sid', value: 'v', domain: '.e.com', path: '/', expires: later, httpOnly: true, secure: true, sameSite: 'Lax' },
+      { name: 'session', value: 's', domain: 'app.e.com', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'None' },
+      { name: 'old', value: 'x', domain: 'e.com', path: '/', expires: now / 1000 - 1 },
+      { name: 'bad', value: 'x' },
+    ],
+    origins: [{ origin: 'https://app.e.com', localStorage: [{ name: 'token', value: 't' }] },
+      { origin: 'https://app.e.com/', localStorage: [{ name: 'more', value: 'm' }] }],
+    indexedDB: [],
+  }), now);
+  assert.deepEqual(state.cookies, [
+    { name: 'sid', value: 'v', domain: '.e.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax', expires: later },
+    { name: 'session', value: 's', domain: 'app.e.com', path: '/', secure: false, httpOnly: false, sameSite: 'None' }]);
+  assert.equal(state.skipped, 2, 'expired and malformed cookies are skipped');
+  assert.deepEqual(state.origins, [{ origin: 'https://app.e.com', items: [['token', 't'], ['more', 'm']] }]);
+  assert.throws(() => capture.parseStorageState('nope'), /not JSON/);
+  assert.throws(() => capture.parseStorageState('[]'), /storageState object/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'file:///x', localStorage: [] }] })), /http\(s\) origin/);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ cookies: new Array(capture.STORAGE_STATE_COOKIES_MAX + 1).fill({}) })), /at most 3000/);
+  assert.throws(() => capture.parseStorageState('x'.repeat(capture.STORAGE_STATE_MAX_BYTES + 1)), /over 4 MiB/);
+  // A default port is the same origin; a path is not an origin.
+  assert.deepEqual(capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com:443', localStorage: [] }] })).origins,
+    [{ origin: 'https://e.com', items: [] }]);
+  assert.throws(() => capture.parseStorageState(JSON.stringify({ origins: [{ origin: 'https://e.com/app', localStorage: [] }] })), /http\(s\) origin/);
+});
+
+test('a storage state action stops its per-origin work before its timeout', () => {
+  assert.equal(capture.storageStateDeadline(30, 1000), 1000 + 30_000 - capture.STORAGE_STATE_MARGIN_MS);
+  assert.equal(capture.storageStateDeadline(2, 1000), 2000, 'a short timeout still gets a second');
+});
+
+test('an export writes cookies as Playwright does and reads the origins it saw', () => {
+  assert.deepEqual(capture.storageStateCookie({ name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, session: true,
+    httpOnly: true, secure: true, sameSite: 'Strict', size: 2, priority: 'Medium' }),
+  { name: 'a', value: 'b', domain: '.e.com', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Strict' });
+  assert.equal(capture.storageStateCookie({ name: 'a', value: 'b', domain: 'e.com', expires: 99, session: false }).sameSite, 'Lax');
+  assert.deepEqual(capture.exportOrigins(['https://app.e.com', 'about:blank', 'http://x.test:8080'], [{ domain: '.e.com' }, { domain: 'app.e.com' }]),
+    ['https://app.e.com', 'http://x.test:8080', 'https://e.com']);
+  assert.equal(capture.exportOrigins(['https://a.com', 'https://b.com'], [], 1).length, 1);
+});
+
+test('the capture remembers visited origins and leaves the storage state tab out', async () => {
+  const store = capture.captureStore();
+  store.visit('https://a.com/x');
+  store.visit('https://b.com/');
+  store.visit('https://a.com/y');
+  store.visit('chrome://newtab/');
+  store.visit('https://c.com' + capture.STORAGE_STATE_PAGE);
+  assert.deepEqual(store.origins(), ['https://a.com', 'https://b.com']);
+  store.request('k', 'T1', { requestId: 'k', timestamp: 1, wallTime: 1,
+    request: { method: 'GET', url: 'https://c.com' + capture.STORAGE_STATE_PAGE, headers: {} } });
+  assert.equal(store.networkPage().entries.length, 0);
+  const dir = mkdtempSync(join(tmpdir(), 'gb-ss-'));
+  const socket = join(dir, 'capture.sock');
+  const server = capture.captureServer(store, socket);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    assert.deepEqual(await capture.captureRead('/origins', socket), { origins: ['https://a.com', 'https://b.com'] });
+  } finally {
+    server.close();
+  }
+});
+
+// ADR-20261208174206 §5: the browser trusts the session's broker CA by its
+// key hash when egress_trust wrote one, and adds nothing otherwise.
+test('egressTrustArgs trusts the broker CA only when its hash is there', async () => {
+  const { egressTrustArgs } = await import('./gregale-browser.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'egress-'));
+  const hash = 'n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=';
+  writeFileSync(join(dir, 'ok.spki'), hash + '\n');
+  writeFileSync(join(dir, 'bad.spki'), 'x --evil-flag\n');
+  assert.deepEqual(egressTrustArgs(join(dir, 'ok.spki')), [`--ignore-certificate-errors-spki-list=${hash}`]);
+  assert.deepEqual(egressTrustArgs(join(dir, 'bad.spki')), []);
+  assert.deepEqual(egressTrustArgs(join(dir, 'missing.spki')), []);
+});
+
+// ADR-20261208072512 §1: a full-page screenshot.
+test('act takes --full-page with a screenshot, not on mcp', () => {
+  const shot = '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg';
+  assert.equal(actArgs(['snapshot', '--screenshot', shot, '--full-page']).fullPage, true);
+  assert.throws(() => actArgs(['snapshot', '--full-page']), /goes with --screenshot/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_take_screenshot', '--screenshot', shot, '--full-page', '--', '{}']),
+    /goes with --screenshot/);
+});
+
+test('a full-page screenshot captures the content size, one pixel per CSS pixel, within the cap', () => {
+  const p = capture.fullPageParams({ width: 1280, height: 5000.4 }, 2, 55);
+  assert.deepEqual(p.params, { format: 'jpeg', quality: 55, captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width: 1280, height: 5001, scale: 0.5 } });
+  assert.equal(p.clipped, false);
+  const tall = capture.fullPageParams({ width: 1280, height: 40_000 }, 1, 70);
+  assert.equal(tall.params.clip.height, capture.FULL_PAGE_MAX_PX);
+  assert.equal(tall.params.clip.scale, 1);
+  assert.equal(tall.clipped, true);
+  // Chromium renders at device pixels: at dpr 3 a side is at most a third
+  // of the cap in CSS pixels.
+  const phone = capture.fullPageParams({ width: 390, height: 10_000 }, 3, 70);
+  assert.equal(phone.params.clip.height, Math.floor(capture.FULL_PAGE_MAX_PX / 3));
+  assert.equal(phone.params.clip.width, 390);
+  assert.equal(phone.clipped, true);
+  assert.equal(capture.fullPageParams({ width: 390, height: 5000 }, 3, 70).clipped, false);
+  assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
+});
+
+// ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
+test('pdf page ranges start at page 1 and never run backwards', () => {
+  for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
+    assert.equal(capture.pdfPageRanges(ok), true, ok);
+  }
+  for (const bad of ['0', '0-2', '5-3', '1,4-2', '1;2', '', 3]) {
+    assert.equal(capture.pdfPageRanges(bad), false, String(bad));
+  }
+});
+
+// ADR-20261208072512 §2: act pdf.
+test('act pdf reads its path and Playwright options into printToPDF params', () => {
+  const a = capture.pdfArgs(['pdf', '--path', '/workspace/out/a.pdf', '--timeout', '20', '--', JSON.stringify({
+    format: 'A4', landscape: true, print_background: true, scale: 1.5, page_ranges: '1-3, 5',
+    margin: { top: '1in', right: '2.54cm', bottom: '25.4mm', left: '96px' }, display_header_footer: true,
+    header_template: '<span class=title></span>', footer_template: '<span class=pageNumber></span>', prefer_css_page_size: true,
+    outline: true, tagged: true })]);
+  assert.equal(a.path, '/workspace/out/a.pdf');
+  assert.equal(a.timeout, 20);
+  const near = (x, y) => Math.abs(x - y) < 1e-9;
+  assert.ok(near(a.params.marginRight, 1) && near(a.params.marginBottom, 1) && a.params.marginTop === 1 && a.params.marginLeft === 1);
+  assert.deepEqual({ ...a.params, marginRight: 1, marginBottom: 1 }, { landscape: true, displayHeaderFooter: true, printBackground: true,
+    scale: 1.5, paperWidth: 8.27, paperHeight: 11.7, marginTop: 1, marginRight: 1, marginBottom: 1, marginLeft: 1, pageRanges: '1-3,5',
+    headerTemplate: '<span class=title></span>', footerTemplate: '<span class=pageNumber></span>', preferCSSPageSize: true,
+    generateTaggedPDF: true, generateDocumentOutline: true, transferMode: 'ReturnAsStream' });
+  const d = capture.pdfArgs(['pdf']);
+  assert.equal(d.path, capture.PDF_DEFAULT_PATH);
+  assert.equal(d.params.paperWidth, 8.5);
+  assert.equal(d.params.paperHeight, 11);
+  assert.equal(capture.pdfArgs(['pdf', '--', '{"width":"816","height":"1056px"}']).params.paperWidth, 8.5);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/etc/a.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/workspace/.gregale-x.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"format":"B5"}']), /format must be one of/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"width":"8in"}']), /go together/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"scale":3}']), /0.1 to 2/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"page_ranges":"1;2"}']), /page_ranges/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"margin":{"top":"1pt"}}']), /is not a length/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '[1]']), /JSON object/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', JSON.stringify({ footer_template: 'x'.repeat(capture.PDF_TEMPLATE_MAX_CHARS + 1) })]),
+    /at most/);
+});
+
+test('a PDF stream is read to its end, refused past the cap, and closed either way', async () => {
+  const fake = (chunks) => {
+    const sent = [];
+    return { sent, send: async (method) => {
+      sent.push(method);
+      if (method === 'IO.read') {
+        const c = chunks.shift();
+        return { base64Encoded: true, data: Buffer.from(c).toString('base64'), eof: chunks.length === 0 };
+      }
+      return {};
+    } };
+  };
+  const ok = fake(['%PDF-', '1.7']);
+  assert.equal((await capture.readPDFStream(ok, 's1')).toString(), '%PDF-1.7');
+  assert.deepEqual(ok.sent, ['IO.read', 'IO.read', 'IO.close']);
+  const big = fake(['12345', '67890']);
+  await assert.rejects(capture.readPDFStream(big, 's2', 8), /over/);
+  assert.equal(big.sent.at(-1), 'IO.close');
+  const dir = mkdtempSync(join(tmpdir(), 'gb-pdf-'));
+  capture.writePDF(join(dir, 'sub', 'a.pdf'), Buffer.from('%PDF'));
+  assert.equal(readFileSync(join(dir, 'sub', 'a.pdf'), 'utf8'), '%PDF');
+  assert.deepEqual(readdirSync(join(dir, 'sub')), ['a.pdf']);
+});
+
+// ADR-20261210083758 §2: act extract.
+test('act extract reads its selector as base64 and refuses bad flags', () => {
+  const sel = Buffer.from('main .price').toString('base64');
+  const a = capture.extractArgs(['extract', '--selector-b64', sel, '--timeout', '20', '--max-chars', '4000']);
+  assert.deepEqual({ kind: a.kind, selector: a.selector, timeout: a.timeout }, { kind: 'extract', selector: 'main .price', timeout: 20 });
+  assert.equal(capture.extractArgs(['extract']).selector, '');
+  assert.throws(() => capture.extractArgs(['extract', '--selector-b64', Buffer.from('a\nb').toString('base64')]), /printable/);
+  assert.throws(() => capture.extractArgs(['extract', '--selector-b64', Buffer.from('a'.repeat(501)).toString('base64')]), /1 to 500/);
+  assert.throws(() => capture.extractArgs(['extract', '--bogus', 'x']), /unknown flag/);
+});
+
+// fakeDOM is just enough of a DOM for extractScript.
+function fakeDOM(body, { title = 'Shop', href = 'https://shop.example/p/1' } = {}) {
+  const all = [];
+  const wire = (node, parent) => {
+    node.parentElement = parent;
+    all.push(node);
+    node.children = node.childNodes.filter((c) => c.nodeType === 1);
+    for (const c of node.children) wire(c, node);
+  };
+  wire(body, null);
+  const matches = (node, sel) => sel.split(/\s+/).at(-1).split('.').every((part, i) =>
+    i === 0 ? part === '' || node.tagName === part.toUpperCase() : (node.attrs.class || '').split(' ').includes(part));
+  const document = {
+    body, title, baseURI: href,
+    querySelector(sel) {
+      if (sel.startsWith('label[for=')) {
+        const id = /"(.*)"/.exec(sel)[1];
+        return all.find((e) => e.tagName === 'LABEL' && e.attrs.for === id) || null;
+      }
+      if (sel.includes('!')) {
+        throw new SyntaxError(`'${sel}' is not a valid selector`);
+      }
+      return all.find((e) => matches(e, sel)) || null;
+    },
+    querySelectorAll(sel) {
+      if (sel.includes('!')) {
+        throw new SyntaxError(`'${sel}' is not a valid selector`);
+      }
+      return all.filter((e) => matches(e, sel));
+    },
+  };
+  return { document, location: { href }, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), CSS: { escape: (s) => s }, URL };
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = {
+    nodeType: 1, tagName: tag.toUpperCase(), attrs, hidden: attrs.hidden === true, id: attrs.id || '', name: attrs.name || '',
+    value: attrs.value, checked: attrs.checked === true,
+    childNodes: kids.map((k) => (typeof k === 'string' ? { nodeType: 3, nodeValue: k } : k)),
+    getAttribute(n) { return n in attrs ? String(attrs[n]) : null; },
+    contains(other) {
+      for (let p = other; p; p = p.parentElement) {
+        if (p === this) return true;
+      }
+      return false;
+    },
+    checkVisibility() { return attrs.style !== 'display:none'; },
+    closest(t) {
+      for (let p = this; p; p = p.parentElement) {
+        if (p.tagName === t.toUpperCase()) return p;
+      }
+      return null;
+    },
+    get innerText() { return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.innerText)).join(''); },
+    get textContent() { return this.innerText; },
+  };
+  if (attrs.options) {
+    e.selectedOptions = attrs.options.map((o) => ({ textContent: o }));
+  }
+  return e;
+}
+
+const runExtract = (dom, selector, max) => new Function('document', 'location', 'getComputedStyle', 'CSS', 'URL',
+  `return ${capture.extractScript(selector, max)};`)(dom.document, dom.location, dom.getComputedStyle, dom.CSS, dom.URL);
+
+test('act extract reads the page as compact Markdown', () => {
+  const page = el('body', {},
+    el('nav', {}, el('a', { href: '/' }, 'Home')),
+    el('main', {},
+      el('h1', {}, 'Blue kettle'),
+      el('p', {}, 'Price: ', el('strong', {}, '19.99 EUR'), el('br'), 'In stock'),
+      el('img', { alt: 'A blue kettle' }),
+      el('ul', {}, el('li', {}, '1.7 l'), el('li', {}, 'Steel')),
+      el('table', {}, el('tr', {}, el('th', {}, 'Size'), el('th', {}, 'Price')), el('tr', {}, el('td', {}, 'S|M'), el('td', {}, '19.99'))),
+      el('label', { for: 'qty' }, 'Quantity'), el('input', { id: 'qty', value: '2' }),
+      el('input', { type: 'password', value: 'secret' }),
+      el('select', { name: 'color', options: ['Blue'] }),
+      el('div', { style: 'display:none' }, 'hidden text'),
+      el('script', {}, 'alert(1)'),
+      el('a', { href: 'javascript:void(0)' }, 'Buy'),
+      el('a', { href: '/reviews' }, 'Reviews')));
+  const out = runExtract(fakeDOM(page), '', 100_000);
+  assert.equal(out.url, 'https://shop.example/p/1');
+  assert.equal(out.title, 'Shop');
+  assert.equal(out.truncated, false);
+  for (const want of ['[Home](https://shop.example/)', '# Blue kettle', 'Price: 19.99 EUR', 'In stock', '![A blue kettle]', '- 1.7 l',
+    '- Steel', '| Size | Price |', '| S/M | 19.99 |', '[Quantity: 2]', '[color: Blue]', '[Reviews](https://shop.example/reviews)']) {
+    assert.ok(out.text.includes(want), `missing ${want} in:\n${out.text}`);
+  }
+  for (const gone of ['hidden text', 'alert(1)', 'secret', 'javascript:']) {
+    assert.ok(!out.text.includes(gone), `${gone} leaked into:\n${out.text}`);
+  }
+  assert.ok(!/\n{3,}/.test(out.text));
+});
+
+test('act extract narrows to a selector, says when nothing matches, and cuts long pages', () => {
+  const page = el('body', {}, el('p', {}, 'outside'), el('main', {}, el('p', { class: 'price' }, 'inside ', 'x'.repeat(50))));
+  const narrowed = runExtract(fakeDOM(page), 'main', 100_000);
+  assert.ok(narrowed.text.startsWith('inside') && !narrowed.text.includes('outside'), narrowed.text);
+  assert.deepEqual(runExtract(fakeDOM(page), 'article', 100_000), { no_match: true });
+  assert.match(runExtract(fakeDOM(page), 'a!b', 100_000).bad_selector, /not a valid selector/);
+  const cut = runExtract(fakeDOM(page), '', 20);
+  assert.equal(cut.truncated, true);
+  assert.ok(cut.text.length <= 20);
+  // The selector is data: a quote cannot end its string literal.
+  assert.doesNotThrow(() => new Function(capture.extractScript('"]); throw new Error("x"); (["')));
+  assert.deepEqual(runExtract(fakeDOM(page), '"]); throw 1; (["', 100_000), { no_match: true });
+});
+
+test('act extract reads every match of its selector once, and drops NUL', () => {
+  const page = el('body', {},
+    el('div', { class: 'item' }, el('h2', {}, 'First'), el('p', { class: 'item' }, 'nested')),
+    el('p', {}, 'between'),
+    el('div', { class: 'item' }, el('h2', {}, 'Second'), 'a\u0000b'));
+  const out = runExtract(fakeDOM(page), '.item', 100_000);
+  assert.ok(out.text.includes('## First') && out.text.includes('## Second'), out.text);
+  assert.equal(out.text.split('nested').length, 2, out.text);
+  assert.ok(!out.text.includes('between') && !out.text.includes('\u0000') && out.text.includes('ab'), out.text);
+});
+
+test('extract pages are cut to their byte cap on a character boundary', () => {
+  const p = capture.fitExtractBytes({ url: 'u', title: 't', text: 'é'.repeat(10), truncated: false }, 5);
+  assert.equal(p.text, 'éé');
+  assert.equal(p.truncated, true);
+  const same = { url: 'u', title: 't', text: 'ok', truncated: false };
+  assert.equal(capture.fitExtractBytes(same, 5), same);
+});
+
+test('extract output stays within the action output cap, escapes and all', () => {
+  const page = { url: 'u', title: 't', text: '"\n'.repeat(150_000), truncated: false };
+  const p = capture.fitExtractOutput(page, 100_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 100_000);
+  assert.equal(p.truncated, true);
+  assert.ok(p.text.length > 10_000);
+});
+
+// ---- Request control (ADR-20261214102716) ----------------------------------
+
+const rr = await import('./gregale-browser.mjs');
+
+test('request rule globs match the whole URL', () => {
+  const re = rr.ruleGlob('*://api.example.com/v1/**');
+  assert.ok(re.test('https://api.example.com/v1/items?x=1'));
+  assert.ok(re.test('https://api.example.com/v1/a/b/c'));
+  assert.ok(!re.test('https://api.example.com/v2/items'));
+  assert.ok(!re.test('https://evil.test/?u=https://api.example.com/v1/'), '* never crosses a /');
+  assert.ok(rr.ruleGlob('**/*.png').test('https://cdn.test/img/a.png'));
+  assert.ok(!rr.ruleGlob('https://a.test/*.js').test('https://a.test/x/y.js'));
+  assert.ok(rr.ruleGlob('https://a.test/p?q=1').test('https://a.test/p?q=1'), '? is literal');
+  assert.ok(!rr.ruleGlob('https://a.test/p?q=1').test('https://a.test/pXq=1'));
+  assert.ok(!rr.ruleGlob('https://a.test/a.b').test('https://a.test/aXb'), 'a dot is literal');
+  assert.equal(rr.ruleGlob(''), null);
+});
+
+test('the first matching rule handles a request', () => {
+  const rules = rr.compileRules([
+    { id: 'api', url: '*://api.test/**', methods: ['POST'], action: 'mock', body: '{}' },
+    { id: 'img', resource_types: ['image', 'font'], action: 'block' },
+    { id: 'all', url: '**', action: 'modify', set_headers: { 'X-A': '1' } },
+  ]);
+  assert.equal(rr.matchRule(rules, { url: 'https://api.test/x', resourceType: 'XHR', method: 'POST' }).id, 'api');
+  assert.equal(rr.matchRule(rules, { url: 'https://api.test/x', resourceType: 'XHR', method: 'GET' }).id, 'all');
+  assert.equal(rr.matchRule(rules, { url: 'https://cdn.test/a.png', resourceType: 'Image', method: 'GET' }).id, 'img');
+  assert.equal(rr.matchRule(rr.compileRules([{ id: 'f', resource_types: ['other'], action: 'block' }]),
+    { url: 'https://a.test/', resourceType: 'Ping', method: 'POST' }).id, 'f', 'unknown types are other');
+  assert.equal(rr.matchRule([], { url: 'https://a.test/', resourceType: 'Document', method: 'GET' }), null);
+});
+
+test('modify sets and removes headers case-insensitively', () => {
+  const h = rr.modifiedHeaders({ Accept: 'text/html', 'X-Old': 'a', authorization: 'x' },
+    { set_headers: { 'x-tenant': 'acme', Authorization: 'Bearer gregale_ph_x' }, remove_headers: ['x-old'] });
+  assert.deepEqual(h, [{ name: 'Accept', value: 'text/html' }, { name: 'Authorization', value: 'Bearer gregale_ph_x' }, { name: 'x-tenant', value: 'acme' }]);
+});
+
+test('a mock body comes from body, body_base64 or a workspace file', () => {
+  const warned = [];
+  const [a, b, c, d] = rr.compileRules([
+    { id: 'a', url: '*', action: 'mock', body: 'hi' },
+    { id: 'b', url: '*', action: 'mock', body_base64: Buffer.from([0, 1]).toString('base64') },
+    { id: 'c', url: '*', action: 'mock', body_path: '/workspace/m.json' },
+    { id: 'd', url: '*', action: 'mock', body_path: '/workspace/missing.json' },
+  ], { read: (p) => { if (p.endsWith('m.json')) { return Buffer.from('{"ok":1}'); } throw new Error('ENOENT'); }, warn: (m) => warned.push(m) });
+  assert.equal(Buffer.from(a.mockBody, 'base64').toString(), 'hi');
+  assert.deepEqual([...Buffer.from(b.mockBody, 'base64')], [0, 1]);
+  assert.equal(Buffer.from(c.mockBody, 'base64').toString(), '{"ok":1}');
+  assert.equal(d.mockBody, '');
+  assert.match(warned[0], /request rule d: ENOENT; it answers with an empty body/);
+});
+
+test('a body_path read is lazy: a file that lands after the rules is served', () => {
+  const warned = [];
+  let present = false;
+  let reads = 0;
+  const [m] = rr.compileRules([{ id: 'm', url: '*', action: 'mock', body_path: '/workspace/late.json' }], {
+    read: () => { reads++; if (!present) { throw new Error('ENOENT'); } return Buffer.from('late'); }, warn: (w) => warned.push(w) });
+  assert.equal(reads, 0, 'compiling reads nothing');
+  assert.equal(m.mockBody, '');
+  assert.equal(m.mockBody, '');
+  assert.equal(warned.length, 1, 'the same failure warns once');
+  present = true;
+  assert.equal(Buffer.from(m.mockBody, 'base64').toString(), 'late');
+  assert.equal(Buffer.from(m.mockBody, 'base64').toString(), 'late');
+  assert.equal(reads, 3, 'a read body is kept');
+});
+
+test('a resync replaces the rules whatever revision the browser holds', async () => {
+  const store = rr.requestRuleStore({ rules: [{ id: 'a', url: '*', action: 'block' }], revision: 5 });
+  assert.equal((await store.set([], 2)).revision, 5, 'an older change is ignored');
+  const v = await store.set([{ id: 'b', url: '*', action: 'block' }], 2, { resync: true });
+  assert.equal(v.revision, 2);
+  assert.deepEqual(v.rules.map((r) => r.id), ['b']);
+  assert.deepEqual(rr.requestRulesArgs(['request_rules', '--revision', '2', '--rules-b64', Buffer.from('[]').toString('base64'), '--resync']),
+    { get: false, revision: 2, rules: [], resync: true });
+});
+
+test('a mock answers only hosts egress would let out', async () => {
+  let t = 0;
+  const asked = [];
+  const gate = rr.mockGate({ lookup: async (h) => { asked.push(h); if (h === 'refused.test') { throw new Error('ENOTFOUND'); } }, now: () => t, ttl: 30_000 });
+  assert.equal(await gate('http://localhost:3000/x'), true);
+  assert.equal(await gate('http://127.0.0.1/x'), true);
+  assert.equal(await gate('http://[::1]/x'), true);
+  assert.equal(await gate('http://10.0.0.1/x'), false, 'an address is refused');
+  assert.equal(await gate('https://ok.test/a'), true);
+  assert.equal(await gate('https://refused.test/a'), false);
+  assert.equal(await gate('https://ok.test/b'), true);
+  assert.deepEqual(asked, ['ok.test', 'refused.test'], 'cached per name');
+  t = 31_000;
+  await gate('https://ok.test/c');
+  assert.deepEqual(asked, ['ok.test', 'refused.test', 'ok.test'], 'the cache expires');
+  assert.equal(await gate('not a url'), false);
+});
+
+test('the rule store decides, counts hits and keeps a newer list', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-rules-'));
+  const sent = [];
+  const store = rr.requestRuleStore({ rules: [{ id: 'img', resource_types: ['image'], action: 'block' }], dir,
+    gate: async (u) => !u.includes('refused') });
+  assert.deepEqual(store.pageCommands(), [['Fetch.enable', { patterns: rr.FETCH_PATTERNS }]]);
+  store.attach('s1', async (m, p, s) => sent.push([m, s]));
+  const paused = (url, resourceType = 'Document', method = 'GET', headers = {}) => ({ requestId: 'r', resourceType, request: { url, method, headers } });
+  assert.deepEqual(await store.decide(paused('https://a.test/x.png', 'Image')),
+    ['Fetch.failRequest', { requestId: 'r', errorReason: 'BlockedByClient' }, 'img', 'blocked']);
+  assert.deepEqual(await store.decide(paused('https://a.test/')), ['Fetch.continueRequest', { requestId: 'r' }, '', '']);
+
+  await store.set([
+    { id: 'm', url: '*://api.test/**', action: 'mock', status: 201, headers: { 'Content-Type': 'application/json' }, body: '[]' },
+    { id: 'r', url: '*://refused.test/**', action: 'mock' },
+    { id: 'h', url: '**', action: 'modify', set_headers: { 'X-T': '1' }, redirect_url: 'https://b.test/' },
+  ], 2);
+  const [m, p, id, how] = await store.decide(paused('https://api.test/v1'));
+  assert.deepEqual([m, id, how, p.responseCode, p.responseHeaders, Buffer.from(p.body, 'base64').toString()],
+    ['Fetch.fulfillRequest', 'm', 'mocked', 201, [{ name: 'Content-Type', value: 'application/json' }], '[]']);
+  assert.deepEqual((await store.decide(paused('https://refused.test/'))).slice(1),
+    [{ requestId: 'r', errorReason: 'NameNotResolved' }, 'r', 'mock_refused']);
+  assert.deepEqual(await store.decide(paused('https://c.test/', 'Document', 'GET', { A: 'b' })),
+    ['Fetch.continueRequest', { requestId: 'r', headers: [{ name: 'A', value: 'b' }, { name: 'X-T', value: '1' }], url: 'https://b.test/' }, 'h', 'modified']);
+  assert.deepEqual(store.view().hits, [{ id: 'm', hits: 1 }, { id: 'r', hits: 1 }, { id: 'h', hits: 1 }]);
+  assert.equal((await store.set([], 1)).revision, 2, 'an older revision is ignored');
+  assert.equal(store.view().rules.length, 3);
+
+  const again = rr.requestRuleStore({ rules: [], dir });
+  assert.equal(again.revision, 2, 'a restarted start keeps the list');
+  assert.equal(again.view().rules[0].id, 'm');
+
+  await store.set([], 3);
+  assert.equal(store.active, false);
+  assert.deepEqual(store.pageCommands(), []);
+  assert.deepEqual(sent, [['Fetch.enable', 's1'], ['Fetch.disable', 's1']], 'live sessions follow the list');
+});
+
+test('a paused request is let go when the rules never answer', async () => {
+  const handlers = {};
+  const sent = [];
+  const cdp = { on: (e, f) => { handlers[e] = f; }, send: async (m, p, s) => { sent.push([m, p.requestId, s]); } };
+  const marks = [];
+  rr.watchRequestRules(cdp, { decide: async () => ['Fetch.failRequest', { requestId: 'x', errorReason: 'BlockedByClient' }, 'b', 'blocked'] },
+    { handled: (k, id, how) => marks.push([k, id, how]) });
+  handlers['Fetch.requestPaused']({ requestId: 'x', networkId: 'n1' }, 's');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(sent, [['Fetch.failRequest', 'x', 's']]);
+  assert.deepEqual(marks, [['s:n1', 'b', 'blocked']]);
+  sent.length = 0;
+  rr.watchRequestRules(cdp, { decide: async () => { throw new Error('boom'); } }, null);
+  handlers['Fetch.requestPaused']({ requestId: 'y' }, 's');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(sent, [['Fetch.continueRequest', 'y', 's']]);
+});
+
+test('capture marks requests a rule handled, before or after they are logged', () => {
+  const store = rr.captureStore();
+  store.handled('s:1', 'img', 'blocked');
+  store.request('s:1', 't', { request: { url: 'https://a.test/a.png', method: 'GET', headers: {} }, timestamp: 1 });
+  store.request('s:2', 't', { request: { url: 'https://a.test/api', method: 'GET', headers: {} }, timestamp: 1 });
+  store.handled('s:2', 'm', 'mocked');
+  const entries = store.networkPage({ after: 0 }).entries;
+  assert.deepEqual(entries.map((e) => [e.rule, e.handled]), [['img', 'blocked'], ['m', 'mocked']]);
+});
+
+test('act request_rules reads its flags', () => {
+  const b64 = Buffer.from(JSON.stringify([{ id: 'a', url: '*', action: 'block' }])).toString('base64');
+  assert.deepEqual(rr.requestRulesArgs(['request_rules', '--revision', '4', '--rules-b64', b64, '--action-id', 'x']),
+    { get: false, revision: 4, rules: [{ id: 'a', url: '*', action: 'block' }], resync: false });
+  assert.equal(rr.requestRulesArgs(['request_rules', '--get']).get, true);
+  assert.throws(() => rr.requestRulesArgs(['request_rules', '--revision', '0', '--rules-b64', b64]), /--revision N/);
+  assert.throws(() => rr.requestRulesArgs(['request_rules', '--rules-b64', Buffer.from('{}').toString('base64'), '--revision', '1']), /JSON list/);
+  assert.throws(() => rr.requestRulesArgs(['request_rules', '--nope']), /unknown flag/);
+});
+
+test('the environment gives the rules and the revision they start at', () => {
+  const env = (v) => ({ [rr.REQUEST_RULES_ENV]: Buffer.from(JSON.stringify(v)).toString('base64') });
+  const rules = [{ id: 'ads', url: '**/ads/**', action: 'block' }];
+  assert.deepEqual(rr.requestRulesFromEnv(env({ revision: 4, rules })), { rules, revision: 4 });
+  assert.deepEqual(rr.requestRulesFromEnv({}), { rules: [], revision: 0 });
+  // A bare list carries no revision, so it is refused.
+  assert.deepEqual(rr.requestRulesFromEnv(env(rules)), { rules: [], revision: 0 });
+  assert.deepEqual(rr.requestRulesFromEnv({ [rr.REQUEST_RULES_ENV]: 'not base64 json' }), { rules: [], revision: 0 });
+  const store = rr.requestRuleStore({ ...rr.requestRulesFromEnv(env({ revision: 4, rules })) });
+  return store.set([], 3).then((v) => assert.equal(v.revision, 4, 'an older live change does not replace the start rules'));
+});
+
+test('the capture socket gets and sets request rules', async () => {
+  const socket = join(mkdtempSync(join(tmpdir(), 'gb-rsock-')), 'capture.sock');
+  const rules = rr.requestRuleStore({ rules: [] });
+  const server = rr.captureServer(rr.captureStore(), socket, undefined, null, rules);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const big = 'x'.repeat(40_000);
+    const set = await rr.captureWrite('/request-rules', { revision: 1, rules: [{ id: 'm', url: '*', action: 'mock', body: big }] }, socket);
+    assert.deepEqual([set.revision, set.hits], [1, [{ id: 'm', hits: 0 }]]);
+    const got = await rr.captureRead('/request-rules', socket);
+    assert.equal(got.rules[0].body.length, 40_000, 'a list larger than a URL fits');
+    await assert.rejects(rr.captureWrite('/request-rules', { rules: 'no' }, socket), /revision, rules/);
+  } finally {
+    server.close();
+  }
 });

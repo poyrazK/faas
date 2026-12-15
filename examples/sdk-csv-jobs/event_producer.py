@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from event_generated import contract
-from faas_sdk.preview import (
+from gregale.preview import (
     EventOutboxPool,
     EventOutboxStatus,
     EventOutboxTransaction,

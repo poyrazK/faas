@@ -7,12 +7,14 @@ import type { BindingVerificationReview } from './generated/models/BindingVerifi
 import type { ProjectBindingVerificationReview } from './generated/models/ProjectBindingVerificationReview.js';
 import type { BindingVerificationRun } from './generated/models/BindingVerificationRun.js';
 import type { ProjectBindingVerificationRun } from './generated/models/ProjectBindingVerificationRun.js';
+import type { RestoredObjectProbe } from './generated/models/RestoredObjectProbe.js';
 import type { CancelablePromise } from './generated/core/CancelablePromise.js';
 
 export interface BindingVerificationCreationOptions {
  statusReadRetries?: number; onProgress?: (event:BindingVerificationProgress)=>void|Promise<void>;
  runId: string; ttlSeconds: number; maxConcurrency?: number;
  objectStorageWrite?: boolean; queuePublish?: boolean; signal?: AbortSignal;
+ objectStorageProbes?: Record<string, RestoredObjectProbe>;
 }
 export class BindingVerificationCreationError extends Error {
  constructor(public readonly runId: string, cause: unknown, public readonly attempted: boolean) {
@@ -35,13 +37,24 @@ function review(r: BindingVerificationReview,app: string,o: BindingVerificationC
  if(r.app!==app||!app||!r.scope||!dep(r.deployment_id)||!r.ready||r.blockers.length||!digest(r.review_digest)||!Number.isFinite(at)||at>Date.now()||r.plan.length>128||r.object_storage_write_required&&!o.objectStorageWrite||r.queue_publish_required&&!o.queuePublish||r.policy.scope!==r.scope||r.inventory.verification_deployment_id!==r.deployment_id||!equal(r.inventory.service_targets??{},r.service_targets)) throw new Error('review selection, readiness or explicit consent was not confirmed');
 }
 function graphReview(r: ProjectBindingVerificationReview,p: string,env: string,o: BindingVerificationCreationOptions): void {
+ if (Object.keys(o.objectStorageProbes ?? {}).length) throw new Error('restored-object probes require an app verification review');
  const names=Object.keys(r.members),at=Date.parse(r.reviewed_at);
  if(r.project!==p||r.environment!==env||!p||!env||r.manifest.project!==p||r.manifest.environment!==env||!r.ready||r.blockers.length||!digest(r.review_digest)||!Number.isFinite(at)||at>Date.now()||r.object_storage_write!==!!o.objectStorageWrite||r.queue_publish!==!!o.queuePublish||r.object_storage_write_required&&!o.objectStorageWrite||r.queue_publish_required&&!o.queuePublish||names.length<1||names.length>100||!equal(names.sort(),Object.keys(r.manifest.deployments).sort())||!equal(names.sort(),Object.keys(r.review_digests).sort())) throw new Error('graph review selection, readiness or explicit consent was not confirmed');
  for(const name of names) {const m=r.members[name]!; review(m,name,o); if(m.scope!==env||deployment(m.deployment_id)!==deployment(r.manifest.deployments[name]??'')||m.review_digest!==r.review_digests[name]||m.policy.revision!==r.manifest.expected_policy_revisions[name]||!equal(m.service_targets,r.manifest.service_targets[name]??{})) throw new Error('graph member selection was not confirmed');}
 }
+function receiptDeadline(created: number, review: BindingVerificationReview, options: BindingVerificationCreationOptions): number {
+ let deadline = created + options.ttlSeconds * 1000;
+ if (Object.keys(options.objectStorageProbes ?? {}).length) {
+  for (const requirement of Object.values(review.policy.object_storage_requirements ?? {})) {
+   const expiry = /^restored:[0-9a-f]{64}:([1-9][0-9]{0,11})$/.exec(requirement);
+   if (expiry) deadline = Math.min(deadline, Number(expiry[1]) * 1000);
+  }
+ }
+ return deadline;
+}
 function receipt(r: BindingVerificationRun,v: BindingVerificationReview,o: BindingVerificationCreationOptions): boolean {
  const at=Date.parse(r.created_at),until=Date.parse(r.expires_at);
- return r.id===o.runId&&r.app===v.app&&deployment(r.deployment_id)===deployment(v.deployment_id)&&r.scope===v.scope&&r.review_digest===v.review_digest&&r.object_storage_write===!!o.objectStorageWrite&&r.queue_publish===!!o.queuePublish&&(r.max_concurrency||2)===(o.maxConcurrency||2)&&r.policy.revision===v.policy.revision&&equal(r.inventory.service_targets??{},v.service_targets)&&Number.isFinite(at)&&at<=Date.now()&&until-at===o.ttlSeconds*1000&&equal(r.steps.map(s=>s.plan),v.plan);
+ return r.id===o.runId&&r.app===v.app&&deployment(r.deployment_id)===deployment(v.deployment_id)&&r.scope===v.scope&&r.review_digest===v.review_digest&&r.object_storage_write===!!o.objectStorageWrite&&r.queue_publish===!!o.queuePublish&&(r.max_concurrency||2)===(o.maxConcurrency||2)&&r.policy.revision===v.policy.revision&&equal(r.inventory.service_targets??{},v.service_targets)&&Number.isFinite(at)&&at<=Date.now()&&until===receiptDeadline(at,v,o)&&equal(r.steps.map(s=>s.plan),v.plan);
 }
 function graphReceipt(r: ProjectBindingVerificationRun,v: ProjectBindingVerificationReview,o: BindingVerificationCreationOptions): boolean {
  if(r.id!==o.runId||r.project!==v.project||r.environment!==v.environment||r.review_digest!==v.review_digest||!equal(r.manifest,v.manifest)||r.object_storage_write!==!!o.objectStorageWrite||r.queue_publish!==!!o.queuePublish||(r.max_concurrency||2)!==(o.maxConcurrency||2)||!equal(Object.keys(r.members).sort(),Object.keys(v.members).sort())) return false;
@@ -88,10 +101,10 @@ async function recoverCreation<T extends BindingVerificationRun|ProjectBindingVe
  finally{clearTimeout(timer);}
 }
 async function appOperation(app: string,input: BindingVerificationReview,inputOptions: BindingVerificationCreationOptions,read: boolean): Promise<BindingVerificationRun> {
- const v=structuredClone(input),o={...inputOptions}; let attempted=false;const began=Date.now();
+ const v=structuredClone(input),o={...inputOptions,objectStorageProbes:structuredClone(inputOptions.objectStorageProbes)}; let attempted=false;const began=Date.now();
  try {options(o);review(v,app,o);o.signal?.throwIfAborted();
  let r:BindingVerificationRun;
- try{r=await request(()=>{attempted=!read; return read?AppsService.getBindingVerificationRun({slug:app,run:o.runId}):AppsService.createBindingVerificationRun({slug:app,requestBody:{id:o.runId,deployment_id:v.deployment_id,service_targets:v.service_targets,review_digest:v.review_digest,ttl_seconds:o.ttlSeconds,max_concurrency:o.maxConcurrency??2,object_storage_write:!!o.objectStorageWrite,queue_publish:!!o.queuePublish}});},o.signal);}catch(error){
+ try{r=await request(()=>{attempted=!read; return read?AppsService.getBindingVerificationRun({slug:app,run:o.runId}):AppsService.createBindingVerificationRun({slug:app,requestBody:{id:o.runId,deployment_id:v.deployment_id,service_targets:v.service_targets,review_digest:v.review_digest,ttl_seconds:o.ttlSeconds,max_concurrency:o.maxConcurrency??2,object_storage_write:!!o.objectStorageWrite,queue_publish:!!o.queuePublish,object_storage_probes:o.objectStorageProbes}});},o.signal);}catch(error){
   if(read||o.signal?.aborted||!statusReadRetryable(error))throw error;
   r=await recoverCreation(error,began,o,()=>AppsService.getBindingVerificationRun({slug:app,run:o.runId}),r=>{if(!receipt(r,v,o)||r.graph_run_id)throw new Error('server returned another receipt or reviewed selection');});
  }

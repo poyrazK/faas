@@ -33,7 +33,9 @@ func (s *Service) addWAFEmergencyMatches(ctx context.Context, view *api.EdgeWAFE
 	ctx, cancel := context.WithTimeout(ctx, wafEmergencyMatchesBudget)
 	defer cancel()
 	// view.AppID comes from the app loader, never from the request.
-	query := fmt.Sprintf(`sum by (rule, action) (increase(gateway_waf_emergency_matches_total{app=%q}[%s]))`, view.AppID, window)
+	// CounterIncrease: an app's first match of a rule starts a new series.
+	series := fmt.Sprintf(`gateway_waf_emergency_matches_total{app=%q}`, view.AppID)
+	query := fmt.Sprintf(`sum by (rule, action) (%s)`, promql.CounterIncrease(series, window))
 	samples, err := client.QueryVectorStrictAt(ctx, query, now)
 	if err != nil {
 		s.Host.Logger().Warn("edge waf emergency: read matches", "app_id", view.AppID, "err", err)

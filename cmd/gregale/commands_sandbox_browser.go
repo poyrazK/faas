@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|profiles|recordings|proxies|captcha-channels|devices> [args]"
+	sandboxBrowserUsage         = "usage: gregale sandbox browser <watch|requests|logs|read|export|respond|rules|load-state|save-state|pdf|screenshot|extract|act|profiles|recordings|proxies|captcha-channels|devices> [args]"
 	sandboxBrowserDevicesUsage  = "usage: gregale sandbox browser devices list"
 	sandboxBrowserLiveUsage     = "usage: gregale sandbox browser watch <sandbox-id> [--control]"
 	sandboxBrowserProfilesUsage = "usage: gregale sandbox browser profiles <list|create|rm> [args] [--org ORG]"
@@ -50,8 +50,22 @@ func cmdSandboxBrowser(args []string) int {
 		return cmdSandboxBrowserBody(args[1:])
 	case "export":
 		return cmdSandboxBrowserHAR(args[1:])
+	case "load-state":
+		return cmdSandboxBrowserLoadState(args[1:])
+	case "save-state":
+		return cmdSandboxBrowserSaveState(args[1:])
 	case "respond":
 		return cmdSandboxBrowserRespond(args[1:])
+	case "rules":
+		return cmdSandboxBrowserRules(args[1:])
+	case "pdf":
+		return cmdSandboxBrowserPDF(args[1:])
+	case "screenshot":
+		return cmdSandboxBrowserScreenshot(args[1:])
+	case "extract":
+		return cmdSandboxBrowserExtract(args[1:])
+	case "act":
+		return cmdSandboxBrowserAct(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox browser subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-browser", parent, args[0])

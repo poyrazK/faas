@@ -23,7 +23,7 @@ func TestDeploymentResponseCheckRealForwardingFrame(t *testing.T) {
 			stream := &responseCheckBridgeStream{body: []byte(body), waitForCancel: large}
 			lookup := responseCheckBridgeLookup{client: &responseCheckBridgeClient{stream: stream}}
 			checker := deploymentResponseChecker{appsDomain: "apps.example.test", forward: gateway.ForwardingReverseProxy(lookup, nil)}
-			request := api.DeploymentResponseCheckRequest{AppID: uuid.NewString(), Scope: "default", Path: "/ready?ephemeral=1"}
+			request := api.DeploymentResponseCheckRequest{AppID: uuid.NewString(), Scope: "default", Path: "/ready?ephemeral=1", Trace: true}
 			target := deploymentResponseTarget{Target: gateway.Target{AppID: request.AppID, DeploymentID: uuid.NewString(), InstanceID: uuid.NewString(), NodeID: uuid.NewString(), Port: 8087}, protocol: api.AppProtocolHTTP2}
 			result, err := checker.check(t.Context(), target, "private-check", request)
 			if err != nil || !result.Matches(request, target.DeploymentID) || result.BodyTruncated != large {
@@ -33,10 +33,16 @@ func TestDeploymentResponseCheckRealForwardingFrame(t *testing.T) {
 			if frame == nil || frame.Instance != target.InstanceID || frame.Port != 8087 || frame.AppProtocol != api.AppProtocolHTTP2 || frame.Method != "GET" || frame.RequestUri != request.Path {
 				t.Fatalf("bridge lost the exact target: %v", frame)
 			}
+			headers := map[string]string{}
 			for _, header := range frame.Headers {
+				headers[strings.ToLower(header.Name)] = header.Value
 				if strings.EqualFold(header.Name, "Authorization") || strings.EqualFold(header.Name, "Cookie") {
 					t.Fatal("account credentials reached the VMMD frame")
 				}
+			}
+			if headers[strings.ToLower(api.RequestIDHeader)] != result.Trace.RequestID ||
+				!strings.HasPrefix(headers["traceparent"], "00-"+result.Trace.TraceID+"-") {
+				t.Fatal("the VMMD forwarding frame lost preview request correlation")
 			}
 			if large && len(result.Body) != api.DeploymentResponseCheckMaxBodyBytes {
 				t.Fatal("preview did not stop at the byte bound")

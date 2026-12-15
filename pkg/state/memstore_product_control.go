@@ -24,6 +24,9 @@ type productMemory struct {
 	planChanges       map[string]productMemoryPlanChange
 	help              map[string]productHelpRow
 	notificationReads map[string]productNotificationRead
+	// trialOutcomes are resolved trials' outcomes by app/tenant
+	// (ADR-20261022180921 amendment 1).
+	trialOutcomes map[string]string
 	// overduePolicies are keyed by app, overdueHolds by app/tenant.
 	overduePolicies map[string]ProductOverduePolicy
 	overdueHolds    map[string]ProductOverdueHold
@@ -60,6 +63,11 @@ func (m *MemStore) assignProductCustomerAtLocked(account, app string, customer a
 	// assignment never sets them (ADR-20261022180921).
 	customer.PaymentMethodAt, customer.TrialResolvedAt = prior.PaymentMethodAt, prior.TrialResolvedAt
 	d.customers[key] = customer
+	var before *api.ProductCustomer
+	if existed {
+		before = &prior
+	}
+	m.publishProductCustomerEventsLocked(account, app, before, customer, now)
 	if existed && prior.Revision == customer.Revision && prior.Plan == customer.Plan {
 		return customer
 	}

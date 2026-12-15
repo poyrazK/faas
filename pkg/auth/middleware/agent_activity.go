@@ -160,7 +160,8 @@ func (m *Middleware) recordAgentActivity(r *http.Request, acct state.Account, ke
 	row := state.AgentActivity{
 		ID: note.id, KeyID: key.ID, AccountID: acct.ID, OrgID: key.OrgID, Method: r.Method, Path: path,
 		Status: status, ApprovalID: note.approvalID, CreatedAt: time.Now().UTC(),
-		Reason: api.SanitizeAgentReason(r.Header.Get(api.AgentReasonHeader)),
+		Reason:     api.SanitizeAgentReason(r.Header.Get(api.AgentReasonHeader)),
+		RunTokenID: key.AgentRunTokenID, // the keyless CI run, if one made it (ADR-20261211105719 am. 2)
 	}
 	//nolint:contextcheck // detached-context is load-bearing, as for TouchKeyLastUsed.
 	go func() {

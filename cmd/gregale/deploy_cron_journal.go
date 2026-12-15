@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -57,6 +61,12 @@ func (s *savedDeploySession) prepareCronJournal(ctx context.Context, c deployCro
 	if !manage {
 		return nil
 	}
+	if s.record.AttemptID != "" && s.record.AttemptID != s.record.ID {
+		found, err := s.reopenPreparedCrons()
+		if found || err != nil {
+			return err
+		}
+	}
 	s.record.CronJournal = &deployCronJournal{}
 	if err = s.save(); err != nil {
 		return err
@@ -72,7 +82,11 @@ func (s *savedDeploySession) prepareCronJournal(ctx context.Context, c deployCro
 	if err = api.ValidateDeploymentCrons(snapshot.Crons); err != nil {
 		return err
 	}
-	request := api.DeploymentCronStagingRequest{SessionID: s.record.ID, Operation: "stage", ExpectedAppID: s.record.AppID, ExpectedDeploymentID: snapshot.LatestDeploymentID,
+	sessionID := s.record.AttemptID
+	if sessionID == "" {
+		sessionID = s.record.ID
+	}
+	request := api.DeploymentCronStagingRequest{SessionID: sessionID, Operation: "stage", ExpectedAppID: s.record.AppID, ExpectedDeploymentID: snapshot.LatestDeploymentID,
 		ExpectedRevision: snapshot.Revision, Before: snapshot.Crons, Desired: []api.DeploymentCronConfig{}, Environment: environment}
 	existing := map[string]string{}
 	for _, cron := range snapshot.Crons {
@@ -99,6 +113,42 @@ func (s *savedDeploySession) prepareCronJournal(ctx context.Context, c deployCro
 	s.record.CronJournal = &deployCronJournal{Intent: request, Managed: true, Deferred: true}
 	return s.save()
 }
+
+// A first deploy keeps its native attempt across retries, including an upload
+// resumed after approval. Replay the original cron intent and its revision.
+func (s *savedDeploySession) reopenPreparedCrons() (bool, error) {
+	dir := filepath.Dir(s.path)
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	var newest deploySessionRecord
+	for _, file := range files {
+		if file.Name() == filepath.Base(s.path) || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, file.Name()))
+		var prior deploySessionRecord
+		if err != nil || json.Unmarshal(data, &prior) != nil || prior.AttemptID != s.record.AttemptID ||
+			prior.AppID != s.record.AppID || prior.AppSlug != s.record.AppSlug || prior.Intent != s.record.Intent ||
+			prior.Connection != s.record.Connection || filepath.Base(file.Name()) != prior.ID+".json" {
+			continue
+		}
+		j := prior.CronJournal
+		if j == nil || !j.Managed || j.Intent.SessionID != s.record.AttemptID || validateCronJournal(prior) != nil {
+			continue
+		}
+		if newest.CronJournal == nil || prior.CreatedAt.After(newest.CreatedAt) {
+			newest = prior
+		}
+	}
+	if newest.CronJournal == nil || newest.CronJournal.Cleaned {
+		return false, nil
+	}
+	s.record.CronJournal = newest.CronJournal
+	return true, s.save()
+}
+
 func (s *savedDeploySession) stageCrons(ctx context.Context, c deployCronStagingClient) error {
 	j := s.record.CronJournal
 	if j == nil || !j.Managed {
@@ -113,7 +163,7 @@ func (s *savedDeploySession) stageCrons(ctx context.Context, c deployCronStaging
 	if err != nil {
 		return fmt.Errorf("stage deployment crons: %w", err)
 	}
-	if receipt.SessionID != s.record.ID || receipt.AppID != s.record.AppID || receipt.Status != status || receipt.Revision != j.Intent.ExpectedRevision+1 {
+	if receipt.SessionID != j.Intent.SessionID || receipt.AppID != s.record.AppID || receipt.Status != status || receipt.Revision != j.Intent.ExpectedRevision+1 {
 		return fmt.Errorf("cron staging receipt does not match this saved deploy")
 	}
 	if j.Deferred {
@@ -136,7 +186,7 @@ func (s *savedDeploySession) cleanCrons(ctx context.Context, c deployCronStaging
 	if err != nil {
 		return fmt.Errorf("restore deployment crons: %w", err)
 	}
-	if receipt.SessionID != s.record.ID || receipt.AppID != s.record.AppID || receipt.Status != "cleaned" || receipt.Revision <= j.Intent.ExpectedRevision {
+	if receipt.SessionID != j.Intent.SessionID || receipt.AppID != s.record.AppID || receipt.Status != "cleaned" || receipt.Revision <= j.Intent.ExpectedRevision {
 		return fmt.Errorf("cron cleanup receipt does not match this saved deploy")
 	}
 	j.Cleaned = true
@@ -151,7 +201,7 @@ func validateCronJournal(record deploySessionRecord) error {
 	if j == nil || !j.Managed {
 		return nil
 	}
-	if record.PolicyJournal == nil || j.Intent.SessionID != record.ID || j.Intent.ExpectedAppID != record.AppID || j.Intent.Operation != "stage" {
+	if record.PolicyJournal == nil || (j.Intent.SessionID != record.ID && j.Intent.SessionID != record.AttemptID) || j.Intent.ExpectedAppID != record.AppID || j.Intent.Operation != "stage" {
 		return fmt.Errorf("saved deploy cron journal has an invalid identity")
 	}
 	return j.Intent.Validate()
@@ -176,7 +226,7 @@ func (s *savedDeploySession) refreshCronActivation(ctx context.Context, c deploy
 	if err != nil {
 		return fmt.Errorf("check pending cron activation: %w", err)
 	}
-	if receipt.SessionID != s.record.ID || receipt.AppID != s.record.AppID || receipt.Revision != j.Intent.ExpectedRevision+1 {
+	if receipt.SessionID != j.Intent.SessionID || receipt.AppID != s.record.AppID || receipt.Revision != j.Intent.ExpectedRevision+1 {
 		return deployRecoveryConflict("cron activation receipt does not match saved deploy")
 	}
 	switch receipt.Status {

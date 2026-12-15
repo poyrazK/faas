@@ -40,7 +40,7 @@ func (m *MemStore) recordAlertEpisodeLocked(r AlertRule, at time.Time) {
 			delete(m.alertEpisodes, ep.ID)
 		}
 		id := uuid.NewString()
-		m.alertEpisodes[id] = AlertEpisode{ID: id, RuleID: r.ID, AccountID: r.AccountID, OpenedAt: at}
+		m.putAlertEpisodeLocked(id, AlertEpisode{ID: id, RuleID: r.ID, AccountID: r.AccountID, OpenedAt: at})
 	case AlertStateOk:
 		if open == nil {
 			return
@@ -50,7 +50,7 @@ func (m *MemStore) recordAlertEpisodeLocked(r AlertRule, at time.Time) {
 			end = open.OpenedAt
 		}
 		open.ResolvedAt = &end
-		m.alertEpisodes[open.ID] = *open
+		m.putAlertEpisodeLocked(open.ID, *open)
 	}
 }
 
@@ -170,6 +170,6 @@ func (m *MemStore) keepDeletedRuleEpisodesLocked(r AlertRule, at time.Time) {
 			}
 			ep.ResolvedAt = &resolved
 		}
-		m.alertEpisodes[id] = ep
+		m.putAlertEpisodeLocked(id, ep)
 	}
 }

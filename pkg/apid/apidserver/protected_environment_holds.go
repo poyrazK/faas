@@ -140,6 +140,10 @@ func (s *server) deploymentHold(r *http.Request, app state.App, req *api.CreateD
 	if p != nil || direct {
 		return nil, p
 	}
+	policy, p := s.heldChangePolicy(r.Context(), env)
+	if p != nil {
+		return nil, p
+	}
 	zero := 0
 	req.TrafficPercent, req.Canary = &zero, nil
 	owner := actorAccount(r, state.Account{})
@@ -147,7 +151,7 @@ func (s *server) deploymentHold(r *http.Request, app state.App, req *api.CreateD
 		AccountID: env.AccountID, ProjectID: env.ProjectID, EnvironmentID: env.ID, AppID: app.ID,
 		Summary:              envapproval.EncodeSummary(envapproval.DeploySummary{Release: app.Slug, Source: deploySummarySource(req)}),
 		RequestedByAccountID: schedulerAccountID(r, owner), RequestedByPrincipal: releaseApprovalActorLabel(r, owner),
-		ExpiresAt: time.Now().UTC().Add(envapproval.TTL()),
+		ExpiresAt: time.Now().UTC().Add(policy.TTLOrDefault()),
 	}
 	return &heldDeploy{environment: env, change: change}, nil
 }
@@ -175,12 +179,16 @@ func (s *server) githubPushHold(ctx context.Context, app state.App, push githubP
 	if owner.OrgID == "" {
 		return nil, nil
 	}
+	policy, p := s.heldChangePolicy(ctx, env)
+	if p != nil {
+		return nil, p
+	}
 	change := state.EnvironmentChange{
 		AccountID: env.AccountID, ProjectID: env.ProjectID, EnvironmentID: env.ID, AppID: app.ID,
 		Summary: envapproval.EncodeSummary(envapproval.DeploySummary{
 			Release: app.Slug, Source: "github", CommitSHA: push.CommitSHA,
 		}),
-		RequestedByPrincipal: githubPushPrincipal(push.Login), ExpiresAt: time.Now().UTC().Add(envapproval.TTL()),
+		RequestedByPrincipal: githubPushPrincipal(push.Login), ExpiresAt: time.Now().UTC().Add(policy.TTLOrDefault()),
 	}
 	return &heldDeploy{environment: env, change: change}, nil
 }
@@ -207,7 +215,11 @@ func githubPushPrincipal(login string) string {
 // auditGitHubPushHeld records a held push's change, as auditDeploymentHeld
 // does for a deploy over the API.
 func (s *server) auditGitHubPushHeld(ctx context.Context, app state.App, push githubPush, held state.DeploymentHoldResult) {
-	if s.audit == nil || held.Created.ID == "" {
+	if held.Created.ID == "" {
+		return
+	}
+	defer s.announceHeldChange(ctx, app, held)
+	if s.audit == nil {
 		return
 	}
 	actor := githubPushPrincipal(push.Login)
@@ -361,7 +373,11 @@ func (s *server) fillChangeNames(ctx context.Context, c state.EnvironmentChange,
 }
 
 func (s *server) auditDeploymentHeld(r *http.Request, acct state.Account, app state.App, held state.DeploymentHoldResult) {
-	if s.audit == nil || held.Created.ID == "" {
+	if held.Created.ID == "" {
+		return
+	}
+	defer s.announceHeldChange(r.Context(), app, held)
+	if s.audit == nil {
 		return
 	}
 	actor := configActor(r, actorAccount(r, acct))

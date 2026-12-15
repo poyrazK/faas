@@ -120,6 +120,14 @@ func ApplyMCPToolContract(ctx context.Context, g ToolContractGate, app state.App
 	}
 	recorded, err := store.RecordMCPContractCheck(ctx, check, claims)
 	switch {
+	case errors.Is(err, state.ErrMCPContractOverrideRequired) && unavailableCode == apihostingreceipt.SmokeErrorMCPProbeSecretMissing:
+		// The seller must set the secret: retrying cannot help, so fail now
+		// with the reason instead of after the recovery window.
+		smoke.MCPContract = report
+		smoke.Status = apihostingreceipt.SmokeFailed
+		smoke.ErrorCode = apihostingreceipt.SmokeErrorMCPProbeSecretMissing
+		smoke.Error = publicReason(discoverErr)
+		return smoke, nil
 	case errors.Is(err, state.ErrMCPContractOverrideRequired) && check.Verdict == state.MCPContractUnverified:
 		// Without an override, a catalog the platform cannot list is
 		// unavailable evidence: retried, then failed closed.
@@ -186,6 +194,9 @@ func listCandidateContract(ctx context.Context, g ToolContractGate, app state.Ap
 		return mcphosting.Contract{}, nil, apihostingreceipt.SmokeErrorGatewayUnavailable, err
 	}
 	token, release, err := openProbeSecret(runCtx, g, app, dep, baseline.ProbeSecret, budget)
+	if errors.Is(err, errProbeSecretMissing) {
+		return mcphosting.Contract{}, nil, apihostingreceipt.SmokeErrorMCPProbeSecretMissing, err
+	}
 	if err != nil {
 		return mcphosting.Contract{}, nil, apihostingreceipt.SmokeErrorContractUnavailable, err
 	}
@@ -412,21 +423,37 @@ func openProbeSecret(ctx context.Context, g ToolContractGate, app state.App, dep
 	}
 	leases, ok := g.Store.(state.VerificationLeaseStore)
 	if g.Secrets == nil || g.NodeName == "" || !ok {
-		return "", nil, errors.New("this node cannot open the MCP probe secret")
+		return "", nil, &apihostingreceipt.PublicReasonError{Reason: "the platform cannot open the MCP probe secret on this node (a Gregale issue, not your server)"}
 	}
 	until := time.Now().Add(budget + api.VerificationLeaseGrace)
 	if err := leases.PutDeploymentVerificationLease(ctx, dep.ID, app.ID, g.NodeName, until); err != nil {
-		return "", nil, fmt.Errorf("record verification lease: %w", err)
+		return "", nil, &apihostingreceipt.PublicReasonError{Reason: "the platform could not record the MCP probe lease (a Gregale issue, not your server)",
+			Err: fmt.Errorf("record verification lease: %w", err)}
 	}
 	release := func() { _ = leases.DeleteDeploymentVerificationLease(context.WithoutCancel(ctx), dep.ID) }
 	values, missing, err := g.Secrets.OpenVerificationSecrets(ctx, app.ID, dep.ID, []string{name})
 	if err != nil {
 		release()
-		return "", nil, fmt.Errorf("open MCP probe secret: %w", err)
+		return "", nil, &apihostingreceipt.PublicReasonError{Reason: "the platform's secret service could not open the MCP probe secret (a Gregale issue, not your server)",
+			Err: fmt.Errorf("open MCP probe secret: %w", err)}
 	}
 	if len(missing) > 0 || values[name] == "" {
 		release()
-		return "", nil, fmt.Errorf("the MCP probe secret %s is not set in this deployment's environment", name)
+		return "", nil, &apihostingreceipt.PublicReasonError{Reason: fmt.Sprintf("the MCP probe secret %s is not set in this deployment's environment; set it with gregale env set, or republish the listing with another --probe-secret", name),
+			Err: errProbeSecretMissing}
 	}
 	return values[name], release, nil
+}
+
+// errProbeSecretMissing marks a probe secret the deployment's environment
+// does not hold: the seller's to fix, so the gate fails the deploy at once.
+var errProbeSecretMissing = errors.New("MCP probe secret not set")
+
+// publicReason is the customer-safe reason err carries, or a generic line.
+func publicReason(err error) string {
+	var public *apihostingreceipt.PublicReasonError
+	if errors.As(err, &public) {
+		return public.Reason
+	}
+	return "the candidate's MCP tools could not be listed"
 }

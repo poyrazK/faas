@@ -22,6 +22,10 @@ func (s *server) reviewSourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, api.ErrValidation("provide a connected GitHub owner/repository and a branch or full lowercase commit SHA"))
 		return
 	}
+	if input.CheckConfiguration && (input.Environment != "" || !api.ValidSourceConfigurationCommit(input.Ref)) {
+		api.WriteProblem(w, api.ErrValidation("configuration preflight requires the default production scope and a full lowercase commit SHA"))
+		return
+	}
 	request := r.Clone(r.Context())
 	copyURL := *r.URL
 	query := copyURL.Query()
@@ -57,6 +61,15 @@ func (s *server) reviewSourceRef(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	result.ReleaseReview = review
+	if input.CheckConfiguration {
+		binding, err := s.store.GetGithubInstallBindingForApp(r.Context(), app.ID, acct.ID)
+		if err != nil || binding.InstallID != result.InstallationID || !strings.EqualFold(binding.RepoFullName, result.Repo) {
+			api.WriteProblem(w, api.ErrSourceRefStale("configuration preflight requires the app's bound GitHub repository"))
+			return
+		}
+		report := s.reviewSourceConfiguration(r.Context(), acct, app, result)
+		result.ConfigurationPreflight = &report
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, result)
 }
@@ -120,19 +133,62 @@ func (s *server) checkReviewedSource(ctx context.Context, acct state.Account, ap
 }
 
 func reviewedSourceStage(req api.SourceRefDeployRequest, rollout *api.CreateDeploymentRequest) *api.Problem {
+	if (req.StageVerificationWorkflow || req.StageVerificationPath != "") && !api.ValidStagedProductionVerificationPath(req.StageVerificationPath) {
+		return api.ErrValidation("verified production staging requires a concrete app-relative GET path without a query or fragment")
+	}
+	if req.StageGitHubCheck != "" {
+		if _, _, valid := api.ParseGitHubReleaseCheck(req.StageGitHubCheck); !valid || req.StageVerificationPath == "" {
+			return api.ErrValidation("stage_github_check requires verified production staging and a .github/workflows/FILE.yml:JOB selector")
+		}
+	}
+	if req.StageDeploymentCheck != "" {
+		if _, _, valid := api.ParseGitHubReleaseCheck(req.StageDeploymentCheck); !valid || req.StageVerificationPath == "" || req.StageGitHubCheck != "" {
+			return api.ErrValidation("stage_deployment_check requires verified production staging and one .github/workflows/FILE.yml:JOB selector")
+		}
+	}
+	if req.StageBrowserCheckSpec != "" &&
+		(req.StageVerificationPath == "" || !api.ValidBrowserCheckSpec(req.StageBrowserCheckSpec)) {
+		return api.ErrValidation("stage_browser_check_spec requires verified production staging and a repository-relative Playwright spec")
+	}
 	if req.ExpectedSource == nil {
-		if req.NativeRollout != "" {
-			return api.ErrValidation("native_rollout requires expected_source")
+		if req.NativeRollout != "" || req.StageVerificationPath != "" {
+			return api.ErrValidation("native_rollout and stage_verification_path require expected_source")
 		}
 		return nil
 	}
 	rollout.NativeRollout = req.NativeRollout
-	if !isCanonicalCommitSHA(req.Ref) || req.SourceBranch != "" || !req.NoTriggers || req.Canary != nil || req.Healthcheck != nil || req.RollbackOn5xx != nil || req.DisableStartupCPUBoost != nil {
+	if !isCanonicalCommitSHA(req.Ref) || (req.SourceBranch != "" && req.StageVerificationPath == "") || !req.NoTriggers || req.Canary != nil || req.Healthcheck != nil || req.RollbackOn5xx != nil || req.DisableStartupCPUBoost != nil {
 		return api.ErrValidation("reviewed source staging requires an immutable commit, no declaration changes, and no rollout overrides")
+	}
+	if req.StageVerificationPath != "" && (req.SourceBranch == "" || req.Environment != "" || req.NativeRollout != "" ||
+		req.ReleaseAt != "" || req.OverrideFreeze != "" || req.MCPTaskMigrationOverride ||
+		len(req.ExpectedSource.ReleaseReview.ServingDeploymentIDs) != 1) {
+		return api.ErrValidation("verified staging requires a GET path, the production branch, and one serving production release")
 	}
 	rollout.ExpectedReview = &req.ExpectedSource.ReleaseReview
 	if req.Environment == "" {
 		rollout.Scope = api.DefaultEnvScope
 	}
 	return validateReviewedStage(*rollout)
+}
+
+func (s *server) verifiedProductionStage(ctx context.Context, acct state.Account, app state.App, req api.SourceRefDeployRequest, policyChecks bool) *api.Problem {
+	if req.StageVerificationPath == "" {
+		return nil
+	}
+	if !acct.Plan.TrafficSplitAllowed() {
+		return api.ErrPlanTrafficSplitNotAllowed(acct.Plan)
+	}
+	if app.Type != state.AppTypeApp || app.PreviewOfSlug != "" || !app.AcceptsRequestInvocations() ||
+		strings.EqualFold(app.AppProtocol, "grpc") || api.NormalizeAppVisibility(app.Visibility) == api.AppVisibilityInternal {
+		return api.ErrValidation("verified staging requires an HTTP app bound to a production branch")
+	}
+	binding, err := s.store.GetGithubInstallBindingForApp(ctx, app.ID, acct.ID)
+	if err != nil || binding.ProductionBranch != req.SourceBranch || !strings.EqualFold(binding.RepoFullName, req.Repo) {
+		return api.ErrSourceRefStale("verified staging must use the app's bound GitHub production branch")
+	}
+	if (policyChecks || req.StageGitHubCheck != "" || req.StageDeploymentCheck != "") && (req.ExpectedSource == nil || binding.InstallID != req.ExpectedSource.InstallationID || binding.RepoID > 0 && binding.RepoID != req.ExpectedSource.RepositoryID) {
+		return api.ErrSourceRefStale("the required GitHub job must use the app's bound repository and installation")
+	}
+	return nil
 }

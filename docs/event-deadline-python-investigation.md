@@ -1,12 +1,12 @@
 # Investigate a Python deadline alert
 
 `ainvestigate_event_deadline_alert(client, checkpoint, reference, options)` from
-`faas_sdk` returns one current read-only triage page for an exact retained Python
+`gregale` returns one current read-only triage page for an exact retained Python
 alert. Use the authenticated generated client, normally `client.inner` from a
 configured `FaaSClient`, in its owning event loop.
 
 ```python
-from faas_sdk.preview import (
+from gregale.preview import (
     EventDeadlineInvestigationOptions,
     ainvestigate_event_deadline_alert,
     validate_event_deadline_checkpoint,

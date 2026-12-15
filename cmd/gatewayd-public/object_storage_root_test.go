@@ -22,7 +22,7 @@ func TestPublicObjectStorageRootOnTheEdgeStore(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := state.NewEdgeStore(nil)
 	handler, err := publicObjectStorageRoot(store, store, registry, nil, nil, nil, func() bool { return true }, nil,
-		testDomains(t, "", "apps.example"), http.NotFoundHandler(), log)
+		testDomains(t, "", "apps.example"), http.NotFoundHandler(), &objectstorage.DeriveConfig{Rules: store, Store: store}, log)
 	if err != nil || handler == nil {
 		t.Fatalf("publicObjectStorageRoot on the edge store: handler=%v err=%v", handler, err)
 	}

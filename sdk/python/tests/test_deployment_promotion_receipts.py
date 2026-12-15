@@ -1,8 +1,8 @@
 """adr: 20261105000512 — historical receipt GET must not retry traffic."""
 import httpx
 
-from faas_sdk.api.deployments import get_deployment_promotion_receipt
-from faas_sdk.client import Client
+from gregale.api.deployments import get_deployment_promotion_receipt
+from gregale.client import Client
 
 
 def test_promotion_receipt_read_has_no_mutation_body_or_header() -> None:

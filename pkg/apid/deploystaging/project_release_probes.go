@@ -74,17 +74,27 @@ func ProbeProjectReleaseForScope(ctx context.Context, scope string, receipt api.
 // PublishRouteProbeChallenge distributes a private, deployment-scoped token
 // to the gateways. Callers wait for notification delivery before sending probes.
 func PublishRouteProbeChallenge(ctx context.Context, scope, app, deployment string, notify func(context.Context, string) error) (string, error) {
+	return publishRouteProbeChallenge(ctx, scope, app, deployment, "", notify)
+}
+
+// PublishComparisonProbeChallenge also permits retention of the exact failed GET.
+func PublishComparisonProbeChallenge(ctx context.Context, app, deployment, path string, notify func(context.Context, string) error) (string, error) {
+	return publishRouteProbeChallenge(ctx, api.DefaultEnvScope, app, deployment, path, notify)
+}
+
+func publishRouteProbeChallenge(ctx context.Context, scope, app, deployment, comparisonPath string, notify func(context.Context, string) error) (string, error) {
 	token, err := routeprobe.NewToken()
 	if err != nil {
 		return "", err
 	}
 	payload, err := json.Marshal(struct {
-		Scope        string    `json:"scope"`
-		AppID        string    `json:"app_id"`
-		DeploymentID string    `json:"deployment_id"`
-		Token        string    `json:"token"`
-		ExpiresAt    time.Time `json:"expires_at"`
-	}{scope, app, deployment, token, time.Now().UTC().Add(api.RouteHealthProbeChallengeTTL)})
+		Scope          string    `json:"scope"`
+		AppID          string    `json:"app_id"`
+		DeploymentID   string    `json:"deployment_id"`
+		Token          string    `json:"token"`
+		ExpiresAt      time.Time `json:"expires_at"`
+		ComparisonPath string    `json:"comparison_path,omitempty"`
+	}{scope, app, deployment, token, time.Now().UTC().Add(api.RouteHealthProbeChallengeTTL), comparisonPath})
 	if err != nil {
 		return "", err
 	}

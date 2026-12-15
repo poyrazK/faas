@@ -262,6 +262,12 @@ func bindingPromotionDeadline(report api.BindingCheckReport, inventory api.AppBi
 			deadline = end
 		}
 	}
+	for _, requirement := range report.ObjectStorageRequirements {
+		if _, expires, ok := api.ParseRestoredObjectPolicy(requirement); ok && (deadline.IsZero() || expires.Before(deadline)) {
+			deadline = expires
+			expiration.Code, expiration.Message = "restored_object_policy_expired", "The approved restore probe file expired before promotion."
+		}
+	}
 	for _, item := range inventory.Bindings {
 		if !api.QueueBindingInScope(item, report.Scope) || item.State != "enabled" || item.Access != "push" || item.ObservedAt == nil {
 			continue
@@ -355,6 +361,12 @@ func bindingPromotionWriteProblem(err error, report api.BindingCheckReport, expi
 		return preparedCachePromotionProblem("The cache preparation expired or became unavailable before promotion. Try preparing the routes again.")
 	case errors.Is(err, state.ErrTrafficServingChanged):
 		return api.ErrTrafficServingChanged()
+	case errors.Is(err, state.ErrStagedGitHubCheckRequired):
+		return stagedGitHubCheckProblem("Refresh the release and retry promotion after its required job passes.")
+	case errors.Is(err, state.ErrDeploymentCheckPolicyChanged):
+		return deploymentCheckPolicyChangedProblem()
+	case errors.Is(err, state.ErrStagedBrowserCheckRequired):
+		return stagedBrowserGateProblem("The exact staged deployment must pass its browser check before it receives traffic.")
 	case errors.Is(err, state.ErrTrafficChangeDuringCanary):
 		return api.ErrTrafficChangeDuringCanary()
 	case errors.Is(err, state.ErrDeploymentNotLive):

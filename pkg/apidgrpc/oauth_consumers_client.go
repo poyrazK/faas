@@ -70,6 +70,20 @@ func (c OAuthConsumers) UpgradeLink(ctx context.Context, accountID, appID, consu
 	return "", time.Time{}, fmt.Errorf("apidgrpc: ConsumerUpgradeLink: %w", err)
 }
 
+// CredentialsLink returns the consumer's credentials page link and when it
+// expires, or "" when the app declares no credentials (or apid predates the
+// RPC). Any error means apid could not answer (ADR-20261206150000).
+func (c OAuthConsumers) CredentialsLink(ctx context.Context, accountID, appID, consumerID string) (string, time.Time, error) {
+	resp, err := c.Auth.cli.ConsumerCredentialsLink(ctx, &apidpb.ConsumerUpgradeLinkRequest{AccountId: accountID, AppId: appID, ConsumerId: consumerID})
+	switch status.Code(err) {
+	case codes.OK:
+		return resp.GetUrl(), time.UnixMilli(resp.GetExpiresAtUnixMs()), nil
+	case codes.Unimplemented, codes.NotFound:
+		return "", time.Time{}, nil
+	}
+	return "", time.Time{}, fmt.Errorf("apidgrpc: ConsumerCredentialsLink: %w", err)
+}
+
 // OAuthConsumers is how a gateway turns a verified OAuth caller of an MCP
 // server into the app's API consumer: it asks apid, the only writer of
 // consumers.

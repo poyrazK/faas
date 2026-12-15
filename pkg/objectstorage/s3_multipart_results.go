@@ -12,6 +12,7 @@ import (
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -47,8 +48,20 @@ func (p *S3) CompleteMultipartWithResult(ctx context.Context, bucket string, r M
 	if err = multipartBeforeRequest(ctx, r); err != nil {
 		return result, err
 	}
-	out, err := p.client.CompleteMultipartUpload(ctx, in, func(o *s3.Options) { o.RetryMaxAttempts = 1 })
+	var attempt string
+	if p.ownedNodeReceipts && !r.Recovering && r.AllowPreFreezeRejection {
+		attempt = uuid.NewString()
+	}
+	out, err := p.client.CompleteMultipartUpload(ctx, in, func(o *s3.Options) {
+		o.RetryMaxAttempts = 1
+		if attempt != "" {
+			o.APIOptions = append(o.APIOptions, ownedReceiptHeader(OwnedNodeMultipartAttemptHeader, attempt))
+		}
+	})
 	if err != nil && p.ownedNodeReceipts {
+		if attempt != "" && isOwnedMultipartPreFreezeRejection(err, attempt, ownedMultipartManifest(r, c).Hash()) {
+			return result, ErrOwnedNodeMultipartNotStarted
+		}
 		proof, found, probeErr := p.confirmOwnedMultipart(ctx, bucket, r, c)
 		if found || probeErr != nil {
 			return proof, probeErr
@@ -94,7 +107,7 @@ func (p *S3) CompleteMultipartWithResult(ctx context.Context, bucket string, r M
 	}
 	var service smithy.APIError
 	if !errors.As(err, &service) {
-		return result, normalize(err)
+		return result, p.normalizeMultipartError(err)
 	}
 	var rejected error
 	switch service.ErrorCode() {
@@ -108,7 +121,7 @@ func (p *S3) CompleteMultipartWithResult(ctx context.Context, bucket string, r M
 		// A missing upload is ambiguous even on the first observed response:
 		// completion and abort both remove the provider upload identity.
 	default:
-		return result, normalize(err)
+		return result, p.normalizeMultipartError(err)
 	}
 	if c.Empty() && service.ErrorCode() != "NoSuchUpload" {
 		return result, normalize(err)
@@ -188,7 +201,7 @@ func (p *S3) recoverMultipartResult(ctx context.Context, bucket string, r Multip
 			return result, nil
 		}
 	} else if !errors.Is(normalize(err), ErrNotFound) {
-		return result, normalize(err)
+		return result, p.normalizeMultipartError(err)
 	}
 	if rejected != nil && !r.Recovering {
 		return result, rejected
@@ -204,6 +217,9 @@ func (p *S3) recoverMultipartResult(ctx context.Context, bucket string, r Multip
 			return result, rejected
 		}
 		if e == nil || !errors.Is(normalize(e), ErrNotFound) {
+			if throttle := p.multipartThrottle(e); throttle != nil {
+				return result, throttle
+			}
 			return result, ErrUnavailable
 		}
 	}

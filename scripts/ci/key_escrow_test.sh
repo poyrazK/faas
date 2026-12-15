@@ -172,4 +172,29 @@ out=$("${base[@]}" bash "$escrow" retire edge_tls)
 out=$("${base[@]}" bash "$escrow" retire edge_tls)
 [[ "$out" == "edge_tls: no previous edge_tls identity is escrowed" ]] || fail "second retire: $out"
 
+# init: a new domain's first identity (consumer, ADR-20261206150000) is
+# generated on the "control plane", only its recipient is printed, and CD
+# fetches and stages it for the control plane like any other domain.
+out=$("${rot[@]}" bash "$escrow" init consumer) || fail "init failed: $out"
+[[ "$(tail -n1 <<<"$out")" == age1rotatedconsumer ]] || fail "init did not print the recipient: $out"
+! grep -q 'AGE-SECRET-KEY' <<<"$out" || fail "init printed an identity"
+[[ "$(<"$dir/consumer.age")" == AGE-SECRET-KEY-1ROTATEDCONSUMER && ! -e "$dir/consumer.age.previous" ]] || fail "init did not install the identity alone"
+if "${rot[@]}" bash "$escrow" init consumer >/dev/null 2>&1; then
+  fail "a second init replaced an escrowed identity"
+fi
+if "${rot[@]}" bash "$escrow" init fleet >/dev/null 2>&1; then
+  fail "init accepted the fleet identity"
+fi
+if "${rot[@]}" bash "$escrow" init nosuch >/dev/null 2>&1; then
+  fail "init accepted an unknown domain"
+fi
+"${base[@]}" bash "$escrow" fetch "$work/fetched4" consumer || fail "fetch of consumer failed"
+names=$(env -i PATH="$PATH" SEAL_DOMAIN_KEY_SOURCE=escrow SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT=age1rotatedconsumer \
+  bash "$vars_script" --identities control-plane) || fail "identities listing failed"
+grep -qx consumer <<<"$names" || fail "control-plane identities omit consumer: $names"
+env -i PATH="$PATH" SEAL_DOMAIN_KEY_SOURCE=escrow SEAL_DOMAIN_ESCROW_DIR="$work/fetched4" \
+  SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT=age1rotatedconsumer \
+  bash "$vars_script" control-plane "$work/cons/out" "$work/cons/vars.yml" || fail "staging consumer failed"
+grep -qxF "faas_seal_domain_consumer_identity_src: \"$work/cons/out/consumer.age\"" "$work/cons/vars.yml" || fail "consumer identity src missing"
+
 echo "key_escrow: ok"

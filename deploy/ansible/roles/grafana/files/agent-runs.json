@@ -1389,7 +1389,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Sandbox browser CAPTCHA challenges (per hour)",
+      "title": "Sandbox CAPTCHA challenges and desktop help requests (per hour)",
       "id": 27,
       "gridPos": {
         "h": 8,
@@ -1406,6 +1406,11 @@
           "expr": "sum(increase(sandbox_browser_challenges_total[1h])) by (provider)",
           "legendFormat": "{{provider}}",
           "refId": "A"
+        },
+        {
+          "expr": "sum(increase(sandbox_desktop_help_requests_total[1h])) by (reason)",
+          "legendFormat": "desktop help: {{reason}}",
+          "refId": "B"
         }
       ],
       "fieldConfig": {
@@ -1445,6 +1450,129 @@
         }
       },
       "description": "ADR-20261122132055 §3: fork starts by outcome: node (restored on its capture's node before or after the upload), remote (from the shared store on another node), cold (cold-booted), refused_node (the capture's node refused it; it waits for the upload) or orphaned (its source ended before the capture)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Persistent sandbox capture memory delta depth (p50, p95)",
+      "id": 28,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 87
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum(rate(sandbox_capture_delta_depth_bucket[1h])) by (le))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(sandbox_capture_delta_depth_bucket[1h])) by (le))",
+          "legendFormat": "p95",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Place of each pause capture in its memory delta chain, 0 for a whole image (ADR-20261122132055 memory delta amendment). Bounded by SandboxCaptureDeltaChainMax (8)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox checkpoints (per hour)",
+      "id": 29,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 95
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(sandbox_checkpoints_total[1h])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261209094558 §1: sandbox checkpoints by outcome: captured, refused (a final vmmd refusal such as session_env_set) or orphaned (the source ended or the checkpoint timed out)."
     }
   ]
 }

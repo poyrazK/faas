@@ -1,10 +1,6 @@
 package mcpmanagement
 
-import (
-	"context"
-
-	"github.com/onebox-faas/faas/pkg/api"
-)
+import "context"
 
 // Only fixed, scoped metadata comparisons enter this projection. Opaque
 // configuration/preview baselines reveal a change marker, never their values.
@@ -52,11 +48,10 @@ func (m *management) checkReleaseBaseline(ctx context.Context, p *releasePlan, o
 }
 
 func (m *management) checkEnvironmentRollbackBaseline(ctx context.Context, p *environmentPlan, out *planCheck) error {
-	value, err := m.getEnvironmentPromotion(ctx, environmentPromotionArgs{Project: p.Project, Environment: p.Environment, PromotionID: p.PromotionID})
+	status, err := m.loadEnvironmentPromotionStatus(ctx, environmentPromotionArgs{Project: p.Project, Environment: p.Environment, PromotionID: p.PromotionID})
 	if err != nil {
 		return err
 	}
-	status := value.(api.ProjectEnvironmentPromotionStatusResponse)
 	if status.FromEnvironment != p.FromEnvironment {
 		out.hiddenDrift("promotion_identity", true)
 		return invalid("plan_stale", "promotion source changed")

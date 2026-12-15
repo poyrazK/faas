@@ -11,25 +11,26 @@ import (
 )
 
 // scenarioTestsCapabilityKey is the capability a `gregale test` run needs.
-// Accounts receive it by joining the preview (`gregale previews join
-// scenario_tests`) or through a plan that includes it.
+// It is a beta on every plan (ADR-20261208170000): the `scenario_tests` flag
+// is on by default, so an account without it was turned off by an operator
+// rule or a rollback, which joining cannot override.
 const scenarioTestsCapabilityKey = "scenario-tests"
 
-// scenarioTestsJoinCommand is the command that enrolls an account.
-const scenarioTestsJoinCommand = "gregale feature join scenario_tests"
+// scenarioTestsOffDetail explains an account the scenario-tests gate refuses.
+const scenarioTestsOffDetail = "scenario tests are turned off for this account"
 
 // scenarioTestsOptInHint explains a registration the server refused because
-// the account has not joined scenario tests. The server answers such a
+// scenario tests are off for the account. The server answers such a
 // request as a missing route, so a bare 404 is all the CLI sees.
 func scenarioTestsOptInHint(err error) string {
 	var apiErr *api.APIError
 	// Only the gate's missing-route answer; a 404 for a reaped session has
-	// its own detail and nothing to do with the preview.
+	// its own detail and nothing to do with the gate.
 	if !errors.As(err, &apiErr) || apiErr.Problem.Status != http.StatusNotFound ||
 		(apiErr.Problem.Detail != "" && apiErr.Problem.Detail != "no such API route") {
 		return ""
 	}
-	return "; scenario tests are a preview: join it with `" + scenarioTestsJoinCommand + "`, then rerun"
+	return "; " + scenarioTestsOffDetail
 }
 
 type scenarioTestRegistrar interface {

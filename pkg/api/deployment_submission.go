@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
 	"strings"
@@ -20,6 +21,13 @@ func ValidDeploymentAttemptID(id string) bool {
 	}
 	_, err := hex.DecodeString(id)
 	return err == nil && strings.ToLower(id) == id
+}
+
+// HostedFirstDeployAttemptID identifies the same native submission across a
+// CLI subprocess and its hosted bridge, using their shared idempotency key.
+func HostedFirstDeployAttemptID(key string) string {
+	sum := sha256.Sum256([]byte("hosted-first-deploy\x00" + key))
+	return hex.EncodeToString(sum[:DeploymentAttemptIDBytes/2])
 }
 
 type deploymentSubmissionAttemptKey struct{}

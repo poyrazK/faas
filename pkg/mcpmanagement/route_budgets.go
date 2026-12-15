@@ -11,9 +11,9 @@ import (
 )
 
 type budgetPlanArgs struct {
-	App         string                  `json:"app" jsonschema:"Gregale app slug"`
+	App         string                  `json:"app" jsonschema:"App slug"`
 	Project     string                  `json:"project,omitempty" jsonschema:"Project slug required for a named environment"`
-	Environment string                  `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	Environment string                  `json:"environment,omitempty" jsonschema:"Omit for default"`
 	Reason      string                  `json:"reason" jsonschema:"Reviewable reason, at most 280 characters"`
 	Inherit     bool                    `json:"inherit" jsonschema:"Restore app-budget inheritance; requires enabled=false and empty routes"`
 	Enabled     bool                    `json:"enabled" jsonschema:"Enable the explicit environment budget override"`

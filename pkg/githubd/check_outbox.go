@@ -98,8 +98,17 @@ func (s *PGCheckUpdateStore) Claim(ctx context.Context) (CheckUpdate, error) {
 
 func (s *PGCheckUpdateStore) Complete(ctx context.Context, update CheckUpdate) error {
 	_, err := s.pool.Exec(ctx, `
+        with browser_deadline as (
+            select min(expires_at) expires_at from pr_preview_environment_browser_checks
+            where trigger_deployment_id = $1 and outcome = 'running' and expires_at > now()
+        )
 		update github_check_updates
-		set status = 'succeeded', processed_at = now(), updated_at = now(), last_error = ''
+		set status = case when browser_deadline.expires_at is null then 'succeeded' else 'pending' end,
+            next_attempt_at = coalesce(browser_deadline.expires_at, next_attempt_at),
+            processed_at = case when browser_deadline.expires_at is null then now() end,
+            attempts = case when browser_deadline.expires_at is null then attempts else 0 end,
+            updated_at = now(), last_error = ''
+        from browser_deadline
 		where deployment_id = $1 and generation = $2`, update.DeploymentID, update.Generation)
 	if err != nil {
 		return fmt.Errorf("githubd: complete check update: %w", err)
@@ -233,7 +242,7 @@ func (s *PGCheckUpdateStore) RetryCheckUpdatesForApp(ctx context.Context, accoun
 // RunCheckUpdateWorker drains Check Run projections until ctx is cancelled.
 // The outbox coalesces rapid transitions and sync always reads current durable
 // deployment state, so delayed work cannot regress a newer GitHub status.
-func RunCheckUpdateWorker(ctx context.Context, store CheckUpdateStore, syncCheck func(context.Context, string) error, log *slog.Logger) {
+func RunCheckUpdateWorker(ctx context.Context, store CheckUpdateStore, syncCheck func(context.Context, CheckUpdate) error, log *slog.Logger) {
 	if store == nil || syncCheck == nil {
 		return
 	}
@@ -253,7 +262,7 @@ func RunCheckUpdateWorker(ctx context.Context, store CheckUpdateStore, syncCheck
 				log.Error("githubd: claim check update", "err", err)
 				break
 			}
-			if syncErr := syncCheck(ctx, update.DeploymentID); syncErr == nil {
+			if syncErr := syncCheck(ctx, update); syncErr == nil {
 				if err := store.Complete(ctx, update); err != nil {
 					log.Error("githubd: complete check update", "deployment_id", update.DeploymentID, "err", err)
 				}

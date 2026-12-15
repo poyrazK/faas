@@ -47,7 +47,7 @@ type planExperimentArgs struct {
 	Key         string         `json:"key,omitempty" jsonschema:"start, stop, ship: the experiment"`
 	Create      map[string]any `json:"create,omitempty" jsonschema:"create: the experiment as POST .../experiments takes it: key, flag, rule_id, control, metric_event, metric_kind, guardrails, ... (start it with op start)"`
 	Variant     string         `json:"variant,omitempty" jsonschema:"ship: the variant every customer of the rule gets"`
-	Reason      string         `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason      string         `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type experimentChange struct {
@@ -68,7 +68,7 @@ type planSchemaArgs struct {
 	Version string           `json:"version" jsonschema:"New schema version, such as 2"`
 	Schema  map[string]any   `json:"schema" jsonschema:"JSON Schema for the event data"`
 	Samples []map[string]any `json:"samples,omitempty" jsonschema:"Example event data to validate against the schema; up to 20"`
-	Reason  string           `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason  string           `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 func registerExperimentsSchemas(s *mcp.Server, m *management) {

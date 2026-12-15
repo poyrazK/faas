@@ -22,6 +22,19 @@ class TasksTest(unittest.TestCase):
                 if "content_file" in step:
                     self.assertTrue((de.HERE / step["content_file"]).is_file(), step)
 
+    def test_content_files_sit_beside_the_task_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "app.py").write_text("print(1)\n")
+            (Path(d) / "tasks.json").write_text(json.dumps([{"id": "x", "kind": "k", "prompt": "p", "budget_usd": 1, "timeout_s": 1,
+                                                              "setup": [{"kind": "write", "path": "/tmp/a.py", "content_file": "app.py"}],
+                                                              "checks": [{"kind": "file", "path": "/p", "lines": []}]}]))
+            tasks = de.load_tasks(Path(d) / "tasks.json")
+            self.assertEqual(Path(tasks[0]["setup"][0]["content_file"]).read_text(), "print(1)\n")
+        for t in de.load_tasks(de.HERE / "desktop_tasks_hard.json"):
+            for step in t["setup"]:
+                if "content_file" in step:
+                    self.assertTrue(Path(step["content_file"]).is_file(), step)
+
     def test_a_bad_task_is_refused(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump([{"id": "x", "kind": "k", "prompt": "p", "setup": [{"kind": "curl"}], "checks": [], "budget_usd": 1, "timeout_s": 1}], f)
@@ -75,7 +88,25 @@ class ToolUseTest(unittest.TestCase):
                        {"sandbox_id": "s", "action": "click", "x": 1, "y": 2},
                        {"sandbox_id": "s", "action": "type", "text": "hi"}, {"command": "ls"})]}
         use = de.tool_use(metrics)
-        self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "other_tools": 1})
+        self.assertEqual(use, {"screenshots": 2, "tree_reads": 1, "actions": 3, "element_actions": 1, "pixel_actions": 1, "step_calls": 0,
+                               "text_finds": 0, "text_clicks": 0, "other_tools": 1})
+
+    def test_counts_text_finds_and_clicks_by_text(self):
+        metrics = {"tool_calls": {de.TOOLS[0]: 1, de.TOOLS[1]: 1},
+                   "tool_inputs": [json.dumps(x) for x in (
+                       {"sandbox_id": "s", "find_text": "Save"},
+                       {"sandbox_id": "s", "action": "steps", "steps": [
+                           {"action": "click", "text": "Save"}, {"action": "click", "x": 1, "y": 2}]})]}
+        use = de.tool_use(metrics)
+        self.assertEqual((use["screenshots"], use["text_finds"], use["text_clicks"], use["pixel_actions"]), (1, 1, 1, 1))
+
+    def test_action_steps_count_each_step(self):
+        metrics = {"tool_calls": {de.TOOLS[1]: 1},
+                   "tool_inputs": [json.dumps({"sandbox_id": "s", "action": "steps", "steps": [
+                       {"action": "click", "x": 1, "y": 2}, {"action": "type", "text": "a"},
+                       {"action": "element", "ref": 2, "element_action": "press"}]})]}
+        use = de.tool_use(metrics)
+        self.assertEqual((use["actions"], use["pixel_actions"], use["element_actions"], use["step_calls"]), (3, 1, 1, 1))
 
     def test_tree_always_variant_counts_the_default_tree_and_triple_clicks(self):
         metrics = {"tool_calls": {de.TOOLS[0]: 2, de.TOOLS[1]: 3},
@@ -97,6 +128,15 @@ class ToolUseTest(unittest.TestCase):
         self.assertEqual(de.tool_use(metrics, "tree")["tree_reads"], 2)
 
 
+class JsonlCountTest(unittest.TestCase):
+    def test_count_refuses_extra_submissions(self):
+        check = {"path": "/p", "count": 1, "fields": {"id": "a"}}
+        self.assertTrue(de.check_jsonl_last('{"id": "a"}\n', check)[0])
+        ok, why = de.check_jsonl_last('{"id": "b"}\n{"id": "a"}\n', check)
+        self.assertFalse(ok)
+        self.assertIn("2 submissions, want 1", why)
+
+
 class CommandTest(unittest.TestCase):
     def test_ssh_quotes_the_remote_docker_command(self):
         argv = de.Docker("u@h", "k.pem", sudo=True).argv(["exec", "c", "sh", "-c", "echo 'x y'"])
@@ -115,6 +155,25 @@ class CommandTest(unittest.TestCase):
             de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree-always", 2.0, None)
             config = json.loads((Path(d) / "mcp.json").read_text())
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-tree-always"])
+        with tempfile.TemporaryDirectory() as d:
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "no-text", 2.0, None)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-no-text"])
+        with tempfile.TemporaryDirectory() as d:
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "no-choose-file", 2.0, None)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-no-choose-file"])
+
+    def test_typed_credentials_go_to_the_server_in_a_private_file(self):
+        typed = [{"name": "crm-password", "value": "fixture-value", "sites": ["127.0.0.1"]}]
+        with tempfile.TemporaryDirectory() as d:
+            cmd = de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree", 2.0, None, typed)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+            path = Path(d) / "typed-credentials.json"
+            self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-typed-credentials", str(path)])
+            self.assertEqual(json.loads(path.read_text()), typed)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("fixture-value", " ".join(cmd))
 
 
 class HostedTest(unittest.TestCase):

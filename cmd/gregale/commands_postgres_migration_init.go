@@ -19,6 +19,7 @@ import (
 
 type postgresMigrationInitOptions struct {
 	app, root, database, seedFile, smokeFile string
+	trafficReadFile, trafficWriteFile        string
 	apply                                    bool
 }
 
@@ -57,13 +58,15 @@ func cmdPostgresMigrationInit(args []string) int {
 	fs.StringVar(&opts.database, "database", "", "bound database name or ID")
 	fs.StringVar(&opts.seedFile, "seed-file", "", "local SQL file with synthetic fixtures")
 	fs.StringVar(&opts.smokeFile, "smoke-file", "", "local SQL file with an app-specific boolean assertion")
+	fs.StringVar(&opts.trafficReadFile, "traffic-read-file", "", "local SQL file with one SELECT for the traffic rehearsal")
+	fs.StringVar(&opts.trafficWriteFile, "traffic-write-file", "", "local SQL file with one INSERT, UPDATE, or DELETE for the traffic rehearsal")
 	fs.BoolVar(&opts.apply, "apply", false, "create the planned files in the checkout")
 	dryRun := fs.Bool("dry-run", false, "preview the setup (default)")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	if !api.ValidAppSlug(opts.app) || opts.root == "" || *dryRun && opts.apply || fs.NArg() != 0 {
-		PrintUsage(osStderr, "usage: gregale postgres migration init --app SLUG [--root DIR] [--database REF] [--seed-file FILE] [--smoke-file FILE] [--dry-run | --apply]", "postgres")
+		PrintUsage(osStderr, "usage: gregale postgres migration init --app SLUG [--root DIR] [--database REF] [--seed-file FILE] [--smoke-file FILE] [--traffic-read-file FILE --traffic-write-file FILE] [--dry-run | --apply]", "postgres")
 		return 1
 	}
 	opts.root = path.Clean(opts.root)
@@ -179,16 +182,24 @@ func initPostgresMigration(ctx context.Context, client postgresMigrationInitClie
 	files := []postgresMigrationInitInput{
 		{name: postgresrehearsal.PRFixturePath, source: opts.seedFile, flag: "--seed-file"},
 		{name: postgresrehearsal.PRSmokePath, source: opts.smokeFile, flag: "--smoke-file"},
-		{name: configPath, contents: config, action: "create"},
 	}
-	if configuredID != "" {
-		files[2].action = "reuse"
-	}
-	for i := range files[:2] {
+	for i := range files {
 		files[i].inspect(root, &report)
 	}
-	if len(files[0].contents)+len(files[1].contents)+len(config) > postgresrehearsal.MaxPlanSQLBytes {
-		report.addIssue("blocked", "rehearsal_inputs_too_large", "", "Keep the configuration, seed, smoke and migrations within the rehearsal input limit of 256 KiB.")
+	if traffic := inspectPostgresMigrationInitTraffic(root, opts.trafficReadFile, opts.trafficWriteFile, &report); traffic != nil {
+		files = append(files, *traffic)
+	}
+	configFile := postgresMigrationInitInput{name: configPath, contents: config, action: "create"}
+	if configuredID != "" {
+		configFile.action = "reuse"
+	}
+	files = append(files, configFile)
+	var inputBytes int
+	for _, file := range files {
+		inputBytes += len(file.contents)
+	}
+	if inputBytes > postgresrehearsal.MaxPlanSQLBytes {
+		report.addIssue("blocked", "rehearsal_inputs_too_large", "", "Keep the rehearsal configuration, seed, smoke, workload and migrations within the rehearsal input limit of 256 KiB.")
 	}
 	if opts.apply && report.Status == "ready" {
 		applyPostgresMigrationInit(ctx, root, files, &report)

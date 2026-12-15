@@ -506,6 +506,8 @@ func docsURLForTemplate(name string) string {
 		return secretsDocsURL
 	case "durable-entity-node":
 		return "https://gregale.dev/docs/durable-entity-development"
+	case "flags-node":
+		return "https://gregale.dev/docs/flags"
 	case "data-api", "data-api-starter", "data-api-teams", "data-api-support-console":
 		return "https://gregale.dev/docs/data-api"
 	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks":
@@ -639,8 +641,7 @@ func nextStepsFor(tpl string) []string {
 		return []string{"Review and deploy the internal app with gregale start <dest>."}
 	case "customer-operation-workflow-export":
 		return []string{
-			"Read <dest>/README.md and place the local SDK package at <dest>/packages/gregale-sdk.tgz.",
-			"cd <dest> && npm install --ignore-scripts && npm test",
+			"cd <dest> && npm install --ignore-scripts && npm test   # installs @gregale/sdk-node from npm",
 			"gregale operation validate --dir . --app <slug> --plan hobby",
 			"gregale operation types --dir . --app <slug> --plan hobby",
 			"Add `types --check` and `cd <dest> && npm run typecheck` to CI.",
@@ -650,8 +651,7 @@ func nextStepsFor(tpl string) []string {
 		}
 	case "customer-operation-job-export":
 		return []string{
-			"Read <dest>/README.md and place the local SDK package at <dest>/packages/gregale-sdk.tgz.",
-			"cd <dest> && npm install --ignore-scripts && npm test",
+			"cd <dest> && npm install --ignore-scripts && npm test   # installs @gregale/sdk-node from npm",
 			"Build and register Dockerfile.job as customer-export-job; wait for its image to become ready.",
 			"gregale operation validate --dir . --app <slug> --plan pro",
 			"gregale operation types --dir . --app <slug> --plan pro",
@@ -661,8 +661,7 @@ func nextStepsFor(tpl string) []string {
 		}
 	case "customer-operation-export":
 		return []string{
-			"Read <dest>/README.md and place the local SDK package at <dest>/packages/gregale-sdk.tgz.",
-			"cd <dest> && npm install --ignore-scripts && npm test",
+			"cd <dest> && npm install --ignore-scripts && npm test   # installs @gregale/sdk-node from npm",
 			"gregale operation validate --dir . --app <slug> --plan hobby",
 			"gregale operation types --dir . --app <slug> --plan hobby",
 			"Add `types --check` and `cd <dest> && npm run typecheck` to CI.",

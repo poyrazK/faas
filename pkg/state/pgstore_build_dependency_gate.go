@@ -85,15 +85,19 @@ func (s *PgStore) CheckBuildDependencies(ctx context.Context, claim Build, now t
 	if err := json.Unmarshal(raw, &gate); err != nil {
 		return nil, err
 	}
-	updated, err := evaluateBuildDependencies(gate, now, func(pin DeploymentDependencyPin) (Deployment, bool, error) {
-		target, err := sqlc.New().ReadBuildDependencyTarget(ctx, tx, sqlc.ReadBuildDependencyTargetParams{CandidateID: mustPgUUID(claim.DeploymentID), DependencyID: mustPgUUID(pin.DeploymentID), DependencyAppID: mustPgUUID(pin.AppID), Service: pin.Service})
+	updated, err := evaluateBuildDependencies(gate, now, func(pin DeploymentDependencyPin) (buildDependencyTarget, error) {
+		target, err := sqlc.New().ReadBuildDependencyTarget(ctx, tx, sqlc.ReadBuildDependencyTargetParams{CandidateID: mustPgUUID(claim.DeploymentID), DependencyID: mustPgUUID(pin.DeploymentID), DependencyAppID: mustPgUUID(pin.AppID), Service: pin.Service, ImagePin: pin.Kind == DependencyPinImage})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return Deployment{}, false, nil
+			return buildDependencyTarget{}, nil
 		}
 		if err != nil {
-			return Deployment{}, false, err
+			return buildDependencyTarget{}, err
 		}
-		return Deployment{ID: pin.DeploymentID, Status: DeploymentStatus(target.Status), TrafficPercent: int(target.TrafficPercent), ParkedReason: target.ParkedReason}, target.Latest.Valid && target.Latest.Bool, nil
+		return buildDependencyTarget{
+			Deployment: Deployment{ID: pin.DeploymentID, Status: DeploymentStatus(target.Status), TrafficPercent: int(target.TrafficPercent), ParkedReason: target.ParkedReason},
+			Latest:     target.Latest.Valid && target.Latest.Bool,
+			Built:      target.Built,
+		}, nil
 	})
 	if err != nil {
 		return nil, err

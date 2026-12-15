@@ -107,7 +107,7 @@ sustained alerts, use the [Node watch](#node-watch). See the
 
 ```python
 from dataclasses import asdict
-from faas_sdk.preview import (
+from gregale.preview import (
     EventAcknowledgmentIntentHealthOptions,
     aget_event_acknowledgment_intent_health,
 )
@@ -338,7 +338,7 @@ cancellation and notification behavior require hosted acceptance before release.
 
 ```python
 from dataclasses import asdict
-from faas_sdk.preview import (
+from gregale.preview import (
     EventAcknowledgmentIntentWatchOptions,
     awatch_event_acknowledgment_intent_health,
 )

@@ -66,6 +66,7 @@ func redactTestDiagnosticText(value string, secrets []string, limit int) string 
 		value = strings.ReplaceAll(value, secret, "[redacted]")
 		value = strings.ReplaceAll(value, url.QueryEscape(secret), "[redacted]")
 	}
+	value = redactURLPasswords(value)
 	if testDiagnosticSensitiveLine.MatchString(value) {
 		value = "[redacted sensitive log line]"
 	}

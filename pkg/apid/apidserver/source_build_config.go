@@ -22,6 +22,13 @@ type sourceDockerfileBuild struct {
 // section.
 func resolveSourceDockerfileBuild(sourcePath, sourceRoot string, app state.App, manifest *gregalemanifest.Manifest) (build sourceDockerfileBuild, ok bool, problem *api.Problem) {
 	if manifest == nil || manifest.Build == nil {
+		// A Compose build.dockerfile_inline (ADR-20261207190000) is the
+		// app's Dockerfile build on every deploy path; freezing it here
+		// gives the deployment its docker profile and registry scope. The
+		// accept-time check (scanForAppStatefulShapeAtRoot) read its text.
+		if inline := app.Manifest.DockerfileBuild; inline.InlineDockerfile() != "" && app.Manifest.ProjectImage == "" && app.Type != state.AppTypeFunction {
+			return sourceDockerfileBuild{options: inline.Clone()}, true, nil
+		}
 		return sourceDockerfileBuild{}, false, nil
 	}
 	if app.Type == state.AppTypeFunction {

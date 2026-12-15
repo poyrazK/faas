@@ -171,6 +171,19 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 			return FreezeReport{Squeeze: squeeze}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
 		}
 	}
+	// Last before the pause: a bridge with work keeps the guest running, and
+	// an idle one refuses new work from here on (instance_frozen).
+	if !m.freezeBridges(operationCtx, instance) {
+		return FreezeReport{Squeeze: squeeze}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
+	}
+	// Every failure from here reopens the gates, even one whose resume fails:
+	// the instance is not marked frozen, so nothing else would reopen them.
+	keepGates := false
+	defer func() {
+		if !keepGates {
+			m.reopenBridges(context.WithoutCancel(ctx), instance)
+		}
+	}()
 	m.DeleteLivenessConsecutiveFailures(instance)
 	m.cancelLivenessLoop(instance)
 	m.cancelReadinessLoop(instance)
@@ -184,6 +197,7 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	m.mu.Lock()
 	inst.Frozen, inst.FrozenSince = true, pausedAt
 	m.mu.Unlock()
+	keepGates = true
 	m.markAdoptionDirty(instance)
 	m.freezeMetrics.observeFreeze(time.Since(started))
 	m.log.Info("frozen", "instance", instance, "reclaim", opts.Reclaim, "pause_ms", rep.Pause.Milliseconds(),

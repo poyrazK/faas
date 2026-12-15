@@ -75,7 +75,19 @@ func managedValkeyGrantsSuite(t *testing.T, store state.Store) {
 	if err != nil || len(perCache) != 2 || perCache[0].AppSlug != "valkeygrants-web" || perCache[1].Source != state.ManagedValkeyGrantSourceCLI {
 		t.Fatalf("per-cache listing = %+v, %v", perCache, err)
 	}
-	if got, err := grants.GetManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); err != nil || got.EnvKey != "CACHE_URL" {
+	// `redis connect` loads the carrier app by AppID; Postgres left it empty,
+	// so every session on prod answered "not bound" (2026-12-08).
+	if perCache[0].AppID != apps["valkeygrants-web"] || perCache[1].AppID != apps["valkeygrants-worker"] {
+		t.Fatalf("per-cache listing app ids = %q, %q; want %q, %q", perCache[0].AppID, perCache[1].AppID, apps["valkeygrants-web"], apps["valkeygrants-worker"])
+	}
+	// Both stores fill the same fields, so a caller tested on MemStore reads
+	// the same grant on Postgres.
+	for _, g := range perCache {
+		if g.AccountID != f.accountID {
+			t.Fatalf("per-cache listing account = %q, want %q", g.AccountID, f.accountID)
+		}
+	}
+	if got, err := grants.GetManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); err != nil || got.EnvKey != "CACHE_URL" || got.AccountID != f.accountID {
 		t.Fatalf("get = %+v, %v", got, err)
 	}
 	// A hand binding takes a manifest one over.
@@ -86,7 +98,7 @@ func managedValkeyGrantsSuite(t *testing.T, store state.Store) {
 	grant("valkeygrants-web", "CACHE_URL", state.ManagedValkeyGrantSourceManifest)
 
 	revoked, err := grants.RevokeManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"])
-	if err != nil || revoked.EnvKey != "CACHE_URL" || revoked.Source != state.ManagedValkeyGrantSourceCLI {
+	if err != nil || revoked.EnvKey != "CACHE_URL" || revoked.Source != state.ManagedValkeyGrantSourceCLI || revoked.AccountID != f.accountID {
 		t.Fatalf("revoke = %+v, %v; want the hand binding of CACHE_URL", revoked, err)
 	}
 	if _, err := grants.GetManagedValkeyCacheGrant(ctx, f.appID, apps["valkeygrants-web"]); !errors.Is(err, state.ErrNotFound) {

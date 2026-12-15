@@ -403,11 +403,26 @@ func TestSandboxArchiveRoundTrip(t *testing.T) {
 	if err := os.Symlink("src/main.go", filepath.Join(src, "entry")); err != nil {
 		t.Fatal(err)
 	}
-	r := f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: "project", MaxBytes: 1 << 20}, nil, nil)
+	r := f.call(t, sandboxproto.Request{
+		Op: sandboxproto.OpArchiveCreate, Path: "project", MaxBytes: 1 << 20, IncludeUnpackedBytes: true,
+	}, nil, nil)
 	var created sandboxproto.ArchiveResult
 	r.decode(t, &created)
-	if created.Entries != 4 || created.Bytes != int64(r.data.Len()) || len(created.SHA256) != 64 {
+	if created.Entries != 4 || created.Bytes != int64(r.data.Len()) || len(created.SHA256) != 64 ||
+		created.UnpackedBytes == nil || *created.UnpackedBytes != int64(len("package main\n")+len("#!/bin/sh\n")) {
 		t.Fatalf("archive %+v of %d bytes", created, r.data.Len())
+	}
+	legacy := f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: "project", MaxBytes: 1 << 20}, nil, nil)
+	var oldResult struct {
+		Bytes   int64
+		Entries int
+		SHA256  string
+	}
+	if legacy.err != nil {
+		t.Fatalf("legacy archive failed: %v", legacy.err)
+	}
+	if err := sandboxproto.DecodeStrict(legacy.raw, &oldResult); err != nil || oldResult.Entries != created.Entries {
+		t.Fatalf("legacy archive result = %+v, %v", oldResult, err)
 	}
 	var extracted sandboxproto.ArchiveResult
 	f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveExtract, Path: "restored", MaxBytes: 1 << 20, MaxEntries: 10},

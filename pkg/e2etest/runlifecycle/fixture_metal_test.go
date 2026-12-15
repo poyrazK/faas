@@ -270,10 +270,16 @@ func startRunFixtureWithServices(t *testing.T, templates bool, apidEnv []string,
 	if _, err := store.CreateAPIKey(t.Context(), account.ID, digest, "run-lifecycle", api.ScopesAdminOnly); err != nil {
 		t.Fatal(err)
 	}
+	// ADR-171 amendment 2: templates are node-local, so schedd publishes them
+	// under its own compute node; the fixture looks them up the same way.
+	nodes, err := store.ActiveComputeNodes(t.Context())
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("fixture compute node: count=%d err=%v", len(nodes), err)
+	}
 	t.Logf("fixture: runtime=node24 kernel_sha256=%s base_sha256=%s guest_init_sha256=%s fc=%s catalog_empty_before_startup=true scan=fixture recovery=%s", kernelDigest, baseDigest, initDigest, os.Getenv("FAAS_TEST_FC_VERSION"), recovery)
 	return &runFixture{webhookRecipient: identity.Recipient(), h: h, client: api.NewClient(h.APIDURL, token), accountID: account.ID, runs: map[string]bool{}, root: root, storageRoot: storageRoot, nativeRoot: nativeRoot, templateAccountID: templateAccountID, barrierRoot: barrierRoot,
 		artifacts: sched.ExecutionRuntimeArtifacts{Architecture: "amd64", KernelDigest: kernelDigest, GuestExecutorDigest: initDigest, BaseImageDigest: baseDigest, KernelKey: kernelKey, BaseKey: baseKey, LayerKey: layerKey, FCVersion: os.Getenv("FAAS_TEST_FC_VERSION")},
-		identity:  sched.RuntimeSnapshotIdentity{FCVersion: os.Getenv("FAAS_TEST_FC_VERSION"), Runtime: api.ExecutionRuntimeNode24, Architecture: "amd64", KernelDigest: kernelDigest, GuestExecutorDigest: initDigest, BaseImageDigest: baseDigest, MemoryMB: 256, EphemeralDiskMB: 64, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion}}
+		identity:  sched.RuntimeSnapshotIdentity{FCVersion: os.Getenv("FAAS_TEST_FC_VERSION"), Runtime: api.ExecutionRuntimeNode24, Architecture: "amd64", KernelDigest: kernelDigest, GuestExecutorDigest: initDigest, BaseImageDigest: baseDigest, MemoryMB: 256, EphemeralDiskMB: 64, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion, NodeID: nodes[0].ID}}
 }
 
 func hashRunFile(t *testing.T, path string) string {
@@ -456,6 +462,17 @@ func (f *runFixture) assertSettled(t *testing.T) {
 		t.Fatalf("pre-teardown leakcheck: %v: %s", err, out)
 	}
 	t.Logf("pre-teardown %s", out)
+	templateRuns := int64(0)
+	if f.templateAccountID != "" {
+		templateUsage, err := state.NewPgStore(f.h.Pool).ExecutionUsageByAccount(t.Context(), f.templateAccountID, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		templateRuns = templateUsage.Runs
+	}
+	// One machine-readable line per fixture; scripts/ci/run-native-summary.py
+	// counts these and never fills a ledger figure in from expectations.
+	t.Logf("settlement witness: customer_runs=%d usage_entries_per_run=1 retained_payload_rows=0 template_account_runs=%d pre_teardown_leakcheck=pass", len(f.runs), templateRuns)
 }
 
 func (f *runFixture) guestMarkerCount(t *testing.T, id string) int {

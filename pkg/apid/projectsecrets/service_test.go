@@ -71,6 +71,7 @@ func newFixture(t *testing.T, plan api.Plan) fixture {
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}", with(service.Set))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate", with(service.Rotate))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}", with(service.Delete))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions", with(service.PurgeHistory))
 	return fixture{host: host, mux: mux, account: account, project: project}
 }
 
@@ -199,5 +200,59 @@ func TestProjectSecretsRejections(t *testing.T) {
 	}
 	if rec = f.do(t, "PUT", base+"/KEY_0", value); rec.Code != http.StatusOK {
 		t.Fatalf("replacing at the limit = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A per-key purge destroys a shared key's earlier values and keeps the live
+// one (ADR-20261128195037, amendment 2026-12-15).
+func TestProjectSecretsPurgeHistory(t *testing.T) {
+	f := newFixture(t, api.PlanPro)
+	base := "/v1/projects/shop/environments/production/secrets"
+	if rec := f.do(t, "PUT", base+"/DATABASE_PASSWORD", api.SetProjectEnvironmentSharedSecretRequest{Value: "leaked"}); rec.Code != http.StatusOK {
+		t.Fatalf("set = %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do(t, "POST", base+"/DATABASE_PASSWORD/rotate", api.SetProjectEnvironmentSharedSecretRequest{Value: "n3w"}); rec.Code != http.StatusOK {
+		t.Fatalf("rotate = %d %s", rec.Code, rec.Body)
+	}
+
+	rec := f.do(t, "DELETE", base+"/DATABASE_PASSWORD/versions", nil)
+	var out api.SecretHistoryPurgeResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		t.Fatalf("purge = %d %s", rec.Code, rec.Body)
+	}
+	if out.Key != "DATABASE_PASSWORD" || out.Project != "shop" || out.Environment != "production" || out.Purged != 1 || out.Scope != "" {
+		t.Fatalf("purge response = %+v", out)
+	}
+	if last := f.host.events[len(f.host.events)-1]; last != "project.secret.history_purged" {
+		t.Fatalf("audit = %q", last)
+	}
+	if got := f.host.data[len(f.host.data)-1]["versions"]; got != int64(1) {
+		t.Fatalf("audited versions = %v", got)
+	}
+
+	// The live value stays.
+	rec = f.do(t, "GET", base, nil)
+	var listed api.ProjectEnvironmentSharedSecretsResponse
+	if json.Unmarshal(rec.Body.Bytes(), &listed) != nil || len(listed.Secrets) != 1 || listed.Secrets[0].Version != 2 {
+		t.Fatalf("after purge list = %s", rec.Body)
+	}
+
+	// Nothing left: a second purge destroys nothing.
+	rec = f.do(t, "DELETE", base+"/DATABASE_PASSWORD/versions", nil)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Purged != 0 {
+		t.Fatalf("second purge = %d %s", rec.Code, rec.Body)
+	}
+
+	for _, tc := range []struct {
+		name, path string
+		want       int
+	}{
+		{"invalid key", base + "/bad-key/versions", http.StatusBadRequest},
+		{"unknown environment", "/v1/projects/shop/environments/nope/secrets/DATABASE_PASSWORD/versions", http.StatusNotFound},
+		{"unknown project", "/v1/projects/nope/environments/production/secrets/DATABASE_PASSWORD/versions", http.StatusNotFound},
+	} {
+		if rec := f.do(t, "DELETE", tc.path, nil); rec.Code != tc.want {
+			t.Errorf("%s = %d %s, want %d", tc.name, rec.Code, rec.Body, tc.want)
+		}
 	}
 }

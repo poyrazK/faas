@@ -29,6 +29,7 @@ import type { SecretGroupsResponse } from '../models/SecretGroupsResponse.js';
 import type { SecretGroupValueResponse } from '../models/SecretGroupValueResponse.js';
 import type { SecretGroupValueUndoResponse } from '../models/SecretGroupValueUndoResponse.js';
 import type { SecretGroupValueVersionsResponse } from '../models/SecretGroupValueVersionsResponse.js';
+import type { SecretHistoryPurgeResponse } from '../models/SecretHistoryPurgeResponse.js';
 import type { SecretRotationPoliciesResponse } from '../models/SecretRotationPoliciesResponse.js';
 import type { SecretRotationPolicy } from '../models/SecretRotationPolicy.js';
 import type { SecretRotationReportResponse } from '../models/SecretRotationReportResponse.js';
@@ -577,6 +578,70 @@ export class SecretsService {
         401: `code: unauthorized`,
         404: `The app does not exist, or no earlier value is retained (secret_version_not_retained).`,
         409: `Configuration changed while restoring; refresh and retry.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Destroy a sealed secret's retained earlier values.
+   * Deletes every retained earlier value of the key and keeps its current
+   * value, so a leaked value can be destroyed after a rotation without
+   * removing the key the app still reads. `undo` and rollbacks can no
+   * longer restore the destroyed values. No configuration changes, so no
+   * config revision is written. A key with no earlier values purges
+   * nothing.
+   *
+   * @returns SecretHistoryPurgeResponse How many earlier values were destroyed.
+   * @throws ApiError
+   */
+  public static purgeAppSecretHistory({
+    slug,
+    key,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+    /**
+     * Env-var scope. A domain-valid slug (1..40 chars,
+     * lowercase alnum + dash, no leading/trailing dash) — e.g.
+     * `default`, `staging`, `prod-eu`. Or the reserved sentinel
+     * `__all__` on GET only, which returns the nested
+     * `env_by_scope` response shape (every scope on the app).
+     * Omitted = `scope=default` (legacy behaviour).
+     *
+     */
+    scope?: string,
+  }): CancelablePromise<SecretHistoryPurgeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/secrets/{key}/versions',
+      path: {
+        'slug': slug,
+        'key': key,
+      },
+      query: {
+        'scope': scope,
+      },
+      errors: {
+        400: `Invalid key or scope of the purge: any of {secret_invalid_key, env_scope_invalid, env_scope_reserved}.`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -2230,6 +2295,54 @@ export class SecretsService {
     });
   }
   /**
+   * Destroy the retained earlier values of a key of a secret group.
+   * Deletes every retained earlier value of the key and keeps its current
+   * value, so a leaked value can be destroyed after a rotation without
+   * unsetting the key linked apps still read. `undo` can no longer bring
+   * the destroyed values back. A key with no earlier values purges nothing.
+   *
+   * @returns SecretHistoryPurgeResponse How many earlier values of the group key were destroyed.
+   * @throws ApiError
+   */
+  public static purgeSecretGroupValueHistory({
+    name,
+    key,
+  }: {
+    /**
+     * Name of the group whose key history is listed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretHistoryPurgeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/secret-groups/{name}/values/{key}/versions',
+      path: {
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * Restore the previous value of a key of a secret group.
    * Copies back the newest retained value that differs from the current
    * one (or, for an unset key, the value it had), so every app the group
@@ -2322,6 +2435,60 @@ export class SecretsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Destroy the retained earlier values of a key of a secret group of an organization.
+   * For an organization group, deletes every retained earlier value of the key and keeps its current
+   * value, so a leaked value can be destroyed after a rotation without
+   * unsetting the key linked apps still read. `undo` can no longer bring
+   * the destroyed values back. A key with no earlier values purges nothing.
+   *
+   * @returns SecretHistoryPurgeResponse How many earlier values of the organization group key were destroyed.
+   * @throws ApiError
+   */
+  public static purgeOrgSecretGroupValueHistory({
+    organization,
+    name,
+    key,
+  }: {
+    /**
+     * Company organization slug that owns the addressed project; requires current membership and compatible organization credentials.
+     */
+    organization: string,
+    /**
+     * Name of the organization group whose key history is listed.
+     */
+    name: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretHistoryPurgeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/secret-groups/{name}/values/{key}/versions',
+      path: {
+        'organization': organization,
+        'name': name,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

@@ -53,7 +53,7 @@ func (p *S3) CopySnapshotObject(ctx context.Context, sourceBucket, destinationBu
 	if result, found, err := p.snapshotCopyProof(ctx, destinationBucket, item, receipt); found || err != nil {
 		return result, err
 	}
-	source, err := p.snapshotCopySource(ctx, sourceBucket, item.Key, item.VersionID, api.MaxObjectSinglePutBytes)
+	source, err := p.snapshotCopySource(ctx, sourceBucket, item.Key, item.VersionID, api.MaxObjectSinglePutBytes, false, "")
 	if err != nil {
 		return CopyObjectResult{}, err
 	}

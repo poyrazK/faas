@@ -8,6 +8,7 @@ is what every framework has in common. The guides cover each one:
 - [NestJS](deploy-nestjs.md) (Node)
 - [Next.js](deploy-nextjs.md) (Node)
 - [Nuxt](deploy-nuxt.md) (Node)
+- [Astro](deploy-astro.md) (Node)
 - [Bun](deploy-bun.md)
 - [FastAPI](deploy-fastapi.md) (Python)
 - [Django](deploy-django.md) (Python)

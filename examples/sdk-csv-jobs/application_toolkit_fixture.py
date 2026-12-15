@@ -9,14 +9,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
-from faas_sdk.preview import (
+from gregale.preview import (
     ApplicationToolkit, JobContract, NativePipelineGateTransport, PipelineGateActor, PipelineGateError,
     PipelineGateService, PipelineScope, PipelineTaskApproval, PipelineTaskHandoffSettings,
     PipelineTaskRecoveryPolicy, PipelineTasks, PipelineTool, PipelineToolActor, PipelineToolMCP,
     PostgresPipelineGateStore, PostgresPipelineTaskHandoffStore, PostgresPipelineTaskStore,
     PostgresPipelineToolStore, ToolkitMount,
 )
-from faas_sdk.job_runtime import job_value_hash
+from gregale.job_runtime import job_value_hash
 from jwt import PyJWK
 from psycopg.rows import dict_row
 

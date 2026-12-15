@@ -192,8 +192,10 @@ which can take hours. And an installation without workload identity
   `/__gregale/hooks/drain`. The runtime answers that path only when the
   request carries `x-faas-cron: true`, which only platform-dispatched
   invocations can carry because the gateway strips inbound `x-faas-*`
-  headers. A drain kicks the relay, waits up to 45 s until it has nothing
-  more to do, reports delivery and answers with the counts: 200, or 503 while
+  headers. A drain kicks the relay, waits up to 25 s until it has nothing
+  more to do (amended 2026-12-07 from 45 s: a path cron sets no timeout and
+  runs under the runner's 30 s default, ADR-1150, so a 45 s wait was cut
+  off and recorded as a failed run), reports delivery and answers with the counts: 200, or 503 while
   publications are failing, so the cron's run history shows it. Accepted
   intervals are minutes that divide an hour, hours that divide a day, or
   24h. The cron counts against the plan's cron limits (none on Free), and

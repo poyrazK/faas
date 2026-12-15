@@ -42,6 +42,7 @@ func cmdInsightCohorts(args []string) int {
 	if verb == "list" {
 		want = 0
 	}
+	defaultLinkedProject(project)
 	// Literal counts, so the positional guard sees the check before any call.
 	if *project == "" || (want == 0 && len(positionals) != 0) || (want == 1 && len(positionals) != 1) {
 		needs := map[bool]string{true: "", false: " and a cohort KEY"}[want == 0]

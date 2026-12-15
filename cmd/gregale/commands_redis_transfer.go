@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	redisExportUsage = "usage: gregale redis export NAME [--output FILE] [--app APP] [--environment ENV] [--wait-timeout D]"
+	redisExportUsage = "usage: gregale redis export NAME [--output FILE] [--app APP] [--env ENV] [--wait-timeout D]"
 	redisImportUsage = "usage: gregale redis import NAME FILE|- [--merge | --replace [--yes]] [--app APP] [--environment ENV] [--wait-timeout D]"
 )
 

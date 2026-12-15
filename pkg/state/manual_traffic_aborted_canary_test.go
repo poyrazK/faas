@@ -47,6 +47,18 @@ func manualTrafficAbortedCanarySuite(t *testing.T, s state.Store) {
 		}
 		requireTrafficWeights(ctx, t, s, map[string]int{stable.ID: 50, previous.ID: 50, candidate.ID: 0})
 	})
+	t.Run("reviewed promotion refuses an aborted canary", func(t *testing.T) {
+		app, stable := abortedCanaryTrafficApp(ctx, t, s)
+		candidate := abortCanaryBeside(ctx, t, s, app, stable)
+		review, err := s.(state.ReleaseReviewStore).ReadReleaseReview(ctx, app.ID, api.DefaultEnvScope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.(state.ReviewedTrafficStore).UpdateDeploymentTrafficReviewed(ctx, candidate.ID, 100, stable.ID, review); !errors.Is(err, state.ErrReviewedCanaryAborted) {
+			t.Fatalf("reviewed promotion = %v, want ErrReviewedCanaryAborted", err)
+		}
+		requireTrafficWeights(ctx, t, s, map[string]int{stable.ID: 100, candidate.ID: 0})
+	})
 	t.Run("an operator may still name the aborted canary", func(t *testing.T) {
 		app, stable := abortedCanaryTrafficApp(ctx, t, s)
 		candidate := abortCanaryBeside(ctx, t, s, app, stable)

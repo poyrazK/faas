@@ -48,6 +48,9 @@ func (s *Service) customerRealm(r *http.Request) (customerRealm, error) {
 	if !account.Active() {
 		return customerRealm{}, state.ErrProductAccess
 	}
+	if !s.OnFor(account.ID) {
+		return customerRealm{}, state.ErrNotFound
+	}
 	store, ok := s.Host.Store().(state.ProductControlStore)
 	if !ok || s.AuthOrigin == nil {
 		return customerRealm{}, customerAuthFailure{http.StatusServiceUnavailable}

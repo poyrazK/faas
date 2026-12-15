@@ -107,7 +107,7 @@ func (m *MemStore) SupersedeOutpacedBuild(_ context.Context, claim Build) (bool,
 	}
 	now := time.Now()
 	b.Status, b.CancelledAt, b.FinishedAt = BuildCancelled, &now, now
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	m.putDeploymentLocked(d.ID, m.supersedeOutpacedDeploymentLocked(d))
 	return true, nil
 }

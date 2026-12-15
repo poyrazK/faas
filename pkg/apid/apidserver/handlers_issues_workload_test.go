@@ -18,7 +18,7 @@ import (
 )
 
 // A running instance reports exceptions with its own gregale:issues workload
-// token (ADR-20261206120000): the event is filed under the deployment the
+// token (ADR-20261206183000): the event is filed under the deployment the
 // instance runs, with no stored token to inject, rotate or expire. Other
 // audiences and parked instances are refused.
 func TestIssueIngestAcceptsWorkloadToken(t *testing.T) {

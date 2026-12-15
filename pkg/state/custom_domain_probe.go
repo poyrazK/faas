@@ -114,7 +114,7 @@ func (m *MemStore) RecordCustomDomainVerificationCheck(_ context.Context, claim 
 	}
 	if !d.Verified() && !d.DNSLastCheckedAt.After(checked) {
 		d.DNSLastCheckedAt = checked
-		m.domains[d.Domain] = d
+		m.putCustomDomainLocked(d.Domain, d)
 	}
 	return nil
 }

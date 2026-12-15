@@ -4,8 +4,8 @@ import uuid
 
 import httpx
 
-from faas_sdk.preview.api.workflows import create_workflow_run, list_workflow_runs
-from faas_sdk.client import AuthenticatedClient
+from gregale.preview.api.workflows import create_workflow_run, list_workflow_runs
+from gregale.client import AuthenticatedClient
 
 
 def test_workflow_run_history_filters_are_sent_as_query_parameters():

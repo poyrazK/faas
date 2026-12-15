@@ -79,7 +79,7 @@ it does not wait for the alert's `for:`.
 
 | Group | Check | Warning | Critical |
 | --- | --- | --- | --- |
-| postgres | connections | over 75% of capacity | over 90% |
+| postgres | connections | over 85% of capacity (75% until 2026-12-09) | over 90% |
 | postgres | stats collector | ran over 300 s ago, or a section failing | — |
 | postgres | oldest transaction | over 600 s | — |
 | postgres | idle in transaction | over 300 s | — |

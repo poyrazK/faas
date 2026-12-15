@@ -43,6 +43,24 @@ type RuntimeSnapshotIdentity struct {
 	MemoryMB            int
 	EphemeralDiskMB     int
 	FormatVersion       int
+	// NodeID scopes a template to the compute node that captured it (ADR-171
+	// amendment 2). Template objects live in that node's private native tree,
+	// so another node can neither verify nor restore them. Empty is the
+	// original fleet-wide scope of a single local-backend node.
+	NodeID string
+}
+
+// validRuntimeSnapshotNodeID keeps the node scope one plain key segment.
+func validRuntimeSnapshotNodeID(id string) bool {
+	if len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return id != "." && id != ".."
 }
 
 // Validate rejects ambiguous identities before they can become lookup keys.
@@ -77,6 +95,9 @@ func (i RuntimeSnapshotIdentity) Validate() error {
 	if i.FormatVersion <= 0 {
 		return fmt.Errorf("%w: format version must be positive", ErrRuntimeSnapshotInvalid)
 	}
+	if !validRuntimeSnapshotNodeID(i.NodeID) {
+		return fmt.Errorf("%w: node scope is not a plain key segment", ErrRuntimeSnapshotInvalid)
+	}
 	return nil
 }
 
@@ -95,10 +116,14 @@ func (i RuntimeSnapshotIdentity) Key() (string, error) {
 	if i.Profile.Normalized() != api.ExecutionProfileStandard {
 		profilePath = "/profile-" + string(i.Profile)
 	}
+	nodePath := ""
+	if i.NodeID != "" {
+		nodePath = "/node-" + i.NodeID
+	}
 	return fmt.Sprintf(
-		"execution-snapshots/v%d/%s%s/%s%s/memory-%d/disk-%d/kernel-%s/executor-%s/base-%s",
+		"execution-snapshots/v%d/%s%s/%s%s/memory-%d/disk-%d/kernel-%s/executor-%s/base-%s%s",
 		i.FormatVersion, i.Runtime, profilePath, i.Architecture, fcPath, i.MemoryMB, i.EphemeralDiskMB,
-		i.KernelDigest, i.GuestExecutorDigest, i.BaseImageDigest,
+		i.KernelDigest, i.GuestExecutorDigest, i.BaseImageDigest, nodePath,
 	), nil
 }
 
@@ -197,6 +222,7 @@ type RuntimeSnapshotRequest struct {
 	GuestExecutorDigest string
 	BaseImageDigest     string
 	FormatVersion       int
+	NodeID              string
 }
 
 func (r RuntimeSnapshotRequest) Identity() RuntimeSnapshotIdentity {
@@ -214,6 +240,7 @@ func (r RuntimeSnapshotRequest) Identity() RuntimeSnapshotIdentity {
 		MemoryMB:            r.Shape.MemoryMB,
 		EphemeralDiskMB:     r.Shape.EphemeralDiskMB,
 		FormatVersion:       r.FormatVersion,
+		NodeID:              r.NodeID,
 	}
 }
 

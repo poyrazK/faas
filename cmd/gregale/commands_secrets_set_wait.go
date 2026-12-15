@@ -51,7 +51,7 @@ func runSecretUpdateWait(parent context.Context, client *Client, app, scope stri
 	}
 	receipt.ObservedDeliveryVersions = versions
 	if restart {
-		wakeID, parked, err := restartAfterSecretChange(ctx, client, app)
+		wakeID, parked, err := restartAfterSecretChange(ctx, client, app, scope)
 		if err != nil {
 			return fail("Restart failed", err)
 		}

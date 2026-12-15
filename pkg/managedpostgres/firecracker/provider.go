@@ -592,8 +592,14 @@ func (p *Provider) IssueCredentials(ctx context.Context, req managedpostgres.Cre
 	} else if !slices.Contains(p.Capabilities().CredentialAccess, req.Access) {
 		return managedpostgres.CredentialMaterial{}, managedpostgres.ErrUnsupported
 	}
-	role := credentialRoleName(req.ProviderResourceID, req.IdentityKey, req.Access)
 	password, salt := p.derive(req)
+	return p.issue(ctx, req, password, salt)
+}
+
+// issue sets password on the request's role, as a verifier, publishes the
+// same verifier to pgproxyd and returns the login.
+func (p *Provider) issue(ctx context.Context, req managedpostgres.CredentialRequest, password string, salt []byte) (managedpostgres.CredentialMaterial, error) {
+	role := credentialRoleName(req.ProviderResourceID, req.IdentityKey, req.Access)
 	verifier, err := pgscram.NewVerifierWithSalt(password, salt, pgscram.DefaultIterations)
 	if err != nil {
 		return managedpostgres.CredentialMaterial{}, err

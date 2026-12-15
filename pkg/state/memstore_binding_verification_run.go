@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"time"
 )
 
@@ -95,10 +96,14 @@ func (m *MemStore) createBindingVerificationRunLocked(account, app string, in Ve
 			r.Admissions[i].Queue = &snap
 		}
 	}
+	receipt := cloneVerificationRecord(r)
+	if err := checkRestoredObjectWaitTasks(account, app, receipt, m.appTasks, time.Now()); err != nil {
+		return api.BindingVerificationRun{}, err
+	}
 	if m.bindingVerificationRuns == nil {
 		m.bindingVerificationRuns = map[string]verificationRunRecord{}
 	}
-	m.bindingVerificationRuns[r.Report.ID] = cloneVerificationRecord(r)
+	m.bindingVerificationRuns[r.Report.ID] = receipt
 	return publicVerificationRun(r), nil
 }
 func (m *MemStore) GetBindingVerificationRun(ctx context.Context, account, app, id string) (api.BindingVerificationRun, error) {
@@ -109,6 +114,15 @@ func (m *MemStore) GetBindingVerificationRun(ctx context.Context, account, app, 
 		return api.BindingVerificationRun{}, err
 	}
 	return observeVerificationRun(ctx, m, m, account, app, publicVerificationRun(r))
+}
+func (m *MemStore) ReadBindingVerificationRunRestoredObjects(_ context.Context, account, app, id string) (map[string]objectreadprobe.Spec, error) {
+	m.mu.Lock()
+	r, err := m.verificationRunLocked(account, app, id)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return verificationRunRestoredObjects(r)
 }
 func (m *MemStore) CheckBindingVerificationRun(_ context.Context, account, app, id string, admissions ...[]VerificationRunAdmission) error {
 	m.mu.Lock()
@@ -176,6 +190,12 @@ func (m *MemStore) AdmitBindingVerificationRunStep(_ context.Context, account, a
 		resolved, err := resolveCreateAppTask(params)
 		if err != nil {
 			return step, err
+		}
+		if pin := resolved.BindingVerification; pin.Type == api.BindingTypeRestoredObject {
+			tasks := m.listBindingVerificationTasksLocked(account, app, []string{pin.Type}, BindingVerificationSelection{DeploymentID: resolved.DeploymentID})
+			if restoredObjectVerificationChanged(tasks, r.Report, pin) {
+				return step, ErrConflict
+			}
 		}
 		task, err := m.createAppTaskLocked(resolved)
 		if err != nil {

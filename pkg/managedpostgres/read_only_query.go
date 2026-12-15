@@ -84,7 +84,33 @@ type DataAPICatalogPreviewer interface {
 	PreviewDataAPICatalog(context.Context, string) (ReadOnlyQueryResult, error)
 }
 
+// SchemaReader supports the fixed public-schema statement on backends that
+// have deliberately kept arbitrary SQL disabled.
+type SchemaReader interface {
+	ReadSchema(context.Context, string) (ReadOnlyQueryResult, error)
+}
+
 func (s *Service) PreviewDataAPICatalog(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
+	return s.readFixedCatalog(ctx, database, api.DataAPICatalogPreviewSQL, func(provider Provider) fixedCatalogRead {
+		if p, ok := provider.(DataAPICatalogPreviewer); ok {
+			return p.PreviewDataAPICatalog
+		}
+		return nil
+	})
+}
+
+func (s *Service) ReadSchema(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
+	return s.readFixedCatalog(ctx, database, api.ManagedPostgresSchemaSQL, func(provider Provider) fixedCatalogRead {
+		if p, ok := provider.(SchemaReader); ok {
+			return p.ReadSchema
+		}
+		return nil
+	})
+}
+
+type fixedCatalogRead func(context.Context, string) (ReadOnlyQueryResult, error)
+
+func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql string, fixedReader func(Provider) fixedCatalogRead) (ReadOnlyQueryResult, error) {
 	if database.State != StateReady || database.ProviderResourceID == "" {
 		return ReadOnlyQueryResult{}, ErrNotReady
 	}
@@ -95,9 +121,9 @@ func (s *Service) PreviewDataAPICatalog(ctx context.Context, database Database) 
 	if backend.Capabilities.SupportsCredentialAccess(CredentialReadOnly) != nil {
 		return ReadOnlyQueryResult{}, ErrUnsupported
 	}
-	previewer, previewOK := backend.Provider.(DataAPICatalogPreviewer)
+	read := fixedReader(backend.Provider)
 	query, queryOK := backend.Provider.(ReadOnlyQuerier)
-	if !previewOK && !queryOK {
+	if read == nil && !queryOK {
 		return ReadOnlyQueryResult{}, ErrUnsupported
 	}
 	if _, busy := s.queriesInFlight.LoadOrStore(database.ID, struct{}{}); busy {
@@ -108,10 +134,10 @@ func (s *Service) PreviewDataAPICatalog(ctx context.Context, database Database) 
 	defer cancel()
 	started := time.Now()
 	var result ReadOnlyQueryResult
-	if previewOK {
-		result, err = previewer.PreviewDataAPICatalog(callCtx, databaseDataResource(database))
+	if read != nil {
+		result, err = read(callCtx, databaseDataResource(database))
 	} else {
-		result, err = query.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: databaseDataResource(database), SQL: api.DataAPICatalogPreviewSQL, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
+		result, err = query.QueryReadOnly(callCtx, ReadOnlyQueryRequest{ProviderResourceID: databaseDataResource(database), SQL: sql, MaxRows: QueryMaxRows, MaxBytes: QueryMaxValueBytes})
 	}
 	result.Duration = time.Since(started)
 	return result, err

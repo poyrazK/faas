@@ -4,7 +4,7 @@ import { loadIssueSourceMapManifest, type IssueSourceMapManifestOptions } from '
 import { issueContextLimits, issueTagKeys, type IssueBreadcrumbEntry } from './issue-context.js';
 import { BindingTokenSource } from './workload-bindings.js';
 
-/** Workload-identity audience for exception reports (ADR-20261206120000). */
+/** Workload-identity audience for exception reports (ADR-20261206183000). */
 export const ISSUES_AUDIENCE = 'gregale:issues';
 export type { IssueSourceMap } from './issue-source-maps.js';
 

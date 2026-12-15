@@ -22,10 +22,11 @@ type environmentBindingPublication struct {
 // Private snapshot: never projected as an ordinary active-release probe result.
 // Artifact inputs let the database compare build/source fields independently.
 type EnvironmentQualificationBindingContext struct {
-	Policy           api.BindingReleasePolicy `json:"policy"`
-	ArtifactRevision string                   `json:"artifact_revision"`
-	ArtifactInputs   json.RawMessage          `json:"artifact_inputs"`
-	ServiceRevision  string                   `json:"service_revision"`
+	EnvironmentObjectStorageProbes map[string]api.RestoredObjectProbe `json:"environment_object_storage_probes,omitempty"`
+	Policy                         api.BindingReleasePolicy           `json:"policy"`
+	ArtifactRevision               string                             `json:"artifact_revision"`
+	ArtifactInputs                 json.RawMessage                    `json:"artifact_inputs"`
+	ServiceRevision                string                             `json:"service_revision"`
 }
 
 type EnvironmentQualificationServiceReceipt struct {

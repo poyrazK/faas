@@ -11,9 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/pgerrors"
 	"github.com/onebox-faas/faas/pkg/pipelineread"
 )
 
@@ -39,6 +42,10 @@ type credentialRoleManager interface {
 	Ensure(context.Context, managedpostgres.CredentialMaterial, credentialRole) error
 	Revoke(context.Context, managedpostgres.CredentialMaterial, credentialRole) error
 	RestrictInherited(context.Context, managedpostgres.CredentialMaterial, string) error
+	// IssueConsole and DisableConsole manage a console login
+	// (ADR-20261204214006 §4); see console_login.go.
+	IssueConsole(context.Context, managedpostgres.CredentialMaterial, credentialRole) (string, error)
+	DisableConsole(context.Context, managedpostgres.CredentialMaterial, credentialRole) error
 }
 
 type sqlCredentialRoles struct {
@@ -89,9 +96,14 @@ func (m *sqlCredentialRoles) connection(ctx context.Context, material managedpos
 }
 
 func credentialSQLError(err error) error {
+	var pgErr *pgconn.PgError
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, pgerrors.ErrAuthenticationFailed):
+		return pgerrors.ErrAuthenticationFailed
+	case errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.InvalidPassword || pgErr.Code == pgerrcode.InvalidAuthorizationSpecification):
+		return pgerrors.ErrAuthenticationFailed
 	case errors.Is(err, context.Canceled):
 		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):

@@ -116,3 +116,26 @@ func LatestStep(lines []string) string {
 	}
 	return ""
 }
+
+// FirstFailedStep returns a named BuildKit vertex with an explicit ERROR
+// event in the bounded log window. A recent step without an ERROR can be an
+// unrelated parallel vertex, so it must not be blamed for the failure.
+func FirstFailedStep(lines []string) string {
+	names := make(map[int]string)
+	for _, line := range lines {
+		id, rest, ok := vertexLine(strings.TrimSpace(line))
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(rest, "ERROR:") {
+			if name := names[id]; name != "" {
+				return name
+			}
+			continue
+		}
+		if !statusLine(rest) && !setupVertex(rest) && names[id] == "" {
+			names[id] = printable(rest)
+		}
+	}
+	return ""
+}

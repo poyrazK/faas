@@ -23,6 +23,7 @@ const secretGroupUsage = "usage: gregale secret-group list [--org ORG]\n" +
 	"       gregale secret-group rotate NAME --undo KEY ... [--restart] [--org ORG]\n" +
 	"       gregale secret-group history NAME KEY [--org ORG]\n" +
 	"       gregale secret-group unset NAME KEY ... [--purge-history] [--org ORG]\n" +
+	"       gregale secret-group version purge NAME KEY ... [--yes] [--org ORG]\n" +
 	"       gregale secret-group link NAME (--project P --env E | --app A [--env SCOPE]) [--org ORG]\n" +
 	"       gregale secret-group unlink NAME (--project P --env E | --app A [--env SCOPE]) [--org ORG]"
 
@@ -50,6 +51,8 @@ func cmdSecretGroup(args []string) int {
 		return cmdSecretGroupUnset(args[1:])
 	case "history":
 		return cmdSecretGroupHistory(args[1:])
+	case "purge-history":
+		return cmdSecretGroupPurgeHistory(args[1:])
 	case "link":
 		return cmdSecretGroupLink(args[1:], true)
 	case "unlink":

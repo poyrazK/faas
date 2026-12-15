@@ -14,7 +14,7 @@ import (
 )
 
 // IssuesAudience is the workload-identity audience Issues ingest accepts from
-// a running Gregale instance (ADR-20261206120000).
+// a running Gregale instance (ADR-20261206183000).
 const IssuesAudience = "gregale:issues"
 
 // issueWorkloadTokens caches the instance's gregale:issues token from the

@@ -26,9 +26,9 @@ export type AccountAppSecretResponse = {
   key: string;
   scope: string;
   /**
-   * Retention treatment for this envelope: persistent values may be present in VM state, while ephemeral values prohibit init and warm snapshot publication for the app scope.
+   * Retention treatment for this envelope: persistent values may be present in VM state, ephemeral values prohibit init and warm snapshot publication for the app scope, and build values reach builds only.
    */
-  secret_class: 'persistent' | 'ephemeral';
+  secret_class: 'persistent' | 'ephemeral' | 'build';
   /**
    * base64 age-sealed envelope. Plaintext NEVER appears on this wire.
    */

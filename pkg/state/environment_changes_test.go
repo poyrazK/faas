@@ -123,4 +123,57 @@ func testEnvironmentChanges(t *testing.T, store state.Store) {
 	if _, err := changes.EnvironmentChange(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("unknown change = %v, want ErrNotFound", err)
 	}
+
+	// An expired pending change is claimed for its announcement once.
+	claimed, err := changes.ClaimExpiredEnvironmentChanges(ctx, later, 0)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != expiring.Created.ID {
+		t.Fatalf("claimed = %+v %v, want the expired change", claimed, err)
+	}
+	if again, err := changes.ClaimExpiredEnvironmentChanges(ctx, later, 0); err != nil || len(again) != 0 {
+		t.Fatalf("claimed twice = %+v %v", again, err)
+	}
+	// A change that expired more than a day before the sweep stays quiet.
+	if _, _, err := hold(time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := changes.ClaimExpiredEnvironmentChanges(ctx, time.Now().Add(time.Hour+api.ProtectedChangeExpiryNoticeWindow+time.Minute), 0); err != nil || len(stale) != 0 {
+		t.Fatalf("claimed a long-expired change = %+v %v", stale, err)
+	}
+
+	testEnvironmentChangePolicy(t, changes, acct.ID, project.ID, env)
+}
+
+// testEnvironmentChangePolicy pins an environment's own expiry and channels.
+func testEnvironmentChangePolicy(t *testing.T, changes state.EnvironmentChangeStore, accountID, projectID string, env state.ProjectEnvironment) {
+	t.Helper()
+	ctx := context.Background()
+	if p, err := changes.EnvironmentChangePolicy(ctx, env.ID); err != nil || p.TTL != 0 || len(p.NotifyChannelIDs) != 0 ||
+		p.TTLOrDefault() != api.ProtectedChangeTTLDefault {
+		t.Fatalf("default policy = %+v %v", p, err)
+	}
+	channel := "11111111-1111-4111-8111-111111111111"
+	want := state.EnvironmentChangePolicy{TTL: 6 * time.Hour, NotifyChannelIDs: []string{channel}}
+	if got, err := changes.SetEnvironmentChangePolicy(ctx, accountID, projectID, env.Slug, want); err != nil || got.TTL != want.TTL ||
+		len(got.NotifyChannelIDs) != 1 || got.NotifyChannelIDs[0] != channel {
+		t.Fatalf("set policy = %+v %v", got, err)
+	}
+	if got, err := changes.EnvironmentChangePolicy(ctx, env.ID); err != nil || got.TTL != want.TTL || len(got.NotifyChannelIDs) != 1 {
+		t.Fatalf("read policy = %+v %v", got, err)
+	}
+	for _, bad := range []state.EnvironmentChangePolicy{
+		{TTL: 30 * time.Minute}, {TTL: 15 * 24 * time.Hour},
+		{NotifyChannelIDs: []string{"not-a-uuid"}},
+		{NotifyChannelIDs: []string{channel, channel, channel, channel, channel, channel}},
+	} {
+		if _, err := changes.SetEnvironmentChangePolicy(ctx, accountID, projectID, env.Slug, bad); !errors.Is(err, state.ErrInvalidArgument) {
+			t.Fatalf("set policy %+v = %v, want ErrInvalidArgument", bad, err)
+		}
+	}
+	if _, err := changes.SetEnvironmentChangePolicy(ctx, accountID, projectID, "nope", want); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("set policy on a missing environment = %v, want ErrNotFound", err)
+	}
+	if got, err := changes.SetEnvironmentChangePolicy(ctx, accountID, projectID, env.Slug, state.EnvironmentChangePolicy{}); err != nil ||
+		got.TTL != 0 || len(got.NotifyChannelIDs) != 0 {
+		t.Fatalf("clearing the policy = %+v %v", got, err)
+	}
 }

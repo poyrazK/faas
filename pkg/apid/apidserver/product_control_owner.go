@@ -72,9 +72,9 @@ func (s *server) renderProductOwner(w http.ResponseWriter, r *http.Request, acct
 	}
 }
 
-func (s *server) productControlConsoleURL(slug string) string {
-	if !s.productControl.Enabled {
+func (s *server) productControlConsoleURL(app state.App) string {
+	if !s.productControlFor(app.AccountID) {
 		return ""
 	}
-	return "/dashboard/apps/" + slug + "/product-control"
+	return "/dashboard/apps/" + app.Slug + "/product-control"
 }

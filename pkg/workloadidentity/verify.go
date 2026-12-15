@@ -22,7 +22,7 @@ const OperationsAudience = "gregale:operations"
 const QueuesAudience = "gregale:queues"
 
 // IssuesAudience authenticates exception reports from a running instance
-// (ADR-20261206120000): the instance names its own deployment, so reports
+// (ADR-20261206183000): the instance names its own deployment, so reports
 // can never be filed under a stale release.
 const IssuesAudience = "gregale:issues"
 
@@ -38,6 +38,10 @@ const DataAPIUsageAudience = "gregale:data-api:usage"
 
 // DataAPIBudgetAudience fences shared request admission from usage reporting.
 const DataAPIBudgetAudience = "gregale:data-api:budget"
+
+// EmailAudience authenticates customer email sends from an app holding a
+// keyless email binding (ADR-20261209094951 §6).
+const EmailAudience = "gregale:email"
 
 // AgentsAudience fences a stateless agent's callback URL issuance
 // (ADR-20261030125501) from other token uses.

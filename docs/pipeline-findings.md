@@ -710,14 +710,14 @@ Baseline evidence and reused components:
   snapshots instead of depending on audit-event delivery.
 - [Mirror table creation](../pkg/datapipeline/tables_receipt.go) creates selected
   columns, primary keys and RLS, without source foreign keys. The Data API already
-  supports [typed relationships](data-api.md#typed-relationships), computed
+  supports [typed relationships](data-api-reference.md#typed-relationships), computed
   relationships and views that respect caller permissions.
 - [Current source requirements](data-pipelines.md#source-and-destination-requirements) require
   a writable source and logical-replication privileges; the Neon onboarding
   section documents continuous-subscriber compute implications. Scheduled mode
   now has its own serving, recovery and qualification contract in the linked ADR.
 - [Verification](../pkg/datapipeline/verification_scan.go) proves bounded source/
-  mirror consistency. Existing [Data API assertions](data-api.md#verify-reusable-data-integrity-checks)
+  mirror consistency. Existing [Data API assertions](data-api-reference.md#verify-reusable-data-integrity-checks)
   and the surrounding verification documentation are building blocks for
   business-rule checks; scheduled pipeline quality monitoring extends them with
   bounded coverage and count-only incident reporting.

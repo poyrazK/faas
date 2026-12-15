@@ -32,4 +32,38 @@ export class TemplatesService {
       },
     });
   }
+  /**
+   * Archive of a one-click starter, for the console to deploy.
+   * Cookie-session-authenticated (NOT API-key), like the catalog.
+   * Returns the tar.gz that `gregale deploy --template NAME` uploads. The console uploads it through
+   * `POST /v1/uploads` when a starter's catalog row carries `deploy`.
+   *
+   * Only a listed starter with a `deploy` hint is served, and only while
+   * the `one_click_starters` platform flag is on for the account. Any
+   * other name answers 404 `not_found`.
+   *
+   * @returns binary The starter's source archive, one top-level directory named after the starter.
+   * @throws ApiError
+   */
+  public static getTemplateArchive({
+    name,
+  }: {
+    /**
+     * The starter's name, as `GET /v1/templates` lists it.
+     */
+    name: string,
+  }): CancelablePromise<Blob> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      responseType: 'blob',
+      method: 'GET',
+      url: '/v1/templates/{name}/archive',
+      path: {
+        'name': name,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
 }

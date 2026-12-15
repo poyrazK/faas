@@ -371,7 +371,7 @@ func (s *PostgresStore) FinishDelete(ctx context.Context, databaseID, leaseToken
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Database{}, ErrConflict
 	}
-	return databaseFromSQL(row), mapPostgresError(err)
+	return databaseFromSQL(sqlc.ManagedPostgresDatabase(row)), mapPostgresError(err)
 }
 
 func databasesFromSQL(rows []sqlc.ManagedPostgresDatabase) []Database {

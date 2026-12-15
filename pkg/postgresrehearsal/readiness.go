@@ -1,6 +1,7 @@
 package postgresrehearsal
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -29,10 +30,48 @@ func ValidExpectedPair(baseSHA, headSHA string) bool {
 // evidence for the current pair. The temporary database's expiry is separate
 // from evidence retention.
 func AssessPullRequest(result api.PostgresMigrationPullRequest, baseSHA, headSHA string) PullRequestReadinessResult {
+	if !result.Matches(result.App, result.PR, baseSHA, headSHA) {
+		result.WriterCompatibility = nil
+	}
+	if len(result.TrafficWorkloads) != 0 && !result.Matches(result.App, result.PR, baseSHA, headSHA) {
+		result.TrafficWorkloads = slices.Clone(result.TrafficWorkloads)
+		for i := range result.TrafficWorkloads {
+			result.TrafficWorkloads[i].ReplayArgs = nil
+		}
+	}
 	return PullRequestReadinessResult{
 		PostgresMigrationPullRequest: result,
 		Readiness:                    assessPullRequest(result, baseSHA, headSHA),
 	}
+}
+
+// RequireTrafficBudget adds the traffic requirement after the exact-pair
+// smoke gate. This also fails closed when reading an older server.
+func (r PullRequestReadinessResult) RequireTrafficBudget() PullRequestReadinessResult {
+	if !r.Readiness.Passed {
+		return r
+	}
+	budget := r.TrafficBudget
+	missing := false
+	if setup := r.TrafficSetup; setup != nil {
+		if len(setup.Workloads) != 0 {
+			missing = len(r.TrafficWorkloads) == 0 || budget != nil && budget.Status == "passed" &&
+				!HasNamedTrafficEvidence(setup, r.TrafficWorkloads)
+		} else {
+			missing = setup.Coverage == api.PostgresMigrationTrafficAllFlagged && r.TrafficCoverage == nil
+		}
+	}
+	if budget == nil || missing {
+		missing := api.DescribePostgresMigrationTrafficBudget(api.PostgresMigrationTrafficBudgetUnavailable)
+		budget, r.TrafficBudget = &missing, &missing
+	}
+	decision := api.DescribePostgresMigrationTrafficBudget(budget.Code)
+	if decision.Status != budget.Status || decision.Status == "" || decision.Status == "pending" {
+		decision = api.DescribePostgresMigrationTrafficBudget(api.PostgresMigrationTrafficBudgetUnavailable)
+		r.TrafficBudget = &decision
+	}
+	r.Readiness = PullRequestReadiness{Passed: decision.Status == "passed", Status: decision.Status, Code: decision.Code}
+	return r
 }
 
 func assessPullRequest(result api.PostgresMigrationPullRequest, baseSHA, headSHA string) PullRequestReadiness {

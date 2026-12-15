@@ -14,8 +14,8 @@ export type BindingCheckBindingResult = {
   /**
    * Exact admitted canary mode. Older evidence with no mode is listing-only and cannot satisfy write requirements.
    */
-  object_storage_mode?: 'read' | 'write' | 'read_write';
-  required_object_storage_mode?: 'read' | 'write' | 'read_write';
+  object_storage_mode?: 'read' | 'write' | 'read_write' | 'restored';
+  required_object_storage_mode?: 'read' | 'write' | 'read_write' | 'restored';
   type: string;
   name: string;
   binding?: string;

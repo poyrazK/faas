@@ -124,8 +124,22 @@ func TestEnvironmentGitOpsScheduledServingRequiresExactRunSnapshot(t *testing.T)
 		RAMMBSnapshot: &ramMB, EnvOverrides: []byte(`{"MODE":"safe"}`), EffectiveEnvSnapshot: []byte(`{"MODE":"safe"}`),
 		ExecutionClass: "standard", FailurePolicy: "continue"}
 	occurrence.JobRunID = run.ID
-	if !state.EnvironmentGitOpsScheduledJobRunMatches(job, occurrence, run, releaseCreatedAt) {
+	if !state.EnvironmentGitOpsScheduledJobRunMatches(job, occurrence, run, releaseCreatedAt, false) {
 		t.Fatal("exact scheduled run snapshot did not satisfy serving evidence")
+	}
+	// A prefix schedule's listed run (ADR-20261211103408 amendment 1) may
+	// have several tasks and per-object inputs; no other run may.
+	prefixRun := run
+	prefixRun.Tasks, prefixRun.InputManifestVersion, prefixRun.InputDigest = 4, 1, "digest"
+	if state.EnvironmentGitOpsScheduledJobRunMatches(job, occurrence, prefixRun, releaseCreatedAt, false) {
+		t.Fatal("a multi-task run satisfied serving evidence without being a prefix run")
+	}
+	if !state.EnvironmentGitOpsScheduledJobRunMatches(job, occurrence, prefixRun, releaseCreatedAt, true) {
+		t.Fatal("a prefix schedule's listed run did not satisfy serving evidence")
+	}
+	prefixRun.InputManifestURI = "obj://app/bucket/manifest.jsonl"
+	if state.EnvironmentGitOpsScheduledJobRunMatches(job, occurrence, prefixRun, releaseCreatedAt, true) {
+		t.Fatal("an input manifest run satisfied serving evidence as a prefix run")
 	}
 
 	mutations := []struct {
@@ -144,7 +158,7 @@ func TestEnvironmentGitOpsScheduledServingRequiresExactRunSnapshot(t *testing.T)
 		t.Run(mutation.name, func(t *testing.T) {
 			candidate := run
 			mutation.change(&candidate)
-			if state.EnvironmentGitOpsScheduledJobRunMatches(job, occurrence, candidate, releaseCreatedAt) {
+			if state.EnvironmentGitOpsScheduledJobRunMatches(job, occurrence, candidate, releaseCreatedAt, true) {
 				t.Fatal("run with a changed execution snapshot satisfied serving evidence")
 			}
 		})

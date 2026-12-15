@@ -515,45 +515,21 @@ func cmdWebhookRotateSecret(args []string) int {
 var webhookIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // validAppWebhookEvents is the producer-backed vocabulary accepted by the
-// --event flag. The delivery ledger retains historical values, while new
-// subscriptions expose only events that the running platform can emit.
-var validAppWebhookEvents = map[string]struct{}{
-	api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook: {},
+// --event flag: exactly the server's api.AllowedAppWebhookEvents. A
+// hand-kept copy drifted 66 events behind (every issue.* lifecycle event
+// was refused locally although apid accepts it). The delivery ledger
+// retains historical values, while new subscriptions expose only events
+// that the running platform can emit.
+var validAppWebhookEvents = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(api.AllowedAppWebhookEvents))
+	for _, ev := range api.AllowedAppWebhookEvents {
+		m[ev] = struct{}{}
+	}
+	return m
+}()
 
-	api.ReleaseEventLossWebhookEvent:   {},
-	"realtime.notification.sent":       {},
-	"realtime.notification.failed":     {},
-	"realtime.notification.expired":    {},
-	"realtime.notification.cancelled":  {},
-	"realtime.notification.superseded": {},
-
-	"realtime.message.read":            {},
-	"realtime.inbox.fallback_required": {},
-	"realtime.inbox.acknowledged":      {},
-	"realtime.inbox.gap":               {},
-	"app.parked":                       {},
-	"app.woken":                        {},
-	"deployment.live":                  {},
-	"deployment.failed":                {},
-	"rollout.completed":                {},
-	"rollout.aborted":                  {},
-	"job.finished":                     {},
-	"usage_statement.finalized":        {},
-	"consumer.usage_threshold":         {},
-	"outbound.ai_budget.threshold":     {},
-	"outbound.ai_quality.drift":        {},
-	"app.health.changed":               {},
-}
-
-var webhookEventVocab = []string{
-	"realtime.message.read",
-	"realtime.inbox.acknowledged", "realtime.inbox.gap", "realtime.inbox.fallback_required",
-	"app.parked", "app.woken", "deployment.live", "deployment.failed",
-	"app.health.changed",
-	api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook,
-	"rollout.completed", "rollout.aborted", "job.finished", "usage_statement.finalized",
-	"consumer.usage_threshold", "outbound.ai_budget.threshold", "outbound.ai_quality.drift",
-}
+// webhookEventVocab lists the accepted --event values in error messages.
+var webhookEventVocab = api.AllowedAppWebhookEvents
 
 func validAppWebhookEvent(s string) bool {
 	_, ok := validAppWebhookEvents[s]

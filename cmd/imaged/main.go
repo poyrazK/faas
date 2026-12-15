@@ -934,6 +934,13 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	for _, base := range profileBases {
 		log.Info("imaged execution profile base ready", "profile", base.Runtime, "digest", base.ConfigDigest, "skipped", base.Skipped)
 	}
+	markerLayers, err := h.EnsureExecutionMarkerLayers(ctx, getenv)
+	if err != nil {
+		return err
+	}
+	if len(markerLayers) > 0 {
+		log.Info("imaged execution marker layers published", "keys", markerLayers)
+	}
 	agentBases, err := h.EnsureAgentRunDrives(ctx, arch, getenv)
 	if err != nil {
 		return err

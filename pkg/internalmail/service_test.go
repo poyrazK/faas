@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -25,6 +26,59 @@ func (r testResolver) LookupTXT(_ context.Context, name string) ([]string, error
 		return nil, errors.New("no record")
 	}
 	return v, nil
+}
+
+// LookupCNAME and LookupMX read "CNAME <name>" and "MX <name>" entries.
+func (r testResolver) LookupCNAME(_ context.Context, name string) (string, error) {
+	v, ok := r["CNAME "+name]
+	if !ok || len(v) != 1 {
+		return "", errors.New("no record")
+	}
+	return v[0] + ".", nil
+}
+
+func (r testResolver) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
+	v, ok := r["MX "+name]
+	if !ok {
+		return nil, errors.New("no record")
+	}
+	out := make([]*net.MX, 0, len(v))
+	for _, host := range v {
+		out = append(out, &net.MX{Host: host + ".", Pref: 10})
+	}
+	return out, nil
+}
+
+// publish adds DNS records as a customer would.
+func (r testResolver) publish(records []DNSRecord) {
+	for _, record := range records {
+		switch record.Type {
+		case "CNAME":
+			r["CNAME "+record.Name] = []string{record.Value}
+		case "MX":
+			r["MX "+record.Name] = []string{strings.TrimPrefix(record.Value, "10 ")}
+		default:
+			r[record.Name] = append(r[record.Name], record.Value)
+		}
+	}
+}
+
+// resolverKeys is a KeyPublisher that writes into a testResolver.
+type resolverKeys struct {
+	r    testResolver
+	fail error
+}
+
+func (k *resolverKeys) PublishTXT(_ context.Context, name, value string) error {
+	if k.fail != nil {
+		return k.fail
+	}
+	k.r[name] = []string{value}
+	return nil
+}
+
+func testTenantPolicy(r testResolver) *TenantDomainPolicy {
+	return &TenantDomainPolicy{KeyZone: "dkim.mail.example", BounceMX: "bounce.mail.example", SPFInclude: "_spf.mail.example", Keys: &resolverKeys{r: r}}
 }
 
 func TestFlagsAndPrivateAuthentication(t *testing.T) {

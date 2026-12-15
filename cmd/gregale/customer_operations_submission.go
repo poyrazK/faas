@@ -345,7 +345,11 @@ func publishCustomerOperationReceipt(path string, body []byte) error {
 // Write a complete file before making the final name visible. A competing
 // writer sees os.ErrExist without replacing the winner's bytes.
 func linkPrivateReceiptAt(root *os.Root, target string, body []byte) error {
-	name := customerOperationReceiptTempPrefix + uuid.NewString()
+	return linkPrivateFileAt(root, target, customerOperationReceiptTempPrefix, body)
+}
+
+func linkPrivateFileAt(root *os.Root, target, tempPrefix string, body []byte) error {
+	name := tempPrefix + uuid.NewString()
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

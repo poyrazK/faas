@@ -22,7 +22,10 @@ export type SandboxView = {
   token_expires_at?: string;
   snapshot_id?: string;
   paused_at?: string;
+  resume_requested_at?: string;
   forked_from?: string;
+  checkpoint_id?: string;
+  volumes?: { volume_id: string; name: string; mount_path: string; mode: 'rw' | 'ro'; version?: string }[];
 };
 
 /** An exposed port as the API shows it. */
@@ -102,6 +105,12 @@ export class SandboxApi {
   async control<T>(method: string, path: string, args: RequestArgs = {}): Promise<T> {
     const res = await this.send(method, path, this.#apiKey, args);
     return (res.status === 204 ? undefined : await res.json()) as T;
+  }
+
+  /** A control-plane call with the API key; answers the body's bytes. */
+  async controlBytes(method: string, path: string, args: RequestArgs = {}): Promise<Uint8Array> {
+    const res = await this.send(method, path, this.#apiKey, { accept: 'application/octet-stream', ...args });
+    return new Uint8Array(await res.arrayBuffer());
   }
 
   /** A data-plane call with a session token; answers the response. */

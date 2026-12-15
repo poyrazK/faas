@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -39,6 +40,22 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 	}
 	h.Routes(mux)
 	return mux
+}
+
+// mountSandboxArchiveControl keeps durable archives on the control network.
+// The shared sandbox handler still verifies the session token and enrolls the
+// account in traffic revocation.
+func mountSandboxArchiveControl(mux *http.ServeMux, sandbox http.Handler) {
+	if sandbox == nil {
+		return
+	}
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", func(w http.ResponseWriter, r *http.Request) {
+		deadline := time.Now().Add(api.SandboxWorkspacePersistTimeout())
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
+		defer cancel()
+		_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+		sandbox.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // sandboxResumeClient is apid's ResumeSandboxForCall and

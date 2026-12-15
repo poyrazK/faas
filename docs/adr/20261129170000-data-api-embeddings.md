@@ -86,7 +86,7 @@ Owner decisions (all recommended): reuse the change hooks drain cron, opt in.
 
 - The drain route (`POST /__gregale/hooks/drain`, platform cron requests
   only) also drains the embedding queue: the runtime embeds until a claim
-  comes back empty or the 45 s drain wait passes, at the usual row rate and
+  comes back empty or the 25 s drain wait passes (45 s before 2026-12-07; see the change hooks ADR), at the usual row rate and
   only with free engine slots, then reports progress. With change hooks off
   and embeddings installed it answers 200 with per-table counts instead of
   `data_api_change_hooks_off`.

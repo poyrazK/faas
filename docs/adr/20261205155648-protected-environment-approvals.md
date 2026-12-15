@@ -118,17 +118,49 @@ The owner decided these on 2026-12-05.
    `held_change`. Turning the flag off approves nothing: a release with an
    unapproved held change still waits for a developer. A held GitHub push
    keeps the default rollout's first-wake 5xx rollback for when it starts.
-   Known limit until slices 3–4: the settings a held deploy's `gregale.yaml`
-   declares (scaling, lifecycle, retry policy, function settings, routes,
-   triggers, bindings, work policies) apply to the app when the deploy is
-   made, not on approval, because they are the configuration and routing
-   changes those slices hold. The flag stays off for customers until a held
-   deploy that changes them is held or refused. Left for slice 1b: the per-environment expiry and
-   notification channels, meterd's `requested`/`approved`/`rejected`/
-   `expired` events and the requester's mail, and the CLI's `--wait`.
+   A held deploy whose `gregale.yaml` would change an app setting is
+   refused (amendment 1). Slice 1b built the rest of decisions 8, 9 and 11:
+   an environment's own expiry (`change_expiry_minutes`, 1 h–14 days) and up
+   to five notify channels on `PATCH …/environments/{env}`
+   (`gregale environment protect --expires-in --notify`); the
+   `environment_change_requested|approved|rejected|expired` events through
+   the release-approval event path (`release_approval_events`, delivered by
+   meterd), with expiry announced once by an apid sweep that claims each
+   expired change; mail to the requester on a decision or expiry; and
+   `--wait` on `gregale environment change get`, which the held deploy
+   prints, since a held deploy has already returned (amendment 2).
 2. Rollbacks.
 3. Configuration, secret and feature-flag changes (7).
 4. Scaling and routing.
+
+## Amendment 1 (2026-12-08): held deploys refuse setting changes
+
+A deploy's `gregale.yaml` settings are written to the app when the deploy is
+made, before its release exists, so a held deploy would change the app before
+anyone approved it. Until slices 3–4 can hold those settings, a held deploy
+whose `gregale.yaml` would change any of them is refused with
+`project_environment_approval_required`, naming what would change: labels,
+protection, lifecycle, scaling policy, retry policy, database and queue
+bindings, work policies, edge rules, crons and triggers outside production,
+and event subscriptions. Labels and protection are checked before anything is
+written; the rest are staged and undone. A held deploy whose settings match
+the app's passes, so a team that changes settings through an owner or admin
+keeps deploying through approval. Release-tied staging is not a setting: a
+production release's crons and event subscriptions cut over with the release
+when it is approved and started. A held GitHub push is refused the same way;
+its function settings were already left out of a release staged without
+traffic, and env changes in a protected environment were already refused.
+The owner chose refusing over holding the settings with the release, which is
+the work of slices 3–4.
+
+## Amendment 2 (2026-12-08): where `--wait` lives
+
+Decision 11 put `--wait` on the held command. The deploy commands share flag
+sets across several source paths and finish once the release is staged, so
+`--wait` lives on `gregale environment change get <project> <env> <id>`,
+which a held deploy prints next to the approve command. It waits until the
+change is decided or expires (or `--timeout`), and exits 3 when it stops
+with the change still pending.
 
 ## Rejected alternatives
 

@@ -388,3 +388,17 @@ faas_seal_domain_account_readers_verified: false
 
 faas_seal_domain_db_env: /etc/faas/compute-db.env
 faas_seal_domain_textfile_dir: /var/lib/node_exporter/textfile_collector
+
+# ADR-20261206150000: the consumer domain seals API consumers' upstream
+# credentials for sold MCP servers. Control-plane hosts only: secretd holds
+# the identity (FAAS_SECRETD_CONSUMER_IDENTITY) and apid the recipient. No
+# compute host or other daemon ever gets the identity. Files from
+# `gregalectl seal-domain init --domain consumer`; CD stages them from
+# SEAL_DOMAIN_CONSUMER_AGE_KEY/_RECIPIENT. Unset, the identity and recipient
+# are removed and apid answers 503 consumer_credentials_unavailable.
+faas_seal_domain_consumer_identity_src: ""
+# Rotation: the identity being replaced, staged by CD from the escrow's
+# consumer.age.previous. secretd opens values sealed to either; there is no
+# re-seal pass yet, so keep it staged while any value sealed to it remains.
+faas_seal_domain_consumer_previous_identity_src: ""
+faas_seal_domain_consumer_recipient_src: ""

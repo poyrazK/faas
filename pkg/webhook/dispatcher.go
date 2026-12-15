@@ -677,6 +677,40 @@ func (d *Dispatcher) deliverOne(ctx context.Context, row state.AppWebhookDeliver
 			return
 		}
 	}
+	if row.Event == state.AppWebhookEventPostgresBackupFirstRun || row.Event == state.AppWebhookEventPostgresBackupFirstRunOverdue ||
+		row.Event == state.AppWebhookEventPostgresBackupScheduleRecovery {
+		guard, ok := d.store.(state.ProjectBackupScheduleFirstRunWebhookDeliveryGuard)
+		if !ok {
+			d.markDead(ctx, row, "webhook: backup schedule scope guard unavailable")
+			return
+		}
+		allowed, err := guard.ProjectBackupScheduleFirstRunWebhookDeliveryAllowed(ctx, row, hook)
+		if err != nil {
+			d.log.WarnContext(ctx, "webhook: backup schedule scope check failed", "delivery_id", row.ID)
+			return
+		}
+		if !allowed {
+			d.markDead(ctx, row, "webhook: backup schedule receiver revoked or changed")
+			return
+		}
+	}
+
+	if row.Event == state.AppWebhookEventPostgresPromotionQueryRegression {
+		guard, ok := d.store.(state.PostgresPromotionQueryAlertDeliveryGuard)
+		if !ok {
+			d.markDead(ctx, row, "webhook: promotion regression scope guard unavailable")
+			return
+		}
+		allowed, err := guard.PostgresPromotionQueryAlertDeliveryAllowed(ctx, row, hook)
+		if err != nil {
+			d.log.WarnContext(ctx, "webhook: promotion regression scope check failed", "delivery_id", row.ID)
+			return
+		}
+		if !allowed {
+			d.markDead(ctx, row, "webhook: promotion regression receiver revoked or changed")
+			return
+		}
+	}
 
 	// Unseal the secret. apid sealed on write; we unseal on
 	// dispatch. Mirrors the alert dispatcher's flow

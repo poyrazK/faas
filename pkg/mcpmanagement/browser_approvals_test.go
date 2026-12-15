@@ -2,6 +2,7 @@ package mcpmanagement
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -171,6 +172,82 @@ func TestEnvironmentBrowserApprovalRefusalAndExpirySurviveRestart(t *testing.T) 
 			defer f.mu.Unlock()
 			if f.writes != 0 || f.reviewRequests != 1 || expired && f.approvalPolls != 0 {
 				t.Fatal("failed approval was renewed or changed target releases")
+			}
+		})
+	}
+}
+
+func TestEnvironmentBrowserApprovalEvidenceFailureRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, action string
+		status             int
+		schema             bool
+	}{
+		{"temporary writer outage", api.CodePromotionPostgresWriterUnavailable, "retry_same_plan", 503, false},
+		{"changed rehearsal", api.CodePromotionPostgresWriterNeedsReview, "replan", 409, false},
+		{"temporary schema outage", api.CodePromotionPostgresSchemaUnavailable, "retry_same_plan", 503, true},
+		{"changed destination schema", api.CodePromotionPostgresSchemaNeedsReview, "inspect", 409, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := environmentPlanArgs()
+			var f *environmentFixture
+			var backend *httptest.Server
+			var opts Options
+			if tc.schema {
+				fixture, server, options := newSchemaPromotionFixture(t)
+				f, backend, opts = fixture.environmentFixture, server, options
+				args["postgres_schema_baselines"] = fixture.manifest
+			} else {
+				fixture, server := newWriterPromotionFixture(t)
+				f, backend = fixture.environmentFixture, server
+				opts = environmentTestOptions(backend, true)
+				opts.Capabilities = []string{api.ScopeManagedPostgresRead}
+				args["postgres_writer_evidence"] = fixture.manifest
+			}
+			cs, ctx := connectConfiguredTestServer(t, backend, opts, "2026-07-28")
+			plan := callTool(t, ctx, cs, "gregale_plan_environment_promotion", args, false)
+			id := environmentPlanID(t, plan)
+			apply := map[string]any{"plan_id": id}
+			if pending := callTool(t, ctx, cs, "gregale_apply_environment_promotion", apply, false); string(pending["status"]) != `"approval_pending"` {
+				t.Fatalf("missing browser approval: %v", pending)
+			}
+			f.mu.Lock()
+			f.approvalProblem = api.NewProblem(tc.status, tc.code, "private-poll-code", "private-human-approval")
+			f.mu.Unlock()
+			blocked := callTool(t, ctx, cs, "gregale_apply_environment_promotion", apply, true)
+			var recovery Recovery
+			if err := json.Unmarshal(blocked["recovery"], &recovery); err != nil ||
+				string(blocked["code"]) != `"`+tc.code+`"` || recovery.Action != tc.action ||
+				strings.Contains(string(blocked["message"]), "private-") {
+				t.Fatalf("unexpected PostgreSQL evidence recovery: %v (%v)", blocked, err)
+			}
+
+			f.mu.Lock()
+			if f.writes != 0 || f.reviewRequests != 1 {
+				t.Fatalf("evidence refusal changed traffic or renewed the review: writes=%d reviews=%d", f.writes, f.reviewRequests)
+			}
+			f.approvalProblem, f.approved = nil, true
+			f.mu.Unlock()
+			if tc.action == "retry_same_plan" {
+				if recovery.Tool != "gregale_apply_environment_promotion" || recovery.Arguments["plan_id"] != id {
+					t.Fatalf("temporary evidence failure lost the original plan: %+v", recovery)
+				}
+				applied := callTool(t, ctx, cs, "gregale_apply_environment_promotion", apply, false)
+				if string(applied["promotion_id"]) != `"promotion-one"` {
+					t.Fatalf("could not resume the approved plan: %v", applied)
+				}
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if f.reviewRequests != 1 || f.writes != 1 {
+					t.Fatal("retry renewed the review or changed traffic twice")
+				}
+			} else if tc.schema {
+				if recovery.Tool != "gregale_check_environment_plan" || len(recovery.Arguments) != 3 ||
+					recovery.Arguments["plan_id"] != id || recovery.Arguments["project"] != "shop" || recovery.Arguments["environment"] != "production" {
+					t.Fatalf("schema refusal lost its original plan diagnosis: %+v", recovery)
+				}
+			} else if recovery.Tool != "gregale_plan_environment_promotion" {
+				t.Fatalf("changed evidence did not point to a new plan: %+v", recovery)
 			}
 		})
 	}

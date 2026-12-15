@@ -221,7 +221,7 @@ func TestClientRefusesAGatewayThatIgnoresTheProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm := netip.MustParseAddr("10.78.8.2")
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128"); !errors.Is(err, ErrUpstreamIgnored) {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128", nil); !errors.Is(err, ErrUpstreamIgnored) {
 		t.Fatalf("register = %v", err)
 	}
 	if _, ok := reg.Lookup(vm); ok || deletes != 1 {
@@ -229,7 +229,7 @@ func TestClientRefusesAGatewayThatIgnoresTheProxy(t *testing.T) {
 	}
 	// The current gateway echoes the proxy.
 	older = false
-	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128"); err != nil {
+	if err := c.Register(t.Context(), vm, "acct", "sb-1", "http://proxy.customer.example:3128", nil); err != nil {
 		t.Fatal(err)
 	}
 }

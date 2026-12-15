@@ -112,14 +112,14 @@ func TestPersistentSandboxPausesOnRequestAndResumes(t *testing.T) {
 	if sb.ResumedCold || sb.PausedAt != nil || sb.Durability != "" || sb.NodeID != "agents-1" || !sb.ExpiresAt.After(time.Now().Add(23*time.Hour)) {
 		t.Fatalf("resumed session = %+v", sb)
 	}
-	// The capture is used: the sweep deletes its objects and its row.
+	// The capture is used, but the VM was restored from it: the sweep keeps
+	// it while the session runs, as its next pause's memory delta base
+	// (memory delta amendment).
 	if err := sbx.SweepOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for key := range blobs.blob {
-		if strings.Contains(key, capture) {
-			t.Fatalf("the used capture's %s was kept", key)
-		}
+	if _, ok := blobs.blob[mem]; !ok {
+		t.Fatal("the sweep deleted the capture the running VM was restored from")
 	}
 	if _, err := store.CloseSandbox(ctx, account, id); err != nil {
 		t.Fatal(err)
@@ -127,6 +127,15 @@ func TestPersistentSandboxPausesOnRequestAndResumes(t *testing.T) {
 	<-done
 	if sb := sandboxState(t, store, id); sb.State != agentstore.SandboxClosed {
 		t.Fatalf("closed session = %s", sb.State)
+	}
+	// The session ended: the sweep deletes the used capture's objects.
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for key := range blobs.blob {
+		if strings.Contains(key, capture) {
+			t.Fatalf("the used capture's %s was kept", key)
+		}
 	}
 }
 
@@ -423,4 +432,47 @@ func TestPausedSandboxClosedWithoutAVM(t *testing.T) {
 	if _, _, closes := fake.counts(); closes != 0 {
 		t.Fatalf("a paused session has no VM to close, got %d closes", closes)
 	}
+}
+
+// adr: 20261207161113 §1 — a resume whose Docker did not start leaves the
+// session paused with its workspace (never failed, which would delete the
+// volume), not retried on its own, and its outcome says why; a later resume
+// clears it.
+func TestSandboxResumeWhoseDockerDidNotStartShowsWhy(t *testing.T) {
+	_, store := openStore(t)
+	ctx := context.Background()
+	fake := &fakeSandboxSchedd{scripts: map[string]string{}}
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{})
+	id, _ := pausedSession(t, store, sbx, fake)
+	fake.mu.Lock()
+	fake.scripts[id] = "docker-refused"
+	fake.mu.Unlock()
+	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := sbx.ClaimOnce(ctx); err != nil || !found {
+		t.Fatalf("claim = %v, %v", found, err)
+	}
+	sb := sandboxState(t, store, id)
+	if sb.State != agentstore.SandboxPaused || sb.ResumeRequestedAt != nil {
+		t.Fatalf("after Docker failed on resume = %+v, want paused with no retry", sb)
+	}
+	if sb.OutcomeCode != "docker_unavailable" || !strings.Contains(sb.OutcomeMessage, "dockerd exited before it was ready") {
+		t.Fatalf("outcome = %q %q, want docker_unavailable with the guest's reason", sb.OutcomeCode, sb.OutcomeMessage)
+	}
+	fake.mu.Lock()
+	delete(fake.scripts, id)
+	fake.mu.Unlock()
+	if _, err := store.ResumeSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	done := holdSandbox(t, sbx)
+	waitFor(t, "ready", func() bool { return sandboxState(t, store, id).State == agentstore.SandboxReady })
+	if sb := sandboxState(t, store, id); sb.OutcomeCode != "" || sb.OutcomeMessage != "" {
+		t.Fatalf("a resumed session still shows %q %q", sb.OutcomeCode, sb.OutcomeMessage)
+	}
+	if _, err := store.CloseSandbox(ctx, account, id); err != nil {
+		t.Fatal(err)
+	}
+	<-done
 }

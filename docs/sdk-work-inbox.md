@@ -38,7 +38,7 @@ const work = await inbox.page({ state: 'awaiting_approval' }, principal, {
 ```
 
 ```python
-from faas_sdk.preview import (
+from gregale.preview import (
     PostgresWorkInboxStore, QueryToolMCP, create_work_inbox,
     outbound_work_inbox_source, pipeline_work_inbox_source,
 )

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 )
@@ -201,12 +202,15 @@ type fakeAgentProxy struct {
 	unregistered chan netip.Addr
 }
 
-func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string) error {
+func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	call := "PUT " + addr.String() + " " + accountID + " " + sandboxID
 	if upstream != "" {
 		call += " via " + upstream
+	}
+	if broker != nil {
+		call += fmt.Sprintf(" brokering %d", len(broker.Credentials))
 	}
 	p.calls = append(p.calls, call)
 	if p.failRegister {

@@ -243,4 +243,9 @@ var safe = map[string]bool{
 	"POST /v1/apps/{}/workflows/stored/{}/tests/run":          true,
 	"POST /v1/apps/{}/route-requirements/checks/{}/refresh":   true,
 	"POST /v1/projects/{}/environments/{}/cohorts/{}/refresh": true,
+	// Data API MCP reads (rows, schema, function calls the API serves as
+	// GET, signed file links) are reads spelled as a POST; the Data API's
+	// own RLS and the agent's scope decide what they return
+	// (ADR-20261129150000). Writes and deletes stay gated.
+	"POST /v1/apps/{}/data-api/mcp/read": true,
 }

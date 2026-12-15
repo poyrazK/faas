@@ -18,9 +18,22 @@ func (s *Server) ListDatabaseSessions(ctx context.Context, req *scheddpb.ListDat
 	if err != nil {
 		return nil, err
 	}
-	control := dbguest.Request{Op: dbguest.OpSessions, DiagnosticDatabase: req.GetDatabaseName()}
+	control := dbguest.Request{Op: dbguest.OpSessions, DiagnosticDatabase: req.GetDatabaseName(), SessionPID: req.GetSessionPid()}
 	if control.Validate() != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid session inspection request")
+	}
+	if control.SessionPID > 0 {
+		scheduler, ok := d.(interface {
+			LookupSession(context.Context, string, string, int32) (dbguest.Sessions, error)
+		})
+		if !ok {
+			return nil, status.Error(codes.Unimplemented, "targeted session inspection is unavailable")
+		}
+		sample, err := scheduler.LookupSession(ctx, req.GetDatabaseId(), req.GetDatabaseName(), control.SessionPID)
+		if err != nil {
+			return nil, s.databaseStatus("inspect session", err)
+		}
+		return &scheddpb.ListDatabaseSessionsResponse{State: sample.State, Sample: diagnosticspb.EncodeSessions(sample.Sample)}, nil
 	}
 	scheduler, ok := d.(interface {
 		ListSessions(context.Context, string, string) (dbguest.Sessions, error)

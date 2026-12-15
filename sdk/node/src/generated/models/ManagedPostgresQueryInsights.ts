@@ -10,6 +10,14 @@ export type ManagedPostgresQueryInsights = {
   database_id: string;
   enabled: boolean;
   since: string;
+  /**
+   * Requested end for a fixed window.
+   */
+  until?: string;
+  /**
+   * Number of database boots represented by complete intervals in a fixed window.
+   */
+  observed_boots?: number;
   last_sample_at?: string;
   observed_through?: string;
   observed_seconds: number;

@@ -104,6 +104,28 @@ func TestVerificationRunAdmissionIsIdempotentAndFenced(t *testing.T) {
 		t.Fatalf("cancelled admission: %v", err)
 	}
 }
+
+func TestVerificationRunAdmissionsMatchCreationInstant(t *testing.T) {
+	utc := time.Date(2026, time.December, 7, 20, 0, 0, 0, time.UTC)
+	local := utc.In(time.FixedZone("UTC+3", 3*60*60))
+	stored := CreateAppTaskParams{CreatedAt: utc, DeploymentID: "reviewed"}
+	record := verificationRunRecord{Admissions: []VerificationRunAdmission{{Task: &stored}}}
+	captured := stored
+	captured.CreatedAt = local
+	supplied := [][]VerificationRunAdmission{{{Task: &captured}}}
+	if !verificationRunAdmissionsMatch(record, supplied) {
+		t.Fatal("the same receipt instant in another time zone changed the admission")
+	}
+	captured.CreatedAt = local.Add(time.Second)
+	if verificationRunAdmissionsMatch(record, supplied) {
+		t.Fatal("a different creation instant matched the stored admission")
+	}
+	captured.CreatedAt = local
+	captured.DeploymentID = "changed"
+	if verificationRunAdmissionsMatch(record, supplied) {
+		t.Fatal("a changed deployment matched the stored admission")
+	}
+}
 func TestVerificationRunDriftExpiryAndPrivatePins(t *testing.T) {
 	for _, change := range []string{"expiry", "policy", "configuration", "artifact", "consumer"} {
 		t.Run(change, func(t *testing.T) {

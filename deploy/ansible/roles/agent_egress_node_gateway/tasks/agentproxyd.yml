@@ -89,3 +89,40 @@
   retries: 30
   delay: 2
   changed_when: false
+
+# ADR-20261117185346 N6: the control plane scrapes agentproxyd through a relay
+# on the host (faas_agentproxyd_node_metrics_port), since its listener is on
+# the namespace's uplink address, the same on every node.
+- name: agentproxyd — check for systemd's socket proxy
+  ansible.builtin.stat:
+    path: "{{ faas_agentproxyd_node_socket_proxyd }}"
+  register: faas_agentproxyd_socket_proxyd
+
+- name: agentproxyd — refuse a metrics relay without systemd's socket proxy
+  ansible.builtin.fail:
+    msg: >-
+      {{ faas_agentproxyd_node_socket_proxyd }} is missing, so the control
+      plane cannot scrape this node's agentproxyd and FaasAgentProxyDown
+      would page. Set faas_agentproxyd_node_socket_proxyd to its path.
+  when: not faas_agentproxyd_socket_proxyd.stat.exists
+
+- name: agentproxyd — install the metrics relay
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - faas-agentgw-metrics.socket
+    - faas-agentgw-metrics.service
+  notify:
+    - stop the old node agentproxyd metrics relay instance
+    - restart the node agentproxyd metrics relay socket
+
+- name: agentproxyd — start the metrics relay
+  ansible.builtin.systemd_service:
+    name: faas-agentgw-metrics.socket
+    enabled: true
+    state: started
+    daemon_reload: true

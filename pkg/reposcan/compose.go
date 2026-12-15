@@ -49,6 +49,22 @@ type composeCandidate struct {
 	Profiles    []string `yaml:"profiles"`
 	Secrets     any      `yaml:"secrets"` // names or {source, target, mode}; written to /run/secrets
 	Configs     any      `yaml:"configs"` // names or {source, target, mode}; baked into the app layer
+	// Hostname and ExtraHosts are applied by the guest (ADR-20261208090000).
+	Hostname   any `yaml:"hostname"`
+	ExtraHosts any `yaml:"extra_hosts"`
+	// Ulimits are set on the app process by the guest (ADR-20261208170000).
+	Ulimits any `yaml:"ulimits"`
+	// Sysctls, CapAdd, CapDrop, ShmSize, Tmpfs and the tmpfs-type Volumes
+	// are applied by the guest (ADR-20261213183620).
+	Sysctls any `yaml:"sysctls"`
+	CapAdd  any `yaml:"cap_add"`
+	CapDrop any `yaml:"cap_drop"`
+	ShmSize any `yaml:"shm_size"`
+	Tmpfs   any `yaml:"tmpfs"`
+	Volumes any `yaml:"volumes"`
+	// interpolationWarnings are keys left out because they could not be
+	// interpolated: keys the scan used to ignore never fail it.
+	interpolationWarnings []string
 	// Resources and replicas (ADR-20261023120000); deploy wins over the
 	// service-level keys.
 	Deploy   any `yaml:"deploy"`
@@ -111,12 +127,17 @@ func buildFromAny(v any) (string, string, bool, error) {
 		if strings.TrimSpace(rawDockerfile) != "" && df == "" {
 			return "", "", false, fmt.Errorf("dockerfile path must name a file")
 		}
+		_, hasInline := x["dockerfile_inline"]
+		if hasInline && df != "" {
+			// Compose refuses both too: neither one would be the build's.
+			return "", "", false, fmt.Errorf("set build.dockerfile or build.dockerfile_inline, not both")
+		}
 		if ctx == "" && df == "" {
 			// Compose defaults the context to the project directory; a
 			// declaration with only build options still builds it.
 			_, hasArgs := x["args"]
 			_, hasTarget := x["target"]
-			if !hasArgs && !hasTarget {
+			if !hasArgs && !hasTarget && !hasInline {
 				return "", "", false, nil
 			}
 			ctx = "."
@@ -178,6 +199,43 @@ var composeFileNames = []string{
 	nameDockerComposeYAML,
 }
 
+// resolveCompose reads the Compose model detectCompose decodes: the first
+// present compose file, merged with its automatic override, with extends and
+// include resolved. It returns nil links when the source has no compose file,
+// and the root .env values the model interpolates with.
+func resolveCompose(fsys fs.FS) (*composeLinks, map[string]string, error) {
+	body, src, err := readFirstValidFile(fsys, composeFileNames)
+	if err != nil || body == nil {
+		return nil, nil, err
+	}
+	resolved, sources, err := resolveComposeFiles(fsys, body, src)
+	if err != nil {
+		return nil, nil, err
+	}
+	composeEnv, err := readComposeEnv(fsys)
+	if err != nil {
+		return nil, nil, err
+	}
+	links, err := resolveComposeLinks(fsys, resolved, sources, composeEnv)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &links, composeEnv, nil
+}
+
+// ResolvedCompose returns the Compose YAML a scan deploys from, after the
+// automatic override, extends and include are applied, and the files it came
+// from ("compose.yaml + compose.override.yaml"). Workload.Source names a
+// Compose service as that source, ": ", and the service name. A source
+// without a compose file returns a nil body.
+func ResolvedCompose(fsys fs.FS) ([]byte, string, error) {
+	links, _, err := resolveCompose(fsys)
+	if err != nil || links == nil {
+		return nil, "", err
+	}
+	return links.body, strings.Join(links.sources, " + "), nil
+}
+
 // detectCompose reads the first present compose file from the
 // candidate list, decodes services, and emits one workloadSeed per
 // service plus one Managed for a denylisted prebuilt image (without
@@ -188,28 +246,13 @@ var composeFileNames = []string{
 // only the KEY portion; values are intentionally dropped per §11
 // (never log secrets).
 func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
-	body, src, err := readFirstValidFile(fsys, composeFileNames)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if body == nil {
-		// not present in this tarball — quiet skip
-		return nil, nil, nil, nil
-	}
-	resolved, sources, err := resolveComposeFiles(fsys, body, src)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	composeEnv, envErr := readComposeEnv(fsys)
-	if envErr != nil {
-		return nil, nil, nil, envErr
-	}
-	links, err := resolveComposeLinks(fsys, resolved, sources, composeEnv)
-	if err != nil {
+	links, composeEnv, err := resolveCompose(fsys)
+	if err != nil || links == nil {
+		// nil links: not present in this tarball — quiet skip
 		return nil, nil, nil, err
 	}
 	resolved, sources, linkWarnings := links.body, links.sources, links.warnings
-	src = strings.Join(sources, " + ")
+	src := strings.Join(sources, " + ")
 	var c composeDoc
 	if err := yaml.Unmarshal(resolved, &c); err != nil {
 		return nil, nil, nil, fmt.Errorf("reposcan: parse %s: %w", src, err)
@@ -247,6 +290,14 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 	)
 	warnings = append(warnings, linkWarnings...)
 	topSecrets, _ := rawDoc["secrets"].(map[string]any)
+	// file: paths are interpolated like configs, so `gregale deploy` reads
+	// the file Compose would (ADR-20261213183620). A value that cannot be
+	// interpolated keeps the raw definitions, as before.
+	if resolved, resolveErr := resolveComposeConfigDefinitions(topSecrets, composeEnv, ".", src); resolveErr == nil {
+		topSecrets = resolved
+	} else {
+		warnings = append(warnings, "reposcan: "+src+": secrets: "+resolveErr.Error())
+	}
 	rootConfigs, _ := rawDoc["configs"].(map[string]any)
 	topConfigs, err := resolveComposeConfigDefinitions(rootConfigs, composeEnv, ".", src)
 	if err != nil {
@@ -466,7 +517,10 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			command, commandShell, process = builtServiceProcess(process, command, commandShell)
 			rawBuild, _ := rawService["build"].(map[string]any)
 			var buildWarnings []string
-			dockerfileBuild, buildWarnings, err = composeDockerfileBuild(fsys, s.Build, rawBuild, serviceEnv, topSecrets, ctx, df)
+			serviceImage := composeServiceImageResolver(name, func(target string) (string, bool, bool, error) {
+				return composeServiceImageOf(c.Services, target, activeProfiles, links.envFor(target, composeEnv), src)
+			})
+			dockerfileBuild, buildWarnings, err = composeDockerfileBuild(fsys, s.Build, rawBuild, serviceEnv, topSecrets, ctx, df, serviceImage)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
 			}
@@ -474,7 +528,7 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 				warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
 			}
 		}
-		secretFiles, secretWarnings, err := composeSecretFiles(s.Secrets, topSecrets)
+		secretFiles, secretFileSources, secretWarnings, err := composeSecretFiles(s.Secrets, topSecrets)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
 		}
@@ -486,6 +540,28 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
 		}
 		for _, warning := range configWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
+		hostname, err := composeHostname(s.Hostname)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
+		}
+		extraHosts, hostWarnings, err := composeExtraHosts(s.ExtraHosts)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
+		}
+		for _, warning := range hostWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
+		ulimits, ulimitWarning := composeServiceUlimits(s.Ulimits)
+		if ulimitWarning != "" {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+ulimitWarning)
+		}
+		for _, warning := range s.interpolationWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
+		containerOptions, optionWarnings := composeContainerOptions(s)
+		for _, warning := range optionWarnings {
 			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
 		}
 		resources, resourceWarnings, err := composeResources(s)
@@ -550,8 +626,14 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			readinessCheck:      readinessCheck,
 			imageProcess:        process,
 			secretFiles:         secretFiles,
+			secretFileSources:   secretFileSources,
 			configFiles:         configFiles,
+			hostname:            hostname,
+			extraHosts:          extraHosts,
+			ulimits:             ulimits,
+			containerOptions:    containerOptions,
 			resources:           resources,
+			scaledToZero:        composeScaledToZero(s),
 			command:             command,
 			commandShell:        commandShell,
 			dependsOn:           dependencyNames(s.DependsOn),
@@ -578,6 +660,9 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		})
 	}
 	warnings = append(warnings, relaxDatastoreHealthGates(src, seeds, managed)...)
+	if err := markComposeImageExports(seeds); err != nil {
+		return nil, nil, nil, fmt.Errorf("reposcan: %s: %w", src, err)
+	}
 	return seeds, managed, warnings, nil
 }
 

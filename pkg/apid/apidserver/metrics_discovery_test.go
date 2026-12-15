@@ -297,6 +297,7 @@ func TestComputeDaemonMetricsDiscoveryUsesCanonicalPorts(t *testing.T) {
 		{name: "cloudflared", path: apidserver.CloudflaredMetricsDiscoveryPath, handler: srv.CloudflaredMetricsDiscovery, want: "192.0.2.2:20241", job: "cloudflared"},
 		{name: "s3-gatewayd-compute", path: apidserver.S3GatewayComputeMetricsDiscoveryPath, handler: srv.S3GatewayComputeMetricsDiscovery, want: "192.0.2.2:9096", job: "s3-gatewayd-compute"},
 		{name: "cloudflared-s3", path: apidserver.CloudflaredS3MetricsDiscoveryPath, handler: srv.CloudflaredS3MetricsDiscovery, want: "192.0.2.2:20242", job: "cloudflared-s3"},
+		{name: "agentproxyd-node", path: apidserver.AgentproxydNodeMetricsDiscoveryPath, handler: srv.AgentproxydNodeMetricsDiscovery, want: "192.0.2.2:9473", job: "agentproxyd"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -318,6 +319,44 @@ func TestComputeDaemonMetricsDiscoveryUsesCanonicalPorts(t *testing.T) {
 				t.Fatalf("job label=%q, want %q", got[0].Labels["job"], tc.job)
 			}
 		})
+	}
+}
+
+// forwardd is scraped only on nodes that publish forward_target_url, at that
+// target's host on forwardd's metrics port (connection-survival ADR).
+func TestForwarddMetricsDiscoveryListsForwardTargets(t *testing.T) {
+	store := state.NewMemStore()
+	ctx := context.Background()
+	gateway := "tcp://192.0.2.2:8080"
+	forward := "tcp://10.0.0.2:50054"
+	blank := "  "
+	for _, n := range []state.ComputeNode{
+		{Name: "with-forwardd.faas", TargetURL: "tcp://10.0.0.2:50051", GatewayTargetURL: &gateway, ForwardTargetURL: &forward},
+		{Name: "without.faas", TargetURL: "tcp://10.0.0.3:50051", GatewayTargetURL: &gateway},
+		{Name: "blank.faas", TargetURL: "tcp://10.0.0.4:50051", GatewayTargetURL: &gateway, ForwardTargetURL: &blank},
+	} {
+		n.VPCPUs, n.MemMB, n.MaxConcurrency, n.AdmissionCeilingMB = 4, 8192, 16, 4096
+		if _, err := store.UpsertComputeNodeFromVmmd(ctx, n); err != nil {
+			t.Fatalf("upsert %s: %v", n.Name, err)
+		}
+	}
+	srv := apidserver.NewServer(store, nil, "gregale.dev", nil)
+	req := httptest.NewRequest(http.MethodGet, apidserver.ForwarddMetricsDiscoveryPath, nil)
+	req.RemoteAddr = "127.0.0.1:9099"
+	rec := httptest.NewRecorder()
+	srv.ForwarddMetricsDiscovery(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got []apidserver.PrometheusTargetGroup
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode discovery response: %v", err)
+	}
+	if len(got) != 1 || len(got[0].Targets) != 1 || got[0].Targets[0] != "10.0.0.2:9161" {
+		t.Fatalf("targets=%v, want only 10.0.0.2:9161", got)
+	}
+	if got[0].Labels["job"] != "forwardd" || got[0].Labels["node"] != "with-forwardd.faas" {
+		t.Fatalf("labels=%v", got[0].Labels)
 	}
 }
 

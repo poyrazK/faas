@@ -45,8 +45,8 @@ func (m *Manager) CaptureSandboxSnapshot(ctx context.Context, c SandboxCapture) 
 	if m == nil || m.vmm == nil {
 		return nil, SnapshotInfo{}, errors.New("fcvm: sandbox sessions are not configured")
 	}
-	if c.Wake.Snapshot != nil || c.Wake.StartCmd != "" || c.Wake.ReadyCmd != "" || c.Wake.QuietPauseAfter != 0 {
-		return nil, SnapshotInfo{}, errors.New("fcvm: a sandbox capture carries no snapshot, template command or quiet pause")
+	if c.Wake.Snapshot != nil || c.Wake.StartCmd != "" || c.Wake.ReadyCmd != "" || c.Wake.QuietPauseAfter != 0 || c.Wake.Docker {
+		return nil, SnapshotInfo{}, errors.New("fcvm: a sandbox capture carries no snapshot, template command, quiet pause or Docker")
 	}
 	if c.Namespace == "" || c.CaptureID == "" || strings.ContainsAny(c.Namespace+c.CaptureID, "/.") {
 		return nil, SnapshotInfo{}, errors.New("fcvm: a sandbox capture needs one-segment namespace and capture id")

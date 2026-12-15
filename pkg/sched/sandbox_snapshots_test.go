@@ -191,6 +191,40 @@ func TestSandboxWarmSnapshots(t *testing.T) {
 	}
 }
 
+func TestSandboxPinnedTemplateBypassesWarmSnapshot(t *testing.T) {
+	runner, router, ledger := snapshotFixture(t, true)
+	admission := sandboxAdmission()
+	admission.ImageKey = build2
+	run := func() error {
+		return runner.RunSandbox(t.Context(), admission, nil, sched.SandboxHooks{}, make(chan sched.SandboxControl))
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	waitForCapture := time.Now().Add(5 * time.Second)
+	for (len(router.captures()) == 0 || ledger.ResidentFor(router.lastSpec().Instance)) && time.Now().Before(waitForCapture) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(router.captures()) != 1 {
+		t.Fatalf("expected a warm capture, got %d", len(router.captures()))
+	}
+	admission.PinnedTemplateBuild = true
+	admission.ImageKey = ""
+	if err := run(); err == nil || !strings.Contains(err.Error(), "a pinned build needs a sandbox template image") {
+		t.Fatalf("missing image for a pinned build = %v", err)
+	}
+	admission.ImageKey = build2
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := router.lastSpec(); got.Snapshot != nil || got.ImageKey != build2 {
+		t.Fatalf("pinned job opened the wrong boot inputs: %+v", got)
+	}
+	if ledger.ResidentFor(router.lastSpec().Instance) || len(router.captures()) != 1 {
+		t.Fatal("a pinned job should not trigger a template warm capture")
+	}
+}
+
 func TestSandboxWarmSnapshotsOff(t *testing.T) {
 	runner, router, _ := snapshotFixture(t, false)
 	for i := 0; i < 2; i++ {

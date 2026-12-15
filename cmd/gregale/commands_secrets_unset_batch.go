@@ -113,7 +113,7 @@ func executeSecretsUnsetBatch(client *Client, app string, keys []string, scope s
 	}
 	if restart {
 		restartCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		wakeID, parked, err := restartAfterSecretChange(restartCtx, client, app)
+		wakeID, parked, err := restartAfterSecretChange(restartCtx, client, app, scope)
 		cancel()
 		if err != nil {
 			return fail("Secrets removed, but restart was not confirmed", err)

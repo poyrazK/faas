@@ -65,6 +65,13 @@ func scanProjectEnvironmentPromotionWorkload(row pgx.Row) (ProjectEnvironmentPro
 }
 
 func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promotion ProjectEnvironmentPromotion, workloads []ProjectEnvironmentPromotionWorkload) (ProjectEnvironmentPromotion, []ProjectEnvironmentPromotionWorkload, error) {
+	admission := promotionBackupAdmission(ctx)
+	if err := validateAdmissionSchema(promotion, admission); err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
+	if err := validateAdmissionWriter(promotion, admission, workloads); err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, fmt.Errorf("state: begin environment promotion: %w", err)
@@ -74,12 +81,29 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 		if err := lockProjectForReleaseSetTx(ctx, tx, promotion.AccountID, promotion.ProjectID); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
+	} else if admission.EnvironmentID != "" {
+		// Preserve the project-before-environment lock order used by
+		// release-graph promotion and configuration changes.
+		var found int
+		if err := tx.QueryRow(ctx, `select 1 from projects where id=$1 and account_id=$2 for key share`,
+			promotion.ProjectID, promotion.AccountID).Scan(&found); err != nil {
+			return ProjectEnvironmentPromotion{}, nil, mapErr(err)
+		}
 	}
 
 	if promotion.HealthPolicy != nil {
 		if err := sqlc.New().LockPromotionAdmission(ctx, tx); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, mapErr(err)
 		}
+	}
+
+	backupPolicy, err := lockPromotionBackupPolicyDB(ctx, tx, promotion)
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
+	backupReceipt, err := checkPromotionBackupAdmissionDB(ctx, tx, backupPolicy, admission)
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
 	}
 
 	receipt, err := prepareEnvironmentPromotionReceipt(ctx, tx, promotion)
@@ -117,7 +141,7 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
 		promotion.ID = created.ID
-		if err := capturePromotionReleaseConfigurationDB(ctx, tx, promotion, workloads); err != nil {
+		if err := capturePromotionReleaseConfigurationDB(ctx, tx, promotion, workloads, backupPolicy); err != nil {
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
 		if err := admitPromotionMigrationDB(ctx, tx, promotion); err != nil {
@@ -159,6 +183,23 @@ func (s *PgStore) CreateProjectEnvironmentPromotion(ctx context.Context, promoti
 			return ProjectEnvironmentPromotion{}, nil, err
 		}
 	}
+	if backupReceipt != nil {
+		if err := insertProjectEnvironmentPromotionBackupReceipt(ctx, tx, created.ID, backupReceipt); err != nil {
+			return ProjectEnvironmentPromotion{}, nil, err
+		}
+	}
+	if promotion.SchemaEvidence != nil {
+		if err := insertPromotionSchemaEvidence(ctx, tx, created, promotion.SchemaEvidence); err != nil {
+			return ProjectEnvironmentPromotion{}, nil, err
+		}
+		created.SchemaEvidence = clonePromotionSchemaEvidence(promotion.SchemaEvidence)
+	}
+	if promotion.WriterEvidence != nil {
+		if err := insertPromotionWriterEvidence(ctx, tx, created.ID, promotion.WriterEvidence); err != nil {
+			return ProjectEnvironmentPromotion{}, nil, err
+		}
+		created.WriterEvidence = clonePromotionWriterEvidence(promotion.WriterEvidence)
+	}
 	if promotion.Approval != nil {
 		approval, err := consumePromotionAdmissionApprovalDB(ctx, tx, promotion)
 		if err != nil {
@@ -190,6 +231,14 @@ func (s *PgStore) ProjectEnvironmentPromotionByID(ctx context.Context, accountID
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}
+	promotion.SchemaEvidence, err = readPromotionSchemaEvidence(ctx, s.pool, promotion)
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
+	promotion.WriterEvidence, err = readPromotionWriterEvidence(ctx, s.pool, promotion)
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
 	workloads, err := s.listProjectEnvironmentPromotionWorkloads(ctx, promotion.ID)
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
@@ -212,6 +261,14 @@ func (s *PgStore) ProjectEnvironmentPromotionByIdempotencyKey(ctx context.Contex
 		  from project_environment_promotions
 		 where account_id = $1 and project_slug = $2 and idempotency_key = $3
 	`, accountID, projectSlug, idempotencyKey))
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
+	promotion.SchemaEvidence, err = readPromotionSchemaEvidence(ctx, s.pool, promotion)
+	if err != nil {
+		return ProjectEnvironmentPromotion{}, nil, err
+	}
+	promotion.WriterEvidence, err = readPromotionWriterEvidence(ctx, s.pool, promotion)
 	if err != nil {
 		return ProjectEnvironmentPromotion{}, nil, err
 	}

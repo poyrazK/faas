@@ -27,14 +27,16 @@ type Stats struct {
 	// MemAvailable is the kernel's estimate of memory available without
 	// swapping, including reclaimable cache (memory-pressure captures).
 	MemAvailable int64 `json:"mem_available,omitempty"`
-	Buffers      int64 `json:"buffers"`
-	Cached       int64 `json:"cached"`
-	Shmem        int64 `json:"shmem"`
-	AnonPages    int64 `json:"anon_pages"`
-	Slab         int64 `json:"slab"`
-	SReclaimable int64 `json:"sreclaimable"`
-	KernelStack  int64 `json:"kernel_stack"`
-	PageTables   int64 `json:"page_tables"`
+	// HasMemAvailable distinguishes a parsed zero from a missing field.
+	HasMemAvailable bool  `json:"-"`
+	Buffers         int64 `json:"buffers"`
+	Cached          int64 `json:"cached"`
+	Shmem           int64 `json:"shmem"`
+	AnonPages       int64 `json:"anon_pages"`
+	Slab            int64 `json:"slab"`
+	SReclaimable    int64 `json:"sreclaimable"`
+	KernelStack     int64 `json:"kernel_stack"`
+	PageTables      int64 `json:"page_tables"`
 }
 
 // Parse reads /proc/meminfo lines ("Cached:   12345 kB"). Unknown and
@@ -69,6 +71,9 @@ func Parse(r io.Reader) (Stats, error) {
 			n *= 1024
 		}
 		*dst = n
+		if name == "MemAvailable" {
+			s.HasMemAvailable = true
+		}
 	}
 	return s, sc.Err()
 }

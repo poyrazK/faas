@@ -86,7 +86,7 @@ export type DeploymentResponse = {
   /**
    * Builderd cache decision for the associated build. Omitted until the build reaches its cache lookup.
    */
-  build_cache_status?: 'hit' | 'miss' | 'invalidated';
+  build_cache_status?: 'hit' | 'miss' | 'invalidated' | 'bypassed';
   /**
    * SHA-256 digest of the versioned BuildCacheRecipe. Plan, runtime base, builder identity, platform, framework, and source root remain part of the digest input.
    */

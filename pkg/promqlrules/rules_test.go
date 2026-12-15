@@ -53,6 +53,7 @@ func TestFaasRulesSyntax(t *testing.T) {
 		filepath.Join(repoRoot, "deploy", "ansible", "roles", "prometheus", "files", "faas.rules.yml"),
 		filepath.Join(repoRoot, "pkg", "promqlrules", "data_placement.yaml"),
 		filepath.Join(repoRoot, "pkg", "promqlrules", "object_node_scrub.yaml"),
+		filepath.Join(repoRoot, "pkg", "promqlrules", "object_node_follower.yaml"),
 	}
 	for _, rel := range ruleFiles {
 		t.Run(filepath.Base(rel), func(t *testing.T) {

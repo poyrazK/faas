@@ -141,7 +141,7 @@ func (s *Store) verifyCompactionFile(ctx context.Context, path string, info os.F
 		blob, err := replicationMetadata(path, body)
 		if err != nil || blob == nil {
 			if err == nil && strings.HasPrefix(path, "multipart/") && strings.HasSuffix(path, "/session.json") {
-				return s.verifyCompactionSession(path)
+				return s.verifyCompactionSession(ctx, path)
 			}
 			return err
 		}
@@ -154,12 +154,12 @@ func (s *Store) verifyCompactionFile(ctx context.Context, path string, info os.F
 	return nil
 }
 
-func (s *Store) verifyCompactionSession(path string) error {
+func (s *Store) verifyCompactionSession(ctx context.Context, path string) error {
 	u, err := s.readMultipart(strings.Split(path, "/")[1])
 	if err != nil || u.Status != multipartCompleting {
 		return err
 	}
-	m, _, err := s.completionManifest(u, MultipartCompletion{Parts: u.Completion.Parts, IfMatch: u.Completion.IfMatch, IfNoneMatch: u.Completion.IfNoneMatch})
+	m, _, err := s.completionManifest(ctx, u, MultipartCompletion{Parts: u.Completion.Parts, IfMatch: u.Completion.IfMatch, IfNoneMatch: u.Completion.IfNoneMatch})
 	if err == nil && m.Hash() != u.Completion.Hash() {
 		return ErrCorrupt
 	}

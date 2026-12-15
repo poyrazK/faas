@@ -34,6 +34,9 @@ func TestClassify(t *testing.T) {
 		{"DELETE /v1/edge-rules/{id}", api.AgentApprovalDelete, TargetNone},
 		// ADR-20261117215858: commands and flag publishes ask; the kill does not.
 		{"POST /v1/apps/{slug}/tasks", api.AgentApprovalProduction, TargetApp},
+		// ADR-20261204214006: a database task asks in both modes; the mode is in
+		// the body, and approval is decided by route.
+		{"POST /v1/postgres/databases/{id}/tasks", api.AgentApprovalProduction, TargetNone},
 		{"PUT /v1/projects/{slug}/environments/{environment}/flags", api.AgentApprovalProduction, TargetNone},
 		{"POST /v1/projects/{slug}/environments/{environment}/flags/rollback", api.AgentApprovalProduction, TargetNone},
 		{"POST /v1/projects/{slug}/environments/{environment}/flags/{key}/rollout/promote", api.AgentApprovalProduction, TargetNone},

@@ -1,0 +1,61 @@
+name: Gregale PostgreSQL recovery check
+description: Check an exact linked recovery and report the original promotion's next action
+author: Gregale
+
+inputs:
+  release-record:
+    description: Saved release JSON with the reviewed commit and admitted recovery
+    required: true
+  project:
+    description: Gregale project slug
+    required: true
+  project-id:
+    description: Exact Gregale project UUID
+    required: true
+  mcp-url:
+    description: Hosted management MCP endpoint for the original promotion connection
+    required: true
+  mcp-access-token:
+    description: Scoped recovery handoff credential or original management MCP connection token
+    required: false
+  oidc-binding-id:
+    description: Approved GitHub OIDC binding for this release record (use instead of mcp-access-token)
+    required: false
+  wait-seconds:
+    description: Total seconds for receipt reads and polling, from 0 to 180
+    required: false
+    default: '0'
+
+outputs:
+  outcome:
+    description: Promotion handoff action, or error
+    value: ${{ steps.recovery.outputs.outcome }}
+  code:
+    description: Stable decision or error code
+    value: ${{ steps.recovery.outputs.code }}
+  retry-until:
+    description: Retry deadline when the original plan can be retried
+    value: ${{ steps.recovery.outputs.retry-until }}
+  report-file:
+    description: Path to the versioned JSON report in runner temporary storage
+    value: ${{ steps.recovery.outputs.report-file }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: '22'
+        package-manager-cache: false
+    - id: recovery
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_RELEASE_RECORD: ${{ inputs.release-record }}
+        INPUT_OIDC_BINDING_ID: ${{ inputs.oidc-binding-id }}
+        INPUT_WAIT_SECONDS: ${{ inputs.wait-seconds }}
+        GREG_PROJECT: ${{ inputs.project }}
+        GREG_PROJECT_ID: ${{ inputs.project-id }}
+        GREG_MCP_URL: ${{ inputs.mcp-url }}
+        GREG_MCP_ACCESS_TOKEN: ${{ inputs.mcp-access-token }}
+      run: bash "$ACTION_PATH/src/run.sh"

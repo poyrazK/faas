@@ -56,18 +56,28 @@ func (h *Handler) boundURLRequest(w http.ResponseWriter, r *http.Request, c stat
 func boundURLQuery(r *http.Request, u *state.ObjectURLCapability) bool {
 	q := operationQuery(r.URL.Query())
 	if u.Multipart == nil {
-		if u.Request.VersionID != "" {
-			return len(q) == 1 && len(q["versionId"]) == 1 && q.Get("versionId") == u.Request.VersionID
+		selectors := 0
+		if u.Request.PartNumber != nil && u.Request.PartResumeRange == nil {
+			if len(q["partNumber"]) != 1 || q.Get("partNumber") != strconv.FormatInt(int64(*u.Request.PartNumber), 10) {
+				return false
+			}
+			selectors++
 		}
-		return len(q) == 0
+		if u.Request.VersionID != "" {
+			if len(q["versionId"]) != 1 || q.Get("versionId") != u.Request.VersionID {
+				return false
+			}
+			selectors++
+		}
+		return len(q) == selectors
 	}
 	return len(q) == 2 && len(q["uploadId"]) == 1 && q.Get("uploadId") == u.Multipart.UploadID && len(q["partNumber"]) == 1 && q.Get("partNumber") == strconv.FormatInt(int64(u.Multipart.PartNumber), 10)
 }
 
 func fixedURLHeaders(r *http.Request, expected http.Header) bool {
 	seen := map[string]bool{}
-	verifiedRead := expected.Get("X-Amz-Checksum-Mode") == "ENABLED"
 	boundRange := expected.Get("Range") != ""
+	verifiedRead := boundRange || expected.Get("X-Amz-Checksum-Mode") == "ENABLED" || r.Method == http.MethodGet && (expected.Get("If-Match") != "" || r.URL.Query().Has("partNumber"))
 	for name, values := range r.Header {
 		lower := strings.ToLower(name)
 		bound := strings.HasPrefix(lower, "x-amz-") && lower != "x-amz-content-sha256" || slices.Contains([]string{"content-type", "cache-control", "content-disposition", "content-encoding", "content-language"}, lower) || (r.Method == http.MethodPut || verifiedRead) && slices.Contains([]string{"if-match", "if-none-match"}, lower)

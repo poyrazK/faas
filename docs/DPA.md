@@ -156,10 +156,12 @@ upcoming changes.
   control plane, compute nodes and object storage, and hold their
   backups. Gregale administers the servers; customer secrets are sealed
   with host keys before storage.
-- **Neon** (managed Postgres, US: AWS us-east-2, Ohio): runs the managed
-  Postgres databases Controller creates, including their contents,
-  branches, point-in-time restore history and database credentials. Each
-  database is its own Neon project, administered by Gregale. Neon runs on
+- **Neon** (managed Postgres, US: AWS us-east-1, N. Virginia, and
+  us-east-2, Ohio): runs the managed Postgres databases Controller
+  creates, including their contents, branches, point-in-time restore
+  history and database credentials. Each database is its own Neon
+  project, administered by Gregale, and stays in the region it was
+  created in. Neon runs on
   Amazon Web Services.
 - **Cloudflare** (DNS, reverse proxy, CDN, DDoS and firewall protection):
   every request to Gregale and to customer apps passes through Cloudflare,

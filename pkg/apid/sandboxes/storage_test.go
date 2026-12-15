@@ -2,7 +2,8 @@ package sandboxes_test
 
 // adr: 20261122132055 §8 — GET /v1/sandbox-storage shows an account's
 // metered storage hours of a window (the current month by default), their
-// GB-hours and the plan's free allowance; it is not billable yet.
+// GB-hours and the plan's free allowance, and the price once the charge is
+// delivered live (amendment 2).
 
 import (
 	"math"
@@ -38,6 +39,17 @@ func TestSandboxStorage(t *testing.T) {
 		got.FreeGB != api.SandboxPausedBytesFreePerAccount[api.PlanPro.PlanIndex()]>>30 || !got.From.Equal(month) {
 		t.Fatalf("storage = %+v", got)
 	}
+	if got.MillicentsPerGiBMonth != 0 {
+		t.Fatalf("price while not billable = %d", got.MillicentsPerGiBMonth)
+	}
+	f.h.StorageBilling = billableStub(true)
+	got = api.SandboxStorageUsage{}
+	if code := f.call(t, f.h.Storage, pro(), http.MethodGet, "/v1/sandbox-storage", "", "", &got); code != http.StatusOK {
+		t.Fatalf("billable storage = %d", code)
+	}
+	if !got.Billable || got.MillicentsPerGiBMonth != api.SandboxStorageMillicentsPerGiBMonth {
+		t.Fatalf("billable storage = %+v", got)
+	}
 	for name, target := range map[string]string{
 		"a bad time":        "/v1/sandbox-storage?from=yesterday",
 		"an empty window":   "/v1/sandbox-storage?from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z",
@@ -48,3 +60,7 @@ func TestSandboxStorage(t *testing.T) {
 		}
 	}
 }
+
+type billableStub bool
+
+func (b billableStub) Billable() bool { return bool(b) }

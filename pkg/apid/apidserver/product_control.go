@@ -7,21 +7,70 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+// WithProductControlEnabled releases Product Control to every account
+// regardless of the product_control platform flag. Tests and harnesses use it;
+// production decides by the flag (ADR-20261215133653).
 func (s *server) WithProductControlEnabled(enabled bool) *server {
 	s.productControl.Enabled = enabled
 	s.operation.ProductControlEnabled = enabled
+	s.wireProductControlRelease()
 	return s
 }
 
+// configureProductControl reads the retired startup switch: the
+// product_control_enabled TOML key, overridden by FAAS_PRODUCT_CONTROL_ENABLED
+// ("1" on, any other nonempty value off). seedEnvPlatformFlags records it as
+// the product_control flag's boot fallback (version 0), which decides until an
+// operator writes the flag (ADR-20261215133653).
 func (s *server) configureProductControl(cfg Config, getenv func(string) string) {
 	enabled := cfg.ProductControlEnabled
 	if value := getenv("FAAS_PRODUCT_CONTROL_ENABLED"); value != "" {
 		enabled = value == "1"
 	}
-	s.WithProductControlEnabled(enabled)
+	s.productControlLegacy = enabled
+	s.wireProductControlRelease()
+}
+
+// wireProductControlRelease gives every Product Control consumer the flag
+// decision for an app owner's account.
+func (s *server) wireProductControlRelease() {
+	s.productControl.Released = s.productControlFor
+	s.productControl.ReleasedAnywhere = s.productControlAnywhere
+	s.operation.ProductControlReleased = s.productControlFor
+}
+
+// productControlFor decides Product Control for the account that owns an app
+// (ADR-20261215133653). The flag is decided by account only, as its workers
+// know nothing else.
+func (s *server) productControlFor(accountID string) bool {
+	if s.productControl.Enabled {
+		return true
+	}
+	return s.platformFlags().Enabled(platformflags.ProductControl, platformflags.Subject{AccountID: accountID})
+}
+
+// productControlAnywhere reports whether the product_control flag can release
+// any account: its kill switch is on and its default, a rule or a self-serve
+// opt-in can match. While it cannot, Product Control routes answer 404 before
+// authentication and its workers pause, as with the startup switch off.
+func (s *server) productControlAnywhere() bool {
+	if s.productControl.Enabled {
+		return true
+	}
+	snapshot := s.platformFlags().Snapshot()
+	def, _, ok := snapshot.Definition(platformflags.ProductControl)
+	if !ok || !def.Enabled {
+		return false
+	}
+	if def.Default || len(def.Rules) > 0 {
+		return true
+	}
+	optIns, _ := snapshot.OptIns(platformflags.ProductControl)
+	return def.SelfServe != nil && def.SelfServe.Enabled && optIns.Count() > 0
 }
 
 func (s *server) registerProductControl(mux *http.ServeMux) {
@@ -77,10 +126,10 @@ func (s *server) registerProductControl(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/apps/{slug}/product/billing/overdue-policy", write(p.PutOverduePolicy))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/product/billing/overdue-policy", write(p.DeleteOverduePolicy))
 	mux.HandleFunc("GET /v1/apps/{slug}/product/billing/overdue-holds", read(p.OverdueHolds))
-	mux.HandleFunc("GET /v1/platform-tenant-self/product/billing", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsRead)(p.CustomerBilling))))
-	mux.HandleFunc("GET /v1/platform-tenant-self/product", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsRead)(p.Portal))))
-	mux.HandleFunc("POST /v1/platform-tenant-self/product/start", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsManage)(p.Start))))
-	mux.HandleFunc("POST /v1/platform-tenant-self/product/submissions/lookup", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsRead)(p.LookupSubmission))))
+	mux.HandleFunc("GET /v1/platform-tenant-self/product/billing", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsRead)(s.productControlAccount(p.CustomerBilling)))))
+	mux.HandleFunc("GET /v1/platform-tenant-self/product", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsRead)(s.productControlAccount(p.Portal)))))
+	mux.HandleFunc("POST /v1/platform-tenant-self/product/start", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsManage)(s.productControlAccount(p.Start)))))
+	mux.HandleFunc("POST /v1/platform-tenant-self/product/submissions/lookup", p.Gate(s.authLimited(s.requireScope(api.ScopePlatformTenantOperationsRead)(s.productControlAccount(p.LookupSubmission)))))
 	mux.HandleFunc("GET /v1/product-control/portal", p.Gate(p.PortalPage))
 	mux.HandleFunc("POST /v1/product-control/email/resend-events", p.Gate(p.EmailFeedback))
 	mux.HandleFunc("GET /v1/product-control/portal-plans.js", p.Gate(p.PortalPlans))
@@ -98,6 +147,20 @@ func (s *server) registerProductControl(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/product-control/portal.css", p.Gate(p.PortalStyle))
 	s.registerProductCustomers(mux)
 	s.registerProductOwnerConsole(mux)
+}
+
+// productControlAccount answers a platform-tenant route like a missing one
+// unless Product Control is released to the authenticated account, which owns
+// the app (ADR-20261215133653).
+func (s *server) productControlAccount(next accountHandler) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.productControlFor(acct.ID) {
+			w.Header().Set("Cache-Control", "no-store")
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "the requested resource is unavailable"))
+			return
+		}
+		next(w, r, acct)
+	}
 }
 
 func (s *server) registerProductCustomers(mux *http.ServeMux) {

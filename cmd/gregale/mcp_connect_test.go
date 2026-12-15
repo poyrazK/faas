@@ -33,6 +33,13 @@ type mcpConnectFixture struct {
 	// /v1/agent-approvals for mcp connect --check.
 	connections []api.AgentConnectionResponse
 	approvals   []api.AgentApprovalResponse
+	// trusts are the keyless CI trusts set, by key id; trustStatus, when
+	// set, answers PUT .../github-actions instead (an older API's 404).
+	// keys answer GET /v1/keys; deletedKeys are the DELETE /v1/keys calls.
+	trusts      map[string]api.AgentGitHubActionsTrustRequest
+	trustStatus int
+	keys        []api.APIKeyResponse
+	deletedKeys []string
 }
 
 func newMCPConnectFixture(t *testing.T, binaries ...string) *mcpConnectFixture {
@@ -56,6 +63,27 @@ func newMCPConnectFixture(t *testing.T, binaries ...string) *mcpConnectFixture {
 			return
 		}
 		switch {
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/agent-connections/") && strings.HasSuffix(r.URL.Path, "/github-actions"):
+			if f.trustStatus != 0 {
+				http.Error(w, "404 page not found", f.trustStatus)
+				return
+			}
+			var req api.AgentGitHubActionsTrustRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if f.trusts == nil {
+				f.trusts = map[string]api.AgentGitHubActionsTrustRequest{}
+			}
+			id := strings.Split(r.URL.Path, "/")[3]
+			f.trusts[id] = req
+			_ = json.NewEncoder(w).Encode(api.AgentGitHubActionsTrustResponse{ConnectionID: id, Repository: req.Repository, Ref: "refs/heads/" + req.Branch})
+			return
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/keys":
+			_ = json.NewEncoder(w).Encode(f.keys)
+			return
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/keys/"):
+			f.deletedKeys = append(f.deletedKeys, strings.TrimPrefix(r.URL.Path, "/v1/keys/"))
+			w.WriteHeader(http.StatusNoContent)
+			return
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/agent-connections":
 			_ = json.NewEncoder(w).Encode(api.AgentConnectionsResponse{Items: f.connections})
 			return
@@ -232,6 +260,16 @@ func TestMCPConnectHeadlessProjectDryRun(t *testing.T) {
 	}
 	if strings.Count(out, "fp_live_agentsecret") != 1 || !strings.Contains(out, "export GREGALE_AGENT_KEY=") || !strings.Contains(out, "24 tools") {
 		t.Fatalf("headless output:\n%s", out)
+	}
+	// Sandboxes stay opt-in, but a headless agent is told how to add them.
+	if !strings.Contains(out, "rerun with --client claude-code,codex --headless --force --toolsets core,sandbox") {
+		t.Fatalf("headless output lacks the sandbox hint:\n%s", out)
+	}
+	if code, out, _ := f.run(t, "--client", "claude-code", "--headless", "--force", "--toolsets", "core,sandbox"); code != 0 || strings.Contains(out, "no sandbox tools") {
+		t.Fatalf("a connection with sandbox still got the hint: %d\n%s", code, out)
+	}
+	if code, out, _ := f.runArgs(t, "--json", "mcp", "connect", "--client", "claude-code", "--headless", "--force"); code != 0 || !strings.Contains(out, `"sandbox_hint"`) {
+		t.Fatalf("JSON lacks sandbox_hint: %d\n%s", code, out)
 	}
 }
 
@@ -572,6 +610,7 @@ type ghFake struct {
 	secrets []string // names gh secret list reports
 	calls   []string
 	stored  map[string]string // secret name -> value read on stdin
+	deleted []string          // secret names gh secret delete removed
 	noAuth  bool
 }
 
@@ -592,6 +631,12 @@ func (f *mcpConnectFixture) withGH(t *testing.T, gh *ghFake) {
 			return "Logged in", nil
 		case strings.HasPrefix(call, "gh repo view"):
 			return "acme/api\n", nil
+		case strings.HasPrefix(call, "gh api repos/"):
+			repo := strings.TrimPrefix(args[1], "repos/")
+			return `{"full_name":"` + repo + `","id":101,"owner_id":202,"default_branch":"main"}` + "\n", nil
+		case strings.HasPrefix(call, "gh secret delete"):
+			gh.deleted = append(gh.deleted, args[2])
+			return "", nil
 		case strings.HasPrefix(call, "gh secret list"):
 			var list []map[string]string
 			for _, s := range gh.secrets {
@@ -612,15 +657,15 @@ func (f *mcpConnectFixture) withGH(t *testing.T, gh *ghFake) {
 	}
 }
 
-// mcp connect --ci (ADR-20261109121411 §8): the key goes to gh on stdin and
-// nowhere else; the workflow is written once.
-func TestMCPConnectCI(t *testing.T) {
+// mcp connect --ci --key (ADR-20261109121411 §8): the key goes to gh on
+// stdin and nowhere else; the workflow is written once.
+func TestMCPConnectCIKey(t *testing.T) {
 	f := newMCPConnectFixture(t)
 	gh := &ghFake{}
 	f.withGH(t, gh)
 	dir := t.TempDir()
 	t.Chdir(dir)
-	code, out, errOut := f.run(t, "--ci")
+	code, out, errOut := f.run(t, "--ci", "--key")
 	if code != 0 {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 	}
@@ -660,20 +705,23 @@ func TestMCPConnectCI(t *testing.T) {
 			t.Fatalf("workflow lacks %q:\n%s", want, workflow)
 		}
 	}
-	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") {
+	if !strings.Contains(out, "gh workflow run gregale-agent.yml --repo acme/api") || !strings.Contains(out, "rerun with --ci --repo acme/api --key --force --toolsets core,sandbox") {
 		t.Fatalf("output:\n%s", out)
+	}
+	if len(f.trusts) != 0 {
+		t.Fatalf("--key set a keyless trust: %v", f.trusts)
 	}
 
 	// A second run refuses to replace the secret; --force mints a new key,
 	// stores it and rewrites the workflow.
 	gh.secrets = []string{"GREGALE_AGENT_KEY"}
-	if code, _, errOut := f.run(t, "--ci"); code == 0 || !strings.Contains(errOut, "--force") {
+	if code, _, errOut := f.run(t, "--ci", "--key"); code == 0 || !strings.Contains(errOut, "--force") {
 		t.Fatalf("existing secret: exit %d %s", code, errOut)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".github", "workflows", "gregale-agent.yml"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, errOut := f.run(t, "--ci", "--repo", "acme/web", "--approvals", "none", "--force"); code != 0 {
+	if code, out, errOut := f.run(t, "--ci", "--key", "--repo", "acme/web", "--approvals", "none", "--force"); code != 0 {
 		t.Fatalf("--force exit %d\n%s\n%s", code, out, errOut)
 	}
 	if f.keyCreates != 2 || f.keyRequest.ApprovalCategories == nil || len(*f.keyRequest.ApprovalCategories) != 0 || f.keyRequest.Label != "ci-acme-web" {
@@ -681,6 +729,106 @@ func TestMCPConnectCI(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, ".github", "workflows", "gregale-agent.yml")); string(data) == "mine\n" {
 		t.Fatal("--force kept the old workflow")
+	}
+}
+
+// mcp connect --ci is keyless by default (ADR-20261211105719): it stores no
+// secret, trusts the agent workflow on the default branch to the minted
+// connection, and writes a workflow that exchanges GitHub's OIDC token.
+func TestMCPConnectCIKeyless(t *testing.T) {
+	f := newMCPConnectFixture(t)
+	gh := &ghFake{}
+	f.withGH(t, gh)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	code, out, errOut := f.run(t, "--ci")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	for _, c := range gh.calls {
+		if strings.HasPrefix(c, "gh secret set") || strings.Contains(c, "fp_live_agentsecret") {
+			t.Fatalf("keyless connect stored or passed the key: %s", c)
+		}
+	}
+	if strings.Contains(out+errOut, "fp_live_agentsecret") {
+		t.Fatalf("the key was printed:\n%s%s", out, errOut)
+	}
+	want := api.AgentGitHubActionsTrustRequest{Repository: "acme/api", RepositoryID: 101, RepositoryOwnerID: 202,
+		WorkflowPath: ".github/workflows/gregale-agent.yml", Branch: "main"}
+	if got := f.trusts["key-1"]; got != want || f.keyRequest.Label != "ci-acme-api" || strings.Join(f.keyRequest.Scopes, ",") != "agent,deploy:write" {
+		t.Fatalf("trust %+v, key %+v", f.trusts, f.keyRequest)
+	}
+	workflow, err := os.ReadFile(filepath.Join(dir, ".github", "workflows", "gregale-agent.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Permissions map[string]string `yaml:"permissions"`
+		Jobs        map[string]struct {
+			Env   map[string]string `yaml:"env"`
+			Steps []map[string]any  `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
+		t.Fatalf("the workflow is not valid YAML: %v\n%s", err, workflow)
+	}
+	job := parsed.Jobs["agent"]
+	if parsed.Permissions["id-token"] != "write" || job.Env["GREGALE_CONNECTION"] != "key-1" || job.Env["GREGALE_API"] != f.api.URL || len(job.Steps) != 4 ||
+		!hasEmptyEnv(job.Env, "GREGALE_RUN_SCOPES") {
+		t.Fatalf("workflow = %+v\n%s", parsed, workflow)
+	}
+	for _, want := range []string{`capability: "agent"`, `--arg scopes "$GREGALE_RUN_SCOPES"`, "$GREGALE_API/v1/auth/oidc/exchange", "audience=gregale", "::add-mask::", f.api.URL + "/mcp"} {
+		if !strings.Contains(string(workflow), want) {
+			t.Fatalf("workflow lacks %q:\n%s", want, workflow)
+		}
+	}
+	if strings.Contains(string(workflow), "secrets.GREGALE_AGENT_KEY") {
+		t.Fatalf("keyless workflow reads the stored-key secret:\n%s", workflow)
+	}
+	if !strings.Contains(out, "no key is stored") || !strings.Contains(out, "--ref main") || !strings.Contains(out, "rerun with --ci --repo acme/api --force --toolsets core,sandbox") {
+		t.Fatalf("output:\n%s", out)
+	}
+
+	// The workflow names the connection, so a rerun replaces it only with
+	// --force; nothing is minted first.
+	if code, _, errOut := f.run(t, "--ci"); code == 0 || !strings.Contains(errOut, "--force") || f.keyCreates != 1 {
+		t.Fatalf("existing workflow: exit %d (%d keys) %s", code, f.keyCreates, errOut)
+	}
+
+	// A stored-key setup switches to keyless only with --force: the secret
+	// is deleted and the repository's other CI keys revoked.
+	gh.secrets = []string{"GREGALE_AGENT_KEY"}
+	if code, _, errOut := f.run(t, "--ci"); code == 0 || !strings.Contains(errOut, "--force") || !strings.Contains(errOut, "--key") {
+		t.Fatalf("existing secret: exit %d %s", code, errOut)
+	}
+	f.keys = []api.APIKeyResponse{
+		{ID: "old-1", Label: "ci-acme-api", Scopes: []string{"agent", "deploy:write"}, Status: "active"},
+		{ID: "key-1", Label: "ci-acme-api", Scopes: []string{"agent", "deploy:write"}, Status: "active"},
+		{ID: "gone", Label: "ci-acme-api", Scopes: []string{"agent"}, Status: "revoked"},
+		{ID: "web-1", Label: "ci-acme-web", Scopes: []string{"agent"}, Status: "active"},
+	}
+	code, out, errOut = f.run(t, "--ci", "--branch", "release/1", "--force")
+	if code != 0 {
+		t.Fatalf("--force exit %d\n%s\n%s", code, out, errOut)
+	}
+	if f.trusts["key-1"].Branch != "release/1" || strings.Join(gh.deleted, ",") != "GREGALE_AGENT_KEY" || strings.Join(f.deletedKeys, ",") != "old-1" {
+		t.Fatalf("trust %+v, deleted secrets %v, revoked keys %v", f.trusts["key-1"], gh.deleted, f.deletedKeys)
+	}
+	if !strings.Contains(out, "Deleted the GREGALE_AGENT_KEY secret") || !strings.Contains(out, "old-1") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
+// An API from before keyless CI refuses the trust: connect revokes the key
+// it minted and points at --key.
+func TestMCPConnectCIKeylessOlderAPI(t *testing.T) {
+	f := newMCPConnectFixture(t)
+	f.withGH(t, &ghFake{})
+	t.Chdir(t.TempDir())
+	f.trustStatus = http.StatusNotFound
+	code, _, errOut := f.run(t, "--ci")
+	if code == 0 || !strings.Contains(errOut, "--key") || strings.Join(f.deletedKeys, ",") != "key-1" || fileExistsT(".github/workflows/gregale-agent.yml") {
+		t.Fatalf("exit %d, revoked %v\n%s", code, f.deletedKeys, errOut)
 	}
 }
 
@@ -700,8 +848,17 @@ func TestMCPConnectCIRefusals(t *testing.T) {
 		t.Fatalf("bad repo: exit %d %s", code, errOut)
 	}
 	code, out, _ := f.run(t, "--ci", "--dry-run")
-	if code != 0 || !strings.Contains(out, "Dry run") || f.keyCreates != 0 || len(gh.stored) != 0 || fileExistsT(".github/workflows/gregale-agent.yml") {
+	if code != 0 || !strings.Contains(out, "Dry run") || !strings.Contains(out, "id-token: write") || f.keyCreates != 0 || len(gh.stored) != 0 || len(f.trusts) != 0 || fileExistsT(".github/workflows/gregale-agent.yml") {
 		t.Fatalf("dry run: exit %d, %d keys, stored %v\n%s", code, f.keyCreates, gh.stored, out)
+	}
+	if code, _, errOut := f.run(t, "--ci", "--branch", "bad..name"); code == 0 || !strings.Contains(errOut, "branch") || f.keyCreates != 0 {
+		t.Fatalf("bad branch: exit %d %s", code, errOut)
+	}
+	if code, _, errOut := f.run(t, "--ci", "--key", "--branch", "main"); code == 0 || !strings.Contains(errOut, "--branch") {
+		t.Fatalf("--key --branch: exit %d %s", code, errOut)
+	}
+	if code, _, errOut := f.run(t, "--key"); code == 0 || !strings.Contains(errOut, "--ci") {
+		t.Fatalf("--key without --ci: exit %d %s", code, errOut)
 	}
 }
 
@@ -733,4 +890,60 @@ func TestMCPConnectCursorHeadlessKeyRef(t *testing.T) {
 	if got := config.MCPServers["gregale"].Headers["Authorization"]; got != "Bearer ${GREGALE_AGENT_KEY}" {
 		t.Fatalf("Cursor Authorization header = %q, want Bearer ${GREGALE_AGENT_KEY}", got)
 	}
+}
+
+// ADR-20261208082038 §5: an agent that lists only the sandbox toolset gets a
+// key with sandboxes:write and no deploy access, headless and in CI; any
+// other toolset keeps deploy:write, and --scopes still overrides in CI.
+func TestMCPConnectSandboxToolsetNarrowsTheKey(t *testing.T) {
+	f := newMCPConnectFixture(t, "cursor")
+	if code, out, errOut := f.run(t, "--client", "cursor", "--headless", "--toolsets", "sandbox"); code != 0 {
+		t.Fatalf("headless exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,sandboxes:write" {
+		t.Fatalf("headless sandbox key scopes = %s", got)
+	}
+	if code, out, errOut := f.run(t, "--client", "cursor", "--headless", "--toolsets", "sandbox,core", "--force"); code != 0 {
+		t.Fatalf("headless mixed exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,deploy:write" {
+		t.Fatalf("headless mixed key scopes = %s", got)
+	}
+
+	gh := &ghFake{}
+	f.withGH(t, gh)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if code, out, errOut := f.run(t, "--ci", "--toolsets", "sandbox"); code != 0 {
+		t.Fatalf("ci exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,sandboxes:write" {
+		t.Fatalf("ci sandbox key scopes = %s", got)
+	}
+	workflow, err := os.ReadFile(filepath.Join(dir, ".github", "workflows", "gregale-agent.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(workflow), `"Gregale-MCP-Toolsets": "sandbox"`) {
+		t.Fatalf("workflow does not send the toolsets:\n%s", workflow)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(workflow, &parsed); err != nil {
+		t.Fatalf("the workflow is not valid YAML: %v", err)
+	}
+	if code, out, errOut := f.run(t, "--ci", "--toolsets", "sandbox", "--scopes", "agent,deploy:write", "--force"); code != 0 {
+		t.Fatalf("ci override exit %d\n%s\n%s", code, out, errOut)
+	}
+	if got := strings.Join(f.keyRequest.Scopes, ","); got != "agent,deploy:write" {
+		t.Fatalf("--scopes did not override: %s", got)
+	}
+	if code, _, errOut := f.run(t, "--ci", "--toolsets", "bogus", "--force"); code == 0 || !strings.Contains(errOut, "unknown toolset") {
+		t.Fatalf("bogus toolsets: exit %d %s", code, errOut)
+	}
+}
+
+// hasEmptyEnv reports whether env sets name, to nothing.
+func hasEmptyEnv(env map[string]string, name string) bool {
+	v, ok := env[name]
+	return ok && v == ""
 }
