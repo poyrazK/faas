@@ -4966,7 +4966,7 @@
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/ops/product-control",
-      "operator_flag": "FAAS_PRODUCT_CONTROL_ENABLED",
+      "operator_flag": "product_control",
       "acceptance_test": "pkg/apid/apidserver/product_control_test.go::TestProductControlInternalBoundary",
       "routes": [
         "/dashboard/apps/{}/product",

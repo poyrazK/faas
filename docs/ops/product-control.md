@@ -1,13 +1,21 @@
 # Gregale Product Control
 
-**Status: internal.** All Product Control endpoints, owner console and portal assets return 404
-unless the operator enables `FAAS_PRODUCT_CONTROL_ENABLED=1` (or
-`product_control_enabled = true` in apid.toml). The environment variable wins;
-any nonempty override other than `1` disables it. The CLI is under advanced help.
-This implementation does not change Operations' separate preview qualification.
-Restart apid after changing this startup flag.
+**Status: internal.** The `product_control` platform flag releases Product
+Control to accounts (ADR-20261215133653): `gregalectl flags` can turn it on for
+chosen accounts, a rollout or self-serve, with no deploy or restart. It is decided by the
+account that owns the app; plan and org rules are refused. While the flag reaches
+no account, every Product Control endpoint, owner console page and portal asset
+returns 404 before authentication. For an account outside it, its owner routes,
+its customers' portal and sign-in, its product starts and its emails answer 404
+or pause, and its billing-run items are held; its data stays. The CLI is under
+advanced help. This does not change Operations' separate preview qualification.
 
-With the flag off, the dashboard omits Product Control navigation, and every
+The retired startup switch `FAAS_PRODUCT_CONTROL_ENABLED=1` (or
+`product_control_enabled = true` in apid.toml; the variable wins) only seeds the
+flag at boot: on for every account, or off. The first operator write to the flag
+decides from then on.
+
+With the flag off for an account, the dashboard omits Product Control navigation, and every
 Product Control API, portal page, script and stylesheet returns 404 with
 `Cache-Control: no-store`, including unsupported methods and unknown paths
 within its namespaces. The Product Control email worker does not start.
@@ -1041,7 +1049,7 @@ returns 409. No recipient address or actor/tenant selector is accepted. History
 is personal, permission-filtered, bounded to 25 records and retained for 30 days.
 
 Email delivery defaults off separately from the Product Control feature. For a
-local fixture, use `FAAS_PRODUCT_CONTROL_ENABLED=1`,
+local fixture, use `FAAS_PRODUCT_CONTROL_ENABLED=1` (or release the flag),
 `FAAS_PRODUCT_CONTROL_EMAIL_MODE=local` and an absolute
 `FAAS_PRODUCT_CONTROL_EMAIL_SINK_DIR` pointing to a private 0700 directory.
 The existing host age identity seals recipient capabilities; tests generate
