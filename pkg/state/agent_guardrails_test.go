@@ -133,3 +133,70 @@ func TestPgStoreAgentGuardrails(t *testing.T) {
 	}
 	exerciseAgentGuardrails(t, state.NewPgStore(pool))
 }
+
+// TestPgStoreAgentPauseWebhookDelivery: an account receiver may name
+// agent.connection.paused (the receiver CHECK allows it), and a pause that
+// notifies queues one delivery for it.
+func TestPgStoreAgentPauseWebhookDelivery(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatalf("db.MigrateUp: %v", err)
+	}
+	store := state.NewPgStore(pool)
+	exercisePauseWebhookReceiver(t, store)
+	acct, key := pauseWebhookAccount(t, store)
+	limits, _ := api.LimitsFor(api.PlanPro)
+	hook, err := store.CreateAccountReleaseWebhookIfUnderQuota(ctx, state.AppWebhook{AccountID: acct, TargetURL: "https://example.com/paused",
+		SecretSealed: []byte("sealed"), Enabled: true, EventFilter: []string{api.AgentConnectionPausedWebhookEvent}}, limits)
+	if err != nil {
+		t.Fatalf("subscribe to %s: %v", api.AgentConnectionPausedWebhookEvent, err)
+	}
+	pause := state.AgentConnectionPause{KeyID: key, AccountID: acct, PausedUntil: time.Now().Add(10 * time.Minute),
+		Failures: 25, LastMethod: "POST", LastPath: "/v1/apps", LastStatus: 400}
+	notice := state.AgentPauseNotice{AgentName: "paused-agent", NotifyCooldown: time.Hour, EventID: uuid.NewString(),
+		WebhookPayload: []byte(`{"key_id":"` + key + `"}`)}
+	if notified, err := store.PauseAgentConnection(ctx, pause, notice); err != nil || !notified {
+		t.Fatalf("pause notified = %v, %v; want true", notified, err)
+	}
+	var n int
+	var event string
+	if err := pool.QueryRow(ctx, `SELECT count(*), max(event) FROM app_webhook_deliveries WHERE webhook_id = $1`, hook.ID).Scan(&n, &event); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || event != api.AgentConnectionPausedWebhookEvent {
+		t.Fatalf("deliveries = %d (%q); want one %s", n, event, api.AgentConnectionPausedWebhookEvent)
+	}
+}
+
+func TestMemStoreAgentPauseWebhookReceiver(t *testing.T) {
+	exercisePauseWebhookReceiver(t, state.NewMemStore())
+}
+
+// exercisePauseWebhookReceiver: both stores accept an account receiver
+// that names agent.connection.paused.
+func exercisePauseWebhookReceiver(t *testing.T, store contractTestStore) {
+	t.Helper()
+	acct, _ := pauseWebhookAccount(t, store)
+	limits, _ := api.LimitsFor(api.PlanPro)
+	if _, err := store.CreateAccountReleaseWebhookIfUnderQuota(context.Background(), state.AppWebhook{AccountID: acct,
+		TargetURL: "https://example.com/paused", SecretSealed: []byte("sealed"), Enabled: true,
+		EventFilter: []string{api.AgentApprovalDeniedWebhookEvent, api.AgentConnectionPausedWebhookEvent}}, limits); err != nil {
+		t.Fatalf("subscribe to %s: %v", api.AgentConnectionPausedWebhookEvent, err)
+	}
+}
+
+func pauseWebhookAccount(t *testing.T, store contractTestStore) (accountID, keyID string) {
+	t.Helper()
+	ctx := context.Background()
+	acct, err := store.CreateAccount(ctx, "paused-"+uuid.NewString()+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	_, keyHash, _ := api.GenerateAPIKey()
+	key, err := store.CreateAPIKey(ctx, acct.ID, keyHash, "paused-agent", []string{api.ScopeAgent})
+	if err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	return acct.ID, key.ID
+}

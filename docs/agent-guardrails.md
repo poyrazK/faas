@@ -23,8 +23,9 @@ They apply from the first request; you can change them per agent.
 
 ## The failure breaker
 
-When 25 writes in a row fail (any `4xx` or `5xx` but `429`), Gregale pauses the
-agent's writes for 10 minutes. A write that succeeds resets the count, and so
+When 25 writes in a row fail (any `4xx` but `429`, or a `500`), Gregale pauses
+the agent's writes for 10 minutes. A `502`, `503` or `504` means Gregale itself
+is unavailable and never counts. A write that succeeds resets the count, and so
 do 5 minutes without a failure.
 
 While paused, the agent's writes answer `429 agent_paused` with `Retry-After`.

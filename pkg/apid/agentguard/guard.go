@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -203,10 +204,18 @@ func (g *Guard) AdmitWrite(ctx context.Context, acct state.Account, key state.AP
 	return nil
 }
 
-// Failed reports whether a write's status counts toward the breaker:
-// 400–599 except 429, which the guardrails and other limits answer.
+// Failed reports whether a write's status counts toward the breaker: a
+// 4xx the agent caused, or a 500. 429 is a limit, not a failure. 502, 503
+// and 504 are Gregale unavailable or out of capacity: a platform outage must
+// not pause every busy agent and email its owner.
 func Failed(status int) bool {
-	return status >= 400 && status <= 599 && status != 429
+	switch {
+	case status == http.StatusTooManyRequests:
+		return false
+	case status >= 400 && status <= 499, status == http.StatusInternalServerError:
+		return true
+	}
+	return false
 }
 
 // WriteOutcome is how one agent write ended.

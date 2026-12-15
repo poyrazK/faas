@@ -65,8 +65,10 @@ a shared bucket waits for a second one.
 
 ### 4. Failure breaker
 
-`AgentFailureBreakerThreshold` writes in a row that fail (status 400–599,
-except 429) trip the connection's breaker. A write that succeeds resets the
+`AgentFailureBreakerThreshold` writes in a row that fail (a 4xx other than
+429, or a 500) trip the connection's breaker. 429 is a limit, not a failure;
+502, 503 and 504 mean Gregale is unavailable or out of capacity, and a
+platform outage must not pause every busy agent and email its owner. A write that succeeds resets the
 count, and so does `AgentFailureBreakerWindow` without a failure. A tripped
 connection's writes answer **429** `agent_paused` with `Retry-After` for
 `AgentFailureBreakerCooldown`; its reads still work, so the agent can look at

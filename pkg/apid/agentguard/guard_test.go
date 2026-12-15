@@ -207,3 +207,18 @@ func TestSandboxCaps(t *testing.T) {
 		t.Fatalf("run caps = %+v, %v", caps, err)
 	}
 }
+
+// TestFailed: the agent's own 4xx and a 500 count; a limit (429) and
+// Gregale unavailable or out of capacity (502, 503, 504) never do.
+func TestFailed(t *testing.T) {
+	for status, want := range map[int]bool{
+		200: false, 204: false, 304: false,
+		400: true, 403: true, 404: true, 409: true, 422: true, 428: true,
+		429: false,
+		500: true, 502: false, 503: false, 504: false,
+	} {
+		if got := agentguard.Failed(status); got != want {
+			t.Errorf("Failed(%d) = %v, want %v", status, got, want)
+		}
+	}
+}
