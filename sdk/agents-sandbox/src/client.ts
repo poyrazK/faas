@@ -19,6 +19,19 @@ import {
 import { GregaleApiError, SandboxApi, type ApiOptions, type SandboxView } from './api.js';
 import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording } from './recording.js';
 import {
+  checkpoint,
+  volume,
+  volumesWire,
+  volumeVersion,
+  type CheckpointView,
+  type GregaleCheckpoint,
+  type GregaleVolume,
+  type GregaleVolumeAttach,
+  type GregaleVolumeVersion,
+  type VolumeVersionView,
+  type VolumeView,
+} from './storage.js';
+import {
   GregaleSandboxSession,
   requestRulesWire,
   validateManifest,
@@ -49,6 +62,24 @@ export interface GregaleSandboxClientOptions extends SandboxClientOptions {
   tenant?: string;
   /** Start from a workspace persisted with persistSnapshot(). */
   snapshotId?: string;
+  /**
+   * Start from a ready checkpoint, by name or ID (ADR-20261209094558 §1):
+   * its memory, root filesystem and /workspace are restored, and it fixes
+   * the session's shape, so preset, image, size and network are not given.
+   */
+  checkpoint?: string;
+  /**
+   * Named volumes to attach (ADR-20261209094558 §2): one read-write (the
+   * session takes the writer lease), or a stored version read-only.
+   */
+  volumes?: GregaleVolumeAttach[];
+  /**
+   * On resume: accept that a paused session whose named volume's newer copy
+   * was lost with its node boots from the newest stored version, without
+   * its memory, losing what it wrote since (ADR-20261209094558 amendment 1).
+   * Without it such a resume throws sandbox_volume_version_behind.
+   */
+  acceptOlderVolumeVersions?: boolean;
   /**
    * Boot with the sandbox browser running: the session is ready once
    * Chromium answers, and startBrowser() returns at once. Needs ramMb of at
@@ -315,9 +346,10 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
       { ...state, backendId: 'gregale', environment: await state.manifest.resolveEnvironment() },
       { ...this.#defaults, ...options?.clientOptions },
     );
+    const acceptOlder = (options?.clientOptions ?? this.#defaults).acceptOlderVolumeVersions === true;
     try {
       // A paused persistent session is resumed, then waited for.
-      await session.resumeIfPaused();
+      await session.resumeIfPaused({ acceptOlderVolumeVersions: acceptOlder });
       await session.waitReady();
     } catch (err) {
       if (err instanceof GregaleApiError && err.status === 404) {
@@ -326,6 +358,120 @@ export class GregaleSandboxClient implements SandboxClient<GregaleSandboxClientO
       throw err;
     }
     return session;
+  }
+
+  /** The account's checkpoints. */
+  async listCheckpoints(): Promise<GregaleCheckpoint[]> {
+    const list = await this.#api.control<{ items: CheckpointView[] }>('GET', '/v1/sandbox-checkpoints');
+    return list.items.map(checkpoint);
+  }
+
+  /** A checkpoint by name or ID. */
+  async getCheckpoint(nameOrId: string): Promise<GregaleCheckpoint> {
+    return checkpoint(await this.#api.control<CheckpointView>('GET', `/v1/sandbox-checkpoints/${encodeURIComponent(nameOrId)}`));
+  }
+
+  /** Deletes a checkpoint; sessions started from it keep running. */
+  async deleteCheckpoint(nameOrId: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/sandbox-checkpoints/${encodeURIComponent(nameOrId)}`);
+  }
+
+  /**
+   * Gregale only: starts `count` sessions (1 by default, at most the plan's
+   * SandboxForkMax) from a ready checkpoint, each with its memory and disk,
+   * and resolves once they all run. If one fails to start, all of them are
+   * deleted and the error is thrown.
+   */
+  async startCheckpoint(
+    nameOrId: string,
+    options: { count?: number; kind?: 'ephemeral' | 'persistent'; labels?: Record<string, string> } = {},
+  ): Promise<GregaleSandboxSession[]> {
+    const count = options.count ?? 1;
+    if (!Number.isInteger(count) || count < 1) throw new SandboxConfigurationError('count must be a whole number of at least 1', { count });
+    const page = await this.#api.control<{ sessions: SandboxView[] }>('POST', `/v1/sandbox-checkpoints/${encodeURIComponent(nameOrId)}/start`, {
+      json: { count, kind: options.kind, labels: options.labels },
+    });
+    const sessions = page.sessions.map((view) =>
+      this.#session(
+        { backendId: 'gregale', sandboxId: view.id, apiBase: this.#api.apiBase, manifest: new Manifest(), workspaceReady: true },
+        this.#defaults,
+      ),
+    );
+    const started = await Promise.allSettled(sessions.map((s) => s.waitReady()));
+    const failed = started.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) {
+      await Promise.all(sessions.map((s) => s.delete().catch(() => undefined)));
+      throw failed.reason;
+    }
+    return sessions;
+  }
+
+  /**
+   * Creates a named volume: empty, of sizeGb, or from a stored version of
+   * another of the account's volumes (it shares that version's chunks, and
+   * attaches once the copy is stored).
+   */
+  async createVolume(
+    name: string,
+    options: { sizeGb?: number; fromVersion?: string; labels?: Record<string, string> } = {},
+  ): Promise<GregaleVolume> {
+    if (!options.sizeGb && !options.fromVersion) throw new SandboxConfigurationError('createVolume needs sizeGb or fromVersion', { name });
+    return volume(
+      await this.#api.control<VolumeView>('POST', '/v1/sandbox-volumes', {
+        json: { name, size_gb: options.sizeGb, from_version: options.fromVersion, labels: options.labels },
+      }),
+    );
+  }
+
+  /** The account's named volumes. */
+  async listVolumes(): Promise<GregaleVolume[]> {
+    const list = await this.#api.control<{ items: VolumeView[] }>('GET', '/v1/sandbox-volumes');
+    return list.items.map(volume);
+  }
+
+  /** A named volume by name or ID. */
+  async getVolume(nameOrId: string): Promise<GregaleVolume> {
+    return volume(await this.#api.control<VolumeView>('GET', `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`));
+  }
+
+  /** A named volume's stored versions, newest first. */
+  async listVolumeVersions(nameOrId: string): Promise<GregaleVolumeVersion[]> {
+    const list = await this.#api.control<{ items: VolumeVersionView[] }>('GET', `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}/versions`);
+    return list.items.map(volumeVersion);
+  }
+
+  /**
+   * Asks the session writing a named volume to store a version now, so
+   * sessions that attach it read-only afterwards see its writes, and
+   * resolves with the volume once that version is its latestVersion. A
+   * volume no session writes resolves at once: its newest version already
+   * is its state. With wait false it resolves at once, versionRequestedAt
+   * set while the version is pending.
+   */
+  async publishVolumeVersion(nameOrId: string, options: { wait?: boolean; timeoutMs?: number } = {}): Promise<GregaleVolume> {
+    const path = `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`;
+    let v = volume(await this.#api.control<VolumeView>('POST', `${path}/versions`));
+    if (options.wait === false) return v;
+    const timeout = options.timeoutMs ?? 120_000;
+    const deadline = Date.now() + timeout;
+    for (let delay = 250; v.versionRequestedAt; delay = Math.min(delay * 2, 2_000)) {
+      if (Date.now() >= deadline) {
+        throw new SandboxLifecycleError(`volume ${nameOrId} stored no version within ${timeout} ms`, { volume: nameOrId });
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      v = volume(await this.#api.control<VolumeView>('GET', path));
+    }
+    return v;
+  }
+
+  /** Grows a named volume while no session writes it; it never shrinks. */
+  async resizeVolume(nameOrId: string, sizeGb: number): Promise<GregaleVolume> {
+    return volume(await this.#api.control<VolumeView>('PATCH', `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`, { json: { size_gb: sizeGb } }));
+  }
+
+  /** Deletes a named volume and its versions; refused while a live session attaches it. */
+  async deleteVolume(nameOrId: string): Promise<void> {
+    await this.#api.control('DELETE', `/v1/sandbox-volumes/${encodeURIComponent(nameOrId)}`);
   }
 
   /** The account's saved browser profiles, by name. */
@@ -442,8 +588,10 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     if (network === 'none') throw new TypeError("credentials need network 'web' or 'registries'");
     network ??= 'web';
   }
+  if (options.checkpoint) return checkpointCreateBody(options);
   return {
     preset: options.preset ?? 'codex',
+    volumes: volumesWire(options.volumes),
     ram_mb: options.ramMb,
     network: network ? { mode: network, egress_proxy: options.egressProxy || undefined } : undefined,
     idle_timeout_s: options.idleTimeoutS,
@@ -471,6 +619,30 @@ function createBody(options: GregaleSandboxClientOptions): Record<string, unknow
     request_rules: requestRulesWire(options.requestRules),
     block_resource_types: options.blockResourceTypes?.length ? options.blockResourceTypes : undefined,
     credentials: options.credentials?.length ? options.credentials : undefined,
+  };
+}
+
+/** Options a session started from a checkpoint may still take; the rest is the checkpoint's. */
+const CHECKPOINT_OPTIONS = new Set(['checkpoint', 'kind', 'labels', 'idleTimeoutS', 'lifetimeS', 'portVisibility', 'readyTimeoutMs', 'acceptOlderVolumeVersions']);
+
+/**
+ * The create request of a session from a checkpoint: it takes the
+ * checkpoint's shape, so apid refuses any other field (ADR-20261209094558
+ * §1.1); refuse it before the request.
+ */
+function checkpointCreateBody(options: GregaleSandboxClientOptions): Record<string, unknown> {
+  const extra = Object.entries(options)
+    .filter(([k, v]) => v !== undefined && !CHECKPOINT_OPTIONS.has(k))
+    .map(([k]) => k);
+  if (extra.length) {
+    throw new TypeError(`a session from a checkpoint takes the checkpoint's shape; drop ${extra.sort().join(', ')}`);
+  }
+  return {
+    checkpoint: options.checkpoint,
+    kind: options.kind,
+    labels: options.labels,
+    idle_timeout_s: options.idleTimeoutS,
+    lifetime_s: options.lifetimeS,
   };
 }
 

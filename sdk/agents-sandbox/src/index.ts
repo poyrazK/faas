@@ -1,4 +1,5 @@
 export { GregaleSandboxClient, type GregaleBrowserProfile, type GregaleSandboxClientOptions, type GregaleSandboxCredential } from './client.js';
+export { VOLUME_VERSION_BEHIND, type GregaleCheckpoint, type GregaleVolume, type GregaleVolumeAttach, type GregaleVolumeVersion } from './storage.js';
 export { type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 export {
   BROWSER_CDP_PORT,

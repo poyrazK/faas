@@ -39,6 +39,11 @@ const result = await run(agent, 'Triage owner/name#42.', { sandbox: { client, ma
 | `running`, `stop`, `shutdown`, `close`, `delete` | `GET` / `DELETE /v1/sandboxes/{id}`; `stop` pauses a persistent session instead |
 | `options.kind: 'persistent'` (with `volumeGb`, `vcpu`) | a session whose memory and `/workspace` survive pauses (ADR-20261122132055) |
 | `session.pause()` (Gregale only), `client.resume(state)` | `…/pause`; `resume` calls `…/resume` for a paused session, then waits for it |
+| `session.checkpoint(name)` (Gregale only) | `POST …/checkpoints`, waited until the checkpoint is `ready`: the running session's memory, root filesystem and `/workspace`, saved for reuse (ADR-20261209094558) |
+| `options.checkpoint`, `client.startCheckpoint(name, { count })` (Gregale only) | `POST /v1/sandboxes` with `checkpoint`, or `POST /v1/sandbox-checkpoints/{name}/start`: sessions that start with the checkpoint's memory and disk. `listCheckpoints`, `getCheckpoint` and `deleteCheckpoint` manage them |
+| `options.volumes` (Gregale only) | attaches named volumes: `{ volume, mountPath, mode: 'rw' }` for the one writer, `mode: 'ro'` (with an optional `version`) for readers |
+| `client.createVolume`, `listVolumes`, `getVolume`, `listVolumeVersions`, `publishVolumeVersion`, `resizeVolume`, `deleteVolume` (Gregale only) | `/v1/sandbox-volumes`: `publishVolumeVersion` asks the writer to store a version now and waits until it is the newest |
+| `client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } })` | a paused writer whose node was lost resumes from its volume's newest stored version, losing the writes since; without it the resume throws `sandbox_volume_version_behind` |
 | `session.usage()`, `session.stats()` (Gregale only) | `GET …/usage` (measured use and an unbilled estimate); `GET …/stats` on the data plane, `undefined` for a session that is not running, which it never resumes (ADR-20261214155209) |
 | `serializeSessionState` | `{ sandboxId, apiBase }` only. `resume` re-mints the session token with your API key, and refuses state for another API origin |
 
