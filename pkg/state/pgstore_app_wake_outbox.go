@@ -54,30 +54,61 @@ func (s *PgStore) BeginAppWakeTransition(ctx context.Context, appID string) (App
 	}
 
 	id := uuid.NewString()
-	// Keep the app lock and the original statement order. All three writes
-	// have their inputs now, so send them together and drain before commit.
-	var writes pgx.Batch
-	writes.Queue(`
-		update app_park_transitions
-		   set superseded_at = now()
-		 where id = (select park_transition_id from apps where id = $1::uuid)
-		   and completed_at is null and superseded_at is null
-	`, appID)
-	writes.Queue(`
-		insert into app_wake_transitions (id, app_id) values ($1::uuid, $2::uuid)
-	`, id, appID)
-	writes.Queue(`
-		update apps
-		   set status = $2, park_transition_id = null, wake_transition_id = $3::uuid
-		 where id = $1::uuid
-	`, appID, string(AppActive), id)
-	if err := tx.SendBatch(ctx, &writes).Close(); err != nil {
-		return AppWakeTransition{}, false, fmt.Errorf("state: apply app wake transition: %w", err)
+	if err := writeAppWakeTransition(ctx, tx, appID, id); err != nil {
+		return AppWakeTransition{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return AppWakeTransition{}, false, fmt.Errorf("state: commit app wake transition: %w", err)
 	}
 	return AppWakeTransition{ID: id, AppID: appID}, true, nil
+}
+
+// The caller holds the app lock. Send all three writes together and read
+// their results in order before allowing the transaction to commit.
+func writeAppWakeTransition(ctx context.Context, tx pgx.Tx, appID, id string) error {
+	var batch pgx.Batch
+	writes := [...]struct {
+		operation string
+		query     *pgx.QueuedQuery
+	}{
+		{"supersede app park transition for wake", batch.Queue(`
+			update app_park_transitions
+			   set superseded_at = now()
+			 where id = (select park_transition_id from apps where id = $1::uuid)
+			   and completed_at is null and superseded_at is null
+		`, appID)},
+		{"record app wake transition", batch.Queue(`
+			insert into app_wake_transitions (id, app_id) values ($1::uuid, $2::uuid)
+		`, id, appID)},
+		{"activate app for wake transition", batch.Queue(`
+			update apps
+			   set status = $2, park_transition_id = null, wake_transition_id = $3::uuid
+			 where id = $1::uuid
+		`, appID, string(AppActive), id)},
+	}
+
+	results := tx.SendBatch(ctx, &batch)
+	for _, write := range writes {
+		if _, err := results.Exec(); err != nil {
+			_ = results.Close()
+			// A prepare or encoding failure for any statement can surface
+			// on the first Exec. Match its SQL without logging it.
+			var prep pgx.ErrPreprocessingBatch
+			if errors.As(err, &prep) {
+				for _, candidate := range writes {
+					if candidate.query.SQL == prep.SQL() {
+						return fmt.Errorf("state: %s: %w", candidate.operation, err)
+					}
+				}
+				return fmt.Errorf("state: prepare app wake transition: %w", err)
+			}
+			return fmt.Errorf("state: %s: %w", write.operation, err)
+		}
+	}
+	if err := results.Close(); err != nil {
+		return fmt.Errorf("state: close app wake transition batch: %w", err)
+	}
+	return nil
 }
 
 // AbortAppWakeTransition rolls a failed initial wake back to evicted_cold only

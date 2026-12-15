@@ -5,11 +5,15 @@ package state_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -78,23 +82,76 @@ func TestPgAppWakeTransitionRecoveryAndDedupes(t *testing.T) {
 	}
 }
 
-// Fail the last write after the park was superseded and the wake inserted.
-// A retry must still be able to claim the original park exactly once.
+type wakeBatchTrace struct {
+	sizes []int
+}
+
+func (tr *wakeBatchTrace) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	tr.sizes = append(tr.sizes, data.Batch.Len())
+	return ctx
+}
+
+func (*wakeBatchTrace) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (*wakeBatchTrace) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
+func (*wakeBatchTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+func (*wakeBatchTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestPgAppWakeTransitionBatchesWrites(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	_, appID := seedConsumerKeyAccountApp(t, ctx, store)
+	if _, changed, err := store.BeginAppParkTransition(ctx, appID, state.AppActive); err != nil || !changed {
+		t.Fatalf("park: changed=%v err=%v", changed, err)
+	}
+
+	// Trace just the claim and its replay in the same isolated database.
+	// Use the unnamed statements configured for transaction pooling.
+	trace := &wakeBatchTrace{}
+	cfg := pool.Config()
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+	cfg.ConnConfig.Tracer = trace
+	traced, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer traced.Close()
+	claims := state.NewPgStore(traced)
+	wake, changed, err := claims.BeginAppWakeTransition(ctx, appID)
+	if err != nil || !changed || wake.ID == "" || !slices.Equal(trace.sizes, []int{3}) {
+		t.Fatalf("claim = %+v changed=%v err=%v batches=%v, want one three-statement batch", wake, changed, err, trace.sizes)
+	}
+	replay, changed, err := claims.BeginAppWakeTransition(ctx, appID)
+	if err != nil || changed || replay.ID != wake.ID || !slices.Equal(trace.sizes, []int{3}) {
+		t.Fatalf("replay = %+v changed=%v err=%v batches=%v, want the same wake and no new batch", replay, changed, err, trace.sizes)
+	}
+}
+
+// pgx can report failure to prepare the second statement on the first Exec.
+func TestPgAppWakeTransitionPrepareError(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	_, appID := seedConsumerKeyAccountApp(t, ctx, store)
+	if _, changed, err := store.BeginAppParkTransition(ctx, appID, state.AppActive); err != nil || !changed {
+		t.Fatalf("park: changed=%v err=%v", changed, err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE app_wake_transitions RENAME COLUMN app_id TO unavailable_app_id`); err != nil {
+		t.Fatal(err)
+	}
+	_, changed, err := store.BeginAppWakeTransition(ctx, appID)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "42703" || changed ||
+		!strings.HasPrefix(err.Error(), "state: record app wake transition:") {
+		t.Fatalf("expected missing column on wake insert, changed=%v err=%v", changed, err)
+	}
+}
+
+// A failure at any position must leave the original park available for retry.
 func TestPgAppWakeTransitionActivationRollsBack(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)
 	_, appID := seedConsumerKeyAccountApp(t, ctx, store)
 	park, changed, err := store.BeginAppParkTransition(ctx, appID, state.AppActive)
 	if err != nil || !changed {
 		t.Fatalf("park = %+v, changed=%v, err=%v", park, changed, err)
-	}
-	if _, err := pool.Exec(ctx, `ALTER TABLE apps ADD CONSTRAINT reject_wake_activation_test
-		CHECK (wake_transition_id IS NULL) NOT VALID`); err != nil {
-		t.Fatal(err)
-	}
-	wake, changed, err := store.BeginAppWakeTransition(ctx, appID)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_wake_activation_test" || changed || wake.ID != "" {
-		t.Fatalf("failed activation = %+v, changed=%v, err=%v", wake, changed, err)
 	}
 	check := func(status state.AppStatus, wakeID string, superseded bool, count int) {
 		t.Helper()
@@ -109,11 +166,38 @@ func TestPgAppWakeTransitionActivationRollsBack(t *testing.T) {
 			t.Fatalf("want status=%s wake=%q superseded=%v count=%d, ok=%v err=%v", status, wakeID, superseded, count, ok, err)
 		}
 	}
-	check(state.AppEvictedCold, "", false, 0)
-	if _, err := pool.Exec(ctx, `ALTER TABLE apps DROP CONSTRAINT reject_wake_activation_test`); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ operation, reject, restore string }{
+		{
+			"supersede app park transition for wake",
+			`ALTER TABLE app_park_transitions ADD CONSTRAINT reject_wake_test CHECK (superseded_at IS NULL) NOT VALID`,
+			`ALTER TABLE app_park_transitions DROP CONSTRAINT reject_wake_test`,
+		},
+		{
+			"record app wake transition",
+			`ALTER TABLE app_wake_transitions ADD CONSTRAINT reject_wake_test CHECK (false) NOT VALID`,
+			`ALTER TABLE app_wake_transitions DROP CONSTRAINT reject_wake_test`,
+		},
+		{
+			"activate app for wake transition",
+			`ALTER TABLE apps ADD CONSTRAINT reject_wake_test CHECK (wake_transition_id IS NULL) NOT VALID`,
+			`ALTER TABLE apps DROP CONSTRAINT reject_wake_test`,
+		},
+	} {
+		if _, err := pool.Exec(ctx, tc.reject); err != nil {
+			t.Fatal(err)
+		}
+		wake, changed, err := store.BeginAppWakeTransition(ctx, appID)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_wake_test" ||
+			!strings.HasPrefix(err.Error(), "state: "+tc.operation+":") || changed || wake.ID != "" {
+			t.Fatalf("%s: wake=%+v changed=%v err=%v", tc.operation, wake, changed, err)
+		}
+		check(state.AppEvictedCold, "", false, 0)
+		if _, err := pool.Exec(ctx, tc.restore); err != nil {
+			t.Fatal(err)
+		}
 	}
-	wake, changed, err = store.BeginAppWakeTransition(ctx, appID)
+	wake, changed, err := store.BeginAppWakeTransition(ctx, appID)
 	if err != nil || !changed || wake.ID == "" {
 		t.Fatalf("retry = %+v, changed=%v, err=%v", wake, changed, err)
 	}
