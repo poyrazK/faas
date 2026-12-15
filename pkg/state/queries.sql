@@ -2332,6 +2332,7 @@ from instances where id = $1;
 -- request that woke it (ADR-1151).
 UPDATE instances SET netns=sqlc.arg(netns)::text, host_ip=sqlc.arg(host_ip)::inet,
     guest_uid=sqlc.arg(guest_uid)::integer, started_at=clock_timestamp(), state=sqlc.arg(target_state)::text,
+    startup_cpu_boost_until=COALESCE(sqlc.narg(startup_cpu_boost_until)::timestamptz,startup_cpu_boost_until),
     last_request_at=CASE WHEN sqlc.arg(expected_state)::text IN ('warm','frozen') THEN clock_timestamp() ELSE last_request_at END
 WHERE id=sqlc.arg(instance_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
     AND deployment_id=sqlc.arg(deployment_id)::uuid AND node_id=sqlc.arg(node_id)::uuid
@@ -15375,6 +15376,7 @@ WHERE token=sqlc.arg(token)::uuid AND receipt IS NULL;
 
 -- name: PublishInstanceApplicationStandardRuntime :execrows
 UPDATE instances SET application_standard_boot_token=sqlc.arg(token)::uuid,netns=sqlc.arg(netns)::text,
+ startup_cpu_boost_until=COALESCE(sqlc.narg(startup_cpu_boost_until)::timestamptz,startup_cpu_boost_until),
  host_ip=sqlc.arg(host_ip)::inet,guest_uid=sqlc.arg(guest_uid)::integer,state=sqlc.arg(next_state)::text,started_at=clock_timestamp()
 WHERE id=sqlc.arg(instance_id)::uuid AND state=sqlc.arg(expected_state)::text;
 

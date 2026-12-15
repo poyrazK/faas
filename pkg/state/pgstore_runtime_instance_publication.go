@@ -19,9 +19,13 @@ func (s *PgStore) PublishOwnedInstanceRuntime(ctx context.Context, p RuntimeInst
 	if err := validateRuntimeInstancePublication(p); err != nil {
 		return Instance{}, err
 	}
-	return retryRuntimeAdmissionBusy(ctx, func() (Instance, error) {
+	instance, err := retryRuntimeAdmissionBusy(ctx, func() (Instance, error) {
 		return s.publishOwnedInstanceRuntimeOnce(ctx, p)
 	})
+	if err == nil {
+		instance.applyStartupCPUBoostUntil(p.StartupCPUBoostUntil)
+	}
+	return instance, err
 }
 
 // RuntimePublicationOutcomeUnknown reports whether a failed publication may
@@ -54,7 +58,7 @@ func (s *PgStore) publishOwnedInstanceRuntimeOnce(ctx context.Context, p Runtime
 	// database has the admission functions.
 	_, prime := ctx.Value(snapshotPrimeAttemptKey{}).(snapshotPrimeAttempt)
 	if guarded && !prime && p.RuntimeUpgradeColdBoot == nil && p.ExpectedState != string(StateWarm) &&
-		p.ExpectedState != string(StateFrozen) && s.admissionFunctionsUsable(ctx) {
+		p.ExpectedState != string(StateFrozen) && s.guardedPublicationUsable(ctx) {
 		instance, err := s.publishOnGenerationFunction(ctx, p, guard)
 		if err != nil {
 			return Instance{}, fmt.Errorf("runtime publication on generation: %w", err)

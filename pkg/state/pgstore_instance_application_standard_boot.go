@@ -156,7 +156,7 @@ func (s *PgStore) publishStandardRuntimeWithConfig(ctx context.Context, expected
 	if err := recordStandardBootReceipt(ctx, tx, boot, receipt); err != nil {
 		return Instance{}, err
 	}
-	ins, err := publishStandardBootRuntime(ctx, tx, expectedState, next, boot, receipt)
+	ins, err := publishStandardBootRuntime(ctx, tx, expectedState, next, boot, receipt, time.Time{})
 	if err != nil {
 		return Instance{}, err
 	}
@@ -225,10 +225,10 @@ func recordStandardBootReceipt(ctx context.Context, tx pgx.Tx, boot instanceStan
 	return nil
 }
 
-func publishStandardBootRuntime(ctx context.Context, tx pgx.Tx, expectedState string, next State, boot instanceStandardBoot, receipt runtimeadmission.Receipt) (Instance, error) {
+func publishStandardBootRuntime(ctx context.Context, tx pgx.Tx, expectedState string, next State, boot instanceStandardBoot, receipt runtimeadmission.Receipt, boostUntil time.Time) (Instance, error) {
 	q := sqlc.New()
 	ip, _ := netip.ParseAddr(receipt.HostIP) // Receipt.Check already validates it.
-	count, err := q.PublishInstanceApplicationStandardRuntime(ctx, tx, sqlc.PublishInstanceApplicationStandardRuntimeParams{Token: mustPgUUID(boot.Binding.Token), InstanceID: mustPgUUID(boot.Binding.InstanceID), ExpectedState: expectedState, NextState: string(next), Netns: receipt.Netns, HostIp: ip, GuestUid: receipt.LeaseUID})
+	count, err := q.PublishInstanceApplicationStandardRuntime(ctx, tx, sqlc.PublishInstanceApplicationStandardRuntimeParams{Token: mustPgUUID(boot.Binding.Token), InstanceID: mustPgUUID(boot.Binding.InstanceID), ExpectedState: expectedState, NextState: string(next), Netns: receipt.Netns, HostIp: ip, GuestUid: receipt.LeaseUID, StartupCpuBoostUntil: nullableTimestamptz(boostUntil)})
 	if err != nil {
 		return Instance{}, fmt.Errorf("publish native runtime: %w", mapErr(err))
 	}

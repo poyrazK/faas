@@ -35,6 +35,24 @@ func seedRuntimeInstancePublication(t *testing.T, store runtimeAppEnvTestStore, 
 		Fence: configFence.SecretFence, ConfigFence: configFence}
 }
 
+func seedPublicationBoost(t *testing.T, store state.Store, p *state.RuntimeInstancePublication) time.Time {
+	t.Helper()
+	p.StartupCPUBoostUntil = time.Now().UTC().Truncate(time.Microsecond).Add(time.Minute)
+	provisional := p.StartupCPUBoostUntil.Add(time.Minute)
+	if err := store.SetInstanceStartupCPUBoostUntil(t.Context(), p.InstanceID, &provisional); err != nil {
+		t.Fatal(err)
+	}
+	return provisional
+}
+
+func assertPublicationBoost(t *testing.T, store state.Store, id string, want time.Time) {
+	t.Helper()
+	active, err := store.ListActiveInstanceStartupCPUBoosts(t.Context(), time.Time{})
+	if err != nil || !active[id].Equal(want) {
+		t.Fatalf("startup CPU deadline for %s = %v, want %v, err=%v", id, active[id], want, err)
+	}
+}
+
 func assertRuntimePublicationUnchanged(ctx context.Context, t *testing.T, store state.Store, p state.RuntimeInstancePublication) {
 	t.Helper()
 	row, err := store.InstanceByID(ctx, p.InstanceID)
@@ -200,6 +218,11 @@ func testWarmInstancePublicationOwnership(t *testing.T, store runtimeAppEnvTestS
 		t.Fatal(err)
 	}
 	p.ExpectedState, p.TargetState = string(state.StateWaking), string(state.StateWarm)
+	provisional := seedPublicationBoost(t, store, &p)
+	if _, err := store.PublishOwnedInstanceRuntime(ctx, p); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("warm publication with a boost deadline: %v", err)
+	}
+	p.StartupCPUBoostUntil = time.Time{}
 	for _, change := range []struct {
 		name   string
 		mutate func(*state.RuntimeInstancePublication)
@@ -227,6 +250,7 @@ func testWarmInstancePublicationOwnership(t *testing.T, store runtimeAppEnvTestS
 		assertRuntimePublicationUnchanged(t.Context(), t, store, p)
 	}
 	warm, err := store.PublishOwnedInstanceRuntime(ctx, p)
+	assertPublicationBoost(t, store, p.InstanceID, provisional)
 	if err != nil || warm.State != string(state.StateWarm) || warm.Netns != p.Netns || warm.HostIP != p.HostIP || warm.GuestUID != p.GuestUID || warm.StartedAt.IsZero() {
 		t.Fatalf("owned paused publication: %+v %v", warm, err)
 	}
@@ -235,6 +259,7 @@ func testWarmInstancePublicationOwnership(t *testing.T, store runtimeAppEnvTestS
 	}
 	p.ExpectedState, p.TargetState = string(state.StateWarm), string(state.StateRunning)
 	running, err := store.PublishOwnedInstanceRuntime(ctx, p)
+	assertPublicationBoost(t, store, p.InstanceID, provisional)
 	if err != nil || running.State != string(state.StateRunning) || running.NodeID != warm.NodeID || running.WakeID != warm.WakeID || running.DeploymentID != warm.DeploymentID {
 		t.Fatalf("owned resume publication: %+v %v", running, err)
 	}

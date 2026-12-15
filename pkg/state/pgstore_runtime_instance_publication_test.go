@@ -18,7 +18,7 @@ func TestPgRuntimeInstancePublicationOwnership(t *testing.T) {
 
 func TestPgGenerationGuardedPublication(t *testing.T) {
 	store, _, _ := pgWithPool(t)
-	if !state.AdmissionFunctionsUsable(t.Context(), store) {
+	if !state.GuardedPublicationUsable(t.Context(), store) {
 		t.Fatal("migrated database lacks the publication function")
 	}
 	testGenerationGuardedPublication(t, store)

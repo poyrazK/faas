@@ -49,6 +49,7 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 		p := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], node)
 		p.GenerationGuarded = true
 		p.ReleaseConfig = startup
+		provisional := seedPublicationBoost(t, store, &p)
 		ctx := state.WithRuntimeGenerationGuard(t.Context(), f.app.ID, generation(t))
 		// A new deployment moves the generation but neither this
 		// deployment's fence nor its plan, so only the generation can refuse
@@ -60,6 +61,7 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 			t.Fatalf("publication on a moved generation = %v, want ErrRuntimeGenerationMoved", err)
 		}
 		assertRuntimePublicationUnchanged(t.Context(), t, store, p)
+		assertPublicationBoost(t, store, p.InstanceID, provisional)
 		if _, err := configs.DeploymentRuntimeConfig(t.Context(), p.Fence.DeploymentID); !errors.Is(err, state.ErrNotFound) {
 			t.Fatalf("refused publication left startup evidence: %v", err)
 		}
@@ -69,12 +71,14 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 		if published, err := store.PublishOwnedInstanceRuntime(ctx, p); err != nil || published.State != string(state.StateRunning) {
 			t.Fatalf("fenced publication after the refusal = %+v, %v", published, err)
 		}
+		assertPublicationBoost(t, store, p.InstanceID, p.StartupCPUBoostUntil)
 	})
 
 	t.Run("held generation publishes", func(t *testing.T) {
 		p := seedRuntimeInstancePublication(t, store, f, f.deployments["stage"], node)
 		p.GenerationGuarded = true
 		p.ReleaseConfig = startup
+		seedPublicationBoost(t, store, &p)
 		// A boot publishes the inputs it delivered; the receipt commits with it.
 		inputs := state.RuntimeConfigInputs{Scope: "stage", Boundary: time.Now().UTC().Truncate(time.Microsecond),
 			Variables: map[string]string{"MODE": "guarded"}, SecretVersions: map[string]int64{}, SecretRefs: map[string]string{}, AllSecrets: true}
@@ -84,6 +88,7 @@ func testGenerationGuardedPublication(t *testing.T, store runtimeAppEnvTestStore
 		if err != nil || published.State != string(state.StateRunning) || published.Netns != p.Netns || published.GuestUID != p.GuestUID {
 			t.Fatalf("guarded publication = %+v, %v; want RUNNING with its runtime", published, err)
 		}
+		assertPublicationBoost(t, store, p.InstanceID, p.StartupCPUBoostUntil)
 		receipt, exists, err := store.(state.RuntimeConfigReceiptStore).InstanceRuntimeConfigReceipt(t.Context(), p.InstanceID)
 		if err != nil || !exists || receipt.Variables["MODE"] != "guarded" {
 			t.Fatalf("receipt after a guarded publication = %+v, %v, %v", receipt, exists, err)

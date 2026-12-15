@@ -87401,24 +87401,27 @@ func (q *Queries) PublishInstanceApplicationStandardPromotion(ctx context.Contex
 
 const publishInstanceApplicationStandardRuntime = `-- name: PublishInstanceApplicationStandardRuntime :execrows
 UPDATE instances SET application_standard_boot_token=$1::uuid,netns=$2::text,
- host_ip=$3::inet,guest_uid=$4::integer,state=$5::text,started_at=clock_timestamp()
-WHERE id=$6::uuid AND state=$7::text
+ startup_cpu_boost_until=COALESCE($3::timestamptz,startup_cpu_boost_until),
+ host_ip=$4::inet,guest_uid=$5::integer,state=$6::text,started_at=clock_timestamp()
+WHERE id=$7::uuid AND state=$8::text
 `
 
 type PublishInstanceApplicationStandardRuntimeParams struct {
-	Token         pgtype.UUID
-	Netns         string
-	HostIp        netip.Addr
-	GuestUid      int32
-	NextState     string
-	InstanceID    pgtype.UUID
-	ExpectedState string
+	Token                pgtype.UUID
+	Netns                string
+	StartupCpuBoostUntil pgtype.Timestamptz
+	HostIp               netip.Addr
+	GuestUid             int32
+	NextState            string
+	InstanceID           pgtype.UUID
+	ExpectedState        string
 }
 
 func (q *Queries) PublishInstanceApplicationStandardRuntime(ctx context.Context, db DBTX, arg PublishInstanceApplicationStandardRuntimeParams) (int64, error) {
 	result, err := db.Exec(ctx, publishInstanceApplicationStandardRuntime,
 		arg.Token,
 		arg.Netns,
+		arg.StartupCpuBoostUntil,
 		arg.HostIp,
 		arg.GuestUid,
 		arg.NextState,
@@ -87502,15 +87505,16 @@ func (q *Queries) PublishInstanceRuntimeConfig(ctx context.Context, db DBTX, arg
 const publishOwnedInstanceRuntime = `-- name: PublishOwnedInstanceRuntime :one
 UPDATE instances SET netns=$1::text, host_ip=$2::inet,
     guest_uid=$3::integer, started_at=clock_timestamp(), state=$4::text,
-    last_request_at=CASE WHEN $5::text IN ('warm','frozen') THEN clock_timestamp() ELSE last_request_at END
-WHERE id=$6::uuid AND app_id=$7::uuid
-    AND deployment_id=$8::uuid AND node_id=$9::uuid
-    AND wake_id=$10::uuid AND state=$5::text
-    AND ($5::text NOT IN ('warm','frozen') OR EXISTS (
+    startup_cpu_boost_until=COALESCE($5::timestamptz,startup_cpu_boost_until),
+    last_request_at=CASE WHEN $6::text IN ('warm','frozen') THEN clock_timestamp() ELSE last_request_at END
+WHERE id=$7::uuid AND app_id=$8::uuid
+    AND deployment_id=$9::uuid AND node_id=$10::uuid
+    AND wake_id=$11::uuid AND state=$6::text
+    AND ($6::text NOT IN ('warm','frozen') OR EXISTS (
         SELECT 1 FROM runtime_instance_config_proofs proof WHERE proof.instance_id=instances.id
             AND proof.wake_id=instances.wake_id AND proof.node_id=instances.node_id
             AND proof.deployment_id=instances.deployment_id
-            AND proof.config_fingerprint=$11::text))
+            AND proof.config_fingerprint=$12::text))
 RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deployment_id,
     state, coalesce(netns,'')::text AS netns, coalesce(guest_uid,0)::integer AS guest_uid,
     coalesce(host(host_ip),'')::text AS host_ip, ram_mb, started_at, last_request_at, parked_at,
@@ -87518,17 +87522,18 @@ RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deploym
 `
 
 type PublishOwnedInstanceRuntimeParams struct {
-	Netns             string
-	HostIp            netip.Addr
-	GuestUid          int32
-	TargetState       string
-	ExpectedState     string
-	InstanceID        pgtype.UUID
-	AppID             pgtype.UUID
-	DeploymentID      pgtype.UUID
-	NodeID            pgtype.UUID
-	WakeID            pgtype.UUID
-	ConfigFingerprint string
+	Netns                string
+	HostIp               netip.Addr
+	GuestUid             int32
+	TargetState          string
+	StartupCpuBoostUntil pgtype.Timestamptz
+	ExpectedState        string
+	InstanceID           pgtype.UUID
+	AppID                pgtype.UUID
+	DeploymentID         pgtype.UUID
+	NodeID               pgtype.UUID
+	WakeID               pgtype.UUID
+	ConfigFingerprint    string
 }
 
 type PublishOwnedInstanceRuntimeRow struct {
@@ -87561,6 +87566,7 @@ func (q *Queries) PublishOwnedInstanceRuntime(ctx context.Context, db DBTX, arg 
 		arg.HostIp,
 		arg.GuestUid,
 		arg.TargetState,
+		arg.StartupCpuBoostUntil,
 		arg.ExpectedState,
 		arg.InstanceID,
 		arg.AppID,

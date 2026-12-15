@@ -28,36 +28,50 @@ import (
 // that take the idle ladder's reservation discount (ADR-20261107122928);
 // without them admission calls the previous forms and books no discount.
 type admissionFunctionProbe struct {
-	mu                  sync.Mutex
-	known, ok, discount bool
-	checked             time.Time
+	mu                                    sync.Mutex
+	known, ok, discount, boostPublication bool
+	checked                               time.Time
 }
 
 const admissionFunctionReprobe = time.Minute
 
 func (s *PgStore) admissionFunctionsUsable(ctx context.Context) bool {
+	ok, _ := s.probeAdmissionFunctions(ctx)
+	return ok
+}
+
+// Before the deadline overload is installed, use the guarded transaction
+// for publication. Admission can still use its existing functions.
+func (s *PgStore) guardedPublicationUsable(ctx context.Context) bool {
+	_, publication := s.probeAdmissionFunctions(ctx)
+	return publication
+}
+
+func (s *PgStore) probeAdmissionFunctions(ctx context.Context) (admission, publication bool) {
 	p := s.admission
 	if p == nil || s.pool == nil {
-		return false
+		return false, false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.known && (p.ok || time.Since(p.checked) < admissionFunctionReprobe) {
-		return p.ok
+	if p.known && ((p.ok && p.boostPublication) || time.Since(p.checked) < admissionFunctionReprobe) {
+		return p.ok, p.boostPublication
 	}
-	var ok, discount bool
+	var ok, discount, boostPublication bool
 	err := s.pool.QueryRow(ctx, `select to_regprocedure('admit_wake_instance(uuid,text,text,integer,uuid,text,text,bigint,boolean,integer,boolean,uuid,bigint,integer,integer,integer,integer,integer,integer,integer,uuid)') is not null
 		and to_regprocedure('admission_check_app_owner(uuid,uuid)') is not null
 		and to_regprocedure('admission_reserve_node(uuid,bigint,integer,boolean,integer,integer,integer,integer,integer,integer,integer,integer)') is not null
 		and to_regprocedure('snapshot_restore_pressure_acquire(text)') is not null
 		and to_regprocedure('publish_instance_on_generation(uuid,uuid,uuid,uuid,uuid,text,text,text,inet,integer,text,uuid,text,text,text,jsonb,text,text,boolean,text,timestamptz,jsonb,jsonb,boolean,jsonb,jsonb,bigint)') is not null,
 		to_regprocedure('admit_wake_instance(uuid,text,text,integer,uuid,text,text,bigint,boolean,integer,boolean,uuid,bigint,integer,integer,integer,integer,integer,integer,integer,uuid,integer)') is not null
-		and to_regprocedure('admission_reserve_node(uuid,bigint,integer,boolean,integer,integer,integer,integer,integer,integer,integer,integer,integer)') is not null`).Scan(&ok, &discount)
+		and to_regprocedure('admission_reserve_node(uuid,bigint,integer,boolean,integer,integer,integer,integer,integer,integer,integer,integer,integer)') is not null,
+		to_regprocedure('publish_instance_on_generation(uuid,uuid,uuid,uuid,uuid,text,text,text,inet,integer,text,uuid,text,text,text,jsonb,text,text,boolean,text,timestamptz,jsonb,jsonb,boolean,jsonb,jsonb,bigint,timestamptz)') is not null`).Scan(&ok, &discount, &boostPublication)
 	if err != nil {
-		return false
+		return false, false
 	}
 	p.known, p.ok, p.discount, p.checked = true, ok, ok && discount, time.Now()
-	return ok
+	p.boostPublication = ok && boostPublication
+	return ok, p.boostPublication
 }
 
 // admissionDiscountUsable reports whether the last probe found the admission
@@ -76,7 +90,7 @@ func (s *PgStore) admissionDiscountUsable() bool {
 func (s *PgStore) markAdmissionFunctionsMissing() {
 	if p := s.admission; p != nil {
 		p.mu.Lock()
-		p.known, p.ok, p.checked = true, false, time.Now()
+		p.known, p.ok, p.boostPublication, p.checked = true, false, false, time.Now()
 		p.mu.Unlock()
 	}
 }
@@ -318,16 +332,16 @@ func (s *PgStore) publishOnGenerationFunction(ctx context.Context, p RuntimeInst
 	       (r.published).started_at, (r.published).last_request_at, (r.published).parked_at, (r.published).node_id, (r.published).wake_id,
 	       (r.published).framework_ready_at, (r.published).tail_count, (r.published).mode, (r.published).request_count,
 	       r.snapshot_backoff_recorded,
-	       CASE WHEN $28::jsonb IS NOT NULL THEN
-	           record_deployment_runtime_config((r.published).deployment_id, (r.published).started_at, (r.published).mode, $28::jsonb)
+	       CASE WHEN $29::jsonb IS NOT NULL THEN
+	           record_deployment_runtime_config((r.published).deployment_id, (r.published).started_at, (r.published).mode, $29::jsonb)
 	       ELSE false END
 	  from publish_instance_on_generation($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::text, $7::text, $8::text, $9::inet,
 	       $10::integer, $11::text, $12::uuid, $13::text, $14::text, $15::text, $16::jsonb, $17::text, $18::text, $19::boolean,
-	       $20::text, $21::timestamptz, $22::jsonb, $23::jsonb, $24::boolean, $25::jsonb, $26::jsonb, $27::bigint) r`,
+	       $20::text, $21::timestamptz, $22::jsonb, $23::jsonb, $24::boolean, $25::jsonb, $26::jsonb, $27::bigint, $28::timestamptz) r`,
 		p.InstanceID, p.AppID, p.Fence.DeploymentID, p.NodeID, p.WakeID, p.ExpectedState, p.targetState(), p.Netns, p.HostIP,
 		p.GuestUID, p.ConfigFence.Fingerprint, environmentID, p.Fence.Scope, p.Fence.Fingerprint, eventKind, eventData,
 		notifyChannel, notifyPayload, recordReceipt, receiptScope, boundary, variables, secrets, allSecrets, refs, sidecars,
-		guard.generation, publicationReleaseConfigJSON(p))
+		guard.generation, nullableTimestamptz(p.StartupCPUBoostUntil), publicationReleaseConfigJSON(p))
 	instance, err := scanInstanceCols(func(dest ...any) error { return row.Scan(append(dest, &backoffRecorded, &releaseConfigRecorded)...) })
 	if err != nil {
 		if mapped, ok := mapAdmissionFunctionError(err, p.NodeID); ok {

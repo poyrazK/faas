@@ -54,6 +54,7 @@ func ownedStandardPublicationFixture(t *testing.T, s state.StandardConfigTestSto
 func ownedStandardRuntimePublication(t *testing.T, s state.StandardConfigTestStore) {
 	t.Helper()
 	p, receipt := ownedStandardPublicationFixture(t, s, false)
+	provisional := seedPublicationBoost(t, s, &p)
 	for _, change := range []func(*state.RuntimeInstancePublication){
 		func(p *state.RuntimeInstancePublication) { p.WakeID = uuid.NewString() },
 		func(p *state.RuntimeInstancePublication) { p.ConfigFence.Fingerprint = strings.Repeat("f", 64) },
@@ -64,6 +65,7 @@ func ownedStandardRuntimePublication(t *testing.T, s state.StandardConfigTestSto
 		if _, err := s.PublishOwnedInstanceRuntime(t.Context(), bad); err == nil {
 			t.Fatal("native publication bypassed owner/config/receipt fence")
 		}
+		assertPublicationBoost(t, s, p.InstanceID, provisional)
 		actual, err := s.InstanceByID(t.Context(), p.InstanceID)
 		if err != nil || actual.State != p.ExpectedState || actual.Netns != "" {
 			t.Fatalf("refused publication changed runtime: %+v %v", actual, err)
@@ -79,6 +81,7 @@ func ownedStandardRuntimePublication(t *testing.T, s state.StandardConfigTestSto
 	if err != nil || actual.State != string(state.StateRunning) {
 		t.Fatalf("owned native publication: %+v %v", actual, err)
 	}
+	assertPublicationBoost(t, s, p.InstanceID, p.StartupCPUBoostUntil)
 	retained, err := s.GetInstanceApplicationStandardRuntimeReceipt(t.Context(), p.InstanceID)
 	if err != nil || !retained.Equal(receipt) {
 		t.Fatalf("native receipt missing after owner publication: %v", err)
