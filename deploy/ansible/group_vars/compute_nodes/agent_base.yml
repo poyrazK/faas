@@ -14,3 +14,13 @@
 # compute join renders that one instead (faas_join_agent_base_ref); this pin
 # is the fallback for releases that carry none. Empty stages nothing.
 imaged_agent_base_ref: "ghcr.io/poyrazk/agent-base@sha256:dedc4f2fd5781ad3591bce3943af806fe75902d48b498c3b6a1c98317ef52229"
+
+# imaged_sandbox_desktop_base_ref (ADR-20261124075005 amendment 2): the
+# digest-pinned linux/amd64 sandbox-desktop image (437 MiB compressed) an
+# agent-pool imaged stages beside the agent base, at
+# base/runner-sandbox-desktop-amd64.ext4. Staging it admits nothing: the
+# preset stays refused until faas_sandbox_desktop
+# (group_vars/control_plane/sandbox_presets.yml) turns on schedd's desktop
+# base and apid's preset. The linux/amd64 child of :latest promoted from main
+# 352b9b23e0 (2026-12-14). Empty stages nothing.
+imaged_sandbox_desktop_base_ref: "ghcr.io/poyrazk/sandbox-desktop@sha256:7291e82de8980aeb33ff27e8d0c4a9f14fec23b6533db7d04fd81d088ee2b84a"
