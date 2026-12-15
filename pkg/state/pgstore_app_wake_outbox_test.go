@@ -105,3 +105,61 @@ func TestPgAppWakeTransitionFailureAndParkSupersede(t *testing.T) {
 		t.Fatalf("app after park wins = %q, %v; want evicted_cold", app.Status, err)
 	}
 }
+
+// adr: 343 — completion is independent of the recipient snapshot.
+func TestPgAppWakeTransitionRelayResult(t *testing.T) {
+	store, ctx := pgStore(t)
+	for _, tc := range []struct {
+		name      string
+		filter    []string
+		wantRelay bool
+	}{
+		{"filtered", []string{string(state.AppWebhookEventAppParked)}, false},
+		{"matching", []string{string(state.AppWebhookEventAppWoken)}, true},
+		{"all", []string{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accountID, appID, depID := seedLiveDeploy(t, store, ctx, tc.name, tc.name)
+			parked := state.AppEvictedCold
+			if _, err := store.UpdateApp(ctx, appID, state.UpdateAppParams{Status: &parked}); err != nil {
+				t.Fatal(err)
+			}
+			hook := pgSampleWebhook(accountID, appID)
+			hook.EventFilter = tc.filter
+			if _, err := store.CreateAppWebhook(ctx, hook); err != nil {
+				t.Fatal(err)
+			}
+			transition, changed, err := store.BeginAppWakeTransition(ctx, appID)
+			if err != nil || !changed {
+				t.Fatalf("begin wake: changed=%v, err=%v", changed, err)
+			}
+			wakeID := uuid.NewString()
+			instance, err := store.CreateInstance(ctx, appID, depID, string(state.StateRunning), 128, resolveDefaultLocal(t, ctx, store), wakeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			complete := func(id string) state.AppWakeCompletion {
+				t.Helper()
+				result, err := state.CompleteReadyAppWake(ctx, store, transition.ID, instance.ID, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			if got := complete(uuid.NewString()); got != (state.AppWakeCompletion{}) {
+				t.Fatalf("wrong wake completed: %+v", got)
+			}
+			want := state.AppWakeCompletion{Completed: true, WebhookQueued: tc.wantRelay}
+			if got := complete(wakeID); got != want {
+				t.Fatalf("completion = %+v, want %+v", got, want)
+			}
+			if got := complete(wakeID); got != (state.AppWakeCompletion{}) {
+				t.Fatalf("duplicate completion: %+v", got)
+			}
+			relayed, err := store.RelayAppWebhookEventOutboxSource(ctx, state.AppWebhookEventAppWoken, transition.ID)
+			if err != nil || relayed != tc.wantRelay {
+				t.Fatalf("relay = %v, err=%v, want %v", relayed, err, tc.wantRelay)
+			}
+		})
+	}
+}
