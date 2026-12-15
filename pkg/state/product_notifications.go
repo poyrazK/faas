@@ -78,6 +78,40 @@ func notificationSource(kind, id, feature, helpKind, version string, at time.Tim
 	return productNotificationSource{value: api.ProductNotification{ID: source + "/" + id, ReferenceID: id, Kind: kind, Feature: feature, HelpKind: helpKind, OccurredAt: at.UTC().Truncate(time.Microsecond)}, version: version}
 }
 
+// notificationTrialSource projects a customer's trial for members who can
+// manage billing (ADR-20261022180921 amendment 1): a reminder from 3 days and
+// again from 1 day before a trial that requires a payment method ends, then
+// its outcome once resolved. Each phase is a new source version, so it is
+// unread again and emailed once. Postgres computes the same phases in
+// ProductNotificationList.
+func notificationTrialSource(tenantID string, startsAt, endsAt time.Time, resolvedAt *time.Time, outcome string, requiresPaymentMethod bool, now time.Time) (productNotificationSource, bool) {
+	micros := func(t time.Time) string { return strconv.FormatInt(t.UnixMicro(), 10) }
+	source := func(kind, version string, at time.Time) productNotificationSource {
+		return productNotificationSource{value: api.ProductNotification{ID: "trial/" + tenantID, ReferenceID: tenantID, Kind: kind, OccurredAt: at.UTC().Truncate(time.Microsecond)}, version: version}
+	}
+	if resolvedAt != nil {
+		if outcome != ProductTrialConverted && outcome != ProductTrialFellBack {
+			return productNotificationSource{}, false
+		}
+		return source("trial_"+outcome, "trial:"+outcome+":"+micros(*resolvedAt), *resolvedAt), true
+	}
+	if !requiresPaymentMethod {
+		return productNotificationSource{}, false
+	}
+	for _, phase := range []struct {
+		kind, name string
+		before     time.Duration
+	}{{api.ProductTrialEndsTomorrow, "1d", api.ProductControlTrialFinalReminder}, {api.ProductTrialEndsSoon, "3d", api.ProductControlTrialFirstReminder}} {
+		if at := endsAt.Add(-phase.before); !now.Before(at) {
+			if at.Before(startsAt) {
+				at = startsAt
+			}
+			return source(phase.kind, "trial:"+phase.name+":"+micros(endsAt), at), true
+		}
+	}
+	return productNotificationSource{}, false
+}
+
 func notificationWorkVersion(state string, at time.Time) string {
 	return "work:" + state + ":" + strconv.FormatInt(at.UnixMicro(), 10)
 }

@@ -170,3 +170,68 @@ func TestFlushBatchesAndCountsRefusedEvents(t *testing.T) {
 		t.Fatalf("flush against a failing API = %v, dropped %d", err, down.DroppedEvents())
 	}
 }
+
+// TestFlushReusesIdentityTokenAndGivesItsFetchRoom: guest-init may take up to
+// 4 s to get a cold instance's first token from the host, so the identity
+// fetch has its own 5 s budget (a 1.5 s token beats the 1 s request timeout).
+// The token is reused until shortly before it expires and dropped on a 401.
+func TestFlushReusesIdentityTokenAndGivesItsFetchRoom(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	identityCalls := 0
+	statuses := []int{http.StatusOK, http.StatusUnauthorized, http.StatusOK}
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		identityCalls++
+		n := identityCalls
+		mu.Unlock()
+		if n == 1 {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": fmt.Sprintf("token-%d", n), "expires_in": 300})
+	}))
+	t.Cleanup(identity.Close)
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Events []flagEvent `json:"events"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		status := http.StatusOK
+		if len(statuses) > 0 {
+			status, statuses = statuses[0], statuses[1:]
+		}
+		mu.Unlock()
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]int{"accepted": len(body.Events)})
+	}))
+	t.Cleanup(api.Close)
+	flags, err := NewGregaleFlags(GregaleFlagsOptions{
+		APIURL: api.URL, IdentityEndpoint: identity.URL + "/identity", HTTPClient: api.Client(), Timeout: time.Second,
+		Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendOne := func(wantCalls int) {
+		t.Helper()
+		flags.Track(trackRequest(flags, testFlagCustomer), "signup", 0)
+		_ = flags.Flush(context.Background())
+		mu.Lock()
+		defer mu.Unlock()
+		if identityCalls != wantCalls {
+			t.Fatalf("identity fetched %d times; want %d", identityCalls, wantCalls)
+		}
+	}
+	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	sendOne(1) // the slow first token still sends the batch
+	sendOne(1) // cached token; the API answers 401, so it is forgotten
+	sendOne(2) // a fresh token after the 401
+	advance(239 * time.Second)
+	sendOne(2) // still before expires_in - 60 s
+	advance(2 * time.Second)
+	sendOne(3)
+	if got := flags.DroppedEvents(); got != 1 {
+		t.Fatalf("dropped = %d; want 1 (only the refused batch)", got)
+	}
+}

@@ -64787,9 +64787,11 @@ CREATE TABLE public.product_control_customers (
     trial_ends_at timestamp with time zone,
     payment_method_at timestamp with time zone,
     trial_resolved_at timestamp with time zone,
+    trial_outcome text DEFAULT ''::text NOT NULL,
     CONSTRAINT product_control_customers_auth_organization_id_check CHECK (((auth_organization_id IS NULL) OR (auth_organization_id <> '00000000-0000-0000-0000-000000000000'::uuid))),
     CONSTRAINT product_control_customers_conversion_chk CHECK ((((trial_resolved_at IS NULL) OR (trial_ends_at IS NOT NULL)) AND ((payment_method_at IS NULL) OR isfinite(payment_method_at)))),
-    CONSTRAINT product_control_customers_trial_chk CHECK ((((trial_starts_at IS NULL) = (trial_ends_at IS NULL)) AND ((trial_ends_at IS NULL) OR (trial_ends_at > trial_starts_at))))
+    CONSTRAINT product_control_customers_trial_chk CHECK ((((trial_starts_at IS NULL) = (trial_ends_at IS NULL)) AND ((trial_ends_at IS NULL) OR (trial_ends_at > trial_starts_at)))),
+    CONSTRAINT product_control_customers_trial_outcome_chk CHECK (((trial_outcome = ANY (ARRAY[''::text, 'converted'::text, 'fell_back'::text])) AND ((trial_outcome = ''::text) OR (trial_resolved_at IS NOT NULL))))
 );
 
 
@@ -64893,13 +64895,14 @@ CREATE TABLE public.product_control_email_recoveries (
     work_outcomes boolean NOT NULL,
     help_replies boolean NOT NULL,
     recovered_at timestamp with time zone NOT NULL,
+    billing_notices boolean DEFAULT false NOT NULL,
     CONSTRAINT product_control_email_recoveries_check CHECK ((version = (expected_version + 1))),
     CONSTRAINT product_control_email_recoveries_check1 CHECK ((generation = (previous_generation + 1))),
     CONSTRAINT product_control_email_recoveries_expected_version_check CHECK (((expected_version >= 1) AND (expected_version <= 999999))),
     CONSTRAINT product_control_email_recoveries_id_check CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT product_control_email_recoveries_previous_generation_check CHECK (((previous_generation >= 1) AND (previous_generation <= 999999))),
     CONSTRAINT product_control_email_recoveries_recovered_at_check CHECK (isfinite(recovered_at)),
-    CONSTRAINT product_email_recovery_consent CHECK ((work_outcomes OR help_replies))
+    CONSTRAINT product_email_recovery_consent_v2 CHECK ((work_outcomes OR help_replies OR billing_notices))
 );
 
 
@@ -64942,13 +64945,16 @@ CREATE TABLE public.product_control_email_subscriptions (
     paused_at timestamp with time zone,
     recipient_generation bigint DEFAULT 1 NOT NULL,
     pause_recipient_sealed bytea DEFAULT '\x'::bytea NOT NULL,
+    billing_notices boolean DEFAULT false NOT NULL,
+    billing_since timestamp with time zone,
     CONSTRAINT product_control_email_subscription_pause_recipient_sealed_check CHECK ((octet_length(pause_recipient_sealed) <= 4096)),
     CONSTRAINT product_control_email_subscriptions_actor_id_check CHECK ((actor_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT product_control_email_subscriptions_app_slug_check CHECK (((octet_length(app_slug) >= 1) AND (octet_length(app_slug) <= 63))),
     CONSTRAINT product_control_email_subscriptions_auth_app_id_check CHECK ((auth_app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT product_control_email_subscriptions_auth_slug_check CHECK (((octet_length(auth_slug) >= 1) AND (octet_length(auth_slug) <= 63))),
-    CONSTRAINT product_control_email_subscriptions_check CHECK (((work_outcomes OR help_replies) = (expires_at IS NOT NULL))),
+    CONSTRAINT product_control_email_subscriptions_billing_since_chk CHECK ((((billing_since IS NULL) OR isfinite(billing_since)) AND ((NOT billing_notices) OR (billing_since IS NOT NULL)))),
     CONSTRAINT product_control_email_subscriptions_check1 CHECK (((expires_at IS NULL) OR (isfinite(expires_at) AND (octet_length(grant_sealed) > 0)))),
+    CONSTRAINT product_control_email_subscriptions_consent_v2 CHECK (((work_outcomes OR help_replies OR billing_notices) = (expires_at IS NOT NULL))),
     CONSTRAINT product_control_email_subscriptions_grant_sealed_check CHECK ((octet_length(grant_sealed) <= 4096)),
     CONSTRAINT product_control_email_subscriptions_help_since_check CHECK (isfinite(help_since)),
     CONSTRAINT product_control_email_subscriptions_organization_id_check CHECK ((organization_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -65050,7 +65056,7 @@ CREATE TABLE public.product_control_notification_reads (
     CONSTRAINT product_control_notification_reads_auth_organization_id_check CHECK ((auth_organization_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT product_control_notification_reads_check CHECK ((isfinite(expires_at) AND (expires_at > updated_at))),
     CONSTRAINT product_control_notification_reads_source_id_check CHECK ((source_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
-    CONSTRAINT product_control_notification_reads_source_kind_check CHECK ((source_kind = ANY (ARRAY['help'::text, 'work'::text]))),
+    CONSTRAINT product_control_notification_reads_source_kind_v2 CHECK ((source_kind = ANY (ARRAY['help'::text, 'work'::text, 'trial'::text]))),
     CONSTRAINT product_control_notification_reads_source_version_check CHECK (((octet_length(source_version) >= 1) AND (octet_length(source_version) <= 128))),
     CONSTRAINT product_control_notification_reads_updated_at_check CHECK (isfinite(updated_at)),
     CONSTRAINT product_control_notification_reads_version_check CHECK (((version >= 1) AND (version <= 1000000)))
@@ -104976,6 +104982,13 @@ CREATE INDEX product_control_email_recent ON public.product_control_email_delive
 --
 
 CREATE INDEX product_control_email_subscribers ON public.product_control_email_subscriptions USING btree (id) WHERE (work_outcomes OR help_replies);
+
+
+--
+-- Name: product_control_email_subscribers_v2; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_control_email_subscribers_v2 ON public.product_control_email_subscriptions USING btree (id) WHERE (work_outcomes OR help_replies OR billing_notices);
 
 
 --

@@ -98,9 +98,9 @@ month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
   - `TestFeatureFlagsJourney`, `TestFlagsSDKs` and `TestFlagNotifications`;
   - a Free-plan account: flags and edge routing work, and experiment, ingest
     key and saved insight creation answer `402 plan_feature_gated`.
-- The cold tier is checked on production: a day older than 90 is archived,
-  its event chart and download still work, and breakdowns answer
-  `analytics_range_archived`.
+- The cold tier is checked before the flip by `TestAnalyticsColdTier`
+  (`pkg/apid/apidserver`) passing on the released code, and on production
+  once a day there is older than 90 (amendment 1).
 - A production load run, approved by the owner before it starts, on a
   Scale-plan account. Evidence goes in
   `docs/ops/evidence/<date>-flags-analytics-prod-load/`. It shows:
@@ -117,7 +117,7 @@ month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
 - The split pages exist, pass the docs checks, and are served at
   `https://gregale.dev/docs/flags` and `/docs/flags-reference`.
 - No stored operator value on the five platform flags overrides the tier
-  default.
+  default once the flip is live (amendment 1).
 
 ## Consequences
 
@@ -135,3 +135,33 @@ month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
 - Beta keeps the right to change command and API names. The stable SDK paths
   mean the runtime client's API (`variant`, `enabled`, `track`, `used`,
   middleware) is held to backward compatibility from the flip on.
+
+## Amendment 1 (2026-12-15): cold tier and stored operator values
+
+**Cold tier.** Ingest refuses events more than 24 hours old
+(`FlagEventMaxAge`), and production's oldest analytics events are from
+2026-12-08. So no production day can pass 90 days before about 2027-03-08,
+and the production cold-tier check cannot run before the flip without writing
+backdated rows into the production database by hand. The check splits:
+
+- Before the flip: `TestAnalyticsColdTier` passes on the released code. It
+  archives a day older than 90, serves its event chart and download from the
+  archive, and answers `analytics_range_archived` to breakdowns.
+- On production, after the first day passes 90 days (about 2027-03-08): that
+  day is archived, its event chart and download still work, and breakdowns
+  answer `analytics_range_archived`. This is a GA item for the capability.
+
+**Stored operator values.** All five platform flags carry an operator value
+from the owner-only trials (`default: false` plus an owner account rule). A
+stored value wins over the catalog default, and no command deletes one, so
+the flip would leave the features off for everyone but the owner. Writing the
+new defaults earlier would release the features before the flip. The values
+are therefore rewritten right after the release carrying the flip converges,
+as one step of the flip, and the check reads them afterwards:
+
+- `customer_flags`, `edge_flags` and `flag_notifications`: `default: true`;
+- `product_analytics` and `saved_insights`: the catalog's `beta-plans` rule
+  (Hobby, Pro and Scale).
+
+The exact commands go in `docs/ops/flags-operator-notes.md` with the flip.
+

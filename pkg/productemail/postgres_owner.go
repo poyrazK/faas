@@ -57,7 +57,7 @@ func (p *Postgres) OwnerPage(ctx context.Context, scope OwnerScope, status, curs
 		if e != nil {
 			return page, e
 		}
-		sub := Subscription{Key: Key{TenantID: stringID(r.TenantID)}, Version: r.Version, Work: r.WorkOutcomes, Help: r.HelpReplies, WorkSince: r.WorkSince.Time, HelpSince: r.HelpSince.Time, ExpiresAt: r.ExpiresAt.Time, PauseReason: r.PauseReason, PausedAt: r.PausedAt.Time}
+		sub := Subscription{Key: Key{TenantID: stringID(r.TenantID)}, Version: r.Version, Work: r.WorkOutcomes, Help: r.HelpReplies, WorkSince: r.WorkSince.Time, HelpSince: r.HelpSince.Time, ExpiresAt: r.ExpiresAt.Time, PauseReason: r.PauseReason, PausedAt: r.PausedAt.Time, Billing: r.BillingNotices, BillingSince: r.BillingSince.Time}
 		page.Deliveries = append(page.Deliveries, ownerDelivery(sub, d, now))
 	}
 	finishOwnerPage(scope, &page)
