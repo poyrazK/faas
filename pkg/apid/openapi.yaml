@@ -52481,6 +52481,42 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug whose environment keeps the purged history.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Environment whose shared secret's history is purged.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - $ref: '#/components/parameters/SecretKey'
+    delete:
+      tags: [projects]
+      operationId: purgeProjectEnvironmentSecretHistory
+      summary: Destroy a shared project secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of a secret shared by a project
+        environment and keeps its current value, so a leaked value can be
+        destroyed after a rotation without removing the key the
+        environment's services still read. A key already removed still has
+        its retained values purged. Services are not restarted and no
+        configuration changes. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the shared secret were destroyed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretHistoryPurgeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate:
     parameters:
       - name: slug
@@ -144313,6 +144349,12 @@ components:
         group:
           type: string
           description: Secret group of a group key; absent for an app key.
+        project:
+          type: string
+          description: Project of a shared project environment secret; absent otherwise.
+        environment:
+          type: string
+          description: Project environment of a shared project environment secret; absent otherwise.
         purged:
           type: integer
           format: int64
@@ -144322,7 +144364,8 @@ components:
           description: |
             The app's project environment when it also shares the key. Its
             earlier values are retained apart and this purge does not reach
-            them; absent otherwise.
+            them (purge them with purgeProjectEnvironmentSecretHistory);
+            absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object

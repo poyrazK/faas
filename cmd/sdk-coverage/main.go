@@ -1005,6 +1005,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                    "SetProjectEnvironmentSecret",
 	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                                            "RotateProjectEnvironmentSecret",
 	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                 "DeleteProjectEnvironmentSecret",
+	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions":                                        "PurgeProjectEnvironmentSecretHistory",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview":                            "GetOrgProjectEnvironmentPromotionPreview",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}":                         "GetOrgProjectEnvironmentApprovalStatus",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}":                       "GetOrgProjectEnvironmentPromotionStatus",
