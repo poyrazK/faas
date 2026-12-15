@@ -149,3 +149,31 @@ func TestResumeAfterADowngradeKeepsTheSession(t *testing.T) {
 		t.Fatalf("session after the refusal = %+v", f.store.sessions[0])
 	}
 }
+
+// TestResumeFromAnOlderVolumeVersionNeedsTheOwner (ADR-20261209094558
+// amendment 1): a resume refused because a named volume's newer copy went
+// with its node answers 409 sandbox_volume_version_behind, and the same
+// resume with accept_older_volume_versions takes the accepting path.
+func TestResumeFromAnOlderVolumeVersionNeedsTheOwner(t *testing.T) {
+	f := newFixture(t)
+	f.h.Persistent = true
+	sb, _ := f.create(t, pro(), `{"preset":"codex","kind":"persistent"}`)
+	now := f.now
+	f.store.sessions[0].State, f.store.sessions[0].PausedAt = agentstore.SandboxPaused, &now
+	f.store.resumeErr = agentstore.ErrSandboxVolumeVersionBehind
+	var p api.Problem
+	if code := f.call(t, f.h.Resume, pro(), http.MethodPost, "", "", sb.ID, &p); code != http.StatusConflict || p.Code != api.CodeSandboxVolumeVersionBehind {
+		t.Fatalf("plain resume = %d %+v", code, p)
+	}
+	if code := f.call(t, f.h.Resume, pro(), http.MethodPost, "", `{"accept_older_volume_versions":false}`, sb.ID, &p); code != http.StatusConflict {
+		t.Fatalf("resume with the flag false = %d %+v", code, p)
+	}
+	if code := f.call(t, f.h.Resume, pro(), http.MethodPost, "", `{"bogus":true}`, sb.ID, &p); code != http.StatusBadRequest {
+		t.Fatalf("resume with an unknown field = %d %+v", code, p)
+	}
+	var got api.Sandbox
+	if code := f.call(t, f.h.Resume, pro(), http.MethodPost, "", `{"accept_older_volume_versions":true}`, sb.ID, &got); code != http.StatusAccepted ||
+		got.ResumeRequestedAt == nil || f.store.acceptedResumes != 1 {
+		t.Fatalf("accepting resume = %d %+v (accepted %d)", code, got, f.store.acceptedResumes)
+	}
+}
