@@ -10392,10 +10392,15 @@ PostgreSQL binding with `migration` access. Binding capture accepted only
 The clone now captures `migration` bindings like the others. The stage gets its
 own migration login on its restored database, issued at generation 1 with the
 same access, so a release command in the stage runs its DDL against the copy
-and never against the source. `data_api`, `auth`, `session` and
-`replica_only` bindings are still refused. No migration is needed.
+and never against the source. Only the restore path copies them: it issues
+the login through the provider, which returns the direct endpoint a migration
+login needs. The checkpoint path hands each stage login the one endpoint the
+provider assigned, so it refuses a direct-only login before capturing
+anything. `data_api`, `auth`, `session` and `replica_only` bindings are still
+refused. No migration is needed.
 
 Verification: `TestPGDatabaseFullCloneOfComposeShapedProjectPublishes`
 (pkg/apid/apidserver): no revision pins, a worker, release commands, legacy
 `default` scope, two live deployments and a migration binding; the stage's
-`DATABASE_URL` and `MIGRATION_DATABASE_URL` both bind the restored copy.
+`DATABASE_URL` and `MIGRATION_DATABASE_URL` both bind the restored copy;
+`TestPGCheckpointCloneRefusesMigrationLogins`.
