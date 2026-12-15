@@ -613,6 +613,8 @@ func statementInvoiceItems(inv billing.StatementInvoice) []statementInvoiceItem 
 		switch {
 		case line.Credit:
 			description = "Prepaid credit applied"
+		case line.AI:
+			description = fmt.Sprintf("%d AI gateway tokens, billed at provider cost plus markup", line.Units)
 		case line.Fee == state.StatementFeeBase && line.Label != "":
 			// A Product Control plan fee names its plan (ADR-20261021154511).
 			description = line.Label

@@ -11,6 +11,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const customer360AccountAIUsage = `-- name: Customer360AccountAIUsage :many
+SELECT platform_tenant_id, sum(input_tokens + output_tokens)::bigint AS tokens,
+       sum(cost_millicents)::bigint AS cost_millicents
+FROM platform_tenant_ai_usage_minutes
+WHERE account_id = $1
+  AND window_start >= $2 AND window_start < $3
+GROUP BY platform_tenant_id
+`
+
+type Customer360AccountAIUsageParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type Customer360AccountAIUsageRow struct {
+	PlatformTenantID pgtype.UUID
+	Tokens           int64
+	CostMillicents   int64
+}
+
+// Every tenant's AI gateway tokens and cost over the window, for the
+// ranked list.
+func (q *Queries) Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error) {
+	rows, err := db.Query(ctx, customer360AccountAIUsage, arg.AccountID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360AccountAIUsageRow{}
+	for rows.Next() {
+		var i Customer360AccountAIUsageRow
+		if err := rows.Scan(&i.PlatformTenantID, &i.Tokens, &i.CostMillicents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const customer360AccountIssueCounts = `-- name: Customer360AccountIssueCounts :many
 SELECT e.verified_platform_tenant_id AS platform_tenant_id,
        count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id))::bigint AS issues,
@@ -439,6 +482,78 @@ func (q *Queries) Customer360SLOEpisodes(ctx context.Context, db DBTX, arg Custo
 			&i.RuleName,
 			&i.OpenedAt,
 			&i.ResolvedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const customer360TenantAIUsage = `-- name: Customer360TenantAIUsage :many
+SELECT u.integration_id, COALESCE(i.name, '')::text AS integration_name, u.app_id,
+       sum(u.requests)::bigint AS requests, sum(u.error_requests)::bigint AS error_requests,
+       sum(u.input_tokens)::bigint AS input_tokens, sum(u.output_tokens)::bigint AS output_tokens,
+       sum(u.cached_input_tokens)::bigint AS cached_input_tokens, sum(u.cache_write_tokens)::bigint AS cache_write_tokens,
+       sum(u.cost_millicents)::bigint AS cost_millicents
+FROM platform_tenant_ai_usage_minutes u
+LEFT JOIN outbound_integrations i ON i.id = u.integration_id AND i.account_id = u.account_id
+WHERE u.account_id = $1 AND u.platform_tenant_id = $2
+  AND u.window_start >= $3 AND u.window_start < $4
+GROUP BY u.integration_id, i.name, u.app_id
+ORDER BY sum(u.cost_millicents) DESC, u.integration_id, u.app_id NULLS FIRST
+`
+
+type Customer360TenantAIUsageParams struct {
+	AccountID pgtype.UUID
+	TenantID  pgtype.UUID
+	Since     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type Customer360TenantAIUsageRow struct {
+	IntegrationID     pgtype.UUID
+	IntegrationName   string
+	AppID             pgtype.UUID
+	Requests          int64
+	ErrorRequests     int64
+	InputTokens       int64
+	OutputTokens      int64
+	CachedInputTokens int64
+	CacheWriteTokens  int64
+	CostMillicents    int64
+}
+
+// The tenant's AI gateway usage per integration and calling app over the
+// window (ADR-20261212122309); an external caller has no app.
+func (q *Queries) Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Customer360TenantAIUsageParams) ([]Customer360TenantAIUsageRow, error) {
+	rows, err := db.Query(ctx, customer360TenantAIUsage,
+		arg.AccountID,
+		arg.TenantID,
+		arg.Since,
+		arg.Until,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Customer360TenantAIUsageRow{}
+	for rows.Next() {
+		var i Customer360TenantAIUsageRow
+		if err := rows.Scan(
+			&i.IntegrationID,
+			&i.IntegrationName,
+			&i.AppID,
+			&i.Requests,
+			&i.ErrorRequests,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CachedInputTokens,
+			&i.CacheWriteTokens,
+			&i.CostMillicents,
 		); err != nil {
 			return nil, err
 		}

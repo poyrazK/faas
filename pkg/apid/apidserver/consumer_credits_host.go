@@ -72,7 +72,7 @@ func (s *server) quoteTenantMonthUsage(ctx context.Context, accountID, tenantID 
 	if plan.HasLatest {
 		revision, prior = plan.Latest.Revision+1, plan.Latest.Status
 	}
-	input, err := s.quotePlatformTenantStatement(ctx, accountID, tenantID, start, end, revision, prior, plan.UsageDelta)
+	input, err := s.quotePlatformTenantStatement(ctx, accountID, tenantID, start, end, revision, prior, plan, true)
 	if errors.Is(err, billing.ErrNoNewTenantUsage) {
 		return currency, usage, nil
 	}

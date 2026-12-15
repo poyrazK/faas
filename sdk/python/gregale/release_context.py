@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -32,6 +33,41 @@ _deadline_context: ContextVar[str | None] = ContextVar("faas_sdk_gregale_deadlin
 # time.monotonic() at which the current request runs out.
 _deadline_at_context: ContextVar[float | None] = ContextVar("faas_sdk_gregale_deadline_at", default=None)
 _async_hop_context: ContextVar[str | None] = ContextVar("faas_sdk_gregale_async_hop", default=None)
+# The verified customer (platform tenant) of the current request.
+_customer_context: ContextVar[str | None] = ContextVar("faas_sdk_gregale_customer", default=None)
+
+# Gregale stamps the request's verified customer (platform tenant) ID; clients cannot author it.
+GREGALE_PLATFORM_TENANT_HEADER = "X-Faas-Platform-Tenant-Id"
+# Names the customer an AI gateway call serves (ADR-20261212122309).
+AI_CUSTOMER_HEADER = "X-Gregale-AI-Customer"
+_TENANT_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _clean_tenant(values: list[str]) -> str | None:
+    if len(values) != 1:
+        return None
+    tenant = values[0].strip()
+    return tenant.lower() if _TENANT_UUID.fullmatch(tenant) else None
+
+
+def current_gregale_customer() -> str | None:
+    """Return the verified customer (platform tenant UUID) of the current request, if any."""
+    return _customer_context.get()
+
+
+def is_ai_gateway_url(url: httpx.URL | str, env: Mapping[str, str] | None = None) -> bool:
+    """Whether a URL is an integration (/i/), route (/r/) or prompt (/p/) call under GREGALE_OUTBOUND_URL."""
+    raw = (os.environ if env is None else env).get("GREGALE_OUTBOUND_URL")
+    if not raw:
+        return False
+    try:
+        base, target = httpx.URL(raw), httpx.URL(str(url))
+    except (httpx.InvalidURL, TypeError, ValueError):
+        return False
+    if (base.scheme, base.host, base.port) != (target.scheme, target.host, target.port):
+        return False
+    prefix = base.path.rstrip("/")
+    return any(target.path.startswith(prefix + kind) for kind in ("/i/", "/r/", "/p/"))
 
 
 def _clean_async_hop(values: list[str]) -> str | None:
@@ -80,8 +116,9 @@ def current_gregale_request_deadline() -> str | None:
 
 @contextmanager
 def with_gregale_request_context(headers):
-    """Capture Gregale release, deadline and async hop headers for a synchronous handler."""
+    """Capture Gregale release, deadline, async hop and verified customer headers for a synchronous handler."""
     inbound = httpx.Headers(headers)
+    customer_token = _customer_context.set(_clean_tenant(inbound.get_list(GREGALE_PLATFORM_TENANT_HEADER)))
     values = inbound.get_list(GREGALE_REQUEST_DEADLINE_HEADER)
     token = _deadline_context.set(_clean_deadline(values[0]) if len(values) == 1 else None)
     at_token = _deadline_at_context.set(_deadline_at_from(inbound.get_list(GREGALE_DEADLINE_MS_HEADER)))
@@ -93,6 +130,7 @@ def with_gregale_request_context(headers):
         _async_hop_context.reset(hop_token)
         _deadline_at_context.reset(at_token)
         _deadline_context.reset(token)
+        _customer_context.reset(customer_token)
 
 
 def _clean_release(release: str | None) -> str | None:
@@ -163,9 +201,13 @@ class GregaleReleaseMiddleware:
             if scope.get("type") == "http"
             else None
         )
+        customer_token = _customer_context.set(
+            _clean_tenant(_values_from_asgi_headers(headers, GREGALE_PLATFORM_TENANT_HEADER))
+        )
         try:
             await self.app(scope, receive, send)
         finally:
+            _customer_context.reset(customer_token)
             _release_context.reset(token)
             _deadline_context.reset(deadline_token)
             _deadline_at_context.reset(at_token)
@@ -177,6 +219,11 @@ def _is_managed_service(request: httpx.Request) -> bool:
 
 
 def _apply_release_context(request: httpx.Request) -> None:
+    # An AI gateway call made while handling a verified customer's request is
+    # that customer's spend (ADR-20261212122309). An explicit header wins.
+    customer = current_gregale_customer()
+    if customer is not None and AI_CUSTOMER_HEADER not in request.headers and is_ai_gateway_url(request.url):
+        request.headers[AI_CUSTOMER_HEADER] = customer
     if not _is_managed_service(request):
         request.headers.pop(GREGALE_REQUEST_DEADLINE_HEADER, None)
         return
@@ -246,16 +293,20 @@ class AsyncGregaleReleaseTransport(httpx.AsyncBaseTransport):
 
 
 __all__ = [
+    "AI_CUSTOMER_HEADER",
     "GREGALE_DEADLINE_MS_HEADER",
+    "GREGALE_PLATFORM_TENANT_HEADER",
     "GREGALE_RELEASE_HEADER",
     "GREGALE_REVISION_HEADER",
     "GREGALE_REQUEST_DEADLINE_HEADER",
     "AsyncGregaleReleaseTransport",
     "GregaleReleaseMiddleware",
     "GregaleReleaseTransport",
+    "current_gregale_customer",
     "current_gregale_release",
     "current_gregale_request_deadline",
     "gregale_request_time_remaining_ms",
+    "is_ai_gateway_url",
     "with_gregale_request_context",
     "with_gregale_release",
 ]
