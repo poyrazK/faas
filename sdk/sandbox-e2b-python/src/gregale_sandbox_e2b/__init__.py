@@ -4,6 +4,7 @@ Written from E2B's public documentation; it copies no E2B code and is not
 affiliated with E2B. Not published until sandbox sessions launch.
 """
 
+from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncWatchHandle
 from .api import DEFAULT_API_BASE, ApiError
 from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
 from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
@@ -42,6 +43,13 @@ __all__ = [
     "OUTSIDE_MAX_BYTES",
     "WORKSPACE",
     "ApiError",
+    "AsyncCommandHandle",
+    "AsyncCommands",
+    "AsyncFilesystem",
+    "AsyncPty",
+    "AsyncSandbox",
+    "AsyncSandboxPaginator",
+    "AsyncWatchHandle",
     "AuthenticationException",
     "BrowserEndpoint",
     "CommandExitException",
