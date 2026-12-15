@@ -249,6 +249,8 @@ millicent of the price list per caller and model.
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 
+### Spend per customer
+
 If you resell to your own customers, name the customer a call serves with
 `X-Gregale-AI-Customer: ref:<external-ref>` (or the tenant's UUID) and see AI
 spend per customer. The Node, Python and Go SDKs fill the header in for you
