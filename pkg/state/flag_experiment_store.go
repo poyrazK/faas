@@ -66,6 +66,9 @@ type FlagExperiment struct {
 	// decisions and problems go to; empty uses the environment's
 	// (ADR-20261125085913).
 	NotifyChannelIDs []string
+	// SpendThrough is the last minute of AI use and issue events folded
+	// into the units, exclusive (ADR-20261215190241).
+	SpendThrough *time.Time
 }
 
 // SubjectUnits reports whether the experiment counts subjects; its units
@@ -184,6 +187,10 @@ func flagExperimentFromRow(r sqlc.FlagExperiment) FlagExperiment {
 	if r.ValueThroughDay.Valid {
 		d := r.ValueThroughDay.Time
 		x.ValueThroughDay = &d
+	}
+	if r.SpendThrough.Valid {
+		t := r.SpendThrough.Time.UTC()
+		x.SpendThrough = &t
 	}
 	if r.TelemetryCursor.Valid {
 		x.TelemetryCursor = r.TelemetryCursor.Time
@@ -469,7 +476,7 @@ func (s *PgStore) ListRunningFlagExperiments(ctx context.Context, afterID string
 			ValueThroughDay: r.ValueThroughDay, MetricDefinition: r.MetricDefinition, Cuped: r.Cuped, MinCupedPValues: r.MinCupedPValues,
 			Unit: r.Unit, Layer: r.Layer, Traffic: r.Traffic, LayerFrom: r.LayerFrom, LayerTo: r.LayerTo, Allocation: r.Allocation,
 			Bandit: r.Bandit, BanditWeightedAt: r.BanditWeightedAt, DenominatorEvent: r.DenominatorEvent, Percentile: r.Percentile,
-			NotifyChannelIds: r.NotifyChannelIds,
+			NotifyChannelIds: r.NotifyChannelIds, SpendThrough: r.SpendThrough,
 		})
 		x.EnvironmentSlug, x.Plan = r.EnvironmentSlug, r.Plan
 		out = append(out, x)

@@ -104,6 +104,11 @@ func (r *flagExperimentReconciler) runPass(ctx context.Context, now time.Time) {
 		if err := r.advance(xCtx, x, now); err != nil {
 			r.warn(ctx, "flag experiments: advance failed", err, "experiment", x.ID)
 		}
+		// The fold uses the cursor the pass started with: a pass behind,
+		// never ahead of the units (ADR-20261215190241 §2).
+		if err := r.foldSpend(xCtx, x, now, x.TelemetryCursor); err != nil {
+			r.warn(ctx, "flag experiments: AI and issue fold failed", err, "experiment", x.ID)
+		}
 		if err := r.guard(xCtx, x, now); err != nil {
 			r.warn(ctx, "flag experiments: guardrail check failed", err, "experiment", x.ID)
 		}
@@ -210,6 +215,22 @@ func (r *flagExperimentReconciler) advance(ctx context.Context, x state.FlagExpe
 		keepMin(minP, v.Variant, v.Comparison)
 	}
 	return r.store.SaveFlagExperimentProgress(ctx, x.ID, from, minP, minCuped)
+}
+
+// foldSpend folds closed minutes of AI gateway use and issue events into
+// the units, up to the fold lag and never past the telemetry cursor, so
+// every unit exposed in a folded minute already exists
+// (ADR-20261215190241 §2).
+func (r *flagExperimentReconciler) foldSpend(ctx context.Context, x state.FlagExperiment, now, cursor time.Time) error {
+	store, ok := r.store.(state.FlagExperimentSpendStore)
+	if !ok || x.SubjectUnits() {
+		return nil
+	}
+	until := now.Add(-api.FlagExperimentSpendFoldLag)
+	if cursor.Before(until) {
+		until = cursor
+	}
+	return store.FoldFlagExperimentSpend(ctx, x, until)
 }
 
 func cloneFloatMap(in map[string]float64) map[string]float64 {

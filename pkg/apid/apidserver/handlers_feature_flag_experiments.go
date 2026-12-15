@@ -271,6 +271,9 @@ type flagExperimentReport struct {
 	latency    map[string]map[int]int64
 	cuped      flagExperimentCupedInput
 	extras     flagExperimentExtras
+	// spend is nil when the store cannot fold it or the units are
+	// subjects (ADR-20261215190241).
+	spend []state.FlagExperimentSpendArm
 }
 
 func loadFlagExperimentReport(ctx context.Context, store state.FlagExperimentStore, x state.FlagExperiment, analyticsOn bool) (flagExperimentReport, error) {
@@ -288,8 +291,18 @@ func loadFlagExperimentReport(ctx context.Context, store state.FlagExperimentSto
 	if in.latency, err = store.FlagExperimentLatency(ctx, x.ID); err != nil {
 		return in, err
 	}
-	in.extras, err = loadFlagExperimentExtras(ctx, store, x)
-	return in, err
+	if in.extras, err = loadFlagExperimentExtras(ctx, store, x); err != nil {
+		return in, err
+	}
+	if spend, ok := store.(state.FlagExperimentSpendStore); ok && !x.SubjectUnits() {
+		if in.spend, err = spend.FlagExperimentSpendArms(ctx, x.ID); err != nil {
+			return in, err
+		}
+		if in.spend == nil {
+			in.spend = []state.FlagExperimentSpendArm{}
+		}
+	}
+	return in, nil
 }
 
 func (s *server) shipFlagExperiment(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -376,6 +389,9 @@ func flagExperimentResultsResponse(x state.FlagExperiment, in flagExperimentRepo
 			vr.Lift, vr.RelativeLift, vr.Low, vr.High, vr.PValue = &c.Lift, &c.RelativeLift, &c.Low, &c.High, &c.PValue
 		}
 		out.Variants = append(out.Variants, vr)
+	}
+	if in.spend != nil {
+		out.Spend, out.SpendThrough = flagExperimentSpendResponse(x.Control, in.spend), x.SpendThrough
 	}
 	out.Cuped = cupedResponse(res.Cuped)
 	out.FixedHorizon = x.MetricKind == flags.ExperimentMetricPercentile

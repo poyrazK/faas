@@ -577,9 +577,12 @@ FROM (
 ) s
 WHERE u.experiment_id = sqlc.arg(experiment_id)::uuid AND u.customer_id = s.customer_id AND u.subject_hash IS NULL;
 
--- name: SetFlagExperimentSpendThrough :exec
+-- name: SetFlagExperimentSpendThrough :execrows
+-- Advances the fold cursor only from the value the fold started at, so two
+-- reconcilers never fold one window twice.
 UPDATE flag_experiments SET spend_through = sqlc.arg(spend_through)::timestamptz
-WHERE id = sqlc.arg(id)::uuid AND status = 'running';
+WHERE id = sqlc.arg(id)::uuid AND status = 'running'
+  AND spend_through IS NOT DISTINCT FROM sqlc.narg(expected_through)::timestamptz;
 
 -- name: FlagExperimentSpendArms :many
 -- Per variant: exposed customer units (crossed ones left out) and their

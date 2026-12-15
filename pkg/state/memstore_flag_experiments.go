@@ -27,6 +27,10 @@ type memFlagExperimentUnit struct {
 	customer    string
 	subjectHash []byte
 	denSum      int64
+	// AI use and issue events folded since first exposure
+	// (ADR-20261215190241).
+	aiRequests, aiTokens, aiCost int64
+	issueEvents, issueDays       int64
 }
 
 func (fe *memFlagEvents) experimentsLocked() map[string]*FlagExperiment {
