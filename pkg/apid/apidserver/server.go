@@ -413,6 +413,7 @@ type server struct {
 	store                     state.Store
 	domainVerificationMetrics *domainVerificationMetrics
 	workloadCredentialMetrics *workloadCredentialMetrics
+	jobPrefixMetrics          *jobPrefixMetrics
 	log                       *slog.Logger
 	// devSourceCacheLocks serializes one developer app's reconstruction with
 	// its best-effort cache replacement; different apps never wait on each
@@ -1038,6 +1039,7 @@ func (s *server) WithOpsMetrics(ctx context.Context, ops *wire.OpsMetrics) *serv
 	if ops == nil {
 		s.domainVerificationMetrics = nil
 		s.workloadCredentialMetrics = nil
+		s.jobPrefixMetrics = nil
 		s.supportSignals.Store(nil)
 		s.metricsDiscoveryMetrics = nil
 		s.prewarmMetrics = nil
@@ -1048,6 +1050,7 @@ func (s *server) WithOpsMetrics(ctx context.Context, ops *wire.OpsMetrics) *serv
 	} else if s.metricsDiscoveryMetrics == nil || s.metricsDiscoveryMetrics.registry != ops.Registry() {
 		s.domainVerificationMetrics = newDomainVerificationMetrics(ops.Registry(), ops.MetricPrefix())
 		s.workloadCredentialMetrics = newWorkloadCredentialMetrics(ops.Registry(), ops.MetricPrefix())
+		s.jobPrefixMetrics = newJobPrefixMetrics(ops.Registry(), ops.MetricPrefix())
 		s.supportSignals.Store(newSupportSignalMetrics(ops.Registry(), ops.MetricPrefix()))
 		s.metricsDiscoveryMetrics = newMetricsDiscoveryMetrics(ops.Registry(), ops.MetricPrefix())
 		s.prewarmMetrics = wire.NewPrewarmMetrics(ops.Registry())

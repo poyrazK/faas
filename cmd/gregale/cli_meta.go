@@ -5978,6 +5978,7 @@ var cliCommands = []cliCommand{
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},
 			{Name: "resume", Short: "Resume a paused session", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "accept-older-volume-versions", Short: "boot from a named volume's newest stored version when its newer copy was lost with its node", Bool: true},
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},

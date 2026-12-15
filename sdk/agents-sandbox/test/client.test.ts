@@ -72,6 +72,31 @@ class FakeGregale {
   desktopProfileSaves = 0;
   recordingListBefore: string | null = null;
   recordingsDeleted = 0;
+  /** ADR-20261209094558: checkpoints, named volumes and the resume refusal. */
+  resumeBodies: Record<string, unknown>[] = [];
+  refuseResume = false;
+  outcome?: { code: string; message?: string };
+  checkpointReads = 0;
+  checkpointBody?: Record<string, unknown>;
+  checkpointStart?: Record<string, unknown>;
+  checkpointsDeleted: string[] = [];
+  volumeBodies: Record<string, unknown>[] = [];
+  volumeReads = 0;
+  volumesDeleted: string[] = [];
+  checkpointView(state: string) {
+    return {
+      id: 'ckpt-1', name: 'warm', state, source_sandbox_id: ID, labels: { team: 'a' }, stored_bytes: 4096,
+      shape: { kind: 'ephemeral', preset: 'codex', ram_mb: 1024, network_mode: 'registries' }, created_at: '2026-12-15T00:00:00Z',
+      ...(state === 'ready' ? { ready_at: '2026-12-15T00:01:00Z' } : {}),
+    };
+  }
+  volumeView(requested: boolean) {
+    return {
+      id: 'vol-1', name: 'data', size_gb: 2, stored_bytes: 0, created_at: '2026-12-15T00:00:00Z',
+      ...(requested ? { version_requested_at: '2026-12-15T00:02:00Z', writer_sandbox_id: ID } : {}),
+      latest_version: { id: requested ? 'v1' : 'v2', state: 'stored', reason: requested ? 'periodic' : 'requested', size_bytes: 10, created_at: '2026-12-15T00:00:00Z' },
+    };
+  }
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -109,8 +134,65 @@ class FakeGregale {
       // One fake session stands in for each of the batch's.
       return json(201, { sandboxes: Array.from({ length: Number(this.batch?.count) }, () => this.view()) });
     }
+    if (control && method === 'POST' && path === `${base}/checkpoints`) {
+      this.checkpointBody = JSON.parse(text);
+      this.checkpointReads = 0;
+      return json(202, this.checkpointView('saving'));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-checkpoints/ckpt-1') {
+      return json(200, this.checkpointView(++this.checkpointReads > 1 ? 'ready' : 'saving'));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-checkpoints') {
+      return json(200, { items: [this.checkpointView('ready')] });
+    }
+    if (control && method === 'POST' && path === '/v1/sandbox-checkpoints/warm/start') {
+      this.checkpointStart = JSON.parse(text);
+      this.state = 'queued';
+      return json(202, { sessions: Array.from({ length: Number(this.checkpointStart?.count) }, () => this.view()) });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/sandbox-checkpoints/')) {
+      this.checkpointsDeleted.push(decodeURIComponent(path.slice('/v1/sandbox-checkpoints/'.length)));
+      return new Response(null, { status: 204 });
+    }
+    if (control && method === 'POST' && path === '/v1/sandbox-volumes') {
+      this.volumeBodies.push(JSON.parse(text));
+      return json(201, this.volumeView(false));
+    }
+    if (control && method === 'POST' && path === '/v1/sandbox-volumes/data/versions') {
+      this.volumeReads = 0;
+      return json(202, this.volumeView(true));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-volumes/data') {
+      return json(200, this.volumeView(++this.volumeReads < 2));
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-volumes/data/versions') {
+      return json(200, { items: [this.volumeView(false).latest_version] });
+    }
+    if (control && method === 'PATCH' && path === '/v1/sandbox-volumes/data') {
+      this.volumeBodies.push(JSON.parse(text));
+      return json(200, { ...this.volumeView(false), size_gb: 4 });
+    }
+    if (control && method === 'GET' && path === '/v1/sandbox-volumes') {
+      return json(200, { items: [this.volumeView(false)] });
+    }
+    if (control && method === 'DELETE' && path.startsWith('/v1/sandbox-volumes/')) {
+      this.volumesDeleted.push(decodeURIComponent(path.slice('/v1/sandbox-volumes/'.length)));
+      return new Response(null, { status: 204 });
+    }
     if (control && method === 'POST' && (path === `${base}/pause` || path === `${base}/resume`)) {
       this.controls.push(path.slice(base.length));
+      if (path.endsWith('/resume')) {
+        const req = text ? JSON.parse(text) : {};
+        this.resumeBodies.push(req);
+        if (this.refuseResume && !req.accept_older_volume_versions) {
+          // As agentd: the claim is refused and the session goes back to
+          // paused, the refusal its outcome.
+          this.state = 'paused';
+          this.outcome = { code: 'sandbox_volume_version_behind', message: 'accept the older version' };
+          return json(202, this.view());
+        }
+        this.outcome = undefined;
+      }
       this.state = path.endsWith('/pause') ? 'pausing' : 'resuming';
       return json(202, this.view());
     }
@@ -300,6 +382,7 @@ class FakeGregale {
       network: { mode: 'registries' },
       expires_at: '2026-11-05T04:00:00Z',
       labels: {},
+      ...(this.outcome ? { outcome: this.outcome } : {}),
       // As apid: every live session's read mints a token; a paused one's
       // names no VM, and a call with it resumes the session.
       ...(this.state !== 'closed' ? { token, token_expires_at: new Date(Date.now() + (placed ? 900_000 : 900_000)).toISOString() } : {}),
@@ -954,4 +1037,75 @@ test('usage and stats read the session without resuming it', async () => {
   fake.state = 'paused';
   assert.equal(await session.stats(), undefined);
   assert.equal(fake.controls.filter((c) => c.endsWith('/resume')).length, 0);
+});
+
+// adr: 20261209094558 §1 — a running session saves a checkpoint, waited
+// until ready; sessions start from it one by one (create's checkpoint, no
+// preset of their own) or many at once; checkpoints list and delete.
+test('checkpoints save a session and start sessions from it', async () => {
+  const { fake, client } = setup();
+  const session = await client.create();
+  const k = await session.checkpoint('warm', { labels: { team: 'a' } });
+  assert.deepEqual(fake.checkpointBody, { name: 'warm', labels: { team: 'a' } });
+  assert.equal(k.state, 'ready');
+  assert.equal(k.shape.ramMb, 1024);
+  assert.equal(k.readyAt, '2026-12-15T00:01:00Z');
+  const saving = await session.checkpoint('warm', { wait: false });
+  assert.equal(saving.state, 'saving');
+
+  await client.create({ options: { checkpoint: 'warm', labels: { eval: 'run-0' } } });
+  assert.deepEqual(fake.created, { checkpoint: 'warm', labels: { eval: 'run-0' } }, 'a checkpoint fixes the shape');
+  const created = fake.created;
+  await assert.rejects(client.create({ options: { checkpoint: 'warm', ramMb: 2048, volumes: [] } }), /drop ramMb, volumes/);
+  assert.equal(fake.created, created, 'refused before the request');
+  await client.create({ options: { volumes: [{ volume: 'data', mountPath: '/data', mode: 'ro', version: 'v2' }] } });
+  assert.deepEqual((fake.created as Record<string, unknown> | undefined)?.volumes, [{ volume: 'data', mount_path: '/data', mode: 'ro', version: 'v2' }]);
+
+  const started = await client.startCheckpoint('warm', { count: 2, labels: { eval: 'run-1' } });
+  assert.equal(started.length, 2);
+  assert.deepEqual(fake.checkpointStart, { count: 2, labels: { eval: 'run-1' } });
+  assert.ok(started.every((s) => s.state.workspaceReady));
+  await assert.rejects(client.startCheckpoint('warm', { count: 0 }), /count must be/);
+
+  assert.deepEqual((await client.listCheckpoints()).map((c) => c.name), ['warm']);
+  await client.deleteCheckpoint('warm');
+  assert.deepEqual(fake.checkpointsDeleted, ['warm']);
+});
+
+// adr: 20261209094558 §2 — named volumes are created empty or from a
+// version, publishing a version waits until it is the newest, and they
+// list, grow and delete.
+test('named volumes', async () => {
+  const { fake, client } = setup();
+  await assert.rejects(client.createVolume('data'), /sizeGb or fromVersion/);
+  const v = await client.createVolume('data', { sizeGb: 2, labels: { team: 'a' } });
+  await client.createVolume('copy', { fromVersion: 'v2' });
+  assert.deepEqual(fake.volumeBodies, [{ name: 'data', size_gb: 2, labels: { team: 'a' } }, { name: 'copy', from_version: 'v2' }]);
+  assert.equal(v.latestVersion?.id, 'v2');
+  const published = await client.publishVolumeVersion('data');
+  assert.equal(published.versionRequestedAt, undefined);
+  assert.equal(published.latestVersion?.id, 'v2');
+  assert.equal(fake.volumeReads, 2, 'polled until the version was stored');
+  assert.ok((await client.publishVolumeVersion('data', { wait: false })).versionRequestedAt);
+  assert.deepEqual((await client.listVolumeVersions('data')).map((x) => x.reason), ['requested']);
+  assert.deepEqual((await client.listVolumes()).map((x) => x.name), ['data']);
+  assert.equal((await client.resizeVolume('data', 4)).sizeGb, 4);
+  await client.deleteVolume('data');
+  assert.deepEqual(fake.volumesDeleted, ['data']);
+});
+
+// adr: 20261209094558 amendment 1 — a resume refused because a written
+// volume's newer copy went with its node throws at once with the code;
+// acceptOlderVolumeVersions sends the owner's acceptance.
+test('a resume from an older volume version needs acceptOlderVolumeVersions', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { kind: 'persistent' } });
+  await session.stop();
+  const state = await client.deserializeSessionState({ ...(await client.serializeSessionState(session.state)), manifest: { root: '/workspace' } });
+  fake.refuseResume = true;
+  await assert.rejects(client.resume(state), /sandbox_volume_version_behind/);
+  assert.equal(fake.state, 'paused');
+  const resumed = await client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } });
+  assert.deepEqual(fake.resumeBodies, [{}, { accept_older_volume_versions: true }]);
+  assert.equal(await resumed.running(), true);
 });

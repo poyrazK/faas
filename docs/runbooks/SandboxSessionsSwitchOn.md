@@ -138,8 +138,34 @@ and refuses while one sets anything it does not render
 apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
 way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
-`faas_sandbox_web_network` and `faas_sandbox_browser*`
+`faas_sandbox_web_network` and `faas_sandbox_browser*`, and
+`FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
+`faas_sandbox_egress_policy`, which needs web mode on;
+`FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
+policies on) from `faas_sandbox_egress_address_rules`; and
+`FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
+mode) from `faas_sandbox_network_update`
 (`group_vars/control_plane/sandbox_sessions.yml`).
+
+### Previews
+
+`faas_sandbox_previews` (`group_vars/control_plane/sandbox_sessions.yml` for
+apid, `group_vars/compute_nodes/sandbox_previews.yml` for every compute
+node's gatewayd-internal; keep them equal) sets `FAAS_SANDBOX_PREVIEW_DOMAIN`.
+The domain is the deployment's apps domain (`gatewayd_apps_domain`,
+`gregale.app` in production, owner 2026-12-15) unless
+`faas_sandbox_preview_domain` names another. A preview is
+`https://<port>-<sandbox id>.<domain>`: Caddy's `*.gregale.app` site and its
+Cloudflare origin certificate serve it, gatewayd-public hands it to any
+compute node, and gatewayd-internal routes hosts of exactly that form to the
+session's node ahead of app routing. A different domain needs its own
+wildcard DNS record, edge certificate and Caddy site first.
+
+Verify: create a session with `"ports": [3000]`, run
+`python3 -m http.server 3000` in the background, then fetch the port's `url`:
+without its preview token it answers 404; with
+`?gregale_preview_token=<token>` it sets a host-only cookie and redirects
+(303) to the same URL, which then answers the directory listing.
 
 ## 4. Release to an account
 
@@ -178,9 +204,7 @@ to refuse new placements.
 
 - **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
   store sizing and a billing decision.
-- **Previews and public TCP ports:** need a preview domain (DNS and TLS) for
-  gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
-  security stamp shipped in #8468.
+- **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
 - **Desktops:** after previews.
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
