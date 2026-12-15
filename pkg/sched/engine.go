@@ -2826,14 +2826,14 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 			"occurred_at": time.Now().UTC(),
 		}
 		if hasWakeTransitions && wakeTransition.ID != "" {
-			completed, completeErr := wakeTransitions.CompleteReadyAppWakeTransition(
-				leaderCtx, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
+			completion, completeErr := state.CompleteReadyAppWake(
+				leaderCtx, wakeTransitions, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
 			)
 			if completeErr != nil {
 				e.log.Warn("sched: complete ready app wake transition", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", completeErr)
-			} else if completed {
+			} else if completion.Completed {
 				eventRecorded = true
-				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok {
+				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok && completion.WebhookQueued {
 					if _, relayErr := outbox.RelayAppWebhookEventOutboxSource(leaderCtx, state.AppWebhookEventAppWoken, wakeTransition.ID); relayErr != nil {
 						e.log.Warn("sched: relay app.woken webhook outbox", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", relayErr)
 					}
