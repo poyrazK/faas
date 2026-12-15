@@ -4928,6 +4928,9 @@ type Querier interface {
 	// revision while retaining aliases whose targets later become superseded;
 	// the alias continues to identify the same immutable row.
 	ListDeploymentAliases(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListDeploymentAliasesRow, error)
+	// The liveness failures behind a restart-loop park (ADR-20261215205834): the
+	// deployment's failures in the park's window, oldest first.
+	ListDeploymentLivenessFailures(ctx context.Context, db DBTX, arg ListDeploymentLivenessFailuresParams) ([]ListDeploymentLivenessFailuresRow, error)
 	ListDeploymentProjectActivations(ctx context.Context, db DBTX, arg ListDeploymentProjectActivationsParams) ([]ListDeploymentProjectActivationsRow, error)
 	ListDeploymentReleaseApprovals(ctx context.Context, db DBTX, deploymentID pgtype.UUID) ([]DeploymentReleaseApproval, error)
 	ListDeploymentsForApp(ctx context.Context, db DBTX, arg ListDeploymentsForAppParams) ([]ListDeploymentsForAppRow, error)
@@ -5465,6 +5468,14 @@ type Querier interface {
 	// (ADR-20261116120000 §3).
 	ListRunnableSyntheticChecks(ctx context.Context, db DBTX) ([]ListRunnableSyntheticChecksRow, error)
 	ListRunningFlagExperiments(ctx context.Context, db DBTX, arg ListRunningFlagExperimentsParams) ([]ListRunningFlagExperimentsRow, error)
+	// ADR-20261215205834: the runtime failures that may open Issues, in commit
+	// order after the projector's (at, id) cursor. Only the typed rows schedd
+	// emits through pkg/events carry app_id; its untyped audit twins (app,
+	// deployment) are left out so one failure is read once. A failed boot is
+	// read only when the VM failed to start and it was not a mirror-mode
+	// candidate boot, as the boot_failures metric counts it. events_kind_at_idx
+	// serves each kind's range.
+	ListRuntimeFailureEventsAfter(ctx context.Context, db DBTX, arg ListRuntimeFailureEventsAfterParams) ([]ListRuntimeFailureEventsAfterRow, error)
 	// ADR-20261114182830: every runtime release, and whether a compute node must
 	// keep its base cached: a deployment that is not failed or cancelled is
 	// bound to it, or a runtime upgrade targets it.
@@ -9873,6 +9884,13 @@ type Querier interface {
 	RunningTrafficPlacements(ctx context.Context, db DBTX, arg RunningTrafficPlacementsParams) ([]RunningTrafficPlacementsRow, error)
 	RuntimeConfigInputsFresh(ctx context.Context, db DBTX, arg RuntimeConfigInputsFreshParams) (bool, error)
 	RuntimeConfigReceiptRequired(ctx context.Context, db DBTX, arg RuntimeConfigReceiptRequiredParams) (bool, error)
+	// ADR-20261215205834 (the ADR-605 amendment 2 rule): a failed boot or a
+	// liveness failure is the app's own only when the same node completed a boot
+	// of another deployment in the window, so a node fault never reads as the
+	// app failing. A boot failure names its node; a liveness failure names its
+	// instance, whose row keeps the node after it stops. The window is 20
+	// minutes, which bounds the events_kind_at_idx scan.
+	RuntimeFailureNodeServedOtherDeployment(ctx context.Context, db DBTX, arg RuntimeFailureNodeServedOtherDeploymentParams) (bool, error)
 	RuntimeSnapshotByCatalogKey(ctx context.Context, db DBTX, catalogKey string) (RuntimeSnapshot, error)
 	// Runtime snapshot catalog (ADR-171 follow-up / durable publication boundary).
 	// Publication is insert-only; retirement is the sole mutable transition.

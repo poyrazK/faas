@@ -171151,8 +171151,8 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
