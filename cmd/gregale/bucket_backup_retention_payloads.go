@@ -56,7 +56,7 @@ type bucketBackupPayloadProof struct {
 }
 
 func markBucketBackupRetentionPayloads(runs []*observedBucketBackupRun, byID map[string]*observedBucketBackupRun,
-	report *bucketBackupRetentionReport,
+	report *bucketBackupRetentionReport, cleanupID string,
 ) (map[string]bucketBackupPayloadProof, map[string]bool) {
 	owned := make(map[string]bucketBackupPayloadProof)
 	protected := make(map[string]bool)
@@ -86,7 +86,8 @@ func markBucketBackupRetentionPayloads(runs []*observedBucketBackupRun, byID map
 		}
 	}
 	for _, run := range runs {
-		if run.State == "retained" && run.manifest != nil {
+		liveOutsidePlan := cleanupID != "" && run.BackupID != cleanupID && run.State == "outside_retention"
+		if run.manifest != nil && (run.State == "retained" || liveOutsidePlan) {
 			mark(run.manifest)
 		}
 		if run.snapshot == nil || run.snapshot.Base == (bucketBackupBase{}) {

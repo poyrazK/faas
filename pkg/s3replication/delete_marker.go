@@ -3,36 +3,51 @@ package s3replication
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func (w Worker) processDeleteMarker(ctx context.Context, work Work) Outcome {
-	if work.DeleteReceiptID == "" {
-		source, err := w.Placement.Current(ctx, work.App, work.SourceBucket, work.Key)
+	resuming := work.DeleteReceiptID != ""
+	if resuming {
+		receipt, admitted, err := w.Placement.FindDeleteMarkerReceipt(ctx, work)
 		if err != nil {
-			return retry("source_unavailable")
+			return retry("destination_deletion_unavailable")
 		}
-		if source.ID != work.SourceVersion || !source.Deleted {
-			return Outcome{State: "superseded"}
+		if admitted {
+			return w.settleDeleteMarker(ctx, work, receipt)
 		}
-		if outcome := w.checkTarget(ctx, work); outcome.State != "" {
-			return outcome
-		}
+	}
+
+	source, err := w.Placement.Current(ctx, work.App, work.SourceBucket, work.Key)
+	if err != nil {
+		return retry("source_unavailable")
+	}
+	if source.ID != work.SourceVersion || !source.Deleted {
+		return Outcome{State: "superseded", RequireUnadmittedDelete: resuming}
+	}
+	if outcome := w.checkTarget(ctx, work); outcome.State != "" {
+		outcome.RequireUnadmittedDelete = resuming && outcome.State == "blocked"
+		return outcome
+	}
+	if !resuming {
 		work.DeleteReceiptID = uuid.NewString()
 		if err := w.Store.SaveDeleteAttempt(ctx, work, work.DeleteReceiptID); err != nil {
 			return retry("checkpoint_unavailable")
 		}
 	}
 
-	// The journal arbitrates retries of this ID, including requests that
-	// reached the control API but lost their response. An admitted attempt
-	// must settle before later work can change this destination key.
 	receipt, err := w.Placement.DeleteMarker(ctx, work)
 	if err != nil {
 		return retry("destination_deletion_unavailable")
 	}
+	return w.settleDeleteMarker(ctx, work, receipt)
+}
+
+// An admitted attempt must settle before later work changes the destination key.
+func (w Worker) settleDeleteMarker(ctx context.Context, work Work, receipt api.ObjectDeletion) Outcome {
 	if receipt.ID != work.DeleteReceiptID || receipt.BucketID != work.TargetBucket || receipt.Key != work.Key || receipt.Selector != "" {
 		return blocked("invalid_delete_receipt")
 	}
@@ -68,6 +83,15 @@ func (p APIPlacement) DeleteMarker(ctx context.Context, work Work) (api.ObjectDe
 	return p.Client.CreateObjectDeletion(ctx, work.App, work.TargetBucket, api.ObjectDeletionRequest{
 		ID: work.DeleteReceiptID, Key: work.Key, ExpectedCurrentVersionID: expected,
 	})
+}
+
+func (p APIPlacement) FindDeleteMarkerReceipt(ctx context.Context, work Work) (api.ObjectDeletion, bool, error) {
+	receipt, err := p.Client.GetObjectDeletion(ctx, work.App, work.TargetBucket, work.DeleteReceiptID)
+	var problem *api.APIError
+	if errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound {
+		return api.ObjectDeletion{}, false, nil
+	}
+	return receipt, err == nil, err
 }
 
 func (p APIPlacement) hasDeleteMarker(ctx context.Context, app, bucket, key, version string) (bool, error) {

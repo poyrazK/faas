@@ -155,6 +155,11 @@ type retentionTestObjects struct {
 
 func seedBucketBackupRetention(t *testing.T) (*retentionTestObjects, retentionTestReceipt, retentionTestReceipt, retentionTestReceipt) {
 	t.Helper()
+	return seedBucketBackupRetentionWithExpiredReference(t, false)
+}
+
+func seedBucketBackupRetentionWithExpiredReference(t *testing.T, expiredReference bool) (*retentionTestObjects, retentionTestReceipt, retentionTestReceipt, retentionTestReceipt) {
+	t.Helper()
 	data := &retentionTestObjects{entries: make(map[string][]byte)}
 	base := "gregale-backups/policies/reports/"
 	policy := map[string]any{
@@ -218,6 +223,12 @@ func seedBucketBackupRetention(t *testing.T) (*retentionTestObjects, retentionTe
 		return receipt
 	}
 	old := backup(72*time.Hour, retentionTestManifestEntry{Key: "docs/shared", Body: "kept"}, retentionTestManifestEntry{Key: "docs/old-only", Body: "stale"})
+	if expiredReference {
+		middle := backup(48*time.Hour, retentionTestManifestEntry{Key: "docs/shared", Body: "kept", Payload: old.ID})
+		latest := backup(time.Hour, retentionTestManifestEntry{Key: "docs/fresh", Body: "x"})
+		put(base+"latest.json", latest)
+		return data, old, middle, latest
+	}
 	middle := backup(48*time.Hour, retentionTestManifestEntry{Key: "docs/pending-a", Body: "data"}, retentionTestManifestEntry{Key: "docs/pending-b", Body: "ok"})
 	latest := backup(time.Hour, retentionTestManifestEntry{Key: "docs/shared", Body: "kept", Payload: old.ID}, retentionTestManifestEntry{Key: "docs/fresh", Body: "x"})
 	put(base+"latest.json", latest)

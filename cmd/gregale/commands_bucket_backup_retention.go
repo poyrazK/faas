@@ -234,7 +234,7 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		}
 		collectBucketBackupRetentionVersions(ctx, target, runs, byID, &report, cleanupID, checkpoint != nil)
 	} else {
-		owned, protected := markBucketBackupRetentionPayloads(runs, byID, &report)
+		owned, protected := markBucketBackupRetentionPayloads(runs, byID, &report, cleanupID)
 		for _, run := range runs {
 			if (run.State == "outside_retention" || run.State == "retired") && ctx.Err() == nil {
 				collectBucketBackupRetentionPayloads(ctx, target, run, owned, protected, &report)

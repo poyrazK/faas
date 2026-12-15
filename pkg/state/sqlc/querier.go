@@ -6856,6 +6856,7 @@ type Querier interface {
 	ObjectReadUsageRecordMetrics(ctx context.Context, db DBTX, arg ObjectReadUsageRecordMetricsParams) error
 	ObjectReadUsageSubjects(ctx context.Context, db DBTX, arg ObjectReadUsageSubjectsParams) ([]ObjectReadUsageSubjectsRow, error)
 	ObjectReplicaRecoveryReadHead(ctx context.Context, db DBTX, arg ObjectReplicaRecoveryReadHeadParams) (bool, error)
+	ObjectReplicationDeleteWorkState(ctx context.Context, db DBTX, arg ObjectReplicationDeleteWorkStateParams) (string, error)
 	ObjectRouteWriteSettle(ctx context.Context, db DBTX, arg ObjectRouteWriteSettleParams) (int64, error)
 	ObjectS3BindingDeleteSecretKeys(ctx context.Context, db DBTX, arg ObjectS3BindingDeleteSecretKeysParams) (int64, error)
 	ObjectS3BindingDeleteSecrets(ctx context.Context, db DBTX, managedObjectStorageCredentialID pgtype.UUID) (int64, error)

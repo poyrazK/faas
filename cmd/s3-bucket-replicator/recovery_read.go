@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3replication"
 )
@@ -67,13 +68,25 @@ func runRecoveryRead(ctx context.Context, store s3replication.Store, flags recov
 	if len(report.Downloads) == 0 {
 		return issueErr
 	}
-	data, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return errors.Join(issueErr, err)
-	}
-	if err := writePrivateReplicaJSON(flags.output, append(data, '\n')); err != nil {
+	if err := publishRecoveryReadReport(flags.output, report); err != nil {
 		return errors.Join(issueErr, err)
 	}
 	fmt.Fprintf(os.Stderr, "Saved %d audited recovery reads to %s\n", len(report.Downloads), flags.output)
 	return issueErr
+}
+
+func publishRecoveryReadReport(path string, report s3replication.ReplicaRecoveryReadReport) error {
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writePrivateReplicaJSON(path, append(data, '\n'), func() error {
+		now := time.Now()
+		for _, download := range report.Downloads {
+			if !download.ExpiresAt.After(now) {
+				return fmt.Errorf("the recovery link for %q expired before publication", download.Key)
+			}
+		}
+		return nil
+	})
 }

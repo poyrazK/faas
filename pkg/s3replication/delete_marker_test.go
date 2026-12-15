@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,6 +15,15 @@ type markerCopyFixture struct {
 	*fixturePlacement
 	receipts map[string]api.ObjectDeletion
 	markers  int
+}
+
+func (f *markerCopyFixture) GetObjectDeletion(_ context.Context, _, bucket, id string) (api.ObjectDeletion, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if receipt, ok := f.receipts[id]; ok && receipt.BucketID == bucket {
+		return receipt, nil
+	}
+	return api.ObjectDeletion{}, &api.APIError{Problem: api.Problem{Status: http.StatusNotFound}}
 }
 
 func (f *markerCopyFixture) CreateObjectDeletion(_ context.Context, app, bucket string, req api.ObjectDeletionRequest) (api.ObjectDeletion, error) {
@@ -131,5 +141,76 @@ SELECT source_version_id::text FROM object_replication_heads WHERE policy_id=$1 
 	defer f.mu.Unlock()
 	if f.markers != 1 || f.puts != 2 || !bytes.Equal(f.dst[f.dstHead].data, newer.data) {
 		t.Fatal("delayed marker hid the newer replica or issued an extra mutation")
+	}
+}
+
+func TestDeleteMarkerResumeDiscardsUnsubmittedSupersededMarker(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	store := Store{Pool: pool}
+	ctx := t.Context()
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnableDeleteMarkers(ctx, policy.ID); err != nil {
+		t.Fatal(err)
+	}
+	f := &markerCopyFixture{fixturePlacement: newFixturePlacement(t, pool, policy, account, app),
+		receipts: make(map[string]api.ObjectDeletion)}
+	worker := Worker{Store: store, Placement: APIPlacement{Client: f, ScratchDir: t.TempDir()}}
+	f.publish(t, "original", true)
+	runRepairTestWorker(t, worker, policy.ID)
+	f.sourceMarker(t, true, "", nil)
+	work, err := store.Claim(ctx, policy.ID)
+	if err != nil || work == nil || !work.DeleteMarker {
+		t.Fatalf("claim delete marker: %+v, %v", work, err)
+	}
+	if err := store.SaveDeleteAttempt(ctx, *work, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Finish(ctx, *work, retry("interrupted_before_submit")); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "UPDATE object_replication_work SET available_at=now() WHERE id=$1", work.Sequence)
+	newer := f.publish(t, "replacement", true)
+	runRepairTestWorker(t, worker, policy.ID)
+	if status, err := store.Status(ctx, policy.ID); err != nil || status.Superseded != 1 || status.Pending != 1 {
+		t.Fatalf("superseded marker did not release the replacement: %+v, %v", status, err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.markers != 0 || !bytes.Equal(f.dst[f.dstHead].data, newer.data) {
+		t.Fatal("resuming an unsubmitted marker hid the destination or blocked the replacement")
+	}
+}
+
+func TestDeleteMarkerFinishReconcilesLateAdmission(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	store := Store{Pool: pool}
+	ctx := t.Context()
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnableDeleteMarkers(ctx, policy.ID); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixturePlacement(t, pool, policy, account, app)
+	f.sourceMarker(t, true, "", nil)
+	work, err := store.Claim(ctx, policy.ID)
+	if err != nil || work == nil || !work.DeleteMarker {
+		t.Fatalf("claim delete marker: %+v, %v", work, err)
+	}
+	work.DeleteReceiptID = uuid.NewString()
+	if err := store.SaveDeleteAttempt(ctx, *work, work.DeleteReceiptID); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, `
+INSERT INTO object_deletions (id,bucket_id,object_key,selector,state)
+VALUES ($1,$2,$3,'','prepared')`, work.DeleteReceiptID, work.TargetBucket, work.Key)
+	if err := store.Finish(ctx, *work, Outcome{State: "superseded", RequireUnadmittedDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := store.Status(ctx, policy.ID); err != nil || status.Superseded != 0 || status.Pending != 1 {
+		t.Fatalf("late journal admission escaped reconciliation: %+v, %v", status, err)
 	}
 }

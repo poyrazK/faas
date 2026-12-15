@@ -263,7 +263,27 @@ WHERE id=$1::uuid AND lease_token=$2::uuid AND lease_until>now()`, w.ID, w.Token
 		}
 		return tx.Commit(ctx)
 	}
-	updated, err := workdb.New().FinishReplicationWork(ctx, tx, workdb.FinishReplicationWorkParams{
+	q := workdb.New()
+	if result.RequireUnadmittedDelete {
+		// Serialize with deletion admission. Read the journal in a separate
+		// statement after locking so it includes any admission that won the race.
+		if _, err := q.LockReplicationDeleteAttempt(ctx, tx, workdb.LockReplicationDeleteAttemptParams{
+			PolicyID: w.ID, ID: w.Sequence, ReceiptID: w.DeleteReceiptID,
+		}); err != nil {
+			return fmt.Errorf("lock replica delete attempt: %w", err)
+		}
+		admitted, err := q.ReplicationDeleteAttemptAdmitted(ctx, tx, workdb.ReplicationDeleteAttemptAdmittedParams{
+			ReceiptID: w.DeleteReceiptID, BucketID: w.TargetBucket, ObjectKey: w.Key,
+		})
+		if err != nil {
+			return fmt.Errorf("check replica delete admission: %w", err)
+		}
+		if admitted {
+			result = retry("awaiting_delete_receipt")
+			scheduleRetry(w, &result)
+		}
+	}
+	updated, err := q.FinishReplicationWork(ctx, tx, workdb.FinishReplicationWorkParams{
 		PolicyID: w.ID, ID: w.Sequence, State: result.State, ErrorCode: result.Code, TargetVersion: result.TargetVersion,
 		RetrySeconds: result.RetryAfter.Seconds(), ClearAttempt: result.ClearAttempt,
 		ConfirmedFailure: result.ConfirmedFailure, RetryStreak: result.RetryStreak,

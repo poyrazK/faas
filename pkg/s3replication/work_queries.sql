@@ -42,6 +42,19 @@ SET state=sqlc.arg(state), error_code=sqlc.arg(error_code),
     retry_streak=sqlc.arg(retry_streak)
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND id=sqlc.arg(id) AND state='pending';
 
+-- name: LockReplicationDeleteAttempt :one
+SELECT id FROM object_replication_work
+WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND id=sqlc.arg(id)
+  AND delete_receipt_id=sqlc.arg(receipt_id)::text::uuid AND state='pending'
+FOR UPDATE;
+
+-- name: ReplicationDeleteAttemptAdmitted :one
+SELECT EXISTS (
+    SELECT 1 FROM object_deletions
+    WHERE id=sqlc.arg(receipt_id)::text::uuid AND bucket_id=sqlc.arg(bucket_id)::text::uuid
+      AND object_key=sqlc.arg(object_key)::text
+)::boolean;
+
 -- name: RetryBlockedReplicationWork :execrows
 UPDATE object_replication_work
 SET state='pending', available_at=now(), finished_at=NULL, error_code='', attempts=0,

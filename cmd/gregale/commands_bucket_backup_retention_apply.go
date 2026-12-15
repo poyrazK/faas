@@ -170,7 +170,7 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 }
 
 func recheckBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupPlanner, plan bucketBackupCleanupPlan, resume bool) error {
-	report, err := previewBucketBackupRetention(ctx, target, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, bucketBackupRetentionScanOptions{})
+	report, err := inspectBucketBackupRetention(ctx, target, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, bucketBackupRetentionScanOptions{}, plan.BackupID)
 	if err != nil {
 		return err
 	}

@@ -61,7 +61,7 @@ func runReadiness(ctx context.Context, store s3replication.Store, flags readines
 	_, printErr := os.Stdout.Write(raw)
 	var saveErr error
 	if flags.receipt != "" {
-		saveErr = writePrivateReplicaJSON(flags.receipt, raw)
+		saveErr = writePrivateReplicaJSON(flags.receipt, raw, nil)
 	}
 	if runErr == nil && report.DrillState == "failed" {
 		runErr = errors.New("one or more selected replicas did not verify")
@@ -69,7 +69,7 @@ func runReadiness(ctx context.Context, store s3replication.Store, flags readines
 	return errors.Join(runErr, printErr, saveErr)
 }
 
-func writePrivateReplicaJSON(path string, data []byte) error {
+func writePrivateReplicaJSON(path string, data []byte, beforePublish func() error) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".gregale-replica-readiness-*")
 	if err != nil {
 		return fmt.Errorf("create private replica file: %w", err)
@@ -78,6 +78,11 @@ func writePrivateReplicaJSON(path string, data []byte) error {
 	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return fmt.Errorf("write private replica file: %w", err)
+	}
+	if beforePublish != nil {
+		if err := beforePublish(); err != nil {
+			return err
+		}
 	}
 	if err := os.Link(file.Name(), path); err != nil {
 		return fmt.Errorf("publish private replica file: %w", err)

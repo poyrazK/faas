@@ -33981,3 +33981,11 @@ WHERE p.id=sqlc.arg(policy_id)::uuid AND p.account_id=sqlc.arg(account_id)::uuid
         AND f.code='checksum_mismatch'
   )
 FOR SHARE OF p,h;
+
+-- name: ObjectReplicationDeleteWorkState :one
+SELECT w.state
+FROM object_replication_policies p
+JOIN object_replication_work w ON w.policy_id=p.id
+WHERE p.target_bucket_id=sqlc.arg(bucket_id)::uuid AND w.object_key=sqlc.arg(object_key)::text
+  AND w.delete_receipt_id=sqlc.arg(receipt_id)::uuid
+FOR SHARE OF w;

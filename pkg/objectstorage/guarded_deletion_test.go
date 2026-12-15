@@ -68,6 +68,38 @@ func TestGuardedMarkerDeletionRecovery(t *testing.T) {
 				t.Fatalf("failed journal accepted a different guard under the same ID: %v", err)
 			}
 			req.ID = uuid.NewString()
+			if pg {
+				source, err := f.st.ReserveObjectBucket(ctx, state.ObjectBucket{
+					ID: uuid.NewString(), AccountID: b.AccountID, AppID: b.AppID,
+					Name: "replica-source", Scope: b.Scope, Region: b.Region, BackendID: b.BackendID,
+					BackendFingerprint: b.BackendFingerprint, PhysicalName: "replica-source-test",
+				}, api.DefaultObjectBucketsPerApp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				policyID := uuid.NewString()
+				if _, err := f.pool.Exec(ctx, `
+INSERT INTO object_replication_policies
+  (id,account_id,app_id,source_bucket_id,target_bucket_id,source_fingerprint,target_fingerprint,api_base,prefix)
+VALUES ($1,$2,$3,$4,$5,$6,$6,'https://worker.example.test','key')`,
+					policyID, b.AccountID, b.AppID, source.ID, b.ID, b.BackendFingerprint); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.pool.Exec(ctx, `
+INSERT INTO object_replication_work (policy_id,event_id,object_key,source_version_id,size_bytes,state,delete_receipt_id)
+VALUES ($1,'marker','key',$2,0,'superseded',$3)`, policyID, uuid.NewString(), req.ID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := service.StartRequest(ctx, b, req, f.policy); !errors.Is(err, state.ErrConflict) {
+					t.Fatalf("late POST admitted a superseded replica deletion: %v", err)
+				}
+				if _, err := f.st.GetObjectDeletion(ctx, b.AccountID, b.ID, req.ID); !errors.Is(err, state.ErrNotFound) {
+					t.Fatalf("rejected replica deletion has an admission journal: %v", err)
+				}
+				if _, err := f.pool.Exec(ctx, "UPDATE object_replication_work SET state='pending' WHERE policy_id=$1", policyID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			j, err = service.StartRequest(ctx, b, req, f.policy)
 			if err == nil || j.State != "dispatched" || deletes.Load() != 1 {
 				t.Fatalf("expected marker with lost acknowledgment: %+v, %v", j, err)

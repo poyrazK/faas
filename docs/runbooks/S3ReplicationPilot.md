@@ -714,9 +714,11 @@ The private output file contains signed GET URLs pinned to the selected
 versions, any required download headers, the expected SHA-256, and an audit
 ID per link. The default lifetime is 60 seconds and the maximum is five
 minutes. Treat the output file as a credential until the URLs expire.
-If a later issuance fails, the file contains the links already issued and
-the command exits with an error. Recovery reads use the destination bucket
-read authorization and work when the source placement is unavailable.
+If a later issuance fails, the command exits with an error and saves the
+links already issued if they are all still valid. If any link expires
+before publication, the command exits with an error and leaves the output
+path available for a retry. Recovery reads use destination bucket read
+authorization and work when the source placement is unavailable.
 
 ## Monitor replication
 

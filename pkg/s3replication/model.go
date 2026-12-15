@@ -122,6 +122,7 @@ type Outcome struct {
 	RetryStreak                            int32
 	ClearAttempt                           bool
 	ConfirmedFailure                       bool
+	RequireUnadmittedDelete                bool
 }
 
 type Repository interface {
@@ -155,6 +156,7 @@ type Placement interface {
 	Current(context.Context, string, string, string) (Version, error)
 	HasVersion(context.Context, string, string, string, string, bool) (bool, error)
 	DeleteMarker(context.Context, Work) (api.ObjectDeletion, error)
+	FindDeleteMarkerReceipt(context.Context, Work) (api.ObjectDeletion, bool, error)
 	Stage(context.Context, Work) (StagedPayload, error)
 	Verify(context.Context, Work, Receipt) error
 	BeginMultipart(context.Context, Work, Proof) (api.ObjectMultipartUpload, error)

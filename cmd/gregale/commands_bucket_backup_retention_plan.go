@@ -118,7 +118,7 @@ func planBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupPlan
 	if scan.Versioned {
 		return plan, errors.New("use the versioned cleanup planner for versioned inventories")
 	}
-	report, err := previewBucketBackupRetention(ctx, target, name, keepLast, keepDays, plan.EvaluatedAt, scan)
+	report, err := inspectBucketBackupRetention(ctx, target, name, keepLast, keepDays, plan.EvaluatedAt, scan, id)
 	if err != nil {
 		return plan, err
 	}

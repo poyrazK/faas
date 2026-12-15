@@ -118,6 +118,20 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 	if !errors.Is(e, ErrNotFound) {
 		return old, false, e
 	}
+	if j.ExpectedCurrentVersionID != "" {
+		// A worker may retire its saved ID after observing that the source
+		// marker was superseded. The work lock orders that decision with
+		// journal admission, even when an earlier POST is still in flight.
+		workState, err := q.ObjectReplicationDeleteWorkState(ctx, tx, sqlc.ObjectReplicationDeleteWorkStateParams{
+			BucketID: mustPgUUID(j.BucketID), ObjectKey: j.Key, ReceiptID: mustPgUUID(j.ID),
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return j, false, mapErr(err)
+		}
+		if err == nil && workState != "pending" {
+			return j, false, ErrConflict
+		}
+	}
 	// The source-row lock serializes admission with fence acquisition. Replays
 	// only observe their original journal and never admit another provider IO.
 	_, e = q.ObjectBucketWriteFenceRead(ctx, tx, mustPgUUID(j.BucketID))

@@ -171,6 +171,47 @@ func (q *Queries) ListRecentReplicationFailures(ctx context.Context, db DBTX, po
 	return items, nil
 }
 
+const lockReplicationDeleteAttempt = `-- name: LockReplicationDeleteAttempt :one
+SELECT id FROM object_replication_work
+WHERE policy_id=$1::text::uuid AND id=$2
+  AND delete_receipt_id=$3::text::uuid AND state='pending'
+FOR UPDATE
+`
+
+type LockReplicationDeleteAttemptParams struct {
+	PolicyID  string
+	ID        int64
+	ReceiptID string
+}
+
+func (q *Queries) LockReplicationDeleteAttempt(ctx context.Context, db DBTX, arg LockReplicationDeleteAttemptParams) (int64, error) {
+	row := db.QueryRow(ctx, lockReplicationDeleteAttempt, arg.PolicyID, arg.ID, arg.ReceiptID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const replicationDeleteAttemptAdmitted = `-- name: ReplicationDeleteAttemptAdmitted :one
+SELECT EXISTS (
+    SELECT 1 FROM object_deletions
+    WHERE id=$1::text::uuid AND bucket_id=$2::text::uuid
+      AND object_key=$3::text
+)::boolean
+`
+
+type ReplicationDeleteAttemptAdmittedParams struct {
+	ReceiptID string
+	BucketID  string
+	ObjectKey string
+}
+
+func (q *Queries) ReplicationDeleteAttemptAdmitted(ctx context.Context, db DBTX, arg ReplicationDeleteAttemptAdmittedParams) (bool, error) {
+	row := db.QueryRow(ctx, replicationDeleteAttemptAdmitted, arg.ReceiptID, arg.BucketID, arg.ObjectKey)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const retryBlockedReplicationWork = `-- name: RetryBlockedReplicationWork :execrows
 UPDATE object_replication_work
 SET state='pending', available_at=now(), finished_at=NULL, error_code='', attempts=0,

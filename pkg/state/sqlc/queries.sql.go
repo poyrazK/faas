@@ -79806,6 +79806,28 @@ func (q *Queries) ObjectReplicaRecoveryReadHead(ctx context.Context, db DBTX, ar
 	return column_1, err
 }
 
+const objectReplicationDeleteWorkState = `-- name: ObjectReplicationDeleteWorkState :one
+SELECT w.state
+FROM object_replication_policies p
+JOIN object_replication_work w ON w.policy_id=p.id
+WHERE p.target_bucket_id=$1::uuid AND w.object_key=$2::text
+  AND w.delete_receipt_id=$3::uuid
+FOR SHARE OF w
+`
+
+type ObjectReplicationDeleteWorkStateParams struct {
+	BucketID  pgtype.UUID
+	ObjectKey string
+	ReceiptID pgtype.UUID
+}
+
+func (q *Queries) ObjectReplicationDeleteWorkState(ctx context.Context, db DBTX, arg ObjectReplicationDeleteWorkStateParams) (string, error) {
+	row := db.QueryRow(ctx, objectReplicationDeleteWorkState, arg.BucketID, arg.ObjectKey, arg.ReceiptID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
 const objectRouteWriteSettle = `-- name: ObjectRouteWriteSettle :execrows
 UPDATE object_storage_write_admissions SET state='settled',settled_at=coalesce(settled_at,now()) WHERE id=$1 AND bucket_id=$2 AND kind='proxy' AND route_receipt
 `
