@@ -376,8 +376,8 @@ type restoreTimingBreakdown struct {
 	TunWaitMntnsMs     int64
 	TunWaitChrootMs    int64
 	TunSetupJailMs     int64
-	// TunSetupJailWorkUs is the helper's own in-namespace duration, self
-	// reported on stdout. TunSetupJailMs minus this is process-spawn cost.
+	// TunSetupJailWorkUs is the legacy helper's self-reported duration.
+	// The native path logs its parent-side breakdown separately.
 	TunSetupJailWorkUs int64
 	CgroupFenceMs      int64
 	// StagePreBootFilesMs is the single drive session that writes
@@ -2626,7 +2626,7 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		MaterializeVMStateMs: vmstateReady.Sub(vmstateStart).Milliseconds(),
 		ResolveImagesMs:      tResolve.Sub(vmstateReady).Milliseconds(),
 		StageDrivesMs:        tStageDrives.Sub(tResolve).Milliseconds(),
-		TunJournalChecksMs:   tunTimings.JournalChecksMs,
+		TunJournalChecksMs:   tunTimings.JournalChecks.Milliseconds(),
 		TunWaitMntnsMs:       tunTimings.WaitMntnsMs,
 		TunWaitChrootMs:      tunTimings.WaitChrootMs,
 		TunSetupJailMs:       tunTimings.SetupJailMs,
@@ -2693,10 +2693,17 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		"network_wait_ms", breakdown.NetworkWaitMs,
 		"bind_tun_ms", breakdown.BindTunMs,
 		"tun_journal_checks_ms", breakdown.TunJournalChecksMs,
+		"tun_journal_checks_us", tunTimings.JournalChecks.Microseconds(),
 		"tun_wait_mntns_ms", breakdown.TunWaitMntnsMs,
 		"tun_wait_chroot_ms", breakdown.TunWaitChrootMs,
 		"tun_setup_jail_ms", breakdown.TunSetupJailMs,
 		"tun_setup_jail_work_us", breakdown.TunSetupJailWorkUs,
+		"tun_native_prepare_us", tunTimings.NativeSetup.Prepare.Microseconds(),
+		"tun_native_start_us", tunTimings.NativeSetup.Start.Microseconds(),
+		"tun_native_gate_us", tunTimings.NativeSetup.Gate.Microseconds(),
+		"tun_native_wait_us", tunTimings.NativeSetup.Wait.Microseconds(),
+		"tun_native_retire_us", tunTimings.NativeSetup.Retire.Microseconds(),
+		"tun_native_receipt_us", tunTimings.NativeSetup.Receipt.Microseconds(),
 		"cgroup_fence_ms", breakdown.CgroupFenceMs,
 		"load_snapshot_ms", breakdown.LoadSnapshotMs,
 		"resume_hook_ms", breakdown.ResumeHookMs,
@@ -6798,21 +6805,19 @@ func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, 
 // the jailer twice, one nsenter process spawn, then the cgroup fence), so it
 // is split before anything is optimised.
 type bindTunTimings struct {
-	// JournalChecksMs is the native path's ownership and journal checks before
+	// JournalChecks is the native path's ownership and journal checks before
 	// it starts waiting for the jailer; zero on the legacy path.
-	JournalChecksMs int64
+	JournalChecks time.Duration
 	// WaitMntnsMs waits for jailer to unshare its mount namespace.
 	WaitMntnsMs int64
 	// WaitChrootMs waits for the jailed helper and /dev to appear, which
 	// proves /proc/<pid>/root has switched to this instance.
 	WaitChrootMs int64
-	// SetupJailMs is the nsenter invocation that prepares /dev, binds the
-	// TUN device and mknods KVM. It is two process spawns (nsenter, then
-	// the helper it execs) plus a few mount/mknod syscalls.
-	SetupJailMs int64
-	// SetupJailWorkUs is what the helper reports for its own work inside
-	// the namespace, so SetupJailMs minus it isolates spawn overhead.
-	SetupJailWorkUs int64
+	// SetupJailMs covers the legacy nsenter invocation or the journaled
+	// native device handoff, excluding the namespace and chroot waits.
+	SetupJailMs     int64
+	SetupJailWorkUs int64            // legacy helper's own in-namespace time
+	NativeSetup     nativeSetupTimes // native path only, operator debug log
 }
 
 // parseSetupJailWorkUs reads the helper's self-reported duration. A helper

@@ -128,3 +128,33 @@ go test -tags metal ./cmd/e2e \
 This diagnostic currently verifies successful restores and complete
 correlation. It records the known burst-latency miss for the follow-up fix;
 the serialized and concurrent p95 budgets remain the release acceptance gate.
+
+## Native jail device setup
+
+For native restores, inspect vmmd's `restore timing breakdown` debug record.
+`tun_journal_checks_us` gives the same pre-handoff interval as
+`tun_journal_checks_ms` with finer resolution. The namespace and chroot waits
+and the cgroup fence remain separate. The following parent-side measurements
+subdivide `tun_setup_jail_ms` before rounding. They are zero on the legacy path.
+
+| Field | Interval |
+| --- | --- |
+| `tun_native_prepare_us` | Pin inputs and prepare the helper, excluding the two jailer waits |
+| `tun_native_start_us` | Time inside the parent's `cmd.Start` call |
+| `tun_native_gate_us` | Close parent descriptors, persist authorization and release the helper |
+| `tun_native_wait_us` | Gate release until the parent observes helper exit and output completion |
+| `tun_native_retire_us` | Retire the helper and confirm cgroup cleanup |
+| `tun_native_receipt_us` | Recheck ownership, validate and persist the receipt |
+
+Helper initialization can overlap authorization. The wait includes any remaining
+startup and scheduling delay. Avoid adding these measurements to their parent
+interval or treating the wait as time spent entirely on device syscalls.
+
+Run `go test ./pkg/fcvm -run '^$' -bench '^BenchmarkNativeJailDeviceChecks$' -benchmem`
+to compare journal checks on the same filesystem. The benchmark stops before
+pinning descriptors and uses fixture kernel state. For the real handoff on a
+dedicated native x86_64 KVM test host, run
+`sudo make test-metal PKGS=./pkg/fcvm RUN_REGEX=TestMetalNativeJailDeviceHandoff RUN_ARGS=-v`.
+Compare like-for-like helper binaries using the logged helper name. This test
+uses an already established jail. Measure full wakes separately with the gate
+above.

@@ -175,12 +175,18 @@ func nativeMetalJailDeviceFixture(t *testing.T, crash bool) {
 		}
 		var output nativeHostHelperOutput
 		command.Stdout, command.Stderr = &output, &output
+		var capture nativeDeviceTimings
+		helpers.deviceTimings = &capture
+		started := time.Now()
 		if err := helpers.run(ctx, owner, command, 10*time.Second); err != nil {
 			t.Fatalf("native device handoff: %v %s", err, output.Bytes())
 		}
 		if err := helpers.confirmDeviceReceipt(ctx, owner, output.Bytes()); err != nil {
 			t.Fatal(err)
 		}
+		timing := capture.partition(started, time.Now())
+		t.Logf("native device handoff helper=%s checks_us=%d mntns_ms=%d chroot_ms=%d setup=%+v",
+			filepath.Base(helper), timing.JournalChecks.Microseconds(), timing.WaitMntnsMs, timing.WaitChrootMs, timing.NativeSetup)
 		if err := helpers.requireDeviceReady(owner); err != nil {
 			t.Fatal(err)
 		}

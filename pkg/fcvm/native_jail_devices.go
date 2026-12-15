@@ -103,15 +103,11 @@ func newNativeJailDeviceCommand(helper string) (*exec.Cmd, error) {
 	return command, nil
 }
 
-func (j *nativeHostHelperJournal) prepareDeviceInputs(ctx context.Context, owner nativeLaunchRecord) (nativeJailDeviceInputs, error) {
+func (j *nativeHostHelperJournal) prepareDeviceInputs(ctx context.Context, owner nativeLaunchRecord, helpers []nativeHostHelperRecord, binding *nativeTunBindRecord) (nativeJailDeviceInputs, error) {
 	if j.owner.jailDevices == nil {
 		return nil, errors.New("native jail device setup: native handoff backend unavailable")
 	}
-	records, err := j.records(owner)
-	if err != nil {
-		return nil, err
-	}
-	for _, record := range records {
+	for _, record := range helpers {
 		if record.JailDevice != nil {
 			return nil, errors.New("native jail device setup: original generation already retains a setup frame")
 		}
@@ -119,23 +115,19 @@ func (j *nativeHostHelperJournal) prepareDeviceInputs(ctx context.Context, owner
 	if owner.Lease.Networkless {
 		return j.owner.jailDevices.Prepare(ctx, owner, j.deviceRoot, nativeTunSource{})
 	}
-	tun := nativeTunBindJournal{owner: j.owner, backend: j.owner.tunBinds}
-	bindings, err := tun.records()
-	if err != nil {
-		return nil, err
+	if binding == nil || !sameNativeTunOwner(*binding, owner) || !binding.Ready || binding.Removed {
+		return nil, errors.New("native jail device setup: original host TUN binding is absent")
 	}
-	for _, binding := range bindings {
-		if sameNativeTunOwner(binding, owner) && binding.Ready && !binding.Removed {
-			if binding.Root != j.deviceRoot {
-				return nil, errors.New("native jail device setup: original root differs from host TUN authority")
-			}
-			return j.owner.jailDevices.Prepare(ctx, owner, j.deviceRoot, binding.Source)
-		}
+	if binding.Root != j.deviceRoot {
+		return nil, errors.New("native jail device setup: original root differs from host TUN authority")
 	}
-	return nil, errors.New("native jail device setup: original host TUN binding is absent")
+	return j.owner.jailDevices.Prepare(ctx, owner, j.deviceRoot, binding.Source)
 }
 
 func (j *nativeHostHelperJournal) confirmDeviceReceipt(ctx context.Context, expected nativeLaunchRecord, data []byte) (err error) {
+	if j.deviceTimings != nil {
+		j.deviceTimings.receiptStart = time.Now()
+	}
 	var receipt jailsetup.DeviceSetupReceipt
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		return err
@@ -222,6 +214,16 @@ type nativeDeviceTimings struct {
 	prepareStart time.Time
 	// waitMntns and waitChroot are the two jailer waits inside that window.
 	waitMntns, waitChroot time.Duration
+	// Parent-side boundaries, all recorded on the launch caller's goroutine.
+	startCall, startDone, gateReleased, waitDone, receiptStart time.Time
+}
+
+// nativeSetupTimes subdivides SetupJailMs on successful native launches.
+// Start measures cmd.Start only. The helper can initialize while the parent
+// closes descriptors and journals authorization (Gate). Wait measures the
+// remaining delay from gate release through observing the helper's exit.
+type nativeSetupTimes struct {
+	Prepare, Start, Gate, Wait, Retire, Receipt time.Duration
 }
 
 // nativeJailDeviceWaits is implemented by device inputs that measured how long
@@ -247,15 +249,27 @@ func (t *nativeDeviceTimings) notePrepare(start time.Time, inputs nativeJailDevi
 func (t *nativeDeviceTimings) partition(started, ended time.Time) bindTunTimings {
 	total := ended.Sub(started)
 	if t == nil || t.prepareStart.IsZero() {
-		return bindTunTimings{JournalChecksMs: total.Milliseconds()}
+		return bindTunTimings{JournalChecks: total}
 	}
 	checks := min(max(t.prepareStart.Sub(started), 0), total)
 	rest := max(total-checks-t.waitMntns-t.waitChroot, 0)
+	var setup nativeSetupTimes
+	if !t.waitDone.IsZero() && !t.receiptStart.IsZero() {
+		setup = nativeSetupTimes{
+			Prepare: max(t.startCall.Sub(t.prepareStart)-t.waitMntns-t.waitChroot, 0),
+			Start:   t.startDone.Sub(t.startCall),
+			Gate:    t.gateReleased.Sub(t.startDone),
+			Wait:    t.waitDone.Sub(t.gateReleased),
+			Retire:  t.receiptStart.Sub(t.waitDone),
+			Receipt: ended.Sub(t.receiptStart),
+		}
+	}
 	return bindTunTimings{
-		JournalChecksMs: checks.Milliseconds(),
-		WaitMntnsMs:     t.waitMntns.Milliseconds(),
-		WaitChrootMs:    t.waitChroot.Milliseconds(),
-		SetupJailMs:     rest.Milliseconds(),
+		NativeSetup:   setup,
+		JournalChecks: checks,
+		WaitMntnsMs:   t.waitMntns.Milliseconds(),
+		WaitChrootMs:  t.waitChroot.Milliseconds(),
+		SetupJailMs:   rest.Milliseconds(),
 	}
 }
 
