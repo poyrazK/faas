@@ -70,8 +70,12 @@ type ProjectEnvironmentCloneResult struct {
 	ProjectSecretsCopied   int // ADR-1139
 	WorkloadsCopied        int
 	BindingsCopied         int
-	RoutesCopied           int
-	PoliciesCopied         int
+	// CacheVariablesRemoved names ("app KEY") the cache URLs apid removed
+	// from the new environment after the copy (ADR-20261116192126
+	// amendment 5); the store never fills it.
+	CacheVariablesRemoved []string
+	RoutesCopied          int
+	PoliciesCopied        int
 	// CronsCopied counts the crons a full clone copied paused
 	// (ADR-20261104120000 amendment 2026-11-12).
 	CronsCopied int
@@ -432,7 +436,7 @@ func (m *MemStore) CloneProjectEnvironment(ctx context.Context, clone ProjectEnv
 	}
 	if clone.capturedValues == nil {
 		if !pullRequest {
-			result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created.CreatedAt)
+			result.ProjectSecretsCopied = m.copyProjectEnvironmentSharedSecretsLocked(clone, created)
 			result.SecretReferencesCopied = m.copyProjectEnvironmentSecretReferencesLocked(apps, source.ID, created, now)
 		}
 		m.copyProjectEnvironmentSecretSuppressionsLocked(apps, source.ID, created, now)
@@ -612,7 +616,7 @@ func (m *MemStore) copyProjectEnvironmentSecretReferencesLocked(apps map[string]
 	}
 	for key, row := range rows {
 		m.appEnvironmentSecretRefs[key] = row
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(key.AppID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(key.AppID, target.Slug, now)
 	}
 	return len(rows)
 }
@@ -626,7 +630,7 @@ func (m *MemStore) copyProjectEnvironmentSecretSuppressionsLocked(apps map[strin
 	}
 	for key := range rows {
 		m.appEnvironmentSecretSuppressions[key] = now
-		m.markEnvironmentRuntimeChangedAndSnapshotsLocked(key.AppID, target.Slug, now)
+		m.markEnvironmentSecretIntentChangedLocked(key.AppID, target.Slug, now)
 	}
 }
 

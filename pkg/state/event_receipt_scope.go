@@ -15,6 +15,7 @@ import (
 // a retained event (ADR-20261025211616): the producer the event was stamped
 // with ("" for an unstamped event) and each recipient's app by subscription.
 type EventReceiptScope struct {
+	OutboxID      int64
 	Producer      string
 	RecipientApps map[string]string
 }
@@ -31,7 +32,7 @@ func (s *PgStore) EventReceiptScope(ctx context.Context, accountID, source, even
 	if err != nil {
 		return EventReceiptScope{}, fmt.Errorf("read event receipt scope: %w", err)
 	}
-	scope := EventReceiptScope{Producer: row.Producer, RecipientApps: map[string]string{}}
+	scope := EventReceiptScope{OutboxID: row.OutboxID, Producer: row.Producer, RecipientApps: map[string]string{}}
 	if err := json.Unmarshal(row.RecipientApps, &scope.RecipientApps); err != nil {
 		return EventReceiptScope{}, fmt.Errorf("decode event receipt scope: %w", err)
 	}
@@ -49,7 +50,7 @@ func (m *MemStore) EventReceiptScope(_ context.Context, accountID, source, event
 	if err := json.Unmarshal(work.Payload, &envelope); err != nil {
 		return EventReceiptScope{}, err
 	}
-	scope := EventReceiptScope{Producer: envelope.Producer, RecipientApps: map[string]string{}}
+	scope := EventReceiptScope{OutboxID: work.ID, Producer: envelope.Producer, RecipientApps: map[string]string{}}
 	for _, recipient := range work.RecipientSnapshot {
 		scope.RecipientApps[recipient.ID] = recipient.AppID
 	}

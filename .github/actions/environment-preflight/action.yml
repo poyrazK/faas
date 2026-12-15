@@ -31,6 +31,22 @@ inputs:
     description: "Include non-secret source configuration in the promotion preview"
     required: false
     default: "false"
+  postgres-schema-baselines:
+    description: "Optional schema manifest path. With a review report, this is a repository-relative path in the release commit."
+    required: false
+    default: ""
+  postgres-schema-review-report:
+    description: "Optional successful baseline PR check report supplied through trusted CI."
+    required: false
+    default: ""
+  postgres-schema-release-commit:
+    description: "Exact local Git commit containing the schema manifest when a review report is supplied."
+    required: false
+    default: ""
+  postgres-writer-evidence:
+    description: "Optional path to a reviewed PostgreSQL staged writer evidence manifest."
+    required: false
+    default: ""
 
 outputs:
   status:
@@ -48,6 +64,39 @@ outputs:
   blocking-reasons:
     description: "JSON array of blockers from the promotion preview"
     value: ${{ steps.preflight.outputs.blocking-reasons }}
+  postgres-schema-status:
+    description: "PostgreSQL schema verdict: match, drift, unknown, or not_requested."
+    value: ${{ steps.preflight.outputs.postgres-schema-status }}
+  postgres-schema-code:
+    description: "Stable PostgreSQL schema verdict code."
+    value: ${{ steps.preflight.outputs.postgres-schema-code }}
+  postgres-schema-next-action:
+    description: "Next action for the PostgreSQL schema gate: none, compare_baseline, review_bindings, retry_preflight, or check_evidence."
+    value: ${{ steps.preflight.outputs.postgres-schema-next-action }}
+  postgres-schema-databases:
+    description: "JSON array of database IDs and PostgreSQL schema verdicts."
+    value: ${{ steps.preflight.outputs.postgres-schema-databases }}
+  postgres-schema-review-status:
+    description: "Offline review report verdict: verified, blocked, failed, or not_requested."
+    value: ${{ steps.preflight.outputs.postgres-schema-review-status }}
+  postgres-schema-review-code:
+    description: "Stable result code for the offline review report check."
+    value: ${{ steps.preflight.outputs.postgres-schema-review-code }}
+  postgres-schema-reviewed-sha256:
+    description: "Manifest fingerprint recorded by the trusted PR check."
+    value: ${{ steps.preflight.outputs.postgres-schema-reviewed-sha256 }}
+  postgres-schema-release-sha256:
+    description: "Manifest fingerprint found in the specified release commit."
+    value: ${{ steps.preflight.outputs.postgres-schema-release-sha256 }}
+  postgres-writer-status:
+    description: "PostgreSQL staged writer verdict, or not_requested."
+    value: ${{ steps.preflight.outputs.postgres-writer-status }}
+  postgres-writer-code:
+    description: "Stable PostgreSQL staged writer verdict code."
+    value: ${{ steps.preflight.outputs.postgres-writer-code }}
+  postgres-writer-retryable:
+    description: "Whether the writer check can be retried without reviewing a new plan."
+    value: ${{ steps.preflight.outputs.postgres-writer-retryable }}
   cli-version:
     description: "Version of the bundled Gregale CLI"
     value: ${{ steps.preflight.outputs.cli-version }}
@@ -67,4 +116,8 @@ runs:
         INPUT_TO: ${{ inputs.to }}
         INPUT_PROFILE: ${{ inputs.profile }}
         INPUT_SYNC_CONFIG: ${{ inputs.sync-config }}
+        INPUT_POSTGRES_SCHEMA_BASELINES: ${{ inputs.postgres-schema-baselines }}
+        INPUT_POSTGRES_SCHEMA_REVIEW_REPORT: ${{ inputs.postgres-schema-review-report }}
+        INPUT_POSTGRES_SCHEMA_RELEASE_COMMIT: ${{ inputs.postgres-schema-release-commit }}
+        INPUT_POSTGRES_WRITER_EVIDENCE: ${{ inputs.postgres-writer-evidence }}
       run: bash "$ACTION_PATH/src/run.sh"

@@ -298,7 +298,7 @@ type composeBootInputs struct {
 func composeBootEnv(app composeBootApp, in composeBootInputs) (env map[string]string, managed map[string]bool) {
 	env = map[string]string{}
 	for key, value := range composeBootEnvValues(app.service.Environment) {
-		if !projectsetup.PlatformProvidedEnvKey(key) {
+		if !projectsetup.PlatformOwnedEnvKey(key) {
 			env[key] = value
 		}
 	}
@@ -346,7 +346,7 @@ func composeBootEnvCheck(app composeBootApp, in composeBootInputs, managed map[s
 	imported := projectsetup.PlanEnvImport(in.composeEnv, app.workload.Name, callable, limits, false).Values
 	var missing []string
 	for key := range composeBootEnvValues(app.service.Environment) {
-		if _, ok := imported[key]; ok || managed[key] || projectsetup.PlatformProvidedEnvKey(key) {
+		if _, ok := imported[key]; ok || managed[key] || projectsetup.PlatformOwnedEnvKey(key) {
 			continue
 		}
 		missing = append(missing, key)

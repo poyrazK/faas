@@ -79,11 +79,12 @@ func (s *server) inspectCheckedRollback(ctx context.Context, app state.App, req 
 	if err != nil {
 		return checkedRollbackSelection{target: target}, api.ErrRollbackTargetIneligible("select a superseded or zero-traffic live deployment of this app")
 	}
+	selection := checkedRollbackSelection{target: target, currentID: currentID}
 	if problem := s.rollbackTargetApprovalProblem(ctx, app, target); problem != nil {
-		return checkedRollbackSelection{target: target}, problem
+		return selection, problem
 	}
 	crossed, problem := s.rollbackReleaseGuard(ctx, app, target, req.AcknowledgeReleases)
-	selection := checkedRollbackSelection{target: target, currentID: currentID, crossed: crossed}
+	selection.crossed = crossed
 	if problem != nil {
 		return selection, problem
 	}
@@ -119,11 +120,22 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 	}
 	operation, err := store.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, currentID, req.Reason)
 	if err != nil {
+		var refused *state.ReleaseEventLossRollbackRefusal
+		if errors.As(err, &refused) {
+			return operation, target, api.NewProblem(http.StatusConflict, refused.Code, "Event watch rollback blocked", "The watch's rollback safety checks did not pass.")
+		}
+		if errors.Is(err, state.ErrReleaseEventLossAwaitingSample) {
+			return operation, target, api.ErrCapacity("Event loss rollback is waiting for a fresh, fully checked sample.")
+		}
 		if problem := rollbackAttemptProblem(err); problem != nil {
 			return operation, target, problem
 		}
 		if errors.Is(err, state.ErrLayerArtifactRetired) {
 			return operation, target, rollbackTargetArtifactsReclaimed()
+		}
+		if errors.Is(err, state.ErrRollbackVerificationChanged) {
+			return operation, target, api.NewProblem(http.StatusConflict, api.CodeReleaseReviewChanged,
+				"Rollback verification unavailable", "The retained production checks must support the selected rollback pair and GET path.")
 		}
 		if errors.Is(err, state.ErrCheckedRollbackChanged) || errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNoRollbackTarget) {
 			return operation, target, api.NewProblem(http.StatusConflict, "rollback_deployment_changed", "Rollback selection changed", "The expected deployment must still serve all traffic, with no active rollout or other rollback in this scope.")

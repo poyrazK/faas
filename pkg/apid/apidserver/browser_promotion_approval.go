@@ -17,6 +17,8 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
+	"github.com/onebox-faas/faas/pkg/apid/promotion"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -100,6 +102,103 @@ func (s *server) checkedBrowserApproval(ctx context.Context, acct state.Account,
 	return plan, nil
 }
 
+// The browser has an authenticated human session and a checked ticket.
+func (s *server) checkedHumanBrowserApproval(r *http.Request, owner state.Account, ticket browserApprovalTicket) (projectEnvironmentPromotionPlan, *api.Problem) {
+	ctx := r.Context()
+	plan, problem := s.checkedBrowserApproval(ctx, owner, ticket)
+	if problem != nil {
+		return plan, problem
+	}
+	var schemaProblem *api.Problem
+	if plan.SchemaManifest != nil {
+		check := s.observeHumanBrowserPromotionSchema(r, owner, ticket, &plan)
+		plan.Preview.PostgresSchema = &check.Verdict
+		if !check.Verdict.Matches(*plan.SchemaManifest) {
+			schemaProblem = promotionSchemaAdmissionProblem(check)
+			if schemaProblem.Code == api.CodePromotionPostgresSchemaNeedsReview {
+				return plan, schemaProblem
+			}
+		}
+	}
+	if plan.WriterBinding == nil {
+		return plan, schemaProblem
+	}
+	if ticket.OrgID != "" {
+		return plan, api.NewProblem(http.StatusForbidden, api.CodePromotionPostgresWriterAccessRequired,
+			"Writer evidence unavailable", "Hosted PostgreSQL writer evidence is available for personal workspace promotions.")
+	}
+	binding := plan.WriterBinding
+	check := observeBoundPromotionWriter(s.readPromotionPostgresWriter(ctx, owner, &plan, binding.Evidence), binding)
+	plan.Preview.PostgresWriter = &check.Verdict
+	if !check.Verdict.Matches(binding.Evidence) {
+		return plan, browserPromotionEvidenceProblem(schemaProblem, promotionWriterAdmissionProblem(check))
+	}
+	return plan, schemaProblem
+}
+
+func (s *server) observeHumanBrowserPromotionSchema(r *http.Request, owner state.Account, ticket browserApprovalTicket,
+	plan *projectEnvironmentPromotionPlan) api.ProjectPromotionPostgresSchemaObservation {
+	manifest := *plan.SchemaManifest
+	// A browser session has no project grant. Use the scope of the ticket whose
+	// reviewer and project/environment identity have already been checked.
+	ctx := managedpostgres.WithOwnership(r.Context(), ticket.OrgID, owner.ResourceOwnerID())
+	subject := flagSubject(r, actorAccount(r, owner))
+	subject.OrgID = ticket.OrgID
+	var orgSlug string
+	if ticket.OrgID != "" {
+		org, err := s.store.OrgByID(ctx, ticket.OrgID)
+		if err != nil {
+			return schemaObservation(manifest, promotion.UnknownPostgresSchema("postgres_schema_unavailable", "Could not verify the destination organization."))
+		}
+		orgSlug = org.Slug
+	}
+	return s.observePromotionPostgresSchemaInScope(ctx, owner, plan, manifest, subject, orgSlug)
+}
+
+func (s *server) checkBrowserPromotionSchemaForAPI(r *http.Request, acct state.Account, plan *projectEnvironmentPromotionPlan) *api.Problem {
+	if plan.SchemaManifest == nil {
+		return nil
+	}
+	check := s.observePromotionPostgresSchema(r, acct, plan, *plan.SchemaManifest)
+	if check.Verdict.Matches(*plan.SchemaManifest) {
+		return nil
+	}
+	if !s.canReadPromotionPostgres(r) {
+		check.Verdict.Databases = []api.ProjectPromotionPostgresSchemaRow{}
+	}
+	return promotionSchemaAdmissionProblem(check)
+}
+
+func (s *server) checkBrowserPromotionWriterForAPI(r *http.Request, acct state.Account, plan *projectEnvironmentPromotionPlan) *api.Problem {
+	if plan.WriterBinding == nil {
+		return nil
+	}
+	check := s.observeAdmissionWriter(r, acct, plan)
+	if !check.Verdict.Matches(plan.WriterBinding.Evidence) {
+		return promotionWriterAdmissionProblem(check)
+	}
+	return nil
+}
+
+func (s *server) checkBrowserPromotionEvidenceForAPI(r *http.Request, acct state.Account, plan *projectEnvironmentPromotionPlan, checkSchema bool) *api.Problem {
+	var schemaProblem *api.Problem
+	if checkSchema {
+		schemaProblem = s.checkBrowserPromotionSchemaForAPI(r, acct, plan)
+		if schemaProblem != nil && schemaProblem.Code == api.CodePromotionPostgresSchemaNeedsReview {
+			return schemaProblem
+		}
+	}
+	return browserPromotionEvidenceProblem(schemaProblem, s.checkBrowserPromotionWriterForAPI(r, acct, plan))
+}
+
+// A definitive writer conflict takes precedence over a temporary schema outage.
+func browserPromotionEvidenceProblem(schema, writer *api.Problem) *api.Problem {
+	if schema != nil && (writer == nil || writer.Code == api.CodePromotionPostgresWriterUnavailable) {
+		return schema
+	}
+	return writer
+}
+
 func browserApprovalUnavailable() *api.Problem {
 	return api.NewProblem(http.StatusGone, api.CodeBrowserApprovalUnavailable, "Review unavailable", "the review expired, was used, or its account or environment changed; create a new plan")
 }
@@ -117,6 +216,10 @@ func (s *server) requestBrowserPromotionApproval(w http.ResponseWriter, r *http.
 	}
 	if !plan.Preview.ToEnvironmentProtected || plan.SyncConfig {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProjectEnvironmentApprovalInvalid, "Protected promotion required", "browser review is available only for protected promotions that preserve target configuration"))
+		return
+	}
+	if problem := s.checkBrowserPromotionEvidenceForAPI(r, acct, &plan, true); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	result, err := s.mintBrowserApproval(r.Context(), acct, plan, input)
@@ -182,31 +285,55 @@ func (s *server) exchangeBrowserPromotionApproval(w http.ResponseWriter, r *http
 		return
 	}
 	if claimedAccount == "" {
-		api.WriteProblem(w, api.NewProblem(404, api.CodeBrowserApprovalPending, "Awaiting human review", "open the review link in Gregale and approve the exact promotion"))
-		return
+		wire, err := decodeProjectEnvironmentPromotionToken(ticket.PromotionToken)
+		if err != nil {
+			api.WriteProblem(w, browserApprovalUnavailable())
+			return
+		}
+		if wire.PostgresWriter == nil {
+			api.WriteProblem(w, browserApprovalPending())
+			return
+		}
 	}
 	if !s.browserApprovalExchangeAllowed(r, acct, ticket, claimedAccount) {
 		api.WriteProblem(w, browserApprovalUnavailable())
 		return
 	}
-	if _, problem := s.checkedBrowserApproval(r.Context(), acct, ticket); problem != nil {
+	plan, problem := s.checkedBrowserApproval(r.Context(), acct, ticket)
+	if problem != nil {
 		api.WriteProblem(w, problem)
+		return
+	}
+	// Pending exchange polls do not read catalogs before the human approves.
+	if problem := s.checkBrowserPromotionEvidenceForAPI(r, acct, &plan, claimedAccount != ""); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if claimedAccount == "" {
+		api.WriteProblem(w, browserApprovalPending())
 		return
 	}
 	s.returnBrowserApproval(w, r, acct, ticket, input.ExchangeCode, claimedAccount)
 }
 
-// browserApprovalExchangeAllowed checks who claimed the review and who
-// exchanges it. A personal review is claimed and exchanged by the account
+func browserApprovalPending() *api.Problem {
+	return api.NewProblem(http.StatusNotFound, api.CodeBrowserApprovalPending, "Awaiting human review", "open the review link in Gregale and approve the exact promotion")
+}
+
+// browserApprovalExchangeAllowed checks who exchanges the review and, after
+// the review is claimed, who approved it. A personal review is claimed and exchanged by the account
 // itself. A company project's review is exchanged only by the member who
 // asked for it, and its reviewer must still be a member who may approve.
 func (s *server) browserApprovalExchangeAllowed(r *http.Request, acct state.Account, ticket browserApprovalTicket, claimedAccount string) bool {
 	if ticket.OrgID == "" {
-		return claimedAccount == acct.ID
+		return claimedAccount == "" || claimedAccount == acct.ID
 	}
 	grant, shared := projectaccess.From(r.Context())
 	if !shared || grant.Org.ID != ticket.OrgID || grant.Actor.ID != ticket.RequesterID {
 		return false
+	}
+	if claimedAccount == "" {
+		return true
 	}
 	allowed, err := projectaccess.MayApprove(r.Context(), s.store, ticket.OrgID, claimedAccount)
 	return err == nil && allowed

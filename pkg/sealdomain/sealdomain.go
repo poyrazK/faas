@@ -41,6 +41,10 @@ const (
 	// neond seals and opens them on the control plane; apid, which asks
 	// neond to call Neon, never holds the identity.
 	Neon Domain = "neon"
+	// Consumer holds API consumers' upstream credentials for sold MCP
+	// servers (ADR-20261206150000). apid seals with the recipient alone;
+	// only secretd on the control plane opens a value, per call.
+	Consumer Domain = "consumer"
 
 	// Dedicated identities that predate the registry (ADR-1737, ADR
 	// 20261016151947, ADR-1591). They are listed so every sealed column has
@@ -150,6 +154,15 @@ var registry = []Spec{
 		// apid to the fleet recipient, opened by vmmd to register a
 		// session's VM with the agent egress gateway.
 		cols("sandbox_egress_proxies", "sealed_url"),
+		// ADR-20261208174206 §6: a session's brokered credentials and its
+		// broker CA key, sealed by apid to the fleet recipient (a group
+		// value inside it resealed by secretd), opened by vmmd to register
+		// the session's VM with the agent egress gateway's broker.
+		cols("sandbox_sessions", "credentials_sealed"),
+		// ADR-20261204214006 §4: a database task's console login, sealed by
+		// apid to the runtime domain as binding credentials are, delivered
+		// by schedd and opened by vmmd as the task VM's only secret.
+		cols("postgres_database_tasks", "credential_ciphertext"),
 	)},
 	{Domain: Outbound, Readers: []string{"outboundd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("outbound_integration_credentials", "authorization_sealed"),
@@ -160,6 +173,9 @@ var registry = []Spec{
 	{Domain: Build, Readers: []string{"imaged", "vmmd", "secretd"}, Roles: bothRoles, Wired: true, Columns: join(
 		cols("app_registry_credentials", "password_encrypted"),
 		cols("job_registry_credentials", "password_encrypted"),
+		// ADR-20261205140000: a Compose project's credentials, opened by the
+		// same pullers when an app holds none of its own for the host.
+		cols("project_registry_credentials", "password_encrypted"),
 	)},
 	{Domain: Source, Readers: []string{"githubd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("github_installations", "sealed_install_token"),
@@ -187,6 +203,7 @@ var registry = []Spec{
 		cols("alert_webhook_stand_downs", "webhook_secret_sealed"),
 		cols("alert_channel_stand_downs", "pagerduty_target_sealed"),
 		cols("notification_channels", "target_sealed"),
+		cols("analytics_export_destinations", "secret_sealed"),
 		cols("mcp_readiness_pagerduty_policies", "integration_key_sealed"),
 		cols("mcp_readiness_fallback_policies", "integration_key_sealed", "webhook_secret_sealed"),
 	)},
@@ -195,6 +212,11 @@ var registry = []Spec{
 	// there is no fleet copy.
 	{Domain: Neon, Readers: []string{"neond"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("neon_project_keys", "sealed_key"),
+	)},
+	// Consumer upstream credentials (ADR-20261206150000 §2). secretd is the
+	// only reader; the table is new, so there is no fleet copy.
+	{Domain: Consumer, Readers: []string{"secretd"}, Roles: cpOnly, Wired: true, Columns: join(
+		cols("consumer_credentials", "sealed_value"),
 	)},
 	{Domain: Storage, Readers: []string{"s3-gatewayd"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("object_storage_s3_credentials", "secret_sealed"),
@@ -227,9 +249,12 @@ var registry = []Spec{
 	// (Pipeline).
 	{Domain: Account, Readers: []string{"apid", "apid-clone-worker", "apid-data-pipeline-worker"}, Roles: cpOnly, Wired: true, Columns: join(
 		cols("accounts", "mfa_secret_encrypted"),
+		// ADR-20261209093623: the per-account key of customer-user digests.
+		cols("account_subject_keys", "key_sealed"),
 		cols("tool_oauth_connections", "credentials_ciphertext"),
 		cols("tool_oauth_authorizations", "flow_ciphertext"),
 		cols("hosted_task_source_intents", "ciphertext"),
+		cols("sandbox_job_secrets", "ciphertext"),
 		// apid seals a managed workflow's plan and its workflow worker
 		// opens it; schedd never reads it.
 		cols("agent_execution_workflows", "sealed_plan"),
@@ -303,8 +328,19 @@ var PlaintextSecretColumns = []Column{
 	{Table: "github_webhook_secrets", Name: "secret_value"},
 }
 
+// CallerKeyEncryptedColumns hold ciphertext encrypted by the service with a
+// key derived from a caller-supplied secret that is never persisted.
+var CallerKeyEncryptedColumns = []Column{
+	{Table: "object_download_batch_receipts", Name: "sealed_parts"},
+}
+
 // NonSecretColumns hold binary data that does not require a seal domain.
 var NonSecretColumns = []Column{
+	// These lookup IDs and fingerprints are domain-separated HMAC digests.
+	// The recovery token used to derive them is never persisted.
+	{Table: "object_download_batch_receipts", Name: "fingerprint"},
+	{Table: "object_download_batch_receipts", Name: "request_id"},
+	{Table: "object_download_batch_releases", Name: "request_id"},
 	// Only a SHA-256 digest of the short-lived grant is persisted.
 	{Table: "response_cache_check_grants", Name: "digest"},
 	// These payloads contain anonymous, cache-eligible public responses.

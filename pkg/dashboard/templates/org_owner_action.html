@@ -27,7 +27,8 @@
       // an organization to this page, so a browser session (not the CLI's
       // key) performs them. ADR-20261129140000 adds moving a project or a
       // standalone app into the organization, and ADR-20261201201442 adding
-      // and removing an owner.
+      // and removing an owner, and ADR-20261204061753 converting the
+      // organization to a personal account.
       const data = {{.Data}};
       const orgPath = '/v1/orgs/' + encodeURIComponent(data.slug);
       const form = document.getElementById('confirm-form');
@@ -39,6 +40,19 @@
       const here = location.pathname + location.search;
       const confirmText = data.action === 'move' ? data.name : data.slug;
       const moveBody = dryRun => JSON.stringify({kind: data.kind, name: data.name, from_org: data.from || undefined, dry_run: dryRun || undefined});
+      function listConverting(conversion) {
+        const list = document.getElementById('moving');
+        list.replaceChildren();
+        for (const move of conversion.moves || []) {
+          const li = document.createElement('li');
+          const what = (move.kind === 'project' ? 'Project ' : 'App ') + move.name;
+          const apps = move.kind === 'project' && (move.apps || []).length ? ' (apps: ' + move.apps.join(', ') + ')' : '';
+          const dbs = (move.databases || []).length ? ' with database ' + move.databases.join(', ') : '';
+          li.textContent = what + apps + dbs;
+          list.append(li);
+        }
+        list.hidden = list.childElementCount === 0;
+      }
       function listMoving(move) {
         const list = document.getElementById('moving');
         list.replaceChildren();
@@ -68,6 +82,14 @@
           document.getElementById('confirm-label').textContent = 'Type the ' + data.kind + ' name to confirm:';
           button.textContent = 'Move ' + data.kind;
           button.className = '';
+          return;
+        }
+        if (data.action === 'convert') {
+          const preview = await request(orgPath + '/convert', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({dry_run: true})});
+          const keys = preview.revoked_keys ? ' Its ' + preview.revoked_keys + ' API key(s) are revoked.' : '';
+          details.textContent = 'Move everything in ' + data.slug + ' into your personal account, then delete the organization. Its subscription ends at the end of the billing period; usage so far stays with the organization.' + keys + ' This cannot be undone in one step.';
+          listConverting(preview);
+          button.textContent = 'Convert to personal account';
           return;
         }
         if (data.action === 'delete') {
@@ -103,6 +125,10 @@
             const moved = await request(orgPath + '/moves', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: moveBody(false)});
             listMoving(moved);
             result.textContent = data.kind[0].toUpperCase() + data.kind.slice(1) + ' ' + data.name + ' moved into ' + data.slug + '.';
+          } else if (data.action === 'convert') {
+            const converted = await request(orgPath + '/convert', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+            listConverting(converted);
+            result.textContent = 'Everything moved into your personal account and ' + data.slug + ' was deleted.';
           } else if (data.action === 'delete') {
             await request(orgPath, {method: 'DELETE'});
             result.textContent = 'Organization ' + data.slug + ' deleted.';

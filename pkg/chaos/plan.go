@@ -87,7 +87,10 @@ func (p Plan) Validate() error {
 		if !validWorkloadName(rule.To) {
 			return fmt.Errorf("rule %d has an invalid target workload", i+1)
 		}
-		if rule.From != "" && (!validWorkloadName(rule.From) || rule.From == rule.To) {
+		if rule.From != "" && rule.From == rule.To {
+			return fmt.Errorf("rule %d source and target are both %q; a rule affects calls from one workload to another", i+1, rule.To)
+		}
+		if rule.From != "" && !validWorkloadName(rule.From) {
 			return fmt.Errorf("rule %d has an invalid source workload", i+1)
 		}
 		if rule.CorrelationScope != "" && (!correlationScopePattern.MatchString(rule.CorrelationScope) || rule.From == "" || rule.Percent != 100 || (rule.Kind != KindLatency && rule.Kind != KindHTTPStatus)) {

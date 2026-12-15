@@ -6,7 +6,7 @@ import "testing"
 func TestNormalizeIssueCompoundAlertRules(t *testing.T) {
 	rule := IssueCompoundAlertRule{Key: "payments", Enabled: true, MinimumEvents: 20, MinimumCustomers: 3, WindowSeconds: 600, CooldownSeconds: 1800}
 	for _, mutate := range []func(*IssueCompoundAlertRule){
-		func(r *IssueCompoundAlertRule) { r.MinimumCustomers = 0 }, func(r *IssueCompoundAlertRule) { r.MinimumCustomers = IssueCompoundAlertMaxCustomers + 1 },
+		func(r *IssueCompoundAlertRule) { r.MinimumCustomers = -1 }, func(r *IssueCompoundAlertRule) { r.MinimumCustomers = IssueCompoundAlertMaxCustomers + 1 },
 		func(r *IssueCompoundAlertRule) { r.MinimumEvents = 0 }, func(r *IssueCompoundAlertRule) { r.WindowSeconds = 59 }, func(r *IssueCompoundAlertRule) { r.CooldownSeconds = 0 },
 		func(r *IssueCompoundAlertRule) { r.Key = "Bad key" }, func(r *IssueCompoundAlertRule) { r.Environment = "prod*" },
 	} {

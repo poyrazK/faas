@@ -1,13 +1,13 @@
 -- name: EventReplayBackfillCreate :one
 INSERT INTO event_replay_jobs
     (account_id, app_id, subscription_id, subscription_revision, recipient, consumer_kind, workflow_name,
-     from_at, until_at, cutoff_at, earliest_retained_at, cursor_at)
+     from_at, until_at, cutoff_at, earliest_retained_at, cursor_at, release_event_window_id)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(subscription_id)::uuid,
         sqlc.arg(subscription_revision)::text, sqlc.arg(recipient)::jsonb,
         sqlc.arg(consumer_kind)::text, sqlc.arg(workflow_name)::text,
         sqlc.arg(from_at)::timestamptz, sqlc.arg(until_at)::timestamptz,
         sqlc.arg(cutoff_at)::timestamptz, sqlc.arg(earliest_retained_at)::timestamptz,
-        sqlc.arg(cursor_at)::timestamptz)
+        sqlc.arg(cursor_at)::timestamptz, sqlc.narg(release_event_window_id)::uuid)
 RETURNING id;
 
 -- name: EventReplayBackfillWorkflowTarget :many
@@ -46,12 +46,13 @@ SELECT j.id, j.account_id, j.app_id, a.slug AS app_slug, j.subscription_id,
        count(i.outbox_id) FILTER (WHERE i.state='skipped_existing')::bigint AS skipped_existing_count,
        count(i.outbox_id) FILTER (WHERE i.state='skipped_unsettled')::bigint AS skipped_unsettled_count,
        count(i.outbox_id) FILTER (WHERE i.state='cancelled')::bigint AS cancelled_count,
-       j.last_failure
+       j.last_failure, coalesce(w.deployment_id::text, '')::text AS release_deployment_id
 FROM event_replay_jobs j
 JOIN apps a ON a.id=j.app_id AND a.account_id=j.account_id
+LEFT JOIN release_event_windows w ON w.id=j.release_event_window_id AND w.app_id=j.app_id
 LEFT JOIN event_replay_job_items i ON i.job_id=j.id
 WHERE j.id=sqlc.arg(id)::uuid AND j.account_id=sqlc.arg(account_id)::uuid
-GROUP BY j.id, a.slug;
+GROUP BY j.id, a.slug, w.deployment_id;
 
 -- name: EventReplayBackfillExists :one
 SELECT EXISTS (SELECT 1 FROM event_replay_jobs
@@ -61,6 +62,7 @@ SELECT EXISTS (SELECT 1 FROM event_replay_jobs
 SELECT i.outbox_id, i.accepted_at, i.event_source, i.event_id, i.event_type,
        i.schema_version, i.state, i.attempts, i.failure_code, i.last_error,
        i.retryable, i.updated_at, j.subscription_id, j.consumer_kind, j.workflow_name,
+       (j.release_event_window_id IS NOT NULL)::boolean AS release_backfill,
        coalesce(wr.id::text,'')::text AS workflow_run_id, coalesce(wr.status,'')::text AS workflow_run_status,
        (o.id IS NOT NULL)::boolean AS receipt_available,
        (o.id IS NOT NULL AND a.id IS NOT NULL AND (r.subscription_id IS NOT NULL OR EXISTS (
@@ -76,6 +78,7 @@ LEFT JOIN event_fanout_recipients r ON r.outbox_id=o.id AND r.subscription_id=j.
 LEFT JOIN workflow_event_receipts wer ON wer.outbox_id=o.id AND wer.recipient_id=j.subscription_id
 LEFT JOIN workflow_runs wr ON wr.id=wer.run_id
 WHERE i.job_id=sqlc.arg(job_id)::uuid
+  AND (sqlc.arg(acceptance_id)::bigint = 0 OR i.outbox_id=sqlc.arg(acceptance_id)::bigint)
   AND (sqlc.arg(state)::text = '' OR i.state=sqlc.arg(state)::text)
   AND (i.accepted_at,i.outbox_id) > (sqlc.arg(after_at)::timestamptz,sqlc.arg(after_outbox_id)::bigint)
 ORDER BY i.accepted_at,i.outbox_id
@@ -169,6 +172,12 @@ WHERE id=sqlc.arg(id)::uuid AND state='running' FOR UPDATE;
 -- name: EventReplayBackfillLockAnyJob :one
 SELECT id FROM event_replay_jobs WHERE id=sqlc.arg(id)::uuid
   AND account_id=sqlc.arg(account_id)::uuid FOR UPDATE;
+
+-- Routing retry workers take the job without waiting: a job another worker
+-- or a request holds makes the retry taken, not contended.
+-- name: EventReplayBackfillTryLockAnyJob :one
+SELECT id FROM event_replay_jobs WHERE id=sqlc.arg(id)::uuid
+  AND account_id=sqlc.arg(account_id)::uuid FOR UPDATE NOWAIT;
 
 -- name: EventReplayBackfillInFlightCount :one
 SELECT count(*)::bigint FROM event_replay_job_items
@@ -377,7 +386,9 @@ JOIN event_replay_jobs j ON j.id=r.backfill_job_id AND j.account_id=o.account_id
 JOIN apps a ON a.id=j.app_id AND a.account_id=j.account_id
 WHERE o.account_id=sqlc.arg(account_id)::uuid AND o.source=sqlc.arg(event_source)::text
   AND o.event_id=sqlc.arg(event_id)::text AND r.app_id=sqlc.arg(app_id)::uuid
-  AND r.subscription_id=sqlc.arg(subscription_id)::text AND r.receipt_position IS NOT NULL;
+  AND r.subscription_id=sqlc.arg(subscription_id)::text
+  AND (r.receipt_position IS NOT NULL OR EXISTS (
+      SELECT 1 FROM event_replay_job_items i WHERE i.job_id=j.id AND i.outbox_id=o.id AND i.routing_failure_history_id IS NOT NULL));
 
 -- name: EventReplayBackfillResetItem :execrows
 UPDATE event_replay_job_items SET state='pending',failure_code='',last_error='',retryable=false,updated_at=clock_timestamp()

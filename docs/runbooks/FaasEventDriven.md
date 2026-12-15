@@ -19,8 +19,10 @@ and dead-letter API (`pkg/apid/appevents`) and vmmd for in-app publishing
 [the paging set](../adr/1236-paging-set.md).
 
 Covers `FaasEventRoutingStalled` (page), `FaasEventRoutingSweepSlow`,
-`FaasEventDeliveryCapacityBacklog`, `FaasDeadLetterSpike`,
-`FaasBrokerTriggerPollErrors` and `FaasEventsPublishingPaused` (warn).
+`FaasEventHandlerRetrySlotReleaseReconciliationStalled`,
+`FaasEventHandlerRetryWakeStalled`, `FaasEventDeliveryCapacityBacklog`,
+`FaasDeadLetterSpike`, `FaasBrokerTriggerPollErrors` and
+`FaasEventsPublishingPaused` (warn).
 
 ## How events flow
 
@@ -98,6 +100,39 @@ After either one:
 4. Re-enable routing (`gregalectl flags enable --key events --reason
    <incident> --yes`) and watch `FaasEventRoutingStalled` and
    `FaasDeadLetterSpike` while the backlog drains.
+
+## FaasEventHandlerRetrySlotReleaseReconciliationStalled
+
+Prometheus sampled a durable slot release older than five seconds with a
+committed capacity wait still eligible for reconciliation. The sampled
+age stayed above five seconds for two rule evaluations.
+
+1. In **Event delivery health**, check the slot-release reconciliation
+   backlog and oldest age. If the ready backlog also grows, follow
+   [the ready-wake alert](#faaseventhandlerretrywakestalled) for retries whose
+   deadlines have already advanced.
+2. In apid logs, look for `process release event routing handler retry
+   selection` with `reconcile handler retry capacity wakeup`. Check for
+   lost database listener connections and PostgreSQL latency or locks on
+   the slot-release wake and retry selection item tables.
+3. After recovery, confirm that the reconciliation backlog drains and the
+   `slot_release` outcome counter advances. Check `scheduled_check`
+   outcomes too. Once a wait reaches its scheduled deadline, its wake can
+   leave the reconciliation backlog through the scheduled retry path.
+
+The 15-second scrape can miss wakes that appear and clear between scrapes.
+
+## FaasEventHandlerRetryWakeStalled
+
+The oldest event-triggered retry has stayed ready for more than two
+15-second polling intervals for at least a minute.
+
+1. Open **Event delivery health** in the fleet dashboard and check the
+   ready backlog and oldest ready age together.
+2. Check apid retry worker logs for claim, reconciliation, or commit
+   errors. Check PostgreSQL latency and lock waits if claims are slow.
+3. After recovery, confirm that the backlog drains, ready age returns to
+   zero, and the retry outcome counter advances.
 
 ## FaasEventRoutingStalled
 

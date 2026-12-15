@@ -372,6 +372,7 @@ func (s Service) valueToAPI(owner Owner, value state.SecretGroupValue) api.Secre
 	return api.SecretGroupValue{
 		Key: value.Key, Version: value.SecretVersion, Kid: value.Kid, ValueHash: s.Host.DisplayValueHash(owner.ID, value.ValueHash),
 		CreatedAt: value.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: value.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		ValueChangedAt: api.SecretValueChangedAt(value.ValueChangedAt, value.UpdatedAt),
 	}
 }
 

@@ -44,6 +44,19 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 		api.WriteProblem(w, prob)
 		return
 	}
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.port.expose")
+	if !ok {
+		return
+	}
+	if (sb.DesktopResolution != "" && api.IsSandboxDesktopControlPort(body.Port)) ||
+		(sb.Browser && api.IsSandboxBrowserControlPort(body.Port)) {
+		if body.Visibility == api.SandboxPortPublic || body.WantsTCP() {
+			api.WriteProblem(w, privateControlPortProblem())
+			return
+		}
+		// A private re-exposure also releases any legacy public TCP mapping.
+		body.TCP = new(bool)
+	}
 	port, err := h.expose(r, acct, body)
 	if err != nil {
 		api.WriteProblem(w, h.exposeProblem(acct, err))
@@ -53,7 +66,7 @@ func (h *Handler) ExposePort(w http.ResponseWriter, r *http.Request, acct state.
 		h.Audit(r.Context(), "sandbox.port.exposed", acct.ID, map[string]any{"sandbox_id": r.PathValue("id"), "port": port.Port,
 			"visibility": port.Visibility, "tcp_public_port": port.TCPPublicPort})
 	}
-	h.writePort(w, r, acct, http.StatusCreated, port)
+	h.writePort(w, acct, sb, http.StatusCreated, port)
 }
 
 func (h *Handler) expose(r *http.Request, acct state.Account, body api.ExposeSandboxPortRequest) (agentstore.SandboxPort, error) {
@@ -90,6 +103,10 @@ func (h *Handler) exposeProblem(acct state.Account, err error) *api.Problem {
 		return api.ErrCapacity("every public sandbox TCP port is taken; retry later")
 	}
 	return h.problem(acct, "sandbox.port.expose", err)
+}
+
+func privateControlPortProblem() *api.Problem {
+	return api.ErrValidation("sandbox control ports require a private preview")
 }
 
 func portRequestProblem(acct state.Account, body api.ExposeSandboxPortRequest) *api.Problem {
@@ -146,14 +163,18 @@ func (h *Handler) GetPort(w http.ResponseWriter, r *http.Request, acct state.Acc
 	if !ok {
 		return
 	}
-	ports, err := h.Store.SandboxPorts(r.Context(), acct.ID, r.PathValue("id"))
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.port.get")
+	if !ok {
+		return
+	}
+	ports, err := h.Store.SandboxPorts(r.Context(), acct.ID, sb.ID)
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "sandbox.port.get", err))
 		return
 	}
 	for _, p := range ports {
 		if p.Port == n {
-			h.writePort(w, r, acct, http.StatusOK, p)
+			h.writePort(w, acct, sb, http.StatusOK, p)
 			return
 		}
 	}
@@ -221,12 +242,7 @@ func (h *Handler) portView(sandboxID string, p agentstore.SandboxPort) api.Sandb
 // session; the token ends with the session at the latest. The browser's
 // live view port gets none: its token carries a view or control mode, and
 // only POST …/live (flag, plan gate, audit) mints one (ADR-20261128180713 §1).
-func (h *Handler) writePort(w http.ResponseWriter, r *http.Request, acct state.Account, status int, p agentstore.SandboxPort) {
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.port.get", err))
-		return
-	}
+func (h *Handler) writePort(w http.ResponseWriter, acct state.Account, sb agentstore.Sandbox, status int, p agentstore.SandboxPort) {
 	out := h.portView(sb.ID, p)
 	if p.Visibility == api.SandboxPortPrivate && p.Port != api.SandboxBrowserLivePort &&
 		!agentstore.SandboxTerminal(sb.State) && sb.CloseRequestedAt == nil {

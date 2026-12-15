@@ -1,6 +1,7 @@
 package s3gateway
 
 import (
+	"context"
 	"encoding/xml"
 	"net/http"
 
@@ -8,7 +9,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 )
 
-func (h *DiskHandler) bucket(w http.ResponseWriter, r *http.Request, bucket, id string) {
+func (h *DiskHandler) bucket(w *replicaResponse, r *http.Request, bucket, id string) {
 	q := operationQuery(r.URL.Query())
 	if r.Method == http.MethodGet && q.Has("uploads") {
 		h.listMultipart(w, r, bucket, id)
@@ -34,23 +35,27 @@ func (h *DiskHandler) bucket(w http.ResponseWriter, r *http.Request, bucket, id 
 		return
 	}
 	var err error
+	var commit objectnode.ReplicaCommit
 	status := http.StatusOK
 	switch r.Method {
 	case http.MethodPut:
-		err = h.config.Store.CreateBucket(bucket)
+		commit, err = h.config.Store.CreateBucketWithReplicaCommit(bucket)
 	case http.MethodHead:
 		err = h.config.Store.HeadBucket(bucket)
 	case http.MethodDelete:
-		err, status = h.config.Store.DeleteBucket(bucket), http.StatusNoContent
+		commit, err = h.config.Store.DeleteBucketWithReplicaCommit(bucket)
+		status = http.StatusNoContent
 	}
 	if err != nil {
 		h.failure(w, r, id, err)
 		return
 	}
-	w.WriteHeader(status)
+	w.writeHeader(r.Context(), status, func(ctx context.Context) error {
+		return h.config.Store.WaitForReplicaCommit(ctx, commit)
+	})
 }
 
-func (h *DiskHandler) list(w http.ResponseWriter, r *http.Request, bucket, id string) {
+func (h *DiskHandler) list(w *replicaResponse, r *http.Request, bucket, id string) {
 	q := operationQuery(r.URL.Query())
 	if !queryKeysOnly(q, "list-type", "prefix", "delimiter", "continuation-token", "start-after", "max-keys", "encoding-type") {
 		h.unsupported(w, r, id)
@@ -61,7 +66,7 @@ func (h *DiskHandler) list(w http.ResponseWriter, r *http.Request, bucket, id st
 		h.failure(w, r, id, objectnode.ErrInvalid)
 		return
 	}
-	page, err := h.config.Store.List(r.Context(), bucket, objectnode.ListRequest{Prefix: q.Get("prefix"), Delimiter: q.Get("delimiter"), Cursor: q.Get("continuation-token"), StartAfter: q.Get("start-after"), Limit: limit})
+	page, snapshot, err := h.config.Store.ListWithReplicaSnapshot(r.Context(), bucket, objectnode.ListRequest{Prefix: q.Get("prefix"), Delimiter: q.Get("delimiter"), Cursor: q.Get("continuation-token"), StartAfter: q.Get("start-after"), Limit: limit})
 	if err != nil {
 		h.failure(w, r, id, err)
 		return
@@ -74,5 +79,5 @@ func (h *DiskHandler) list(w http.ResponseWriter, r *http.Request, bucket, id st
 			objects.Items = append(objects.Items, objectstorage.Object{Key: entry.Key, ETag: entry.ETag, Size: entry.Size, LastModified: entry.Modified})
 		}
 	}
-	writeS3XML(w, 200, id, encodedObjectsResult(bucket, q, limit, objects))
+	w.writeSnapshotXML(r.Context(), snapshot, encodedObjectsResult(bucket, q, limit, objects))
 }

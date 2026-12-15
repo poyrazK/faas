@@ -12,7 +12,7 @@ export type DataAPIChangeEvent = {
   schema_version?: string;
   id: string;
   /**
-   * SCHEMA.TABLE.inserted
+   * SCHEMA.TABLE.inserted, .updated or .deleted.
    */
   type: string;
   /**
@@ -20,7 +20,7 @@ export type DataAPIChangeEvent = {
    */
   time?: string;
   /**
-   * The change
+   * The change, at most 64 KiB of JSON.
    */
   data: any;
 };

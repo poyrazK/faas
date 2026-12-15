@@ -24,9 +24,15 @@ type SandboxTemplateSpec struct {
 	// StartCmd runs in the background when a session boots; ReadyCmd is
 	// polled until it exits 0, for at most ReadyTimeoutSec, before the
 	// session is ready. Both are optional.
-	StartCmd        string
-	ReadyCmd        string
-	ReadyTimeoutSec int
+	StartCmd        string `json:"start_cmd,omitempty"`
+	ReadyCmd        string `json:"ready_cmd,omitempty"`
+	ReadyTimeoutSec int    `json:"ready_timeout_s,omitempty"`
+}
+
+// SandboxJobTemplateBuild captures the build and boot commands selected for a job.
+type SandboxJobTemplateBuild struct {
+	BuildID string `json:"build_id"`
+	SandboxTemplateSpec
 }
 
 // SandboxTemplate is a template with its build state.

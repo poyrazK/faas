@@ -9,9 +9,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-func previewProjectPromotionWithSecrets(ctx context.Context, client *Client, project, from, to string, syncConfig, verify, migrate, workers bool, file, requestID string) (api.ProjectEnvironmentPromotionPreviewResponse, error) {
+func previewProjectPromotionWithSecrets(ctx context.Context, client *Client, project, from, to string, opts api.ProjectEnvironmentPromotionPreviewOptions, file, requestID string) (api.ProjectEnvironmentPromotionPreviewResponse, error) {
 	if file == "" {
-		return client.GetProjectEnvironmentPromotionPreviewWithMigration(ctx, project, to, from, syncConfig, verify, migrate, workers)
+		return client.GetProjectEnvironmentPromotionPreviewWithOptions(ctx, project, to, from, opts)
 	}
 	var out api.ProjectEnvironmentPromotionPreviewResponse
 	values, err := readProjectReleaseSecrets(file)
@@ -26,7 +26,11 @@ func previewProjectPromotionWithSecrets(ctx context.Context, client *Client, pro
 	if json.Unmarshal(raw, &config) != nil {
 		return out, fmt.Errorf("invalid staged secret configuration")
 	}
-	out, err = client.PreviewProjectEnvironmentPromotionSecrets(ctx, project, to, api.ProjectEnvironmentPromotionSecretPreviewRequest{FromEnvironment: from, SyncConfig: syncConfig, Verify: verify, Secrets: config.Secrets})
+	out, err = client.PreviewProjectEnvironmentPromotionSecrets(ctx, project, to, api.ProjectEnvironmentPromotionSecretPreviewRequest{
+		FromEnvironment: from, SyncConfig: opts.SyncConfig, Verify: opts.Verify, Secrets: config.Secrets,
+		PostgresSchemaBaselines: opts.PostgresSchemaBaselines,
+		PostgresWriterEvidence:  opts.PostgresWriterEvidence,
+	})
 	if err != nil {
 		return out, err
 	}

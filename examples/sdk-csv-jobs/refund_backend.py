@@ -9,8 +9,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import psycopg
-from faas_sdk.job_runtime import JobContract
-from faas_sdk.preview import (
+from gregale.job_runtime import JobContract
+from gregale.preview import (
     JobPipelineClient,
     OutboundAction,
     OutboundActionActor,
@@ -72,7 +72,7 @@ async def backend(relay_url, review_base_url="http://127.0.0.1/"):
             or input["reason"] != "requested_by_customer"
         ):
             return False
-        from faas_sdk.preview import PipelineCheckpoint
+        from gregale.preview import PipelineCheckpoint
 
         async with JobPipelineClient(
             base_url=scope.base_url,

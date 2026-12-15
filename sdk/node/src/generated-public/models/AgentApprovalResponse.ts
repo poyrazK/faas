@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ComparisonApprovalExecution } from './ComparisonApprovalExecution.js';
 /**
  * One request of an agent connection that needed a person's approval.
  */
@@ -31,7 +32,7 @@ export type AgentApprovalResponse = {
    */
   status: 'pending' | 'approved' | 'denied' | 'consumed' | 'expired';
   /**
-   * The review page
+   * The signed-in review page, while a decision is pending or a comparison advance can be followed there.
    */
   review_url?: string;
   /**
@@ -62,5 +63,6 @@ export type AgentApprovalResponse = {
    * What the agent said the request is for (Gregale-Agent-Reason on the request that opened it), if it said. Untrusted agent text: it never changes what is approved.
    */
   reason?: string;
+  comparison_execution?: ComparisonApprovalExecution;
 };
 

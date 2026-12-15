@@ -260,6 +260,7 @@ var localCommands = map[string]bool{
 	"debug incidents merge":        true,
 	"run tasks validate":           true,
 	"run tasks generate":           true,
+	"events test":                  true,
 	"postgres migration preflight": true,
 }
 
@@ -404,7 +405,7 @@ func offlineDiscoverableCliCommands() []cliCommand {
 }
 
 func discoverableCliCommandsIn(view capabilityView) []cliCommand {
-	return view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view)))
+	return view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view)))
 }
 
 // publicReferenceCommands is the manifest the public reference documents:

@@ -6,6 +6,127 @@ keys, transactional consumer writes, subscription capacity commands and
 deadline alerts. Publishing, subscriptions, ordering, retries and the
 dead-letter queue are in [Events](events.md).
 
+## Monitor handler retry wakeups
+
+Open **Event delivery health** in the fleet Grafana dashboard. It shows
+wake-to-claim p95 by trigger and the share of capacity retries that ran on
+a scheduled check over the last five minutes. It also shows the queueing rate
+and outcome counts by trigger over the same window.
+
+The handler retry worker rotates between reconciling a durable wake, claiming
+a retry whose wake has advanced its deadline, and claiming a scheduled retry.
+Each claim prefers its turn's work and takes other due work when that queue is
+empty. Each reconciliation pass starts with the next wake source in rotation
+and checks the others if it finds no work. For slot releases, each worker
+rotates across accounts after each committed wake and takes the oldest eligible
+wait it can lock within the account. Watch the scheduled retries with a pending
+slot release panel for cases where a scheduled attempt still finds a durable
+wake waiting to reconcile.
+
+The apid histogram `apid_event_handler_retry_wake_to_claim_seconds`
+measures from the recorded slot release, consumer limit increase, or account
+plan upgrade to the worker claim. Durable wakeups include time spent waiting
+for wait registration or a worker restart. The worker emits the observation
+after the attempt commits. The counter
+`apid_event_handler_retry_capacity_attempts_total` includes only committed
+attempts that started in a capacity wait. Its `scheduled_check` series is
+the numerator of the scheduled share. Scheduled checks contribute to the
+counter, while the latency histogram measures event-triggered attempts.
+
+The **Scheduled capacity retries with a pending slot release** panel compares
+the rate of `apid_event_handler_retry_scheduled_with_pending_slot_release_total`
+with the rate of scheduled capacity attempts over the same window. The counter
+increments once after commit when the claim found an unexpired release that
+matched the wait's capacity scope and was invisible in the wait's saved claim
+snapshot. It records the match even when the gauge scrape misses the pending
+wake. Use the outcome panel to see how many scheduled attempts queued replays.
+
+The apid counter `apid_event_handler_retry_capacity_outcomes_total` records
+one outcome per committed capacity retry attempt. Its `outcome` label is
+`queued`, `capacity_blocked`, `retry_backoff`, `already_linked`, or
+`skipped`. The queueing rate divides `queued` outcomes by all recorded
+outcomes for each trigger. A released slot can be filled again before
+admission, which records `capacity_blocked` even if the wake arrived promptly.
+
+The ready-wake backlog and oldest ready age are read from PostgreSQL on
+the apid metrics scrape. A wake counts once it has set the retry's current
+deadline. It stays visible until the worker commits the attempt or the
+wait is cancelled. When the oldest ready wake age stays above 30 seconds
+for a minute, `FaasEventHandlerRetryWakeStalled` warns that an event-triggered
+retry is still ready. See [the runbook](runbooks/FaasEventDriven.md#faaseventhandlerretrywakestalled).
+
+The slot-release panels show the earlier stage when an unexpired release
+has an eligible committed wait. Each release counts once, and its age
+starts at the recorded release time. When reconciliation consumes the
+release, the ready-wake panels track the retry until its attempt commits.
+The health read uses the same eligibility checks as the slot-release
+worker. `FaasEventHandlerRetrySlotReleaseReconciliationStalled` warns when
+the oldest sampled eligible release exceeds five seconds for five seconds.
+The rule evaluates every five seconds so it can fire within the 15-second
+scheduled fallback window when a scrape observes the wake. See
+[the runbook](runbooks/FaasEventDriven.md#faaseventhandlerretryslotreleasereconciliationstalled).
+
+The capacity change panels show the same count and oldest age for consumer
+limit increases and account plan upgrades. Each unexpired wake counts once
+when it matches an eligible committed wait. A plan upgrade also needs the
+current account plan to match and positive saved allowance and live headroom
+at the account, app, and consumer levels. Age starts when the change was
+recorded. Reconciliation moves eligible retries into the ready-wake backlog.
+
+## Check event handlers before promotion
+
+Declare synthetic fixtures in the source manifest for a standalone request-serving app or function. The check uses the staged release's retained artifact in a short-lived, contained app with its own identity. It captures outbound webhooks and excludes production variables, secrets, and bindings. This requires Gregale's rehearsal network containment and supports deployments without sidecars.
+
+```yaml
+event_triggers:
+  - source: billing.*
+    type: invoice.paid
+    filter: '{"data":{"amount":{"$gt":100}}}'
+event_handler_check:
+  timeout_seconds: 180
+  fixtures:
+    - name: invoice-paid
+      source: billing.us
+      type: invoice.paid
+      data: '{"invoice_id":"invoice-42","amount":150}'
+      require_ack: true
+      expect_result: '{"recorded":true}'
+      expect_event:
+        source: ledger
+        type: invoice.recorded
+        data: '{"invoice_id":"invoice-42"}'
+```
+
+`data` and the optional `expect_result` are JSON strings in YAML or TOML. Each fixture goes directly to the isolated handler as a CloudEvent. A retry can pass. An HTTP 202 remains pending while the handler holds its acknowledgment lease. With `require_ack: true`, the fixture passes only after acknowledgment. A handler can use `X-Gregale-Event-Acknowledgment-Token` and `X-Faas-Invocation-Id` to post `{"token":"…","result":{"recorded":true}}` to `http://api.svc.gregale/v1/apps/self/event-deliveries/{invocation-id}/acknowledgment/complete` from the contained guest. Use the matching `renew` endpoint with only the token to extend the attempt within the check deadline.
+
+`expect_event` requires exactly one accepted output of the declared source and type across the fixture's attempts. The output's JSON data must contain the declared object. Before returning success or acknowledging, publish to `http://api.svc.gregale/v1/events:publish` and send the incoming `X-Faas-Invocation-Id` as `X-Gregale-Fixture-Invocation-Id`. The same header works for `/v1/events:publish-batch` when all items belong to that fixture. Reusing the same event ID and content on retry counts as one accepted event. A second distinct ID, missing event, mismatched data, or incomplete capture holds promotion. The release report shows the accepted count and the fixture's reason code.
+
+```sh
+gregale deploy --no-traffic --wait
+gregale release event check start "$DEPLOYMENT_ID"
+gregale release event check status "$DEPLOYMENT_ID"
+gregale release timeline "$DEPLOYMENT_ID"
+gregale release traffic promote --release "$DEPLOYMENT_ID"
+```
+
+Production promotion requires every fixture to pass. The status and timeline show the deployment, artifact fingerprint, fixture revision, number of attempts, and acknowledgment state. A terminal failure or timeout holds the deployment at 0%. Stage the corrected build as a new deployment to run its fixtures again.
+
+The native invoice drill stages two builds on a Firecracker test stack. The first uses a different event ID on retry and must fail with two accepted outputs. The second reuses the ID and must pass with one accepted output after two attempts. Run it with the CLI connected to a test stack with rehearsal containment enabled and `GREGALE_RELEASE_OUTPUT_TEST_APP` set to a dedicated app slug. [Native invoice drill](../tests/scenario-acceptance/run-release-event-output-native.sh)
+
+### Check one downstream subscriber
+
+To exercise a second handler, add a subscriber to the same `event_handler_check` policy. Use a ready deployment of a different standalone app in the same account and organization. Declare its subscriptions with `event_triggers` in its deployment manifest and use its deployment ID to pin the code and rules.
+
+```yaml
+  subscriber:
+    app: accounting
+    deployment_id: 83403ab6-aff2-4a92-a53c-a1bef81b1843
+```
+
+Gregale checks each `expect_event` output with the normal subscription matcher across the publisher and subscriber releases. Exactly one ordinary subscription on the named subscriber must match. An extra match on either release or a missing match holds promotion. The rehearsal sends the captured event with its original ID, time, and data to an isolated copy of the subscriber. This uses one additional developer app slot and covers one hop between the two pinned releases.
+
+The same logical delivery can retry. A subscriber that returns HTTP 202 can complete it through the contained acknowledgment endpoint using its own invocation ID and token. The release status and timeline show the publish, routing, or execution stage, the matched subscription fingerprint, the delivery ID, attempts, and acknowledgment. A check with a failed or expired delivery stays at 0%.
+
 ## Consumer execution health
 
 Routing health ends at admission. Inspect what admitted handlers do separately:
@@ -248,6 +369,8 @@ not guarantee replay eligibility or handler success.
 `receipt_protection_until` identifies this job's opt-in deadline while active.
 This deadline protects pending receipts only; preflight acquires no new holds.
 Storage utilization alerts remain account-wide.
+The same hold reason applies to pending items from
+[protected release-routing follow-up retries](events.md#recover-confirmed-misses-after-routing-is-restored).
 
 Apply the migration and upgrade every scheduler/pruning worker before enabling
 this option in API binaries. Pruning now acquires the account range lock before
@@ -317,7 +440,7 @@ selection filter or any frozen job item. Changing filters starts a new search.
 The API is `GET /v1/apps/{slug}/event-recoveries`, requiring apps-read/admin scope
 and MFA. SDK clients provide Go `ListEventRecoveries`, Node
 `EventsService.listEventRecoveries`, and Python
-`faas_sdk.preview.api.events.list_event_recoveries`. Pages include `jobs` and, when more jobs exist,
+`gregale.preview.api.events.list_event_recoveries`. Pages include `jobs` and, when more jobs exist,
 `next_cursor`. State changes and retention remain live between pages; stored
 active states can remain visible until the worker processes expiry. See
 [ADR-809](adr/809-recovery-job-discovery.md).
@@ -347,7 +470,7 @@ Use `--after NEXT_AFTER` for subsequent oldest-first pages. The API is
 `GET /v1/event-recoveries/{jobID}/history?after=0&limit=20`, requiring apps-read/admin
 scope and MFA. SDK methods are Go `ListEventRecoveryHistory`, Node
 `EventsService.listEventRecoveryHistory`, and Python
-`faas_sdk.preview.api.events.list_event_recovery_history`. History is retained with the
+`gregale.preview.api.events.list_event_recovery_history`. History is retained with the
 job; older actions from before this feature are not reconstructed.
 
 Creation/rate bodies accept `reason`; pause/resume/cancel accept an optional
@@ -416,7 +539,7 @@ the existing alert tools; none are created automatically. See
 The API is `GET /v1/apps/{slug}/event-recoveries/health`, requiring apps-read/admin
 scope and MFA. SDK clients expose Go `GetEventRecoveryHealth`, Node
 `EventsService.getEventRecoveryHealth`, and Python
-`faas_sdk.preview.api.events.get_event_recovery_health`.
+`gregale.preview.api.events.get_event_recovery_health`.
 
 Existing alert rules support app-scoped `event_recovery_stalled_jobs` and
 `event_recovery_expiring_jobs`. Configure a threshold greater than zero to notice
@@ -536,7 +659,7 @@ expired jobs have `active: false` and cannot be made active by preflight.
 The API is `GET /v1/event-recoveries/{jobID}/preflight`, requiring apps-read/admin
 scope and MFA. SDK clients expose Go `GetEventRecoveryPreflight`, Node
 `EventsService.getEventRecoveryPreflight`, and Python
-`faas_sdk.preview.api.events.get_event_recovery_preflight`. No progress, pacing, audit,
+`gregale.preview.api.events.get_event_recovery_preflight`. No progress, pacing, audit,
 expiry or notification state changes during the read. See
 [ADR-814](adr/814-recovery-preflight.md).
 
@@ -693,7 +816,7 @@ read budget. Receiver snapshots are retained with the job for its existing
 The endpoint is `GET /v1/event-recoveries/{jobID}/notifications`, requiring
 apps-read/admin scope and MFA. SDKs expose Go `GetEventRecoveryNotifications`,
 Node `EventsService.getEventRecoveryNotifications`, and Python
-`faas_sdk.preview.api.events.get_event_recovery_notifications`. Apply migration
+`gregale.preview.api.events.get_event_recovery_notifications`. Apply migration
 `20261009225025213` before API/scheduler upgrades. See
 [ADR-918](adr/918-recovery-notification-delivery-report.md) for historical evidence
 and downgrade limits.
@@ -1274,7 +1397,7 @@ Use the same command UUID with the read-only lookup:
 gregale event subscription-capacity get APP SUBSCRIPTION_ID COMMAND_UUID --timeout 5s
 ```
 
-The GET endpoint `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands/{commandID}` requires `apps:read` or `admin` and MFA. Go `GetEventSubscriptionCapacityCommand`, Node `getEventSubscriptionCapacityCommand` and Python `faas_sdk.preview.api.events.get_event_subscription_capacity_command` (`sync` or `asyncio`) return the original receipt. `--json` includes the original proposed value, reviewed expectations, previous setting, outcome, original effective and plan ceilings, recording time and fixed retention deadline. The lookup does not change controls or extend the thirty-day retention window.
+The GET endpoint `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands/{commandID}` requires `apps:read` or `admin` and MFA. Go `GetEventSubscriptionCapacityCommand`, Node `getEventSubscriptionCapacityCommand` and Python `gregale.preview.api.events.get_event_subscription_capacity_command` (`sync` or `asyncio`) return the original receipt. `--json` includes the original proposed value, reviewed expectations, previous setting, outcome, original effective and plan ceilings, recording time and fixed retention deadline. The lookup does not change controls or extend the thirty-day retention window.
 
 A receipt describes the original successful command, even if later commands changed capacity. A 404 means retained evidence is unavailable for the owned target; it does not establish that the command never ran. Inspect current controls separately before deciding whether a new change is needed.
 
@@ -1286,7 +1409,7 @@ gregale event subscription-capacity list APP SUBSCRIPTION_ID --outcome any --lim
 gregale event subscription-capacity list APP SUBSCRIPTION_ID --outcome any --limit 25 --after CURSOR
 ```
 
-The read-only GET collection at `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands` requires `apps:read` or `admin` and MFA. Outcome can be `any`, `applied`, or `unchanged`. The page limit defaults to 25 and accepts 1–100; explicit HTTP zero is invalid. Go `ListEventSubscriptionCapacityCommands`, Node `listEventSubscriptionCapacityCommands`, and Python `faas_sdk.preview.api.events.list_event_subscription_capacity_commands` (`sync` or `asyncio`) expose the same listing. `--json` includes scope, normalized filter, observation time, original receipts, `has_more`, and `next_after` when available. The CLI fetches one page per invocation.
+The read-only GET collection at `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands` requires `apps:read` or `admin` and MFA. Outcome can be `any`, `applied`, or `unchanged`. The page limit defaults to 25 and accepts 1–100; explicit HTTP zero is invalid. Go `ListEventSubscriptionCapacityCommands`, Node `listEventSubscriptionCapacityCommands`, and Python `gregale.preview.api.events.list_event_subscription_capacity_commands` (`sync` or `asyncio`) expose the same listing. `--json` includes scope, normalized filter, observation time, original receipts, `has_more`, and `next_after` when available. The CLI fetches one page per invocation.
 
 Receipts sort newest first by recording time, with command UUID descending as a tie-breaker. Cursors are bound to account, app, subscription and outcome filter; changing page size is allowed. Each page observes current retained evidence, so expiry can remove entries and newer commands above a continuation boundary require refreshing from the first page. An accessible empty history returns an empty array. Recording order does not imply delivery order, and missing evidence does not prove a command never ran. Listing never changes controls or extends receipt retention.
 

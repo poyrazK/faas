@@ -26,7 +26,7 @@ import httpx
 import pytest
 from _constants import STABLE_IDEMPOTENCY_KEY
 
-from faas_sdk import (
+from gregale import (
     ErrCapacity,
     ErrNotFound,
     ErrRateLimited,
@@ -35,8 +35,8 @@ from faas_sdk import (
     Problem,
     is_faas_error,
 )
-from faas_sdk._rfc7807 import parse_problem
-from faas_sdk._transport import (
+from gregale._rfc7807 import parse_problem
+from gregale._transport import (
     MUTATING_METHODS,
     AsyncIdempotencyTransport,
     AsyncRetryTransport,
@@ -50,7 +50,7 @@ from faas_sdk._transport import (
     build_async_chain,
     build_chain,
 )
-from faas_sdk.idempotency import (
+from gregale.idempotency import (
     HEADER_NAME,
     current_idempotency_key,
     mint_idempotency_key,
@@ -110,7 +110,7 @@ def test_sentinel_mapping(code: str, expected_cls: type[FaasProblemError]) -> No
     """The four canonical codes map to the four sentinels."""
     problem = Problem(type="about:blank", title="x", status=404, code=code)
     with pytest.raises(expected_cls):
-        from faas_sdk._rfc7807 import raise_for_problem
+        from gregale._rfc7807 import raise_for_problem
 
         raise_for_problem(problem)
 
@@ -118,7 +118,7 @@ def test_sentinel_mapping(code: str, expected_cls: type[FaasProblemError]) -> No
 def test_unknown_code_raises_faas_problem_error() -> None:
     problem = Problem(type="about:blank", title="x", status=500, code="something_else")
     with pytest.raises(FaasProblemError):
-        from faas_sdk._rfc7807 import raise_for_problem
+        from gregale._rfc7807 import raise_for_problem
 
         raise_for_problem(problem)
 
@@ -127,7 +127,7 @@ def test_is_faas_error_membership() -> None:
     problem = Problem(type="about:blank", title="x", status=404, code="not_found")
     err: Any
     try:
-        from faas_sdk._rfc7807 import raise_for_problem
+        from gregale._rfc7807 import raise_for_problem
 
         raise_for_problem(problem)
     except FaasProblemError as e:
@@ -396,7 +396,7 @@ def test_logging_transport_emits_request_and_response_lines() -> None:
         def emit(self, record: logging.LogRecord) -> None:
             log_records.append(record)
 
-    logger = logging.getLogger("faas_sdk.tests.logging")
+    logger = logging.getLogger("gregale.tests.logging")
     logger.setLevel(logging.DEBUG)
     logger.addHandler(_ListHandler())
     logger.propagate = False
@@ -618,7 +618,7 @@ def test_retry_limits_attempts_and_backoff(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_low_level_clients_have_timeout_by_default() -> None:
-    from faas_sdk.client import Client, AuthenticatedClient
+    from gregale.client import Client, AuthenticatedClient
 
     for client in (Client(base_url="https://api.example.com"), AuthenticatedClient(base_url="https://api.example.com", token="fixture")):
         with client.get_httpx_client() as http:

@@ -1,8 +1,8 @@
 package main
 
 // adr: 20261123110137 — per-tool insights in the CLI and self-serve MCP
-// consumer keys. Both stay behind FAAS_MCP_GATEWAY_PREVIEW_ENABLED with the
-// rest of the gateway preview.
+// consumer keys. Both are shown with the rest of the MCP gateway commands, to
+// the accounts mcp_gateway_auth releases them to (mcp_gateway_preview_cli.go).
 
 import (
 	"context"

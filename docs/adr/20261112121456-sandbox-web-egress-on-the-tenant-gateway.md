@@ -6,6 +6,7 @@
   - ADR-20261027090014 §4.4 and its consequence "all must exist before any web-capable agent runs": a sandbox session in `web` mode may run before the dedicated agent egress gateway and the politeness proxy exist.
   - ADR-20261027090013 §6: the `web` row.
 - **Amended by:** ADR-20261117185346 (accepted 2026-12-02; §1: sandbox sessions leave the tenant gateway path for the agent gateway once it ships).
+- **Amendment 1 (2026-12-06):** production may run web-mode sessions from the node's own address (`egress.sandbox_node_egress`) until a gateway exists; see the end.
 - **Builds on:** ADR-361 (default-deny tenant egress), ADR-372 (tenant egress gateway), ADR-373 (pinned DNS, blocklist, DNS-gated egress), ADR-371 (flow log), ADR-20261027090013 §6 and §10 (sandbox registries mode and the guest MAC guard).
 
 ## Context
@@ -40,3 +41,24 @@ Customer apps already reach the web under controls built after the 2026-09-24 su
 - **Waiting for the full ADR-20261027090014 §4.** It blocks a capability every competitor has behind four unbuilt components.
 - **Opening web mode from the node's address.** That is the configuration that led to the 2026-09-24 suspension.
 - **The app resolver for sandboxes.** It answers Gregale service names and bound databases, which a sandbox must not learn.
+
+## Amendment 1 (2026-12-06): node egress on production until a gateway exists
+
+**Owner decision (2026-12-06):** "we would use existing ips and nodes, make it changable later for dedicated host and ips."
+
+**Context.** Production (OVH, rc.398) has neither the ADR-372 tenant gateway nor the ADR-20261117185346 agent gateway. Customer apps already leave from their nodes' own addresses. §3 kept web-mode sessions off production until a gateway existed.
+
+**Decision.**
+- A fleet may let web-mode sessions leave from their compute node's own address. The manifest declares `egress.sandbox_node_egress: true`, and the converge renders vmmd's `FAAS_SANDBOX_WEB_NODE_EGRESS=1` into its egress drop-in on compute hosts.
+  - The setting was dev-only; it is now a manifest-rendered drop-in.
+  - The production manifest sets it.
+- The session controls of §2 and §4 apply unchanged: DNS gating, ports 80 and 443 only, the ADR-361 deny ranges and connection rates, the flow log, the abuse hold, and the domain budget.
+- **Changing later is configuration only.** Declare `egress.agent_gateway` (or `tenant_gateway`) and turn on vmmd `FAAS_AGENT_EGRESS_GATEWAY`. vmmd routes sessions through the agent tunnel whenever that switch is on (ADR-20261117185346 §3), whatever this setting says. Then drop `sandbox_node_egress`. No code changes.
+- apid still admits `web` only behind `FAAS_SANDBOX_WEB_NETWORK` (§6).
+
+**Consequences.**
+- Sessions share their node's address with that node's customer apps. On production today sandboxes run only on bhs-3, which runs no apps. So a block against a session's traffic hits bhs-3's address, which serves no customer app traffic in or out. A pool node that also runs apps would share the risk, which is the case ADR-20261117185346 exists for.
+- An OVH abuse action against the node's address affects the whole server.
+- There are no fleet-wide per-domain caps and no blocklist proxy until agentproxyd runs (ADR-20261117185346 §4). With one pool node, the per-VM and per-destination rates are the only per-domain controls.
+
+**Evidence (production, 2026-12-06).** A web-mode session on bhs-3 fetched `https://api.ipify.org` and got 200 with bhs-3's address (15.235.50.109), and `https://example.com` returned 200. From the same session, TCP to SMTP 587, 10.20.0.1:5432, 169.254.169.254:80 and port 8080 were all blocked.

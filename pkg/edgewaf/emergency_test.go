@@ -291,6 +291,23 @@ func TestCheckEmergency(t *testing.T) {
 		t.Errorf("no slot = %+v, want skipped (busy)", res)
 	}
 
+	// Amendment 5: with every slot busy and the request's own network
+	// holding its share of them, the check is refused, not waved through.
+	flooded := New(&recordingObserver{}, nil).WithEmergencyRules(rules)
+	network := emergencyNetworkKey(attack.AppID, attack.ClientIP)
+	for {
+		if ok, _, _ := flooded.emergencySlots.acquireFor("test-filler", network, 0); !ok {
+			break
+		}
+	}
+	res = flooded.CheckEmergency(attack, nil)
+	if res.Outcome != gateway.WAFInlineSkipped || res.SkipReason != gateway.WAFInlineSkipNetworkBudget || !res.Refuse {
+		t.Errorf("own network holding the slots = %+v, want refused (network_budget)", res)
+	}
+	if res := flooded.CheckEmergency(attack, []string{"GM-0001"}); res.Refuse {
+		t.Errorf("own network holding the slots, block rule excluded = %+v, want passed, not refused", res)
+	}
+
 	broke, _ := newClockedInspector(&recordingObserver{})
 	broke.WithEmergencyRules(rules)
 	for broke.admitEmergency(attack.AppID, "", estimateEmergency()) == "" {

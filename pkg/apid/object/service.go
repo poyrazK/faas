@@ -12,6 +12,7 @@ package object
 import (
 	"context"
 	"log/slog"
+	"net/netip"
 	"sync/atomic"
 
 	"filippo.io/age"
@@ -68,6 +69,8 @@ type Host interface {
 // Service is the object storage surface.
 type Service struct {
 	Host Host
+	// backupGateway is the local S3 data listener used by managed backups.
+	backupGateway netip.AddrPort
 	// InventoryWake, when set, lets bucket creation run the inventory sweep
 	// now instead of at its next tick (H10-129). Buffered with capacity one.
 	InventoryWake chan struct{}
@@ -77,6 +80,9 @@ type Service struct {
 	// inventoryDrift counts quiet buckets whose verification listing changed
 	// (ADR-20261110151628 §2); RunObjectStorageAccounting sets it.
 	inventoryDrift atomic.Pointer[prometheus.CounterVec]
+	// jobTaskCredentials reuses a job task attempt's run-scoped credential
+	// (ADR-20261211103408 §5) until it nears expiry.
+	jobTaskCredentials jobTaskCredentialCache
 }
 
 // wakeObjectInventory asks the inventory sweep to run now. Admission needs a

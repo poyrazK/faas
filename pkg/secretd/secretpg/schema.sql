@@ -82,10 +82,40 @@ CREATE TABLE edge_rules (
     action jsonb NOT NULL
 );
 
+-- Projections of consumer_credentials and api_consumers: a consumer's
+-- sealed upstream credential, opened per call for the node running the app
+-- (ADR-20261206150000 §3).
+CREATE TABLE consumer_credentials (
+    account_id   uuid  NOT NULL,
+    app_id       uuid  NOT NULL,
+    consumer_id  uuid  NOT NULL,
+    name         text  NOT NULL,
+    sealed_value bytea NOT NULL,
+    PRIMARY KEY (consumer_id, name)
+);
+
+CREATE TABLE api_consumers (
+    id         uuid NOT NULL PRIMARY KEY,
+    account_id uuid NOT NULL,
+    app_id     uuid NOT NULL,
+    status     text NOT NULL,
+    revoked_at timestamptz
+);
+
 -- Projection of app_registry_credentials: the sealed password RegistryFetch
 -- opens on the control plane (ADR-20261110210000 slice 3j).
 CREATE TABLE app_registry_credentials (
     app_id             uuid  NOT NULL,
+    registry           text  NOT NULL,
+    username           text  NOT NULL,
+    password_encrypted bytea NOT NULL
+);
+
+-- Projection of project_registry_credentials: the credential an app pulls
+-- with when it holds none of its own for the host (ADR-20261205140000).
+CREATE TABLE project_registry_credentials (
+    account_id         uuid  NOT NULL,
+    project_id         uuid  NOT NULL,
     registry           text  NOT NULL,
     username           text  NOT NULL,
     password_encrypted bytea NOT NULL
@@ -179,7 +209,12 @@ CREATE TABLE sandbox_sessions (
     placed_node_id text,
     state      text NOT NULL,
     template_id  uuid,
-    image_job_id uuid
+    image_job_id uuid,
+    requires_app_read boolean NOT NULL,
+    pinned_template_rootfs_key text,
+    pinned_registry_rootfs_key text,
+    close_requested_at timestamptz,
+    lease_expires_at timestamptz
 );
 
 CREATE TABLE sandbox_templates (
@@ -243,4 +278,27 @@ CREATE TABLE secret_developer_open_audit (
     user_id    uuid        NOT NULL,
     entries    integer     NOT NULL,
     opened_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE secret_groups (
+    id         uuid        NOT NULL,
+    account_id uuid        NOT NULL,
+    name       text        NOT NULL
+);
+
+CREATE TABLE secret_group_values (
+    group_id   uuid  NOT NULL,
+    account_id uuid  NOT NULL,
+    key        text  NOT NULL,
+    ciphertext bytea NOT NULL
+);
+
+CREATE TABLE sandbox_credential_seal_audit (
+    id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    account_id     uuid        NOT NULL,
+    group_id       uuid        NOT NULL,
+    key            text        NOT NULL,
+    credential_set uuid        NOT NULL,
+    created_by     text        NOT NULL,
+    sealed_at      timestamptz NOT NULL DEFAULT now()
 );

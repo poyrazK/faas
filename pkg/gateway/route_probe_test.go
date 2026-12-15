@@ -4,6 +4,7 @@ package gateway
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
+	"github.com/onebox-faas/faas/pkg/wire"
 )
 
 type routeProbeBackend struct {
@@ -110,6 +112,66 @@ func TestRouteProbePinsDeploymentProvesResponseAndStripsHeaders(t *testing.T) {
 	}
 	if rows := h.requestTelemetry.DrainBatch(64); len(rows) != 0 {
 		t.Fatalf("route probes wrote %d request telemetry rows", len(rows))
+	}
+}
+
+func TestComparisonProbeRetainsOnlyAttestedFailure(t *testing.T) {
+	app := App{ID: uuid.NewString(), AccountID: uuid.NewString(), Slug: "demo", Plan: api.PlanPro, MaxConcurrency: 2}
+	candidate := uuid.NewString()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(routeprobe.ServingRequestHeader, "guest-supplied")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer upstream.Close()
+	fake := &fakeBackend{app: app, host: "demo.apps.dom"}
+	fake.AddTarget(Target{AppID: app.ID, NodeID: upstream.Listener.Addr().String(), InstanceID: "candidate", DeploymentID: candidate})
+	challenges := NewPGBackend(nil, nil, nil)
+	expires := time.Now().Add(time.Minute)
+	challenges.AuthorizeComparisonRouteProbe(app.ID, candidate, "comparison-token", "/catalog", expires)
+	challenges.AuthorizeRouteProbe(app.ID, candidate, "ordinary-token", expires)
+	h := NewHandlerWith(servingProbeTestBackend{fake, challenges}, NewMetrics(), nil)
+	h.requestTelemetry = makeTestRecorder()
+	send := func(token, path, requestID string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "http://demo.apps.dom"+path, nil)
+		r.Header.Set(routeprobe.TokenHeader, token)
+		r.Header.Set(routeprobe.DeploymentHeader, candidate)
+		if requestID != "" {
+			r.Header.Set(api.RequestIDHeader, requestID)
+		}
+		got := httptest.NewRecorder()
+		h.ServeHTTP(got, r)
+		return got
+	}
+	for _, rec := range []*httptest.ResponseRecorder{
+		send("ordinary-token", "/catalog", ""), send("comparison-token", "/other", ""),
+		send("comparison-token", "/catalog?different=1", ""), send("comparison-token", "/catalog", wire.NewRequestID()),
+		send("invalid-token", "/catalog", ""),
+	} {
+		if rec.Header().Get(routeprobe.ServingRequestHeader) != "" {
+			t.Fatalf("a nonmatching probe exposed request evidence: %v", rec.Header())
+		}
+	}
+	got := send("comparison-token", "/catalog", "")
+	requestID := got.Header().Get(api.RequestIDHeader)
+	if got.Code != http.StatusServiceUnavailable || got.Header().Get(api.DeploymentIDHeader) != candidate ||
+		!api.ValidPromotionServingRequestID(requestID) ||
+		got.Header().Get(routeprobe.ServingRequestHeader) != routeprobe.ServingRequestEvidence(candidate, requestID, "comparison-token") ||
+		!strings.Contains(got.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("comparison probe failed to attest the real upstream response: %d %v", got.Code, got.Header())
+	}
+	rows := h.requestTelemetry.DrainBatch(10)
+	if len(rows) != 1 || rows[0].PublicRequestID != requestID || rows[0].DeploymentID.String() != candidate ||
+		rows[0].Route != "GET /catalog" || rows[0].Status != http.StatusServiceUnavailable ||
+		!rows[0].preserveExact || !rows[0].UsageOutboxed || !rows[0].AnalyticsCounted || !rows[0].DeploymentPinned {
+		t.Fatalf("comparison probe did not retain exactly one diagnostic request: %+v", rows)
+	}
+	longPath := "/catalog/" + strings.Repeat("a", 280)
+	challenges.AuthorizeComparisonRouteProbe(app.ID, candidate, "long-path-token", longPath, expires)
+	long := send("long-path-token", longPath, "")
+	rows = h.requestTelemetry.DrainBatch(10)
+	if len(rows) != 1 || len(rows[0].Route) > 256 ||
+		long.Header().Get(routeprobe.ServingRequestHeader) != routeprobe.ServingRequestEvidence(candidate, rows[0].PublicRequestID, "long-path-token") {
+		t.Fatalf("comparison probe could not retain a bounded route label for a long path: %+v", rows)
 	}
 }
 

@@ -16,12 +16,10 @@ import (
 const eventDeliveriesMaxLimit = 200
 
 const eventDeliveryCursorPrefix = "edc1."
-const eventFanoutAttemptCursorPrefix = "efac1."
 
 var (
 	errInvalidEventDeliveryCursor      = errors.New("invalid event delivery cursor")
 	errInvalidEventFanoutFailureCursor = errors.New("invalid event fanout failure cursor")
-	errInvalidEventFanoutAttemptCursor = errors.New("invalid event fanout attempt cursor")
 )
 
 type eventDeliveryCursor struct {
@@ -119,49 +117,6 @@ func decodeEventFanoutFailureCursor(raw, appID, eventSource, eventID string) (st
 	return state.EventFanoutFailureCursor{
 		CreatedAt: cursor.CreatedAt, OutboxID: cursor.OutboxID, SubscriptionID: cursor.SubscriptionID,
 	}, nil
-}
-
-type eventFanoutAttemptCursor struct {
-	Version        int    `json:"v"`
-	AppID          string `json:"app_id"`
-	EventSource    string `json:"event_source"`
-	EventID        string `json:"event_id"`
-	SubscriptionID string `json:"subscription_id"`
-	AttemptID      int64  `json:"attempt_id"`
-}
-
-func encodeEventFanoutAttemptCursor(appID, eventSource, eventID, subscriptionID string, attempt state.EventFanoutAttempt) string {
-	payload, err := json.Marshal(eventFanoutAttemptCursor{
-		Version: 1, AppID: appID, EventSource: eventSource, EventID: eventID,
-		SubscriptionID: subscriptionID, AttemptID: attempt.ID,
-	})
-	if err != nil {
-		return ""
-	}
-	return eventFanoutAttemptCursorPrefix + base64.RawURLEncoding.EncodeToString(payload)
-}
-
-func decodeEventFanoutAttemptCursor(raw, appID, eventSource, eventID, subscriptionID string) (state.EventFanoutAttemptCursor, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return state.EventFanoutAttemptCursor{}, nil
-	}
-	if len(raw) > 1024 || !strings.HasPrefix(raw, eventFanoutAttemptCursorPrefix) {
-		return state.EventFanoutAttemptCursor{}, errInvalidEventFanoutAttemptCursor
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(raw, eventFanoutAttemptCursorPrefix))
-	if err != nil {
-		return state.EventFanoutAttemptCursor{}, errInvalidEventFanoutAttemptCursor
-	}
-	var cursor eventFanoutAttemptCursor
-	if err := json.Unmarshal(payload, &cursor); err != nil {
-		return state.EventFanoutAttemptCursor{}, errInvalidEventFanoutAttemptCursor
-	}
-	if cursor.Version != 1 || cursor.AppID != appID || cursor.EventSource != eventSource ||
-		cursor.EventID != eventID || cursor.SubscriptionID != subscriptionID || cursor.AttemptID <= 0 {
-		return state.EventFanoutAttemptCursor{}, errInvalidEventFanoutAttemptCursor
-	}
-	return state.EventFanoutAttemptCursor{ID: cursor.AttemptID}, nil
 }
 
 func eventDeliveryResponse(inv state.Invocation) (api.EventDeliveryResponse, bool) {
@@ -285,7 +240,8 @@ func (s *Service) ListEventFanoutAttemptHistory(w http.ResponseWriter, r *http.R
 		api.WriteProblem(w, api.ErrValidation("event_source and event_id are required"))
 		return
 	}
-	before, err := decodeEventFanoutAttemptCursor(r.URL.Query().Get("before"), app.ID, eventSource, eventID, subscriptionID)
+	scope := eventFanoutAttemptScope{AppID: app.ID, EventSource: eventSource, EventID: eventID, SubscriptionID: subscriptionID}
+	before, err := scope.decodeCursor(r.URL.Query().Get("before"))
 	if err != nil {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid before cursor", "before must be a cursor returned for this app, event identity and subscription filter"))
@@ -296,12 +252,7 @@ func (s *Service) ListEventFanoutAttemptHistory(w http.ResponseWriter, r *http.R
 		api.WriteProblem(w, prob)
 		return
 	}
-	store, ok := s.Host.Store().(state.EventFanoutAttemptHistoryStore)
-	if !ok {
-		api.WriteProblem(w, api.ErrInternal("event fanout attempt history"))
-		return
-	}
-	out, err := s.eventFanoutHistoryResponse(r, store, app, limit, before, eventSource, eventID, subscriptionID)
+	out, err := s.eventFanoutHistoryResponse(r, app.Slug, scope, limit, before)
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("event fanout attempt history"))
 		return
@@ -310,12 +261,12 @@ func (s *Service) ListEventFanoutAttemptHistory(w http.ResponseWriter, r *http.R
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
-func (s *Service) eventFanoutHistoryResponse(r *http.Request, store state.EventFanoutAttemptHistoryStore, app state.App, limit int, before state.EventFanoutAttemptCursor, eventSource, eventID, subscriptionID string) (api.EventFanoutAttemptHistoryResponse, error) {
+func (s *Service) eventFanoutHistoryResponse(r *http.Request, appSlug string, scope eventFanoutAttemptScope, limit int, before state.EventFanoutAttemptCursor) (api.EventFanoutAttemptHistoryResponse, error) {
 	out := api.EventFanoutAttemptHistoryResponse{
-		AppSlug: app.Slug, EventSource: eventSource, EventID: eventID, SubscriptionID: subscriptionID,
-		Coverage: state.EventRoutingHistoryCoverage, History: make([]api.EventFanoutAttemptResponse, 0), Summaries: make([]api.EventFanoutHistorySummaryResponse, 0),
+		AppSlug: appSlug, EventSource: scope.EventSource, EventID: scope.EventID, SubscriptionID: scope.SubscriptionID,
+		Coverage: state.EventRoutingHistoryCoverage, Summaries: make([]api.EventFanoutHistorySummaryResponse, 0),
 	}
-	rows, err := store.ListEventFanoutAttemptsForApp(r.Context(), app.ID, limit+1, before, eventSource, eventID, subscriptionID)
+	history, next, err := s.readEventFanoutAttempts(r.Context(), scope, before, limit)
 	if err != nil {
 		return out, err
 	}
@@ -323,21 +274,11 @@ func (s *Service) eventFanoutHistoryResponse(r *http.Request, store state.EventF
 	if !ok {
 		return out, errors.New("routing history summaries unavailable")
 	}
-	summaries, err := summaryStore.ListEventFanoutHistorySummariesForApp(r.Context(), app.ID, eventSource, eventID, subscriptionID)
+	summaries, err := summaryStore.ListEventFanoutHistorySummariesForApp(r.Context(), scope.AppID, scope.EventSource, scope.EventID, scope.SubscriptionID)
 	if err != nil {
 		return out, err
 	}
-	if len(rows) > limit {
-		out.NextBefore = encodeEventFanoutAttemptCursor(app.ID, eventSource, eventID, subscriptionID, rows[limit-1])
-		rows = rows[:limit]
-	}
-	for _, row := range rows {
-		out.History = append(out.History, api.EventFanoutAttemptResponse{
-			SubscriptionID: row.SubscriptionID, Action: row.Action, State: row.State, AttemptNumber: row.Attempts, FailureCode: row.FailureCode,
-			FilterReason: row.FilterReason, RetryStopReason: row.RetryStopReason, Retryable: row.Retryable, LastError: row.LastError, OccurredAt: row.OccurredAt,
-			CapacityScope: row.CapacityScope, CapacityDeferrals: row.CapacityDeferrals, DetailsTruncated: row.DetailsTruncated,
-		})
-	}
+	out.History, out.NextBefore = history, next
 	for _, row := range summaries {
 		out.Summaries = append(out.Summaries, api.EventFanoutHistorySummaryResponse{
 			SubscriptionID: row.SubscriptionID, ObservedOutcomes: row.ObservedOutcomes, CapacityDeferrals: row.CapacityDeferrals,

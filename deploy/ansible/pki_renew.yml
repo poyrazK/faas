@@ -625,6 +625,16 @@
         tasks_from: live_tls.yml
       when: faas_realtime_live_tls_managed | default(false) | bool
 
+    # ADR-20261027090013: agentd's schedd client leaf (feature "agentd").
+    - name: pki renewal — agentd's schedd client leaf
+      ansible.builtin.include_role:
+        name: agentd_service
+        tasks_from: pki.yml
+      when:
+        - faas_agentd_managed | default(false) | bool
+        - faas_agentd_enabled | default(true) | bool
+        - faas_agentd_schedd_target | default('') is match('tcp://')
+
 # Platform logs (ADR-20261023124955 §2): Loki's server leaf and the Promtail,
 # Prometheus and Grafana client leaves are fleet-PKI feature leaves too. The
 # role reissues a leaf within 30 days of expiry, restores each service's read

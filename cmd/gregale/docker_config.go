@@ -129,8 +129,15 @@ func dockerConfigAuthFor(ctx context.Context, file string, config dockerConfigFi
 			return dockerRegistryAuth(username, secret, registry)
 		}
 	}
-	return nil, fmt.Errorf("docker config %s has no credentials for %s; run `docker login %s` or pass a username and password instead", file, registry, registry)
+	return nil, &dockerNoCredentialsError{msg: fmt.Sprintf("docker config %s has no credentials for %s; run `docker login %s` or pass a username and password instead", file, registry, registry)}
 }
+
+// dockerNoCredentialsError is a Docker config without an entry or helper
+// answer for the registry. A project deploy treats that registry as public
+// (ADR-20261205140000); a single-image deploy reports it.
+type dockerNoCredentialsError struct{ msg string }
+
+func (e *dockerNoCredentialsError) Error() string { return e.msg }
 
 func dockerRegistryAuth(username, password, registry string) (*api.ImageRunRegistryAuth, error) {
 	if username == "" || password == "" {

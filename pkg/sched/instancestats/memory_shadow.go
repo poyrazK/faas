@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sched"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -130,7 +131,6 @@ func (p *Poller) publishMemoryShadowWithBridges(instances []state.Instance, rows
 	shadow := memoryShadow(instances, charged, bridgeMB)
 	if p.Reader != nil {
 		p.Reader.replaceMemoryShadow(shadow, asOf)
-		p.Reader.replaceVMMemory(rows, asOf)
 	}
 	if p.Metrics == nil {
 		return
@@ -190,25 +190,118 @@ func (r *Reader) MeasuredMB(nodeID string, now time.Time) (int, time.Time, bool)
 
 type vmMemorySnapshot struct {
 	byNode map[string]map[string]float64
+	charge map[string]map[string]float64
 	asOf   time.Time
 }
 
-// replaceVMMemory keeps each row's latest memory.current by node. Unlike
-// the measurement above it covers VMs without an instances row, such as
-// agent run VMs (ADR-20261027090015 §3).
-func (r *Reader) replaceVMMemory(rows []InstanceStat, asOf time.Time) {
-	byNode := make(map[string]map[string]float64)
-	for _, row := range rows {
-		if row.NodeID == "" || !(row.RSSMB >= 0) { // NaN: not measured
+// vmSample is one VM's memory as vmmd reported it, in MB: resident is
+// memory.current, charge its guest memory without host page cache
+// (ADR-20261205174347 §4). NaN marks a value vmmd did not report.
+type vmSample struct {
+	node, instance   string
+	resident, charge float64
+}
+
+func bytesToMB(b *int64) float64 {
+	if b == nil || *b < 0 {
+		return math.NaN()
+	}
+	return float64(*b) / float64(1024*1024)
+}
+
+// vmSamplesFromTelemetry reads every VM in the nodes' fresh capacity stream
+// batches, VMs without an instances row (agent runs, sandbox sessions)
+// included. A VM two nodes' batches list, as during a move, counts once, on
+// the node whose batch is newest.
+func vmSamplesFromTelemetry(snapshot []sched.NodeTelemetryWithNode) []vmSample {
+	type pick struct {
+		at time.Time
+		s  vmSample
+	}
+	byInstance := make(map[string]pick, len(snapshot))
+	for _, cached := range snapshot {
+		in := cached.Telemetry
+		if in.InstanceID == "" || cached.NodeID == "" {
 			continue
 		}
-		if byNode[row.NodeID] == nil {
-			byNode[row.NodeID] = make(map[string]float64)
+		if prev, seen := byInstance[in.InstanceID]; seen && !cached.SampledAt.After(prev.at) {
+			continue
 		}
-		byNode[row.NodeID][row.InstanceID] = row.RSSMB
+		byInstance[in.InstanceID] = pick{at: cached.SampledAt, s: vmSample{node: cached.NodeID, instance: in.InstanceID,
+			resident: bytesToMB(in.ResidentBytes), charge: bytesToMB(in.ChargeBytes)}}
 	}
-	r.vmMemory.Store(&vmMemorySnapshot{byNode: byNode, asOf: asOf})
+	out := make([]vmSample, 0, len(byInstance))
+	for _, p := range byInstance {
+		out = append(out, p.s)
+	}
+	return out
 }
+
+// vmSamplesFromStats reads every VM of one node's Stats reply.
+func vmSamplesFromStats(nodeID string, snap *sched.StatsSnapshot) []vmSample {
+	if snap == nil || nodeID == "" {
+		return nil
+	}
+	out := make([]vmSample, 0, len(snap.Instances))
+	for _, in := range snap.Instances {
+		if in.InstanceID == "" {
+			continue
+		}
+		out = append(out, vmSample{node: nodeID, instance: in.InstanceID,
+			resident: bytesToMB(in.ResidentBytes), charge: bytesToMB(in.ChargeBytes)})
+	}
+	return out
+}
+
+// publishVMMemory keeps each VM's latest memory by node. Unlike the
+// measurement above it covers VMs without an instances row, such as agent
+// run VMs and sandbox sessions (ADR-20261027090015 §3, ADR-20261205174347).
+func (p *Poller) publishVMMemory(samples []vmSample, asOf time.Time) {
+	if p.Reader != nil {
+		p.Reader.replaceVMMemory(samples, asOf)
+	}
+}
+
+func (r *Reader) replaceVMMemory(samples []vmSample, asOf time.Time) {
+	byNode := make(map[string]map[string]float64)
+	charge := make(map[string]map[string]float64)
+	put := func(m map[string]map[string]float64, node, instance string, mb float64) {
+		if m[node] == nil {
+			m[node] = make(map[string]float64)
+		}
+		m[node][instance] = mb
+	}
+	for _, s := range samples {
+		if s.node == "" || !(s.resident >= 0) { // NaN: not measured
+			continue
+		}
+		put(byNode, s.node, s.instance, s.resident)
+		// Without a charge reading (an older vmmd) the charge is
+		// memory.current, the figure admission used before.
+		c := s.resident
+		if s.charge >= 0 {
+			c = s.charge
+		}
+		put(charge, s.node, s.instance, c)
+	}
+	r.vmMemory.Store(&vmMemorySnapshot{byNode: byNode, charge: charge, asOf: asOf})
+}
+
+// VMCharge is every VM's latest guest memory (MB) on a node, without the
+// host page cache VMMemory counts, falling back to VMMemory's figure for a
+// VM whose vmmd does not report it (ADR-20261205174347 §4), and when the
+// tick that read it started. ok is false when the sample is older than
+// MeasuredAdmissionSampleMaxAgeMillis.
+func (r *Reader) VMCharge(nodeID string, now time.Time) (map[string]float64, time.Time, bool) {
+	snap := r.vmMemory.Load()
+	if snap == nil || now.Sub(snap.asOf) > time.Duration(api.MeasuredAdmissionSampleMaxAgeMillis)*time.Millisecond {
+		return nil, time.Time{}, false
+	}
+	return snap.charge[nodeID], snap.asOf, true
+}
+
+// VMMemory and VMCharge return the snapshot's own maps, shared by every
+// caller until the next tick: callers must not modify them.
 
 // VMMemory is every VM's latest memory sample (MB) on a node and when the
 // tick that read it started. ok is false when the sample is older than

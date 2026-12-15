@@ -252,7 +252,7 @@ func nativeParentPlan(parent string) (api.Plan, bool, bool) {
 	if parent == BuilderCgroupParent || parent == BorrowedBuilderCgroupParent {
 		return "", true, true
 	}
-	if parent == defaultParentCgroup {
+	if parent == defaultParentCgroup || parent == SandboxCgroupParent {
 		return "", false, true
 	}
 	for _, plan := range api.Plans {

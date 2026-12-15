@@ -44,21 +44,24 @@ func (q *Queries) InsertScenarioActionPolicy(ctx context.Context, db DBTX, arg I
 }
 
 const insertScenarioCapturedEvent = `-- name: InsertScenarioCapturedEvent :exec
-INSERT INTO scenario_captured_events(account_id,run_id,app_id,source,type,schema_version,data,oversized,event_id)
+INSERT INTO scenario_captured_events(account_id,run_id,app_id,source,type,schema_version,data,oversized,event_id,fixture_invocation_id,event_time)
 VALUES($1::text::uuid,$2::text,$3::text::uuid,$4::text,
- $5::text,$6::text,$7::jsonb,$8::boolean,nullif($9::text,''))
+ $5::text,$6::text,$7::jsonb,$8::boolean,nullif($9::text,''),
+ $10::uuid,nullif($11::text,''))
 `
 
 type InsertScenarioCapturedEventParams struct {
-	AccountID     string
-	RunID         string
-	AppID         string
-	Source        string
-	Type          string
-	SchemaVersion string
-	Data          []byte
-	Oversized     bool
-	EventID       string
+	AccountID           string
+	RunID               string
+	AppID               string
+	Source              string
+	Type                string
+	SchemaVersion       string
+	Data                []byte
+	Oversized           bool
+	EventID             string
+	FixtureInvocationID pgtype.UUID
+	EventTime           string
 }
 
 func (q *Queries) InsertScenarioCapturedEvent(ctx context.Context, db DBTX, arg InsertScenarioCapturedEventParams) error {
@@ -72,6 +75,8 @@ func (q *Queries) InsertScenarioCapturedEvent(ctx context.Context, db DBTX, arg 
 		arg.Data,
 		arg.Oversized,
 		arg.EventID,
+		arg.FixtureInvocationID,
+		arg.EventTime,
 	)
 	return err
 }

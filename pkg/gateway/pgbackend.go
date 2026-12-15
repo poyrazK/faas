@@ -288,6 +288,10 @@ type PGBackend struct {
 	// X-Faas-Flag-Cohorts value (ADR 20261119102741 §4); nil until
 	// WithFlagCohortLoader.
 	flagCohorts *FlagCohortCache
+	// consumerCredentials drops the handler's consumer credential cache
+	// for an app ("" for all) on consumer_credentials_changed
+	// (ADR-20261206150000); nil until SetConsumerCredentialInvalidator.
+	consumerCredentials atomic.Pointer[func(appID string)]
 	// boots tracks other gateways' boots in progress (at-capacity waits).
 	boots   bootTracker
 	router  Router

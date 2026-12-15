@@ -590,6 +590,10 @@ type Engine struct {
 	jobExitWaiter JobExitWaiter
 	// jobContext is the schedd lifecycle context used by exit supervisors.
 	jobContext context.Context
+	// jobExitWatches holds one key per claimed task attempt this process
+	// supervises (jobExitWatchKey), so dispatch and the restart re-arm in
+	// RearmJobExitWatches never wait on the same attempt twice.
+	jobExitWatches sync.Map
 
 	// rebalanceCooldownSeconds is the Tier A4 (ADR-064) cooldown
 	// between two successful reassignments of the same app. Default
@@ -903,8 +907,10 @@ type Engine struct {
 	frozenYieldOne func(ctx context.Context, instanceID, reason string) bool
 	// nodeMemoryLocal measures this scheduler's node for its peers, and
 	// nodeMemoryReports caches every node's report (ADR 20261101091815,
-	// node_memory_reports.go).
+	// node_memory_reports.go). nodeVMChargeLocal adds each VM's charge to
+	// the report (ADR-20261205174347 §4 amendment 1).
 	nodeMemoryLocal   NodeMemorySource
+	nodeVMChargeLocal NodeVMChargeSource
 	nodeMemoryReports atomic.Pointer[map[string]state.NodeMemoryReport]
 
 	// telemetryCache is the receiver for the batched vmmd Stats rows carried
@@ -1559,9 +1565,8 @@ func (e *Engine) WithOwnerNodeID(nodeID string) *Engine {
 }
 
 // WithPublicAPIURL sets the public API URL workloads receive as
-// GREGALE_API_URL. The SDK queue consumers otherwise call
-// https://api.gregale.dev, which does not accept another installation's
-// workload tokens (ADR-20261018101500 amendment 2026-10-31).
+// GREGALE_API_URL (ADR-20261018101500 amendments 2026-10-31, 2026-12-04).
+// Empty adds nothing.
 func (e *Engine) WithPublicAPIURL(url string) *Engine {
 	if e != nil {
 		e.publicAPIURL = strings.TrimRight(strings.TrimSpace(url), "/")
@@ -1617,9 +1622,14 @@ func (e *Engine) withWorkloadS3Env(app state.App, env []fcvm.APIEnvEntry) []fcvm
 }
 
 // withPublicAPIURL adds GREGALE_API_URL to a workload's platform env unless
-// the app sets it itself.
-func (e *Engine) withPublicAPIURL(env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
+// the app sets it itself, as a variable (env) or in its manifest: api_env
+// outranks manifest env in the guest, so the manifest is checked too. The
+// manifest is the app's current one; schedd has no other, as for the S3 keys.
+func (e *Engine) withPublicAPIURL(app state.App, env []fcvm.APIEnvEntry) []fcvm.APIEnvEntry {
 	if e == nil || e.publicAPIURL == "" {
+		return env
+	}
+	if _, ok := app.Manifest.Env[api.PublicAPIURLEnv]; ok {
 		return env
 	}
 	for _, entry := range env {
@@ -2779,7 +2789,9 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		}
 		return out, out.Err
 	}
+	var verifyStarted time.Time
 	if lifecycleChanged {
+		verifyStarted = time.Now()
 		latestApp, readErr := e.store.AppByID(leaderCtx, appID)
 		if readErr != nil {
 			out.Err = fmt.Errorf("sched: EnsureWake: verify app lifecycle after boot: %w", readErr)
@@ -2806,6 +2818,7 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		out.Additional = append(out.Additional, coordinateWakeResult(result))
 	}
 	if lifecycleChanged && out.Instance != nil {
+		completionStarted := time.Now()
 		eventRecorded := false
 		payload := map[string]any{
 			"app_id":      appID,
@@ -2816,14 +2829,14 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 			"occurred_at": time.Now().UTC(),
 		}
 		if hasWakeTransitions && wakeTransition.ID != "" {
-			completed, completeErr := wakeTransitions.CompleteReadyAppWakeTransition(
-				leaderCtx, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
+			completion, completeErr := state.CompleteReadyAppWake(
+				leaderCtx, wakeTransitions, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
 			)
 			if completeErr != nil {
 				e.log.Warn("sched: complete ready app wake transition", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", completeErr)
-			} else if completed {
+			} else if completion.Completed {
 				eventRecorded = true
-				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok {
+				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok && completion.WebhookQueued {
 					if _, relayErr := outbox.RelayAppWebhookEventOutboxSource(leaderCtx, state.AppWebhookEventAppWoken, wakeTransition.ID); relayErr != nil {
 						e.log.Warn("sched: relay app.woken webhook outbox", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", relayErr)
 					}
@@ -2839,8 +2852,23 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		if eventRecorded && e.audit != nil {
 			e.audit.Emit(leaderCtx, "app.woken", &loadedApp.AccountID, payload)
 		}
+		if e.ops != nil {
+			e.observeWakeCompletion(appID, out.Instance.WakeID, completionStarted.Sub(verifyStarted), time.Since(completionStarted))
+		}
 	}
 	return out, nil
+}
+
+// Only the leader that claimed the park pays these costs. Completion includes
+// any immediate relay and audit before the coordinator releases its followers.
+func (e *Engine) observeWakeCompletion(appID, wakeID string, verify, complete time.Duration) {
+	exemplar := prometheus.Labels{"wake_id": wakeID}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_verify").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(verify.Seconds(), exemplar)
+	}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_complete").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(complete.Seconds(), exemplar)
+	}
 }
 
 type appStatusCompareAndSetter interface {
@@ -3321,6 +3349,14 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		markOwnerCacheUse(ctx)
 		app, acct, limits, dep = cached.resolved, cached.acct, cached.limits, cached.dep
 		ctx = state.WithRuntimeGenerationGuard(ctx, appID, cached.generation)
+	} else if deploymentID == "" {
+		// Read the live pointer here, then check retirement and pinned settings
+		// once, after the barrier, alongside scaling. resolveApp would apply
+		// the same deployment's policy twice on this path.
+		app, acct, limits, err = e.resolveAppAccount(ctx, appID)
+		if err == nil {
+			dep, err = e.resolveLiveDeployment(ctx, appID)
+		}
 	} else {
 		app, acct, limits, dep, err = e.resolveApp(ctx, appID)
 	}
@@ -3371,12 +3407,9 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		scaling = cached.scaling
 		app.LastScaleInAt, app.LastScaleOutAt = scaling.LastScaleInAt, scaling.LastScaleOutAt
 	} else {
-		app, err = state.ResolveAppForDeployment(ctx, e.store, app, dep)
+		app, scaling, err = e.resolveWakePolicy(ctx, app, dep)
 		if err == nil {
-			scaling, err = e.runtimeScalingStateForDeployment(ctx, app, dep)
-			if err == nil {
-				err = checkWakeEnvironmentOwner(ctx, scaling)
-			}
+			err = checkWakeEnvironmentOwner(ctx, scaling)
 			app.LastScaleInAt, app.LastScaleOutAt = scaling.LastScaleInAt, scaling.LastScaleOutAt
 		}
 	}
@@ -3845,6 +3878,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	if err != nil {
 		return WakeResult{}, err
 	}
+	// ADR-20261204195146: a developer layer still uploading boots only where
+	// it is.
+	placementRequest, err = e.withPendingLayerPlacement(ctx, placementRequest, app, dep)
+	if err != nil {
+		return WakeResult{}, err
+	}
 	var placement Placement
 	var ins state.Instance
 	// ADR-1741: the boot's reads of the app and deployment alone run while
@@ -3871,6 +3910,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		return e.store.CreateInstanceWithMode(admitCtx, appID, dep.ID, string(initState), app.RAMMB, p.NodeID, wakeID, mode)
 	}
 	ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(withPlacementPrefetch(ctx, placementAhead), placementRequest, restore, createInstance)
+	if retry, werr := e.retryPendingLayerPlacement(ctx, &placementRequest, dep.ID, err); werr != nil {
+		return WakeResult{}, werr
+	} else if retry {
+		ins, placement, releaseRestorePressure, err = e.createWithNodePlacement(withPlacementPrefetch(ctx, placementAhead), placementRequest, restore, createInstance)
+	}
 	if err != nil && restore && isCapacityProblem(err) && e.snapshotExcludesNodes(ctx, snap) {
 		// ADR-20261024225612 amendment 1: another CPU platform's live row
 		// may restore on the nodes that still have room.
@@ -4227,7 +4271,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		// sealed secrets surface but stores non-sensitive runtime
 		// config. Precedence at the guest layer is "secrets >
 		// api_env > manifest_env > os.environ".
-		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(appendPlatformIdentity(
+		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(app, appendPlatformIdentity(
 			runtimeValues.APIEnv,
 			app, dep, acct, placement.NodeID, ins.ID, placement.Region,
 		))),
@@ -4308,8 +4352,12 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		depID:     dep.ID,
 		initState: initState,
 		haveSnap:  haveSnap,
-		snapID:    snap.ID,
-		snapVer:   snap.FCVersion,
+		// A managed cache's running VM holds its data; the captures live
+		// before it booted are retired once it runs (retireRestoredCacheCapture).
+		managedCache:    runsManagedValkey(dep),
+		priorCaptureIDs: priorCaptureIDs(dep, snapshotReads),
+		snapID:          snap.ID,
+		snapVer:         snap.FCVersion,
 		// #96: snap row's canonical StorageBackend key. F-1 on
 		// CreateSnapshot guarantees non-empty; an empty value here
 		// means a buggy inserter slipped a row past the contract and
@@ -4329,6 +4377,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		secretDeliveries: sealedEnv.Candidates,
 		secretFence:      sealedEnv.Fence,
 		configFence:      runtimeValues.ConfigFence,
+		releaseConfig:    runtimeValues.releaseDiffConfig(),
 		runtimeInputs:    &runtimeInputs,
 		snapshotInputs:   snapshotInputs,
 		accountID:        acct.ID,
@@ -4661,26 +4710,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	if !bootInput.spec.DisableStartupCPUBoost {
 		startupBootCPU = startupCPUBoostQuota(configuredBootCPU)
 	}
+	var boostUntil time.Time
 	if startupBootCPU > configuredBootCPU {
-		// vmmd's readiness boundary is inside the RPC; using response time plus
-		// the same tail interval is conservative by the small RPC-return delay.
-		// Persist before publishing so recovery and peer schedulers keep the
-		// temporary peak in their fleet-wide CPU aggregate.
-		boostUntil := time.Now().Add(fcvm.StartupCPUBoostTailDuration)
-		if err := e.store.SetInstanceStartupCPUBoostUntil(ctx, bootInput.insID, &boostUntil); err != nil {
-			cleanupCtx := ctx
-			if mode == string(state.InstanceModeMirror) {
-				var cleanupCancel context.CancelFunc
-				cleanupCtx, cleanupCancel = e.cleanupFailedMirrorAdmission(ctx, bootInput)
-				defer cleanupCancel()
-			} else {
-				e.bestEffortDestroy(ctx, bootInput.nodeID, bootInput.insID)
-			}
-			e.ledger.Release(bootInput.insID)
-			e.transitionWithKind(cleanupCtx, bootInput.insID, bootInput.appID, state.StateFailed, "wake_boot_error", "startup_cpu_reservation_failed")
-			return WakeResult{}, fmt.Errorf("sched: wake: persist startup CPU boost tail deadline: %w", err)
-		}
-		e.ledger.SetCPUStartupBoostUntil(bootInput.insID, boostUntil)
+		// vmmd reached readiness inside the RPC. Anchor its tail to the reply,
+		// keeping the longer pre-boot reservation until publication commits.
+		boostUntil = time.Now().Add(fcvm.StartupCPUBoostTailDuration).UTC().Truncate(time.Microsecond)
 	}
 
 	// A restore that fell back to cold boot means the snapshot is bad:
@@ -4730,16 +4764,19 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	// left a race between the watchdog check and the state update. The CAS makes
 	// a stolen state a failure without adding a read to the successful path.
 	confirmedInputs := bootInput.runtimeInputs
+	releaseConfig := bootInput.releaseConfig
 	// An identity-reload restore runs the branch's acknowledged inputs.
 	if bootInput.haveSnap && !bootInput.branchCapture && out.Method != vmmdpb.WakeMethod_WAKE_COLD_BOOT {
 		confirmedInputs = bootInput.snapshotInputs
+		releaseConfig = &state.DeploymentRuntimeConfig{}
 	}
 	bookkeeping := e.publicationBookkeeping(bootInput.insID, bootInput.appID, bootInput.wakeID, bootInput.initState, state.StateRunning, "state_transition")
 	fresh, publishErr := e.publishOwnedRuntimeWithStandards(ctx, out, state.RuntimeInstancePublication{
 		AccountID: bootInput.accountID, AppID: bootInput.appID, InstanceID: bootInput.insID,
 		NodeID: bootInput.nodeID, WakeID: bootInput.wakeID, Fence: bootInput.secretFence, ConfigFence: bootInput.configFence, Inputs: confirmedInputs,
 		ExpectedState: string(bootInput.initState), Netns: out.Netns, HostIP: out.HostIP, GuestUID: int(out.LeaseUID),
-		Bookkeeping: bookkeeping,
+		Bookkeeping: bookkeeping, ReleaseConfig: releaseConfig,
+		StartupCPUBoostUntil: boostUntil,
 	})
 	tPublished := time.Now()
 	if errors.Is(publishErr, state.ErrFinancialBudgetHeld) {
@@ -4816,10 +4853,15 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		return WakeResult{}, fmt.Errorf("sched: wake: record runtime: %w", applicationStandardRuntimeProblem(publishErr))
 	}
 
+	if !boostUntil.IsZero() {
+		e.ledger.SetCPUStartupBoostUntil(bootInput.insID, boostUntil)
+	}
+
 	// A completed wake proves that the deployment can boot again: a recorded
 	// snapshot-miss backoff is cleared so a later miss starts a fresh
 	// sequence, without delaying the newly routable target.
 	e.recordPublishedInstanceTransition(ctx, fresh, state.StateRunning, bootInput.appID, bootInput.depID, bookkeeping)
+	e.retireRestoredCacheCapture(ctx, bootInput)
 	// ADR-20261105090246: what the boot proved (its observed workload class
 	// and the secrets it delivered) is recorded before the wake answers, or
 	// after it when async_wake_finalize is on. Both records are best-effort.
@@ -5040,8 +5082,16 @@ type bootInput struct {
 	depID     string
 	initState state.State
 	haveSnap  bool
-	snapID    string // empty when haveSnap is false
-	snapVer   string // empty when haveSnap is false
+	// managedCache marks a managed Valkey cache's deployment
+	// (runsManagedValkey), read from the deployment row already loaded.
+	managedCache bool
+	// priorCaptureIDs are a managed cache's captures that were live when
+	// the wake read its snapshots, before the VM booted: older than the data
+	// the VM will hold, so retired once it runs. A capture published later
+	// is not in the list and is never retired here.
+	priorCaptureIDs []string
+	snapID          string // empty when haveSnap is false
+	snapVer         string // empty when haveSnap is false
 	// snapKey is the canonical StorageBackend key for the mem blob
 	// (issue #96, ADR-025 axis 2). Read from the snap row under
 	// Phase 2; consumed by Phase 3 to set SnapshotRef.StorageKey.
@@ -5069,6 +5119,7 @@ type bootInput struct {
 	secretDeliveries []state.AppSecretDeliveryCandidate
 	secretFence      state.RuntimeAppSecretFence
 	configFence      state.RuntimeAppConfigFence
+	releaseConfig    *state.DeploymentRuntimeConfig
 	runtimeInputs    *state.RuntimeConfigInputs
 	snapshotInputs   *state.RuntimeConfigInputs
 	// branchCapture (ADR-20261031193635) restores the lineage parent's
@@ -5612,6 +5663,9 @@ func (e *Engine) choosePlacementLocked(ctx context.Context, r Request) (Placemen
 	snapshot, err := e.loadPlacementSnapshot(ctx, r)
 	if err != nil {
 		return Placement{}, err
+	}
+	if charge, headroom, ok := e.ledger.SandboxPlacementTerms(r); ok {
+		r.placementChargeMB, r.placementHeadroomPercent = charge, headroom
 	}
 	return snapshot.choose(e.withAppInstances(r))
 }
@@ -6431,7 +6485,7 @@ func (e *Engine) buildAppSpecForMigrationWithValues(ctx context.Context, instanc
 		MainDependsOn:          mainDependencies,
 		// ADR-590: plaintext and sealed inputs share one owned snapshot.
 		// A lookup failure aborts migration before booting incomplete config.
-		APIEnv: e.withPublicAPIURL(appendPlatformIdentity(
+		APIEnv: e.withPublicAPIURL(app, appendPlatformIdentity(
 			runtimeValues.APIEnv,
 			app, dep, acct, ins.NodeID, ins.ID, func() string {
 				if node, err := e.store.ComputeNodeByID(ctx, ins.NodeID); err == nil {
@@ -7208,6 +7262,10 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 	if err != nil {
 		return err
 	}
+	primePlacementRequest, err = e.withPendingLayerPlacement(ctx, primePlacementRequest, app, dep)
+	if err != nil {
+		return err
+	}
 	// Prime is a wake-shape event (gaps analysis 2026-07-23): the
 	// instance is being created for the first time as part of a fresh
 	// deploy, so it earns its own wake_id just like Engine.Wake
@@ -7224,9 +7282,15 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 			"app", appID, "err", err)
 	}
 	primeWakeID := primeWakeUUID.String()
-	ins, placement, _, err := e.createWithNodePlacement(ctx, primePlacementRequest, false, func(admitCtx context.Context, p Placement) (state.Instance, error) {
+	createPrime := func(admitCtx context.Context, p Placement) (state.Instance, error) {
 		return e.store.CreateInstanceWithMode(admitCtx, appID, deploymentID, string(state.StateColdBooting), app.RAMMB, p.NodeID, primeWakeID, instanceModeForApp(app))
-	})
+	}
+	ins, placement, _, err := e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
+	if retry, werr := e.retryPendingLayerPlacement(ctx, &primePlacementRequest, deploymentID, err); werr != nil {
+		return werr
+	} else if retry {
+		ins, placement, _, err = e.createWithNodePlacement(ctx, primePlacementRequest, false, createPrime)
+	}
 	if err != nil {
 		if errors.Is(err, state.ErrAccountWorkerCapacity) {
 			return api.ErrCapacity("The account worker replica limit is reached")
@@ -7389,6 +7453,7 @@ func (e *Engine) Prime(ctx context.Context, appID, deploymentID string) (primeEr
 	publication := state.RuntimeInstancePublication{
 		AccountID: acct.ID, AppID: appID, InstanceID: ins.ID, NodeID: placement.NodeID, WakeID: primeWakeID,
 		ExpectedState: string(state.StateColdBooting), Netns: out.Netns, HostIP: out.HostIP, GuestUID: int(out.LeaseUID), Fence: prepared.SecretFence, ConfigFence: prepared.ConfigFence, Inputs: &runtimeInputs,
+		ReleaseConfig: prepared.ReleaseConfig,
 	}
 	if upgradeTarget != nil {
 		publication.RuntimeUpgradeColdBoot = &state.RuntimeUpgradeColdBoot{
@@ -9498,6 +9563,13 @@ func (e *Engine) captureWarmSnapshotLocked(ctx context.Context, ins state.Instan
 	if !acct.Plan.WarmSnapshotAllowed() {
 		return SnapshotBytes{}, nil
 	}
+	// A managed cache keeps one capture per park, the init capture of its
+	// final memory (ADR-20261116192126 amendment 7). A warm capture would be
+	// a second, older copy that a canceled park leaves live beside the
+	// running VM.
+	if e.keepsMemoryAtPark(ctx, app.ID) {
+		return SnapshotBytes{}, nil
+	}
 
 	// Gates 3-5: framework-ready stamp, time-since-first-ready floor and
 	// per-instance request-count floor (ADR-098 C10; `count < min`, not
@@ -9814,15 +9886,28 @@ func sealedEnvDeliveryFromRowsWithIntent(rows []state.AppSecret, accountID, appI
 	}
 	// Implicit legacy all-secrets delivery omits migration credentials, while
 	// explicit Git aliases cannot bypass the release-task privilege boundary.
+	// A build-only secret is skipped, not refused (ADR-20261209114649).
 	for source := range requestedSources {
-		if !allowed[source] {
+		if !allowed[source] && index[source].SecretClass != state.SecretClassBuild {
 			return sealedEnvDelivery{}, fmt.Errorf("secret %q is restricted to release tasks", source)
 		}
 	}
+	var withheld []string
 	for envKey, ref := range refs {
-		if !allowed[strings.TrimPrefix(ref, api.SecretRefPrefix)] {
+		source := strings.TrimPrefix(ref, api.SecretRefPrefix)
+		if !allowed[source] {
+			if _, explicit := requestedSources[source]; explicit && index[source].SecretClass == state.SecretClassBuild {
+				withheld = append(withheld, envKey)
+			}
 			delete(refs, envKey)
 		}
+	}
+	if len(withheld) > 0 {
+		// Names only: a reference to a build-only secret leaves its key unset,
+		// and this is the trail from a missing variable back to the class.
+		sort.Strings(withheld)
+		slog.Default().Info("sched: build-only secrets withheld from workload",
+			"app_id", appID, "scope", scope, "env_keys", strings.Join(withheld, ","))
 	}
 	if release {
 		for _, row := range eligible {

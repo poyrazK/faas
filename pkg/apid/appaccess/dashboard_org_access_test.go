@@ -24,6 +24,8 @@ func TestDashboardAppRoutesFollowOrganizationAccess(t *testing.T) {
 		{"viewer reads a page", state.OrgRoleViewer, "GET /dashboard/apps/{slug}/changes", "/dashboard/apps/team-api/changes", false, 0},
 		{"viewer cannot set env", state.OrgRoleViewer, "POST /dashboard/apps/{slug}/env", "/dashboard/apps/team-api/env", false, http.StatusForbidden},
 		{"developer sets env", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/env", "/dashboard/apps/team-api/env", false, 0},
+		{"viewer cannot approve a repair draft", state.OrgRoleViewer, "POST /dashboard/apps/{slug}/rollouts/{attempt_id}/repair-draft", "/dashboard/apps/team-api/rollouts/attempt/repair-draft", false, http.StatusForbidden},
+		{"developer approves a repair draft", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/rollouts/{attempt_id}/repair-draft", "/dashboard/apps/team-api/rollouts/attempt/repair-draft", false, 0},
 		{"developer rotates a secret", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/secrets/{key}/rotate", "/dashboard/apps/team-api/secrets/TOKEN/rotate", false, 0},
 		{"developer cannot use an unreviewed write", state.OrgRoleDeveloper, "POST /dashboard/apps/{slug}/webhooks", "/dashboard/apps/team-api/webhooks", false, http.StatusForbidden},
 		{"admin creator uses an unreviewed write", state.OrgRoleAdmin, "POST /dashboard/apps/{slug}/webhooks", "/dashboard/apps/team-api/webhooks", false, 0},

@@ -20,7 +20,7 @@ type groupingDecision struct {
 // history. Unknown versions or evidence that cannot reproduce the fingerprint
 // return nil rather than claiming an unverified grouping reason.
 func ExplainGrouping(event api.IssueEvent, version int, fingerprint string) *api.IssueGroupingExplanation {
-	if version != GroupingVersion && version != FailureSiteGroupingVersion && version != CauseGroupingVersion {
+	if version != GroupingVersion && version != FailureSiteGroupingVersion && version != CauseGroupingVersion && version != HTTPStatusGroupingVersion {
 		return nil
 	}
 	decision := decideGrouping(event, version)
@@ -42,6 +42,16 @@ func groupingFingerprint(parts []string, version int) string {
 // decideGrouping is shared by ingestion and explanation. Keep version 1's
 // separator-based identity and version 2's JSON tuple exactly unchanged.
 func decideGrouping(in api.IssueEvent, version int) groupingDecision {
+	if version == HTTPStatusGroupingVersion {
+		return groupingDecision{
+			parts: []string{fmt.Sprint(version), in.SourceKind, in.ExceptionType, "status", fmt.Sprint(in.HTTPStatus)},
+			explanation: api.IssueGroupingExplanation{
+				GroupingVersion: version, Strategy: HTTPStatusStrategy, SourceKind: in.SourceKind,
+				ExceptionType: in.ExceptionType, Basis: "http-status", DiscriminatorKind: "http-status",
+				DiscriminatorValue: fmt.Sprint(in.HTTPStatus), HTTPStatus: in.HTTPStatus,
+			},
+		}
+	}
 	if version == CauseGroupingVersion {
 		var index *int
 		if in.FingerprintOverride == "" && !in.CausesIncomplete && len(in.Causes) > 0 {

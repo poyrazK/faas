@@ -20,6 +20,7 @@ type RuntimeAppValuesSnapshot struct {
 	ReleaseSecretsPinned    bool
 	ReleaseSecretVersionIDs map[string]string
 	RuntimeAppEnvSnapshot
+	ProjectConfig *RuntimeProjectConfig
 	Secrets       []AppSecret
 	SecretGrants  RuntimeAppSecretGrants
 	Configuration RuntimeAppConfiguration

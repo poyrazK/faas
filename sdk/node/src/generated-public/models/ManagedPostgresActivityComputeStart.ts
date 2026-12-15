@@ -11,7 +11,7 @@ export type ManagedPostgresActivityComputeStart = {
    * Omitted while the compute runs or its suspend has not been read yet.
    */
   suspended_at?: string;
-  cause: 'app_wake' | 'cron' | 'request' | 'app_start' | 'running_app' | 'external';
+  cause: 'app_wake' | 'cron' | 'request' | 'platform' | 'app_start' | 'running_app' | 'external';
   app_id?: string;
   app_slug?: string;
   detail?: string;

@@ -140,7 +140,7 @@ func EdgeRuleEventsResponse(since time.Time, events []state.EdgeRuleEvent, rules
 			ID: strconv.FormatInt(e.ID, 10), RuleID: e.RuleID, RuleName: rule.Name, RuleKind: string(rule.Kind),
 			Outcome: e.Outcome, OccurredAt: e.OccurredAt, RequestID: e.RequestID, Method: e.Method,
 			Host: e.Host, Path: e.Path, ClientIP: e.ClientIP, Country: e.Country, UserAgent: e.UserAgent,
-			WAFRuleIDs: e.WAFRuleIDs, WAFCategories: e.WAFCategories, WAFScore: e.WAFScore,
+			WAFRuleIDs: e.WAFRuleIDs, WAFCategories: e.WAFCategories, WAFScore: e.WAFScore, WAFLocations: e.WAFLocations,
 		})
 	}
 	return out

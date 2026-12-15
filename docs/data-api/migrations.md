@@ -33,7 +33,7 @@ Database changes are not automatically rolled back.
 Prefer additive changes and expand/contract deployments. Intentional breaking
 changes require the existing fingerprint-bound approval. Keep SQL, generated
 types, authorization scenarios and reviewed approvals together in version control.
-See the [complete coordinated workflow](../data-api.md#coordinated-hosted-schema-updates).
+See the [complete coordinated workflow](../data-api-reference.md#coordinated-hosted-schema-updates).
 
 ## Migration and local-output boundaries
 

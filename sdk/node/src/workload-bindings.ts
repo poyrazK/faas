@@ -21,13 +21,15 @@ const IDENTITY_TIMEOUT_MS = 10_000;
 export interface BindingFetchOptions {
   /** Loopback token endpoint; defaults to FAAS_WORKLOAD_IDENTITY_ENDPOINT. */
   identityEndpoint?: string;
+  /** Token audience; defaults to gregale:bindings. */
+  audience?: string;
   /** Underlying fetch for both the token endpoint and API calls. */
   fetch?: typeof globalThis.fetch;
   /** Clock for tests. */
   now?: () => number;
 }
 
-/** Caches one gregale:bindings token and refreshes it before expiry. */
+/** Caches one workload token (gregale:bindings by default) and refreshes it before expiry. */
 export class BindingTokenSource {
   private readonly identityURL: URL;
   private readonly fetchImpl: typeof globalThis.fetch;
@@ -44,7 +46,7 @@ export class BindingTokenSource {
     if (this.identityURL.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(this.identityURL.hostname)) {
       throw new Error('Workload identity endpoint must be loopback HTTP');
     }
-    this.identityURL.searchParams.set('audience', BINDINGS_AUDIENCE);
+    this.identityURL.searchParams.set('audience', options.audience ?? BINDINGS_AUDIENCE);
     this.fetchImpl = options.fetch ?? globalThis.fetch;
     this.now = options.now ?? Date.now;
   }

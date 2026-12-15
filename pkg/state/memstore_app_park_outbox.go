@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"github.com/onebox-faas/faas/pkg/api"
 	"slices"
 	"sort"
 	"time"
@@ -167,6 +168,7 @@ func (m *MemStore) completeDrainedAppParkTransitionLocked(transitionID string) b
 	}
 	transition.CompletedAt = &now
 	m.appParkTransitions[transitionID] = transition
+	m.publishAppTransitionEventLocked(app.ID, transitionID, api.AppEventParked, now)
 	return true
 }
 

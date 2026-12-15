@@ -32,7 +32,9 @@ const (
 )
 
 // EnvImport is one service's import decision: the values to write and, for
-// each other key, why it is not imported. Rewritten maps a key whose Compose
+// each other key, why it is not imported. Reserved lists the GREGALE_* and
+// FAAS_* keys the service sets that Gregale sets itself, so their Compose
+// values are never used; the plan says so. Rewritten maps a key whose Compose
 // value called another project service over HTTP to the Docker host it named
 // (ADR-20261026181020); its value in Values is the Gregale address.
 // Plaintext marks rewritten keys whose https or wss value imports as the
@@ -40,6 +42,7 @@ const (
 type EnvImport struct {
 	Values    map[string]string
 	Skipped   map[string]string
+	Reserved  []string
 	Rewritten map[string]string
 	Plaintext map[string]bool
 }
@@ -67,7 +70,12 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 		services = append(services, strings.ToLower(name))
 	}
 	for key, value := range env.Services[service] {
-		if PlatformProvidedEnvKey(key) {
+		if PlatformOwnedEnvKey(key) {
+			// PORT follows the service's port, which a Compose file
+			// usually repeats; other platform keys are worth a note.
+			if key != "PORT" {
+				out.Reserved = append(out.Reserved, key)
+			}
 			continue
 		}
 		if value != nil {
@@ -107,7 +115,33 @@ func PlanEnvImport(env reposcan.ComposeEnv, service string, callable []string, l
 			out.Skipped[key] = EnvSkipSecretRef
 		}
 	}
+	slices.Sort(out.Reserved)
 	return out
+}
+
+// ReservedEnvNotes is the plan note for a workload whose environment sets
+// keys Gregale sets itself, whose values are not used. Without it the values
+// vanished: the plan neither imported them nor listed them as unset. A
+// Kubernetes workload's keys come from its container env:, a Compose
+// service's from environment:.
+func ReservedEnvNotes(service string, plan EnvImport, kubernetes bool) []string {
+	if len(plan.Reserved) == 0 {
+		return nil
+	}
+	section, source := "environment:", "Compose"
+	if kubernetes {
+		section, source = "env:", "manifest"
+	}
+	return []string{fmt.Sprintf("%s: %s in %s %s set by Gregale; the %s %s not used",
+		service, strings.Join(plan.Reserved, ", "), section, pluralVerb(len(plan.Reserved), "is", "are"),
+		source, pluralVerb(len(plan.Reserved), "value is", "values are"))}
+}
+
+func pluralVerb(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // RewrittenEnvNotes are the plan notes for imported keys whose Compose value
@@ -203,8 +237,13 @@ func SplitEnvImport(unset []string, plan EnvImport) (stillUnset, imported []stri
 			imported = append(imported, key)
 			continue
 		}
+		reason, skipped := plan.Skipped[key]
+		if api.AppSettablePlatformEnvKey(key) && !skipped {
+			// Gregale sets it; only a Compose value it did not import is news.
+			continue
+		}
 		stillUnset = append(stillUnset, key)
-		if reason, ok := plan.Skipped[key]; ok {
+		if skipped {
 			if reasons == nil {
 				reasons = map[string]string{}
 			}

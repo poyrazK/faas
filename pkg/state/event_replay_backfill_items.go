@@ -40,6 +40,9 @@ func normalizeEventReplayBackfillItemsQuery(accountID, jobID string, query *api.
 	if query.Limit < 1 || query.Limit > api.EventReplayBackfillItemsPageMax {
 		return "", "", eventReplayBackfillItemsCursor{}, ErrEventReplayBackfillQuery
 	}
+	if query.AcceptanceID < 0 || (query.AcceptanceID > 0 && query.After != "") {
+		return "", "", eventReplayBackfillItemsCursor{}, ErrEventReplayBackfillQuery
+	}
 	switch query.State {
 	case "", "pending", "processing", "enqueued", "filtered", "failed", "skipped_captured", "skipped_unknown", "skipped_existing", "skipped_unsettled", "cancelled":
 	default:
@@ -95,7 +98,7 @@ func (s *PgStore) ListEventReplayBackfillItems(ctx context.Context, accountID, j
 		return api.EventReplayBackfillItemsResponse{}, ErrNotFound
 	}
 	rows, err := q.EventReplayBackfillItems(ctx, tx, sqlc.EventReplayBackfillItemsParams{
-		JobID: mustPgUUID(jobID), State: query.State,
+		JobID: mustPgUUID(jobID), State: query.State, AcceptanceID: query.AcceptanceID,
 		AfterAt: pgtype.Timestamptz{Time: cursor.AcceptedAt.UTC(), Valid: true}, AfterOutboxID: cursor.OutboxID,
 		PageLimit: int32(query.Limit + 1),
 	})
@@ -106,6 +109,11 @@ func (s *PgStore) ListEventReplayBackfillItems(ctx context.Context, accountID, j
 	if hasMore {
 		rows = rows[:query.Limit]
 	}
+	executions, err := eventReplayBackfillPageExecutions(ctx, q, tx, accountID, jobID, rows)
+	if err != nil {
+		return api.EventReplayBackfillItemsResponse{}, err
+	}
+	now := time.Now().UTC()
 	out := api.EventReplayBackfillItemsResponse{JobID: jobID, Items: make([]api.EventReplayBackfillItem, 0, len(rows))}
 	for _, row := range rows {
 		failureCode := eventHistoryText(row.FailureCode, api.EventRoutingHistoryCodeMaxBytes)
@@ -119,6 +127,15 @@ func (s *PgStore) ListEventReplayBackfillItems(ctx context.Context, accountID, j
 		if row.ConsumerKind == "workflow" {
 			item.WorkflowRunID = row.WorkflowRunID
 			item.WorkflowRunStatus = row.WorkflowRunStatus
+		}
+		if observed, found := executions[row.OutboxID]; found {
+			item.InvocationID = uuidString(observed.InvocationID)
+			if observed.ReplayGeneration.Valid {
+				generation := observed.ReplayGeneration.Int64
+				item.ReplayGeneration = &generation
+			}
+			execution := releaseEventRecoveryExecution(observed, now)
+			item.Execution = &execution
 		}
 		if row.ReceiptAvailable {
 			item.ReceiptURL = "/v1/events/receipt?" + url.Values{"source": {row.EventSource}, "id": {row.EventID}}.Encode()
@@ -141,6 +158,29 @@ func (s *PgStore) ListEventReplayBackfillItems(ctx context.Context, accountID, j
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return api.EventReplayBackfillItemsResponse{}, fmt.Errorf("commit event replay backfill item read: %w", err)
+	}
+	return out, nil
+}
+
+func eventReplayBackfillPageExecutions(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, accountID, jobID string, rows []sqlc.EventReplayBackfillItemsRow) (map[int64]sqlc.ReleaseEventRecoveryExecutionsRow, error) {
+	var ids []int64
+	for _, row := range rows {
+		if row.State == "enqueued" && row.ReleaseBackfill {
+			ids = append(ids, row.OutboxID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	observed, err := q.ReleaseEventRecoveryExecutions(ctx, tx, sqlc.ReleaseEventRecoveryExecutionsParams{
+		AccountID: mustPgUUID(accountID), JobIds: []pgtype.UUID{mustPgUUID(jobID)}, OutboxIds: ids,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read release backfill item executions: %w", err)
+	}
+	out := make(map[int64]sqlc.ReleaseEventRecoveryExecutionsRow, len(observed))
+	for _, row := range observed {
+		out[row.OutboxID] = row
 	}
 	return out, nil
 }

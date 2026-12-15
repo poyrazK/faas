@@ -8,7 +8,7 @@
 export type ManagedRealtimeChannelOccupancy = {
   channel: string;
   /**
-   * Open subscriptions on every transport (WebSocket
+   * Open subscriptions on every transport (WebSocket, read-only ticket, SSE).
    */
   subscribers: number;
   /**

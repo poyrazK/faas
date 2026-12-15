@@ -66,22 +66,22 @@ func cmdRegistry(args []string) int {
 // quota_max + count so the human renderer can show "2/5 hosts".
 func cmdRegistryList(args []string) int {
 	fs := newFlagSet("registry list", flag.ContinueOnError)
-	slug := fs.String("app", "", "app slug (required)")
+	owner := registryOwnerFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
 	}
-	if *slug == "" {
-		PrintUsage(os.Stderr, "usage: gregale registry list --app <slug>", "registry")
+	if owner.check() != nil {
+		PrintUsage(os.Stderr, "usage: gregale registry list (--app <slug> | --project <slug>)", "registry")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	resp, err := client.ListAppRegistryCredentials(context.Background(), *slug)
+	resp, err := owner.list(context.Background(), client)
 	if err != nil {
 		return printErr("List failed", err)
 	}
@@ -111,7 +111,7 @@ func cmdRegistryList(args []string) int {
 // field. Never echoed back.
 func cmdRegistrySet(args []string) int {
 	fs := newFlagSet("registry set", flag.ContinueOnError)
-	slug := fs.String("app", "", "app slug (required)")
+	owner := registryOwnerFlags(fs)
 	registry := fs.String("registry", "", "registry host[:port] (required, lowercase DNS[:port])")
 	username := fs.String("user", "", "username (required)")
 	password := fs.String("password", "", "password (compatibility; visible in shell history; prefer --password-stdin)")
@@ -155,7 +155,7 @@ func cmdRegistrySet(args []string) int {
 		}
 		*password = value
 	}
-	if !validateRegistrySetFlags(slug, registry, username, password) {
+	if !validateRegistrySetFlags(owner, registry, username, password) {
 		return 1
 	}
 	if passwordFromArg {
@@ -169,14 +169,14 @@ func cmdRegistrySet(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	resp, err := client.SetAppRegistryCredential(context.Background(), *slug, registryAPI, *username, *password)
+	resp, err := owner.set(context.Background(), client, registryAPI, *username, *password)
 	if err != nil {
 		return printErr("Set failed", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(resp))
 	}
-	PrintOK(osStdout, "Registry credential for %s set.", resp.Registry)
+	PrintOK(osStdout, "Registry credential for %s set on %s.", resp.Registry, owner.label())
 	_, _ = fmt.Fprintf(osStdout, "  username:    %s\n", resp.Username)
 	_, _ = fmt.Fprintf(osStdout, "  created_at:  %s\n", resp.CreatedAt)
 	_, _ = fmt.Fprintf(osStdout, "  updated_at:  %s\n", resp.UpdatedAt)
@@ -190,7 +190,7 @@ func cmdRegistrySet(args []string) int {
 // cmdRegistrySet runs locally so a typo costs zero latency.
 func cmdRegistryRm(args []string) int {
 	fs := newFlagSet("registry rm", flag.ContinueOnError)
-	slug := fs.String("app", "", "app slug (required)")
+	owner := registryOwnerFlags(fs)
 	registry := fs.String("registry", "", "registry host[:port] (required)")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -198,8 +198,8 @@ func cmdRegistryRm(args []string) int {
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
 	}
-	if *slug == "" {
-		PrintUsage(os.Stderr, "usage: gregale registry delete --app <slug> --registry <h>", "registry")
+	if owner.check() != nil {
+		PrintUsage(os.Stderr, "usage: gregale registry delete (--app <slug> | --project <slug>) --registry <h>", "registry")
 		return 1
 	}
 	registryAPI, normErr := registryInputForAPI(*registry)
@@ -210,7 +210,7 @@ func cmdRegistryRm(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	if err := client.DeleteAppRegistryCredential(context.Background(), *slug, registryAPI); err != nil {
+	if err := owner.remove(context.Background(), client, registryAPI); err != nil {
 		return printErr("Could not delete registry credential", err)
 	}
 	if jsonOutput {
@@ -224,9 +224,9 @@ func cmdRegistryRm(args []string) int {
 // gates shared by cmdRegistrySet's body. Returns true on success;
 // otherwise fires printErr with the matching error and returns false.
 // Extracted to keep cmdRegistrySet under the 50-line handler cap.
-func validateRegistrySetFlags(slug, registry, username, password *string) bool {
-	if *slug == "" || *registry == "" || *username == "" || *password == "" {
-		PrintUsage(os.Stderr, "usage: gregale registry set --app <slug> --registry <h> --user <u> [--password-stdin]   (without it, a terminal prompts for the password)", "registry")
+func validateRegistrySetFlags(owner *registryOwner, registry, username, password *string) bool {
+	if owner.check() != nil || *registry == "" || *username == "" || *password == "" {
+		PrintUsage(os.Stderr, "usage: gregale registry set (--app <slug> | --project <slug>) --registry <h> --user <u> [--password-stdin]   (without it, a terminal prompts for the password)", "registry")
 		return false
 	}
 	if _, err := registryInputForAPI(*registry); err != nil {

@@ -443,9 +443,6 @@ func (s *PgStore) retryWorkflowEventReplayBackfill(ctx context.Context, q *sqlc.
 	if err != nil {
 		return api.EventReplayBackfillRetryResponse{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return api.EventReplayBackfillRetryResponse{}, err
-	}
 	return api.EventReplayBackfillRetryResponse{RetriedCount: retried, RemainingRetryableCount: remaining, Job: updatedJob}, nil
 }
 

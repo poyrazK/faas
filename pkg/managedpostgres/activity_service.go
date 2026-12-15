@@ -123,7 +123,7 @@ type ActivityHintContext struct {
 
 // ActivityHints suggests what to do about the causes that hold at least a
 // fifth of the awake time, largest first. Requests get none: serving them is
-// what the database is for. A fix command is offered only while it would
+// what the database is for. Platform boots get none: they are Gregale's. A fix command is offered only while it would
 // change something, and each once.
 func ActivityHints(database Database, causes []ComputeStartCause, hc ActivityHintContext) []ActivityHint {
 	var total int64

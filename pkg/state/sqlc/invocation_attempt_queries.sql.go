@@ -12,7 +12,7 @@ import (
 )
 
 const eventReceiptAttemptHistory = `-- name: EventReceiptAttemptHistory :many
-SELECT h.id, h.invocation_id, h.account_id, h.app_id, h.root_invocation_id, h.root_created_at, h.replay_generation, h.attempt, h.started_at, h.finished_at, h.outcome, h.error_detail, h.next_attempt_at, h.retain_until FROM invocation_attempt_history h JOIN apps a ON a.id=h.app_id AND a.account_id=h.account_id
+SELECT h.id, h.invocation_id, h.account_id, h.app_id, h.root_invocation_id, h.root_created_at, h.replay_generation, h.attempt, h.started_at, h.finished_at, h.outcome, h.error_detail, h.next_attempt_at, h.retain_until, h.answered_by_deployment_id FROM invocation_attempt_history h JOIN apps a ON a.id=h.app_id AND a.account_id=h.account_id
 WHERE h.account_id=$1::uuid AND h.app_id=$2::uuid
   AND h.root_invocation_id=$3::uuid
   AND h.root_created_at>=$4::timestamptz
@@ -60,6 +60,7 @@ func (q *Queries) EventReceiptAttemptHistory(ctx context.Context, db DBTX, arg E
 			&i.ErrorDetail,
 			&i.NextAttemptAt,
 			&i.RetainUntil,
+			&i.AnsweredByDeploymentID,
 		); err != nil {
 			return nil, err
 		}

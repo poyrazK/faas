@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -192,5 +193,38 @@ func TestRouteReviewWindowUsesProjectCanaryBounds(t *testing.T) {
 	if problem != nil || baseline != testRouteBaseline || len(store.windowReads) != 2 ||
 		store.windowReads[1].BaselineID != stringToPgUUID(testRouteBaseline) {
 		t.Fatalf("direct review did not use the same recorded baseline: %q (%v), reads %+v", baseline, problem, store.windowReads)
+	}
+}
+
+type namedRouteReviewTestStore struct {
+	*routeReleaseTestStore
+	candidateRead sqlc.RouteReleaseCandidateInEnvironmentParams
+	eligible      bool
+}
+
+func (s *namedRouteReviewTestStore) RouteReleaseCandidateInEnvironment(_ context.Context, arg sqlc.RouteReleaseCandidateInEnvironmentParams) (bool, error) {
+	s.candidateRead = arg
+	return s.eligible, nil
+}
+
+func TestRouteReviewWindowUsesNamedEnvironmentAttribution(t *testing.T) {
+	target := routeReleaseReviewTarget{
+		app: state.App{ID: testRouteBaseline}, env: state.ProjectEnvironment{ID: testRouteEnvID}, scope: "staging",
+		candidate: state.Deployment{ID: testRouteCandidate, Scope: "staging", Status: state.DeployPending},
+	}
+	store := &namedRouteReviewTestStore{routeReleaseTestStore: &routeReleaseTestStore{environmentID: target.env.ID}, eligible: true}
+	s := &server{store: store}
+	out, problem := s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, time.Now(), 24*time.Hour)
+	want := sqlc.RouteReleaseCandidateInEnvironmentParams{
+		AppID: stringToPgUUID(target.app.ID), EnvironmentID: stringToPgUUID(target.env.ID),
+		DeploymentID: stringToPgUUID(target.candidate.ID), Scope: target.scope,
+	}
+	if problem != nil || out.Status != api.RouteReleaseWindowBudgetsUnconfigured || store.candidateRead != want {
+		t.Fatalf("attributed candidate was not accepted: %+v (%v), read %+v", out, problem, store.candidateRead)
+	}
+	store.eligible = false
+	_, problem = s.readRouteReleaseReviewWindow(t.Context(), state.Account{}, target, time.Now(), 24*time.Hour)
+	if problem == nil || problem.Status != http.StatusNotFound {
+		t.Fatalf("unattributed candidate was not rejected: %v", problem)
 	}
 }

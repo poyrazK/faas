@@ -54,7 +54,40 @@ func TestRuntimeConfigReceiptRejectsInputsReadBeforeChangeDespiteLaterReadiness(
 
 func TestRuntimeConfigReceiptRestoreInheritsCapturedInputs(t *testing.T) {
 	store := state.NewMemStore()
-	account, app, deployment := seedApp(t, store, api.PlanPro, 256, 5)
+	ctx := t.Context()
+	account, err := store.CreateAccount(ctx, "restore-config-version@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "restore-config-version"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{
+		AccountID: account.ID, ProjectID: project.ID, Slug: "restore-api", RAMMB: 256, MaxConcurrency: 5, IdleTimeoutS: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := store.CreateDeployment(ctx, state.Deployment{
+		AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:abc", Status: state.DeployLive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configure := func(document string) {
+		t.Helper()
+		values, hash, err := api.NormalizeProjectEnvironmentConfig([]byte(document))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.CreateProjectEnvironmentConfigVersion(ctx, state.ProjectEnvironmentConfig{
+			AccountID: account.ID, ProjectID: project.ID, EnvironmentSlug: "production", ConfigHash: hash, Values: values,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configure(`{"TIMEOUT_MS":"1000","region":"eu"}`)
 	if err := store.UpsertAppEnvInScope(t.Context(), account.ID, app.ID, "default", "MODE", "captured"); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +109,12 @@ func TestRuntimeConfigReceiptRestoreInheritsCapturedInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	captured, _, _ := store.SnapshotRuntimeConfigReceipt(t.Context(), snapshot.ID)
+	captured, exists, err := store.SnapshotRuntimeConfigReceipt(t.Context(), snapshot.ID)
+	if err != nil || !exists || captured.ProjectConfig == nil || captured.ProjectConfig.Version != 1 {
+		t.Fatalf("snapshot configuration provenance = %+v (%t, %v)", captured.ProjectConfig, exists, err)
+	}
+	// A document-only edit preserves snapshot eligibility for the same inputs.
+	configure(`{"TIMEOUT_MS":"1000","region":"us"}`)
 	if err := store.UpdateInstanceState(t.Context(), source.ID, string(state.StateStopped)); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +125,8 @@ func TestRuntimeConfigReceiptRestoreInheritsCapturedInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	inputs, exists, err := store.InstanceRuntimeConfigReceipt(t.Context(), result.InstanceID)
-	if err != nil || !exists || inputs.Variables["MODE"] != "captured" || !inputs.Boundary.Equal(captured.Boundary) {
+	if err != nil || !exists || inputs.Variables["MODE"] != "captured" || !inputs.Boundary.Equal(captured.Boundary) ||
+		inputs.ProjectConfig == nil || *inputs.ProjectConfig != *captured.ProjectConfig {
 		t.Fatalf("restore relabelled captured inputs: %+v %v %v", inputs, exists, err)
 	}
 	if err := store.UpdateInstanceState(t.Context(), result.InstanceID, string(state.StateStopped)); err != nil {

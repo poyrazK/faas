@@ -117,6 +117,12 @@ func cmdEventsBackfillItems(args []string) int {
 			}
 		}
 		_, _ = fmt.Fprintln(osStdout)
+		if item.Execution != nil {
+			_, _ = fmt.Fprintf(osStdout, "  Handler %s · %d attempts · %s\n", item.Execution.State, item.Execution.Attempts, item.Execution.Source)
+		}
+		if item.InvocationID != "" && item.ReplayGeneration != nil {
+			_, _ = fmt.Fprintf(osStdout, "  Invocation %s · generation %d\n", item.InvocationID, *item.ReplayGeneration)
+		}
 		if item.WorkflowRunID != "" {
 			_, _ = fmt.Fprintf(osStdout, "  Workflow run: %s", item.WorkflowRunID)
 			if item.WorkflowRunStatus != "" {
@@ -223,6 +229,10 @@ func writeEventBackfillJob(job api.EventReplayBackfillJobResponse) {
 	_, _ = fmt.Fprintf(osStdout, "Skipped: captured %d | unknown membership %d | existing target %d | unsettled receipt %d\n", job.Progress.SkippedCaptured, job.Progress.SkippedUnknown, job.Progress.SkippedExisting, job.Progress.SkippedUnsettled)
 	if job.Progress.Cancelled > 0 {
 		_, _ = fmt.Fprintf(osStdout, "Cancelled undelivered: %d\n", job.Progress.Cancelled)
+	}
+	if job.Execution != nil {
+		_, _ = fmt.Fprintln(osStdout, backfillExecutionLine(*job.Execution))
+		return
 	}
 	_, _ = fmt.Fprintln(osStdout, "Routing enqueued handler invocations; it does not mean the handler completed. Retained history is not a complete archive.")
 }

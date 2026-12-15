@@ -12,8 +12,9 @@ import (
 
 type restoreDrillTestProvider struct {
 	fakeProvider
-	query    ReadOnlyQueryRequest
-	queryErr error
+	query      ReadOnlyQueryRequest
+	queryErr   error
+	policyOnly bool
 }
 
 func (p *restoreDrillTestProvider) QueryReadOnly(_ context.Context, query ReadOnlyQueryRequest) (ReadOnlyQueryResult, error) {
@@ -21,8 +22,12 @@ func (p *restoreDrillTestProvider) QueryReadOnly(_ context.Context, query ReadOn
 	return ReadOnlyQueryResult{}, p.queryErr
 }
 
-func (*restoreDrillTestProvider) ObserveHistoryRetention(context.Context, string) (HistoryRetentionObservation, error) {
-	return HistoryRetentionObservation{Scope: "fixture", Seconds: testSpec().RestoreWindowSeconds, OldestRecoverableAt: time.Unix(1, 0)}, nil
+func (p *restoreDrillTestProvider) ObserveHistoryRetention(context.Context, string) (HistoryRetentionObservation, error) {
+	observation := HistoryRetentionObservation{Scope: "fixture", Seconds: testSpec().RestoreWindowSeconds}
+	if !p.policyOnly {
+		observation.OldestRecoverableAt = time.Unix(1, 0)
+	}
+	return observation, nil
 }
 
 func (*restoreDrillTestProvider) SetHistoryRetention(context.Context, string, int64) error {

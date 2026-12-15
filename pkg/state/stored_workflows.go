@@ -257,6 +257,10 @@ func mutateStoredWorkflow(appID, name string, mutation StoredWorkflowMutation, p
 		if _, err := api.ValidateWorkflowDAG(definition, plan); err != nil {
 			return StoredWorkflow{}, fmt.Errorf("%w: %w", ErrStoredWorkflowInvalid, err)
 		}
+		// Publishing writes a definition, so the authoring rules apply.
+		if err := api.ValidateWorkflowAuthoredPaths(definition); err != nil {
+			return StoredWorkflow{}, fmt.Errorf("%w: %w", ErrStoredWorkflowInvalid, err)
+		}
 		if current.PublishedVersion == 0 && fromManifest && !mutation.TakeOverManifest {
 			return StoredWorkflow{}, ErrStoredWorkflowOwnershipConflict
 		}

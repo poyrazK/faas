@@ -27,6 +27,28 @@ func (c *Client) GetAppHealthInEnvironment(ctx context.Context, slug, environmen
 }
 
 func (c *Client) PatchDeploymentTrafficReviewed(ctx context.Context, id, serving string, review AppReleaseReview) (DeploymentResponse, error) {
+	return c.patchDeploymentTrafficReviewed(ctx, id, serving, review, nil)
+}
+
+func (c *Client) PatchDeploymentTrafficReviewedWithIncidentRepair(ctx context.Context, id, serving string, review AppReleaseReview, repair ProductionRepairVerificationTarget) (DeploymentResponse, error) {
+	return c.PatchDeploymentTrafficReviewedWithRepair(ctx, id, serving, review, repair)
+}
+
+func (c *Client) PatchDeploymentTrafficReviewedWithRepair(ctx context.Context, id, serving string, review AppReleaseReview, repair ProductionRepairVerificationTarget) (DeploymentResponse, error) {
+	return c.patchDeploymentTrafficReviewed(ctx, id, serving, review, &repair)
+}
+
+func (c *Client) PatchDeploymentTrafficReviewedWithPreviewRoute(ctx context.Context, id, serving string, review AppReleaseReview, route StagedPreviewPromotion) (DeploymentResponse, error) {
+	request := UpdateDeploymentTrafficRequest{
+		TrafficPercent: 100, ExpectedServingDeploymentID: &serving, ExpectedReview: &review, StagedPreviewRoute: &route,
+	}
 	var out DeploymentResponse
-	return out, c.doWithHeaders(ctx, "PATCH", "/v1/deployments/"+url.PathEscape(id)+"/traffic", UpdateDeploymentTrafficRequest{TrafficPercent: 100, ExpectedServingDeploymentID: &serving, ExpectedReview: &review}, &out, deploymentPromotionHeaders(ctx))
+	return out, c.doWithHeaders(ctx, "PATCH", "/v1/deployments/"+url.PathEscape(id)+"/traffic", request, &out, deploymentPromotionHeaders(ctx))
+}
+
+func (c *Client) patchDeploymentTrafficReviewed(ctx context.Context, id, serving string, review AppReleaseReview, repair *ProductionRepairVerificationTarget) (DeploymentResponse, error) {
+	request := UpdateDeploymentTrafficRequest{TrafficPercent: 100, ExpectedServingDeploymentID: &serving, ExpectedReview: &review}
+	request.SetQueuedRepair(repair)
+	var out DeploymentResponse
+	return out, c.doWithHeaders(ctx, "PATCH", "/v1/deployments/"+url.PathEscape(id)+"/traffic", request, &out, deploymentPromotionHeaders(ctx))
 }

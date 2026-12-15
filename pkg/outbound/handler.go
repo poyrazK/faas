@@ -49,6 +49,9 @@ var hopByHopHeaders = map[string]struct{}{
 type Handler struct {
 	// aiAccountRates bounds each account's AI calls per second.
 	aiAccountRates aiAccountRates
+	// aiCustomers caches resolved X-Gregale-AI-Customer values
+	// (ADR-20261212122309).
+	aiCustomers aiCustomerCache
 	// aiDrain ends billable AI calls still running when the daemon stops,
 	// so they settle (DrainAICalls).
 	aiDrain aiDrain
@@ -401,6 +404,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"X-Gregale-AI-User and X-Gregale-AI-Session must each be one ID of 1 to 64 letters, digits or . _ : @ + = / | -", "")
 		return
 	}
+	// ADR-20261212122309: the platform tenant the call serves.
+	aiCustomer, customerProblem := h.aiCallCustomer(r.Context(), r, integration)
+	if customerProblem != nil {
+		h.Metrics.ObserveRejection(metricIntegrationID, customerProblem.code)
+		writeProblem(w, customerProblem.status, customerProblem.code, customerProblem.title, "")
+		return
+	}
 	aiTags, ok := aiCallTags(r, integration)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "outbound_ai_tags_invalid")
@@ -498,6 +508,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if batch, ok = h.planBatch(w, r, integration, aiPlan, aiReq, path, appID, bindingAppID, metricIntegrationID); !ok {
 			return
 		}
+		// ADR-20261212122309: the batch's settled use is the customer's.
+		batch.PlatformTenantID = aiCustomer
 	}
 	var reserve aiReservation
 	var guard AIGuardrails
@@ -519,6 +531,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		AIEndUser:                      aiEndUser,
 		UserDailyAITokenLimit:          copyInt64Pointer(integration.AIUserDailyTokenLimit),
 		UserDailyAICostLimit:           copyInt64Pointer(integration.AIUserDailyCostLimit),
+		AICustomer:                     aiCustomer,
+		CustomerDailyAITokenLimit:      copyInt64Pointer(integration.AICustomerDailyTokenLimit),
+		CustomerDailyAICostLimit:       copyInt64Pointer(integration.AICustomerDailyCostLimit),
 		AITags:                         aiTags,
 		AITagDailyCostLimits:           tagDailyCostLimits(integration, aiTags),
 		AITraceID:                      aiTrace,
@@ -561,6 +576,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			retry = ""
 		}
 		w.Header().Set("X-Gregale-Outbound-Rejection", decision.Reason)
+		if decision.AICustomerLimit != nil {
+			// ADR-20261212122309: the customer's limit and use today.
+			writeAICustomerLimitRefusal(w, decision.AICustomerLimit, retry)
+			return
+		}
 		writeAdmissionRefusal(w, decision.Reason, retry)
 		return
 	}
@@ -723,7 +743,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// renewed (ADR 20261027132936 amendment 1).
 		defer h.renewAILease(integration.ID, decision.LeaseID, requestTimeout)()
 		h.serveRealtime(w, r, &realtimeSession{h: h, integration: integration, appID: appID, instanceID: callerInstance, metricID: metricIntegrationID,
-			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, tags: aiTags, traceID: aiTrace,
+			metered: realtime == realtimeMetered, spec: spec, endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace,
 			model: realtimeURLModel(r.URL.Query()), live: livePath(integration.AIProvider, path)}, upstreamReq)
 		return
 	}
@@ -879,7 +899,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	aiSettlementFor := func(status int, check *aiResponseCheck) aiSettlement {
 		settlement := aiSettlement{
 			status: status, attempts: attempts, started: upstreamStarted, routeID: routeIDFromContext(r.Context()),
-			endUser: aiEndUser, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
+			endUser: aiEndUser, customer: aiCustomer, tags: aiTags, traceID: aiTrace, leaseID: decision.LeaseID, callID: aiCallID,
 			instanceID: callerInstance,
 			route:      routeAttemptFromContext(r.Context()),
 			prompt:     promptCallFromContext(r.Context()),
@@ -1297,6 +1317,10 @@ func admissionRefusalProblem(reason string) (code, title string) {
 		return CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget
 	case reason == ReasonRate || reason == ReasonConcurrency || reason == ReasonRequestsPerMinute || reason == ReasonTokensPerMinute:
 		return CodeOutboundRateLimited, titleOutboundRateLimited
+	case reason == ReasonCustomerDailyTokenLimit || reason == ReasonCustomerDailyCostLimit:
+		return CodeAICustomerLimit, titleAICustomerLimit
+	case reason == ReasonCustomerDailyTokenLimit+ReasonHeldSuffix || reason == ReasonCustomerDailyCostLimit+ReasonHeldSuffix:
+		return CodeAICustomerLimitHeld, titleAICustomerLimitHeld
 	case reason == ReasonCircuitOpen || reason == ReasonProviderCooldown:
 		// The code the provider-requested cooldown already uses.
 		return CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown
@@ -1318,13 +1342,46 @@ const (
 	titleOutboundBudgetExhausted     = "Outbound integration budget is exhausted"
 )
 
+// ShouldRetryHeader is the header the OpenAI and Anthropic SDKs read before
+// retrying a 429: "false" stops their default retries (two, with backoff).
+const ShouldRetryHeader = "X-Should-Retry"
+
+// sdkRetryWaitLimit bounds the Retry-After the OpenAI and Anthropic SDKs
+// wait out: they honor 0 <= t < 60 s and retry on their own short backoff
+// (about 0.5-8 s) for anything longer, including exactly 60.
+const sdkRetryWaitLimit = 60
+
+// refusalWorthRetrying reports whether an SDK's default retry of a refusal
+// can succeed. A call whose own reservation does not fit, and a budget spent
+// until it resets, refuse the same call again; a budget held by calls in
+// flight (aiBudgetHeldRetry), a rate limit and a provider cooldown clear
+// within the SDK's wait (official SDK compatibility test, 2026-12-06).
+func refusalWorthRetrying(code, retryAfter string) bool {
+	switch code {
+	case CodeAIReservationExceedsBudget:
+		return false
+	case CodeOutboundBudgetExhausted:
+		seconds, err := strconv.Atoi(retryAfter)
+		return err == nil && seconds < sdkRetryWaitLimit
+	}
+	return true
+}
+
 // writeAdmissionRefusal writes a refused admission's problem.
 func writeAdmissionRefusal(w http.ResponseWriter, reason, retry string) {
-	switch code, _ := admissionRefusalProblem(reason); code {
+	code, _ := admissionRefusalProblem(reason)
+	if !refusalWorthRetrying(code, retry) {
+		w.Header().Set(ShouldRetryHeader, "false")
+	}
+	switch code {
 	case CodeAIReservationExceedsBudget:
 		writeProblem(w, http.StatusTooManyRequests, CodeAIReservationExceedsBudget, titleAIReservationExceedsBudget, retry)
 	case CodeOutboundRateLimited:
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundRateLimited, titleOutboundRateLimited, retry)
+	case CodeAICustomerLimit:
+		writeProblem(w, http.StatusTooManyRequests, CodeAICustomerLimit, titleAICustomerLimit, retry)
+	case CodeAICustomerLimitHeld:
+		writeProblem(w, http.StatusTooManyRequests, CodeAICustomerLimitHeld, titleAICustomerLimitHeld, retry)
 	case CodeOutboundProviderCooldown:
 		writeProblem(w, http.StatusTooManyRequests, CodeOutboundProviderCooldown, titleOutboundProviderCoolingDown, retry)
 	default:

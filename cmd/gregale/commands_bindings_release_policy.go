@@ -32,6 +32,22 @@ func cmdBindingsReleasePolicy(args []string) int {
 		fs.StringVar(&r.MaxVerificationAge, "max-age", "10m", "maximum verification age (1s to 24h)")
 		fs.BoolVar(&r.RequireApplicationAck, "require-application-ack", false, "require current application acknowledgements")
 		fs.Var(&storageRequirements, "object-storage-require", "require PREFIX=read|write|read_write (repeatable; replaces all storage requirements)")
+		fs.Func("object-storage-probe", "require the exact restored object from PREFIX=FILE (repeatable)", storageRequirements.SetProbe)
+		fs.Func("environment-object-storage-probe", "approve a checked restore probe for managed environment qualification (repeatable)", func(value string) error {
+			prefix, probe, err := readRestoredObjectProbeFlag(value)
+			if err != nil {
+				return err
+			}
+			spec, _ := probe.Spec(prefix)
+			if err := storageRequirements.set(prefix, api.RestoredObjectPolicy(spec, probe.ExpiresAt)); err != nil {
+				return err
+			}
+			if r.EnvironmentObjectStorageProbes == nil {
+				r.EnvironmentObjectStorageProbes = make(map[string]api.RestoredObjectProbe)
+			}
+			r.EnvironmentObjectStorageProbes[prefix] = probe
+			return nil
+		})
 		fs.BoolVar(&clearStorageRequirements, "clear-object-storage-requirements", false, "explicitly remove all storage operation requirements")
 		fs.Var(&queueRequirements, "queue-require", "require NAME=consumer_readiness or NAME=handler_completion (repeatable; replaces all queue requirements)")
 		fs.BoolVar(&clearQueueRequirements, "clear-queue-requirements", false, "explicitly remove all queue readiness requirements")
@@ -84,7 +100,7 @@ func cmdBindingsReleasePolicy(args []string) int {
 		p, err = client.GetBindingReleasePolicy(ctx, positional[0], *scope)
 	}
 	if err != nil {
-		return printBindingPromotionError(err)
+		return printTrafficPromotionError(err)
 	}
 	if err := validateBindingReleasePolicyResult(p, *scope); err != nil {
 		return printErr("Invalid release policy response", err)

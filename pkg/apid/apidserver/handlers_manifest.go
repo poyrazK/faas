@@ -150,7 +150,11 @@ func validateWorkflowDefinitionsAgainstPlan(workflows []api.WorkflowSpec, plan a
 			return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid,
 				"Invalid workflow", fmt.Sprintf("workflows[%d]: %v", i, api.ErrWorkflowInvalidStepTarget))
 		}
-		if _, err := api.ValidateWorkflowDAG(workflow, plan); err != nil {
+		_, err := api.ValidateWorkflowDAG(workflow, plan)
+		if err == nil {
+			err = api.ValidateWorkflowAuthoredPaths(workflow)
+		}
+		if err != nil {
 			return api.NewProblem(http.StatusUnprocessableEntity, CodeAppManifestInvalid,
 				"Invalid workflow", fmt.Sprintf("workflows[%d]: %v", i, err))
 		}

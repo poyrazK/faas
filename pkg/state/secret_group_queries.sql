@@ -59,7 +59,8 @@ WHERE group_id = sqlc.arg(group_id)::uuid AND account_id = sqlc.arg(account_id):
 
 -- name: ListSecretGroupValues :many
 -- Metadata only: listings never carry ciphertext.
-SELECT key, kid, value_hash, secret_version, created_at, updated_at
+SELECT key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM secret_group_values
 WHERE group_id = sqlc.arg(group_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
 ORDER BY key;
@@ -166,7 +167,9 @@ ORDER BY l.target_kind, v.key, g.name;
 -- value set, a key unset (its retained 'delete' version), or the link that
 -- reaches the scope. They keep the older set until they boot again. The
 -- group's updated_at advances on every value write, so an unset still counts
--- after its retained version is purged.
+-- after its retained version is purged. overridden_keys are the group's keys
+-- the app scope sets itself: its own value wins, so a rotation never reaches
+-- it there (prod hunt r106). default and production are one environment.
 WITH g AS (
     SELECT id, updated_at FROM secret_groups WHERE account_id = sqlc.arg(account_id)::uuid AND name = sqlc.arg(name)::text
 ), latest AS (
@@ -196,7 +199,14 @@ WITH g AS (
 )
 SELECT r.app_id, r.slug::text AS app_slug, r.scope::text AS scope,
     count(i.id)::bigint AS booted,
-    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale
+    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale,
+    coalesce((SELECT array_agg(v.key ORDER BY v.key) FROM secret_group_values v
+        WHERE v.group_id = (SELECT id FROM g)
+          AND (EXISTS (SELECT 1 FROM app_secrets s WHERE s.app_id = r.app_id AND s.key = v.key
+                AND (s.scope = r.scope OR (s.scope IN ('default', 'production') AND r.scope IN ('default', 'production'))))
+            OR EXISTS (SELECT 1 FROM app_envs e WHERE e.app_id = r.app_id AND e.key = v.key
+                AND (e.scope = r.scope OR (e.scope IN ('default', 'production') AND r.scope IN ('default', 'production')))))),
+        '{}')::text[] AS overridden_keys
 FROM reached r
 LEFT JOIN deployments d ON d.app_id = r.app_id AND coalesce(nullif(d.scope, ''), 'default') = r.scope
 LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm', 'frozen')
@@ -248,3 +258,23 @@ FROM secret_group_links l
 WHERE l.account_id = sqlc.arg(account_id)::uuid AND l.target_kind = 'environment'
   AND l.project_id = sqlc.arg(project_id)::uuid AND l.environment_slug = sqlc.arg(source_slug)::text
 ON CONFLICT DO NOTHING;
+-- name: ReadSecretGroupReleasePresence :one
+-- Current key names describe a boundary only when it follows the latest
+-- reachability change for both the environment and the captured app lane.
+SELECT greatest(h.group_presence_recording_started_at, e.created_at, a.created_at,
+                e.secret_group_presence_changed_at, scope.secret_group_presence_changed_at)::timestamptz AS known_from,
+       ARRAY(
+           SELECT DISTINCT v.key FROM secret_group_links l
+           JOIN secret_groups g ON g.id = l.group_id AND g.account_id = e.account_id
+           JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = e.account_id
+           WHERE l.account_id = e.account_id AND (
+               (l.target_kind = 'environment' AND l.project_id = e.project_id AND l.environment_slug = e.slug)
+               OR (l.target_kind = 'app' AND l.app_id = a.id AND l.scope = sqlc.arg(scope)::text))
+       )::text[] AS keys
+FROM project_environments e
+JOIN apps a ON a.account_id = e.account_id AND a.project_id = e.project_id AND a.id = sqlc.arg(app_id)::uuid
+CROSS JOIN project_environment_secret_history_state h
+LEFT JOIN app_runtime_config_scope_changes scope ON scope.app_id = a.id AND scope.scope = sqlc.arg(scope)::text
+WHERE e.id = sqlc.arg(environment_id)::uuid AND e.account_id = sqlc.arg(account_id)::uuid
+  AND e.project_id = sqlc.arg(project_id)::uuid AND h.singleton AND h.group_presence_recording_started_at IS NOT NULL
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL AND coalesce(a.preview_of_slug, '') = '';

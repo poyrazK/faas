@@ -19,6 +19,18 @@ export type RollbackRequest = {
    */
   expected_current_deployment_id?: string;
   /**
+   * Retained failed promotion for the exact checked rollback pair. Requires Rollback-Attempt-ID and uses the failure's GET for verification after cutover.
+   */
+  promotion_attempt_id?: string;
+  /**
+   * With promotion_attempt_id, restore the exact predecessor of the comparison repair after an attributed production GET failure. Requires the comparison's stable Rollback-Attempt-ID.
+   */
+  comparison_id?: string;
+  /**
+   * With promotion_attempt_id, require retained production checks to confirm the explicit target as the last passing release for the same GET.
+   */
+  restore_last_passing?: boolean;
+  /**
    * One-line reason for an exact checked rollback. Cannot be combined with alert_rule_id.
    */
   reason?: string;

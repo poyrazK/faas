@@ -1,4 +1,5 @@
-export { GregaleSandboxClient, type GregaleBrowserProfile, type GregaleSandboxClientOptions } from './client.js';
+export { GregaleSandboxClient, type GregaleBrowserProfile, type GregaleSandboxClientOptions, type GregaleSandboxCredential } from './client.js';
+export { VOLUME_VERSION_BEHIND, type GregaleCheckpoint, type GregaleVolume, type GregaleVolumeAttach, type GregaleVolumeVersion } from './storage.js';
 export { type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 export {
   BROWSER_CDP_PORT,
@@ -6,9 +7,21 @@ export {
   WORKSPACE_ROOT,
   type GregaleBrowser,
   type GregaleBrowserAction,
+  type GregaleBrowserDialog,
+  type GregaleRequestRule,
+  type GregaleRequestRules,
+  type GregaleStorageState,
+  type GregalePdf,
+  type GregalePdfOptions,
+  type GregaleExtractOptions,
+  type GregaleExtracted,
+  type GregaleStorageStateLoaded,
   type GregaleBrowserActionResult,
   type GregaleLiveView,
   type GregaleFileLink,
+  type GregaleSessionStats,
+  type GregaleSessionUsage,
+  type GregaleStatsSample,
   type GregaleTcpPort,
   type GregaleSandboxSessionState,
   type GregaleSessionOptions,

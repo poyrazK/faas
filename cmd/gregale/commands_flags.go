@@ -21,6 +21,9 @@ func cmdFlags(args []string) int {
 	if args[0] == "experiments" {
 		return cmdFlagsExperiments(args[1:])
 	}
+	if args[0] == "init" {
+		return cmdFlagsInit(args[1:])
+	}
 	if args[0] == "notifications" {
 		return cmdFlagsNotifications(args[1:])
 	}
@@ -67,6 +70,7 @@ func cmdFlags(args []string) int {
 		PrintUsage(os.Stderr, message, "flags")
 		return 1
 	}
+	defaultLinkedProject(project)
 	if *project == "" || *environment == "" {
 		PrintUsage(os.Stderr, "--project is required", "flags")
 		return 1

@@ -85,6 +85,15 @@ func (c *Client) RotateOrgObjectStorageComputeBinding(ctx context.Context, organ
 	return out, err
 }
 
+// ConvertOrgObjectStorageComputeBindingToKeyless switches an organization
+// app's binding from a stored key to workload-identity credentials.
+func (c *Client) ConvertOrgObjectStorageComputeBindingToKeyless(ctx context.Context, organization, slug, bucket, binding string) (ObjectStorageComputeBinding, error) {
+	var out ObjectStorageComputeBinding
+	path := orgObjectBucketsPath(organization, slug) + "/" + url.PathEscape(bucket) + "/compute-bindings/" + url.PathEscape(binding) + "/keyless"
+	err := c.do(ctx, http.MethodPost, path, struct{}{}, &out)
+	return out, err
+}
+
 func (c *Client) ListOrgObjectBucketAccessGrants(ctx context.Context, organization, slug, bucket string) (ObjectBucketAccessGrantList, error) {
 	var out ObjectBucketAccessGrantList
 	err := c.do(ctx, http.MethodGet, orgObjectBucketsPath(organization, slug)+"/"+url.PathEscape(bucket)+"/access-grants", nil, &out)

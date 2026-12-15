@@ -32,8 +32,8 @@ func TestMonetizationFollowsAccountView(t *testing.T) {
 			t.Errorf("discovery for a released account leaves out mcp %s: %v", verb, in)
 		}
 	}
-	if slices.Contains(in, "auth") {
-		t.Errorf("the gateway preview verbs keep their own gate: %v", in)
+	if slices.Contains(main.VerbsDiscoveredBy("mcp", "mcp-gateway-auth"), "auth") {
+		t.Error("the MCP gateway verbs keep their own gate")
 	}
 	out := main.VerbsDiscoveredBy("mcp", "api-monetization")
 	if slices.Contains(out, "stats") || slices.Contains(out, "listing") {

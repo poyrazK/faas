@@ -86,7 +86,8 @@ func TestAdmitEmergencyNetworkShare(t *testing.T) {
 	if r := i.admitEmergency("app-1", fresh, estimateEmergency()); r != gateway.WAFInlineSkipBudget {
 		t.Fatalf("app budget spent = %q, want budget", r)
 	}
-	if b := i.emergencyNetworkBudgets.m[fresh]; b == nil || b.balance != api.EdgeWAFEmergencyMsPerNetworkBurst {
+	// Under pressure its share is the fair one (amendment 6), still whole.
+	if b := i.emergencyNetworkBudgets.m[fresh]; b == nil || b.balance != b.rate.burst {
 		t.Errorf("network charged for a check the app refused: %+v", b)
 	}
 	if r := i.admitEmergency("app-1", "", estimateEmergency()); r != gateway.WAFInlineSkipBudget {

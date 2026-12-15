@@ -43,7 +43,10 @@ type fakeSandboxSchedd struct {
 	// refuses the first, "pause-refused" every one, "pause-late" answers
 	// the first only after lateBy, and "pause-break" breaks the stream.
 	pauses []string
-	lateBy time.Duration
+	// pauseBases are the memory delta bases pauses named; the fake vmmd
+	// uses each (its switch on, every Diff small).
+	pauseBases []string
+	lateBy     time.Duration
 	// volumeBackups are the backups the fake vmmd reported, in order (a
 	// running session's one, then each pause's); volumeDeletes the volume
 	// deletions agentd asked for, as node/session.
@@ -51,6 +54,29 @@ type fakeSandboxSchedd struct {
 	volumeDeletes []string
 	// forks are the capture IDs fork frames named.
 	forks []string
+	// namedVersions are the named volume versions the fake vmmd stored, as
+	// volume/version, final ones last.
+	namedVersions []string
+}
+
+// sendNamedVersions reports a version of each named volume the session
+// writes (ADR-20261209094558 §2.4).
+func (f *fakeSandboxSchedd) sendNamedVersions(stream scheddpb.Schedd_RunSandboxServer, start *scheddpb.SandboxRunStart, final, requested, pause bool) error {
+	for _, v := range start.GetNamedVolumes() {
+		if v.GetMode() != "rw" {
+			continue
+		}
+		id := uuid.NewString()
+		f.mu.Lock()
+		f.namedVersions = append(f.namedVersions, v.GetVolumeId()+"/"+id)
+		f.mu.Unlock()
+		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_VolumeBackup{VolumeBackup: &scheddpb.SandboxRunVolumeBackup{
+			BackupId: id, SizeBytes: 1 << 30, DataChunks: 2, UploadedBytes: 100, BackupMs: 10, NamedVolumeId: v.GetVolumeId(),
+			Final: final, Requested: requested, Pause: pause}}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *fakeSandboxSchedd) DeleteSandboxVolume(_ context.Context, req *scheddpb.DeleteSandboxVolumeRequest) (*scheddpb.DeleteSandboxVolumeResponse, error) {
@@ -83,7 +109,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 	start := first.GetStart()
 	f.mu.Lock()
 	f.starts = append(f.starts, start)
-	script := f.scripts[start.GetSandboxId()]
+	script, ok := f.scripts[start.GetSandboxId()]
+	if !ok {
+		// "*" is the script of every session without its own.
+		script = f.scripts["*"]
+	}
 	f.mu.Unlock()
 	switch script {
 	case "full":
@@ -96,6 +126,10 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 		// vmmd refused the boot: the node cannot use the session's customer
 		// egress proxy (ADR-20261202083459 §3).
 		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable, "Egress proxy unavailable", "no gateway"))
+	}
+	if script == "docker-refused" && start.GetResume() != nil {
+		// Docker did not start on the resumed VM (ADR-20261207161113 §1).
+		return grpcerr.ToStatus(api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", "dockerd exited before it was ready"))
 	}
 	if script == "capture-node-busy" && start.GetResume() != nil {
 		return status.Error(codes.Unavailable, "the capture's node cannot take it now")
@@ -170,6 +204,9 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			return err
 		}
 	}
+	if err := f.sendNamedVersions(stream, start, false, false, false); err != nil {
+		return err
+	}
 	if script == "evacuate" && start.GetResume() == nil {
 		// The node drains (ADR-20261122132055 §7).
 		if err := stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{
@@ -220,8 +257,15 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			if a.GetScreenshot() {
 				shot = 2048
 			}
+			out, exit := []byte(`{"title":"`+a.GetKind()+`"}`), int32(0)
+			if a.GetKind() == "extract" {
+				out = []byte(`{"url":"https://example.com/","title":"Example","text":"# Example\n\nPrice: $5"}`)
+				if a.GetExtractSelector() == "#none" {
+					out, exit = []byte(`{"code":"sandbox_extract_selector_no_match","detail":"the selector matched nothing"}`), 1
+				}
+			}
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ActionDone{ActionDone: &scheddpb.SandboxRunActionDone{
-				ActionId: a.GetActionId(), Output: []byte(`{"title":"` + a.GetKind() + `"}`), ScreenshotBytes: shot}}})
+				ActionId: a.GetActionId(), Output: out, ExitCode: exit, ScreenshotBytes: shot}}})
 		case frame.GetFreeze() != nil:
 			f.mu.Lock()
 			f.freezes++
@@ -231,6 +275,7 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			id := frame.GetPause().GetCaptureId()
 			f.mu.Lock()
 			f.pauses = append(f.pauses, id)
+			f.pauseBases = append(f.pauseBases, frame.GetPause().GetDeltaBaseKey())
 			refuse := script == "pause-busy" && len(f.pauses) == 1 || script == "pause-refused"
 			lateBy := f.lateBy
 			f.mu.Unlock()
@@ -249,6 +294,11 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			// vmmd captures the VM, sends its last records and paused, and
 			// ends the stream (ADR-20261122132055 §2).
 			mem := "snap/sandbox-session-" + start.GetAccountId() + "/captures/" + id + "/v2/mem"
+			// Each named volume it writes is versioned as the VM left it
+			// (ADR-20261209094558 §2.5).
+			if err := f.sendNamedVersions(stream, start, false, false, true); err != nil {
+				return err
+			}
 			var volumeBackup string
 			if start.GetVolumeGb() > 0 {
 				volumeBackup = uuid.NewString()
@@ -258,7 +308,14 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Paused{Paused: &scheddpb.SandboxRunPaused{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
-				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup}}})
+				MemBytes: 2 << 30, VmstateBytes: 40_000, PauseMs: 900, VolumeBackupId: volumeBackup,
+				DeltaBaseKey: frame.GetPause().GetDeltaBaseKey()}}})
+		case frame.GetVolumeVersion() != nil:
+			// vmmd stores a version of each volume the session writes now
+			// (ADR-20261209094558 §2.3).
+			if err := f.sendNamedVersions(stream, start, false, true, false); err != nil {
+				return err
+			}
 		case frame.GetFork() != nil:
 			// vmmd takes a fork capture and the VM runs on
 			// (ADR-20261122132055 §3).
@@ -270,6 +327,15 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 				// A vmmd from before forks never answers one.
 				continue
 			}
+			noEnv := frame.GetFork().GetRequireNoSessionEnv()
+			if noEnv && script == "env-set" {
+				// The guest has session env set (ADR-20261209094558).
+				_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ForkRefused{
+					ForkRefused: &scheddpb.SandboxRunForkRefused{Reason: "session_env_set"}}})
+				continue
+			}
+			// A vmmd from before saved templates drops the check.
+			checked := noEnv && script != "old-vmmd"
 			mem := "snap/sandbox-session-" + start.GetAccountId() + "/captures/" + id + "/v2/mem"
 			var volumeBackup string
 			f.mu.Lock()
@@ -280,11 +346,14 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			f.mu.Unlock()
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Forked{Forked: &scheddpb.SandboxRunForked{
 				StorageKey: mem, VmstateStorageKey: strings.TrimSuffix(mem, "/mem") + "/vmstate", FcVersion: "1.10.0",
-				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup}}})
+				MemBytes: 2 << 30, VmstateBytes: 40_000, ForkMs: 120, VolumeBackupId: volumeBackup, SessionEnvChecked: checked}}})
 		case frame.GetClose() != nil:
 			f.mu.Lock()
 			f.closes++
 			f.mu.Unlock()
+			if err := f.sendNamedVersions(stream, start, true, false, false); err != nil {
+				return err
+			}
 			return stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Usage{Usage: &scheddpb.AgentRunUsage{
 				Method: 1, Samples: 4, ExpectedSamples: 4, MeasuredMs: 4000, PausedMs: 2000, FrozenMs: 1000, BillableMbMs: 528_000,
 				PeakPrivateMb: 300, Final: true}}})
@@ -307,6 +376,12 @@ func newSandboxes(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd
 // renews only when nudged within a test's time.
 func newSandboxesLease(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig, ttl time.Duration) *agentd.Sandboxes {
 	t.Helper()
+	return newSandboxesPoll(t, store, fake, scfg, ttl, 10*time.Millisecond)
+}
+
+// newSandboxesPoll is newSandboxesLease with a claim poll of its own.
+func newSandboxesPoll(t *testing.T, store *agentstore.Store, fake *fakeSandboxSchedd, scfg agentd.SandboxConfig, ttl, poll time.Duration) *agentd.Sandboxes {
+	t.Helper()
 	srv := grpc.NewServer()
 	scheddpb.RegisterScheddServer(srv, fake)
 	lis := bufconn.Listen(1 << 20)
@@ -320,7 +395,7 @@ func newSandboxesLease(t *testing.T, store *agentstore.Store, fake *fakeSandboxS
 	t.Cleanup(func() { _ = conn.Close() })
 	client := scheddpb.NewScheddClient(conn)
 	replica := agentd.New(store, client, agentd.Config{Owner: "agentd-test", LeaseTTL: ttl,
-		PollInterval: 10 * time.Millisecond}, nil)
+		PollInterval: poll}, nil)
 	if scfg.Tick == 0 {
 		scfg.Tick = 20 * time.Millisecond
 	}
@@ -398,6 +473,10 @@ func TestSandboxReadyThenClosedOnRequest(t *testing.T) {
 	// adr: 20261027090013 step 11 — the final usage record, sent at close,
 	// is kept before the session ends.
 	usage, found, err := store.SandboxSessionUsage(context.Background(), account, id)
+	if found && usage.UpdatedAt.IsZero() {
+		t.Fatal("usage read without its update time")
+	}
+	usage.UpdatedAt = time.Time{}
 	want := agentstore.SandboxUsage{Usage: agentstore.Usage{Method: 1, Samples: 4, ExpectedSamples: 4, MeasuredMillis: 4000,
 		PausedMillis: 2000, BillableMBMillis: 528_000, PeakPrivateMB: 300}, FrozenMillis: 1000, Final: true}
 	if err != nil || !found || usage != want {
@@ -571,6 +650,125 @@ func TestSandboxActionsRunInOrderAndEndWithTheSession(t *testing.T) {
 	}
 	if state, exit, _ := actionState(pending.ID); state != agentstore.SandboxActionDone || exit != nil {
 		t.Fatalf("a pending action at the session's end = %s %v", state, exit)
+	}
+}
+
+// adr: 20261124075005 — when an action ends, the session's next pending one
+// goes out at once, not on the pump's next tick: an agent waits on each
+// action before its next step.
+func TestSandboxNextActionGoesOutWhenOneEnds(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	const endpoint = "66666666-6666-6666-6666-666666666666"
+	if _, err := pool.Exec(ctx, `INSERT INTO managed_realtime_endpoints VALUES ($1)`, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "web", Browser: true, IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := func(call, kind string, args agentstore.SandboxActionArgs) agentstore.SandboxAction {
+		a, _, err := store.CreateSandboxAction(ctx, account, sb.ID, kind, args, agentstore.SandboxTaskCall{EndpointID: endpoint,
+			ThreadID: "thread-1", ToolCallID: call, IssuedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	first := act("call_1", "navigate", agentstore.SandboxActionArgs{URL: "https://example.com/"})
+	second := act("call_2", "click", agentstore.SandboxActionArgs{Ref: 4})
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "actions"}}
+	// The pump's own tick never comes: only the first action's end can send
+	// the second. Run starts the pump that waits for it.
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{ActionTick: time.Hour})
+	runCtx, stop := context.WithCancel(ctx)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(runCtx) }()
+	defer func() {
+		stop()
+		<-ran
+	}()
+	// The session is ready a moment before the pump holds it: pump until the
+	// first action has gone out, as the pump's own tick would.
+	waitFor(t, "the first action sent", func() bool {
+		if err := sbx.PumpActionsOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, first.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state != agentstore.SandboxActionPending
+	})
+	waitFor(t, "the second action, sent when the first ended", func() bool {
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, second.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state == agentstore.SandboxActionDone
+	})
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// adr: 20261124075005 amendment 20 — an action apid records on a held,
+// idle session goes out as its notification arrives, not on the pump's
+// next tick.
+func TestSandboxNewActionGoesOutOnItsNotification(t *testing.T) {
+	pool, store := openStore(t)
+	ctx := context.Background()
+	const endpoint = "77777777-7777-7777-7777-777777777777"
+	if _, err := pool.Exec(ctx, `INSERT INTO managed_realtime_endpoints VALUES ($1)`, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: account, Kind: "ephemeral", Preset: "codex",
+		RAMMB: 1024, NetworkMode: "web", Browser: true, IdleTimeoutSec: 600, ExpiresAt: time.Now().Add(time.Hour), QueuedMax: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := func(call, kind string, args agentstore.SandboxActionArgs) agentstore.SandboxAction {
+		a, _, err := store.CreateSandboxAction(ctx, account, sb.ID, kind, args, agentstore.SandboxTaskCall{EndpointID: endpoint,
+			ThreadID: "thread-1", ToolCallID: call, IssuedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	actionState := func(id string) string {
+		var state string
+		if err := pool.QueryRow(ctx, `SELECT state FROM sandbox_actions WHERE id=$1`, id).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	first := act("call_1", "navigate", agentstore.SandboxActionArgs{URL: "https://example.com/"})
+	fake := &fakeSandboxSchedd{scripts: map[string]string{sb.ID: "actions"}}
+	// The pump's own tick never comes: once the first action has ended,
+	// only the second's notification can send it.
+	sbx := newSandboxes(t, store, fake, agentd.SandboxConfig{ActionTick: time.Hour})
+	runCtx, stop := context.WithCancel(ctx)
+	ran := make(chan error, 1)
+	go func() { ran <- sbx.Run(runCtx) }()
+	defer func() {
+		stop()
+		<-ran
+	}()
+	// Pumping until the first action goes out shows the session is held.
+	waitFor(t, "the first action sent", func() bool {
+		if err := sbx.PumpActionsOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return actionState(first.ID) != agentstore.SandboxActionPending
+	})
+	waitFor(t, "the first action's end", func() bool { return actionState(first.ID) == agentstore.SandboxActionDone })
+	second := act("call_2", "click", agentstore.SandboxActionArgs{Ref: 4})
+	waitWithin(t, 5*time.Second, "the second action, sent on its notification", func() bool {
+		return actionState(second.ID) == agentstore.SandboxActionDone
+	})
+	if _, err := store.CloseSandbox(ctx, account, sb.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 

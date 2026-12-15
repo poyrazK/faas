@@ -138,6 +138,10 @@ func (s *Service) ProducerOutboxAdmission(ctx context.Context, id string) (Produ
 		review.CanAcknowledge = false
 		review.BlockReason = "managed_postgres_awake_disabled"
 	}
+	if review.Template == ProducerOutboxSecretRotationDueTemplate && !s.secretRotationDueOutboxEnabled() {
+		review.CanAcknowledge = false
+		review.BlockReason = "secret_rotation_due_disabled"
+	}
 	return review, err
 }
 

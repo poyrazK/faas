@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/onebox-faas/faas/pkg/githubscope"
 	"io"
 	"log/slog"
 	"net/http"
@@ -35,7 +34,9 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/githubscope"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -81,7 +82,10 @@ var ErrGitHubDeploymentNotFound = errors.New("githubd: github deployment not fou
 // deployment transition. Status uses Gregale's durable vocabulary; the
 // writer maps it to GitHub's queued/in_progress/success/failure/inactive
 // states.
+const DeploymentTaskStageBrowser = "gregale-stage-browser"
+
 type GitHubDeploymentUpdate struct {
+	Task              string
 	LocalDeploymentID string
 	InstallationID    int64
 	RepoFullName      string
@@ -110,6 +114,9 @@ type GitHubDeploymentUpdate struct {
 	LogURL                string
 	TransientEnvironment  bool
 	ProductionEnvironment bool
+	StagedCheckApp        string
+	StagedCheckSelector   string
+	StagedCheckReady      bool
 }
 
 // ChecksAPI writes check-runs to api.github.com.
@@ -205,30 +212,47 @@ func NewChecksAPI(tokens *TokenCache, hc HTTPClient, bindings BindingsLookup) (*
 // expects. We only fill the fields github cares about for the
 // commit-icon update.
 type checkRunRequest struct {
-	Name       string          `json:"name"`
-	HeadSHA    string          `json:"head_sha,omitempty"`
-	Status     string          `json:"status"`
-	Conclusion string          `json:"conclusion,omitempty"`
-	DetailsURL string          `json:"details_url,omitempty"`
-	Output     *checkRunOutput `json:"output,omitempty"`
-	ExternalID string          `json:"external_id,omitempty"`
+	acknowledgedID *int64
+	Name           string          `json:"name,omitempty"`
+	HeadSHA        string          `json:"head_sha,omitempty"`
+	Status         string          `json:"status,omitempty"`
+	Conclusion     string          `json:"conclusion,omitempty"`
+	DetailsURL     string          `json:"details_url,omitempty"`
+	Output         *checkRunOutput `json:"output,omitempty"`
+	ExternalID     string          `json:"external_id,omitempty"`
 }
 
 type checkRunOutput struct {
-	Title   string `json:"title"`
-	Summary string `json:"summary"`
+	Title       string            `json:"title"`
+	Summary     string            `json:"summary"`
+	Text        string            `json:"text,omitempty"`
+	Annotations []checkAnnotation `json:"annotations,omitempty"`
+}
+
+type checkAnnotation struct {
+	Path      string `json:"path"`
+	StartLine int32  `json:"start_line"`
+	EndLine   int32  `json:"end_line"`
+	Level     string `json:"annotation_level"`
+	Message   string `json:"message"`
+	Title     string `json:"title"`
 }
 
 // checkRunResponse is the shape GitHub returns from POST/PATCH.
 type checkRunResponse struct {
-	ID int64 `json:"id"`
+	ID      int64           `json:"id"`
+	HeadSHA string          `json:"head_sha"`
+	Name    string          `json:"name"`
+	Output  *checkRunOutput `json:"output"`
 }
 
 type githubDeploymentResponse struct {
-	ID          int64  `json:"id"`
-	SHA         string `json:"sha"`
-	Environment string `json:"environment"`
-	Description string `json:"description"`
+	ID          int64           `json:"id"`
+	SHA         string          `json:"sha"`
+	Environment string          `json:"environment"`
+	Description string          `json:"description"`
+	Task        string          `json:"task"`
+	Payload     json.RawMessage `json:"payload"`
 }
 
 type githubDeploymentRequest struct {
@@ -281,20 +305,30 @@ func (c *ChecksAPI) writeCheckRunWithToken(ctx context.Context, token, repoFullN
 		payload.ExternalID += "/" + tag
 	}
 
+	return c.upsertCheckRun(ctx, token, repoFullName, commitSHA, checkName, payload, c.CheckRuns, false)
+}
+
+func (c *ChecksAPI) upsertCheckRun(ctx context.Context, token, repoFullName, commitSHA, key string, payload checkRunRequest, runs CheckRunStore, recoverCreate bool) error {
 	method := http.MethodPost
 	endpoint := fmt.Sprintf("%s/repos/%s/check-runs", GitHubAPI, repoFullName)
 	existingID := int64(0)
-	if c.CheckRuns != nil {
-		id, lookupErr := c.CheckRuns.CheckRunID(ctx, repoFullName, commitSHA, checkName)
-		switch {
-		case lookupErr == nil:
+	if runs != nil {
+		id, err := runs.CheckRunID(ctx, repoFullName, commitSHA, key)
+		if errors.Is(err, ErrCheckRunNotFound) && recoverCreate {
+			id, err = c.recoverProductionCheckID(ctx, token, repoFullName, payload)
+		}
+		if err != nil && !errors.Is(err, ErrCheckRunNotFound) {
+			return err
+		}
+		if id > 0 {
 			existingID = id
 			method = http.MethodPatch
 			endpoint = fmt.Sprintf("%s/repos/%s/check-runs/%d", GitHubAPI, repoFullName, id)
 			payload.HeadSHA = "" // update-check-run does not accept head_sha
-		case !errors.Is(lookupErr, ErrCheckRunNotFound):
-			return lookupErr
 		}
+	}
+	if payload.acknowledgedID != nil && (existingID == 0 || *payload.acknowledgedID > 0 && *payload.acknowledgedID != existingID) {
+		return ErrCheckRunNotFound
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -304,10 +338,7 @@ func (c *ChecksAPI) writeCheckRunWithToken(ctx context.Context, token, repoFullN
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "faas-githubd/1.0")
+	setCheckRunHeaders(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -322,20 +353,38 @@ func (c *ChecksAPI) writeCheckRunWithToken(ctx context.Context, token, repoFullN
 	if err := decodeGitHubJSON(resp.Body, &out); err != nil {
 		// Older test doubles returned an empty 201 body. GitHub returns the
 		// created object, which is required only when durable identity is wired.
-		if c.CheckRuns != nil || errors.Is(err, ErrGitHubResponseTooLarge) {
+		if runs != nil || errors.Is(err, ErrGitHubResponseTooLarge) {
 			return fmt.Errorf("githubd: decode check-run response: %w", err)
 		}
+		return nil
+	}
+	if payload.acknowledgedID != nil {
+		if resp.StatusCode != http.StatusOK || out.ID != existingID || !strings.EqualFold(out.HeadSHA, commitSHA) ||
+			out.Output == nil || out.Output.Summary != payload.Output.Summary {
+			return fmt.Errorf("githubd: GitHub did not acknowledge the exact preview check update")
+		}
+		*payload.acknowledgedID = out.ID
 		return nil
 	}
 	if out.ID == 0 {
 		out.ID = existingID
 	}
-	if c.CheckRuns != nil && out.ID != 0 {
-		if err := c.CheckRuns.SaveCheckRunID(ctx, repoFullName, commitSHA, checkName, out.ID); err != nil {
+	if recoverCreate && out.ID <= 0 {
+		return fmt.Errorf("githubd: GitHub did not return a production check-run ID")
+	}
+	if runs != nil && out.ID != 0 {
+		if err := runs.SaveCheckRunID(ctx, repoFullName, commitSHA, key, out.ID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func setCheckRunHeaders(req *http.Request, token string) {
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "faas-githubd/1.0")
 }
 
 // WriteGitHubDeploymentStatus creates (once) and then advances the GitHub
@@ -373,19 +422,36 @@ func (c *ChecksAPI) writeGitHubDeploymentStatus(ctx context.Context, update GitH
 		return err
 	}
 	description := truncateGitHubDescription(githubDeploymentDescription(update), githubDescriptionMaxRunes)
-	payload, err := json.Marshal(githubDeploymentStatusRequest{
+	if state == "success" && update.StagedCheckReady {
+		description = api.StagedDeploymentCheckReady
+		endpoint := fmt.Sprintf("%s/repos/%s/deployments/%d/statuses?per_page=100", GitHubAPI, update.RepoFullName, githubID)
+		var statuses []githubDeploymentStatusRequest
+		if err := c.readVerificationPage(ctx, token, endpoint, &statuses); err != nil {
+			return err
+		}
+		for _, prior := range statuses {
+			if prior.State == "success" && prior.Description == description {
+				return nil
+			}
+		}
+	}
+	return c.postGitHubDeploymentStatus(ctx, token, update.RepoFullName, githubID, githubDeploymentStatusRequest{
 		State:          state,
 		TargetURL:      update.TargetURL,
 		LogURL:         update.LogURL,
 		Description:    description,
 		EnvironmentURL: update.EnvironmentURL,
 		Environment:    update.Environment,
-		AutoInactive:   state == "success" && !update.TransientEnvironment,
+		AutoInactive:   state == "success" && !update.TransientEnvironment && !update.StagedCheckReady,
 	})
+}
+
+func (c *ChecksAPI) postGitHubDeploymentStatus(ctx context.Context, token, repo string, githubID int64, status githubDeploymentStatusRequest) error {
+	payload, err := json.Marshal(status)
 	if err != nil {
 		return fmt.Errorf("githubd: marshal github deployment status: %w", err)
 	}
-	endpoint := fmt.Sprintf("%s/repos/%s/deployments/%d/statuses", GitHubAPI, update.RepoFullName, githubID)
+	endpoint := fmt.Sprintf("%s/repos/%s/deployments/%d/statuses", GitHubAPI, repo, githubID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -473,6 +539,10 @@ func (c *ChecksAPI) createGitHubDeployment(ctx context.Context, token string, up
 	providerPayload := map[string]string{
 		"gregale_deployment_id": update.LocalDeploymentID,
 	}
+	if update.StagedCheckApp != "" && update.StagedCheckSelector != "" {
+		providerPayload["gregale_check_app"] = update.StagedCheckApp
+		providerPayload["gregale_check_selector"] = update.StagedCheckSelector
+	}
 	if update.DeployedBy != "" {
 		providerPayload["gregale_deployed_by"] = compactDeploymentValue(update.DeployedBy)
 	}
@@ -485,9 +555,13 @@ func (c *ChecksAPI) createGitHubDeployment(ctx context.Context, token string, up
 	if update.Tag != "" {
 		providerPayload["gregale_tag"] = compactDeploymentValue(update.Tag)
 	}
-	payload, err := json.Marshal(githubDeploymentRequest{
+	task := update.Task
+	if task == "" {
+		task = "gregale-deploy"
+	}
+	return c.postGitHubDeployment(ctx, token, update.RepoFullName, githubDeploymentRequest{
 		Ref:                   ref,
-		Task:                  "gregale-deploy",
+		Task:                  task,
 		AutoMerge:             false,
 		RequiredContexts:      []string{},
 		Payload:               providerPayload,
@@ -496,10 +570,14 @@ func (c *ChecksAPI) createGitHubDeployment(ctx context.Context, token string, up
 		TransientEnvironment:  update.TransientEnvironment,
 		ProductionEnvironment: update.ProductionEnvironment,
 	})
+}
+
+func (c *ChecksAPI) postGitHubDeployment(ctx context.Context, token, repo string, deployment githubDeploymentRequest) (int64, error) {
+	payload, err := json.Marshal(deployment)
 	if err != nil {
 		return 0, fmt.Errorf("githubd: marshal github deployment: %w", err)
 	}
-	endpoint := fmt.Sprintf("%s/repos/%s/deployments", GitHubAPI, update.RepoFullName)
+	endpoint := fmt.Sprintf("%s/repos/%s/deployments", GitHubAPI, repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return 0, err
@@ -514,14 +592,14 @@ func (c *ChecksAPI) createGitHubDeployment(ctx context.Context, token string, up
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		return 0, githubDeploymentsResponseError("create github deployment", resp)
 	}
-	var deployment githubDeploymentResponse
-	if err := decodeGitHubJSON(resp.Body, &deployment); err != nil {
+	var created githubDeploymentResponse
+	if err := decodeGitHubJSON(resp.Body, &created); err != nil {
 		return 0, fmt.Errorf("githubd: decode github deployment: %w", err)
 	}
-	if deployment.ID <= 0 {
+	if created.ID <= 0 {
 		return 0, fmt.Errorf("githubd: create github deployment returned empty id")
 	}
-	return deployment.ID, nil
+	return created.ID, nil
 }
 
 func githubDeploymentMarker(localDeploymentID string) string {
@@ -616,7 +694,7 @@ func githubDeploymentStateForRollout(status, rolloutState string, canaryTotalSte
 		return "queued", true
 	case "building", "imaging", "snapshotting":
 		return "in_progress", true
-	case "live":
+	case "live", "built":
 		return "success", true
 	case "failed":
 		return "failure", true
@@ -826,6 +904,19 @@ func (c *ChecksAPI) WriteScopedAppCheck(ctx context.Context, installationID int6
 }
 
 func (c *ChecksAPI) WritePreviewCheckForInstallation(ctx context.Context, installationID int64, repoFullName, commitSHA string, phase githubdgrpc.CheckPhase, previewURL, summary string) error {
+	return c.writePreviewCheck(ctx, installationID, repoFullName, commitSHA, phase, previewURL, summary, nil)
+}
+
+func (c *ChecksAPI) UpdatePreviewCheckWithFix(ctx context.Context, installationID int64, repoFullName, commitSHA string, phase githubdgrpc.CheckPhase, previewURL, summary string) (string, error) {
+	var id int64
+	if err := c.writePreviewCheck(ctx, installationID, repoFullName, commitSHA, phase, previewURL, summary, &id); err != nil {
+		return "", err
+	}
+	link := url.URL{Scheme: "https", Host: "github.com", Path: "/" + repoFullName + "/runs/" + strconv.FormatInt(id, 10)}
+	return link.String(), nil
+}
+
+func (c *ChecksAPI) writePreviewCheck(ctx context.Context, installationID int64, repoFullName, commitSHA string, phase githubdgrpc.CheckPhase, previewURL, summary string, acknowledgedID *int64) error {
 	if repoFullName == "" || commitSHA == "" {
 		return fmt.Errorf("githubd: repo and sha required for preview check-run")
 	}
@@ -833,12 +924,13 @@ func (c *ChecksAPI) WritePreviewCheckForInstallation(ctx context.Context, instal
 		summary += "\n\nPreview URL: <" + previewURL + ">"
 	}
 	return c.writeCheckRunForInstallation(ctx, installationID, repoFullName, commitSHA, previewCheckName, checkRunRequest{
-		Name:       previewCheckName,
-		HeadSHA:    commitSHA,
-		Status:     phaseToStatus(phase),
-		Conclusion: phaseToConclusion(phase),
-		Output:     &checkRunOutput{Title: previewPhaseTitle(phase), Summary: summary},
-		ExternalID: fmt.Sprintf("faas/%s/%s", repoFullName, commitSHA),
+		acknowledgedID: acknowledgedID,
+		Name:           previewCheckName,
+		HeadSHA:        commitSHA,
+		Status:         phaseToStatus(phase),
+		Conclusion:     phaseToConclusion(phase),
+		Output:         &checkRunOutput{Title: previewPhaseTitle(phase), Summary: summary},
+		ExternalID:     fmt.Sprintf("faas/%s/%s", repoFullName, commitSHA),
 	})
 }
 

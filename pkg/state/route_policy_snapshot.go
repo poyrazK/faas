@@ -27,21 +27,9 @@ type deploymentRoutePolicyEnvelope struct {
 // deterministic ordering. All rule actions and match values remain in the
 // owner-scoped snapshot; report renderers redact them before sharing evidence.
 func marshalDeploymentRoutePolicySnapshot(deploymentID, appID, scope string, rules []EdgeRule) (DeploymentRoutePolicySnapshot, error) {
-	wireRules := make([]api.EdgeRuleResponse, 0, len(rules))
-	for _, rule := range rules {
-		action, err := json.Marshal(rule.Action)
-		if err != nil {
-			return DeploymentRoutePolicySnapshot{}, fmt.Errorf("marshal rule %s action: %w", rule.ID, err)
-		}
-		wireRules = append(wireRules, api.EdgeRuleResponse{
-			ID: rule.ID, AccountID: rule.AccountID, AppID: rule.AppID,
-			MatchHost: rule.MatchHost, MatchPath: rule.MatchPath,
-			MatchMethods: append([]string(nil), rule.MatchMethods...),
-			MatchHeaders: cloneStringMap(rule.MatchHeaders),
-			Priority:     rule.Priority, Enabled: rule.Enabled, Kind: string(rule.Kind),
-			ValidateMode: rule.ValidateMode, Action: action,
-			CreatedAt: rule.CreatedAt, UpdatedAt: rule.UpdatedAt,
-		})
+	wireRules, err := routePolicySnapshotRules(rules)
+	if err != nil {
+		return DeploymentRoutePolicySnapshot{}, err
 	}
 	sort.SliceStable(wireRules, func(i, j int) bool {
 		if wireRules[i].Priority != wireRules[j].Priority {
@@ -65,6 +53,41 @@ func marshalDeploymentRoutePolicySnapshot(deploymentID, appID, scope string, rul
 		Snapshot: raw, SHA256: hex.EncodeToString(sum[:]),
 		SchemaVersion: DeploymentRoutePolicySnapshotSchemaVersion, CapturedAt: time.Now().UTC(),
 	}, nil
+}
+
+// RoutePolicyRules projects a rule-set version into the comparison input.
+func (v EdgeRuleSetVersion) RoutePolicyRules() ([]api.EdgeRuleResponse, error) {
+	rules, err := routePolicySnapshotRules(v.Rules)
+	if err != nil {
+		return nil, err
+	}
+	// Rule-set versions retain settings that the deployment snapshot omits.
+	for i, rule := range v.Rules {
+		rules[i].Mode = rule.Mode
+		rules[i].ExpiresAt = rule.ExpiresAt
+		rules[i].Match = rule.Match
+	}
+	return rules, nil
+}
+
+func routePolicySnapshotRules(rules []EdgeRule) ([]api.EdgeRuleResponse, error) {
+	wireRules := make([]api.EdgeRuleResponse, 0, len(rules))
+	for _, rule := range rules {
+		action, err := json.Marshal(rule.Action)
+		if err != nil {
+			return nil, fmt.Errorf("marshal rule %s action: %w", rule.ID, err)
+		}
+		wireRules = append(wireRules, api.EdgeRuleResponse{
+			ID: rule.ID, AccountID: rule.AccountID, AppID: rule.AppID,
+			MatchHost: rule.MatchHost, MatchPath: rule.MatchPath,
+			MatchMethods: append([]string(nil), rule.MatchMethods...),
+			MatchHeaders: cloneStringMap(rule.MatchHeaders),
+			Priority:     rule.Priority, Enabled: rule.Enabled, Kind: string(rule.Kind),
+			ValidateMode: rule.ValidateMode, Action: action,
+			CreatedAt: rule.CreatedAt, UpdatedAt: rule.UpdatedAt,
+		})
+	}
+	return wireRules, nil
 }
 
 // UnmarshalDeploymentRoutePolicySnapshot validates and decodes a persisted

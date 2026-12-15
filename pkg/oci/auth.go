@@ -230,7 +230,7 @@ func splitParams(s string) []string {
 func FetchToken(ctx context.Context, hc *http.Client, ua string, ch AuthChallenge, auth *BasicAuth) (Token, error) {
 	realm := ch.Realm()
 	if realm == "" {
-		return Token{}, fmt.Errorf("oci: 401 with no bearer realm; not a public registry?")
+		return Token{}, &RegistryStatusError{Status: http.StatusUnauthorized, Msg: "oci: 401 with no bearer realm; not a public registry?"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm, nil)
 	if err != nil {
@@ -260,7 +260,7 @@ func FetchToken(ctx context.Context, hc *http.Client, ua string, ch AuthChalleng
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return Token{}, fmt.Errorf("oci: token endpoint returned %d", resp.StatusCode)
+		return Token{}, &RegistryStatusError{Status: resp.StatusCode, Msg: fmt.Sprintf("oci: token endpoint returned %d", resp.StatusCode)}
 	}
 	var raw struct {
 		Token        string `json:"token"`

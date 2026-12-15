@@ -10,6 +10,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// APISandboxReplayBinding is set by replay admission. It binds a sandbox
+// to the diagnosis, retained artifact, and explicitly supplied fixture.
+type APISandboxReplayBinding struct {
+	AttemptID     string `json:"attempt_id"`
+	ArtifactPin   string `json:"artifact_pin"`
+	FixtureSHA256 string `json:"fixture_sha256"`
+	ComparisonID  string `json:"comparison_id,omitempty"`
+	ParentAppID   string `json:"parent_app_id,omitempty"`
+	PreviewAppID  string `json:"preview_app_id,omitempty"`
+}
+
+func (b APISandboxReplayBinding) SourceAppID() string {
+	if b.PreviewAppID != "" {
+		return b.PreviewAppID
+	}
+	return b.ParentAppID
+}
+
 // APISandboxDeploymentStore materializes the retained release artifact without
 // importing its runtime configuration, data, or snapshot.
 type APISandboxDeploymentStore interface {
@@ -96,9 +114,28 @@ func APISandboxSourceSupported(source Deployment) bool {
 }
 
 func apiSandboxArtifactAvailable(source Deployment) bool {
+	return APISandboxSingleProcessArtifact(source) && len(source.ReleaseCommand) > 0
+}
+
+func APISandboxSingleProcessArtifact(source Deployment) bool {
 	sidecars := string(source.Sidecars)
 	return source.DeletedAt == nil && source.RootfsKey != "" && source.RootfsBytes > 0 &&
-		len(source.ReleaseCommand) > 0 && (sidecars == "" || sidecars == "null" || sidecars == "[]")
+		(sidecars == "" || sidecars == "null" || sidecars == "[]")
+}
+
+func APISandboxReplayShape(source Deployment) bool {
+	dependencies := strings.TrimSpace(string(source.OverrideMainDependsOn))
+	return (source.Status == DeployLive || source.Status == DeploySuperseded) &&
+		normalizedDeploymentScope(source.Scope) == DefaultEnvScope && len(source.ReleaseCommand) == 0 &&
+		(dependencies == "" || dependencies == "null" || dependencies == "[]") &&
+		!source.EnvironmentWorkloadHeld() && !source.EnvironmentWorkloadManaged()
+}
+
+func sandboxReplaySourceMatches(sandbox App, source Deployment) bool {
+	replay := sandbox.Manifest.APISandboxReplay
+	return sandbox.Manifest.APISandboxRun && replay != nil && replay.ArtifactPin != "" &&
+		(replay.SourceAppID() == "" || replay.SourceAppID() == source.AppID) &&
+		APISandboxReplayShape(source) && APISandboxSingleProcessArtifact(source) && APISandboxArtifactPin(source) == replay.ArtifactPin
 }
 
 func apiSandboxCloneArtifact(source Deployment) projectCloneArtifact {
@@ -120,10 +157,17 @@ func sandboxDeploymentFromSource(source Deployment, input *projectEnvironmentBra
 }
 
 func canSeedAPISandbox(sandbox, parent App, input *projectEnvironmentBranchDeploymentInput) bool {
-	return APISandboxAcceptsRequests(sandbox, time.Now()) &&
-		sandbox.AccountID == input.AccountID && parent.AccountID == input.AccountID &&
-		sandbox.Manifest.APISandboxSourceDeploymentID == input.SandboxSourceID &&
-		APISandboxPreviewParent(parent.Slug) == sandbox.PreviewOfSlug && parent.Status == AppActive && parent.PreviewOfSlug == ""
+	if !APISandboxAcceptsRequests(sandbox, time.Now()) || sandbox.AccountID != input.AccountID ||
+		parent.AccountID != input.AccountID || sandbox.Manifest.APISandboxSourceDeploymentID != input.SandboxSourceID ||
+		parent.Status != AppActive {
+		return false
+	}
+	if binding := sandbox.Manifest.APISandboxReplay; binding != nil && binding.PreviewAppID != "" {
+		return binding.PreviewAppID == parent.ID && parent.OrgID == sandbox.OrgID && parent.RequireAuthn &&
+			parent.PreviewPrNumber > 0 && parent.PreviewPrState == PreviewPrStateOpen &&
+			APISandboxPreviewParent(parent.PreviewOfSlug) == sandbox.PreviewOfSlug
+	}
+	return APISandboxPreviewParent(parent.Slug) == sandbox.PreviewOfSlug && parent.PreviewOfSlug == ""
 }
 
 func (m *MemStore) prepareAPISandboxDeploymentLocked(d Deployment) (Deployment, *Deployment, string, error) {
@@ -141,7 +185,11 @@ func (m *MemStore) prepareAPISandboxDeploymentLocked(d Deployment) (Deployment, 
 			return Deployment{}, &existing, "", nil
 		}
 	}
-	if err := m.validateSandboxCloneSourceLocked(sandbox.ID, source); err != nil {
+	if sandbox.Manifest.APISandboxReplay != nil {
+		if !sandboxReplaySourceMatches(sandbox, source) {
+			return Deployment{}, nil, "", ErrLayerArtifactRetired
+		}
+	} else if err := m.validateSandboxCloneSourceLocked(sandbox.ID, source); err != nil {
 		return Deployment{}, nil, "", err
 	}
 	if err := m.requireLayerArtifactsRetainedLocked(m.deploymentLayerKeysLocked(source)); err != nil {
@@ -177,7 +225,11 @@ func prepareAPISandboxDeploymentTx(ctx context.Context, tx pgx.Tx, d Deployment)
 	if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, ErrNotFound) {
 		return Deployment{}, nil, "", mapErr(err)
 	}
-	if err := validateSandboxCloneSourceTx(ctx, tx, sandbox.ID, source); err != nil {
+	if sandbox.Manifest.APISandboxReplay != nil {
+		if !sandboxReplaySourceMatches(sandbox, source) {
+			return Deployment{}, nil, "", ErrLayerArtifactRetired
+		}
+	} else if err := validateSandboxCloneSourceTx(ctx, tx, sandbox.ID, source); err != nil {
 		return Deployment{}, nil, "", err
 	}
 	if err := requireDeploymentLayerArtifactsTx(ctx, tx, source.ID); err != nil {

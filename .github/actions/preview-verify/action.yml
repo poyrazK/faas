@@ -1,0 +1,53 @@
+name: Gregale preview verification
+description: Check an application route on the protected deployment of the exact pull request head.
+author: Gregale
+
+inputs:
+  api-base:
+    description: Gregale API base URL
+    default: https://api.gregale.dev
+  app:
+    description: Gregale parent app slug
+    required: true
+  path:
+    description: App-relative GET path
+    default: /
+  wait-timeout:
+    description: Seconds to wait for the exact head
+    default: "900"
+
+outputs:
+  status:
+    description: Verification outcome
+    value: ${{ steps.verify.outputs.status }}
+  commit-sha:
+    description: Pull request head SHA
+    value: ${{ steps.verify.outputs.commit-sha }}
+  deployment-id:
+    description: Exact root deployment ID when available
+    value: ${{ steps.verify.outputs.deployment-id }}
+  http-status:
+    description: HTTP status from the checked app route when available
+    value: ${{ steps.verify.outputs.http-status }}
+  preview-url:
+    description: PR preview URL that follows the current head
+    value: ${{ steps.verify.outputs.preview-url }}
+  review-url:
+    description: Signed-in dashboard link to the exact verified deployment
+    value: ${{ steps.verify.outputs.review-url }}
+  deployment-url:
+    description: Dashboard link to the exact deployment and its logs
+    value: ${{ steps.verify.outputs.deployment-url }}
+
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        PREVIEW_API_BASE: ${{ inputs.api-base }}
+        PREVIEW_PARENT_APP: ${{ inputs.app }}
+        PREVIEW_CHECK_PATH: ${{ inputs.path }}
+        PREVIEW_WAIT_TIMEOUT: ${{ inputs.wait-timeout }}
+      run: python3 -I "$ACTION_PATH/src/verify.py"

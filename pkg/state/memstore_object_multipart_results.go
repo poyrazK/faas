@@ -5,9 +5,11 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectchecksum"
 )
 
 var _ ObjectMultipartCompletionStore = (*MemStore)(nil)
+var _ OwnedMultipartCompletionReservationStore = (*MemStore)(nil)
 
 func (m *MemStore) DispatchObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload) error {
 	m.mu.Lock()
@@ -20,8 +22,58 @@ func (m *MemStore) DispatchObjectMultipartCompletion(ctx context.Context, u Obje
 	if !ok || !m.ownedMultipartResultLocked(old, u) {
 		return ErrConflict
 	}
+	if id, write := m.multipartCompletionHoldLocked(u.ID); id != "" {
+		if old.CompletionDispatched || write.Settled || write.BucketID != u.BucketID || write.KeyHash != objectKeyHash(u.Key) {
+			return ErrConflict
+		}
+		if !write.NativeVersion {
+			m.commitMultipartKeyGrantLocked(u.BucketID, write.KeyHash, id, u.SizeBytes)
+		}
+		write.MultipartHold = multipartCompletionHold{}
+		m.objectWriteAdmissions[id] = write
+	}
 	old.CompletionDispatched = true
 	old.UpdatedAt = m.clock().UTC()
+	m.objectMultipartUploads[u.ID] = old
+	return nil
+}
+
+func (m *MemStore) multipartCompletionHoldLocked(uploadID string) (string, objectWriteAdmission) {
+	for id, write := range m.objectWriteAdmissions {
+		if write.MultipartID == uploadID && write.MultipartHold.Lease != "" {
+			return id, write
+		}
+	}
+	return "", objectWriteAdmission{}
+}
+
+func (m *MemStore) ReleaseUnstartedObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return err
+	}
+	old, ok := m.objectMultipartUploads[u.ID]
+	now := m.clock().UTC()
+	if !ok || !m.ownedMultipartResultLocked(old, u) || !canReleaseUnstartedMultipart(old, u, now) {
+		return ErrConflict
+	}
+	id, write := m.multipartCompletionHoldLocked(u.ID)
+	hold := write.MultipartHold
+	usage := m.objectUsage[u.BucketID]
+	if id == "" || write.Settled || write.BucketID != u.BucketID || write.KeyHash != objectKeyHash(u.Key) || hold.Lease != u.LeaseToken ||
+		usage.GrantedBytes < hold.Bytes || usage.GrantedKeys < hold.Keys {
+		return ErrConflict
+	}
+	usage.GrantedBytes -= hold.Bytes
+	usage.GrantedKeys -= hold.Keys
+	m.objectUsage[u.BucketID] = usage
+	delete(m.objectWriteAdmissions, id)
+	old.State, old.LeaseToken, old.LeaseUntil = ObjectMultipartActive, "", time.Time{}
+	old.SizeBytes, old.Parts, old.CompletionConditions = 0, nil, api.ObjectWriteConditions{}
+	old.Checksum = objectchecksum.Snapshot{Digest: objectchecksum.Digest{Policy: old.Checksum.Policy}}
+	old.AttemptCount, old.LastErrorCode, old.RetryAt, old.UpdatedAt = 0, "", now, now
+	old.recoveryFirstFailedAt = time.Time{}
 	m.objectMultipartUploads[u.ID] = old
 	return nil
 }
@@ -51,6 +103,7 @@ func (m *MemStore) FinishObjectMultipartCompletion(ctx context.Context, u Object
 	old.CompletionVersionsObserved = old.CompletionVersionsObserved || result.VersionsObserved || result.ProviderVersionID != "" && result.ProviderVersionID != "null"
 	old.State, old.LeaseToken, old.LeaseUntil = ObjectMultipartCompleted, "", time.Time{}
 	old.AttemptCount, old.LastErrorCode = 0, ""
+	old.recoveryFirstFailedAt = time.Time{}
 	old.UpdatedAt, old.RetryAt = m.clock().UTC(), m.clock().UTC()
 	commitSettlement, err := m.prepareMultipartNodeSettlementLocked(old)
 	if err != nil {
@@ -85,8 +138,7 @@ func (m *MemStore) RetryObjectMultipartCompletion(ctx context.Context, u ObjectM
 	}
 	old.CompletionRecoveryCursor = result.RecoveryCursor
 	old.CompletionVersionsObserved = old.CompletionVersionsObserved || result.VersionsObserved
-	old.LeaseToken, old.LeaseUntil = "", time.Time{}
-	old.LastErrorCode, old.UpdatedAt, old.RetryAt = code, m.clock().UTC(), m.clock().UTC().Add(delay)
+	old.deferRecovery(m.clock().UTC(), code, delay)
 	m.objectMultipartUploads[u.ID] = old
 	return nil
 }
@@ -107,6 +159,7 @@ func (m *MemStore) RejectObjectMultipartCompletionResult(ctx context.Context, u 
 	old.State, old.CompletionErrorCode = ObjectMultipartAborting, code
 	old.LeaseToken, old.LeaseUntil = "", time.Time{}
 	old.AttemptCount, old.LastErrorCode = 0, code
+	old.recoveryFirstFailedAt = time.Time{}
 	old.UpdatedAt, old.RetryAt = m.clock().UTC(), m.clock().UTC()
 	m.objectMultipartUploads[u.ID] = old
 	return nil

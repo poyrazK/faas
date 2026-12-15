@@ -495,7 +495,8 @@ func (q *Queries) ListSecretGroupValueVersions(ctx context.Context, db DBTX, arg
 }
 
 const listSecretGroupValues = `-- name: ListSecretGroupValues :many
-SELECT key, kid, value_hash, secret_version, created_at, updated_at
+SELECT key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM secret_group_values
 WHERE group_id = $1::uuid AND account_id = $2::uuid
 ORDER BY key
@@ -507,12 +508,13 @@ type ListSecretGroupValuesParams struct {
 }
 
 type ListSecretGroupValuesRow struct {
-	Key           string
-	Kid           string
-	ValueHash     string
-	SecretVersion int64
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	Key            string
+	Kid            string
+	ValueHash      string
+	SecretVersion  int64
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 // Metadata only: listings never carry ciphertext.
@@ -532,6 +534,7 @@ func (q *Queries) ListSecretGroupValues(ctx context.Context, db DBTX, arg ListSe
 			&i.SecretVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -673,6 +676,54 @@ func (q *Queries) ReadProjectEnvironmentCloneSecretGroupLinks(ctx context.Contex
 		return nil, err
 	}
 	return items, nil
+}
+
+const readSecretGroupReleasePresence = `-- name: ReadSecretGroupReleasePresence :one
+SELECT greatest(h.group_presence_recording_started_at, e.created_at, a.created_at,
+                e.secret_group_presence_changed_at, scope.secret_group_presence_changed_at)::timestamptz AS known_from,
+       ARRAY(
+           SELECT DISTINCT v.key FROM secret_group_links l
+           JOIN secret_groups g ON g.id = l.group_id AND g.account_id = e.account_id
+           JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = e.account_id
+           WHERE l.account_id = e.account_id AND (
+               (l.target_kind = 'environment' AND l.project_id = e.project_id AND l.environment_slug = e.slug)
+               OR (l.target_kind = 'app' AND l.app_id = a.id AND l.scope = $1::text))
+       )::text[] AS keys
+FROM project_environments e
+JOIN apps a ON a.account_id = e.account_id AND a.project_id = e.project_id AND a.id = $2::uuid
+CROSS JOIN project_environment_secret_history_state h
+LEFT JOIN app_runtime_config_scope_changes scope ON scope.app_id = a.id AND scope.scope = $1::text
+WHERE e.id = $3::uuid AND e.account_id = $4::uuid
+  AND e.project_id = $5::uuid AND h.singleton AND h.group_presence_recording_started_at IS NOT NULL
+  AND a.status <> 'deleted' AND a.deleted_at IS NULL AND coalesce(a.preview_of_slug, '') = ''
+`
+
+type ReadSecretGroupReleasePresenceParams struct {
+	Scope         string
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+	AccountID     pgtype.UUID
+	ProjectID     pgtype.UUID
+}
+
+type ReadSecretGroupReleasePresenceRow struct {
+	KnownFrom pgtype.Timestamptz
+	Keys      []string
+}
+
+// Current key names describe a boundary only when it follows the latest
+// reachability change for both the environment and the captured app lane.
+func (q *Queries) ReadSecretGroupReleasePresence(ctx context.Context, db DBTX, arg ReadSecretGroupReleasePresenceParams) (ReadSecretGroupReleasePresenceRow, error) {
+	row := db.QueryRow(ctx, readSecretGroupReleasePresence,
+		arg.Scope,
+		arg.AppID,
+		arg.EnvironmentID,
+		arg.AccountID,
+		arg.ProjectID,
+	)
+	var i ReadSecretGroupReleasePresenceRow
+	err := row.Scan(&i.KnownFrom, &i.Keys)
+	return i, err
 }
 
 const secretGroupAppTarget = `-- name: SecretGroupAppTarget :one
@@ -846,7 +897,14 @@ WITH g AS (
 )
 SELECT r.app_id, r.slug::text AS app_slug, r.scope::text AS scope,
     count(i.id)::bigint AS booted,
-    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale
+    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale,
+    coalesce((SELECT array_agg(v.key ORDER BY v.key) FROM secret_group_values v
+        WHERE v.group_id = (SELECT id FROM g)
+          AND (EXISTS (SELECT 1 FROM app_secrets s WHERE s.app_id = r.app_id AND s.key = v.key
+                AND (s.scope = r.scope OR (s.scope IN ('default', 'production') AND r.scope IN ('default', 'production'))))
+            OR EXISTS (SELECT 1 FROM app_envs e WHERE e.app_id = r.app_id AND e.key = v.key
+                AND (e.scope = r.scope OR (e.scope IN ('default', 'production') AND r.scope IN ('default', 'production')))))),
+        '{}')::text[] AS overridden_keys
 FROM reached r
 LEFT JOIN deployments d ON d.app_id = r.app_id AND coalesce(nullif(d.scope, ''), 'default') = r.scope
 LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm', 'frozen')
@@ -861,11 +919,12 @@ type SecretGroupReachParams struct {
 }
 
 type SecretGroupReachRow struct {
-	AppID   pgtype.UUID
-	AppSlug string
-	Scope   string
-	Booted  int64
-	Stale   int64
+	AppID          pgtype.UUID
+	AppSlug        string
+	Scope          string
+	Booted         int64
+	Stale          int64
+	OverriddenKeys []string
 }
 
 // The app scopes a group reaches and their booted instances; stale counts
@@ -873,7 +932,9 @@ type SecretGroupReachRow struct {
 // value set, a key unset (its retained 'delete' version), or the link that
 // reaches the scope. They keep the older set until they boot again. The
 // group's updated_at advances on every value write, so an unset still counts
-// after its retained version is purged.
+// after its retained version is purged. overridden_keys are the group's keys
+// the app scope sets itself: its own value wins, so a rotation never reaches
+// it there (prod hunt r106). default and production are one environment.
 func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error) {
 	rows, err := db.Query(ctx, secretGroupReach, arg.AccountID, arg.Name)
 	if err != nil {
@@ -889,6 +950,7 @@ func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroup
 			&i.Scope,
 			&i.Booted,
 			&i.Stale,
+			&i.OverriddenKeys,
 		); err != nil {
 			return nil, err
 		}

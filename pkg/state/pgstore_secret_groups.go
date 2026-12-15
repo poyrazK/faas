@@ -212,6 +212,7 @@ func (s *PgStore) ListSecretGroupValues(ctx context.Context, accountID, name str
 			GroupID: pgUUIDString(group.ID), AccountID: accountID, Key: row.Key, Kid: row.Kid,
 			ValueHash: row.ValueHash, SecretVersion: row.SecretVersion,
 			CreatedAt: timestamptzToTime(row.CreatedAt), UpdatedAt: timestamptzToTime(row.UpdatedAt),
+			ValueChangedAt: timestamptzToTime(row.ValueChangedAt),
 		})
 	}
 	return values, nil

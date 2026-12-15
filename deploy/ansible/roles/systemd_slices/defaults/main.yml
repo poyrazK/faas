@@ -17,7 +17,9 @@ faas_borrowed_slice_cpu_weight: 10
 # The CPUWeight every per-plan tenant sub-slice gets (ADR-20261109172421 §3):
 # one value, so no plan outranks another on a busy host. 16 was Scale's
 # weight, so Scale instances keep their share beside faas-tenant-ibridge.slice
-# (weight 100) and the other plans rise to it.
+# (weight 100) and the other plans rise to it. api.TenantPlanSliceCPUWeight
+# mirrors it: the sandbox slice's weights are sized against it
+# (ADR-20261205174347 amendment 2).
 faas_tenant_plan_slice_cpu_weight: 16
 
 # faas-tenant-ibridge.slice's CPUWeight. With flat tenant cgroups

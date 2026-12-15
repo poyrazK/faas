@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+# ADR-20261117185346 amendment 2026-12-06: the node-placed agent gateway.
+# Its one peer is this host's wg-agent client, whose slice of the tunnel it
+# routes back.
+[Interface]
+Address = {{ faas_agent_egress_node_gateway_tunnel_address }}
+ListenPort = {{ faas_agent_egress_listen_port }}
+MTU = {{ faas_agent_egress_mtu }}
+PrivateKey = {{ faas_agent_egress_node_gateway_private_key }}
+
+[Peer]
+# {{ faas_node_name | default(inventory_hostname) }}
+PublicKey = {{ faas_agent_egress_node_client_public_key }}
+AllowedIPs = {{ faas_agent_egress_node_slice }}

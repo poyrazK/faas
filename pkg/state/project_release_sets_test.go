@@ -2,12 +2,14 @@ package state_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/eventcontract"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -345,6 +347,167 @@ func TestProjectReleaseSetActivatesDarkDeploymentWithoutTrafficShift(t *testing.
 	}
 	if id, dep, err := m.ResolveServiceRelease(ctx, apiApp.ID, apiV1.ID, billing.ID, second.ID); err != nil || id != second.ID || dep != dark.ID {
 		t.Fatalf("new graph target = %q/%q, %v", id, dep, err)
+	}
+}
+
+func TestPg_ProjectReleaseEventPolicyAdmission(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	account, err := store.CreateAccount(ctx, "graph-event-policy@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "graph-event-policy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := store.CreateApp(ctx, state.App{AccountID: account.ID, ProjectID: project.ID, Slug: "graph-event-policy",
+		Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5, Manifest: state.AppManifest{RevisionPinTTLSeconds: 1800}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscriptions := []api.EventSubscriptionSpec{{Source: "billing", Type: "invoice.paid", Filter: []byte("{}")}}
+	create := func(application state.App, traffic int, config *state.DeploymentEventSubscriptionConfig) string {
+		t.Helper()
+		d, err := store.CreateDeployment(state.ContextWithDeploymentEventSubscriptionConfig(ctx, config), state.Deployment{
+			AppID: application.ID, Kind: state.DeploymentKindImage, Scope: "production", Status: state.DeployPending,
+			ImageDigest: "sha256:" + uuid.NewString(), TrafficPercent: traffic, TrafficPercentExplicit: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetDeploymentRootfs(ctx, d.ID, "/rootfs/"+d.ID, "graph-policy/"+d.ID+".ext4", 4096); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID
+	}
+	publish := func(deployment string) (state.ProjectReleaseSet, error) {
+		return store.PublishProjectReleaseSet(ctx, account.ID, project.ID, "production", 1800,
+			[]state.ProjectReleaseMember{{AppID: app.ID, DeploymentID: deployment}})
+	}
+	baseline := create(app, 100, &state.DeploymentEventSubscriptionConfig{Subscriptions: subscriptions})
+	first, err := publish(baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := api.ReleaseEventLossOnBreachRollback
+	terminalBudget := 0
+	loss := create(app, 0, &state.DeploymentEventSubscriptionConfig{Subscriptions: subscriptions,
+		EventLossWatch: &api.ReleaseEventLossWatchPolicy{MinEvents: 1, OnBreach: rollback}})
+	execution := create(app, 0, &state.DeploymentEventSubscriptionConfig{Subscriptions: subscriptions,
+		EventExecutionWatch: &api.ReleaseEventExecutionWatchPolicy{MinEvents: 1, OnBreach: rollback, MaxTerminalFailedEvents: &terminalBudget}})
+	for _, id := range []string{loss, execution} {
+		if _, err := publish(id); !errors.Is(err, state.ErrProjectEventWatchRollbackPolicy) {
+			t.Fatalf("publish automatic rollback watch on %s: %v", id, err)
+		}
+	}
+	candidate := create(app, 0, &state.DeploymentEventSubscriptionConfig{Subscriptions: subscriptions,
+		EventExecutionWatch: &api.ReleaseEventExecutionWatchPolicy{MinEvents: 1},
+		EventHandlerCheck: &api.ReleaseEventHandlerCheckPolicy{Fixtures: []api.ReleaseEventHandlerFixture{
+			{Name: "invoice", Source: "billing", Type: "invoice.paid", Data: "{}"},
+		}}})
+	if _, err := publish(candidate); !errors.Is(err, state.ErrReleaseEventHandlerCheckRequired) {
+		t.Fatalf("publish pending handler check: %v", err)
+	}
+	if graph, serving, err := store.ResolveProjectRelease(ctx, app.ID, "production", ""); err != nil || graph != first.ID || serving != baseline {
+		t.Fatalf("refused graphs changed production to %s/%s: %v", graph, serving, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE release_event_handler_checks c
+		SET status='passed', started_at=clock_timestamp()-interval '2 seconds', deadline_at=clock_timestamp()-interval '1 second',
+		    finished_at=clock_timestamp(), artifact=release_event_handler_artifact(d)
+		FROM deployments d WHERE d.id=c.deployment_id AND d.id=$1`, candidate); err != nil {
+		t.Fatal(err)
+	}
+	published, err := publish(candidate)
+	if err != nil {
+		t.Fatalf("publish passed handler check: %v", err)
+	}
+	if graph, serving, err := store.ResolveProjectRelease(ctx, app.ID, "production", ""); err != nil || graph != published.ID || serving != candidate {
+		t.Fatalf("production resolved to %s/%s: %v", graph, serving, err)
+	}
+	watch, err := store.ReadReleaseEventExecutionWatch(ctx, candidate)
+	if err != nil || watch == nil || watch.DeploymentID != candidate || watch.Rollback != nil {
+		t.Fatalf("alert watch = %+v, %v", watch, err)
+	}
+
+	budgeted := create(app, 0, &state.DeploymentEventSubscriptionConfig{Subscriptions: []api.EventSubscriptionSpec{},
+		EventLossPolicy: &api.EventLossCanaryPolicy{Lookback: "15m", MaxEventLoss: 0}})
+	event, err := json.Marshal(eventcontract.Envelope{SpecVersion: "1.0", ID: "invoice", Source: "billing", Type: "invoice.paid",
+		AccountID: account.ID, Time: time.Now(), DataContentType: "application/json", Data: json.RawMessage("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AppendEvent(ctx, "graph-event-policy", "event.published", &account.ID, event); err != nil {
+		t.Fatal(err)
+	}
+	var lossErr *state.ProjectReleaseEventLossError
+	if _, err := publish(budgeted); !errors.As(err, &lossErr) || lossErr.Report.Gate.Code != api.CodeEventLossBudgetExceeded {
+		t.Fatalf("publish over-budget graph: %v", err)
+	}
+
+	subscriber, err := store.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "graph-event-subscriber",
+		Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := create(subscriber, 100, &state.DeploymentEventSubscriptionConfig{Subscriptions: subscriptions})
+	next := create(subscriber, 0, &state.DeploymentEventSubscriptionConfig{Subscriptions: subscriptions})
+	withHop := create(app, 0, &state.DeploymentEventSubscriptionConfig{Subscriptions: subscriptions,
+		EventHandlerCheck: &api.ReleaseEventHandlerCheckPolicy{Fixtures: []api.ReleaseEventHandlerFixture{
+			{Name: "invoice", Source: "billing", Type: "invoice.paid", Data: "{}"},
+		}}})
+	if _, err := pool.Exec(ctx, `UPDATE release_event_handler_checks c
+		SET status='passed', started_at=clock_timestamp()-interval '2 seconds', deadline_at=clock_timestamp()-interval '1 second',
+		    finished_at=clock_timestamp(), artifact=release_event_handler_artifact(d),
+		    policy=c.policy || jsonb_build_object('subscriber',jsonb_build_object('app',$2::text,'deployment_id',$3::text))
+		FROM deployments d WHERE d.id=c.deployment_id AND d.id=$1`, withHop, subscriber.Slug, source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO release_event_handler_check_subscribers
+		(deployment_id,source_deployment_id,artifact,publisher_subscriptions,subscriber_subscriptions)
+		SELECT publisher.deployment_id, source.id, release_event_handler_artifact(source),
+		    publisher.release_config->'subscriptions', subscribed.release_config->'subscriptions'
+		FROM deployment_event_subscription_intents publisher
+		JOIN deployments source ON source.id=$2
+		JOIN deployment_event_subscription_intents subscribed ON subscribed.deployment_id=source.id
+		WHERE publisher.deployment_id=$1`, withHop, source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateDeploymentTraffic(ctx, next, 100, source); err != nil {
+		t.Fatal(err)
+	}
+	var drift *state.ReleaseEventHandlerRoutingDriftError
+	if _, err := publish(withHop); !errors.As(err, &drift) || drift.Code != "subscriber_deployment_changed" {
+		t.Fatalf("publish graph with stale subscriber evidence: %v", err)
+	}
+	if graph, serving, err := store.ResolveProjectRelease(ctx, app.ID, "production", ""); err != nil || graph != published.ID || serving != candidate {
+		t.Fatalf("blocked graph changed production to %s/%s: %v", graph, serving, err)
+	}
+
+	zero := int64(0)
+	policy, err := store.SetBindingReleasePolicy(ctx, account.ID, app.ID, "production",
+		api.SetBindingReleasePolicyRequest{Mode: "enforce", ExpectedRevision: &zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := store.ReadBindingPromotionRevision(ctx, account.ID, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	age, err := time.ParseDuration(policy.MaxVerificationAge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence := state.BindingPromotionFence{AccountID: account.ID, AppID: app.ID, DeploymentID: baseline, Scope: "production",
+		Revision: revision, PolicyRevision: policy.Revision, MaxVerificationAge: age, ValidUntil: time.Now().Add(time.Minute)}
+	if _, err := store.RollbackProjectReleaseWithBindings(ctx, account.ID, project.ID, "production",
+		published.ID, first.ID, 1800, first.Members, []state.BindingPromotionFence{fence}); err != nil {
+		t.Fatal(err)
+	}
+	recovery, err := store.PreviewReleaseEventExecutionRecovery(ctx, account.ID, app.ID, candidate, "", 10)
+	if err != nil || recovery.RestoredDeploymentID != baseline {
+		t.Fatalf("recovery after checked graph rollback = %+v, %v", recovery, err)
 	}
 }
 

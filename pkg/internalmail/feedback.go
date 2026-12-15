@@ -54,14 +54,24 @@ func (s *Service) IngestFeedback(ctx context.Context, sourceID string, raw []byt
 	digest := sha256.Sum256([]byte(source.ID + "\x00" + parsed.identity))
 	parsed.report.EventID = "feedback:" + source.ID + ":" + hex.EncodeToString(digest[:])
 	parsed.report.suppressionSource = suppressionSource{kind: "provider", id: source.ID}
+	target, err := s.reportService(ctx, parsed.report.RecipientID)
+	if err != nil {
+		return err
+	}
 	if s.reputationEnabled() {
-		store, ok := s.Store.(reputationStore)
+		store, ok := target.Store.(reputationStore)
 		if !ok {
 			return ErrInvalid
 		}
-		return store.reportFeedback(ctx, parsed.report, func() bool { return s.feedbackEnabled() && s.reputationEnabled() })
+		if err := store.reportFeedback(ctx, parsed.report, func() bool { return s.feedbackEnabled() && s.reputationEnabled() }); err != nil {
+			return err
+		}
+		return target.judgeAfterReport(ctx, parsed.report)
 	}
-	return s.Store.Report(ctx, parsed.report)
+	if err := target.Store.Report(ctx, parsed.report); err != nil {
+		return err
+	}
+	return target.judgeAfterReport(ctx, parsed.report)
 }
 
 func (s *Service) authenticateFeedback(ctx context.Context, source FeedbackSource, from string, raw []byte) error {

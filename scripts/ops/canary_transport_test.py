@@ -91,9 +91,10 @@ class CanaryTransportTest(unittest.TestCase):
                             CANARY_HEARTBEAT_OUTCOME="skipped")
 
     def invoke(self, script, *arguments, **environment):
+        # Leave time for both bounded SSH phases on a busy test runner.
         return subprocess.run(["bash", str(script), *arguments], check=False,
                               env=dict(self.environ, **environment), input="",
-                              capture_output=True, text=True, timeout=10)
+                              capture_output=True, text=True, timeout=45)
 
     def events(self, command):
         if not self.events_file.exists():

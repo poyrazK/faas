@@ -163,7 +163,7 @@ func (s *PgStore) CancelEventReplayBackfill(ctx context.Context, accountID, jobI
 		// schedd repeats the release for anything this one leaves.
 		_, _ = s.releaseEndedEventReplayBackfill(ctx, mustPgUUID(jobID))
 	}
-	return getEventReplayBackfill(ctx, q, s.pool, accountID, jobID)
+	return s.GetEventReplayBackfill(ctx, accountID, jobID)
 }
 
 // ExpireIdleEventReplayBackfills ends running backfills that have not moved

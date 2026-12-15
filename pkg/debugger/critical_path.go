@@ -89,6 +89,11 @@ func BuildCriticalPath(spans []api.DebugTelemetrySpan) *api.DebugRequestCritical
 	var bestEnd time.Time
 	bestLeafID := ""
 	for leafIndex, leaf := range timed {
+		// A root wraps the whole request and normally ends after its children.
+		// When it has children, select a causal branch within that envelope.
+		if leaf.span.ParentSpanID == "" && len(children[leaf.span.SpanID]) > 0 {
+			continue
+		}
 		chain := make([]int, 0, debugCriticalPathMaxSpans)
 		seen := make(map[string]struct{}, debugCriticalPathMaxSpans)
 		current := leafIndex

@@ -23,6 +23,9 @@ type ProjectEnvironmentSecret struct {
 	Kid, ValueHash                             string
 	SecretVersion                              int64
 	CreatedAt, UpdatedAt                       time.Time
+	// ValueChangedAt is when the value last changed (ADR-20261205144951);
+	// zero for a value last written before it.
+	ValueChangedAt time.Time
 	// Source is empty for a project environment secret and "group:NAME" for
 	// a linked secret group's value in a runtime snapshot
 	// (ADR-20261130214124).
@@ -55,7 +58,8 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.projectEnvironmentOwnedLocked(secret.AccountID, secret.ProjectID, secret.EnvironmentSlug); err != nil {
+	env, err := m.ownedProjectEnvironmentLocked(secret.AccountID, secret.ProjectID, secret.EnvironmentSlug)
+	if err != nil {
 		return ProjectEnvironmentSecret{}, err
 	}
 	if !m.secretEncryptionKeyAllowedLocked(secret.Kid) {
@@ -69,15 +73,34 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 	previous, exists := m.projectEnvironmentSecrets[id]
 	if exists {
 		secret.SecretVersion, secret.CreatedAt = previous.SecretVersion+1, previous.CreatedAt
+		changed := sealedValueChanged(previous.ValueHash, secret.ValueHash, previous.Ciphertext, secret.Ciphertext, previous.Kid, secret.Kid)
+		switch {
+		case !changed:
+			secret.ValueChangedAt = previous.ValueChangedAt
+		case secret.ValueChangedAt.IsZero() || secret.ValueChangedAt.Equal(previous.ValueChangedAt):
+			secret.ValueChangedAt = m.priorProjectEnvironmentSecretAgeLocked(id, secret.ValueHash, now)
+		}
+		m.rememberProjectEnvironmentSecretAgeLocked(id, previous)
 	} else {
 		if len(m.projectEnvironmentSecretsLocked(secret.ProjectID, secret.EnvironmentSlug)) >= max {
 			return ProjectEnvironmentSecret{}, ErrProjectEnvironmentSecretLimit
 		}
 		secret.SecretVersion, secret.CreatedAt = 1, now
+		if secret.ValueChangedAt.IsZero() {
+			// A copy carries its source's time; anything else may be a value
+			// the key held before.
+			secret.ValueChangedAt = m.priorProjectEnvironmentSecretAgeLocked(id, secret.ValueHash, now)
+		}
 	}
 	secret.UpdatedAt = now
 	secret.Ciphertext = append([]byte(nil), secret.Ciphertext...)
 	m.projectEnvironmentSecrets[id] = secret
+	switch {
+	case !exists:
+		m.recordProjectEnvironmentSecretChangeLocked(env.ID, secret.Key, "added", now)
+	case previous.ValueHash != secret.ValueHash:
+		m.recordProjectEnvironmentSecretChangeLocked(env.ID, secret.Key, "rotated", now)
+	}
 	m.advanceProjectSharedSecretGenerationLocked(secret.ProjectID, secret.EnvironmentSlug)
 	m.projectRuntimeChangeLocked(secret.ProjectID, secret.EnvironmentSlug, now)
 	listed := secret
@@ -88,14 +111,21 @@ func (m *MemStore) SetProjectEnvironmentSecret(_ context.Context, secret Project
 func (m *MemStore) DeleteProjectEnvironmentSecret(_ context.Context, accountID, projectID, environmentSlug, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	env, err := m.ownedProjectEnvironmentLocked(accountID, projectID, environmentSlug)
+	if err != nil {
+		return err
+	}
 	id := projectEnvironmentSecretKey(projectID, environmentSlug, key)
 	secret, ok := m.projectEnvironmentSecrets[id]
 	if !ok || secret.AccountID != accountID {
 		return ErrNotFound
 	}
+	now := time.Now().UTC()
+	m.rememberProjectEnvironmentSecretAgeLocked(id, secret)
 	delete(m.projectEnvironmentSecrets, id)
+	m.recordProjectEnvironmentSecretChangeLocked(env.ID, key, "removed", now)
 	m.advanceProjectSharedSecretGenerationLocked(projectID, environmentSlug)
-	m.projectRuntimeChangeLocked(projectID, environmentSlug, time.Now().UTC())
+	m.projectRuntimeChangeLocked(projectID, environmentSlug, now)
 	return nil
 }
 
@@ -113,12 +143,16 @@ func (m *MemStore) ListProjectEnvironmentSecrets(_ context.Context, accountID, p
 }
 
 func (m *MemStore) projectEnvironmentOwnedLocked(accountID, projectID, environmentSlug string) error {
+	_, err := m.ownedProjectEnvironmentLocked(accountID, projectID, environmentSlug)
+	return err
+}
+
+func (m *MemStore) ownedProjectEnvironmentLocked(accountID, projectID, environmentSlug string) (ProjectEnvironment, error) {
 	project, ok := m.projects[projectID]
 	if !ok || project.AccountID != accountID {
-		return ErrNotFound
+		return ProjectEnvironment{}, ErrNotFound
 	}
-	_, err := m.projectEnvironmentBySlugLocked(projectID, environmentSlug)
-	return err
+	return m.projectEnvironmentBySlugLocked(projectID, environmentSlug)
 }
 
 // projectEnvironmentSecretsLocked returns copies, ciphertext included, ordered
@@ -153,7 +187,8 @@ func projectSecretRekeyRowOf(p ProjectEnvironmentSecret) projectSecretRekeyRow {
 
 // copyProjectEnvironmentSharedSecretsLocked mirrors CopyProjectEnvironmentSecrets
 // for an environment clone.
-func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnvironmentClone, at time.Time) int {
+func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnvironmentClone, target ProjectEnvironment) int {
+	at := target.CreatedAt
 	copied := 0
 	for _, secret := range m.projectEnvironmentSecretsLocked(clone.ProjectID, clone.SourceSlug) {
 		if secret.AccountID != clone.AccountID {
@@ -164,6 +199,7 @@ func (m *MemStore) copyProjectEnvironmentSharedSecretsLocked(clone ProjectEnviro
 			m.projectEnvironmentSecrets = map[string]ProjectEnvironmentSecret{}
 		}
 		m.projectEnvironmentSecrets[projectEnvironmentSecretKey(clone.ProjectID, clone.TargetSlug, secret.Key)] = secret
+		m.recordProjectEnvironmentSecretChangeLocked(target.ID, secret.Key, "added", at)
 		m.advanceProjectSharedSecretGenerationLocked(clone.ProjectID, clone.TargetSlug)
 		copied++
 	}
@@ -199,4 +235,26 @@ func (m *MemStore) dropAppSecretGroupLinksLocked(appID string) {
 			delete(m.secretGroupLinks, id)
 		}
 	}
+}
+
+// rememberProjectEnvironmentSecretAgeLocked records when the value a key is
+// leaving was first set, so the value coming back keeps that time.
+func (m *MemStore) rememberProjectEnvironmentSecretAgeLocked(id string, old ProjectEnvironmentSecret) {
+	if old.ValueHash == "" {
+		return
+	}
+	if m.projectEnvironmentSecretAges == nil {
+		m.projectEnvironmentSecretAges = map[string]map[string]time.Time{}
+	}
+	if m.projectEnvironmentSecretAges[id] == nil {
+		m.projectEnvironmentSecretAges[id] = map[string]time.Time{}
+	}
+	m.projectEnvironmentSecretAges[id][old.ValueHash] = valueChangedAtOr(old.ValueChangedAt, old.UpdatedAt)
+}
+
+func (m *MemStore) priorProjectEnvironmentSecretAgeLocked(id, valueHash string, now time.Time) time.Time {
+	if at, ok := m.projectEnvironmentSecretAges[id][valueHash]; ok && valueHash != "" && !at.IsZero() {
+		return at
+	}
+	return now
 }

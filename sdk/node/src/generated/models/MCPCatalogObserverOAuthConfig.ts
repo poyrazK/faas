@@ -53,7 +53,7 @@ export type MCPCatalogObserverOAuthConfig = {
    */
   callback_port?: number;
   /**
-   * Reviewed HTTPS MCP resource indicator sent unchanged in authorization
+   * Reviewed HTTPS MCP resource indicator sent unchanged in authorization, code exchange and renewal
    */
   resource?: string;
   /**

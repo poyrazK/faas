@@ -17,6 +17,7 @@ type deploymentPrimeBoot struct {
 	RejectionReason  string
 	SecretFence      state.RuntimeAppSecretFence
 	ConfigFence      state.RuntimeAppConfigFence
+	ReleaseConfig    *state.DeploymentRuntimeConfig
 }
 
 func (e *Engine) prepareDeploymentPrimeBoot(ctx context.Context, app state.App, acct state.Account, limits api.Limits, dep state.Deployment, placement Placement, ins state.Instance) (deploymentPrimeBoot, error) {
@@ -91,7 +92,7 @@ func (e *Engine) prepareDeploymentPrimeBoot(ctx context.Context, app state.App, 
 		// sealed secrets surface but stores non-sensitive runtime
 		// config. Precedence at the guest layer is "secrets >
 		// api_env > manifest_env > os.environ".
-		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(appendPlatformIdentity(
+		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(app, appendPlatformIdentity(
 			runtimeValues.APIEnv,
 			app, dep, acct, placement.NodeID, ins.ID, placement.Region,
 		))),
@@ -138,5 +139,6 @@ func (e *Engine) prepareDeploymentPrimeBoot(ctx context.Context, app state.App, 
 	}
 	result.Spec, result.Inputs, result.SecretDeliveries = spec, runtimeInputs, sealedEnv.Candidates
 	result.SecretFence, result.ConfigFence = sealedEnv.Fence, runtimeValues.ConfigFence
+	result.ReleaseConfig = runtimeValues.releaseDiffConfig()
 	return result, nil
 }

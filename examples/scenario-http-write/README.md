@@ -14,7 +14,7 @@ gregale test --suite http-write --max-workload-minutes 20 \
   --report writes.json --html writes.html --junit writes.xml
 ```
 
-The caller sends HTTP POST through `payment.svc.gregale:10080`. The payment
+The caller sends HTTP POST through `payment.svc.gregale:10081`. The payment
 fixture binds an idempotency key to a canonical `{customer, sku, quantity}`
 payload and persists the charge before returning HTTP 201. A reused key with a
 different payload returns 409 without changing the charge. The run-scoped

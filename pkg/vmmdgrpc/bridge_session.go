@@ -10,19 +10,16 @@ package vmmdgrpc
 // stays the fallback and the default.
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
-	"sync"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 )
 
@@ -36,7 +33,7 @@ func instanceBridgeSessionsEnabled() bool {
 
 // errSessionsUnsupported is a bridge that does not speak the session
 // protocol; the connection falls back to its own process.
-var errSessionsUnsupported = errors.New("instance bridge does not serve sessions")
+var errSessionsUnsupported = forwardstream.ErrSessionsUnsupported
 
 // bridgeWaiter ends a bridge connection: Wait is nil for a clean end.
 type bridgeWaiter interface{ Wait() error }
@@ -54,11 +51,7 @@ type bridgeConn struct {
 
 // bridgeFailed reports a bridge that ended in failure: a process's
 // nonzero exit or a session's failed end.
-func bridgeFailed(err error) bool {
-	var exitErr *exec.ExitError
-	var sessionErr *instancebridge.SessionError
-	return errors.As(err, &exitErr) || errors.As(err, &sessionErr)
-}
+func bridgeFailed(err error) bool { return forwardstream.BridgeFailed(err) }
 
 // openBridgeConn opens a kind connection to the guest's port: a session
 // when sessions are on, else (or when the bridge cannot serve one) a
@@ -118,156 +111,17 @@ func (s *Server) openBridgeSession(ctx context.Context, kind, instance, netnsNam
 		lease.release()
 		return nil, err
 	}
-	session.lease = lease
-	return session.conn(), nil
+	session.OnRelease = lease.release
+	return sessionConn(session), nil
 }
 
-// bridgeSession is a session on a bridge's data socket.
-type bridgeSession struct {
-	sock    *net.UnixConn
-	frames  *instancebridge.FrameReader
-	lease   *streamBridgeLease
-	stopCtx func() bool
-
-	// readMu serializes reads: a handler's deferred Wait drains the
-	// session while its response goroutine may still be reading it.
-	readMu  sync.Mutex
-	mu      sync.Mutex
-	ended   bool
-	result  error
-	message string
-	once    sync.Once
+// dialBridgeSession opens a session on a bridge's data socket
+// (pkg/forwardstream, which forwardd shares), checking the peer is the
+// bridge's uid.
+func dialBridgeSession(ctx context.Context, socket string, id bridgeIdentity, kind string, port uint32) (*forwardstream.Session, error) {
+	return forwardstream.Dial(ctx, socket, id.verifyBridgePeer, kind, port)
 }
 
-func dialBridgeSession(ctx context.Context, socket string, id bridgeIdentity, kind string, port uint32) (*bridgeSession, error) {
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "unix", socket)
-	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "instance bridge dial: %v", err)
-	}
-	sock, ok := c.(*net.UnixConn)
-	if !ok {
-		_ = c.Close()
-		return nil, status.Error(codes.Internal, "instance bridge socket is not a unix connection")
-	}
-	if err := id.verifyBridgePeer(c); err != nil {
-		_ = c.Close()
-		return nil, status.Errorf(codes.Unavailable, "instance bridge peer: %v", err)
-	}
-	s := &bridgeSession{sock: sock}
-	// The session context ends with the client or the instance (H9-129),
-	// as it killed the per-connection process.
-	s.stopCtx = context.AfterFunc(ctx, func() { _ = sock.Close() })
-	if port == 0 || port > 65535 {
-		s.release()
-		return nil, status.Error(codes.InvalidArgument, "guest port must be between 1 and 65535")
-	}
-	if err := instancebridge.WriteHello(sock, kind, uint16(port)); err != nil {
-		s.release()
-		return nil, status.Errorf(codes.Unavailable, "instance bridge hello: %v", err)
-	}
-	r := bufio.NewReader(sock)
-	err = instancebridge.ReadReady(r)
-	var dial *instancebridge.DialError
-	switch {
-	case err == nil:
-		s.frames = instancebridge.NewFrameReader(r)
-		return s, nil
-	case errors.As(err, &dial) && kind == instancebridge.KindRaw:
-		s.end(&instancebridge.SessionError{Code: instancebridge.CodeDial, Message: dial.Message})
-		return s, nil
-	case errors.As(err, &dial):
-		s.release()
-		return nil, status.Errorf(codes.Unavailable, "guest socket dial failed: %s", dial.Message)
-	case ctx.Err() == nil && !errors.Is(err, io.ErrUnexpectedEOF):
-		// Not the session protocol: a bridge from before it.
-		s.release()
-		return nil, fmt.Errorf("%w: %w", errSessionsUnsupported, err)
-	}
-	s.release()
-	return nil, status.Errorf(codes.Unavailable, "instance bridge ready: %v", err)
+func sessionConn(s *forwardstream.Session) *bridgeConn {
+	return &bridgeConn{run: s, kill: s.Kill, input: s.Input(), output: s, stderr: s.Stderr, close: s.Release}
 }
-
-func (s *bridgeSession) conn() *bridgeConn {
-	return &bridgeConn{
-		run:    s,
-		kill:   func() { _ = s.sock.Close() },
-		input:  sessionInput{s.sock},
-		output: s,
-		stderr: s.stderr,
-		close:  s.release,
-	}
-}
-
-// Read returns the guest's bytes, then EOF at the session's end; the
-// end's outcome is Wait's.
-func (s *bridgeSession) Read(p []byte) (int, error) {
-	s.readMu.Lock()
-	defer s.readMu.Unlock()
-	s.mu.Lock()
-	ended := s.ended
-	s.mu.Unlock()
-	if ended || s.frames == nil {
-		return 0, io.EOF
-	}
-	n, err := s.frames.Read(p)
-	if err != nil {
-		s.end(err)
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-// end records the session's outcome once: nil for a clean end frame.
-func (s *bridgeSession) end(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ended {
-		return
-	}
-	s.ended = true
-	var sessionErr *instancebridge.SessionError
-	switch {
-	case errors.Is(err, io.EOF):
-		return
-	case errors.As(err, &sessionErr):
-		s.result, s.message = sessionErr, sessionErr.Message
-	default:
-		s.result = &instancebridge.SessionError{Code: instancebridge.CodeIO, Message: "session ended without an end frame: " + err.Error()}
-		s.message = s.result.Error()
-	}
-}
-
-// Wait reads the rest of the bridge's output and returns the session's
-// outcome, as a process's Wait returns its exit.
-func (s *bridgeSession) Wait() error {
-	_, _ = io.Copy(io.Discard, s)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.result
-}
-
-func (s *bridgeSession) stderr() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.message
-}
-
-func (s *bridgeSession) release() {
-	s.once.Do(func() {
-		if s.stopCtx != nil {
-			s.stopCtx()
-		}
-		_ = s.sock.Close()
-		if s.lease != nil {
-			s.lease.release()
-		}
-	})
-}
-
-// sessionInput is the request side: Close half-closes it, the end of the
-// request the guest sees.
-type sessionInput struct{ sock *net.UnixConn }
-
-func (i sessionInput) Write(p []byte) (int, error) { return i.sock.Write(p) }
-func (i sessionInput) Close() error                { return i.sock.CloseWrite() }

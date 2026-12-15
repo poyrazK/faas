@@ -108,3 +108,54 @@ Owner decisions (2026-11-29), second improvement batch:
   conversion per call.
 - **Always add org claims to tokens.** Rejected: most apps have no
   organizations, and the claims would be empty noise.
+
+## Amendment 1 (2026-12-05): writes need data:read too
+
+**Context.** The MCP bridge listed the write tools only when the connection's
+capabilities held `deploy:write`. Hosted capabilities never hold it: they
+carry data and other consent scopes, and write access arrives as the
+connection's write grant (an agent key's `deploy:write`, an OAuth grant's
+write scope). So hosted agents never saw the write tools. Separately, apid's
+write and delete routes checked only `deploy:write`, yet insert, update and
+delete return the rows they change, so a key without `data:read` could read
+rows through an approved write.
+
+**Decision.**
+
+- The bridge lists `gregale_insert_data`, `gregale_update_data`,
+  `gregale_delete_data`, `gregale_call_data_write_function` and
+  `gregale_restore_data_history` on write connections that also hold
+  `data:read`.
+- `POST /v1/apps/{slug}/data-api/mcp/write` and `.../mcp/delete` require both
+  `deploy:write` and `data:read` (admin keys and dashboard sessions pass both).
+- The OAuth consent text for `data:read` says that with write access the
+  agent may also ask to change rows, each change approved by a person.
+
+**Consequences.** OAuth connections with write access and `data:read` now get
+the write tools; every write still waits for a person's approval. An API key
+with `deploy:write` but not `data:read` can no longer call the write or
+delete routes.
+
+## Amendment 2 (2026-12-07): reads never ask for approval
+
+**Context.** `POST /v1/apps/{slug}/data-api/mcp/read` was not on the agent
+approval safe list, so every MCP read (schema, rows, `GET` functions,
+indexes, history, signed file links) counted as a production change and
+waited for a person (prod journey on rc.398, 2026-12-06).
+
+**Decision.**
+
+- The read route is on the safe list as a whole. The Data API's row-level
+  security and the agent's scope (ADR-20261205134954) decide what a read
+  returns. Writes and deletes stay gated by the agent approval settings
+  (ADR-20261104140058, amendment 2026-12-06).
+- Signed file links (`sign_file`, up to 7 days) are part of the read route
+  and so need no approval either. This follows the signed-link decision
+  (ADR-20261021101510 amendment): anyone who can read the row may mint a
+  link of any allowed length. A link is a bearer share of a file the agent
+  could already download; each one is audited as `data_api.mcp_sign_file`.
+
+**Consequences.** Agents read without waiting for anyone. An owner who wants
+no long-lived links from agents gives the agent a read-only scope without
+`storage_objects` in its `--tables` allowlist (ADR-20261205134954), not an
+approval.

@@ -47,6 +47,11 @@ func TestCmdCronsInfo_HappyPath(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.ListCronRunsResponse{})
 			return
 		}
+		// The app list names the cron's app by slug (prod hunt r98).
+		if r.URL.Path == "/v1/apps" {
+			_ = json.NewEncoder(w).Encode([]api.AppResponse{{ID: "0123456789abcdef0123456789abcde0", Slug: "cleanup-app"}})
+			return
+		}
 		gotMethod = r.Method
 		gotPath = r.URL.Path
 		_ = json.NewEncoder(w).Encode(makeCronResponse())
@@ -83,7 +88,7 @@ func TestCmdCronsInfo_HappyPath(t *testing.T) {
 		"  schedule: */5 * * * *",
 		"  path:     /cleanup",
 		"  enabled:  true",
-		"  app:      0123456789abcdef0123456789abcde0",
+		"  app:      cleanup-app (0123456789abcdef0123456789abcde0)",
 		"  last scheduled fire: 2026-08-10T09:00:00Z",
 	} {
 		if !strings.Contains(body, want) {

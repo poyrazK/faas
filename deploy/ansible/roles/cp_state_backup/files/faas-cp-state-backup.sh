@@ -27,8 +27,19 @@ chmod 0700 "$out_dir"
 name="cp-state-$(date -u +%Y%m%dT%H%M%SZ).tar.age"
 "$gregalectl" backup seal-cp-state --paths "$spec" --recipients "$recipients" --out "$out_dir/$name" --primary "$host"
 
+# A crypt remote (docs/runbooks/PostgresBackup.md, "Encrypting the off-host
+# copy") shares no hash with the local file, so plain `check` would compare
+# sizes only; cryptcheck compares the uploaded ciphertext's hash instead.
+verify=check
+if [[ "$(awk -v want="[$remote]" '
+  /^[[:space:]]*\[/ { s = ($0 == want); next }
+  s && /^[[:space:]]*type[[:space:]]*=/ { sub(/^[[:space:]]*type[[:space:]]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print; exit }
+' "$config")" == crypt ]]; then
+  verify=cryptcheck
+fi
+
 "$rclone_bin" copy "$out_dir/$name" "$remote:$path/$host/" --config="$config" --stats=0 --quiet
-"$rclone_bin" check "$out_dir" "$remote:$path/$host/" --include "$name" --config="$config" --one-way --quiet \
+"$rclone_bin" "$verify" "$out_dir" "$remote:$path/$host/" --include "$name" --config="$config" --one-way --quiet \
   || fail "off-host verification of $name failed; local bundles left intact"
 
 bundles=()

@@ -103,6 +103,9 @@ type redisSession struct {
 	stats      *RedisStatsRecorder
 	statsAppID string
 	endpoint   ServiceEndpoint // the current leg's replica, for samples
+	// readOnly holds the session to api.ManagedValkeyReadOnlyAllows (a
+	// read-only `gregale redis connect`, ADR-20261116192126 amendment 6).
+	readOnly bool
 	// drained is signalled when pending reaches zero or a leg ends, so a
 	// reply the session makes itself waits behind the cache's replies to
 	// earlier commands (see writeOwnReply).
@@ -154,6 +157,11 @@ func (s *redisSession) handle(ctx context.Context, r *bufio.Reader, cmd respComm
 			}
 		}
 		return false, s.writeOwnReply(ctx, []byte("-ERR "+cmd.name+" is not allowed on a managed cache\r\n"))
+	}
+	if s.readOnly {
+		if refused, err := s.refuseWrite(ctx, r, &cmd); refused || err != nil {
+			return false, err
+		}
 	}
 	if redisKeptCommands[cmd.name] {
 		if err := cmd.readRest(r); err != nil {
@@ -569,3 +577,30 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 // redisUnavailableReply answers a command the session could not deliver.
 // It names no internal cause.
 const redisUnavailableReply = "-ERR cache unavailable, retry the command\r\n"
+
+// refuseWrite answers a command a read-only session may not send with
+// -NOPERM, consuming its arguments. It reads a subcommand first when the
+// verdict depends on one (CLIENT GETNAME is a read, CLIENT KILL is not).
+func (s *redisSession) refuseWrite(ctx context.Context, r *bufio.Reader, cmd *respCommand) (bool, error) {
+	sub := ""
+	if api.ManagedValkeyReadOnlyNeedsSubcommand(cmd.name) {
+		if err := cmd.readArg(r); err != nil {
+			return false, err
+		}
+		sub = cmd.arg(1)
+	}
+	if api.ManagedValkeyReadOnlyAllows(cmd.name, sub) {
+		return false, nil
+	}
+	if cmd.rest > 0 {
+		if err := cmd.skipRest(r); err != nil {
+			return true, err
+		}
+	}
+	return true, s.writeOwnReply(ctx, []byte(redisReadOnlyReply(cmd.name)))
+}
+
+// redisReadOnlyReply is the error a read-only session gets for a write.
+func redisReadOnlyReply(name string) string {
+	return "-NOPERM this session is read-only; " + name + " is not a read command\r\n"
+}

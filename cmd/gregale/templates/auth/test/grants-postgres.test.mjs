@@ -9,6 +9,7 @@ import { readdir } from 'node:fs/promises'
 import { route, sqlError } from '../authz.mjs'
 import { applyGregaleMigrations, sqlDirectory } from '../migrate.mjs'
 import { newSecret } from '../serviceaccounts.mjs'
+import { emailTypes } from '../email.mjs'
 
 const database = process.env.GREGALE_AUTH_GRANTS_TEST_DATABASE_URL
 test('role grants, invitation limits and self-service providers against PostgreSQL', { skip: !database }, async t => {
@@ -174,5 +175,37 @@ test('role grants, invitation limits and self-service providers against PostgreS
     assert.equal(await queued(other), false, 'another user is not held')
     await pool.query(`DELETE FROM gregale_auth.event_outbox WHERE user_id = ANY($1)`, [[someone, other]])
     await pool.query('DELETE FROM gregale_auth.impersonation_holds WHERE user_id = $1', [someone])
+  })
+
+  await t.test('organization events queue existing organizations once, then each change (sql/0032)', async () => {
+    const orgEvents = async () => (await pool.query(`SELECT type, user_id, data FROM gregale_auth.event_outbox
+      WHERE type LIKE 'auth.organization.%' ORDER BY occurred_at, type`)).rows
+    await pool.query(`DELETE FROM gregale_auth.event_outbox WHERE type LIKE 'auth.organization.%'`)
+    const existing = (await pool.query(`INSERT INTO gregale_auth.organizations (slug, name) VALUES ('org-events-existing', 'Existing Co') RETURNING id`)).rows[0].id
+    assert.equal((await orgEvents()).length, 0, 'nothing is recorded while off')
+    await pool.query('UPDATE gregale_auth.event_settings SET enabled = true')
+    const queued = (await pool.query('SELECT gregale_auth.set_organization_events(true) AS n')).rows[0].n
+    assert.ok(queued >= 1)
+    assert.equal((await pool.query('SELECT gregale_auth.set_organization_events(true) AS n')).rows[0].n, 0, 'turning on again queues nothing')
+    const backfilled = (await orgEvents()).find(e => e.data.org_id === existing)
+    assert.deepEqual(backfilled, { type: 'auth.organization.created', user_id: null, data: { org_id: existing, slug: 'org-events-existing' } })
+    const fresh = (await pool.query(`INSERT INTO gregale_auth.organizations (slug, name) VALUES ('org-events-new', 'New Co') RETURNING id`)).rows[0].id
+    await pool.query('DELETE FROM gregale_auth.organizations WHERE id = $1', [fresh])
+    const events = (await orgEvents()).filter(e => e.data.org_id === fresh).map(e => e.type)
+    assert.deepEqual(events, ['auth.organization.created', 'auth.organization.deleted'])
+    assert.ok((await orgEvents()).every(e => Object.keys(e.data).sort().join() === 'org_id,slug'), 'only the ID and slug')
+    await assert.rejects(pool.query(`INSERT INTO gregale_auth.event_outbox (type) VALUES ('auth.user.created')`), /event_outbox_user_check/)
+    await pool.query('SELECT gregale_auth.set_organization_events(false)')
+    await pool.query('UPDATE gregale_auth.event_settings SET enabled = false')
+    await pool.query(`DELETE FROM gregale_auth.event_outbox WHERE type LIKE 'auth.organization.%'`)
+    await pool.query('DELETE FROM gregale_auth.organizations WHERE id = $1', [existing])
+  })
+
+  await t.test('every email type the app sends can hold a saved template (sql/0033)', async () => {
+    for (const type of Object.keys(emailTypes)) {
+      await pool.query(`INSERT INTO gregale_auth.email_templates (type, subject, body) VALUES ($1, 'Subject', 'Body')
+        ON CONFLICT (type) DO NOTHING`, [type])
+    }
+    await pool.query('DELETE FROM gregale_auth.email_templates WHERE type = ANY($1)', [Object.keys(emailTypes)])
   })
 })

@@ -100,7 +100,7 @@ func (m *MemStore) CompareAndSwapSecretRekeyDocument(_ context.Context, before S
 		key := secretKey{AppID: parts[1], Scope: parts[2], Key: parts[3]}
 		s := m.secrets[key]
 		s.Kid, s.Ciphertext = rows[0].Kid, append([]byte(nil), rows[0].Ciphertext...)
-		m.secrets[key] = s
+		m.secrets[key] = m.withValueChangedAt(key, s)
 	case "project":
 		var rows []projectSecretRekeyRow
 		if len(parts) != 4 || json.Unmarshal(after, &rows) != nil || len(rows) != 1 {

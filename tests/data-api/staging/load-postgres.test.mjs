@@ -40,7 +40,8 @@ test('hosted adapter exercises real SQL, JWT tenant RLS, receipts and runtime pr
     refresh: async () => { await local.stop(); await local.start(signal); return { status: 'completed', ready: true, wake_id: `simulated-wake-${++wakes}` } },
     contract: async () => {},
     publicFetch: (input, init) => fetch(local.base + new URL(input).pathname + new URL(input).search, { ...init, redirect: 'error' }),
-    request: async () => [{ id: 'simulated-instance', deployment_id: 'local-deployment', state: parked ? 'RUNNING' : 'PARKED' }],
+    request: async path => parked ? [{ id: 'simulated-instance', deployment_id: 'local-deployment', state: 'running' }]
+      : path.endsWith('?history=true') ? [{ id: 'simulated-instance', deployment_id: 'local-deployment', state: 'parked' }] : [],
     wait: async (read, ready) => { const result = await read(); assert.ok(ready(result)); parked = true; return result },
   }
   const jwt = (subject, _audience, _lifetime, tenant) => new local.jose.SignJWT({ sub: subject, tenant }).setProtectedHeader({ alg: 'ES256' })

@@ -12,6 +12,10 @@ export type EventReplayBackfillRetryResponse = {
    * Failed routing items that can still be requeued from this job.
    */
   remaining_retryable_count: number;
+  /**
+   * The confirmed incident retry was saved until an active backfill slot becomes available.
+   */
+  waiting_for_capacity?: boolean;
   job: EventReplayBackfillJobResponse;
 };
 

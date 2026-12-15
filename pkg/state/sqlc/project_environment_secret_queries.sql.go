@@ -36,8 +36,9 @@ func (q *Queries) CompareAndSwapProjectSecretEnvelope(ctx context.Context, db DB
 }
 
 const copyProjectEnvironmentSecrets = `-- name: CopyProjectEnvironmentSecrets :execrows
-INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version)
-SELECT s.account_id, s.project_id, $1::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version
+INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version, value_changed_at)
+SELECT s.account_id, s.project_id, $1::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version,
+       coalesce(s.value_changed_at, s.updated_at)
 FROM project_environment_secrets s
 WHERE s.account_id = $2::uuid AND s.project_id = $3::uuid
   AND s.environment_slug = $4::text
@@ -179,9 +180,13 @@ func (q *Queries) InsertProjectEnvironmentCloneSecretSuppression(ctx context.Con
 }
 
 const insertProjectEnvironmentCloneSharedSecret = `-- name: InsertProjectEnvironmentCloneSharedSecret :exec
-INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version)
+INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version, value_changed_at)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::text,
-        $5::bytea, $6::text, $7::text, $8::bigint)
+        $5::bytea, $6::text, $7::text, $8::bigint,
+        (SELECT coalesce(src.value_changed_at, src.updated_at) FROM project_environment_secrets src
+          WHERE src.account_id = $1::uuid AND src.project_id = $2::uuid
+            AND src.key = $4::text AND src.ciphertext = $5::bytea
+          ORDER BY src.value_changed_at NULLS LAST LIMIT 1))
 `
 
 type InsertProjectEnvironmentCloneSharedSecretParams struct {
@@ -195,6 +200,8 @@ type InsertProjectEnvironmentCloneSharedSecretParams struct {
 	SecretVersion   int64
 }
 
+// The copy keeps the age of the source value it was captured from: the same
+// sealed envelope in another environment of the project (ADR-20261205144951).
 func (q *Queries) InsertProjectEnvironmentCloneSharedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSharedSecretParams) error {
 	_, err := db.Exec(ctx, insertProjectEnvironmentCloneSharedSecret,
 		arg.AccountID,
@@ -253,7 +260,8 @@ func (q *Queries) ListProjectEnvironmentConfigVersions(ctx context.Context, db D
 }
 
 const listProjectEnvironmentSecrets = `-- name: ListProjectEnvironmentSecrets :many
-SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at
+SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM project_environment_secrets
 WHERE account_id = $1::uuid AND project_id = $2::uuid
   AND environment_slug = $3::text
@@ -276,6 +284,7 @@ type ListProjectEnvironmentSecretsRow struct {
 	SecretVersion   int64
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	ValueChangedAt  pgtype.Timestamptz
 }
 
 // Metadata only: listings never carry ciphertext.
@@ -298,6 +307,7 @@ func (q *Queries) ListProjectEnvironmentSecrets(ctx context.Context, db DBTX, ar
 			&i.SecretVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}

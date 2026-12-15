@@ -20,6 +20,7 @@ import (
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
+	"github.com/onebox-faas/faas/pkg/bridgeregistry"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/instancebridge"
 	"github.com/onebox-faas/faas/pkg/netns"
@@ -52,7 +53,32 @@ type streamBridgeEntry struct {
 	unit *bridgeUnit
 	// control is the bridge unit's control connection (bridge_control.go);
 	// nil without FAAS_INSTANCE_BRIDGE_CONTROL. Guarded by the manager's mu.
-	control   *instancebridge.ControlClient
+	control *instancebridge.ControlClient
+	// gate reports that the bridge has a gate (bridge_gate.go, P1d slice
+	// 2), and watch is its running resume watcher. Guarded by the
+	// manager's mu. frozen reports that vmmd froze its gate (slice 3): a
+	// freeze then keeps the bridge instead of closing it, and noFreeze that
+	// the bridge predates FREEZE and CLOSE.
+	gate     bool
+	watch    *resumeWatch
+	frozen   bool
+	noFreeze bool
+	// reports is set once the bridge took its HTTP cap: it reports
+	// forwardd's exchanges (bridge_events.go) and answers INFLIGHT.
+	// Guarded by the manager's mu.
+	reports bool
+	// reportedSeen is the bridge's reported-exchange count at vmmd's last
+	// read (bridge_control.go). Guarded by the manager's mu.
+	reportedSeen uint64
+	// httpCap is the HTTP cap vmmd last set on the bridge, and capSet that
+	// it was the instance's known cap (bridge_events.go). Guarded by the
+	// manager's mu.
+	httpCap int
+	capSet  bool
+	// open is the reported exchanges the bridge says are in flight (its
+	// OPEN events) and openKnown that it said. Guarded by the manager's mu.
+	open      int
+	openKnown bool
 	client    *http.Client
 	transport *http2.Transport
 	waitDone  chan struct{}
@@ -121,6 +147,32 @@ type streamBridgeManager struct {
 	// instance across its bridges (noteGuestTransport); forget drops it.
 	instanceGuestErrors map[string]int
 	log                 *slog.Logger
+	// Bridge gates (bridge_gate.go). quietGate reads vmmd's quiet pause
+	// state; resumeHeld, when set, resumes an instance whose bridge holds work.
+	// Guarded by mu.
+	quietGate  quietGateReader
+	resumeHeld func(instance string)
+	// onEvent acts on bridges' reported-exchange events and httpCap is the
+	// HTTP cap each bridge gets (bridge_events.go); nil keeps WATCH.
+	// Guarded by mu.
+	onEvent bridgeEventHandler
+	httpCap func(instance string) (int, bool)
+	// activityHolds are the instances vmmd's activity tracker holds active
+	// because only their bridges report work (bridge_control.go). Guarded
+	// by mu.
+	activityHolds map[string]bool
+	// registry publishes unit bridges for forwardd (bridge_registry.go);
+	// nil unless FAAS_INSTANCE_BRIDGE_REGISTRY=1. Guarded by mu.
+	registry *bridgeregistry.Writer
+	// regMu serializes registry writes, so a pass cannot publish a bridge
+	// that a close unpublished meanwhile.
+	regMu sync.Mutex
+	// reportedOpen sums, per instance, its bridges' open counts
+	// (bridge_events.go). Guarded by mu.
+	reportedOpen map[string]int
+	// activityReadFailures counts the consecutive failed reads of a held
+	// instance's bridges (bridge_control.go). Guarded by mu.
+	activityReadFailures map[string]int
 
 	idleTimeout  time.Duration
 	reapInterval time.Duration
@@ -407,8 +459,10 @@ func (m *streamBridgeManager) forget(ctx context.Context, instance string) {
 
 // suspend closes an instance's bridges while its guest is frozen (ADR-1151)
 // and keeps what started them, so resume can start them again at the thaw.
+// A bridge whose gate vmmd froze stays: it refuses new work with
+// instance_frozen until the thaw reopens it (bridge_gate.go, P1d slice 3).
 func (m *streamBridgeManager) suspend(ctx context.Context, instance string) {
-	m.closeInstance(ctx, instance, false)
+	m.closeInstanceExcept(ctx, instance, false, func(e *streamBridgeEntry) bool { return e.frozen })
 }
 
 // resume starts again, in the background, every bridge the instance had
@@ -436,6 +490,13 @@ func (m *streamBridgeManager) resume(ctx context.Context, instance string) int {
 }
 
 func (m *streamBridgeManager) closeInstance(ctx context.Context, instance string, dropStarts bool) {
+	m.closeInstanceExcept(ctx, instance, dropStarts, nil)
+}
+
+// closeInstanceExcept closes instance's bridges but those keep reports. A
+// teardown (dropStarts) first retires the gates of the bridges it closes,
+// so their sessions end cleanly (bridge_gate.go).
+func (m *streamBridgeManager) closeInstanceExcept(ctx context.Context, instance string, dropStarts bool, keep func(*streamBridgeEntry) bool) {
 	if m == nil || instance == "" {
 		return
 	}
@@ -450,7 +511,7 @@ func (m *streamBridgeManager) closeInstance(ctx context.Context, instance string
 	}
 	var stopped []*streamBridgeEntry
 	for key, entry := range m.entries {
-		if entry.instance != instance {
+		if entry.instance != instance || keep != nil && keep(entry) {
 			continue
 		}
 		delete(m.entries, key)
@@ -460,6 +521,11 @@ func (m *streamBridgeManager) closeInstance(ctx context.Context, instance string
 		}
 	}
 	m.mu.Unlock()
+	if dropStarts {
+		// Unpublish first: forwardd must not resolve a bridge being stopped.
+		m.forgetRegistry(instance)
+		m.retireGates(ctx, stopped)
+	}
 	// Starting entries own cleanup after publishing their startup result.
 	for _, entry := range stopped {
 		m.closeEntry(ctx, entry)
@@ -709,6 +775,9 @@ func (m *streamBridgeManager) closeEntry(ctx context.Context, entry *streamBridg
 	if entry == nil {
 		return
 	}
+	m.dropReportedOpen(entry)
+	// forwardd must not resolve a bridge being stopped, whoever stops it.
+	m.unpublish(entry)
 	m.closeControl(entry)
 	if entry.transport != nil {
 		entry.transport.CloseIdleConnections()

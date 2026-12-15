@@ -1194,6 +1194,9 @@ func watchInvalidations(ctx context.Context, pool *pgxpool.Pool, inv invalidator
 		// ADR 20261119102741 §4: a refreshed or deleted cohort changes
 		// the per-customer cohort cache, which is wholesale too.
 		db.NotifyAnalyticsCohortsChanged,
+		// ADR-20261206150000: a removed value or a newly required field
+		// counts at once rather than after the credential cache's minute.
+		db.NotifyConsumerCredentialsChanged,
 	}
 	// With resync: a LISTEN reconnect or a full hub buffer loses notifications
 	// (ADR-1344 §5 rule 3), and the route and app caches have no TTL.
@@ -1315,6 +1318,9 @@ func flushAfterMissedNotifications(inv invalidator, log *slog.Logger) {
 	}
 	if cohorts, ok := inv.(interface{ InvalidateFlagCohorts() }); ok {
 		cohorts.InvalidateFlagCohorts()
+	}
+	if creds, ok := inv.(interface{ InvalidateConsumerCredentials(string) }); ok {
+		creds.InvalidateConsumerCredentials("")
 	}
 }
 
@@ -1439,6 +1445,15 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 	case db.NotifyAnalyticsCohortsChanged:
 		if cohorts, ok := inv.(interface{ InvalidateFlagCohorts() }); ok {
 			cohorts.InvalidateFlagCohorts()
+		}
+	case db.NotifyConsumerCredentialsChanged:
+		// An empty or malformed payload drops every app's entries.
+		appID := strings.TrimSpace(n.Payload)
+		if len(appID) > 64 {
+			appID = ""
+		}
+		if creds, ok := inv.(interface{ InvalidateConsumerCredentials(string) }); ok {
+			creds.InvalidateConsumerCredentials(appID)
 		}
 	case db.NotifyTrafficSecurityChanged:
 		if _, err := db.ParseTrafficSecurityChangedPayload(n.Payload); err != nil {
@@ -1760,10 +1775,20 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 			ExpiresAt    time.Time `json:"expires_at"`
 			// Unbilled marks a protection-baseline health probe
 			// (ADR-20261116120000 §3).
-			Unbilled bool `json:"unbilled"`
+			Unbilled       bool   `json:"unbilled"`
+			Serving        bool   `json:"serving"`
+			ComparisonPath string `json:"comparison_path"`
 		}
-		if err := json.Unmarshal([]byte(n.Payload), &p); err != nil || p.AppID == "" || p.DeploymentID == "" || p.Token == "" || p.ExpiresAt.IsZero() {
+		if err := json.Unmarshal([]byte(n.Payload), &p); err != nil || p.AppID == "" || (!p.Serving && p.DeploymentID == "") || p.Token == "" || p.ExpiresAt.IsZero() {
 			log.Warn("gatewayd: bad route probe challenge", "payload_length", len(n.Payload))
+			return
+		}
+		if p.Serving {
+			if authorizer, ok := inv.(interface {
+				AuthorizeServingRouteProbe(string, string, time.Time)
+			}); ok {
+				authorizer.AuthorizeServingRouteProbe(p.AppID, p.Token, p.ExpiresAt)
+			}
 			return
 		}
 		if p.Unbilled {
@@ -1773,6 +1798,14 @@ func handleInvalidation(ctx context.Context, inv invalidator, n db.Notification,
 				authorizer.AuthorizeUnbilledRouteProbe(p.AppID, p.DeploymentID, p.Token, p.ExpiresAt)
 			}
 			return
+		}
+		if p.ComparisonPath != "" {
+			if authorizer, ok := inv.(interface {
+				AuthorizeComparisonRouteProbe(string, string, string, string, time.Time)
+			}); ok {
+				authorizer.AuthorizeComparisonRouteProbe(p.AppID, p.DeploymentID, p.Token, p.ComparisonPath, p.ExpiresAt)
+				return
+			}
 		}
 		if p.Scope != "" {
 			if authorizer, ok := inv.(interface {

@@ -73,6 +73,10 @@ func (f *fakeStore) RequestSandboxSnapshotDelete(_ context.Context, accountID, i
 	return agentstore.ErrNotFound
 }
 
+func (f *fakeStore) CancelSandboxSnapshot(ctx context.Context, accountID, id string) error {
+	return f.RequestSandboxSnapshotDelete(ctx, accountID, id)
+}
+
 func withSnapshots(f *fixture) {
 	ready := f.now.Add(-time.Minute)
 	f.store.snapshots = []agentstore.SandboxSnapshot{

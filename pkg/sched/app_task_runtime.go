@@ -112,6 +112,12 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
 	}
+	// ADR-20261204195146: a developer layer still uploading boots only where
+	// it is.
+	placementRequest, err = e.pinPendingLayer(ctx, placementRequest, app, dep)
+	if err != nil {
+		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
+	}
 	placement, err := e.choosePlacementLocked(ctx, placementRequest)
 	if err != nil {
 		return ResolvedAppTaskRuntime{}, withAppTaskStage("placement", err)
@@ -197,7 +203,7 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 		StartupDeadlineS: startupDeadlineForApp(app, acct.Plan), ExecutionMode: executionModeForApp(app),
 		Plan: acct.Plan, AccountID: acct.ID, AppID: app.ID, DeploymentID: dep.ID,
 		SealedEnv: runtimeValues.MainSecrets.Entries,
-		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(appendPlatformIdentity(apiEnv,
+		APIEnv: e.withWorkloadS3Env(app, e.withPublicAPIURL(app, appendPlatformIdentity(apiEnv,
 			app, dep, acct, placement.NodeID, request.ID, placement.Region))),
 		EgressAllowlist:     prefixesToCIDRStrings(app.EgressAllowlist),
 		EgressPorts:         app.EgressPorts,
@@ -275,11 +281,16 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 			return ResolvedAppTaskRuntime{}, err
 		}
 	}
+	var releaseBindings state.ReleasePostgresBindings
+	if task.Kind.ChangesSchema() {
+		releaseBindings = runtimeValues.releasePostgresBindings(true)
+	}
 	return ResolvedAppTaskRuntime{
-		publish:   publish,
-		retire:    retire,
-		NodeID:    placement.NodeID,
-		RuntimeID: runtimeID,
+		releaseBindings: releaseBindings,
+		publish:         publish,
+		retire:          retire,
+		NodeID:          placement.NodeID,
+		RuntimeID:       runtimeID,
 		Spec: AppTaskRestoreSpec{Instance: runtimeID, DeploymentID: dep.ID, App: spec,
 			RequireServiceCallerIdentity: task.BindingVerification != nil && task.BindingVerification.ManagedService != nil},
 		release: func() {
@@ -301,22 +312,22 @@ func (e *Engine) ResolveAppTaskRuntime(ctx context.Context, request AppTaskResto
 	}, nil
 }
 
-// schemaTaskSealedEnv keeps only the migration credential a schema run names
-// (ADR-20261201151132 §3): the task VM receives that one secret and no other
-// app or project secret.
+// schemaTaskSealedEnv keeps only the migration credential a schema run or
+// migration tunnel names (ADR-20261201151132 §3, amendment 1): the task VM
+// receives that one secret and no other app or project secret.
 func schemaTaskSealedEnv(task state.AppTask, entries []fcvm.SealedEnvEntry) ([]fcvm.SealedEnvEntry, error) {
-	args, ok := api.ParseAppTaskSQLCommand(task.Command)
+	envKey, ok := api.AppTaskSchemaCommandEnvKey(task.Command)
 	if !ok || task.CommandShell {
-		return nil, errors.New("sched: schema task command is not the SQL built-in")
+		return nil, errors.New("sched: schema task command is not the SQL or tunnel built-in")
 	}
 	var kept []fcvm.SealedEnvEntry
 	for _, entry := range entries {
-		if entry.Key == args.EnvKey {
+		if entry.Key == envKey {
 			kept = append(kept, entry)
 		}
 	}
 	if len(kept) == 0 {
-		return nil, fmt.Errorf("sched: schema task credential %s is not delivered to this deployment scope", args.EnvKey)
+		return nil, fmt.Errorf("sched: schema task credential %s is not delivered to this deployment scope", envKey)
 	}
 	return kept, nil
 }

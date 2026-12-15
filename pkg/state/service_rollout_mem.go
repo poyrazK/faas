@@ -94,6 +94,8 @@ func (m *MemStore) FinalizeServiceRollout(ctx context.Context, id string) (Deplo
 	if err != nil {
 		return target, err
 	}
+	target.TrafficPercent = 100
+	m.recordFirstTrafficLocked(target)
 	for _, row := range rows {
 		if row.id == id {
 			continue
@@ -109,7 +111,6 @@ func (m *MemStore) FinalizeServiceRollout(ctx context.Context, id string) (Deplo
 		m.putDeploymentLocked(row.id, other)
 	}
 	now := time.Now().UTC()
-	target.TrafficPercent = 100
 	target.RolloutState = "complete"
 	target.RolloutCompletedAt = &now
 	target.RolloutAbortedAt = nil
@@ -172,6 +173,8 @@ func (m *MemStore) beginServiceRolloutCutoverLocked(ctx context.Context, id stri
 	if err != nil {
 		return target, err
 	}
+	target.TrafficPercent = percent
+	m.recordFirstTrafficLocked(target)
 	for _, row := range rows {
 		other := m.deployments[row.id]
 		if row.id == id {
@@ -197,7 +200,6 @@ func (m *MemStore) beginServiceRolloutCutoverLocked(ctx context.Context, id stri
 	handoff.LastError = ""
 	handoff.UpdatedAt = &now
 	handoff.CompletedAt = nil
-	target.TrafficPercent = percent
 	target.ServiceRolloutHandoff = handoff
 	m.putDeploymentLocked(target.ID, target)
 	return m.deployments[target.ID], nil

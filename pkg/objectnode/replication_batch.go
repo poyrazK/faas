@@ -85,30 +85,7 @@ func (s *Store) ReplicationEntries(ctx context.Context, stream string, sequence 
 
 func (s *Store) fetchReplicaEntries(ctx context.Context, source ReplicationSource, head ReplicationStatus, limit int) ([]JournalEntry, error) {
 	sequence := s.replication.AppliedSequence + 1
-	batch, ok := source.(ReplicationBatchSource)
-	if !ok {
-		limit = 1
-	} else {
-		advertised := batch.EntryBatchLimit()
-		if advertised < 1 || advertised > api.ObjectNodeReplicationBatch {
-			return nil, ErrInvalid
-		}
-		limit = min(limit, advertised)
-	}
-	// Reserve before fetching, including records not applied if a step stops
-	// on its byte budget. Conservative charging survives retries and steps.
-	if err := s.replicaWork.waitEntries(ctx, limit); err != nil {
-		return nil, err
-	}
-	var entries []JournalEntry
-	var err error
-	if ok {
-		entries, err = batch.Entries(ctx, head.StreamID, sequence, limit)
-	} else {
-		var e JournalEntry
-		e, err = source.Entry(ctx, head.StreamID, sequence)
-		entries = []JournalEntry{e}
-	}
+	entries, limit, err := fetchReplicationEntries(ctx, source, head.StreamID, sequence, limit, s.replicaWork)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +93,34 @@ func (s *Store) fetchReplicaEntries(ctx context.Context, source ReplicationSourc
 		return nil, ErrReplicationFork
 	}
 	return entries, nil
+}
+
+func fetchReplicationEntries(ctx context.Context, source ReplicationSource, stream string, sequence int64, limit int, work *replicaWorkBudget) ([]JournalEntry, int, error) {
+	batch, ok := source.(ReplicationBatchSource)
+	if !ok {
+		limit = 1
+	} else {
+		advertised := batch.EntryBatchLimit()
+		if advertised < 1 || advertised > api.ObjectNodeReplicationBatch {
+			return nil, 0, ErrInvalid
+		}
+		limit = min(limit, advertised)
+	}
+	// Reserve before fetching, including records not applied if a step stops
+	// on its byte budget. Conservative charging survives retries and steps.
+	if err := work.waitEntries(ctx, limit); err != nil {
+		return nil, 0, err
+	}
+	var entries []JournalEntry
+	var err error
+	if ok {
+		entries, err = batch.Entries(ctx, stream, sequence, limit)
+	} else {
+		var e JournalEntry
+		e, err = source.Entry(ctx, stream, sequence)
+		entries = []JournalEntry{e}
+	}
+	return entries, limit, err
 }
 
 func validReplicaBatch(entries []JournalEntry, head ReplicationStatus, sequence int64, previous string, limit int) bool {

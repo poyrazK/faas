@@ -14,7 +14,22 @@ import (
 
 var _ ObjectURLCapabilityStore = (*PgStore)(nil)
 
-func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id string) (ObjectUploadCompletion, error) {
+func (s *PgStore) StartPostgresBackupURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
+	row, err := sqlc.New().StartPostgresBackupURLUpload(ctx, s.pool, sqlc.StartPostgresBackupURLUploadParams{
+		ReceiptID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket),
+		BackupLabel: ObjectPostgresBackupURLLabel, TransferSeconds: int32(api.ObjectPostgresBackupTransferTimeout / time.Second),
+		StagingToken: stagingToken,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ObjectUploadCompletion{}, ErrConflict
+	}
+	if err != nil {
+		return ObjectUploadCompletion{}, mapErr(err)
+	}
+	return objectTrackedUploadFromSQL(row)
+}
+
+func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, id, stagingToken string) (ObjectUploadCompletion, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ObjectUploadCompletion{}, err
@@ -27,7 +42,10 @@ func (s *PgStore) DispatchObjectURLUpload(ctx context.Context, account, bucket, 
 		}
 		return ObjectUploadCompletion{}, mapErr(err)
 	}
-	row, err := q.ObjectTrackedUploadDispatch(ctx, tx, sqlc.ObjectTrackedUploadDispatchParams{ID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket), RetrySeconds: int32(api.ObjectUploadRecoveryRetry / time.Second)})
+	row, err := q.ObjectTrackedUploadDispatch(ctx, tx, sqlc.ObjectTrackedUploadDispatchParams{
+		ID: mustPgUUID(id), AccountID: mustPgUUID(account), BucketID: mustPgUUID(bucket),
+		RetrySeconds: int32(api.ObjectUploadRecoveryRetry / time.Second), StagingToken: stagingToken,
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ObjectUploadCompletion{}, ErrConflict
@@ -62,6 +80,27 @@ func (s *PgStore) IssueObjectURLCredential(ctx context.Context, c ObjectS3Creden
 	}
 	if _, err = q.ObjectURLCredentialLockBucket(ctx, tx, sqlc.ObjectURLCredentialLockBucketParams{ID: mustPgUUID(c.BucketID), AccountID: mustPgUUID(c.AccountID)}); err != nil {
 		return ObjectS3Credential{}, ObjectUploadCompletion{}, mapErr(err)
+	}
+	if proof := c.URL.JobArtifact; proof != nil {
+		timelines, err := q.ObjectStorageTimelines(ctx, tx)
+		if err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, ErrObjectStorageRestoreFenced
+		}
+		if err := checkObjectStorageServingTimeline(timelines.Accepted, timelines.Current); err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
+		subject, err := q.ObjectStorageSubject(ctx, tx, sqlc.ObjectStorageSubjectParams{BucketID: mustPgUUID(c.BucketID), AccountID: mustPgUUID(c.AccountID)})
+		if err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, mapErr(err)
+		}
+		at := time.Now().UTC()
+		snapshot, err := readObjectUsage(ctx, tx, pgUUIDString(subject), at)
+		if err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
+		if err := objectReadAdmission(snapshot, c.BucketID, at, p).CheckJobArtifactDownload(proof.SizeBytes, false); err != nil {
+			return ObjectS3Credential{}, ObjectUploadCompletion{}, err
+		}
 	}
 	if c.URL.Request.Method == http.MethodPut {
 		_, fenceErr := q.ObjectBucketWriteFenceRead(ctx, tx, mustPgUUID(c.BucketID))

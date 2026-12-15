@@ -189,6 +189,7 @@ func TestCloneSchemaRegistryNamesConfigurationDataAndResetBoundaries(t *testing.
 		"workflow_initial_recovery_reviews":        state.CloneSchemaOperational,
 		"profile_deployment_policies":              state.CloneSchemaConfiguration,
 		"profile_investigations":                   state.CloneSchemaOperational,
+		"release_performance_snapshots":            state.CloneSchemaOperational,
 		"profile_deployment_checks":                state.CloneSchemaOperational,
 		"profile_route_alert_state":                state.CloneSchemaOperational,
 		"profile_canary_checks":                    state.CloneSchemaOperational,

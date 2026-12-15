@@ -63,6 +63,13 @@ func (h *Handler) resolveReadVersion(w http.ResponseWriter, r *http.Request, req
 
 func (h *Handler) presignGatewayRead(r *http.Request, req requestContext, key, native string) (objectstorage.SignedRequest, error) {
 	mode := checksumMode(r)
+	if req.readPartNumber != 0 {
+		presigner, ok := req.provider.(objectstorage.ObjectPartReadPresigner)
+		if !ok {
+			return objectstorage.SignedRequest{}, objectstorage.ErrUnsupported
+		}
+		return presigner.PresignObjectPartRead(r.Context(), req.bucket.PhysicalName, r.Method, key, native, req.readPartNumber, mode == "ENABLED", 60)
+	}
 	if req.credential.URL != nil && req.credential.URL.Request.ResumeRange != nil {
 		// The client verifies ranged bytes against the previously checked part manifest.
 		mode = ""
@@ -94,7 +101,7 @@ func (h *Handler) prepareGatewayRead(r *http.Request, req requestContext, key, n
 	for name, value := range signed.Headers {
 		upstream.Header.Set(name, value)
 	}
-	if req.credential.URL != nil && req.credential.URL.Request.ChecksumMode != "" {
+	if u := req.credential.URL; req.readPartNumber != 0 || u != nil && (u.Request.ChecksumMode != "" || u.Request.PartResumeRange != nil || u.JobArtifact != nil) {
 		// Preserve the provider's wire bytes and disable automatic transport decoding.
 		upstream.Header.Set("Accept-Encoding", "identity")
 	}
@@ -107,11 +114,29 @@ func (h *Handler) prepareGatewayRead(r *http.Request, req requestContext, key, n
 }
 
 func (h *Handler) verifySignedReadResponse(w http.ResponseWriter, r *http.Request, req requestContext, response *http.Response) bool {
-	if req.credential.URL == nil || req.credential.URL.Request.ChecksumMode == "" {
+	capability := req.credential.URL
+	if capability == nil || capability.DownloadPart == nil && capability.Request.ChecksumMode == "" {
 		return true
 	}
-	if etag := req.credential.URL.Request.IfMatch; etag != "" && (len(response.Header.Values("ETag")) != 1 || response.Header.Get("ETag") != etag) {
+	if etag := capability.Request.IfMatch; etag != "" && (len(response.Header.Values("ETag")) != 1 || response.Header.Get("ETag") != etag) {
 		writeS3Error(w, http.StatusPreconditionFailed, "PreconditionFailed", "The selected object changed before download.", r.URL.Path, req.requestID)
+		return false
+	}
+	if expected := capability.DownloadPart; expected != nil {
+		if resume := capability.Request.PartResumeRange; resume != nil {
+			ranges := response.Header.Values("Content-Range")
+			if expected.AllowsResumeRange(*resume) && !response.Uncompressed && response.StatusCode == http.StatusPartialContent &&
+				response.ContentLength == resume.Size() && len(ranges) == 1 && ranges[0] == resume.ContentRangeHeader(expected.ObjectSizeBytes) {
+				return true
+			}
+			writeS3Error(w, http.StatusBadGateway, "InvalidRangeResponse", "Storage did not return the signed part range.", r.URL.Path, req.requestID)
+			return false
+		}
+		actual, ok := objectstorage.ObjectMultipartPartRange(response.Header, response.StatusCode, response.ContentLength)
+		if !response.Uncompressed && ok && actual == *expected {
+			return true
+		}
+		writeS3Error(w, http.StatusBadGateway, "InvalidRangeResponse", "Storage did not return the signed object part.", r.URL.Path, req.requestID)
 		return false
 	}
 	encoding := response.Header.Get("Content-Encoding")

@@ -144,7 +144,7 @@ func (m *MemStore) attachSeedDeploymentLocked(input projectEnvironmentBranchDepl
 		secret.DeliveryVersion, secret.DeliveredVersion, secret.DeliveryStatus = 1, 0, SecretDeliveryPending
 		secret.LastDeliveryAttemptAt, secret.LastDeliveredAt = nil, nil
 		secret.LastDeliveryErrorCode, secret.LastDeliveredWakeID, secret.LastDeliveredInstanceID = "", "", ""
-		m.secrets[key] = secret
+		m.secrets[key] = m.withValueChangedAt(key, secret)
 	}
 }
 
@@ -261,8 +261,8 @@ func attachSeedDeploymentTx(ctx context.Context, tx pgx.Tx, input projectEnviron
 		return mapErr(err)
 	}
 	if _, err := tx.Exec(ctx, `
-		insert into app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
-		select s.account_id, $1, 'default', s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class
+		insert into app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
+		select s.account_id, $1, 'default', s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class, coalesce(s.value_changed_at, s.updated_at)
 		  from app_secrets s join deployments d on d.app_id = s.app_id
 		 where d.id = $2 and s.scope = $3
 		   and s.managed_postgres_binding_id is null and s.managed_object_storage_credential_id is null

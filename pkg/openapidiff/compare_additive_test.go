@@ -1,6 +1,9 @@
 package openapidiff
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestCompareAdditive_NewPathIsCompatible — a brand-new endpoint
 // in the proposed spec is intentional non-breaking. The differ
@@ -358,5 +361,32 @@ paths:
 		if a.PathInSchema == "properties.email" {
 			t.Fatalf("CompareAdditive must not list a removed property as additive; got %+v", a)
 		}
+	}
+}
+
+func TestCompareAdditiveDeepInlineProperties(t *testing.T) {
+	const depth = 10
+	document := func(leaf string) *Spec {
+		t.Helper()
+		for range depth {
+			leaf = `{"type":"object","properties":{"child":` + leaf + `}}`
+		}
+		spec, err := LoadBytes([]byte(`{
+			"openapi":"3.1.0","info":{"title":"Orders","version":"1"},
+			"paths":{"/orders":{"get":{"responses":{"200":{"description":"ok","content":{
+				"application/json":{"schema":` + leaf + `}
+			}}}}}}
+		}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec
+	}
+	base := document(`{"type":"object","properties":{"id":{"type":"string"}}}`)
+	target := document(`{"type":"object","properties":{"id":{"type":"string"},"receipt":{"type":"string"}}}`)
+	findings := CompareAdditive(base, target)
+	if len(findings) != 1 || findings[0].Kind != AdditivePropertyAdded ||
+		findings[0].PathInSchema != strings.Repeat("properties.child.", depth)+"properties.receipt" {
+		t.Fatalf("deep inline addition was lost: %+v", findings)
 	}
 }

@@ -29,6 +29,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/gateway/sandboxpreview"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
@@ -162,6 +163,8 @@ func newFixture(t *testing.T) fixture {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Clone(r.Context())
 		w.Header().Set("X-App", "yes")
+		// A guest may send the platform's snapshot header; it never passes.
+		w.Header().Set(gateway.TrafficSecurityHeader, "guest-forged")
 		_, _ = io.WriteString(w, "hello "+r.URL.RequestURI())
 	}))
 	t.Cleanup(app.Close)

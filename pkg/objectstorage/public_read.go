@@ -54,9 +54,12 @@ type PublicReadConfig struct {
 	TenantSurfacesEnabled func() bool
 	AppsDomain            string
 	Next                  http.Handler
-	HTTPClient            *http.Client
-	Now                   func() time.Time
-	Log                   *slog.Logger
+	// Derive, when set, renders a missing object a public bucket's derive
+	// rule matches (ADR-20261207225454). Its App defaults to Next.
+	Derive     *DeriveConfig
+	HTTPClient *http.Client
+	Now        func() time.Time
+	Log        *slog.Logger
 }
 
 type publicReadHandler struct {
@@ -84,6 +87,7 @@ type publicReadHandler struct {
 	limiters    *publicReadLimiters
 	clients     *publicReadLimiters
 	clientKey   func(*http.Request) string
+	derive      *deriver
 }
 
 // NewPublicReadHandler mounts ready public buckets on app hostnames. A route
@@ -124,13 +128,27 @@ func NewPublicReadHandler(c PublicReadConfig) (http.Handler, error) {
 	if appsDomain == "" {
 		appsDomain = "gregale.dev"
 	}
+	var derive *deriver
+	if c.Derive != nil {
+		dc := *c.Derive
+		if dc.App == nil {
+			dc.App = c.Next
+		}
+		if dc.Log == nil {
+			dc.Log = c.Log
+		}
+		var err error
+		if derive, err = newDeriver(dc, c.Registry, c.RequestMetrics, c.ClientKey); err != nil {
+			return nil, err
+		}
+	}
 	return &publicReadHandler{
 		store: c.Store, registry: c.Registry, requestMetrics: c.RequestMetrics,
 		accounting: c.Accounting, readAdmitter: c.ReadAdmitter, transfers: c.Transfers, enabled: c.Enabled, tenantSurfacesEnabled: c.TenantSurfacesEnabled,
 		appsDomain: appsDomain, next: c.Next,
 		client: c.HTTPClient, now: c.Now, log: c.Log,
 		mounts: newPublicMountCache(), hostLookups: c.HostLookups, limiters: newPublicReadLimiters(),
-		clients: newPublicReadClientLimiters(), clientKey: c.ClientKey,
+		clients: newPublicReadClientLimiters(), clientKey: c.ClientKey, derive: derive,
 	}, nil
 }
 
@@ -257,10 +275,16 @@ func (h *publicReadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		if response.StatusCode == http.StatusNotFound {
-			if read != nil {
+			// A rendered body is an anonymous read like any other: it keeps
+			// the admission and is metered. Every other miss is refunded.
+			meter := h.renderMeter(bucket, policy, read)
+			handled := h.derive.serveMiss(w, r, bucket, key, meter)
+			if read != nil && !meter.served {
 				h.readAdmitter.RefundRead(*read)
 			}
-			http.NotFound(w, r)
+			if !handled {
+				http.NotFound(w, r)
+			}
 		} else {
 			http.Error(w, "object storage is temporarily unavailable", http.StatusServiceUnavailable)
 		}
@@ -349,6 +373,33 @@ func (h *publicReadHandler) admit(w http.ResponseWriter, r *http.Request, bucket
 		return nil, false
 	}
 	return nil, true
+}
+
+// renderMeter meters a rendered object's body like an object body: reserved
+// against the egress ceiling under gateway safety, recorded after delivery
+// otherwise, and paced by the edge's transfer limiter.
+func (h *publicReadHandler) renderMeter(bucket state.ObjectBucket, policy api.ObjectStoragePolicy, read *AdmittedRead) *renderMeter {
+	m := &renderMeter{
+		pace: func(ctx context.Context, body io.Reader) io.Reader {
+			return h.transfers.Reader(ctx, body, TransferDownload)
+		},
+		refuse: writePublicReadRefusal,
+	}
+	if h.registry.Accounting.GatewaySafety() {
+		m.reserve = func(ctx context.Context, n int64) error {
+			if read != nil {
+				return h.readAdmitter.ReserveEgress(*read, n)
+			}
+			return ReserveGatewayBytes(ctx, h.requestMetrics, bucket.ID, n, policy, h.now())
+		}
+		return m
+	}
+	m.record = func(ctx context.Context, n int64) {
+		if err := RecordDeliveredEgress(ctx, h.requestMetrics, bucket.ID, n, h.now()); err != nil {
+			h.log.Warn("public object egress metric write failed", "bucket_id", bucket.ID)
+		}
+	}
+	return m
 }
 
 // reserveEgress reserves a gateway-safety GET's body against the egress

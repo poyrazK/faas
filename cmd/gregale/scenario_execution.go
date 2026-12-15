@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/signal"
+	"strings"
 	"time"
 )
 
@@ -76,6 +77,11 @@ func executePreparedTests(client *Client, suite string, scenarios []testPrepared
 		if err := validateTestScenarioExecution(s.Scenario, s.Engine, s.Profiles...); err != nil {
 			return printErr("Invalid scenario execution", err)
 		}
+		if s.Engine == "real-vm" && hasTestCaseData(s.Cases) {
+			if err := validateRealVMCaseData(s.Scenario, baselinePath != "" || strings.Join(recoveryBaselinePaths, "") != ""); err != nil {
+				return printErr("Invalid case data", fmt.Errorf("scenario %q: %w", s.Name, err))
+			}
+		}
 		if err := validateTestCampaignGuidanceOptions(s.Scenario, s.Name, s.Profiles, []string{reportPath, junitPath, htmlPath}); err != nil {
 			return printErr("Invalid campaign guidance", err)
 		}
@@ -110,6 +116,15 @@ func runPreparedTestPlans(ctx context.Context, client *Client, suite string, pla
 			skipReason = "test execution interrupted: " + ctx.Err().Error()
 		}
 		var receipt testRunReceipt
+		if p := plan.Prepared; skipReason != "" && p.Engine == "real-vm" && hasTestCaseData(p.Cases) {
+			now := time.Now().UTC()
+			for _, data := range p.Cases {
+				skipped := testRunReceipt{Scenario: p.Name, Engine: p.Engine, Profile: plan.Profile, Case: data.Name, Status: "skipped", SkipReason: skipReason, StartedAt: now, FinishedAt: now, Suite: suite, Attempt: plan.Attempt}
+				results = append(results, skipped)
+				printTestRunResult(skipped, repeat)
+			}
+			continue
+		}
 		if skipReason != "" {
 			now := time.Now().UTC()
 			receipt = testRunReceipt{
@@ -130,6 +145,19 @@ func runPreparedTestPlans(ctx context.Context, client *Client, suite string, pla
 			if plan.Baseline != nil {
 				receipt.Baseline = &testBaselineEvidence{Status: "not_compared", ReportSHA256: baselineDigest, Error: skipReason}
 			}
+		} else if p := plan.Prepared; p.Engine == "real-vm" && hasTestCaseData(p.Cases) {
+			// One deploy serves every row; each row reports on its own.
+			var rows []testCaseRun
+			deploy := runTestProfileWithCases(ctx, client, p.Name, p.Scenario, p.ManifestDir, plan.Profile, p.Cases, &rows)
+			for _, row := range expandTestCaseReceipts(deploy, p.Cases, rows) {
+				row.Suite, row.Attempt = suite, plan.Attempt
+				results = append(results, row)
+				printTestRunResult(row, repeat)
+				if failFast && row.Status != "passed" {
+					skipReason = "not run after an earlier failure (--fail-fast)"
+				}
+			}
+			continue
 		} else {
 			printTestRunStart(plan, repeat)
 			receipt = executeTestRunPlan(ctx, client, plan)
@@ -215,10 +243,58 @@ func printTestRunStart(plan testRunPlan, repeat int) {
 	_, _ = fmt.Fprintf(osStdout, "%s: starting local load (%d VUs, %s, attempt %d/%d)\n", label, cfg.VUs, budget, plan.Attempt, repeat)
 }
 
-func printTestRunResult(receipt testRunReceipt, repeat int) {
-	if receipt.Replay != nil {
-		_, _ = fmt.Fprintf(osStderr, "Replay available: gregale test replay --from REPORT.json --run-id %s --manifest MANIFEST.yaml\n", receipt.RunID)
+// testReplayManifestPath is this invocation's --manifest, for replay hints.
+var testReplayManifestPath string
+
+// printTestReplayHints names the replay command for each replayable failure,
+// after the reports are written so the command can point at the real file.
+// Without --report nothing was saved to replay from, so the hint says how to
+// save one instead; an interrupted run is not a failure worth replaying.
+func printTestReplayHints(results []testRunReceipt, reportPath string) {
+	if jsonOutput {
+		return
 	}
+	for _, receipt := range results {
+		if receipt.Replay == nil || receipt.Status == "passed" || strings.Contains(receipt.CleanupError, "run interrupted") {
+			continue
+		}
+		if reportPath == "" {
+			_, _ = fmt.Fprintf(osStderr, "To replay run %s later, rerun with --report PATH to save a replayable report\n", receipt.RunID)
+			continue
+		}
+		command := "gregale test replay --from " + quoteLogCommandArg(reportPath) + " --run-id " + receipt.RunID
+		if testReplayManifestPath != "" && testReplayManifestPath != "gregale-test.yaml" {
+			command += " --manifest " + quoteLogCommandArg(testReplayManifestPath)
+		}
+		_, _ = fmt.Fprintf(osStderr, "Replay: %s\n", command)
+	}
+}
+
+// testRunLabel describes one run the way printTestRunResult does, without the
+// attempt count.
+func testRunLabel(receipt testRunReceipt) string {
+	label := receipt.Profile
+	if receipt.Case != "" {
+		label += ", " + receipt.Case
+	}
+	if receipt.Attempt > 1 {
+		label += fmt.Sprintf(", attempt %d", receipt.Attempt)
+	}
+	return label
+}
+
+func firstLineSuffix(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return ": " + s
+}
+
+func printTestRunResult(receipt testRunReceipt, repeat int) {
 	if receipt.ReplayOf != "" {
 		_, _ = fmt.Fprintf(osStderr, "Replay of run %s\n", receipt.ReplayOf)
 	}
@@ -452,6 +528,21 @@ func finishTestRunReports(suite string, results []testRunReceipt, reportPath, ju
 	}
 	if suite != "" && !jsonOutput {
 		_, _ = fmt.Fprintf(osStdout, "suite %s: %d passed, %d failed, %d skipped\n", suite, passed, failed, skipped)
+	} else if len(results) > 1 && !jsonOutput {
+		_, _ = fmt.Fprintf(osStdout, "summary: %d passed, %d failed, %d skipped\n", passed, failed, skipped)
+	}
+	if !jsonOutput && (suite != "" || len(results) > 1) {
+		for _, receipt := range results {
+			if receipt.Status == "passed" || receipt.Status == "skipped" {
+				continue
+			}
+			_, _ = fmt.Fprintf(osStdout, "  failed: %s (%s)%s\n", receipt.Scenario, testRunLabel(receipt), firstLineSuffix(receipt.Error))
+		}
+	}
+	// A replay hint names the saved report, so it waits for every report to
+	// be written; an unsaved report would make the hint fail.
+	if len(outputErrors) == 0 {
+		printTestReplayHints(results, reportPath)
 	}
 	if err := errors.Join(outputErrors...); err != nil {
 		return printErr("Could not save test reports", &exitErr{msg: err.Error(), code: 1})

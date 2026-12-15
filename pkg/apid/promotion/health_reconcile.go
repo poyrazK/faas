@@ -12,8 +12,11 @@ import (
 )
 
 type HealthActions struct {
-	RecoveryProbe  func(context.Context, state.ProjectEnvironmentPromotion, api.ProjectPromotionHealthPolicy, state.ProjectReleaseSet) ([]api.ProjectReleaseProbeEvidence, error)
-	RecoveryRecord func(context.Context, state.PromotionHealthJob, *api.ProjectPromotionMigrationRecovery)
+	RecoveryProbe     func(context.Context, state.ProjectEnvironmentPromotion, api.ProjectPromotionHealthPolicy, state.ProjectReleaseSet) ([]api.ProjectReleaseProbeEvidence, error)
+	RecoveryRecord    func(context.Context, state.PromotionHealthJob, *api.ProjectPromotionMigrationRecovery)
+	CheckQueuedBackup state.ProjectPromotionBackupDispatchCheck
+	CheckQueuedWriter func(context.Context, state.ProjectEnvironmentPromotion) api.ProjectPromotionPostgresWriterObservation
+	CheckQueuedSchema func(context.Context, state.ProjectEnvironmentPromotion, []state.ProjectEnvironmentPromotionWorkload) api.ProjectPromotionPostgresSchemaObservation
 
 	Now      func() time.Time
 	Record   func(context.Context, state.ProjectEnvironmentPromotion, *api.ProjectPromotionHealth)
@@ -87,6 +90,40 @@ func reconcileOwnedHealth(ctx context.Context, store state.Store, job state.Prom
 		admission, ok := store.(state.ProjectPromotionAdmissionStore)
 		if !ok {
 			return fmt.Errorf("promotion admission storage unavailable")
+		}
+		checkEvidence := h.Admission != nil && now.Before(h.Admission.WaitDeadline)
+		if checkEvidence && (p.SchemaEvidence != nil || p.WriterEvidence != nil) {
+			available, err := admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, p.AccountID, p.ID)
+			if err != nil || !available {
+				return err
+			}
+		}
+		if checkEvidence && p.WriterEvidence != nil {
+			if prior := p.WriterEvidence.Receipt.Dispatch; prior != nil && prior.Verdict.Retryable() &&
+				now.Before(prior.CheckedAt.Add(api.ProjectReleaseVerificationInterval)) {
+				return nil
+			}
+		}
+		if checkEvidence && p.SchemaEvidence != nil {
+			if a.CheckQueuedSchema == nil {
+				return fmt.Errorf("promotion schema verification unavailable")
+			}
+			if prior := p.SchemaEvidence.Receipt.Dispatch; prior != nil && prior.Verdict.Status == "unknown" &&
+				!prior.Verdict.RequiresReview() && now.Before(prior.CheckedAt.Add(api.ProjectReleaseVerificationInterval)) {
+				return nil
+			}
+			check := a.CheckQueuedSchema(ctx, p, workloads)
+			ctx = state.WithQueuedPromotionSchemaCheck(ctx, p.ID, token, h.Generation, check)
+		}
+		if checkEvidence && p.WriterEvidence != nil {
+			if a.CheckQueuedWriter == nil {
+				return fmt.Errorf("promotion writer compatibility verification unavailable")
+			}
+			check := a.CheckQueuedWriter(ctx, p)
+			ctx = state.WithQueuedPromotionWriterCheck(ctx, p.ID, token, h.Generation, check)
+		}
+		if a.CheckQueuedBackup != nil {
+			ctx = state.WithProjectPromotionBackupDispatchCheck(ctx, a.CheckQueuedBackup)
 		}
 		next, err := admission.DispatchProjectEnvironmentPromotion(ctx, p.AccountID, p.ID, token, h.Generation)
 		if errors.Is(err, state.ErrConflict) {

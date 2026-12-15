@@ -4,6 +4,15 @@ Gregale isolates workloads in Firecracker-backed microVMs and applies tenant, ne
 
 Use scoped, expiring tokens; MFA for interactive accounts; secret storage for credentials; and digest-pinned images for production. Review audit events after identity, billing, registry, or egress changes. Do not put secrets in source, logs, alert URLs, support tickets, or image layers.
 
+## Guides
+
+- [Add a web application firewall (WAF) to your app](waf.md)
+- [Fix WAF false positives](waf-false-positives.md)
+- [Block bots and scrapers with a browser challenge](browser-challenge.md)
+- [Add security headers like HSTS and X-Frame-Options](security-headers.md)
+- [Limit failed login attempts](login-rate-limits.md)
+- [Block deploys that fail security checks](deploy-security-guard.md)
+
 ## App deploy guard
 
 Every app exposes a read-only security posture report at
@@ -377,9 +386,10 @@ request path, after the request is served, and only a sample of them under
 load, and body detections are reported, never blocked. Once they reach
 yours, `warn` and `block` also check the body before your app wakes: its
 first 12 JSON values or form fields, within its first 2 KiB. Your app still
-receives the whole body. Each checked field costs about 0.05 ms, so the
+receives the whole body. A gzip, deflate or br body is inflated and a
+UTF-16 or other declared charset decoded before the check. Each checked field costs about 0.05 ms, so the
 bound keeps the check within about 2 ms. Fields past the twelfth, content past
-2 KiB, compressed bodies (`Content-Encoding`),
+2 KiB,
 gRPC streams to gRPC apps and WebSocket upgrades are still only sampled and
 reported. A `block` rule with a penalty can box a client those sampled
 detections name (see [Penalty box](#penalty-box)). Either way, protect body fields
@@ -433,8 +443,10 @@ Each detection is also a security event, so you can see which request was
 flagged and why. `gregale edge rule events --app my-api --outcome blocked`
 (or `detected` for sampled requests, `warned` for warn rules) lists the
 request ID, method, path, client and user agent, plus the CRS rule IDs that
-scored, their attack categories and the anomaly score. The matched payload
-and the query string are never stored. Up to 10 detections per rule per
+scored, their attack categories, the anomaly score and where in the request
+they matched (`ARGS:q`, `REQUEST_HEADERS:x-api-version`, `REQUEST_BODY`).
+The matched payload and the query string are never stored; a field name
+that may itself be attack text is shown as the variable alone (`ARGS`). Up to 10 detections per rule per
 minute are kept, for 7 days; the Edge rules page in the dashboard shows the
 same table. A WAF rule's ordinary matches are counted but not listed, since
 every inspected request matches.
@@ -480,13 +492,22 @@ for it, on every plan and whether or not the app has a `waf` rule. A rule in
 observe records its matches; a rule in block answers 403 naming the rule.
 Gregale usually starts a rule in observe and blocks once it has checked the
 rule does not catch normal traffic. The rules run before your app's own edge
-rules.
+rules. Rules that read the body check its first 64 KiB, however many fields
+it has (unlike `kind=waf`'s 12 fields within 2 KiB above); content past
+64 KiB is not checked. Both read the body as your app would: a gzip,
+deflate or br body is inflated, and a body in another declared charset
+(UTF-16, for example) is decoded, before it is checked; the bytes as sent
+are checked too, in case your app does not decode them. A br body whose
+window is over 4 MiB is checked only as sent, and decoding counts toward
+your app's check budget. Your app still
+receives the bytes the client sent.
 
 Each client network (/24, IPv6 /48) gets a share of the checking time your
 app has for these rules. While a rule in block applies to your app, a
 network that sends more than its share gets 429
 `waf_emergency_network_limited` with `Retry-After: 1`, so a flood cannot
-carry an exploit past the check. If your own backend sends thousands of
+carry an exploit past the check. During a flood, all the /48s of one IPv6
+/32 share four networks' worth. If your own backend sends thousands of
 requests a second to the app from one network, turn the rule off for that
 app (below).
 
@@ -761,10 +782,10 @@ Some details to know:
 - Removing the penalty, disabling the rule, or switching it to log mode lets
   its clients go. A log-mode rule never boxes anyone.
 - A `waf` rule in block mode refuses only what its in-path check sees: with
-  in-path body checks, the first 12 fields of an uncompressed body. Once
+  in-path body checks, the first 12 fields of the (inflated) body. Once
   sampled detections are released to your account (after in-path body
   checks), an attack the rule let through (past those
-  fields, in a compressed body, or when the check was skipped under load)
+  fields, or when the check was skipped under load)
   that the sampled check finds later also counts as a refusal, so a client
   that keeps sending one is boxed. Its request was already served; the box
   refuses the ones after it. Only sampled requests are checked, so under

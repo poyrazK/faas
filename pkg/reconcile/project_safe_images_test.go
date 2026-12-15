@@ -50,6 +50,32 @@ func TestProjectSafePinnedImageAdmission(t *testing.T) {
 	}
 }
 
+// Datastores ride along in an atomic release only when the caller verified
+// they stay as they are (ADR-20261019120004 amendment 2).
+func TestProjectSafeReleaseDatastores(t *testing.T) {
+	source := reposcan.Workload{Name: "api", RootDir: "api", Class: reposcan.ClassHTTP, SourceSHA256: "new", Tier: reposcan.TierCompose}
+	image := reposcan.Workload{Name: "web", RootDir: "web", Class: reposcan.ClassHTTP, Tier: reposcan.TierCompose, Image: "ghcr.io/acme/web@sha256:" + strings.Repeat("a", 64)}
+	db := []reposcan.Managed{{Name: "db", Kind: "postgres"}}
+	for name, workloads := range map[string][]reposcan.Workload{"source": {source}, "mixed": {source, image}} {
+		t.Run(name, func(t *testing.T) {
+			names := workloadNameSet(workloads)
+			apps := make([]state.App, 0, len(workloads))
+			for _, w := range workloads {
+				apps = append(apps, workloadToDraftApp(state.Project{}, w, "", api.PlanPro, names))
+			}
+			apps[0].Manifest.ProjectSourceSHA256 = "old"
+			scan := reposcan.Result{Workloads: workloads, Managed: db}
+			if _, err := ProjectSafeReleaseApps(apps, scan, false, false, ProjectReleaseSources{}); err == nil {
+				t.Fatal("unverified datastores were admitted")
+			}
+			got, err := ProjectSafeReleaseApps(apps, scan, false, false, ProjectReleaseSources{DatastoresVerified: true})
+			if err != nil || len(got) != len(workloads) {
+				t.Fatalf("verified datastores = %d apps, %v", len(got), err)
+			}
+		})
+	}
+}
+
 // A tag deploys the digest the CLI pinned it to; the pin must name the
 // tag's own repository, and a digest reference needs none
 // (ADR-20261019120004 amendment 1).

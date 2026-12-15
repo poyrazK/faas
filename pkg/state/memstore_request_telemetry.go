@@ -58,6 +58,10 @@ func (m *MemStore) ListRequestTelemetryDependencySpans(_ context.Context, _ sqlc
 	return nil, errMemStoreRequestTelemetry
 }
 
+func (m *MemStore) ListReleaseCompareTraceSamples(_ context.Context, _ sqlc.ListReleaseCompareTraceSamplesParams) ([]sqlc.ListReleaseCompareTraceSamplesRow, error) {
+	return nil, errMemStoreRequestTelemetry
+}
+
 // RequestTelemetryCoverage (customer debugger coverage) — MemStore stub.
 // Postgres-only because request_telemetry is a partitioned SQL table.
 func (m *MemStore) RequestTelemetryCoverage(_ context.Context, _ sqlc.RequestTelemetryCoverageParams) (sqlc.RequestTelemetryCoverageRow, error) {

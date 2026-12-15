@@ -32,14 +32,13 @@ func enabledEventSubscriptions(t *testing.T, store interface {
 	return enabled
 }
 
-// A production deploy disables nothing when it is uploaded: it adds what it
-// declares and records its whole declared set, applied when the release
-// serves all production traffic. A trigger it drops keeps delivering until
-// then, so a deploy that never goes live loses no events.
+// Production preparation records the full replacement and leaves live subscriptions alone.
 func TestSourceRefManifestRecordsEventSubscriptionIntent(t *testing.T) {
 	srv, store, acct, app := apidserver.SourceRefAsyncRouteTestFixture(t)
 	ctx := apidserver.WithEventSubscriptionReconcile(context.Background())
-	apply := func(triggers ...gregalemanifest.EventTrigger) []string {
+	created := gregalemanifest.EventTrigger{Source: "orders", Type: "order.created"}
+	paid := gregalemanifest.EventTrigger{Source: "orders", Type: "order.paid"}
+	apply := func(ctx context.Context, triggers ...gregalemanifest.EventTrigger) *state.DeploymentEventSubscriptionConfig {
 		t.Helper()
 		manifest := &gregalemanifest.Manifest{EventTriggers: triggers}
 		if err := manifest.Validate(); err != nil {
@@ -51,37 +50,25 @@ func TestSourceRefManifestRecordsEventSubscriptionIntent(t *testing.T) {
 		}
 		return apidserver.SourceRefManifestEventIntent(staged)
 	}
-	created := gregalemanifest.EventTrigger{Source: "orders", Type: "order.created"}
-	paid := gregalemanifest.EventTrigger{Source: "orders", Type: "order.paid"}
 
-	apply(created, paid)
-	first := enabledEventSubscriptions(t, store, app.ID)
-	if len(first) != 2 {
-		t.Fatalf("enabled subscriptions = %v, want order.created and order.paid", first)
+	apply(context.Background(), created)
+	intent := apply(ctx, paid)
+	if got := enabledEventSubscriptions(t, store, app.ID); len(got) != 1 || got[created.Type] == "" {
+		t.Fatalf("enabled while the candidate is staged = %v, want only order.created", got)
 	}
-
-	intent := apply(paid)
-	if got := enabledEventSubscriptions(t, store, app.ID); len(got) != 2 {
-		t.Fatalf("after dropping order.created at upload: enabled = %v, want both still delivering", got)
+	if intent == nil || len(intent.Subscriptions) != 1 || intent.Subscriptions[0].Type != paid.Type {
+		t.Fatalf("recorded intent = %+v, want only order.paid", intent)
 	}
-	if len(intent) != 1 || intent[0] != first["order.paid"] {
-		t.Fatalf("recorded intent = %v, want only order.paid %s", intent, first["order.paid"])
-	}
-
-	if intent := apply(); intent == nil || len(intent) != 0 {
+	if intent := apply(ctx); intent == nil || len(intent.Subscriptions) != 0 {
 		t.Fatalf("a manifest without event_triggers records %v, want an empty declared set", intent)
 	}
-
-	// Without the production marker (stage deploys, batch create) nothing
-	// is recorded.
-	staged, problem := srv.ApplySourceRefManifest(context.Background(), acct, app, &gregalemanifest.Manifest{EventTriggers: []gregalemanifest.EventTrigger{paid}}, "", true)
-	if problem != nil || apidserver.SourceRefManifestEventIntent(staged) != nil {
-		t.Fatalf("non-production apply recorded %v, %v; want none", apidserver.SourceRefManifestEventIntent(staged), problem)
+	if intent := apply(context.Background(), paid); intent != nil {
+		t.Fatalf("batch apply recorded %+v, want none", intent)
 	}
 }
 
 // A manifest whose event_triggers name an app that does not exist (an app
-// renamed since) would declare nothing for this app; it only adds.
+// renamed since) would declare nothing for this app, so it leaves subscriptions alone.
 func TestSourceRefManifestUnknownAppRecordsNoIntent(t *testing.T) {
 	srv, _, acct, app := apidserver.SourceRefAsyncRouteTestFixture(t)
 	ctx := apidserver.WithEventSubscriptionReconcile(context.Background())

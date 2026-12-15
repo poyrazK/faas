@@ -39,12 +39,12 @@ func (h *Handler) CreateFileLink(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
-	if err == nil && (agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil) {
-		err = agentstore.ErrSandboxNotLive
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.file_link")
+	if !ok {
+		return
 	}
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.file_link", err))
+	if agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {
+		api.WriteProblem(w, h.problem(acct, "sandbox.file_link", agentstore.ErrSandboxNotLive))
 		return
 	}
 	now := h.now()

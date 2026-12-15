@@ -58,6 +58,7 @@
     {{if eq .Data.Action "error"}}<div class="flash error" role="alert">The event action could not be completed. Refresh and try again.</div>{{end}}
     {{if .Data.ErrorMessage}}<div class="flash error" role="alert">{{.Data.ErrorMessage}}</div>{{end}}
 
+    <p><a href="/dashboard/failed-events/event">Find an event by source and ID</a></p>
     <form method="GET" action="/dashboard/failed-events">
       <label>App
         <select name="app" onchange="this.form.submit()">
@@ -95,6 +96,7 @@
               <td class="nowrap">{{.LastFailed}}</td>
               <td><span class="badge {{.Status}}">{{.Status}}</span>{{if .ReplayedAt}}<br><small class="muted">{{.ReplayedAt}}</small>{{end}}</td>
               <td>
+                {{if .EventDetailURL}}<a href="{{.EventDetailURL}}">View event receipt</a>{{end}}
                 <details><summary>Inspect</summary>
                   <p><strong>Payload</strong></p><pre>{{.Payload}}</pre>
                   <p><strong>Headers</strong></p><pre>{{.Headers}}</pre>

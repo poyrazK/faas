@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 // RolloutDecisionStore records and reads the evidence behind rollout
@@ -49,12 +50,16 @@ func (p RolloutHoldParams) valid() bool {
 // the newest hold row of the current step. The deployment row is never
 // written: several triggers fire on any update of deployments.
 func (s *PgStore) RecordRolloutHold(ctx context.Context, p RolloutHoldParams) (bool, int64, error) {
+	return pgRecordRolloutHold(ctx, s.pool, p)
+}
+
+func pgRecordRolloutHold(ctx context.Context, db sqlc.DBTX, p RolloutHoldParams) (bool, int64, error) {
 	if !p.valid() {
 		return false, 0, ErrRolloutStateInvalid
 	}
 	data := withAuditDecision([]byte(`{}`), p.Decision)
 	var id int64
-	err := s.pool.QueryRow(ctx,
+	err := db.QueryRow(ctx,
 		`with d as (
 		    select id, canary_step_started_at
 		      from deployments
@@ -118,11 +123,15 @@ func (s *PgStore) LatestRolloutHold(ctx context.Context, deploymentID string) (j
 
 // RecordRolloutHold mirrors PgStore.
 func (m *MemStore) RecordRolloutHold(_ context.Context, p RolloutHoldParams) (bool, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.recordRolloutHoldLocked(p)
+}
+
+func (m *MemStore) recordRolloutHoldLocked(p RolloutHoldParams) (bool, int64, error) {
 	if !p.valid() {
 		return false, 0, ErrRolloutStateInvalid
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	d, ok := m.deploymentByAnyIDLocked(p.DeploymentID)
 	if !ok || !rolloutInFlight(d) || d.CanaryStep != p.ExpectedStep {
 		return false, 0, nil

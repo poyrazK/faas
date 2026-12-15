@@ -187,7 +187,8 @@ type ArchiveLogsHandler struct {
 // ?archive=1 is absent the handler delegates to AppLogsHandler
 // (the live-stream sibling) so the URL is owned end-to-end here.
 func (h *ArchiveLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("archive") != "1" {
+	archive := r.URL.Query().Get("archive")
+	if archive != "1" && archive != "latest" {
 		// Hand off to the live handler. The mux that wires this
 		// handler is responsible for mounting both — see
 		// cmd/gatewayd-internal/run.go (PR-B-3). Bailout returns
@@ -209,7 +210,11 @@ func (h *ArchiveLogsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	inner := mwauth.AccountHandler(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		h.stream(w, r, acct, slug)
 	})
-	chain := h.Auth.RequireScope(api.ScopesReadSurface...)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
+	scopes := api.ScopesReadSurface
+	if archive == "latest" {
+		scopes = []string{api.ScopeLogsRead}
+	}
+	chain := h.Auth.RequireScope(scopes...)(h.Auth.RequireMFA(logsReleased(h.CapabilityAllowed, appaccess.Wrap(h.Store, h.Auth.Audit, inner))))
 	h.Auth.RequireLimited(chain)(w, r)
 }
 
@@ -247,6 +252,28 @@ func (h *ArchiveLogsHandler) stream(w http.ResponseWriter, r *http.Request, acct
 	}
 	instance := r.URL.Query().Get("instance")
 	day := r.URL.Query().Get("date")
+	if r.URL.Query().Get("archive") == "latest" {
+		// Choose the archive from the resolved app server-side. A logs-only
+		// holder may not enumerate instances or supply instance/date selectors.
+		latest, err := h.Store.ListLatestInstancesForApp(ctx, app.ID, 1)
+		if err != nil {
+			api.WriteProblem(w, api.ErrLogArchiveUnavailable())
+			return
+		}
+		if len(latest) == 0 || latest[0].StartedAt.IsZero() {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "runtime_logs_unavailable",
+				"No retained runtime logs", "The app has no recent instance; retry while it is serving."))
+			return
+		}
+		ins := latest[0]
+		lastActive := ins.StartedAt
+		for _, at := range []time.Time{ins.LastRequestAt, ins.ParkedAt} {
+			if at.After(lastActive) {
+				lastActive = at
+			}
+		}
+		instance, day = ins.ID, lastActive.UTC().Format("2006-01-02")
+	}
 	if instance == "" || day == "" {
 		api.WriteProblem(w, api.ErrLogArchiveInvalidQuery("Both instance and date are required for archived logs."))
 		return
@@ -273,9 +300,14 @@ func (h *ArchiveLogsHandler) stream(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrLogArchiveRetentionExceeded(acct.Plan, day))
 		return
 	}
+	bounds, ok := parseRuntimeLogTimeBounds(r.URL.Query())
+	if !ok {
+		api.WriteProblem(w, api.ErrLogArchiveInvalidQuery("since and until must be ordered RFC3339 timestamps."))
+		return
+	}
 	apislogs.StartSSE(w)
 	flusher, _ := w.(http.Flusher)
-	h.serveArchiveWithAccount(ctx, w, flusher, app.ID, acct.ID, instance, day)
+	h.serveArchiveWithAccount(ctx, w, flusher, app.ID, acct.ID, instance, day, bounds)
 }
 
 // streamUnauth is the whitebox seam. Mirrors stream()'s body
@@ -319,9 +351,14 @@ func (h *ArchiveLogsHandler) streamUnauth(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrLogArchiveRetentionExceeded(acct.Plan, day))
 		return
 	}
+	bounds, ok := parseRuntimeLogTimeBounds(r.URL.Query())
+	if !ok {
+		api.WriteProblem(w, api.ErrLogArchiveInvalidQuery("since and until must be ordered RFC3339 timestamps."))
+		return
+	}
 	apislogs.StartSSE(w)
 	flusher, _ := w.(http.Flusher)
-	h.serveArchiveWithAccount(r.Context(), w, flusher, appID, acct.ID, instance, day)
+	h.serveArchiveWithAccount(r.Context(), w, flusher, appID, acct.ID, instance, day, bounds)
 }
 
 // withinRetention reports whether day is inside the per-plan
@@ -371,7 +408,7 @@ type archiveScan struct {
 // in flight. A goroutine does the blocking reads; this loop keeps the
 // heartbeat and backstop running while the bucket is slow (the same shape
 // AppLogsHandler.serveAppLogs uses).
-func (h *ArchiveLogsHandler) serveArchiveWithAccount(ctx_ context.Context, w http.ResponseWriter, flusher http.Flusher, appID, accountID, instance, day string) {
+func (h *ArchiveLogsHandler) serveArchiveWithAccount(ctx_ context.Context, w http.ResponseWriter, flusher http.Flusher, appID, accountID, instance, day string, bounds runtimeLogTimeBounds) {
 	switch owned, err := h.instanceInScope(ctx_, accountID, appID, instance, day); {
 	case err != nil:
 		if h.Log != nil {
@@ -446,7 +483,7 @@ func (h *ArchiveLogsHandler) serveArchiveWithAccount(ctx_ context.Context, w htt
 				renderArchiveTerminal(w, flusher, archiveReasonComplete)
 				return
 			}
-			if !renderArchiveLineWithIdentity(w, flusher, appID, instance, rec.line, identity, h.Ops) {
+			if !renderArchiveLineWithIdentity(w, flusher, appID, instance, rec.line, identity, h.Ops, bounds) {
 				// Malformed JSON line — the producer side shouldn't
 				// generate these, but a third-party tool writing into
 				// the bucket could.
@@ -519,7 +556,7 @@ func (h *ArchiveLogsHandler) instanceInScope(ctx context.Context, accountID, app
 //
 // Returns false on a malformed JSON line so the caller can
 // surface a degraded terminal.
-func renderArchiveLineWithIdentity(w http.ResponseWriter, flusher http.Flusher, appID, instance string, raw []byte, identity api.PlatformIdentity, ops *wire.OpsMetrics) bool {
+func renderArchiveLineWithIdentity(w http.ResponseWriter, flusher http.Flusher, appID, instance string, raw []byte, identity api.PlatformIdentity, ops *wire.OpsMetrics, bounds runtimeLogTimeBounds) bool {
 	var line struct {
 		Seq       int64     `json:"seq"`
 		Stream    string    `json:"stream"`
@@ -529,6 +566,9 @@ func renderArchiveLineWithIdentity(w http.ResponseWriter, flusher http.Flusher, 
 	}
 	if err := json.Unmarshal(raw, &line); err != nil {
 		return false
+	}
+	if !bounds.includes(line.WrittenAt) {
+		return true
 	}
 	payloadMap := map[string]any{
 		"seq":        line.Seq,

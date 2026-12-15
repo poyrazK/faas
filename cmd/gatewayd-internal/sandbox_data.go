@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -39,6 +40,22 @@ func newSandboxDataHandler(deps runDeps, tokens *sandboxtoken.Verifier, log *slo
 	}
 	h.Routes(mux)
 	return mux
+}
+
+// mountSandboxArchiveControl keeps durable archives on the control network.
+// The shared sandbox handler still verifies the session token and enrolls the
+// account in traffic revocation.
+func mountSandboxArchiveControl(mux *http.ServeMux, sandbox http.Handler) {
+	if sandbox == nil {
+		return
+	}
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", func(w http.ResponseWriter, r *http.Request) {
+		deadline := time.Now().Add(api.SandboxWorkspacePersistTimeout())
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
+		defer cancel()
+		_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+		sandbox.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // sandboxResumeClient is apid's ResumeSandboxForCall and
@@ -129,6 +146,13 @@ func newSandboxPreviewHandler(deps runDeps, log *slog.Logger) *sandboxpreview.Ha
 	log.Info("gatewayd-internal: sandbox previews on", "domain", deps.sandboxPreviewDomain)
 	h := &sandboxpreview.Handler{Domain: deps.sandboxPreviewDomain, Routes: previewRoutes{store: agentstore.New(deps.pool)},
 		Tokens: deps.sandboxTokens, Nodes: deps.nodeCache.cache, Log: log}
+	// ADR-570: like the data plane, every preview request is enrolled under
+	// its session's account so the public hop accepts the answer.
+	if registry := deps.trafficRevocations; registry != nil {
+		h.Admit = func(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID string) (context.Context, func(), bool) {
+			return admitPlatformTraffic(ctx, w, r, registry, w.Header(), accountID, "")
+		}
+	}
 	if deps.sandboxResumes != nil {
 		h.Resumer = sandboxPreviewResumer{client: deps.sandboxResumes}
 	}

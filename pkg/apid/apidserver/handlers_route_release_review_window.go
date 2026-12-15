@@ -50,7 +50,7 @@ func (s *server) getAppRouteReleaseReviewWindow(w http.ResponseWriter, r *http.R
 func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Account, target routeReleaseReviewTarget, now time.Time, retention time.Duration) (api.RouteReleaseReviewWindow, *api.Problem) {
 	d := target.candidate
 	out := api.RouteReleaseReviewWindow{AppID: target.app.ID, Scope: target.scope, EnvironmentID: target.env.ID, CandidateDeployment: d.ID}
-	if problem := s.verifyRouteReviewCandidate(ctx, acct, target); problem != nil {
+	if problem := s.verifyRouteReviewCandidate(ctx, target); problem != nil {
 		return out, problem
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.RouteAnalyticsQueryTimeout)
@@ -106,7 +106,7 @@ func (s *server) readRouteReleaseReviewWindow(ctx context.Context, acct state.Ac
 	return out, nil
 }
 
-func (s *server) verifyRouteReviewCandidate(ctx context.Context, acct state.Account, target routeReleaseReviewTarget) *api.Problem {
+func (s *server) verifyRouteReviewCandidate(ctx context.Context, target routeReleaseReviewTarget) *api.Problem {
 	storageScope := target.candidate.Scope
 	if storageScope == "" {
 		storageScope = api.DefaultEnvScope
@@ -120,15 +120,20 @@ func (s *server) verifyRouteReviewCandidate(ctx context.Context, acct state.Acco
 	if storageScope == api.DefaultEnvScope {
 		return nil
 	}
-	reader, ok := s.store.(state.DeploymentWorkloadSpecReader)
+	reader, ok := s.store.(interface {
+		RouteReleaseCandidateInEnvironment(context.Context, sqlc.RouteReleaseCandidateInEnvironmentParams) (bool, error)
+	})
 	if !ok {
 		return api.ErrCapacity("could not verify the candidate's environment")
 	}
-	spec, err := reader.ProjectEnvironmentWorkloadSpecForDeployment(ctx, acct.ID, target.app.ProjectID, target.candidate.ID)
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		return api.ErrCapacity("could not verify the candidate's environment")
+	eligible, err := reader.RouteReleaseCandidateInEnvironment(ctx, sqlc.RouteReleaseCandidateInEnvironmentParams{
+		AppID: stringToPgUUID(target.app.ID), DeploymentID: stringToPgUUID(target.candidate.ID),
+		EnvironmentID: stringToPgUUID(target.env.ID), Scope: storageScope,
+	})
+	if err != nil {
+		return routeAnalyticsProblem(err, "verify the candidate's environment")
 	}
-	if err != nil || spec.EnvironmentID != target.env.ID {
+	if !eligible {
 		return missing()
 	}
 	return nil

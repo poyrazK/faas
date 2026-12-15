@@ -108,6 +108,11 @@ func (s *Server) ReconcileInstanceBridgeUnits(ctx context.Context) {
 	if s == nil || s.streamBridges == nil {
 		return
 	}
+	// Before any control connection: one to a gate left quiet must not
+	// reopen it while vmmd holds the guest paused (bridge_gate.go).
+	if q, ok := s.vmm.(quietGateReader); ok {
+		s.streamBridges.setQuietGateReader(q)
+	}
 	adopt := bridgeAdopter(s.adoptBridgeUnit)
 	if !InstanceBridgeUnitsEnabled() {
 		// Most nodes never ran a unit; skip the D-Bus connection for them.

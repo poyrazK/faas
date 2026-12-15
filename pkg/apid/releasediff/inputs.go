@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Package is one SBOM component: a package name (its purl without version
@@ -118,46 +117,4 @@ func versions(pkgs []Package) map[string]string {
 		out[name] = strings.Join(vs, ",")
 	}
 	return out
-}
-
-// Predecessor is the newest earlier deployment of to's app and scope that served.
-func Predecessor(deployments []state.Deployment, to state.Deployment) (state.Deployment, bool) {
-	var best state.Deployment
-	found := false
-	for _, d := range deployments {
-		if d.ID == to.ID || d.AppID != to.AppID || scope(d.Scope) != scope(to.Scope) || !d.CreatedAt.Before(to.CreatedAt) {
-			continue
-		}
-		if !servedRelease(d) {
-			continue
-		}
-		if !found || d.CreatedAt.After(best.CreatedAt) {
-			best, found = d, true
-		}
-	}
-	return best, found
-}
-
-func servedRelease(d state.Deployment) bool {
-	if scope(d.Scope) != api.DefaultEnvScope {
-		// Project environments can serve by release membership at zero weight.
-		return d.RolloutCompletedAt != nil || d.Status == state.DeployLive || d.Status == state.DeploySuperseded
-	}
-	if state.AbortedCanaryCandidate(d) {
-		return false
-	}
-	if d.ServingEndedAt != nil || (d.Status == state.DeployLive && d.TrafficPercent > 0) {
-		return true
-	}
-	// Older superseded rows can predate serving history. Explicit zero-weight
-	// rows need serving evidence even if their readiness rollout completed.
-	return d.Status == state.DeploySuperseded &&
-		(d.TrafficPercent > 0 || (!d.TrafficPercentExplicit && (d.RolloutCompletedAt != nil || len(d.StageState) == 0)))
-}
-
-func scope(s string) string {
-	if s == "" {
-		return api.DefaultEnvScope
-	}
-	return s
 }

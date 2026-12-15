@@ -87,6 +87,13 @@ func AppLayer(slug, deploymentID string) string {
 	return "apps/" + slug + "/" + deploymentID + ".ext4"
 }
 
+// AppBuildImage is the key of the OCI image archive a build keeps for the
+// services that read it as a service:<name> context (ADR-20261209221722):
+// apps/<slug>/<deploymentID>.oci.tar, beside the app layer.
+func AppBuildImage(slug, deploymentID string) string {
+	return "apps/" + slug + "/" + deploymentID + ".oci.tar"
+}
+
 // AppSidecarLayer is the key of one sidecar's ext4 layer (issue #463 /
 // ADR-069), next to the app layer: apps/<slug>/<deploymentID>-<name>.ext4.
 // Sidecar names are validated to a portable charset without slashes
@@ -99,6 +106,13 @@ func AppSidecarLayer(slug, deploymentID, sidecarName string) string {
 // predate deployments.rootfs_key: layers/<deploymentID>.ext4.
 func Layer(deploymentID string) string {
 	return "layers/" + deploymentID + ".ext4"
+}
+
+// ExecutionMarkerLayer is the platform drive1 of a standard-profile code run
+// (ADR-171): layers/run-<runtime>.ext4, holding only the execution marker
+// that tells guest-init to serve the one-shot executor. imaged publishes it.
+func ExecutionMarkerLayer(runtime string) string {
+	return "layers/run-" + runtime + ".ext4"
 }
 
 // JobLayer is the key of a materialized job image: jobs/<jobID>.ext4.
@@ -209,13 +223,33 @@ func SnapshotWarmVMState(deploymentID string) string {
 //   - runtime != "": base/runner-<runtime>-<arch>.ext4
 //
 // A runtime that shares another runtime's base (binary → go124, ADR-987)
-// resolves to that base's key.
+// resolves to that base's key. An upstream base (ADR-20261205152258) is
+// base/<runtime>-<arch>.ext4: its id already names the image and digest, and
+// it must not match the runner-* rules that key on the runtime name.
 func BaseForArch(runtime, arch string) string {
 	if runtime == "" {
 		return "base/base-" + arch + ".ext4"
 	}
+	if api.IsUpstreamBaseRuntime(runtime) {
+		return "base/" + runtime + "-" + arch + ".ext4"
+	}
 	return "base/runner-" + api.FunctionBaseRuntime(runtime) + "-" + arch + ".ext4"
 }
+
+// UpstreamBaseIndexPrefix holds imaged's index of upstream base digests
+// (ADR-20261205152258): one JSON object per catalog entry and linux/amd64
+// manifest digest, base/index/upstream/<name>/<hex>.json. It is a hint for
+// matching; staging re-resolves and verifies the digest it names.
+const UpstreamBaseIndexPrefix = "base/index/upstream/"
+
+// UpstreamBaseIndexEntry is the index object of catalog entry name at the
+// manifest digest hex (64 lowercase hex characters).
+func UpstreamBaseIndexEntry(name, digestHex string) string {
+	return UpstreamBaseIndexPrefix + name + "/" + digestHex + ".json"
+}
+
+// UpstreamBaseKeyPrefix starts every staged upstream base ext4 and sidecar.
+const UpstreamBaseKeyPrefix = "base/" + api.UpstreamBaseRuntimePrefix
 
 // BaseGenerationsPrefix holds every generation-addressed runtime base in
 // shared storage (ADR-20261026181418).
@@ -373,4 +407,9 @@ func SandboxImageIdentity(imageKey string) string {
 // UUID.
 func SandboxScreenshot(accountID, sandboxID, actionID string) string {
 	return "sandbox-screenshots/" + accountID + "/" + sandboxID + "/" + actionID + ".jpg"
+}
+
+// SandboxPDF is where a pdf action's kept PDF lives (ADR-20261208072512 §3).
+func SandboxPDF(accountID, sandboxID, actionID string) string {
+	return "sandbox-pdfs/" + accountID + "/" + sandboxID + "/" + actionID + ".pdf"
 }

@@ -37,8 +37,8 @@ const (
 	MatchReasonWouldDeliver          MatchReason = "would_deliver"
 	MatchReasonTenantMismatch        MatchReason = "tenant_mismatch"
 	MatchReasonPatternMismatch       MatchReason = "pattern_mismatch"
-	MatchReasonFilterMismatch        MatchReason = "content_filter_mismatch"
-	MatchReasonSchemaVersionMismatch MatchReason = "schema_version_mismatch"
+	MatchReasonFilterMismatch        MatchReason = api.EventRoutingFilterReasonContentMismatch
+	MatchReasonSchemaVersionMismatch MatchReason = api.EventRoutingFilterReasonSchemaVersionMismatch
 )
 
 // ValidatePattern validates an event source or type pattern without needing

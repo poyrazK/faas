@@ -1,0 +1,81 @@
+name: Gregale PostgreSQL recovery check
+
+# Copy to .github/workflows/gregale-postgres-recovery.yml. Call from the trusted
+# release workflow with the saved review and admitted recovery coordinates.
+on:
+  workflow_call:
+    inputs:
+      release_record:
+        description: Saved release context JSON from the review and admitted recovery
+        type: string
+      delivery_id:
+        description: Verified linked recovery delivery ID for a direct handoff
+        type: string
+      promotion_plan_id:
+        description: Original MCP promotion plan refused by the backup gate
+        type: string
+      environment_id:
+        description: Destination UUID from the original promotion plan
+        type: string
+      reviewed_commit_sha:
+        description: Commit SHA retained with the original release review
+        type: string
+    secrets:
+      GREG_API_TOKEN:
+        description: Project and PostgreSQL read token for release record lookup
+        required: false
+      GREG_MCP_ACCESS_TOKEN:
+        description: Management MCP access token for the original connection
+        required: true
+
+permissions: {}
+
+jobs:
+  recovery:
+    name: Gregale PostgreSQL recovery
+    runs-on: [self-hosted, linux, gregale-postgres-recovery]
+    timeout-minutes: 3
+    steps:
+      - name: Check the reviewed promotion
+        id: recovery
+        shell: bash
+        env:
+          RELEASE_RECORD: ${{ inputs.release_record }}
+          DELIVERY_ID: ${{ inputs.delivery_id }}
+          PROMOTION_PLAN_ID: ${{ inputs.promotion_plan_id }}
+          DESTINATION_ENVIRONMENT_ID: ${{ inputs.environment_id }}
+          REVIEWED_COMMIT_SHA: ${{ inputs.reviewed_commit_sha }}
+          GREG_RECOVERY_RECEIVER_DIR: ${{ vars.GREG_RECOVERY_RECEIVER_DIR }}
+          GREG_RECEIVER_DB: ${{ vars.GREG_RECEIVER_DB }}
+          GREG_PROJECT: ${{ vars.GREG_PROJECT }}
+          GREG_PROJECT_ID: ${{ vars.GREG_PROJECT_ID }}
+          GREG_ORGANIZATION: ${{ vars.GREG_ORGANIZATION }}
+          GREG_API_BASE_URL: ${{ vars.GREG_API_BASE_URL }}
+          GREG_API_TOKEN: ${{ secrets.GREG_API_TOKEN }}
+          GREG_MCP_URL: ${{ vars.GREG_MCP_URL }}
+          GREG_MCP_ACCESS_TOKEN: ${{ secrets.GREG_MCP_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${GREG_RECOVERY_RECEIVER_DIR:?Set the path to the installed receiver example}"
+          report_dir="$(mktemp -d "$RUNNER_TEMP/gregale-postgres-recovery.XXXXXXXX")"
+          report="$report_dir/gregale-postgres-recovery.json"
+          printf 'report=%s\n' "$report" >> "$GITHUB_OUTPUT"
+          args=()
+          if [[ -n "$RELEASE_RECORD" ]]; then
+            record="$report_dir/release-record.json"
+            printf '%s\n' "$RELEASE_RECORD" > "$record"
+            args+=(--release-record "$record")
+          fi
+          if [[ -n "$DELIVERY_ID$REVIEWED_COMMIT_SHA$PROMOTION_PLAN_ID$DESTINATION_ENVIRONMENT_ID" ]]; then
+            args+=("$DELIVERY_ID" --commit-sha "$REVIEWED_COMMIT_SHA"
+              --promotion-plan-id "$PROMOTION_PLAN_ID" --environment-id "$DESTINATION_ENVIRONMENT_ID")
+          fi
+          node "$GREG_RECOVERY_RECEIVER_DIR/ci-check.mjs" "${args[@]}" > "$report"
+      - name: Upload the recovery report
+        if: ${{ !cancelled() && steps.recovery.outputs.report != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: gregale-postgres-recovery
+          path: ${{ steps.recovery.outputs.report }}
+          if-no-files-found: error

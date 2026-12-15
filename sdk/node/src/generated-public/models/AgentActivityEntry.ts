@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AgentActivityRun } from './AgentActivityRun.js';
 /**
  * One write request an agent key made.
  */
@@ -25,5 +26,6 @@ export type AgentActivityEntry = {
    */
   reason?: string;
   created_at: string;
+  run?: AgentActivityRun;
 };
 

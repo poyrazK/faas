@@ -102,12 +102,12 @@ class Desktop(Sandbox):
         data = base64.b64decode(self._run("screenshot", "--base64").strip())
         return bytearray(data) if format == "bytearray" else data
 
-    def _click(self, button: str, x: Optional[int], y: Optional[int], double: bool = False) -> None:
+    def _click(self, button: str, x: Optional[int], y: Optional[int], times: str = "") -> None:
         if (x is None) != (y is None):
             raise InvalidArgumentException("pass both x and y, or neither")
         if x is None:
             x, y = self.get_cursor_position()
-        self._run("click", _coord("x", x), _coord("y", y), "--button", button, *(["--double"] if double else []))  # type: ignore[arg-type]
+        self._run("click", _coord("x", x), _coord("y", y), "--button", button, *([times] if times else []))  # type: ignore[arg-type]
 
     def left_click(self, x: Optional[int] = None, y: Optional[int] = None) -> None:
         """Clicks at (x, y), or where the pointer is."""
@@ -120,7 +120,11 @@ class Desktop(Sandbox):
         self._click("middle", x, y)
 
     def double_click(self, x: Optional[int] = None, y: Optional[int] = None) -> None:
-        self._click("left", x, y, double=True)
+        self._click("left", x, y, "--double")
+
+    def triple_click(self, x: Optional[int] = None, y: Optional[int] = None) -> None:
+        """Clicks three times at (x, y), or where the pointer is: selects a line or a field."""
+        self._click("left", x, y, "--triple")
 
     def move_mouse(self, x: int, y: int) -> None:
         self._run("move", _coord("x", x), _coord("y", y))

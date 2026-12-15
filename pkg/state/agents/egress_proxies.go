@@ -37,6 +37,15 @@ type EgressProxy struct {
 	AUPAcceptedBy string
 	AUPAcceptedAt time.Time
 	CreatedAt     time.Time
+	// Country is the ISO 3166-1 country the proxy exits in, or empty
+	// (ADR-20261204171327 §2).
+	Country string
+}
+
+// EgressProxyRef is what admission reads of a named proxy.
+type EgressProxyRef struct {
+	ID      string
+	Country string
 }
 
 // NewEgressProxy is a proxy to register: its URL already sealed, bound to
@@ -50,6 +59,8 @@ type NewEgressProxy struct {
 	Scheme        string
 	SealedURL     []byte
 	AUPAcceptedBy string
+	// Country is the country the proxy exits in, or empty.
+	Country string
 	// Max is the plan's SandboxEgressProxiesMax.
 	Max int
 }
@@ -66,7 +77,8 @@ func (s *Store) CreateEgressProxy(ctx context.Context, p NewEgressProxy) (Egress
 			return &LimitError{Limit: "SandboxEgressProxiesMax", Max: p.Max, Observed: int(n)}
 		}
 		row, err := s.q.CreateSandboxEgressProxy(ctx, tx, sqlc.CreateSandboxEgressProxyParams{ID: p.ID, AccountID: p.AccountID,
-			Name: p.Name, Host: p.Host, Port: int32(p.Port), Scheme: p.Scheme, SealedUrl: p.SealedURL, AupAcceptedBy: p.AUPAcceptedBy})
+			Name: p.Name, Host: p.Host, Port: int32(p.Port), Scheme: p.Scheme, SealedUrl: p.SealedURL, AupAcceptedBy: p.AUPAcceptedBy,
+			Country: optText(p.Country)})
 		if isUniqueViolation(err) {
 			return ErrEgressProxyExists
 		}
@@ -74,7 +86,8 @@ func (s *Store) CreateEgressProxy(ctx context.Context, p NewEgressProxy) (Egress
 			return fmt.Errorf("create egress proxy: %w", err)
 		}
 		out = EgressProxy{ID: row.ID, Name: row.Name, Host: row.Host, Port: int(row.Port), Scheme: row.Scheme,
-			AUPAcceptedBy: row.AupAcceptedBy, AUPAcceptedAt: row.AupAcceptedAt.Time.UTC(), CreatedAt: row.CreatedAt.Time.UTC()}
+			AUPAcceptedBy: row.AupAcceptedBy, AUPAcceptedAt: row.AupAcceptedAt.Time.UTC(), CreatedAt: row.CreatedAt.Time.UTC(),
+			Country: row.Country}
 		return nil
 	})
 	return out, err
@@ -89,21 +102,22 @@ func (s *Store) EgressProxies(ctx context.Context, accountID string) ([]EgressPr
 	out := make([]EgressProxy, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, EgressProxy{ID: r.ID, Name: r.Name, Host: r.Host, Port: int(r.Port), Scheme: r.Scheme,
-			AUPAcceptedBy: r.AupAcceptedBy, AUPAcceptedAt: r.AupAcceptedAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC()})
+			AUPAcceptedBy: r.AupAcceptedBy, AUPAcceptedAt: r.AupAcceptedAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(),
+			Country: r.Country})
 	}
 	return out, nil
 }
 
-// EgressProxyID is the id of the account's proxy called name.
-func (s *Store) EgressProxyID(ctx context.Context, accountID, name string) (string, error) {
-	id, err := s.q.SandboxEgressProxyIDByName(ctx, s.pool, sqlc.SandboxEgressProxyIDByNameParams{AccountID: accountID, Name: name})
+// EgressProxyRef is the id and country of the account's proxy called name.
+func (s *Store) EgressProxyRef(ctx context.Context, accountID, name string) (EgressProxyRef, error) {
+	row, err := s.q.SandboxEgressProxyIDByName(ctx, s.pool, sqlc.SandboxEgressProxyIDByNameParams{AccountID: accountID, Name: name})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
+		return EgressProxyRef{}, ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("find egress proxy: %w", err)
+		return EgressProxyRef{}, fmt.Errorf("find egress proxy: %w", err)
 	}
-	return id, nil
+	return EgressProxyRef{ID: row.ID, Country: row.Country}, nil
 }
 
 // DeleteEgressProxy removes a proxy no live session names.

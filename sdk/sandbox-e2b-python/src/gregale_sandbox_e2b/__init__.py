@@ -4,6 +4,7 @@ Written from E2B's public documentation; it copies no E2B code and is not
 affiliated with E2B. Not published until sandbox sessions launch.
 """
 
+from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncWatchHandle
 from .api import DEFAULT_API_BASE, ApiError
 from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
 from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
@@ -21,8 +22,19 @@ from .errors import (
     TimeoutException,
     UnsupportedException,
 )
-from .filesystem import OUTSIDE_MAX_BYTES, WORKSPACE, EntryInfo, FileType, Filesystem, WriteEntry, WriteInfo
-from .sandbox import BrowserEndpoint, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo
+from .filesystem import (
+    OUTSIDE_MAX_BYTES,
+    WORKSPACE,
+    EntryInfo,
+    FilesystemEvent,
+    FilesystemEventType,
+    FileType,
+    Filesystem,
+    WatchHandle,
+    WriteEntry,
+    WriteInfo,
+)
+from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
     "DEFAULT_API_BASE",
@@ -31,6 +43,13 @@ __all__ = [
     "OUTSIDE_MAX_BYTES",
     "WORKSPACE",
     "ApiError",
+    "AsyncCommandHandle",
+    "AsyncCommands",
+    "AsyncFilesystem",
+    "AsyncPty",
+    "AsyncSandbox",
+    "AsyncSandboxPaginator",
+    "AsyncWatchHandle",
     "AuthenticationException",
     "BrowserEndpoint",
     "CommandExitException",
@@ -42,6 +61,9 @@ __all__ = [
     "EntryInfo",
     "FileType",
     "Filesystem",
+    "FilesystemEvent",
+    "FilesystemEventType",
+    "WatchHandle",
     "InvalidArgumentException",
     "NotEnoughSpaceException",
     "NotFoundException",
@@ -58,11 +80,14 @@ __all__ = [
     "Sandbox",
     "SandboxException",
     "SandboxInfo",
+    "SandboxMetrics",
     "SandboxNotFoundException",
     "SandboxPaginator",
     "SandboxQuery",
     "SandboxState",
     "SnapshotInfo",
+    "CheckpointInfo",
+    "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",
     "WriteEntry",

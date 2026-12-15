@@ -59,7 +59,7 @@ func (s *PgStore) CreateIssueSplitRule(ctx context.Context, app, id, actor strin
 	if len(existing) >= api.IssueSplitRulesPerIssueMax {
 		return api.IssueSplitRule{}, &IssueLimitError{Resource: "split_rules", Limit: api.IssueSplitRulesPerIssueMax, Observed: int64(len(existing) + 1)}
 	}
-	count, err := q.IssueCount(ctx, tx, source.AppID)
+	count, err := q.IssueCountActive(ctx, tx, source.AppID)
 	if err != nil {
 		return api.IssueSplitRule{}, err
 	}

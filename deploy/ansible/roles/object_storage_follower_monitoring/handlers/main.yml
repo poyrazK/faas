@@ -1,0 +1,4 @@
+---
+- name: Reload systemd for object storage follower monitoring
+  ansible.builtin.systemd_service:
+    daemon_reload: true

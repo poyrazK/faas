@@ -50,3 +50,24 @@ func TestReplicationWorkFlagsAndProgress(t *testing.T) {
 		t.Fatal("CLI omitted paced local work", output.String(), err)
 	}
 }
+
+func TestReplicaPreflightValidatesVerificationFlags(t *testing.T) {
+	for _, flags := range [][]string{
+		{"--verify-progress"},
+		{"--verify-checkpoint=checks.db"},
+		{"--verify-workers=1"},
+		{"--verify-data", "--verify-workers=-1"},
+		{"--verify-data", "--verify-workers=17"},
+		{"--verify-max-issues=32"},
+		{"--verify-data", "--verify-max-issues=-1"},
+		{"--verify-data", "--verify-max-issues=101"},
+		{"--verify-bytes-per-second=1048576"},
+		{"--verify-data", "--verify-bytes-per-second=-1"},
+		{"--verify-data", "--verify-bytes-per-second=" + strconv.FormatInt(api.ObjectNodeReplicationMaxWorkBytes+1, 10)},
+	} {
+		args := append([]string{"replica-preflight", "--data-dir", "unused"}, flags...)
+		if err := runReplication(t.Context(), args, io.Discard, io.Discard); !errors.Is(err, objectnode.ErrInvalid) {
+			t.Fatal("invalid verification flags were not rejected before contacting the source", flags, err)
+		}
+	}
+}

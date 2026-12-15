@@ -47,6 +47,9 @@ type fakeVmmd struct {
 	// them.
 	profileSaves []*vmmdpb.SaveSandboxBrowserProfileRequest
 	profileErr   error
+	// stats answers SandboxStats, or statsErr fails it.
+	stats    *vmmdpb.SandboxStatsResponse
+	statsErr error
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -129,6 +132,8 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 		}
 	case sandboxproto.OpFileRename:
 		return struct{}{}, nil
+	case sandboxproto.OpFileWatch:
+		return watchGuest(req, call)
 	case sandboxproto.OpFileStat:
 		if req.Path == "." && f.noWorkspace {
 			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeNotFound, Message: "no such file or directory"}
@@ -164,7 +169,7 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 			return sandboxproto.CodeContextResult{Contexts: []sandboxproto.CodeContext{{ID: "default", Language: "python", Cwd: "/workspace"}}}, nil
 		}
 		return sandboxproto.CodeContextResult{}, nil
-	case sandboxproto.OpArchiveExtract:
+	case sandboxproto.OpArchiveExtract, sandboxproto.OpArchiveInstall:
 		n, err := call.ReadUpload(io.Discard, 1<<20)
 		if err != nil {
 			return nil, err

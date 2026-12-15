@@ -76,6 +76,28 @@ type DatabaseSwitchList struct {
 	Items []DatabaseSwitch `json:"items"`
 }
 
+// RollbackDatabaseRestorePreview describes the restore a rollback would use
+// for the exact pair. Writes after RestorePoint remain in SourceDatabase.
+type RollbackDatabaseRestorePreview struct {
+	CurrentDeploymentID string                   `json:"current_deployment_id"`
+	TargetDeploymentID  string                   `json:"target_deployment_id"`
+	SourceDatabase      ReleaseDatabaseRef       `json:"source_database"`
+	TargetName          string                   `json:"target_name"`
+	RestorePoint        string                   `json:"restore_point"`
+	UndoneReleases      []RollbackCrossedRelease `json:"undone_releases"`
+}
+
+// PreviewRollbackDatabaseRestore checks a database restore for a release pair.
+func (c *Client) PreviewRollbackDatabaseRestore(ctx context.Context, slug, current, target string) (RollbackDatabaseRestorePreview, error) {
+	query := url.Values{
+		"expected_current_deployment_id": {current},
+		"target_deployment_id":           {target},
+	}
+	var out RollbackDatabaseRestorePreview
+	err := c.do(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/database-switches/rollback-preview?"+query.Encode(), nil, &out)
+	return out, err
+}
+
 // MigrationDatabaseSwitch reports a live binding switch to a verified subscriber.
 type MigrationDatabaseSwitch struct {
 	DatabaseSwitch

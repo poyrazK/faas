@@ -32,7 +32,7 @@ func enqueueProjectImage(ctx context.Context, store Store, notif Notifier, p Enq
 	}
 	id := uuid.NewString()
 	if p.DeliveryID != "" {
-		id, _ = githubDeliveryIDs(p.DeliveryID, p.AppID)
+		id, _ = GitHubDeliveryIDs(p.DeliveryID, p.AppID)
 	}
 	input := state.Deployment{
 		ID: id, AppID: p.AppID, Kind: state.DeploymentKindImage,

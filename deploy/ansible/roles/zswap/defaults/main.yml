@@ -8,6 +8,12 @@ faas_zswap_enabled: false
 # written to it. Its size caps the UNCOMPRESSED bytes zswap can hold.
 faas_zswap_swapfile: /var/lib/faas/zswap/swapfile
 faas_zswap_swapfile_size_mb: 16384
+# A second slots-only swapfile, for hosts that compress more frozen memory
+# than the first holds: sandbox nodes (ADR-20261205174347 §5.2). A second
+# file, not a larger first one: resizing needs swapoff, which pulls every
+# compressed page back into RAM. 0 writes none.
+faas_zswap_slots_swapfile: /var/lib/faas/zswap/swapfile-slots
+faas_zswap_slots_swapfile_size_mb: 0
 # lz4 favours fast decompression, i.e. fast thaws; idle Node pages measured
 # 6-7x with it (ADR-906).
 faas_zswap_compressor: lz4

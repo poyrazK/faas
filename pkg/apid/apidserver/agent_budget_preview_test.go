@@ -87,7 +87,7 @@ func TestAgentBudgetPreviewWritesNothing(t *testing.T) {
 			t.Fatalf("approvals after a preview = %+v, %v", approvals, err)
 		}
 		since := time.Now().Add(-time.Hour)
-		if rows, err := store.ListAgentActivity(ctx, key.ID, since, state.AgentActivityCursor{}, 10); err != nil || len(rows) != 0 {
+		if rows, err := store.ListAgentActivity(ctx, key.ID, since, state.AgentActivityCursor{}, 10, 0); err != nil || len(rows) != 0 {
 			t.Fatalf("activity after a preview = %+v, %v", rows, err)
 		}
 		if recs, err := store.AgentUndoRecords(ctx, key.ID, since, 10); err != nil || len(recs) != 0 {

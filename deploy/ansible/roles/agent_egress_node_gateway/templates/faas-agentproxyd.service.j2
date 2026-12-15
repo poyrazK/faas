@@ -1,0 +1,59 @@
+# {{ ansible_managed }}
+# agentproxyd for the node-placed agent gateway: the agent_egress_gateway
+# role's unit, run inside the gateway's namespace. It dials out from the
+# namespace's uplink address, which the host masquerades to its own.
+[Unit]
+Description=Gregale agent egress politeness proxy (ADR-20261117185346)
+Documentation=https://github.com/poyrazK/faas/blob/main/docs/adr/20261117185346-agent-egress-gateway.md
+Requires=faas-agentgw-wg.service
+After=faas-agentgw-wg.service faas-agentgw-firewall.service
+PartOf=faas-agentgw-netns.service
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=faas-agentproxyd
+Group=faas-agentproxyd
+NetworkNamespacePath=/run/netns/{{ faas_agent_egress_node_netns }}
+ExecStart=/opt/faas/current/bin/agentproxyd \
+  -tunnel-cidr {{ faas_agent_egress_tunnel_cidr }} \
+  -node-prefix {{ faas_agent_egress_node_prefix }} \
+  -addresses {{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }} \
+  -http-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_http_port }} \
+  -tls-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_tls_port }} \
+  -registration-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_registration_port }} \
+  -metrics-listen {{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}:9473 \
+  -blocklist /etc/faas/agentproxyd/blocklist.txt
+ExecReload=/bin/kill -HUP $MAINPID
+# The connection log (ADR-20261117185346 §5): read it with
+# journalctl --namespace=agentproxyd.
+LogNamespace=agentproxyd
+Restart=on-failure
+RestartSec=2s
+MemoryHigh=768M
+MemoryMax=1G
+TasksMax=8192
+LimitNOFILE=65536
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectHostname=yes
+ProtectClock=yes
+ProtectProc=invisible
+ReadOnlyPaths=/etc/faas
+
+[Install]
+WantedBy=multi-user.target

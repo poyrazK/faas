@@ -162,8 +162,7 @@ func (s *PgStore) RecordEnvironmentQualificationSmokeReceipt(ctx context.Context
 	if err != nil {
 		return zero, mapErr(err)
 	}
-	inputs, err := runtimeConfigInputsFromSQL(config.Scope, config.BoundaryAt, config.Variables, config.SecretVersions,
-		config.SecretRefs, config.SidecarSecretVersions, config.AllSecrets)
+	inputs, err := runtimeInstanceConfigInputsFromSQL(config)
 	if err != nil || pgUUIDString(config.WakeID) != target.Execution.WakeID || !runtimeConfigInputsPostgresEqual(inputs, restored.Inputs) {
 		return zero, ErrConflict
 	}

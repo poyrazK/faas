@@ -1,0 +1,39 @@
+{
+  "rules": [
+    {
+      "id": "GM-0001",
+      "title": "Log4Shell JNDI lookup",
+      "reference": "CVE-2021-44228",
+      "mode": "observe",
+      "rule": "SecRule REQUEST_URI|REQUEST_HEADERS|REQUEST_COOKIES|ARGS|ARGS_NAMES|FILES|REQUEST_BODY \"@rx (?:(?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:jndi:|[^}]{0,20}(?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:::-|(?:lower|upper|env|sys|date|base64|main|java|ctx|k8s|docker|bundle|map|sd|marker|web|event|jvmrunargs|jndi|spring|log4j):[^-]|[^}]{0,20}:-[^}]{1,4}\\}(?:(?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)|[a-z]{0,4}:)))|(?:\\$|&dollar;?)\\}(?:\\{|&l(?:brace|cub);?)jndi:)\" \"id:10001,phase:2,t:none,t:urlDecodeUni,t:jsDecode,t:htmlEntityDecode,t:lowercase,msg:'Log4Shell JNDI lookup'\""
+    },
+    {
+      "id": "GM-0002",
+      "title": "Spring4Shell class loader parameter",
+      "reference": "CVE-2022-22965",
+      "mode": "observe",
+      "rule": "SecRule ARGS_NAMES|REQUEST_BODY \"@rx (?:^|[&\\x22])class\\.module\\.classloader\\.\" \"id:10002,phase:2,t:none,t:urlDecodeUni,t:lowercase,msg:'Spring4Shell class loader parameter'\""
+    },
+    {
+      "id": "GM-0003",
+      "title": "Text4Shell script, dns or url lookup",
+      "reference": "CVE-2022-42889",
+      "mode": "observe",
+      "rule": "SecRule REQUEST_URI|REQUEST_HEADERS|ARGS|ARGS_NAMES|REQUEST_BODY \"@rx (?:(?:\\$|&dollar;?)(?:\\{|&l(?:brace|cub);?)(?:script:|dns:|url:[^:}]{1,30}:(?:https?|file|ftp|jar|netdoc|mailto|gopher|jrt|ldaps?|rmi|dns):)|(?:\\$|&dollar;?)\\}(?:\\{|&l(?:brace|cub);?)(?:script|dns|url):)\" \"id:10003,phase:2,t:none,t:urlDecodeUni,t:jsDecode,t:htmlEntityDecode,t:lowercase,msg:'Text4Shell interpolation lookup'\""
+    },
+    {
+      "id": "GM-0004",
+      "title": "Next.js middleware bypass header",
+      "reference": "CVE-2025-29927",
+      "mode": "observe",
+      "rule": "SecRule REQUEST_HEADERS:x-middleware-subrequest \"@rx .\" \"id:10004,phase:1,t:none,msg:'Next.js x-middleware-subrequest from a client'\""
+    },
+    {
+      "id": "GM-0005",
+      "title": "React Server Components prototype reference",
+      "reference": "CVE-2025-55182",
+      "mode": "observe",
+      "rule": "SecRule REQUEST_BODY|ARGS_POST \"@rx (?:^|[^$])\\$[0-9]+(?:(?::[^\\\":\\s]*)*:(?:__proto__|constructor:constructor)|:constructor)\\b\" \"id:10005,phase:2,t:none,t:urlDecodeUni,t:jsDecode,msg:'React flight payload reaching a prototype'\""
+    }
+  ]
+}

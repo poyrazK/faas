@@ -70,7 +70,7 @@ END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $$ BEGIN
- IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stored_workflow_live_suites_workflow_fkey') THEN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'stored_workflow_live_suites'::regclass AND conname = 'stored_workflow_live_suites_workflow_fkey') THEN
   ALTER TABLE stored_workflow_live_suites ADD CONSTRAINT stored_workflow_live_suites_workflow_fkey
     FOREIGN KEY (app_id, name, environment_key) REFERENCES stored_workflows(app_id, name, environment_key) ON DELETE CASCADE NOT VALID;
  END IF;
@@ -78,7 +78,7 @@ END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $$ BEGIN
- IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stored_workflow_live_verifications_workflow_fkey') THEN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'stored_workflow_live_verifications'::regclass AND conname = 'stored_workflow_live_verifications_workflow_fkey') THEN
   ALTER TABLE stored_workflow_live_verifications ADD CONSTRAINT stored_workflow_live_verifications_workflow_fkey
     FOREIGN KEY (app_id, name, environment_key) REFERENCES stored_workflows(app_id, name, environment_key) ON DELETE CASCADE NOT VALID;
  END IF;
@@ -86,7 +86,7 @@ END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $$ BEGIN
- IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stored_workflow_live_baseline_promotions_workflow_fkey') THEN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'stored_workflow_live_baseline_promotions'::regclass AND conname = 'stored_workflow_live_baseline_promotions_workflow_fkey') THEN
   ALTER TABLE stored_workflow_live_baseline_promotions ADD CONSTRAINT stored_workflow_live_baseline_promotions_workflow_fkey
     FOREIGN KEY (app_id, name, environment_key) REFERENCES stored_workflows(app_id, name, environment_key) ON DELETE CASCADE NOT VALID;
  END IF;
@@ -94,7 +94,7 @@ END $$;
 -- +goose StatementEnd
 -- +goose StatementBegin
 DO $$ BEGIN
- IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'stored_workflow_live_baseline_retirements_workflow_fkey') THEN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'stored_workflow_live_baseline_retirements'::regclass AND conname = 'stored_workflow_live_baseline_retirements_workflow_fkey') THEN
   ALTER TABLE stored_workflow_live_baseline_retirements ADD CONSTRAINT stored_workflow_live_baseline_retirements_workflow_fkey
     FOREIGN KEY (app_id, name, environment_key) REFERENCES stored_workflows(app_id, name, environment_key) ON DELETE CASCADE NOT VALID;
  END IF;

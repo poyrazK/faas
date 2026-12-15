@@ -127,8 +127,22 @@ var AllowedAppWebhookEvents = []string{
 	"app.parked", "app.woken",
 	"app.health.changed",
 	"deployment.live", "deployment.failed",
-	"rollout.completed", "rollout.aborted",
+	ReleaseEventLossWebhookEvent,
+	ReleaseEventExecutionFailureWebhook,
+	ReleaseEventRoutingDriftWebhook,
+	ReleaseEventRoutingRestoredWebhook,
+	ReleaseEventRoutingReceiptUpdatedWebhook,
+	ReleaseEventRoutingRecoveryFinishedWebhook,
+	ReleaseEventRoutingRetryBatchFinishedWebhook,
+	ReleaseEventRoutingRetryHandlerFinishedWebhook,
+	ReleaseEventRoutingHandlerRetrySelectionFinishedWebhook,
+	ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook,
+	"rollout.completed", "rollout.aborted", RolloutOutcomeRecordedWebhookEvent, RolloutInvestigationReadyWebhookEvent,
 	"job.finished",
+	PostgresBackupFirstRunWebhookEvent,
+	PostgresBackupFirstRunOverdueWebhookEvent,
+	PostgresBackupScheduleRecoveryWebhookEvent,
+	PostgresPromotionQueryRegressionWebhookEvent,
 	"operation.finished",
 	"usage_statement.finalized",
 	"consumer.usage_threshold",
@@ -207,6 +221,14 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
+// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, job, action
+// and recording events account receivers may name (ADR-20261210083328). The
+// same events reach the account's bus as source gregale.sandboxes.
+var AllowedAccountSandboxWebhookEvents = []string{
+	SandboxEventReady, SandboxEventPaused, SandboxEventResumed, SandboxEventEnded,
+	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished,
+}
+
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself
 // delivers to webhooks. An app's explicit outbox delivery cannot use one: it
 // is signed with the same secret and sent with the same envelope and
@@ -218,7 +240,7 @@ func ReservedAppWebhookEvent(typ string) bool {
 	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
 		return true
 	}
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, DatadogWebhookEvents} {
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}
@@ -236,6 +258,19 @@ type DeploymentLiveWebhookPayload struct {
 	AppID        string `json:"app_id"`
 	DeploymentID string `json:"deployment_id"`
 	Status       string `json:"status"`
+	// Environment is the environment the deployment serves (`production`
+	// for the default scope), so a receiver can ignore staging releases
+	// (prod hunt r109). Older deliveries omit it.
+	Environment string `json:"environment,omitempty"`
+}
+
+// DeploymentWebhookEnvironment names the environment a deployment scope
+// serves in lifecycle webhook payloads, as the database trigger does.
+func DeploymentWebhookEnvironment(scope string) string {
+	if scope == "" || scope == "default" || scope == "production" {
+		return "production"
+	}
+	return scope
 }
 
 // DeploymentFailedWebhookPayload is the payload stored for a deployment.failed
@@ -244,6 +279,7 @@ type DeploymentFailedWebhookPayload struct {
 	AppID        string   `json:"app_id"`
 	DeploymentID string   `json:"deployment_id"`
 	Status       string   `json:"status"`
+	Environment  string   `json:"environment,omitempty"`
 	ErrorCode    string   `json:"error_code,omitempty"`
 	ErrorHint    string   `json:"error_hint,omitempty"`
 	ErrorWhy     string   `json:"error_why,omitempty"`

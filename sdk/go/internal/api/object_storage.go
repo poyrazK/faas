@@ -61,27 +61,35 @@ type ObjectDownloadResumeRange struct {
 	SizeBytes int64 `json:"size_bytes"`
 }
 
+// ObjectDownloadPartResumeRange selects the unread byte interval of one verified part.
+type ObjectDownloadPartResumeRange struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+}
+
 type ObjectSignRequest struct {
-	VersionID          string                     `json:"version_id,omitempty"`
-	IfMatch            string                     `json:"if_match,omitempty"`
-	IfNoneMatch        string                     `json:"if_none_match,omitempty"`
-	Method             string                     `json:"method"`
-	Key                string                     `json:"key"`
-	ExpiresIn          int64                      `json:"expires_in,omitempty"`
-	SizeBytes          *int64                     `json:"size_bytes,omitempty"`
-	ChecksumSHA256     string                     `json:"checksum_sha256,omitempty"`
-	ChecksumMode       string                     `json:"checksum_mode,omitempty"`
-	VerifyMultipart    bool                       `json:"verify_multipart,omitempty"`
-	ResumeRange        *ObjectDownloadResumeRange `json:"resume_range,omitempty"`
-	ContentType        string                     `json:"content_type,omitempty"`
-	CacheControl       string                     `json:"cache_control,omitempty"`
-	ContentDisposition string                     `json:"content_disposition,omitempty"`
-	ContentEncoding    string                     `json:"content_encoding,omitempty"`
-	ContentLanguage    string                     `json:"content_language,omitempty"`
-	Metadata           map[string]string          `json:"metadata,omitempty"`
-	Tags               map[string]string          `json:"tags,omitempty"`
-	Encryption         *ObjectEncryption          `json:"encryption,omitempty"`
-	Protection         *ObjectWriteProtection     `json:"protection,omitempty"`
+	VersionID          string                         `json:"version_id,omitempty"`
+	PartNumber         *int32                         `json:"part_number,omitempty"`
+	IfMatch            string                         `json:"if_match,omitempty"`
+	IfNoneMatch        string                         `json:"if_none_match,omitempty"`
+	Method             string                         `json:"method"`
+	Key                string                         `json:"key"`
+	ExpiresIn          int64                          `json:"expires_in,omitempty"`
+	SizeBytes          *int64                         `json:"size_bytes,omitempty"`
+	ChecksumSHA256     string                         `json:"checksum_sha256,omitempty"`
+	ChecksumMode       string                         `json:"checksum_mode,omitempty"`
+	VerifyMultipart    bool                           `json:"verify_multipart,omitempty"`
+	ResumeRange        *ObjectDownloadResumeRange     `json:"resume_range,omitempty"`
+	PartResumeRange    *ObjectDownloadPartResumeRange `json:"part_resume_range,omitempty"`
+	ContentType        string                         `json:"content_type,omitempty"`
+	CacheControl       string                         `json:"cache_control,omitempty"`
+	ContentDisposition string                         `json:"content_disposition,omitempty"`
+	ContentEncoding    string                         `json:"content_encoding,omitempty"`
+	ContentLanguage    string                         `json:"content_language,omitempty"`
+	Metadata           map[string]string              `json:"metadata,omitempty"`
+	Tags               map[string]string              `json:"tags,omitempty"`
+	Encryption         *ObjectEncryption              `json:"encryption,omitempty"`
+	Protection         *ObjectWriteProtection         `json:"protection,omitempty"`
 }
 
 // ObjectMultipartDownloadChecksum describes a checksummed object's ordered parts.

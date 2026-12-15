@@ -33,7 +33,9 @@ type composeExport struct {
 }
 
 type composeService struct {
-	Build       string            `yaml:"build"`
+	Build       string            `yaml:"build,omitempty"`
+	Image       string            `yaml:"image,omitempty"`
+	Command     []string          `yaml:"command,omitempty"`
 	Ports       []string          `yaml:"ports,omitempty"`
 	Expose      []string          `yaml:"expose,omitempty"`
 	Environment map[string]string `yaml:"environment,omitempty"`
@@ -150,6 +152,7 @@ func exportProjectCompose(ctx context.Context, client projectExportClient, slug 
 		service.Streaming = app.StreamingEnabled
 		export.Services[name] = service
 	}
+	notes = append(notes, exportRedisCaches(ctx, client, slug, project.Workloads, export.Services)...)
 	body, err := yaml.Marshal(export)
 	if err != nil {
 		return nil, nil, err

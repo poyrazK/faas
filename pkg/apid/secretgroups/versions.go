@@ -149,3 +149,27 @@ func (s Service) versionToAPI(owner Owner, v state.SecretGroupValueVersion) api.
 	return api.SecretGroupValueVersion{Version: v.SecretVersion, Kid: v.Kid, ValueHash: s.Host.DisplayValueHash(owner.ID, v.ValueHash),
 		ReplacedBy: v.ReplacedBy, ReplacedAt: v.ReplacedAt.UTC().Format(time.RFC3339Nano)}
 }
+
+// PurgeHistory serves DELETE …/values/{key}/versions (ADR-20261128195037,
+// amendment 2026-12-07): it destroys every retained earlier value of a key
+// and leaves the current value, so a leaked value goes without unsetting the
+// key linked apps still read.
+func (s Service) PurgeHistory(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	owner := ownerOf(r, acct)
+	name, key := r.PathValue("name"), r.PathValue("key")
+	groups, versions, ok := s.versionStores(w, key)
+	if !ok {
+		return
+	}
+	if !groupExists(r, groups, owner, name) {
+		writeStoreProblem(w, state.ErrNotFound, name, "")
+		return
+	}
+	purged, err := versions.PurgeSecretGroupValueVersions(r.Context(), owner.ID, name, key)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not purge the key's retained versions; retry"))
+		return
+	}
+	s.audit(r.Context(), "secret_group.history_purged", owner, name, map[string]any{"key": key, "versions": purged})
+	httpkit.WriteJSON(w, http.StatusOK, api.SecretHistoryPurgeResponse{Group: name, Key: key, Purged: purged})
+}

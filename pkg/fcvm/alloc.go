@@ -114,14 +114,19 @@ type Lease struct {
 	// processGeneration distinguishes a failed restore from the replacement
 	// cold boot using the same instance ID and allocator slot.
 	processGeneration uint64
-	Instance          string     // caller's instance id (e.g. a UUID); names the netns
-	Slot              int        // unique while live; the root of every other field
-	UID               int        // jailer --uid
-	GID               int        // jailer --gid (== UID)
-	HostIP            netip.Addr // routable veth host-side address, 10.100.x.y
-	Netns             string     // network namespace name, fc-<instance>
-	VethHost          string     // host-side veth (≤15 chars, derived from slot)
-	VethPeer          string     // netns-side veth (≤15 chars, derived from slot)
+	// sandboxCLI selects the sandbox-only guest-initiated channel.
+	sandboxCLI *sandboxCLIIdentity
+	// sandboxDocker selects the Docker Hub cache's guest-initiated channel
+	// (ADR-20261207161113 §6).
+	sandboxDocker bool
+	Instance      string     // caller's instance id (e.g. a UUID); names the netns
+	Slot          int        // unique while live; the root of every other field
+	UID           int        // jailer --uid
+	GID           int        // jailer --gid (== UID)
+	HostIP        netip.Addr // routable veth host-side address, 10.100.x.y
+	Netns         string     // network namespace name, fc-<instance>
+	VethHost      string     // host-side veth (≤15 chars, derived from slot)
+	VethPeer      string     // netns-side veth (≤15 chars, derived from slot)
 	// Plan is the apps row's owning plan tier (issue #301, ADR-044).
 	// Stamped at alloc time so every downstream consumer (Boot,
 	// Restore, Destroy, Kill) reads the same plan without a separate
@@ -181,6 +186,14 @@ type Lease struct {
 	// template sandbox session's private drive1 before boot
 	// (ADR-20261027090013); nil for every other VM.
 	SandboxManifest string
+	// SandboxDockerBoot is /etc/faas/sandbox-docker.json, staged beside
+	// SandboxManifest when a docker session boots with template commands
+	// (ADR-20261207161113 §1); "" otherwise.
+	SandboxDockerBoot string
+	// SandboxEgressTrustBoot is /etc/faas/sandbox-egress-trust.json, staged
+	// beside SandboxManifest when a brokered session boots with template
+	// commands (ADR-20261208174206 §5); "" otherwise.
+	SandboxEgressTrustBoot string
 	// cacheExportManifest is a deferred cache export run's build.json
 	// (WakeRequest.CacheExportManifest), staged before boot. Only boot reads
 	// it, so the native launch journal does not carry it. A string keeps

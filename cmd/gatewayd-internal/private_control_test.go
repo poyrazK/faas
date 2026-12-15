@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/role"
@@ -58,5 +59,44 @@ func TestPrivateControlMuxServesOnlyApidRoutes(t *testing.T) {
 				t.Fatalf("%s = %d, want %d", tt.path, rec.Code, tt.want)
 			}
 		})
+	}
+}
+
+func TestSandboxArchivePrivateControlBudget(t *testing.T) {
+	const socketTimeout = 75 * time.Millisecond
+	const path = "/v1/sandboxes/session/workspace:persist"
+	mux := newPrivateControlMux(nil, nil, nil)
+	mountSandboxArchiveControl(mux, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) < time.Duration(api.SandboxPersistTimeoutSec)*time.Second ||
+			r.PathValue("id") != "session" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Errorf("archive request lost its deadline, session ID, or credential")
+		}
+		time.Sleep(2 * socketTimeout)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	server := httptest.NewUnstartedServer(mux)
+	server.Config.WriteTimeout = socketTimeout
+	server.Start()
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = time.Second
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer fixture")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("archive status = %d", resp.StatusCode)
+	}
+	other := httptest.NewRecorder()
+	mux.ServeHTTP(other, httptest.NewRequest(http.MethodPost, "/v1/sandboxes/session/exec", nil))
+	if other.Code != http.StatusNotFound {
+		t.Fatalf("control listener exposed the command path: %d", other.Code)
 	}
 }

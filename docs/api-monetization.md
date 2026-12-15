@@ -965,7 +965,7 @@ gregale mcp policy --path . --name my-mcp
   sign-up page's. Past it, new callers get `429 consumer_signup_daily_limit`
   until the next UTC day; existing customers are not affected.
 - **Closing someone.** `gregale consumers revoke my-mcp CONSUMER` refuses
-  their calls with `403` within five minutes.
+  their calls with `403` within 15 seconds.
 - **Turning it on and off.** Changes reach the gateway within five
   minutes. If Gregale cannot reach its API while your server enrolls
   callers, they get `503 consumer_enrollment_unavailable` rather than free
@@ -1148,7 +1148,10 @@ that uses it records it.
 
 A server that checks credentials itself (`external-oauth`) needs a bearer
 token for the check to list its tools: store one as an app secret and
-publish with `--probe-secret <NAME>`; publish refuses without it. Servers
+publish with `--probe-secret <NAME>`; publish refuses without it. A
+production deploy whose environment does not hold that secret is refused
+at once with `mcp_probe_secret_missing`, naming the secret, and the
+previous release keeps serving. Servers
 behind gateway auth need nothing more: the check reaches the candidate
 directly.
 

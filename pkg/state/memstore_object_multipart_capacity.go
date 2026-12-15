@@ -94,10 +94,10 @@ func (m *MemStore) AdmitObjectMultipartCompletion(ctx context.Context, account, 
 		return err
 	}
 
-	return m.admitMultipartCompletionLocked(account, bucket, id, key, size, p, "")
+	return m.admitMultipartCompletionLocked(account, bucket, id, key, size, p, "", "")
 }
 
-func (m *MemStore) admitMultipartCompletionLocked(account, bucket, id, key string, size int64, p api.ObjectStoragePolicy, writeID string) error {
+func (m *MemStore) admitMultipartCompletionLocked(account, bucket, id, key string, size int64, p api.ObjectStoragePolicy, writeID, holdLease string) error {
 	now := m.clock().UTC()
 	upload := m.objectMultipartUploads[id]
 	if m.objectWriteKeyFencedLocked(bucket, key, id) || !validMultipartCapacityUpload(upload, account, bucket, true, now) || upload.Key != key || size < 1 || size > api.MaxObjectUploadBytes {
@@ -128,21 +128,18 @@ func (m *MemStore) admitMultipartCompletionLocked(account, bucket, id, key strin
 	if err != nil {
 		return err
 	}
-	if !all {
-		if m.objectGrants == nil {
-			m.objectGrants = map[string]map[string]int64{}
-		}
-		if m.objectGrants[bucket] == nil {
-			m.objectGrants[bucket] = map[string]int64{}
-		}
-		m.objectGrants[bucket][hash] = max(old, size)
-		m.trackObjectGrantLocked(bucket, hash, writeID, !exists)
+	if !all && holdLease == "" {
+		m.commitMultipartKeyGrantLocked(bucket, hash, writeID, size)
 	}
 	if writeID != "" {
 		if m.objectWriteAdmissions == nil {
 			m.objectWriteAdmissions = map[string]objectWriteAdmission{}
 		}
-		m.objectWriteAdmissions[writeID] = objectWriteAdmission{BucketID: bucket, KeyHash: hash, MultipartID: id, NativeVersion: all, NativeBytes: nativeGrantBytes(all, size)}
+		write := objectWriteAdmission{BucketID: bucket, KeyHash: hash, MultipartID: id, NativeVersion: all, NativeBytes: nativeGrantBytes(all, size)}
+		if holdLease != "" {
+			write.MultipartHold = multipartCompletionHold{Lease: holdLease, Bytes: delta, Keys: keys}
+		}
+		m.objectWriteAdmissions[writeID] = write
 	}
 	u := m.objectUsage[bucket]
 	u.GrantedBytes += delta
@@ -150,6 +147,18 @@ func (m *MemStore) admitMultipartCompletionLocked(account, bucket, id, key strin
 	m.objectUsage[bucket] = u
 	m.authorizeMultipartLocked(bucket, now)
 	return nil
+}
+
+func (m *MemStore) commitMultipartKeyGrantLocked(bucket, hash, writeID string, size int64) {
+	if m.objectGrants == nil {
+		m.objectGrants = map[string]map[string]int64{}
+	}
+	if m.objectGrants[bucket] == nil {
+		m.objectGrants[bucket] = map[string]int64{}
+	}
+	old, exists := m.objectGrants[bucket][hash]
+	m.objectGrants[bucket][hash] = max(old, size)
+	m.trackObjectGrantLocked(bucket, hash, writeID, !exists)
 }
 
 func (m *MemStore) ListObjectS3MultipartUploads(ctx context.Context, account, app, bucket, prefix, keyMarker, uploadMarker string, limit int32) ([]ObjectMultipartUpload, error) {

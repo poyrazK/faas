@@ -8,7 +8,7 @@ import type { IssueSavedViewFilters } from './IssueSavedViewFilters.js';
  */
 export type PutIssueSavedViewRequest = {
   /**
-   * Trimmed display name
+   * Trimmed display name, limited to 64 UTF-8 bytes without control characters.
    */
   name: string;
   filters: IssueSavedViewFilters;

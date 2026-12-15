@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,30 +40,7 @@ type EventReceipt struct {
 	NextPosition                                   int64
 }
 
-type EventReceiptRouting struct {
-	DeliveryDeadlineAt          *time.Time                   `json:"delivery_deadline_at,omitempty"`
-	DeliveryAgeOverride         bool                         `json:"delivery_age_override,omitempty"`
-	RoutingRetryPolicy          *api.EventRoutingRetryPolicy `json:"routing_retry_policy,omitempty"`
-	RetrySpentMS                int64                        `json:"retry_spent_ms,omitempty"`
-	FilterReason                string                       `json:"filter_reason,omitempty"`
-	RetryStopReason             string                       `json:"retry_stop_reason,omitempty"`
-	GenerationCapacityDeferrals *int                         `json:"generation_capacity_deferrals,omitempty"`
-	CapacityDeferrals           int                          `json:"capacity_deferrals"`
-	CapacityScope               string                       `json:"capacity_scope,omitempty"`
-	PendingAgeSeconds           *float64                     `json:"pending_age_seconds,omitempty"`
-	State                       string                       `json:"state"`
-	Attempts                    int                          `json:"attempts"`
-	Generation                  *int64                       `json:"generation,omitempty"`
-	GenerationAttempts          *int                         `json:"generation_attempts,omitempty"`
-	NextAttemptAt               *time.Time                   `json:"next_attempt_at,omitempty"`
-	LeaseUntil                  *time.Time                   `json:"lease_until,omitempty"`
-	UpdatedAt                   *time.Time                   `json:"updated_at,omitempty"`
-	LastError                   string                       `json:"last_error,omitempty"`
-	FailureCode                 string                       `json:"failure_code,omitempty"`
-	Retryable                   bool                         `json:"retryable"`
-	ReplayCount                 int64                        `json:"replay_count"`
-	LastReplayedAt              *time.Time                   `json:"last_replayed_at,omitempty"`
-}
+type EventReceiptRouting = api.EventReceiptRoutingResponse
 
 type EventReceiptExecution struct {
 	InvocationID             string     `json:"invocation_id"`
@@ -209,7 +187,9 @@ func (s *PgStore) EventReceipt(ctx context.Context, accountID, source, eventID s
 }
 
 func receiptRouting(progress PublishedEventRecipientProgress, status string, attempts int) EventReceiptRouting {
-	routing := EventReceiptRouting{FilterReason: progress.FilterReason, RetrySpentMS: progress.RetrySpentMS, RetryStopReason: progress.RetryStopReason, State: status, Attempts: attempts, CapacityDeferrals: progress.CapacityDeferrals, CapacityScope: progress.CapacityScope, NextAttemptAt: cloneEventReceiptTime(progress.NextAttemptAt), LastError: progress.LastError, FailureCode: progress.FailureCode, Retryable: progress.Retryable}
+	routing := EventReceiptRouting{FilterReason: progress.FilterReason, FilterReasonCode: cmp.Or(progress.FilterReasonCode, progress.FilterReason),
+		RetrySpentMS: progress.RetrySpentMS, RetryStopReason: progress.RetryStopReason, State: status, Attempts: attempts, CapacityDeferrals: progress.CapacityDeferrals,
+		CapacityScope: progress.CapacityScope, NextAttemptAt: cloneEventReceiptTime(progress.NextAttemptAt), LastError: progress.LastError, FailureCode: progress.FailureCode, Retryable: progress.Retryable}
 	if !progress.UpdatedAt.IsZero() {
 		at := progress.UpdatedAt
 		routing.UpdatedAt = &at

@@ -43,6 +43,59 @@ type Event struct {
 	Type string
 }
 
+// DeliveryHeaderPrefix starts every header that carries a verified delivery's
+// metadata to the app. The gateway drops x-gregale-webhook-* from public
+// requests, so a caller cannot send one to an app directly.
+const DeliveryHeaderPrefix = "x-gregale-webhook-"
+
+// maxDeliveryHeaderValue bounds a provider header value passed to the app.
+const maxDeliveryHeaderValue = 255
+
+// shopifyDeliveryHeaders are the Shopify headers an app needs besides the
+// body. A Shopify payload does not name the store it came from (orders/create
+// carries no shop), so an app installed on several stores reads the store
+// from X-Shopify-Shop-Domain. The signature header is deliberately absent.
+var shopifyDeliveryHeaders = []string{
+	"X-Shopify-Shop-Domain", "X-Shopify-Topic", "X-Shopify-API-Version",
+	"X-Shopify-Event-Id", "X-Shopify-Triggered-At",
+}
+
+// DeliveryHeaders returns the provider's own headers of a verified delivery
+// that Gregale passes to the app, renamed under DeliveryHeaderPrefix:
+// X-Shopify-Shop-Domain arrives as x-gregale-webhook-shopify-shop-domain.
+// A value that is empty, longer than maxDeliveryHeaderValue or not printable
+// ASCII is left out. Shopify signs only the body, so these values are what
+// the sender put on the delivery, exactly as when Shopify calls an app
+// directly.
+func DeliveryHeaders(provider string, headers http.Header) map[string]string {
+	if provider != ProviderShopify {
+		return nil
+	}
+	out := make(map[string]string, len(shopifyDeliveryHeaders))
+	for _, name := range shopifyDeliveryHeaders {
+		value := strings.TrimSpace(headers.Get(name))
+		if value == "" || len(value) > maxDeliveryHeaderValue || !printableASCII(value) {
+			continue
+		}
+		out[DeliveryHeaderPrefix+strings.TrimPrefix(strings.ToLower(name), "x-")] = value
+	}
+	return out
+}
+
+// IsProviderDeliveryHeader reports whether name is one DeliveryHeaders sets.
+func IsProviderDeliveryHeader(name string) bool {
+	return strings.HasPrefix(strings.ToLower(name), DeliveryHeaderPrefix+"shopify-")
+}
+
+func printableASCII(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x20 || value[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // ErrBadSignature reports a delivery none of the secrets signed.
 var ErrBadSignature = errors.New("inboundverify: signature does not verify")
 

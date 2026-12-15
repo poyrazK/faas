@@ -88,7 +88,7 @@ func testReleaseMembershipIsEnvironmentScoped(t *testing.T, store state.Store) {
 	}
 	scan := reposcan.Result{Workloads: []reposcan.Workload{{Name: web.WorkloadName, Class: reposcan.ClassHTTP, SourceSHA256: "new"}}}
 	safe := &api.ProjectSafeRelease{PreviousReleaseID: baseline.ID, TTLSeconds: 1800}
-	selected, err := serviceadditions.Plan(ctx, store, account, project, safe, apps, scan)
+	selected, err := serviceadditions.Plan(ctx, store, account, project, safe, apps, scan, serviceadditions.PlanSources{})
 	if err != nil || len(selected) != 1 || selected[0].ID != web.ID {
 		t.Fatalf("stage app blocked safe release: %v", err)
 	}

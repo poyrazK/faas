@@ -196,7 +196,9 @@
       <p>
         <a href="/dashboard/apps/{{.Data.App.Slug}}">← Back to {{.Data.App.Slug}}</a>
         · <a href="/dashboard/releases/{{.Data.Deployment.ID}}">Release timeline: rollout, gates and approvals →</a>
+        {{if .Data.ShowRebuild}} · <a href="#deployment-rebuild">Rebuild</a>{{end}}
       </p>
+      {{if .Data.ShowRebuild}}{{template "deployment-rebuild.html" .}}{{end}}
       <p>
         <span class="badge {{.Data.Deployment.Status}}">{{.Data.Deployment.Status}}</span>
         · Kind: <strong>{{.Data.Deployment.Kind}}</strong>
@@ -323,6 +325,158 @@
             <span class="deployer-field muted">(preview closed — deploy {{.Data.Deployment.Status}})</span>
           {{end}}
         </p>
+      {{end}}
+
+      {{with .Data.PreviewResponse}}
+      <section id="preview-response" class="hosting-receipt">
+        <h2>Preview response</h2>
+        {{if .DeploymentCommitSHA}}<p>{{if .SelectedPRHead}}Build commit{{else}}Commit{{end}} <code>{{.DeploymentCommitSHA}}</code></p>{{end}}
+        {{if and .SelectedPRHead (not .Previous)}}
+          <p>No response check has been recorded for PR head <code>{{.SelectedPRHead}}</code>.</p>
+        {{end}}
+        {{with .Previous}}
+          <p>Recorded PR check{{if ne .CommitSHA $.Data.PreviewResponse.DeploymentCommitSHA}} for head <code>{{.CommitSHA}}</code>{{end}}{{if .CheckedPath}} for <code>{{.CheckedPath}}</code>{{end}} returned HTTP <strong>{{.HTTPStatus}}</strong>.</p>
+          {{if and (not .Verified) (eq .CommitSHA $.Data.PreviewResponse.DeploymentCommitSHA)}}<p><a href="/dashboard/apps/{{$.Data.App.Slug}}/deployments/{{$.Data.Deployment.ID}}/preview-regression">Find regression</a></p>{{end}}
+          {{with .Diagnostics}}{{if .URL}}<p><a href="{{.URL}}">Diagnose failed request</a></p>{{end}}{{end}}
+        {{end}}
+        {{with .StartRepairCommand}}
+          <textarea id="preview-repair-command" aria-label="Start repair command" readonly rows="2">{{.}}</textarea>
+          <p><button id="copy-preview-repair" type="button">Copy start repair command</button> <span id="preview-repair-status" role="status"></span></p>
+          <script nonce="{{$.Nonce}}">
+          document.getElementById("copy-preview-repair").addEventListener("click", async () => {
+            const command = document.getElementById("preview-repair-command");
+            const status = document.getElementById("preview-repair-status");
+            try {
+              await navigator.clipboard.writeText(command.value);
+              status.textContent = "Command copied.";
+            } catch {
+              command.focus();
+              command.select();
+              status.textContent = "Copy the selected command.";
+            }
+          });
+          </script>
+        {{end}}
+        {{with .FailureEvidence}}
+          <section id="preview-diagnostics">
+            <h3>Failed request</h3>
+            <p>HTTP <strong>{{.HTTPStatus}}</strong> from deployment <code>{{.DeploymentID}}</code>.</p>
+            <p>Request <code>{{.RequestID}}</code> · trace <code>{{.TraceID}}</code></p>
+            {{if .Logs}}
+              <ul>{{range .Logs}}<li><code>{{.Message}}</code></li>{{end}}</ul>
+              {{if .LogsTruncated}}<p>Runtime log lines truncated.</p>{{end}}
+            {{else}}
+              <p>Runtime logs {{.LogsStatus}} for this request.</p>
+            {{end}}
+          </section>
+        {{end}}
+        {{if .FailureEvidenceUnavailable}}
+          <p id="preview-diagnostics">The retained request evidence is unavailable.</p>
+        {{end}}
+        {{with .BrowserReproductionCommand}}
+          <section id="preview-browser-reproduction">
+            <h3>Reproduce locally</h3>
+            <label for="browser-reproduction-command">Run in the repository checkout</label>
+            <textarea id="browser-reproduction-command" readonly rows="3">{{.}}</textarea>
+          </section>
+        {{end}}
+        {{if .Unavailable}}
+          {{if .SelectedPRHead}}<p>This deployment no longer serves the selected PR head.</p>
+          {{else}}<p>This deployment is no longer available for response checks.</p>{{end}}
+        {{else if .CSRF}}
+          <form method="post" action="{{.Action}}#preview-response">
+            <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+            <label for="preview-response-path">GET path</label>
+            <input id="preview-response-path" name="path" value="{{.Path}}" maxlength="2048" required>
+            <button type="submit">Check response</button>
+          </form>
+        {{end}}
+        {{with .Result}}
+          <p>HTTP <strong>{{.HTTPStatus}}</strong> from deployment <code>{{.DeploymentID}}</code>.</p>
+          {{if .Body}}<pre>{{.Body}}</pre>{{end}}
+          {{if .BodyTruncated}}<p>Response body truncated.</p>{{end}}
+        {{end}}
+        {{if .ShareRevoked}}<p role="status">Review link revoked.</p>{{end}}
+        {{if .ShareExpiresAt}}<p>Review link expires at {{.ShareExpiresAt}}.</p>{{end}}
+        {{if .ShareURL}}
+          <p><label for="preview-review-url">Copy this review link</label>
+            <input id="preview-review-url" type="url" value="{{.ShareURL}}" readonly></p>
+        {{end}}
+        {{if .ShareCSRF}}
+          <form method="post" action="{{.ShareAction}}#preview-response">
+            <input type="hidden" name="csrf_token" value="{{.ShareCSRF}}">
+            {{if .SharePath}}
+              <p>Anyone with the link can view the response from <code>{{.SharePath}}</code> for up to 30 minutes.</p>
+              <button type="submit" name="operation" value="create">{{if .ShareExpiresAt}}Replace review link{{else}}Share verified preview{{end}}</button>
+            {{end}}
+            {{if .ShareExpiresAt}}<button type="submit" name="operation" value="revoke">Revoke review link</button>{{end}}
+          </form>
+        {{end}}
+        {{if .BrowserRevoked}}<p role="status">Browser access revoked.</p>{{end}}
+        {{if .BrowserURL}}
+          <p><label for="preview-browser-url">Copy temporary browser link</label>
+            <input id="preview-browser-url" type="url" value="{{.BrowserURL}}" readonly></p>
+          <p><a href="{{.BrowserURL}}" target="_blank" rel="noopener noreferrer">Open in browser</a></p>
+        {{end}}
+        {{if .BrowserCSRF}}
+          <form method="post" action="{{.BrowserAction}}#preview-response">
+            <input type="hidden" name="csrf_token" value="{{.BrowserCSRF}}">
+            {{if .CanShareBrowser}}
+              <p>Anyone with the link can make GET and HEAD requests to this deployment for up to 30 minutes.</p>
+              <button type="submit" name="operation" value="create">{{if .BrowserExpiresAt}}Replace browser link{{else}}Create browser link{{end}}</button>
+            {{end}}
+            {{if .BrowserExpiresAt}}
+              <p>Browser access expires at {{.BrowserExpiresAt}}.</p>
+              <button type="submit" name="operation" value="revoke">Revoke browser access</button>
+            {{end}}
+          </form>
+        {{end}}
+      </section>
+      {{if or .Feedback .FeedbackUnavailable}}
+      <section id="preview-feedback" aria-labelledby="preview-feedback-heading">
+        <h2 id="preview-feedback-heading">Preview feedback</h2>
+        {{if .FeedbackUnavailable}}
+          <p>Feedback is temporarily unavailable.</p>
+        {{else}}
+          {{$review := .}}
+          <p>{{.Feedback.OpenCount}} unresolved</p>
+          {{if .FeedbackCSRF}}
+            <form method="post" action="{{.FeedbackAction}}">
+              <input type="hidden" name="csrf_token" value="{{.FeedbackCSRF}}">
+              <input type="hidden" name="thread_id" value="{{.NewFeedbackID}}">
+              <p><label for="preview-feedback-path">Route</label>
+                <input id="preview-feedback-path" name="path" value="/" maxlength="2048" required></p>
+              <p><label for="preview-feedback-note">Review note</label>
+                <textarea id="preview-feedback-note" name="note" maxlength="1024" rows="4" required></textarea></p>
+              <button type="submit" name="operation" value="create">Add feedback</button>
+            </form>
+          {{end}}
+          {{range .Feedback.Threads}}
+          <article id="feedback-{{.ID}}">
+            <h3><code>{{.Path}}</code> · {{if .Resolution}}Resolved{{else}}Open{{end}}</h3>
+            <pre>{{.Note}}</pre>
+            <p>Reported on <code>{{.CommitSHA}}</code> ·
+              <a href="/dashboard/apps/{{$.Data.App.Slug}}/deployments/{{.DeploymentID}}#preview-feedback"><code>{{.DeploymentID}}</code></a></p>
+            {{with .Resolution}}
+              <p>Resolved on <code>{{.CommitSHA}}</code> ·
+                <a href="/dashboard/apps/{{$.Data.App.Slug}}/deployments/{{.DeploymentID}}#preview-feedback"><code>{{.DeploymentID}}</code></a></p>
+            {{else}}
+              {{if $review.CanResolveFeedback}}
+                <form method="post" action="{{$review.FeedbackAction}}">
+                  <input type="hidden" name="csrf_token" value="{{$review.FeedbackCSRF}}">
+                  <input type="hidden" name="thread_id" value="{{.ID}}">
+                  <button type="submit" name="operation" value="resolve">Resolve on this deployment</button>
+                </form>
+              {{else if $review.Feedback.ReviewURL}}
+                <p><a href="{{$review.Feedback.ReviewURL}}">Review the current deployment</a></p>
+              {{end}}
+            {{end}}
+          </article>
+          {{end}}
+          {{if .Feedback.More}}<p>Showing 20 threads, unresolved first.</p>{{end}}
+        {{end}}
+      </section>
+      {{end}}
       {{end}}
 
       {{with .Data.HostingReceipt}}

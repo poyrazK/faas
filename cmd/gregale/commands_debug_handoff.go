@@ -20,7 +20,7 @@ const debugHandoffUsage = "usage: gregale debug handoff --from PATH [--verificat
 	"       gregale debug handoff --archive PATH [--follow-up NOTE_ID [--until RFC3339]]\n" +
 	"       gregale debug handoff --package DIR\n" +
 	"       gregale debug handoff --incident-dir DIR [--follow-up NOTE_ID [--until RFC3339]]\n" +
-	"       gregale debug handoff --latest [--app SLUG] [--environment ENV] [--root DIR] [--follow-up NOTE_ID [--until RFC3339]]"
+	"       gregale debug handoff --latest [--app SLUG] [--env ENV] [--root DIR] [--follow-up NOTE_ID [--until RFC3339]]"
 const debugHandoffPackageHelp = "open a portable shift handoff and check its archives offline"
 const debugHandoffFollowUpHelp = "review a saved follow-up by its exact note ID"
 const debugHandoffUntilHelp = "review a follow-up before this RFC3339 timestamp (requires --follow-up)"

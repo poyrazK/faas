@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/onebox-faas/faas/pkg/githubscope"
 	"sort"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/githubscope"
 	"github.com/onebox-faas/faas/pkg/reconcile"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -43,6 +43,9 @@ func (s *Service) dispatchRepositoryAccounts(ctx context.Context, installationID
 	var failures []error
 	handled := false
 	for _, accountID := range accounts {
+		if retry, ok := previewConfigurationRetry(ctx); ok && retry.AccountID != accountID {
+			continue
+		}
 		// Service contains dependencies, not locks or mutable per-request state.
 		// Scope a copy so concurrent deliveries cannot change each other's account.
 		scoped := *s

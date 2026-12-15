@@ -32,17 +32,18 @@ const (
 	capabilityLogDrains = "log-drains"
 )
 
-// capabilityDecision decides capability flags from the daemon's platform-flag
-// set, which the runtime-config watcher keeps current. gatewayd-internal
-// knows only the account, so flags it consumes take account rules alone.
-func capabilityDecision(flags *platformflags.Set) (func(capability, accountID string) bool, error) {
+// capabilitySubjectDecision decides capability flags from the daemon's
+// platform-flag set, which the runtime-config watcher keeps current.
+// gatewayd-internal mostly knows only the account, so most decisions pass an
+// account-only subject and flags it consumes take account rules alone. A
+// decision that loaded the account's plan and organization passes them too,
+// so a plan rule on its flag applies.
+func capabilitySubjectDecision(flags *platformflags.Set) (func(capability string, subject platformflags.Subject) bool, error) {
 	decider, err := capflags.Load(flags.Snapshot)
 	if err != nil {
 		return nil, fmt.Errorf("gatewayd: load capability catalog: %w", err)
 	}
-	return func(capability, accountID string) bool {
-		return decider.Enabled(capability, platformflags.Subject{AccountID: accountID})
-	}, nil
+	return decider.Enabled, nil
 }
 
 // capabilityRules drops the rules whose account has capability off. It

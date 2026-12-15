@@ -79,6 +79,8 @@ func TestCreateDesktopRefused(t *testing.T) {
 		{"an image", pro(), `{"preset":"desktop","image":"ghcr.io/acme/box"}`, http.StatusBadRequest},
 		{"a template", pro(), `{"preset":"desktop","template":"mine"}`, http.StatusBadRequest},
 		{"browser", pro(), `{"preset":"desktop","browser":true}`, http.StatusBadRequest},
+		{"public desktop view", pro(), `{"preset":"desktop","ports":[{"port":6080,"visibility":"public"}]}`, http.StatusBadRequest},
+		{"public desktop VNC", pro(), `{"preset":"desktop","ports":[{"port":5900,"visibility":"public"}]}`, http.StatusBadRequest},
 		{"too little RAM", pro(), `{"preset":"desktop","ram_mb":1535}`, http.StatusBadRequest},
 		{"too wide", pro(), `{"preset":"desktop","resolution":"2560x1080"}`, http.StatusBadRequest},
 		{"too short", pro(), `{"preset":"desktop","resolution":"1024x400"}`, http.StatusBadRequest},

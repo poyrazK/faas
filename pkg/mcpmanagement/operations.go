@@ -42,9 +42,9 @@ var operationKinds = map[string]bool{"restart": true, "scale": true, "env": true
 
 type operationArgs struct {
 	App         string `json:"app" jsonschema:"Existing app slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
-	Reason      string `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	Reason      string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type scalePlanArgs struct {
@@ -87,13 +87,13 @@ func registerOperations(s *mcp.Server, m *management) {
 	register(s, m, "gregale_get_config", "Inspect variable names, latest configuration revision and guard status in the selected scope. No variable or secret values are returned.", m.getConfig)
 	register(s, m, "gregale_list_config_history", "List bounded configuration history and guard decisions without values.", m.listConfigHistory)
 	register(s, m, "gregale_plan_restart", "Review a fresh cold restart of the default app scope so current variables and secrets reach running processes. Native restart is app-wide; named-environment-only connections cannot use it.", m.planRestart)
-	register(s, m, "gregale_get_restart", "Inspect native durable restart processing by wake_id. Completion is separate from application health.", m.getRestart)
+	register(s, m, "gregale_get_restart", "Read restart processing by wake_id. Check health separately.", m.getRestart)
 	register(s, m, "gregale_plan_scale", "Review RAM, CPU, concurrency or warm-instance changes. With managed PostgreSQL read access, uses serving Data API pool reports or the postgres_pool_max override to estimate extra connections for a higher replica ceiling. Pins a native scaling revision and immutable target. Apply recovers the same request after interruption; native plan and residency limits apply.", m.planScale)
 	if m.hasCapability(api.ScopeEnvWrite) {
 		register(s, m, "gregale_plan_config_rollback", "Review restoring non-secret variables to an exact configuration revision. Secret values cannot be restored. Protected environments require their approved workflow.", m.planConfigRollback)
-		register(s, m, "gregale_plan_env_change", "Review setting non-secret variables in a consented default or named scope. Credential-like inputs are rejected. No secret-write scope is required; apply with gregale_apply_env_change.", m.planNativeEnvChange)
+		register(s, m, "gregale_plan_env_change", "Review non-secret variables for a consented environment. Apply with gregale_apply_env_change.", m.planNativeEnvChange)
 		if m.opts.AllowWrites {
-			registerTool(s, m, "gregale_apply_env_change", "Apply a reviewed non-secret configuration plan. All variables and one configuration revision commit atomically. Retry the same plan ID after an uncertain response to recover its original receipt.", false, m.applyOperation)
+			registerTool(s, m, "gregale_apply_env_change", "Apply the reviewed non-secret variables atomically. Retry the same plan ID to recover its receipt.", false, m.applyOperation)
 		}
 	}
 	if m.opts.AllowWrites {
@@ -491,11 +491,17 @@ func (m *management) applyNativeEnv(ctx context.Context, p *releasePlan, retry b
 	}
 	out := map[string]any{"updated_keys": result.UpdatedKeys, "revision": result.ConfigChange.Revision, "config_change": result.ConfigChange}
 	if a.Restart {
-		r, err := m.client.RestartAppFresh(ctx, p.App)
+		// Restart only the deployment serving the scope written, as the CLI
+		// does: a staging change leaves production running.
+		r, notRunning, err := m.client.RestartAppFreshInScope(ctx, p.App, p.Scope)
 		if err != nil {
 			return nil, err
 		}
-		out["wake_id"] = r.WakeID
+		if notRunning {
+			out["not_running"] = true
+		} else {
+			out["wake_id"] = r.WakeID
+		}
 	}
 	return out, nil
 }

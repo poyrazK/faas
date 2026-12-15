@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/releaseevents"
 	"github.com/onebox-faas/faas/pkg/bindingcheck"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -88,14 +89,23 @@ func (s *server) promoteDeploymentWithBindingPolicy(w http.ResponseWriter, r *ht
 		return
 	}
 	req.RequireApplicationAck = req.RequireApplicationAck || requireAck
-	result, report, problem := s.executeBindingPromotion(r, acct, app, deployment, req, age, request.CachePlanVersion, request.CacheAttemptID)
+	ctx, eventLoss, problem := releaseevents.PrepareLossPromotion(ctx, s.store, acct.ID, deployment, 100, req.EventLossPolicy)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	r = r.WithContext(ctx)
+	result, report, problem := s.executeBindingPromotion(r, acct, app, deployment, req, age, request.CachePlanVersion, request.CacheAttemptID, eventLoss)
+	releaseevents.RecordLossPromotion(ctx, s.audit, acct, app, eventLoss)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
 	s.emitBindingPromotion(r, acct, app, result, report)
+	resp := s.deploymentResponse(ctx, result.Deployment, app)
+	resp.EventLossPromotion = releaseevents.LossPromotionReceipt(eventLoss)
 	writeJSON(w, http.StatusOK, api.BindingPromotionResponse{
-		Deployment: s.deploymentResponse(ctx, result.Deployment, app), FromPercent: result.FromPercent,
+		Deployment: resp, FromPercent: result.FromPercent,
 		ToPercent: 100, AlreadyPromoted: result.FromPercent == 100, BindingsCheck: &report,
 	})
 }
@@ -252,6 +262,12 @@ func bindingPromotionDeadline(report api.BindingCheckReport, inventory api.AppBi
 			deadline = end
 		}
 	}
+	for _, requirement := range report.ObjectStorageRequirements {
+		if _, expires, ok := api.ParseRestoredObjectPolicy(requirement); ok && (deadline.IsZero() || expires.Before(deadline)) {
+			deadline = expires
+			expiration.Code, expiration.Message = "restored_object_policy_expired", "The approved restore probe file expired before promotion."
+		}
+	}
 	for _, item := range inventory.Bindings {
 		if !api.QueueBindingInScope(item, report.Scope) || item.State != "enabled" || item.Access != "push" || item.ObservedAt == nil {
 			continue
@@ -273,7 +289,7 @@ func bindingPromotionDeadline(report api.BindingCheckReport, inventory api.AppBi
 	return deadline, expiration
 }
 
-func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, app state.App, deployment state.Deployment, req api.BindingPromotionRequest, age time.Duration, cachePlanVersion, cacheAttemptID string) (state.BindingPromotionResult, api.BindingCheckReport, *api.Problem) {
+func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, app state.App, deployment state.Deployment, req api.BindingPromotionRequest, age time.Duration, cachePlanVersion, cacheAttemptID string, eventLoss *api.EventLossPromotionReport) (state.BindingPromotionResult, api.BindingCheckReport, *api.Problem) {
 	contractCtx, contractProblem := s.contractTrafficContext(r.Context(), app, deployment)
 	if contractProblem != nil {
 		return state.BindingPromotionResult{}, api.BindingCheckReport{}, contractProblem
@@ -308,6 +324,9 @@ func (s *server) executeBindingPromotion(r *http.Request, acct state.Account, ap
 		return err
 	})
 	if err != nil {
+		if problem := releaseevents.LossPromotionProblem(err, eventLoss); problem != nil {
+			return result, observation.report, problem
+		}
 		return result, observation.report, bindingPromotionWriteProblem(err, observation.report, observation.expiration)
 	}
 	observation.report.CheckedAt = result.CheckedAt
@@ -342,6 +361,12 @@ func bindingPromotionWriteProblem(err error, report api.BindingCheckReport, expi
 		return preparedCachePromotionProblem("The cache preparation expired or became unavailable before promotion. Try preparing the routes again.")
 	case errors.Is(err, state.ErrTrafficServingChanged):
 		return api.ErrTrafficServingChanged()
+	case errors.Is(err, state.ErrStagedGitHubCheckRequired):
+		return stagedGitHubCheckProblem("Refresh the release and retry promotion after its required job passes.")
+	case errors.Is(err, state.ErrDeploymentCheckPolicyChanged):
+		return deploymentCheckPolicyChangedProblem()
+	case errors.Is(err, state.ErrStagedBrowserCheckRequired):
+		return stagedBrowserGateProblem("The exact staged deployment must pass its browser check before it receives traffic.")
 	case errors.Is(err, state.ErrTrafficChangeDuringCanary):
 		return api.ErrTrafficChangeDuringCanary()
 	case errors.Is(err, state.ErrDeploymentNotLive):

@@ -88,7 +88,7 @@ func (capture *projectReleaseConfigCapture) prepareSecrets(input api.ProjectRele
 		w.SecretTarget = []releaseSecretVersion{}
 		for _, row := range w.LiveSecrets {
 			if row.ManagedPostgresBindingID != "" || row.ManagedObjectStorageCredentialID != "" || defaultSecretClass(row.SecretClass) != api.SecretClassPersistent {
-				return fmt.Errorf("release secrets cannot capture managed or ephemeral credentials")
+				return fmt.Errorf("release secrets cannot capture managed, ephemeral or build-only credentials")
 			}
 			w.SecretTarget = append(w.SecretTarget, releaseSecretFromRow(w.AppID, row))
 		}

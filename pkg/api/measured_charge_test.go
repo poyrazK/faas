@@ -75,3 +75,31 @@ func TestAgentReservationAndCharge(t *testing.T) {
 		})
 	}
 }
+
+// adr: 20261205174347 — a sandbox session is charged its guest memory with a
+// floor, its start charge before any sample, and books at most 256 MB.
+func TestSandboxChargeAndReservation(t *testing.T) {
+	nan := math.NaN()
+	for _, tc := range []struct {
+		name             string
+		ram              int
+		charge           float64
+		reserve, charged int
+	}{
+		{name: "unsampled", ram: 1024, charge: nan, reserve: 256, charged: 264},
+		{name: "negative is unsampled", ram: 1024, charge: -1, reserve: 256, charged: 264},
+		{name: "compressed below the floor", ram: 1024, charge: 12.5, reserve: 256, charged: 72},
+		{name: "worked", ram: 1024, charge: 540.2, reserve: 256, charged: 549},
+		{name: "capped at the plan", ram: 512, charge: 900, reserve: 256, charged: 520},
+		{name: "a small plan", ram: 128, charge: nan, reserve: 128, charged: 136},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SandboxReservationMB(tc.ram); got != tc.reserve {
+				t.Errorf("reservation %d, want %d", got, tc.reserve)
+			}
+			if got := SandboxChargeMB(tc.ram, tc.charge); got != tc.charged {
+				t.Errorf("charge %d, want %d", got, tc.charged)
+			}
+		})
+	}
+}

@@ -76,3 +76,26 @@ func TestRedisCLIConnectionHintNamesTheBinding(t *testing.T) {
 		}
 	}
 }
+
+// Prod hunt 2026-12-05: an error reply reached the CLI as
+// guest_protocol_error, because the failed result carried no message.
+func TestRedisCLIErrorMessage(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"(error) WRONGTYPE Operation against a key holding the wrong kind of value\n", "WRONGTYPE Operation against a key holding the wrong kind of value"},
+		{"(error) \n", "the cache answered with an error"},
+		{"(error) ERR " + strings.Repeat("x", 5000) + "\n", ("ERR " + strings.Repeat("x", 5000))[:redisCLIErrorMessageMax]},
+	}
+	for _, tt := range tests {
+		if got := redisCLIErrorMessage(tt.in); got != tt.want {
+			t.Errorf("redisCLIErrorMessage(%.40q) = %.60q, want %.60q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// Moving the reader to pkg/rediscli dropped the cap from its error; the
+// guest names it again, and without the binding hint (code review 2026-12-06).
+func TestRedisCLIReplyTooLargeNamesTheCap(t *testing.T) {
+	if got := redisCLIReplyTooLargeMessage(); !strings.Contains(got, "1 MiB") || strings.Contains(got, "redis bind") {
+		t.Fatalf("message = %q, want the 1 MiB cap and no binding hint", got)
+	}
+}

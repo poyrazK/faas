@@ -37,6 +37,22 @@ func TestZswapIsACanaryOnProductionComputeNodes(t *testing.T) {
 		}
 		seen[name] = true
 	}
+	// Sandbox nodes (ADR-20261205174347 §5.2) get extra slots and pool; a
+	// node takes them only as a zswap canary.
+	sandbox, ok := vars["faas_zswap_sandbox_nodes"].([]any)
+	if !ok {
+		t.Errorf("faas_zswap_sandbox_nodes = %v, want a list", vars["faas_zswap_sandbox_nodes"])
+	}
+	for _, n := range sandbox {
+		if name, _ := n.(string); !seen[name] {
+			t.Errorf("sandbox node %v is not a zswap canary %v", n, canary)
+		}
+	}
+	for _, key := range []string{"faas_zswap_slots_swapfile_size_mb", "faas_zswap_tenant_max", "faas_zswap_compressor"} {
+		if expr, _ := vars[key].(string); !strings.Contains(expr, "in faas_zswap_sandbox_nodes") {
+			t.Errorf("%s = %v, want it sized by faas_zswap_sandbox_nodes", key, vars[key])
+		}
+	}
 	// Production compute roots have ~9 GB free; a swapfile cannot be sparse.
 	size, _ := vars["faas_zswap_swapfile_size_mb"].(int)
 	if size <= 0 || size > 4096 {

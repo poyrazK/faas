@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font: 1rem/1.55 ui-sans-serif, system-ui, sans-serif; max-width: 54rem; margin: 2rem auto; padding: 0 1rem; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+{{with .Data}}
+  <p><a href="https://github.com/{{.Repository}}/pull/{{.PRNumber}}">{{.Repository}} #{{.PRNumber}}</a></p>
+  <h1>{{.App}} production review</h1>
+  <p>{{.Summary}}</p>
+  {{if .PreviewRetired}}<p>The preview has been torn down. Its release evidence is retained here.</p>{{end}}
+  <dl>
+    <dt>Preview release</dt><dd><code>{{.PreviewDeploymentID}}</code></dd>
+    <dt>Preview commit</dt><dd><code>{{.PreviewCommitSHA}}</code></dd>
+    {{if .PreviewVerifiedAt}}<dt>Preview HTTP check</dt><dd>Passed</dd>{{end}}
+    {{if .PreviewBrowserCheckID}}<dt>Preview browser check</dt><dd>Passed</dd>{{end}}
+    <dt>Merge commit</dt><dd><code>{{.MergeCommitSHA}}</code></dd>
+    {{with .Candidate}}
+      <dt>Production candidate</dt>
+      <dd>{{if .URL}}<a href="{{.URL}}"><code>{{.DeploymentID}}</code></a>{{else}}<code>{{.DeploymentID}}</code>{{end}}</dd>
+      {{with .Evidence}}
+        {{with .Promotion}}{{with .Verification}}{{with .Production}}
+          <dt>Production response</dt><dd>{{.Status}} · HTTP {{.HTTPStatus}} · <code>{{.ObservedDeploymentID}}</code></dd>
+        {{end}}{{end}}{{end}}
+        {{with .CurrentTraffic}}
+          <dt>Serving now</dt>
+          <dd>{{range .Deployments}}<code>{{.DeploymentID}}</code> · {{.TrafficPercent}}%<br>{{else}}No release serving{{end}}</dd>
+        {{end}}
+        {{with .NextAction}}
+          <dt>Next action</dt><dd>{{if .URL}}<a href="{{.URL}}">{{.Message}}</a>{{else}}{{.Message}}{{end}}</dd>
+        {{end}}
+      {{end}}
+    {{end}}
+  </dl>
+{{end}}
+</main>
+</body>
+</html>

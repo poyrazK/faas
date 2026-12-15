@@ -96,7 +96,13 @@ basebackup on the remote, and the restore in step 7 would pick it.
    ```
 
 3. Copy the newest bundle from `offhostbox:faas-cp-state/<old host>/` to the
-   new host. Then, with the operator identity, which you bring for this step
+   new host. When `offhostbox` is an rclone `crypt` remote
+   (docs/runbooks/PostgresBackup.md, "Encrypting the off-host copy"), the
+   bucket holds the bundle as `<name>.tar.age.bin`: copy it through an
+   `rclone.conf` whose `[offhostbox]` carries the crypt keys from the
+   escrowed `pg-backup-crypt-keys.age`, so rclone removes that layer. A copy
+   straight from the bucket is still crypt ciphertext that `age` cannot
+   read. Then, with the operator identity, which you bring for this step
    only and then delete:
 
    ```bash

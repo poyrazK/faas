@@ -313,6 +313,9 @@ func TestRouteTrafficProductionCutoverPG(t *testing.T) {
 	legacy, named := create("default"), create(env.Slug)
 	cutover := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
 	from, until := cutover.Add(-time.Minute), cutover.Add(time.Minute)
+	// Replay traffic under the same environment identity at its historical cutoff.
+	productionMonitorExec(t, pool, "UPDATE project_environments SET created_at=$2 WHERE id=$1", env.ID, from.Add(-time.Minute))
+	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2 WHERE id=$1", named.ID, from)
 	productionMonitorExec(t, pool, "UPDATE deployments SET created_at=$2, promoted_at=$3, serving_ended_at=$3 WHERE id=$1", legacy.ID, from.Add(30*time.Second), cutover)
 	for _, sample := range []struct {
 		deployment string
@@ -969,5 +972,169 @@ func TestRouteReleaseOverlapIncludesLateCompletionsPG(t *testing.T) {
 	rows, err = store.ReadRouteReleaseOverlap(ctx, params)
 	if err != nil || len(rows) != 2 || !rows[0].Unattributed || !rows[1].Unattributed {
 		t.Fatalf("multiple unidentified requests could include both releases in an additional minute: %+v (%v)", rows, err)
+	}
+}
+
+func TestScopedTelemetryPGLegacyEnvironmentAttribution(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	acct, app, target, serving := checkedRollbackFixture(t, s, false)
+	project, err := s.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "scoped-telemetry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedApp, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "scoped-telemetry-app",
+		Type: state.AppTypeApp, RAMMB: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createStage := func() state.ProjectEnvironment {
+		t.Helper()
+		stage, err := s.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct.ID, ProjectID: project.ID, Slug: "staging"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stage
+	}
+	createDeployment := func(scope string) state.Deployment {
+		t.Helper()
+		deployment, err := s.CreateDeployment(ctx, state.Deployment{
+			Kind: state.DeploymentKindImage, Status: state.DeployPending, AppID: scopedApp.ID,
+			Scope: scope, ImageDigest: "sha256:scoped",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return deployment
+	}
+	retiredStage := createStage()
+	retired := createDeployment("staging")
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'/retired-stage','GET',200,1,$4)", acct.ID, scopedApp.ID, retired.ID, time.Now().UTC())
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',500,999,$4)", acct.ID, scopedApp.ID, retired.ID, time.Now().UTC())
+	if err := s.UpdateDeploymentStatus(ctx, retired.ID, state.DeployCancelled, "retired stage"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteProjectEnvironment(ctx, acct.ID, project.ID, retiredStage.Slug); err != nil {
+		t.Fatal(err)
+	}
+	stage := createStage()
+	neighbor := createDeployment(api.DefaultEnvScope)
+	active := createDeployment(stage.Slug)
+	if err := s.SetDeploymentRootfs(ctx, active.ID, "/test/rootfs", "test/"+active.ID, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkDeploymentLive(ctx, active.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ProjectEnvironmentWorkloadSpecForDeployment(ctx, acct.ID, project.ID, active.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("expected a legacy stage deployment without a workload pin: %v", err)
+	}
+	runtime, err := s.RuntimeAppEnvForDeployment(ctx, acct.ID, scopedApp.ID, active.ID)
+	if err != nil || runtime.EnvironmentID != stage.ID {
+		t.Fatalf("legacy deployment runtime environment: %+v, %v", runtime, err)
+	}
+	now := time.Now().UTC()
+	// Add more neighboring route names than the route page permits.
+	for i := 0; i < api.RouteMetricsPerAppCap+2; i++ {
+		productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,$4,'GET',200,1,$5)", acct.ID, scopedApp.ID, neighbor.ID, "/neighbor-"+uuid.NewString(), now)
+	}
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'/stage','GET',200,1,$4)", acct.ID, scopedApp.ID, active.ID, now)
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, scopedApp.ID, active.ID, now)
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'__route_other__','GET',504,1,$4)", acct.ID, scopedApp.ID, active.ID, now)
+	routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, stage.Slug, stage.ID, retiredStage.CreatedAt, now.Add(time.Minute))
+	if err != nil || !slices.Equal(routes, []string{"GET /stage"}) {
+		t.Fatalf("scoped inventory should contain only the named staging route: %v %v", routes, err)
+	}
+	if routes, err := s.ListScopedObservedRoutes(ctx, acct.ID, scopedApp.ID, stage.Slug, retiredStage.ID, retiredStage.CreatedAt, now); err != nil || len(routes) != 0 {
+		t.Fatalf("retired environment returned routes: %v %v", routes, err)
+	}
+	if _, err := s.ListScopedObservedRoutes(ctx, uuid.NewString(), scopedApp.ID, stage.Slug, stage.ID, now.Add(-time.Minute), now); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("route ownership not checked")
+	}
+	trafficQuery := sqlc.ReadRouteTrafficParams{
+		AccountID: mustPgUUID(t, acct.ID), AppID: mustPgUUID(t, scopedApp.ID), Scope: stage.Slug, EnvironmentID: stage.ID,
+		Method: "GET", Path: "/stage", WindowFrom: state.NewPgtypeTime(retiredStage.CreatedAt), WindowUntil: state.NewPgtypeTime(now.Add(time.Minute)),
+	}
+	traffic, err := s.ReadRouteTraffic(ctx, trafficQuery)
+	if err != nil || traffic.AmbiguousScope || !traffic.RouteUnknown || traffic.Requests != 2 || traffic.ErrorRequests != 0 || traffic.P95Ms != 1 {
+		t.Fatalf("current stage route metrics: %+v, %v", traffic, err)
+	}
+	markers, err := s.ListRouteTrafficReleases(ctx, sqlc.ListRouteTrafficReleasesParams{
+		AccountID: trafficQuery.AccountID, AppID: trafficQuery.AppID, Scope: stage.Slug, EnvironmentID: mustPgUUID(t, stage.ID),
+		WindowUntil: trafficQuery.WindowUntil,
+	})
+	if err != nil || len(markers) != 1 || markers[0].ID != active.ID {
+		t.Fatalf("legacy stage release markers: %+v, %v", markers, err)
+	}
+
+	candidate := sqlc.RouteReleaseCandidateInEnvironmentParams{AppID: trafficQuery.AppID, DeploymentID: mustPgUUID(t, active.ID),
+		EnvironmentID: mustPgUUID(t, stage.ID), Scope: stage.Slug}
+	if eligible, err := s.RouteReleaseCandidateInEnvironment(ctx, candidate); err != nil || !eligible {
+		t.Fatalf("legacy staging candidate was listed but cannot be reviewed: %t %v", eligible, err)
+	}
+	candidate.DeploymentID = mustPgUUID(t, retired.ID)
+	if eligible, err := s.RouteReleaseCandidateInEnvironment(ctx, candidate); err != nil || eligible {
+		t.Fatalf("retired staging candidate was accepted in the replacement environment: %t %v", eligible, err)
+	}
+	candidate.DeploymentID = mustPgUUID(t, active.ID)
+	candidate.EnvironmentID = mustPgUUID(t, retiredStage.ID)
+	if eligible, err := s.RouteReleaseCandidateInEnvironment(ctx, candidate); err != nil || eligible {
+		t.Fatalf("current staging candidate was accepted under the retired environment ID: %t %v", eligible, err)
+	}
+
+	peer := createDeployment(stage.Slug)
+	admitted := time.Now().UTC().Add(time.Minute).Truncate(time.Minute)
+	for _, deployment := range []state.Deployment{active, peer, retired} {
+		productionMonitorExec(t, pool, `INSERT INTO request_telemetry
+			(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at,admitted_minute)
+			VALUES($1,$2,$3,'GET /cohort','GET',200,10,$4,$5)`, acct.ID, scopedApp.ID, deployment.ID, admitted.Add(time.Second), admitted)
+	}
+	windowParams := sqlc.ReadRouteReleaseWindowParams{
+		AccountID: trafficQuery.AccountID, AppID: trafficQuery.AppID, CandidateID: mustPgUUID(t, active.ID),
+		Scope: stage.Slug, EnvironmentID: stage.ID, WindowFrom: state.NewPgtypeTime(admitted),
+		WindowUntil: state.NewPgtypeTime(admitted.Add(time.Minute)), CompletionUntil: state.NewPgtypeTime(admitted.Add(time.Minute)),
+	}
+	shared, err := s.ReadRouteReleaseWindow(ctx, windowParams)
+	if err != nil || len(shared) != 1 || shared[0].BaselineID != peer.ID || shared[0].SharedMinutes != 1 {
+		t.Fatalf("named comparison did not use the same environment attribution for both releases: %+v, %v", shared, err)
+	}
+	windowParams.CandidateID = mustPgUUID(t, retired.ID)
+	if shared, err := s.ReadRouteReleaseWindow(ctx, windowParams); err != nil || len(shared) != 0 {
+		t.Fatalf("retired candidate contributed shared minutes in the replacement environment: %+v, %v", shared, err)
+	}
+	productionMonitorExec(t, pool, "INSERT INTO request_telemetry(account_id,app_id,deployment_id,route,method,status,latency_ms,received_at) VALUES($1,$2,$3,'GET /stage','GET',200,1,$4)", acct.ID, scopedApp.ID, uuid.NewString(), now)
+	traffic, err = s.ReadRouteTraffic(ctx, trafficQuery)
+	if err != nil || !traffic.AmbiguousScope {
+		t.Fatalf("current unattributed telemetry must remain ambiguous: %+v, %v", traffic, err)
+	}
+	operation, err := s.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, serving.ID, "checked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListScopedPendingRollbacks(ctx, acct.ID, app.ID, "staging")
+	if err != nil || len(rows) != 0 {
+		t.Fatal("default recovery leaked into staging")
+	}
+	rows, err = s.ListScopedPendingRollbacks(ctx, acct.ID, app.ID, "default")
+	if err != nil || len(rows) != 1 || rows[0].ID != operation.ID {
+		t.Fatal("scoped recovery missing")
+	}
+	seed := func(wake, scope, status string) {
+		payload := `{"app_id":"` + app.ID + `","wake_id":"` + wake + `"`
+		if scope != "" {
+			payload += `,"scope":"` + scope + `"`
+		}
+		payload += `}`
+		productionMonitorExec(t, pool, "INSERT INTO notification_outbox(channel,payload,state,last_error) VALUES('runtime_config_restart',$1,$2,'PRIVATE reason=requests_active')", payload, status)
+	}
+	wake := uuid.NewString()
+	seed(wake, "staging", "pending")
+	seed(wake, "", "delivered")
+	expected := uuid.NewString()
+	seed(expected, "staging", "pending")
+	seed(uuid.NewString(), "default", "pending")
+	seed(uuid.NewString(), "", "pending")
+	restarts, err := s.ListScopedPendingRestarts(ctx, acct.ID, app.ID, "staging")
+	if err != nil || len(restarts) != 1 || restarts[0].WakeID != expected || strings.Contains(restarts[0].FailureReason, "PRIVATE") {
+		t.Fatalf("latest handoff or scope/redaction lost: %+v %v", restarts, err)
 	}
 }

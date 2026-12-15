@@ -40,7 +40,7 @@ func CheckWorkflowFunctionSDK(projectDir string, plan FunctionPlan) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("function %q is a workflow, so it needs gregale-sdk (faas_sdk) in its requirements.txt or pyproject.toml", plan.Spec.Name)
+		return fmt.Errorf("function %q is a workflow, so it needs gregale-sdk in its requirements.txt or pyproject.toml", plan.Spec.Name)
 	}
 	return nil
 }
@@ -62,8 +62,10 @@ func nodeDeclaresSDK(path string) bool {
 }
 
 func pythonDeclaresSDK(dir string) bool {
-	if info, err := os.Stat(filepath.Join(dir, "faas_sdk")); err == nil && info.IsDir() {
-		return true // vendored
+	for _, pkg := range []string{"gregale", "faas_sdk"} {
+		if info, err := os.Stat(filepath.Join(dir, pkg)); err == nil && info.IsDir() {
+			return true // vendored
+		}
 	}
 	for _, name := range []string{"requirements.txt", "pyproject.toml"} {
 		raw, err := os.ReadFile(filepath.Join(dir, name))

@@ -13,7 +13,7 @@ export type RunArtifactDelivery = {
   content_type: string;
   error_code?: string;
   /**
-   * Authenticated app-owned receipt locator
+   * Authenticated app-owned receipt locator, not a bearer capability.
    */
   receipt_url: string;
   object?: RunArtifactObject;

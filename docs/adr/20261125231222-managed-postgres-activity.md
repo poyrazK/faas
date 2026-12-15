@@ -126,3 +126,49 @@ with no suspend and no later start counts no time in a notice.
   email adds `20261130152843100_platform_mail_managed_postgres_awake.sql`
   (widens the outbox template CHECKs; marked contract, so a full release
   applies it); deploy maild with apid, then turn the gate on for both.
+
+## Amendment 1 (2026-12-05): platform boots are their own cause
+
+On prod (rc.394), 26 of the 64 `external` starts over ten days were Gregale's
+own boots of a bound app: compute node rolls re-snapshot apps with a cold boot
+(`wake.boot_started` with `trigger: platform.snapshot_refresh`), and the app
+connects while it boots. The boot's instance records its start only once it
+is ready, after the database started, and no `wake.admitted` is written, so
+none of the rules above matched and the activity view told the customer to
+rotate credentials.
+
+The owner chose a separate cause (2026-12-05) over folding these into
+`app_start`:
+
+- `platform`, tried after `request` and before `app_start`: a bound app's
+  `wake.boot_started` whose trigger starts with `platform.`, within 30 seconds
+  before the start (5 seconds after); on prod the app connected 0-3 s after
+  the boot, and a wider window would let a refresh that never connected hide
+  an outside client. Detail: the trigger after `platform.`.
+- It gets no hint and never makes an awake notice: there is nothing for the
+  account to change.
+- `20261205142133100_managed_postgres_activity_platform_cause.sql` widens the
+  cause CHECK (expand). Rows recorded before stay `external` until they are
+  pruned. An older CLI prints the new cause as is; the never-published
+  Python SDK model rejects it until regenerated.
+
+## Amendment 2 (2026-12-10): the awake email goes through the platform mailer
+
+The weekly awake email was queued only in the internal mail producer outbox,
+which only maild delivers; production runs no maild and sends Gregale's own
+mail through the platform mailer, so no awake email was ever sent there.
+
+When the outbox is off apid now mails a recorded notice itself, while the
+new hot runtime flag `managed_postgres_awake_email_enabled` (default off) is
+on: it claims the notice by setting `managed_postgres_awake_notices.mailed_at`,
+sends through the platform mailer with a stable idempotency key, and clears
+`mailed_at` if the send fails so the next pass retries it within the email's
+lifetime. Accounts that are not active, past due or suspended, or are being
+deleted, are skipped as before. The flag exists because the outbox gate was
+the only switch on this email; turning it on is the operator's release
+decision. With `FAAS_INTERNAL_MAIL_MANAGED_POSTGRES_AWAKE_OUTBOX_ENABLED=1`
+the outbox path is unchanged.
+
+The other managed Postgres notices (compute cap, restore slot, plan excess)
+remain outbox-only and are still not mailed in production. Plan excess
+deletion stays safe: it deletes only on a date an email named.

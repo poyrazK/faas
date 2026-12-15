@@ -31,6 +31,10 @@ type composeLinker struct {
 	// serviceEnv holds the interpolation values of each service an include
 	// brought in (ADR-20261025090000); root services use the root .env.
 	serviceEnv map[string]map[string]string
+	// configs are the top-level configs included projects declare,
+	// interpolated with their own values and with file: paths rebased to the
+	// repository root (ADR-20261206120000). The first declaration wins.
+	configs map[string]any
 }
 
 // composeLinks is the root document with include and extends applied.
@@ -41,6 +45,8 @@ type composeLinks struct {
 	// serviceEnv maps each included service to the values its own Compose
 	// file interpolates with; a service absent here uses the root .env.
 	serviceEnv map[string]map[string]string
+	// configs are included projects' top-level configs, resolved.
+	configs map[string]any
 }
 
 // envFor returns the interpolation values for one service.
@@ -95,7 +101,7 @@ func resolveComposeLinks(fsys fs.FS, body []byte, sources []string, rootEnv map[
 	if err != nil {
 		return composeLinks{}, fmt.Errorf("reposcan: resolve include and extends in %s: %w", root, err)
 	}
-	return composeLinks{body: out, sources: linker.sources, warnings: linker.warnings, serviceEnv: linker.serviceEnv}, nil
+	return composeLinks{body: out, sources: linker.sources, warnings: linker.warnings, serviceEnv: linker.serviceEnv, configs: linker.configs}, nil
 }
 
 func composeServices(container map[string]any) map[string]any {
@@ -374,6 +380,20 @@ func (l *composeLinker) includedProject(targets []string, chain []string, env ma
 	services, err := l.resolveServices(first, composeServices(merged))
 	if err != nil {
 		return nil, err
+	}
+	topConfigs, _ := merged["configs"].(map[string]any)
+	configs, err := resolveComposeConfigDefinitions(topConfigs, env, path.Dir(first), first)
+	if err != nil {
+		return nil, err
+	}
+	for name, definition := range configs {
+		if _, declared := l.configs[name]; declared {
+			continue
+		}
+		if l.configs == nil {
+			l.configs = map[string]any{}
+		}
+		l.configs[name] = definition
 	}
 	origin := make(map[string]string, len(services))
 	for name := range services {

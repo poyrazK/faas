@@ -1,0 +1,288 @@
+# Sandbox sessions: switch-on
+
+Turns on sandbox sessions (ADR-20261027090013) on a fleet that already runs
+agent runs, or alongside them. A session runs in a Firecracker microVM on an
+agent-pool compute node. agentd on the control plane drives it through
+schedd, and gatewayd-internal on the node serves its data plane
+(`/v1/sandboxes/{id}/exec`, files, file links, TCP).
+
+Sessions stay dark until the internal `agents` capability flag is released to
+an account. Every switch below is safe to set before that.
+
+Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
+internal account. Persisted workspaces, previews, public TCP ports and
+desktops are still off.
+
+## 0. Prerequisites
+
+- **Release:** the fleet runs a release whose `gregalectl` knows the `agentd`
+  PKI feature and whose schedd admits `agentd.faas`.
+- **Agent base on the pool node:** imaged pins the agent base by digest:
+
+  ```ini
+  # /etc/systemd/system/faas-imaged.service.d/60-agents.conf
+  [Service]
+  Environment=FAAS_AGENT_BASE_REF=ghcr.io/poyrazk/agent-base@sha256:<digest>
+  ```
+
+  Take the digest from the `agent-base:ci-<sha>` tag the images workflow
+  published for the release's commit. A new digest restages the base on the
+  next imaged start. An unchanged ref is reused even when imaged's staging
+  rules changed, so a base-staging change ships with an image change
+  (see the `LABEL dev.gregale.base.setuid` comment in
+  `images/agent-base.Dockerfile`).
+
+## 1. vmmd and schedd on each compute node
+
+`node_join` renders both on every compute node from
+`group_vars/compute_nodes/vmmd_sandbox_density.yml`; a rollout's drained
+restart applies them:
+
+- `vmmd_agent_runs: true` sets `FAAS_VMMD_AGENT_RUNS=1` in vmmd's
+  `zz-faas-sandbox-density.conf`;
+- `schedd_sandbox_measured_charge: true` sets
+  `FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1` in schedd's
+  `zz-faas-sandbox-charge.conf`, so the node publishes each VM's charge for
+  the control plane's schedd (ADR-20261205174347 amendment 1).
+
+Never restart vmmd with a plain `systemctl restart`: on hosts without
+adoption, that quarantines the node's running VMs. A hand
+`60-agents.conf` from before these vars can be deleted once the node runs a
+release that renders them.
+
+## 2. schedd on the control plane
+
+`roles/control_plane_service` renders schedd's
+`60-faas-schedd-agents.conf` from the control-plane vars (production's are
+in `group_vars/control_plane/agent_runs.yml`):
+
+```yaml
+faas_schedd_agent_runs: true
+faas_schedd_agent_run_nodes: [bhs-3.faas, bhs-2.faas]   # schedd node names
+faas_schedd_sandboxes: true
+faas_schedd_sandbox_measured_charge: true
+faas_schedd_sandbox_ephemeral_detach: false
+```
+
+List a node only once it runs a release with `vmmd_agent_runs` on: an
+older vmmd refuses the session. Turn measured charge on only once every
+listed node publishes its charges (step 1); until then sessions are
+charged `ram_mb` + 8 MB once their start grace ends.
+
+Converge only this role; it restarts schedd when the drop-in changes:
+
+```bash
+ansible-playbook -i deploy/ansible/.generated/inventory/hosts.ini deploy/ansible/bootstrap.yml \
+  --limit control_plane -e '{"faas_cp_converge_roles": ["control_plane_service"]}'
+```
+
+With `faas_schedd_agent_runs` on, the role deletes the 2026-12-04 hand
+drop-in `/etc/systemd/system/faas-schedd.service.d/60-agents.conf`, and
+refuses to while that file sets anything the managed drop-in does not render
+(move such settings, e.g. `FAAS_SCHEDD_AGENT_STEPS`, to their own drop-in
+first). Names that are not compute nodes of the converged inventory are dropped.
+Off, or with none of the listed nodes in the inventory, it renders nothing and
+leaves a hand drop-in alone.
+
+## 3. agentd on the control plane
+
+`roles/agentd_service` owns agentd. Set these in the control-plane host vars:
+
+```yaml
+faas_agentd_managed: true
+# DATABASE_URL: a local-socket URL with peer authentication carries no
+# secret, so it can live in group_vars; any other URL goes in a
+# controller-local file (faas_agentd_env_src). Set exactly one.
+faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
+faas_agentd_sandboxes: true
+# Optional: sessions this replica holds at once, 1-1000 (default 64). Size it
+# to the sandbox nodes' memory (ADR-20261205174347 §3).
+# faas_agentd_sandbox_concurrency: 500
+# faas_agentd_schedd_target comes from `make manifest-ansible` (the same
+# tcp:// schedd target meterd uses); set it by hand only without the generator.
+```
+
+agentd runs as the `faas` OS user, which `pg_ident` maps to `faas_shared`
+(ADR-20261023104734 amendment). It needs no database role of its own.
+
+Converge only this role:
+
+```bash
+ansible-playbook -i deploy/ansible/.generated/inventory/hosts.ini deploy/ansible/bootstrap.yml \
+  --limit control_plane -e '{"faas_cp_converge_roles": ["agentd_service"]}'
+```
+
+For a `tcp://` target, the role:
+
+- issues `/etc/faas/tls/agentd/schedd-client.{crt,key}` (CN `agentd.faas`) from
+  the host's CA;
+- makes the key `0440 root:faas`;
+- points agentd at it.
+
+`pki_renew.yml` renews it.
+
+Production's values are in `group_vars/control_plane/agentd.yml` (managed only
+when `faas_environment` is `production`), so a release's control-plane
+converge runs this role.
+
+**From the 2026-12-04 hand setup:** the role retires these drop-ins itself,
+and refuses while one sets anything it does not render
+(`roles/_shared/tasks/retire_hand_dropin.yml`):
+
+- `55-faas-agentd-db.conf`: the role's `agentd.env` replaces it;
+- `56-faas-agentd-schedd.conf`, which lent agentd meterd's leaf: retired only
+  for a `tcp://` target, once agentd has its own;
+- `60-sandboxes.conf`, `61-sandbox-concurrency.conf`,
+  `62-sandbox-workspaces.conf`: `50-faas-agentd.conf` renders them.
+
+apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
+way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
+`FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
+`faas_sandbox_web_network` and `faas_sandbox_browser*`, and
+`FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
+`faas_sandbox_egress_policy`, which needs web mode on;
+`FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
+policies on) from `faas_sandbox_egress_address_rules`; and
+`FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
+mode) from `faas_sandbox_network_update`
+(`group_vars/control_plane/sandbox_sessions.yml`).
+
+### Previews
+
+`faas_sandbox_previews` (`group_vars/control_plane/sandbox_sessions.yml` for
+apid, `group_vars/compute_nodes/sandbox_previews.yml` for every compute
+node's gatewayd-internal; keep them equal) sets `FAAS_SANDBOX_PREVIEW_DOMAIN`.
+The domain is the deployment's apps domain (`gatewayd_apps_domain`,
+`gregale.app` in production, owner 2026-12-15) unless
+`faas_sandbox_preview_domain` names another. A preview is
+`https://<port>-<sandbox id>.<domain>`: Caddy's `*.gregale.app` site and its
+Cloudflare origin certificate serve it, gatewayd-public hands it to any
+compute node, and gatewayd-internal routes hosts of exactly that form to the
+session's node ahead of app routing. A different domain needs its own
+wildcard DNS record, edge certificate and Caddy site first.
+
+Verify: create a session with `"ports": [3000]`, run
+`python3 -m http.server 3000` in the background, then fetch the port's `url`:
+without its preview token it answers 404; with
+`?gregale_preview_token=<token>` it sets a host-only cookie and redirects
+(303) to the same URL, which then answers the directory listing.
+
+## 4. Release to an account
+
+Release the `agents` capability flag to the account, the same way as any
+internal-maturity flag.
+
+## 5. Verify
+
+- `journalctl -u faas-agentd` shows `agentd: running sandbox sessions`, and
+  no schedd TLS or `CN mismatch` errors.
+- With a key that has `deploy:write` on a released account:
+
+  ```bash
+  curl -s -X POST https://api.gregale.dev/v1/sandboxes -H "Authorization: Bearer $KEY" \
+    -H 'content-type: application/json' -d '{"preset":"codex"}'
+  ```
+
+  The session reaches `ready` in a few seconds. Then, with the session's
+  token on `/v1/sandboxes/{id}/exec`:
+  - `id -u` answers `1000`;
+  - `sudo -n id -u` answers `0`;
+  - a `background: true` command reports `running:false` and `exit_code:0`
+    once done.
+
+  `DELETE /v1/sandboxes/{id}` answers 200.
+- The black-box journey `TestSandboxes` (`tests/journeys`,
+  `scripts/e2e-journeys.sh`) passes against the deployment.
+
+## Off switch
+
+Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
+end at their idle timeout. Unset `FAAS_SCHEDD_SANDBOXES` in schedd's drop-in
+to refuse new placements.
+
+## Still off
+
+- **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
+  store sizing and a billing decision.
+- **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
+- **Desktops:** after previews.
+- **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
+  `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
+  each renders its digest-pinned image into apid's `zz-faas-environment.conf`
+  (`FAAS_SANDBOX_CODE_INTERPRETER_IMAGE`, `FAAS_SANDBOX_UBUNTU_IMAGE`). Turn
+  one on, converge the control plane, then create a session with
+  `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
+  `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
+  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  the image's `:latest` from GHCR.
+  Turning on `faas_sandbox_ubuntu` also launches hosted repair (GitHub repair
+  proposals and promotion repair patches on paid accounts run in Ubuntu
+  repair sandboxes): it has no switch of its own.
+
+## Sandbox CLI
+
+New sessions install `gregale` during boot. Run `gregale whoami` inside the
+session to see the authenticated sandbox ID. Template start and readiness
+commands can also use the CLI after the scheduler records their VM placement. The CLI uses the
+Firecracker host channel and works with networking disabled. If the image
+already ships its own `gregale`, run `/run/faas/cli-bin/gregale` to use the
+sandbox-authenticated command.
+
+To grant a session access to a personal app, create it with
+`gregale sandbox session create --cli-app my-app`. The API takes the same slug
+in `cli_app`. The caller needs permission to create sandboxes and read apps.
+Every process allowed to run in the linked session can use these commands.
+Control-plane credentials need personal app-read access to enter a linked
+session or share its data-plane access. A grant made with an API key stops
+serving app reads when that key expires or is revoked.
+
+Sessions that use a linked app or a protected workspace snapshot boot the
+template build and commands selected at creation. Forks and restored
+workspaces carry the app-read requirement. Purging a linked app ends its grant
+and leaves that access requirement on the session and its copies.
+
+The global hot runtime setting `sandbox_cli_app_grants_enabled` defaults to
+`false`. Leave it off during the rollout. Enable it only after every apid
+replica and the agentd, schedd, vmmd, imaged, and secretd instances serving
+sandboxes run the updated release. Drain sessions issued by earlier builds of this
+feature before enabling app grants. The CLI's sandbox identity works with
+this setting off.
+
+Before rolling back to a release without these access checks, turn the setting
+off and confirm it is applied. Keep the updated control plane serving sandbox
+requests until all protected sessions have ended and all protected workspace
+snapshots and named profiles have been removed or expired and swept. All counts
+below must be zero
+before serving sandbox traffic from the older release.
+
+```sql
+SELECT count(*) FROM sandbox_sessions
+WHERE requires_app_read AND state NOT IN ('closed', 'failed', 'expired');
+
+SELECT count(*) FROM sandbox_workspace_snapshots WHERE requires_app_read;
+
+SELECT count(*) FROM sandbox_browser_profiles WHERE requires_app_read;
+```
+
+- `gregale status` shows the app and its live deployment in the default
+  environment.
+- `gregale deployments --limit 10` shows recent deployments.
+- `gregale logs --limit 50` shows the newest deployment's saved logs and
+  identifies the deployment and its environment.
+
+An app-linked session or a session created from a protected workspace uses
+an immutable registry build. Create it with the default pull policy and
+retry after the pull finishes if you get `Sandbox boot image unavailable`.
+To force a refresh, pull the image separately before creating the protected
+session. The session keeps its pinned revision across pauses and resumes.
+A protected template session keeps its selected build even if the template
+is deleted. Named profiles saved from protected sessions require personal
+app-read access on restore. If a profile becomes protected after a session
+was admitted, that session can resume using its own capture or workspace
+without loading or saving the updated profile.
+
+Use `gregale --json <command>` for machine-readable output. The grant uses
+the app's ID, so it survives a rename. Reads require a live session and an
+app that still belongs to an active personal account. Forked sessions get
+their own identity and start without an app grant. The guest receives no
+account API key.

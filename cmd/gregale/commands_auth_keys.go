@@ -34,6 +34,16 @@ var (
 	// authKeyChangePoll is how often a key command re-reads the restarted
 	// app; tests shorten it.
 	authKeyChangePoll = 3 * time.Second
+	// authKeyLearnWait waits, between publishing a standby key and making it
+	// sign, until every verifier may fetch the key set again; tests replace it.
+	authKeyLearnWait = func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(api.AuthVerifierMinRefetch):
+			return nil
+		}
+	}
 )
 
 const authKeysUsage = "usage: gregale auth keys <list|create|activate|revoke|rotate> NAME [ID]"
@@ -310,8 +320,8 @@ func (k authKeyCommand) revoke(ctx context.Context, id string) int {
 	return 0
 }
 
-// rotate adds a standby key, waits until the running app publishes it, then
-// makes it sign. The previous key keeps verifying until it is revoked.
+// rotate adds a standby key, waits until the running app publishes it and
+// every verifier may have fetched it, then makes it sign. The previous key keeps verifying until it is revoked.
 func (k authKeyCommand) rotate(ctx context.Context) int {
 	id, err := k.addStandby(ctx)
 	if err != nil {
@@ -322,6 +332,16 @@ func (k authKeyCommand) rotate(ctx context.Context) int {
 	}
 	if err := k.waitFor(ctx, func(s authPublicSettings) bool { return slices.Contains(s.Keys.Verifying, id) }); err != nil {
 		return printErr("Could not rotate the signing key", fmt.Errorf("standby key %s was added but not yet published; finish with `gregale auth keys activate %s %s`: %w", id, k.app.Slug, id, err))
+	}
+	// A verifier that fetched the key set just before the standby key was
+	// published refetches for an unknown key only after
+	// api.AuthVerifierMinRefetch; until then it refused tokens from the new
+	// key (prod Auth canary, 2026-12-06).
+	if !jsonOutput {
+		_, _ = fmt.Fprintf(osStdout, "Key %s is published; waiting %s so every verifier can learn it before it signs...\n", id, api.AuthVerifierMinRefetch)
+	}
+	if err := authKeyLearnWait(ctx); err != nil {
+		return printErr("Could not rotate the signing key", fmt.Errorf("standby key %s is published but does not sign yet; finish with `gregale auth keys activate %s %s`: %w", id, k.app.Slug, id, err))
 	}
 	previous, err := k.makeSigner(ctx, id)
 	if err != nil {

@@ -55,7 +55,7 @@ var orgSlugRe = regexp.MustCompile(api.OrgSlugPattern)
 func cmdOrgs(args []string) int {
 	parent, _ := lookupCliCommand("orgs")
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|support-access|transfer-ownership|owner-add|owner-remove|leave|seat-usage> [args]", "orgs")
+		PrintUsage(os.Stderr, "usage: gregale orgs <list|create|info|activity|update|rm|members|invitations|keys|agent-policy|support-access|transfer-ownership|owner-add|owner-remove|leave|convert|seat-usage> [args]", "orgs")
 		return 1
 	}
 	switch args[0] {
@@ -96,6 +96,8 @@ func cmdOrgs(args []string) int {
 		return cmdOrgsOwnerRemove(args[1:])
 	case "leave":
 		return cmdOrgsLeave(args[1:])
+	case "convert":
+		return cmdOrgsConvert(args[1:])
 	case "seat-usage":
 		return cmdOrgsSeatUsage(args[1:])
 	case "me":
@@ -647,6 +649,26 @@ func cmdOrgsTransferOwnership(args []string) int {
 		"Transferring ownership needs your signed-in browser. Confirm it on this page; you become an admin")
 }
 
+// cmdOrgsConvert opens the confirm page that converts an organization whose
+// only member is the caller into their personal account (ADR-20261204061753):
+// like deleting the organization, it needs a signed-in browser.
+func cmdOrgsConvert(args []string) int {
+	fs := newFlagSet("orgs convert", flag.ContinueOnError)
+	slug := fs.String("org", "", "org slug (required)")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) {
+		return 1
+	}
+	if *slug == "" {
+		PrintUsage(os.Stderr, "usage: gregale org convert --org <slug>", "orgs")
+		return 1
+	}
+	return handOrgOwnerActionToBrowser(*slug, "/convert",
+		"Converting an organization to your personal account needs your signed-in browser. Check what moves on this page and confirm")
+}
+
 // cmdOrgsOwnerAdd and cmdOrgsOwnerRemove open the confirm page that adds
 // an owner or makes one an admin (ADR-20261201201442): like a transfer,
 // both need a signed-in browser.
@@ -901,7 +923,7 @@ func cmdOrgsKeysAdd(args []string) int {
 	scopesCSV := fs.String("scopes", "", "comma-separated scopes (default: [admin])")
 	role := fs.String("role", "", "cap on the organization role the key acts with: admin|developer|viewer|billing (default: follows your role)")
 	projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
-	approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
+	approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing,undo, all or none (default: the account's, billing only unless changed)")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}

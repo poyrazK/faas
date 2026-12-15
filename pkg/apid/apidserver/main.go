@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/onebox-faas/faas/pkg/apid/releaserouting"
 	"log/slog"
 	"net"
 	"net/http"
@@ -37,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
 	"github.com/onebox-faas/faas/pkg/apid/orgpurge"
 
@@ -50,6 +52,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/livequeries"
 	"github.com/onebox-faas/faas/pkg/apid/managedpg"
+	"github.com/onebox-faas/faas/pkg/githubrepair"
 
 	"github.com/onebox-faas/faas/pkg/apid/apptaskattach"
 	"github.com/onebox-faas/faas/pkg/apid/deploywatchdog"
@@ -61,6 +64,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/receivers"
+	"github.com/onebox-faas/faas/pkg/apid/rediscache"
 	"github.com/onebox-faas/faas/pkg/apid/routeinsights"
 	"github.com/onebox-faas/faas/pkg/apid/runfiles"
 	"github.com/onebox-faas/faas/pkg/audit"
@@ -804,8 +808,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	deps.store = func() state.Store {
-		return state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
+		store := state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
 			state.WithTrafficScopedBindingGuard(scopedBinding), state.WithBackgroundPool(backgroundPool))
+		// Customer-user digest keys are account values only apid opens
+		// (ADR-20261209093623); the sealer reads the seal domains lazily.
+		store.SetSubjectKeySealer(subjectKeySealer{})
+		return store
 	}
 	// The first start of a release that knows the object storage timeline
 	// fence accepts the database's current timeline, so every later backup
@@ -848,17 +856,29 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// pool; the loops below start staggered so they do not tick together.
 		ctx = state.WithBackgroundWork(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionHealthWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresPromotionCaptureWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runMailOutbox(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretRotationDigest(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runHostingReconciler(ctx) })
 		// ADR-20261122220000: read-only SQL checks imaged queues while it
 		// verifies a candidate.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runVerificationQueryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeReleaseEmergencyAbort(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runServiceRolloutBindingWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseAutomationWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionCheckWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runRolloutInvestigationWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionRepairPreviewWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPromotionRepairPatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() {
+			srv.runGitHubRepairRequests(ctx, githubrepair.NewStore(backgroundPool))
+		})
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runComparisonApprovalWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCheckedRollbackWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectRollbackWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAlertRollbackWorker(ctx) })
@@ -867,6 +887,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR 20261110120000: never-verified accounts that hold nothing
 		// are scheduled for deletion 60 days after signup.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runUnverifiedAccountExpiry(ctx) })
+		// ADR-20261209153953: dead or over-budget keys' sandboxes close.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSandboxKeyGuard(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
@@ -881,10 +903,23 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.runAgentActivitySweep(ctx)
 		})
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostReleaseWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventLossWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingReceiptWatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRecoveryNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingDeferredRetryWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryBatchNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingRetryHandlerNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetrySelectionNoticeWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runReleaseEventRoutingHandlerRetryProtectionWarningWorker(ctx) })
 		// ADR-20261116120000: create the protection baseline for enrolled apps.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProtectionHealthProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runScheduledReleaseWorker(ctx) })
+		// ADR-20261205155648: announce held changes that expired undecided.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentChangeExpiryWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCacheWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCanaryCachePreflightWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runDatabaseSwitchWorker(ctx) })
@@ -902,6 +937,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxScenarios(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxSuites(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresBindingReconciler(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresDatabaseTaskLoginSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresMigrationRehearsals(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPreviewDatabaseSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCleanupReconciler(ctx) })
@@ -910,6 +946,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err := srv.configureEnvExec(ctx, os.Getenv); err != nil {
 			slog.Error("apid: env exec stays off", "err", err)
 		}
+		if err := srv.configureRegistryCheck(ctx, os.Getenv); err != nil {
+			slog.Error("apid: project deploys skip the registry image check", "err", err)
+		}
+		if err := srv.configureSandboxGroupCredentials(ctx, os.Getenv); err != nil {
+			slog.Error("apid: sandbox sessions refuse secret group credentials", "err", err)
+		}
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEnvironmentBranchDataReconciler(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCloneCoordinator(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresUsageCollector(ctx) })
@@ -917,6 +959,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runDevPostgresLocalLoginReaper(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresHealthCollector(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresStorageAlerts(ctx, pool) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresRecoveryAlerts(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresSQLProber(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAppHealthCollector(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEdgeCrawlerRangesRefresher(ctx) })
@@ -1035,6 +1078,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// surface can be dark-launched with the ginstal kill-switch
 		// that the apid gRPC receiver (Stage 4) already honors.
 		startDebugRegressionCron(ctx, srv, log, deps.getenv)
+		startAutomaticReleasePerformanceSnapshots(ctx, srv, log, deps.getenv)
 		startProfileDeploymentChecks(ctx, srv, log)
 		// API monetization workers pause while no account has it
 		// (ADR-20261018090210) and skip accounts it is not released to
@@ -1055,9 +1099,21 @@ func run(ctx context.Context, log *slog.Logger) error {
 		srv.productControl.StartTrialResolution(ctx, log) // ADR-20261022180921
 		// Payments already started still settle if API monetization is disabled.
 		srv.consumerBilling.StartCreditPurchaseSync(ctx, log)
+		// Opened before the grace sweep and the flag experiment reconciler
+		// start: the sweep erases a deleted account's archived logs and
+		// analytics through this client, and the reconciler archives old
+		// analytics days to it (ADR 20261208165344).
+		archiveCfg, archiveClient := openLogArchive(log)
+		if archiveClient != nil {
+			srv.logArchive = archiveClient
+			srv.analyticsArchive = archiveClient
+		}
+		reportLogArchiveEnabled(srv, archiveClient != nil)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
+		startCohortRefresher(ctx, srv, log)          // ADR 20261119102741
+		startAnalyticsArchiver(ctx, srv)             // ADR 20261208165344
 		startPlatformFlagRamps(ctx, srv, log)        // ADR 20261021080640
 		srv.startIssuesMaintenance(ctx)
 		srv.startIssueTrackerAutoSync(ctx)
@@ -1071,13 +1127,6 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// matches the grace-side precision we need; sweep is a
 		// ListAllAccounts walk so it stays bounded by the customer
 		// count on the one box.
-		// Opened before the grace sweep starts: the sweep erases a deleted
-		// account's archived logs through this client.
-		archiveCfg, archiveClient := openLogArchive(log)
-		if archiveClient != nil {
-			srv.logArchive = archiveClient
-		}
-		reportLogArchiveEnabled(srv, archiveClient != nil)
 		graceLoop := grace.New(grace.Params{
 			Store:               srv.store,
 			BeforeAccountDelete: srv.beforeAccountDelete,
@@ -1692,6 +1741,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAtomicServiceAdditionsEnabled(deps.getenv("FAAS_ATOMIC_SERVICE_ADDITIONS_ENABLED") == "1").
 		WithProjectMigrationContractsEnabled(deps.getenv("FAAS_PROJECT_MIGRATION_CONTRACTS_ENABLED") == "1").
 		WithInteractiveAppTasksEnabled(apptaskattach.EnabledFromEnv(deps.getenv)).
+		WithRedisReadOnlySessionsEnabled(rediscache.ReadOnlySessionsFromEnv(deps.getenv)).
 		WithImageRunsEnabled(imagerun.EnabledFromEnv(deps.getenv)).
 		WithInternalCIConfig(ci.ConfigFromEnv(deps.getenv)).
 		WithInteractiveImageRunsEnabled(imagerun.InteractiveEnabledFromEnv(deps.getenv)).
@@ -1707,6 +1757,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureMailOutbox(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: producer mail outbox: %w", err)
 	}
+	customerEmailClient, err := customeremail.NewFromEnv(deps.getenv)
+	if err != nil {
+		return fmt.Errorf("apid: customer email: %w", err)
+	}
+	srv.customerEmailClient = customerEmailClient
 
 	if err := srv.configureCustomerSupport(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: customer support: %w", err)
@@ -1801,6 +1856,15 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if expiryStore, ok := srv.store.(state.CustomDomainCertExpiryStore); ok {
 		ops.Registry().MustRegister(certexpiry.New(expiryStore, time.Now, srv.log))
 	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetrySlotReleaseWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetrySlotReleaseWakeHealthCollector(wakeHealth, srv.log))
+	}
+	if wakeHealth, ok := srv.store.(state.ReleaseEventRoutingHandlerRetryCapacityChangeWakeHealthStore); ok {
+		ops.Registry().MustRegister(releaserouting.NewHandlerRetryCapacityChangeWakeHealthCollectors(wakeHealth, srv.log)...)
+	}
 
 	srv.customMetricHistoryEnabled = deps.getenv("FAAS_CUSTOM_METRIC_HISTORY_ENABLED") == "1"
 	srv.datadogIntegrationEnabled = deps.getenv("FAAS_DATADOG_INTEGRATION_ENABLED") == "1"
@@ -1826,6 +1890,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			"shortfalls", shortfalls, "docs", "docs/ops/object-storage-operator-notes.md")
 	}
 	srv.WithObjectStorage(objectRegistry)
+	if err := srv.object.SetBackupGatewayAddress(deps.getenv("FAAS_POSTGRES_BACKUP_GATEWAY_ADDR")); err != nil {
+		return fmt.Errorf("apid FAAS_POSTGRES_BACKUP_GATEWAY_ADDR must be a loopback IP and nonzero port: %w", err)
+	}
 	if err := srv.configureHosting(deps.getenv); err != nil {
 		return fmt.Errorf("apid internal hosting configuration: %w", err)
 	}
@@ -1844,6 +1911,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("apid managed postgres configuration: %w", err)
 	}
 	srv.WithManagedPostgres(managedPostgresService, managedPostgresReconciler, managedPostgresBindings, managedPostgresBindingReconciler, managedPostgresUsageCollector, managedPostgresHealthCollector)
+	if deps.pool != nil && managedPostgresService != nil {
+		if store, err := managedpostgres.NewPostgresStore(deps.pool); err == nil {
+			srv.managedPostgresAwakeClaimer = store
+		}
+	}
 	if srv.postgresRehearsalRollout, err = managedpg.ParseRollout("FAAS_MANAGED_POSTGRES_REHEARSAL_ACCOUNTS", deps.getenv("FAAS_MANAGED_POSTGRES_REHEARSAL_ACCOUNTS")); err != nil {
 		return fmt.Errorf("apid managed postgres configuration: %w", err)
 	}
@@ -2009,6 +2081,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Info("billing disabled; provider initialization skipped", "provider", provName)
 	}
 	srv.WithBillingProviderName(provName)
+	// The sandbox storage loop starts once the billing provider is attached:
+	// it delivers through the provider's own sandbox_storage_billing_mode
+	// (ADR-20261122132055 §8 amendment 2), and only records while that is off.
+	if b := srv.sandboxStorageBilling; b != nil {
+		b.Sink, _ = srv.billingProvider.(billing.SandboxStorageLineItemSink)
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
+	}
 
 	// Issue #299 / ADR-038 Phase 3: imagd stores CycloneDX JSON under
 	// sboms/<buildID>.cdx.json and records that storage key in provenance.
@@ -2028,8 +2107,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			go srv.postgresExports.Run(ctx, log)
 		}
 		if srv.postgresExports != nil && objectRegistry != nil {
-			srv.postgresBackupSchedules = postgresexport.NewBackupSchedules(deps.pool, srv.postgresExports, postgresBackupBuckets{srv})
+			buckets := postgresBackupBuckets{srv}
+			srv.postgresBackupSchedules = postgresexport.NewBackupSchedules(deps.pool, srv.postgresExports, buckets)
+			srv.postgresBackupVerifications = postgresexport.NewBackupVerifications(srv.postgresBackupSchedules, buckets, managedpg.BackupVerificationDatabases{Service: managedPostgresService})
 			go srv.postgresBackupSchedules.Run(ctx, log)
+			go srv.postgresBackupVerifications.Run(ctx, log)
+			go srv.runEnvironmentBackupBatches(ctx, log)
 		}
 	}
 	if signPubPath := strings.TrimSpace(deps.getenv("FAAS_SIGN_PUB")); signPubPath != "" {
@@ -2366,7 +2449,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureProductEmail(deps.getenv); err != nil {
 		return fmt.Errorf("apid: configure product email: %w", err)
 	}
-	if srv.productControl.Enabled && srv.productControl.EmailTransport != nil {
+	if srv.productControl.EmailTransport != nil { // each step pauses while no account has Product Control
 		go srv.runProductEmail(ctx)
 	}
 
@@ -2540,9 +2623,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runAutomaticRouteCheckWorker(ctx)
 	go srv.runRouteMonitorWorker(ctx)
 	go srv.runRouteProbeWorker(ctx)
+	if srv.sandboxAPI != nil {
+		go srv.sandboxAPI.RunJobs(ctx)
+	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)
 	go srv.runSupportAccessSummaries(ctx)
+	go srv.runCustomerEmailNotices(ctx)
 	go srv.runApplicationStandardWorker(ctx)
 	go srv.runMigrationVerificationWorker(ctx)
 	go srv.runMigrationCutoverWorker(ctx)
@@ -2764,7 +2851,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgePostgresChanges, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgePostgresChanges, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR, srv, srv.preparePreviewConfiguration)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)
@@ -2812,7 +2899,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// The tracing capability gates span ingest as it gates trace reads.
 	tracing := receivers.TracingReleased(srv.tracingReleased)
 	spans := spansIngest{limiter: spansLimiter, tracing: tracing, sessions: sessions, agents: srv.agentRequestsForGateways(),
-		consumers: srv.oauthConsumersForGateways(), upgrades: &srv.consumerSignup, links: &srv.consumerSignup,
+		consumers: srv.oauthConsumersForGateways(), upgrades: &srv.consumerSignup, credentialLinks: &srv.consumerCreds, links: &srv.consumerSignup,
 		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways()}
 	// ADR-958: one in-guest span ingester shared by both SpansWriter listeners.
 	// Its flush loop writes back through WriteSpansSummary so guest spans share
@@ -3076,12 +3163,18 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	case err := <-errc:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(stopping), 10*time.Second)
+		var shutdownCtx context.Context
+		var cancel context.CancelFunc
 		select {
 		case <-handedOff:
-			cancel()
 			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, endStreams, log)
 		default:
+			// A plain stop (a restart, not a hand-off) ends SSE streams and
+			// long polls at once. Left open, they held Shutdown for its whole
+			// bound while faas-apid.socket queued new connections no one
+			// accepted: an apid restart stalled the public API ~10 s
+			// (2026-12-10, a host-config converge rolled back by the SLO gate).
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, endStreams)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either
@@ -3491,7 +3584,7 @@ func runAdvisoryServer(ctx context.Context, target string, tlsCfg *tls.Config, s
 // here are fatal — without the bridge listener githubd has no
 // way to enqueue builds and the dispatch path is silently
 // degraded (every push hits the noopEnqueuer path).
-func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error) (*grpc.Server, net.Listener, error) {
+func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration) (*grpc.Server, net.Listener, error) {
 	// Same multi-box guard as runAdvisoryServer — a tcp/dns
 	// target without TLS would silently build an insecure server.
 	// ADR-052.
@@ -3518,7 +3611,7 @@ func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Conf
 	// apid_githubd_bridge_enqueued_total on each landed build.
 	// The accessor is nil-receiver safe so the metric stays zero
 	// when ops is nil (test path).
-	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs)
+	registerGithubdBridge(srv, store, notif, log, ops, spool, stagingRoot, agentSteps, releasePhaseOff, applySettings, preparePostgresChanges, previewDatabases, githubSubscriptions, prBranches, postgresMigrationPRs, pushHold, previewConfiguration)
 	return srv, lis, nil
 }
 
@@ -3695,6 +3788,8 @@ type spansIngest struct {
 	// upgrades mints consumers' upgrade links for gateways' plan-limit
 	// refusals (ADR-20261124094745).
 	upgrades receivers.UpgradeLinks
+	// credentialLinks mints consumer credential page links (ADR-20261206150000).
+	credentialLinks receivers.CredentialLinks
 	// links links gateways' OAuth callers to key consumers
 	// (ADR-20261124094745).
 	links receivers.OAuthLinks

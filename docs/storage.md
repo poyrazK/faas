@@ -107,7 +107,10 @@ gregale env set --app <slug> DATABASE_URL='postgres://user:pass@host/db?sslmode=
   ever wakes.
 - **Don't** write to database-shaped local paths
   (`/var/lib/postgresql`, `/data`, `/db`). Gregale flags these writes
-  at runtime (see below).
+  at runtime (see below). `gregale deploy` also prints a
+  `local_state_directory` profile warning when the Dockerfile's final
+  stage creates or uses `/data`, `/db`, `/var/lib/postgresql` or
+  `/var/lib/mysql`; the warning does not block the deploy.
 
 ## Detecting writes that will not survive
 
@@ -122,6 +125,10 @@ advisory-only by design (no read-only filesystem), so an app that *does*
 try to persist state keeps running — the audit row is your signal that the
 data will not survive the next park.
 
+- **App health:** `gregale app health <app> --explain` (and
+  `gregale inspect <app>`) shows a `local_disk_writes` warning naming the
+  paths the app wrote in the last 24 hours. It reads the same rows from
+  `GET /v1/apps/{slug}/operational-summary`.
 - **Querying the audit log:**
   `gregale audit list --kind-prefix stateless.advisory` lists recent rows.
   The dashboard's app-detail page links to the same view at

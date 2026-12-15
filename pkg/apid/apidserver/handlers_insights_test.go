@@ -98,6 +98,31 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 	}
 }
 
+// ADR-20261210122852 §2: Free has no event quota, so creating what measures
+// events (an experiment, an ingest key, a saved insight) is refused up front
+// with the 402 plan problem rather than running with nothing to measure.
+func TestFreePlanRefusesWhatNeedsEvents(t *testing.T) {
+	e, _, _ := flagEventsRuntime(t, api.PlanFree)
+	for _, f := range []string{platformflags.CustomerFlags, platformflags.ProductAnalytics, platformflags.SavedInsights} {
+		(*e.S()).EnablePlatformFlagForAll(f)
+	}
+	base := "/v1/projects/flags-events/environments/production"
+	for _, tc := range []struct {
+		path string
+		body any
+	}{
+		{"/experiments", api.FlagExperimentCreateRequest{Key: "exp", Flag: "checkout", RuleID: "r1", Control: "a", MetricEvent: "order"}},
+		{"/insights/keys", api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"}},
+		{"/insights/saved", map[string]any{"name": "orders", "kind": "events", "query": map[string]any{"event": "order"}}},
+	} {
+		res := e.Do(t, http.MethodPost, base+tc.path, tc.body, nil)
+		if res.Code != http.StatusPaymentRequired || !strings.Contains(res.Body.String(), api.CodePlanFeatureGated) ||
+			!strings.Contains(res.Body.String(), "/docs/flags#limits") {
+			t.Errorf("free POST %s = %d %s; want 402 %s with the flags docs", tc.path, res.Code, res.Body.String(), api.CodePlanFeatureGated)
+		}
+	}
+}
+
 // ADR 20261117084505 §2: Free keeps no analytics events, so its queries are
 // refused as invalid rather than answered empty.
 func TestInsightsFreePlanHasNoRetention(t *testing.T) {

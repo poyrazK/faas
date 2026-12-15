@@ -37,8 +37,13 @@ func cmdTestInit(args []string) int {
 		PrintUsage(osStderr, "usage: gregale test init --from openapi.yaml --project PROJECT [--source DIR] [--scenario NAME] [--output PATH]", "test")
 		return 1
 	}
-	if !api.ValidAppSlug(*project) || len(*scenario) < 3 || !testHTTPNamePattern.MatchString(*scenario) || *output == "" {
-		return printErr("Invalid test scaffold options", errors.New("project, scenario, or output is invalid"))
+	switch {
+	case !api.ValidAppSlug(*project):
+		return printErr("Invalid test scaffold options", fmt.Errorf("--project %q must be 3 to 40 lowercase letters, digits and hyphens, like my-api", *project))
+	case len(*scenario) < 3 || !testHTTPNamePattern.MatchString(*scenario):
+		return printErr("Invalid test scaffold options", fmt.Errorf("--scenario %q must be 3 to 64 lowercase letters, digits and hyphens, starting with a letter", *scenario))
+	case *output == "":
+		return printErr("Invalid test scaffold options", errors.New("--output must name a file"))
 	}
 	inferredSource := *source == ""
 	var composeCandidates []string

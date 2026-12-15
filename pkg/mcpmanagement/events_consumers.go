@@ -44,7 +44,7 @@ type planEventArgs struct {
 	RatePerSecond int            `json:"rate_per_second,omitempty" jsonschema:"resume: optional delivery rate limit"`
 	Recovery      map[string]any `json:"recovery,omitempty" jsonschema:"recover: what to replay, as POST /v1/apps/{slug}/event-recoveries takes it: mode, subscription_id, event_source, event_type, failure_code, outcome, min_age_seconds, rate_per_second, ..."`
 	RecoveryID    string         `json:"recovery_id,omitempty" jsonschema:"cancel_recovery: the recovery job"`
-	Reason        string         `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason        string         `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type eventChangeRequest struct {
@@ -71,7 +71,7 @@ type planConsumerArgs struct {
 	Currency             string `json:"currency,omitempty" jsonschema:"set_spend_cap: ISO currency such as usd"`
 	MonthlyCapMillicents *int64 `json:"monthly_cap_millicents,omitempty" jsonschema:"set_spend_cap: monthly cap in millicents; omit to remove the cap"`
 	PlanID               string `json:"plan_id,omitempty" jsonschema:"assign_plan: the consumer plan"`
-	Reason               string `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason               string `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type consumerChangeRequest struct {

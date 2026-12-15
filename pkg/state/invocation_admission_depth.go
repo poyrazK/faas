@@ -55,6 +55,26 @@ func lockInvocationAdmissionAppDB(ctx context.Context, tx pgx.Tx, inv Invocation
 	return nil
 }
 
+// lockInvocationClaimAppDB takes a claimed invocation's app row FOR SHARE as
+// the first statement of a capped claim. The claim's invocation UPDATE reaches
+// that row anyway (guard_retired_workload_execution), but only after the
+// claim holds the account's async quota row, while a capped enqueue holds the
+// app row FOR UPDATE and a completion takes the quota row last. Taking the app
+// row first keeps one order for all three: app, then org policy, then quota.
+// Otherwise enqueue, completion and claim deadlock, and Postgres resolves each
+// cycle only after deadlock_timeout (ingest stalls for seconds, a completion
+// victim is lost and its delivery repeats when the lease lapses).
+func lockInvocationClaimAppDB(ctx context.Context, db sqlc.DBTX, id string) error {
+	owner, err := sqlc.New().ReadInvocationEnvironmentOwner(ctx, db, mustPgUUID(id))
+	if err != nil {
+		return mapErr(err)
+	}
+	if _, err := sqlc.New().LockQueueClaimApp(ctx, db, owner.AppID); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
 // checkInvocationAdmissionDepthDB applies the producer's caps while the
 // caller holds the app lock. Keyed callers run it after keep_latest
 // supersedes the lane, so replaced work does not count against the caps.

@@ -12,8 +12,9 @@ import (
 )
 
 const copyPullRequestBranchPreviewSecrets = `-- name: CopyPullRequestBranchPreviewSecrets :execrows
-INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
-SELECT s.account_id, s.app_id, $1::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
+SELECT s.account_id, s.app_id, $1::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class,
+       coalesce(s.value_changed_at, s.updated_at)
   FROM app_secrets s JOIN apps a ON a.id=s.app_id
  WHERE a.account_id=$2::uuid AND a.project_id=$3::uuid
    AND a.status<>'deleted' AND a.preview_of_slug IS NULL

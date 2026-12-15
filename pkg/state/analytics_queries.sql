@@ -11,18 +11,6 @@ SELECT sqlc.arg(environment_id)::uuid, sqlc.arg(key)::text
 WHERE (SELECT count(*) FROM analytics_property_keys k WHERE k.environment_id = sqlc.arg(environment_id)::uuid) < sqlc.arg(max_keys)::bigint
 ON CONFLICT (environment_id, key) DO NOTHING;
 
--- name: InsertAnalyticsEvents :exec
--- The arrays are parallel; an empty subject hash is no subject.
-INSERT INTO analytics_events (account_id, environment_id, customer_id, subject_hash, name, at, value, properties, flags)
-SELECT sqlc.arg(account_id)::uuid, sqlc.arg(environment_id)::uuid, u.customer_id, NULLIF(u.subject_hash, ''::bytea),
-       u.name, u.at, u.value, u.properties::jsonb, u.flags::jsonb
-FROM (
-    SELECT unnest(sqlc.arg(customer_ids)::uuid[]) AS customer_id, unnest(sqlc.arg(subject_hashes)::bytea[]) AS subject_hash,
-           unnest(sqlc.arg(names)::text[]) AS name, unnest(sqlc.arg(ats)::timestamptz[]) AS at,
-           unnest(sqlc.arg(event_values)::bigint[]) AS value, unnest(sqlc.arg(properties)::text[]) AS properties,
-           unnest(sqlc.arg(flags)::text[]) AS flags
-) u;
-
 -- name: AnalyticsEventSeries :many
 -- Events, units and value per time bucket and breakdown value. by_kind is
 -- property, flag or empty; a series breaks down by the event's own value.

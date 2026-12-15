@@ -198,6 +198,9 @@ func executeAppTaskCommand(ctx context.Context, req apptaskproto.Request, manife
 	if isOutboundBindingProbeCommand(req) {
 		return executeOutboundBindingProbeCommand(ctx, req, stdout)
 	}
+	if req.Version == apptaskproto.ObjectStorageReadVersion {
+		return executeObjectStorageReadProbe(ctx, req, manifest, secrets, apiEnv, stdout)
+	}
 	if isObjectStorageBindingProbeCommand(req) {
 		return executeObjectStorageBindingProbeCommand(ctx, req, manifest, secrets, apiEnv, stdout)
 	}
@@ -267,6 +270,7 @@ func prepareAppTaskCommand(req apptaskproto.Request, manifest api.AppManifest, s
 	env = StampWorkloadIdentityEnv(env)
 	env = StampEventPublishEnv(env)
 	env = StampOutboundRelayEnv(env)
+	env = StampEmailSubmissionEnv(env)
 	env = StampRuntimeConfigEnv(env)
 	env = stampAppTaskOutputManifestPath(env)
 	if req.CommandShell {
@@ -286,6 +290,13 @@ func prepareAppTaskCommand(req apptaskproto.Request, manifest api.AppManifest, s
 	cmd.Dir = manifest.EffectiveWorkingDir()
 	if err := ensureWorkingDir(cmd.Dir, credential.Uid, credential.Gid); err != nil {
 		failure := appTaskInfraFailure("command_start_failed", "working directory could not be prepared", 126)
+		return nil, nil, &failure
+	}
+	// Configs read from a variable are part of the app's filesystem, as
+	// baked ones are, so a release command or job reads them too
+	// (ADR-20261213183620).
+	if err := writeEnvironmentConfigFiles(manifest.ConfigFiles, env, secrets, slog.Default()); err != nil {
+		failure := appTaskInfraFailure("command_start_failed", "config files could not be written", 126)
 		return nil, nil, &failure
 	}
 	cmd.Env = env

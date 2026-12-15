@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+# The gateway end of the agent tunnel, inside the namespace. Its only peer is
+# this host's wg-agent client, over the local underlay.
+[Unit]
+Description=faas node-placed agent gateway tunnel (ADR-20261117185346)
+Requires=faas-agentgw-netns.service faas-agentgw-firewall.service
+After=faas-agentgw-netns.service faas-agentgw-firewall.service
+PartOf=faas-agentgw-netns.service
+Before=wg-quick@{{ faas_agent_egress_iface }}.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ip netns exec {{ faas_agent_egress_node_netns }} /usr/bin/wg-quick up /etc/faas/agent-egress-node/{{ faas_agent_egress_node_gateway_iface }}.conf
+ExecStop=-/usr/bin/ip netns exec {{ faas_agent_egress_node_netns }} /usr/bin/wg-quick down /etc/faas/agent-egress-node/{{ faas_agent_egress_node_gateway_iface }}.conf
+
+[Install]
+WantedBy=multi-user.target

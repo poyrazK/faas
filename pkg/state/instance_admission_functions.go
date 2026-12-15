@@ -28,57 +28,77 @@ import (
 // that take the idle ladder's reservation discount (ADR-20261107122928);
 // without them admission calls the previous forms and books no discount.
 type admissionFunctionProbe struct {
-	mu                  sync.Mutex
-	known, ok, discount bool
-	checked             time.Time
+	mu           sync.Mutex
+	checked      time.Time
+	capabilities admissionCapabilities
+}
+
+// Take a single snapshot before acquiring a transaction connection. Neither
+// the pool probe nor its mutex may be waited on with a transaction open.
+type admissionCapabilities struct {
+	ok, discount, boostPublication bool
+}
+
+func (c admissionCapabilities) canPublish() bool {
+	return c.ok && c.boostPublication
 }
 
 const admissionFunctionReprobe = time.Minute
 
-func (s *PgStore) admissionFunctionsUsable(ctx context.Context) bool {
+// Admission and publication have guarded statement-by-statement fallbacks
+// when discovery fails. Thaws require a successful probe before reserving.
+func (s *PgStore) availableAdmissionFunctions(ctx context.Context) admissionCapabilities {
+	caps, _ := s.probeAdmissionFunctions(ctx, false)
+	return caps
+}
+
+func (s *PgStore) probeAdmissionFunctions(ctx context.Context, refresh bool) (admissionCapabilities, error) {
 	p := s.admission
 	if p == nil || s.pool == nil {
-		return false
+		return admissionCapabilities{}, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.known && (p.ok || time.Since(p.checked) < admissionFunctionReprobe) {
-		return p.ok
+	if refresh {
+		p.checked = time.Time{}
 	}
-	var ok, discount bool
+	if !p.checked.IsZero() && (p.capabilities.canPublish() || time.Since(p.checked) < admissionFunctionReprobe) {
+		return p.capabilities, nil
+	}
+	var ok, discount, boostPublication bool
 	err := s.pool.QueryRow(ctx, `select to_regprocedure('admit_wake_instance(uuid,text,text,integer,uuid,text,text,bigint,boolean,integer,boolean,uuid,bigint,integer,integer,integer,integer,integer,integer,integer,uuid)') is not null
 		and to_regprocedure('admission_check_app_owner(uuid,uuid)') is not null
 		and to_regprocedure('admission_reserve_node(uuid,bigint,integer,boolean,integer,integer,integer,integer,integer,integer,integer,integer)') is not null
 		and to_regprocedure('snapshot_restore_pressure_acquire(text)') is not null
 		and to_regprocedure('publish_instance_on_generation(uuid,uuid,uuid,uuid,uuid,text,text,text,inet,integer,text,uuid,text,text,text,jsonb,text,text,boolean,text,timestamptz,jsonb,jsonb,boolean,jsonb,jsonb,bigint)') is not null,
 		to_regprocedure('admit_wake_instance(uuid,text,text,integer,uuid,text,text,bigint,boolean,integer,boolean,uuid,bigint,integer,integer,integer,integer,integer,integer,integer,uuid,integer)') is not null
-		and to_regprocedure('admission_reserve_node(uuid,bigint,integer,boolean,integer,integer,integer,integer,integer,integer,integer,integer,integer)') is not null`).Scan(&ok, &discount)
+		and to_regprocedure('admission_reserve_node(uuid,bigint,integer,boolean,integer,integer,integer,integer,integer,integer,integer,integer,integer)') is not null,
+		to_regprocedure('publish_instance_on_generation(uuid,uuid,uuid,uuid,uuid,text,text,text,inet,integer,text,uuid,text,text,text,jsonb,text,text,boolean,text,timestamptz,jsonb,jsonb,boolean,jsonb,jsonb,bigint,timestamptz)') is not null`).Scan(&ok, &discount, &boostPublication)
 	if err != nil {
-		return false
+		return admissionCapabilities{}, err
 	}
-	p.known, p.ok, p.discount, p.checked = true, ok, ok && discount, time.Now()
-	return ok
-}
-
-// admissionDiscountUsable reports whether the last probe found the admission
-// functions that take the idle ladder's reservation discount. Call it after
-// admissionFunctionsUsable.
-func (s *PgStore) admissionDiscountUsable() bool {
-	p := s.admission
-	if p == nil {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.known && p.discount
+	p.checked = time.Now()
+	p.capabilities = admissionCapabilities{ok: ok, discount: ok && discount, boostPublication: boostPublication}
+	return p.capabilities, nil
 }
 
 func (s *PgStore) markAdmissionFunctionsMissing() {
 	if p := s.admission; p != nil {
 		p.mu.Lock()
-		p.known, p.ok, p.checked = true, false, time.Now()
+		p.capabilities, p.checked = admissionCapabilities{}, time.Now()
 		p.mu.Unlock()
 	}
+}
+
+// A live scheduler may outlast the publication overload during a rollback.
+// A 42883 can also come from a nested function. Only retry the refused
+// statement when fresh discovery confirms the overload has gone away.
+func (s *PgStore) publicationOverloadRemoved(ctx context.Context, err error) bool {
+	if !undefinedFunction(err) {
+		return false
+	}
+	caps, probeErr := s.probeAdmissionFunctions(ctx, true)
+	return probeErr == nil && !caps.boostPublication
 }
 
 // reserveNodeDB is checkNodeAdmissionDB, the per-node advisory lock, the
@@ -123,8 +143,8 @@ func reserveNodeDB(ctx context.Context, tx pgx.Tx, nodeID, newState string, ramM
 // uses ctx's thaw binding (WithThawAdmission) and no placement generation;
 // the node must still admit. A database without the admission functions
 // keeps the previous unchecked thaw.
-func (s *PgStore) reserveThawDB(ctx context.Context, tx pgx.Tx, instanceID, nodeID string) error {
-	if !validUUID(instanceID) || !validUUID(nodeID) || !s.admissionFunctionsUsable(ctx) {
+func (caps admissionCapabilities) reserveThawDB(ctx context.Context, tx pgx.Tx, instanceID, nodeID string) error {
+	if !validUUID(instanceID) || !validUUID(nodeID) || !caps.ok {
 		return nil
 	}
 	percent, c, discountMB := thawAdmission(ctx, nodeID)
@@ -133,7 +153,7 @@ func (s *PgStore) reserveThawDB(ctx context.Context, tx pgx.Tx, instanceID, node
 	query := `select admission_reserve_node(i.node_id, NULL::bigint, i.ram_mb, true, $3::integer, $4::integer,
 		$5::integer, $6::integer, $7::integer, $8::integer, $9::integer, $10::integer)
 		  from instances i where i.id = $1::uuid and i.node_id = $2::uuid`
-	if s.admissionDiscountUsable() {
+	if caps.discount {
 		args = append(args, discountMB)
 		query = `select admission_reserve_node(i.node_id, NULL::bigint, i.ram_mb, true, $3::integer, $4::integer,
 		$5::integer, $6::integer, $7::integer, $8::integer, $9::integer, $10::integer, $11::integer)
@@ -166,7 +186,8 @@ func (s *PgStore) admitWakeInstance(ctx context.Context, appID, deploymentID, ne
 	if guarded && guard.appID != appID {
 		return Instance{}, false, nil
 	}
-	if !s.admissionFunctionsUsable(ctx) {
+	caps := s.availableAdmissionFunctions(ctx)
+	if !caps.ok {
 		return Instance{}, false, nil
 	}
 	expected, bound, err := nodeAdmissionExpectation(ctx, nodeID)
@@ -205,7 +226,7 @@ func (s *PgStore) admitWakeInstance(ctx context.Context, appID, deploymentID, ne
 	admitCall := `admit_wake_instance($1::uuid, $2::text, $3::text, $4::integer, $5::uuid, $6::text, $7::text,
 		                           $8::bigint, $9::boolean, $10::integer, $11::boolean, $12::uuid, $13::bigint, $14::integer,
 		                           $15::integer, $16::integer, $17::integer, $18::integer, $19::integer, $20::integer, $21::uuid)`
-	if s.admissionDiscountUsable() {
+	if caps.discount {
 		admitArgs = append(admitArgs, nodeReservationDiscountMB(ctx, nodeID))
 		admitCall = `admit_wake_instance($1::uuid, $2::text, $3::text, $4::integer, $5::uuid, $6::text, $7::text,
 		                           $8::bigint, $9::boolean, $10::integer, $11::boolean, $12::uuid, $13::bigint, $14::integer,
@@ -311,27 +332,34 @@ func (s *PgStore) publishOnGenerationFunction(ctx context.Context, p RuntimeInst
 		receiptScope, boundary, allSecrets = p.Inputs.Scope, gitOpsTime(p.Inputs.Boundary), p.Inputs.AllSecrets
 		variables, secrets, refs, sidecars = runtimeConfigInputsJSON(*p.Inputs)
 	}
-	var backoffRecorded bool
+	var backoffRecorded, releaseConfigRecorded bool
+	var boostUntil *time.Time
 	row := s.pool.QueryRow(ctx, `
 	select (r.published).id, coalesce((r.published).app_id::text, ''), coalesce((r.published).deployment_id::text, ''), (r.published).state,
 	       coalesce((r.published).netns,''), coalesce((r.published).guest_uid,0), coalesce(host((r.published).host_ip),''), (r.published).ram_mb,
 	       (r.published).started_at, (r.published).last_request_at, (r.published).parked_at, (r.published).node_id, (r.published).wake_id,
 	       (r.published).framework_ready_at, (r.published).tail_count, (r.published).mode, (r.published).request_count,
-	       r.snapshot_backoff_recorded
+	       (r.published).startup_cpu_boost_until, r.snapshot_backoff_recorded,
+	       CASE WHEN $29::jsonb IS NOT NULL THEN
+	           record_deployment_runtime_config((r.published).deployment_id, (r.published).started_at, (r.published).mode, $29::jsonb)
+	       ELSE false END
 	  from publish_instance_on_generation($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::text, $7::text, $8::text, $9::inet,
 	       $10::integer, $11::text, $12::uuid, $13::text, $14::text, $15::text, $16::jsonb, $17::text, $18::text, $19::boolean,
-	       $20::text, $21::timestamptz, $22::jsonb, $23::jsonb, $24::boolean, $25::jsonb, $26::jsonb, $27::bigint) r`,
+	       $20::text, $21::timestamptz, $22::jsonb, $23::jsonb, $24::boolean, $25::jsonb, $26::jsonb, $27::bigint, $28::timestamptz) r`,
 		p.InstanceID, p.AppID, p.Fence.DeploymentID, p.NodeID, p.WakeID, p.ExpectedState, p.targetState(), p.Netns, p.HostIP,
 		p.GuestUID, p.ConfigFence.Fingerprint, environmentID, p.Fence.Scope, p.Fence.Fingerprint, eventKind, eventData,
 		notifyChannel, notifyPayload, recordReceipt, receiptScope, boundary, variables, secrets, allSecrets, refs, sidecars,
-		guard.generation)
-	instance, err := scanInstanceCols(func(dest ...any) error { return row.Scan(append(dest, &backoffRecorded)...) })
+		guard.generation, nullableTimestamptz(p.StartupCPUBoostUntil), publicationReleaseConfigJSON(p))
+	instance, err := scanInstanceCols(func(dest ...any) error {
+		return row.Scan(append(dest, &boostUntil, &backoffRecorded, &releaseConfigRecorded)...)
+	})
 	if err != nil {
 		if mapped, ok := mapAdmissionFunctionError(err, p.NodeID); ok {
 			return Instance{}, mapped
 		}
 		return Instance{}, runtimeSecretFenceError(err)
 	}
+	instance.StartupCPUBoostUntil = boostUntil
 	if p.Bookkeeping != nil {
 		p.Bookkeeping.SnapshotBackoffRecorded = backoffRecorded
 	}
@@ -369,6 +397,16 @@ func admitWithBookings(ctx context.Context, pool interface {
 // count. A non-positive value is left unset, keeping the app's and the
 // plan's.
 func setInstanceBookings(ctx context.Context, tx pgx.Tx, bookedCPU, bookedVCPU int) error {
+	// App wakes normally supply both. Set them in one round trip before
+	// the insert, keeping each setting local to the admission transaction.
+	if bookedCPU > 0 && bookedVCPU > 0 {
+		_, err := tx.Exec(ctx, `SELECT set_config('faas.instance_booked_cpu_millicores', $1::text, true),
+			set_config('faas.instance_booked_vcpu', $2::text, true)`, strconv.Itoa(bookedCPU), strconv.Itoa(bookedVCPU))
+		if err != nil {
+			return fmt.Errorf("booked CPU and vCPU: %w", err)
+		}
+		return nil
+	}
 	if bookedCPU > 0 {
 		if _, err := tx.Exec(ctx, `SELECT set_config('faas.instance_booked_cpu_millicores', $1::text, true)`, strconv.Itoa(bookedCPU)); err != nil {
 			return fmt.Errorf("booked CPU: %w", err)

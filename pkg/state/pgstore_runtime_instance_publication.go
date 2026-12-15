@@ -54,12 +54,23 @@ func (s *PgStore) publishOwnedInstanceRuntimeOnce(ctx context.Context, p Runtime
 	// database has the admission functions.
 	_, prime := ctx.Value(snapshotPrimeAttemptKey{}).(snapshotPrimeAttempt)
 	if guarded && !prime && p.RuntimeUpgradeColdBoot == nil && p.ExpectedState != string(StateWarm) &&
-		p.ExpectedState != string(StateFrozen) && s.admissionFunctionsUsable(ctx) {
+		p.ExpectedState != string(StateFrozen) && s.availableAdmissionFunctions(ctx).canPublish() {
 		instance, err := s.publishOnGenerationFunction(ctx, p, guard)
-		if err != nil {
+		if err == nil {
+			return instance, nil
+		}
+		if !s.publicationOverloadRemoved(ctx, err) {
 			return Instance{}, fmt.Errorf("runtime publication on generation: %w", err)
 		}
-		return instance, nil
+		// Fall through with the original generation guard and reservation.
+	}
+	thaw := p.ExpectedState == string(StateFrozen) && p.targetState() == string(StateRunning)
+	var caps admissionCapabilities
+	if thaw {
+		caps, err = s.probeAdmissionFunctions(ctx, false)
+		if err != nil {
+			return Instance{}, fmt.Errorf("runtime publication: probe thaw admission: %w", err)
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -83,8 +94,8 @@ func (s *PgStore) publishOwnedInstanceRuntimeOnce(ctx context.Context, p Runtime
 			return Instance{}, fmt.Errorf("%w: runtime publication: snapshot recovery is no longer fresh", ErrConflict)
 		}
 	}
-	if p.ExpectedState == string(StateFrozen) && p.targetState() == string(StateRunning) {
-		if err := s.reserveThawDB(ctx, tx, p.InstanceID, p.NodeID); err != nil {
+	if thaw {
+		if err := caps.reserveThawDB(ctx, tx, p.InstanceID, p.NodeID); err != nil {
 			return Instance{}, fmt.Errorf("runtime publication: thaw admission: %w", err)
 		}
 	}
@@ -111,11 +122,17 @@ func (s *PgStore) publishOwnedInstanceRuntimeOnce(ctx context.Context, p Runtime
 		}
 	}
 	// ADR-1741: the generation stands in for the fence's reads. It is taken
-	// last, after the row locks above, so it cannot close a lock cycle with
+	// after the owner row locks above, so it cannot close a lock cycle with
 	// a writer that bumps it after its own row locks.
 	if guarded {
 		if err := checkRuntimeGenerationTx(ctx, tx, guard); err != nil {
 			return Instance{}, fmt.Errorf("runtime publication: generation: %w", err)
+		}
+	}
+	if evidence := publicationReleaseConfigJSON(p); evidence != nil {
+		if _, err := tx.Exec(ctx, "SELECT record_deployment_runtime_config($1::uuid, $2::timestamptz, $3::text, $4::jsonb)",
+			instance.DeploymentID, instance.StartedAt, instance.Mode, evidence); err != nil {
+			return Instance{}, fmt.Errorf("runtime publication: release config evidence: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -214,7 +231,8 @@ func instanceFromRuntimePublication(row sqlc.PublishOwnedInstanceRuntimeRow) Ins
 	instance := Instance{ID: row.ID, AppID: row.AppID, DeploymentID: row.DeploymentID,
 		State: row.State, Netns: row.Netns, GuestUID: int(row.GuestUid), HostIP: row.HostIp,
 		RAMMB: int(row.RamMb), NodeID: row.NodeID, WakeID: row.WakeID, TailCount: int(row.TailCount),
-		Mode: row.Mode, RequestCount: row.RequestCount}
+		Mode: row.Mode, RequestCount: row.RequestCount,
+		StartupCPUBoostUntil: timestamptzToTimePtr(row.StartupCpuBoostUntil)}
 	if row.StartedAt.Valid {
 		instance.StartedAt = row.StartedAt.Time
 	}

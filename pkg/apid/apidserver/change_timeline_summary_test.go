@@ -38,7 +38,11 @@ func TestHealthConfidenceFlap(t *testing.T) {
 		{"unknown", "healthy", true},
 		{"healthy", "degraded", false},
 		{"unknown", "unhealthy", false},
-		{"", "unknown", false},
+		{"", "unknown", true},
+		{"unknown", "unknown", true},
+		{"unhealthy", "unhealthy", true},
+		{"", "healthy", false},
+		{"unhealthy", "unknown", false},
 	} {
 		if got := apidserver.HealthConfidenceFlap(tc.previous, tc.current); got != tc.flap {
 			t.Errorf("HealthConfidenceFlap(%q, %q) = %v, want %v", tc.previous, tc.current, got, tc.flap)

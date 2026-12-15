@@ -12,7 +12,7 @@ import (
 func NotificationReference(value string) (kind, id string, ok bool) {
 	kind, id, found := strings.Cut(value, "/")
 	u, err := uuid.Parse(id)
-	return kind, id, found && (kind == "help" || kind == "work") && err == nil && u != uuid.Nil && u.String() == id
+	return kind, id, found && (kind == "help" || kind == "work" || kind == "trial") && err == nil && u != uuid.Nil && u.String() == id
 }
 
 func ValidateNotificationUpdate(r api.ProductNotificationUpdate) error {

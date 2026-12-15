@@ -2,6 +2,7 @@
 
 - **Status:** accepted (owner, 2026-12-02; decisions 2026-11-17: "same host, own addresses", "all agent-pool egress", "phased PRs"). Accepted before production has a gateway host: switching it on still follows docs/runbooks/agent-egress-production-rollout.md.
 - **Date:** 2026-11-17
+- **Amended 2026-12-06:** the gateway may run on the agent-pool node itself (`node` placement, below), changeable to a dedicated host by manifest.
 - **Amends:**
   - ADR-20261027090014 §4.4: the agent gateway shares the tenant gateway's host and keeps its own addresses and tunnel; it carries every agent VM's egress (sandbox sessions in every mode with egress), not only the browser tier's.
   - ADR-20261112121456 §1: sandbox sessions leave the tenant gateway path once this ships.
@@ -190,6 +191,74 @@ gateways, whether they share one host or not.
 - **Prometheus remote-write from the gateway.** It needs Prometheus's
   write receiver open; scraping over the tunnel needs nothing new on the
   control plane but the file-discovery jobs.
+
+## Amendment 2026-12-06: the gateway on the agent-pool node itself (`node` placement)
+
+**Owner decision (2026-12-06):** "we would use existing ips and nodes, make it changable later for dedicated host and ips", then step 4 of the sandbox plan: protect the pool node's address with the proxy before people outside Gregale get web and browser sessions.
+
+**Context.** Production has no gateway host. Web-mode sessions run on bhs-3 and leave from its own address (ADR-20261112121456 amendment 1), with the per-session controls only: no per-domain fleet caps, no blocklist and no connection log. bhs-3 is the only agent-pool node and runs no customer apps.
+
+### N1. The gateway runs in a network namespace on the pool node
+
+- `egress.agent_gateway.node: <fleet host>` places the gateway on that compute host, in place of `endpoint`, `public_key` and `ssh_host`. The two forms are mutually exclusive.
+- The converge builds the gateway there, on the same model as a gateway host:
+  - a network namespace `faas-agentgw`;
+  - an underlay veth pair between host and namespace (`faas_agent_egress_node_underlay`, default `10.79.255.0/30`);
+  - an uplink veth pair (default `10.79.255.4/30`): the namespace's default route goes through the host, and the host masquerades the uplink out of its public interface;
+  - `wg-agent` in the namespace, listening on its underlay address;
+  - the §1 nftables table (`agent-egress-gw.nft.j2`) loaded in the namespace;
+  - `agentproxyd` running in the namespace (`NetworkNamespacePath`), when `proxy` is on.
+- The host's own end is the ordinary `wg-agent` client of §2, with the namespace's underlay address as its endpoint. vmmd is unchanged: the per-VM fwmark and SNAT, the handshake check, registration over the tunnel, and fail-closed boots all work as with a remote gateway.
+- **Keys are generated on the node** (`/etc/faas/agent-egress/`), not carried in the manifest. Both ends live on one host.
+- **Addresses:** the namespace SNATs agent traffic to its uplink address, and the host masquerades that to the node's own public address. `addresses` is not given in this form.
+- **Only the named node is an agent egress client.** The underlay is local, so other compute hosts get no `wg-agent`. Sessions are placed on the agent pool only, and the vmmd switch goes on the gateway node only. A second pool node needs either its own `node` gateway (a later change) or a gateway host.
+
+### N2. What it adds over node egress, and what it does not
+
+- **Adds:** §4 (per-VM, per-account-domain and per-domain fleet caps, the blocklist, registration), §5 (the connection log in the `agentproxyd` journal namespace), and §1's deny ranges and SMTP block, a second time.
+- **Does not add:** separate addresses. Traffic still leaves from the node's address, so a block against it hits the node, and an abuse action can affect the server. The connection log maps every report to one session.
+
+### N3. Moving to a dedicated host later is a manifest change
+
+1. Replace `node:` with `endpoint`, `public_key`, `ssh_host` and `addresses` (§1).
+2. Converge: the gateway host comes up, and the node's `wg-agent` re-points to it.
+3. The converge removes the namespace and its units from the node once `node:` is gone.
+
+vmmd's switch and the session path do not change.
+
+### N4. Rollout
+
+1. **PR A** (this amendment): manifest validation, rendering and the ansible role `agent_egress_node_gateway`. Off unless the manifest names a node.
+2. **On a test host first:** a web session and a registries session through the namespace gateway, a refusal with the namespace down, the caps, and leakcheck.
+3. **bhs-3:**
+   - converge with `node: bhs-3.faas`;
+   - turn on `FAAS_AGENT_EGRESS_GATEWAY` and `FAAS_AGENT_EGRESS_PROXY_URL` (through the converge);
+   - check a web session leaves through the proxy and its connection appears in the log;
+   - drop `sandbox_node_egress` from the manifest.
+
+### N5. Amendment 2026-12-07: a gateway on every compute node (`per_node`)
+
+**Owner decision (2026-12-06):** no separate sandbox nodes; apps and sandbox sessions share compute nodes. So every compute node can host sessions, and N1's "only the named node is a client" would leave every other node's web sessions without the proxy.
+
+- `egress.agent_gateway.per_node: true` places N1's gateway on every compute host, each in its own `faas-agentgw` namespace. It and `node` exclude each other.
+- Each gateway serves only its own node's slice of the tunnel (§2): its one WireGuard peer is the host's `wg-agent`, and agentproxyd takes registrations only from that slice. The tunnel addresses repeat on every node (the gateway is `10.78.0.1` everywhere), which is safe because each tunnel is local to its host.
+- Each node's agent traffic leaves from that node's own address. The connection log stays per node, in each node's `agentproxyd` journal namespace.
+- Per-domain fleet caps (§4) become per-node caps: N gateways allow N times a domain's cap. Accepted while there are two compute nodes. A dedicated gateway host (N3) restores fleet-wide caps.
+- Moving to a dedicated host is still N3: replace `per_node` with the gateway host's fields.
+
+### N6. Amendment 2026-12-07: watching the gateways on compute nodes
+
+**Context.** The scrape jobs and alerts of A3 reach gateway hosts over `wg-obs`. A gateway on a compute node (N1, N5) serves `agentproxyd`'s metrics inside its namespace, on the uplink address `10.79.255.6`, which is the same on every node. Nothing scraped it, and nothing alerted when the namespace's units stopped. Since agents fail closed, an unwatched gateway is a silent outage of every web and registries session on its node.
+
+- **A relay on the host.** `faas-agentgw-metrics.socket` listens on `9473` (`daemonunitspec.AgentProxydNodeMetricsPort`) in the host's namespace, and `systemd-socket-proxyd` hands each scrape to `10.79.255.6:9473` over the uplink veth. It carries metrics only. The node's firewall opens `9473` to the control-plane addresses only, while the node runs the gateway with its proxy. The role installs it with the proxy and removes it with the gateway.
+- **Discovery.** apid serves `/v1/internal/metrics/agentproxyd-node-targets` from the active compute registry, like the other compute daemons. Its targets carry `job="agentproxyd"`, the gateway hosts' job. Prometheus copies each target's `node` to `gateway`, so `FaasAgentProxyDown`, `FaasAgentEgressRefusalSpike` and `FaasAgentEgressUnregisteredRefusals` cover node gateways unchanged.
+- **Only nodes with a gateway.** The manifest renders `faas_agentproxyd_node_scrape` and a regex of node names on the control plane: every compute-only host of the manifest with `per_node`, the named one with `node`. Prometheus keeps only those targets, so a registry node without a gateway is never scraped.
+- **A rollout does not page.** The control plane converges before the nodes, so it scrapes a node before `node_join` gives it the relay and the firewall rule. `FaasAgentProxyDown` counts a node's target only once the node reports `faas-agentgw-metrics.socket` (`and on(node)` its systemd unit state); a gateway host's targets, which have no `node` label, count as before.
+- **The relay does not depend on the proxy.** Stopping `agentproxyd` leaves the relay up, so a stopped proxy shows as `FaasAgentProxyDown` alone. A stopped relay shows as `FaasAgentProxyMetricsRelayDown` (2 minutes) before `FaasAgentProxyDown` (3 minutes).
+- **New alerts:**
+  - `FaasAgentNodeGatewayDown` (page): `faas-agentgw-netns`, `-firewall` or `-wg` not active for 3 minutes, from node_exporter's systemd collector.
+  - `FaasAgentProxyMetricsRelayDown` (warn): the relay socket not active for 2 minutes, so `FaasAgentProxyDown` fires whatever the proxy's state.
+- The connection log is unchanged: it stays in each node's `agentproxyd` journal namespace (N5).
 
 ## Rejected alternatives
 

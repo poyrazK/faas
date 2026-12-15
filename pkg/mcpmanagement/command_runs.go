@@ -36,7 +36,7 @@ type planRunCommandArgs struct {
 	Shell          string   `json:"shell,omitempty" jsonschema:"One shell command line run by /bin/sh -c; give command or shell"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"1 to 900; default 120"`
 	MaxOutputBytes int      `json:"max_output_bytes,omitempty" jsonschema:"1024 to 262144 bytes of combined output kept; default 65536"`
-	Reason         string   `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason         string   `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 type commandRunArgs struct {

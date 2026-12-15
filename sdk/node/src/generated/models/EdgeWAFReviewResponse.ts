@@ -8,7 +8,7 @@ import type { EdgeWAFReviewGroup } from './EdgeWAFReviewGroup.js';
  */
 export type EdgeWAFReviewResponse = {
   /**
-   * Start of the reviewed window
+   * Start of the reviewed window, after the plan clamp.
    */
   since: string;
   /**

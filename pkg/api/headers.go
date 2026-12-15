@@ -106,6 +106,10 @@ const (
 	InvocationReplayGenerationHeader = "X-Faas-Invocation-Replay-Generation"
 	InvocationReplayedFromHeader     = "X-Faas-Invocation-Replayed-From"
 	InvocationReplayRootHeader       = "X-Faas-Invocation-Replay-Root"
+	// InvocationReplayOfHeader is "cron" on a replay of a cron run
+	// (ADR-20261026201726 amendment 2026-12-10), so a guest can run it as
+	// the scheduled job; any other replay never carries it.
+	InvocationReplayOfHeader = "X-Faas-Invocation-Replay-Of"
 	// DeadlineHeader carries the request budget left, in milliseconds, when
 	// the gateway hands a request to the guest (ADR-1150). The function
 	// runner bounds the invocation by it; handlers may read it to stop
@@ -427,6 +431,14 @@ const (
 // (ADR-20261018101500 amendment 2026-10-31).
 const PublicAPIURLEnv = "GREGALE_API_URL"
 
+// AppSettablePlatformEnvKey reports the platform keys an app may set itself,
+// which then replace Gregale's value: GREGALE_API_URL, so an app can call
+// another installation's API. A Compose `environment:` value of one imports
+// like any plain value (ADR-20261023085230).
+func AppSettablePlatformEnvKey(key string) bool {
+	return key == PublicAPIURLEnv
+}
+
 // IsPlatformIdentityEnvKey identifies keys that are owned by Gregale rather
 // than by the customer app. It is shared by the scheduler and guest-init so
 // the precedence rule remains explicit at both ends of the wake pipeline.
@@ -453,5 +465,5 @@ func PlatformProvidedEnvKey(key string) bool {
 
 // IsInvocationAttemptHeader identifies volatile dispatch metadata, never guest identity or deduplication keys.
 func IsInvocationAttemptHeader(name string) bool {
-	return strings.EqualFold(name, InvocationAttemptHeader) || strings.EqualFold(name, InvocationReplayGenerationHeader) || strings.EqualFold(name, InvocationReplayedFromHeader) || strings.EqualFold(name, InvocationReplayRootHeader)
+	return strings.EqualFold(name, InvocationAttemptHeader) || strings.EqualFold(name, InvocationReplayGenerationHeader) || strings.EqualFold(name, InvocationReplayedFromHeader) || strings.EqualFold(name, InvocationReplayRootHeader) || strings.EqualFold(name, InvocationReplayOfHeader)
 }

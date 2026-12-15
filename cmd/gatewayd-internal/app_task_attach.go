@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,7 +63,9 @@ func (h *AppTaskAttachHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		}
 		h.attach(w, r, acct, app)
 	})
-	chain := h.Auth.RequireScope(api.ScopesDeployWriteSurface...)(h.Auth.RequireMFA(wrapControlPlaneAppAccess(h.Auth, inner)))
+	// A read scope reaches attach only for a read-only cache session
+	// (ADR-20261116192126 amendment 6); attach checks the task.
+	chain := h.Auth.RequireScope(api.ScopesDeploymentReadSurface...)(h.Auth.RequireMFA(wrapControlPlaneAppAccess(h.Auth, inner)))
 	h.Auth.RequireLimited(chain)(w, r)
 }
 
@@ -79,6 +82,11 @@ func (h *AppTaskAttachHandler) attach(w http.ResponseWriter, r *http.Request, ac
 	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrInternal("could not load the interactive task"))
+		return
+	}
+	if !target.RedisReadOnly && !mwauth.HasScope(r, api.ScopesDeployWriteSurface...) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden,
+			"Insufficient scope", "this endpoint requires one of: "+strings.Join(api.ScopesDeployWriteSurface, ",")))
 		return
 	}
 	switch {

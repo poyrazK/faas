@@ -10,8 +10,8 @@ import (
 )
 
 // A project environment's configuration reaches the guest's API env below the
-// app's own variables, and stays out of the runtime receipt inputs, which
-// freshness compares with app_envs exactly.
+// app's own variables. The receipt carries the configuration version and
+// freshness compares its app variable values with app_envs exactly.
 func TestRuntimeValuesDeliverProjectConfigBelowAppVariables(t *testing.T) {
 	ctx := context.Background()
 	store := state.NewMemStore()
@@ -63,6 +63,11 @@ func TestRuntimeValuesDeliverProjectConfigBelowAppVariables(t *testing.T) {
 	want := map[string]string{"LOG_LEVEL": "debug", "ORDERS_URL": "http://orders.svc.gregale"}
 	if len(delivered) != len(want) || delivered["LOG_LEVEL"] != want["LOG_LEVEL"] || delivered["ORDERS_URL"] != want["ORDERS_URL"] {
 		t.Fatalf("API env = %v, want %v (the app's own LOG_LEVEL wins, document-only keys stay out)", delivered, want)
+	}
+	env, err := store.ProjectEnvironmentBySlug(ctx, account.ID, project.ID, "production")
+	if err != nil || loaded.Inputs.ProjectConfig == nil ||
+		*loaded.Inputs.ProjectConfig != (state.RuntimeProjectConfig{EnvironmentID: env.ID, Version: 1}) {
+		t.Fatalf("project configuration provenance = %+v, environment = %s, error = %v", loaded.Inputs.ProjectConfig, env.ID, err)
 	}
 	if len(loaded.Inputs.Variables) != 1 || loaded.Inputs.Variables["LOG_LEVEL"] != "debug" {
 		t.Fatalf("receipt variables = %v, want only the app's own rows", loaded.Inputs.Variables)

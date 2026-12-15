@@ -122,7 +122,7 @@ func (s *PgStore) CreateEventReplayBackfill(ctx context.Context, accountID strin
 	if err != nil {
 		return api.EventReplayBackfillJobResponse{}, fmt.Errorf("read event replay target: %w", err)
 	}
-	sub := EventSubscription{AcknowledgmentLeaseSeconds: int(row.AcknowledgmentLeaseSeconds), SchemaVersions: append([]string(nil), row.SchemaVersions...), RoutingRetryPolicy: decodeEventRoutingRetryPolicy(row.RoutingRetryPolicy), ID: uuidFromPgtype(row.ID).String(), AccountID: uuidFromPgtype(row.AccountID).String(), AppID: uuidFromPgtype(row.AppID).String(), Source: row.Source, Type: row.Type, Filter: row.Filter, Enabled: row.Enabled, DeploymentScope: row.DeploymentScope, EnvironmentID: uuidString(row.EnvironmentID), CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt)}
+	sub := eventReplayTargetSubscription(row)
 	if !sub.Enabled {
 		return api.EventReplayBackfillJobResponse{}, ErrEventReplayBackfillDisabled
 	}
@@ -175,7 +175,16 @@ func (s *PgStore) CreateEventReplayBackfill(ctx context.Context, accountID strin
 }
 
 func (s *PgStore) GetEventReplayBackfill(ctx context.Context, accountID, jobID string) (api.EventReplayBackfillJobResponse, error) {
-	return getEventReplayBackfill(ctx, sqlc.New(), s.pool, accountID, jobID)
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return api.EventReplayBackfillJobResponse{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	out, err := getEventReplayBackfill(ctx, sqlc.New(), tx, accountID, jobID)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func getEventReplayBackfill(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, accountID, jobID string) (api.EventReplayBackfillJobResponse, error) {
@@ -191,7 +200,8 @@ func getEventReplayBackfill(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, 
 	}
 	response := api.EventReplayBackfillJobResponse{
 		ID: uuidFromPgtype(row.ID).String(), AppSlug: row.AppSlug, ConsumerKind: row.ConsumerKind,
-		From: timeFromPgtype(row.FromAt), Until: timeFromPgtype(row.UntilAt),
+		ReleaseDeploymentID: row.ReleaseDeploymentID,
+		From:                timeFromPgtype(row.FromAt), Until: timeFromPgtype(row.UntilAt),
 		CutoffAt: timeFromPgtype(row.CutoffAt), HistoryComplete: false, DuplicatePolicy: row.DuplicatePolicy,
 		State: row.State, ScanComplete: row.ScanComplete, CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt),
 		Progress: api.EventReplayBackfillProgress{Scanned: row.ScannedCount, Matched: row.MatchedCount, Filtered: row.FilteredCount,
@@ -214,6 +224,19 @@ func getEventReplayBackfill(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, 
 	if row.CompletedAt.Valid {
 		t := timeFromPgtype(row.CompletedAt)
 		response.CompletedAt = &t
+	}
+	if row.ReleaseDeploymentID != "" {
+		executions, err := q.ReleaseEventRecoveryExecutions(ctx, db, sqlc.ReleaseEventRecoveryExecutionsParams{
+			AccountID: row.AccountID, JobIds: []pgtype.UUID{row.ID},
+		})
+		if err != nil {
+			return api.EventReplayBackfillJobResponse{}, fmt.Errorf("read release backfill executions: %w", err)
+		}
+		now := time.Now().UTC()
+		response.Execution = &api.EventRecoveryExecutionSummary{ObservedAt: now}
+		for _, execution := range executions {
+			addRecoveryExecution(response.Execution, releaseEventRecoveryExecution(execution, now))
+		}
 	}
 	return response, nil
 }
@@ -512,6 +535,7 @@ func (s *PgStore) RetryFailedEventReplayBackfill(ctx context.Context, accountID,
 type backfillRetryTarget struct {
 	AllowExpired                           bool
 	AppID, Source, EventID, SubscriptionID string
+	RoutingRecovery                        *routingRecoveryRetry
 }
 
 func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID, jobID string, limit int, target backfillRetryTarget) (api.EventReplayBackfillRetryResponse, error) {
@@ -526,6 +550,17 @@ func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID,
 		return api.EventReplayBackfillRetryResponse{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck
+	result, err := s.retryFailedEventReplayBackfillTx(ctx, tx, accountID, jobID, limit, target)
+	if err != nil {
+		return api.EventReplayBackfillRetryResponse{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return api.EventReplayBackfillRetryResponse{}, err
+	}
+	return result, nil
+}
+
+func (s *PgStore) retryFailedEventReplayBackfillTx(ctx context.Context, tx pgx.Tx, accountID, jobID string, limit int, target backfillRetryTarget) (api.EventReplayBackfillRetryResponse, error) {
 	q := sqlc.New()
 	if _, err := q.EventReplayBackfillLockAnyJob(ctx, tx, sqlc.EventReplayBackfillLockAnyJobParams{ID: mustPgUUID(jobID), AccountID: mustPgUUID(accountID)}); errors.Is(err, pgx.ErrNoRows) {
 		return api.EventReplayBackfillRetryResponse{}, ErrNotFound
@@ -536,8 +571,16 @@ func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID,
 	if err != nil {
 		return api.EventReplayBackfillRetryResponse{}, err
 	}
+	var routingJob sqlc.ReadReleaseEventRoutingRecoveryJobScopeRow
+	if target.RoutingRecovery != nil {
+		routingJob, err = target.RoutingRecovery.readJobScope(ctx, q, tx, mustPgUUID(jobID))
+		if err != nil {
+			return api.EventReplayBackfillRetryResponse{}, err
+		}
+		target.SubscriptionID = uuidString(routingJob.SubscriptionID)
+	}
 	selective := target.SubscriptionID != ""
-	if selective && job.SubscriptionID != target.SubscriptionID {
+	if (selective || target.RoutingRecovery != nil) && job.SubscriptionID != target.SubscriptionID {
 		return api.EventReplayBackfillRetryResponse{}, ErrNotFound
 	}
 	if job.State != "completed_with_failures" && (!selective || job.State != "running") {
@@ -549,7 +592,20 @@ func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID,
 		}
 		return s.retryWorkflowEventReplayBackfill(ctx, q, tx, accountID, jobID, job, limit)
 	}
-	if selective && !target.AllowExpired {
+	// A completed job needs the account reservation. Take it before receipt
+	// and routing locks, in the same order as release recovery approval.
+	if job.State != "running" {
+		if err := q.EventReplayBackfillLockAccountRange(ctx, tx, mustPgUUID(accountID)); err != nil {
+			return api.EventReplayBackfillRetryResponse{}, err
+		}
+	}
+	if target.RoutingRecovery != nil {
+		receipt, err := target.RoutingRecovery.verify(ctx, q, tx, mustPgUUID(jobID), routingJob)
+		if err != nil {
+			return api.EventReplayBackfillRetryResponse{}, err
+		}
+		target.AppID, target.Source, target.EventID = uuidString(routingJob.SubscriberAppID), receipt.Source, receipt.EventID
+	} else if selective && !target.AllowExpired {
 		row, err := q.EventAgeScopedReplayTarget(ctx, tx, sqlc.EventAgeScopedReplayTargetParams{AccountID: mustPgUUID(accountID), AppID: mustPgUUID(target.AppID), EventSource: target.Source, EventID: target.EventID, SubscriptionID: target.SubscriptionID})
 		if err != nil {
 			return api.EventReplayBackfillRetryResponse{}, mapErr(err)
@@ -572,6 +628,9 @@ func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID,
 	now := time.Now().UTC()
 	var retried int64
 	for _, row := range rows {
+		if target.RoutingRecovery != nil && row.OutboxID != target.RoutingRecovery.outboxID {
+			return api.EventReplayBackfillRetryResponse{}, ErrReleaseEventRecoveryChanged
+		}
 		if _, err := q.EventRoutingLockReceipt(ctx, tx, row.OutboxID); err != nil {
 			return api.EventReplayBackfillRetryResponse{}, err
 		}
@@ -580,7 +639,7 @@ func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID,
 			return api.EventReplayBackfillRetryResponse{}, err
 		}
 		changed, err := q.EventRecipientReplay(ctx, tx, sqlc.EventRecipientReplayParams{
-			NowAt: pgtypeFromTime(now), OutboxID: row.OutboxID, SubscriptionID: recipient.ID, AllowExpired: target.AllowExpired,
+			JobID: mustPgUUID(jobID), NowAt: pgtypeFromTime(now), OutboxID: row.OutboxID, SubscriptionID: recipient.ID, AllowExpired: target.AllowExpired,
 		})
 		if err != nil {
 			return api.EventReplayBackfillRetryResponse{}, err
@@ -609,12 +668,12 @@ func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID,
 		retried++
 	}
 	if selective && retried == 0 {
+		if target.RoutingRecovery != nil {
+			return api.EventReplayBackfillRetryResponse{}, ErrReleaseEventRecoveryChanged
+		}
 		return api.EventReplayBackfillRetryResponse{}, ErrNotFound
 	}
 	if retried > 0 && job.State != "running" {
-		if err := q.EventReplayBackfillLockAccountRange(ctx, tx, mustPgUUID(accountID)); err != nil {
-			return api.EventReplayBackfillRetryResponse{}, err
-		}
 		active, err := q.EventReplayBackfillActiveJobCount(ctx, tx, mustPgUUID(accountID))
 		if err != nil {
 			return api.EventReplayBackfillRetryResponse{}, err
@@ -634,9 +693,6 @@ func (s *PgStore) retryFailedEventReplayBackfill(ctx context.Context, accountID,
 	}
 	updated, err := getEventReplayBackfill(ctx, q, tx, accountID, jobID)
 	if err != nil {
-		return api.EventReplayBackfillRetryResponse{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return api.EventReplayBackfillRetryResponse{}, err
 	}
 	return api.EventReplayBackfillRetryResponse{RetriedCount: retried, RemainingRetryableCount: remaining, Job: updated}, nil

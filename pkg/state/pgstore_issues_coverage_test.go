@@ -17,7 +17,9 @@ func TestPgIssueBatchRollsBackOnQuota(t *testing.T) {
 	deployment := seedPgDeployment(t, s, ctx, app)
 	now := time.Now().UTC()
 	limits := api.PlanHobby.IssueLimits()
-	limits.EventsPerApp = 1
+	// The retained-events cap evicts instead of refusing, so the
+	// per-minute rate is the quota that can still stop an export.
+	limits.EventsPerMinute = 1
 	first := state.RecordIssueParams{
 		Credential:  state.IssueCredential{AccountID: account.ID, AppID: app.ID, DeploymentID: deployment.ID, Environment: "application"},
 		Event:       api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", SourceKind: "exception"},
@@ -27,15 +29,15 @@ func TestPgIssueBatchRollsBackOnQuota(t *testing.T) {
 	second.Event.EventID = uuid.NewString()
 	_, err := s.RecordIssueBatch(ctx, []state.RecordIssueParams{first, second})
 	var limit *state.IssueLimitError
-	if !errors.As(err, &limit) || limit.NoCapacityAtBatchStart {
+	if !errors.As(err, &limit) || !limit.Rate || limit.NoCapacityAtBatchStart {
 		t.Fatalf("expected quota after a rolled-back prefix, got %v", err)
 	}
 	var count int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM issue_events WHERE app_id=$1", app.ID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("batch left committed events: %d, %v", count, err)
 	}
-	first.Limits.EventsPerApp = 2
-	second.Limits.EventsPerApp = 2
+	first.Limits.EventsPerMinute = 2
+	second.Limits.EventsPerMinute = 2
 	results, err := s.RecordIssueBatch(ctx, []state.RecordIssueParams{first, second})
 	if err != nil || len(results) != 2 || results[0].Duplicate || results[1].Duplicate {
 		t.Fatalf("retry after increasing quota: %+v, %v", results, err)
@@ -47,18 +49,118 @@ func TestPgIssueBatchRollsBackOnQuota(t *testing.T) {
 	third := first
 	third.Event.EventID = uuid.NewString()
 	_, err = s.RecordIssueBatch(ctx, []state.RecordIssueParams{third, first})
-	if !errors.As(err, &limit) || !limit.NoCapacityAtBatchStart {
+	if !errors.As(err, &limit) || !limit.Rate || !limit.NoCapacityAtBatchStart {
 		t.Fatalf("exhausted batch did not mark initial quota: %v", err)
 	}
 	_, err = s.RecordIssueBatch(ctx, []state.RecordIssueParams{first, third})
 	if !errors.As(err, &limit) || !limit.NoCapacityAtBatchStart {
 		t.Fatalf("duplicate-only prefix consumed capacity: %v", err)
 	}
-	third.Limits.EventsPerApp = 10
-	third.Limits.EventsPerMinute = 2
-	_, err = s.RecordIssueBatch(ctx, []state.RecordIssueParams{third})
-	if !errors.As(err, &limit) || !limit.Rate || !limit.NoCapacityAtBatchStart {
-		t.Fatalf("exhausted rate quota was not marked: %v", err)
+}
+
+// A full retained-events store evicts its oldest evidence instead of
+// refusing new failures (Issues hunt r138, 2026-12-06).
+func TestPgIssueEventsCapEvictsOldest(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app := seedPgAccountAndApp(t, s, ctx)
+	deployment := seedPgDeployment(t, s, ctx, app)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	limits := api.PlanHobby.IssueLimits()
+	limits.EventsPerApp = 2
+	var ids []string
+	for i, fp := range []string{"a", "a", "c"} {
+		in := state.RecordIssueParams{
+			Credential:  state.IssueCredential{AccountID: account.ID, AppID: app.ID, DeploymentID: deployment.ID, Environment: "application"},
+			Event:       api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now.Add(time.Duration(i) * time.Second), ExceptionType: "Error", SourceKind: "exception"},
+			Fingerprint: strings.Repeat(fp, 64), Title: "Error", PayloadHash: strings.Repeat("b", 64), GroupingVersion: 1, Limits: limits, Now: now.Add(time.Duration(i) * time.Second),
+		}
+		out, err := s.RecordIssue(ctx, in)
+		if err != nil {
+			t.Fatalf("event %d refused at the cap: %v", i, err)
+		}
+		ids = append(ids, in.Event.EventID)
+		_ = out
+	}
+	var kept []string
+	rows, err := pool.Query(ctx, "SELECT event_id::text FROM issue_events WHERE app_id=$1 ORDER BY received_at", app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, id)
+	}
+	rows.Close()
+	if len(kept) != 2 || kept[0] != ids[1] || kept[1] != ids[2] {
+		t.Fatalf("kept %v, want the newest two of %v", kept, ids)
+	}
+	var retained int64
+	if err := pool.QueryRow(ctx, "SELECT retained_count FROM issue_event_usage WHERE app_id=$1", app.ID).Scan(&retained); err != nil || retained != 2 {
+		t.Fatalf("retained_count=%d err=%v", retained, err)
+	}
+}
+
+// Closed issues whose evidence aged out stop counting against the issue
+// cap; at the storage ceiling the stalest of them is pruned.
+func TestPgIssueCapCountsOnlyActiveGroups(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app := seedPgAccountAndApp(t, s, ctx)
+	deployment := seedPgDeployment(t, s, ctx, app)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	limits := api.PlanHobby.IssueLimits()
+	limits.IssuesPerApp = 1
+	record := func(fp string) (api.IssueEventResponse, error) {
+		return s.RecordIssue(ctx, state.RecordIssueParams{
+			Credential:  state.IssueCredential{AccountID: account.ID, AppID: app.ID, DeploymentID: deployment.ID, Environment: "application"},
+			Event:       api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", SourceKind: "exception"},
+			Fingerprint: strings.Repeat(fp, 64), Title: "Error " + fp, PayloadHash: strings.Repeat("b", 64), GroupingVersion: 1, Limits: limits, Now: now,
+		})
+	}
+	first, err := record("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record("c"); !errors.Is(err, state.ErrIssueQuota) {
+		t.Fatalf("open issue at the cap admitted a second: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE app_issues SET state='resolved', resolved_at=now() WHERE id=$1", first.IssueID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record("c"); !errors.Is(err, state.ErrIssueQuota) {
+		t.Fatalf("resolved issue with retained events stopped counting: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM issue_events WHERE app_id=$1", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, err := record("c")
+	if err != nil {
+		t.Fatalf("resolved issue without evidence still counted: %v", err)
+	}
+	// Fill the storage ceiling with closed, empty groups older than the
+	// rest; the next new issue prunes the stalest one.
+	if _, err := pool.Exec(ctx, "UPDATE app_issues SET state='ignored', ignored_until=now()+interval '1 day' WHERE id=$1", second.IssueID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM issue_events WHERE app_id=$1", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO app_issues(account_id,app_id,environment,fingerprint,grouping_version,title,state,resolved_at,first_seen_at,last_seen_at)
+		SELECT $1,$2,'application',lpad(to_hex(n),64,'0'),1,'old','resolved',now(),now()-interval '30 days',now()-interval '30 days' FROM generate_series(1,2) n`, account.ID, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM app_issues WHERE app_id=$1", app.ID).Scan(&before); err != nil || before != api.IssueGroupRowsCapMultiplier {
+		t.Fatalf("setup rows=%d err=%v", before, err)
+	}
+	if _, err := record("d"); err != nil {
+		t.Fatalf("ceiling did not prune a stale group: %v", err)
+	}
+	var after, stale int
+	if err := pool.QueryRow(ctx, "SELECT count(*), count(*) FILTER (WHERE title='old') FROM app_issues WHERE app_id=$1", app.ID).Scan(&after, &stale); err != nil || after != before || stale != 1 {
+		t.Fatalf("after prune rows=%d stale=%d err=%v", after, stale, err)
 	}
 }
 

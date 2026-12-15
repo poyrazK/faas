@@ -392,8 +392,9 @@ func TestCompareRequestsReadOnlyRequiredFieldsIn30(t *testing.T) {
 }
 
 func TestCompareRequestsLeavesSecurityToSeparateComparison(t *testing.T) {
-	before := requestTestSpec(t, "3.1.0", map[string]any{"responses": map[string]any{}}, nil, nil)
-	after := requestTestSpec(t, "3.1.0", map[string]any{"responses": map[string]any{}}, nil, nil)
+	operation := map[string]any{"responses": map[string]any{"204": map[string]any{"description": "ok"}}}
+	before := requestTestSpec(t, "3.1.0", operation, nil, nil)
+	after := requestTestSpec(t, "3.1.0", operation, nil, nil)
 	after.Raw["security"] = []any{map[string]any{"token": []any{}}}
 	result, err := CompareRequests(before, after)
 	if err != nil || result.Routes[0].Status != "no_supported_breaks" || result.Routes[0].Changed {
@@ -414,6 +415,12 @@ func TestCompareRequestsUnparsedOperationsAndInvalid30NullType(t *testing.T) {
 		if result, err := CompareRequests(before, after); err == nil || len(result.Routes) != 0 {
 			t.Fatalf("unparsed operation silently omitted: %+v, %v", result, err)
 		}
+	}
+	trace := map[string]any{"responses": map[string]any{"204": map[string]any{"description": "ok"}}}
+	withTrace := requestTestSpec(t, "3.1.0", requestTestBody(map[string]any{"type": "string"}), nil, map[string]any{"trace": trace})
+	parsed, err := CompareRequests(before, withTrace)
+	if err != nil || len(parsed.Routes) != 2 || parsed.Routes[1].Method != "TRACE" || parsed.Routes[1].Status != "not_compared" {
+		t.Fatalf("valid TRACE addition should reach request comparison: %+v, %v", parsed, err)
 	}
 	before = requestTestSpec(t, "3.0.4", requestTestBody(map[string]any{"type": "string", "nullable": true}), nil, nil)
 	after := requestTestSpec(t, "3.0.4", requestTestBody(map[string]any{"type": "null"}), nil, nil)

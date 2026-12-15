@@ -22,7 +22,7 @@ export type AlertAnomalyPreviewResponse = {
   last_check_at: string;
   step_seconds: 60 | 3600;
   /**
-   * Windows with enough data to evaluate
+   * Windows with enough data to evaluate, including breaches.
    */
   evaluated: number;
   /**

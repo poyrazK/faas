@@ -125,6 +125,11 @@ func foldComposeReleaseServices(workloads []Workload) ([]Workload, []string, err
 			return nil, nil, fmt.Errorf("reposcan: %s release command for %s: %w", release.Name, o.Name, err)
 		}
 		o.SecretFiles = secretFiles
+		configFiles, err := mergeComposeReleaseConfigFiles(o.ConfigFiles, release.ConfigFiles)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reposcan: %s release command for %s: %w", release.Name, o.Name, err)
+		}
+		o.ConfigFiles = configFiles
 		o.ReleaseCommand = slices.Clone(release.Command)
 		o.ReleaseCommandShell = release.CommandShell
 		o.ReleaseService = release.Name
@@ -191,6 +196,22 @@ func mergeComposeReleaseSecretFiles(owner, release []api.SecretFile) ([]api.Secr
 		out = append(out, file)
 	}
 	return out, api.ValidateSecretFiles(out)
+}
+
+// mergeComposeReleaseConfigFiles adds the release step's configs to its
+// owner's: the step runs in the owner's app layer, so both need them there.
+func mergeComposeReleaseConfigFiles(owner, release []api.ConfigFile) ([]api.ConfigFile, error) {
+	out := api.CloneConfigFiles(owner)
+	for _, file := range release {
+		if i := slices.IndexFunc(out, func(have api.ConfigFile) bool { return have.Target == file.Target }); i >= 0 {
+			if !api.EqualConfigFiles(out[i:i+1], []api.ConfigFile{file}) {
+				return nil, fmt.Errorf("config %q has conflicting declarations", file.Target)
+			}
+			continue
+		}
+		out = append(out, api.CloneConfigFiles([]api.ConfigFile{file})...)
+	}
+	return out, api.ValidateConfigFiles(out)
 }
 
 // dropDependency removes name from w's dependencies and reports whether w

@@ -89,6 +89,36 @@ grep -qx 'no_check_bucket = true' "$conf" || fail "no_check_bucket missing"
 [[ $(compgen -G "$conf.bak-*" | wc -l | tr -d ' ') == 1 ]] || fail "want exactly one backup"
 [[ $(mode_of "$conf") == 400 ]] || fail "rclone.conf mode not 0400"
 
+# rclone: a key rotation keeps an installed crypt layer and its keys.
+crypt_conf="$work/crypt/secrets/storage-box/rclone.conf"
+mkdir -p "$(dirname "$crypt_conf")"
+cat >"$crypt_conf" <<'INI'
+[offhostbox-s3]
+type = s3
+access_key_id = OLDKEY
+
+[offhostbox]
+type = crypt
+remote = offhostbox-s3:gregale-prod-pg-backups
+password = OBSCUREDPW
+password2 = OBSCUREDSALT
+INI
+run rclone --ssh "fakessh host" --bucket gregale-prod-pg-backups --file "$crypt_conf"
+no_secret_leak rclone
+grep -qx 'type = crypt' "$crypt_conf" || fail "rotation dropped the crypt layer"
+! grep -qx 'type = alias' "$crypt_conf" || fail "rotation wrote the plaintext alias"
+grep -qx 'password = OBSCUREDPW' "$crypt_conf" || fail "rotation lost the crypt password"
+grep -qx 'password2 = OBSCUREDSALT' "$crypt_conf" || fail "rotation lost the crypt salt"
+grep -qx "secret_access_key = $secret" "$crypt_conf" || fail "rotation did not install the new key"
+! grep -q OLDKEY "$crypt_conf" || fail "rotation kept the old key"
+
+# rclone: a crypt layer over another bucket is refused, not overwritten.
+before=$(cat "$crypt_conf")
+if run rclone --ssh "fakessh host" --bucket other-bucket --file "$crypt_conf" 2>/dev/null; then
+  fail "crypt remote over a different bucket was overwritten"
+fi
+[[ $(cat "$crypt_conf") == "$before" ]] || fail "refused rotation changed the file"
+
 # rclone into a directory that does not exist yet (before bootstrap).
 fresh="$work/new/secrets/storage-box/rclone.conf"
 run rclone --ssh "fakessh host" --bucket gregale-prod-pg-backups --file "$fresh"

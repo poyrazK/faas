@@ -358,6 +358,18 @@ func linkedProjectSlug(start string) (string, error) {
 	return context.Project, nil
 }
 
+// defaultLinkedProject fills an empty --project from the linked checkout,
+// so flag, experiment and insight commands run in a project directory need
+// no --project.
+func defaultLinkedProject(project *string) {
+	if *project != "" {
+		return
+	}
+	if linked, err := linkedProjectSlug("."); err == nil {
+		*project = linked
+	}
+}
+
 func resolveLinkedApp(explicit, start string) (string, error) {
 	if explicit != "" {
 		return explicit, nil

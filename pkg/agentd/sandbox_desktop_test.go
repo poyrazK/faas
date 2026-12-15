@@ -26,6 +26,13 @@ func TestDesktopCommands(t *testing.T) {
 		{"another preset", agentstore.SandboxClaim{Preset: api.SandboxPresetUbuntu, DesktopResolution: "1280x800"}, "", false},
 		{"an image", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, ImageKey: "jobs/j.ext4", DesktopResolution: "1280x800"}, "", false},
 		{"shell text", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800; reboot"}, "", false},
+		// adr: 20261204171327 §4 — the session's timezone and language.
+		{"locale", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800",
+			Locale: agentstore.SessionLocale{Locale: "de-DE", Timezone: "Europe/Berlin"}},
+			"TZ=Europe/Berlin LANG=de_DE.UTF-8 LANGUAGE=de_DE gregale-desktop start --resolution 1280x800", true},
+		{"bad locale", agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1280x800",
+			Locale: agentstore.SessionLocale{Timezone: "$(reboot)"}},
+			"gregale-desktop start --resolution 1280x800", true},
 	} {
 		start, ready, timeout, ok := desktopCommands(tc.claim)
 		if ok != tc.ok || start != tc.start {
@@ -43,8 +50,12 @@ func TestDesktopCommands(t *testing.T) {
 // only when it has one, its settle wait defaulted.
 func TestDesktopActionFrames(t *testing.T) {
 	desktop := agentstore.SandboxClaim{Preset: api.SandboxPresetDesktop, DesktopResolution: "1024x768"}
-	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || takesActions(agentstore.SandboxClaim{}) {
+	if !takesActions(desktop) || !takesActions(agentstore.SandboxClaim{Browser: true}) || !takesActions(agentstore.SandboxClaim{Exec: true}) {
 		t.Fatal("takesActions")
+	}
+	// A plain session no tool opened is not polled for actions.
+	if takesActions(agentstore.SandboxClaim{}) {
+		t.Fatal("plain session takes actions")
 	}
 	if takesActions(agentstore.SandboxClaim{Browser: true, Task: &agentstore.SandboxTask{}}) {
 		t.Fatal("a task session takes actions")
@@ -66,7 +77,26 @@ func TestDesktopActionFrames(t *testing.T) {
 		t.Fatalf("element frame = %+v", d)
 	}
 	d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_tree", Args: agentstore.SandboxActionArgs{Scope: "all", App: "chromium"}})
-	if d.GetScope() != "all" || d.GetApp() != "chromium" {
+	if d.GetScope() != "all" || d.GetApp() != "chromium" || d.GetSettleMs() != 0 {
 		t.Fatalf("tree frame = %+v", d)
+	}
+	// An action that changes nothing waits for nothing unless asked
+	// (ADR-20261124075005 amendment 15).
+	if d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_screenshot"}); d.GetSettleMs() != 0 {
+		t.Fatalf("screenshot frame = %+v", d)
+	}
+	settle = 300
+	if d = desktopActionFrame(agentstore.SandboxAction{Kind: "desktop_screenshot", Args: agentstore.SandboxActionArgs{SettleMS: &settle}}); d.GetSettleMs() != 300 {
+		t.Fatalf("screenshot frame with settle_ms = %+v", d)
+	}
+	// Amendment 23: each step goes as its kind's frame.
+	d = desktopActionFrame(agentstore.SandboxAction{Kind: api.SandboxDesktopActionSteps, Args: agentstore.SandboxActionArgs{SettleMS: &settle,
+		Steps: []agentstore.SandboxDesktopStep{{Kind: "desktop_click", X: &x, Y: &y, Button: "right", Triple: true, Double: true},
+			{Kind: "desktop_type", Text: "hi"}, {Kind: "desktop_scroll", Direction: "up", Amount: 2}}}})
+	steps := d.GetSteps()
+	if d.GetSettleMs() != 300 || len(steps) != 3 || steps[0].GetKind() != "desktop_click" || !steps[0].GetDesktop().GetHasPoint() ||
+		steps[0].GetDesktop().GetX() != int32(x) || steps[0].GetDesktop().GetButton() != "right" || !steps[0].GetDesktop().GetTriple() ||
+		steps[1].GetText() != "hi" || steps[2].GetDirection() != "up" || steps[2].GetDesktop().GetAmount() != 2 {
+		t.Fatalf("steps frame = %+v", d)
 	}
 }

@@ -26,6 +26,12 @@ func (m *management) authorizeArgs(ctx context.Context, args any) error {
 }
 
 func (m *management) authorizeToolArgs(ctx context.Context, args any, write bool) error {
+	if logs, ok := args.(logsArgs); ok && (logs.Project != "" || logs.Service != "") {
+		// The project-service logs handler pins the resolved app and checks
+		// the exact deployment against it, then rechecks both in guardedRead.
+		// The generic ID-only check would repeat both deployment lookups.
+		return nil
+	}
 	if diagnostic, ok := args.(incidentBundleArgs); ok {
 		if write {
 			return invalid("request_access_denied", "incident bundles are read-only")
@@ -58,6 +64,35 @@ func (m *management) authorizeToolArgs(ctx context.Context, args any, write bool
 		// The discovery handler pins its app/scope, including named scopes;
 		// ordinary deployment tools retain their environment authorization.
 		args = appArgs{App: diagnostic.App}
+	}
+	if preview, ok := args.(previewVerificationArgs); ok {
+		// Consent is for the production parent. The verification endpoint
+		// checks the child preview, head and deployment together.
+		args = appArgs{App: preview.App}
+	}
+	if preview, ok := args.(productionComparisonPreviewArgs); ok {
+		args = appArgs{App: preview.App}
+	}
+	if lookup, ok := args.(previewRequestEvidenceArgs); ok {
+		args = appArgs{App: lookup.App}
+	}
+	if _, ok := args.(openReleaseArgs); ok {
+		// Commit lookup and URL reads authorize a preview through its parent.
+		// The deployment selector names the child.
+		return m.defaultAccess(write)
+	}
+	if preview, ok := args.(previewInspectionArgs); ok {
+		if preview.URL != "" {
+			return m.defaultAccess(write)
+		}
+		args = appArgs{App: preview.App}
+	}
+	if preview, ok := args.(previewRequestArgs); ok {
+		args = appArgs{App: preview.App}
+	}
+	if writer, ok := args.(postgresWriterEvidenceArgs); ok {
+		// The handler checks the selected app in both environments without requiring whole-project consent.
+		args = appArgs{App: writer.App}
 	}
 	if m.opts.AllowedApps == nil && m.opts.Environments == nil {
 		return nil

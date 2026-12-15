@@ -28,6 +28,7 @@ const (
 	RolloutRuleAdvanceLowTraffic     = "advance_low_traffic"
 	RolloutRuleAdvanceNoPredecessor  = "advance_no_predecessor"
 	RolloutRuleAdvanceManual         = "advance_manual"
+	RolloutRuleAdvanceEventLoss      = "advance_event_loss"
 	RolloutRuleHoldInsufficient      = "hold_insufficient_samples"
 	RolloutRuleHoldSignalUnavailable = "hold_signal_unavailable"
 	RolloutRuleHoldObservation       = "hold_observation_unavailable"
@@ -50,9 +51,11 @@ const (
 	RolloutRuleAbortPostReleaseGate = "abort_post_release_gate"
 	// Release approvals (ADR-20261020085706): the release waits for people,
 	// someone rejected it, or it waited past the policy's timeout.
-	RolloutRuleHoldAwaitingApproval = "hold_awaiting_approval"
-	RolloutRuleAbortApprovalReject  = "abort_approval_rejected"
-	RolloutRuleAbortApprovalTimeout = "abort_approval_timeout"
+	RolloutRuleHoldAwaitingApproval  = "hold_awaiting_approval"
+	RolloutRuleHoldEventLoss         = "hold_event_loss"
+	RolloutRuleAbortEventLossTimeout = "abort_event_loss_timeout"
+	RolloutRuleAbortApprovalReject   = "abort_approval_rejected"
+	RolloutRuleAbortApprovalTimeout  = "abort_approval_timeout"
 
 	// The route health guard held the canary past RouteHealthHoldDeadline
 	// (ADR-20261028110044).
@@ -65,6 +68,7 @@ var rolloutDecisionRules = map[string]string{
 	RolloutRuleAdvanceLowTraffic:     RolloutDecisionAdvance,
 	RolloutRuleAdvanceNoPredecessor:  RolloutDecisionAdvance,
 	RolloutRuleAdvanceManual:         RolloutDecisionAdvance,
+	RolloutRuleAdvanceEventLoss:      RolloutDecisionAdvance,
 	RolloutRuleHoldInsufficient:      RolloutDecisionHold,
 	RolloutRuleHoldSignalUnavailable: RolloutDecisionHold,
 	RolloutRuleHoldObservation:       RolloutDecisionHold,
@@ -83,6 +87,8 @@ var rolloutDecisionRules = map[string]string{
 	RolloutRuleAbortReleaseGate:      RolloutDecisionAbort,
 	RolloutRuleAbortPostReleaseGate:  RolloutDecisionAbort,
 	RolloutRuleHoldAwaitingApproval:  RolloutDecisionHold,
+	RolloutRuleHoldEventLoss:         RolloutDecisionHold,
+	RolloutRuleAbortEventLossTimeout: RolloutDecisionAbort,
 	RolloutRuleAbortApprovalReject:   RolloutDecisionAbort,
 	RolloutRuleAbortApprovalTimeout:  RolloutDecisionAbort,
 
@@ -106,8 +112,8 @@ func PostReleaseRolloutRule(rule string) bool {
 
 // RolloutDecision is the evidence behind one decision about a rollout
 // (ADR-1447): why a canary stage advanced, why it is held, or why it was
-// aborted. It carries only metric names and aggregates; no request payload,
-// route, URL, trace ID or customer text.
+// aborted. Worker decisions carry metric names and aggregates. A cutover
+// decision recorded by the control plane can include retained-event evidence.
 type RolloutDecision struct {
 	Kind    string `json:"kind"`
 	Rule    string `json:"rule"`
@@ -128,7 +134,8 @@ type RolloutDecision struct {
 	Signals *RolloutDecisionSignals `json:"signals,omitempty"`
 	// Gates are the release gates judged with this decision
 	// (ADR-20261019071734).
-	Gates []ReleaseGateResult `json:"gates,omitempty"`
+	Gates              []ReleaseGateResult       `json:"gates,omitempty"`
+	EventLossPromotion *EventLossPromotionReport `json:"event_loss_promotion,omitempty"`
 	// RollbackSkipped says why an automatic rollback after the rollout did
 	// not take the release off: the problem code that refused it, such as
 	// rollback_crosses_release (ADR-1448), or RollbackSkippedFailed when it

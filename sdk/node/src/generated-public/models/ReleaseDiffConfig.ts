@@ -2,16 +2,19 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ReleaseDiffConfigEvidence } from './ReleaseDiffConfigEvidence.js';
 import type { ReleaseDiffKey } from './ReleaseDiffKey.js';
 /**
- * How the configuration each release started with differs, by key.
+ * How the effective startup configuration differs by key, or how the retained app configuration revisions differ.
  */
 export type ReleaseDiffConfig = {
   /**
-   * False when the retained config history no longer reaches one of the releases.
+   * False when the releases lack comparable configuration evidence.
    */
   known: boolean;
   note?: string;
+  from_evidence?: ReleaseDiffConfigEvidence;
+  to_evidence?: ReleaseDiffConfigEvidence;
   variables: Array<ReleaseDiffKey>;
   secrets: Array<ReleaseDiffKey>;
 };

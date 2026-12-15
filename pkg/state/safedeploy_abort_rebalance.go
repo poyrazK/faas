@@ -81,7 +81,7 @@ func pgRebalanceAbortedTrafficTx(ctx context.Context, tx pgx.Tx, dep Deployment)
 	}
 	for _, recipientID := range ids {
 		if recipientID != dep.ID {
-			if err := pgAuthorizeProductionLifecycle(ctx, tx, recipientID, true); err != nil {
+			if err := pgAuthorizeProductionLifecycle(ctx, tx, recipientID, true, false); err != nil {
 				return false, err
 			}
 		}

@@ -17,7 +17,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/objectnode"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -83,8 +85,189 @@ func TestDiskNodeAWSClient(t *testing.T) {
 	assertSDKErrorCode(t, err, "PreconditionFailed")
 	_, err = client.DeleteBucket(t.Context(), &awss3.DeleteBucketInput{Bucket: bucket})
 	assertSDKErrorCode(t, err, "BucketNotEmpty")
-	_, err = client.CopyObject(t.Context(), &awss3.CopyObjectInput{Bucket: bucket, Key: aws.String("copy"), CopySource: aws.String("test-bucket/folder/b.txt")})
+	copied, err := client.CopyObject(t.Context(), &awss3.CopyObjectInput{Bucket: bucket, Key: aws.String("copy"), CopySource: aws.String("test-bucket/folder/b.txt")})
+	if err != nil || copied.CopyObjectResult == nil || aws.ToString(copied.CopyObjectResult.ETag) == "" {
+		t.Fatal("server-side copy failed", copied, err)
+	}
+	head, err = client.HeadObject(t.Context(), &awss3.HeadObjectInput{Bucket: bucket, Key: aws.String("copy")})
+	if err != nil || head.Metadata["owner"] != "test" || aws.ToString(head.CacheControl) != "max-age=60" {
+		t.Fatal("server-side copy lost source metadata", head, err)
+	}
+	_, err = client.CopyObject(t.Context(), &awss3.CopyObjectInput{Bucket: bucket, Key: aws.String("copy"), CopySource: aws.String("test-bucket/copy")})
+	assertSDKErrorCode(t, err, "InvalidRequest")
+	if _, err := client.CopyObject(t.Context(), &awss3.CopyObjectInput{
+		Bucket: bucket, Key: aws.String("copy"), CopySource: aws.String("test-bucket/copy"),
+		MetadataDirective: types.MetadataDirectiveReplace, Metadata: map[string]string{"owner": "new"},
+	}); err != nil {
+		t.Fatal("same-key metadata replacement failed", err)
+	}
+	_, err = client.CopyObject(t.Context(), &awss3.CopyObjectInput{Bucket: bucket, Key: aws.String("copy"), CopySource: aws.String("other-bucket/source")})
 	assertSDKErrorCode(t, err, "NotImplemented")
+}
+
+func TestDiskNodeCopySourcePublicationGuards(t *testing.T) {
+	const bucket, key = "test-bucket", "source"
+	for _, scenario := range []string{"replace source", "recreate bucket"} {
+		t.Run(scenario, func(t *testing.T) {
+			store, _ := diskFixture(t)
+			if err := store.CreateBucket(bucket); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Put(t.Context(), bucket, key, strings.NewReader("before"), 6, objectnode.PutOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			_, file, source, err := store.OpenCopySource(bucket, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+
+			destination, want := key, objectnode.ErrPrecondition
+			if scenario == "replace source" {
+				if _, err := store.Put(t.Context(), bucket, key, strings.NewReader("before"), 6, objectnode.PutOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := store.Delete(bucket, key); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.DeleteBucket(bucket); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.CreateBucket(bucket); err != nil {
+					t.Fatal(err)
+				}
+				destination, want = "copy", objectnode.ErrNoBucket
+			}
+			_, _, err = store.PutWithReplicaCommit(t.Context(), bucket, destination, file, 6, objectnode.PutOptions{ObjectCopySource: &source})
+			if !errors.Is(err, want) {
+				t.Fatal("copy ignored its source fence", err)
+			}
+		})
+	}
+}
+
+type bucketRecreationReader struct {
+	io.Reader
+	recreate func() error
+}
+
+func (r *bucketRecreationReader) Read(p []byte) (int, error) {
+	if r.recreate != nil {
+		recreate := r.recreate
+		r.recreate = nil
+		if err := recreate(); err != nil {
+			return 0, err
+		}
+	}
+	return r.Reader.Read(p)
+}
+
+func TestDiskNodeCrossBucketCopyPublicationGuards(t *testing.T) {
+	const sourceBucket, destinationBucket, key = "source-bucket", "destination-bucket", "document"
+	for _, recreated := range []string{sourceBucket, destinationBucket} {
+		t.Run(recreated, func(t *testing.T) {
+			store, _ := diskFixture(t)
+			for _, bucket := range []string{sourceBucket, destinationBucket} {
+				if err := store.CreateBucket(bucket); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := store.Put(t.Context(), sourceBucket, key, strings.NewReader("source"), 6, objectnode.PutOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			_, file, source, _, err := store.OpenCopySourceForDestination(sourceBucket, key, destinationBucket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			// Recreate the bucket after the initial admission check, while
+			// the copy is reading the original immutable source file.
+			reader := &bucketRecreationReader{Reader: file, recreate: func() error {
+				if recreated == sourceBucket {
+					if err := store.Delete(sourceBucket, key); err != nil {
+						return err
+					}
+				}
+				if err := store.DeleteBucket(recreated); err != nil {
+					return err
+				}
+				return store.CreateBucket(recreated)
+			}}
+			_, _, err = store.PutWithReplicaCommit(t.Context(), destinationBucket, key, reader, 6, objectnode.PutOptions{ObjectCopySource: &source})
+			want := objectnode.ErrNoBucket
+			if recreated == sourceBucket {
+				want = objectnode.ErrPrecondition
+			}
+			if !errors.Is(err, want) || reader.recreate != nil {
+				t.Fatal("recreated bucket did not block publication", err)
+			}
+			if _, copyFile, err := store.Get(destinationBucket, key); !errors.Is(err, objectnode.ErrNoObject) {
+				if copyFile != nil {
+					_ = copyFile.Close()
+				}
+				t.Fatal("copy published after recreating a bucket", err)
+			}
+		})
+	}
+}
+
+func TestDiskNodeCrossBucketPartCopyPublicationGuards(t *testing.T) {
+	const sourceBucket, destinationBucket, key = "source-bucket", "destination-bucket", "document"
+	for _, recreated := range []string{sourceBucket, destinationBucket} {
+		t.Run(recreated, func(t *testing.T) {
+			store, _ := diskFixture(t)
+			for _, bucket := range []string{sourceBucket, destinationBucket} {
+				if err := store.CreateBucket(bucket); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := store.Put(t.Context(), sourceBucket, key, strings.NewReader("source"), 6, objectnode.PutOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			upload, err := store.CreateMultipart(destinationBucket, key, objectnode.MultipartOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o, file, source, _, err := store.OpenCopySourceForDestination(sourceBucket, key, destinationBucket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			reader := &bucketRecreationReader{Reader: file, recreate: func() error {
+				if recreated == sourceBucket {
+					if err := store.Delete(sourceBucket, key); err != nil {
+						return err
+					}
+				} else if err := store.AbortMultipart(destinationBucket, key, upload.ID); err != nil {
+					return err
+				}
+				if err := store.DeleteBucket(recreated); err != nil {
+					return err
+				}
+				return store.CreateBucket(recreated)
+			}}
+			_, _, err = store.UploadPartWithReplicaCommit(t.Context(), destinationBucket, key, upload.ID, 1, reader, 6, objectnode.PutOptions{
+				MultipartPartAttempt: uuid.NewString(), ObjectCopySource: &source,
+				MultipartCopySource: &objectrecovery.MultipartPartCopySource{
+					ObjectID: o.ID, Key: key, Size: 6, Bucket: sourceBucket, BucketGeneration: source.BucketGeneration,
+				},
+			})
+			want := objectnode.ErrNoUpload
+			if recreated == sourceBucket {
+				want = objectnode.ErrPrecondition
+			}
+			if !errors.Is(err, want) || reader.recreate != nil {
+				t.Fatal("recreated bucket did not block part publication", err)
+			}
+			if recreated == sourceBucket {
+				parts, _, err := store.ListParts(destinationBucket, key, upload.ID, 0, 10)
+				if err != nil || len(parts) != 0 {
+					t.Fatal("part published after source bucket recreation", parts, err)
+				}
+			}
+		})
+	}
 }
 
 func TestDiskNodeSignedCapabilitiesAndIntegrity(t *testing.T) {

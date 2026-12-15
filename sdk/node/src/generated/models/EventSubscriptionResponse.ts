@@ -8,42 +8,42 @@ import type { EventRoutingRetryPolicy } from './EventRoutingRetryPolicy.js';
  */
 export type EventSubscriptionResponse = {
   /**
-   * Schema versions in the event subscription response: exact case-sensitive schema versions. Empty or omitted accepts all versions; a nonempty selection excludes unversioned events. Selection is captured at publication or backfill creation.
+   * Schema versions this subscription currently accepts. An empty list accepts any version.
    */
   schema_versions?: Array<string>;
   routing_retry_policy?: EventRoutingRetryPolicy;
   id: string;
   app_id: string;
   /**
-   * Event source pattern, including supported wildcard forms.
+   * Configured CloudEvents source pattern for the subscription, with wildcards when present.
    */
   source: string;
   /**
-   * Event type pattern, including supported wildcard forms.
+   * Configured CloudEvents type pattern for the subscription, with wildcards when present.
    */
   type: string;
   /**
-   * Normalized JSON filter evaluated by the event matcher.
+   * Normalized JSON predicate stored for this subscription.
    */
   filter: Record<string, any>;
   /**
-   * Named app policy for keyed event deliveries, when configured.
+   * Name of the app work policy linked to this subscription.
    */
   work_policy?: string;
   /**
-   * Dot selector into the CloudEvents envelope for the work key.
+   * Envelope selector the subscription uses to identify keyed work.
    */
   work_key?: string;
   /**
-   * Optional dot selector for an application fairness group; defaults to work_key.
+   * Envelope selector used for fairness groups. The work key is used by default.
    */
   work_fairness_key?: string;
   /**
-   * Action taken on a matching event.
+   * Whether a matching event enqueues an invocation or cancels pending work.
    */
   work_action?: 'invoke' | 'cancel_pending';
   /**
-   * Whether this subscription waits for earlier matching keyed deliveries before routing.
+   * Whether deliveries for the same work key wait for earlier matching events.
    */
   ordered?: boolean;
   enabled: boolean;

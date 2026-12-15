@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -21,12 +22,14 @@ import (
 // the envelope ID: a second capture of the same source and ID is the same
 // event, as in production (ADR-20261021120000).
 type ScenarioEventCapture struct {
-	ID            string
-	AccountID     string
-	Source        string
-	Type          string
-	SchemaVersion string
-	Data          json.RawMessage
+	ID                  string
+	AccountID           string
+	Source              string
+	Type                string
+	SchemaVersion       string
+	Data                json.RawMessage
+	FixtureInvocationID string
+	EventTime           string
 }
 
 // ScenarioEventCaptureStore redirects an enrolled app's published events into
@@ -131,6 +134,19 @@ func (s *PgStore) CaptureScenarioEvent(ctx context.Context, appID, installedRunI
 	if st.Sealed {
 		return true, ErrScenarioActionsSealed
 	}
+	var fixture pgtype.UUID
+	if event.FixtureInvocationID != "" {
+		if uuid.Validate(event.FixtureInvocationID) != nil {
+			return true, ErrInvalidArgument
+		}
+		fixture, err = q.AuthorizeReleaseEventHandlerOutput(ctx, tx, sqlc.AuthorizeReleaseEventHandlerOutputParams{
+			AccountID: mustPgUUID(policy.AccountID), RunID: policy.RunID, AppID: mustPgUUID(appID),
+			InvocationID: mustPgUUID(event.FixtureInvocationID),
+		})
+		if err != nil {
+			return true, mapErr(err)
+		}
+	}
 	oversized := len(event.Data) > api.MaxScenarioCapturedEventDataBytes
 	data := []byte(event.Data)
 	if oversized {
@@ -152,7 +168,8 @@ func (s *PgStore) CaptureScenarioEvent(ctx context.Context, appID, installedRunI
 		return true, nil // the extra row already marks the inventory incomplete
 	}
 	if err := q.InsertScenarioCapturedEvent(ctx, tx, sqlc.InsertScenarioCapturedEventParams{AccountID: policy.AccountID, RunID: policy.RunID, AppID: appID,
-		Source: event.Source, Type: event.Type, SchemaVersion: event.SchemaVersion, Data: data, Oversized: oversized, EventID: event.ID}); err != nil {
+		Source: event.Source, Type: event.Type, SchemaVersion: event.SchemaVersion, Data: data, Oversized: oversized, EventID: event.ID,
+		FixtureInvocationID: fixture, EventTime: event.EventTime}); err != nil {
 		return true, fmt.Errorf("persist rehearsal event capture: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -177,6 +194,12 @@ func (m *MemStore) CaptureScenarioEvent(ctx context.Context, appID, installedRun
 	member := policy.Member
 	if !sameScenarioAccount(member.AccountID, event.AccountID) || installedRunID != "" && installedRunID != member.RunID {
 		return true, ErrConflict
+	}
+	if event.FixtureInvocationID != "" {
+		if uuid.Validate(event.FixtureInvocationID) != nil {
+			return true, ErrInvalidArgument
+		}
+		return true, ErrNotFound
 	}
 	captured := 0
 	for _, p := range m.scenarioActionPolicies {

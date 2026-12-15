@@ -3,13 +3,21 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AppReleaseReview } from './AppReleaseReview.js';
+import type { EventLossPromotionPolicy } from './EventLossPromotionPolicy.js';
 import type { MCPReadinessExpectation } from './MCPReadinessExpectation.js';
+import type { ProductionRepairVerificationTarget } from './ProductionRepairVerificationTarget.js';
+import type { StagedPreviewPromotion } from './StagedPreviewPromotion.js';
 /**
  * Body for PATCH /v1/deployments/{id}/traffic. Optionally require a particular live sibling to remain the sole 100% serving deployment when the update commits.
  */
 export type UpdateDeploymentTrafficRequest = {
+  staged_preview_route?: StagedPreviewPromotion;
   /**
-   * Atomically require this named-environment review at promotion. Requires 100% traffic and expected_serving_deployment_id; protected targets cannot use manual promotion.
+   * Optional retained-event loss check for a 100% production promotion.
+   */
+  event_loss_policy?: EventLossPromotionPolicy;
+  /**
+   * Atomically require this release review at promotion. Requires 100% traffic and expected_serving_deployment_id. Default production also requires a promotion attempt ID and the exact latest candidate. Protected targets require their approval workflow.
    */
   expected_review?: AppReleaseReview;
   /**
@@ -42,5 +50,17 @@ export type UpdateDeploymentTrafficRequest = {
      */
     fingerprint: string;
   };
+  /**
+   * Queue the registered regression repair's original GET after this reviewed default production promotion commits. Requires from_incident and the exact approved pull request and fix commit.
+   */
+  incident_repair?: ProductionRepairVerificationTarget;
+  /**
+   * Required comparison, fix commit, and verified preview deployment for a reviewed comparison repair promotion.
+   */
+  comparison_repair?: ProductionRepairVerificationTarget;
+  /**
+   * Queue the original GET for a registered failed-promotion repair. Requires from_promotion, the exact repair pull request and fix commit, and its verified preview deployment.
+   */
+  promotion_repair?: ProductionRepairVerificationTarget;
 };
 

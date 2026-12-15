@@ -45,6 +45,8 @@ func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reade
 			_ = os.Remove(tmpPath)
 		}
 	}()
+	// The base goes with the entry; the copy below may unwrap r.
+	src := r
 	if _, cloned := cloneSpool(tmp, r, key); !cloned {
 		if source, ok := r.(DriveDeltaSource); ok {
 			r = source.File
@@ -72,6 +74,7 @@ func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reade
 		return fmt.Errorf("storage: cache: put local %q: install: %w", key, err)
 	}
 	keep = true
+	c.rememberMemDeltaBaseLocked(key, src)
 	_ = os.Chmod(path, 0o644)
 	_ = os.Remove(path + ".generation")
 	if err := os.WriteFile(metaPath, []byte(c.parentKey(key)), 0o644); err != nil {
@@ -79,6 +82,33 @@ func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reade
 	}
 	_ = c.enforceBudgetLocked(key)
 	return nil
+}
+
+// nodeFirstPutKey carries the one key a context writes node-first.
+type nodeFirstPutKey struct{}
+
+type nodeFirstPut struct {
+	cache *LocalCacheBackend
+	key   string
+}
+
+// WithNodeFirstPut makes root's write of key under the returned context go to
+// this node's cache only, as a local-only entry (PutLocal), while every other
+// key, read and capability of root is unchanged (ADR-20261204195146: a
+// developer layer handed off before its upload). ok is false, and ctx is
+// returned as it was, when root keeps key in no node cache.
+func WithNodeFirstPut(ctx context.Context, root StorageBackend, key string) (context.Context, bool, error) {
+	cache, rel, err := CacheBackendForKey(root, key)
+	if err != nil || cache == nil {
+		return ctx, false, err
+	}
+	return context.WithValue(ctx, nodeFirstPutKey{}, nodeFirstPut{cache: cache, key: rel}), true, nil
+}
+
+// nodeFirstPutFor reports whether ctx writes key node-first into c.
+func (c *LocalCacheBackend) nodeFirstPutFor(ctx context.Context, key string) bool {
+	m, ok := ctx.Value(nodeFirstPutKey{}).(nodeFirstPut)
+	return ok && m.cache == c && m.key == key
 }
 
 // LocalOnly reports whether key is a local-only entry the parent has not
@@ -107,10 +137,15 @@ func (c *LocalCacheBackend) PublishLocal(ctx context.Context, key string) (bool,
 	}
 	defer func() { _ = f.Close() }()
 	parentKey := c.parentKey(key)
-	if err := c.parent.Put(ctx, parentKey, f); err != nil {
+	var src io.Reader = f
+	if base := c.memDeltaBase(key); base != "" {
+		src = DriveDeltaSource{File: f, BaseKey: base}
+	}
+	if err := c.putParent(ctx, key, parentKey, f, src); err != nil {
 		return false, fmt.Errorf("storage: cache: publish local %q: parent: %w", key, err)
 	}
 	c.mu.Lock()
+	delete(c.memDeltaBases, key)
 	err = os.Remove(path + localOnlySuffix)
 	c.mu.Unlock()
 	if errors.Is(err, os.ErrNotExist) {
@@ -133,6 +168,7 @@ func (c *LocalCacheBackend) UnpinLocal(key string) error {
 	path, _ := c.cacheFileFor(key)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.memDeltaBases, key)
 	if err := os.Remove(path + localOnlySuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("storage: cache: unpin local %q: %w", key, err)
 	}

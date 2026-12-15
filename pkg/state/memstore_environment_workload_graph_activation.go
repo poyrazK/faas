@@ -77,6 +77,13 @@ func (m *MemStore) ActivateEnvironmentGitOpsWorkloadGraph(ctx context.Context, l
 		}
 		m.jobs[job.ID] = job
 	}
+	for _, member := range graph.Members {
+		if member.ExecutionMode == api.ExecutionModeJob && member.ScheduleConfigured {
+			// Activation binds the prefix its workloads' buckets now resolve.
+			m.bindEnvironmentGitOpsJobPrefixLocked(graph, member,
+				m.appEnvironmentWorkloadIntents[environmentWorkloadIntentKey{AppID: member.AppID, EnvironmentID: graph.EnvironmentID}])
+		}
+	}
 	if !m.environmentGitOpsScheduledJobsReadyLocked(memory, graph, "paused") {
 		return ProjectReleaseSet{}, false, nil
 	}
@@ -136,7 +143,7 @@ func (m *MemStore) ActivateEnvironmentGitOpsWorkloadGraph(ctx context.Context, l
 	if err := m.activateWorkloadRetirementsLocked(memory, lease); err != nil {
 		return ProjectReleaseSet{}, false, err
 	}
-	release, err := m.publishProjectReleaseSetLocked(memory.source.AccountID, memory.source.ProjectID, memory.source.EnvironmentSlug, ttl, members, true, &environmentBindingPublication{graph: graph, members: candidateBindingMemberIDs(members), validUntil: bindingDeadline})
+	release, err := m.publishProjectReleaseSetLocked(memory.source.AccountID, memory.source.ProjectID, memory.source.EnvironmentSlug, ttl, members, true, nil, &environmentBindingPublication{graph: graph, members: candidateBindingMemberIDs(members), validUntil: bindingDeadline})
 	if err != nil {
 		for id, deployment := range previous {
 			m.deployments[id] = deployment

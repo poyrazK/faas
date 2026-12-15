@@ -15,6 +15,7 @@ import json
 import os
 import struct
 import unittest
+import unittest.mock
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,15 +39,31 @@ class InputArgv(unittest.TestCase):
             ("click", "10", "20", "--button", "right", "--double"):
                 ["xdotool", "mousemove", "10", "20", "mousedown", "3", "sleep", "0.02", "mouseup", "3",
                  "sleep", "0.08", "mousedown", "3", "sleep", "0.02", "mouseup", "3"],
+            ("click", "5", "6", "--triple"):
+                ["xdotool", "mousemove", "5", "6", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1",
+                 "sleep", "0.08", "mousedown", "1", "sleep", "0.02", "mouseup", "1"],
             ("move", "0", "767"): ["xdotool", "mousemove", "0", "767"],
             ("down", "--button", "middle"): ["xdotool", "mousedown", "2"],
+            ("down", "--at", "7", "8"): ["xdotool", "mousemove", "7", "8", "mousedown", "1"],
             ("up",): ["xdotool", "mouseup", "1"],
-            ("drag", "1", "2", "3", "4"): ["xdotool", "mousemove", "1", "2", "mousedown", "1", "sleep", "0.1",
-                                           "mousemove", "3", "4", "sleep", "0.1", "mouseup", "1"],
+            ("up", "--button", "right"): ["xdotool", "mouseup", "3"],
+            ("up", "--at", "9", "10", "--button", "right"): ["xdotool", "mousemove", "9", "10", "mouseup", "3"],
+            # A left release nudges a pixel and back first, to the right at
+            # the left edge, so a drop target sees motion over it.
+            ("up", "--at", "9", "10"): ["xdotool", "mousemove", "9", "10", "mousemove", "8", "10", "sleep", "0.05",
+                                        "mousemove", "9", "10", "sleep", "0.15", "mouseup", "1"],
+            ("up", "--at", "0", "10"): ["xdotool", "mousemove", "0", "10", "mousemove", "1", "10", "sleep", "0.05",
+                                        "mousemove", "0", "10", "sleep", "0.15", "mouseup", "1"],
+            ("up", "--at", "1023", "10"): ["xdotool", "mousemove", "1023", "10", "mousemove", "1022", "10", "sleep", "0.05",
+                                           "mousemove", "1023", "10", "sleep", "0.15", "mouseup", "1"],
             ("scroll", "down"): ["xdotool", "mousedown", "5", "sleep", "0.02", "mouseup", "5"],
             ("scroll", "left", "2"): ["xdotool", "mousedown", "6", "sleep", "0.02", "mouseup", "6",
                                       "sleep", "0.03", "mousedown", "6", "sleep", "0.02", "mouseup", "6"],
             ("type", "--", "-rf /; $(reboot)"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "-rf /; $(reboot)"],
+            # A line break goes as Return: this xdotool types a newline as
+            # Linefeed, which GTK text fields drop.
+            ("type", "--", "a\nb\r\nc"): ["xdotool", "type", "--clearmodifiers", "--delay", "8", "--", "a\rb\rc"],
             ("key", "enter", "ctrl+c", "ctrl+shift+T", "+"):
                 ["xdotool", "key", "--clearmodifiers", "--", "Return", "ctrl+c", "ctrl+shift+T", "plus"],
         }
@@ -54,13 +71,67 @@ class InputArgv(unittest.TestCase):
             with self.subTest(cli=cli):
                 self.assertEqual(argv_for(*cli), want)
 
+    def test_left_release_nudges_at_the_pointer(self):
+        ran = []
+
+        def fake_run(argv, capture=False):
+            ran.append(argv)
+            return b"X=300\nY=40\nSCREEN=0\nWINDOW=1\n" if capture else None
+        saved = gd.run, gd.screen_size
+        gd.run, gd.screen_size = fake_run, lambda: SIZE
+        try:
+            gd.dispatch(gd.parse(["up"]))
+            gd.dispatch(gd.parse(["up", "--button", "right"]))
+        finally:
+            gd.run, gd.screen_size = saved
+        self.assertEqual(ran[-2], ["xdotool", "mousemove", "300", "40", *gd.nudge(300, 40), "mouseup", "1"])
+        self.assertEqual(ran[-1], ["xdotool", "mouseup", "3"])
+
+    def test_focused_window_pid(self):
+        def fake(answers):
+            def run(argv, capture=False):
+                answer = answers[argv[1]]
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return run
+        saved = gd.run
+        try:
+            for answers, want in [
+                ({"getactivewindow": b"123\n", "getwindowpid": b"42\n"}, 42),
+                ({"getactivewindow": RuntimeError("none"), "getwindowpid": b"42\n"}, None),
+                ({"getactivewindow": b"123\n", "getwindowpid": RuntimeError("no _NET_WM_PID")}, gd.NO_PID),
+            ]:
+                gd.run = fake(answers)
+                self.assertEqual(gd.focused_window_pid(), want)
+        finally:
+            gd.run = saved
+
+    def test_drag_moves_in_steps(self):
+        # HTML5 drag and drop in Chromium needs motion after the drag starts:
+        # the pointer must reach the target in steps, not one jump.
+        argv = argv_for("drag", "100", "200", "700", "500")
+        self.assertEqual(argv[:8], ["xdotool", "mousemove", "100", "200", "mousedown", "1", "sleep", "0.1"])
+        self.assertEqual(argv[-2:], ["mouseup", "1"])
+        moves = [(int(argv[i + 1]), int(argv[i + 2])) for i, a in enumerate(argv) if a == "mousemove"][1:]
+        self.assertGreaterEqual(len(moves), 10)
+        self.assertEqual(moves[-1], (700, 500))
+        self.assertIn((400, 350), moves)
+        xs = [x for x, _ in moves[:gd.DRAG_STEPS]]
+        self.assertEqual(xs, sorted(xs))
+        self.assertTrue(all(abs(x - 700) <= 1 for x, _ in moves[gd.DRAG_STEPS:]))
+        # A drag to the screen's left edge nudges right, not off the screen.
+        self.assertNotIn("-1", argv_for("drag", "5", "5", "0", "5"))
+
     def test_refused(self):
         refused = [
             ("click", "1024", "0"),
             ("click", "-1", "0"),
+            ("click", "1", "2", "--double", "--triple"),
             ("click", "1.5", "2"),
             ("move", "0", "768"),
             ("drag", "0", "0", "2000", "0"),
+            ("down", "--at", "0", "768"),
             ("scroll", "down", "0"),
             ("scroll", "down", "51"),
             ("type", "--", "x" * (gd.TYPE_MAX_CHARS + 1)),
@@ -102,6 +173,76 @@ class Launch(unittest.TestCase):
     def test_open_refuses_options(self):
         with self.assertRaises(gd.UsageError):
             gd.cmd_open(gd.parse(["open", "--", "--help"]))
+
+    def test_waits_for_the_new_window_to_take_focus(self):
+        # The program maps its window on the third look and focus moves to
+        # it on the fourth; the window that was already there never counts.
+        looks = [["1\tthunar.Thunar\tHome"], ["1\tthunar.Thunar\tHome"],
+                 ["1\tthunar.Thunar\tHome", "2\tmousepad.Mousepad\tUntitled"]]
+        focus = ["1", "1", "1", "2"]
+        clock = [0.0]
+
+        def lines():
+            return looks[min(len(focus_seen), len(looks) - 1)]
+
+        focus_seen = []
+
+        def active():
+            focus_seen.append(1)
+            return focus[min(len(focus_seen) - 1, len(focus) - 1)]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, "mousepad", timeout=5, lines=lines, active=active, now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "2\tmousepad.Mousepad\tUntitled")
+        self.assertLess(clock[0], 1)
+
+    def test_a_program_that_reuses_its_window(self):
+        # Chromium already runs: the launch opens a tab in its focused window.
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, "chromium", timeout=8, lines=lambda: ["7\tchromium.Chromium\tPage"],
+                                  active=lambda: "7", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "7\tchromium.Chromium\tPage")
+        self.assertGreaterEqual(clock[0], gd.LAUNCH_REUSE_S)
+        self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
+
+    def test_open_in_a_running_browser(self):
+        # open has no program name: the browser's tab retitles its window.
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        def lines():
+            return ["7\tchromium.Chromium\t" + ("Page" if clock[0] < 0.5 else "Other")]
+
+        line = gd.wait_new_window({"7": "7\tchromium.Chromium\tPage"}, timeout=8, lines=lines,
+                                  active=lambda: "7", now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "7\tchromium.Chromium\tOther")
+        self.assertLess(clock[0], gd.LAUNCH_REUSE_S + 0.5)
+
+    def test_gives_up_at_the_deadline(self):
+        clock = [0.0]
+
+        def sleep(d):
+            clock[0] += d
+
+        line = gd.wait_new_window({"1": "1\tthunar.Thunar\tHome"}, timeout=2, lines=lambda: ["1\tthunar.Thunar\tHome"], active=lambda: "1",
+                                  now=lambda: clock[0], sleep=sleep)
+        self.assertEqual(line, "")
+        self.assertGreaterEqual(clock[0], 2)
+
+    def test_launch_expands_home(self):
+        home = os.path.expanduser("~")
+        self.assertEqual(gd.launch_arg("~/Projects"), home + "/Projects")
+        self.assertEqual(gd.launch_arg("~"), home)
+        for kept in ("~root", "a~/b", "--x=~/y", "https://example.com/~u"):
+            self.assertEqual(gd.launch_arg(kept), kept)
 
     def test_launch_args_after_dashes(self):
         args = gd.parse(["launch", "chromium", "--", "--incognito", "https://example.com"])
@@ -430,8 +571,13 @@ class Tree(unittest.TestCase):
         self.assertNotIn("# xfce4-panel (pid 7)", lines)  # it shows no window
         with self.assertRaises(RuntimeError):
             self.tree("--scope", "all", "--app", "panel")
-        with self.assertRaises(RuntimeError):
-            self.tree(active_pid=None)
+        # With no window focused the tree falls back to every program.
+        with self.assertRaisesRegex(RuntimeError, "screenshot"):
+            self.tree(active_pid=gd.NO_PID)  # focused, but no pid: not a fallback
+        lines = self.tree(active_pid=None)
+        self.assertRegex(lines[0], r"^screen 1024x768, \d+ elements$")
+        self.assertIn("# mousepad (pid 42)", lines)
+        self.assertEqual(lines[-1], "(no window is focused, so this is every program's tree)")
         with self.assertRaises(RuntimeError):
             self.tree(active_pid=999)
         with self.assertRaises(gd.UsageError):
@@ -444,6 +590,11 @@ class Tree(unittest.TestCase):
         lines = self.tree()
         self.assertEqual(lines[0], f"screen 1024x768, {gd.TREE_MAX_ELEMENTS} elements")
         self.assertTrue(lines[-1].startswith("(truncated"))
+        self.assertIn("--scope window", lines[-1])
+        # Fallen back from window scope, it does not send the caller back there.
+        lines = self.tree(active_pid=None)
+        self.assertEqual(lines[-2], f"(truncated at {gd.TREE_MAX_ELEMENTS} elements; narrow it with --app)")
+        self.assertEqual(lines[-1], "(no window is focused, so this is every program's tree)")
 
     def test_element_actions(self):
         self.tree()
@@ -504,6 +655,47 @@ class Tree(unittest.TestCase):
     def test_act_runs_tree_and_element(self):
         self.assertIn("tree", gd.ACT_COMMANDS)
         self.assertIn("element", gd.ACT_COMMANDS)
+
+
+class Timeline(unittest.TestCase):
+    """Amendment 21: only the start and its first wait record steps."""
+
+    def setUp(self):
+        import tempfile  # noqa: PLC0415
+
+        self.dir = tempfile.mkdtemp()
+        self.saved = gd.LOG_DIR, gd.TIMELINE, gd._timing, set(gd._marked)
+        gd.LOG_DIR, gd.TIMELINE = self.dir, os.path.join(self.dir, "timeline")
+
+    def tearDown(self):
+        gd.LOG_DIR, gd.TIMELINE, gd._timing, marked = self.saved
+        gd._marked.clear()
+        gd._marked.update(marked)
+
+    def new_process(self):
+        gd._timing = False
+        gd._marked.clear()
+
+    def events(self):
+        with open(gd.TIMELINE) as f:
+            return [line.split()[0] for line in f]
+
+    def test_records_until_ready_then_nothing(self):
+        self.new_process()
+        gd.start_timing()
+        gd.mark("start")
+        gd.mark("start")
+        self.new_process()
+        gd.start_timing()
+        gd.mark("wait")
+        gd.mark("ready")
+        # A later wait, profile-load or prewarm's checks.
+        self.new_process()
+        gd.start_timing()
+        gd.mark("wait")
+        self.new_process()
+        gd.mark("wait-x")
+        self.assertEqual(self.events(), ["start", "wait", "ready"])
 
 
 class Wait(unittest.TestCase):
@@ -587,13 +779,18 @@ class ScrollAt(unittest.TestCase):
 class Act(unittest.TestCase):
     def setUp(self):
         self.ran = []
-        self.saved = (gd.run, gd.screen_size, gd.time.sleep)
+        self.saved = (gd.run, gd.screen_size, gd.time.sleep, gd.x_screen)
         gd.run = lambda argv, capture=False: (self.ran.append(argv), b"\xff\xd8jpeg" if capture else None)[1]
         gd.screen_size = lambda: (1024, 768)
-        gd.time.sleep = lambda s: self.ran.append(["sleep", s])
+        gd.time.sleep = lambda s: self.ran.append(["sleep", round(s, 2)])
+
+        # No X server, whatever the host runs: settle falls back to sleeping.
+        def no_x(timeout=10):
+            raise FileNotFoundError("no X server in the test")
+        gd.x_screen = no_x
 
     def tearDown(self):
-        gd.run, gd.screen_size, gd.time.sleep = self.saved
+        gd.run, gd.screen_size, gd.time.sleep, gd.x_screen = self.saved
 
     def test_click_then_screenshot(self):
         import tempfile
@@ -613,13 +810,340 @@ class Act(unittest.TestCase):
             self.assertEqual(gd.main(["act", "--screenshot", os.path.join(d, "s.jpg")]), 0)
         self.assertEqual([argv[0] for argv in self.ran], ["sleep", "import"])
 
+    def settle_with(self, frames, bound, before=None, idle=None):
+        """Runs settle over frames (one per capture, the last repeating) on
+        a fake clock; returns the seconds it waited."""
+        clock, seen = [0.0], [0]
+
+        def capture():
+            seen[0] += 1
+            return frames[min(seen[0] - 1, len(frames) - 1)]
+
+        def sleep(d):
+            clock[0] += d
+
+        gd.settle(bound, before=before, capture=capture, now=lambda: clock[0], sleep=sleep, idle=idle)
+        return clock[0]
+
+    def test_settle_ends_an_unchanged_pointer_action_at_its_idle_bound(self):
+        # Amendment 16: a click that changed nothing ends at idle, not the bound.
+        for cmd, idle in (("scroll", 0.25), ("click", 0.45)):
+            self.assertEqual(gd.SETTLE_POINTER_IDLE_S[cmd], idle)
+            waited = self.settle_with([b"a"], 0.5, before=gd.zlib.crc32(b"a"), idle=idle)
+            self.assertGreaterEqual(waited, idle)
+            self.assertLess(waited, idle + 2 * gd.SETTLE_POLL_S)
+        self.assertNotIn("key", gd.SETTLE_POINTER_IDLE_S)
+
+    def test_settle_idle_does_not_cut_a_change_short(self):
+        # The click draws at 200 ms: the quiet time after it still counts.
+        frames = [b"a"] * 11 + [b"b"]
+        waited = self.settle_with(frames, 2.0, before=gd.zlib.crc32(b"a"), idle=gd.SETTLE_POINTER_IDLE_S["move"])
+        self.assertGreaterEqual(waited, 0.2 + gd.SETTLE_QUIET_S)
+
+    def test_settle_answers_its_last_frame(self):
+        clock, frames = [0.0], [b"a", b"b", b"c"]
+
+        def capture():
+            return frames.pop(0) if len(frames) > 1 else frames[0]
+
+        def sleep(d):
+            clock[0] += d
+        self.assertEqual(gd.settle(0.5, capture=capture, now=lambda: clock[0], sleep=sleep), b"c")
+        self.assertIsNone(gd.settle(0, capture=capture))
+
+    def test_settled_image_makes_a_png_from_the_frame(self):
+        shot = gd.SettledImage(None)
+        shot.scr = (2, 1, True)
+        png = shot.image(bytes([3, 2, 1, 0, 6, 5, 4, 0]))
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        raw = gd.zlib.decompress(png[png.index(b"IDAT") + 4:png.index(b"IEND") - 8])
+        self.assertEqual(raw, bytes([0, 1, 2, 3, 4, 5, 6]))
+        self.assertEqual(self.ran, [])
+
+    def test_settled_image_without_a_frame_reads_the_screen(self):
+        shot = gd.SettledImage(60)
+        self.assertEqual(shot.image(None), b"\xff\xd8jpeg")
+        self.assertEqual(self.ran[-1][:6], ["import", "-silent", "-window", "root", "-quality", "60"])
+
+    def test_settle_counts_a_draw_done_before_its_first_sample(self):
+        # The command drew before settle began: the screen differs from the
+        # frame before the command, so only the quiet time is waited.
+        waited = self.settle_with([b"b"], 0.5, before=gd.zlib.crc32(b"a"))
+        self.assertGreaterEqual(waited, gd.SETTLE_QUIET_S)
+        self.assertLess(waited, gd.SETTLE_QUIET_S + 2 * gd.SETTLE_POLL_S)
+
+    def test_settle_waits_the_bound_when_the_command_changed_nothing(self):
+        self.assertAlmostEqual(self.settle_with([b"a"], 0.5, before=gd.zlib.crc32(b"a")), 0.5, places=6)
+
+    def test_settle_catches_a_late_first_draw_after_an_unchanged_before(self):
+        frames = [b"a"] * 16 + [b"b"]
+        waited = self.settle_with(frames, 2.0, before=gd.zlib.crc32(b"a"))
+        self.assertGreaterEqual(waited, 0.3 + gd.SETTLE_QUIET_S)
+        self.assertLess(waited, 0.3 + gd.SETTLE_QUIET_S + 4 * gd.SETTLE_POLL_S)
+
+    def test_screen_crc_without_the_x_server_is_none(self):
+        self.assertIsNone(gd.screen_crc(0.2))
+
+    def test_settle_returns_once_the_screen_is_quiet(self):
+        # The screen changes on the first three captures, then holds.
+        waited = self.settle_with([b"a", b"b", b"c", b"d"], 0.5)
+        self.assertGreaterEqual(waited, gd.SETTLE_QUIET_S)
+        self.assertLess(waited, gd.SETTLE_QUIET_S + 4 * gd.SETTLE_POLL_S)
+
+    def test_settle_waits_the_bound_for_a_screen_that_keeps_changing(self):
+        waited = self.settle_with([i.to_bytes(2, "big") for i in range(1000)], 0.5)
+        self.assertAlmostEqual(waited, 0.5, places=6)
+
+    def test_settle_waits_the_bound_for_a_screen_that_never_changes(self):
+        # Nothing drew yet: the fixed wait's whole bound, not the quiet time.
+        self.assertAlmostEqual(self.settle_with([b"a"], 0.5), 0.5, places=6)
+
+    def test_settle_catches_a_late_first_draw(self):
+        # The program draws 300 ms after the input (15 polls), then holds.
+        frames = [b"a"] * 16 + [b"b"]
+        waited = self.settle_with(frames, 2.0)
+        self.assertGreaterEqual(waited, 0.3 + gd.SETTLE_QUIET_S)
+        self.assertLess(waited, 0.3 + gd.SETTLE_QUIET_S + 4 * gd.SETTLE_POLL_S)
+
+    def test_settle_whose_capture_raises_anything_sleeps_the_rest(self):
+        import struct
+        clock = [0.0]
+
+        def capture():
+            raise struct.error("unpack requires a buffer of 24 bytes")
+
+        def sleep(d):
+            clock[0] += d
+
+        gd.settle(0.5, capture=capture, now=lambda: clock[0], sleep=sleep)
+        self.assertAlmostEqual(clock[0], 0.5, places=6)
+
+    def test_settle_zero_waits_nothing(self):
+        self.assertEqual(self.settle_with([b"a"], 0), 0)
+
+    def test_settle_without_the_x_server_sleeps_the_bound(self):
+        # setUp's sleep records; there is no X server here.
+        gd.settle(0.3)
+        self.assertEqual(self.ran, [["sleep", 0.3]])
+
+    def test_settle_whose_capture_fails_sleeps_the_rest(self):
+        clock, calls = [0.0], [0]
+
+        def capture():
+            calls[0] += 1
+            if calls[0] > 2:
+                raise RuntimeError("GetImage failed")
+            return bytes([calls[0]])
+
+        def sleep(d):
+            clock[0] += d
+
+        gd.settle(0.5, capture=capture, now=lambda: clock[0], sleep=sleep)
+        self.assertAlmostEqual(clock[0], 0.5, places=6)
+
     def test_refusals(self):
         for argv in (["act", "--", "start", "--resolution", "800x600"], ["act", "--", "act"],
                      ["act", "--settle-ms", "9000"], ["act", "--screenshot", "rel.jpg"],
-                     ["act", "--", "click", "5000", "1"]):
+                     ["act", "--", "click", "5000", "1"],
+                     ["act", "--screenshot", "/tmp/a.jpg", "--print-screenshot", "jpeg"],
+                     ["act", "--print-screenshot", "png", "--quality", "50"],
+                     ["act", "--print-screenshot", "jpeg", "--quality", "0"],
+                     ["act", "--print-screenshot", "gif"]):
             with self.subTest(argv):
                 self.assertEqual(gd.main(argv), 2)
         self.assertEqual(self.ran, [])
+
+    def test_print_screenshot_answers_one_json_line(self):
+        import json
+        out = gd.stdout_of(lambda: self.assertEqual(
+            gd.main(["act", "--settle-ms", "250", "--print-screenshot", "jpeg", "--quality", "80", "--", "click", "10", "20"]), 0))
+        answer = json.loads(out)
+        self.assertEqual(answer, {"output": "", "screenshot": "/9hqcGVn"})
+        self.assertEqual(self.ran[0][:4], ["xdotool", "mousemove", "10", "20"])
+        self.assertEqual(self.ran[-1][:6], ["import", "-silent", "-window", "root", "-quality", "80"])
+
+    def test_stdout_of_catches_programs_and_python(self):
+        import subprocess
+        import sys
+
+        def fn():
+            print("from python")
+            sys.stdout.flush()
+            subprocess.run(["echo", "from a program"], check=True)
+        self.assertEqual(gd.stdout_of(fn), b"from python\nfrom a program\n")
+
+
+class LazyModules(unittest.TestCase):
+    """Amendment 16 imports some modules when first used. In a fresh Python
+    (this test's has them all already), the view server's http.server and
+    the script's own code must still reach them as an import would."""
+
+    def test_a_fresh_python_reaches_the_lazy_modules(self):
+        import subprocess
+        import sys
+        code = (
+            "import importlib.machinery, importlib.util, sys\n"
+            f"loader = importlib.machinery.SourceFileLoader('gd', {os.path.join(HERE, 'gregale-desktop')!r})\n"
+            "spec = importlib.util.spec_from_loader('gd', loader)\n"
+            "gd = importlib.util.module_from_spec(spec)\n"
+            "loader.exec_module(gd)\n"
+            "assert 'http.server' not in sys.modules\n"
+            "import http.server, urllib.parse\n"
+            "assert urllib.parse.urlsplit('http://h/p?q=1').path == '/p'\n"
+            "assert gd.urllib.parse.quote('a b') == 'a%20b'\n"
+            "assert gd.shutil.which('sh')\n"
+            "assert len(gd.hashlib.blake2b(b'x', digest_size=16).digest()) == 16\n"
+            "print('ok')\n")
+        out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "ok", out.stderr)
+
+
+LAUNCHER = os.path.join(HERE, "gregale-desktop-launcher")
+
+
+def load_launcher():
+    loader = importlib.machinery.SourceFileLoader("gregale_desktop_launcher", LAUNCHER)
+    spec = importlib.util.spec_from_loader("gregale_desktop_launcher", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def read_text(path):
+    """path's text, or "" when there is none."""
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def fake_command(argv):
+    """The server's command in these tests: shows what it was given."""
+    import sys
+    import time
+    if argv[0] == "click":
+        with open(os.environ["PID_FILE"], "w") as f:
+            f.write(str(os.getpid()))
+        time.sleep(30)
+    print(json.dumps({"argv": argv, "cwd": os.getcwd(), "env": os.environ.get("PROBE"), "stdin": sys.stdin.read()}))
+    print("to stderr", file=sys.stderr)
+    return 3
+
+
+@unittest.skipUnless(hasattr(__import__("socket"), "SO_PEERCRED"), "the action server runs on Linux")
+class ActionServer(unittest.TestCase):
+    """Amendment 18: the launcher sends a served command to the action
+    server, which runs it on the launcher's stdin, stdout and stderr, in its
+    directory and environment, and answers its exit code; a launcher that
+    dies stops its command; without a server the launcher runs it itself."""
+
+    def setUp(self):
+        import signal
+        import tempfile
+        import time
+        self.dir = tempfile.mkdtemp()
+        self.sock = os.path.join(self.dir, gd.SERVER_SOCKET)
+        self.pid = os.fork()
+        if self.pid == 0:
+            try:
+                gd.cmd_serve(None, path=self.sock, run=fake_command)
+            finally:
+                os._exit(0)
+        deadline = time.monotonic() + 5
+        while not os.path.exists(self.sock):
+            self.assertLess(time.monotonic(), deadline, "the server did not listen")
+            time.sleep(0.01)
+        self.addCleanup(lambda: (os.kill(self.pid, signal.SIGKILL), os.waitpid(self.pid, 0)))
+
+    def launch(self, *argv, **kw):
+        import subprocess
+        import sys
+        env = {"XDG_RUNTIME_DIR": self.dir, "PROBE": "p-1", "PID_FILE": os.path.join(self.dir, "pid"), "PATH": os.environ.get("PATH", "")}
+        return subprocess.Popen([sys.executable, "-I", LAUNCHER, *argv], env=env, cwd=self.dir, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+
+    def test_the_launcher_and_the_server_serve_the_same_commands(self):
+        launcher = load_launcher()
+        self.assertEqual(launcher.SERVED_COMMANDS, gd.SERVED_COMMANDS)
+        self.assertEqual(launcher.SERVER_SOCKET, gd.SERVER_SOCKET)
+        for name in gd.SERVED_COMMANDS:
+            self.assertIn(name, gd.COMMANDS.keys() | gd.INPUT_COMMANDS)
+
+    def test_a_served_command_runs_as_the_launcher(self):
+        p = self.launch("type", "--", "héllo wörld")
+        out, err = p.communicate(b"from stdin", timeout=10)
+        self.assertEqual(p.returncode, 3, err)
+        got = json.loads(out)
+        self.assertEqual(got, {"argv": ["type", "--", "héllo wörld"], "cwd": os.path.realpath(self.dir), "env": "p-1",
+                               "stdin": "from stdin"})
+        self.assertEqual(err, b"to stderr\n")
+
+    def test_a_dead_launcher_stops_its_command(self):
+        import signal
+        import time
+        p = self.launch("click", "1", "2")
+        pid_file = os.path.join(self.dir, "pid")
+        deadline = time.monotonic() + 5
+        while not read_text(pid_file):
+            self.assertLess(time.monotonic(), deadline, "the command did not start")
+            time.sleep(0.01)
+        child = int(read_text(pid_file))
+        p.send_signal(signal.SIGKILL)
+        p.communicate()
+        deadline = time.monotonic() + 5
+        while read_text(f"/proc/{child}/stat").split()[2:3] not in ([], ["Z"]):
+            self.assertLess(time.monotonic(), deadline, "the command outlived its launcher")
+            time.sleep(0.01)
+        # The server still serves.
+        q = self.launch("size")
+        q.communicate(b"", timeout=10)
+        self.assertEqual(q.returncode, 3)
+
+    def test_without_a_server_the_launcher_runs_it(self):
+        launcher = load_launcher()
+        old = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = os.path.join(self.dir, "none")
+        try:
+            self.assertIsNone(launcher.served(["size"]))
+        finally:
+            if old is None:
+                del os.environ["XDG_RUNTIME_DIR"]
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = old
+        # A command the server does not run is never sent.
+        self.assertIsNone(launcher.served(["start", "--resolution", "1024x768"]))
+        self.assertIsNone(launcher.served([]))
+
+    def test_the_socket_is_the_users_alone(self):
+        import stat
+        self.assertEqual(stat.S_IMODE(os.stat(self.sock).st_mode) & 0o077, 0)
+
+    def test_requests(self):
+        self.assertEqual(gd.decode_request(b"1\0/w\x002\0A=1\0B=x=y\0act\0--\0click"),
+                         ("/w", {"A": "1", "B": "x=y"}, ["act", "--", "click"]))
+        for bad in (b"", b"2\0/\x000\0size", b"1\0/\x005\0A=1\0size", b"1\0/\0x\0size"):
+            with self.assertRaises(ValueError):
+                gd.decode_request(bad)
+
+    def test_exit_codes(self):
+        import sys
+
+        def raises(e):
+            def run():
+                raise e
+            return run
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(gd.exit_code(lambda: 0), 0)
+            self.assertEqual(gd.exit_code(lambda: None), 0)
+            self.assertEqual(gd.exit_code(raises(SystemExit(2))), 2)
+            self.assertEqual(gd.exit_code(raises(SystemExit("usage"))), 1)
+            hook = sys.excepthook
+            sys.excepthook = lambda *a: None
+            try:
+                self.assertEqual(gd.exit_code(raises(KeyError("x"))), 1)
+            finally:
+                sys.excepthook = hook
 
 
 class Recording(unittest.TestCase):
@@ -747,6 +1271,22 @@ class Recording(unittest.TestCase):
         rec.frame(b"a", lambda: b"jpeg")
         again = gd.Recorder(self.area, now=lambda: self.clock[0], human_control=lambda: False)
         self.assertEqual((again.open_frames, again.open_bytes), (1, 4))
+
+    def test_act_wait_settles_without_a_screenshot(self):
+        # A step of several in one call (amendment 23): the screen settles,
+        # no image is taken; without --wait a blind act does not wait.
+        waited = []
+        saved = gd.run, gd.settle, gd.screen_crc, gd.screen_size
+        gd.run, gd.screen_size = (lambda argv, capture=False: b""), (lambda: (1024, 768))
+        gd.settle = lambda bound, before=None, idle=None, **_: waited.append((bound, before, idle))
+        gd.screen_crc = lambda timeout: 7
+        try:
+            self.assertEqual(gd.main(["act", "--settle-ms", "400", "--wait", "--", "click", "1", "2"]), 0)
+            self.assertEqual(gd.main(["act", "--settle-ms", "400", "--", "key", "Return"]), 0)
+            self.assertEqual(gd.main(["act", "--settle-ms", "0", "--wait", "--", "key", "Return"]), 0)
+        finally:
+            gd.run, gd.settle, gd.screen_crc, gd.screen_size = saved
+        self.assertEqual(waited, [(0.4, 7, gd.SETTLE_POINTER_IDLE_S["click"])])
 
     def test_act_records_its_action(self):
         self.recorder(max_bytes=1 << 20)
@@ -938,5 +1478,384 @@ class Profile(unittest.TestCase):
             self.assertIn(gd.parse([name]).cmd, gd.COMMANDS)
 
 
+def tsv(*words):
+    """Tesseract TSV of word rows: (text, left, top, width, height, conf) in
+    the OCR_SCALE-times screen."""
+    head = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+    rows = [f"5\t1\t1\t1\t1\t{i}\t{l}\t{t}\t{w}\t{h}\t{c}\t{text}" for i, (text, l, t, w, h, c) in enumerate(words, 1)]
+    return "\n".join([head, "1\t1\t0\t0\t0\t0\t0\t0\t2560\t1600\t-1\t"] + rows)
+
+
+# A menu bar and a dialog, at twice the screen's size as Tesseract reads it.
+SCREEN_TSV = tsv(("File", 20, 10, 60, 30, 95), ("Edit", 120, 10, 60, 30, 94),
+                 ("Save", 400, 600, 80, 30, 92), ("Save", 600, 600, 80, 30, 91), ("as...", 690, 600, 70, 30, 90),
+                 ("Cancel", 800, 600, 120, 30, 96), ("noise", 1000, 1000, 50, 30, 12))
+
+
+class FindText(unittest.TestCase):
+    """Text on the screen (ADR-20261124075005 amendment 25)."""
+
+    def words(self):
+        return gd.ocr_words(ocr=SCREEN_TSV)
+
+    def test_words_are_in_screen_pixels(self):
+        words = self.words()
+        self.assertEqual([w["text"] for w in words], ["File", "Edit", "Save", "Save", "as...", "Cancel", "noise"])
+        self.assertEqual((words[0]["x"], words[0]["y"], words[0]["width"], words[0]["height"]), (10, 5, 30, 15))
+
+    def test_low_confidence_words_only_when_nothing_else_matches(self):
+        # "noise" (confidence 12) is found only because nothing confident is.
+        self.assertEqual([m["confidence"] for m in gd.find_text("noise", self.words())], [12])
+        # A confident match keeps low-confidence ones out.
+        words = gd.ocr_words(ocr=tsv(("Open", 100, 100, 80, 30, 95), ("Open", 900, 900, 80, 30, 5)))
+        self.assertEqual(len(gd.find_text("open", words)), 1)
+
+    def test_button_borders_split_phrases(self):
+        # Chromium buttons as Tesseract reads them: borders become "||" words.
+        row = gd.ocr_words(ocr=tsv(("Save", 142, 584, 70, 24, 96), ("draft", 223, 584, 63, 24, 96), ("||", 300, 576, 12, 44, 82),
+                                   ("Cancel", 328, 584, 97, 24, 96), ("||", 440, 580, 14, 36, 90),
+                                   ("Submit", 469, 584, 98, 24, 96), ("order", 577, 584, 73, 24, 95), ("|", 664, 580, 2, 36, 96)))
+        self.assertEqual([" ".join(w["text"] for w in p) for p in gd.text_phrases(row)], ["Save draft", "Cancel", "Submit order"])
+        self.assertTrue(gd.find_text("Cancel", row)[0]["exact"])
+        self.assertTrue(gd.find_text("submit order", row)[0]["exact"])
+        # The same row read live, a border as "|}" (2026-12-09 on the test host).
+        live = gd.ocr_words(ocr=tsv(("|", 124, 580, 2, 36, 96), ("Save", 142, 584, 70, 24, 96), ("draft", 223, 584, 63, 24, 96),
+                                    ("|}", 300, 580, 12, 36, 71), ("Cancel", 328, 584, 97, 24, 96), ("||", 440, 580, 14, 36, 78),
+                                    ("Submit", 469, 584, 98, 24, 96), ("order", 577, 584, 73, 24, 96), ("|", 664, 580, 2, 36, 96)))
+        for q in ("Save draft", "Cancel", "Submit order"):
+            self.assertTrue(gd.find_text(q, live)[0]["exact"], q)
+
+    def test_confusable_letters_match(self):
+        # Thunar's "invoice-2026-11.xlsx" as Tesseract read it, at confidence 0.
+        words = gd.ocr_words(ocr=tsv(("invoice-2026-11.xIsx", 366, 406, 249, 20, 0), ("notes.txt", 706, 409, 109, 17, 91)))
+        found = gd.find_text("invoice-2026-11.xlsx", words)
+        self.assertEqual([(m["text"], m["exact"], m["confidence"]) for m in found], [("invoice-2026-11.xIsx", True, 0)])
+        self.assertEqual(gd.find_text("2O26", words)[0]["text"], "invoice-2026-11.xIsx")
+
+    def test_symbols_stay_in_a_phrase(self):
+        # Only border characters split phrases: "&" and "..." are words of the label.
+        row = gd.ocr_words(ocr=tsv(("Save", 100, 100, 70, 24, 95), ("&", 180, 100, 14, 24, 90), ("close", 204, 100, 70, 24, 95),
+                                   ("Save", 600, 100, 70, 24, 95), ("as", 680, 100, 30, 24, 95), ("...", 720, 100, 20, 24, 80)))
+        self.assertTrue(gd.find_text("Save & close", row)[0]["exact"])
+        self.assertTrue(gd.find_text("save as ...", row)[0]["exact"])
+
+    def test_a_border_glued_to_a_word_is_not_part_of_it(self):
+        words = gd.ocr_words(ocr=tsv(("|Save", 100, 100, 80, 30, 92)))
+        found = gd.find_text("Save", words)
+        self.assertEqual([(m["text"], m["exact"]) for m in found], [("|Save", True)])
+        self.assertTrue(gd.whole_words("|Save", "Save"))
+        self.assertTrue(gd.whole_words("Save|", "save"))
+        self.assertFalse(gd.whole_words("lSave", "Save"))
+
+    def test_a_faint_exact_match_beats_a_confident_partial_one(self):
+        words = gd.ocr_words(ocr=tsv(("Tokens", 100, 100, 120, 30, 95), ("OK", 900, 900, 40, 30, 20)))
+        found = gd.find_text("OK", words)
+        self.assertEqual([(m["text"], m["exact"], m["confidence"]) for m in found][0], ("OK", True, 20))
+
+    def test_click_refuses_a_faint_match(self):
+        words = gd.ocr_words(ocr=tsv(("0K", 900, 900, 40, 30, 3)))
+        clicks = []
+        with self.assertRaisesRegex(RuntimeError, r"'OK' was read only faintly \(confidence 3\) at \(460, 457\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "OK"]), words=words, xdo=clicks.append)
+        self.assertEqual(clicks, [])
+        # find-text still answers it, with its confidence.
+        self.assertEqual(gd.find_text("OK", words)[0]["confidence"], 3)
+
+    def test_the_letter_read_as_asked_wins_over_a_look_alike(self):
+        words = gd.ocr_words(ocr=tsv(("1", 100, 100, 20, 30, 90), ("i", 300, 100, 20, 30, 90)))
+        found = gd.find_text("1", words)
+        self.assertEqual([m["text"] for m in found], ["1", "i"])
+        self.assertEqual(gd.click_target("1", found)["text"], "1")
+        self.assertEqual(gd.click_target("i", gd.find_text("i", words))["text"], "i")
+
+    def test_phrases_split_on_gaps(self):
+        texts = [" ".join(w["text"] for w in p) for p in gd.text_phrases(self.words())]
+        self.assertIn("Save as...", texts)
+        self.assertIn("Save", texts)
+        self.assertIn("Cancel", texts)
+
+    def test_matches_exact_first(self):
+        found = gd.find_text("save", self.words())
+        self.assertEqual([(m["text"], m["exact"]) for m in found], [("Save", True), ("Save", False)])
+        first = found[0]
+        self.assertEqual((first["center_x"], first["center_y"]), (220, 307))
+
+    def test_a_phrase_matches_across_words(self):
+        found = gd.find_text("Save  AS…", self.words())
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["text"], "Save as...")
+        self.assertTrue(found[0]["exact"])
+        self.assertEqual((found[0]["x"], found[0]["width"]), (300, 80))
+
+    def test_click_takes_the_one_exact_match(self):
+        clicks = []
+        out = io.StringIO()
+        args = gd.parse(["click-text", "--double", "--", "Cancel"])
+        with contextlib.redirect_stdout(out):
+            gd.cmd_click_text(args, words=self.words(), xdo=clicks.append)
+        self.assertEqual(clicks[0][:4], ["xdotool", "mousemove", "430", "307"])
+        self.assertEqual(clicks[0].count("mousedown"), 2)
+        self.assertEqual(json.loads(out.getvalue())["clicked"]["text"], "Cancel")
+
+    def test_click_refuses_none_or_several(self):
+        two = gd.ocr_words(ocr=tsv(("OK", 100, 100, 40, 30, 90), ("OK", 900, 900, 40, 30, 90)))
+        with self.assertRaisesRegex(RuntimeError, r"'OK' is on the screen 2 times: 'OK' at \(60, 57\); 'OK' at \(460, 457\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "OK"]), words=two, xdo=lambda argv: None)
+        with self.assertRaisesRegex(RuntimeError, "no text 'Apply' on the screen"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "Apply"]), words=two, xdo=lambda argv: None)
+
+    def test_click_refuses_text_only_inside_words(self):
+        # "Save" is only inside "Unsaved": no guess clicks that label.
+        inside = gd.ocr_words(ocr=tsv(("Unsaved", 100, 100, 140, 30, 90), ("changes", 260, 100, 140, 30, 90)))
+        with self.assertRaisesRegex(RuntimeError, r"'Save' is on the screen only inside other words: 'Unsaved' at \(85, 57\)"):
+            gd.cmd_click_text(gd.parse(["click-text", "--", "Save"]), words=inside, xdo=lambda argv: None)
+        # A whole word inside a longer label is clicked, its punctuation aside.
+        label = gd.ocr_words(ocr=tsv(("Save:", 100, 100, 90, 30, 90), ("draft", 200, 100, 90, 30, 90)))
+        self.assertEqual(gd.click_target("save", gd.find_text("save", label))["text"], "Save:")
+
+    def test_ocr_timeout_is_one_line(self):
+        def slow(argv, **kw):
+            raise gd.subprocess.TimeoutExpired(argv, kw["timeout"])
+        with self.assertRaisesRegex(RuntimeError, r"^reading the screen's text took over \d+ s$"):
+            gd.ocr_tsv(b"P6 1 1 255\n\0\0\0", "ppm", run_ocr=slow)
+
+    def test_find_prints_matches(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_find_text(gd.parse(["find-text", "--", "Edit"]), words=self.words())
+        got = json.loads(out.getvalue())
+        self.assertEqual(got["query"], "Edit")
+        self.assertEqual([m["text"] for m in got["matches"]], ["Edit"])
+
+    def test_query_is_checked(self):
+        for argv in (["find-text"], ["find-text", "--", "a\tb"], ["find-text", "--", "x" * 201]):
+            with self.assertRaises(gd.UsageError):
+                gd.query_text(gd.parse(argv).text)
+
+    def test_act_runs_them(self):
+        self.assertIn("find-text", gd.ACT_COMMANDS)
+        self.assertIn("click-text", gd.SERVED_COMMANDS)
+
+
+class ChooseFile(unittest.TestCase):
+    """choose-file (ADR-20261124075005 amendment 26)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        os.makedirs(os.path.join(self.home, "Documents", "receipts"))
+        for name in ("receipt-1123.pdf", "receipt-1132.pdf"):
+            with open(os.path.join(self.home, "Documents", "receipts", name), "w") as f:
+                f.write("x")
+        self.old_home = os.environ.get("HOME")
+        os.environ["HOME"] = self.home
+
+    def tearDown(self):
+        if self.old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old_home
+        self.tmp.cleanup()
+
+    def test_paths(self):
+        want = os.path.join(self.home, "Documents", "receipts", "receipt-1123.pdf")
+        for arg in ("~/Documents/receipts/receipt-1123.pdf", "Documents/receipts/receipt-1123.pdf", want,
+                    "~/Documents/../Documents/receipts/receipt-1123.pdf"):
+            with self.subTest(arg=arg):
+                self.assertEqual(gd.choose_file_path(arg), want)
+        self.assertEqual(gd.choose_file_path("~"), self.home)
+
+    def test_missing_path_names_home_and_the_nearest_folder(self):
+        with self.assertRaises(gd.UsageError) as e:
+            gd.choose_file_path("/app/Documents/receipts/receipt-1123.pdf")
+        self.assertIn("home is " + self.home, str(e.exception))
+        with self.assertRaises(gd.UsageError) as e:
+            gd.choose_file_path("~/Documents/receipts/2026/receipt.pdf")
+        self.assertIn("receipts holds: receipt-1123.pdf, receipt-1132.pdf", str(e.exception))
+        for bad in ("", "a\nb", "x" * 5000):
+            with self.assertRaises(gd.UsageError):
+                gd.choose_file_path(bad)
+
+    def test_dialog_titles(self):
+        for title in ("Open File", "Open Files", "Save File", "File Upload", "Select Folder", "Open", "Choose an image to upload",
+                      "Insert Image", "Save As"):
+            with self.subTest(title=title):
+                self.assertTrue(gd.FILE_DIALOG_RE.search(title))
+        for title in ("Expenses - Chromium", "Opening hours", "Terminal", "Save the whales - Chromium"):
+            with self.subTest(title=title):
+                self.assertFalse(gd.FILE_DIALOG_RE.search(title))
+
+    def run_choose(self, path, windows, gone_after=1):
+        calls, looks, clock = [], [0], [0.0]
+
+        def lines():
+            looks[0] += 1
+            return windows if looks[0] <= gone_after else windows[:-1]
+
+        def sleep(d):
+            clock[0] += d
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_choose_file(gd.parse(["choose-file", "--", path]), lines=lines, active=lambda: "9", xdo=calls.append,
+                               now=lambda: clock[0], sleep=sleep)
+        return calls, json.loads(out.getvalue())
+
+    def test_types_the_path_into_the_dialog(self):
+        windows = ["7\tchromium.Chromium\tExpenses - Chromium", "9\tchromium.Chromium\tOpen File"]
+        calls, got = self.run_choose("~/Documents/receipts/receipt-1123.pdf", windows, gone_after=2)
+        path = os.path.join(self.home, "Documents", "receipts", "receipt-1123.pdf")
+        self.assertEqual(calls, [["xdotool", "windowactivate", "--sync", "9"], ["xdotool", "key", "--clearmodifiers", "ctrl+l", "ctrl+a"],
+                                 gd.type_argv(path), ["xdotool", "key", "--clearmodifiers", "Delete"],
+                                 ["xdotool", "key", "--clearmodifiers", "Tab"], ["xdotool", "key", "--clearmodifiers", "alt+o"]])
+        self.assertEqual(got, {"chose": path, "dialog": "Open File", "closed": True})
+
+    def test_save_dialog_presses_save(self):
+        calls, _ = self.run_choose("~/Documents/receipts/receipt-1123.pdf", ["9\tmousepad.Mousepad\tSave As"], gone_after=2)
+        self.assertEqual(calls[-1], ["xdotool", "key", "--clearmodifiers", "alt+s"])
+
+    def test_dialog_still_open(self):
+        windows = ["9\tchromium.Chromium\tOpen File"]
+        _, got = self.run_choose("~/Documents/receipts/receipt-1123.pdf", windows, gone_after=10**6)
+        self.assertFalse(got["closed"])
+        self.assertIn("still open", got["note"])
+
+    def test_folder_is_refused_with_its_names(self):
+        with self.assertRaises(gd.UsageError) as e:
+            self.run_choose("~/Documents/receipts", ["9\tchromium.Chromium\tOpen File"])
+        self.assertIn("is a folder", str(e.exception))
+        self.assertIn("holds: receipt-1123.pdf, receipt-1132.pdf", str(e.exception))
+
+    def test_folder_dialog_takes_a_folder(self):
+        calls, got = self.run_choose("~/Documents", ["9\tchromium.Chromium\tSelect Folder"], gone_after=2)
+        self.assertTrue(got["closed"])
+        self.assertEqual(calls[-1], ["xdotool", "key", "--clearmodifiers", "alt+o"])
+
+    def test_no_dialog(self):
+        with self.assertRaises(RuntimeError) as e:
+            gd.cmd_choose_file(gd.parse(["choose-file", "--", "~"]), lines=lambda: ["7\tchromium.Chromium\tExpenses"],
+                               active=lambda: "7", xdo=lambda a: None)
+        self.assertIn("no file dialog is open", str(e.exception))
+
+    def test_one_path(self):
+        with self.assertRaises(gd.UsageError):
+            gd.cmd_choose_file(gd.parse(["choose-file", "--", "a", "b"]), lines=lambda: [], active=lambda: "", xdo=lambda a: None)
+
+    def test_act_and_server_run_it(self):
+        self.assertIn("choose-file", gd.ACT_COMMANDS)
+        self.assertIn("choose-file", gd.SERVED_COMMANDS)
+
+    def test_launch_names_home(self):
+        real = gd.wait_new_window
+        gd.wait_new_window = lambda before, app: "2\tmousepad.Mousepad\tUntitled"
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                gd.launched({}, "mousepad", "mousepad")
+        finally:
+            gd.wait_new_window = real
+        self.assertEqual(out.getvalue(), f"2\tmousepad.Mousepad\tUntitled\nhome: {self.home}\n")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class HelpAndSecrets(unittest.TestCase):
+    """request-help, the hold while a person is in the live view, and
+    type-secret's checks (ADR-20261124075005 amendment 27)."""
+
+    def setUp(self):
+        self.dir = __import__("tempfile").mkdtemp()
+        self.marker = os.path.join(self.dir, "help.json")
+
+    def test_help_holds_only_while_a_person_is_connected(self):
+        self.assertFalse(gd.help_held(self.marker, connected=lambda: True))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(gd, "atspi", side_effect=RuntimeError("no bus")):
+            gd.cmd_request_help(None, marker=self.marker, connected=lambda: False, now=lambda: 1000.0)
+        self.assertEqual(json.loads(out.getvalue()), {"asked": True, "origin": "", "controlled": False})
+        self.assertFalse(gd.help_held(self.marker, connected=lambda: False, now=lambda: 1001.0))
+        self.assertTrue(gd.help_held(self.marker, connected=lambda: True, now=lambda: 1001.0))
+        self.assertFalse(gd.help_held(self.marker, connected=lambda: True, now=lambda: 1000.0 + gd.HELP_HOLD_S + 1))
+        self.assertFalse(os.path.exists(self.marker), "a request nobody answered expires")
+
+    def test_held_commands_are_refused_with_exit_75(self):
+        err = io.StringIO()
+        with unittest.mock.patch.object(gd, "help_held", return_value=True), contextlib.redirect_stderr(err):
+            self.assertEqual(gd.main(["click", "10", "20"]), gd.HELD_EXIT)
+            self.assertEqual(gd.main(["type-secret", "--name", "a", "--site", "a.example.com"]), gd.HELD_EXIT)
+        self.assertIn("a person is using this desktop", err.getvalue())
+        self.assertTrue({"screenshot", "windows", "tree", "find-text", "request-help"}.isdisjoint(gd.HELD_COMMANDS))
+        self.assertIn("type-secret", gd.ACT_COMMANDS)
+        self.assertIn("request-help", gd.ACT_COMMANDS)
+
+    def test_handback_ends_the_help_request(self):
+        with open(self.marker, "w", encoding="ascii") as f:
+            f.write('{"since": 1}')
+        states, clock = [True, False], [0.0]
+
+        def now():
+            clock[0] += 2.0
+            return clock[0]
+
+        w = gd.HandbackWatch(connected=lambda: states.pop(0), now=now, marker=os.path.join(self.dir, "handback"),
+                             help_marker=self.marker)
+        w.check()
+        self.assertTrue(os.path.exists(self.marker))
+        w.check()
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_sites_and_pages(self):
+        sites = ["login.acme.com", "*.auth.acme.com"]
+        self.assertTrue(gd.site_matches("login.acme.com", sites))
+        self.assertTrue(gd.site_matches("eu.auth.acme.com", sites))
+        self.assertFalse(gd.site_matches("auth.acme.com", sites))
+        self.assertFalse(gd.site_matches("login.acme.com.evil.example", sites))
+        self.assertEqual(gd.secret_target_problem(["https://login.acme.com/signin?x=1"], sites), "")
+        cases = {
+            "not https": ["http://login.acme.com/"],
+            "not one of the credential's sites": ["https://evil.example/"],
+            "on no page": [],
+        }
+        for want, urls in cases.items():
+            self.assertIn(want, gd.secret_target_problem(urls, sites))
+        # A login frame inside another site's page: every page must match.
+        self.assertIn("evil.example", gd.secret_target_problem(["https://login.acme.com/", "https://evil.example/"], sites))
+        self.assertEqual(gd.secret_target_problem(["http://login.acme.com/"], sites, allow_http=True), "")
+
+    def test_type_secret_types_only_into_a_field_on_a_site(self):
+        field = unittest.mock.Mock()
+        field.role.return_value = "password text"
+        typed = []
+        args = gd.parse(["type-secret", "--name", "acme", "--site", "login.acme.com"])
+        stdin = io.BytesIO(b"hunter2!")
+        with unittest.mock.patch.object(gd, "chromium_app", return_value=object()), \
+                unittest.mock.patch.object(gd, "walk_focused", return_value=field), \
+                unittest.mock.patch.object(gd, "safe_states", return_value={"editable", "focused"}), \
+                unittest.mock.patch.object(gd, "page_urls", return_value=["https://login.acme.com/"]), \
+                unittest.mock.patch.object(gd, "TYPING_MARKER", os.path.join(self.dir, "typing")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                gd.cmd_type_secret(args, stdin=io.TextIOWrapper(stdin), at=object(), typer=typed.append)
+            self.assertEqual(typed, [b"hunter2!"])
+            self.assertEqual(json.loads(out.getvalue()), {"typed": True, "name": "acme", "site": "login.acme.com", "field": "password"})
+            self.assertNotIn("hunter2", out.getvalue())
+            with unittest.mock.patch.object(gd, "page_urls", return_value=["https://evil.example/"]):
+                with self.assertRaises(RuntimeError) as e:
+                    gd.cmd_type_secret(args, stdin=io.TextIOWrapper(io.BytesIO(b"hunter2!")), at=object(), typer=typed.append)
+            self.assertIn("evil.example", str(e.exception))
+            self.assertNotIn("hunter2", str(e.exception))
+            field.role.return_value = "push button"
+            with self.assertRaises(RuntimeError) as e:
+                gd.cmd_type_secret(args, stdin=io.TextIOWrapper(io.BytesIO(b"hunter2!")), at=object(), typer=typed.append)
+            self.assertIn("not a text or password field", str(e.exception))
+        self.assertEqual(len(typed), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "typing")))
+
+    def test_secret_input_bounds(self):
+        for bad in (b"", b"tab\there", b"x" * (gd.SECRET_MAX_BYTES + 1)):
+            with self.assertRaises(gd.UsageError):
+                gd.read_secret(io.TextIOWrapper(io.BytesIO(bad)))
+        self.assertEqual(gd.read_secret(io.TextIOWrapper(io.BytesIO(b"ok"))), b"ok")

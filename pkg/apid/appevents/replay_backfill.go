@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -245,9 +246,16 @@ func decodeEventReplayBackfillRequest(r *http.Request) (api.EventReplayBackfillR
 func parseEventReplayBackfillItemsQuery(values url.Values) (api.EventReplayBackfillItemsQuery, *api.Problem) {
 	query := api.EventReplayBackfillItemsQuery{State: values.Get("state"), After: values.Get("after")}
 	for key, entries := range values {
-		if (key != "state" && key != "after" && key != "limit") || len(entries) != 1 {
-			return query, api.ErrValidation("only one state, after and limit parameter may be supplied")
+		if (key != "state" && key != "after" && key != "limit" && key != "acceptance_id") || len(entries) != 1 {
+			return query, api.ErrValidation("supply at most one of each backfill item parameter")
 		}
+	}
+	if values.Has("acceptance_id") {
+		id, err := strconv.ParseInt(values.Get("acceptance_id"), 10, 64)
+		if err != nil || id <= 0 || values.Has("after") {
+			return query, api.ErrValidation("acceptance_id must be a positive integer and cannot be combined with after")
+		}
+		query.AcceptanceID = id
 	}
 	if values.Has("state") && query.State == "" {
 		return query, api.ErrValidation("state must be a supported backfill item state")

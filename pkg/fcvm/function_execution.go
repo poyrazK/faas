@@ -72,7 +72,7 @@ func (m *Manager) RegisterFunctionExecutionReceiver(v *JailerVMM) error {
 	if m.functionActivity == nil {
 		return errors.New("function lifetime: activity tracker is required")
 	}
-	if err := v.registerGuestVsockLeaseHandler(functionlifetime.HostPort, m.serveFunctionExecution); err != nil {
+	if err := v.registerGuestVsockLeaseHandler(functionlifetime.HostPort, 0, m.serveFunctionExecution); err != nil {
 		return err
 	}
 	v.functionPauseBarrier = m.functionPauseBarrier

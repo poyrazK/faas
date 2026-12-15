@@ -135,6 +135,20 @@ func (s *server) diffApp(w http.ResponseWriter, r *http.Request, acct state.Acco
 	// Project wire → engine. ~15 lines, kept inline so the
 	// adapter is obvious at the seam.
 	pending := diffPendingFromRequest(&req)
+	if pending.EventSubscriptions != nil && app.ID != "" {
+		read := false
+		s.requireMFA(func(_ http.ResponseWriter, r *http.Request, _ state.Account) {
+			baseline.EventSubscriptions, err = s.diffEventSubscriptionBaseline(r.Context(), app.ID)
+			read = true
+		})(w, r, acct)
+		if !read {
+			return
+		}
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not read active event subscriptions"))
+			return
+		}
+	}
 
 	// Run the engine. Plan is set from acct.Plan (the customer
 	// who called this endpoint), not from the baseline's app —
@@ -298,6 +312,9 @@ func (s *server) envListForApp(ctx context.Context, appID, accountID string) (ap
 // api.CreateEdgeRuleRequest are wire-stable per ADR-091).
 func diffPendingFromRequest(req *api.DiffRequest) deploydiff.Pending {
 	p := deploydiff.Pending{}
+	if state.IsProductionScope(req.Scope) {
+		p.EventSubscriptions = req.EventSubscriptions
+	}
 	if req.AppConfig != nil {
 		p.AppConfig = deploydiff.AppConfigPatch{
 			RAMMB:               req.AppConfig.RAMMB,
@@ -365,4 +382,38 @@ func diffPendingFromRequest(req *api.DiffRequest) deploydiff.Pending {
 // wired through without an extra variable at every site.
 func appResponsePtr(a api.AppResponse) *api.AppResponse {
 	return &a
+}
+
+func (s *server) diffEventSubscriptionBaseline(ctx context.Context, appID string) ([]api.EventSubscriptionSpec, error) {
+	store, ok := s.store.(interface {
+		state.EventSubscriptionStore
+		state.EventWorkBindingStore
+	})
+	if !ok {
+		return nil, errors.New("event subscriptions unavailable")
+	}
+	rows, err := store.ListEventSubscriptionsForApp(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, row := range rows {
+		if row.Enabled {
+			ids = append(ids, row.ID)
+		}
+	}
+	bindings, err := store.EventWorkBindingsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.EventSubscriptionSpec, 0, len(ids))
+	for _, row := range rows {
+		if row.Enabled {
+			binding := bindings[row.ID]
+			out = append(out, api.EventSubscriptionSpec{Source: row.Source, Type: row.Type, Filter: row.Filter,
+				SchemaVersions: row.SchemaVersions, RoutingRetryPolicy: row.RoutingRetryPolicy, WorkPolicy: binding.PolicyName,
+				WorkKey: binding.KeySelector, WorkFairnessKey: binding.FairnessSelector, WorkAction: binding.Action, Ordered: binding.Ordered})
+		}
+	}
+	return out, nil
 }

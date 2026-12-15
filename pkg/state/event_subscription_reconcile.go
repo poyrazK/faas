@@ -61,7 +61,7 @@ func (m *MemStore) SetEventSubscriptionEnabled(_ context.Context, id, accountID,
 		}
 		subscription.Enabled = enabled
 		subscription.UpdatedAt = time.Now().UTC()
-		m.eventSubscriptions[key] = subscription
+		m.putEventSubscriptionLocked(key, subscription)
 		return nil
 	}
 	return ErrNotFound

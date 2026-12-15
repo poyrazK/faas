@@ -154,7 +154,7 @@ func TestIssueCredentialContextAndQuotaBoundaries(t *testing.T) {
 	}
 	event.InvocationID = ""
 	lim := (*e.Acct()).Plan.IssueLimits()
-	lim.EventsPerApp = 1
+	lim.EventsPerMinute = 1
 	normalized, fp, title, err := issues.Normalize(event, now, lim)
 	if err != nil {
 		t.Fatal(err)

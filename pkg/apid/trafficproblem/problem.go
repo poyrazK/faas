@@ -8,6 +8,7 @@ package trafficproblem
 import (
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -16,6 +17,18 @@ import (
 // Policy maps a refusal from an owner's own policy write; the exact witness
 // scope and observed value belong to the caller. Other errors return fallback.
 func Policy(err error, fallback *api.Problem) *api.Problem {
+	var drift *state.ReleaseEventHandlerRoutingDriftError
+	if errors.As(err, &drift) {
+		return api.NewProblem(http.StatusConflict, api.CodeReleaseEventHandlerCheckRequired, "Event routing changed since rehearsal", drift.Error()).
+			WithHint("Restore the tested subscriber deployment and subscription routes, or stage a release with a fresh rehearsal.")
+	}
+	if errors.Is(err, state.ErrReleaseEventHandlerCheckRequired) {
+		return api.NewProblem(http.StatusConflict, api.CodeReleaseEventHandlerCheckRequired, "Event handler check required", err.Error())
+	}
+	if errors.Is(err, state.ErrProjectEventWatchRollbackPolicy) {
+		return api.NewProblem(http.StatusConflict, api.CodeProjectReleaseRollbackRequired, "Project release needs alert-only event watches", err.Error()).
+			WithHint("Stage a release with on_breach: alert or omit on_breach before publishing the project release.")
+	}
 	if errors.Is(err, state.ErrProjectReleaseRollbackRequired) {
 		return api.ErrProjectReleaseRollbackRequired()
 	}

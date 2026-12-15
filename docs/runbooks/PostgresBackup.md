@@ -356,6 +356,12 @@ push.
    `postgres_backup` role (control-plane converge) so
    `/var/lib/pgsql/backup-rclone.conf` is refreshed from it.
 
+   The control-plane state backup (`faas-cp-state-backup`) pushes through
+   the same remote, so its bundles are encrypted too, and it verifies them
+   with `cryptcheck`. A later key rotation with
+   `deploy/ovh/install-s3-key.sh rclone` replaces only `[offhostbox-s3]` and
+   keeps the crypt layer.
+
 4. **Seed the encrypted copy** so it holds a complete chain on its own:
 
    ```bash

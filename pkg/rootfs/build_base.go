@@ -51,6 +51,14 @@ type BaseBuildInput struct {
 	// the produced base artifact. Optional for legacy callers and tests;
 	// production imaged supplies the arch-matched guest-init binary.
 	GuestInitPath string
+	// SetuidPaths are absolute guest paths that get their setuid bit back
+	// after the layers are applied. Layer extraction masks every mode to
+	// its permission bits (layer.go), which strips setuid from customer and
+	// platform images alike; only a platform base names paths here, and
+	// each must be a root-owned regular file that only root can write
+	// (applyBaseSetuid). The agent base names /usr/bin/sudo
+	// (ADR-20261027090013 §10).
+	SetuidPaths []string
 }
 
 // BaseBuildResult reports the produced base image.
@@ -138,6 +146,9 @@ func (b *Builder) BuildBase(ctx context.Context, in BaseBuildInput) (BaseBuildRe
 	if err := injectBaseGuestInit(staging, in.GuestInitPath); err != nil {
 		return BaseBuildResult{}, err
 	}
+	if err := applyBaseSetuid(staging, in.SetuidPaths, 0); err != nil {
+		return BaseBuildResult{}, err
+	}
 	if err := ensureBaseMountpoints(staging); err != nil {
 		return BaseBuildResult{}, err
 	}
@@ -174,6 +185,9 @@ func (b *Builder) BuildBaseFromStaging(ctx context.Context, staging string, in B
 		return BaseBuildResult{}, fmt.Errorf("rootfs: BuildBaseFromStaging: stat staging: %w", err)
 	}
 	if err := injectBaseGuestInit(staging, in.GuestInitPath); err != nil {
+		return BaseBuildResult{}, err
+	}
+	if err := applyBaseSetuid(staging, in.SetuidPaths, 0); err != nil {
 		return BaseBuildResult{}, err
 	}
 	if err := ensureBaseMountpoints(staging); err != nil {

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -59,7 +60,7 @@ func (s *server) debugTelemetryExportHandler(w http.ResponseWriter, r *http.Requ
 	}
 
 	route := r.URL.Query().Get("route")
-	if len(route) > 256 {
+	if utf8.RuneCountInString(route) > 256 {
 		api.WriteProblem(w, api.ErrValidation("route must be at most 256 characters"))
 		return
 	}
@@ -155,6 +156,8 @@ func (s *server) loadDebugTelemetryExportRows(r *http.Request, appID string, fro
 			DeploymentID:      filters.DeploymentID,
 			StatusFilter:      int32(filters.Status),
 			MinStatus:         int32(filters.MinStatus),
+			ExactRoute:        filters.ExactRoute,
+			WarmOnly:          filters.WarmOnly,
 			Method:            filters.Method,
 			ColdBootFilter:    filters.sqlColdBootFilter(),
 			ConsumerID:        filters.sqlConsumerID(),

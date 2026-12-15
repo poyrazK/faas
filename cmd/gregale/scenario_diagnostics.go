@@ -51,6 +51,13 @@ func collectTestDiagnostics(ctx context.Context, client testDiagnosticsClient, s
 			if len(result.Wakes) > 20 {
 				result.Wakes = result.Wakes[:20]
 			}
+			// The timeline API marks an unknown readiness time with -1 for its
+			// table renderers; a report omits the field instead.
+			for i := range result.Wakes {
+				if result.Wakes[i].ReadyInMS < 0 {
+					result.Wakes[i].ReadyInMS = 0
+				}
+			}
 		}
 		requests, err := client.ListAppDebugRequestsWithOptions(ctx, slug, api.DebugTelemetryListOptions{Since: "1h", Limit: 30})
 		if err != nil {

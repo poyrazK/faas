@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -82,6 +83,29 @@ type ManagedValkeyCacheGrant struct {
 	AccountID  string
 	EnvKey     string
 	Source     string
+	// Scope is the environment the binding serves: the variable lives in
+	// that scope and only that environment's deployments may connect
+	// (ADR-20261116192126 amendment 5). Empty means the default scope.
+	Scope string
+}
+
+// ManagedValkeyGrantScope returns the grant's environment scope, defaulting
+// an empty one to the production default scope.
+func ManagedValkeyGrantScope(scope string) string {
+	if scope == "" {
+		return api.DefaultEnvScope
+	}
+	return scope
+}
+
+// ManagedValkeyGrantAllows reports whether a deployment in callerScope may
+// use a grant made for grantScope. The production names ("", "default",
+// "production") are one environment.
+func ManagedValkeyGrantAllows(grantScope, callerScope string) bool {
+	if IsProductionScope(grantScope) {
+		return IsProductionScope(callerScope)
+	}
+	return grantScope == callerScope
 }
 
 // ManagedValkeyCacheGrantReader is the read half the service authorizer
@@ -100,7 +124,7 @@ var _ ManagedValkeyCacheGrantReader = servicePolicyReader{}
 func (s *PgStore) GrantManagedValkeyCache(ctx context.Context, grant ManagedValkeyCacheGrant) error {
 	return mapErr(sqlc.New().GrantManagedValkeyCache(ctx, s.pool, sqlc.GrantManagedValkeyCacheParams{
 		CacheAppID: uuidToPgtype(grant.CacheAppID), AppID: uuidToPgtype(grant.AppID), AccountID: uuidToPgtype(grant.AccountID),
-		EnvKey: grant.EnvKey, Source: managedValkeyGrantSource(grant.Source)}))
+		EnvKey: grant.EnvKey, Source: managedValkeyGrantSource(grant.Source), Scope: ManagedValkeyGrantScope(grant.Scope)}))
 }
 
 // managedValkeyGrantSource defaults an empty source to a hand binding.
@@ -118,7 +142,8 @@ func (s *PgStore) RevokeManagedValkeyCacheGrant(ctx context.Context, cacheAppID,
 	if err != nil {
 		return ManagedValkeyCacheGrant{}, mapErr(err)
 	}
-	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source}, nil
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, AccountID: uuidString(row.AccountID),
+		EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
 }
 
 // ListManagedValkeyCacheGrants lists one cache's bindings to live apps.
@@ -129,7 +154,8 @@ func (s *PgStore) ListManagedValkeyCacheGrants(ctx context.Context, cacheAppID s
 	}
 	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppSlug: row.AppSlug, EnvKey: row.EnvKey, Source: row.Source})
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: uuidString(row.AppID), AppSlug: row.AppSlug,
+			AccountID: uuidString(row.AccountID), EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
 	}
 	return out, nil
 }
@@ -141,7 +167,8 @@ func (s *PgStore) GetManagedValkeyCacheGrant(ctx context.Context, cacheAppID, ap
 	if err != nil {
 		return ManagedValkeyCacheGrant{}, mapErr(err)
 	}
-	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, EnvKey: row.EnvKey, Source: row.Source}, nil
+	return ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: appID, AccountID: uuidString(row.AccountID),
+		EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope}, nil
 }
 
 // ListAccountManagedValkeyCacheGrants lists the account's cache bindings
@@ -153,9 +180,52 @@ func (s *PgStore) ListAccountManagedValkeyCacheGrants(ctx context.Context, accou
 	}
 	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ManagedValkeyCacheGrant{CacheAppID: uuidString(row.CacheAppID), AppSlug: row.AppSlug,
-			AccountID: accountID, EnvKey: row.EnvKey, Source: row.Source})
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: uuidString(row.CacheAppID), AppID: uuidString(row.AppID), AppSlug: row.AppSlug,
+			AccountID: accountID, EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
 	}
+	return out, nil
+}
+
+// ManagedValkeyDeletedGrantsReader lists a cache's bindings held by
+// soft-deleted apps (optional; apid drops them when the cache is deleted).
+type ManagedValkeyDeletedGrantsReader interface {
+	ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context, cacheAppID string) ([]ManagedValkeyCacheGrant, error)
+}
+
+var _ ManagedValkeyDeletedGrantsReader = (*PgStore)(nil)
+var _ ManagedValkeyDeletedGrantsReader = (*MemStore)(nil)
+
+// ListManagedValkeyCacheGrantsOfDeletedApps implements
+// ManagedValkeyDeletedGrantsReader.
+func (s *PgStore) ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context, cacheAppID string) ([]ManagedValkeyCacheGrant, error) {
+	rows, err := sqlc.New().ListManagedValkeyCacheGrantsOfDeletedApps(ctx, s.pool, uuidToPgtype(cacheAppID))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	out := make([]ManagedValkeyCacheGrant, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ManagedValkeyCacheGrant{CacheAppID: cacheAppID, AppID: uuidString(row.AppID),
+			EnvKey: row.EnvKey, Source: row.Source, Scope: row.Scope})
+	}
+	return out, nil
+}
+
+// ListManagedValkeyCacheGrantsOfDeletedApps implements
+// ManagedValkeyDeletedGrantsReader.
+func (m *MemStore) ListManagedValkeyCacheGrantsOfDeletedApps(ctx context.Context, cacheAppID string) ([]ManagedValkeyCacheGrant, error) {
+	var out []ManagedValkeyCacheGrant
+	m.managedValkeyCacheGrants.Range(func(_, value any) bool {
+		grant, _ := value.(ManagedValkeyCacheGrant)
+		if grant.CacheAppID != cacheAppID {
+			return true
+		}
+		app, err := m.AppByID(ctx, grant.AppID)
+		if err == nil && (app.Status == "deleted" || app.DeletedAt != nil) {
+			out = append(out, grant)
+		}
+		return true
+	})
+	slices.SortFunc(out, func(a, b ManagedValkeyCacheGrant) int { return strings.Compare(a.AppID, b.AppID) })
 	return out, nil
 }
 
@@ -197,6 +267,7 @@ func (m *MemStore) GrantManagedValkeyCache(ctx context.Context, grant ManagedVal
 		return fmt.Errorf("grant cache %s to itself: %w", grant.CacheAppID, ErrConflict)
 	}
 	grant.Source = managedValkeyGrantSource(grant.Source)
+	grant.Scope = ManagedValkeyGrantScope(grant.Scope)
 	grant.AppSlug = ""
 	key := managedValkeyGrantKey(grant.CacheAppID, grant.AppID)
 	m.managedValkeyGrantMu.Lock()
@@ -317,10 +388,19 @@ func (m *MemStore) ManagedValkeyCacheGranted(ctx context.Context, cacheAppID, ap
 
 // CreateManagedValkeyCache inserts the marker row for an existing app.
 func (s *PgStore) CreateManagedValkeyCache(ctx context.Context, cache ManagedValkeyCache) (ManagedValkeyCache, error) {
+	// The history row outlives the app's purge, so the cost report can still
+	// mark the cache's usage (managed_valkey_cache_history).
 	err := s.pool.QueryRow(ctx, `
-		insert into managed_valkey_caches (app_id, account_id, memory_mb, eviction_policy)
-		values ($1, $2, $3, $4)
-		returning created_at`,
+		with marker as (
+			insert into managed_valkey_caches (app_id, account_id, memory_mb, eviction_policy)
+			values ($1, $2, $3, $4)
+			returning app_id, account_id, created_at
+		), history as (
+			insert into managed_valkey_cache_history (app_id, account_id, created_at)
+			select app_id, account_id, created_at from marker
+			on conflict (app_id) do nothing
+		)
+		select created_at from marker`,
 		cache.AppID, cache.AccountID, cache.MemoryMB, cache.EvictionPolicy).Scan(&cache.CreatedAt)
 	if err != nil {
 		return ManagedValkeyCache{}, mapErr(err)
@@ -418,7 +498,37 @@ func (m *MemStore) CreateManagedValkeyCache(ctx context.Context, cache ManagedVa
 	if _, loaded := m.managedValkeyCaches.LoadOrStore(cache.AppID, cache); loaded {
 		return ManagedValkeyCache{}, ErrConflict
 	}
+	m.managedValkeyCacheHistory.LoadOrStore(cache.AppID, cache.AccountID)
 	return cache, nil
+}
+
+// ManagedValkeyCacheHistoryReader lists every app that has been one of an
+// account's managed caches, including deleted and purged ones, so the cost
+// report can mark their usage.
+type ManagedValkeyCacheHistoryReader interface {
+	ManagedValkeyCacheHistoryAppIDs(ctx context.Context, accountID string) ([]string, error)
+}
+
+var _ ManagedValkeyCacheHistoryReader = (*PgStore)(nil)
+var _ ManagedValkeyCacheHistoryReader = (*MemStore)(nil)
+
+// ManagedValkeyCacheHistoryAppIDs implements ManagedValkeyCacheHistoryReader.
+func (s *PgStore) ManagedValkeyCacheHistoryAppIDs(ctx context.Context, accountID string) ([]string, error) {
+	ids, err := sqlc.New().ListManagedValkeyCacheHistoryAppIDs(ctx, s.pool, uuidToPgtype(accountID))
+	return ids, mapErr(err)
+}
+
+// ManagedValkeyCacheHistoryAppIDs implements ManagedValkeyCacheHistoryReader.
+func (m *MemStore) ManagedValkeyCacheHistoryAppIDs(_ context.Context, accountID string) ([]string, error) {
+	var ids []string
+	m.managedValkeyCacheHistory.Range(func(key, value any) bool {
+		if value.(string) == accountID {
+			ids = append(ids, key.(string))
+		}
+		return true
+	})
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // GetManagedValkeyCache implements ManagedValkeyStore in memory.

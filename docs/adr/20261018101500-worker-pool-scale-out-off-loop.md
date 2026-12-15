@@ -197,3 +197,32 @@ gaps. The owner decided the three marked *decision* on 2026-10-31.
   its own.
 - **Docs.** The guide named `worker.source` for external brokers; nothing
   applies that field. Brokers are declared under `triggers:`.
+
+## Amendment 2026-12-04 — GREGALE_API_URL from the domain layout
+
+Prod configured no `FAAS_PUBLIC_API_URL`, so apps there had no
+`GREGALE_API_URL`, while the SDK docs read it
+(`createClient(process.env.GREGALE_API_URL!, …)`) and the Flags SDK has no
+default. Without `FAAS_PUBLIC_API_URL`, schedd now derives
+`https://api.<platform domain>` from the domain layout (ADR-20261026100000:
+`FAAS_PLATFORM_DOMAIN`, else `FAAS_APPS_DOMAIN`), which the API host already
+follows; prod's `platform_domain: gregale.dev` gives `https://api.gregale.dev`.
+An installation with no layout (a dev box, the e2e harness) hands none: a
+hard-coded production default would send its workload tokens to another
+installation's API.
+
+An app's own value wins whether it is a variable or in its manifest (api_env
+outranks manifest env in the guest, so schedd checks both). schedd sees only
+the app's current manifest, as for the S3 keys, so a rollback to a deployment
+whose manifest set the key gets the installation's URL instead.
+
+Guest-init reads its environment at boot, and snapshot freshness compares the
+app's own configuration only, so a parked app gets the variable at its next
+cold boot, deploy or configuration change, not from its existing snapshot.
+An environment-qualification capture taken before the change and restored
+after it fails its env attestation once.
+
+A Compose `environment:` value of `GREGALE_API_URL` now imports like any
+plain value (ADR-20261023085230); the deploy plan used to drop every
+`GREGALE_*` value without a word. Other `GREGALE_*` and `FAAS_*` keys stay
+Gregale's, and the plan names any a workload sets.

@@ -9,7 +9,7 @@ import type { ObsWakeEvent } from './ObsWakeEvent.js';
 export type ObsWakeTimeline = {
   wake_id: string;
   /**
-   * The first subject the events name (the app)
+   * The first subject the events name (the app), when any does.
    */
   subject?: string;
   events: Array<ObsWakeEvent>;

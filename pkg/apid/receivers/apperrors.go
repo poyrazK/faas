@@ -89,6 +89,11 @@ type appErrorsReceiver struct {
 	issueAttemptApps   map[string]int
 	issuePending       []*apidpb.IncrementAppErrorRequest
 	issuePendingApps   map[string]int
+	// issueGrace holds HTTP 5xx records until this long after their request
+	// so the app's exception report can claim them; zero records at once.
+	issueGrace     time.Duration
+	issueHeldCount int
+	issueHeldApps  map[string]int
 }
 
 // NewAppErrorsReceiver wires a production receiver.
@@ -493,6 +498,7 @@ func isPgNotFound(err error) bool {
 // other gRPC services (Advisory etc).
 func RegisterAppErrorsReceiver(s *grpc.Server, store AppErrorsStore, ops *wire.OpsMetrics, enabled bool, gate ...IngestGate) {
 	receiver := NewAppErrorsReceiver(store, ops, enabled)
+	receiver.issueGrace = httpIssueExceptionGrace
 	if len(gate) > 0 {
 		receiver.gate = gate[0]
 	}

@@ -7,6 +7,10 @@
  */
 export type UsageResponse = {
   app_id: string;
+  /**
+   * The app's slug, kept for an app deleted since; absent when the app row is gone.
+   */
+  app_slug?: string;
   mb_seconds: number;
   requests: number;
   included_gb_hours: number;

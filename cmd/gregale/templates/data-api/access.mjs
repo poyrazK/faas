@@ -10,6 +10,28 @@ export const accessKinds = Object.freeze(['user', 'anonymous', 'server'])
 
 export const serverKeyShape = /^gdsk_[A-Za-z0-9_-]{43}$/
 
+// normalizeCredentials maps the headers supabase-js and other Supabase
+// clients send onto the gateway's one credential, Authorization
+// (ADR-20261208120000). The publishable key stands for "no credentials", so
+// it is removed; any other apikey without a bearer token becomes the bearer
+// token, as Supabase's gateway treats it, so an unknown key is refused like
+// any unknown token and is never downgraded to anonymous access. A bearer
+// token always wins over an apikey.
+export function normalizeCredentials(req, publishableKey) {
+  const apikey = req.headers.apikey
+  delete req.headers.apikey
+  if (typeof apikey === 'string' && apikey !== '' && apikey !== publishableKey && req.headers.authorization === undefined) req.headers.authorization = `Bearer ${apikey}`
+  if (publishableKey && req.headers.authorization?.match(/^Bearer ([^\s]+)$/i)?.[1] === publishableKey) delete req.headers.authorization
+}
+
+// normalizeProfile lets Supabase clients, which name the "public" schema on
+// every request, reach the default schema when "public" is not exposed
+// (ADR-20261208120000). Any other unexposed schema still fails in PostgREST.
+export function normalizeProfile(req, schemas) {
+  if (schemas.includes('public')) return
+  for (const name of ['accept-profile', 'content-profile']) if (req.headers[name] === 'public') delete req.headers[name]
+}
+
 // Returns the matching slot without short-circuiting on the first comparison.
 export function matchServerKey(slots, token) {
   if (!slots || typeof token !== 'string' || !serverKeyShape.test(token)) return null
@@ -53,6 +75,14 @@ export function serverSubject(value) {
   if (value === undefined) return { subject: null }
   if (typeof value !== 'string' || !value || Buffer.byteLength(value) > limits.serverKeySubjectMaxBytes || /[\u0000-\u001f\u007f]/.test(value)) return { invalid: true }
   return { subject: value }
+}
+
+// A listed MCP agent's name (ADR-20261205134954), which becomes the
+// gregale_agent claim. Only a server key may name one.
+export function serverAgent(value) {
+  if (value === undefined) return { agent: null }
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(value)) return { invalid: true }
+  return { agent: value }
 }
 
 const aggregateFunctions = new Set(['sum', 'avg', 'min', 'max', 'count'])

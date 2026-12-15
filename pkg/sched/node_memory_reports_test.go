@@ -83,3 +83,79 @@ func TestPlacementOnAnUnreportedNodeUsesItsMeasurement(t *testing.T) {
 		t.Fatalf("near the cap used = %d, want 7000", got)
 	}
 }
+
+// adr: 20261205174347 §4 amendment 1 — a node's scheduler publishes each VM's
+// charge, so a peer admitting sandbox sessions onto the node charges them
+// their measured memory rather than ram_mb + 8.
+func TestNodeVMChargeReportsPublishAndServePeers(t *testing.T) {
+	ctx := context.Background()
+	store := state.NewMemStore()
+	local, err := store.ComputeNodeByName(ctx, state.DefaultLocalNodeName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := store.CreateComputeNode(ctx, state.ComputeNode{Name: "peer", AdmissionCeilingMB: 8000, VCPUBudget: 24, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	chargedAt := now.Add(-time.Second)
+	e := sched.XNewEngine(t, store, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0").WithOwnerNodeID(local.ID)
+	e.EnableNodeMemoryReports(func(nodeID string, at time.Time) (int, int, time.Time, bool) {
+		return 900, 0, at, nodeID == local.ID
+	})
+	// The local reading has no VMs on this node yet: a nil map.
+	e.EnableNodeVMChargeReports(func(nodeID string, _ time.Time) (map[string]float64, time.Time, bool) {
+		return nil, chargedAt, nodeID == local.ID
+	})
+	e.ReportNodeMemory(ctx, now)
+	reports, err := store.NodeMemoryReports(ctx, now.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range reports {
+		if r.NodeID == local.ID && (r.VMChargeMB == nil || !r.VMChargeAt.Equal(chargedAt)) {
+			t.Fatalf("own report VM charges = %#v at %v; want an empty set at %v", r.VMChargeMB, r.VMChargeAt, chargedAt)
+		}
+	}
+
+	if err := store.UpsertNodeMemoryReport(ctx, state.NodeMemoryReport{NodeID: peer.ID, MeasuredMB: 3000, MeasuredAt: now,
+		VMChargeMB: map[string]float64{"sandbox-a": 78}, VMChargeAt: chargedAt}); err != nil {
+		t.Fatal(err)
+	}
+	e.ReportNodeMemory(ctx, now)
+	if mb, at, ok := e.PeerVMCharge(peer.ID, now); !ok || mb["sandbox-a"] != 78 || !at.Equal(chargedAt) {
+		t.Fatalf("PeerVMCharge(peer) = %v, %v, %v; want sandbox-a at 78 MB", mb, at, ok)
+	}
+	if _, _, ok := e.PeerVMCharge(local.ID, now); ok {
+		t.Fatal("the own node's VM charges were served as a peer's; they are read locally")
+	}
+	stale := chargedAt.Add(time.Duration(api.NodeMemoryPeerMaxAgeSeconds)*time.Second + time.Second)
+	if _, _, ok := e.PeerVMCharge(peer.ID, stale); ok {
+		t.Fatal("stale peer VM charges were served")
+	}
+
+	// A previous scheduler upserts a fresh measurement without the columns,
+	// leaving the old charges behind: their own time ages them out.
+	later := now.Add(time.Duration(api.NodeMemoryPeerMaxAgeSeconds)*time.Second + 2*time.Second)
+	if err := store.UpsertNodeMemoryReport(ctx, state.NodeMemoryReport{NodeID: peer.ID, MeasuredMB: 3100, MeasuredAt: later,
+		VMChargeMB: map[string]float64{"sandbox-a": 78}, VMChargeAt: chargedAt}); err != nil {
+		t.Fatal(err)
+	}
+	e.ReportNodeMemory(ctx, later)
+	if _, ok := e.PeerNodeMemory(peer.ID, later); !ok {
+		t.Fatal("the fresh peer measurement was not served")
+	}
+	if _, _, ok := e.PeerVMCharge(peer.ID, later); ok {
+		t.Fatal("VM charges older than the peer limit were served beside a fresh measurement")
+	}
+
+	// A peer that publishes none.
+	if err := store.UpsertNodeMemoryReport(ctx, state.NodeMemoryReport{NodeID: peer.ID, MeasuredMB: 3200, MeasuredAt: later.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	e.ReportNodeMemory(ctx, later.Add(time.Second))
+	if _, _, ok := e.PeerVMCharge(peer.ID, later.Add(time.Second)); ok {
+		t.Fatal("a peer without VM charges was served some")
+	}
+}

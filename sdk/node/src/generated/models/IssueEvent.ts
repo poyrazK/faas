@@ -34,9 +34,9 @@ export type IssueEvent = {
   frames?: Array<IssueFrame>;
   fingerprint_override?: string;
   /**
-   * Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause.
+   * Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause. http-status-v1 selects version 4 for HTTP 5xx occurrences only: one group per status and error class across routes and methods.
    */
-  grouping_strategy?: 'legacy' | 'failure-site-v1' | 'cause-chain-v1';
+  grouping_strategy?: 'legacy' | 'failure-site-v1' | 'cause-chain-v1' | 'http-status-v1';
   /**
    * For failure-site-v1, structured frames default to newest-first. Parsed Node/Python stacks infer order when omitted.
    */

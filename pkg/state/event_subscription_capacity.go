@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -107,16 +108,13 @@ func (s *PgStore) setEventSubscriptionCapacity(ctx context.Context, account, app
 		out.CapacityCommandReceipt = priorReceipt
 		return out, tx.Commit(ctx)
 	}
-	previous := 0
-	if expected != nil || command != "" {
-		configured, readErr := q.EventSubscriptionCapacityOverride(ctx, tx, sqlc.EventSubscriptionCapacityOverrideParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), SubscriptionID: canonicalMemUUID(sub)})
-		if readErr != nil {
-			return api.EventSubscriptionDeliveryControl{}, readErr
-		}
-		previous = int(configured)
-		if expected != nil && !eventSubscriptionCapacityGuardMatches(expected, int(configured), limits.EventDeliveries.PerConsumer) {
-			return api.EventSubscriptionDeliveryControl{}, ErrEventSubscriptionCapacityChanged
-		}
+	configured, err := q.EventSubscriptionCapacityOverride(ctx, tx, sqlc.EventSubscriptionCapacityOverrideParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), SubscriptionID: canonicalMemUUID(sub)})
+	if err != nil {
+		return api.EventSubscriptionDeliveryControl{}, err
+	}
+	previous := int(configured)
+	if expected != nil && !eventSubscriptionCapacityGuardMatches(expected, previous, limits.EventDeliveries.PerConsumer) {
+		return api.EventSubscriptionDeliveryControl{}, ErrEventSubscriptionCapacityChanged
 	}
 	if limit > limits.EventDeliveries.PerConsumer {
 		return api.EventSubscriptionDeliveryControl{}, ErrInvalidArgument
@@ -142,12 +140,42 @@ func (s *PgStore) setEventSubscriptionCapacity(ctx context.Context, account, app
 			return api.EventSubscriptionDeliveryControl{}, err
 		}
 	}
+	if err := wakeFollowupsAfterConsumerCapacityIncrease(ctx, q, tx, account, app, sub, limits.EventDeliveries, previous, limit); err != nil {
+		return api.EventSubscriptionDeliveryControl{}, err
+	}
 	out, err := getSubscriptionControl(ctx, q, tx, account, app, sub)
 	if err != nil {
 		return out, err
 	}
 	out.CapacityCommandReceipt = receipt
 	return out, tx.Commit(ctx)
+}
+
+func wakeFollowupsAfterConsumerCapacityIncrease(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, account, app, sub string,
+	limits api.EventDeliveryLimits, previous, limit int,
+) error {
+	before := int64(effectiveEventConsumerCapacity(limits.PerConsumer, previous))
+	after := int64(effectiveEventConsumerCapacity(limits.PerConsumer, limit))
+	if after <= before {
+		return nil
+	}
+	target := sqlc.EventDeliveryCountsParams{AccountID: mustPgUUID(account), AppID: mustPgUUID(app), SubscriptionID: canonicalMemUUID(sub)}
+	counts, err := q.EventDeliveryCounts(ctx, tx, target)
+	if err != nil {
+		return err
+	}
+	sharedHeadroom := min(int64(limits.PerApp)-counts.AppCount, int64(limits.PerAccount)-counts.AccountCount)
+	beforeHeadroom := max(0, min(sharedHeadroom, before-counts.ConsumerCount))
+	afterHeadroom := max(0, min(sharedHeadroom, after-counts.ConsumerCount))
+	if added := afterHeadroom - beforeHeadroom; added > 0 {
+		// A retry can hold its item lock while waiting for our account capacity lock.
+		// The wake query skips those locks and saves unused wakeups for in-flight retries.
+		return q.WakeReleaseEventRoutingHandlerRetryConsumerWaits(ctx, tx, sqlc.WakeReleaseEventRoutingHandlerRetryConsumerWaitsParams{
+			AccountID: target.AccountID, AppID: target.AppID, SubscriptionID: target.SubscriptionID,
+			SlotCount: int32(added), Channel: db.NotifyReleaseEventRoutingHandlerRetryReady,
+		})
+	}
+	return nil
 }
 func (m *MemStore) SetEventSubscriptionCapacity(ctx context.Context, account, app, sub string, limit int) (api.EventSubscriptionDeliveryControl, error) {
 	return m.setEventSubscriptionCapacity(ctx, account, app, sub, limit, nil, "")

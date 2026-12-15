@@ -45,8 +45,9 @@ func (s *server) objectStorageBindingInventory(ctx context.Context, accountID, a
 	section := bindingInventorySection{revisions: make(map[string]string), refreshWakeIDs: make(map[string]string), adoptionSelectors: make(map[string]state.BindingAdoptionSelector)}
 	for _, row := range rows {
 		item := inventoryItem(api.BindingTypeObjectStorage, row.BucketName, row.Prefix, row.Scope, row.Permission, row.State)
+		item.Keyless = row.Keyless
 		section.revisions[bindingVerificationKey(item.Type, item.Binding, item.Scope)] = bindingMetadataRevision(item, row.BindingID+"\x00"+row.RotationRevisionID)
-		section.adoptionSelectors[bindingVerificationKey(item.Type, item.Binding, item.Scope)] = state.BindingAdoptionSelector{Type: item.Type, BindingID: row.BindingID, Scope: item.Scope, Keys: api.BindingCredentialSecretKeys(item.Type, item.Binding)}
+		section.adoptionSelectors[bindingVerificationKey(item.Type, item.Binding, item.Scope)] = state.BindingAdoptionSelector{Type: item.Type, BindingID: row.BindingID, Scope: item.Scope, Keys: api.BindingItemCredentialSecretKeys(item)}
 		pending := row.RotationPending
 		item.RotationPending = &pending
 		if pending && row.RotationWakeID != "" {

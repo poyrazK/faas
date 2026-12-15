@@ -21,11 +21,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -43,10 +45,22 @@ const (
 	// reaches its thread within about one interval.
 	runCallbackBatch    = 64
 	runCallbackInterval = 5 * time.Second
+	// sandboxActionLogEvery bounds the warning of a delivery that keeps
+	// failing: retried every sandboxActionInterval, it would log 4 times a
+	// second.
+	sandboxActionLogEvery = time.Minute
 	// runOutcomeTextMax keeps a long outcome message from crowding out the
 	// rest of the tool result.
 	runOutcomeTextMax = 1024
 )
+
+// sandboxActionInterval paces gregale_browser and gregale_desktop action
+// results on their own: an agent waits on each one before its next step, so
+// the 5 s run cadence would add up to 5 s to every click. The undelivered
+// query reads a partial index of ended, undelivered actions. Since
+// amendment 20 agentd's end notification delivers at once and this is the
+// fallback; Handler.SandboxActionInterval overrides it.
+const sandboxActionInterval = 250 * time.Millisecond
 
 // errRunNeedsCaller refuses a gregale_run invocation that carries only the
 // callback URL.
@@ -151,6 +165,9 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 	if (h.RunCallbacks == nil && h.TaskCallbacks == nil && h.PipelineCallbacks == nil && h.SandboxTasks == nil && h.BrowserSessions == nil) || !h.callbacksConfigured() {
 		return
 	}
+	if h.BrowserSessions != nil {
+		go h.runSandboxActionCallbacks(ctx)
+	}
 	ticker := time.NewTicker(runCallbackInterval)
 	defer ticker.Stop()
 	for {
@@ -171,10 +188,92 @@ func (h *Handler) RunRunCallbacks(ctx context.Context) {
 		if _, err := h.DeliverSandboxTasks(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
 			h.Log.Warn("agent browse results", "err", err)
 		}
-		if _, err := h.DeliverSandboxActions(ctx); err != nil && ctx.Err() == nil && h.Log != nil {
-			h.Log.Warn("agent browser actions", "err", err)
-		}
 		h.sweepGitHubSubscriptions(ctx)
+	}
+}
+
+// sandboxActionNudgeSource is the store's action notifications
+// (ADR-20261124075005 amendment 20); a store without it leaves delivery on
+// sandboxActionInterval.
+type sandboxActionNudgeSource interface {
+	SandboxActionNudges(ctx context.Context, channel string, log *slog.Logger) (<-chan string, error)
+}
+
+// sandboxActionEnds is a channel that receives as agentd records an
+// action's end, or nil (which never receives) when the store sends none.
+func (h *Handler) sandboxActionEnds(ctx context.Context) <-chan string {
+	src, ok := h.BrowserSessions.(sandboxActionNudgeSource)
+	if !ok {
+		return nil
+	}
+	ends, err := src.SandboxActionNudges(ctx, db.NotifySandboxActionEnded, h.Log)
+	if err != nil {
+		if h.Log != nil {
+			h.Log.Warn("agent sandbox actions are delivered on the interval only", "err", err)
+		}
+		return nil
+	}
+	return ends
+}
+
+// drainNudges empties ends without blocking and returns it, or nil once it
+// is closed.
+func drainNudges(ends <-chan string) <-chan string {
+	for {
+		select {
+		case _, ok := <-ends:
+			if !ok {
+				return nil
+			}
+		default:
+			return ends
+		}
+	}
+}
+
+// runSandboxActionCallbacks publishes ended browser and desktop actions
+// into their threads every sandboxActionInterval, and at once as agentd
+// records an end (amendment 20), until ctx ends. Every apid
+// runs it and nothing claims the rows: two passes over one action publish
+// it once, because the inbox append is keyed by the tool call
+// (callbackIdempotencyKey, unique per channel), and marking it delivered
+// twice is harmless. A delivery that keeps failing is retried on every
+// pass, so its warning is logged at most once per sandboxActionLogEvery.
+func (h *Handler) runSandboxActionCallbacks(ctx context.Context) {
+	interval := h.SandboxActionInterval
+	if interval <= 0 {
+		interval = sandboxActionInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	ends := h.sandboxActionEnds(ctx)
+	var lastLog time.Time
+	suppressed := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case _, ok := <-ends:
+			if !ok {
+				ends = nil
+				continue
+			}
+			// One pass delivers every end so far: the notifications already
+			// queued behind this one are drained, so a burst of ends costs
+			// one query, not one each.
+			ends = drainNudges(ends)
+		}
+		_, err := h.DeliverSandboxActions(ctx)
+		if err == nil || ctx.Err() != nil || h.Log == nil {
+			continue
+		}
+		if now := time.Now(); now.Sub(lastLog) >= sandboxActionLogEvery {
+			h.Log.Warn("agent sandbox actions", "err", err, "suppressed", suppressed)
+			lastLog, suppressed = now, 0
+		} else {
+			suppressed++
+		}
 	}
 }
 

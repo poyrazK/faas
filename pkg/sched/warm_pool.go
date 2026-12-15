@@ -360,6 +360,12 @@ func (e *Engine) restoreWarmInstance(ctx context.Context, app state.App, acct st
 		MaxConcurrency: app.MaxConcurrency, PreferredNodeID: warmHint, restoreSnapshot: &restoreSnap,
 		BookedCPUMillicores: appCPUBookingMillicores(app),
 	}
+	// ADR-20261204195146: a developer layer still uploading restores only
+	// where it is; a fill never waits for it.
+	placementRequest, err := e.pinPendingLayer(ctx, placementRequest, app, dep)
+	if err != nil {
+		return err
+	}
 	wakeID := uuid.NewString()
 	ins, placement, _, err := e.createWithNodePlacement(ctx, placementRequest, false, func(admitCtx context.Context, p Placement) (state.Instance, error) {
 		return e.store.CreateInstanceWithMode(admitCtx, app.ID, dep.ID, string(state.StateWaking), app.RAMMB, p.NodeID, wakeID, instanceModeForApp(app))

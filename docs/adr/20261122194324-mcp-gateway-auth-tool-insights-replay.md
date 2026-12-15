@@ -217,7 +217,12 @@ Not built in this change; designed in ADR-20261123003000. The direction:
   Buckets are per gateway process, not fleet-wide.
 - The CLI keeps `mcp server auth` and `mcp server replay` out of help,
   completions and dispatch unless `FAAS_MCP_GATEWAY_PREVIEW_ENABLED` is set,
-  like other dark-launched commands.
+  like other dark-launched commands. Amended 2026-12-05: the flag releases
+  the `mcp-gateway-auth` capability, and the CLI also shows `mcp auth`,
+  `mcp replay`, `mcp keys`, `mcp insights` and `mcp deploy --replay` (keys
+  also need `api-consumers`, insights `mcp-tool-insights`) to an account whose
+  capability view does not hide it, as for API monetization, so a released
+  seller needs no variable in their shell.
 - Tool publication (platform-invoked tools) stays `open` or `external-oauth`;
   apid refuses the new modes there.
 

@@ -79,7 +79,7 @@ test('request context propagates the release only to managed service calls', asy
   });
 
   await withGregaleRequestContext(new Headers({ [GREGALE_RELEASE_HEADER]: 'release-182' }), async () => {
-    await fetcher('http://billing.svc.gregale:10080/charge', {
+    await fetcher('http://billing.svc.gregale:10081/charge', {
       headers: { [GREGALE_REVISION_HEADER]: 'api-deployment' },
     });
     await fetcher('https://payments.example.test/charge', {

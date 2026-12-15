@@ -415,6 +415,12 @@ func (h *Handler) checkBaseProvenance(ctx context.Context, resolved oci.ImageRes
 	if h.baseProvenance == nil || resolved.Evidence == nil {
 		return nil
 	}
+	// An upstream base is a public image the customer chose, not a platform
+	// base images.yml signs; a full rootfs of the same bytes is not checked
+	// either (ADR-20261205152258).
+	if isUpstreamBaseStage(ctx) {
+		return nil
+	}
 	manifest := resolved.Evidence.SelectedManifest
 	if len(manifest) == 0 {
 		manifest = resolved.Evidence.SourceManifest

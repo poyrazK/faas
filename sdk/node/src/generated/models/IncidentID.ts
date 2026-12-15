@@ -3,6 +3,6 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Incident id, prefixed with its source (`alert-`, `route-`, `platform-`).
+ * Incident ID, prefixed with its source (`alert-`, `route-`, `platform-`, or `regression-` for read-only lookup).
  */
 export type IncidentID = string;

@@ -12,8 +12,6 @@ github setup --preview-mode
 incidents --app
 incidents --open
 incidents --since
-issues create-token --expires-in
-issues create-token --name
 issues impact-alert --min-customers
 issues list --assignee
 issues list --min-customers
@@ -30,6 +28,5 @@ projects environments preview --verify
 projects environments preview --workers
 projects environments release-sets shop (word not in the manifest)
 projects environments status --to
-rollouts recover --action
 run --dir
 stored-workflows recovery-policy-reviews --status

@@ -163,6 +163,14 @@ func (c *InternalSafeDeployClient) RecoverCanaryRouteHealth(ctx context.Context,
 	return out, err
 }
 
+func (c *InternalSafeDeployClient) RecoverCanaryEventLoss(ctx context.Context, id string, expectedStep int) (CanaryEventLossRecoveryResponse, error) {
+	var out CanaryEventLossRecoveryResponse
+	err := c.action.do(ctx, http.MethodPost,
+		"/v1/internal/safe-deploy/deployments/"+url.PathEscape(id)+"/canary/event-loss/recover",
+		CanaryEventLossRecoveryRequest{ExpectedStep: expectedStep}, &out)
+	return out, err
+}
+
 func (c *InternalSafeDeployClient) AbortProfileRegressedCanary(ctx context.Context, id string, expectedStep int) (CanaryAdvanceResponse, error) {
 	var out CanaryAdvanceResponse
 	err := c.canary.do(ctx, http.MethodPost, "/v1/internal/safe-deploy/deployments/"+url.PathEscape(id)+"/canary/advance", AdvanceCanaryRequest{ExpectedStep: expectedStep, ProfileGateRollback: true}, &out)

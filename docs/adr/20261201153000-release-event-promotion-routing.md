@@ -1,0 +1,9 @@
+# Recheck one-hop event routing at promotion
+
+A passing one-hop rehearsal pins a subscriber deployment and the subscription that matched each captured output. Keep the normalized fixture envelope with the hop so promotion can evaluate that same event after the sandbox expires. Recent checks created before this change can use their retained, successful subscriber invocation as evidence.
+
+Before raising production traffic, verify that the tested subscriber is the sole serving deployment in its production lane, including the active project release when present. Use the production source and type prefilter, producer reach, schema versions and event filter matcher. Require the tested ordinary subscription to be the only match. A full cutover uses the publisher's staged subscription set when that set will take effect. A partial promotion still has to account for the publisher's currently enabled subscriptions.
+
+The promotion holds a routing revision for the publisher's resource namespace until commit. Subscription mutations, serving release changes and changes to producer reach advance that revision in their own transactions. A repeatable-read promotion whose snapshot predates one of those changes must retry. A transaction-local lifecycle receipt authorizes the checked traffic increase. Existing recovery grants can still restore a stable deployment.
+
+A blocked promotion records the fixture and the unexpected subscription in the release timeline. A match across an organization boundary is reported without its app name or subscription ID. The rehearsal keeps its original verdict. Restore the tested route and retry, or stage a fresh rehearsal against the newly intended subscriber deployment. Revalidation evaluates stored evidence without publishing events or creating invocations.

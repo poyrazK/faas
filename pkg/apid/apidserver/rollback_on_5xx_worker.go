@@ -110,7 +110,7 @@ func (s *server) evaluateRollbackOn5xx(ctx context.Context, telemetry rollbackOn
 			return err
 		}
 	}
-	owned, closedAt, err := s.configGuardOwnsFailure(ctx, c)
+	owned, closedAt, err := s.configGuardOwnsFailure(ctx, c.AppID, c.Scope, c.CreatedAt)
 	if err != nil || owned {
 		return err
 	}
@@ -130,25 +130,26 @@ func (s *server) evaluateRollbackOn5xx(ctx context.Context, telemetry rollbackOn
 // back the innocent code while the guard closed clean. The release is judged
 // again on the next sweep. A guard that restored or blamed the config does
 // not own later failures (code review): closedAt names when it closed, and
-// only the requests after it are the code's.
-func (s *server) configGuardOwnsFailure(ctx context.Context, c state.RollbackOn5xxCandidate) (owned bool, closedAt time.Time, err error) {
+// only the requests after it are the code's. The post-release watch asks the
+// same question (prod recheck of r85 on rc.391).
+func (s *server) configGuardOwnsFailure(ctx context.Context, appID, releaseScope string, releaseCreatedAt time.Time) (owned bool, closedAt time.Time, err error) {
 	guards, ok := s.store.(state.ConfigRevisionStore)
 	if !ok {
 		return false, time.Time{}, nil
 	}
 	scopes := []string{"default"}
-	if scope := strings.TrimSpace(c.Scope); scope != "" && scope != "default" {
+	if scope := strings.TrimSpace(releaseScope); scope != "" && scope != "default" {
 		scopes = append(scopes, scope)
 	}
 	for _, scope := range scopes {
-		guard, err := guards.LatestConfigGuard(ctx, c.AppID, scope)
+		guard, err := guards.LatestConfigGuard(ctx, appID, scope)
 		if errors.Is(err, state.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return false, time.Time{}, fmt.Errorf("read config guard: %w", err)
 		}
-		if !guard.LastChangeAt.After(c.CreatedAt) {
+		if !guard.LastChangeAt.After(releaseCreatedAt) {
 			continue
 		}
 		switch guard.Status {

@@ -1,6 +1,7 @@
 package fcvm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -35,6 +36,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/resumetimingproto"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
 	"github.com/onebox-faas/faas/pkg/runtimepolicyproto"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/startupprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -93,6 +95,9 @@ type JailerVMM struct {
 	// freePageReporting attaches a free-page-reporting balloon to every cold
 	// boot (ADR-907).
 	freePageReporting bool
+	// sandboxBalloonSqueeze boots sandbox session balloons with statistics
+	// so an idle freeze can squeeze them (ADR-20261205174347 §5).
+	sandboxBalloonSqueeze bool
 	// cpuTemplate is the Firecracker CPU template every boot uses
 	// (ADR-20261024225612). Empty boots with the host's CPUID.
 	cpuTemplate string
@@ -105,6 +110,8 @@ type JailerVMM struct {
 	// sandboxDiff takes persistent sandbox sessions' captures as merged
 	// diffs (ADR-20261122132055).
 	sandboxDiff sandboxDiffSnapshots
+	// captureDeltas is the sandbox_capture_deltas switch (sandbox_capture_delta.go).
+	captureDeltas sandboxCaptureDeltas
 	// restoreReseedThread boots app VMs with the thread-mode reseed barrier
 	// client (ADR-20261024105607).
 	restoreReseedThread bool
@@ -190,7 +197,7 @@ type JailerVMM struct {
 	// bind VMADDR_CID_HOST, so daemon-wide AF_VSOCK listeners are not a valid
 	// transport on the supported nested-virtualization topology.
 	guestVsockStreamHandlers map[uint32]GuestVsockStreamHandler
-	guestVsockLeaseHandlers  map[uint32]func(Lease, net.Conn) (string, error)
+	guestVsockLeaseHandlers  map[uint32]guestVsockLeaseReceiver
 	functionPauseBarrier     func(string) error
 	guestVsockObserver       GuestVsockTransportObserver
 	// characterizationReceipts coordinate the receiver started during boot
@@ -1323,7 +1330,8 @@ func (v *JailerVMM) resolveDriveImage(instance string) (string, error) {
 	}
 	var found string
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName || entry.Name() == sandboxVolumeImageName {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".ext4") || entry.Name() == buildkitSeedImageName || entry.Name() == sandboxVolumeImageName ||
+			isNamedVolumeDrive(entry.Name()) {
 			continue
 		}
 		if found != "" {
@@ -1493,6 +1501,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	_ = v.registerLeaseRing(ctx, l)
 
 	cfg = v.withBalloon(cfg)
+	cfg = v.withSandboxBalloonStats(l, cfg)
 	cfg = v.withCPUTemplate(cfg)
 	cfg = v.withPmemBase(l, cfg)
 	cfg = v.withRestoreReseedMode(l, cfg)
@@ -1517,6 +1526,16 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	if len(l.SandboxManifest) > 0 {
 		if err := v.stageSandboxManifestForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxManifest)); err != nil {
 			return fmt.Errorf("vmm: stage sandbox manifest: %w", err)
+		}
+	}
+	if len(l.SandboxEgressTrustBoot) > 0 {
+		if err := v.stageSandboxEgressTrustBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxEgressTrustBoot)); err != nil {
+			return fmt.Errorf("vmm: stage sandbox egress trust: %w", err)
+		}
+	}
+	if len(l.SandboxDockerBoot) > 0 {
+		if err := v.stageSandboxDockerBootForOwner(ctx, stagingOwner, l.Instance, []byte(l.SandboxDockerBoot)); err != nil {
+			return fmt.Errorf("vmm: stage sandbox docker boot: %w", err)
 		}
 	}
 	if len(l.cacheExportManifest) > 0 {
@@ -2379,6 +2398,21 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 			return fmt.Errorf("vmm: stage sandbox volume: %w", err)
 		}
 	}
+	// Named volumes, under the jail names the capture recorded
+	// (ADR-20261209094558 §2.5): a reader's version shared read-only, a
+	// resumed writer's file bound in as the workspace volume is.
+	for i, nv := range spec.SandboxNamedVolumes {
+		name := namedVolumeImageName(namedVolumeDriveID(i))
+		var err error
+		if nv.ReadOnly {
+			_, err = v.stageReadOnlyAsForOwner(ctx, stagingOwner, root, nv.Path, name, l.Instance)
+		} else {
+			_, err = v.stageEphemeralWritableAsForOwner(ctx, stagingOwner, root, nv.Path, name, l.UID, l.GID, l.Instance)
+		}
+		if err != nil {
+			return fmt.Errorf("vmm: stage named volume %d: %w", i, err)
+		}
+	}
 	// PR-B: stage each sidecar drive as read-only (the upper/writable
 	// overlay is shared with main; sidecars never get their own rw
 	// path, which is the load-bearing invariant — a runaway sidecar
@@ -2711,6 +2745,16 @@ const (
 // from the bounded transport set consumed by vmmd metrics.
 type GuestVsockStreamHandler func(instance string, conn net.Conn) (failureKind string, err error)
 
+type guestVsockLeaseReceiver struct {
+	handle      func(Lease, net.Conn) (string, error)
+	workerSlots chan struct{}
+}
+
+type guestVsockStreamReceiver struct {
+	handle      GuestVsockStreamHandler
+	workerSlots chan struct{}
+}
+
 // GuestVsockTransportObserver receives capability and I/O state changes. An
 // empty failureKind and nil err means the receiver is available. vmmd uses the
 // closed failure kinds to update readiness and bounded Prometheus labels.
@@ -2738,7 +2782,7 @@ func (v *JailerVMM) RegisterGuestVsockStreamHandler(port uint32, handler GuestVs
 	if v.guestVsockStreamHandlers == nil {
 		v.guestVsockStreamHandlers = make(map[uint32]GuestVsockStreamHandler)
 	}
-	if _, exists := v.guestVsockStreamHandlers[port]; exists || v.guestVsockLeaseHandlers[port] != nil {
+	if _, exists := v.guestVsockStreamHandlers[port]; exists || v.guestVsockLeaseHandlers[port].handle != nil {
 		v.mu.Unlock()
 		return fmt.Errorf("guest vsock handler already registered on port %d", port)
 	}
@@ -2753,20 +2797,25 @@ func (v *JailerVMM) RegisterGuestVsockStreamHandler(port uint32, handler GuestVs
 
 // Lease-scoped receivers capture the boot/restore process generation before
 // accepting traffic. A delayed connection cannot bind to a later VM with the
-// same allocator slot and instance ID.
-func (v *JailerVMM) registerGuestVsockLeaseHandler(port uint32, handler func(Lease, net.Conn) (string, error)) error {
-	if v == nil || port == 0 || handler == nil {
+// same allocator slot and instance ID. A positive workerLimit bounds the port
+// across all VM listeners in addition to the per-listener limit.
+func (v *JailerVMM) registerGuestVsockLeaseHandler(port uint32, workerLimit int, handler func(Lease, net.Conn) (string, error)) error {
+	if v == nil || port == 0 || workerLimit < 0 || handler == nil {
 		return errors.New("invalid lease-scoped guest receiver")
 	}
 	v.mu.Lock()
-	if v.guestVsockStreamHandlers[port] != nil || v.guestVsockLeaseHandlers[port] != nil {
+	if v.guestVsockStreamHandlers[port] != nil || v.guestVsockLeaseHandlers[port].handle != nil {
 		v.mu.Unlock()
 		return errors.New("guest receiver port already registered")
 	}
 	if v.guestVsockLeaseHandlers == nil {
-		v.guestVsockLeaseHandlers = make(map[uint32]func(Lease, net.Conn) (string, error))
+		v.guestVsockLeaseHandlers = make(map[uint32]guestVsockLeaseReceiver)
 	}
-	v.guestVsockLeaseHandlers[port] = handler
+	receiver := guestVsockLeaseReceiver{handle: handler}
+	if workerLimit > 0 {
+		receiver.workerSlots = make(chan struct{}, workerLimit)
+	}
+	v.guestVsockLeaseHandlers[port] = receiver
 	observer := v.guestVsockObserver
 	v.mu.Unlock()
 	if observer != nil {
@@ -2825,15 +2874,24 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		}
 	}
 	v.mu.Lock()
-	handlers := make(map[uint32]GuestVsockStreamHandler, len(v.guestVsockStreamHandlers))
+	receivers := make(map[uint32]guestVsockStreamReceiver, len(v.guestVsockStreamHandlers)+len(v.guestVsockLeaseHandlers))
 	for port, handler := range v.guestVsockStreamHandlers {
-		handlers[port] = handler
+		receivers[port] = guestVsockStreamReceiver{handle: handler}
 	}
-	for port, handler := range v.guestVsockLeaseHandlers {
-		handlers[port] = func(_ string, conn net.Conn) (string, error) { return handler(l, conn) }
+	for port, receiver := range v.guestVsockLeaseHandlers {
+		if port == sandboxproto.CLIHostPort && l.sandboxCLI == nil {
+			continue
+		}
+		if port == sandboxproto.DockerMirrorHostPort && !l.sandboxDocker {
+			continue
+		}
+		receivers[port] = guestVsockStreamReceiver{
+			handle:      func(_ string, conn net.Conn) (string, error) { return receiver.handle(l, conn) },
+			workerSlots: receiver.workerSlots,
+		}
 	}
 	v.mu.Unlock()
-	for port, handler := range handlers {
+	for port, receiver := range receivers {
 		if err := v.prepareGuestVsockListener(l, port); err != nil {
 			v.notifyGuestVsockTransport(port, "prepare", err)
 			return fmt.Errorf("prepare guest vsock receiver port %d: %w", port, err)
@@ -2846,17 +2904,17 @@ func (v *JailerVMM) prepareRegisteredGuestVsockListeners(l Lease, origins ...Gue
 		}
 		v.notifyGuestVsockTransport(port, "", nil)
 		if len(origins) > 0 {
-			origin, original := origins[0], handler
-			handler = func(instance string, conn net.Conn) (string, error) {
+			origin, original := origins[0], receiver.handle
+			receiver.handle = func(instance string, conn net.Conn) (string, error) {
 				return original(instance, &guestVsockOriginConn{Conn: conn, origin: origin})
 			}
 		}
-		go v.serveGuestVsockStreams(l.Instance, port, ln, handler)
+		go v.serveGuestVsockStreams(l.Instance, port, ln, receiver)
 	}
 	return nil
 }
 
-func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net.UnixListener, handler GuestVsockStreamHandler) {
+func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net.UnixListener, receiver guestVsockStreamReceiver) {
 	const maxConcurrentStreams = 64
 	sem := make(chan struct{}, maxConcurrentStreams)
 	for {
@@ -2869,22 +2927,35 @@ func (v *JailerVMM) serveGuestVsockStreams(instance string, port uint32, ln *net
 		}
 		select {
 		case sem <- struct{}{}:
-			go func() {
-				defer func() {
-					_ = conn.Close()
-					<-sem
-				}()
-				failureKind, handleErr := handler(instance, conn)
-				if handleErr != nil {
-					v.notifyGuestVsockTransport(port, failureKind, handleErr)
-					return
-				}
-				v.notifyGuestVsockTransport(port, "", nil)
-			}()
 		default:
 			_ = conn.Close()
 			v.notifyGuestVsockTransport(port, "overload", fmt.Errorf("more than %d concurrent streams", maxConcurrentStreams))
+			continue
 		}
+		if receiver.workerSlots != nil {
+			select {
+			case receiver.workerSlots <- struct{}{}:
+			default:
+				_ = conn.Close()
+				<-sem
+				v.notifyGuestVsockTransport(port, "overload", fmt.Errorf("worker has %d concurrent streams on this port", cap(receiver.workerSlots)))
+				continue
+			}
+		}
+		go func() {
+			defer func() {
+				_ = conn.Close()
+				if receiver.workerSlots != nil {
+					<-receiver.workerSlots
+				}
+				<-sem
+			}()
+			failureKind, handleErr := receiver.handle(instance, conn)
+			if handleErr == nil {
+				failureKind = ""
+			}
+			v.notifyGuestVsockTransport(port, failureKind, handleErr)
+		}()
 	}
 }
 
@@ -3063,20 +3134,44 @@ const (
 // resume request.
 var ErrGuestLacksRestoreReseed = errors.New("vmm: restored guest-init lacks the userspace RNG reseed barrier (ADR-687)")
 
+// A single reader owns the replies for one resume attempt, from Firecracker's
+// CONNECT line through the guest ACK. Guest-init writes the ACK, capability,
+// length and timing body together. Preserve read-ahead within that frame.
+func newResumeReplyReader(r io.Reader) *bufio.Reader {
+	return bufio.NewReaderSize(r, 2+4+resumetimingproto.MaxBodyBytes)
+}
+
+var errPrematureResumeReply = errors.New("vmm: unexpected data after CONNECT before resume request")
+
+func readResumeConnectAck(replies *bufio.Reader) error {
+	ack, err := readConnectAck(replies)
+	if err != nil {
+		return err
+	}
+	if ack != "OK" {
+		return errors.New("vmm: resume CONNECT rejected")
+	}
+	// Only Firecracker can reply at this point. Bytes already read cannot
+	// acknowledge the fresh entropy we have yet to send.
+	if replies.Buffered() != 0 {
+		return errPrematureResumeReply
+	}
+	return nil
+}
+
 // readResumeCapabilities reads the capability byte after an OK ack and, when
 // the guest announces it, the guest-side timing frame (ADR-022 amendment).
 // The timings are advisory: a malformed frame costs the diagnostics, never
 // the restore, so it returns nil timings rather than an error.
-func readResumeCapabilities(conn net.Conn) (*resumetimingproto.Timings, error) {
-	_ = conn.SetReadDeadline(time.Now().Add(resumeCapabilityWait))
+func readResumeCapabilities(replies io.Reader) (*resumetimingproto.Timings, error) {
 	caps := make([]byte, 1)
-	if _, err := io.ReadFull(conn, caps); err != nil || caps[0]&resumeCapUserspaceReseed == 0 {
+	if _, err := io.ReadFull(replies, caps); err != nil || caps[0]&resumeCapUserspaceReseed == 0 {
 		return nil, ErrGuestLacksRestoreReseed
 	}
 	if caps[0]&resumetimingproto.CapTimings == 0 {
 		return nil, nil
 	}
-	timings, err := resumetimingproto.ReadFrame(conn)
+	timings, err := resumetimingproto.ReadFrame(replies)
 	if err != nil {
 		slog.Default().Debug("resume hook: guest timing frame unreadable", "err", err)
 		return nil, nil
@@ -3137,7 +3232,7 @@ const resumeHookMaxBodyBytes = 8 * 1024
 // Firecracker. Returns the first whitespace-delimited token. Reads
 // until newline so the byte count doesn't matter (FC's host-assigned
 // port is a 32-bit integer — variable digit count).
-func readConnectAck(conn net.Conn) (string, error) {
+func readConnectAck(conn io.Reader) (string, error) {
 	const max = 64
 	buf := make([]byte, 0, max)
 	one := [1]byte{}
@@ -3233,6 +3328,8 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	sock := v.vsockUDSSock(l.Instance)
 	deadline := time.Now().Add(resumeHookDialDeadline)
 	var conn net.Conn
+	var replies *bufio.Reader
+	var connectSent time.Time
 	var lastErr error
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
@@ -3258,11 +3355,16 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 				// ephemeral port with "OK ". We don't care about the value (it's
 				// for connection-multiplexing bookkeeping on the FC side), only
 				// that the response starts with "OK ".
-				var connectAck string
-				connectAck, err = readConnectAck(c)
-				if err == nil && connectAck == "OK" {
+				connectSent = time.Now()
+				replies = newResumeReplyReader(c)
+				err = readResumeConnectAck(replies)
+				if err == nil {
 					conn = c
 					break
+				}
+				if errors.Is(err, errPrematureResumeReply) {
+					_ = c.Close()
+					return err
 				}
 			}
 			_ = c.Close()
@@ -3325,7 +3427,10 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 		// ADR-20261031193635: reload the environment branch's identity
 		// through after_restore and echo its digest in the timing frame.
 		IdentityReload bool `json:"identityReload,omitempty"`
-	}{HostTimeUnixNano: hostTimeUnixNano, Entropy: base64.StdEncoding.EncodeToString(entropy), Traceparent: traceparent, EventPublishVerdict: true,
+		// ADR-20261213134629 §8: whether the namespace carries IPv6; the
+		// guest matches eth0 to it and answers in the timing frame.
+		IPv6 *bool `json:"ipv6,omitempty"`
+	}{IPv6: resumeNetworkIPv6(ctx), HostTimeUnixNano: hostTimeUnixNano, Entropy: base64.StdEncoding.EncodeToString(entropy), Traceparent: traceparent, EventPublishVerdict: true,
 		QualificationReceipt: qualificationReceipt, Identity: resumeIdentityWireFromContext(ctx), IdentityReload: l.restoreIdentity.pending()})
 	if err != nil {
 		return fmt.Errorf("vmm: marshal resume body: %w", err)
@@ -3356,12 +3461,11 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	sent := time.Now()
 
 	// Step 4: read the 1-byte ack from the guest.
-	ack := [1]byte{}
-	if _, err := io.ReadFull(conn, ack[:]); err != nil {
+	ackValue, err := replies.ReadByte()
+	if err != nil {
 		return fmt.Errorf("vmm: read resume ack: %w", err)
 	}
 	acked := time.Now()
-	ackValue := ack[0]
 	if ackValue != 0 {
 		if ackValue == resumeHookAckAfterRestore {
 			return fmt.Errorf("vmm: %w (ack=%d)", ErrAfterRestoreHook, ackValue)
@@ -3371,13 +3475,17 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 		}
 		return fmt.Errorf("vmm: resume hook failed (ack=%d)", ackValue)
 	}
-	guest, err := readResumeCapabilities(conn)
+	_ = conn.SetReadDeadline(time.Now().Add(resumeCapabilityWait))
+	guest, err := readResumeCapabilities(replies)
 	if err != nil {
 		return err
 	}
 	guestIdentity := ""
 	if guest != nil {
 		guestIdentity = guest.IdentityDigest
+	}
+	if rn := resumeNetworkFromContext(ctx); rn != nil {
+		rn.guest.Store(guest != nil && guest.IPv6)
 	}
 	if err := checkRestoreIdentityAck(l.restoreIdentity, guestIdentity); err != nil {
 		return err
@@ -3401,7 +3509,9 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	attrs := []any{"instance", l.Instance,
 		"connect_ms", connected.Sub(started).Milliseconds(),
 		"write_ms", sent.Sub(connected).Milliseconds(),
-		"ack_ms", ackWait.Milliseconds(), "attempts", attempts}
+		"ack_ms", ackWait.Milliseconds(), "attempts", attempts,
+		"connect_wait_us", connected.Sub(connectSent).Microseconds(),
+		"post_ack_us", time.Since(acked).Microseconds()}
 	if guest != nil {
 		attrs = append(attrs, resumeGuestTimingAttrs(*guest, ackWait)...)
 		v.wakePhaseMetrics.ObserveResumeGuestStages(*guest, ackWait)
@@ -3917,6 +4027,8 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		}
 	}()
 	memSrc := filepath.Join(root, memName)
+	// diffBytes is a merged Diff capture's dirty bytes, -1 for a Full one.
+	diffBytes := int64(-1)
 	snapshotType := "Full"
 	if diffParent != nil {
 		snapshotType = "Diff"
@@ -3936,7 +4048,7 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	}
 	timer.mark("create")
 	if diffParent != nil {
-		merged, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
+		merged, mergedDiff, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
 		if mergeErr != nil {
 			// The guest is still paused: a Full capture of it matches the
 			// drive frozen below exactly, whatever the bitmap holds.
@@ -3950,6 +4062,7 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 			}
 		} else {
 			memSrc = merged
+			diffBytes = mergedDiff
 			defer func() { _ = os.Remove(merged) }()
 		}
 		timer.mark("merge_diff")
@@ -4128,7 +4241,14 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		if oerr != nil {
 			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot mem for publish: %w", oerr)
 		} else {
-			if perr := store.Put(ctx, spec.StorageKey, f); perr != nil {
+			var mem io.Reader = f
+			if base := v.memDeltaBaseFor(spec, diffBytes, memBytes); base != "" {
+				mem = storage.WithMemoryDeltaBase(f, base)
+				if spec.memDeltaUsed != nil {
+					*spec.memDeltaUsed = base
+				}
+			}
+			if perr := store.Put(ctx, spec.StorageKey, mem); perr != nil {
 				_ = f.Close()
 				return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot mem: %w", perr)
 			}
@@ -6125,6 +6245,14 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 			// A session's volume is its own and outlives the VM: bound in,
 			// never copied (ADR-20261122132055 §4).
 			name, err = v.stageEphemeralWritableAsForOwner(ctx, owner, root, d.PathOnHost, sandboxVolumeImageName, uid, gid, instanceID)
+		} else if isNamedVolumeDrive(d.DriveID) && !d.IsReadOnly {
+			// A writer's named volume is bound in as the workspace volume is
+			// (ADR-20261209094558 §2.4).
+			name, err = v.stageEphemeralWritableAsForOwner(ctx, owner, root, d.PathOnHost, namedVolumeImageName(d.DriveID), uid, gid, instanceID)
+		} else if isNamedVolumeDrive(d.DriveID) {
+			// A reader's version is shared by every reader on the node:
+			// read-only, under its own jail name.
+			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, namedVolumeImageName(d.DriveID), instanceID)
 		} else if d.IsReadOnly {
 			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, coldBootReadOnlyDriveName(i, d), instanceID)
 		} else if cfg.EphemeralWritable {
@@ -6138,7 +6266,7 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		if err != nil {
 			return out, err
 		}
-		if !d.IsReadOnly && d.DriveID != DriveSandboxVolume {
+		if !d.IsReadOnly && d.DriveID != DriveSandboxVolume && !isNamedVolumeDrive(d.DriveID) {
 			if _, err := growStagedDrive(root, name, d.GrowToBytes, v.sandboxMinFreeDisk.bytes()); err != nil {
 				return out, fmt.Errorf("vmm: grow drive %s for %s: %w", d.DriveID, instanceID, err)
 			}

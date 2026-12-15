@@ -12,7 +12,7 @@ export type OutboundAIPromptVersion = {
   version: number;
   messages: Array<OutboundAIPromptMessage>;
   /**
-   * The distinct placeholder names
+   * The distinct placeholder names, sorted.
    */
   variables: Array<string>;
   defaults: Record<string, string>;

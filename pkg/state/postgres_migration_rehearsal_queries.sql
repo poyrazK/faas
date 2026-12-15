@@ -47,3 +47,9 @@ WHERE app_id=$1 AND run_id=$2 AND cleaned_at IS NULL;
 DELETE FROM managed_postgres_migration_rehearsals WHERE (app_id,run_id) IN
     (SELECT app_id,run_id FROM managed_postgres_migration_rehearsals
      WHERE cleaned_at < now()-interval '14 days' LIMIT 100);
+
+-- name: RotatePostgresMigrationRehearsalDatabase :execrows
+UPDATE managed_postgres_migration_rehearsals
+SET database_id = sqlc.arg(next_database_id), step = 'provisioning', base_smoke = NULL, head_smoke = NULL
+WHERE app_id = sqlc.arg(app_id) AND run_id = sqlc.arg(run_id)
+  AND database_id = sqlc.arg(previous_database_id) AND status = 'running' AND expires_at > now();

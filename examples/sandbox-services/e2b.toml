@@ -1,0 +1,3 @@
+template_name = "sandbox-services"
+start_cmd = "exec sandbox-services start"
+ready_cmd = "sandbox-services ready"

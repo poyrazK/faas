@@ -66,6 +66,25 @@ func (s *server) previewManagedPostgresDataAPICatalog(w http.ResponseWriter, r *
 	writeManagedPostgresQueryResult(w, database.ID, result)
 }
 
+func (s *server) getManagedPostgresSchema(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if s.managedPostgres == nil {
+		managedPostgresNotConfiguredProblem(w)
+		return
+	}
+	database, err := s.managedPostgres.Get(r.Context(), acct.ID, r.PathValue("id"))
+	if err != nil {
+		managedPostgresProblem(w, err)
+		return
+	}
+	result, err := s.managedPostgres.ReadSchema(r.Context(), database)
+	s.audit.Emit(r.Context(), "postgres.schema_read", &acct.ID, managedPostgresQueryAudit(database.ID, api.ManagedPostgresSchemaSQL, result, err))
+	if err != nil {
+		managedPostgresQueryProblem(w, err)
+		return
+	}
+	writeManagedPostgresQueryResult(w, database.ID, result)
+}
+
 func writeManagedPostgresQueryResult(w http.ResponseWriter, databaseID string, result managedpostgres.ReadOnlyQueryResult) {
 	columns := make([]api.ManagedPostgresQueryColumn, 0, len(result.Columns))
 	for _, c := range result.Columns {

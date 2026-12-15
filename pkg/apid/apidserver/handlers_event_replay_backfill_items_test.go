@@ -52,11 +52,18 @@ func TestEventReplayBackfillItemsAPIReadOnlyMetadataAndValidation(t *testing.T) 
 	if store.query.State != "failed" || store.query.After != "erbi1.cursor" || store.query.Limit != 7 || len(response.Items) != 1 || response.Items[0].EventID != "event-1" || !response.Items[0].DetailsTruncated {
 		t.Fatalf("query=%+v response=%+v", store.query, response)
 	}
+	store.called = false
+	exact := e.Do(t, http.MethodGet, api.EventReplayBackfillItemURL(jobID, 41), nil, nil)
+	if exact.Code != http.StatusOK || !store.called || store.query.AcceptanceID != 41 || store.query.After != "" {
+		t.Fatalf("exact query = %+v, response = %d %s", store.query, exact.Code, exact.Body)
+	}
 	for _, bad := range []string{
 		"/v1/event-replays/" + jobID + "/items?state=unknown",
 		"/v1/event-replays/" + jobID + "/items?limit=1&limit=2",
 		"/v1/event-replays/" + jobID + "/items?unknown=x",
 		"/v1/event-replays/" + jobID + "/items?after=",
+		"/v1/event-replays/" + jobID + "/items?acceptance_id=0",
+		"/v1/event-replays/" + jobID + "/items?acceptance_id=41&after=erbi1.cursor",
 	} {
 		store.called = false
 		invalid := e.Do(t, http.MethodGet, bad, nil, nil)

@@ -258,6 +258,23 @@ func DomainsFromEnv(getenv func(string) string, apps string, file FileConfig) (D
 		pick(EnvDeployDomain, file.DeployDomain), aliases, pick(EnvAppsDomainAliasMode, file.AppsDomainAliasMode))
 }
 
+// PublicAPIURL is this installation's public API URL, which workloads
+// receive as GREGALE_API_URL: explicit (schedd's FAAS_PUBLIC_API_URL), else
+// https://api. under the platform domain (FAAS_PLATFORM_DOMAIN, else
+// FAAS_APPS_DOMAIN). An installation with neither, or an invalid layout, has
+// none: a workload is better without the variable than with another
+// installation's API.
+func PublicAPIURL(explicit string, getenv func(string) string) string {
+	if v := strings.TrimRight(strings.TrimSpace(explicit), "/"); v != "" {
+		return v
+	}
+	d, err := DomainsFromEnv(getenv, "", FileConfig{})
+	if err != nil || d.Platform == "" {
+		return ""
+	}
+	return "https://api." + d.Platform
+}
+
 // The process-wide layout. Daemons set it once while wiring, before
 // serving; code with no configuration plumbing of its own (the deployment
 // preview and environment host builders and parsers) reads it. Until a

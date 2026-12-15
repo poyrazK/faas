@@ -414,7 +414,13 @@ func (s *Service) issueKey(ctx context.Context, w http.ResponseWriter, acct stat
 	signup state.APIConsumerSignup, consumer state.APIConsumer) {
 	suffix := make([]byte, 4)
 	_, _ = rand.Read(suffix)
-	key, plaintext, problem := s.Host.IssueConsumerKey(ctx, acct, consumer, "signup-"+hex.EncodeToString(suffix), set.KeyScopes)
+	scopes := s.Host.ReleasedKeyScopes(acct, set.KeyScopes)
+	if len(scopes) == 0 {
+		s.failed(ctx, app, signup.ID, "the key could not be issued: its scopes are no longer available on the seller's plan")
+		unavailable(w)
+		return
+	}
+	key, plaintext, problem := s.Host.IssueConsumerKey(ctx, acct, consumer, "signup-"+hex.EncodeToString(suffix), scopes)
 	if problem != nil {
 		s.failed(ctx, app, signup.ID, "the key could not be issued: "+problem.Detail)
 		unavailable(w)

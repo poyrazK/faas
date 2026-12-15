@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// environmentBranchPointLag is how long before it is made a branch's (or a
+// reset's) branch point is: managedpostgres.LatestRestoreLag.
+const environmentBranchPointLag = 2 * time.Second
+
 // TestEnvironmentBranchData branches a project whose workload keeps rows in
 // managed PostgreSQL (ADR-20261031193635 slice 2, docs/environment-branches.md
 // "What a branch copies"):
@@ -110,12 +114,25 @@ func TestEnvironmentBranchData(t *testing.T) {
 	if releaseOff {
 		t.Skip("release commands are off on this target; the branch's database copy needs the migrated table")
 	}
+	// A branch, and a reset, copies production as of 2 s before it is made
+	// (docs/environment-branches.md "What a branch copies"), so a row is in
+	// the copy only once it is older than that. Measured from the write's
+	// response, the wait needs no agreement between this machine's clock
+	// and the platform's.
+	var lastProductionWrite time.Time
+	awaitBranchPoint := func() {
+		if wait := time.Until(lastProductionWrite.Add(environmentBranchPointLag + time.Second)); wait > 0 {
+			time.Sleep(wait)
+		}
+	}
 	s.step("write_in_production", func(t *testing.T) {
 		j.write(t, "DATABASE_URL", "before-branch")
+		lastProductionWrite = time.Now()
 		j.expectRows(t, "DATABASE_URL", "before-branch")
 	})
 
 	s.step("branch_production", func(t *testing.T) {
+		awaitBranchPoint()
 		res := tg.runWithEnv(t, branchesCLI, 2*time.Minute, "environment", "branch", project, branch, "--from", "production", "--ttl", "2h")
 		if branchesHidden(res) {
 			t.Skip("environment branches are hidden for this account")
@@ -144,11 +161,13 @@ func TestEnvironmentBranchData(t *testing.T) {
 	s.step("writes_stay_on_their_side", func(t *testing.T) {
 		inBranch().write(t, "DATABASE_URL", "in-branch")
 		j.write(t, "DATABASE_URL", "after-branch")
+		lastProductionWrite = time.Now()
 		inBranch().expectRows(t, "DATABASE_URL", "before-branch", "in-branch")
 		j.expectRows(t, "DATABASE_URL", "before-branch", "after-branch")
 	})
 
 	s.step("reset_copies_production_again", func(t *testing.T) {
+		awaitBranchPoint()
 		res := tg.runWithEnv(t, branchesCLI, 3*time.Minute, "environment", "branch", project, branch, "--reset")
 		if res.exit != 0 {
 			t.Fatalf("reset failed (exit %d): %s", res.exit, tg.redact(res.problem()))

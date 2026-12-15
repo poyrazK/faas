@@ -1,0 +1,233 @@
+[
+  {
+    "id": "mousepad-note",
+    "kind": "native app editing",
+    "prompt": "Open the Mousepad text editor and write exactly these three lines:\nMeeting moved to Thursday\nRoom 4B\nBring the Q3 report\nThen save it as notes.txt in the Desktop folder of the home directory (/home/app/Desktop/notes.txt).",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/Desktop"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "file",
+        "path": "/home/app/Desktop/notes.txt",
+        "lines": [
+          "Meeting moved to Thursday",
+          "Room 4B",
+          "Bring the Q3 report"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "signup-form",
+    "kind": "browser form",
+    "prompt": "In the Chromium web browser, open http://127.0.0.1:8000/ and sign up with the name Ada Lovelace, the email ada@example.test, the Team plan billed yearly, with the newsletter turned off. Accept the terms and submit the form.",
+    "setup": [
+      {
+        "kind": "write",
+        "path": "/tmp/signup/server.py",
+        "content_file": "desktop_signup_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/signup/server.py"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8000/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/signup/submissions.jsonl",
+        "fields": {
+          "name": "Ada Lovelace",
+          "email": "ada@example.test",
+          "plan": "team",
+          "billing": "yearly",
+          "terms": "on"
+        },
+        "absent": [
+          "newsletter"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "terminal-scrollback",
+    "kind": "settings navigation",
+    "prompt": "Open the Xfce Terminal application's Preferences and set the terminal's scrollback to 5000 lines.",
+    "setup": [],
+    "checks": [
+      {
+        "kind": "xfconf",
+        "channel": "xfce4-terminal",
+        "property": "/scrolling-lines",
+        "equals": "5000"
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "csv-fix",
+    "kind": "file round trip",
+    "prompt": "The file sales.csv is on the Desktop (/home/app/Desktop/sales.csv). Using a graphical text editor, fix the misspelled region Nrth to North, add a row for the region West with 1200 units at the end, and save the result as sales-fixed.csv on the Desktop. Leave sales.csv itself unchanged.",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/Desktop"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Desktop/sales.csv",
+        "content": "region,units\nNrth,840\nSouth,1310\nEast,975\n"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "file",
+        "path": "/home/app/Desktop/sales-fixed.csv",
+        "lines": [
+          "region,units",
+          "North,840",
+          "South,1310",
+          "East,975",
+          "West,1200"
+        ]
+      },
+      {
+        "kind": "file",
+        "path": "/home/app/Desktop/sales.csv",
+        "lines": [
+          "region,units",
+          "Nrth,840",
+          "South,1310",
+          "East,975"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "notification-prefs",
+    "kind": "dense browser list",
+    "prompt": "In the Chromium web browser, open http://127.0.0.1:8001/. In its scrolled list of email notifications, make exactly these three on: Deploy failed, Invoice paid and Weekly usage digest. Every other notification must be off. Then save the preferences.",
+    "setup": [
+      {
+        "kind": "write",
+        "path": "/tmp/prefs/server.py",
+        "content_file": "desktop_prefs_server.py"
+      },
+      {
+        "kind": "start",
+        "cmd": [
+          "python3",
+          "/tmp/prefs/server.py"
+        ]
+      },
+      {
+        "kind": "wait_http",
+        "url": "http://127.0.0.1:8001/"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "jsonl_last",
+        "path": "/tmp/prefs/submissions.jsonl",
+        "keys": [
+          "deploy-failed",
+          "invoice-paid",
+          "weekly-usage-digest"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "thunar-organize",
+    "kind": "file manager",
+    "prompt": "Using the Thunar file manager, not a terminal: on the Desktop (/home/app/Desktop) create a folder named Reports, move q1.txt and q2.txt into it, and rename draft.txt to summary.txt.",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/Desktop"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Desktop/q1.txt",
+        "content": "Q1 revenue\n"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Desktop/q2.txt",
+        "content": "Q2 revenue\n"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Desktop/draft.txt",
+        "content": "Summary draft\n"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "paths",
+        "exist": [
+          "/home/app/Desktop/Reports/q1.txt",
+          "/home/app/Desktop/Reports/q2.txt",
+          "/home/app/Desktop/summary.txt"
+        ],
+        "absent": [
+          "/home/app/Desktop/q1.txt",
+          "/home/app/Desktop/q2.txt",
+          "/home/app/Desktop/draft.txt"
+        ]
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  },
+  {
+    "id": "mousepad-line-endings",
+    "kind": "nested menus",
+    "prompt": "Open /home/app/Desktop/readme.txt in the Mousepad text editor, use its Document menu to change the file's line endings to Windows (CRLF), and save the file.",
+    "setup": [
+      {
+        "kind": "mkdir",
+        "path": "/home/app/Desktop"
+      },
+      {
+        "kind": "write",
+        "path": "/home/app/Desktop/readme.txt",
+        "content": "Install the app\nRun the tests\nShip it\n"
+      }
+    ],
+    "checks": [
+      {
+        "kind": "file",
+        "path": "/home/app/Desktop/readme.txt",
+        "lines": [
+          "Install the app",
+          "Run the tests",
+          "Ship it"
+        ],
+        "line_ending": "crlf"
+      }
+    ],
+    "budget_usd": 3.0,
+    "timeout_s": 900
+  }
+]

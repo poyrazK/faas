@@ -16,9 +16,9 @@ func (s *PgStore) AppTaskAttachByTask(ctx context.Context, taskID string) (AppTa
 	var nodeID pgtype.Text
 	var nodeRecordedAt pgtype.Timestamptz
 	err := s.pool.QueryRow(ctx, `
-		select task_id::text, tty, attach_token_sha256, node_id, node_recorded_at, created_at
+		select task_id::text, tty, attach_token_sha256, node_id, node_recorded_at, created_at, redis_read_only
 		  from app_task_attach_sessions where task_id::text = $1`, taskID).
-		Scan(&record.TaskID, &record.TTY, &record.TokenSHA256, &nodeID, &nodeRecordedAt, &record.CreatedAt)
+		Scan(&record.TaskID, &record.TTY, &record.TokenSHA256, &nodeID, &nodeRecordedAt, &record.CreatedAt, &record.RedisReadOnly)
 	if err != nil {
 		return AppTaskAttach{}, mapErr(err)
 	}
@@ -53,11 +53,11 @@ func (s *PgStore) AppTaskAttachTarget(ctx context.Context, accountID, appID, tas
 	var status string
 	var nodeID pgtype.Text
 	err := s.pool.QueryRow(ctx, `
-		select task.id::text, task.status, session.tty, session.node_id
+		select task.id::text, task.status, session.tty, session.node_id, session.redis_read_only
 		  from app_tasks task
 		  join app_task_attach_sessions session on session.task_id = task.id
 		 where task.id::text = $3 and task.account_id::text = $1 and task.app_id::text = $2`,
-		accountID, appID, taskID).Scan(&target.TaskID, &status, &target.TTY, &nodeID)
+		accountID, appID, taskID).Scan(&target.TaskID, &status, &target.TTY, &nodeID, &target.RedisReadOnly)
 	if err != nil {
 		return AppTaskAttachTarget{}, mapErr(err)
 	}

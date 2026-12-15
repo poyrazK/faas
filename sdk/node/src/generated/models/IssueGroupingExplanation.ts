@@ -12,16 +12,16 @@ export type IssueGroupingExplanation = {
    */
   cause_index?: number;
   grouping_version: number;
-  strategy: 'legacy' | 'failure-site-v1' | 'cause-chain-v1';
-  basis: 'override' | 'application-frames' | 'failure-site' | 'fallback';
+  strategy: 'legacy' | 'failure-site-v1' | 'cause-chain-v1' | 'http-status-v1';
+  basis: 'override' | 'application-frames' | 'failure-site' | 'fallback' | 'http-status';
   source_kind: string;
   exception_type: string;
   frames?: Array<IssueGroupingFrame>;
   route?: string;
   http_status?: number;
-  discriminator_kind: 'none' | 'override' | 'error-code' | 'message';
+  discriminator_kind: 'none' | 'override' | 'error-code' | 'message' | 'http-status';
   /**
-   * Selected sanitized override, stable error code, or normalized message. May be empty for an empty message.
+   * Selected sanitized override, stable error code, normalized message, or HTTP status. May be empty for an empty message.
    */
   discriminator_value?: string;
 };

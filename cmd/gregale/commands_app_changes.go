@@ -16,8 +16,8 @@ const subChanges = "changes"
 // (ADR-751): the app's change timeline, newest first.
 func cmdAppChanges(slug string, args []string) int {
 	fs := newFlagSet("app changes", flag.ContinueOnError)
-	sinceRaw := fs.String("since", "", "Window start, RFC3339 (default: 24h before until)")
-	untilRaw := fs.String("until", "", "Window end, RFC3339 (default: now)")
+	sinceRaw := fs.String("since", "", "Window start, RFC3339 or a duration back from now such as 2h (default: 24h before until)")
+	untilRaw := fs.String("until", "", "Window end, RFC3339 or a duration back from now (default: now)")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -51,9 +51,14 @@ func parseOptionalRFC3339(raw string) (time.Time, error) {
 	if raw == "" {
 		return time.Time{}, nil
 	}
+	// A duration (`2h`, `30m`) counts back from now: the hunt's first try
+	// was `--since 2h` (prod hunt r97 nits).
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return time.Now().UTC().Add(-d), nil
+	}
 	t, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("want RFC3339, e.g. 2026-10-08T12:00:00Z: %w", err)
+		return time.Time{}, fmt.Errorf("want RFC3339, e.g. 2026-10-08T12:00:00Z, or a duration back from now such as 2h: %w", err)
 	}
 	return t, nil
 }

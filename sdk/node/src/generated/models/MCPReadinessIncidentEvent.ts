@@ -32,7 +32,7 @@ export type MCPReadinessIncidentEvent = {
   mcp_readiness_scope?: string;
   scopes: Array<string>;
   /**
-   * Logical event time
+   * Logical event time, retained across retries.
    */
   occurred_at: string;
   attempted_at?: string;

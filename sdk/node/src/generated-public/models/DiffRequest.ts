@@ -9,6 +9,7 @@ import type { CreateCronRequest } from './CreateCronRequest.js';
 import type { CreateEdgeRuleRequest } from './CreateEdgeRuleRequest.js';
 import type { DiffAppConfigPatch } from './DiffAppConfigPatch.js';
 import type { DiffEnvRow } from './DiffEnvRow.js';
+import type { EventSubscriptionSpec } from './EventSubscriptionSpec.js';
 import type { WorkflowSpec } from './WorkflowSpec.js';
 /**
  * JSON body for POST /v1/apps/{slug}/diff. Slim
@@ -37,6 +38,10 @@ export type DiffRequest = {
    *
    */
   env_by_scope?: Record<string, Array<DiffEnvRow>>;
+  /**
+   * Proposed production event subscription set. An empty array clears the set at cutover and omission leaves it alone.
+   */
+  event_subscriptions?: Array<EventSubscriptionSpec>;
   crons?: Array<CreateCronRequest>;
   edge_rules?: Array<CreateEdgeRuleRequest>;
   /**

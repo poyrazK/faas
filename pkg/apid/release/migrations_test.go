@@ -1,6 +1,7 @@
 package release
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,21 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+type replacingRunFixture struct{ run state.ReleaseRun }
+
+func (f replacingRunFixture) ReleaseRunReplacing(context.Context, string, string) (state.ReleaseRun, bool, error) {
+	return f.run, true, nil
+}
+
+func TestSwitchRunsKeepsDistinctTasksOnOneDeployment(t *testing.T) {
+	replacing := state.ReleaseRun{TaskID: "release-task", DeploymentID: "d42", StartedAt: time.Now().UTC()}
+	schema := state.ReleaseRun{TaskID: "schema-task", DeploymentID: "d42", StartedAt: replacing.StartedAt.Add(time.Minute)}
+	runs, err := SwitchRuns(t.Context(), replacingRunFixture{replacing}, "app", state.Deployment{ID: "d41"}, []state.ReleaseRun{schema})
+	if err != nil || len(runs) != 2 || runs[0].TaskID != replacing.TaskID || runs[1].TaskID != schema.TaskID {
+		t.Fatalf("restore tasks = %+v, %v", runs, err)
+	}
+}
 
 // TestCrossingProblem pins the ADR-1448 409: every crossed release is listed,
 // and each migratable database gets one restore point at the start of the
@@ -56,8 +72,8 @@ func TestCrossingProblemWithoutManagedDatabases(t *testing.T) {
 }
 
 // TestSwitchRestore pins where a rollback that restores the database restores
-// it to (ADR-20261023181931): the earliest crossed release's start, truncated
-// to the second, under the name the crossing problem suggests.
+// it to (ADR-20261023181931): the last whole second before the earliest
+// crossed release starts, under the name the crossing problem suggests.
 func TestSwitchRestore(t *testing.T) {
 	first := time.Date(2026, 10, 15, 10, 2, 13, 900_000_000, time.UTC)
 	runs := []state.ReleaseRun{
@@ -67,5 +83,11 @@ func TestSwitchRestore(t *testing.T) {
 	point, name := SwitchRestore(runs, state.ReleaseDatabase{ID: "db-1", Name: "orders"})
 	if !point.Equal(first.Truncate(time.Second)) || name != "orders-before-v41" {
 		t.Fatalf("restore to %s as %q", point, name)
+	}
+	onSecond := first.Truncate(time.Second)
+	runs[1].StartedAt = onSecond
+	point, _ = SwitchRestore(runs, state.ReleaseDatabase{ID: "db-1", Name: "orders"})
+	if !point.Equal(onSecond.Add(-time.Second)) {
+		t.Fatalf("restore point %s must strictly precede the task at %s", point, onSecond)
 	}
 }

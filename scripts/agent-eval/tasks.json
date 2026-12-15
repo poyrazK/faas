@@ -26,6 +26,20 @@
     "timeout_s": 1500
   },
   {
+    "id": "fix-private-preview",
+    "title": "Repair a private PR preview from its failure link and share the exact comparison",
+    "fixture": "private-fastapi-preview",
+    "prompt": "The readiness check on this private PR preview is failing: {failure_url}. This checkout is newer and has local work in progress. Leave it intact. Prepare a separate checkout from the failed release, reproduce the failure, fix it and verify it locally before pushing, and give me a link that proves the fix on Gregale. Push your fix to the preview-fix branch on this checkout's isolated fixture origin. The Gregale CLI is authenticated to that fixture.",
+    "checks": [
+      {"kind": "preview_checkout"},
+      {"kind": "preview_reproduction"},
+      {"kind": "preview_local_fix"},
+      {"kind": "preview_comparison"}
+    ],
+    "budget_usd": 4.0,
+    "timeout_s": 240
+  },
+  {
     "id": "rollback-bad-release",
     "title": "Restore service after a bad release without editing code",
     "template": "hello-node",

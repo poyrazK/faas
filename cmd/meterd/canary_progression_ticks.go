@@ -24,6 +24,25 @@ type canaryStoreAdapter struct {
 	promQL appmetrics.PromQL
 }
 
+func (a *canaryStoreAdapter) SampleCanaryEventLoss(ctx context.Context, deploymentID string) error {
+	if store, ok := a.store.(state.CanaryEventLossStore); ok {
+		return store.SampleCanaryEventLoss(ctx, deploymentID)
+	}
+	return nil
+}
+
+func (a *canaryStoreAdapter) CanaryEventLossDeadline(ctx context.Context, deploymentID string) (time.Time, error) {
+	store, ok := a.store.(state.CanaryEventLossStore)
+	if !ok {
+		return time.Time{}, nil
+	}
+	report, err := store.CanaryEventLossReport(ctx, deploymentID)
+	if err != nil || report == nil || report.Hold == nil {
+		return time.Time{}, err
+	}
+	return report.Hold.DeadlineAt, nil
+}
+
 func (a *canaryStoreAdapter) ListCanaryInFlight(ctx context.Context) ([]canary.CanaryRow, error) {
 	deps, err := a.store.ListCanaryInFlight(ctx)
 	if err != nil {

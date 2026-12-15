@@ -68,7 +68,7 @@ export type ProjectRollbackOperation = {
    */
   pause_requested_at?: string;
   /**
-   * Deadline for preparation
+   * Deadline for preparation, cutover, and required verification.
    */
   preparation_deadline?: string;
   steps: Array<ProjectRollbackStep>;

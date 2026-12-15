@@ -99,3 +99,21 @@ func issueLifecycleDecision(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, 
 	reason, next := issues.LifecycleAlertDecision(policy, row.Environment, issueTimePtr(last), now)
 	return reason, next, nil
 }
+
+// IssueAlertEnvironments lists the environments an app's issues can carry,
+// "application" first, so alert filters can refuse a name that never
+// matches (Issues hunt r143: "production" muted every alert of a
+// standalone app).
+func (s *PgStore) IssueAlertEnvironments(ctx context.Context, app string) ([]string, error) {
+	rows, err := sqlc.New().IssueAlertEnvironments(ctx, s.pool, issueUUID(app))
+	if err != nil {
+		return nil, err
+	}
+	out := []string{"application"}
+	for _, env := range rows {
+		if env != "" && env != "application" {
+			out = append(out, env)
+		}
+	}
+	return out, nil
+}

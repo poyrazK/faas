@@ -200,7 +200,7 @@ strings and native int64 generations. Explicitly select the exact invocation,
 generation and attempt from that metadata. Preserve its timestamp string directly:
 
 ```python
-from faas_sdk.preview import (
+from gregale.preview import (
     EventAcknowledgmentIntentAdoptRetryPolicyOptions,
     EventAcknowledgmentIntentPolicyAdoptionError,
     EventAcknowledgmentIntentRetryPolicy,

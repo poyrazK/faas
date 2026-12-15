@@ -194,6 +194,31 @@ func TestReferenceLookupsOnPostgres(t *testing.T) {
 			t.Errorf("%s = %v", name, err)
 		}
 	}
+	// ADR-20261205140000: an app without a credential for the host pulls
+	// with its project's; its own still wins.
+	project, err := st.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "registry-" + uuid.NewString()[:8]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := st.CreateApp(ctx, state.App{AccountID: account.ID, Slug: "member-" + uuid.NewString()[:8], RAMMB: 128, MaxConcurrency: 1, ProjectID: project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProjectRegistryCredential(ctx, account.ID, project.ID, "ghcr.io", "shared", []byte("sealed-shared")); err != nil {
+		t.Fatal(err)
+	}
+	if user, sealed, err := store.RegistryCredential(ctx, member.ID, "ghcr.io"); err != nil || user != "shared" || string(sealed) != "sealed-shared" {
+		t.Fatalf("project registry credential = %q %q %v", user, sealed, err)
+	}
+	if err := st.UpsertAppRegistryCredential(ctx, account.ID, member.ID, "ghcr.io", "own", []byte("sealed-own")); err != nil {
+		t.Fatal(err)
+	}
+	if user, _, err := store.RegistryCredential(ctx, member.ID, "ghcr.io"); err != nil || user != "own" {
+		t.Fatalf("app credential should win = %q %v", user, err)
+	}
+	if _, _, err := store.RegistryCredential(ctx, appA.ID, "ghcr.io"); err != nil {
+		t.Fatalf("an app outside the project keeps its own = %v", err)
+	}
 
 	// Image preparations (slice 3j-2): an unfinished preparation of one of
 	// the app's deployments, held by the named node, within the window.
@@ -220,6 +245,32 @@ func TestReferenceLookupsOnPostgres(t *testing.T) {
 	}
 	if ok, err := store.PreparesImage(ctx, appA.ID, "compute-7", time.Now().Add(time.Hour)); err != nil || ok {
 		t.Errorf("stale preparation = %v, %v", ok, err)
+	}
+	// A preparation of any app in the account (amendment 2): appB shares
+	// appA's account; an app of another account does not.
+	strangerAcct, err := st.CreateAccount(ctx, uuid.NewString()+"@secretd.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := st.CreateApp(ctx, state.App{AccountID: strangerAcct.ID, Slug: "stranger-" + uuid.NewString()[:8], RAMMB: 128, MaxConcurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		app, node string
+		since     time.Time
+		want      bool
+	}{
+		"same app":        {appA.ID, "compute-7", since, true},
+		"same account":    {appB.ID, "compute-7", since, true},
+		"another account": {stranger.ID, "compute-7", since, false},
+		"another node":    {appB.ID, "compute-8", since, false},
+		"stale":           {appB.ID, "compute-7", time.Now().Add(time.Hour), false},
+		"bad app id":      {"not-a-uuid", "compute-7", since, false},
+	} {
+		if ok, err := store.NodePreparesAccountImage(ctx, tc.app, tc.node, tc.since); err != nil || ok != tc.want {
+			t.Errorf("account preparation %s = %v, %v; want %v", name, ok, err, tc.want)
+		}
 	}
 
 	// Crash captures: a live sealed capture's app and key. The fixture row

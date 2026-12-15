@@ -23,6 +23,12 @@ func (m *MemStore) MoveOrgResources(ctx context.Context, req OrgResourceMoveRequ
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
 		return OrgResourceMove{}, err
 	}
+	return m.moveOrgResourcesLocked(req)
+}
+
+// moveOrgResourcesLocked is MoveOrgResources with m.mu held and the caller's
+// access checked; a conversion runs several in a row.
+func (m *MemStore) moveOrgResourcesLocked(req OrgResourceMoveRequest) (OrgResourceMove, error) {
 	var project *Project
 	var moving []App
 	namespace := ""

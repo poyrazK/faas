@@ -78,6 +78,7 @@ Commands:
   obs           Operator incidents, evidence, context, health, fleet overview, and capacity (obs incidents|evidence|context|health|overview|capacity)
   debug         Operator-side smoke harness for the OTel spans writer (debug otel-smoke; ADR-127 PR-D)
   github        GitHub delivery + Check Run recovery and legacy webhook secrets (status|retry-delivery|retry-check|webhook-secret)
+  object-storage  Bucket catalog tools and multipart recovery (headroom|reconcile|hold|accept|multipart-recovery|retry-multipart)
   status        Publish incidents and maintenance (status incident|maintenance ...)
   release-acceptance  Mint and revoke short-lived production acceptance credentials
   journey-fixture  Mint and revoke short-lived keys of the Free/Hobby journey fixture accounts

@@ -397,6 +397,10 @@ func cmdJobsUpdate(args []string) int {
 	pause := fs.Bool("pause", false, "halt future dispatches (status=paused)")
 	resume := fs.Bool("resume", false, "resume dispatches (status=active)")
 	env := registerJobsMultiFlag(fs, "env", "repeatable; e.g. --env K=V --env K2=V2")
+	prefix := registerJobPrefixFlags(fs, "input-prefix")
+	incremental := fs.Bool("incremental", false, "with --input-prefix: each run lists only objects changed since the last successful prefix run")
+	clearPrefix := fs.Bool("clear-input-prefix", false, "remove the job's stored input prefix")
+	resetCheckpoint := fs.Bool("reset-checkpoint", false, "make an incremental job's next run list the whole prefix")
 	args, argv := splitJobArgv(args)
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
@@ -508,13 +512,24 @@ func cmdJobsUpdate(args []string) int {
 		req.Status = &s
 		touched = true
 	}
+	if *incremental && *prefix.ref == "" {
+		return printErr("Invalid prefix", fmt.Errorf("--incremental is set with --input-prefix APP/BUCKET/PREFIX"))
+	}
+	req.ClearInputPrefix, req.ResetCheckpoint = *clearPrefix, *resetCheckpoint
+	touched = touched || prefix.set() || *clearPrefix || *resetCheckpoint
 	if !touched {
-		PrintUsage(os.Stderr, "at least one patch field is required (--image / --command / --schedule / --timezone / --unschedule / --ram / --timeout / --parallelism / --retries / --env / --pause / --resume)", "jobs")
+		PrintUsage(os.Stderr, "at least one patch field is required (--image / --command / --schedule / --timezone / --unschedule / --ram / --timeout / --parallelism / --retries / --env / --pause / --resume / --input-prefix / --clear-input-prefix / --reset-checkpoint)", "jobs")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
+	}
+	if req.InputPrefix, err = prefix.input(context.Background(), client, "input-prefix"); err != nil {
+		return printErr("Invalid prefix", err)
+	}
+	if req.InputPrefix != nil {
+		req.InputPrefix.Incremental = *incremental
 	}
 	j, err := client.UpdateJob(context.Background(), name, req)
 	if err != nil {
@@ -609,6 +624,7 @@ func cmdJobsRun(args []string) int {
 	eligibleAtFlag := fs.String("eligible-at", "", "earliest task start (RFC3339; flexible runs)")
 	latestStartAtFlag := fs.String("latest-start-at", "", "latest task start (RFC3339; required for flexible runs)")
 	failureRulesJSON := fs.String("failure-rules", "", "override versioned retry/failure rules as JSON for this run")
+	prefix := registerJobPrefixFlags(fs, "prefix")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -630,7 +646,7 @@ func cmdJobsRun(args []string) int {
 	}
 	sources := jobRunSettingSources(fs, *allArtifacts)
 	localDefaults := jobRunPreviewDefaults{}
-	name, defaultsErr := applyJobRunDefaults(fs, fs.Arg(0), tasks, results, waitReady, len(*inputFlags) > 0 || *manifestURI != "" || *manifestSHA256 != "", includes, excludes, *allArtifacts, sources, &localDefaults)
+	name, defaultsErr := applyJobRunDefaults(fs, fs.Arg(0), tasks, results, waitReady, len(*inputFlags) > 0 || *manifestURI != "" || *manifestSHA256 != "" || prefix.set(), includes, excludes, *allArtifacts, sources, &localDefaults)
 	if defaultsErr != nil {
 		return printErr("Could not apply Job defaults", defaultsErr)
 	}
@@ -713,7 +729,14 @@ func cmdJobsRun(args []string) int {
 	if (*manifestURI == "") != (*manifestSHA256 == "") || (*manifestURI != "" && (*tasks != 0 || len(*inputFlags) != 0)) {
 		return printErr("Conflicting input options", fmt.Errorf("--input-manifest-uri and --input-manifest-sha256 must be supplied together. Choose either --tasks N, --input ID=REF, or the manifest pair; remove --tasks/--input when using a manifest"))
 	}
-	if *tasks <= 0 && len(*inputFlags) == 0 && *manifestURI == "" {
+	if prefix.set() && (*tasks != 0 || len(*inputFlags) != 0 || *manifestURI != "") {
+		return printErr("Conflicting input options", fmt.Errorf("--prefix lists the run's inputs; remove --tasks, --input and the input manifest"))
+	}
+	storedPrefix := false
+	if *tasks <= 0 && len(*inputFlags) == 0 && *manifestURI == "" && !prefix.set() && !*dryRun {
+		storedPrefix = jobHasStoredPrefix(context.Background(), name)
+	}
+	if *tasks <= 0 && len(*inputFlags) == 0 && *manifestURI == "" && !prefix.set() && !storedPrefix {
 		return printErr("Task selection required", fmt.Errorf("provide a positive --tasks count, input bindings, or an input manifest. To preview one task: %s jobs run %s --tasks 1 --dry-run. To save a task count for the configured Job: %s jobs defaults update --tasks 1; inspect the configured Job first with %s jobs defaults show", recoveryCLI(), recoveryArgument(name), recoveryCLI(), recoveryCLI()))
 	}
 	req := api.CreateJobRunRequest{
@@ -800,6 +823,9 @@ func cmdJobsRun(args []string) int {
 			return printErr("Run cancelled before submission", err)
 		}
 	}
+	if req.InputPrefix, err = prefix.input(submissionCtx, client, "prefix"); err != nil {
+		return printErr("Invalid prefix", err)
+	}
 	run, err := client.CreateJobRun(submissionCtx, name, req)
 	if err != nil {
 		return printRunSubmissionError("Run failed", err, recoveryCLI()+" job runs "+recoveryArgument(name), false)
@@ -829,6 +855,7 @@ func cmdJobsRun(args []string) int {
 		return jsonOut(writeJSONSingle(run))
 	}
 	PrintOK(osStdout, "Job %s run accepted: %s (%d tasks, parallelism=%d, status=%s)", oneLine(name), run.ID, run.Tasks, run.Parallelism, oneLine(run.AggregateStatus))
+	printJobRunListing(run)
 	printJobRunNextSteps(name, run.ID)
 	return 0
 }

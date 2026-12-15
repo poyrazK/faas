@@ -40,6 +40,9 @@ func newSettingsAPI(t *testing.T, secrets ...api.AppSecretResponse) *settingsAPI
 	t.Helper()
 	s := &settingsAPI{secrets: secrets}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveCompletedRestart(w, r) {
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
 		s.requests = append(s.requests, recordedRequest{r.Method, r.URL.Path, r.URL.RawQuery, string(body)})

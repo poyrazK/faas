@@ -91,7 +91,7 @@ scenarios:
 	if err := os.WriteFile(manifestPath, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := main.ReadTestManifestDocument(manifestPath, func(string, main.TestScenario) []string { return nil }); err == nil || !strings.Contains(err.Error(), "duration_ms") {
+	if _, _, err := main.ReadTestManifestDocument(manifestPath, func(string, main.TestScenario) []string { return nil }); err == nil || !strings.Contains(err.Error(), "duration must be between 1s and 5m0s") {
 		t.Fatalf("overlong chaos lease validation = %v", err)
 	}
 }

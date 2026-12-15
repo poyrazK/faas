@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,6 +35,15 @@ func (m *MemStore) promotionAdmissionCountsLocked(account, id string) promotionA
 	}
 	return counts
 }
+func (m *MemStore) ProjectEnvironmentPromotionAdmissionAvailable(ctx context.Context, account, id string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return m.promotionAdmissionCountsLocked(account, id).waitingReason() == "", nil
+}
+
 func (m *MemStore) findPromotionApprovalLocked(p ProjectEnvironmentPromotion) (*ProjectEnvironmentApproval, error) {
 	if p.Approval == nil {
 		return nil, nil
@@ -64,6 +74,9 @@ func (m *MemStore) validateQueuedPromotionLocked(p ProjectEnvironmentPromotion) 
 	captured, ok := m.promotionReleaseConfigurations[p.ID]
 	if !ok {
 		return ErrConflict
+	}
+	if err := checkQueuedPromotionBackupPolicy(m.promotionBackupPolicyLocked(p), captured.BackupPolicy); err != nil {
+		return err
 	}
 	p.Workers, p.Migrate, p.ResolveServiceBindings = len(captured.workers()) > 0, captured.Migration != nil, captured.DestinationConfig != nil
 	current, err := m.promotionReleaseInputsLocked(p)
@@ -103,11 +116,23 @@ func (m *MemStore) DispatchProjectEnvironmentPromotion(ctx context.Context, acco
 		if m.promotionAdmissionCountsLocked(account, id).waitingReason() != "" {
 			return clonePromotionHealth(h), nil
 		}
+		writer, err := queuedPromotionWriterCheck(ctx, p, token, generation)
+		if err != nil {
+			return nil, err
+		}
 		if err := m.validateQueuedPromotionLocked(p); err != nil {
 			if !queueIntentConflict(err) {
 				return nil, err
 			}
 			next = queuedPromotionDecision(h, "conflict", now)
+			if errors.Is(err, ErrProjectEnvironmentBackupPolicyChanged) {
+				next.Message = "Destination PostgreSQL backup policy changed. Preview and approve again."
+			} else if writer != nil {
+				p.WriterEvidence = clonePromotionWriterEvidence(p.WriterEvidence)
+				dispatch := clonePromotionWriterObservation(*writerSnapshotConflict(p.WriterEvidence.Receipt.Admission.Verdict, writer, now))
+				p.WriterEvidence.Receipt.Dispatch = &dispatch
+				next = queuedPromotionWriterConflict(h, now)
+			}
 		} else {
 			now = m.clock().UTC()
 			if err := ctx.Err(); err != nil {
@@ -118,7 +143,37 @@ func (m *MemStore) DispatchProjectEnvironmentPromotion(ctx context.Context, acco
 			}
 			next = queuedPromotionDecision(h, "", now)
 			if next.Generation == h.Generation {
-				next = startQueuedPromotion(h, now)
+				check, err := queuedPromotionSchemaCheck(ctx, p, token, generation)
+				if err != nil {
+					return nil, err
+				}
+				if check != nil {
+					evidence := *p.SchemaEvidence
+					evidence.Receipt.Dispatch = check
+					p.SchemaEvidence = clonePromotionSchemaEvidence(&evidence)
+				}
+				if writer != nil {
+					p.WriterEvidence = clonePromotionWriterEvidence(p.WriterEvidence)
+					dispatch := clonePromotionWriterObservation(*writer)
+					p.WriterEvidence.Receipt.Dispatch = &dispatch
+				}
+				switch {
+				case writer != nil && writer.Verdict.Status != "passed" && !writer.Verdict.Retryable():
+					next = queuedPromotionWriterConflict(h, now)
+				case check != nil && check.Verdict.RequiresReview():
+					next = queuedPromotionSchemaConflict(h, now)
+				case (check != nil && check.Verdict.Status != "match") || (writer != nil && writer.Verdict.Status != "passed"):
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					if !lease.until.After(m.clock()) {
+						return nil, ErrConflict
+					}
+					m.projectEnvironmentPromotions[id] = p
+					return clonePromotionHealth(h), nil
+				default:
+					next = startQueuedPromotion(h, now)
+				}
 			}
 		}
 	}

@@ -1,16 +1,15 @@
 package main
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/routepolicydiff"
 )
 
 type previewRoutePolicyDriftEvidence struct {
@@ -293,8 +292,8 @@ func previewPolicyRuleChangedFields(before, after api.EdgeRuleResponse) ([]strin
 	if before.ValidateMode != after.ValidateMode {
 		fields = append(fields, "validate_mode")
 	}
-	beforeAction, beforeOK := previewPolicyActionDigest(before.Action)
-	afterAction, afterOK := previewPolicyActionDigest(after.Action)
+	beforeAction, beforeOK := routepolicydiff.ActionDigest(before.Action)
+	afterAction, afterOK := routepolicydiff.ActionDigest(after.Action)
 	if !beforeOK || !afterOK {
 		return nil, false
 	}
@@ -302,27 +301,6 @@ func previewPolicyRuleChangedFields(before, after api.EdgeRuleResponse) ([]strin
 		fields = append(fields, "action")
 	}
 	return fields, true
-}
-
-func previewPolicyActionDigest(action json.RawMessage) ([32]byte, bool) {
-	if len(strings.TrimSpace(string(action))) == 0 {
-		return [32]byte{}, false
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(action)))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return [32]byte{}, false
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return [32]byte{}, false
-	}
-	canonical, err := json.Marshal(value)
-	if err != nil {
-		return [32]byte{}, false
-	}
-	return sha256.Sum256(canonical), true
 }
 
 func previewPolicyRuleSourceOf(rule api.EdgeRuleResponse) *previewPolicyRuleSource {

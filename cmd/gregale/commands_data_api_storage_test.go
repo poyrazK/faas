@@ -60,6 +60,9 @@ type storageAPI struct {
 func newStorageAPI(t *testing.T, s *storageAPI) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if main.ServeCompletedRestart(w, r) {
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		body, _ := io.ReadAll(r.Body)

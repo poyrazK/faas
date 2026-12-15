@@ -249,7 +249,7 @@ SELECT o.id,o.revision,o.state,o.template,o.from_address,o.expires_at,o.recovery
     coalesce(m.sender_address,'')::text AS sender_address
 FROM platform_mail_producer_outbox o
 LEFT JOIN internal_mail_messages m ON m.namespace=o.namespace AND m.producer_id=o.producer_id
-    AND m.idempotency_key=(CASE o.template WHEN 'email_verification' THEN 'verify-email:' WHEN 'password_reset' THEN 'password-reset:' WHEN 'magic_link' THEN 'magic-link:' WHEN 'mfa_recovery_used' THEN 'mfa-recovery-alert:' WHEN 'deployment_failed' THEN 'deployment-failed:' WHEN 'agent_run_delivered' THEN 'agent-run-delivered:' WHEN 'subscription_ended' THEN 'subscription-ended:' WHEN 'quota_warning' THEN 'quota-warning:' WHEN 'managed_postgres_cap' THEN 'managed-postgres-cap:' WHEN 'managed_postgres_restore_slot' THEN 'managed-postgres-restore-slot:' WHEN 'managed_postgres_plan_excess' THEN 'managed-postgres-plan-excess:' WHEN 'managed_postgres_awake' THEN 'managed-postgres-awake:' WHEN 'nonpayment_deletion' THEN 'nonpayment-deletion:' WHEN 'account_suspended' THEN 'account-suspended:' WHEN 'account_restored' THEN 'account-restored:' WHEN 'payment_failed' THEN 'payment-failed:' WHEN 'mfa_enabled' THEN 'mfa-enabled:' WHEN 'password_changed' THEN 'password-changed:' WHEN 'mfa_disabled' THEN 'mfa-disabled:' WHEN 'mfa_disable_request' THEN 'mfa-disable:' ELSE 'account-delete:' END)||o.id::text
+    AND m.idempotency_key=(CASE o.template WHEN 'email_verification' THEN 'verify-email:' WHEN 'password_reset' THEN 'password-reset:' WHEN 'magic_link' THEN 'magic-link:' WHEN 'mfa_recovery_used' THEN 'mfa-recovery-alert:' WHEN 'deployment_failed' THEN 'deployment-failed:' WHEN 'agent_run_delivered' THEN 'agent-run-delivered:' WHEN 'subscription_ended' THEN 'subscription-ended:' WHEN 'quota_warning' THEN 'quota-warning:' WHEN 'managed_postgres_cap' THEN 'managed-postgres-cap:' WHEN 'managed_postgres_restore_slot' THEN 'managed-postgres-restore-slot:' WHEN 'managed_postgres_plan_excess' THEN 'managed-postgres-plan-excess:' WHEN 'managed_postgres_awake' THEN 'managed-postgres-awake:' WHEN 'secret_rotation_due' THEN 'secret-rotation-due:' WHEN 'nonpayment_deletion' THEN 'nonpayment-deletion:' WHEN 'account_suspended' THEN 'account-suspended:' WHEN 'account_restored' THEN 'account-restored:' WHEN 'payment_failed' THEN 'payment-failed:' WHEN 'mfa_enabled' THEN 'mfa-enabled:' WHEN 'password_changed' THEN 'password-changed:' WHEN 'mfa_disabled' THEN 'mfa-disabled:' WHEN 'mfa_disable_request' THEN 'mfa-disable:' ELSE 'account-delete:' END)||o.id::text
 WHERE o.namespace=$1 AND o.id=$2
 `
 
@@ -514,19 +514,21 @@ WITH candidate AS (
           AND o.security_alert_key_id=ANY($35::text[]))
         OR (o.template='managed_postgres_awake' AND $36::boolean
           AND o.security_alert_key_id=ANY($37::text[]))
-        OR (o.template='account_restored' AND $38::boolean
+        OR (o.template='secret_rotation_due' AND $38::boolean
           AND o.security_alert_key_id=ANY($39::text[]))
-        OR (o.template='payment_failed' AND $40::boolean
+        OR (o.template='account_restored' AND $40::boolean
           AND o.security_alert_key_id=ANY($41::text[]))
-        OR (o.template='mfa_enabled' AND $42::boolean
+        OR (o.template='payment_failed' AND $42::boolean
           AND o.security_alert_key_id=ANY($43::text[]))
-        OR (o.template='password_changed' AND $44::boolean
+        OR (o.template='mfa_enabled' AND $44::boolean
           AND o.security_alert_key_id=ANY($45::text[]))
-        OR (o.template='mfa_disabled' AND $46::boolean
+        OR (o.template='password_changed' AND $46::boolean
           AND o.security_alert_key_id=ANY($47::text[]))
-        OR (o.template='mfa_recovery_used' AND $48::boolean
-          AND o.security_alert_key_id=ANY($49::text[])))
-      AND o.attempts<$50 AND o.expires_at>clock_timestamp()
+        OR (o.template='mfa_disabled' AND $48::boolean
+          AND o.security_alert_key_id=ANY($49::text[]))
+        OR (o.template='mfa_recovery_used' AND $50::boolean
+          AND o.security_alert_key_id=ANY($51::text[])))
+      AND o.attempts<$52 AND o.expires_at>clock_timestamp()
       AND ((o.state='queued' AND o.next_attempt_at<=clock_timestamp()) OR (o.state='claimed' AND o.lease_until<=clock_timestamp()))
       AND NOT EXISTS(SELECT 1 FROM internal_mail_recovery_state s WHERE s.namespace=o.namespace AND (s.held OR s.recovery_id<>o.recovery_id))
     ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -574,6 +576,8 @@ type ClaimParams struct {
 	ManagedPostgresPlanExcessKeys     []string
 	ManagedPostgresAwakeEnabled       bool
 	ManagedPostgresAwakeKeys          []string
+	SecretRotationDueEnabled          bool
+	SecretRotationDueKeys             []string
 	AccountRestoredEnabled            bool
 	AccountRestoredKeys               []string
 	PaymentFailedEnabled              bool
@@ -628,6 +632,8 @@ func (q *Queries) Claim(ctx context.Context, db DBTX, arg ClaimParams) (Platform
 		arg.ManagedPostgresPlanExcessKeys,
 		arg.ManagedPostgresAwakeEnabled,
 		arg.ManagedPostgresAwakeKeys,
+		arg.SecretRotationDueEnabled,
+		arg.SecretRotationDueKeys,
 		arg.AccountRestoredEnabled,
 		arg.AccountRestoredKeys,
 		arg.PaymentFailedEnabled,
@@ -1851,6 +1857,41 @@ func (q *Queries) CreateQuotaWarningIntent(ctx context.Context, db DBTX, arg Cre
 		arg.QuotaWarningRevision,
 		arg.QuotaWarningDay,
 		arg.QuotaWarningPlan,
+	)
+	return err
+}
+
+const createSecretRotationDueIntent = `-- name: CreateSecretRotationDueIntent :exec
+INSERT INTO platform_mail_producer_outbox(id,account_id,namespace,producer_id,from_address,recipient_address,
+    template,template_version,expires_at,recovery_id,sealed_security_alert,security_alert_key_id)
+VALUES($1,$2,$3,$4,$5,$6,'secret_rotation_due',1,$7,$8,$9,$10)
+`
+
+type CreateSecretRotationDueIntentParams struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	Namespace           string
+	ProducerID          string
+	FromAddress         string
+	RecipientAddress    string
+	ExpiresAt           pgtype.Timestamptz
+	RecoveryID          pgtype.UUID
+	SealedSecurityAlert []byte
+	SecurityAlertKeyID  string
+}
+
+func (q *Queries) CreateSecretRotationDueIntent(ctx context.Context, db DBTX, arg CreateSecretRotationDueIntentParams) error {
+	_, err := db.Exec(ctx, createSecretRotationDueIntent,
+		arg.ID,
+		arg.AccountID,
+		arg.Namespace,
+		arg.ProducerID,
+		arg.FromAddress,
+		arg.RecipientAddress,
+		arg.ExpiresAt,
+		arg.RecoveryID,
+		arg.SealedSecurityAlert,
+		arg.SecurityAlertKeyID,
 	)
 	return err
 }
@@ -4916,6 +4957,26 @@ func (q *Queries) RecordQuotaWarning(ctx context.Context, db DBTX, arg RecordQuo
 	return err
 }
 
+const recordSecretRotationDigest = `-- name: RecordSecretRotationDigest :execrows
+INSERT INTO secret_rotation_digest_notices(owner_account_id,recipient_account_id,week_start)
+VALUES($1::uuid,$2::uuid,$3::date)
+ON CONFLICT DO NOTHING
+`
+
+type RecordSecretRotationDigestParams struct {
+	OwnerAccountID     pgtype.UUID
+	RecipientAccountID pgtype.UUID
+	WeekStart          pgtype.Date
+}
+
+func (q *Queries) RecordSecretRotationDigest(ctx context.Context, db DBTX, arg RecordSecretRotationDigestParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSecretRotationDigest, arg.OwnerAccountID, arg.RecipientAccountID, arg.WeekStart)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordSubscriptionEnd = `-- name: RecordSubscriptionEnd :exec
 INSERT INTO billing_subscription_ends(account_id,provider,subscription_hash,ended_at,from_plan,intent_id)
 VALUES($1,$2,$3,$4,$5,$6)
@@ -5133,6 +5194,77 @@ func (q *Queries) ScheduleNonpaymentDeletionAccount(ctx context.Context, db DBTX
 	var i ScheduleNonpaymentDeletionAccountRow
 	err := row.Scan(&i.BillingMailRevision, &i.DeletionRequestedAt)
 	return i, err
+}
+
+const secretRotationDueDeliveryReady = `-- name: SecretRotationDueDeliveryReady :exec
+SELECT a.email,a.status,a.deletion_requested_at FROM accounts a
+JOIN platform_mail_producer_outbox o ON o.account_id=a.id WHERE o.template='secret_rotation_due' LIMIT 0
+`
+
+func (q *Queries) SecretRotationDueDeliveryReady(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, secretRotationDueDeliveryReady)
+	return err
+}
+
+const secretRotationDueKeyReferences = `-- name: SecretRotationDueKeyReferences :many
+SELECT DISTINCT security_alert_key_id FROM platform_mail_producer_outbox
+WHERE namespace=$1 AND producer_id=$2 AND template='secret_rotation_due' AND state IN ('queued','claimed') AND expires_at>clock_timestamp()
+`
+
+type SecretRotationDueKeyReferencesParams struct {
+	Namespace  string
+	ProducerID string
+}
+
+func (q *Queries) SecretRotationDueKeyReferences(ctx context.Context, db DBTX, arg SecretRotationDueKeyReferencesParams) ([]string, error) {
+	rows, err := db.Query(ctx, secretRotationDueKeyReferences, arg.Namespace, arg.ProducerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var security_alert_key_id string
+		if err := rows.Scan(&security_alert_key_id); err != nil {
+			return nil, err
+		}
+		items = append(items, security_alert_key_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const secretRotationDueReady = `-- name: SecretRotationDueReady :one
+
+WITH own_constraint AS MATERIALIZED (
+    SELECT c.oid FROM pg_catalog.pg_constraint c
+    JOIN pg_catalog.pg_class t ON t.oid=c.conrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
+    WHERE n.nspname=current_schema() AND t.relname='platform_mail_producer_outbox'
+      AND c.conname='platform_mail_producer_outbox_security_alert_check'
+)
+SELECT EXISTS(SELECT 1 FROM own_constraint c
+    WHERE position('secret_rotation_due' in pg_catalog.pg_get_constraintdef(c.oid))>0)::boolean AS ready
+`
+
+// Secret rotation digests (ADR-20261205144951 §5). A digest's intent is
+// queued in the transaction that records it for its owner, recipient and
+// week, so each recipient gets at most one per owner and week.
+func (q *Queries) SecretRotationDueReady(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, secretRotationDueReady)
+	var ready bool
+	err := row.Scan(&ready)
+	return ready, err
+}
+
+const secretRotationDueSchemaReady = `-- name: SecretRotationDueSchemaReady :exec
+SELECT n.owner_account_id,n.recipient_account_id,n.week_start,n.mailed_at FROM secret_rotation_digest_notices n LIMIT 0
+`
+
+func (q *Queries) SecretRotationDueSchemaReady(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, secretRotationDueSchemaReady)
+	return err
 }
 
 const settle = `-- name: Settle :execrows
@@ -5831,6 +5963,42 @@ SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text,871739))
 func (q *Queries) ShareRecovery(ctx context.Context, db DBTX, dollar_1 string) error {
 	_, err := db.Exec(ctx, shareRecovery, dollar_1)
 	return err
+}
+
+const shareSecretRotationDueSubmissionAccount = `-- name: ShareSecretRotationDueSubmissionAccount :one
+SELECT a.email,a.status,a.deletion_requested_at,o.from_address,m.sender_address
+FROM internal_mail_messages m JOIN platform_mail_producer_outbox o
+    ON o.namespace=m.namespace AND o.producer_id=m.producer_id
+    AND m.idempotency_key='secret-rotation-due:'||o.id::text AND o.template='secret_rotation_due'
+    AND o.expires_at=m.expires_at
+JOIN accounts a ON a.id=o.account_id
+WHERE m.namespace=$1 AND m.id=$2 FOR SHARE OF a
+`
+
+type ShareSecretRotationDueSubmissionAccountParams struct {
+	Namespace string
+	ID        pgtype.UUID
+}
+
+type ShareSecretRotationDueSubmissionAccountRow struct {
+	Email               string
+	Status              string
+	DeletionRequestedAt pgtype.Timestamptz
+	FromAddress         string
+	SenderAddress       string
+}
+
+func (q *Queries) ShareSecretRotationDueSubmissionAccount(ctx context.Context, db DBTX, arg ShareSecretRotationDueSubmissionAccountParams) (ShareSecretRotationDueSubmissionAccountRow, error) {
+	row := db.QueryRow(ctx, shareSecretRotationDueSubmissionAccount, arg.Namespace, arg.ID)
+	var i ShareSecretRotationDueSubmissionAccountRow
+	err := row.Scan(
+		&i.Email,
+		&i.Status,
+		&i.DeletionRequestedAt,
+		&i.FromAddress,
+		&i.SenderAddress,
+	)
+	return i, err
 }
 
 const shareSubscriptionEndedSubmissionAccount = `-- name: ShareSubscriptionEndedSubmissionAccount :one

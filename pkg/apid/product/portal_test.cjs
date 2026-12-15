@@ -1078,7 +1078,7 @@ test('personal email preferences save only categories and version and show truth
   let prefs = { work_outcomes: false, help_replies: false, version: 0, mode: 'local', available: true, delivery_page_size: 25 };
   const b = browser((path, options) => {
     if (path.endsWith('/email-preferences')) {
-      if (options.method === 'PUT') { const body = JSON.parse(options.body); assert.deepEqual(Object.keys(body).sort(), ['expected_version', 'help_replies', 'work_outcomes']); prefs = { ...prefs, ...body, version: prefs.version + 1 }; }
+      if (options.method === 'PUT') { const body = JSON.parse(options.body); assert.deepEqual(Object.keys(body).sort(), ['billing_notices', 'expected_version', 'help_replies', 'work_outcomes']); prefs = { ...prefs, ...body, version: prefs.version + 1 }; }
       return { ok: true, status: 200, json: async () => prefs };
     }
     if (path.endsWith('/email-deliveries')) return { ok: true, status: 200, json: async () => ({ deliveries: [{ notification_id: `work/${ids.op}`, status: 'captured', attempts: 1, updated_at: new Date().toISOString() }] }) };
@@ -1086,7 +1086,7 @@ test('personal email preferences save only categories and version and show truth
   await b.signIn(); assert.equal(b.get('email-section').hidden, false); assert.equal(b.get('email-work').checked, false); assert.equal(b.get('email-help').checked, false);
   assert.match(b.get('email-mode').textContent, /No email is sent/); assert.match(textTree(b.get('email-deliveries')), /Captured locally/);
   b.get('email-help').checked = true; await b.get('email-preferences-form').onsubmit({ preventDefault() {} });
-  assert.equal(prefs.help_replies, true); assert.equal(prefs.work_outcomes, false); assert.equal(prefs.expected_version, 0);
+  assert.equal(prefs.help_replies, true); assert.equal(prefs.work_outcomes, false); assert.equal(prefs.billing_notices, false); assert.equal(prefs.expected_version, 0);
   assert.equal(b.calls.filter(c => c.path.endsWith('/email-preferences') && c.options.method === 'PUT').length, 1);
   assert.equal(b.calls.filter(c => c.path.endsWith('/notifications/read')).length, 0); assert.equal(b.storage.size, 0);
 });

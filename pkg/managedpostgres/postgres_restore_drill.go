@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -38,6 +39,10 @@ func restoreDrillFromSQL(row sqlc.ManagedPostgresRestoreDrill) restoreDrillRun {
 }
 
 func (s *PostgresStore) insertRestoreDrill(ctx context.Context, r restoreDrillRun, limit int) (bool, error) {
+	return s.reserveRestoreDrill(ctx, r, limit, nil)
+}
+
+func (s *PostgresStore) reserveRestoreDrill(ctx context.Context, r restoreDrillRun, limit int, scheduleSlot func(context.Context, pgx.Tx) (bool, error)) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultStoreTimeout)
 	defer cancel()
 	tx, err := s.catalog.BeginTx(ctx, pgx.TxOptions{})
@@ -49,6 +54,12 @@ func (s *PostgresStore) insertRestoreDrill(ctx context.Context, r restoreDrillRu
 	// different sources share one allowance.
 	if err := s.lockReservationOwner(ctx, tx, Database{AccountID: r.account, OrgID: r.org}); err != nil {
 		return false, mapPostgresError(err)
+	}
+	if scheduleSlot != nil {
+		ok, err := scheduleSlot(ctx, tx)
+		if !ok || err != nil {
+			return false, err
+		}
 	}
 	q := sqlc.New()
 	used, err := q.CountOutstandingManagedPostgresRestoreDrills(ctx, tx, databaseNullableUUID(r.policySubject))
@@ -76,6 +87,9 @@ func (s *PostgresStore) insertRestoreDrill(ctx context.Context, r restoreDrillRu
 	})
 	if err != nil {
 		return false, mapPostgresError(err)
+	}
+	if scheduleSlot != nil && count != 1 {
+		return false, ErrConflict
 	}
 	return count == 1, mapPostgresError(tx.Commit(ctx))
 }
@@ -153,20 +167,38 @@ func (s *PostgresStore) listRestoreDrills(ctx context.Context, source Database, 
 	return page, nil
 }
 
+type restoreDrillSummaryEvidence struct {
+	attempt, success *api.ManagedPostgresRestoreDrillRun
+}
+
 func (s *PostgresStore) restoreDrillSummary(ctx context.Context, source Database) (attempt, success *api.ManagedPostgresRestoreDrillRun, err error) {
-	rows, err := sqlc.New().ReadManagedPostgresRestoreDrillSummary(ctx, s.catalog, sqlc.ReadManagedPostgresRestoreDrillSummaryParams{
-		SourceDatabaseID: databaseNullableUUID(source.ID), AccountID: databaseNullableUUID(source.AccountID), OrgID: databaseNullableUUID(source.OrgID),
-	})
-	if err != nil {
-		return nil, nil, mapPostgresError(err)
+	if source.AccountID == "" || source.OrgID == "" {
+		return nil, nil, nil
 	}
+	summaries, err := readRestoreDrillSummaries(ctx, s.catalog, sqlc.ReadManagedPostgresRestoreDrillSummariesParams{
+		SourceDatabaseIds: []pgtype.UUID{databaseNullableUUID(source.ID)}, AccountID: databaseNullableUUID(source.AccountID), OrgID: databaseNullableUUID(source.OrgID),
+	})
+	evidence := summaries[source.ID]
+	return evidence.attempt, evidence.success, err
+}
+
+// The batched path receives database IDs from the authorized inventory
+// inside the same transaction. Individual reads also pin the source owner.
+func readRestoreDrillSummaries(ctx context.Context, db sqlc.DBTX, params sqlc.ReadManagedPostgresRestoreDrillSummariesParams) (map[string]restoreDrillSummaryEvidence, error) {
+	rows, err := sqlc.New().ReadManagedPostgresRestoreDrillSummaries(ctx, db, params)
+	if err != nil {
+		return nil, mapPostgresError(err)
+	}
+	summaries := make(map[string]restoreDrillSummaryEvidence, len(params.SourceDatabaseIds))
 	for _, row := range rows {
 		run := restoreDrillFromSQL(row.ManagedPostgresRestoreDrill).ManagedPostgresRestoreDrillRun
+		evidence := summaries[run.SourceDatabaseID]
 		if row.Kind == "attempt" {
-			attempt = &run
+			evidence.attempt = &run
 		} else {
-			success = &run
+			evidence.success = &run
 		}
+		summaries[run.SourceDatabaseID] = evidence
 	}
-	return attempt, success, nil
+	return summaries, nil
 }

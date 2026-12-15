@@ -142,3 +142,23 @@ func SentinelToCode(err error) (code string, ok bool) {
 	}
 	return "", false
 }
+
+// RegistryStatusError is a registry's non-success HTTP answer to a manifest
+// or token request. Its message is the one those paths always returned; the
+// status lets a caller tell a refused credential (401, 403) from an outage
+// without parsing text (ADR-20261205140000).
+type RegistryStatusError struct {
+	Status int
+	Msg    string
+}
+
+func (e *RegistryStatusError) Error() string { return e.Msg }
+
+// RegistryStatus is the HTTP status of the registry answer err carries, or 0.
+func RegistryStatus(err error) int {
+	var status *RegistryStatusError
+	if errors.As(err, &status) {
+		return status.Status
+	}
+	return 0
+}

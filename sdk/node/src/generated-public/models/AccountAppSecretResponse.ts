@@ -13,14 +13,22 @@
  *
  */
 export type AccountAppSecretResponse = {
+  /**
+   * When the value last changed; a reseal or the same value set again does not count.
+   */
+  value_changed_at?: string;
+  /**
+   * Gregale provisions and rotates this credential; secret audits skip it.
+   */
+  managed?: boolean;
   app_id: string;
   app_slug: string;
   key: string;
   scope: string;
   /**
-   * Retention treatment for this envelope: persistent values may be present in VM state, while ephemeral values prohibit init and warm snapshot publication for the app scope.
+   * Retention treatment for this envelope: persistent values may be present in VM state, ephemeral values prohibit init and warm snapshot publication for the app scope, and build values reach builds only.
    */
-  secret_class: 'persistent' | 'ephemeral';
+  secret_class: 'persistent' | 'ephemeral' | 'build';
   /**
    * base64 age-sealed envelope. Plaintext NEVER appears on this wire.
    */

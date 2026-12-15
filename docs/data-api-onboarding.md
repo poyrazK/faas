@@ -475,7 +475,7 @@ For a local qualification, create a separate Data API project with reviewed
 migrations and policies representative of the intended database, a synthetic SQL
 fixture and a reviewed version 4 mutation manifest. Export a scaffold from the
 local inspector and review its fixtures and expectations as described in
-[guided mutation checks](data-api.md#guided-mutation-checks-in-disposable-verification).
+[guided mutation checks](data-api-reference.md#guided-mutation-checks-in-disposable-verification).
 For every requested operation, the manifest must include an allowed write and a
 denied write by a different local subject against the same named fixture. Both
 subjects must also appear in the read baseline. All mutation checks must target

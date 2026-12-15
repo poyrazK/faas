@@ -734,7 +734,7 @@ func apiErrorFromResponse(resp *http.Response, data []byte) error {
 			p.RetryAfterSeconds = &seconds
 		}
 	}
-	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", EdgeRulesStateHeader} {
+	for _, name := range []string{"RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", EdgeRulesStateHeader, SandboxWorkspaceCaptureOutcomeHeader} {
 		if value := resp.Header.Get(name); value != "" {
 			p = *p.WithHeader(name, value)
 		}
@@ -1220,6 +1220,67 @@ func (c *Client) GetAPIConsumerUsageStatementHandoff(ctx context.Context, slug, 
 func (c *Client) RevokeAPIConsumer(ctx context.Context, slug, consumerID string) (APIConsumerResponse, error) {
 	var out APIConsumerResponse
 	return out, c.do(ctx, "DELETE", "/v1/apps/"+slug+"/consumers/"+consumerID, nil, &out)
+}
+
+// ListConsumerCredentialFields lists the upstream credentials an app asks
+// its consumers for (ADR-20261206150000).
+func (c *Client) ListConsumerCredentialFields(ctx context.Context, slug string) (ConsumerCredentialFieldsResponse, error) {
+	var out ConsumerCredentialFieldsResponse
+	return out, c.do(ctx, "GET", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields", nil, &out)
+}
+
+// PutConsumerCredentialField declares or replaces one field.
+func (c *Client) PutConsumerCredentialField(ctx context.Context, slug, name string, req PutConsumerCredentialFieldRequest) (ConsumerCredentialField, error) {
+	var out ConsumerCredentialField
+	return out, c.do(ctx, "PUT", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), req, &out)
+}
+
+// DeleteConsumerCredentialField removes a field and every consumer's value.
+func (c *Client) DeleteConsumerCredentialField(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/apps/"+url.PathEscape(slug)+"/consumer-credential-fields/"+url.PathEscape(name), nil, nil)
+}
+
+// ConsumerCredentials is a consumer's view of its credentials; the client's
+// token is the consumer key.
+func (c *Client) ConsumerCredentials(ctx context.Context, slug string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-credentials/"+url.PathEscape(slug), nil, &out)
+}
+
+// PutConsumerCredential stores the consumer's value for one field.
+func (c *Client) PutConsumerCredential(ctx context.Context, slug, name, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), PutConsumerCredentialRequest{Value: value}, nil)
+}
+
+// DeleteConsumerCredential removes the consumer's value for one field.
+func (c *Client) DeleteConsumerCredential(ctx context.Context, slug, name string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), nil, nil)
+}
+
+// consumerCredentialPageRequest is a hosted-page write: the signed link
+// token and, for a put, the value.
+type consumerCredentialPageRequest struct {
+	Token string `json:"token"`
+	Value string `json:"value,omitempty"`
+}
+
+// ConsumerCredentialPageState reads the hosted credentials page's state with
+// its signed link token. It needs no other credential.
+func (c *Client) ConsumerCredentialPageState(ctx context.Context, slug, token string) (ConsumerCredentialsResponse, error) {
+	var out ConsumerCredentialsResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/state?token="+url.QueryEscape(token), nil, &out)
+}
+
+// PutConsumerCredentialFromPage stores a value with the hosted page's signed
+// link token.
+func (c *Client) PutConsumerCredentialFromPage(ctx context.Context, slug, name, token, value string) error {
+	return c.do(ctx, "PUT", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token, Value: value}, nil)
+}
+
+// DeleteConsumerCredentialFromPage removes a value with the hosted page's
+// signed link token.
+func (c *Client) DeleteConsumerCredentialFromPage(ctx context.Context, slug, name, token string) error {
+	return c.do(ctx, "DELETE", "/v1/consumer-signup/"+url.PathEscape(slug)+"/credentials/"+url.PathEscape(name), consumerCredentialPageRequest{Token: token}, nil)
 }
 
 // ListConsumerKeys returns the credential metadata for an end-customer identity.
@@ -2161,6 +2222,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectImagePins(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build image pins field: %w", err)
 	}
+	if err := writeProjectRegistryCredentials(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build registry credentials field: %w", err)
+	}
 	if err := w.Close(); err != nil {
 		return PlanResponse{}, fmt.Errorf("close multipart writer: %w", err)
 	}
@@ -2308,6 +2372,9 @@ func (c *Client) applyProjectPlan(
 	}
 	if err := writeProjectImagePins(ctx, w); err != nil {
 		return ApplyResponse{}, fmt.Errorf("build image pins field: %w", err)
+	}
+	if err := writeProjectRegistryCredentials(ctx, w); err != nil {
+		return ApplyResponse{}, fmt.Errorf("build registry credentials field: %w", err)
 	}
 	if len(secrets) > 0 {
 		payload, err := json.Marshal(secrets)
@@ -2620,21 +2687,93 @@ func (c *Client) GetProjectEnvironmentPromotionPreviewWithHealth(ctx context.Con
 // GetProjectEnvironmentPromotionPreviewWithMigration authorizes one backward-compatible
 // source release command against the destination runtime before health-gated cutover.
 func (c *Client) GetProjectEnvironmentPromotionPreviewWithMigration(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, syncConfig, verify, migrate bool, workers ...bool) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.GetProjectEnvironmentPromotionPreviewWithOptions(ctx, projectSlug, targetEnvironment, sourceEnvironment, ProjectEnvironmentPromotionPreviewOptions{
+		SyncConfig: syncConfig, Verify: verify, Migrate: migrate, Workers: len(workers) > 0 && workers[0],
+	})
+}
+
+type ProjectEnvironmentPromotionPreviewOptions struct {
+	SyncConfig, Verify, Migrate, Workers bool
+	BackupMaxAge                         time.Duration // Zero omits the advisory portable backup check.
+	PostgresSchemaBaselines              *ProjectPromotionPostgresSchemaManifest
+	PostgresWriterEvidence               *ProjectPromotionPostgresWriterEvidence
+	PostgresWriterSelection              *ProjectPromotionPostgresWriterSelection
+	PostgresWriterQualificationID        string // Request a verdict only, bound to this source qualification.
+}
+
+// GetProjectEnvironmentPromotionPreviewWithOptions returns a read-only preview
+// with optional backup, schema, and staged writer checks.
+func (c *Client) GetProjectEnvironmentPromotionPreviewWithOptions(ctx context.Context, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
+	return c.getProjectEnvironmentPromotionPreview(ctx, "/v1/projects", projectSlug, targetEnvironment, sourceEnvironment, opts)
+}
+
+func (c *Client) getProjectEnvironmentPromotionPreview(ctx context.Context, prefix, projectSlug, targetEnvironment, sourceEnvironment string, opts ProjectEnvironmentPromotionPreviewOptions) (ProjectEnvironmentPromotionPreviewResponse, error) {
 	var out ProjectEnvironmentPromotionPreviewResponse
 	query := url.Values{"from": []string{sourceEnvironment}}
-	if len(workers) > 0 && workers[0] {
+	if opts.BackupMaxAge < 0 {
+		return out, ErrValidation("backup_max_age must be a positive duration such as 24h or 7d")
+	}
+	if opts.BackupMaxAge > 0 {
+		query.Set("backup_max_age", opts.BackupMaxAge.String())
+	}
+	if opts.PostgresSchemaBaselines != nil {
+		if !opts.PostgresSchemaBaselines.Valid() {
+			return out, ErrValidation("invalid postgres_schema_baselines manifest")
+		}
+		encoded, err := json.Marshal(opts.PostgresSchemaBaselines)
+		if err != nil {
+			return out, err
+		}
+		query.Set("postgres_schema_baselines", string(encoded))
+	}
+	if selection := opts.PostgresWriterSelection; selection != nil {
+		if opts.PostgresWriterEvidence != nil {
+			return out, ErrValidation("use postgres_writer_selection or postgres_writer_evidence")
+		}
+		if !selection.Valid() {
+			return out, ErrValidation("invalid postgres_writer_selection")
+		}
+		encoded, err := json.Marshal(selection)
+		if err != nil {
+			return out, err
+		}
+		if len(encoded) > MaxPromotionPostgresWriterEvidenceBytes {
+			return out, ErrValidation("postgres_writer_selection exceeds the size limit")
+		}
+		query.Set("postgres_writer_selection", string(encoded))
+	}
+	if opts.PostgresWriterEvidence != nil {
+		if !opts.PostgresWriterEvidence.Valid() {
+			return out, ErrValidation("invalid postgres_writer_evidence manifest")
+		}
+		encoded, err := json.Marshal(opts.PostgresWriterEvidence)
+		if err != nil {
+			return out, err
+		}
+		if len(encoded) > MaxPromotionPostgresWriterEvidenceBytes {
+			return out, ErrValidation("postgres_writer_evidence manifest exceeds the size limit")
+		}
+		query.Set("postgres_writer_evidence", string(encoded))
+	}
+	if opts.PostgresWriterQualificationID != "" {
+		if opts.PostgresWriterEvidence == nil || !ValidPromotionWriterQualificationID(opts.PostgresWriterQualificationID) {
+			return out, ErrValidation("postgres_writer_qualification must be a qualification UUID used with postgres_writer_evidence")
+		}
+		query.Set("postgres_writer_qualification", opts.PostgresWriterQualificationID)
+	}
+	if opts.Workers {
 		query.Set("workers", "true")
 	}
-	if migrate {
+	if opts.Migrate {
 		query.Set("migrate", "true")
 	}
-	if syncConfig {
+	if opts.SyncConfig {
 		query.Set("sync_config", "true")
 	}
-	if verify {
+	if opts.Verify {
 		query.Set("verify", "true")
 	}
-	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
+	path := prefix + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotion-preview?" + query.Encode()
 	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
@@ -2709,20 +2848,41 @@ func (c *Client) GetProjectEnvironmentPromotionStatus(ctx context.Context, proje
 // target environment. before is an opaque cursor from NextBefore; status and
 // sourceEnvironment are optional filters.
 func (c *Client) ListProjectEnvironmentPromotions(ctx context.Context, projectSlug, targetEnvironment, before string, limit int, sourceEnvironment, status string) (ProjectEnvironmentPromotionListResponse, error) {
+	return c.ListProjectEnvironmentPromotionsWithOptions(ctx, projectSlug, targetEnvironment,
+		ProjectEnvironmentPromotionHistoryOptions{Before: before, Limit: limit, SourceEnvironment: sourceEnvironment, Status: status})
+}
+
+// ProjectEnvironmentPromotionHistoryOptions selects a page of environment promotion history.
+type ProjectEnvironmentPromotionHistoryOptions struct {
+	Before            string
+	Limit             int
+	SourceEnvironment string
+	Status            string
+	IncludePostgres   bool
+}
+
+func (c *Client) ListProjectEnvironmentPromotionsWithOptions(ctx context.Context, projectSlug, targetEnvironment string, opts ProjectEnvironmentPromotionHistoryOptions) (ProjectEnvironmentPromotionListResponse, error) {
+	return c.listProjectEnvironmentPromotions(ctx, "/v1/projects", projectSlug, targetEnvironment, opts)
+}
+
+func (c *Client) listProjectEnvironmentPromotions(ctx context.Context, prefix, projectSlug, targetEnvironment string, opts ProjectEnvironmentPromotionHistoryOptions) (ProjectEnvironmentPromotionListResponse, error) {
 	var out ProjectEnvironmentPromotionListResponse
-	path := "/v1/projects/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions"
+	path := prefix + "/" + url.PathEscape(projectSlug) + "/environments/" + url.PathEscape(targetEnvironment) + "/promotions"
 	query := url.Values{}
-	if before != "" {
-		query.Set("before", before)
+	if opts.Before != "" {
+		query.Set("before", opts.Before)
 	}
-	if limit > 0 {
-		query.Set("limit", strconv.Itoa(limit))
+	if opts.Limit > 0 {
+		query.Set("limit", strconv.Itoa(opts.Limit))
 	}
-	if sourceEnvironment != "" {
-		query.Set("from", sourceEnvironment)
+	if opts.SourceEnvironment != "" {
+		query.Set("from", opts.SourceEnvironment)
 	}
-	if status != "" {
-		query.Set("status", status)
+	if opts.Status != "" {
+		query.Set("status", opts.Status)
+	}
+	if opts.IncludePostgres {
+		query.Set("postgres", "true")
 	}
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
@@ -3050,6 +3210,15 @@ func (c *Client) PatchDeploymentTrafficIfServingWithMCPAccess(ctx context.Contex
 	return out, err
 }
 
+// PromoteDeploymentWithEventLoss applies a server-side event loss budget at cutover.
+func (c *Client) PromoteDeploymentWithEventLoss(ctx context.Context, id string, servingID *string, policy EventLossPromotionPolicy) (DeploymentResponse, error) {
+	var out DeploymentResponse
+	err := c.do(ctx, "PATCH", "/v1/deployments/"+url.PathEscape(id)+"/traffic", UpdateDeploymentTrafficRequest{
+		TrafficPercent: 100, ExpectedServingDeploymentID: servingID, EventLossPolicy: &policy,
+	}, &out)
+	return out, err
+}
+
 // AdvanceCanary advances exactly one persisted canary step. APID resolves
 // the next percentage from the deployment's stored preset and performs the
 // expected-step compare-and-swap together with traffic, rollout state, and
@@ -3173,6 +3342,24 @@ func (c *Client) RestartApp(ctx context.Context, slug string) (AppRestartRespons
 func (c *Client) RestartAppFresh(ctx context.Context, slug string) (AppRestartResponse, error) {
 	var out AppRestartResponse
 	return out, c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true", nil, &out)
+}
+
+// RestartAppFreshInScope is RestartAppFresh limited to the deployment serving
+// one env scope, so a staging secret change leaves production running. An
+// empty scope, or the default lane, restarts every live deployment.
+// notRunning reports that nothing of the scope was running, so nothing
+// restarted and the response carries no wake id.
+func (c *Client) RestartAppFreshInScope(ctx context.Context, slug, scope string) (out AppRestartResponse, notRunning bool, err error) {
+	if scope == "" || scope == DefaultEnvScope {
+		out, err = c.RestartAppFresh(ctx, slug)
+		return out, false, err
+	}
+	var body struct {
+		AppRestartResponse
+		AppRestartNotRunningResponse
+	}
+	err = c.do(ctx, "POST", "/v1/apps/"+slug+"/restart?fresh=true&scope="+url.QueryEscape(scope), nil, &body)
+	return body.AppRestartResponse, body.NotRunning, err
 }
 
 // GetRuntimeConfigRestartStatus returns the durable status of an accepted
@@ -5667,6 +5854,21 @@ func (c *Client) DeleteAppRegistryCredential(ctx context.Context, slug, registry
 	return c.do(ctx, "DELETE", "/v1/apps/"+slug+"/registry-credentials?registry="+url.QueryEscape(registry), nil, nil)
 }
 
+// Project registry credentials (ADR-20261205140000): the same surface on a
+// project, whose apps use them for the hosts they hold none for.
+func (c *Client) ListProjectRegistryCredentials(ctx context.Context, slug string) (AppRegistryCredentialListResponse, error) {
+	var out AppRegistryCredentialListResponse
+	return out, c.do(ctx, "GET", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials", nil, &out)
+}
+func (c *Client) SetProjectRegistryCredential(ctx context.Context, slug, registry, username, password string) (AppRegistryCredentialResponse, error) {
+	var out AppRegistryCredentialResponse
+	return out, c.do(ctx, "PUT", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials",
+		PutAppRegistryCredentialRequest{Registry: registry, Username: username, Password: password}, &out)
+}
+func (c *Client) DeleteProjectRegistryCredential(ctx context.Context, slug, registry string) error {
+	return c.do(ctx, "DELETE", "/v1/projects/"+url.PathEscape(slug)+"/registry-credentials?registry="+url.QueryEscape(registry), nil, nil)
+}
+
 // Env vars (issue #395 / ADR-045). Plaintext by contract — values are
 // non-sensitive runtime config. Value never appears in the GET
 // response; only the key set + timestamps do (AppEnvResponse shape).
@@ -7031,6 +7233,17 @@ func (c *Client) MoveIntoOrg(ctx context.Context, slug string, req OrgMoveReques
 	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/moves", req, &out)
 }
 
+// ConvertOrgToPersonal moves every project and standalone app of an
+// organization whose only member is the caller into the caller's personal
+// account, revokes the organization's API keys and deletes it
+// (ADR-20261204061753). DryRun lists what would move. The API takes it only
+// from a signed-in browser session, so an API-key client gets
+// browser_session_required.
+func (c *Client) ConvertOrgToPersonal(ctx context.Context, slug string, req OrgConvertRequest) (OrgConvertResponse, error) {
+	var out OrgConvertResponse
+	return out, c.do(ctx, "POST", "/v1/orgs/"+slug+"/convert", req, &out)
+}
+
 // AddOrgOwner makes an active member another owner (ADR-20261201201442).
 // The API takes it only from a signed-in browser session, so an API-key
 // client gets browser_session_required.
@@ -8083,6 +8296,12 @@ func (c *Client) ListAppDebugRequestsWithOptions(ctx context.Context, slug strin
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
 	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
+	}
 	if opts.DeploymentID != "" {
 		q.Set("deployment_id", opts.DeploymentID)
 	}
@@ -8182,6 +8401,12 @@ func (c *Client) ExportAppDebugRequestsWithInfo(ctx context.Context, slug string
 	}
 	if opts.Route != "" {
 		q.Set("route", opts.Route)
+	}
+	if opts.ExactRoute {
+		q.Set("exact_route", "true")
+	}
+	if opts.WarmOnly {
+		q.Set("warm_only", "true")
 	}
 	if opts.Format != "" {
 		q.Set("format", opts.Format)
@@ -8389,15 +8614,19 @@ func (c *Client) PatchAppsSlugDebugRegressions(ctx context.Context, slug string,
 // (empty = now). The response shape is stable across the dashboard
 // / API / CLI surfaces.
 func (c *Client) CompareAppDebugDeployments(ctx context.Context, slug, source, mirror, route, since, until string) (DebugCompareResponse, error) {
-	var out DebugCompareResponse
-	path := "/v1/apps/" + slug + "/debug/compare"
-	body := DebugCompareRequest{
+	return c.CompareAppDebugDeploymentWindows(ctx, slug, DebugCompareRequest{
 		Source: source,
 		Mirror: mirror,
 		Route:  route,
 		Since:  since,
 		Until:  until,
-	}
+	})
+}
+
+// CompareAppDebugDeploymentWindows reads a shared window or two cutover windows.
+func (c *Client) CompareAppDebugDeploymentWindows(ctx context.Context, slug string, body DebugCompareRequest) (DebugCompareResponse, error) {
+	var out DebugCompareResponse
+	path := "/v1/apps/" + url.PathEscape(slug) + "/debug/compare"
 	return out, c.do(ctx, "POST", path, body, &out)
 }
 

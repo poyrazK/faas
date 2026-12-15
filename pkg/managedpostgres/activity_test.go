@@ -32,6 +32,11 @@ func TestActivityHints(t *testing.T) {
 	if hints[1].Command != "gregale postgres bindings list orders" || hints[1].FixCommands != nil || strings.Contains(hints[1].Message, "suspend-timeout") {
 		t.Fatalf("external hint = %+v", hints[1])
 	}
+	// Platform boots are Gregale's: no hint, however large their share.
+	if hints := ActivityHints(database, []ComputeStartCause{{Cause: CausePlatform, AppSlug: "api", Detail: "snapshot_refresh", Starts: 9, AwakeSeconds: 9000}},
+		ActivityHintContext{SuspendTimeoutSeconds: 300}); len(hints) != 0 {
+		t.Fatalf("platform hints = %+v", hints)
+	}
 	// At the shortest timeout, or an unknown one, there is nothing to run.
 	for _, timeout := range []int64{60, 0} {
 		if hints := ActivityHints(database, causes, ActivityHintContext{SuspendTimeoutSeconds: timeout}); hints[0].FixCommands != nil || strings.Contains(hints[0].Message, "suspend-timeout") {

@@ -34,6 +34,7 @@ func TestHostingCheckNeverRunsAFunctionHandler(t *testing.T) {
 		{"image function keeps strict healthz", state.App{Slug: "fn", Type: state.AppTypeFunction}, state.Deployment{ID: "d1", Kind: state.DeploymentKindImage}, http.StatusNotFound, defaultHealthzPath, false},
 		{"configured healthz stays strict", state.App{Slug: "fn", Type: state.AppTypeFunction}, state.Deployment{ID: "d1", Kind: state.DeploymentKindTarball, OverrideHealthcheck: json.RawMessage(`{"path":"/healthz"}`)}, http.StatusNotFound, defaultHealthzPath, false},
 		{"http app keeps its health path", state.App{Slug: "web", Type: state.AppTypeApp, Manifest: state.AppManifest{Healthz: "/ready"}}, state.Deployment{ID: "d1", Kind: state.DeploymentKindTarball}, http.StatusOK, "/ready", true},
+		{"staged production requires a strict 2xx", state.App{Slug: "web", Type: state.AppTypeApp}, state.Deployment{ID: "d1", Kind: state.DeploymentKindGitHub, StageState: json.RawMessage(`{"staged_response_path":"/candidate-health"}`)}, http.StatusNotFound, "/candidate-health", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"github.com/onebox-faas/faas/pkg/api"
 	"sort"
 	"time"
 
@@ -25,6 +26,9 @@ func (m *MemStore) recordFinancialBudgetStopLocked(p FinancialBudget, e financia
 		}
 	}
 	m.financialBudgetStops[s.ID] = s
+	m.publishBudgetEventLocked(s.AccountID, api.BudgetEventStopped, map[string]any{
+		"policy_id": s.PolicyID, "revision": s.Revision, "period_start": s.PeriodStart.UTC(),
+		"period_end": s.PeriodEnd.UTC(), "resume_rule": s.ResumeRule}, e.EvaluatedAt)
 }
 
 func (m *MemStore) ActiveFinancialBudgetStops(_ context.Context, account string, now time.Time) ([]FinancialBudgetStop, error) {

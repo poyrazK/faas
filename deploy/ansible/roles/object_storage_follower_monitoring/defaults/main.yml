@@ -1,0 +1,7 @@
+---
+# Membership in object_storage_followers enrolls the host. Set this false
+# and converge before removing a previously managed host from that group.
+faas_object_storage_follower_monitoring_enabled: true
+faas_object_storage_follower_user: ""
+faas_object_storage_follower_status_file: /srv/gregale/follower-status/status.json
+faas_object_storage_follower_binary: /usr/local/bin/object-storagectl

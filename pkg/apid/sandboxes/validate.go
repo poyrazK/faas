@@ -27,6 +27,11 @@ type createBody struct {
 	// desktop marks a create that named preset desktop: a preset session on
 	// the shared desktop base (ADR-20261124075005 amendment 2).
 	desktop bool
+	// platform marks a session the platform starts for itself (a promotion
+	// repair): it records no creator key and is not held to the caller's
+	// agent budget (ADR-20261209153953 §1, §4).
+	platform bool
+	// Only job admission pins a build. Ordinary sessions follow the live template.
 }
 
 // notYet names each field sessions do not take yet, and what to use.
@@ -52,8 +57,14 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 	}
 	in := body.CreateSandboxRequest
+	if _, reserved := in.Labels[repairSession]; reserved {
+		return agentstore.SandboxAdmission{}, api.ErrValidation("the label is reserved for Gregale")
+	}
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, Kind: in.Kind, Preset: in.Preset, Labels: in.Labels,
 		QueuedMax: api.AgentRunQueuedPerAccount[idx]}
+	if !body.platform {
+		a.CreatedByKeyID = creatorKeyID(ctx)
+	}
 	if in.SnapshotID != "" {
 		id, err := uuid.Parse(in.SnapshotID)
 		if err != nil {
@@ -61,6 +72,9 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		}
 		a.WorkspaceSnapshotID = id.String()
 	}
+	// proxyCountry is the named egress proxy's country, whose locale and
+	// timezone are the session's defaults (ADR-20261204171327 §2).
+	var proxyCountry string
 	checks := []func() *api.Problem{
 		func() *api.Problem { return h.validKind(acct.Plan, &a) },
 		func() *api.Problem {
@@ -71,7 +85,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return validTenant(&a, in.Tenant) },
 		func() *api.Problem { return validNetwork(&a, in.Network, h.WebNetwork) },
 		func() *api.Problem { return h.applyEgress(ctx, acct, &a, in.Network) },
-		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network) },
+		func() *api.Problem { return h.applyEgressProxy(ctx, acct, &a, in.Network, &proxyCountry) },
 		func() *api.Problem { return h.validPorts(acct, &a, in.Ports) },
 		func() *api.Problem { return h.validBrowser(acct, &a, in) },
 		func() *api.Problem {
@@ -81,10 +95,28 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		func() *api.Problem { return h.validDesktopProfile(acct, &a, in.DesktopProfile, body.desktop) },
 		func() *api.Problem { return h.validRecord(acct, &a, in.Record) },
 		func() *api.Problem { return validMaxActions(acct.Plan, &a, in.MaxActions) },
+		func() *api.Problem {
+			return validLocale(&a, sessionLocaleInput{Locale: in.Locale, Timezone: in.Timezone, Geolocation: in.Geolocation}, proxyCountry)
+		},
+		func() *api.Problem {
+			return validDevice(&a, sessionDeviceInput{Device: in.Device, Viewport: in.Viewport, UserAgent: in.UserAgent})
+		},
+		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
+		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
+		func() *api.Problem {
+			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
+		},
+		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
+		func() *api.Problem { return h.validVolumes(acct.Plan, &a, in.Volumes) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
 		if prob := check(); prob != nil {
+			return a, prob
+		}
+	}
+	if !body.platform {
+		if prob := h.budgetGate(ctx, acct); prob != nil {
 			return a, prob
 		}
 	}
@@ -181,9 +213,12 @@ func (h *Handler) validBrowser(acct state.Account, a *agentstore.SandboxAdmissio
 		return nil
 	}
 	for _, p := range a.Ports {
-		if p.Port == api.SandboxBrowserCDPPort {
-			return nil
+		if api.IsSandboxBrowserControlPort(p.Port) && p.Visibility == api.SandboxPortPublic {
+			return privateControlPortProblem()
 		}
+	}
+	if hasPort(a.Ports, api.SandboxBrowserCDPPort) {
+		return nil
 	}
 	if max := api.SandboxExposedPortsMax[acct.Plan.PlanIndex()]; len(a.Ports) >= max {
 		return api.ErrAgentLimit(acct.Plan, "SandboxExposedPortsMax", max, len(a.Ports)+1)

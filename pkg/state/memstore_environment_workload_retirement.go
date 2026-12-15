@@ -463,7 +463,7 @@ func (m *MemStore) ActivateEnvironmentGitOpsEmptyRetirement(ctx context.Context,
 	if err := m.activateWorkloadRetirementsLocked(memory, lease); err != nil {
 		return false, err
 	}
-	release, err := m.publishProjectReleaseSetLocked(memory.source.AccountID, memory.source.ProjectID, memory.source.EnvironmentSlug, ttl, members, true, grant)
+	release, err := m.publishProjectReleaseSetLocked(memory.source.AccountID, memory.source.ProjectID, memory.source.EnvironmentSlug, ttl, members, true, nil, grant)
 	if err != nil {
 		return false, err
 	}

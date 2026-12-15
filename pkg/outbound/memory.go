@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +20,7 @@ type memoryLease struct {
 	// lease lives (ADR-991).
 	bindingApp     string
 	endUser        string
+	customer       string
 	tags           []string
 	traceID        string
 	reservedTokens int64
@@ -53,15 +56,24 @@ type memoryState struct {
 	usageMonth               string
 	monthlyAICost            int64
 	aiUsage                  map[memoryAIUsageKey]AIUsageTotals
+	// aiCostFractions are each caller/model rollup's cost remainders below
+	// one millicent (ADR-20261207081550).
+	aiCostFractions map[memoryAIUsageKey]int64
 	// userUsage is today's per-end-user rollup (ADR-994), and tagUsage the
 	// per-tag one, with the tags the latest admissions limited (ADR-1436).
-	userUsage      map[string]AIUserUsageTotals
-	tagUsage       map[string]AIUserUsageTotals
+	userUsage map[string]AIUserUsageTotals
+	tagUsage  map[string]AIUserUsageTotals
+	// customerUsage is the UTC day per platform tenant
+	// (ADR-20261212122309).
+	customerUsage  map[string]AIUserUsageTotals
 	tagLimits      map[string]int64
 	bindingMinutes map[string]memoryMinute
 	// The limits of the latest admission, used to detect budget alerts at
 	// settlement (ADR-991), and the alerts and request log recorded.
-	aiLimits           aiBudgetLimits
+	aiLimits aiBudgetLimits
+	// customerDefaults are the integration's per-customer limits as the
+	// last admission named them, for the threshold events at settlement.
+	customerDefaults   memoryCustomerLimit
 	bindingTokenLimits map[string]*int64
 	aiAlerts           []AIBudgetAlert
 	aiRequestLog       []AIUsageRecord
@@ -127,6 +139,15 @@ type MemoryBackend struct {
 	promptAttempts []AIPromptAttemptRecord
 	// promptPrefixes are shared prompt-prefix sightings (ADR 20261019132139).
 	promptPrefixes map[memoryPromptPrefixKey]time.Time
+	// aiCustomers are the active platform tenants ResolveAICustomer knows
+	// (ADR-20261212122309), set with SetAICustomer.
+	aiCustomers map[aiCustomerKey]string
+	// aiCustomerLimits are customers' own limits by integration/tenant
+	// (ADR-20261212122309).
+	aiCustomerLimits map[string]memoryCustomerLimit
+	// aiCustomerEvents are the customer limit events published, once per
+	// integration, customer, day, kind and event (ADR-20261212122309).
+	aiCustomerEvents []AICustomerLimitEvent
 }
 
 func NewMemoryBackend() *MemoryBackend {
@@ -261,10 +282,10 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 		}
 		state.bindingTokenLimits[spec.BindingAppID] = copyInt64Pointer(spec.BindingDailyAITokenLimit)
 	}
-	inflight := state.inflightReservations(spec.BindingAppID, spec.AIEndUser)
+	inflight := state.inflightReservations(spec.BindingAppID, spec.AIEndUser, spec.AICustomer)
 	reserve := aiReservationFromSpec(spec)
 	user, tracked := state.userUsage[spec.AIEndUser]
-	if reason, retry, left, limited := aiBudgetFit(utcNow, aiBudgetState{
+	budget := aiBudgetState{
 		dailyTokens: state.dailyAITokenCount, bindingTokens: state.bindingAITokenCounts[spec.BindingAppID],
 		dailyCost: state.dailyAICost, monthlyCost: state.monthlyAICost,
 		inflightTokens: inflight.tokens, inflightBindingTokens: inflight.bindingTokens, inflightCost: inflight.cost,
@@ -273,8 +294,20 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 		userUntracked: spec.AIEndUser != "" && !tracked && len(state.userUsage) >= api.OutboundAIUsersPerDay,
 		// The call's limited tags are cost budgets like the rest.
 		tags: state.tagStates(spec),
-	}, aiBudgetLimitsFromSpec(spec), reserve); limited {
-		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left}, nil
+	}
+	limits := aiBudgetLimitsFromSpec(spec)
+	if spec.AICustomer != "" {
+		state.customerDefaults = memoryCustomerLimit{tokens: copyInt64Pointer(spec.CustomerDailyAITokenLimit),
+			cost: copyInt64Pointer(spec.CustomerDailyAICostLimit)}
+		b.customerState(state, spec, inflight).applyCustomer(&budget, &limits)
+	}
+	if reason, retry, left, limited := aiBudgetFit(utcNow, budget, limits, reserve); limited {
+		refusal := aiCustomerRefusal(reason, budget, limits)
+		if refusal != nil {
+			b.publishCustomerLimitEvent(AICustomerLimitEvent{IntegrationID: spec.IntegrationID, TenantID: spec.AICustomer,
+				UsageDate: utcNow.Format("2006-01-02"), Limit: refusal.Kind, Type: api.AIEventCustomerLimitReached})
+		}
+		return Decision{RetryAfter: retry, Reason: reason, RequestTimeout: ttl, AIBudgetLeft: left, AICustomerLimit: refusal}, nil
 	}
 	if spec.AITraceID != "" {
 		trace := state.traceState(spec.AITraceID, today, now)
@@ -300,7 +333,7 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 	}
 	id := uuid.NewString()
 	state.leases[id] = memoryLease{expiresAt: now.Add(ttl), bindingApp: spec.BindingAppID, endUser: spec.AIEndUser,
-		tags: append([]string(nil), spec.AITags...), traceID: spec.AITraceID, reservedTokens: reserve.tokens, reservedCost: reserve.cost}
+		customer: spec.AICustomer, tags: append([]string(nil), spec.AITags...), traceID: spec.AITraceID, reservedTokens: reserve.tokens, reservedCost: reserve.cost}
 	decision := Decision{
 		Granted: true, LeaseID: id, RequestTimeout: ttl,
 		CircuitBreakerFailureThreshold: spec.CircuitBreakerFailureThreshold,
@@ -526,11 +559,14 @@ func validUUID(value string) bool {
 	return err == nil
 }
 
-type memoryInflight struct{ tokens, bindingTokens, cost, userTokens, userCost int64 }
+type memoryInflight struct {
+	tokens, bindingTokens, cost, userTokens, userCost int64
+	customerTokens, customerCost                      int64
+}
 
 // inflightReservations sums live leases' reservations; expired leases were
 // already removed by the caller.
-func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInflight {
+func (s *memoryState) inflightReservations(bindingApp, endUser, customer string) memoryInflight {
 	var out memoryInflight
 	for _, lease := range s.leases {
 		out.tokens += lease.reservedTokens
@@ -542,6 +578,10 @@ func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInf
 			out.userTokens += lease.reservedTokens
 			out.userCost += lease.reservedCost
 		}
+		if customer != "" && lease.customer == customer {
+			out.customerTokens += lease.reservedTokens
+			out.customerCost += lease.reservedCost
+		}
 	}
 	for _, batch := range s.batches {
 		if batch.settled {
@@ -551,6 +591,10 @@ func (s *memoryState) inflightReservations(bindingApp, endUser string) memoryInf
 		out.cost += batch.batch.ReservedCostMillicents
 		if bindingApp != "" && batch.batch.BindingAppID == bindingApp {
 			out.bindingTokens += batch.batch.ReservedTokens
+		}
+		if customer != "" && batch.batch.PlatformTenantID == customer {
+			out.customerTokens += batch.batch.ReservedTokens
+			out.customerCost += batch.batch.ReservedCostMillicents
 		}
 	}
 	return out
@@ -583,8 +627,10 @@ func (s *memoryState) rollDay(today string) {
 		s.bindingDailyCounts = make(map[string]int64)
 		s.bindingAITokenCounts = make(map[string]int64)
 		s.aiUsage = make(map[memoryAIUsageKey]AIUsageTotals)
+		s.aiCostFractions = nil
 		s.userUsage = make(map[string]AIUserUsageTotals)
 		s.tagUsage = make(map[string]AIUserUsageTotals)
+		s.customerUsage = nil
 		s.contentCaptures = 0
 		s.settledLeases = nil
 		return
@@ -654,12 +700,14 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 		minute.tokens += record.Usage.BudgetTokens()
 		state.bindingMinutes[record.Caller] = minute
 	}
-	state.dailyAICost += record.CostMillicents
-	state.monthlyAICost += record.CostMillicents
 	key := memoryAIUsageKey{caller: record.Caller, model: record.Usage.Model}
 	if _, exists := state.aiUsage[key]; !exists && memoryDistinctModels(state.aiUsage) >= api.OutboundAIUsageModelsPerDay {
 		key.model = aiUsageOverflowModel
 	}
+	record = state.carryAICost(key, record)
+	record.reportSettledCost(record.CostMillicents)
+	state.dailyAICost += record.CostMillicents
+	state.monthlyAICost += record.CostMillicents
 	row := state.aiUsage[key]
 	row.Requests++
 	switch record.Outcome {
@@ -694,6 +742,10 @@ func (b *MemoryBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsageR
 	var tagDays []aiTagDay
 	for _, tag := range record.Tags {
 		tagDays = append(tagDays, state.recordTagUsage(tag, record))
+	}
+	if record.PlatformTenantID != "" {
+		state.recordCustomerUsage(record)
+		b.publishCustomerThresholdEvents(state, record.IntegrationID, record.PlatformTenantID, utcNow)
 	}
 	if record.EndUser != "" {
 		endUser, totals := state.recordUserUsage(record)
@@ -1004,3 +1056,37 @@ var _ RetryBudgetBackend = (*MemoryBackend)(nil)
 var _ ProviderCooldownBackend = (*MemoryBackend)(nil)
 var _ AIUsageBackend = (*MemoryBackend)(nil)
 var _ AIBudgetAlertRecorder = (*MemoryBackend)(nil)
+
+// carryAICost adds the call's cost remainder to its caller/model rollup's
+// and settles the call at its whole millicents, plus one when the
+// remainders fill a millicent, as the Postgres rollup does
+// (ADR-20261207081550). A log-export line written with the whole
+// millicents is rewritten to the settled cost.
+func (s *memoryState) carryAICost(key memoryAIUsageKey, record AIUsageRecord) AIUsageRecord {
+	if record.CostFraction == 0 {
+		return record
+	}
+	if s.aiCostFractions == nil {
+		s.aiCostFractions = make(map[memoryAIUsageKey]int64)
+	}
+	fraction := s.aiCostFractions[key] + record.CostFraction
+	whole := record.CostMillicents
+	if fraction >= aiCostFractionScale {
+		fraction -= aiCostFractionScale
+		whole++
+	}
+	s.aiCostFractions[key] = fraction
+	if record.Export != nil && whole != record.CostMillicents {
+		export := *record.Export
+		export.Line = strings.Replace(export.Line, aiLogExportCostField(record.CostMillicents), aiLogExportCostField(whole), 1)
+		record.Export = &export
+	}
+	record.CostMillicents, record.CostFraction = whole, 0
+	return record
+}
+
+// aiLogExportCostField is a log-export line's cost field and the comma
+// after it, which no other field of the line can contain.
+func aiLogExportCostField(millicents int64) string {
+	return `"cost_millicents":` + strconv.FormatInt(millicents, 10) + ","
+}

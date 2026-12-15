@@ -11,6 +11,10 @@
 #                                       rotation is in progress)
 #   key_escrow.sh status NAME...        print "<name> present|missing", plus
 #                                       "previous" while a rotation runs
+#   key_escrow.sh init DOMAIN           on the control plane, generate a new
+#                                       domain's first identity with gregalectl
+#                                       (refused when one is escrowed already);
+#                                       prints only its recipient
 #   key_escrow.sh rotate DOMAIN         on the control plane, keep the current
 #                                       identity as <domain>.age.previous and
 #                                       generate a new one with gregalectl;
@@ -19,7 +23,7 @@
 #                                       domain is re-sealed to the new identity
 #
 # NAME is fleet or a seal domain (outbound source alerting storage control
-# delivery account runtime build edge edge_tls).
+# delivery account runtime build edge edge_tls neon consumer).
 #
 # The escrow is KEY_ESCROW_DIR (default /etc/faas/secrets/key-escrow) on
 # KEY_ESCROW_HOST, a control-plane host: a 0700 root:root directory of 0400
@@ -37,7 +41,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: key_escrow.sh put NAME... | fetch OUT_DIR NAME... | status NAME... | rotate DOMAIN | retire DOMAIN" >&2
+  echo "usage: key_escrow.sh put NAME... | fetch OUT_DIR NAME... | status NAME... | init DOMAIN | rotate DOMAIN | retire DOMAIN" >&2
   exit 2
 }
 [[ $# -ge 1 ]] || usage
@@ -49,7 +53,7 @@ identity_pattern='^AGE-SECRET-KEY-1[0-9A-Z]+$'
 
 check_name() {
   case "$1" in
-    fleet | outbound | source | alerting | storage | control | delivery | account | runtime | build | edge | edge_tls) ;;
+    fleet | outbound | source | alerting | storage | control | delivery | account | runtime | build | edge | edge_tls | neon | consumer) ;;
     *)
       echo "::error::key_escrow: '$1' is not fleet or a seal domain" >&2
       exit 2
@@ -159,6 +163,25 @@ ln -- "$name.age" "$name.age.previous"
 mv -f -- "$tmp/$domain.age" "$name.age"
 cat -- "$tmp/$domain.age.pub"'
 
+# Runs on the control-plane host: DIR NAME DOMAIN GREGALECTL. A new domain's
+# first identity is generated where it is kept, so it never passes through
+# GitHub (ADR-20261110210000 §2).
+# shellcheck disable=SC2016
+init_script='set -euo pipefail
+dir=$1 name=$2 domain=$3 gregalectl=$4
+umask 077
+cd -- "$dir"
+[[ ! -e "$name.age" ]] || { echo "a $name identity is escrowed already; rotate it instead" >&2; exit 4; }
+tmp=$(mktemp -d "$dir/.init.XXXXXX")
+trap '\''rm -rf -- "$tmp"'\'' EXIT
+"$gregalectl" seal-domain init --domain "$domain" --dir "$tmp" >/dev/null
+grep -qE "^AGE-SECRET-KEY-1[0-9A-Z]+\$" "$tmp/$domain.age" || { echo "gregalectl wrote no age identity" >&2; exit 5; }
+grep -qE "^age1[0-9a-z]+\$" "$tmp/$domain.age.pub" || { echo "gregalectl wrote no age recipient" >&2; exit 5; }
+chmod 0400 "$tmp/$domain.age"
+mv -n -- "$tmp/$domain.age" "$name.age"
+[[ ! -e "$tmp/$domain.age" ]] || { echo "a $name identity appeared meanwhile; rotate it instead" >&2; exit 4; }
+cat -- "$tmp/$domain.age.pub"'
+
 # Runs on the control-plane host: DIR NAME.
 # shellcheck disable=SC2016
 retire_script='set -euo pipefail
@@ -231,6 +254,21 @@ case "$cmd" in
     [[ $# -ge 1 ]] || usage
     for name in "$@"; do check_name "$name"; done
     remote "$status_script" "$remote_dir" "$@"
+    ;;
+  init)
+    [[ $# -eq 1 ]] || usage
+    check_name "$1"
+    if [[ "$1" == fleet ]]; then
+      echo "::error::key_escrow: the fleet identity is not a seal domain" >&2
+      exit 2
+    fi
+    recipient=$(remote "$init_script" "$remote_dir" "$1" "$(gregalectl_domain "$1")" "${KEY_ESCROW_GREGALECTL:-/usr/local/bin/gregalectl}")
+    if ! [[ "$recipient" =~ ^age1[0-9a-z]+$ ]]; then
+      echo "::error::key_escrow: init returned no recipient" >&2
+      exit 1
+    fi
+    echo "$1 created; set SEAL_DOMAIN_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')_AGE_RECIPIENT to:"
+    echo "$recipient"
     ;;
   rotate)
     [[ $# -eq 1 ]] || usage

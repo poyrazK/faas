@@ -236,6 +236,34 @@ tests:
         summary: "The events kill switch is refusing publishes"
         description: "The events capability's kill switch has been off for at least an hour while producers kept publishing: every publish answers 503 events_paused and routing is held. Turn it back on once the incident is over."
         runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+- name: a ready retry wake alerts only while it stays stalled
+  interval: 1m
+  input_series:
+  - series: 'apid_event_handler_retry_oldest_ready_wake_seconds{job="apid",instance="a"}'
+    values: '0 20 31 64 0'
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: FaasEventHandlerRetryWakeStalled
+    exp_alerts: []
+  - eval_time: 2m
+    alertname: FaasEventHandlerRetryWakeStalled
+    exp_alerts: []
+  - eval_time: 3m
+    alertname: FaasEventHandlerRetryWakeStalled
+    exp_alerts:
+    - exp_labels:
+        severity: warn
+        component: apid
+        family: event_routing
+        public_status: internal
+      exp_annotations:
+        summary: "An event-triggered handler retry is still ready"
+        description: "The oldest ready handler retry wake has exceeded 30 seconds for a minute. Check apid retry worker health and database claim latency."
+        runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasEventDriven.md"
+  - eval_time: 4m
+    alertname: FaasEventHandlerRetryWakeStalled
+    exp_alerts: []
+
 - name: a schedd's dispatch pool held full
   interval: 1m
   input_series:

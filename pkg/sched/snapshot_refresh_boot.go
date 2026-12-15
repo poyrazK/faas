@@ -111,11 +111,19 @@ func (r *SnapshotRefresher) admitRefresh(ctx context.Context, nodeID string, t r
 	}
 	cpu := appCPUBookingMillicores(t.app)
 	wakeID := uuid.NewString()
-	ins, placement, _, err := e.createWithNodePlacement(ctx, Request{
+	refreshRequest := Request{
 		AppID: t.app.ID, Plan: t.acct.Plan, RAMMB: t.app.RAMMB, VCPU: appVCPUs(t.app),
 		CPUMillicores: cpu, MaxConcurrency: t.app.MaxConcurrency, BookedCPUMillicores: appCPUBookingMillicores(t.app),
 		PreferredNodeID: nodeID, ExcludeNodeIDs: others,
-	}, false, func(admitCtx context.Context, p Placement) (state.Instance, error) {
+	}
+	// ADR-20261204195146: a developer layer still uploading boots only where
+	// it is; the refresh is deferred rather than waiting.
+	refreshRequest, err = e.pinPendingLayer(ctx, refreshRequest, t.app, t.dep)
+	if err != nil {
+		r.log.Info("snapshot refresh: layer still uploading or lost", "node_id", nodeID, "app_id", t.app.ID, "err", err)
+		return state.Instance{}, Placement{}, SnapshotRefreshDeferred
+	}
+	ins, placement, _, err := e.createWithNodePlacement(ctx, refreshRequest, false, func(admitCtx context.Context, p Placement) (state.Instance, error) {
 		if p.NodeID != nodeID {
 			return state.Instance{}, state.ErrNodeCapacity
 		}

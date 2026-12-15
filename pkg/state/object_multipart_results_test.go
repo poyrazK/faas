@@ -16,6 +16,83 @@ import (
 func TestObjectMultipartResultsMem(t *testing.T) { multipartResultsSuite(t, state.NewMemStore()) }
 func TestObjectMultipartResultsPG(t *testing.T)  { st, _ := pgStore(t); multipartResultsSuite(t, st) }
 
+func TestOwnedMultipartCompletionReservationMem(t *testing.T) {
+	ownedMultipartCompletionReservation(t, state.NewMemStore())
+}
+
+func TestOwnedMultipartCompletionReservationPG(t *testing.T) {
+	st, _ := pgStore(t)
+	ownedMultipartCompletionReservation(t, st)
+}
+
+func ownedMultipartCompletionReservation(t *testing.T, st accountingStore) {
+	t.Helper()
+	ctx := t.Context()
+	b, u := prepareChecksumUpload(t, st, "overwrite")
+	checksum := u.Checksum.Clone()
+	capacity := st.(state.ObjectCapacityStore)
+	writeID := uuid.NewString()
+	if err := capacity.BeginObjectWrite(ctx, b.AccountID, b.ID, writeID, u.Key, 11, accountingPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	if err := capacity.SettleObjectWrite(ctx, b.AccountID, b.ID, writeID); err != nil {
+		t.Fatal(err)
+	}
+	sessions := st.(state.ObjectMultipartUploadStore)
+	reservation := st.(state.OwnedMultipartCompletionReservationStore)
+	results := st.(state.ObjectMultipartCompletionStore)
+	parts := []api.ObjectMultipartCompletedPart{{PartNumber: 1, ETag: `"new-part"`}}
+	u.CompletionConditions = api.ObjectWriteConditions{IfMatch: `"previous"`}
+	claimed, err := reservation.PrepareOwnedObjectMultipartCompletion(ctx, u, "first", 30, parts, accountingPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUsage := func(bytes int64) {
+		t.Helper()
+		usage, err := st.ObjectUsage(ctx, b.AccountID, time.Now())
+		if err != nil || usage.Buckets[0].GrantedBytes != bytes || usage.Buckets[0].GrantedKeys != 1 {
+			t.Fatal("incorrect overwrite charge", usage, err)
+		}
+	}
+	checkUsage(30)
+	stale := claimed
+	stale.LeaseToken = "other"
+	if err = reservation.ReleaseUnstartedObjectMultipartCompletion(ctx, stale); err == nil {
+		t.Fatal("stale lease released capacity")
+	}
+	if err = reservation.ReleaseUnstartedObjectMultipartCompletion(ctx, claimed); err != nil {
+		t.Fatal(err)
+	}
+	checkUsage(11)
+	u, err = sessions.GetObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID)
+	if err != nil || u.State != state.ObjectMultipartActive || u.SizeBytes != 0 || !u.CompletionConditions.Empty() || u.LeaseToken != "" || len(u.Parts) != 0 ||
+		u.Checksum.Policy != checksum.Policy || len(u.Checksum.Parts) != 0 || u.Checksum.Value != "" {
+		t.Fatal("unstarted completion did not reopen", u, err)
+	}
+	u.Checksum = checksum
+	dispatched, err := reservation.PrepareOwnedObjectMultipartCompletion(ctx, u, "second", 30, parts, accountingPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = reservation.ReleaseUnstartedObjectMultipartCompletion(ctx, claimed); err == nil {
+		t.Fatal("old dispatch released the new hold")
+	}
+	versioning := st.(state.ObjectBucketVersioningStore)
+	if _, err = versioning.RequestObjectBucketVersioning(ctx, b.AccountID, b.AppID, b.ID, "Enabled"); err != nil {
+		t.Fatal(err)
+	}
+	if err = results.DispatchObjectMultipartCompletion(ctx, dispatched); err != nil {
+		t.Fatal("versioning transition fenced an existing reservation", err)
+	}
+	checkUsage(30)
+	if err = reservation.ReleaseUnstartedObjectMultipartCompletion(ctx, dispatched); err == nil {
+		t.Fatal("dispatch was reopened")
+	}
+	if _, err = results.FinishObjectMultipartCompletion(ctx, dispatched, state.ObjectMultipartCompletionResult{ETag: `"completed"`, Checksum: checksum.Digest}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func preparedMultipartResult(t *testing.T, st accountingStore, key string, conditions ...api.ObjectWriteConditions) (state.ObjectBucket, state.ObjectMultipartUpload) {
 	t.Helper()
 	b, u := activeTrackedUpload(t, st, key)
@@ -52,7 +129,7 @@ func multipartResultRejection(t *testing.T, st accountingStore) {
 	ctx := t.Context()
 	b, u := preparedMultipartResult(t, st, "rejected", api.ObjectWriteConditions{IfNoneMatch: "*"})
 	results := st.(state.ObjectMultipartCompletionStore)
-	sessions := st.(state.ObjectMultipartUploadStore)
+	sessions := st.(state.ObjectMultipartRecoveryStore)
 	if err := results.DispatchObjectMultipartCompletion(ctx, u); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +140,11 @@ func multipartResultRejection(t *testing.T, st accountingStore) {
 	}
 	if err := results.RetryObjectMultipartCompletion(ctx, u, state.ObjectMultipartCompletionResult{RecoveryCursor: "private_cursor", VersionsObserved: true}, "temporary", time.Second); err != nil {
 		t.Fatal(err)
+	}
+	retryBacklog, err := sessions.ObjectMultipartRecoveryBacklog(ctx, false)
+	firstFailure := retryBacklog[b.BackendID].OldestFailure
+	if err != nil || firstFailure.FirstFailedAt.IsZero() || firstFailure.Operation != state.ObjectMultipartCompletingConditional || firstFailure.ErrorCode != "temporary" {
+		t.Fatalf("completion backoff is missing from the recovery backlog: %+v, %v", retryBacklog, err)
 	}
 	time.Sleep(1100 * time.Millisecond)
 	got, err := sessions.GetObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID)
@@ -82,6 +164,10 @@ func multipartResultRejection(t *testing.T, st accountingStore) {
 	got, err = sessions.GetObjectMultipartUpload(ctx, b.AccountID, b.AppID, b.ID, u.ID)
 	if err != nil || got.State != state.ObjectMultipartAborting || got.CompletionErrorCode != "precondition_failed" || !got.CompletionVersionsObserved || got.CompletionRecoveryCursor != "" {
 		t.Fatal(got, err)
+	}
+	retryBacklog, err = sessions.ObjectMultipartRecoveryBacklog(ctx, false)
+	if err != nil || !retryBacklog[b.BackendID].OldestFailure.FirstFailedAt.IsZero() {
+		t.Fatalf("completion failure carried into the abort phase: %+v, %v", retryBacklog, err)
 	}
 	usage, err := st.ObjectUsage(ctx, b.AccountID, time.Now())
 	if err != nil || usage.Buckets[0].MultipartBytes != 30 {

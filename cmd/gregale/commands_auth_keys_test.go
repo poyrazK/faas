@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -35,8 +36,9 @@ func newAuthKeyWorld(t *testing.T, secrets map[string]string) *authKeyWorld {
 		w.created[name] = "2026-10-14T00:00:00Z"
 	}
 	w.load()
-	old, oldPoll := (*main.AuthAdminHTTPClient), (*main.AuthKeyChangePoll)
+	old, oldPoll, oldLearn := (*main.AuthAdminHTTPClient), (*main.AuthKeyChangePoll), (*main.AuthKeyLearnWait)
 	(*main.AuthKeyChangePoll) = time.Millisecond
+	(*main.AuthKeyLearnWait) = func(context.Context) error { return nil }
 	(*main.AuthAdminHTTPClient) = &http.Client{Transport: authRoundTrip(func(r *http.Request) (*http.Response, error) {
 		recorder := httptest.NewRecorder()
 		w.mu.Lock()
@@ -47,7 +49,9 @@ func newAuthKeyWorld(t *testing.T, secrets map[string]string) *authKeyWorld {
 		main.WriteJSONTest(recorder, w.running)
 		return recorder.Result(), nil
 	})}
-	t.Cleanup(func() { (*main.AuthAdminHTTPClient), (*main.AuthKeyChangePoll) = old, oldPoll })
+	t.Cleanup(func() {
+		(*main.AuthAdminHTTPClient), (*main.AuthKeyChangePoll), (*main.AuthKeyLearnWait) = old, oldPoll, oldLearn
+	})
 	authIssuerServer(t, func(rw http.ResponseWriter, r *http.Request) bool {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -110,8 +114,24 @@ func TestAuthKeysRotateStagesThenActivatesAndKeepsThePreviousKey(t *testing.T) {
 	resetJSONEnv(t)
 	world := newAuthKeyWorld(t, initialAuthKeys())
 	out := captureAuthStdout(t)
+	// Verifiers refetch an unknown key at most every 30 s, so the new key
+	// signs only after a wait that starts once the running app publishes it.
+	waited := false
+	(*main.AuthKeyLearnWait) = func(context.Context) error {
+		world.mu.Lock()
+		defer world.mu.Unlock()
+		keys := world.running["keys"].(map[string]any)
+		if verifying, _ := keys["verifying"].([]string); keys["signing"] != "0A1B2C3D" || len(verifying) != 1 || world.restarts != 1 {
+			t.Errorf("waited before the standby key was published, or after it signed: restarts=%d running=%v", world.restarts, world.running)
+		}
+		waited = true
+		return nil
+	}
 	if code := main.CmdAuth([]string{"keys", "rotate", "shop-auth"}); code != 0 {
 		t.Fatalf("rotate = %d: %s", code, out)
+	}
+	if !waited {
+		t.Fatal("rotate made the standby key sign without waiting for verifiers to refetch")
 	}
 	var added string
 	for name := range world.secrets {

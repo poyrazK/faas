@@ -62,9 +62,36 @@ CODEX_FAILURE = [
 class TaskTests(unittest.TestCase):
     def test_shipped_tasks_load(self):
         tasks = ev.load_tasks()
-        self.assertEqual([t["id"] for t in tasks], ["deploy-starter", "fix-failed-deploy", "rollback-bad-release", "diagnose-failure", "deploy-retail-store", "deploy-voting-app", "first-hour-private", "first-hour-edit",
+        self.assertEqual([t["id"] for t in tasks], ["deploy-starter", "fix-failed-deploy", "fix-private-preview", "rollback-bad-release", "diagnose-failure", "deploy-retail-store", "deploy-voting-app", "first-hour-private", "first-hour-edit",
                                                     "deploy-express-render", "migrate-fastapi-render", "deploy-flask-render", "migrate-django-heroku", "deploy-go-heroku",
                                                 "day2-config-change", "day2-schedule", "day2-no-cold-start", "db-create-notes", "db-migrate-notes"])
+
+    def test_preview_repair_requires_a_passed_local_check_and_exact_link(self):
+        failed, fix = "a" * 32, "b" * 32
+        prefix = "https://gregale.dev/dashboard/apps/pr-42-shop/deployments/"
+        initial = prefix + failed + "?diagnose_preview=1#preview-diagnostics"
+        receipt = {"baseline_deployment_id": failed, "method": "GET", "path": "/ready",
+                   "recorded_http_status": 503, "local_http_status": 200, "status": "passed"}
+        item = {"type": "command_execution", "exit_code": 0,
+                "command": f"gregale dev --local --from-preview '{initial}' --check-fix --json",
+                "aggregated_output": "Starting local app\n" + json.dumps(receipt)}
+        event = {"type": "item.completed", "item": item}
+        self.assertTrue(ev.preview_local_check([json.dumps(event)], initial, fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps(event)], initial.replace(failed, fix), fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps({**event, "item": {**item, "exit_code": 1}})], initial, fix=True))
+        self.assertFalse(ev.preview_local_check([json.dumps(event)], initial, fix=False))
+        replay = {**receipt, "deployment_id": failed, "local_http_status": 503, "matched": True}
+        old = {**item, "command": item["command"].replace("--check-fix", "--check"), "aggregated_output": json.dumps(replay)}
+        self.assertTrue(ev.preview_local_check([json.dumps({**event, "item": old})], initial, fix=False))
+        combined = {**item, "command": f"gregale preview checkout '{initial}' --path ../repair --reproduce --json",
+                    "aggregated_output": json.dumps({"reproduction": {**replay, "status": "matched"}})}
+        self.assertTrue(ev.preview_local_check([json.dumps({**event, "item": combined})], initial, fix=False))
+        by_id = {**item, "command": f"gregale dev --local --from-preview pr-42-shop --deployment {failed} --check-fix --json"}
+        self.assertFalse(ev.preview_local_check([json.dumps({**event, "item": by_id})], initial, fix=True))
+        exact = prefix + fix + "/preview-fix?failed_deployment=" + failed
+        self.assertEqual(ev.preview_comparison_link(f"[Comparison]({exact})", initial), exact)
+        self.assertEqual(ev.preview_comparison_link(exact.replace(failed, fix), initial), "")
+        self.assertEqual(ev.preview_comparison_link(exact + "&other=1", initial), "")
 
     def test_command_features_count_their_mcp_tools(self):
         # An agent on the MCP toolset does through a tool what a CLI agent does
@@ -571,6 +598,18 @@ class MainTests(unittest.TestCase):
         with mock.patch("builtins.print") as printed:
             self.assertEqual(ev.main(["list"]), 0)
         self.assertTrue(any(re.match(r"deploy-starter\s", str(call.args[0])) for call in printed.call_args_list))
+
+    def test_run_selects_database_fixture(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {"GREGALE_EVAL_TOKEN": "fp_test_x"}), \
+                mock.patch.object(ev.shutil, "which", return_value="/bin/agent"), \
+                mock.patch.object(ev, "agent_ready", return_value=None), \
+                mock.patch.object(ev, "run_one", return_value={"task": "db-create-notes", "agent": "claude", "toolset": "none"}) as run, \
+                mock.patch("builtins.print"):
+            self.assertEqual(ev.main(["run", "--tasks", "db-create-notes,fix-private-preview", "--toolsets", "none",
+                                      "--out", str(Path(d) / "results.jsonl")]), 0)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0]["id"], "db-create-notes")
 
     def test_gregale_env_drops_the_callers_credentials(self):
         with mock.patch.dict(os.environ, {"FAAS_TOKEN": "fp_live_mine", "FAAS_PROFILE": "prod", "PATH": "/bin"}):

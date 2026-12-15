@@ -13,9 +13,21 @@ compute nodes can stop holding the runtime seal domain's identity.
    CD then fetches the runtime identity from the escrow for the control
    plane too.
 2. Set `faas_secretd_listen: "tcp://<control plane private address>:8098"` in
-   the control plane's Ansible variables and converge. The role creates the
+   the control plane's Ansible variables and converge. A manifest-driven
+   fleet sets `secretd: {enabled: true}` in its manifest instead; `gregalectl
+   manifest ansible` then renders the variable on the control-plane host,
+   listening on its fleet address, and `faas_secretd_target` on every compute
+   host for imaged's verification secrets (below). schedd's peer grants
+   (step 1 of "Turn it on for a compute node") stay off until the manifest
+   also sets `secretd: {peer_grants: true}`. The role creates the
    `faas-secretd` user, issues the `secretd.faas` leaf and installs the unit
-   and its drop-in. The release activation starts it.
+   and its drop-in. The release activation starts it. The role stops the
+   converge if `runtime.age` is not staged (step 1) or if the listener's host
+   resolves to anything but a private or loopback address. A manifest change
+   moves the control plane's environment hash, so that release converges
+   every control-plane role, PostgreSQL's included; a role whose rendered
+   configuration changed restarts its service, so watch apid and schedd
+   through that rollout.
 3. Check: `systemctl status faas-secretd`, and
    `journalctl -u faas-secretd` shows `secretd: serving` with
    `identities=1` (2 during a rotation).
@@ -54,6 +66,31 @@ drop-in restores the historical fleet-only verification path; runtime-domain
 cutovers require the new verifier. This change does not stage the private
 runtime identity in apid.
 
+## Verification secrets on compute (MCP probe secrets)
+
+imaged opens verification secrets through secretd: an MCP listing's probe
+secret (ADR-20261127191645), the bearer token the tool contract gate and the
+listing's behavior checks call a production candidate with. imaged holds the
+deployment's verification lease while it asks, and secretd opens only keys
+the listing or the app's verification contract names. With
+`faas_secretd_target` set on a compute node, compute_only_service installs
+`faas-imaged.service.d/97-faas-imaged-secretd-client.conf` (the node's
+`secret-opener` leaf as a credential and `FAAS_SECRETD_TARGET`) and restarts
+imaged once. Until vmmd_service has issued the whole leaf (key, certificate
+and CA), the converge prints a warning and leaves imaged as it is, so the
+gate keeps failing closed on that node. A renewed leaf restarts imaged with
+vmmd and schedd. Registry pulls through secretd use this same drop-in's
+client.
+
+Without it, every production deploy of an MCP server published with
+`--probe-secret` (every `external-oauth` listing) fails closed:
+`smoke_contract_unavailable` until the recovery window ends, then
+`deployment_verification_unavailable`, and the contract check reads
+`unverified`. Check after a converge: `systemctl show faas-imaged -p
+Environment` names `FAAS_SECRETD_TARGET`, and a production deploy of a
+probe-secret listing records a `compatible` (or `breaking`) contract check,
+not `unverified`.
+
 ## Turn it on for a compute node (slice 3c-1)
 
 Prerequisite: `faas_seal_domain_runtime_binding_required: true` on compute
@@ -64,7 +101,10 @@ grants go on everywhere before any vmmd asks secretd:
 
 1. **Grants (every compute node).** Set
    `faas_secretd_target: "tcp://<control plane private address>:8098"` for
-   all compute nodes and converge. vmmd_service issues each node's
+   all compute nodes with `faas_schedd_secretd_grants: true` (off by default)
+   and converge. A manifest-driven fleet sets
+   `secretd: {enabled: true, peer_grants: true}`. Delivery (3g), internal
+   tokens (3k) and `faas_vmmd_secretd_open` refuse to converge without it. vmmd_service issues each node's
    `secret-opener` client leaf on the control plane; compute_only_service
    gives schedd `FAAS_SCHEDD_SECRETD_TARGET`. Nothing opens differently yet.
    Check: each schedd's journal shows `schedd: peers granted app secrets

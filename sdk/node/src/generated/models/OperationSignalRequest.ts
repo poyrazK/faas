@@ -7,7 +7,7 @@
  */
 export type OperationSignalRequest = {
   /**
-   * Idempotency key for this delivery
+   * Idempotency key for this delivery, per operation.
    */
   signal_id: string;
   event: string;

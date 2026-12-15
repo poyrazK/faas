@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -87,8 +88,31 @@ func pgRecordBlockedLifecycle(ctx context.Context, tx pgx.Tx, appID, deploymentI
 }
 
 // Roll back all business writes before persisting the denied review separately.
-func (s *PgStore) authorizeProductionLifecycle(ctx context.Context, tx pgx.Tx, id string, recovery bool) error {
-	err := pgAuthorizeProductionLifecycle(ctx, tx, id, recovery)
+func (s *PgStore) authorizeProductionLifecycle(ctx context.Context, tx pgx.Tx, id string, recovery bool, fullTraffic ...bool) error {
+	err := pgAuthorizeProductionLifecycle(ctx, tx, id, recovery, len(fullTraffic) > 0 && fullTraffic[0])
+	var drift *ReleaseEventHandlerRoutingDriftError
+	if errors.As(err, &drift) {
+		traffic, readErr := sqlc.New().ReadLifecycleCurrentTraffic(ctx, tx, id)
+		if readErr != nil {
+			return readErr
+		}
+		if rollbackErr := tx.Rollback(context.WithoutCancel(ctx)); rollbackErr != nil {
+			return rollbackErr
+		}
+		body, _ := json.Marshal(struct {
+			Action  string `json:"action"`
+			Reason  string `json:"reason"`
+			Traffic int32  `json:"from_percent"`
+		}{api.ReleaseEventHandlerRoutingDrift, drift.Error(), traffic})
+		_, auditErr := s.AppendDeploymentAudit(ctx, DeploymentAudit{
+			DeploymentID: uuid.MustParse(id), AccountID: &drift.accountID, Kind: DeployRolloutHeld,
+			Actor: "system", Data: body,
+		})
+		if auditErr != nil {
+			return auditErr
+		}
+		return err
+	}
 	var blocked *RouteGateBlockedError
 	if !errors.As(err, &blocked) {
 		return err

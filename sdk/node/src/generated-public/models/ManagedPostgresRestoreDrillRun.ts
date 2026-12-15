@@ -37,7 +37,7 @@ export type ManagedPostgresRestoreDrillRun = {
    */
   time_to_check_ms?: number;
   /**
-   * On history lists
+   * On history lists, true when the run used the current source data identity.
    */
   matches_current_source?: boolean;
 };

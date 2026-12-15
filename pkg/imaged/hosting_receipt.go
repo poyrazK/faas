@@ -99,6 +99,9 @@ func HostingHealthPath(app state.App, dep state.Deployment) string {
 // Direct OCI images with TCP readiness, and gRPC apps, use candidate route
 // connectivity.
 func VerifyHostingDeployment(ctx context.Context, verifier apihostingreceipt.Verifier, app state.App, dep state.Deployment) (apihostingreceipt.SmokeResult, error) {
+	if path := dep.StagedResponsePath(); path != "" {
+		return verifier.VerifyDeployment(ctx, app.Slug, path, dep.ID)
+	}
 	if routeConnectivitySmoke(app, dep) {
 		if runnerFunctionHealth(app, dep) {
 			// The same lenient route check, on the runner's own path.

@@ -30,3 +30,6 @@ CREATE TABLE orgs (id uuid PRIMARY KEY, personal_org boolean NOT NULL, resource_
 CREATE TABLE org_memberships (org_id uuid NOT NULL, account_id uuid NOT NULL, role text NOT NULL, removed_at timestamptz);
 CREATE TABLE crons (id uuid PRIMARY KEY, app_id uuid NOT NULL, schedule text NOT NULL, org_id uuid);
 CREATE TABLE alert_rules (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid, org_id uuid);
+CREATE TABLE object_buckets (id uuid PRIMARY KEY, org_id uuid, name text NOT NULL, state text NOT NULL);
+CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid, label text, status text NOT NULL, revoked_at timestamptz);
+CREATE TABLE org_invitations (id uuid PRIMARY KEY, org_id uuid NOT NULL, consumed_at timestamptz, revoked_at timestamptz);

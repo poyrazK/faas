@@ -45,7 +45,7 @@ const refunds = defineOutboundAction(stripeRefundContract, {
 
 Python exposes `OutboundAction[Input, Output, Access]`,
 `PostgresOutboundActionStore`, `StripeRefundActionProvider` and
-`stripe_refund_contract` in `faas_sdk.preview`, with corresponding snake-case
+`stripe_refund_contract` in `gregale.preview`, with corresponding snake-case
 arguments. See the complete [Node](../examples/sdk-csv-jobs/refund.mjs) and
 [Python](../examples/sdk-csv-jobs/refund_backend.py) definitions.
 

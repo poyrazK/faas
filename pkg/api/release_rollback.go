@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// RollbackCrossedRelease is a release command that ran after a rollback
-// target last served (ADR-1448). A rollback does not undo it.
+// RollbackCrossedRelease describes a release command included in code rollback
+// or managed database restore planning.
 type RollbackCrossedRelease struct {
 	DeploymentID string `json:"deployment_id"`
 	Revision     int    `json:"revision,omitempty"`

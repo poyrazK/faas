@@ -170,7 +170,7 @@ func TestStartServiceTCPProxy(t *testing.T) {
 		return runDeps{listen: listen, metrics: gateway.NewMetrics(), nodeCache: makeNodeCacheForTest(&fakeSubscribe{}, nil, nil)}
 	}
 
-	if _, err := startServiceTCPProxy(context.Background(), runDeps{}, "10.100.0.1:10082", services, store, nil, log); err == nil {
+	if _, err := startServiceTCPProxy(context.Background(), runDeps{}, "10.100.0.1:10082", services, store, "", nil, log); err == nil {
 		t.Fatal("started without the vmmd node cache and metrics")
 	}
 	noIdentity := gateway.NewServiceProxy(gateway.ServiceProxyConfig{
@@ -179,11 +179,11 @@ func TestStartServiceTCPProxy(t *testing.T) {
 			return gateway.ServiceCaller{}, nil
 		},
 	})
-	if _, err := startServiceTCPProxy(context.Background(), newDeps(net.Listen), "10.100.0.1:10082", noIdentity, store, nil, log); err == nil {
+	if _, err := startServiceTCPProxy(context.Background(), newDeps(net.Listen), "10.100.0.1:10082", noIdentity, store, "", nil, log); err == nil {
 		t.Fatal("started without source-address caller identity")
 	}
 	refuse := func(string, string) (net.Listener, error) { return nil, errors.New("address in use") }
-	if _, err := startServiceTCPProxy(context.Background(), newDeps(refuse), "10.100.0.1:10082", services, store, nil, log); err == nil {
+	if _, err := startServiceTCPProxy(context.Background(), newDeps(refuse), "10.100.0.1:10082", services, store, "", nil, log); err == nil {
 		t.Fatal("a listen failure was not reported")
 	}
 
@@ -198,7 +198,7 @@ func TestStartServiceTCPProxy(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errc := make(chan error, 1)
-	if _, err := startServiceTCPProxy(ctx, deps, "10.100.0.1:10082", services, store, errc, log); err != nil {
+	if _, err := startServiceTCPProxy(ctx, deps, "10.100.0.1:10082", services, store, "", errc, log); err != nil {
 		t.Fatalf("startServiceTCPProxy: %v", err)
 	}
 	conn, err := net.Dial("tcp", bound.Addr().String())
@@ -232,7 +232,7 @@ func TestStartServiceTCPProxy(t *testing.T) {
 		bound = ln
 		return ln, err
 	})
-	drainSessions, err := startServiceTCPProxy(handoffCtx, deps, "10.100.0.1:10082", services, store, errc, log)
+	drainSessions, err := startServiceTCPProxy(handoffCtx, deps, "10.100.0.1:10082", services, store, "", errc, log)
 	if err != nil {
 		t.Fatalf("startServiceTCPProxy: %v", err)
 	}

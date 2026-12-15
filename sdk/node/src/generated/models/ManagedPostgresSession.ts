@@ -16,5 +16,9 @@ export type ManagedPostgresSession = {
    * Short-lived cancel target for this execution when available.
    */
   target_id?: string;
+  /**
+   * Start time of the PostgreSQL client backend.
+   */
+  backend_start?: string;
 };
 

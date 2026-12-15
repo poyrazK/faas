@@ -42,6 +42,8 @@ func cmdMCP(args []string) int {
 		return cmdMCPConnections(args[1:])
 	case "approval-channels":
 		return cmdMCPApprovalChannels(args[1:])
+	case "approval-defaults":
+		return cmdMCPApprovalDefaults(args[1:])
 	case "serve":
 		return cmdMCPServe(args[1:])
 	case "init":
@@ -87,8 +89,14 @@ func cmdMCP(args []string) int {
 			return cmdMCPContract(args[1:])
 		}
 		return cmdMCPListing(args[1:])
+	case "credentials":
+		// Consumers run the set/unset/status verbs with a consumer key and
+		// no Gregale login; the seller verbs check the release themselves.
+		return cmdMCPCredentials(args[1:])
 	case "auth", "replay", "insights", "keys":
-		if !mcpGatewayPreviewCLI() {
+		// MCP gateway surfaces: shown to the accounts mcp_gateway_auth
+		// releases them to.
+		if !mcpGatewayForAccount() {
 			printCommandValidation(os.Stderr, "unknown mcp subcommand %q\n", args[0])
 			return unknownSubcommandChoices(os.Stderr, "mcp", nestedCliCommand("mcp"), args[0])
 		}

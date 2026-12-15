@@ -67,6 +67,10 @@ func (m *management) defaultAccess(write bool) error {
 }
 
 func (m *management) environmentAccess(ctx context.Context, project, environment string, write, wholeProject bool) (api.ProjectResponse, api.ProjectEnvironmentResponse, error) {
+	return m.environmentAccessWithClient(ctx, m.client, project, environment, write, wholeProject)
+}
+
+func (m *management) environmentAccessWithClient(ctx context.Context, client *api.Client, project, environment string, write, wholeProject bool) (api.ProjectResponse, api.ProjectEnvironmentResponse, error) {
 	var p api.ProjectResponse
 	var e api.ProjectEnvironmentResponse
 	if validateSegment(project, "project") != nil || !api.ValidProjectEnvironmentSlug(environment) {
@@ -81,11 +85,11 @@ func (m *management) environmentAccess(ctx context.Context, project, environment
 		}
 	}
 	var err error
-	p, err = m.client.GetProject(ctx, project)
+	p, err = client.GetProject(ctx, project)
 	if err != nil {
 		return p, e, err
 	}
-	e, err = m.client.GetProjectEnvironment(ctx, project, environment)
+	e, err = client.GetProjectEnvironment(ctx, project, environment)
 	if err != nil {
 		return p, e, err
 	}
@@ -109,7 +113,7 @@ func (m *management) environmentAccess(ctx context.Context, project, environment
 			if m.opts.Environments != nil && grant.Apps[w.Slug] == "" {
 				return p, e, invalid("app_access_denied", "project workloads changed since environment consent; reconnect")
 			}
-			a, err := m.client.GetApp(ctx, w.Slug)
+			a, err := client.GetApp(ctx, w.Slug)
 			if err != nil {
 				return p, e, err
 			}

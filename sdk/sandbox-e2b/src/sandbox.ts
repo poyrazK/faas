@@ -14,6 +14,24 @@ const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter',
 /** Template names E2B code commonly passes for the stock image. */
 const DEFAULT_TEMPLATES = new Set(['base', 'default']);
 
+/** A browser session's viewport (ADR-20261205144118 §1). */
+export type Viewport = {
+  width: number;
+  height: number;
+  /** Device pixel ratio; 1 when omitted. */
+  scale?: number;
+  /** A mobile layout with touch. */
+  mobile?: boolean;
+};
+
+/** Where a browser session's pages are (ADR-20261204171327 §1). */
+export type Geolocation = {
+  latitude: number;
+  longitude: number;
+  /** Metres; 100 when omitted. */
+  accuracy?: number;
+};
+
 export type ConnectionOpts = ApiOptions & { requestTimeoutMs?: number; signal?: AbortSignal };
 
 export type SandboxOpts = ConnectionOpts & {
@@ -42,6 +60,13 @@ export type SandboxOpts = ConnectionOpts & {
    * (gregale sandbox browser proxies). Implies network web.
    */
   egressProxy?: string;
+  /**
+   * Brokered credentials (ADR-20261208174206): the session sees a
+   * placeholder in each env variable, and the egress gateway swaps the
+   * value in only on HTTPS requests to the credential's hosts. Implies
+   * network web unless network is registries.
+   */
+  credentials?: SandboxCredential[];
   /** VM memory, a multiple of 512 within the plan's limit. */
   ramMb?: number;
   /** The session's lifetime in ms, within the plan's limit. */
@@ -52,6 +77,17 @@ export type SandboxOpts = ConnectionOpts & {
   portVisibility?: 'private' | 'public';
   /** Start from a workspace snapshot. */
   snapshotId?: string;
+  /**
+   * Gregale only: start from a checkpoint's memory and disk
+   * (createCheckpoint). The checkpoint fixes the session's shape, so a
+   * template is not sent with it.
+   */
+  checkpoint?: string;
+  /**
+   * Gregale only: named volumes to attach (ADR-20261209094558 §2). One
+   * session writes a volume at a time; any number read a stored version.
+   */
+  volumes?: VolumeAttach[];
   /** How long create and connect wait for the VM; 120 s by default. */
   readyTimeoutMs?: number;
   /**
@@ -73,10 +109,38 @@ export type SandboxOpts = ConnectionOpts & {
    */
   record?: boolean;
   /**
+   * Boot with Docker Engine running, so docker build and docker run work in
+   * the session (ADR-20261207161113). A session left at its default RAM is
+   * raised to 1024 MB; a smaller ramMb is refused.
+   */
+  docker?: boolean;
+  /**
    * The most desktop or browser actions the session runs, below the plan's
    * SandboxBrowserActionsMax; the plan's when omitted.
    */
   maxActions?: number;
+  /**
+   * The browser's or desktop's language, a BCP 47 tag such as de-DE; the
+   * egress proxy's country's, else en-US, when omitted.
+   */
+  locale?: string;
+  /**
+   * The browser's or desktop's IANA timezone such as Europe/Berlin; the
+   * egress proxy's country's, else UTC, when omitted.
+   */
+  timezone?: string;
+  /** Where a browser session's pages are, when they ask. */
+  geolocation?: Geolocation;
+  /**
+   * The device a browser session renders as: a preset such as iphone-15 or
+   * pixel-8 (`gregale sandbox browser devices list`); 1280x800 desktop when
+   * omitted. Exclusive with viewport.
+   */
+  device?: string;
+  /** A browser session's explicit viewport, in place of device. */
+  viewport?: Viewport;
+  /** The browser's user agent, over the device's; {chrome} is its version. */
+  userAgent?: string;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -89,6 +153,28 @@ export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 're
 export type SandboxConnectOpts = ConnectionOpts & Pick<SandboxOpts, 'envs' | 'portVisibility' | 'readyTimeoutMs'>;
 
 export type SandboxState = 'running' | 'paused';
+
+/** One sampling interval of a running session (E2B's SandboxMetrics). */
+export type SandboxMetrics = {
+  timestamp: Date;
+  /** CPU time used as a share of the session's vCPUs; 100 = all busy. */
+  cpuUsedPct: number;
+  cpuCount: number;
+  /** Private memory in bytes. */
+  memUsed: number;
+  memTotal: number;
+  /** /workspace's filesystem at the guest's last answer; 0 before one. */
+  diskUsed: number;
+  diskTotal: number;
+};
+
+/** Gregale's live stats view (ADR-20261214155209 §2). */
+type StatsView = {
+  vcpus: number;
+  memory_limit_mb: number;
+  history: { at: string; cpu_percent: number; memory_bytes: number }[];
+  disk?: { used_bytes: number; total_bytes: number };
+};
 
 export type SandboxInfo = {
   sandboxId: string;
@@ -320,6 +406,27 @@ export class Sandbox {
   }
 
   /**
+   * Gregale only: changes the session's domain rules or brokered credentials
+   * while it lives (ADR-20261210094342). allow and deny replace the
+   * session's rules whole when either is given; credentials replace its
+   * credentials whole, and [] removes them. What is not given is kept. A
+   * running session applies the change before this resolves, cutting
+   * connections to addresses it no longer allows; a paused one takes it
+   * when it resumes.
+   */
+  async updateNetwork(
+    update: { allow?: string[]; deny?: string[]; credentials?: SandboxCredential[] },
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<SandboxNetworkUpdate> {
+    const json: Record<string, unknown> = {};
+    if (update.allow !== undefined || update.deny !== undefined) json.network = { allow: update.allow ?? [], deny: update.deny ?? [] };
+    if (update.credentials !== undefined) json.credentials = update.credentials;
+    if (Object.keys(json).length === 0) throw new InvalidArgumentError('give allow, deny or credentials');
+    // The control plane waits up to 20 s for the session to apply it.
+    return this.#conn.control<SandboxNetworkUpdate>('PATCH', '/network', { json, signal: opts.signal, timeoutMs: 30_000 });
+  }
+
+  /**
    * Gregale only: replaces the session's environment, which every later
    * command gets under its own envs. It is kept in the session's memory, not
    * stored; an empty object clears it. Answers the names now set.
@@ -515,8 +622,42 @@ export class Sandbox {
     }
   }
 
+  /**
+   * The session's samples of the last hour, one per 5 s, oldest first,
+   * within start and end when given. A session that is not running has
+   * none. Reading them never resumes, thaws or keeps the session awake.
+   */
+  async getMetrics(opts: { start?: Date | number; end?: Date | number; signal?: AbortSignal } = {}): Promise<SandboxMetrics[]> {
+    const view = await this.#conn.read({ signal: opts.signal });
+    if (view.state !== 'ready' && view.state !== 'frozen') return [];
+    let stats: StatsView;
+    try {
+      stats = await this.#conn.json<StatsView>('GET', '/stats', { signal: opts.signal });
+    } catch (err) {
+      // Paused or moved since the read, or a node without live stats.
+      if (err instanceof UnsupportedError || (err instanceof SandboxError && err.message.endsWith('(sandbox_not_ready)'))) return [];
+      throw err;
+    }
+    return metricsFrom(stats, opts.start, opts.end);
+  }
+
   async getMcpUrl(): Promise<never> {
     throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
+  }
+
+  /**
+   * Gregale only: captures this session's memory and disk once as a named
+   * checkpoint and waits until it is ready. Start sessions from it with
+   * Sandbox.create({ checkpoint: name }); it lives until deleted.
+   */
+  async createCheckpoint(name: string, opts: { metadata?: Record<string, string>; signal?: AbortSignal; pollMs?: number } = {}): Promise<CheckpointInfo> {
+    await this.#conn.control<CheckpointInfo>('POST', '/checkpoints', { json: { name, labels: opts.metadata }, signal: opts.signal });
+    for (;;) {
+      const k = await this.#conn.api.control<CheckpointInfo>('GET', `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`, { signal: opts.signal });
+      if (k.state === 'ready') return k;
+      if (k.state === 'failed') throw new SandboxError(`checkpoint ${name} failed: ${k.error ? `${k.error.code}: ${k.error.message}` : 'unknown'}`);
+      await new Promise((r) => setTimeout(r, opts.pollMs ?? 2000));
+    }
   }
 
   async createSnapshot(): Promise<{ snapshotId: string }> {
@@ -525,20 +666,76 @@ export class Sandbox {
   }
 }
 
+/** A named volume attached at create. */
+export type VolumeAttach = {
+  volume: string;
+  /** Absolute path in the guest, such as /data. */
+  mountPath: string;
+  /** 'rw' (default) takes the volume's one writer; 'ro' reads a stored version. */
+  mode?: 'rw' | 'ro';
+  /** For 'ro': the version to read; the newest by default. */
+  version?: string;
+};
+
+/** A checkpoint as GET /v1/sandbox-checkpoints/{name} answers it. */
+export type CheckpointInfo = {
+  id: string;
+  name: string;
+  state: 'saving' | 'ready' | 'failed';
+  error?: { code: string; message: string };
+};
+
 function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
   return typeof a === 'string' ? { ...b, template: a } : (a ?? {});
 }
+
+/** A network change as the session took it (ADR-20261210094342). */
+export type SandboxNetworkUpdate = {
+  sandbox_id: string;
+  revision: number;
+  /** live: the running session applied it; next_start: it applies when the session next starts. */
+  applied: 'live' | 'next_start';
+  network: { mode: string; allow?: string[]; deny?: string[] };
+  credentials: { env: string; hosts: string[]; source: string; placeholder: string }[];
+};
+
+/** One brokered credential (ADR-20261208174206 §1). */
+export type SandboxCredential = {
+  /** The guest variable that holds the placeholder. */
+  env: string;
+  /** Where the value may go: api.example.com, or *.example.com. */
+  hosts: string[];
+  /** A secret group value; give this or value. */
+  secret?: { group: string; key: string };
+  /** The value itself, sealed at once and never returned. */
+  value?: string;
+  /** Request headers the placeholder is swapped in besides Authorization. */
+  headers?: string[];
+  /** Query parameters the placeholder is swapped in. */
+  query?: string[];
+};
 
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
-  const source = PRESETS.has(template) ? { preset: template } : DEFAULT_TEMPLATES.has(template) ? { preset: 'codex' } : { template };
+  const source = opts.checkpoint
+    ? { checkpoint: opts.checkpoint }
+    : PRESETS.has(template)
+      ? { preset: template }
+      : DEFAULT_TEMPLATES.has(template)
+        ? { preset: 'codex' }
+        : { template };
   let network = opts.network ?? (opts.allowInternetAccess === true ? 'web' : opts.allowInternetAccess === false ? 'none' : undefined);
   if (opts.egressProxy) {
     // A customer egress proxy is for web sessions (ADR-20261202083459 §1).
     if (network !== undefined && network !== 'web') throw new InvalidArgumentError("egressProxy needs network 'web'");
     network = 'web';
+  }
+  if (opts.credentials?.length) {
+    // The gateway brokers only where it sees the traffic (ADR-20261208174206 §6).
+    if (network === 'none') throw new InvalidArgumentError("credentials need network 'web' or 'registries'");
+    network ??= 'web';
   }
   return {
     ...source,
@@ -553,6 +750,34 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     vcpu: opts.vcpu,
     resolution: opts.resolution ? `${opts.resolution[0]}x${opts.resolution[1]}` : undefined,
     record: opts.record || undefined,
+    docker: opts.docker || undefined,
     max_actions: opts.maxActions || undefined,
+    locale: opts.locale || undefined,
+    timezone: opts.timezone || undefined,
+    geolocation: opts.geolocation,
+    device: opts.device || undefined,
+    viewport: opts.viewport,
+    user_agent: opts.userAgent || undefined,
+    volumes: opts.volumes?.length
+      ? opts.volumes.map((v) => ({ volume: v.volume, mount_path: v.mountPath, mode: v.mode ?? 'rw', version: v.version || undefined }))
+      : undefined,
+    credentials: opts.credentials?.length ? opts.credentials : undefined,
   };
+}
+
+/** Maps live stats to E2B's metrics, keeping samples within [start, end]. */
+export function metricsFrom(stats: StatsView, start?: Date | number, end?: Date | number): SandboxMetrics[] {
+  const from = start === undefined ? -Infinity : +start;
+  const to = end === undefined ? Infinity : +end;
+  return stats.history
+    .map((s) => ({
+      timestamp: new Date(s.at),
+      cpuUsedPct: s.cpu_percent,
+      cpuCount: stats.vcpus,
+      memUsed: s.memory_bytes,
+      memTotal: stats.memory_limit_mb * 1024 * 1024,
+      diskUsed: stats.disk?.used_bytes ?? 0,
+      diskTotal: stats.disk?.total_bytes ?? 0,
+    }))
+    .filter((m) => +m.timestamp >= from && +m.timestamp <= to);
 }

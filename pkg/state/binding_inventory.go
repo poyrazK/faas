@@ -16,6 +16,9 @@ type ObjectStorageBindingInventory struct {
 	BucketName, Scope, Prefix, Permission, State string
 	RotationPending                              bool
 	RotationWakeID                               string
+	// Keyless bindings (ADR-20261208152756) deliver a credentials URL in
+	// place of the two key variables.
+	Keyless bool
 }
 
 type ObjectStorageBindingInventoryStore interface {

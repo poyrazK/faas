@@ -64,8 +64,8 @@ func registerSecretEntry(s *mcp.Server, m *management) {
 	if !m.opts.AllowWrites || m.remote() && !slices.Contains(m.opts.Capabilities, api.ScopeSecretsRequest) {
 		return
 	}
-	registerTool(s, m, "gregale_request_secret", "Ask the user to set a secret for an app on a one-time Gregale page; the value never passes through you. Opens the page in the client when it supports URL elicitation; otherwise give the user entry_url. Then call gregale_get_secret_request. Never ask the user to paste a secret into the conversation.", false, m.requestSecret)
-	register(s, m, "gregale_get_secret_request", "Check whether the user has set a secret requested with gregale_request_secret: pending, set or expired. Never returns the value.", m.getSecretRequest)
+	registerTool(s, m, "gregale_request_secret", "Ask the user to set a secret on its one-time Gregale page or share entry_url. Never ask for the value in chat. Follow gregale_get_secret_request.", false, m.requestSecret)
+	register(s, m, "gregale_get_secret_request", "Check whether a secret request is pending, set or expired. The value stays private.", m.getSecretRequest)
 }
 
 func (m *management) requestSecret(ctx context.Context, args requestSecretArgs) (any, error) {

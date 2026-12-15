@@ -3,7 +3,7 @@ import time
 
 import httpx
 
-from faas_sdk import (
+from gregale import (
     GREGALE_DEADLINE_MS_HEADER,
     GREGALE_RELEASE_HEADER,
     GREGALE_REQUEST_DEADLINE_HEADER,
@@ -112,7 +112,7 @@ def test_sync_transport_propagates_release_only_to_managed_service():
     try:
         with with_gregale_release("release-182"):
             client.get(
-                "http://billing.svc.gregale:10080/charge",
+                "http://billing.svc.gregale:10081/charge",
                 headers={GREGALE_REVISION_HEADER: "api-deployment"},
             )
             client.get(

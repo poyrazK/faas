@@ -102,7 +102,7 @@ func TestUsageCollectorNoticesAwakeHourly(t *testing.T) {
 }
 
 // A database is noticed when it was awake long enough over the week and one
-// cause, other than requests, held enough of its starts; once a week, listed
+// cause, other than requests and platform boots, held enough of its starts; once a week, listed
 // until mailed.
 func TestAwakeNoticesPGRecordOncePerWeek(t *testing.T) {
 	s, pool, ctx, accountID := postgresStoreFixture(t)
@@ -149,6 +149,14 @@ func TestAwakeNoticesPGRecordOncePerWeek(t *testing.T) {
 	database(true, cron(0), start{cause: CauseExternal, from: 24, hrs: 15, withoutApp: true}, start{cause: CauseAppWake, from: 48, hrs: 15, withoutApp: true})
 	// Requests are the app's own traffic.
 	database(true, start{cause: CauseRequest, from: 0, hrs: 50})
+	// Platform boots are Gregale's (ADR-20261125231222 amendment 1).
+	database(true, start{cause: CausePlatform, from: 0, hrs: 50, detail: "snapshot_refresh"})
+	// A platform cause tied with one the account can change does not hide it.
+	running := func(from float64) start { return start{cause: CauseRunningApp, from: from, hrs: 15} }
+	platform := func(from float64) start {
+		return start{cause: CausePlatform, from: from, hrs: 15, detail: "snapshot_refresh"}
+	}
+	tie := database(true, platform(0), running(24), platform(48), running(72))
 	// Not a scale-to-zero database.
 	database(false, cron(0), cron(24), cron(48))
 	// Awake too little.
@@ -161,8 +169,8 @@ func TestAwakeNoticesPGRecordOncePerWeek(t *testing.T) {
 	gone := database(true, cron(0), cron(24), cron(48))
 
 	minAwake := int64(api.ManagedPostgresAwakeNoticeHoursPerDay) * 7 * 3600
-	if n, err := s.RecordAwakeNotices(ctx, week, minAwake, api.ManagedPostgresAwakeNoticeCauseSharePercent); err != nil || n != 2 {
-		t.Fatalf("recorded %d, %v; want the two cron databases", n, err)
+	if n, err := s.RecordAwakeNotices(ctx, week, minAwake, api.ManagedPostgresAwakeNoticeCauseSharePercent); err != nil || n != 3 {
+		t.Fatalf("recorded %d, %v; want the two cron databases and the tie", n, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE managed_postgres_awake_notices SET cause_app_id=$2 WHERE database_id=$1", gone, uuid.NewString()); err != nil {
 		t.Fatal(err)
@@ -176,6 +184,12 @@ func TestAwakeNoticesPGRecordOncePerWeek(t *testing.T) {
 	}
 	var mine []AwakeNotice
 	for _, n := range notices {
+		if n.DatabaseID == tie {
+			if n.Cause != CauseRunningApp || n.CauseStarts != 2 || n.Starts != 4 {
+				t.Fatalf("tie notice = %+v", n)
+			}
+			continue
+		}
 		if n.AccountID == accountID {
 			mine = append(mine, n)
 		}

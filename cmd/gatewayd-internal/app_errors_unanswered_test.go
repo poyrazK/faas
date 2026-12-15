@@ -13,15 +13,21 @@ import (
 // Observe audit 2026-11-21 (finding 11): a 5xx the app never began to answer
 // (a failed wake, a platform refusal) was filed as the app's "unhandled"
 // exception, opened an HTTP issue and fired new-error alerts. It now keeps
-// its own wake_failed group; a 5xx the app answered is still unhandled.
+// its own wake_failed group; a 500 the app answered is still unhandled, and
+// a 502/503/504 the app answered is upstream_5xx: its own proxy or client
+// could not reach a service it calls (Issues prod hunt r119).
 func TestAppErrorsRecorderFilesUnanswered5xxAsWakeFailed(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
+		status     int
 		unanswered bool
 		want       string
 	}{
-		{"app answered", false, "unhandled"},
-		{"app never answered", true, appErrorClassUnanswered},
+		{"app answered 500", http.StatusInternalServerError, false, "unhandled"},
+		{"app answered 502", http.StatusBadGateway, false, api.IssueUpstreamErrorClass},
+		{"app answered 503", http.StatusServiceUnavailable, false, api.IssueUpstreamErrorClass},
+		{"app answered 504", http.StatusGatewayTimeout, false, api.IssueUpstreamErrorClass},
+		{"app never answered", http.StatusServiceUnavailable, true, appErrorClassUnanswered},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newAppErrorsRecorder(appErrorsRecorderConfig{Enabled: true}, nil, nil, slog.Default())
@@ -30,7 +36,7 @@ func TestAppErrorsRecorderFilesUnanswered5xxAsWakeFailed(t *testing.T) {
 				if tc.unanswered {
 					gateway.ObservedRouteCarrierFrom(req.Context()).MarkUnanswered5xx()
 				}
-				w.WriteHeader(http.StatusServiceUnavailable)
+				w.WriteHeader(tc.status)
 			}))
 			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/checkout", nil))
 			rows := r.drainBatch(10)

@@ -19,6 +19,7 @@ type (
 	ObjectBucketList                     = api.ObjectBucketList
 	ObjectSignRequest                    = api.ObjectSignRequest
 	ObjectDownloadResumeRange            = api.ObjectDownloadResumeRange
+	ObjectDownloadPartResumeRange        = api.ObjectDownloadPartResumeRange
 	ObjectSignedRequest                  = api.ObjectSignedRequest
 	ObjectEncryption                     = api.ObjectEncryption
 	ObjectMultipartUpload                = api.ObjectMultipartUpload

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -31,44 +32,49 @@ type OrgAgentPolicyReader interface {
 	OrgAgentPolicy(ctx context.Context, orgID string) (state.OrgAgentPolicy, error)
 }
 
+// AccountApprovalDefaultReader loads the default categories of an account's
+// connections that chose none (ADR-20261104140058 amendment 2026-12-06).
+type AccountApprovalDefaultReader interface {
+	AccountAgentApprovalDefault(ctx context.Context, accountID string) ([]string, bool, error)
+}
+
 // ApprovalCategoriesFor returns the categories a person must approve for an
-// agent or mcp-login key: its own set (every category when it chose none)
-// plus its organization's floor.
+// agent or mcp-login key: its own set, else its account's default, else
+// api.DefaultAgentApprovalCategories; plus its organization's floor.
 func ApprovalCategoriesFor(ctx context.Context, store any, key state.APIKey) (map[string]bool, error) {
-	settings, err := approvalSettingsFor(ctx, store, key)
+	settings, err := ApprovalSettingsFor(ctx, store, key)
 	if err != nil {
 		return nil, err
 	}
-	return settings.effective(), nil
+	return agentapproval.Effective(settings), nil
 }
 
-// approvalSettings are a key's own approval categories, whether it chose
-// them, and its organization's floor.
-type approvalSettings struct {
-	own, floor []string
-	chosen     bool
-}
+// approvalSettings are the inputs of a key's effective categories.
+type approvalSettings = agentapproval.Settings
 
-func (s approvalSettings) effective() map[string]bool {
-	return agentapproval.Effective(s.own, s.chosen, s.floor)
-}
-
-func approvalSettingsFor(ctx context.Context, store any, key state.APIKey) (approvalSettings, error) {
+// ApprovalSettingsFor loads a key's own categories, its account's default
+// and its organization's floor.
+func ApprovalSettingsFor(ctx context.Context, store any, key state.APIKey) (agentapproval.Settings, error) {
 	gate, ok := store.(AgentApprovalGate)
 	if !ok {
 		return approvalSettings{}, nil
 	}
 	var settings approvalSettings
 	var err error
-	if settings.own, settings.chosen, err = gate.APIKeyApprovalCategories(ctx, key.ID); err != nil {
+	if settings.Own, settings.Chosen, err = gate.APIKeyApprovalCategories(ctx, key.ID); err != nil {
 		return approvalSettings{}, err
+	}
+	if defaults, ok := store.(AccountApprovalDefaultReader); ok && !settings.Chosen && key.AccountID != "" {
+		if settings.AccountDefault, settings.AccountChosen, err = defaults.AccountAgentApprovalDefault(ctx, key.AccountID); err != nil {
+			return approvalSettings{}, err
+		}
 	}
 	if policies, ok := store.(OrgAgentPolicyReader); ok && key.OrgID != "" {
 		policy, err := policies.OrgAgentPolicy(ctx, key.OrgID)
 		if err != nil {
 			return approvalSettings{}, err
 		}
-		settings.floor = policy.ApprovalCategories
+		settings.Floor = policy.ApprovalCategories
 	}
 	return settings, nil
 }
@@ -95,6 +101,18 @@ func (m *Middleware) RequireAgentApprovalForApp(w http.ResponseWriter, r *http.R
 		return false
 	}
 	return m.gateAgentRequest(w, r, acct, *key, agentapproval.UploadCommitRule)
+}
+
+// RequireAgentApprovalForPostgresBackupRefresh gates a new operation after
+// its exact destination is resolved. Admitted operations may be read or replayed
+// without creating a second approval request.
+func (m *Middleware) RequireAgentApprovalForPostgresBackupRefresh(w http.ResponseWriter, r *http.Request, acct state.Account, key *state.APIKey) bool {
+	if key == nil || !ProjectLimitable(*key) {
+		return false
+	}
+	return m.gateAgentRequest(w, r, acct, *key, agentapproval.Rule{
+		Category: api.AgentApprovalProduction, Required: true, Window: api.AgentApprovalTTL,
+	})
 }
 
 // productionApp reports whether an app serves production: previews and
@@ -216,11 +234,11 @@ func (m *Middleware) DecideAgentRequest(ctx context.Context, acct state.Account,
 		return AgentGateDecision{Problem: api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Approval unavailable",
 			"this request needs a person's approval, which this server cannot record")}, nil
 	}
-	settings, err := approvalSettingsFor(ctx, m.Authn, key)
+	settings, err := ApprovalSettingsFor(ctx, m.Authn, key)
 	if err != nil {
 		return AgentGateDecision{}, gateUnavailable("could not load the agent's approval settings; retry shortly", err)
 	}
-	if !agentapproval.Asks(settings.effective(), rule) {
+	if !agentapproval.Asks(agentapproval.Effective(settings), rule) {
 		return AgentGateDecision{Allow: true}, nil
 	}
 	if granted, err := m.connectGrantApproves(ctx, key, rule, settings, binding); err != nil {
@@ -264,7 +282,8 @@ func (m *Middleware) requestApproval(ctx context.Context, gate AgentApprovalGate
 	request, err := gate.RequestAgentApproval(ctx, state.AgentApproval{
 		ID: id, KeyID: key.ID, AccountID: key.AccountID, OrgID: key.OrgID, Category: rule.Category,
 		Method: binding.Method, Path: binding.Path, BodySHA256: binding.BodySHA256,
-		ExpiresAt: time.Now().Add(api.AgentApprovalTTL), ReviewURL: m.reviewURL(id), AgentName: key.Label,
+		ComparisonAdvance: binding.ComparisonAdvance,
+		ExpiresAt:         time.Now().Add(api.AgentApprovalTTL), ReviewURL: m.reviewURL(id), AgentName: key.Label,
 		Reason: reason, BudgetCostMillicents: cost,
 	})
 	if errors.Is(err, state.ErrTooManyAgentApprovals) {
@@ -281,6 +300,10 @@ func (m *Middleware) requestApproval(ctx context.Context, gate AgentApprovalGate
 	}
 	detail := why + ": ask them to open " + reviewURL + ", then repeat the same request"
 	hint := "Show the person the review link and wait; after they approve, repeat exactly the same request once."
+	if request.ComparisonAdvance != nil {
+		detail = why + ": ask them to open " + reviewURL + " to approve and queue the reviewed advance"
+		hint = "Show the person the review link and follow the approval status to recover the advance receipt."
+	}
 	if rule.Window > 0 {
 		detail += "; the approval covers it for " + rule.Window.String() + " from its first use"
 		hint = "Show the person the review link and wait; after they approve, repeat the same request."
@@ -306,6 +329,17 @@ func (m *Middleware) reviewURL(id string) string {
 // request what happened, so it stops asking (ADR-20261107140000 §6).
 func (m *Middleware) approvalOutcomeProblem(acct state.Account, key state.APIKey, outcome state.AgentApproval) *api.Problem {
 	reviewURL := m.reviewURL(outcome.ID)
+	if execution := outcome.EffectiveComparisonExecution(time.Now()); execution != nil {
+		if problem := execution.Problem(); problem != nil {
+			return problem
+		}
+		problem := api.NewProblem(http.StatusPreconditionRequired, api.CodeApprovalRequired,
+			"Canary advance already approved", "Gregale has accepted the exact reviewed advance. Follow its approval status to recover the outcome.")
+		problem.AgentApproval = &api.AgentApprovalPendingInfo{
+			ID: outcome.ID, Category: outcome.Category, ReviewURL: reviewURL, ExpiresAt: outcome.ExpiresAt.UTC().Format(time.RFC3339),
+		}
+		return problem
+	}
 	retryAt := outcome.DecidedAt
 	status := api.AgentApprovalDenied
 	if outcome.Status != api.AgentApprovalDenied {
@@ -378,6 +412,21 @@ func (m *Middleware) productionTarget(w http.ResponseWriter, r *http.Request, ta
 		if appID, err = deployments.DeploymentAppID(ctx, id); err == nil {
 			app, err = apps.AppByID(ctx, appID)
 		}
+	case agentapproval.TargetIssue:
+		issues, ok := m.Authn.(IssueDetailResolver)
+		if !ok {
+			return true, false
+		}
+		id := r.PathValue("issue_id")
+		if uuid.Validate(id) != nil {
+			return false, false
+		}
+		if app, err = m.Authn.AppBySlug(ctx, r.PathValue("slug")); err == nil {
+			now := time.Now().UTC()
+			if _, err = issues.GetIssueDetail(ctx, app.ID, id, now, now, state.IssueDetailCursors{}); err == nil {
+				return true, false
+			}
+		}
 	case agentapproval.TargetEdgeRule:
 		rules, okRules := m.Authn.(EdgeRuleAppResolver)
 		apps, okApps := m.Authn.(AppByIDResolver)
@@ -444,6 +493,19 @@ func approvalBinding(r *http.Request, keyID string) (state.AgentApprovalBinding,
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	sum := sha256.Sum256(body)
 	binding.BodySHA256 = sum[:]
+	if r.Pattern == "POST /v1/deployments/{id}/canary/advance" && r.URL.RawQuery == "" {
+		var req api.AdvanceCanaryRequest
+		var trailing any
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req) == nil && decoder.Decode(&trailing) == io.EOF && req.ComparisonAdvance != nil &&
+			req.ComparisonAdvance.Valid() && req.ExpectedStep == req.ComparisonAdvance.Step &&
+			!req.ProfileGateRollback && req.ProfileGateOverride == nil && req.Decision == nil &&
+			api.ValidDeploymentResponseCheckID(r.PathValue("id")) &&
+			!api.ComparisonAbortSameDeployment(r.PathValue("id"), req.ComparisonAdvance.PredecessorDeploymentID) {
+			binding.ComparisonAdvance = req.ComparisonAdvance
+		}
+	}
 	return binding, nil
 }
 

@@ -1,0 +1,87 @@
+name: Gregale stage production
+description: Build and verify a GitHub production commit at zero traffic
+
+inputs:
+  api-base:
+    description: Gregale API base URL
+    default: https://api.gregale.dev
+  app:
+    description: Gregale app slug
+    required: true
+  repo:
+    description: Current GitHub repository
+  ref:
+    description: Exact commit for a successful workflow_run
+  environment:
+    description: Omit for the default production scope
+  wait:
+    description: Always wait for an application response
+    default: "true"
+  wait-timeout:
+    description: Maximum seconds to wait for the release
+    default: "1200"
+  verify-path:
+    description: App-relative GET path that must return HTTP 2xx
+    required: true
+
+  require-github-check:
+    description: Required GitHub Actions job in .github/workflows/FILE.yml:JOB format
+    default: ""
+
+  require-deployment-check:
+    description: GitHub Actions job that tests this exact staged deployment
+    default: ""
+
+  require-browser-check:
+    description: Repository-relative Playwright spec required before production traffic
+    default: ""
+
+  publish-verification-status:
+    description: Trigger an opt-in GitHub Actions job after the exact release passes production verification
+    default: "false"
+
+outputs:
+  configuration-status:
+    description: Committed configuration check result before staging
+    value: ${{ steps.stage.outputs.configuration-status }}
+  deployment-id:
+    description: Exact staged deployment ID
+    value: ${{ steps.stage.outputs.deployment-id }}
+  release-url:
+    description: Dashboard URL for the exact staged release
+    value: ${{ steps.stage.outputs.release-url }}
+  commit-sha:
+    description: Exact production commit
+    value: ${{ steps.stage.outputs.commit-sha }}
+  http-status:
+    description: Observed application response status, if available
+    value: ${{ steps.stage.outputs.http-status }}
+  status:
+    description: Candidate verification outcome
+    value: ${{ steps.stage.outputs.status }}
+  predecessor-deployment-id:
+    description: Deployment serving production before the staged release
+    value: ${{ steps.stage.outputs.predecessor-deployment-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Stage and verify the production release
+      id: stage
+      shell: bash
+      env:
+        GREGALE_STAGE_ACTION_PATH: ${{ github.action_path }}
+        FAAS_API: ${{ inputs.api-base }}
+        INPUT_APP: ${{ inputs.app }}
+        INPUT_REPO: ${{ inputs.repo || github.repository }}
+        INPUT_REF: ${{ inputs.ref || github.sha }}
+        INPUT_ENVIRONMENT: ${{ inputs.environment }}
+        INPUT_WAIT: ${{ inputs.wait }}
+        INPUT_WAIT_TIMEOUT: ${{ inputs.wait-timeout }}
+        INPUT_STAGE_VERIFICATION_PATH: ${{ inputs.verify-path }}
+        INPUT_STAGE_GITHUB_CHECK: ${{ inputs.require-github-check }}
+        INPUT_STAGE_DEPLOYMENT_CHECK: ${{ inputs.require-deployment-check }}
+        INPUT_STAGE_BROWSER_CHECK_SPEC: ${{ inputs.require-browser-check }}
+        INPUT_STAGE_VERIFICATION_WORKFLOW: ${{ inputs.publish-verification-status }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: bash "$GREGALE_STAGE_ACTION_PATH/src/stage.sh"

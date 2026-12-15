@@ -180,7 +180,11 @@ func (m *MemStore) PublishProjectEnvironmentCloneReleaseSet(ctx context.Context,
 	for _, record := range m.projectEnvironmentCloneWorkloads[op.ID] {
 		members = append(members, ProjectReleaseMember{AppID: record.AppID, DeploymentID: record.TargetDeploymentID})
 	}
-	release, err := m.publishProjectReleaseSetLocked(accountID, projectID, op.TargetEnvironment, ttl, members, false)
+	pinsOptional := ttl == 0
+	if pinsOptional {
+		ttl = UnpinnedCloneReleaseTTLSeconds
+	}
+	release, err := m.publishProjectReleaseSetPinsLocked(accountID, projectID, op.TargetEnvironment, ttl, members, false, pinsOptional, nil)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}

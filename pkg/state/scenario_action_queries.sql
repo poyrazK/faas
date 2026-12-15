@@ -135,9 +135,10 @@ SELECT EXISTS(SELECT 1 FROM scenario_test_action_policies WHERE account_id=sqlc.
  (SELECT count(*) FROM scenario_captured_events WHERE account_id=sqlc.arg(account_id)::text::uuid AND run_id=sqlc.arg(run_id)::text)::bigint AS captured;
 
 -- name: InsertScenarioCapturedEvent :exec
-INSERT INTO scenario_captured_events(account_id,run_id,app_id,source,type,schema_version,data,oversized,event_id)
+INSERT INTO scenario_captured_events(account_id,run_id,app_id,source,type,schema_version,data,oversized,event_id,fixture_invocation_id,event_time)
 VALUES(sqlc.arg(account_id)::text::uuid,sqlc.arg(run_id)::text,sqlc.arg(app_id)::text::uuid,sqlc.arg(source)::text,
- sqlc.arg(type)::text,sqlc.arg(schema_version)::text,sqlc.narg(data)::jsonb,sqlc.arg(oversized)::boolean,nullif(sqlc.arg(event_id)::text,''));
+ sqlc.arg(type)::text,sqlc.arg(schema_version)::text,sqlc.narg(data)::jsonb,sqlc.arg(oversized)::boolean,nullif(sqlc.arg(event_id)::text,''),
+ sqlc.narg(fixture_invocation_id)::uuid,nullif(sqlc.arg(event_time)::text,''));
 
 -- name: ScenarioCapturedEventIdentity :one
 -- Whether a captured event with this source and ID carries the same type,

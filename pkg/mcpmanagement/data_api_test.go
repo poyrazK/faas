@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -51,11 +52,32 @@ func TestDataToolsFollowScopes(t *testing.T) {
 			t.Fatalf("data:read catalog lists %s = %v", name, read.toolNames[name])
 		}
 	}
-	write, _ := newDataFixture(t, []string{api.ScopeDataRead, api.ScopeDeployWrite}, true)
+	// Hosted capabilities are data scopes only, never deploy:write: an agent
+	// key's deploy:write arrives as AllowWrites (keyOptions).
+	write, _ := newDataFixture(t, []string{api.ScopeDataRead}, true)
 	for _, name := range []string{"gregale_insert_data", "gregale_update_data", "gregale_delete_data", "gregale_call_data_write_function", "gregale_restore_data_history"} {
 		if !write.toolNames[name] || !write.toolWrites[name] {
 			t.Fatalf("write catalog lacks %s as a write tool", name)
 		}
+	}
+	noData, _ := newDataFixture(t, nil, true)
+	if noData.toolNames["gregale_insert_data"] || noData.toolNames["gregale_query_data"] {
+		t.Fatal("a connection without data:read lists data tools")
+	}
+}
+
+// TestAgentKeyOptionsListDataWrites builds an agent key's options the way the
+// hosted bridge does: data:read with deploy:write lists the data write tools.
+func TestAgentKeyOptionsListDataWrites(t *testing.T) {
+	client := api.NewClient("http://127.0.0.1:1", testToken)
+	r := &remoteServer{opts: HTTPOptions{APIBase: "http://127.0.0.1:1", AllowWrites: true, AgentKeyToolsetSelection: true, Timeout: time.Second}}
+	opts := r.keyOptions(&keyConnection{scopes: []string{"agent", api.ScopeDataRead, api.ScopeDeployWrite}, client: client})
+	_, m, err := newManagementServer(client, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.toolNames["gregale_insert_data"] || !m.toolNames["gregale_query_data"] {
+		t.Fatalf("an agent key with data:read and deploy:write lacks data tools: insert=%v query=%v", m.toolNames["gregale_insert_data"], m.toolNames["gregale_query_data"])
 	}
 }
 

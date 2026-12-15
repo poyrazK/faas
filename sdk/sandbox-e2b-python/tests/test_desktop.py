@@ -112,6 +112,7 @@ class DesktopTest(unittest.TestCase):
         d.left_click(10, 20)
         d.right_click(1, 2)
         d.double_click(3, 4)
+        d.triple_click(3, 4)
         d.middle_click()
         d.move_mouse(5, 6)
         d.mouse_press("right")
@@ -127,6 +128,7 @@ class DesktopTest(unittest.TestCase):
             ["click", "10", "20", "--button", "left"],
             ["click", "1", "2", "--button", "right"],
             ["click", "3", "4", "--button", "left", "--double"],
+            ["click", "3", "4", "--button", "left", "--triple"],
             ["cursor"],
             ["click", "17", "42", "--button", "middle"],
             ["move", "5", "6"],

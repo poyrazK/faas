@@ -28,10 +28,10 @@ func TestSandboxLifecycle(t *testing.T) {
 	}
 	// ADR-20261117190000: placement is recorded before boot, fenced by the
 	// lease, without making the session look up.
-	if err := s.MarkSandboxPlaced(ctx, sb.ID, "tok-other", "node-a"); !errors.Is(err, agents.ErrLeaseLost) {
+	if err := s.MarkSandboxPlaced(ctx, sb.ID, "tok-other", "node-a", "sandbox-vm"); !errors.Is(err, agents.ErrLeaseLost) {
 		t.Fatalf("another token recorded the placement: %v", err)
 	}
-	if err := s.MarkSandboxPlaced(ctx, sb.ID, "tok-a", "node-a"); err != nil {
+	if err := s.MarkSandboxPlaced(ctx, sb.ID, "tok-a", "node-a", "sandbox-vm"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Sandbox(ctx, account, sb.ID); got.State != agents.SandboxStarting || got.NodeID != "" {

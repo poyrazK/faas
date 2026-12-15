@@ -7,14 +7,19 @@ import "time"
 // ObservedAt is when that evidence was read, so a reader knows how fresh
 // the conditions are.
 type ResourceStatus struct {
-	Kind        string                            `json:"kind"`
-	Name        string                            `json:"name"`
-	ObservedAt  string                            `json:"observed_at"`
-	Conditions  []Condition                       `json:"conditions"`
-	Storage     *ManagedPostgresStorageStatus     `json:"storage,omitempty"`
-	Maintenance *ManagedPostgresMaintenanceStatus `json:"maintenance,omitempty"`
-	Backup      *ManagedPostgresBackupStatus      `json:"backup,omitempty"`
-	Replica     *ManagedPostgresReplicaStatus     `json:"replica,omitempty"`
+	EventLossPromotion  *EventLossPromotionReport         `json:"event_loss_promotion,omitempty"`
+	EventLossWatch      *ReleaseEventLossWatch            `json:"event_loss_watch,omitempty"`
+	EventExecutionWatch *ReleaseEventExecutionWatch       `json:"event_execution_watch,omitempty"`
+	EventHandlerCheck   *ReleaseEventHandlerCheck         `json:"event_handler_check,omitempty"`
+	EventRecovery       *ReleaseEventRecoveryStatus       `json:"event_recovery,omitempty"`
+	Kind                string                            `json:"kind"`
+	Name                string                            `json:"name"`
+	ObservedAt          string                            `json:"observed_at"`
+	Conditions          []Condition                       `json:"conditions"`
+	Storage             *ManagedPostgresStorageStatus     `json:"storage,omitempty"`
+	Maintenance         *ManagedPostgresMaintenanceStatus `json:"maintenance,omitempty"`
+	Backup              *ManagedPostgresBackupStatus      `json:"backup,omitempty"`
+	Replica             *ManagedPostgresReplicaStatus     `json:"replica,omitempty"`
 }
 
 // ManagedPostgresReplicaStatus is the running standby's sampled health.

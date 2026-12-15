@@ -546,7 +546,8 @@ func (c *RegistryClient) fetchManifestJSONWithAuthLimit(ctx context.Context, url
 		if resp.StatusCode == http.StatusNotFound {
 			return nil, "", fmt.Errorf("%w: registry returned 404", ErrImageNotFound)
 		}
-		return nil, "", fmt.Errorf("oci: manifest returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, "", &RegistryStatusError{Status: resp.StatusCode,
+			Msg: fmt.Sprintf("oci: manifest returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
@@ -810,7 +811,7 @@ func (c *RegistryClient) resolveDigestWithAuth(ctx context.Context, r Reference,
 		if resp.StatusCode == http.StatusNotFound {
 			return "", fmt.Errorf("%w: %s", ErrImageNotFound, msg)
 		}
-		return "", fmt.Errorf("%s", msg)
+		return "", &RegistryStatusError{Status: resp.StatusCode, Msg: msg}
 	}
 
 	// Prefer the registry's content digest header; fall back to hashing the

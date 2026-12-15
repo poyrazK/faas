@@ -53,6 +53,48 @@ func exerciseAgentApprovals(t *testing.T, store contractTestStore) {
 		t.Fatalf("changing the categories = %v, want ErrConflict", err)
 	}
 
+	// adr: 20261104140058 amendment 2026-12-06 — a person changes or clears a
+	// connection's own set after minting, and sets the account's default.
+	if err := store.ReplaceAPIKeyApprovalCategories(ctx, key.ID, []string{api.AgentApprovalUndo, api.AgentApprovalDelete}); err != nil {
+		t.Fatalf("ReplaceAPIKeyApprovalCategories: %v", err)
+	}
+	if categories, set, err := store.APIKeyApprovalCategories(ctx, key.ID); err != nil || !set || !slices.Equal(categories, []string{api.AgentApprovalUndo, api.AgentApprovalDelete}) {
+		t.Fatalf("replaced categories = %v, %v, %v", categories, set, err)
+	}
+	if err := store.ReplaceAPIKeyApprovalCategories(ctx, key.ID, []string{"everything"}); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("replacing with an unknown category = %v, want ErrConflict", err)
+	}
+	if err := store.ClearAPIKeyApprovalCategories(ctx, key.ID); err != nil {
+		t.Fatalf("ClearAPIKeyApprovalCategories: %v", err)
+	}
+	if categories, set, err := store.APIKeyApprovalCategories(ctx, key.ID); err != nil || set || len(categories) != 0 {
+		t.Fatalf("cleared categories = %v, %v, %v; want none set", categories, set, err)
+	}
+	if categories, set, err := store.AccountAgentApprovalDefault(ctx, acct.ID); err != nil || set || len(categories) != 0 {
+		t.Fatalf("a fresh account's default = %v, %v, %v; want none set", categories, set, err)
+	}
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, []string{api.AgentApprovalProduction}); err != nil {
+		t.Fatalf("SetAccountAgentApprovalDefault: %v", err)
+	}
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, []string{}); err != nil {
+		t.Fatalf("SetAccountAgentApprovalDefault(none): %v", err)
+	}
+	if categories, set, err := store.AccountAgentApprovalDefault(ctx, acct.ID); err != nil || !set || len(categories) != 0 {
+		t.Fatalf("account default = %v, %v, %v; want an empty set", categories, set, err)
+	}
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, []string{"everything"}); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("an unknown default category = %v, want ErrConflict", err)
+	}
+	if err := store.ClearAccountAgentApprovalDefault(ctx, acct.ID); err != nil {
+		t.Fatalf("ClearAccountAgentApprovalDefault: %v", err)
+	}
+	if _, set, err := store.AccountAgentApprovalDefault(ctx, acct.ID); err != nil || set {
+		t.Fatalf("cleared account default set = %v, %v", set, err)
+	}
+	if err := store.ReplaceAPIKeyApprovalCategories(ctx, key.ID, []string{}); err != nil {
+		t.Fatalf("restoring the empty set: %v", err)
+	}
+
 	// adr: 20261107140000 — an account receiver subscribed to the approval
 	// events gets one delivery per new request and per decision.
 	hook, err := store.CreateAccountReleaseWebhookIfUnderQuota(ctx, state.AppWebhook{

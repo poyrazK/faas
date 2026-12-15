@@ -190,6 +190,58 @@ func (q *Queries) LockBindingVerificationRun(ctx context.Context, db DBTX, arg L
 	return i, err
 }
 
+const lockRestoredObjectVerificationWaitTasks = `-- name: LockRestoredObjectVerificationWaitTasks :many
+SELECT id, deployment_id, deployment_scope, binding_verification, status, start_deadline_at, cancel_requested_at
+FROM app_tasks
+WHERE account_id=$1 AND app_id=$2 AND id=ANY($3::uuid[])
+ORDER BY id
+FOR SHARE
+`
+
+type LockRestoredObjectVerificationWaitTasksParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	TaskIds   []pgtype.UUID
+}
+
+type LockRestoredObjectVerificationWaitTasksRow struct {
+	ID                  pgtype.UUID
+	DeploymentID        pgtype.UUID
+	DeploymentScope     string
+	BindingVerification []byte
+	Status              string
+	StartDeadlineAt     pgtype.Timestamptz
+	CancelRequestedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) LockRestoredObjectVerificationWaitTasks(ctx context.Context, db DBTX, arg LockRestoredObjectVerificationWaitTasksParams) ([]LockRestoredObjectVerificationWaitTasksRow, error) {
+	rows, err := db.Query(ctx, lockRestoredObjectVerificationWaitTasks, arg.AccountID, arg.AppID, arg.TaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockRestoredObjectVerificationWaitTasksRow{}
+	for rows.Next() {
+		var i LockRestoredObjectVerificationWaitTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DeploymentID,
+			&i.DeploymentScope,
+			&i.BindingVerification,
+			&i.Status,
+			&i.StartDeadlineAt,
+			&i.CancelRequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const readBindingVerificationRun = `-- name: ReadBindingVerificationRun :one
 SELECT id, account_id, app_id, deployment_id, scope, status, snapshot, created_at, expires_at, graph_run_id FROM binding_verification_runs WHERE id=$1 AND account_id=$2 AND app_id=$3
 `

@@ -190,7 +190,7 @@ func (s *PgStore) SecretGroupReach(ctx context.Context, accountID, name string) 
 	out := make([]SecretGroupReach, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, SecretGroupReach{AppID: pgUUIDString(row.AppID), AppSlug: row.AppSlug, Scope: row.Scope,
-			Booted: int(row.Booted), Stale: int(row.Stale)})
+			Booted: int(row.Booted), Stale: int(row.Stale), OverriddenKeys: row.OverriddenKeys})
 	}
 	return out, nil
 }

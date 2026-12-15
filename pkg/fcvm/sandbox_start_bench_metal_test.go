@@ -10,6 +10,7 @@ package fcvm
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -26,11 +27,15 @@ import (
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
-// startBenchCase is one measured start: its timings in milliseconds.
+//go:embed testdata/sandbox-development-bench.sh
+var sandboxDevelopmentBench string
+
+// startBenchCase records timings and optional peak host cgroup memory.
 type startBenchCase struct {
-	Name  string  `json:"name"`
-	Ready []int64 `json:"ready_ms"`
-	First []int64 `json:"first_command_ms"`
+	Name      string  `json:"name"`
+	Ready     []int64 `json:"ready_ms"`
+	First     []int64 `json:"first_command_ms"`
+	PeakBytes []int64 `json:"peak_bytes,omitempty"`
 }
 
 func TestMetalSandboxStartBench(t *testing.T) {
@@ -50,6 +55,7 @@ func TestMetalSandboxStartBench(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("FAAS_TEST_SANDBOX_BENCH_RAM_MB")); err == nil && v > 0 {
 		ramMB = v
 	}
+	development := os.Getenv("FAAS_TEST_SANDBOX_BENCH_DEV") == "1"
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 	snapRoot := t.TempDir()
 	if err := os.Mkdir(filepath.Join(snapRoot, "snap"), 0o2770); err != nil {
@@ -99,19 +105,32 @@ func TestMetalSandboxStartBench(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: wake: %v", c.Name, err)
 		}
+		defer func() {
+			if err := m.Destroy(ctx, req.Instance); err != nil {
+				t.Errorf("%s: destroy: %v", c.Name, err)
+			}
+		}()
 		ready := time.Since(begun)
 		if inst.Method != wantMethod {
-			_ = m.Destroy(ctx, req.Instance)
 			t.Fatalf("%s: woke by %s, want %s: %q (%s)", c.Name, inst.Method, wantMethod, inst.RestoreError, inst.RestoreFallbackReason)
 		}
 		// id -u, not -un: a seller image need not name the session's uid.
 		if out, code := userExec(t, m, req.Instance, req.SandboxID, "id -u"); code != 0 || strings.TrimSpace(out) == "" {
-			_ = m.Destroy(ctx, req.Instance)
 			t.Fatalf("%s: first command: %q exit %d", c.Name, out, code)
 		}
 		first := time.Since(begun)
-		if err := m.Destroy(ctx, req.Instance); err != nil {
-			t.Fatal(err)
+		if development && req.BaseKey == base && req.ImageKey == "" {
+			out, code := userExec(t, m, req.Instance, req.SandboxID, sandboxDevelopmentBench)
+			peak, err := readCgroupInt(vmCgroupScope(inst.Lease), "memory.peak")
+			if err != nil {
+				t.Errorf("%s: peak memory: %v", c.Name, err)
+			} else {
+				c.PeakBytes = append(c.PeakBytes, peak)
+				t.Logf("%s at %d MiB: Firecracker cgroup peak %d MiB", c.Name, ramMB, peak>>20)
+			}
+			if code != 0 {
+				t.Fatalf("%s: development workload exit %d:\n%s", c.Name, code, out)
+			}
 		}
 		c.Ready, c.First = append(c.Ready, ready.Milliseconds()), append(c.First, first.Milliseconds())
 	}

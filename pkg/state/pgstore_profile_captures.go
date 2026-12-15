@@ -237,7 +237,7 @@ func pgEnqueueProfileCaptureNotice(ctx context.Context, tx pgx.Tx, id string, ev
 	if err != nil || !ok {
 		return err
 	}
-	if err := q.EnqueueProfileAlertNotification(ctx, tx, sqlc.EnqueueProfileAlertNotificationParams{AccountID: row.AccountID, AppID: row.AppID,
+	if err := q.EnqueueAppWebhookNotification(ctx, tx, sqlc.EnqueueAppWebhookNotificationParams{AccountID: row.AccountID, AppID: row.AppID,
 		Event: string(event), SourceID: id, Payload: payload}); err != nil {
 		return fmt.Errorf("enqueue profile capture notice: %w", err)
 	}

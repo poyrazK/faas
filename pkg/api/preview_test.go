@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestGetPreviewStatusReturnsPreviewAndLatestDeployment(t *testing.T) {
@@ -145,5 +146,38 @@ func TestGetPreviewEnvironmentStatus(t *testing.T) {
 	got, err := NewClient(srv.URL, "token").GetPreviewEnvironmentStatus(context.Background(), "pr-42-web")
 	if err != nil || got.PRNumber != 42 || len(got.Members) != 2 {
 		t.Fatalf("environment = (%+v, %v)", got, err)
+	}
+}
+
+func TestVerifyPreviewAcceptsOnlyCanonicalReviewURLs(t *testing.T) {
+	const slug = "pr-42-web"
+	const deployment = "11111111-1111-4111-8111-111111111111"
+	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const otherHead = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const host = "console.gregale.test"
+	for _, tc := range []struct {
+		name, link string
+		wantError  bool
+	}{
+		{"new deployment", PreviewDeploymentReviewURL(host, slug, deployment), false},
+		{"reused deployment", PreviewVerificationReviewURL(host, slug, deployment, head), false},
+		{"wrong head", PreviewVerificationReviewURL(host, slug, deployment, otherHead), true},
+		{"unexpected query", PreviewVerificationReviewURL(host, slug, deployment, head) + "&extra=1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(PreviewVerificationResponse{
+					RootSlug: slug, CommitSHA: head, DeploymentID: deployment, HTTPStatus: 200,
+					Verified: true, CheckedAt: time.Now(), ReviewURL: tc.link,
+				})
+			}))
+			defer srv.Close()
+			got, err := NewClient(srv.URL, "token").VerifyPreview(t.Context(), slug, PreviewVerificationRequest{
+				CommitSHA: head, Path: "/healthz", DeploymentID: deployment,
+			})
+			if (err != nil) != tc.wantError || (err == nil && (!got.Verified || got.ReviewURL != tc.link || got.ReviewOrigin() != "https://"+host)) {
+				t.Fatalf("VerifyPreview = %+v, %v", got, err)
+			}
+		})
 	}
 }

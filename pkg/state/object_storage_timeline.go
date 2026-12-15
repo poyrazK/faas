@@ -2,11 +2,33 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
+
+// ErrObjectStorageRestoreFenced means storage cannot serve on the current
+// database timeline until an operator accepts it.
+var ErrObjectStorageRestoreFenced = errors.New("object storage restore timeline is not accepted")
+
+func checkObjectStorageServingTimeline(accepted, current string) error {
+	if current == "" || accepted != "" && accepted != current {
+		return ErrObjectStorageRestoreFenced
+	}
+	return nil
+}
+
+// CheckObjectStorageServingTimeline reads the restore fence synchronously for
+// control-plane calls that are about to contact the provider directly.
+func CheckObjectStorageServingTimeline(ctx context.Context, store ObjectStorageTimelineStore) error {
+	accepted, current, err := store.ObjectStorageTimelines(ctx)
+	if err != nil {
+		return ErrObjectStorageRestoreFenced // Refuse when the fence cannot be read.
+	}
+	return checkObjectStorageServingTimeline(accepted, current)
+}
 
 // ObjectStorageTimelineStore holds the PostgreSQL timeline an operator last
 // accepted for serving object storage (ADR-20261025111015 amendment). A

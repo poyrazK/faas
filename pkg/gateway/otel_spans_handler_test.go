@@ -138,6 +138,33 @@ func TestOTelSpansHandler_HappyPath(t *testing.T) {
 	}
 }
 
+func TestSummarizeSpanPreservesParentLocality(t *testing.T) {
+	known := uint32(tracepb.SpanFlags_SPAN_FLAGS_CONTEXT_HAS_IS_REMOTE_MASK)
+	remote := uint32(tracepb.SpanFlags_SPAN_FLAGS_CONTEXT_IS_REMOTE_MASK)
+	for _, tc := range []struct {
+		flags uint32
+		want  *bool
+	}{
+		{flags: remote},
+		{flags: known, want: new(false)},
+		{flags: known | remote, want: new(true)},
+	} {
+		summary := summarizeSpan(&tracepb.Span{Flags: tc.flags})
+		encoded, err := json.Marshal(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var retained summarizedSpan
+		if err := json.Unmarshal(encoded, &retained); err != nil {
+			t.Fatal(err)
+		}
+		if tc.want == nil && retained.ParentRemote != nil ||
+			tc.want != nil && (retained.ParentRemote == nil || *retained.ParentRemote != *tc.want) {
+			t.Fatalf("parent locality for flags %d did not round trip: %s", tc.flags, encoded)
+		}
+	}
+}
+
 // TestOTelSpansHandler_401_NoBearer: missing Authorization → 401.
 func TestOTelSpansHandler_401_NoBearer(t *testing.T) {
 	auth := &fakeAuthClient{err: errors.New("unused")}

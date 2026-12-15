@@ -1,0 +1,56 @@
+---
+- name: Validate follower metrics configuration
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Look up the follow worker account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ faas_object_storage_follower_user }}"
+
+- name: Check the installed object-storagectl executable
+  ansible.builtin.stat:
+    path: "{{ faas_object_storage_follower_binary }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: faas_follower_ctl
+
+- name: Check the existing node exporter collector directory
+  ansible.builtin.stat:
+    path: /var/lib/node_exporter/textfile_collector
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: faas_follower_collector
+
+- name: Confirm follower metrics prerequisites
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.getent_passwd[faas_object_storage_follower_user][1] | int > 0
+      - faas_follower_ctl.stat.isreg | default(false)
+      - faas_follower_ctl.stat.executable | default(false)
+      - faas_follower_collector.stat.isdir | default(false)
+      - faas_follower_collector.stat.gr_name | default('') == 'node_exporter'
+    fail_msg: >-
+      Provide an existing unprivileged worker account, install object-storagectl,
+      and converge node_exporter before enabling follower monitoring.
+
+- name: Install the follower metrics service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - faas-s3-follower-metrics.service
+    - faas-s3-follower-metrics.timer
+  register: faas_follower_metrics_units
+
+- name: Enable the follower metrics timer
+  ansible.builtin.systemd_service:
+    name: faas-s3-follower-metrics.timer
+    enabled: true
+    state: "{{ faas_follower_metrics_units.changed | ternary('restarted', 'started') }}"
+    daemon_reload: true

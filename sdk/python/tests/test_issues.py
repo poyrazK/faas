@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from faas_sdk.preview.issues import IssueReporter
+from gregale.preview.issues import IssueReporter
 
 
 def test_protocol_error_retries_without_stopping_worker(monkeypatch):
@@ -206,7 +206,7 @@ def test_flush_and_close_report_permanent_rejection():
 
 
 def test_rate_limit_retry_after():
-    from faas_sdk.preview.issues import _retry_after
+    from gregale.preview.issues import _retry_after
 
     assert _retry_after("60") == 60
     assert _retry_after(None) == 60
@@ -245,9 +245,9 @@ def test_retry_after_is_not_bypassed_by_flush(status):
 
 
 def test_regrouping_models_round_trip_actions_and_original_identity():
-    from faas_sdk.preview.models.issue_action_request import IssueActionRequest
-    from faas_sdk.preview.models.issue_activity import IssueActivity
-    from faas_sdk.preview.models.issue_detail import IssueDetail
+    from gregale.preview.models.issue_action_request import IssueActionRequest
+    from gregale.preview.models.issue_activity import IssueActivity
+    from gregale.preview.models.issue_detail import IssueDetail
 
     original = "11111111-1111-4111-8111-111111111111"
     canonical = "22222222-2222-4222-8222-222222222222"
@@ -447,10 +447,10 @@ def test_split_preview_client_preserves_unavailable_history_and_original_scope()
 
     import httpx
 
-    from faas_sdk.preview.api.apps import preview_issue_split
-    from faas_sdk.client import AuthenticatedClient
-    from faas_sdk.preview.models.issue_split_matcher import IssueSplitMatcher
-    from faas_sdk.preview.models.issue_split_preview import IssueSplitPreview
+    from gregale.preview.api.apps import preview_issue_split
+    from gregale.client import AuthenticatedClient
+    from gregale.preview.models.issue_split_matcher import IssueSplitMatcher
+    from gregale.preview.models.issue_split_preview import IssueSplitPreview
 
     original = UUID("11111111-1111-4111-8111-111111111111")
     canonical = "22222222-2222-4222-8222-222222222222"
@@ -486,11 +486,11 @@ def test_split_rule_clients_preserve_routing_state_and_transfer_accounting():
 
     import httpx
 
-    from faas_sdk.preview.api.apps import create_issue_split_rule, update_issue_split_rule
-    from faas_sdk.client import AuthenticatedClient
-    from faas_sdk.preview.models.issue_split_matcher import IssueSplitMatcher
-    from faas_sdk.preview.models.issue_split_rule import IssueSplitRule
-    from faas_sdk.preview.models.issue_split_rule_update import IssueSplitRuleUpdate
+    from gregale.preview.api.apps import create_issue_split_rule, update_issue_split_rule
+    from gregale.client import AuthenticatedClient
+    from gregale.preview.models.issue_split_matcher import IssueSplitMatcher
+    from gregale.preview.models.issue_split_rule import IssueSplitRule
+    from gregale.preview.models.issue_split_rule_update import IssueSplitRuleUpdate
 
     source = UUID("11111111-1111-4111-8111-111111111111")
     rule_id = UUID("22222222-2222-4222-8222-222222222222")
@@ -582,8 +582,8 @@ def test_cause_capture_follows_python_semantics_and_bounds_cycles():
 
 
 def test_cause_models_round_trip_selected_origin():
-    from faas_sdk.preview.models.issue_event import IssueEvent
-    from faas_sdk.preview.models.issue_grouping_explanation import IssueGroupingExplanation
+    from gregale.preview.models.issue_event import IssueEvent
+    from gregale.preview.models.issue_grouping_explanation import IssueGroupingExplanation
 
     payload = {
         "event_id": "11111111-1111-4111-8111-111111111111",
@@ -624,10 +624,10 @@ def test_priority_preview_and_atomic_undo_sdk_contract():
 
     import httpx
 
-    from faas_sdk.preview.api.apps.undo_issue_split_rule import sync
-    from faas_sdk.client import AuthenticatedClient
-    from faas_sdk.preview.models.issue_split_preview import IssueSplitPreview
-    from faas_sdk.preview.models.issue_split_rule_undo_request import IssueSplitRuleUndoRequest
+    from gregale.preview.api.apps.undo_issue_split_rule import sync
+    from gregale.client import AuthenticatedClient
+    from gregale.preview.models.issue_split_preview import IssueSplitPreview
+    from gregale.preview.models.issue_split_rule_undo_request import IssueSplitRuleUndoRequest
 
     source = "11111111-1111-4111-8111-111111111111"
     rule_id = "22222222-2222-4222-8222-222222222222"
@@ -688,7 +688,7 @@ def test_priority_preview_and_atomic_undo_sdk_contract():
 
 def test_route_does_not_change_trimmed_cause_evidence():
     from copy import deepcopy
-    from faas_sdk.preview.issues import _trim_event
+    from gregale.preview.issues import _trim_event
 
     frame = {"file": "x" * 413, "function": "f" * 150, "line": 1, "in_app": True}
     event = {"frames": [frame] * 32, "causes": [

@@ -20,7 +20,7 @@ func exchangeServiceDNS(ctx context.Context, req *dns.Msg, upstream string) (*dn
 	return resp, err
 }
 
-func (h *ServiceDiscoveryDNSHandler) writeForwardedDNS(w dns.ResponseWriter, req, resp *dns.Msg, upstream string) {
+func writeForwardedDNS(w dns.ResponseWriter, req, resp *dns.Msg) error {
 	if local := w.LocalAddr(); local != nil && strings.HasPrefix(local.Network(), "udp") {
 		size := dns.MinMsgSize
 		if opt := req.IsEdns0(); opt != nil {
@@ -30,7 +30,5 @@ func (h *ServiceDiscoveryDNSHandler) writeForwardedDNS(w dns.ResponseWriter, req
 		// Preserve TC so its TCP retry can retrieve the complete answer.
 		resp.Truncate(size)
 	}
-	if err := w.WriteMsg(resp); err != nil {
-		h.log.Debug("forwarded DNS response failed", "upstream", upstream, "err", err)
-	}
+	return w.WriteMsg(resp)
 }

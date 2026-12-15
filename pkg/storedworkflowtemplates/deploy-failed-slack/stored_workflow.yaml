@@ -1,0 +1,14 @@
+name: deploy-failed-slack
+trigger:
+  type: event
+  source: gregale.deployments
+  event_type: deployment.failed
+steps:
+  - name: notify
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#deploys"
+      text: "Deployment {{input.data.deployment_id}} of app {{input.data.app_id}} failed ({{input.data.error_code}})."

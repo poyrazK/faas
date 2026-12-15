@@ -69,6 +69,21 @@ func validReleaseTTL(seconds int) bool {
 	return seconds > 0 && seconds <= api.RevisionPinMaxTTLSeconds
 }
 
+// UnpinnedCloneReleaseTTLSeconds is the retention a full clone's first release
+// set records when a stage workload has not opted into revision pins
+// (ADR-590 amendment 2026-12-14). A clone's first release replaces nothing, so
+// it needs no rollback window; the column's minimum stands for "unpinned".
+const UnpinnedCloneReleaseTTLSeconds = 1
+
+// releaseMemberPinRequired is the revision-pin retention a release member's
+// app must have opted into. An unpinned clone release requires none.
+func releaseMemberPinRequired(ttlSeconds int, pinsOptional bool) int {
+	if pinsOptional {
+		return 0
+	}
+	return ttlSeconds
+}
+
 func releaseMemberDeployment(ctx context.Context, tx pgx.Tx, appID, deploymentID, scope string) error {
 	app, err := operationUUID(appID)
 	if err != nil {
@@ -294,6 +309,10 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 	if err := applyReleaseAdditionsDB(ctx, tx); err != nil {
 		return ProjectReleaseSet{}, err
 	}
+	eventRoutes, err := prepareProjectReleaseEventChecks(ctx, tx, accountID, environment, members)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	var existing ProjectReleaseSet
 	if activateID != "" {
 		var err error
@@ -318,6 +337,9 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 			return ProjectReleaseSet{}, ErrConflict
 		}
 		release.ID, release.CreatedAt = existing.ID, existing.CreatedAt
+		if err := checkProjectReleaseEventRoutes(ctx, tx, release, eventRoutes); err != nil {
+			return ProjectReleaseSet{}, err
+		}
 		if err := recordProjectFallbackWindowTx(ctx, tx, release.ID, activeID); err != nil {
 			return ProjectReleaseSet{}, err
 		}
@@ -349,6 +371,9 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 		if _, err := tx.Exec(ctx, `insert into project_release_members (release_id, app_id, deployment_id) values ($1, $2, $3)`, release.ID, member.AppID, member.DeploymentID); err != nil {
 			return ProjectReleaseSet{}, err
 		}
+	}
+	if err := checkProjectReleaseEventRoutes(ctx, tx, release, eventRoutes); err != nil {
+		return ProjectReleaseSet{}, err
 	}
 	if err := recordProjectFallbackWindowTx(ctx, tx, release.ID, activeID); err != nil {
 		return ProjectReleaseSet{}, err
@@ -663,6 +688,13 @@ func (s *PgStore) ResolveServiceRelease(ctx context.Context, callerAppID, caller
 }
 
 func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, expectedActiveID *string) (ProjectReleaseSet, error) {
+	return s.publishProjectReleaseSetPinsTx(ctx, tx, accountID, projectID, environment, ttlSeconds, members, expectedActiveID, false)
+}
+
+// publishProjectReleaseSetPinsTx publishes a release set. pinsOptional admits
+// members whose apps keep no revision pins; only a full clone's first release
+// passes it (ADR-590 amendment 2026-12-14).
+func (s *PgStore) publishProjectReleaseSetPinsTx(ctx context.Context, tx pgx.Tx, accountID, projectID, environment string, ttlSeconds int, members []ProjectReleaseMember, expectedActiveID *string, pinsOptional bool) (ProjectReleaseSet, error) {
 	if !validReleaseTTL(ttlSeconds) || len(members) == 0 || len(members) > api.ProjectReleaseSetMaxMembers || !api.ValidProjectEnvironmentSlug(environment) {
 		return ProjectReleaseSet{}, ErrInvalidArgument
 	}
@@ -749,7 +781,7 @@ func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, acc
 		if err := json.Unmarshal(appRow.manifest, &manifest); err != nil {
 			return ProjectReleaseSet{}, err
 		}
-		if manifest.RevisionPinTTLSeconds < ttlSeconds {
+		if manifest.RevisionPinTTLSeconds < releaseMemberPinRequired(ttlSeconds, pinsOptional) {
 			return ProjectReleaseSet{}, ErrConflict
 		}
 		if err := releaseMemberDeployment(ctx, tx, appRow.id, depID, environment); err != nil {
@@ -757,6 +789,10 @@ func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, acc
 		}
 	}
 	if err := checkProjectRollbackReleasesTx(ctx, tx, accountID, projectID, environment, activeID, members, false); err != nil {
+		return ProjectReleaseSet{}, err
+	}
+	eventRoutes, err := prepareProjectReleaseEventChecks(ctx, tx, accountID, environment, members)
+	if err != nil {
 		return ProjectReleaseSet{}, err
 	}
 	// Retirement pins zero-traffic members through the graph's exact deadline.
@@ -773,6 +809,9 @@ func (s *PgStore) publishProjectReleaseSetTx(ctx context.Context, tx pgx.Tx, acc
 		if _, err := tx.Exec(ctx, `insert into project_release_members (release_id, app_id, deployment_id) values ($1, $2, $3)`, release.ID, member.AppID, member.DeploymentID); err != nil {
 			return ProjectReleaseSet{}, err
 		}
+	}
+	if err := checkProjectReleaseEventRoutes(ctx, tx, release, eventRoutes); err != nil {
+		return ProjectReleaseSet{}, err
 	}
 	if err := recordProjectFallbackWindowTx(ctx, tx, release.ID, activeID); err != nil {
 		return ProjectReleaseSet{}, err
@@ -1006,8 +1045,8 @@ func (s *PgStore) rollbackProjectEnvironmentPromotionReleaseSetOnce(ctx context.
 	if err := promotionWorkloadActivationsTx(ctx, tx, promotion, members, true, false); err != nil {
 		return ProjectReleaseSet{}, err
 	}
-	release, err := s.publishProjectReleaseSetTx(ctx, tx, promotion.AccountID, promotion.ProjectID, promotion.ToEnvironment,
-		ttlSeconds, members, &promotion.TargetReleaseSetID)
+	release, err := s.publishProjectReleaseSetTx(context.WithValue(ctx, projectEventRestoreKey{}, true), tx,
+		promotion.AccountID, promotion.ProjectID, promotion.ToEnvironment, ttlSeconds, members, &promotion.TargetReleaseSetID)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}

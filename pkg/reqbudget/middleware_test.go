@@ -361,6 +361,10 @@ func TestIsDeploymentResponseCheckRequest(t *testing.T) {
 		{http.MethodPost, "/v1/apps//deployments/accepted-id/response-check", false},
 		{http.MethodPost, "/v1/apps/private-api/deployments//response-check", false},
 		{http.MethodPost, "/v1/apps/private-api/deployments/accepted-id", false},
+		{http.MethodPost, "/v1/preview/pr-42-private-api/verify", true},
+		{http.MethodGet, "/v1/preview/pr-42-private-api/verify", false},
+		{http.MethodPost, "/v1/preview/pr-42-private-api/verify/extra", false},
+		{http.MethodPost, "/v1/preview//verify", false},
 	} {
 		if got := IsDeploymentResponseCheckRequest(httptest.NewRequest(tc.method, tc.path, nil)); got != tc.want {
 			t.Errorf("budget classification for %s %s = %t", tc.method, tc.path, got)

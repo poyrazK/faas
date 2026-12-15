@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ObjectDownloadPartResumeRange } from './ObjectDownloadPartResumeRange.js';
 import type { ObjectDownloadResumeRange } from './ObjectDownloadResumeRange.js';
 import type { ObjectEncryption } from './ObjectEncryption.js';
 import type { ObjectWriteProtection } from './ObjectWriteProtection.js';
@@ -16,7 +17,11 @@ export type ObjectSignRequest = {
    */
   version_id?: string;
   /**
-   * For GET with checksum_mode, one strong quoted ETag pins the current object. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.
+   * GET only. One completed part of a multipart object. Use a strong quoted if_match ETag on owned storage or an immutable version_id on an enrolled versioned S3 backend. The whole-object resume_range field cannot be combined with part_number.
+   */
+  part_number?: number;
+  /**
+   * For GET with checksum_mode or part_number, one strong quoted ETag pins the current object. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.
    */
   if_match?: string;
   /**
@@ -41,6 +46,7 @@ export type ObjectSignRequest = {
    */
   verify_multipart?: boolean;
   resume_range?: ObjectDownloadResumeRange;
+  part_resume_range?: ObjectDownloadPartResumeRange;
   /**
    * PUT only.
    */

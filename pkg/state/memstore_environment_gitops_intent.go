@@ -330,7 +330,7 @@ func (m *MemStore) AdoptEnvironmentGitOps(_ context.Context, accountID, sourceID
 			if !ok {
 				return ErrConflict
 			}
-			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot.Plan, false)
+			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot, false)
 			if err != nil {
 				return err
 			}
@@ -355,9 +355,10 @@ func (m *MemStore) AdoptEnvironmentGitOps(_ context.Context, accountID, sourceID
 			if m.appEnvironmentSecretRefs == nil {
 				m.appEnvironmentSecretRefs = map[environmentSecretRefKey]environmentSecretRef{}
 			}
-			m.appEnvironmentSecretRefs[key] = environmentSecretRef{refs[change.Resource+"#"+change.Path], time.Now().UTC()}
+			now := time.Now().UTC()
+			m.appEnvironmentSecretRefs[key] = environmentSecretRef{refs[change.Resource+"#"+change.Path], now}
 			delete(m.appEnvironmentSecretSuppressions, key)
-			m.markEnvironmentRuntimeChangedAndSnapshotsLocked(key.AppID, memory.source.EnvironmentSlug, time.Now().UTC())
+			m.markEnvironmentSecretIntentChangedLocked(key.AppID, memory.source.EnvironmentSlug, now)
 		}
 		field := environmentsync.Field{Resource: change.Resource, Path: change.Path, Value: append(json.RawMessage(nil), change.After...)}
 		memory.owners[field.Key()] = environmentsync.Ownership{Field: field, Manager: sourceID}
@@ -533,7 +534,7 @@ func (m *MemStore) applyEnvironmentGitOps(ctx context.Context, lease Environment
 			if !ok {
 				return nil, ErrConflict
 			}
-			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot.Plan, true)
+			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot, true)
 			if err != nil {
 				return nil, err
 			}
@@ -562,7 +563,7 @@ func (m *MemStore) applyEnvironmentGitOps(ctx context.Context, lease Environment
 				m.appEnvironmentSecretRefs[refKey] = environmentSecretRef{secretRefs[change.Resource+"#"+change.Path], now}
 				delete(m.appEnvironmentSecretSuppressions, refKey)
 			}
-			m.markEnvironmentRuntimeChangedAndSnapshotsLocked(appID, source.EnvironmentSlug, now)
+			m.markEnvironmentSecretIntentChangedLocked(appID, source.EnvironmentSlug, now)
 
 		case strings.HasPrefix(change.Path, "variables/"):
 			m.markEnvironmentRuntimeChangedAndSnapshotsLocked(appID, source.EnvironmentSlug, now)

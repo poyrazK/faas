@@ -35,6 +35,35 @@ type ObjectReadAdmission struct {
 	MaxAuthorizations int64
 }
 
+// CheckJobArtifactDownload checks room for issuance and one gateway redemption.
+// The caller also needs a provider request for verification if it has not
+// happened yet. These are headroom checks, not reservations for future reads.
+func (d ObjectReadAdmission) CheckJobArtifactDownload(size int64, needsVerification bool) error {
+	if d.Err != nil {
+		return d.Err
+	}
+	if d.DownloadErr != nil {
+		return d.DownloadErr
+	}
+	requests := int64(1)
+	if needsVerification {
+		requests++
+	}
+	for _, limit := range []struct {
+		kind              string
+		used, max, needed int64
+	}{
+		{"authorizations", d.Authorizations, d.MaxAuthorizations, 2},
+		{"requests", d.Requests, d.MaxRequests, requests},
+		{"egress_bytes", d.EgressBytes, d.MaxEgressBytes, size},
+	} {
+		if limit.needed > limit.max-limit.used {
+			return &ObjectStorageLimitError{Kind: limit.kind, Observed: boundedObjectAdd(limit.used, limit.needed), Limit: limit.max, Cause: ErrObjectBudget}
+		}
+	}
+	return nil
+}
+
 // ObjectReadUsage is reads a gateway admitted from a cached decision and has
 // not written yet: one bucket's totals for one month.
 type ObjectReadUsage struct {

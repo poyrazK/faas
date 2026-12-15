@@ -17,6 +17,14 @@ triage an alert. The heatmap trace click-through follows
 `docs/runbooks/FaasTraceExemplars.md`. The duration histogram continues to
 record all calls even when tracing is unsampled.
 
+The **Event delivery health** row shows handler retry wake-to-claim p95,
+queueing rate and outcomes by trigger, and the share of capacity rechecks
+that ran on schedule. A separate panel shows how often those scheduled
+checks found a pending slot release. Independent PostgreSQL reads show the
+ready-wake backlog and the wakes awaiting reconciliation by source, along
+with their oldest ages. The row uses the apid metrics described in
+[Event operations](../../docs/events-operations.md#monitor-handler-retry-wakeups).
+
 ## `runtime-diagnostics.json`
 
 **Gregale Runtime Diagnostics** shows active collections and capacity refusals
@@ -449,3 +457,16 @@ Five internal warning alerts share the
 [CI operations runbook](../../docs/runbooks/FaasInternalCIOperations.md).
 Validate rules, dashboard JSON/mirror and configuration metrics with
 `make test-ci-observability` (`PROMTOOL` can select the pinned local binary).
+
+## Organic search conversions
+
+[Organic search conversions](organic-conversions.json) uses the Prometheus
+counter `apid_organic_conversions_total`. Release the API before the web
+client. Check that the counter appears in a scrape, then select a landing
+page and engine in Grafana. The default view covers seven days.
+
+A signed-out visitor arriving from a recognized search engine can contribute
+one landing, product click, signup and first live deployment in the same tab
+over 24 hours. The click is optional. Browsers with blocked storage or
+tracking opt-outs can be missing. The counts are browser estimates. Use
+server-side account records for authoritative signup totals.

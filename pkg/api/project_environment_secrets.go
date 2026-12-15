@@ -29,6 +29,9 @@ type ProjectEnvironmentSharedSecret struct {
 	ValueHash string `json:"value_hash"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	// ValueChangedAt is when the value last changed: a reseal or the same
+	// value set again does not count. Absent from older servers.
+	ValueChangedAt string `json:"value_changed_at,omitempty"`
 }
 
 // ProjectEnvironmentSharedSecretsResponse lists an environment's shared secrets.
@@ -91,4 +94,13 @@ func (c *Client) RotateProjectEnvironmentSecret(ctx context.Context, projectSlug
 func (c *Client) DeleteProjectEnvironmentSecret(ctx context.Context, projectSlug, environmentSlug, key string) error {
 	path := projectEnvironmentSecretsPath(projectSlug, environmentSlug) + "/" + url.PathEscape(key)
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// PurgeProjectEnvironmentSecretHistory destroys every retained earlier value
+// of a shared secret and keeps its current value (ADR-20261128195037,
+// amendment 2026-12-15).
+func (c *Client) PurgeProjectEnvironmentSecretHistory(ctx context.Context, projectSlug, environmentSlug, key string) (SecretHistoryPurgeResponse, error) {
+	var out SecretHistoryPurgeResponse
+	path := projectEnvironmentSecretsPath(projectSlug, environmentSlug) + "/" + url.PathEscape(key) + "/versions"
+	return out, c.do(ctx, http.MethodDelete, path, nil, &out)
 }

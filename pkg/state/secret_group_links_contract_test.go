@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -151,8 +152,23 @@ func testSecretGroupLinks(t *testing.T, store secretGroupLinkTestStore) {
 	if err := store.DeleteSecretGroup(ctx, f.account.ID, "shared"); !errors.Is(err, state.ErrSecretGroupLinked) {
 		t.Fatalf("deleting a linked group = %v, want linked", err)
 	}
+	env, err := store.ProjectEnvironmentBySlug(ctx, f.account.ID, f.project.ID, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	presenceReader := store.(state.SecretGroupReleasePresenceReader)
+	presence, err := presenceReader.ReadSecretGroupReleasePresence(ctx, env, f.app.ID, "production")
+	beforeUnlink := time.Now().UTC()
+	if err != nil || presence.KnownFrom.IsZero() || presence.KnownFrom.After(beforeUnlink) ||
+		!presence.Keys["SENTRY_DSN"] || !presence.Keys["STRIPE_KEY"] {
+		t.Fatalf("linked group key presence = %+v, %v", presence, err)
+	}
 	if err := store.UnlinkSecretGroup(ctx, f.account.ID, "shared", production); err != nil {
 		t.Fatal(err)
+	}
+	presence, err = presenceReader.ReadSecretGroupReleasePresence(ctx, env, f.app.ID, "default")
+	if err != nil || !presence.KnownFrom.After(beforeUnlink) || presence.Keys["SENTRY_DSN"] || !presence.Keys["STRIPE_KEY"] {
+		t.Fatalf("group key presence after unlink = %+v, %v", presence, err)
 	}
 	if err := store.UnlinkSecretGroup(ctx, f.account.ID, "shared", production); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("second unlink = %v, want not found", err)

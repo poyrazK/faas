@@ -37,6 +37,7 @@ func (s *server) configureMailOutbox(ctx context.Context, pool *pgxpool.Pool, ge
 		return err
 	}
 	s.verificationMailOutboxRequested = func() bool { return getenv(internalmail.VerificationOutboxEnableEnv) == "1" }
+	s.verificationLinkOrigin = getenv(mailoutbox.VerificationOriginEnv)
 	if err := outbox.ConfigureVerification(ctx, getenv); err != nil {
 		return err
 	}
@@ -95,6 +96,9 @@ func (s *server) configureMailOutbox(ctx context.Context, pool *pgxpool.Pool, ge
 		return err
 	}
 	if err := outbox.ConfigureManagedPostgresAwake(ctx, getenv); err != nil {
+		return err
+	}
+	if err := outbox.ConfigureSecretRotationDue(ctx, getenv); err != nil {
 		return err
 	}
 	if outbox != nil {
@@ -199,21 +203,22 @@ func (s *server) noticeManagedPostgresPlanExcess(ctx context.Context, notice man
 }
 
 // noticeManagedPostgresAwake queues the weekly awake email for one database
-// (ADR-20261125231222) to the account that owns it. With the outbox off there
-// is nothing to queue and nothing to retry.
+// (ADR-20261125231222) to the account that owns it in the internal mail
+// outbox when it is on, and otherwise mails it through the platform mailer
+// while managed_postgres_awake_email_enabled is on (amendment 2026-12-10,
+// account_digest_mail.go).
 func (s *server) noticeManagedPostgresAwake(ctx context.Context, notice managedpostgres.AwakeNotice) error {
-	if s.deletionMailOutbox == nil {
-		return nil
+	if s.deletionMailOutbox != nil {
+		err := s.deletionMailOutbox.NoticeManagedPostgresAwake(ctx, notice.AccountID, mailoutbox.ManagedPostgresAwakeNotice{
+			DatabaseID: notice.DatabaseID, DatabaseName: notice.DatabaseName, WeekStart: notice.WeekStart,
+			AwakeHoursPerDay: notice.AwakeHoursPerDay(), Starts: notice.Starts, Cause: notice.Cause, AppSlug: notice.AppSlug,
+			Detail: notice.Detail, CauseStarts: notice.CauseStarts, RecordedAt: notice.RecordedAt,
+		})
+		if !errors.Is(err, internalmail.ErrDisabled) {
+			return err
+		}
 	}
-	err := s.deletionMailOutbox.NoticeManagedPostgresAwake(ctx, notice.AccountID, mailoutbox.ManagedPostgresAwakeNotice{
-		DatabaseID: notice.DatabaseID, DatabaseName: notice.DatabaseName, WeekStart: notice.WeekStart,
-		AwakeHoursPerDay: notice.AwakeHoursPerDay(), Starts: notice.Starts, Cause: notice.Cause, AppSlug: notice.AppSlug,
-		Detail: notice.Detail, CauseStarts: notice.CauseStarts, RecordedAt: notice.RecordedAt,
-	})
-	if errors.Is(err, internalmail.ErrDisabled) {
-		return nil
-	}
-	return err
+	return s.mailManagedPostgresAwake(ctx, notice)
 }
 
 func (s *server) runMailOutbox(ctx context.Context) {

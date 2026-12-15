@@ -19,8 +19,9 @@ var toolTitleWords = map[string]string{
 
 // toolTitleOverrides names the tools whose name alone reads badly as a title.
 var toolTitleOverrides = map[string]string{
-	"gregale_context": "Show connection context",
-	findToolsName:     "Find more Gregale tools",
+	"gregale_context":        "Show connection context",
+	incidentRepairStatusTool: "Check incident repair",
+	findToolsName:            "Find more Gregale tools",
 }
 
 // toolTitle is the human-readable title MCP clients show for a tool, and

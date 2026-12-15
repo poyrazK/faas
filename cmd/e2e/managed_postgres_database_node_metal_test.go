@@ -69,47 +69,8 @@ func TestManagedPostgresDatabaseNodeMetal(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 	ctx := context.Background()
-	// Jail relay sockets must fit in 107 bytes, so the run directory has a
-	// short name (os.MkdirTemp adds up to ten digits).
-	suffix := make([]byte, 2)
-	if _, err := rand.Read(suffix); err != nil {
-		t.Fatal(err)
-	}
-	run := filepath.Join(workdir, "r"+hex.EncodeToString(suffix))
-	if err := os.Mkdir(run, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// Runs last: after the node's processes stop and its cgroup is killed.
-	t.Cleanup(func() { removeDbNodeRun(t, run) })
-	node := startDatabaseNode(t, run, filepath.Join(workdir, "bases"), guestInit, bins)
-
-	// schedd reaches the node's vmmd; apid reaches schedd through a link
-	// made once the harness has chosen schedd's socket. The idle timeout
-	// outlasts pgproxyd's 30 s pool sweep, which touches a database while
-	// it holds servers to it and closes idle ones, as production's does:
-	// a shorter one parks a database under its pooled servers.
-	scheddLink := filepath.Join(run, "schedd.sock")
-	scheddDatabase := filepath.Join(run, "schedd-database.toml")
-	writeDbNodeFile(t, scheddDatabase, fmt.Sprintf(`[database_scheduler]
-idle_timeout = "45s"
-sweep_interval = "2s"
-drill_every = "-1s"
-
-[[database_scheduler.nodes]]
-id = "db-e2e"
-target_url = "unix://%s"
-admission_ceiling_mb = 4096
-volume_capacity_bytes = %d
-`, node.vmmdSock, int64(20)<<30))
-	proxyAddr := freeTCPAddr(t)
+	h, backend, fleet, proxyAddr, run := startDbNodeHarness(t, pool, workdir, guestInit, bins)
 	_, proxyPort, _ := net.SplitHostPort(proxyAddr)
-	backend, apidEnv, fleet := dbNodeBackendEnv(t, run, scheddLink, proxyPort)
-	env := append([]string{"FAAS_SCHEDD_DATABASE_CONFIG=" + scheddDatabase}, apidEnv...)
-	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd, env...)
-	if err := os.Symlink(h.ScheddSock, scheddLink); err != nil {
-		t.Fatal(err)
-	}
-	startPgproxyd(t, run, bins, proxyAddr, e2etest.DatabaseURL(pool), scheddLink)
 
 	key := h.SeedAccount(ctx, api.PlanPro, "dbnode")
 	account, err := state.NewPgStore(pool).AccountByEmail(ctx, "e2e+pro+dbnode@test.example")
@@ -176,7 +137,55 @@ volume_capacity_bytes = %d
 	if deleted.State != "deleting" {
 		t.Fatalf("scheduled delete left %s %q, want deleting in its grace window", orders.ID, deleted.State)
 	}
-	t.Logf("node logs: %s", node.logs)
+	t.Logf("node logs: %s", run)
+}
+
+func startDbNodeHarness(t *testing.T, pool *pgxpool.Pool, workdir, guestInit, bins string, extraEnv ...string) (*e2etest.Harness, managedpostgres.Backend, *age.X25519Identity, string, string) {
+	t.Helper()
+	// Jail relay sockets must fit in 107 bytes, so the run directory has a
+	// short name (os.MkdirTemp adds up to ten digits).
+	suffix := make([]byte, 2)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatal(err)
+	}
+	run := filepath.Join(workdir, "r"+hex.EncodeToString(suffix))
+	if err := os.Mkdir(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Runs last: after the node's processes stop and its cgroup is killed.
+	t.Cleanup(func() { removeDbNodeRun(t, run) })
+	node := startDatabaseNode(t, run, filepath.Join(workdir, "bases"), guestInit, bins)
+
+	// schedd reaches the node's vmmd; apid reaches schedd through a link
+	// made once the harness has chosen schedd's socket. The idle timeout
+	// outlasts pgproxyd's 30 s pool sweep, which touches a database while
+	// it holds servers to it and closes idle ones, as production's does:
+	// a shorter one parks a database under its pooled servers.
+	scheddLink := filepath.Join(run, "schedd.sock")
+	scheddDatabase := filepath.Join(run, "schedd-database.toml")
+	writeDbNodeFile(t, scheddDatabase, fmt.Sprintf(`[database_scheduler]
+idle_timeout = "45s"
+sweep_interval = "2s"
+drill_every = "-1s"
+
+[[database_scheduler.nodes]]
+id = "db-e2e"
+target_url = "unix://%s"
+admission_ceiling_mb = 4096
+volume_capacity_bytes = %d
+`, node.vmmdSock, int64(20)<<30))
+	proxyAddr := freeTCPAddr(t)
+	_, proxyPort, _ := net.SplitHostPort(proxyAddr)
+	backend, apidEnv, fleet := dbNodeBackendEnv(t, run, scheddLink, proxyPort)
+	env := append([]string{"FAAS_SCHEDD_DATABASE_CONFIG=" + scheddDatabase}, apidEnv...)
+	env = append(env, extraEnv...)
+	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd, env...)
+	if err := os.Symlink(h.ScheddSock, scheddLink); err != nil {
+		t.Fatal(err)
+	}
+	startPgproxyd(t, run, bins, proxyAddr, e2etest.DatabaseURL(pool), scheddLink)
+
+	return h, backend, fleet, proxyAddr, node.logs
 }
 
 // dbNode is the database node's processes and sockets.

@@ -22,5 +22,9 @@ export type ProjectEnvironmentCloneResponse = {
   routes_copied: number;
   policies_copied: number;
   shared_resources: Array<'domains' | 'policies' | 'routes' | 'managed_postgres_data' | 'object_storage_bucket_data'>;
+  /**
+   * Redis cache URLs the copy brought along and then removed, as "APP KEY". A cache binding serves one environment, so the new environment gets a cache only when one is bound to it.
+   */
+  cache_variables_removed?: Array<string>;
 };
 

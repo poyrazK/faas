@@ -541,8 +541,14 @@ of the shared `faas`. That is outside this ADR.
   `instance_bridge_resume_wait_seconds`
 - `vmmd_forward_rpcs_total{rpc}` (legacy path; must reach zero before
   removal)
-- `instance_bridge_activity_checks_total{result}` (P1d shadow comparison of
+- `vmmd_instance_bridge_activity_checks_total{result}` (P1d shadow comparison of
   a bridge's counters with vmmd's activity tracker)
+- `vmmd_instance_bridge_gate_total{op,result}` (P1d gate: quiesce
+  `idle`/`busy`/`error`, reopen and bridge-asked resume `ok`/`error`)
+
+Metrics vmmd emits go on its ops registry and so carry the `vmmd_` prefix:
+an `instance_bridge_*` name above that vmmd emits is served as
+`vmmd_instance_bridge_*`. Dashboards and alerts use the served name.
 
 Alerts:
 
@@ -812,10 +818,114 @@ its own.
       and that the hello names the instance, keeps one connection per
       bridge (also for adopted ones that have the socket) and every 5 s
       compares the counters with its activity tracker
-      (`instance_bridge_activity_checks_total{result}`: `agree`,
+      (`vmmd_instance_bridge_activity_checks_total{result}`: `agree`,
       `bridge_only_busy`, `vmmd_only_busy`, `error`). It decides nothing
       from them yet. `vmmd_only_busy` is expected for executions and tail
       tasks; `bridge_only_busy` is not while vmmd forwards, and is logged.
+    - Slice 2, the quiet gate (2026-12-07). Every bridge with a control
+      socket has a gate (`pkg/instancebridge/gate.go`). `GATE` answers
+      `GATE open|quiet`; a slice 1 bridge refuses it, so vmmd tells
+      gate-capable bridges from slice 1 ones while STATS keeps its slice 1
+      form (a slice 1 vmmd still reads a newer bridge). `QUIESCE
+      <min-idle-nanos>` answers `IDLE` and
+      closes the gate only when nothing is in flight or held and the last
+      request or session ended at least that long ago, else `BUSY`; counts
+      are taken under the gate's lock, so a request is either counted
+      before the quiesce or held after it. A quiet gate holds new requests
+      and sessions, raises one `RESUME` per burst (first held arrival until
+      none is held) on `WATCH` connections, and after
+      `InstanceBridgeResumeWaitSeconds` (10) refuses held work: HTTP with a
+      503 and `Retry-After: 1`, sessions with an `instance_resuming` ready
+      error, which vmmd returns as gRPC Unavailable. `OPEN` reopens it. Behind `FAAS_INSTANCE_BRIDGE_GATE=1` (vmmd,
+      default off; needs control sockets) quiet pause quiesces every
+      gate-capable bridge of the instance after its own idle checks and
+      before Firecracker pauses, with the instance's quiet pause delay as
+      the idle time; a busy or failed bridge keeps the instance running and
+      reopens the gates already closed. Every successful resume reopens
+      them; a failed one leaves them quiet with the guest marked paused.
+      vmmd keeps one `WATCH` connection per gate-capable bridge and answers
+      `RESUME` by marking activity and resuming the guest; when nothing was
+      paused (a stale gate) it reopens the gates under the instance's pause
+      lock. It pauses an instance only while each of its gate-capable
+      bridges has a control connection and a live watcher. On connecting it
+      reopens a quiet gate whose guest it does not hold paused (after a
+      restart, adoption has resumed the guest); after a failed quiesce or
+      reopen it reconnects and reopens; and every shadow tick it redials
+      lost control connections and restarts stopped watchers. Control
+      requests share one connection, so each one's timeout starts once it
+      holds it. While forwards pass through vmmd the gate
+      never holds them: vmmd resumes the guest before forwarding. Metric
+      `vmmd_instance_bridge_gate_total{op,result}`. Property tests: never
+      paused with open work, one resume per burst. Rolling vmmd back past
+      this slice with the switch on can strand a quiet gate (an older vmmd
+      never sends `OPEN`): turn the switch off and restart vmmd once first.
+    - Slice 3, the frozen and closing gates (2026-12-08). The gate gains
+      `frozen` and `closing`, and `GATE` reports all four states. `FREEZE
+      <min-idle-nanos>` is `QUIESCE`'s idle test (nothing in flight or
+      held) ending in `frozen`; a frozen gate refuses new requests and
+      sessions at once with `instance_frozen` (HTTP 503 with
+      `X-Faas-Bridge-Gate: frozen`; a session ready error vmmd returns as
+      the same `instance_frozen` Unavailable problem `refuseFrozen` gives,
+      so the gateway wakes the instance through schedd). `OPEN` leaves
+      `quiet` or `frozen`. `CLOSE <grace-nanos> <reason>` (a §4 reason)
+      makes the gate `closing` for good: new work is refused with
+      `instance_closing`, work held at a quiet gate is refused, open work
+      gets up to the grace (capped at `InstanceBridgeCloseGraceSeconds`,
+      10) to end, then each remaining session ends with a clean end frame
+      carrying the reason and a FIN to the guest (it then drains the guest for 1 s before closing; a guest still sending after that can see a reset); it answers `CLOSED <n>`
+      with the sessions it ended. In-flight HTTP requests are not cut by
+      `CLOSE`. With `FAAS_INSTANCE_BRIDGE_GATE=1`, `fcvm.Freeze` freezes
+      every gate-capable bridge after its own idle checks and right before
+      the pause (a busy bridge fails the freeze with `ErrInstanceBusy` and
+      reopens the gates already frozen); a failed pause and every thaw
+      reopen them. The freeze then keeps those bridges instead of closing
+      them, so the thaw finds them running. On connecting, vmmd keeps a
+      frozen gate whose guest it holds frozen and reopens any other. A
+      teardown (park, destroy, stop, failed thaw) sends `CLOSE 0 teardown`
+      to each gate-capable bridge before it stops it. A slice 2 bridge
+      refuses `FREEZE` and `CLOSE`; vmmd then freezes the instance anyway
+      and closes that bridge at the freeze, as before. Metric
+      `vmmd_instance_bridge_gate_total` gains `freeze` (idle, busy, error,
+      unready, unsupported) and `retire` (ok, error, unsupported). Property
+      test: never frozen with open work. A frozen or closing gate answers `QUIESCE` with `BUSY`; teardown retires bridges in parallel; any failed freeze reopens the gates, and a thaw reopens them as soon as the guest is no longer marked frozen. `forwardSessions` stays while
+      forwards pass through vmmd; forwardd (P2) uses the closing gate
+      instead. Protocol-level closes (WebSocket 1012, SSE retry, gRPC
+      UNAVAILABLE) remain P4. Rolling vmmd back past this slice with the
+      switch on can strand a frozen gate, and a slice 2 vmmd cannot read a
+      frozen or closing gate (it then never pauses that instance): turn the
+      switch off and restart vmmd once first.
+    - Slice 4, the registry (2026-12-08). `pkg/bridgeregistry` writes and
+      resolves it. Behind `FAAS_INSTANCE_BRIDGE_REGISTRY=1` (vmmd, default
+      off; needs bridge units) vmmd keeps `/run/faas-ibridge/<instance>/`
+      (0750, root, group `faas-forward` once that group exists) holding
+      `<generation>.json` and the `serving` link, both replaced by atomic
+      rename. An entry carries the format, instance, wake id, app,
+      deployment, generation, data and control socket paths, HTTP port,
+      bridge uid, bridge version (the release that started it), protocol,
+      unit and InvocationID. A pass every 5 s writes the entry of each live
+      instance's unit bridge (the prewarm starts the bridge before the wake
+      finishes, so the first pass after the wake writes it), rewrites a
+      changed one (a new wake of the same instance id) and removes the
+      directories of instances without a bridge; a teardown removes the
+      instance's directory before it stops the bridge. `Resolve(instance,
+      wake_id)` answers `ErrNotFound` unless the serving entry names that
+      instance and wake, and refuses an entry whose sockets are not in the
+      instance's own generation directory or whose serving link leaves the
+      instance directory. Amendment to "Registry" above: the generation's
+      socket directory stays where slice 1a put it, a sibling of the
+      instance directory (`/run/faas-ibridge/<instance>-<pid>-<seq>/`,
+      bridge uid), instead of moving inside it. The security property is the
+      same (only vmmd writes the metadata and the pointer; a bridge writes
+      only its socket directory), and running bridges, adoption records and
+      the N−1 adoption check keep their paths. The generation is that
+      directory's name. vmmd's stale socket cleanup keeps root-owned
+      directories with a `serving` link or generation file. forwardd's read
+      access to the socket directory (group `faas-forward`, 0750, socket
+      0660) comes with forwardd (slice 5). Metric
+      `vmmd_instance_bridge_registry_total{op}` (put, remove, error).
+      Nothing reads the registry yet. An older vmmd's stale socket cleanup
+      removes registry directories at its start, which is harmless: nothing
+      reads them until forwardd.
 
   After P1, bridges survive vmmd, but streams are still cut, because the
   RPCs still terminate in vmmd.
@@ -825,6 +935,282 @@ its own.
   - Gateways, tcpd, udpd and the schedd smoke test prefer forwardd per
     node, then by default.
   - vmmd rejects Forward*.
+  - Slice 5a, the daemon with TCP and UDP (2026-12-08). The
+    `onebox.faas.forward.v1.Forwarder` service and `cmd/forwardd`, serving
+    it on `/run/faas/forwardd.sock` (config `/etc/faas/forwardd.toml`:
+    `socket_path`, `registry_root`, `metrics_addr`; a missing file is the
+    defaults). `ForwardTCPRequestInit` and `ForwardUDPRequestInit` gain
+    `wake_id` (additive; vmmd ignores it). forwardd resolves `(instance,
+    wake_id)` with `bridgeregistry.Resolve`: no entry is `NotFound`; it
+    then opens a session on the entry's data socket, accepting only a peer
+    whose uid is the entry's `bridge_uid`, and pumps it with the code vmmd
+    forwards with, now in `pkg/forwardstream` (session dial, TCP and UDP
+    pumps, peer credentials, the `instance_frozen` status). A frozen gate
+    answers `instance_frozen` as vmmd does; a closing gate ends the session
+    with an end frame, so forwardd has no teardown of its own. HTTP and raw
+    answer `Unimplemented` (slice 5b). Metrics `forwardd_streams_active{kind}`,
+    `forwardd_bridge_connect_seconds`,
+    `forwardd_bridge_connect_failures_total{reason}` (`not_found`,
+    `registry`, `unsupported`, `frozen`, `refused`). Not shipped or started
+    yet: the `faas-forward` user, its unit and role, the registry's group
+    read access and release packaging are slice 5c. Before any caller
+    prefers forwardd, vmmd's idle accounting must count the bridge's
+    sessions (it counts only forwards it serves itself, so park could
+    close a stream that only forwardd carries), and the session hello does
+    not yet name the instance (path and uid bind it today).
+  - Slice 5b part 1, raw (2026-12-08). forwardd serves `ForwardRawStream`
+    as a raw session, with the raw pumps vmmd uses (moved to
+    `pkg/forwardstream`: request cap, head read, response cap, finish).
+    `ForwardRawRequestInit` and `ForwardHTTPRequestInit` gain `wake_id`
+    (additive). A zero port is the entry's `http_port`. A stream carrying
+    sealed edge secret headers is refused with `FailedPrecondition`: only
+    vmmd opens them (ADR-20261110210000), so callers keep such streams on
+    vmmd.
+  - Slice 5b part 2, HTTP (2026-12-08). The owner chose "the bridge
+    reports, vmmd acts".
+    - forwardd sends `ForwardHTTPStream` over the bridge's HTTP/2 server.
+      It keeps one client per (socket, uid), with the same peer check as
+      sessions, and the same private headers vmmd sends (persistent,
+      protocol, port, host, exchange ID, retain), plus
+      `X-Faas-Bridge-Report: 1`. A client's own `X-Faas-Bridge-*` headers
+      are dropped. The relay code is shared with vmmd: `pkg/forwardstream`
+      `HTTPBodyLoop` and `RelayHTTPResponse` (the bridge's private response
+      headers are left out).
+    - The bridge applies vmmd's per-request duties to a reported exchange
+      and reports them over its control socket. New control requests:
+      `EVENTS` (a superset of `WATCH`: `RESUME`, `GUESTERR <streak>`,
+      `GUESTOK`, `INVOKE <json>`, `STUCK`), `HTTPCAP <n>`, `INFLIGHT` and
+      `REPORTED`.
+      - **Cap:** vmmd sets the cap from the instance's HTTP-forward
+        admission cap. Past it, the bridge answers 429 with
+        `X-Faas-Bridge-Busy: <limit> <observed>`, and forwardd answers 429
+        `concurrency_throttled`, as admission does.
+      - **Guest errors:** vmmd fences the bridge after 3 guest-connection
+        failures in a row and reports the instance unreachable after 6, as
+        it does for its own forwards.
+      - **Invoke hooks:** these fire from `INVOKE`.
+      - **Stuck exchanges:** an exchange still running
+        `TrafficBridgeCompletionTimeout` after its client left is reported
+        `STUCK`, and vmmd fences the bridge. This replaces vmmd's
+        completion wait, so forwardd does not wait.
+      - **Activity:** when only the bridge is busy, vmmd holds the instance
+        active, which covers forwardd's sessions too. vmmd adds `REPORTED`
+        exchanges to the request total, which is schedd's scale signal.
+      - **In-flight trace:** `InflightRequestTrace` asks `INFLIGHT` when vmmd
+        carries nothing itself.
+    - Older bridges answer `ERR unknown request`. vmmd then keeps `WATCH`
+      and never sends forwardd-only requests to them.
+    - Refusals:
+      - A frozen gate is `instance_frozen`.
+      - A closing gate is `Unavailable`.
+      - The open-exchange limit is 429.
+      - A quiet gate's resume-timeout 503 reaches the client unchanged.
+      - Gate and busy headers count only on a response that lacks this
+        exchange's `Retained` echo. The bridge sets that echo on every
+        response the guest handler sees, so a guest cannot fake a refusal.
+    - Requests with sealed edge secret headers are `FailedPrecondition`.
+    - forwardd traffic needs `FAAS_INSTANCE_BRIDGE_CONTROL=1` and
+      `FAAS_INSTANCE_BRIDGE_GATE=1`. Without the gate, quiet pause would
+      pause a guest serving forwardd's requests.
+    - Two gaps remain until vmmd rejects `Forward*`:
+      - The fcvm HTTP-forward drain on migration does not cut forwardd's
+        exchanges. They end when the bridge stops.
+      - Per-request activity labels (dispatch invocation and attempt) stay
+        vmmd-only.
+  - Slice 5c, user, units and access (2026-12-08).
+    - **Shared access.** `FAAS_FORWARD_GROUP` (vmmd, default unset) names
+      forwardd's group. vmmd gives that group:
+      - each unit bridge's socket directory, at `2750`; the setgid bit
+        passes the group to the sockets bound there;
+      - the bridge registry's instance directories and entries.
+
+      It sets `FAAS_BRIDGE_SOCKET_GROUP=1` on the bridge, which makes its
+      data socket `0660`. The control socket stays `0600`, vmmd's alone.
+      Unset, or naming a group that does not exist, shares nothing.
+    - **The role.** `forwardd_service` is off until `forwardd_enabled`. On,
+      it:
+      - creates `faas-forward` with no supplementary group;
+      - installs `/etc/faas/forwardd.toml`, with metrics on
+        `127.0.0.1:9161` until the overlay listener in slice 6;
+      - installs `faas-forwardd.socket`. systemd binds
+        `/run/faas/forwardd.sock` as `faas-forward:faas 0660`, which the
+        unprivileged daemon could not do itself;
+      - installs `faas-forwardd.service`: no capabilities, a strict
+        sandbox, the registry read-only;
+      - installs a vmmd drop-in naming the group. vmmd reads it at its next
+        restart; the role never restarts vmmd.
+    - **Release.** forwardd is a compute-lane release binary, held from the
+      unit lane like agentproxyd, and its journal ships to Loki.
+    - **Still open.**
+      - The bridge does not yet check that a data connection's peer is
+        `faas-forward`; the socket's group and mode bound who connects.
+        Closed on 2026-12-09, see "Data peer check" below.
+      - The session hello does not name the instance.
+      - Nothing scrapes forwardd's metrics yet. Closed on 2026-12-09, see
+        "forwardd scrape" below.
+  - Slice 6, overlay listener and registration (2026-12-08).
+    - **Listener.** With `listen_addr` (`tcp://`) and its three TLS paths
+      set, forwardd also serves `Forwarder` on the overlay, on a gRPC server
+      separate from the unix one. mTLS admits only the gatewayd,
+      gatewayd-internal and schedd leaves (`forwardd.Callers`), and a stream
+      interceptor checks the same on every stream. The leaf reloads on
+      SIGHUP; with no overlay, forwardd ignores SIGHUP.
+    - **Leaf.** The fleet PKI's `forwarder` feature leaf, compute-only: a
+      server leaf in `forwardd/` whose CN is the node's
+      `compute_nodes.name` and whose SAN is `forwardd.faas`. It is a feature
+      leaf, outside `Roles()`, so a release that predates it still installs.
+      The control plane issues it, like the secret-opener leaf. The node
+      installs the key `root:faas-forward 0440` and reloads forwardd.
+    - **Registration.** Migration `20261211060345100` adds
+      `compute_nodes.forward_target_url`, with a CHECK for
+      `tcp://host:port`. vmmd's registration writes it from
+      `[compute_node].forward_target_url` or `FAAS_FORWARD_TARGET_URL`.
+      vmmd's value wins on conflict, including none, which clears it. So
+      each node turns forwardd on and back off by itself, at a vmmd
+      restart. The operator path leaves the column alone. N-1 vmmd neither
+      reads nor writes it.
+    - **The role.** `forwardd_overlay_enabled` (off) issues and installs the
+      leaf and sets `listen_addr` to `tcp://0.0.0.0:50054`. It installs the
+      vmmd drop-in for the target: vmmd's target host with port 50054.
+      Turning forwardd or the overlay off removes the drop-in.
+    - **Still open, for slice 7.**
+      - Callers do not read the column yet.
+      - nftables does not open 50054 yet.
+      - A column left by a node whose forwardd later stopped is cleared
+        only at vmmd's next restart, so callers must fall back to vmmd when
+        forwardd is unreachable.
+  - Slice 7a, gatewayd-internal prefers forwardd (2026-12-09).
+    - **Per-forward fallback.** This amends "Per request" above: forwardd's
+      `NotFound` is not a stale target. The gateway sends the init to
+      forwardd and waits for forwardd's response headers. forwardd sends
+      them (`faas-forward-route`) once it has the bridge: after the registry
+      lookup for HTTP, after the bridge session opens for TCP, UDP and raw.
+      It answers a refusal as a status with no header and no response frame.
+      Until the headers arrive, no request byte past the init has left the
+      gateway. So on `NotFound`, `Unavailable`, `Unimplemented` or
+      `FailedPrecondition` the gateway opens the stream on vmmd and resends
+      the init, which keeps these working:
+      - instances on the process path, and wakes the registry does not list;
+      - sealed edge headers;
+      - a forwardd that stopped.
+
+      A frozen refusal passes through, as vmmd's would. After the headers
+      the stream stays on forwardd.
+    - **Eligibility.** A forward prefers forwardd only when it names its
+      wake: every init now carries `wake_id`, the target's routing lifetime,
+      which vmmd ignores. Forwards with sealed edge headers go to vmmd
+      directly.
+    - **Switch.** `FAAS_GATEWAY_PREFER_FORWARDD` on gatewayd-internal, off by
+      default:
+      - `local`: only the gateway's own node, on `/run/faas/forwardd.sock`.
+        gatewayd-internal is in group `faas`, which the socket admits.
+      - `all`: other nodes too, over mTLS. The handshake checks the name
+        `forwardd.faas`, because feature leaves carry no host addresses, and
+        the CN must be the node's `compute_nodes.name`.
+
+      Either way only nodes whose `forward_target_url` is set are preferred.
+      `all` needs peers to admit 50054 first: a dropped connect would hold
+      forwards for gRPC's connect timeout. Opening it by default would
+      change vmmd's firewall drop-in and restart vmmd on every node, so it
+      is left to `faas_compute_peer_ports` per host.
+    - **Reads.** Every compute-node read now returns `forward_target_url`.
+    - **Metric.** `gateway_forward_route_total{route,reason}` counts
+      forwards to forwardd-enabled nodes by the daemon that carried them.
+    - **Still open.** The forwardd HTTP path does not count a stream as
+      vmmd-dispatched invocation activity (5b gap).
+  - Slice 7b, gatewayd-public's ingress prefers forwardd (2026-12-09).
+    - **Shared routing.** The routing moved from gatewayd-internal into
+      `pkg/gateway` (`ForwarddRouting`, `NodeClientCache.PreferForwardd`).
+      gatewayd-public's tcpd and udpd node caches call it with the same
+      `FAAS_GATEWAY_PREFER_FORWARDD` and `FAAS_NODE_NAME`, so raw TCP and
+      UDP flows to a forwardd node survive a vmmd restart too.
+      gatewayd-public is in group `faas`, which the local socket admits.
+      `all` uses tcpd's and udpd's vmmd client leaf, so it needs that
+      leaf's CN among `forwardd.Callers`; with no leaf configured, routing
+      stays local.
+    - **Rollout.** `forwardd_service` writes the drop-in for both gateways
+      (`forwardd_gateway_units`) and restarts neither.
+    - **Metric.** gatewayd-public keeps its TCP and UDP metrics in
+      unexported registries, so its `gateway_forward_route_total` is not
+      scraped yet. gatewayd-internal's is.
+    - **Not routed.** schedd's environment-qualification probes stay on
+      vmmd. They are one-shot requests through schedd's own vmmd client,
+      and a restart only fails the probe, which reruns.
+  - Data peer check (2026-12-09), closing slice 5c's first gap.
+    - **vmmd.** When it shares a unit bridge's socket directory, vmmd also
+      looks up the user named like `FAAS_FORWARD_GROUP` (forwardd_service
+      creates `faas-forward` as both) and passes its uid as
+      `FAAS_BRIDGE_DATA_PEER_UID`. With no such user it shares nothing, and
+      forwards stay on vmmd.
+    - **Bridge.** With the group socket and a valid uid, the data socket is
+      0660 and its listener reads `SO_PEERCRED` on every connection. It
+      admits only uid 0 (vmmd) and forwardd's uid, and closes and logs any
+      other peer, so no other member of the group gets in. Without a valid
+      uid the socket stays 0600.
+    - **Skew.** A bridge that an older vmmd starts from a newer binary gets
+      the group flag without the uid, so its socket stays 0600. forwardd
+      then cannot reach that bridge and the gateway falls back to vmmd
+      until vmmd restarts on the new release.
+  - forwardd scrape (2026-12-09), closing slice 5c's third gap.
+    - **Where.** With its overlay listener on, forwardd serves `/metrics`
+      on the host of its overlay target, port 9161
+      (`daemonunitspec.ForwarddMetricsPort`). Without the overlay it stays
+      on loopback.
+    - **Discovery.** apid's loopback HTTP-SD
+      `/v1/internal/metrics/forwardd-targets` lists active nodes that
+      publish `forward_target_url`, at that host and port, with job
+      `forwardd`. The control plane's Prometheus has a `forwardd` job on it,
+      which is empty until a node publishes a target.
+    - **Firewall.** nftables admits the control plane to 9161 on nodes with
+      `forwardd_enabled` and `forwardd_overlay_enabled`. This is a separate
+      rule, not `faas_compute_peer_ports`, so it does not change vmmd's
+      egress drop-in. The ruleset reload on that converge is the usual
+      `flush ruleset` reload.
+    - **Review fixes (PR #8693).**
+      - forwardd connects to the bridge socket, with the peer check, before
+        it sends `faas-forward-route`. A dead bridge is `Unavailable`
+        before the header, so the gateway still falls back to vmmd.
+      - The registry needs the gate (`FAAS_INSTANCE_BRIDGE_GATE=1`), which
+        turns on bridge events. Only a bridge that reports forwardd's
+        exchanges is published, and only once it holds the instance's
+        known HTTP cap. Each registry pass sets the cap again when it
+        changed or was set before the instance was live.
+      - Closing a published bridge for any reason (teardown, freeze,
+        fence) removes its entry at once. Registry writes are serialized
+        and a pass re-checks the bridge is open before it writes, so it
+        cannot write back an entry a close removed.
+      - One HTTP cap for both paths: vmmd's event watcher asks
+        `EVENTS OPEN`, and the bridge sends `OPEN <n>` (forwardd's
+        exchanges in flight) at connect and on each change. vmmd refuses
+        its own forward when its in-flight count plus n is past the cap; the
+        bridge already counts vmmd's forwards for forwardd's. An older
+        bridge ignores the argument and sends no count.
+      - `InflightRequestTrace` with one vmmd forward answers empty while a
+        bridge reports forwardd work beside it, or has not reported a count.
+      - An activity hold whose bridge cannot be read is released after 6
+        failed passes (30 s).
+    - **Second review (PR #8693).**
+      - Upgraded connections (raw, WebSockets) stay on vmmd: they hold an
+        HTTP admission slot for their life, and the bridges do not count
+        raw sessions against the cap yet. The gateway sends them to vmmd
+        and forwardd refuses them (FailedPrecondition). Moving them needs
+        the bridge to count reported raw sessions under the cap and in OPEN.
+      - The registry entry carries `public_target` while the instance has a
+        public forward target; forwardd then takes only private forwards
+        and refuses public ones (FailedPrecondition), which vmmd carries over
+        the host-IP path. An unknown target publishes nothing.
+      - The entry carries vmmd's `FAAS_BRIDGE_PROTOCOL` as
+        `protocol_override`, so the h1 rollback reaches forwardd's requests.
+      - forwardd's unix socket admits only the gateways' uid (`faas`,
+        `gateway_user`) by peer credentials, as vmmd's local data socket.
+      - TCP forwards need a port 1..65535, as on vmmd.
+      - A cap that fails to reach a bridge keeps its entry; cap requests run
+        outside the registry lock.
+      - Stopping an instance (`forgetForwarding`, `ForgetActivity`) ends its
+        bridge activity hold, so a quick re-wake of the same id keeps its
+        own requests.
+      - Changed forwardd units stop the service and socket, then start
+        both: systemd refuses to restart a socket whose service runs.
 
   After P2, a vmmd restart cuts nothing, given vmmd adoption.
 - **P3 Generations.**

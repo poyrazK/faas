@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 type projectSecretTestStore interface {
 	state.ProjectEnvironmentSecretStore
+	state.ProjectEnvironmentSealedPresenceReader
 	state.SecretRekeyStore
 	CreateAccount(context.Context, string, api.Plan) (state.Account, error)
 	CreateProject(context.Context, state.Project) (state.Project, error)
@@ -24,6 +26,63 @@ type projectSecretTestStore interface {
 	DeleteProjectEnvironment(context.Context, string, string, string) error
 	AppRuntimeConfigChangedAtInScope(context.Context, string, string) (time.Time, bool, error)
 	CloneProjectEnvironment(context.Context, state.ProjectEnvironmentClone, api.Limits) (state.ProjectEnvironment, state.ProjectEnvironmentCloneResult, error)
+}
+
+func TestProjectEnvironmentSealedPresenceAtHistoricalBoundaries(t *testing.T) {
+	for _, backend := range []string{"mem", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			var store projectSecretTestStore = state.NewMemStore()
+			if backend == "postgres" {
+				store = state.NewPgStore(pgtest.OpenMigrated(t))
+			}
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			account, err := store.CreateAccount(ctx, "sealed-boundaries@example.test", api.PlanPro)
+			check(err)
+			project, err := store.CreateProject(ctx, state.Project{AccountID: account.ID, Slug: "sealed-boundaries"})
+			check(err)
+			env, err := store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: account.ID, ProjectID: project.ID, Slug: "stage"})
+			check(err)
+			kid := newAgeRecipient(t)
+			put := func(key string) {
+				t.Helper()
+				_, err := store.SetProjectEnvironmentSecret(ctx, state.ProjectEnvironmentSecret{
+					AccountID: account.ID, ProjectID: project.ID, EnvironmentSlug: env.Slug,
+					Key: key, Ciphertext: []byte("sealed"), Kid: kid, ValueHash: "aa01",
+				}, 10)
+				check(err)
+			}
+			remove := func(key string) {
+				t.Helper()
+				check(store.DeleteProjectEnvironmentSecret(ctx, account.ID, project.ID, env.Slug, key))
+			}
+			put("UNCHANGED")
+			put("BEFORE_ONLY")
+			from := time.Now().UTC()
+			remove("BEFORE_ONLY")
+			put("AFTER_ONLY")
+			through := time.Now().UTC()
+			remove("AFTER_ONLY")
+			put("TOO_LATE")
+			got, err := store.ProjectEnvironmentSealedPresence(ctx, env, from, through)
+			check(err)
+			if !got.BeforeKnown || !got.AfterKnown ||
+				!maps.Equal(got.Before, map[string]bool{"UNCHANGED": true, "BEFORE_ONLY": true}) ||
+				!maps.Equal(got.After, map[string]bool{"UNCHANGED": true, "AFTER_ONLY": true}) {
+				t.Fatalf("historical sealed keys = %+v", got)
+			}
+			older, err := store.ProjectEnvironmentSealedPresence(ctx, env, env.CreatedAt.Add(-time.Second), through)
+			check(err)
+			if older.BeforeKnown || !older.AfterKnown {
+				t.Fatalf("coverage before recording = %+v", older)
+			}
+		})
+	}
 }
 
 func TestProjectEnvironmentSecretStores(t *testing.T) {

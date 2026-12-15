@@ -40,6 +40,10 @@ var ErrRequestComparisonLimit = errors.New("request compatibility comparison exc
 // and removals remain the route/response classifier's responsibility. Local
 // references resolve only in the supplied document; nothing is fetched.
 func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
+	return compareRequests(base, candidate, nil)
+}
+
+func compareRequests(base, candidate *Spec, renames map[string]map[string]string) (RequestComparison, error) {
 	if base == nil || candidate == nil {
 		return RequestComparison{}, errors.New("request compatibility requires both captured documents")
 	}
@@ -54,12 +58,15 @@ func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
 			if _, referenced := item.Raw["$ref"]; referenced {
 				return RequestComparison{}, errors.New("request compatibility cannot resolve referenced path items")
 			}
-			for _, method := range []string{"get", "post", "put", "patch", "delete", "options", "head", "trace"} {
+			for _, method := range pathItemMethods {
 				if _, declared := item.Raw[method]; declared && item.Methods[method] == nil {
 					return RequestComparison{}, errors.New("request compatibility requires parsed HTTP operations")
 				}
 			}
-			for method := range item.Methods {
+			for method, operation := range item.Methods {
+				if operation != nil && invalidDeclaredResponses(operation) {
+					return RequestComparison{}, errors.New("request compatibility requires valid declared responses")
+				}
 				keys[path+"\x00"+method] = true
 				if len(keys) > api.RequestCompatibilityMaxRoutes {
 					return RequestComparison{}, ErrRequestComparisonLimit
@@ -96,8 +103,8 @@ func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
 				new.unknown("invalid_request_body", "/requestBody")
 			}
 			oldBody, newBody := old.body(before.Raw["requestBody"]), new.body(after.Raw["requestBody"])
-			oldParams, oldIdentitiesKnown := old.parameters(base.Paths[path].Raw, before.Raw)
-			newParams, newIdentitiesKnown := new.parameters(candidate.Paths[path].Raw, after.Raw)
+			oldParams, oldIdentitiesKnown := old.parameters(base.Paths[path].Raw, before.Raw, renames[path])
+			newParams, newIdentitiesKnown := new.parameters(candidate.Paths[path].Raw, after.Raw, nil)
 			row.Changed = !reflect.DeepEqual(oldBody, newBody) || !requestParametersEqual(oldParams, newParams)
 			work.compareBody(&row, oldBody, newBody)
 			for _, name := range requestSortedKeys(oldParams) {
@@ -119,7 +126,7 @@ func CompareRequests(base, candidate *Spec) (RequestComparison, error) {
 					}
 				}
 				if baseline != nil && !baseline.opaque && !proposed.opaque {
-					if baseline.style != proposed.style || baseline.explode != proposed.explode || baseline.allowReserved != proposed.allowReserved || baseline.allowEmpty != proposed.allowEmpty {
+					if baseline.style != proposed.style || baseline.explode != proposed.explode || baseline.allowReserved != proposed.allowReserved || baseline.allowEmpty != proposed.allowEmpty || baseline.matrixName != proposed.matrixName {
 						work.unknown(&row, "parameter_serialization_changed", proposed.location, "")
 					} else {
 						work.compareSchema(&row, baseline.schema, proposed.schema, proposed.location+"/schema", 0)
@@ -256,13 +263,9 @@ func (parser *requestParser) resolve(raw any, category, location string, depth i
 		parser.unknown("unresolved_local_reference", location)
 		return nil, false
 	}
-	if category == "schemas" && strings.HasPrefix(parser.spec.version, "3.1.") {
-		for key := range value {
-			if key != "$ref" && !requestAnnotation(key) {
-				parser.unknown("reference_siblings_not_compared", location)
-				return nil, false
-			}
-		}
+	if category == "schemas" && strings.HasPrefix(parser.spec.version, "3.1.") && schemaReferenceHasConstraints(value) {
+		parser.unknown("reference_siblings_not_compared", location)
+		return nil, false
 	}
 	if refs[name] {
 		parser.unknown("recursive_reference_not_compared", location)
@@ -301,6 +304,15 @@ func requestDecodePointer(value string) (string, bool) {
 		}
 	}
 	return strings.NewReplacer("~1", "/", "~0", "~").Replace(value), true
+}
+
+func schemaReferenceHasConstraints(schema map[string]any) bool {
+	for key := range schema {
+		if key != "$ref" && !requestAnnotation(key) {
+			return true
+		}
+	}
+	return false
 }
 
 func requestAnnotation(key string) bool {

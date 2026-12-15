@@ -157,6 +157,15 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// customerEmailBindings are keyless email bindings (created lazily).
+	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
+	previewReviewLinks    map[string]PreviewReviewLink
+	previewFixTracks      map[previewFixTrackKey]PRPreviewFixTrack
+	previewBrowserGrants  map[string]PreviewBrowserGrant
+	previewFeedback       map[string]map[string]memPreviewFeedback
+	// deploymentLayerUploads holds developer layers handed off before their
+	// upload (ADR-20261204195146), keyed by deployment id.
+	deploymentLayerUploads         map[string]DeploymentLayerUpload
 	apiSandboxOperations           map[string]APISandboxOperation
 	apiSandboxRuns                 map[string]APISandboxRun
 	apiSandboxComparisons          map[string]apiSandboxComparison
@@ -188,6 +197,16 @@ type MemStore struct {
 	toolGrants                     map[string]api.ToolGrantRecord
 	toolOAuthConnections           map[string]ToolOAuthConnection
 	cacheSavedChecks               map[string][]memCacheSavedCheck
+	postgresDatabaseTasks          map[string]PostgresDatabaseTask
+	// postgresDatabaseTaskLogins are the tasks' sealed console logins by
+	// task id, dropped when the login is turned off.
+	postgresDatabaseTaskLogins map[string][]byte
+	// postgresDatabaseTaskLoginLocks are AcquirePostgresDatabaseTaskLoginLock's
+	// locks by database id.
+	postgresDatabaseTaskLoginLocks sync.Map
+	// postgresDatabaseTaskClock is the last time given to a database task,
+	// so tasks order as the PG store's clock_timestamp() orders them.
+	postgresDatabaseTaskClock time.Time
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest
@@ -295,6 +314,7 @@ type MemStore struct {
 	alertHistoricalClaims                map[string]string
 	recoveryPredecessors                 map[string]string
 	bindingReleasePolicies               map[bindingReleasePolicyKey]api.BindingReleasePolicy
+	bindingReleaseEnvironmentProbes      map[bindingReleasePolicyKey]map[string]api.RestoredObjectProbe
 	bindingReleasePolicyHistory          []api.BindingReleasePolicy
 	operationData                        *operationMemory
 	operationCodePins                    map[string]time.Time
@@ -477,6 +497,13 @@ type MemStore struct {
 	releaseFreezes map[string]ReleaseFreeze
 	// orgResourceMoves mirrors org_resource_moves (ADR-20261129140000).
 	orgResourceMoves []OrgResourceMove
+	// environmentChanges mirrors environment_changes (ADR-20261205155648).
+	environmentChanges map[string]EnvironmentChange
+	// environmentChangePolicies and environmentChangesExpiryNotified mirror
+	// project_environments' change_* columns and
+	// environment_changes.expiry_notified_at.
+	environmentChangePolicies        map[string]EnvironmentChangePolicy
+	environmentChangesExpiryNotified map[string]bool
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results
@@ -566,14 +593,18 @@ type MemStore struct {
 	objectGatewayStorage          map[string]*memGatewayStorage
 	objectAccessGrants            map[string]ObjectBucketAccessGrant
 	objectS3Credentials           map[string]ObjectS3Credential
+	objectDownloadBatchReceipts   map[memDownloadBatchID]memDownloadBatchReceipt
+	objectDownloadBatchReleases   map[memDownloadBatchID]time.Time
 	objectWorkloadCredentials     map[string]ObjectWorkloadCredential
 	objectS3CopySources           map[string]ObjectS3CopySource
 	objectMultipartUploads        map[string]ObjectMultipartUpload
+	objectMultipartRecoverySlots  map[string]objectMultipartRecoverySlot
 	objectMultipartInitiations    map[string]ObjectMultipartInitiation
 	objectMultipartPartWriters    map[multipartPartWriterKey]multipartPartWriter
 	objectMultipartPartGrants     map[string]map[int32]int64
 	objectMultipartTransfers      map[string]map[int32]multipartPartTransfer
 	objectUploadRoutes            map[string]ObjectUploadRoute
+	objectDeriveRules             map[string]ObjectDeriveRule
 	objectUploadCompletions       map[string]ObjectUploadCompletion
 	outboundIntegrationOffers     map[string]OutboundIntegrationOffer
 	outboundAIUsage               map[string][]OutboundAIUsageItem
@@ -591,6 +622,8 @@ type MemStore struct {
 	outboundAIPromptVersions      map[string][]OutboundAIPromptVersion
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
 	outboundAIUserUsage           map[string][]OutboundAIUserUsageItem
+	outboundAICustomerUsage       map[string][]OutboundAICustomerUsageItem
+	outboundAICustomerLimits      map[string]map[string]api.OutboundAICustomerLimit
 	outboundAITagUsage            map[string][]OutboundAITagUsageItem
 	outboundAITagLimits           map[string][]api.OutboundAITagLimit
 	outboundAITraces              map[string][]OutboundAITrace
@@ -620,6 +653,7 @@ type MemStore struct {
 	apps                      map[string]App
 	appOwnerHome              map[string]string
 	managedValkeyCaches       sync.Map               // app id -> ManagedValkeyCache (ADR-20261116192126)
+	managedValkeyCacheHistory sync.Map               // app id -> account id, kept after purge
 	managedValkeyLocks        sync.Map               // lock key -> *sync.Mutex (AcquireManagedValkeyLock)
 	managedValkeySamples      managedValkeySampleLog // cache usage samples (ManagedValkeyStatsStore)
 	managedValkeyCacheGrants  sync.Map               // cache app id + "\x00" + app id -> ManagedValkeyCacheGrant (ADR-20261124174500)
@@ -662,17 +696,19 @@ type MemStore struct {
 	// stable customer identity independent from rotatable credentials.
 	apiConsumers                         map[string]APIConsumer
 	apiConsumerStripeLinks               map[string]map[stripeConsumerScope]string
-	apiConsumerTrials                    map[string]APIConsumerTrial               // ADR-1314
-	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings      // ADR-20261021143000, by app ID
-	apiConsumerIdentities                map[string]APIConsumerIdentity            // ADR-20261124094745, by identity ID
-	apiConsumerSignups                   map[string]APIConsumerSignup              // ADR-20261021143000
-	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket    // ADR-1318
-	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket // ADR-1319
-	platformTenantTrials                 map[string]PlatformTenantTrial            // ADR-1322, by tenant
-	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy    // ADR-1324, by account
-	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold      // ADR-1324, by tenant
-	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy       // ADR-1315, by app
-	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold         // ADR-1315, by consumer
+	apiConsumerTrials                    map[string]APIConsumerTrial                   // ADR-1314
+	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings          // ADR-20261021143000, by app ID
+	apiConsumerIdentities                map[string]APIConsumerIdentity                // ADR-20261124094745, by identity ID
+	consumerCredentialFields             map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
+	consumerCredentials                  map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
+	apiConsumerSignups                   map[string]APIConsumerSignup                  // ADR-20261021143000
+	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket        // ADR-1318
+	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket     // ADR-1319
+	platformTenantTrials                 map[string]PlatformTenantTrial                // ADR-1322, by tenant
+	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy        // ADR-1324, by account
+	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold          // ADR-1324, by tenant
+	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy           // ADR-1315, by app
+	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold             // ADR-1315, by consumer
 	platformTenants                      map[string]PlatformTenant
 	flagEvents                           *memFlagEvents                      // ADR 20261115163113, lazily made
 	savedInsights                        map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
@@ -735,10 +771,15 @@ type MemStore struct {
 	// the in-memory implementation of the I1 cooldown gate.
 	deployFailedEmailAt          map[string]time.Time
 	deployments                  map[string]Deployment
+	previewReusedHeads           map[string]map[string]struct{}
 	deploymentSubmissionReceipts map[string]api.DeploymentSubmissionReceipt
 	environmentRollbackReceipts  map[string]api.EnvironmentRollbackReceipt
 	environmentPromotionReceipts map[string]api.EnvironmentPromotionReceipt
 	deploymentPromotionReceipts  map[string]api.DeploymentPromotionReceipt
+	promotionRepairDrafts        map[string]api.RegressionIncidentRepair
+	releaseAutomation            map[string]ReleaseAutomationClaim
+	deploymentCheckPolicies      map[string]api.DeploymentCheckPolicy
+	automaticProofLease          map[string]time.Time
 	deploymentPolicyStates       map[string]deploymentPolicyState
 	deploymentCronStates         map[string]deploymentPolicyState
 	deploymentCronActivations    map[string]cronActivation
@@ -749,14 +790,22 @@ type MemStore struct {
 	environmentCronActivations map[string]cronActivation
 	// eventSubscriptionIntents is keyed by deployment id (ADR-20261101030512).
 	eventSubscriptionIntents map[string]memEventSubscriptionIntent
+	canaryEventLoss          map[string]*memCanaryEventLossObservation
+	eventSubscriptionRelease map[string]string
 	deploymentCronOutcomes   map[string]cronOutcome
 	deploymentCronBefore     map[string][]Cron
 	// deploymentServingEndedAt mirrors deployments.serving_ended_at; see
 	// putDeploymentLocked.
-	deploymentServingEndedAt map[string]time.Time
-	lastServingEndedAt       time.Time
-	deploymentAliases        map[string]DeploymentAlias
-	devSyncHistory           map[string]DevSyncHistory
+	deploymentServingEndedAt       map[string]time.Time
+	deploymentFirstTraffic         map[string]deploymentReleaseReceipt
+	projectReleaseActivations      map[string][]deploymentReleaseReceipt
+	projectReleaseActivationEvents map[string]projectReleaseActivationEvent
+	projectReleaseEndEvents        map[string][]time.Time
+	deploymentRuntimeConfig        map[string]DeploymentRuntimeConfig
+	releaseTaskPostgres            map[string]ReleasePostgresBindings
+	lastServingEndedAt             time.Time
+	deploymentAliases              map[string]DeploymentAlias
+	devSyncHistory                 map[string]DevSyncHistory
 	// statusIncidents (issue #599 / ADR-130) is the in-memory
 	// mirror of the status_incidents table (migrations/00412).
 	// Append-only + resolved_at-stamped; the partial-index read
@@ -842,6 +891,7 @@ type MemStore struct {
 	jobs                     map[string]Job
 	jobRuns                  map[string]JobRun
 	jobTasks                 map[string]map[int]JobTask // run_id → task_index → task
+	jobPrefix                *memJobPrefixState         // ADR-20261211103408, lazily created
 	jobTaskAttempts          map[string]map[int]map[int]JobTaskAttempt
 	scheduleOccurrences      map[string]ScheduleOccurrence
 	jobMaterializationClaims map[string]jobMaterializationClaim
@@ -1135,6 +1185,8 @@ type MemStore struct {
 	// store MAY garbage-collect expired rows on every read; the pg
 	// contract is "WHERE expires_at > NOW()".
 	oidcExchangedTokens map[string]OIDCExchangedToken
+	// agentGitHubActionsTrusts: keyless CI trusts by key id (ADR-20261211105719).
+	agentGitHubActionsTrusts map[string]AgentGitHubActionsTrust
 	// tenantSurfaces is keyed by TenantSurface.ID (uuid); the
 	// account-keyed lookup GetTenantSurfaceByName and the host-keyed
 	// TenantSurfaceByHostname linear-scan on demand. MemStore holds
@@ -1372,6 +1424,9 @@ type MemStore struct {
 	// routePriorities holds ADR-978 saved route priorities keyed by app ID.
 	routePriorities     map[string]memRoutePriorities
 	platformTenantUsage map[string]APIConsumerUsageBucket
+	// platformTenantAIUsage stands in for outboundd's tenant AI rollup
+	// (ADR-20261212122309); tests seed it with SeedPlatformTenantAIUsage.
+	platformTenantAIUsage []memPlatformTenantAIUsage
 	// platformTenantSourceRouteUsage counts surface and JWT-rule requests per
 	// route (ADR-1310).
 	platformTenantSourceRouteUsage map[string]PlatformTenantSourceRouteUsageBucket
@@ -1466,7 +1521,8 @@ type MemStore struct {
 	objectStorageBillingDeliveries map[string]ObjectStorageBillingDelivery
 	// objectStorageBillingProgress is the object-storage charge delivered
 	// so far per provider, account, month and mode (ADR-20261027093220).
-	objectStorageBillingProgress map[string]ObjectStorageBillingProgress
+	objectStorageBillingProgress  map[string]ObjectStorageBillingProgress
+	sandboxStorageBillingProgress map[string]SandboxStorageBillingProgress
 	// accountCredits is the in-memory mirror of the `account_credits`
 	// table (migration 00049, issue #279). Keyed by credit id. The
 	// handler is the only writer in production; meterd never reads
@@ -1572,6 +1628,9 @@ type MemStore struct {
 	keyProjectLimits map[string][]string       // ADR-20261104085712
 	// ADR-20261104140058: agent keys' approval categories and requests.
 	keyApprovalCategories map[string][]string
+	// accountApprovalDefaults mirrors account_agent_approval_defaults
+	// (ADR-20261104140058 amendment 2026-12-06).
+	accountApprovalDefaults map[string][]string
 	// keyConnectGrants mirrors api_key_connect_grants (ADR-20261127160000).
 	keyConnectGrants map[string]AgentConnectGrant
 	agentApprovals   map[string]AgentApproval
@@ -1654,29 +1713,39 @@ type MemStore struct {
 	projectEnvironmentApprovals               map[string]ProjectEnvironmentApproval
 	projectEnvironmentConfigs                 map[string][]ProjectEnvironmentConfig
 	projectEnvironmentSecrets                 map[string]ProjectEnvironmentSecret
-	secretGroups                              map[string]SecretGroup
-	secretGroupValues                         map[string]SecretGroupValue
-	secretGroupVersions                       map[string][]SecretGroupValueVersion
-	secretGroupLinks                          map[string]SecretGroupLink
-	wafEmergencyExclusions                    map[string]map[string]AppWAFEmergencyExclusion
-	projectSharedSecretGenerations            map[string]int64
-	projectAppStageAdmissions                 map[string]string
-	projectEnvironmentRoutePolicies           map[string]ProjectEnvironmentRoutePolicy
-	projectEnvironmentEdgePolicies            map[string]ProjectEnvironmentEdgePolicy
-	projectEnvironmentBranches                map[string]ProjectEnvironmentBranch           // environment ID
-	projectEnvironmentBranchDeployments       map[string]projectEnvironmentBranchDeployment // deployment ID
-	projectEnvironmentBranchDatabases         map[string]ProjectEnvironmentBranchDatabase   // copy row ID
-	projectEnvironmentBranchBuckets           map[string]ProjectEnvironmentBranchBucket     // copy row ID
-	environmentBranchCaptures                 map[string]EnvironmentBranchCapture           // parent deployment ID
-	environmentBranchCaptureObjects           map[string]EnvironmentBranchCaptureObject     // storage key
-	objectBucketOverlays                      map[string]ObjectBucketOverlay                // bucket ID
-	objectBucketOverlayTombstones             map[string]map[string]bool                    // bucket ID -> key
-	projectEnvironmentPromotions              map[string]ProjectEnvironmentPromotion
-	projectEnvironmentPromotionFlags          map[string]promotionFeatureFlags
-	projectEnvironmentQualifications          map[string][]ProjectEnvironmentQualification
-	projectReleaseSets                        map[string]ProjectReleaseSet
-	activeProjectReleaseSets                  map[string]string
-	projectEnvironmentPromotionWorkloads      map[string][]ProjectEnvironmentPromotionWorkload
+	// projectEnvironmentSecretAges remembers, per key, when each value it
+	// held was first set (value hash → time), as the version table does in
+	// Postgres (ADR-20261205144951).
+	projectEnvironmentSecretAges         map[string]map[string]time.Time
+	secretGroups                         map[string]SecretGroup
+	secretGroupValues                    map[string]SecretGroupValue
+	secretRotationPolicies               map[string]SecretRotationPolicy
+	secretRotationDigestClaims           map[string]time.Time
+	secretGroupVersions                  map[string][]SecretGroupValueVersion
+	secretGroupLinks                     map[string]SecretGroupLink
+	secretGroupPresenceChangedAt         map[SecretGroupLinkTarget]time.Time
+	projectEnvironmentSecretChanges      map[string][]api.ProjectReleaseSealedVariableChange
+	wafEmergencyExclusions               map[string]map[string]AppWAFEmergencyExclusion
+	projectComposeDatastores             map[string][]string                                  // project ID → names (ADR-20261019120004 am. 2)
+	projectRegistryCreds                 map[projectRegistryCredKey]ProjectRegistryCredential // ADR-20261205140000
+	projectSharedSecretGenerations       map[string]int64
+	projectAppStageAdmissions            map[string]string
+	projectEnvironmentRoutePolicies      map[string]ProjectEnvironmentRoutePolicy
+	projectEnvironmentEdgePolicies       map[string]ProjectEnvironmentEdgePolicy
+	projectEnvironmentBranches           map[string]ProjectEnvironmentBranch           // environment ID
+	projectEnvironmentBranchDeployments  map[string]projectEnvironmentBranchDeployment // deployment ID
+	projectEnvironmentBranchDatabases    map[string]ProjectEnvironmentBranchDatabase   // copy row ID
+	projectEnvironmentBranchBuckets      map[string]ProjectEnvironmentBranchBucket     // copy row ID
+	environmentBranchCaptures            map[string]EnvironmentBranchCapture           // parent deployment ID
+	environmentBranchCaptureObjects      map[string]EnvironmentBranchCaptureObject     // storage key
+	objectBucketOverlays                 map[string]ObjectBucketOverlay                // bucket ID
+	objectBucketOverlayTombstones        map[string]map[string]bool                    // bucket ID -> key
+	projectEnvironmentPromotions         map[string]ProjectEnvironmentPromotion
+	projectEnvironmentPromotionFlags     map[string]promotionFeatureFlags
+	projectEnvironmentQualifications     map[string][]ProjectEnvironmentQualification
+	projectReleaseSets                   map[string]ProjectReleaseSet
+	activeProjectReleaseSets             map[string]string
+	projectEnvironmentPromotionWorkloads map[string][]ProjectEnvironmentPromotionWorkload
 	// githubDeployBranches stores the optional branch→scope rules keyed by
 	// project ID. It mirrors github_deploy_branches in Postgres.
 	githubDeployBranches map[string]map[string]string
@@ -2562,6 +2631,21 @@ func (m *MemStore) AuthenticateOIDCBearer(_ context.Context, hash []byte) (Accou
 		delete(m.oidcExchangedTokens, rowKey)
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	if row.AgentKeyID != "" {
+		// A keyless CI run token authenticates as its agent key
+		// (ADR-20261211105719).
+		k, ok := m.keys[row.AgentKeyID]
+		if !ok {
+			return Account{}, APIKey{}, ErrNotFound
+		}
+		acct, k, err := m.authenticateStoredKeyLocked(k)
+		if err != nil {
+			return acct, k, err
+		}
+		k.AgentRunTokenID = row.ID
+		k.Scopes = api.NarrowAgentRunScopes(slices.Clone(k.Scopes), row.AgentScopes)
+		return acct, k, nil
+	}
 	return acct, row.ToAPIKey(), nil
 }
 
@@ -2755,6 +2839,11 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 	if len(row.Scopes) == 0 {
 		row.Scopes = []string{api.ScopeDeployWrite}
 	}
+	row.AgentScopes = slices.Clone(t.AgentScopes)
+	if t.AgentRun != nil {
+		run := *t.AgentRun
+		row.AgentRun = &run
+	}
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row
 	return t.ID, nil
@@ -2801,6 +2890,12 @@ func (m *MemStore) AuthenticateKey(_ context.Context, hash []byte) (Account, API
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	return m.authenticateStoredKeyLocked(k)
+}
+
+// authenticateStoredKeyLocked is AuthenticateKey's account read and IAM-5
+// gate for a key already found.
+func (m *MemStore) authenticateStoredKeyLocked(k APIKey) (Account, APIKey, error) {
 	acct, ok := m.accounts[k.AccountID]
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound
@@ -4340,6 +4435,8 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 		}
 	}
 	delete(m.projects, projectID)
+	delete(m.projectComposeDatastores, projectID)
+	m.deleteProjectRegistryCredsLocked(projectID)
 	for id, operation := range m.projectRollbackOperations {
 		if operation.ProjectID == projectID {
 			delete(m.projectRollbackOperations, id)
@@ -4392,6 +4489,8 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 			m.deleteEnvironmentSecretRefsLocked("", environmentID)
 			m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
 			m.deleteEnvironmentBudgetConfigsLocked(environmentID)
+			delete(m.projectEnvironmentSecretChanges, environmentID)
+			m.deleteSecretRotationPoliciesOfEnvironmentLocked(m.projectEnvironments[environmentID])
 			delete(m.projectEnvironments, environmentID)
 		}
 	}
@@ -4518,6 +4617,13 @@ func (m *MemStore) CreateProjectEnvironment(ctx context.Context, env ProjectEnvi
 }
 
 func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accountID, projectID, slug string, protected bool) (ProjectEnvironment, error) {
+	return m.UpdateProjectEnvironmentProtectionSettings(ctx, accountID, projectID, slug, ProjectEnvironmentProtectionUpdate{Protected: &protected})
+}
+
+func (m *MemStore) UpdateProjectEnvironmentProtectionSettings(ctx context.Context, accountID, projectID, slug string, update ProjectEnvironmentProtectionUpdate) (ProjectEnvironment, error) {
+	if !update.valid() {
+		return ProjectEnvironment{}, ErrInvalidArgument
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkOrgAccessLocked(ctx); err != nil {
@@ -4529,7 +4635,14 @@ func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accou
 	}
 	for id, env := range m.projectEnvironments {
 		if env.ProjectID == projectID && env.Slug == slug {
-			if protected {
+			if !update.protectionAllowsPolicy(env) {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupProtection
+			}
+			warn, ok := update.backupWarningSettings(env)
+			if !ok {
+				return ProjectEnvironment{}, ErrProjectEnvironmentBackupWarning
+			}
+			if update.Protected != nil && *update.Protected || update.BackupMaxAgeSeconds != nil && *update.BackupMaxAgeSeconds > 0 {
 				for _, op := range m.projectEnvironmentCloneOperations {
 					if op.AccountID == accountID && op.ProjectID == projectID && op.TargetEnvironment == slug &&
 						op.Status != CloneOperationReady && op.Status != CloneOperationCompensated {
@@ -4537,7 +4650,14 @@ func (m *MemStore) UpdateProjectEnvironmentProtection(ctx context.Context, accou
 					}
 				}
 			}
-			env.Protected = protected
+			if update.Protected != nil {
+				env.Protected = *update.Protected
+			}
+			if update.BackupMaxAgeSeconds != nil && env.PromotionBackupMaxAgeSeconds != *update.BackupMaxAgeSeconds {
+				env.PromotionBackupMaxAgeSeconds = *update.BackupMaxAgeSeconds
+				env.PromotionBackupPolicyRevision++
+			}
+			env.PromotionBackupWarnBeforeSeconds = warn
 			env.UpdatedAt = time.Now()
 			m.projectEnvironments[id] = env
 			return env, nil
@@ -4710,6 +4830,8 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 		return rule.EnvironmentScopeID == environmentID
 	})
 	m.deleteProjectEnvironmentBranchLocked(environmentID)
+	delete(m.projectEnvironmentSecretChanges, environmentID)
+	m.deleteSecretRotationPoliciesOfEnvironmentLocked(m.projectEnvironments[environmentID])
 	delete(m.projectEnvironments, environmentID)
 	for sourceID, memory := range m.environmentGitOps {
 		if memory.source.EnvironmentID == environmentID {
@@ -5783,6 +5905,17 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	if m.slugHeldLocked(app.Slug, app.AccountID) {
 		return App{}, ErrConflict
 	}
+	// An Auth app past the exempt allowance is created as a plain app
+	// (ADR-20261206194000), as PgStore does.
+	if app.ManagedKind == AppManagedKindAuth {
+		_, personal, err := m.resolveAppQuotaLocked(&app, limits)
+		if err != nil {
+			return App{}, err
+		}
+		if countAppQuotaIn(app, personal, QuotaErrorKindAuthApps, apps) >= api.ExemptAuthAppsPerAccount {
+			app.ManagedKind = ""
+		}
+	}
 	// 2. Authoritative count under the same lock.
 	if err := m.checkAppQuotaDeltaInLocked(app, limits, 1, apps); err != nil {
 		return App{}, err
@@ -6499,6 +6632,9 @@ func (m *MemStore) UpdateDeploymentMinInstances(ctx context.Context, id string, 
 // step is a compare-and-swap: concurrent meterd workers cannot both advance
 // the same row.
 func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAdvanceParams) (Deployment, int64, error) {
+	if params.ComparisonAdvance != nil {
+		return Deployment{}, 0, ErrComparisonCanaryStageChanged
+	}
 	if params.CacheRecovery != nil {
 		return Deployment{}, 0, ErrCanaryCacheHoldChanged
 	}
@@ -6620,10 +6756,34 @@ func (m *MemStore) AdvanceCanary(ctx context.Context, id string, params CanaryAd
 	if err := m.checkBindingReleaseTrafficLocked(ctx, proposed); err != nil {
 		return Deployment{}, 0, err
 	}
+	if terminal {
+		predecessor := soleEventLossPredecessor(toHelperSiblings(siblings))
+		report, err := m.checkEventLossPromotionLocked(ctx, d, 100, true, &predecessor)
+		if errors.Is(err, ErrEventLossPromotionBlocked) {
+			hold, holdErr := eventLossRolloutHold(d, params, report, now)
+			if holdErr != nil {
+				return Deployment{}, 0, holdErr
+			}
+			if _, _, holdErr := m.recordRolloutHoldLocked(hold); holdErr != nil {
+				return Deployment{}, 0, holdErr
+			}
+		}
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+		if err := stampEventLossAdvance(d, &params, report, now); err != nil {
+			return Deployment{}, 0, err
+		}
+		now = time.Now().UTC()
+		if params.RequireSafeReleaseLease && !now.Before(m.safeReleaseWorkerLeaseUntil) {
+			return Deployment{}, 0, ErrSafeReleaseLeaseUnavailable
+		}
+	}
 	d.CanaryStep = persistedStep
 	d.CanaryStepStartedAt = &now
 	d.TrafficPercent = params.TrafficPercent
 	d.RolloutDecision = cloneRawJSON(params.Decision)
+	m.recordFirstTrafficLocked(d)
 	if terminal {
 		d.RolloutState = "complete"
 		d.RolloutCompletedAt = &now
@@ -6725,12 +6885,42 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		return Deployment{}, err
 	}
 	if promotionReceipt != nil {
+		if attempt := ctx.Value(deploymentPromotionKey{}).(deploymentPromotionAttempt); attempt.Request.QueuedRepair() != nil || attempt.Request.StagedPreviewRoute != nil {
+			return Deployment{}, ErrReleaseReviewChanged
+		}
 		if prior, ok := m.deploymentPromotionReceipts[submissionKey(d.AppID, promotionReceipt.AttemptID)]; ok {
 			return Deployment{}, promotionAttemptError(prior, *promotionReceipt)
 		}
 	}
+	automation := releaseAutomationFenceFrom(ctx)
+	if automation != nil {
+		review, err := m.releaseReviewLocked(d.AppID, api.DefaultEnvScope)
+		if err != nil {
+			return Deployment{}, err
+		}
+		if err := checkReleaseReview(automation.configuration, review); err != nil {
+			return Deployment{}, err
+		}
+		if err := automation.validate(m.releaseAutomation[d.AppID], d, review.LatestDeploymentID, newPercent, expectedServingID); err != nil {
+			return Deployment{}, err
+		}
+	}
 	if d.Status != DeployLive {
 		return Deployment{}, ErrDeploymentNotLive
+	}
+	if newPercent > 0 && d.TrafficPercent == 0 && d.ServingEndedAt == nil &&
+		d.Kind == DeploymentKindGitHub && normalizedDeploymentScope(d.Scope) == api.DefaultEnvScope &&
+		!d.StagedDeploymentCheckPolicyMatches(d.StagedGitHubRequirement(), m.deploymentCheckPolicyLocked(d.AppID)) {
+		return Deployment{}, ErrDeploymentCheckPolicyChanged
+	}
+	if err := d.checkStagedPreviewRouteTraffic(newPercent); err != nil {
+		return Deployment{}, err
+	}
+	if err := d.checkStagedBrowserTraffic(newPercent); err != nil {
+		return Deployment{}, err
+	}
+	if err := d.checkStagedGitHubTraffic(ctx, newPercent); err != nil {
+		return Deployment{}, err
 	}
 	start, starting := scheduledStartFrom(ctx, id)
 	if starting {
@@ -6750,11 +6940,14 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		if len(reviews) != 1 || reviews[0] == nil {
 			return Deployment{}, ErrInvalidArgument
 		}
+		if abortedCanaryCandidate(d) {
+			return Deployment{}, ErrReviewedCanaryAborted
+		}
 		current, err := m.releaseReviewLocked(d.AppID, normalizedDeploymentScope(d.Scope))
 		if err != nil {
 			return Deployment{}, err
 		}
-		if err := validateReviewedTraffic(*reviews[0], current, newPercent); err != nil {
+		if err := validateReviewedTraffic(*reviews[0], current, id, newPercent); err != nil {
 			return Deployment{}, err
 		}
 	}
@@ -6765,6 +6958,11 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 		if other.AppID == d.AppID && normalizedDeploymentScope(other.Scope) == normalizedDeploymentScope(d.Scope) && other.Status == DeployLive && other.CanaryTotalSteps > 0 &&
 			(other.RolloutState == "pending" || other.RolloutState == "rolling_out") {
 			return Deployment{}, ErrTrafficChangeDuringCanary
+		}
+	}
+	if d.TrafficPercent != 100 || hasExplicitEventLossPromotion(ctx) {
+		if _, err := m.checkEventLossPromotionLocked(ctx, d, newPercent, false, nil); err != nil {
+			return Deployment{}, err
 		}
 	}
 	if guard != nil {
@@ -6863,6 +7061,9 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	sum := newPercent
 	for i, sibling := range siblings {
 		other := m.deployments[sibling.ID]
+		if err := other.checkStagedGitHubTraffic(ctx, newWeights[i]); err != nil {
+			return Deployment{}, err
+		}
 		other.TrafficPercentExplicit = manualTrafficExplicit(other.TrafficPercent, newWeights[i], other.TrafficPercentExplicit)
 		other.TrafficPercent = newWeights[i]
 		if err := m.checkRuntimeUpgradeTrafficLocked(other); err != nil {
@@ -6876,6 +7077,11 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if starting {
 		applyScheduledStart(&d, start)
 		m.finishScheduledStartLocked(start)
+	}
+	if automation.startsCanary() {
+		if err := m.stampAutomaticStagedCanaryLocked(&d, expectedServingID[0]); err != nil {
+			return Deployment{}, err
+		}
 	}
 	recovery, err := m.prepareTaskRecoveryTrafficLocked(ctx, id, newPercent, expectedServingID)
 	if err != nil {
@@ -8397,6 +8603,9 @@ func (m *MemStore) DeleteAppPermanently(ctx context.Context, id string) error {
 		if d.AppID == id {
 			depIDs[key] = struct{}{}
 			delete(m.deployments, key)
+			delete(m.previewReusedHeads, key)
+			delete(m.deploymentRuntimeConfig, key)
+			delete(m.releaseTaskPostgres, key)
 			delete(m.releaseEnvironmentPins, key)
 			m.deleteDeploymentSubmissionsLocked(key)
 			delete(m.publicBuildURLs, key)
@@ -8529,7 +8738,7 @@ func (m *MemStore) cancelDeletedAppPipelineLocked(id string, now time.Time) {
 			b.Status = BuildCancelled
 			b.CancelledAt = &now
 			b.CancelledByDeploymentCascade = true
-			m.builds[buildID] = b
+			m.putBuildLocked(buildID, b)
 			if wasRunning {
 				m.enqueueBuildVMCleanupLocked(buildID, now)
 			}
@@ -8706,6 +8915,7 @@ func (m *MemStore) UpsertGithubInstallBinding(_ context.Context, b GitHubBinding
 	// Mirrors PgStore: a re-bind keeps the app's GitHub policy.
 	b.ProductionTrigger = m.githubBindings[b.AppID].ProductionTrigger
 	b.PreviewsOff = m.githubBindings[b.AppID].PreviewsOff
+	b.NativePreviewRequired = m.githubBindings[b.AppID].NativePreviewRequired
 	m.githubBindings[b.AppID] = b
 	return nil
 }
@@ -8734,6 +8944,12 @@ func (m *MemStore) UpdateGitHubAppPolicy(_ context.Context, appID, accountID str
 	}
 	if patch.PreviewEnabled != nil {
 		b.PreviewsOff = !*patch.PreviewEnabled
+	}
+	if patch.CIGate != nil {
+		b.CIGate = *patch.CIGate
+	}
+	if patch.NativePreviewRequired != nil {
+		b.NativePreviewRequired = *patch.NativePreviewRequired
 	}
 	m.githubBindings[appID] = b
 	return nil
@@ -9034,6 +9250,7 @@ func (m *MemStore) GetGithubInstallBindingForApp(_ context.Context, appID, accou
 func (m *MemStore) CreateDeployment(ctx context.Context, d Deployment) (Deployment, error) {
 	d.submissionAttemptID = deploymentSubmissionAttempt(ctx)
 	d.eventSubscriptionIntent = deploymentEventSubscriptionIntent(ctx)
+	d.eventSubscriptionConfig = deploymentEventSubscriptionConfig(ctx)
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
@@ -9044,6 +9261,7 @@ func (m *MemStore) CreateDeployment(ctx context.Context, d Deployment) (Deployme
 func (m *MemStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment, activity OrgActivity) (Deployment, int64, error) {
 	d.submissionAttemptID = deploymentSubmissionAttempt(ctx)
 	d.eventSubscriptionIntent = deploymentEventSubscriptionIntent(ctx)
+	d.eventSubscriptionConfig = deploymentEventSubscriptionConfig(ctx)
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
@@ -9062,6 +9280,13 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	schedule, err := deploymentScheduleForCreate(ctx, d)
 	if err != nil {
 		return Deployment{}, 0, err
+	}
+	hold, err := deploymentHoldForCreate(ctx, d)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
+	if hold.result != nil && !hold.change.ExpiresAt.After(time.Now()) {
+		return Deployment{}, 0, ErrInvalidArgument
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -9132,6 +9357,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 			return Deployment{}, 0, ErrReleaseReviewChanged
 		}
 		if err := checkReleaseReview(*d.ExpectedReview, review); err != nil {
+			return Deployment{}, 0, err
+		}
+		if err := validateReviewedRebuild(d, m.deploymentCheckPolicyLocked(d.AppID)); err != nil {
 			return Deployment{}, 0, err
 		}
 		reviewedSpec, err = m.prepareReviewedWorkloadLocked(app, d, review)
@@ -9424,8 +9652,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	if d.submissionAttemptID != "" {
 		m.saveDeploymentSubmissionLocked(d.submissionAttemptID, d)
 	}
-	if d.eventSubscriptionIntent != nil {
-		m.recordDeploymentEventSubscriptionIntentLocked(d, *d.eventSubscriptionIntent)
+	if d.eventSubscriptionIntent != nil || d.eventSubscriptionConfig != nil {
+		m.recordDeploymentEventSubscriptionIntentLocked(d, d.eventSubscriptionIntent, d.eventSubscriptionConfig)
+		m.applyServingEventSubscriptionsLocked(d.AppID)
 	}
 	if dependencyGate != nil {
 		m.deploymentDependencyGates[d.ID] = *dependencyGate
@@ -9473,7 +9702,11 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		schedule.schedule.DeploymentID = d.ID
 		schedule.result.Created, schedule.result.Replaced = m.scheduleReleaseLocked(schedule.schedule, schedule.replacedCode, schedule.replacedDetail, time.Now())
 	}
+	if hold.result != nil {
+		*hold.result = m.holdDeploymentLocked(hold, d.ID)
+	}
 	d.StageState = m.deployments[d.ID].StageState
+	m.pinPRPreviewFixTracksLocked(d)
 	return d, outboxID, nil
 }
 
@@ -10806,7 +11039,7 @@ func (m *MemStore) failDeploymentLocked(d Deployment, message string) {
 	var fallback Deployment
 	for id, candidate := range m.deployments {
 		if id == d.ID || candidate.AppID != d.AppID || normalizedDeploymentScope(candidate.Scope) != normalizedDeploymentScope(d.Scope) ||
-			candidate.Status != DeployLive || !m.runtimeUpgradeTrafficAllowedLocked(candidate) {
+			candidate.Status != DeployLive || candidate.StagedPreviewRouteBlocked() || !m.runtimeUpgradeTrafficAllowedLocked(candidate) {
 			continue
 		}
 		if fallbackID == "" || candidate.TrafficPercent > fallback.TrafficPercent ||
@@ -10889,6 +11122,11 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 	d, ok := m.deployments[id]
 	if !ok {
 		return ErrNotFound
+	}
+	if d.TrafficPercent > 0 && d.ServingEndedAt == nil && d.Status != DeployLive &&
+		d.Kind == DeploymentKindGitHub && normalizedDeploymentScope(d.Scope) == api.DefaultEnvScope &&
+		!d.StagedDeploymentCheckPolicyMatches(d.StagedGitHubRequirement(), m.deploymentCheckPolicyLocked(d.AppID)) {
+		return ErrDeploymentCheckPolicyChanged
 	}
 	if err = m.checkDatabaseSwitchLeaseLocked(ctx, d); err != nil {
 		return err
@@ -11113,6 +11351,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		if err := m.enqueueDeploymentOutcomeActivityLocked(id, "live", ""); err != nil {
 			return err
 		}
+		m.recordFirstTrafficLocked(d)
 		for siblingID, other := range updatedSiblings {
 			m.putDeploymentLocked(siblingID, other)
 		}
@@ -11150,6 +11389,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		if err := m.enqueueDeploymentOutcomeActivityLocked(id, "live", ""); err != nil {
 			return err
 		}
+		m.recordFirstTrafficLocked(d)
 		for otherID, other := range m.deployments {
 			if otherID == id || other.AppID != d.AppID || !sameServingLane(other.Scope, d.Scope) || other.Status != DeployLive {
 				continue
@@ -11204,6 +11444,9 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 	}
 	sort.SliceStable(siblings, func(i, j int) bool { return siblings[i].ID < siblings[j].ID })
 	if len(siblings) == 0 && d.TrafficPercent != 100 {
+		if report, err := m.checkEventLossPromotionLocked(ctx, d, 100, true, nil); err != nil {
+			return eventLossActivationError(report, err)
+		}
 		if err := m.checkMCPReadinessLocked(d, 100); err != nil {
 			return err
 		}
@@ -11269,6 +11512,10 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 	if err := m.enqueueDeploymentOutcomeActivityLocked(id, "live", ""); err != nil {
 		return err
 	}
+	if err := m.startCanaryEventLossLocked(d, now); err != nil {
+		return err
+	}
+	m.recordFirstTrafficLocked(d)
 	for _, sibling := range inFlightCanaries {
 		before, other := m.deployments[sibling.ID], updatedSiblings[sibling.ID]
 		if m.deploymentRevisionRetainedLocked(sibling.ID) || m.deploymentInUsableReleaseLocked(sibling.ID) {
@@ -11377,7 +11624,7 @@ func (m *MemStore) cancelDeploymentTx(ctx context.Context, id, principal string,
 			b.Status = BuildCancelled
 			b.CancelledAt = &now
 			b.CancelledByDeploymentCascade = true
-			m.builds[buildID] = b
+			m.putBuildLocked(buildID, b)
 			if wasRunning {
 				m.enqueueBuildVMCleanupLocked(buildID, now)
 			}
@@ -11538,7 +11785,7 @@ func (m *MemStore) MarkBuildCancelled(_ context.Context, buildID, _ string, casc
 	b.Status = BuildCancelled
 	b.CancelledAt = &when
 	b.CancelledByDeploymentCascade = cascade
-	m.builds[buildID] = b
+	m.putBuildLocked(buildID, b)
 	if wasRunning {
 		m.enqueueBuildVMCleanupLocked(buildID, when.UTC())
 	}
@@ -11752,7 +11999,7 @@ func (m *MemStore) RetryDeploymentFromStage(ctx context.Context, failedID string
 	// empty history. imaged's transitionWithStage will append
 	// the first row (fromStage → next) the same way it does on
 	// a CLI-driven fresh deploy.
-	seed, err := json.Marshal(RetryStageStateAt(fromStage, now))
+	seed, err := json.Marshal(retryDeploymentStageState(src, fromStage, now))
 	if err != nil {
 		return Deployment{}, fmt.Errorf("RetryDeploymentFromStage: encode stage_state seed: %w", err)
 	}
@@ -12076,6 +12323,7 @@ func (m *MemStore) prepareDeploymentRollbackLocked(ctx context.Context, appID, t
 		m.rollbackPrepared = map[string]time.Time{}
 	}
 	m.rollbackPrepared[targetDeploymentID] = now
+	m.pauseReleaseAutomationLocked(appID, target.Scope)
 	if m.plainRollbackReleaseReviews == nil {
 		m.plainRollbackReleaseReviews = map[string][]ReleaseRun{}
 	}
@@ -13222,7 +13470,7 @@ func (m *MemStore) CreateBuild(_ context.Context, deploymentID string, kind Depl
 	dep := m.deployments[deploymentID]
 	dep.BuildID = b.ID
 	m.putDeploymentLocked(deploymentID, dep)
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	return b, nil
 }
 
@@ -13265,7 +13513,7 @@ func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKin
 	dep.Status = DeployBuilding
 	dep.BuildID = id
 	m.putDeploymentLocked(deploymentID, dep)
-	m.builds[b.ID] = b
+	m.putBuildLocked(b.ID, b)
 	if notBefore != nil {
 		if m.buildNotBefore == nil {
 			m.buildNotBefore = map[string]time.Time{}
@@ -13361,7 +13609,7 @@ func (m *MemStore) UpdateBuildStatus(_ context.Context, id string, status BuildS
 	if finished {
 		b.FinishedAt = now
 	}
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return nil
 }
 
@@ -13457,7 +13705,7 @@ func (m *MemStore) SweepStuckRunningBuildsWithIDs(_ context.Context, threshold t
 		b.Status = BuildFailed
 		b.FailureClass = FailureTimeout
 		b.FinishedAt = now
-		m.builds[id] = b
+		m.putBuildLocked(id, b)
 		m.enqueueBuildVMCleanupLocked(id, now)
 		if d, ok := m.deployments[b.DeploymentID]; ok {
 			switch d.Status {
@@ -13607,7 +13855,7 @@ func (m *MemStore) SetBuildStartedAtForTest(id string, t time.Time) {
 		return
 	}
 	b.StartedAt = t
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 }
 
 // SetBuildEnqueuedAtForTest backdates a queued row so bounded-affinity tests
@@ -13620,7 +13868,7 @@ func (m *MemStore) SetBuildEnqueuedAtForTest(id string, t time.Time) {
 		return
 	}
 	b.EnqueuedAt = t
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 }
 
 // SetInstanceMigratedFromForTest is a test-only hook that lets
@@ -13670,7 +13918,7 @@ func (m *MemStore) ClaimQueuedBuild(_ context.Context, id string) (Build, error)
 	}
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return b, nil
 }
 
@@ -13693,18 +13941,21 @@ func (m *MemStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, nod
 	defer m.mu.Unlock()
 	b, ok := m.builds[id]
 	if !ok || b.Status != BuildQueued || !m.buildDependencyEligibleLocked(b, time.Now()) || !m.buildDueLocked(id, time.Now()) || m.previewBuildWaitsLocked(b) ||
-		!m.buildEligibleOnNodeLocked(b, nodeID, affinityGrace, time.Now()) {
+		!m.buildEligibleOnNodeLocked(ctx, b, nodeID, affinityGrace, time.Now()) {
 		return Build{}, ErrNotFound
 	}
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return b, nil
 }
 
-func (m *MemStore) buildEligibleOnNodeLocked(build Build, nodeID string, affinityGrace time.Duration, now time.Time) bool {
+func (m *MemStore) buildEligibleOnNodeLocked(ctx context.Context, build Build, nodeID string, affinityGrace time.Duration, now time.Time) bool {
 	if affinityGrace <= 0 {
 		return true
+	}
+	if eligible, developer := m.developerBuildEligibleOnNodeLocked(ctx, build, nodeID, affinityGrace, now); developer {
+		return eligible
 	}
 	if eligible, coalesced := m.coalescedBuildEligibleOnNodeLocked(build, nodeID, affinityGrace, now); coalesced {
 		return eligible
@@ -13782,7 +14033,7 @@ func (m *MemStore) ClaimNextQueuedBuild(_ context.Context) (Build, error) {
 	b := m.builds[pick]
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[pick] = b
+	m.putBuildLocked(pick, b)
 	return b, nil
 }
 
@@ -13896,7 +14147,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithFairness(_ context.Context, fairnessW
 	b := m.builds[pick]
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[pick] = b
+	m.putBuildLocked(pick, b)
 	return b, nil
 }
 
@@ -13929,7 +14180,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, nod
 	queued := make([]candidate, 0)
 	eligible := func(b Build) bool {
 		return b.Status == BuildQueued && m.buildDependencyEligibleLocked(b, now) && m.buildDueLocked(b.ID, now) &&
-			m.buildEligibleOnNodeLocked(b, nodeID, affinityGrace, now) && m.buildHasAppLocked(b)
+			m.buildEligibleOnNodeLocked(ctx, b, nodeID, affinityGrace, now) && m.buildHasAppLocked(b)
 	}
 	previewLast := m.nonPreviewBuildEligibleLocked(eligible)
 	for id, build := range m.builds {
@@ -13975,7 +14226,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, nod
 	b := m.builds[pick]
 	b.Status = BuildRunning
 	b.StartedAt = time.Now()
-	m.builds[pick] = b
+	m.putBuildLocked(pick, b)
 	return b, nil
 }
 
@@ -14008,7 +14259,7 @@ func (m *MemStore) RequeueBuild(_ context.Context, id string) error {
 	}
 	b.Status = BuildQueued
 	b.StartedAt = time.Time{}
-	m.builds[id] = b
+	m.putBuildLocked(id, b)
 	return nil
 }
 
@@ -14024,7 +14275,7 @@ func (m *MemStore) RequeueBuildIfClaim(_ context.Context, claim Build) error {
 	}
 	b.Status = BuildQueued
 	b.StartedAt = time.Time{}
-	m.builds[claim.ID] = b
+	m.putBuildLocked(claim.ID, b)
 	return nil
 }
 
@@ -14050,7 +14301,7 @@ func (m *MemStore) CreateCustomDomain(ctx context.Context, domain, appID, token 
 		return CustomDomain{}, err
 	}
 	m.dropCustomDomainTLSHostsLocked(domain)
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return d, nil
 }
 
@@ -14176,7 +14427,7 @@ func (m *MemStore) MarkDomainVerified(ctx context.Context, domain string) error 
 	if err := m.checkMemTrafficDomainChangeLocked(ctx, d); err != nil {
 		return err
 	}
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return nil
 }
 
@@ -14213,7 +14464,7 @@ func (m *MemStore) MarkDomainVerifiedIfChallenge(ctx context.Context, domain, to
 	if err := m.checkMemTrafficDomainChangeLocked(ctx, d); err != nil {
 		return false, err
 	}
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return true, nil
 }
 
@@ -14247,7 +14498,7 @@ func (m *MemStore) UpdateCustomDomainCertStatus(ctx context.Context, domain stri
 	} else {
 		d.CertFailedAt = time.Time{}
 	}
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return nil
 }
 
@@ -19380,6 +19631,10 @@ func (m *MemStore) upsertComputeNodeLocked(node ComputeNode, preserveTargetURLOn
 		if preserveTargetURLOnConflict && existing.GatewayTargetURL != nil && n.GatewayTargetURL == nil {
 			n.GatewayTargetURL = existing.GatewayTargetURL
 		}
+		if !preserveTargetURLOnConflict {
+			// Only vmmd's registration writes forward_target_url.
+			n.ForwardTargetURL = existing.ForwardTargetURL
+		}
 	} else if n.ID == "" {
 		n.ID = uuid.NewString()
 	}
@@ -22860,6 +23115,20 @@ func (m *MemStore) ReclaimIdempotent(_ context.Context, accountID, key string, s
 	return true, nil
 }
 
+// ReplaceIdempotentResponse mirrors the durable compare-and-swap operation.
+func (m *MemStore) ReplaceIdempotentResponse(_ context.Context, accountID, key string, status int, body []byte, nextStatus int, nextBody []byte) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := accountID + "\x00" + key
+	e, ok := m.idem[id]
+	if !ok || e.status != status || !bytes.Equal(e.body, body) {
+		return false, nil
+	}
+	e.status, e.body, e.created = nextStatus, bytes.Clone(nextBody), time.Now()
+	m.idem[id] = e
+	return true, nil
+}
+
 // ReleaseIdempotent mirrors PgStore: drop an in-flight reservation only.
 func (m *MemStore) ReleaseIdempotent(_ context.Context, accountID, key string) error {
 	m.mu.Lock()
@@ -23468,6 +23737,10 @@ func (m *MemStore) consumeCliAuthRowLocked(key string, row CliAuthCode) (api.Cli
 func (m *MemStore) AppendDeploymentLog(_ context.Context, deploymentID, stream, line string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appendDeploymentLogLocked(deploymentID, stream, line), nil
+}
+
+func (m *MemStore) appendDeploymentLogLocked(deploymentID, stream, line string) int64 {
 	m.deploymentSeq[deploymentID]++
 	seq := m.deploymentSeq[deploymentID]
 	if m.deploymentLogs == nil {
@@ -23480,7 +23753,7 @@ func (m *MemStore) AppendDeploymentLog(_ context.Context, deploymentID, stream, 
 		Line:         line,
 		WrittenAt:    time.Now().UTC(),
 	})
-	return seq, nil
+	return seq
 }
 
 // ListDeploymentLogs returns the page of rows whose seq < beforeSeq
@@ -23581,12 +23854,12 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, SecretClass: SecretClassPersistent,
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23608,7 +23881,7 @@ func (m *MemStore) UpsertAppSecretInScope(ctx context.Context, accountID, appID,
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23636,12 +23909,12 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, Kid: kid, SecretClass: SecretClassPersistent,
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23664,7 +23937,7 @@ func (m *MemStore) UpsertAppSecretWithKidInScope(ctx context.Context, accountID,
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23708,13 +23981,13 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 		if err := m.credentialChangeLocked(accountID, appID, scope, key, false, now.UTC()); err != nil {
 			return err
 		}
-		m.secrets[k] = AppSecret{
+		m.secrets[k] = m.withValueChangedAt(k, AppSecret{
 			AccountID: accountID, AppID: appID, Scope: scope, Key: key,
 			Ciphertext: ciphertext, Kid: kid, ValueHash: valueHash,
 			SecretClass:   defaultSecretClass(secretClass),
 			SecretVersion: 1, DeliveryVersion: 1, DeliveryStatus: SecretDeliveryPending,
 			CreatedAt: now, UpdatedAt: now,
-		}
+		})
 		return nil
 	}
 	if existing.AccountID != accountID {
@@ -23741,7 +24014,7 @@ func (m *MemStore) upsertAppSecretWithClassInScopeLocked(ctx context.Context, ac
 	existing.LastDeliveryAttemptAt = nil
 	existing.LastDeliveryErrorCode = ""
 	existing.UpdatedAt = now
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23774,7 +24047,7 @@ func (m *MemStore) ResealAppSecretWithKidAndValueHashInScope(_ context.Context, 
 	existing.Kid = kid
 	existing.ValueHash = valueHash
 	existing.UpdatedAt = time.Now()
-	m.secrets[k] = existing
+	m.secrets[k] = m.withValueChangedAt(k, existing)
 	return nil
 }
 
@@ -23831,7 +24104,7 @@ func (m *MemStore) PutManagedPostgresSecret(ctx context.Context, secret AppSecre
 		secret.DeliveryStatus = SecretDeliveryPending
 	}
 	secret.UpdatedAt = now
-	m.secrets[k] = secret
+	m.secrets[k] = m.withValueChangedAt(k, secret)
 	if configChanged {
 		m.markAppRuntimeConfigChangedAndSnapshotsStaleLocked(secret.AppID, now)
 	}
@@ -23906,7 +24179,7 @@ func (m *MemStore) PutManagedObjectStorageSecret(_ context.Context, secret AppSe
 	secret.LastDeliveryAttemptAt = nil
 	secret.LastDeliveryErrorCode = ""
 	secret.UpdatedAt = now
-	m.secrets[k] = secret
+	m.secrets[k] = m.withValueChangedAt(k, secret)
 	return nil
 }
 
@@ -24284,13 +24557,19 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	slugOf := make(map[string]string, len(m.apps))
+	deleted := map[string]bool{}
 	for _, a := range m.apps {
 		slugOf[a.ID] = a.Slug
+		deleted[a.ID] = a.Status == AppDeleted
 	}
-	var beforeSlug, beforeKey string
+	// The cursor is slug|scope|key, as PgStore reads it.
+	var beforeSlug, beforeScope, beforeKey string
 	if before != "" {
-		parts := strings.SplitN(before, "|", 2)
-		beforeSlug, beforeKey = parts[0], parts[1]
+		parts := strings.SplitN(before, "|", 3)
+		for len(parts) < 3 {
+			parts = append(parts, "")
+		}
+		beforeSlug, beforeScope, beforeKey = parts[0], parts[1], parts[2]
 	}
 	var out []AccountAppSecret
 	for _, s := range m.secrets {
@@ -24301,34 +24580,44 @@ func (m *MemStore) ListAppSecretsForAccount(_ context.Context, accountID string,
 		if !ok {
 			continue
 		}
-		if before != "" {
-			if slug < beforeSlug || (slug == beforeSlug && s.Key <= beforeKey) {
-				continue
-			}
+		if before != "" && !accountAppSecretAfter(slug, s.Scope, s.Key, beforeSlug, beforeScope, beforeKey) {
+			continue
 		}
 		out = append(out, AccountAppSecret{
-			AccountID:   s.AccountID,
-			AppID:       s.AppID,
-			AppSlug:     slug,
-			Key:         s.Key,
-			Scope:       s.Scope,
-			SecretClass: defaultSecretClass(s.SecretClass),
-			Ciphertext:  s.Ciphertext,
-			ValueHash:   s.ValueHash,
-			CreatedAt:   s.CreatedAt,
-			UpdatedAt:   s.UpdatedAt,
+			AccountID:      s.AccountID,
+			AppID:          s.AppID,
+			AppSlug:        slug,
+			Key:            s.Key,
+			Scope:          s.Scope,
+			SecretClass:    defaultSecretClass(s.SecretClass),
+			Ciphertext:     s.Ciphertext,
+			ValueHash:      s.ValueHash,
+			CreatedAt:      s.CreatedAt,
+			UpdatedAt:      s.UpdatedAt,
+			ValueChangedAt: valueChangedAtOr(s.ValueChangedAt, s.UpdatedAt),
+			Managed:        s.ManagedPostgresBindingID != "" || s.ManagedCredentialRef != "" || s.ManagedObjectStorageCredentialID != "",
+			AppDeleted:     deleted[s.AppID],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].AppSlug != out[j].AppSlug {
-			return out[i].AppSlug < out[j].AppSlug
-		}
-		return out[i].Key < out[j].Key
+		return accountAppSecretAfter(out[j].AppSlug, out[j].Scope, out[j].Key, out[i].AppSlug, out[i].Scope, out[i].Key)
 	})
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// accountAppSecretAfter reports whether (slug, scope, key) sorts after the
+// cursor row, in ListAppSecretsForAccount's order.
+func accountAppSecretAfter(slug, scope, key, afterSlug, afterScope, afterKey string) bool {
+	if slug != afterSlug {
+		return slug > afterSlug
+	}
+	if scope != afterScope {
+		return scope > afterScope
+	}
+	return key > afterKey
 }
 
 // CountAppSecrets is the quota helper. Mirrors PgStore.CountAppSecrets.
@@ -24395,7 +24684,7 @@ func (m *MemStore) RecordAppSecretDelivery(_ context.Context, result AppSecretDe
 			secret.DeliveryStatus = SecretDeliveryFailed
 			secret.LastDeliveryErrorCode = result.ErrorCode
 		}
-		m.secrets[k] = secret
+		m.secrets[k] = m.withValueChangedAt(k, secret)
 		updated++
 	}
 	return updated, nil
@@ -24436,7 +24725,7 @@ func (m *MemStore) RecordAppSecretRuntimeReload(_ context.Context, result AppSec
 			secret.LastRuntimeReloadAt = &at
 			secret.LastRuntimeReloadErrorCode = result.ErrorCode
 			secret.LastRuntimeReloadInstanceID = result.InstanceID
-			m.secrets[k] = secret
+			m.secrets[k] = m.withValueChangedAt(k, secret)
 		}
 		observationKey := secretRuntimeReloadObservationKey{
 			AppID: result.AppID, Scope: candidate.Scope, Key: candidate.Key, InstanceID: result.InstanceID, WorkloadName: result.WorkloadName,
@@ -25427,6 +25716,9 @@ func (m *MemStore) DeleteAccount(ctx context.Context, id string) error {
 		if app, ok := m.apps[d.AppID]; ok && personalApps[app.ID] {
 			deletedDeployments[did] = struct{}{}
 			delete(m.deployments, did)
+			delete(m.previewReusedHeads, did)
+			delete(m.deploymentRuntimeConfig, did)
+			delete(m.releaseTaskPostgres, did)
 			delete(m.releaseEnvironmentPins, did)
 			m.deleteDeploymentSubmissionsLocked(did)
 			delete(m.publicBuildURLs, did)
@@ -31076,7 +31368,7 @@ func (m *MemStore) replayAccountJobDeadLetterLocked(accountID string, event Dead
 	run.DeadLetterCount = 0
 	run.AggregateStatus = "running"
 	run.FinishedAt = nil
-	m.jobRuns[run.ID] = run
+	m.putJobRunLocked(run.ID, run)
 	event.ReplayedAt = &now
 	if m.deadLetterSnapshots == nil {
 		m.deadLetterSnapshots = make(map[string]DeadLetterEvent)

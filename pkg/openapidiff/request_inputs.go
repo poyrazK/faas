@@ -12,7 +12,7 @@ type requestBody struct {
 }
 type requestParameter struct {
 	required, opaque, explode, allowReserved, allowEmpty bool
-	style, location                                      string
+	style, location, matrixName                          string
 	schema                                               *requestSchema
 }
 
@@ -42,7 +42,7 @@ func (parser *requestParser) body(raw any) *requestBody {
 		return body
 	}
 	for _, key := range requestSortedKeys(content) {
-		media, valid := requestMedia(key)
+		media, valid := contractMediaRange(key)
 		if !valid || !parser.work.metadata(key) {
 			body.opaque = true
 			parser.unknown("unsupported_media_type", "/requestBody/content")
@@ -87,7 +87,7 @@ func (parser *requestParser) boolean(object map[string]any, key string, fallback
 	return flag, ok
 }
 
-func requestMedia(raw string) (string, bool) {
+func contractMediaRange(raw string) (string, bool) {
 	media, parameters, err := mime.ParseMediaType(raw)
 	if err != nil || len(parameters) != 0 || strings.TrimSpace(raw) != raw {
 		return "", false
@@ -99,15 +99,16 @@ func requestMedia(raw string) (string, bool) {
 	return strings.ToLower(media), true
 }
 
-func requestMediaSchema(content map[string]*requestSchema, media string) *requestSchema {
-	if schema := content[media]; schema != nil {
-		return schema
+func effectiveMediaSchema[T any](content map[string]*T, media string) (*T, bool) {
+	if schema, declared := content[media]; declared {
+		return schema, true
 	}
 	major, _, _ := strings.Cut(media, "/")
-	if schema := content[major+"/*"]; schema != nil {
-		return schema
+	if schema, declared := content[major+"/*"]; declared {
+		return schema, true
 	}
-	return content["*/*"]
+	schema, declared := content["*/*"]
+	return schema, declared
 }
 
 func (work *requestWork) compareBody(row *RequestRoute, before, after *requestBody) {
@@ -134,12 +135,12 @@ func (work *requestWork) compareBody(row *RequestRoute, before, after *requestBo
 		keys[key] = true
 	}
 	for _, media := range requestSortedKeys(keys) {
-		baseline := requestMediaSchema(before.content, media)
+		baseline, _ := effectiveMediaSchema(before.content, media)
 		if baseline == nil {
 			continue
 		}
 		location := "/requestBody/content/" + requestPointer(media)
-		proposed := requestMediaSchema(after.content, media)
+		proposed, _ := effectiveMediaSchema(after.content, media)
 		if proposed == nil {
 			work.breaking(row, "content_type_removed", location)
 			continue
@@ -150,7 +151,7 @@ func (work *requestWork) compareBody(row *RequestRoute, before, after *requestBo
 
 // Merge path-level and operation parameters by their declared name/location
 // before parsing schemas. A valid operation override replaces shared metadata.
-func (parser *requestParser) parameters(shared, operation map[string]any) (map[string]*requestParameter, bool) {
+func (parser *requestParser) parameters(shared, operation map[string]any, pathRenames map[string]string) (map[string]*requestParameter, bool) {
 	identitiesKnown := true
 	merged := map[string]map[string]any{}
 	ambiguous := map[string]bool{}
@@ -206,13 +207,24 @@ func (parser *requestParser) parameters(shared, operation map[string]any) (map[s
 		canonical := key
 		if in == "header" {
 			canonical = in + " " + strings.ToLower(name)
+		} else if renamed := pathRenames[name]; in == "path" && renamed != "" {
+			name = renamed
+			canonical = in + " " + name
 		}
 		location := "/parameters/" + in + "/" + requestPointer(name)
 		parameter := parser.parameter(value, in, name, location)
+		if in == "path" && parameter.style == "matrix" {
+			// Matrix serialization can include the declared name on the wire.
+			parameter.matrixName = value["name"].(string)
+		}
 		parameter.opaque = parameter.opaque || ambiguous[key]
 		if existing, duplicate := result[canonical]; duplicate {
 			existing.opaque, parameter.opaque = true, true
-			parser.unknown("ambiguous_header_parameter", location)
+			if in == "header" {
+				parser.unknown("ambiguous_header_parameter", location)
+			} else {
+				parser.unknown("duplicate_parameter", location)
+			}
 		}
 		result[canonical] = parameter
 	}

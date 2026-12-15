@@ -21,6 +21,11 @@ func TestHandlers_AgentProductionConfigWritesNeedApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Approvals are opt-in (ADR-20261104140058 amendment 2026-12-06): this
+	// account opts its agents into every category.
+	if err := store.SetAccountAgentApprovalDefault(ctx, acct.ID, api.AgentApprovalCategories); err != nil {
+		t.Fatal(err)
+	}
 	for _, app := range []state.App{
 		{AccountID: acct.ID, Slug: "cfg-prod", Type: state.AppTypeApp},
 		{AccountID: acct.ID, Slug: "cfg-prod-pr-1", Type: state.AppTypeApp, PreviewOfSlug: "cfg-prod", PreviewPrNumber: 1},

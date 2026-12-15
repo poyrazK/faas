@@ -42,21 +42,21 @@ func admitVerificationRunStep(ctx context.Context, client *api.Client, app, kind
 	}
 	return step, nil
 }
-func runDurableBindingVerification(ctx context.Context, client *api.Client, slug, ref, id string, dry, write, queue bool, interval, timeout time.Duration) int {
+func runDurableBindingVerification(ctx context.Context, client *api.Client, slug, ref, id string, dry, write, queue bool, interval, timeout time.Duration, probes map[string]api.RestoredObjectProbe) int {
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ctx = bounded
-	if dry {
+	if dry && len(probes) == 0 {
 		return runBindingPolicyVerification(context.WithValue(ctx, queueCanaryConsentKey{}, queue), client, slug, ref, true, write, interval, timeout)
 	}
 	if id == "" {
 		id = uuid.NewString()
 	}
-	review, err := fetchBindingVerificationReview(ctx, client, slug, ref, nil)
+	review, err := fetchBindingVerificationReview(ctx, client, slug, ref, nil, probes)
 	if err != nil {
 		return printErr("Could not review durable verification", err)
 	}
-	if !review.Ready {
+	if dry || !review.Ready {
 		report, code := reportFromBindingVerificationReview(review, write)
 		if jsonOutput {
 			if output := jsonOut(writeJSON(report)); output != 0 {
@@ -77,7 +77,7 @@ func runDurableBindingVerification(ctx context.Context, client *api.Client, slug
 		return printErr("Invalid verification deadline", fmt.Errorf("durable wait timeout must be at least one second"))
 	}
 	creationProgress := newBindingProgress(ctx, id, slug, "", "")
-	run, err := bindingrun.CreateApp(ctx, client, slug, review, bindingrun.CreationOptions{StatusReadRetries: bindingStatusReadRetries(ctx), OnProgress: creationProgress.observe, MaxConcurrency: bindingVerificationConcurrency(ctx), RunID: id, TTLSeconds: ttl, ObjectStorageWrite: write, QueuePublish: queue})
+	run, err := bindingrun.CreateApp(ctx, client, slug, review, bindingrun.CreationOptions{StatusReadRetries: bindingStatusReadRetries(ctx), OnProgress: creationProgress.observe, MaxConcurrency: bindingVerificationConcurrency(ctx), RunID: id, TTLSeconds: ttl, ObjectStorageWrite: write, QueuePublish: queue, ObjectStorageProbes: probes})
 	if err != nil {
 		return renderBindingCreationFailure(id, slug, "", "", err)
 	}

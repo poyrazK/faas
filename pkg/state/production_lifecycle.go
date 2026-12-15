@@ -14,7 +14,7 @@ import (
 
 // This authorization is internal and transaction-local. HTTP bodies cannot
 // supply it. The database rejects every unfenced production traffic increase.
-func pgAuthorizeProductionLifecycle(ctx context.Context, tx pgx.Tx, id string, recovery bool) error {
+func pgAuthorizeProductionLifecycle(ctx context.Context, tx pgx.Tx, id string, recovery, fullTraffic bool) error {
 	snapshot, err := pgLockCanaryRouteSnapshot(ctx, tx, id)
 	if err != nil {
 		return err
@@ -30,12 +30,13 @@ func pgAuthorizeProductionLifecycle(ctx context.Context, tx pgx.Tx, id string, r
 	q := sqlc.New()
 	ids := []string{id}
 	type grant struct {
-		DeploymentID string                `json:"deployment_id"`
-		Inputs       json.RawMessage       `json:"inputs"`
-		ApprovalIDs  []string              `json:"approval_ids"`
-		Decision     api.RouteGateDecision `json:"decision"`
-		Recovery     bool                  `json:"recovery"`
-		Scope        string                `json:"scope"`
+		DeploymentID        string                `json:"deployment_id"`
+		Inputs              json.RawMessage       `json:"inputs"`
+		ApprovalIDs         []string              `json:"approval_ids"`
+		Decision            api.RouteGateDecision `json:"decision"`
+		Recovery            bool                  `json:"recovery"`
+		Scope               string                `json:"scope"`
+		EventRoutingChecked bool                  `json:"event_routing_checked,omitempty"`
 	}
 	grants := []grant{}
 	previous, err := q.ReadLifecycleTrafficFences(ctx, tx)
@@ -54,11 +55,23 @@ func pgAuthorizeProductionLifecycle(ctx context.Context, tx pgx.Tx, id string, r
 		if !routeRemovalProductionScope(scope) {
 			continue
 		}
+		passed, err := q.CheckReleaseEventHandlerPromotion(ctx, tx, mustPgUUID(candidateID))
+		if err != nil {
+			return err
+		}
+		if !passed.Valid || !passed.Bool {
+			return ErrReleaseEventHandlerCheckRequired
+		}
 		decision := api.RouteGateDecision{Mode: gate.Mode, Revision: gate.Revision, DeploymentID: candidateID, Status: "allowed", Reasons: []string{}}
 		if gate.Mode == "report" {
 			decision.Status = "report_only"
 		}
+		var eventRoutingChecked bool
 		if !recovery {
+			eventRoutingChecked, err = authorizeReleaseEventPromotionRouting(ctx, tx, q, candidateID, fullTraffic)
+			if err != nil {
+				return err
+			}
 			candidate := snapshot
 			if err := pgRoutePolicyContract(ctx, tx, &candidate, candidateID, true); err != nil {
 				return err
@@ -75,7 +88,7 @@ func pgAuthorizeProductionLifecycle(ctx context.Context, tx pgx.Tx, id string, r
 				return &RouteGateBlockedError{Decision: decision}
 			}
 		}
-		grants = append(grants, grant{DeploymentID: candidateID, ApprovalIDs: decision.LifecycleApprovalIDs, Decision: decision, Recovery: recovery, Scope: normalizedDeploymentScope(scope)})
+		grants = append(grants, grant{DeploymentID: candidateID, ApprovalIDs: decision.LifecycleApprovalIDs, Decision: decision, Recovery: recovery, Scope: normalizedDeploymentScope(scope), EventRoutingChecked: eventRoutingChecked})
 	}
 	inputs, err := q.ReadLifecycleTrafficInputs(ctx, tx, snapshot.App.ID)
 	if err != nil {
@@ -113,6 +126,9 @@ func (m *MemStore) checkProductionLifecycleLocked(proposed map[string]int) error
 			continue
 		}
 		app := m.apps[d.AppID]
+		if cfg := m.eventSubscriptionIntents[id].Config; cfg != nil && cfg.EventHandlerCheck != nil {
+			return ErrReleaseEventHandlerCheckRequired
+		}
 		gate, err := m.canaryRouteGateLocked(app.AccountID, app.ID)
 		if err != nil {
 			return err

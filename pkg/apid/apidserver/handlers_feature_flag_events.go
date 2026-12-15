@@ -3,6 +3,7 @@ package apidserver
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -142,7 +143,8 @@ func validFlagEvents(in []api.FlagEvent, now time.Time) ([]state.FlagConversionE
 			at = now
 		}
 		if !flags.ValidEventName(e.Name) || e.CustomerID == "" || e.Value > api.FlagEventMaxAbsValue || e.Value < -api.FlagEventMaxAbsValue ||
-			at.Before(now.Add(-api.FlagEventMaxAge)) || at.After(now.Add(api.FlagEventMaxSkew)) || !validAnalyticsFields(e) {
+			at.Before(now.Add(-api.FlagEventMaxAge)) || at.After(now.Add(api.FlagEventMaxSkew)) || !validAnalyticsFields(e) ||
+			strings.HasPrefix(e.Name, api.AnalyticsPlatformEventPrefix) {
 			invalid++
 			continue
 		}

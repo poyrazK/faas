@@ -85,6 +85,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/knownhosts"
 	"github.com/onebox-faas/faas/pkg/logarchive"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/operations"
+	"github.com/onebox-faas/faas/pkg/operations/generaladmission"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/publicrouting"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
@@ -514,9 +516,84 @@ type synthAdapter struct {
 	// requestObserver records each delivered invocation in request metrics
 	// and telemetry (invocation_telemetry.go); nil records nothing.
 	requestObserver *invocationRequestObserver
+	// answerWriters bounds the background writes that record which
+	// deployment answered an event delivery; nil records inline. answers
+	// tracks them so shutdown can wait for them (waitExecutionAnswers);
+	// answersClosed, set under answersMu before that wait, makes every later
+	// write inline, so no write starts in the background once it begins.
+	answerWriters chan struct{}
+	answers       sync.WaitGroup
+	answersMu     sync.Mutex
+	answersClosed bool
 }
 
 func (a *synthAdapter) Wake(ctx context.Context, appID string) error { return a.wake(ctx, appID) }
+
+// recordExecutionAnswer records which deployment answered an event delivery
+// without holding the delivery: the write runs in the background while a
+// writer slot is free and inline otherwise, so a slow database delays
+// deliveries only once every slot is busy. The execution watch waits
+// api.ReleaseEventExecutionAnswerGrace for a background answer.
+func (a *synthAdapter) recordExecutionAnswer(ctx context.Context, store state.ReleaseEventExecutionAnswerStore, inv state.Invocation, deployment string) {
+	record := func(ctx context.Context) {
+		bounded, cancel := context.WithTimeout(ctx, api.ReleaseEventExecutionAnswerTimeout)
+		defer cancel()
+		if err := store.RecordReleaseEventExecutionAnswer(bounded, inv, deployment); err != nil && a.log != nil {
+			a.log.Warn("record release event handler response", "invocation", inv.ID, "err", err)
+		}
+	}
+	if !a.startBackgroundAnswer() {
+		record(ctx)
+		return
+	}
+	// The delivery finishes before the write; keep its values, not its
+	// cancellation.
+	background := context.WithoutCancel(ctx)
+	go func() {
+		defer a.answers.Done()
+		defer func() { <-a.answerWriters }()
+		record(background)
+	}()
+}
+
+// startBackgroundAnswer takes a writer slot and counts the write in answers,
+// unless shutdown has begun waiting or every slot is busy.
+func (a *synthAdapter) startBackgroundAnswer() bool {
+	a.answersMu.Lock()
+	defer a.answersMu.Unlock()
+	if a.answersClosed {
+		return false
+	}
+	select {
+	case a.answerWriters <- struct{}{}:
+		a.answers.Add(1)
+		return true
+	default:
+		return false
+	}
+}
+
+// waitExecutionAnswers waits, at most bound, for background answer writes,
+// so they finish before the daemon closes its database pool. It reports
+// whether they all finished.
+func (a *synthAdapter) waitExecutionAnswers(bound time.Duration) bool {
+	a.answersMu.Lock()
+	a.answersClosed = true
+	a.answersMu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		a.answers.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
 
 // Invoke first wakes an instance (idempotent if RUNNING — always-Wake
 // per the Move 1 plan), then routes the synthetic envelope through
@@ -1075,6 +1152,15 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 	// copies in the persisted headers are x-faas-* and never cross.
 	//nolint:contextcheck // gateway.WithEdgeJWTIdentity inherits req.Context.
 	req = req.WithContext(gateway.WithEdgeJWTIdentity(req.Context(), gateway.EdgeJWTIdentity{Issuer: inv.EdgeJWTIssuer, Subject: inv.EdgeJWTSubject}))
+	recordAnswer, watchExecution := a.store.(state.ReleaseEventExecutionAnswerStore)
+	var answeredBy func() string
+	if watchExecution && inv.Source == state.InvocationAsyncInvoke && inv.Attempts > 0 &&
+		inv.ReplayGeneration == 0 && req.Header.Get("X-Gregale-Event-Subscription-Id") != "" {
+		observed, deployment := gateway.ObserveGuestResponse(req.Context())
+		//nolint:contextcheck // ObserveGuestResponse derives observed from req.Context().
+		req = req.WithContext(observed)
+		answeredBy = deployment
+	}
 
 	req, span := startInvocationSpan(req, inv, publish)
 	defer span.End()
@@ -1085,6 +1171,11 @@ func (a *synthAdapter) forwardInvocationWithStatusAndBody(ctx context.Context, t
 		inv.Result = nil
 		endInvocationSpan(span, 0, err)
 		return inv, 0, nil, err
+	}
+	if answeredBy != nil {
+		if deployment := answeredBy(); deployment != "" && ctx.Err() == nil {
+			a.recordExecutionAnswer(ctx, recordAnswer, inv, deployment)
+		}
 	}
 	if rec.Code == 0 {
 		rec.Code = http.StatusOK
@@ -1228,6 +1319,9 @@ type runDeps struct {
 	accountTools gateway.MCPAccountToolAnswerer
 	// upgradeLinks adds apid's upgrade links to plan-limit refusals.
 	upgradeLinks gateway.ConsumerUpgradeLinker
+	// credentialLinks adds apid's credentials page to missing-credential
+	// refusals (ADR-20261206150000).
+	credentialLinks gateway.ConsumerCredentialLinker
 	// apiMonetization is the API monetization release gate
 	// (ADR-20261018090210), following the api_monetization_enabled runtime
 	// setting. Nil keeps monetization off.
@@ -1248,6 +1342,16 @@ type runDeps struct {
 	// (ADR-20261023115741) from platformFlags. Nil releases every
 	// capability; runOnPool sets it.
 	capabilityAllowed func(capability, accountID string) bool
+	// capabilitySubject decides a capability for a full subject (account,
+	// plan, organization), for the few decisions that load the account.
+	// Nil releases every capability; runOnPool sets it.
+	capabilitySubject func(capability string, subject platformflags.Subject) bool
+	// operationsGeneralAdmission reads operations_general_admission
+	// (ADR-20261017102231 amendment 2). Nil is off.
+	operationsGeneralAdmission func() bool
+	// operationsGeneralAdmissionKinds reads
+	// operations_general_admission_kinds. Nil opens every kind.
+	operationsGeneralAdmissionKinds func() []string
 	// Private identity is built only with the process-wide drain tracker.
 	runtimeIngressIdentity http.Handler
 	// cachedHostPolicy is set unless FAAS_TRAFFIC_AUTHORITATIVE_HOST_POLICY
@@ -1804,11 +1908,20 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	apiMonetizationFlag := runtimeconfig.NewBoolFlag(api.APIMonetizationEnabled())
 	deps.apiMonetization = apiMonetizationFlag.Load
 	deps.platformFlags = platformflags.NewSet(capflags.Bootstrap(osGetenv))
-	capabilityAllowed, err := capabilityDecision(deps.platformFlags)
+	capabilitySubject, err := capabilitySubjectDecision(deps.platformFlags)
 	if err != nil {
 		return err
 	}
-	deps.capabilityAllowed = capabilityAllowed
+	deps.capabilitySubject = capabilitySubject
+	deps.capabilityAllowed = func(capability, accountID string) bool {
+		return capabilitySubject(capability, platformflags.Subject{AccountID: accountID})
+	}
+	operationsGeneralAdmissionFlag := runtimeconfig.NewBoolFlag(false)
+	deps.operationsGeneralAdmission = operationsGeneralAdmissionFlag.Load
+	var operationsGeneralAdmissionKinds atomic.Pointer[[]string]
+	allOperationKinds := operations.ExecutionKinds()
+	operationsGeneralAdmissionKinds.Store(&allOperationKinds)
+	deps.operationsGeneralAdmissionKinds = func() []string { return *operationsGeneralAdmissionKinds.Load() }
 	hstsFlag := runtimeconfig.NewBoolFlag(httpsec.HSTSEnabledFromEnv(osGetenv))
 	httpsec.SetHSTSEnabled(hstsFlag.Load())
 	// On until the first reconcile applies the durable value, so a failed
@@ -2044,6 +2157,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		store:           pgStore,
 		log:             log,
 		requestObserver: deps.invocationObserver,
+		answerWriters:   make(chan struct{}, api.ReleaseEventExecutionAnswerWriters),
 		wake: func(ctx context.Context, appID string) error {
 			// wake_id is discarded on the synth path (gaps analysis
 			// 2026-07-23): synthesized requests don't return a
@@ -2322,7 +2436,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		wafEmergency := &wafEmergencyApplier{rules: deps.wafEmergencyRules, revisions: pgStore,
 			disabled: os.Getenv("FAAS_EDGE_WAF_INLINE_DISABLED") == "1", log: log}
 		keys, apply := runtimeconfig.WithPlatformFlags(
-			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
+			append([]string{runtimeconfig.KeyTenantSurfaces, runtimeconfig.KeyHSTS, runtimeconfig.KeyAPIMonetization, runtimeconfig.KeyFullEnvironmentClones, runtimeconfig.KeyOperationsGeneralAdmission, runtimeconfig.KeyOperationsGeneralAdmissionKinds, runtimeconfig.KeyGatewayAwaitingResponseMax, api.EdgeWAFEmergencyRulesKey}, runtimeconfig.RequestConcurrencyKeys...),
 			func(ctx context.Context, key string, value json.RawMessage, version int64) error {
 				if handled, err := requestConcurrency.Apply(key, value); handled {
 					return err
@@ -2333,6 +2447,11 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 				if key == api.EdgeWAFEmergencyRulesKey {
 					return wafEmergency.apply(ctx, value, version)
 				}
+				if key == runtimeconfig.KeyOperationsGeneralAdmissionKinds {
+					kinds := generaladmission.KindsFromSetting(value)
+					operationsGeneralAdmissionKinds.Store(&kinds)
+					return nil
+				}
 				enabled, err := runtimeconfig.Bool(value)
 				if err != nil {
 					return err
@@ -2342,6 +2461,8 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 					tenantSurfacesFlag.Store(enabled)
 				case runtimeconfig.KeyFullEnvironmentClones:
 					fullEnvironmentClonesFlag.Store(enabled)
+				case runtimeconfig.KeyOperationsGeneralAdmission:
+					operationsGeneralAdmissionFlag.Store(enabled)
 				case runtimeconfig.KeyAPIMonetization:
 					apiMonetizationFlag.Store(enabled)
 				case runtimeconfig.KeyHSTS:
@@ -2405,7 +2526,8 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	wire.RegisterPoolMetrics(gatewayOps, pool)
 	eventsPlatform := events.NewPlatform("gatewayd", pgStore, log, gatewayOps, nil)
 	deps.nodeCache = newNodeCache(pgStore, vmmdTLS, log, deps.metrics, newLocalVmmd(osGetenv(localVmmdEnv) == "1", cfg.NodeName)).
-		WithEvents(eventsPlatform).WithActivityTracker(runtimeActivity)
+		WithEvents(eventsPlatform).WithActivityTracker(runtimeActivity).
+		WithForwardd(osGetenv(gateway.PreferForwarddEnv), pgStore, vmmdTLS, cfg.NodeName, deps.metrics.Registry())
 	// Synthetic invocations share the same per-node HTTP→vmmd bridge as
 	// public requests. This assignment happens after nodeCache creation so
 	// the cache has its production mTLS/overlay wiring before schedd can
@@ -2509,6 +2631,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// verified MCP OAuth caller as the app's consumer.
 	deps.oauthConsumers = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.upgradeLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
+	deps.credentialLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.oauthLinks = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	deps.accountTools = apidgrpc.OAuthConsumers{Auth: credentialAuth}
 	// Issue #560: per-deployment require_authn (pro/Scale opt-in).
@@ -2810,6 +2933,13 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// per-node healthyCount as it always did).
 	deps.warmHints = newWarmHintConsumer(sched, warmHintCache, log, nil)
 	go deps.warmHints.Run(ctx)
+	// Background answer writes each end within their own timeout; let them
+	// land before the caller closes the pool.
+	defer func() {
+		if !synth.waitExecutionAnswers(2 * api.ReleaseEventExecutionAnswerTimeout) {
+			log.Warn("gatewayd-internal: release event handler answers still recording at shutdown")
+		}
+	}()
 	return runWithDeps(ctx, log, deps)
 }
 
@@ -3014,6 +3144,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.pgStore != nil {
 		// Service calls record request metrics under the target's plan.
 		handler = handler.WithAppPlanResolver(newAppPlanResolver(deps.pgStore))
+		handler.WithPreviewBrowserAccess(deps.pgStore.AuthorizePreviewBrowserGrant)
+		handler.WithPreviewBrowserFailureRecorder(deps.pgStore.RecordPreviewBrowserRequestFailure)
 	}
 	// Scheduled and queued deliveries record like service calls.
 	deps.invocationObserver.set(handler.RecordServiceRequest)
@@ -3221,6 +3353,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.accountTools != nil {
 		handler.WithMCPAccountTools(deps.accountTools)
+	}
+	// ADR-20261206150000: consumer credential references and refusals.
+	// Enforced whatever the release flag says: the flag gates declaring.
+	if creds := newConsumerCredentialStore(deps.pgStore); creds != nil {
+		handler.WithConsumerCredentials(creds, deps.credentialLinks)
+		if backend, ok := deps.backend.(*gateway.PGBackend); ok {
+			backend.SetConsumerCredentialInvalidator(handler.InvalidateConsumerCredentials)
+		}
 	}
 	handler.WithTenantRequestBudgetStore(newTenantRequestBudgetStore(deps.pgStore))
 	handler.WithAPIMonetization(deps.apiMonetization)
@@ -3721,6 +3861,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					LatencyMs:                            int32(row.LatencyMS),
 					ColdBoot:                             row.ColdBoot,
 					TraceId:                              row.TraceID,
+					PublicRequestId:                      row.PublicRequestID,
 					ReceivedAtUnixMs:                     row.ReceivedAt.UnixMilli(),
 					Count:                                int32(row.Count),
 					UaFamily:                             row.UAFamily,
@@ -3748,6 +3889,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					PlatformTenantId:                     row.PlatformTenantID,
 					PlatformTenantSurfaceId:              row.PlatformTenantSurfaceID,
 					PlatformTenantJwtAuthorizationRuleId: row.PlatformTenantJWTAuthorizationRuleID,
+					SubjectHash:                          row.SubjectHash,
 					UsageOutboxed:                        row.UsageOutboxed,
 					NodeId:                               row.NodeID,
 					Region:                               row.Region,
@@ -4103,8 +4245,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	// ADR-20261027090013: sandbox session commands and files run in the
 	// session's VM, so they are compute-owned like attach.
-	if sandbox := newSandboxDataHandler(deps, deps.sandboxTokens, log); sandbox != nil {
-		apidHandler = sandboxDataCarveOut{sandbox: sandbox, next: apidHandler}
+	sandboxData := newSandboxDataHandler(deps, deps.sandboxTokens, log)
+	if sandboxData != nil {
+		apidHandler = sandboxDataCarveOut{sandbox: sandboxData, next: apidHandler}
 	}
 	if preview := newSandboxPreviewHandler(deps, log); preview != nil {
 		apidHandler = sandboxPreviewCarveOut{preview: preview, next: apidHandler}
@@ -4345,6 +4488,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	} else {
 		controlMux = gateway.ControlMux(handler.Metrics(), readyProbe.ReadyFunc(), deps.drain)
 	}
+	mountSandboxArchiveControl(controlMux, sandboxData)
 	// Test and operator cache reset for direct database repairs. The control
 	// listener is loopback-only; ordinary mutations still invalidate through
 	// the edge_rule_changed notification.
@@ -4836,7 +4980,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if guestServices == nil {
 			return errors.New("gatewayd: service_tcp_listen requires an available guest service proxy")
 		}
-		drainServiceTCP, err := startServiceTCPProxy(ctx, deps, serviceTCPAddr, guestServices, deps.pgStore, errc, log)
+		drainServiceTCP, err := startServiceTCPProxy(ctx, deps, serviceTCPAddr, guestServices, deps.pgStore, cfg.NodeName, errc, log)
 		if err != nil {
 			return err
 		}
@@ -4899,6 +5043,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				dnsHandler, dnsErr := gateway.NewServiceDiscoveryDNSHandler(bridgeIP, upstreams(), log, guestServiceCallerResolver, guestServiceAliasAllowed)
 				if dnsErr != nil {
 					return fmt.Errorf("gatewayd: service discovery DNS: %w", dnsErr)
+				}
+				if dnsPort == gateway.ServiceDiscoveryDNSPort {
+					dnsHandler.WithMetrics(handler.Metrics())
 				}
 				if dnsPort == gateway.RehearsalServiceDiscoveryDNSPort {
 					dnsHandler.WithPrivateServiceNamesOnly()
@@ -5026,6 +5173,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			apps = appsControl
 		}
 		privateMux := newPrivateControlMux(apps, http.HandlerFunc(responseChecker.Capabilities), realtimeControlProxy)
+		mountSandboxArchiveControl(privateMux, sandboxData)
 		privateListener, err := gateway.ListenControl(addr)
 		if err != nil {
 			return fmt.Errorf("gatewayd: private control listen %s: %w", addr, err)

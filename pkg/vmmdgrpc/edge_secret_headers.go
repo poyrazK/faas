@@ -40,6 +40,8 @@ const maxEdgeSecretHeaders = 32
 // edgeSecretHeader is one opened value.
 type edgeSecretHeader struct {
 	name, action, value string
+	// ticket marks a fetch-mode ticket: value is the ticket.
+	ticket bool
 }
 
 // openEdgeSecretHeaders opens every value a forward names. Any failure
@@ -55,8 +57,25 @@ func (s *Server) openEdgeSecretHeaders(ctx context.Context, instance string, ops
 	if s.edgeHeaderSecrets == nil {
 		return nil, status.Error(codes.FailedPrecondition, "this vmmd does not open edge rule header values")
 	}
-	out := make([]edgeSecretHeader, 0, len(ops))
+	out := make([]edgeSecretHeader, 0, len(ops)+1)
+	var fetch consumerCredentialFetch
 	for _, op := range ops {
+		if op.GetConsumerId() != "" && op.GetAction() == consumerCredentialFetchAction {
+			if err := fetch.add(op); err != nil {
+				clearEdgeSecretHeaders(out)
+				return nil, err
+			}
+			continue
+		}
+		if op.GetConsumerId() != "" {
+			h, err := s.openConsumerCredentialHeader(ctx, instance, op)
+			if err != nil {
+				clearEdgeSecretHeaders(out)
+				return nil, err
+			}
+			out = append(out, h)
+			continue
+		}
 		name, action := op.GetName(), op.GetAction()
 		if !httpguts.ValidHeaderFieldName(name) || api.EdgeRuleHeaderNameForbidden(name) ||
 			(action != "set" && action != "add") || op.GetSecretAppId() == "" || op.GetSecretId() == "" {
@@ -75,6 +94,14 @@ func (s *Server) openEdgeSecretHeaders(ctx context.Context, instance string, ops
 			return nil, status.Error(codes.Unavailable, "vmmd could not open an edge rule header value")
 		}
 		out = append(out, edgeSecretHeader{name: name, action: action, value: value})
+	}
+	if len(fetch.names) > 0 {
+		h, err := s.issueConsumerCredentialTicket(instance, fetch)
+		if err != nil {
+			clearEdgeSecretHeaders(out)
+			return nil, err
+		}
+		out = append(out, h)
 	}
 	return out, nil
 }

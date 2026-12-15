@@ -1,0 +1,23 @@
+---
+# agentd's schedd client leaf (agentd.faas, ADR-20261027090013) is a fleet-PKI
+# feature leaf (pkg/pki feature "agentd"), issued from the CA on this host.
+# A run keeps a leaf that stays valid for 30 days or more, so this is also its
+# renewal (pki_renew.yml). schedd admits the CN by name (scheddServerVerifier).
+- name: agentd_service — issue agentd's schedd client leaf
+  ansible.builtin.command:
+    argv: [/usr/local/bin/gregalectl, pki, issue-feature, --feature, agentd,
+           --box-role, "{{ faas_box_role | default('single-box') }}",
+           --ca-dir, /etc/faas/tls, --root-dir, /etc/faas/tls]
+  register: faas_agentd_leaf
+  changed_when: (faas_agentd_leaf.stdout | from_json).issued | length > 0
+  notify: restart faas-agentd
+
+# agentd runs as User=faas Group=faas; the key is root-owned and readable by
+# that group only, like meterd's schedd client key. Renewal keeps the mode
+# and owner (pkg/pki installMetadata).
+- name: agentd_service — let agentd read its schedd client key
+  ansible.builtin.file:
+    path: /etc/faas/tls/agentd/schedd-client.key
+    owner: root
+    group: faas
+    mode: "0440"

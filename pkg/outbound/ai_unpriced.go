@@ -42,19 +42,19 @@ func checkAICallPriced(integration Integration, plan *aiCallPlan, endUser string
 	return unpricedRejection
 }
 
-// aiSettledCost prices a settled call. An answer whose own model has no
-// price is priced as the model the call asked for. The second result is
-// false when neither has a price.
-func aiSettledCost(integration Integration, usage AIUsage, requestModel string) (int64, bool) {
+// aiSettledCost prices a settled call exactly. An answer whose own model
+// has no price is priced as the model the call asked for. The second result
+// is false when neither has a price.
+func aiSettledCost(integration Integration, usage AIUsage, requestModel string) (aiExactCost, bool) {
 	if price, ok := aiPriceFor(integration, usage.priceModel()); ok {
-		return priceCostMillicents(price, usage), true
+		return priceExactCost(price, usage), true
 	}
 	if requestModel != "" && requestModel != usage.Model {
 		asked := usage
 		asked.Model = requestModel
 		if price, ok := aiPriceFor(integration, asked.priceModel()); ok {
-			return priceCostMillicents(price, usage), true
+			return priceExactCost(price, usage), true
 		}
 	}
-	return 0, false
+	return aiExactCost{}, false
 }

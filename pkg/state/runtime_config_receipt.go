@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,13 +16,16 @@ import (
 // Boundary is observed before reading the boot inputs, not inferred from the
 // instance's admission/readiness time. Restores inherit the captured inputs.
 type RuntimeConfigInputs struct {
-	Scope                 string            `json:"scope"`
-	Boundary              time.Time         `json:"boundary"`
-	Variables             map[string]string `json:"variables"`
-	SecretVersions        map[string]int64  `json:"secret_versions"`
-	SecretRefs            map[string]string `json:"secret_refs"`
-	SidecarSecretVersions map[string]int64  `json:"sidecar_secret_versions,omitempty"`
-	AllSecrets            bool              `json:"all_secrets"`
+	Scope                 string                `json:"scope"`
+	Boundary              time.Time             `json:"boundary"`
+	Variables             map[string]string     `json:"variables"`
+	SecretVersions        map[string]int64      `json:"secret_versions"`
+	SecretRefs            map[string]string     `json:"secret_refs"`
+	SidecarSecretVersions map[string]int64      `json:"sidecar_secret_versions,omitempty"`
+	AllSecrets            bool                  `json:"all_secrets"`
+	ProjectConfig         *RuntimeProjectConfig `json:"project_config,omitempty"`
+	// Nil denotes a receipt without inherited sealed input evidence.
+	InheritedSecretKeys []string `json:"inherited_secret_keys,omitzero"`
 }
 
 type RuntimeConfigReceiptStore interface {
@@ -43,14 +47,27 @@ func cloneRuntimeConfigInputs(inputs RuntimeConfigInputs) RuntimeConfigInputs {
 	inputs.Variables, inputs.SecretVersions = maps.Clone(inputs.Variables), maps.Clone(inputs.SecretVersions)
 	inputs.SecretRefs = maps.Clone(inputs.SecretRefs)
 	inputs.SidecarSecretVersions = maps.Clone(inputs.SidecarSecretVersions)
+	inputs.InheritedSecretKeys = slices.Clone(inputs.InheritedSecretKeys)
+	if inputs.ProjectConfig != nil {
+		config := *inputs.ProjectConfig
+		inputs.ProjectConfig = &config
+	}
 	return inputs
 }
 
 func validateRuntimeConfigInputs(inputs RuntimeConfigInputs) error {
-	if api.ValidateScope(inputs.Scope) != nil || inputs.Boundary.Before(time.Unix(0, 0)) {
+	if api.ValidateScope(inputs.Scope) != nil || inputs.Boundary.Before(time.Unix(0, 0)) || inputs.ProjectConfig != nil && !inputs.ProjectConfig.valid() {
 		return ErrInvalidArgument
 	}
 	for key := range inputs.Variables {
+		if api.ValidateEnvKey(key) != nil {
+			return ErrInvalidArgument
+		}
+	}
+	if inputs.InheritedSecretKeys != nil && inputs.ProjectConfig == nil {
+		return ErrInvalidArgument
+	}
+	for _, key := range inputs.InheritedSecretKeys {
 		if api.ValidateEnvKey(key) != nil {
 			return ErrInvalidArgument
 		}
@@ -71,7 +88,7 @@ func validateRuntimeConfigInputs(inputs RuntimeConfigInputs) error {
 			return ErrInvalidArgument
 		}
 	}
-	for _, value := range []any{inputs.Variables, inputs.SecretVersions, inputs.SecretRefs, inputs.SidecarSecretVersions} {
+	for _, value := range []any{inputs.Variables, inputs.SecretVersions, inputs.SecretRefs, inputs.SidecarSecretVersions, inputs.InheritedSecretKeys} {
 		raw, err := json.Marshal(value)
 		if err != nil || len(raw) > api.EnvironmentGitOpsMaxDefinitionBytes {
 			return ErrInvalidArgument
@@ -245,7 +262,9 @@ func (m *MemStore) checkInstanceRuntimeConfigReceiptLocked(instance Instance, wa
 	if prior, exists := m.instanceRuntimeConfigReceipts[instance.ID]; exists && prior.WakeID == wakeID {
 		if prior.Inputs.Scope != inputs.Scope || !prior.Inputs.Boundary.Equal(inputs.Boundary) || prior.Inputs.AllSecrets != inputs.AllSecrets ||
 			!maps.Equal(prior.Inputs.Variables, inputs.Variables) || !maps.Equal(prior.Inputs.SecretVersions, inputs.SecretVersions) || !maps.Equal(prior.Inputs.SecretRefs, inputs.SecretRefs) ||
-			!maps.Equal(prior.Inputs.SidecarSecretVersions, inputs.SidecarSecretVersions) {
+			!maps.Equal(prior.Inputs.SidecarSecretVersions, inputs.SidecarSecretVersions) ||
+			prior.Inputs.ProjectConfig != nil && inputs.ProjectConfig != nil && *prior.Inputs.ProjectConfig != *inputs.ProjectConfig ||
+			prior.Inputs.InheritedSecretKeys != nil && inputs.InheritedSecretKeys != nil && !slices.Equal(prior.Inputs.InheritedSecretKeys, inputs.InheritedSecretKeys) {
 			return ErrConflict
 		}
 		return nil
@@ -256,6 +275,14 @@ func (m *MemStore) checkInstanceRuntimeConfigReceiptLocked(instance Instance, wa
 func (m *MemStore) installInstanceRuntimeConfigReceiptLocked(instanceID, wakeID string, inputs RuntimeConfigInputs) {
 	if m.instanceRuntimeConfigReceipts == nil {
 		m.instanceRuntimeConfigReceipts = map[string]instanceRuntimeConfigReceipt{}
+	}
+	if prior := m.instanceRuntimeConfigReceipts[instanceID]; prior.WakeID == wakeID {
+		if inputs.ProjectConfig == nil {
+			inputs.ProjectConfig = prior.Inputs.ProjectConfig
+		}
+		if inputs.InheritedSecretKeys == nil {
+			inputs.InheritedSecretKeys = prior.Inputs.InheritedSecretKeys
+		}
 	}
 	m.instanceRuntimeConfigReceipts[instanceID] = instanceRuntimeConfigReceipt{WakeID: wakeID, Inputs: cloneRuntimeConfigInputs(inputs)}
 }

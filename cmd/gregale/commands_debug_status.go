@@ -86,7 +86,7 @@ func cmdDebugStatus(args []string) int {
 		return printErr("Invalid app", err)
 	}
 	if len(positional) > 1 {
-		PrintUsage(os.Stderr, "usage: gregale debug status [<slug>] [--environment ENV] [--since D] [--routes]", debugCmdDocsTopic)
+		PrintUsage(os.Stderr, "usage: gregale debug status [<slug>] [--env ENV] [--since D] [--routes]", debugCmdDocsTopic)
 		return 1
 	}
 	slug, environment, err := resolveDebugAppScope(positional, selector.environment)

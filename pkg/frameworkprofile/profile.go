@@ -443,6 +443,9 @@ func inferDocker(fsys fs.FS, profile *Profile) {
 	if warning, ok := nonHTTPServiceWarning(body); ok {
 		profile.Warnings = append(profile.Warnings, warning)
 	}
+	if warning, ok := stateDirectoryWarning(body); ok {
+		profile.Warnings = append(profile.Warnings, warning)
+	}
 }
 
 // nonHTTPServers maps official images of servers that speak their own TCP

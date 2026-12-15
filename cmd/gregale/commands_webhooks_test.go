@@ -21,14 +21,30 @@ import (
 const webhookTestID = "0123456789abcdef0123456789abcdef"
 
 // ADR-076: only producer-backed webhook events may be selected locally.
-func TestWebhookEventVocab_RolloutOutcomes(t *testing.T) {
-	for _, event := range []string{"rollout.completed", "rollout.aborted", "job.finished", "app.health.changed"} {
+func TestWebhookEventVocab_ProducerBackedEvents(t *testing.T) {
+	for _, event := range []string{"rollout.completed", "rollout.aborted", "job.finished", "app.health.changed", api.ReleaseEventRoutingHandlerRetryProtectionExpiringWebhook} {
 		if !main.ValidAppWebhookEvent(event) {
 			t.Errorf("producer-backed event %q rejected by CLI", event)
 		}
 	}
 	if main.ValidAppWebhookEvent("rollout.started") {
 		t.Fatal("event without a producer accepted by CLI")
+	}
+}
+
+// The CLI's --event check is the server's list, not a copy: a hand-kept copy
+// refused every issue.* lifecycle event that docs/issues.md tells customers
+// to subscribe to (production journey TestIssues/webhook_subscribed).
+func TestWebhookEventVocab_MatchesServer(t *testing.T) {
+	for _, event := range api.AllowedAppWebhookEvents {
+		if !main.ValidAppWebhookEvent(event) {
+			t.Errorf("server-accepted event %q rejected by CLI", event)
+		}
+	}
+	for _, event := range []string{"issue.created", "issue.assigned", "issue.resolved", "issue.reopened", "issue.ignored", "issue.regressed"} {
+		if !main.ValidAppWebhookEvent(event) {
+			t.Errorf("issue lifecycle event %q rejected by CLI", event)
+		}
 	}
 }
 

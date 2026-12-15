@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -158,6 +159,31 @@ func TestAuditEventsFollowAppConsent(t *testing.T) {
 	}
 	if _, err := m.listAuditEvents(t.Context(), auditArgs{App: "alpha", KindPrefix: "Deploy&"}); err == nil {
 		t.Fatal("bad kind prefix accepted")
+	}
+}
+
+// adr: 20261205134954 — agent activity reads the consented app's Data API
+// MCP audit lines.
+func TestDataAgentActivityReadsTheAppsAuditLines(t *testing.T) {
+	m, f := newEventsFixture(t, []string{api.ScopeDataRead}, map[string]string{"alpha": "app-one"})
+	if !m.toolNames["gregale_get_data_agent_activity"] || m.toolWrites["gregale_get_data_agent_activity"] {
+		t.Fatal("data:read catalog lacks gregale_get_data_agent_activity as a read tool")
+	}
+	out, err := m.getDataAgentActivity(t.Context(), dataAgentActivityArgs{App: "alpha", Agent: "support-bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One app-filtered query per request kind.
+	if len(f.auditAppIDs) != 4 || slices.ContainsFunc(f.auditAppIDs, func(id string) bool { return id != "app-one" }) || out.(map[string]any)["events"] == nil {
+		t.Fatalf("app ids %v, out %v", f.auditAppIDs, out)
+	}
+	for _, bad := range []dataAgentActivityArgs{{App: "alpha", Agent: "Bad Agent"}, {App: "alpha", Limit: 101}, {App: "Alpha!"}} {
+		if _, err := m.getDataAgentActivity(t.Context(), bad); err == nil {
+			t.Fatalf("%+v accepted", bad)
+		}
+	}
+	if len(f.auditAppIDs) != 4 {
+		t.Fatalf("bad arguments reached apid: %v", f.auditAppIDs)
 	}
 }
 

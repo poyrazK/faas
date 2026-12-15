@@ -39,19 +39,26 @@ func (m *MemStore) enqueueDeploymentLifecycleWebhooksLocked(dep Deployment) {
 		event = AppWebhookEventDeploymentLive
 		payload = api.DeploymentLiveWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployLive),
+			Environment: api.DeploymentWebhookEnvironment(dep.Scope),
 		}
 	case DeployFailed:
 		event = AppWebhookEventDeploymentFailed
 		payload = api.DeploymentFailedWebhookPayload{
 			AppID: dep.AppID, DeploymentID: dep.ID, Status: string(DeployFailed),
-			ErrorCode: dep.ErrorCode, ErrorHint: dep.ErrorHint,
+			Environment: api.DeploymentWebhookEnvironment(dep.Scope),
+			ErrorCode:   dep.ErrorCode, ErrorHint: dep.ErrorHint,
 			ErrorWhy: dep.ErrorWhy, ErrorFix: dep.ErrorFix,
 		}
 	default:
 		return
 	}
-	body, _ := json.Marshal(payload) // fixed DTOs contain only JSON-safe fields
 	now := time.Now().UTC()
+	platform := api.DeploymentPlatformEvent{Status: string(dep.Status)}
+	if dep.Status == DeployFailed {
+		platform.ErrorCode = dep.ErrorCode
+	}
+	m.publishDeploymentPlatformEventLocked(app, dep, "deployment."+string(dep.Status), platform, now)
+	body, _ := json.Marshal(payload) // fixed DTOs contain only JSON-safe fields
 	for _, hook := range m.appWebhooks {
 		if !releaseWebhookMatchesSource(hook, app, event) || hook.Scope == AppWebhookScopeAccount && !m.accountMaySeeOrgLocked(hook.AccountID, app.OrgID) {
 			continue
@@ -116,6 +123,9 @@ func (m *MemStore) enqueueRolloutOutcomeWebhooksLocked(before, after Deployment)
 	default:
 		return
 	}
+	traffic := after.TrafficPercent
+	m.publishDeploymentPlatformEventLocked(app, after, string(event),
+		api.DeploymentPlatformEvent{RolloutState: after.RolloutState, TrafficPercent: &traffic}, now)
 	body, _ := json.Marshal(payload) // fixed DTOs contain only JSON-safe fields
 	for _, hook := range m.appWebhooks {
 		if !releaseWebhookMatchesSource(hook, app, event) || hook.Scope == AppWebhookScopeAccount && !m.accountMaySeeOrgLocked(hook.AccountID, app.OrgID) {

@@ -1,0 +1,12 @@
+{
+  "id": "evt-sample",
+  "source": "gregale.deployments",
+  "type": "deployment.failed",
+  "data": {
+    "app_id": "app-42",
+    "deployment_id": "dep-42",
+    "environment": "production",
+    "status": "failed",
+    "error_code": "health_check_failed"
+  }
+}

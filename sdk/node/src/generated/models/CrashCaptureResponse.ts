@@ -22,7 +22,7 @@ export type CrashCaptureResponse = {
   trigger: 'http_5xx' | 'manual' | 'sdk' | 'live_fork';
   status_code?: number;
   /**
-   * Request path of the failing request (http_5xx
+   * Request path of the failing request (http_5xx, or sdk when the app passes one).
    */
   route?: string;
   /**

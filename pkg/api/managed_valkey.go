@@ -326,16 +326,20 @@ const (
 
 // RedisCache is one managed cache on the wire.
 type RedisCache struct {
-	Name           string    `json:"name"`
-	AppID          string    `json:"app_id"`
-	MemoryMB       int       `json:"memory_mb"`
-	EvictionPolicy string    `json:"eviction_policy"`
-	IdleTimeoutS   int       `json:"idle_timeout_s"`
-	Engine         string    `json:"engine"`
-	Host           string    `json:"host"`
-	Port           int       `json:"port"`
-	Status         string    `json:"status"`
-	CreatedAt      time.Time `json:"created_at"`
+	Name           string `json:"name"`
+	AppID          string `json:"app_id"`
+	MemoryMB       int    `json:"memory_mb"`
+	EvictionPolicy string `json:"eviction_policy"`
+	IdleTimeoutS   int    `json:"idle_timeout_s"`
+	Engine         string `json:"engine"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	Status         string `json:"status"`
+	// State says whether the cache's VM is running, starting or parked
+	// (prod hunt 2026-12-05: Status is the app's status, which reads
+	// "active" for a parked cache). Empty from an older apid.
+	State     string    `json:"state,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// BoundApps are the apps bound to the cache, sorted. Only GET
 	// /v1/redis/{name} fills it.
 	BoundApps []string `json:"bound_apps,omitempty"`
@@ -396,6 +400,9 @@ type UpdateRedisCacheRequest struct {
 type RedisCacheChange struct {
 	Cache        RedisCache `json:"cache"`
 	DeploymentID string     `json:"deployment_id"`
+	// UpToDate answers an update of a cache that already runs the current
+	// Valkey release: nothing was deployed and no connection was closed.
+	UpToDate bool `json:"up_to_date,omitempty"`
 }
 
 // BindRedisCacheRequest is POST /v1/redis/{name}/bindings.
@@ -410,6 +417,11 @@ type BindRedisCacheRequest struct {
 	// A deploy removes only manifest bindings (ADR-20261116192126
 	// amendment 3).
 	Source string `json:"source,omitempty"`
+	// Environment is the project environment the binding serves; empty is
+	// production. The variable is set in that environment only, and only
+	// that environment's deployments may connect (ADR-20261116192126
+	// amendment 5).
+	Environment string `json:"environment,omitempty"`
 }
 
 // Sources of a cache binding.
@@ -425,6 +437,9 @@ type RedisCacheBindingInfo struct {
 	EnvKey string `json:"env_key,omitempty"`
 	// Source is cli, compose or manifest.
 	Source string `json:"source"`
+	// Environment is the environment the binding serves; empty is
+	// production.
+	Environment string `json:"environment,omitempty"`
 }
 
 // managedValkeyBindingDeniedEnvKeys are variables the runtime, the shell or
@@ -453,9 +468,10 @@ func ValidateManagedValkeyBindingEnvKey(key string) *Problem {
 // RedisCacheBinding is the result of a binding. Binding also grants the app
 // the call to the cache (ADR-20261124174500).
 type RedisCacheBinding struct {
-	Cache  string `json:"cache"`
-	App    string `json:"app"`
-	EnvKey string `json:"env_key"`
+	Cache       string `json:"cache"`
+	App         string `json:"app"`
+	EnvKey      string `json:"env_key"`
+	Environment string `json:"environment,omitempty"`
 }
 
 // RedisCacheUnbinding answers DELETE /v1/redis/{name}/bindings/{app}: the
@@ -478,4 +494,14 @@ func ManagedValkeyEffectiveIdleTimeoutS(configured int) int {
 		return ManagedValkeyDefaultIdleTimeoutS
 	}
 	return min(max(configured, ManagedValkeyMinIdleTimeoutS), ManagedValkeyMaxIdleTimeoutS)
+}
+
+// RedisBindingEnvironment is the environment name a client sees for a
+// binding scope: empty for production.
+func RedisBindingEnvironment(scope string) string {
+	switch scope {
+	case "", DefaultEnvScope, "production":
+		return ""
+	}
+	return scope
 }

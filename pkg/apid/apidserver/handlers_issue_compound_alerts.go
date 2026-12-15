@@ -53,6 +53,15 @@ func (s *server) setIssueCompoundAlertPolicy(w http.ResponseWriter, r *http.Requ
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
+	environments := make([]string, 0, len(in.Rules))
+	for _, rule := range in.Rules {
+		if rule.Environment != "" {
+			environments = append(environments, rule.Environment)
+		}
+	}
+	if !s.issueAlertEnvironmentsKnown(w, r, app.ID, environments) {
+		return
+	}
 	out, err := st.SetIssueCompoundAlertPolicy(r.Context(), app.ID, app.AccountID, in)
 	if err != nil {
 		writeIssueError(w, err)

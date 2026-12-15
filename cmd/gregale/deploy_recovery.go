@@ -23,11 +23,16 @@ func recoveryArgument(value string) string {
 	}
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
-func recoveryCLI() string {
+func recoveryCLIArgs() []string {
+	args := []string{"gregale"}
 	if profile := currentProfile(); profile != "default" || profileOverride != "" {
-		return "gregale --profile " + recoveryArgument(profile)
+		args = append(args, "--profile", profile)
 	}
-	return "gregale"
+	return args
+}
+
+func recoveryCLI() string {
+	return devSetupShellCommand(recoveryCLIArgs())
 }
 
 func deployRecoveryCLI() string {

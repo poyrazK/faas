@@ -74,10 +74,13 @@ func TestSecretGroups(t *testing.T) {
 		sees(t, second)
 	})
 	s.check("history_hides_values", func(t *testing.T) {
-		res := tg.ok(t, time.Minute, "secret-group", "history", group, key)
+		// --json: a CLI whose saved preference is JSON prints JSON either way.
+		res := tg.ok(t, time.Minute, "secret-group", "history", group, key, "--json")
 		out := string(res.stdout)
-		if !strings.Contains(out, "v1") || !strings.Contains(out, "--undo") {
-			t.Errorf("history does not list v1 with the undo hint: %s", tail(tg.redact(out), 400))
+		doc := object(t, res.stdout)
+		versions, _ := doc["versions"].([]any)
+		if num(doc, "current.version") != 2 || len(versions) == 0 || num(versions[0], "version") != 1 {
+			t.Errorf("history does not list v1 under current v2: %s", tail(tg.redact(out), 400))
 		}
 		if strings.Contains(out, first) || strings.Contains(out, second) {
 			t.Errorf("secret-group history printed a value")

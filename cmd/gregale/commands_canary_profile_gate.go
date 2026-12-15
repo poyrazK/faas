@@ -85,7 +85,7 @@ func cmdCanaryAdvance(args []string) int {
 		out, err = client.AdvanceCanary(context.Background(), args[0], *step)
 	}
 	if err != nil {
-		return printErr("Could not advance canary", err)
+		return printEventLossError("Could not advance canary", err)
 	}
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
@@ -93,5 +93,6 @@ func cmdCanaryAdvance(args []string) int {
 	if _, err := fmt.Fprintf(osStdout, "Canary %s: traffic %d%% · audit %s\n", args[0], out.Deployment.TrafficPercent, out.AuditID); err != nil {
 		return printErr("Could not write canary result", err)
 	}
+	renderTrafficEventLoss(osStdout, out.Deployment.EventLossPromotion)
 	return 0
 }

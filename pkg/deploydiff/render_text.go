@@ -115,6 +115,14 @@ func RenderText(w io.Writer, d Diff) {
 		_, _ = fmt.Fprintln(w)
 	}
 
+	if rows := filterChanges(d.Changes, "event_subscription["); len(rows) > 0 {
+		_, _ = fmt.Fprintln(w, "Event subscriptions at production cutover")
+		for _, change := range rows {
+			printScalar(w, change)
+		}
+		_, _ = fmt.Fprintln(w)
+	}
+
 	// 4. Edge rules.
 	erRows := filterChanges(d.Changes, "edge_rule[")
 	if len(erRows) > 0 {
@@ -247,6 +255,7 @@ func otherScalars(changes []Change) []Change {
 		if strings.HasPrefix(c.Field, "environment.") ||
 			strings.HasPrefix(c.Field, "cron[") ||
 			strings.HasPrefix(c.Field, "edge_rule[") ||
+			strings.HasPrefix(c.Field, "event_subscription[") ||
 			strings.HasPrefix(c.Field, "companion.") {
 			continue
 		}

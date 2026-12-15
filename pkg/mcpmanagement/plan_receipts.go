@@ -33,9 +33,9 @@ type planReceipt struct {
 }
 
 func registerPlanReceipts(s *mcp.Server, m *management) {
-	register(s, m, "gregale_verify_plan", "Verify an applied plan using fresh passive reads of its exact restart or deployment. Separates mutation completion from runtime readiness. Never repeats a mutation, wakes an app or promotes a staged deployment. Reuse the same plan_id across reconnects.", m.verifyPlan)
-	register(s, m, "gregale_get_plan", "Recover a plan's status and completed receipt without repeating a mutation. Temporary source files and configuration values are excluded.", m.getPlan)
-	register(s, m, "gregale_list_plans", "List this connection's unexpired plans, newest expiration first. Results contain no source paths or configuration values.", m.listPlans)
+	register(s, m, "gregale_verify_plan", "Passively verify an applied plan's exact restart or deployment. Reuse plan_id across reconnects.", m.verifyPlan)
+	register(s, m, "gregale_get_plan", "Read a plan's status and receipt without repeating its action.", m.getPlan)
+	register(s, m, "gregale_list_plans", "List this connection's unexpired plans, newest expiration first.", m.listPlans)
 }
 
 // Caller holds m.mu when the receipt is read from a live plan.

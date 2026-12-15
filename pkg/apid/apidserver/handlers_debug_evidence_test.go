@@ -7,9 +7,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
+
+func TestDebugTelemetrySummaryRows(t *testing.T) {
+	minute := time.Date(2026, 11, 21, 10, 1, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		n           int32
+		at          time.Time
+		hasEvidence bool
+		want        bool
+	}{
+		{"grouped", 8, minute, false, true},
+		{"grouped with evidence", 8, minute, true, true},
+		{"singleton bucket", 1, minute, false, true},
+		{"boundary with evidence", 1, minute, true, false},
+		{"individual", 1, minute.Add(time.Second), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := sqlc.ListRequestTelemetryByAppRow{
+				Count: tc.n, ReceivedAt: pgtype.Timestamptz{Time: tc.at, Valid: true}, HasTraceEvidence: tc.hasEvidence,
+			}
+			if got := isDebugTelemetrySummary(row); got != tc.want {
+				t.Errorf("isDebugTelemetrySummary() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestNormalizeDebugRequestIdentifier(t *testing.T) {
 	for _, test := range []struct{ raw, want string }{

@@ -10,16 +10,23 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
+// EdgeRuleChangeLogRetention is the window kept by the gateway repair loop.
+// Older rows may survive when required by a gateway or an account watermark.
+const EdgeRuleChangeLogRetention = 30 * 24 * time.Hour
+
 // EdgeRuleChange is one durable edge-rule mutation. The gateway repair loop
 // currently needs only the monotonic ID, but retaining the mutation shape in
 // the store seam keeps the ledger useful for diagnostics and future replay.
 type EdgeRuleChange struct {
-	ID         int64
-	AppID      string
-	RuleID     string
-	Operation  string
-	MatchHosts []string
-	CreatedAt  time.Time
+	ID                  int64
+	AppID               string
+	RuleID              string
+	Operation           string
+	MatchHosts          []string
+	CreatedAt           time.Time
+	PolicyBatchID       int64
+	PolicyBeforeVersion int
+	PolicyAfterVersion  int
 }
 
 // EdgeRuleChangeLogStore is an additive capability used by gatewayd. It is

@@ -343,6 +343,11 @@
     # policy rules exempt them from the gateway tunnel.
     - role: tenant_egress_client
       when: faas_join_converge_roles | default(none) is none or 'tenant_egress_client' in faas_join_converge_roles
+    # ADR-20261117185346 amendment 2026-12-06: the agent gateway on the host
+    # egress.agent_gateway.node names, before the client that dials it; it
+    # removes an earlier one everywhere else.
+    - role: agent_egress_node_gateway
+      when: faas_join_converge_roles | default(none) is none or 'agent_egress_node_gateway' in faas_join_converge_roles
     # ADR-20261117185346: the agent tunnel beside the tenant one; a no-op
     # without egress.agent_gateway.
     - role: agent_egress_client
@@ -392,6 +397,9 @@
       when: faas_join_converge_roles | default(none) is none or 'compute_only_service' in faas_join_converge_roles
     - role: profiled_service
       when: faas_join_converge_roles | default(none) is none or 'profiled_service' in faas_join_converge_roles
+    # Connection-survival ADR P2: forwardd; off until forwardd_enabled.
+    - role: forwardd_service
+      when: faas_join_converge_roles | default(none) is none or 'forwardd_service' in faas_join_converge_roles
     # ADR-20261110183000: observe-only runtime detection; off until
     # faas_tetragon_enabled. Before alloy, so its export directory exists.
     - role: tetragon

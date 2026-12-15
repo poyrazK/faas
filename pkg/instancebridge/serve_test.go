@@ -22,6 +22,12 @@ import (
 // rest, as the instance bridge does, and returns its socket path.
 func bridgeSocket(t *testing.T) string {
 	t.Helper()
+	return bridgeSocketWith(t, nil)
+}
+
+// bridgeSocketWith is bridgeSocket with sessions counted, and gated, by c.
+func bridgeSocketWith(t *testing.T, c *Counters) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "ib")
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +40,7 @@ func bridgeSocket(t *testing.T) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var d net.Dialer
-	httpLn := Split(ctx, ln, &Sessions{GuestIP: "127.0.0.1", Dial: d.DialContext})
+	httpLn := Split(ctx, ln, &Sessions{GuestIP: "127.0.0.1", Dial: d.DialContext, Counters: c})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "http still served") }), ReadHeaderTimeout: time.Second}
 	go func() { _ = srv.Serve(httpLn) }()
 	t.Cleanup(func() { cancel(); _ = srv.Close() })

@@ -10,7 +10,7 @@ export type OutboundAIOnlineEvaluation = {
   judge_integration_id: string;
   judge_model: string;
   /**
-   * What a good answer does for this app
+   * What a good answer does for this app, given to the judge.
    */
   rubric?: string;
 };

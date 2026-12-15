@@ -382,6 +382,9 @@ func expandTestHTTPTemplate(input string, values map[string]string, escape func(
 		value, ok := values[key]
 		if !ok {
 			expansionErr = fmt.Errorf("unknown reference %s", match)
+			if strings.HasPrefix(key, "data.") {
+				expansionErr = fmt.Errorf("unknown reference %s: no case data field of that name (${data.*} inputs come from --engine local --data FILE; real-VM runs take no case data)", match)
+			}
 			return match
 		}
 		if escape != nil {

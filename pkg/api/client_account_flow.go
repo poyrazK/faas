@@ -33,6 +33,16 @@ func (c *Client) ResendEmailVerification(ctx context.Context) (string, error) {
 	return out.Status, err
 }
 
+// ConfirmEmailVerification spends the token from a mailed verification
+// link with the caller's own credential, the browser-free equivalent of
+// opening the link signed in. linkHost is the host of the link the token
+// came from, or empty for a bare token. The status is "verified" or
+// "already_verified".
+func (c *Client) ConfirmEmailVerification(ctx context.Context, token, linkHost string) (EmailVerificationConfirmResponse, error) {
+	var out EmailVerificationConfirmResponse
+	return out, c.do(ctx, "POST", "/v1/auth/verify-email/confirm", EmailVerificationConfirmRequest{Token: token, LinkHost: linkHost}, &out)
+}
+
 // SetDisplayName sets (or with "" clears) the account display name.
 func (c *Client) SetDisplayName(ctx context.Context, name string) error {
 	return c.do(ctx, "PATCH", "/v1/account", AccountProfileUpdate{DisplayName: name}, nil)

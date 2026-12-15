@@ -141,9 +141,19 @@ func (s *server) admitAppTask(r *http.Request, acct state.Account, app state.App
 // admitAppTaskWithAttach admits an interactive session when attachToken is
 // set; only the token's SHA-256 digest is persisted.
 func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app state.App, resolved api.ResolvedCreateAppTaskRequest, attachToken string) (state.AppTask, *api.Problem) {
+	return s.admitAppTaskSession(r, acct, app, resolved, attachToken, false)
+}
+
+// admitAppTaskSession is admitAppTaskWithAttach for a session whose cache
+// connections the service proxy holds to reads (`gregale redis connect
+// --read-only`, ADR-20261116192126 amendment 6).
+func (s *server) admitAppTaskSession(r *http.Request, acct state.Account, app state.App, resolved api.ResolvedCreateAppTaskRequest, attachToken string, redisReadOnly bool) (state.AppTask, *api.Problem) {
 	interactive, err := apptaskattach.Session(resolved.Interactive, resolved.TTY, attachToken)
-	if err != nil {
+	if err != nil || redisReadOnly && interactive == nil {
 		return state.AppTask{}, api.ErrInternal("interactive admission requires an attach token")
+	}
+	if interactive != nil {
+		interactive.RedisReadOnly = redisReadOnly
 	}
 	if api.IsServiceBindingSmokeCommand(resolved.Command, resolved.CommandShell) && !declaresSmokeService(app, resolved.Command[1]) {
 		return state.AppTask{}, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Service binding unavailable", "The selected service is not declared for this app.")
@@ -156,7 +166,7 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 		return state.AppTask{}, problem
 	}
 	kind, schemaBinding := state.AppTaskKindManual, schemaRunBinding{}
-	if api.IsAppTaskSQLCommand(resolved.Command) {
+	if api.IsAppTaskSchemaCommand(resolved.Command) {
 		if schemaBinding, problem = s.admitSchemaRun(r, acct, app, deployment, resolved.Command); problem != nil {
 			return state.AppTask{}, problem
 		}
@@ -170,7 +180,8 @@ func (s *server) admitAppTaskWithAttach(r *http.Request, acct state.Account, app
 		}
 		return state.AppTask{}, api.ErrInternal("could not capture binding verification metadata")
 	}
-	if (resolved.VerificationDeploymentID != "" || len(resolved.Command) > 0 && (resolved.Command[0] == api.AppTaskOutboundBindingProbeCommand || resolved.Command[0] == api.AppTaskObjectStorageWriteProbeCommand)) && pin == nil {
+	if (resolved.VerificationDeploymentID != "" || api.IsObjectStorageReadProbeCommand(resolved.Command, resolved.CommandShell) ||
+		len(resolved.Command) > 0 && (resolved.Command[0] == api.AppTaskOutboundBindingProbeCommand || resolved.Command[0] == api.AppTaskObjectStorageWriteProbeCommand)) && pin == nil {
 		return state.AppTask{}, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Binding verification unavailable", "The selected binding is not available for verification with this request.")
 	}
 	command, err := bindingVerificationTaskCommand(resolved.Command, pin)
@@ -281,7 +292,9 @@ func (s *server) listAppTasks(w http.ResponseWriter, r *http.Request, acct state
 	}
 	tasks := make([]api.AppTaskResponse, 0, len(rows))
 	for _, row := range rows {
-		tasks = append(tasks, appTaskResponse(row))
+		resp := appTaskResponse(row)
+		redactRedisTaskForReader(r, &resp)
+		tasks = append(tasks, resp)
 	}
 	nextOffset := -1
 	if len(tasks) == limit {
@@ -321,7 +334,9 @@ func (s *server) getAppTask(w http.ResponseWriter, r *http.Request, acct state.A
 		api.WriteProblem(w, api.ErrInternal("could not load app task"))
 		return
 	}
-	writeJSON(w, http.StatusOK, appTaskResponse(row))
+	resp := appTaskResponse(row)
+	redactRedisTaskForReader(r, &resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *server) cancelAppTask(w http.ResponseWriter, r *http.Request, acct state.Account) {

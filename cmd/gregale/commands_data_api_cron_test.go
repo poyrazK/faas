@@ -83,6 +83,11 @@ func newJobsClient(t *testing.T, fake *jobsAPI) *api.Client {
 		case path == "/v1/crons" && r.Method == http.MethodPost:
 			var req api.CreateCronRequest
 			_ = json.Unmarshal(body, &req)
+			if len(req.Command) == 0 && (req.TimeoutSeconds != 0 || req.CommandShell || req.MaxOutputBytes != 0) {
+				// apid refuses command options on a path cron (handlers_ext.go).
+				api.WriteProblem(w, api.ErrValidation("command options require a non-empty command"))
+				return
+			}
 			cron := api.CronResponse{ID: fake.id("cron"), AppID: req.AppID, Schedule: req.Schedule, Path: req.Path, Timezone: "UTC", Enabled: true, TimeoutSeconds: req.TimeoutSeconds, SkipIfRunning: req.SkipIfRunning != nil && *req.SkipIfRunning}
 			fake.crons = append(fake.crons, cron)
 			_ = json.NewEncoder(w).Encode(cron)
@@ -175,7 +180,7 @@ func TestDataAPICronAddStoresTheJobAndSchedulesIt(t *testing.T) {
 		t.Fatalf("definition %s", got)
 	}
 	cron := fake.crons[0]
-	if cron.Path != "/__gregale/jobs/digest?as=svc+digest&call=api.send_digest" || cron.Schedule != "0 8 * * 1" || cron.TimeoutSeconds != 30 || !cron.SkipIfRunning {
+	if cron.Path != "/__gregale/jobs/digest?as=svc+digest&call=api.send_digest" || cron.Schedule != "0 8 * * 1" || cron.TimeoutSeconds != 0 || !cron.SkipIfRunning {
 		t.Fatalf("cron %+v", cron)
 	}
 	if p := api.ValidateCronPath(cron.Path); p != nil {

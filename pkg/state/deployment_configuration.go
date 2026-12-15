@@ -164,6 +164,7 @@ func (s *PgStore) DeploymentConfiguration(ctx context.Context, accountID, deploy
 	}
 	result := configurationStatus(r.ActivationStatus, r.Reason, r.ReleaseStatus, r.Scope, r.RolloutState, int(r.TrafficPercent), int(r.CanaryTotalSteps), r.TrafficPercentExplicit, r.CompetingTraffic, r.DeploymentID, r.LatestID)
 	result.Crons.SessionID, result.Crons.Revision = r.SessionID, r.Revision
+	result.PostgresChanges = r.PostgresChanges
 	return result, nil
 }
 

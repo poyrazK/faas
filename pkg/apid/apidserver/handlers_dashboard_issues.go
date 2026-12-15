@@ -166,6 +166,9 @@ func (s *server) renderAppIssues(w http.ResponseWriter, r *http.Request, log *sl
 	if !populateIssueDashboardList(w, r, app, st, &data) || !populateIssueDashboardDetail(w, r, app, acct, st, &data) {
 		return
 	}
+	if data.Detail != nil {
+		s.linkIssueDebugRequests(r.Context(), acct.ID, app.ID, data.Detail)
+	}
 	if !s.populateDashboardTrackerLinks(w, r, app, &data) {
 		return
 	}

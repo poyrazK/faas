@@ -562,6 +562,14 @@ func deriveErrorClass(status int, req *http.Request) string {
 		// (PR-B).
 		return "client_error"
 	}
+	switch status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		// The app answered 502/503/504 itself: its own proxy or client could
+		// not reach a service it calls. Not a crash in its code, so it is its
+		// own class and issue (r119). A 5xx the app never began to answer is
+		// reclassified as wake_failed by the caller.
+		return api.IssueUpstreamErrorClass
+	}
 	// 5xx
 	// We don't have access to the upstream error message
 	// here (the gateway hot path doesn't buffer the

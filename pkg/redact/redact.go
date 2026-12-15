@@ -76,6 +76,34 @@ func New(cap int) *Redactor {
 // regexes each time dominated that path.
 var sharedDefaultPatterns = sync.OnceValue(defaultPatterns)
 
+// groupingStableExcluded names the rules added after Issues fingerprints
+// were first computed (2026-12-06, hunt r139). Grouping keeps hashing text
+// redacted without them, so an existing issue whose message carries such a
+// secret keeps its fingerprint; stored text still uses every rule.
+var groupingStableExcluded = map[string]bool{
+	"private_key": true, "url_credentials": true, "aws_access_key": true, "vendor_token": true,
+	"ai_api_key": true, "gregale_token": true, "secret_value": true, "phone": true,
+}
+
+var sharedGroupingPatterns = sync.OnceValue(func() []Pattern {
+	var out []Pattern
+	for _, p := range sharedDefaultPatterns() {
+		if !groupingStableExcluded[p.Name] {
+			out = append(out, p)
+		}
+	}
+	return out
+})
+
+// NewGroupingStable is New with the rule set Issues fingerprints were
+// defined over. Use it only for text that is hashed, never stored or shown.
+func NewGroupingStable(cap int) *Redactor {
+	if cap <= 0 {
+		cap = 4096
+	}
+	return &Redactor{patterns: sharedGroupingPatterns(), cap: cap}
+}
+
 // Default returns the canonical ADR-096 pattern set. Exposed so
 // the wire-side grep tripwire (handlers_app_errors_security_test.go)
 // can re-check the output against the same regexes the writer used.
@@ -243,6 +271,74 @@ func defaultPatterns() []Pattern {
 				return g[1] + g[2] + "[REDACTED:dev_bridge_token]"
 			},
 		},
+		// PEM private keys — the whole armored block, or everything
+		// after BEGIN when the message was cut before END.
+		{
+			Name:  "private_key",
+			Regex: regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)`),
+		},
+		// Credentials in a URL's userinfo ("postgres://admin:pw@db",
+		// "redis://:pw@cache"). Keeps scheme and user so the
+		// message still says which connection failed. Runs before
+		// email, which would otherwise eat "pw@db.internal".
+		{
+			Name:  "url_credentials",
+			Regex: regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://[^/\s:@]*:)([^@\s/]+)@`),
+			Replacer: func(g []string) string {
+				if len(g) < 3 {
+					return "[REDACTED:url_credentials]@"
+				}
+				return g[1] + "[REDACTED:url_credentials]@"
+			},
+		},
+		// Vendor credentials with a recognisable shape: AWS access
+		// key IDs, GitHub, Slack and Google API tokens, OpenAI and
+		// Anthropic keys ("sk-…", "sk-proj-…", "sk-ant-…").
+		{
+			Name:  "aws_access_key",
+			Regex: regexp.MustCompile(`\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}\b`),
+		},
+		{
+			Name:  "vendor_token",
+			Regex: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{22,255}|xox[abprs]-[A-Za-z0-9\-]{10,}|AIza[0-9A-Za-z_\-]{35}|glpat-[A-Za-z0-9_\-]{20,})`),
+		},
+		{
+			Name:  "ai_api_key",
+			Regex: regexp.MustCompile(`\bsk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}`),
+		},
+		// Gregale's own credentials (issue ingest, route, webhook,
+		// sandbox, flag, AI gateway, deploy and platform keys).
+		{
+			Name:  "gregale_token",
+			Regex: regexp.MustCompile(`\b(?:(?:g_issue|grt|grw|grp|gdsk|gaak|gwh|whsec|gfk|ggai|fp_(?:live|deploy|host|oidc|tenant))_[A-Za-z0-9_\-]{16,}|ck_[0-9a-f]{8}_[0-9a-f]{64}|gregale_[0-9a-f]{32,})`),
+		},
+		// Secret-named assignments in free text, headers-style lines
+		// and JSON: password=…, "client_secret": "…",
+		// aws_secret_access_key: …. A value that an earlier rule
+		// already replaced ("[REDACTED:…]") is left alone.
+		{
+			Name: "secret_value",
+			// A quoted value runs to its closing quote, so a passphrase
+			// with spaces is redacted whole.
+			Regex: regexp.MustCompile(`(?i)((?:\b|")(?:[a-z0-9]+[_\-])*(?:password|passwd|secret|api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|auth[_\-]?token|private[_\-]?key|secret[_\-]?access[_\-]?key)"?\s*[:=]\s*)(?:"((?:[^"\\]|\\.)*)"|([^\s"&,;}\[][^\s"&,;}]*))`),
+			Replacer: func(g []string) string {
+				if len(g) < 4 {
+					return "[REDACTED:secret_value]"
+				}
+				if g[3] == "" {
+					if strings.HasPrefix(g[2], "[REDACTED:") || g[2] == "" {
+						return g[0]
+					}
+					return g[1] + `"[REDACTED:secret_value]"`
+				}
+				// "invalid password: must be 8 chars" is prose, not a value:
+				// after a spaced colon, a plain lowercase word is left alone.
+				if strings.Contains(g[1], ":") && strings.HasSuffix(g[1], " ") && isLowerWord(g[3]) {
+					return g[0]
+				}
+				return g[1] + "[REDACTED:secret_value]"
+			},
+		},
 		// Email — RFC 5322-lite. Anchored on word boundaries so
 		// we don't redact "user@vm1" inside a host:port string.
 		// Two-char TLD minimum keeps us from eating "x.y" pairs
@@ -348,6 +444,15 @@ func defaultPatterns() []Pattern {
 			Regex: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b`),
 		},
 
+		// International phone numbers ("+1 415 555 0100"). A
+		// leading "+" is required so timestamps, ports and IDs
+		// stay intact; national formats without it are not
+		// matched.
+		{
+			Name:  "phone",
+			Regex: regexp.MustCompile(`\+\d{1,3}(?:[ .\-]?\(?\d{1,4}\)?)(?:[ .\-]?\d{2,4}){2,4}\b`),
+		},
+
 		// IPv4 in dotted-quad form. We keep it in the redaction
 		// set so customer IPs leaked via 5xx error messages
 		// ("connect 192.168.1.42:5432: refused") are scrubbed.
@@ -361,3 +466,12 @@ func defaultPatterns() []Pattern {
 
 // internal helpers — keep allocation churn low.
 var _ = strings.HasPrefix // strings is reserved for future header-name normalisation
+
+func isLowerWord(s string) bool {
+	for _, r := range s {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return s != ""
+}

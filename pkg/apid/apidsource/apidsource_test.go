@@ -365,6 +365,33 @@ func TestEnqueue_DockerfilePathSelectsDockerForGitHubDeploys(t *testing.T) {
 	}
 }
 
+// ADR-20261207190000: a Compose inline Dockerfile builds with Docker even
+// though the source names no Dockerfile.
+func TestEnqueue_InlineDockerfileSelectsDocker(t *testing.T) {
+	st := state.NewMemStore()
+	app := mustSeedApp(t, st)
+	srcPath, srcBytes := stageSource(t, t.TempDir())
+	inline := &api.DockerfileBuildOptions{Inline: "FROM alpine\n"}
+	result, err := Enqueue(context.Background(), st, &recordingNotifier{}, EnqueueParams{
+		AppID: app.ID, Kind: state.DeploymentKindGitHub, DockerfileBuild: inline,
+		SourcePath: srcPath, SourceBytes: srcBytes, LogSpool: t.TempDir(), Log: quietLogger(),
+	})
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	dep, err := st.DeploymentByID(context.Background(), result.DeploymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profile frameworkprofile.Profile
+	if err := json.Unmarshal(dep.InferredProfile, &profile); err != nil {
+		t.Fatalf("decode inferred profile: %v", err)
+	}
+	if profile.Framework != "docker" || profile.DockerfileBuild.InlineDockerfile() != inline.Inline {
+		t.Fatalf("profile = %+v, want docker carrying the inline Dockerfile", profile)
+	}
+}
+
 func TestEnqueue_ReportsPrivacySafeSourceDetectionTiming(t *testing.T) {
 	st := state.NewMemStore()
 	app := mustSeedApp(t, st)

@@ -26,6 +26,8 @@ type debugTelemetryFilters struct {
 	DeploymentID string
 	Status       int
 	MinStatus    int
+	ExactRoute   bool
+	WarmOnly     bool
 	Method       string
 	ColdBoot     *bool
 	ConsumerID   string
@@ -36,6 +38,8 @@ type debugTelemetryCursorFilters struct {
 	DeploymentID string
 	Status       int
 	MinStatus    int
+	ExactRoute   bool
+	WarmOnly     bool
 	Method       string
 	ColdBoot     *bool
 	ConsumerID   string
@@ -67,6 +71,25 @@ func parseDebugTelemetryFilters(values url.Values) (debugTelemetryFilters, error
 			return filters, fmt.Errorf("min_status must be an integer between 100 and 599")
 		}
 		filters.MinStatus = status
+	}
+
+	for _, option := range []struct {
+		name string
+		dest *bool
+	}{
+		{"exact_route", &filters.ExactRoute},
+		{"warm_only", &filters.WarmOnly},
+	} {
+		if raw := strings.TrimSpace(values.Get(option.name)); raw != "" {
+			value, err := strconv.ParseBool(raw)
+			if err != nil {
+				return filters, fmt.Errorf("%s must be true or false", option.name)
+			}
+			*option.dest = value
+		}
+	}
+	if filters.ExactRoute && values.Get("route") == "" {
+		return filters, fmt.Errorf("exact_route requires a route")
 	}
 
 	if raw := strings.ToUpper(strings.TrimSpace(values.Get("method"))); raw != "" {
@@ -111,7 +134,8 @@ func parseDebugTelemetryFilters(values url.Values) (debugTelemetryFilters, error
 func (f debugTelemetryFilters) same(other debugTelemetryCursorFilters) bool {
 	if f.DeploymentID != other.DeploymentID || f.Status != other.Status ||
 		f.ConsumerID != other.ConsumerID || f.MinLatencyMS != other.MinLatencyMS ||
-		f.Method != other.Method || f.MinStatus != other.MinStatus {
+		f.Method != other.Method || f.MinStatus != other.MinStatus ||
+		f.ExactRoute != other.ExactRoute || f.WarmOnly != other.WarmOnly {
 		return false
 	}
 	if f.ColdBoot == nil || other.ColdBoot == nil {
@@ -124,8 +148,11 @@ func (f debugTelemetryFilters) cursor() debugTelemetryCursorFilters {
 	return debugTelemetryCursorFilters(f)
 }
 
-func (f debugTelemetryFilters) response() api.DebugTelemetryListFilters {
+func (f debugTelemetryFilters) response(route string) api.DebugTelemetryListFilters {
 	return api.DebugTelemetryListFilters{
+		Route:        route,
+		ExactRoute:   f.ExactRoute,
+		WarmOnly:     f.WarmOnly,
 		DeploymentID: f.DeploymentID,
 		Status:       f.Status,
 		MinStatus:    f.MinStatus,

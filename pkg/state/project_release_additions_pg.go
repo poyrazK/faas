@@ -206,5 +206,5 @@ func (m *MemStore) publishSafeProjectReleaseLocked(ctx context.Context, accountI
 	if safe.AddServices {
 		change = &releaseAdditionChange{attemptID, safe, rollback}
 	}
-	return m.publishProjectReleaseWithIDLocked(ctx, accountID, projectID, "production", &expected, nil, safe.TTLSeconds, members, "", change)
+	return m.publishProjectReleaseWithIDLocked(ctx, accountID, projectID, "production", &expected, nil, safe.TTLSeconds, members, "", rollback || !progressiveRelease(safe), change)
 }

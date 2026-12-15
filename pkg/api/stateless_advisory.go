@@ -2,6 +2,11 @@ package api
 
 import "strings"
 
+// StatelessAdvisoryAuditKind is the audit row kind vmmd writes for each batch
+// of writes guest-init saw under a state-shaped directory (ADR-047). The
+// operational summary reads the same rows back.
+const StatelessAdvisoryAuditKind = "stateless.advisory"
+
 // Severity labels on the stateless.advisory audit row (ADR-047, Move 1
 // PR-A). Mirrors pkg/dashboard/templates/audit_events.html's .badge.high /
 // .badge.warn / .badge.info CSS.

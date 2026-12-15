@@ -67,7 +67,7 @@ close the watch.
 ```python
 from contextlib import aclosing
 
-from faas_sdk.preview import realtime_live_work_inbox_source, watch_work_inbox
+from gregale.preview import realtime_live_work_inbox_source, watch_work_inbox
 
 async with aclosing(watch_work_inbox(
     target=target,

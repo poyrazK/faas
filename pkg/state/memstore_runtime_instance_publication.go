@@ -58,10 +58,12 @@ func (m *MemStore) PublishOwnedInstanceRuntime(ctx context.Context, p RuntimeIns
 			}
 			m.runtimeUpgradeAcceptances[acceptance.DeploymentID] = *acceptance
 		}
+		m.recordDeploymentRuntimeConfigLocked(p, instance)
 		m.recordPublicationBookkeepingLocked(p, instance.DeploymentID)
 		return instance, nil
 	}
 	prior := instance
+	instance.applyStartupCPUBoostUntil(p.StartupCPUBoostUntil)
 	instance.Netns, instance.HostIP, instance.GuestUID = p.Netns, p.HostIP, p.GuestUID
 	instance.StartedAt, instance.State = time.Now().UTC(), p.targetState()
 	if p.ExpectedState == string(StateWarm) || p.ExpectedState == string(StateFrozen) {
@@ -85,6 +87,7 @@ func (m *MemStore) PublishOwnedInstanceRuntime(ctx context.Context, p RuntimeIns
 		}
 		m.runtimeUpgradeAcceptances[acceptance.DeploymentID] = *acceptance
 	}
+	m.recordDeploymentRuntimeConfigLocked(p, instance)
 	m.recordPublicationBookkeepingLocked(p, instance.DeploymentID)
 	return instance, nil
 }

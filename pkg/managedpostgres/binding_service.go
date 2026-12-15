@@ -543,7 +543,24 @@ func (s *BindingService) List(ctx context.Context, accountID, databaseID string)
 func (s *BindingService) releaseProviderError(ctx context.Context, binding Binding, next BindingState, stage string, providerErr error) error {
 	normalized := normalizeProviderError(providerErr)
 	code := stage + "_" + providerErrorCode(providerErr)
-	return s.releaseKnownError(ctx, binding, next, code, normalized, retryDelay(normalized, binding.AttemptCount))
+	s.logProviderError(binding, stage, code, providerErr)
+	return s.releaseKnownError(ctx, binding, next, code, withLoggableReason(normalized, providerErr), retryDelay(normalized, binding.AttemptCount))
+}
+
+// logProviderError records why a binding's provider step failed. Callers and
+// the stored code only see the normalized sentinel ("unavailable"), so without
+// this a timed-out credential revoke left nothing to go on (2026-12-04: branch
+// resets failed while every Neon connect stalled ~9 s on dead IPv6). Raw
+// provider text stays unlogged: only the adapter's operator reason and the
+// context failure class.
+func (s *BindingService) logProviderError(binding Binding, stage, code string, providerErr error) {
+	if s.log == nil {
+		return
+	}
+	s.log.Warn("managed postgres binding provider step failed",
+		"binding_id", binding.ID, "database_id", binding.DatabaseID, "access", string(binding.Access),
+		"stage", stage, "code", code, "attempt", binding.AttemptCount,
+		"cause", providerFailureClass(providerErr), "reason", LoggableReason(providerErr))
 }
 
 func (s *BindingService) releaseKnownError(ctx context.Context, binding Binding, next BindingState, code string, operationErr error, delay time.Duration) error {

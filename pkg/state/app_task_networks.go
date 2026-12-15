@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"time"
 
@@ -133,4 +134,35 @@ func (m *MemStore) AppTaskCallersByHostIP(ctx context.Context, nodeID, hostIP st
 		callers = append(callers, Instance{ID: id, AppID: task.AppID, DeploymentID: task.DeploymentID, HostIP: hostIP, NodeID: n.nodeID, State: string(StateRunning)})
 	}
 	return callers, nil
+}
+
+// AppTaskRedisReadOnlyByHostIP reports whether the app task VM at hostIP on
+// nodeName is a read-only `gregale redis connect` session, whose managed
+// cache connections the service proxy holds to read commands
+// (ADR-20261116192126 amendment 6). An address no active task VM holds is
+// not read-only.
+func (s *PgStore) AppTaskRedisReadOnlyByHostIP(ctx context.Context, nodeName, hostIP string) (bool, error) {
+	readOnly, err := sqlc.New().AppTaskRedisReadOnlyByHostIP(ctx, s.pool, sqlc.AppTaskRedisReadOnlyByHostIPParams{HostIp: hostIP, NodeName: nodeName})
+	if err != nil {
+		return false, fmt.Errorf("state: app task read-only lookup: %w", err)
+	}
+	return readOnly, nil
+}
+
+// AppTaskRedisReadOnlyByHostIP is the MemStore half. It applies the same
+// fences as the MemStore AppTaskCallersByHostIP, and like it matches nodeID
+// against the node ID MemStore records (PgStore matches the node name).
+func (m *MemStore) AppTaskRedisReadOnlyByHostIP(ctx context.Context, nodeID, hostIP string) (bool, error) {
+	callers, err := m.AppTaskCallersByHostIP(ctx, nodeID, hostIP)
+	if err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, caller := range callers {
+		if m.appTaskAttach[caller.ID].RedisReadOnly {
+			return true, nil
+		}
+	}
+	return false, nil
 }

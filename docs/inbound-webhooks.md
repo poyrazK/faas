@@ -56,7 +56,23 @@ naming the signature header that did not verify.
   `application/json`. GitHub's **Redeliver** keeps the
   `X-GitHub-Delivery`, so redelivering one Gregale already accepted is
   answered `"duplicate": true`; one Gregale refused is accepted.
-- **Shopify** checks the base64 `X-Shopify-Hmac-Sha256`.
+- **Shopify** checks the base64 `X-Shopify-Hmac-Sha256`. A Shopify payload
+  does not name the store it came from, so Gregale passes Shopify's delivery
+  headers to your app under an `X-Gregale-Webhook-` prefix:
+
+  | Shopify sends | Your app receives |
+  |---|---|
+  | `X-Shopify-Shop-Domain` | `X-Gregale-Webhook-Shopify-Shop-Domain` |
+  | `X-Shopify-Topic` | `X-Gregale-Webhook-Shopify-Topic` |
+  | `X-Shopify-API-Version` | `X-Gregale-Webhook-Shopify-Api-Version` |
+  | `X-Shopify-Event-Id` | `X-Gregale-Webhook-Shopify-Event-Id` |
+  | `X-Shopify-Triggered-At` | `X-Gregale-Webhook-Shopify-Triggered-At` |
+
+  Read the store from `X-Gregale-Webhook-Shopify-Shop-Domain`. The signature
+  header is not passed on. Shopify signs only the body, so these values are
+  what the sender put on the delivery, as they are when Shopify calls an app
+  directly. `X-Shopify-Webhook-Id` is the delivery's
+  `X-Gregale-Webhook-Event-Id`.
 
 GitHub and Shopify sign no timestamp, so a captured delivery could be sent
 again. Its event id is already recorded, so Gregale answers it as a duplicate
@@ -126,6 +142,8 @@ Gregale adds these headers:
 - `X-Gregale-Webhook-Provider: stripe`
 - `X-Gregale-Webhook-Event-Id: evt_...`
 - `X-Gregale-Webhook-Endpoint-Id: ...`
+- `X-Gregale-Webhook-Event-Type: ...`, the event type as in the table above
+- for Shopify, the `X-Gregale-Webhook-Shopify-*` headers above
 
 The original `Stripe-Signature` is deliberately not forwarded because it may
 have expired during a cold start or retry. `X-Faas-Invocation-Source` is

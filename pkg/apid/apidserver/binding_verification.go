@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/bindings"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -63,7 +64,8 @@ func (s *server) captureBindingVerificationPin(r *http.Request, acct state.Accou
 	}
 	targetProbe := api.IsServiceBindingTargetProbeCommand(request.Command, request.CommandShell)
 	write := api.IsObjectStorageWriteProbeCommand(request.Command, request.CommandShell)
-	if !write && !targetProbe && (request.CommandShell || len(request.Command) != 2) {
+	readSpec, restored := objectreadprobe.Parse(request.Command, request.CommandShell)
+	if !write && !targetProbe && !restored && (request.CommandShell || len(request.Command) != 2) {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), bindingInventoryReadTimeout)
@@ -143,6 +145,15 @@ func (s *server) captureBindingVerificationPin(r *http.Request, acct state.Accou
 			}
 			// The command selects a service name, while its public inventory key is an env key.
 			base := section.revisions[bindingVerificationKey(item.Type, item.Binding, item.Scope)]
+			if restored {
+				if item.Scope != scope || item.State != "active" ||
+					(item.Access != api.ObjectBucketPermissionRead && item.Access != api.ObjectBucketPermissionReadWrite) {
+					return nil, nil
+				}
+				return &state.BindingVerificationPin{Type: api.BindingTypeRestoredObject, Binding: selection,
+					Revision: bindingVerificationRevision(base, changedAt), CredentialGeneration: item.CredentialGeneration,
+					RestoredObjectFingerprint: readSpec.Fingerprint(), RestoredObjectSHA256: readSpec.SHA256}, nil
+			}
 			return &state.BindingVerificationPin{Type: item.Type, Binding: selection,
 				TargetDeploymentID: target, Revision: bindingVerificationRevision(base, changedAt), CredentialGeneration: item.CredentialGeneration, ObjectStorageMode: mode}, nil
 		}
@@ -193,7 +204,7 @@ func (s *server) applyBindingVerification(parent context.Context, r *http.Reques
 		kinds = append(kinds, api.BindingTypePostgres)
 	}
 	if workerRead || middleware.HasScope(r, api.ScopesStorageManageSurface...) {
-		kinds = append(kinds, api.BindingTypeObjectStorage)
+		kinds = append(kinds, api.BindingTypeObjectStorage, api.BindingTypeRestoredObject)
 	}
 	if workerRead || middleware.HasScope(r, api.ScopesReadSurface...) {
 		kinds = append(kinds, api.BindingTypeOutbound)
@@ -241,6 +252,16 @@ func (s *server) applyBindingVerification(parent context.Context, r *http.Reques
 		}
 		if selection == "" {
 			continue
+		}
+		if item.Type == api.BindingTypeObjectStorage {
+			if restored, found := byBinding[bindingVerificationKey(api.BindingTypeRestoredObject, selection, scope)]; found {
+				base := revisions[bindingVerificationKey(item.Type, item.Binding, scope)]
+				proof := normalizeBindingVerification(restored)
+				if restored.DeploymentID != dep.ID || restored.Pin.Revision != bindingVerificationRevision(base, changedAt) {
+					proof.Result, proof.Reason = "stale", "configuration_changed"
+				}
+				item.RestoredObjectVerification = proof
+			}
 		}
 		task, found := byBinding[bindingVerificationKey(item.Type, selection, scope)]
 		if !found {

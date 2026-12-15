@@ -108,6 +108,12 @@ func (s *server) advanceAPISandboxOperation(ctx context.Context, op *state.APISa
 	deployment, err := s.store.LatestDeployment(ctx, app.ID)
 	switch {
 	case errors.Is(err, state.ErrNotFound) && op.DeploymentID == "":
+		if replay := app.Manifest.APISandboxReplay; replay != nil && replay.ComparisonID != "" {
+			ready, err := s.checkProductionReplayComparisonArtifact(ctx, app, op)
+			if err != nil || !ready {
+				return err
+			}
+		}
 		return s.stageAPISandboxRelease(ctx, app, op)
 	case errors.Is(err, state.ErrNotFound):
 		failAPISandboxOperation(op, "release_unavailable", "The sandbox deployment is unavailable. Create a new sandbox.")
@@ -120,6 +126,13 @@ func (s *server) advanceAPISandboxOperation(ctx context.Context, op *state.APISa
 	}
 	op.DeploymentID = deployment.ID
 	if deployment.Status == state.DeployLive {
+		if app.Manifest.APISandboxReplay != nil {
+			// The pinned runtime is ready. The replay worker records the GET
+			// independently of readiness, including non-2xx responses.
+			op.Phase, op.Failure = state.APISandboxLive, nil
+			op.Verification = &api.APISandboxVerification{DeploymentID: deployment.ID, CheckedAt: now}
+			return nil
+		}
 		// Commit the verification phase before making network calls.
 		if op.Phase != state.APISandboxVerifyingAPI {
 			op.Phase = state.APISandboxVerifyingAPI
@@ -145,6 +158,26 @@ func (s *server) advanceAPISandboxOperation(ctx context.Context, op *state.APISa
 	return nil
 }
 
+func (s *server) checkProductionReplayComparisonArtifact(ctx context.Context, app state.App, op *state.APISandboxOperation) (bool, error) {
+	replay := app.Manifest.APISandboxReplay
+	source, err := s.store.DeploymentByID(ctx, app.Manifest.APISandboxSourceDeploymentID)
+	if errors.Is(err, state.ErrNotFound) || err == nil &&
+		(source.AppID != replay.SourceAppID() || state.APISandboxArtifactPin(source) != replay.ArtifactPin) {
+		failAPISandboxOperation(op, productionReplayArtifactUnavailable, "The selected release or its retained artifact is unavailable.")
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if problem := s.verifyProductionReplayArtifact(ctx, source); problem != nil {
+		if problem.Status == 409 {
+			failAPISandboxOperation(op, problem.Code, problem.Detail)
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
 func (s *server) stageAPISandboxRelease(ctx context.Context, app state.App, op *state.APISandboxOperation) error {
 	acct, err := s.store.AccountByID(ctx, app.AccountID)
 	if err != nil {
@@ -157,6 +190,9 @@ func (s *server) stageAPISandboxRelease(ctx context.Context, app state.App, op *
 		if err := s.store.UpsertAppEnvInScope(ctx, acct.ID, app.ID, api.DefaultEnvScope, apisandbox.SeedEnvironmentKey, string(op.Scenario.Seed)); err != nil {
 			return err
 		}
+	}
+	if app.Manifest.APISandboxReplay != nil {
+		return s.enqueueAPISandboxRelease(ctx, acct, app, op)
 	}
 	postgres, err := s.ensureDevPostgres(ctx, acct, app, &api.DevPostgresRequest{})
 	switch {
@@ -182,16 +218,27 @@ func (s *server) stageAPISandboxRelease(ctx context.Context, app state.App, op *
 	if postgres.State != string(managedpostgres.StateReady) || postgres.BindingState != string(managedpostgres.BindingStateReady) {
 		return nil
 	}
+	return s.enqueueAPISandboxRelease(ctx, acct, app, op)
+}
+
+func (s *server) enqueueAPISandboxRelease(ctx context.Context, acct state.Account, app state.App, op *state.APISandboxOperation) error {
 	store := s.store.(state.APISandboxDeploymentStore)
 	deployment, err := store.CreateAPISandboxDeployment(ctx, acct.ID, app.ID, app.Manifest.APISandboxSourceDeploymentID)
 	switch {
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, state.ErrConflict), errors.Is(err, state.ErrLayerArtifactRetired):
-		failAPISandboxOperation(op, "release_unavailable", "The selected release or its retained artifact is unavailable. Choose a retained release.")
+		code := "release_unavailable"
+		if app.Manifest.APISandboxReplay != nil {
+			code = "production_replay_artifact_unavailable"
+		}
+		failAPISandboxOperation(op, code, "The selected release or its retained artifact is unavailable. Choose a retained release.")
 		return nil
 	case err != nil:
 		return err
 	}
 	op.Phase, op.DeploymentID = state.APISandboxRunningMigrations, deployment.ID
+	if app.Manifest.APISandboxReplay != nil {
+		op.Phase = state.APISandboxStartingRelease
+	}
 	// imaged runs the release command before boot. Its sweep also recovers
 	// an accepted deployment if the wakeup or this worker is interrupted.
 	payload, _ := json.Marshal(map[string]string{"app_id": app.ID, "deployment_id": deployment.ID})

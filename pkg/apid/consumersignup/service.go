@@ -38,7 +38,11 @@ type Host interface {
 	// consumers; on false it has written the problem.
 	ConsumerFeatureAllowed(w http.ResponseWriter, acct state.Account) bool
 	// KeyScopesProblem checks consumer key scopes for an account.
-	KeyScopesProblem(accountID string, scopes []string) *api.Problem
+	KeyScopesProblem(acct state.Account, scopes []string) *api.Problem
+	// ReleasedKeyScopes is scopes without the mcp: ones the account's MCP
+	// gateway release no longer covers (checked again at each issue: a
+	// plan change can end the release after the settings were saved).
+	ReleasedKeyScopes(acct state.Account, scopes []string) []string
 	// StripeKey opens the account's Stripe billing connection (ADR-1502).
 	StripeKey(ctx context.Context, accountID string) (key string, livemode bool, problem *api.Problem)
 	// CreatorBills reports whether app's customers may be billed through
@@ -200,7 +204,7 @@ func (s *Service) settingsFromRequest(ctx context.Context, acct state.Account, a
 	case set.AccountTools && !set.OAuthConsumers:
 		return set, invalid("account_tools needs oauth_consumers: the tools answer people signed in through the MCP server")
 	}
-	if problem := s.Host.KeyScopesProblem(acct.ID, set.KeyScopes); problem != nil {
+	if problem := s.Host.KeyScopesProblem(acct, set.KeyScopes); problem != nil {
 		return set, problem
 	}
 	plans, ok := s.Host.Store().(state.APIConsumerPlanStore)

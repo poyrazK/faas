@@ -152,3 +152,49 @@ func TestLocalOnlyEntryLocalPathBeforeAndAfterUpload(t *testing.T) {
 		t.Fatalf("after the upload: %q %q %v %v; want the parent's copy", path, source, ok, err)
 	}
 }
+
+// adr: 20261204195146 — a developer layer is written node-first through the
+// daemon's ordinary backend: only the marked key skips the parent, through a
+// prefix router too, and every other write still reaches it.
+func TestWithNodeFirstPutWritesOnlyItsKeyLocally(t *testing.T) {
+	parent := newFakeBackend()
+	cache, err := storage.NewLocalCacheBackend(parent, filepath.Join(t.TempDir(), "cache"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := storage.NewPrefixRouter(map[string]storage.StorageBackend{"apps/": cache}, newFakeBackend())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const layer = "apps/dev-app/dep-1.ext4"
+	ctx, ok, err := storage.WithNodeFirstPut(context.Background(), router, layer)
+	if err != nil || !ok {
+		t.Fatalf("WithNodeFirstPut = %v, %v; want ok", ok, err)
+	}
+	if err := router.Put(ctx, layer, strings.NewReader("layer")); err != nil {
+		t.Fatalf("put layer: %v", err)
+	}
+	if err := router.Put(ctx, "apps/dev-app/sbom.json", strings.NewReader("{}")); err != nil {
+		t.Fatalf("put sbom: %v", err)
+	}
+	if got := parent.puts.Load(); got != 1 {
+		t.Fatalf("parent puts = %d, want 1 (the SBOM only)", got)
+	}
+	if !storage.LocalOnly(router, layer) || storage.LocalOnly(router, "apps/dev-app/sbom.json") {
+		t.Fatal("only the marked key should be local-only")
+	}
+	if got, err := readAll(ctx, router, layer); err != nil || got != "layer" {
+		t.Fatalf("read local-only layer = %q, %v", got, err)
+	}
+	if ok, err := storage.PublishLocal(ctx, router, layer); err != nil || !ok {
+		t.Fatalf("PublishLocal = %v, %v", ok, err)
+	}
+	if got := parent.puts.Load(); got != 2 || storage.LocalOnly(router, layer) {
+		t.Fatalf("after upload: parent puts = %d, local-only = %v", got, storage.LocalOnly(router, layer))
+	}
+
+	// A key no node cache keeps is written as usual.
+	if _, ok, err := storage.WithNodeFirstPut(context.Background(), router, "kernel/vmlinux"); err != nil || ok {
+		t.Fatalf("WithNodeFirstPut(uncached) = %v, %v; want not ok", ok, err)
+	}
+}

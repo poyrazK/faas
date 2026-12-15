@@ -130,7 +130,8 @@ func TestE2E_RouteReleaseGateModes_Staging(t *testing.T) {
 			t.Fatalf("seed settled canary: %v", err)
 		}
 	}
-	// Both deployments were serving throughout the recorded windows.
+	// The named environment and both deployments must predate the replayed traffic.
+	exec(`UPDATE project_environments SET created_at=$2 WHERE id=$1`, staging.ID, rolloutFrom.Add(-time.Minute))
 	for i, dep := range []state.Deployment{stable, candidate} {
 		started := firstFrom.Add(-time.Duration(2-i) * time.Minute)
 		exec(`UPDATE deployments SET created_at=$2,promoted_at=$2,rollout_started_at=$2 WHERE id=$1`, dep.ID, started)

@@ -154,6 +154,32 @@ func (g *GCSStorageBackend) Get(ctx context.Context, key string) (io.ReadCloser,
 	return decodeRemoteArtifact("gcs", key, artifact.body, artifact.metadata)
 }
 
+func (g *GCSStorageBackend) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	if err := validateKey(key); err != nil {
+		return nil, err
+	}
+	store, ok := g.store.(*googleGCSArtifactStore)
+	if !ok || remoteArtifactCompressed(g.snapshotCompression, key) {
+		return nil, ErrRangeUnsupported
+	}
+	object := store.client.Bucket(g.bucket).Object(key)
+	attrs, err := object.Attrs(ctx)
+	if err != nil {
+		return nil, normalizeGCSError(err)
+	}
+	if encoding := attrs.Metadata[remoteEncodingMetadata]; encoding != "" && encoding != snapshotCompressionNone {
+		return nil, ErrRangeUnsupported
+	}
+	if attrs.ContentEncoding != "" && attrs.ContentEncoding != "identity" {
+		return nil, ErrRangeUnsupported
+	}
+	reader, err := object.Generation(attrs.Generation).NewRangeReader(ctx, offset, length)
+	if err != nil {
+		return nil, normalizeGCSError(err)
+	}
+	return reader, nil
+}
+
 func (g *GCSStorageBackend) Delete(ctx context.Context, key string) error {
 	if err := validateKey(key); err != nil {
 		return err

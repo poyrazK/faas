@@ -208,18 +208,36 @@ func testCronActivation(t *testing.T, newStore func(*testing.T) state.Store) {
 }
 
 func TestDeploymentCronActivationCancelFence(t *testing.T) {
-	store := state.NewMemStore()
+	testDeploymentCronActivationCancelFence(t, state.NewMemStore())
+}
+
+func testDeploymentCronActivationCancelFence(t *testing.T, store state.Store) {
+	t.Helper()
+	staging := store.(state.DeploymentCronStagingStore)
 	app, p, _ := cronStageFixture(t, store)
 	p.Request.Operation = "cancel"
-	if _, err := store.ApplyDeploymentCronStaging(t.Context(), app.ID, p); err != nil {
+	if _, err := staging.ApplyDeploymentCronStaging(t.Context(), app.ID, p); err != nil {
 		t.Fatal(err)
 	}
 	p.Request.Operation = "prepare"
-	if _, err := store.ApplyDeploymentCronStaging(t.Context(), app.ID, p); !errors.Is(err, state.ErrDeploymentCronConflict) {
+	if _, err := staging.ApplyDeploymentCronStaging(t.Context(), app.ID, p); !errors.Is(err, state.ErrDeploymentCronConflict) {
 		t.Fatalf("late prepare=%v", err)
 	}
-	snapshot, err := store.DeploymentCronStagingSnapshot(t.Context(), p.AccountID, app.ID)
+	snapshot, err := staging.DeploymentCronStagingSnapshot(t.Context(), p.AccountID, app.ID)
 	if err != nil || !api.DeploymentCronsEqual(snapshot.Crons, p.Request.Before) {
 		t.Fatalf("cancel changed crons: %+v err=%v", snapshot, err)
+	}
+
+	stale := p
+	p.Request.ExpectedRevision = snapshot.Revision
+	p.Request.ExpectedDeploymentID = snapshot.LatestDeploymentID
+	result, err := staging.ApplyDeploymentCronStaging(t.Context(), app.ID, p)
+	if err != nil || result.Receipt.Status != "prepared" || result.Receipt.Revision != snapshot.Revision+1 ||
+		result.Receipt.SessionID != stale.Request.SessionID {
+		t.Fatalf("fresh preparation on the original attempt = %+v (%v)", result, err)
+	}
+	stale.Request.Operation = "cancel"
+	if _, err := staging.ApplyDeploymentCronStaging(t.Context(), app.ID, stale); !errors.Is(err, state.ErrDeploymentCronConflict) {
+		t.Fatalf("stale cancellation could change the fresh preparation: %v", err)
 	}
 }

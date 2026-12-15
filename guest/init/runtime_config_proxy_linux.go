@@ -37,6 +37,10 @@ type runtimeConfigRequest struct {
 	// PatchGeneration is the last developer live patch applied (ADR-740).
 	PatchGeneration int64 `json:"patch_generation,omitempty"`
 	PatchApplyMS    int64 `json:"patch_apply_ms,omitempty"`
+	// Ticket and CredentialName redeem a fetch-mode consumer credential
+	// (ADR-20261206150000 §5).
+	Ticket         string `json:"ticket,omitempty"`
+	CredentialName string `json:"credential_name,omitempty"`
 }
 
 type runtimeConfigResponse struct {
@@ -50,6 +54,8 @@ type runtimeConfigResponse struct {
 	Generation string        `json:"generation,omitempty"`
 	Error      string        `json:"error,omitempty"`
 	DevPatch   *devPatchWire `json:"dev_patch,omitempty"`
+	// Credential is a redeemed consumer credential (kind consumer_credential).
+	Credential *string `json:"credential,omitempty"`
 }
 
 // dialRuntimeConfigHost is a variable so the HTTP seam can be exercised with
@@ -263,5 +269,6 @@ func readRuntimeConfigFrame(r io.Reader) ([]byte, error) {
 // StampRuntimeConfigEnv advertises the opt-in live configuration endpoint.
 // The endpoint itself is platform-owned; customer env cannot redirect it.
 func StampRuntimeConfigEnv(env []string) []string {
-	return append(env, "FAAS_METADATA_ENV_ENDPOINT="+metadataEnvEndpoint)
+	return append(env, "FAAS_CONSUMER_CREDENTIALS_ENDPOINT="+consumerCredentialsEndpoint,
+		"FAAS_METADATA_ENV_ENDPOINT="+metadataEnvEndpoint)
 }

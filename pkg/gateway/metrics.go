@@ -12,6 +12,7 @@
 //     Observations made inside a sampled request also carry a trace_id
 //     Prometheus exemplar; the trace_id is metadata on a sample, not a
 //     time-series label, so it does not expand cardinality.
+//   - gateway_guest_dns_duration_seconds{qtype, phase, outcome} histogram
 //   - gateway_wake_latency_seconds                    histogram
 //   - gateway_platform_wake_latency_seconds           histogram (public-beta
 //     platform-only admission-to-first-byte release gate)
@@ -155,6 +156,7 @@ type Metrics struct {
 	usageDelivered              prometheus.Counter
 	usageDeliveryFailures       prometheus.Counter
 	usageQuarantined            prometheus.Counter
+	guestDNSDuration            *prometheus.HistogramVec
 	wakeLatency                 prometheus.Histogram
 	// wakeRequestLatency is wakeLatency's per-request sibling: every request
 	// that waited on a wake, including those that joined another request's
@@ -284,6 +286,7 @@ type Metrics struct {
 	wafRuleMatches        *prometheus.CounterVec
 	wafEmergencyChecks    *prometheus.CounterVec
 	wafEmergencySkips     *prometheus.CounterVec
+	wafEmergencySpare     *prometheus.CounterVec
 	wafEmergencyMatches   *prometheus.CounterVec
 	wafEmergencySeconds   prometheus.Histogram
 	wafInline             *prometheus.CounterVec
@@ -1396,6 +1399,7 @@ func NewMetrics() *Metrics {
 			Name: "gateway_request_failures_by_route_total",
 			Help: "Per-route failures counter (ADR-093). Increments on status ≥ 400; the dashboard computes error_rate_pct directly from the ratio to gateway_requests_total. Same route admission as gateway_requests_by_route_total above.",
 		}, []string{"app", "plan", "route", "code"}),
+		guestDNSDuration: newGuestDNSDuration(),
 		wakeLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name: "gateway_wake_latency_seconds",
 			Help: "End-to-end latency from request received to first upstream byte, one sample per admitted wake (the request that admitted it). Requests that joined a wake in flight are in gateway_wake_request_latency_seconds.",
@@ -1558,6 +1562,10 @@ func NewMetrics() *Metrics {
 			Name: "gateway_waf_emergency_skips_total",
 			Help: "Skipped in-path WAF emergency rule checks (outcome=\"skipped\" or \"refused\" in gateway_waf_emergency_checks_total) by app and reason: budget (the app used its emergency check budget, as under a flood from many networks), network_budget (the client's /24 or IPv6 /48 used its share of it; refused with 429 while a block rule applies), busy (every emergency check slot on the node stayed busy through the slot wait, a capacity shortfall) or account_share (the app's account held its share of the slots while others waited).",
 		}, []string{"app", "reason"}),
+		wafEmergencySpare: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_waf_emergency_spare_checks_total",
+			Help: "In-path WAF emergency rule checks that ran on the gateway's spare budget because the app had spent its own, by app (ADR-20261202210153 amendment 8). The spare is shared by every app on the gateway process: one app's flood spending it makes other apps' checks past their budget skip (budget).",
+		}, []string{"app"}),
 		wafEmergencyMatches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_waf_emergency_matches_total",
 			Help: "Requests a WAF emergency rule matched, by app, rule (GM-NNNN) and action (observed|blocked); a rule the app excluded is not checked.",
@@ -2141,7 +2149,7 @@ func NewMetrics() *Metrics {
 		}
 		m.rateLimitSyncConsults.WithLabelValues(scope)
 	}
-	for _, outcome := range []string{"match", "miss", "blocked", "failed", "missing"} {
+	for _, outcome := range []string{"match", "miss", "blocked", "failed", "missing", "customer_link_pending"} {
 		m.edgeRuleMatch.WithLabelValues("jwt", outcome)
 	}
 	for _, outcome := range []string{"local_snapshot", "local_coldboot"} {
@@ -2325,6 +2333,7 @@ func NewMetrics() *Metrics {
 		Help: "Unix time the loaded geoip country database was built (its build_epoch); NaN when none is loaded. time() minus it is the database's age (ADR-091 amendment 2026-11-02, later).",
 	}, m.geoipDBBuildTimestamp)
 	reg.MustRegister(m.requests, m.platformErrors, m.capacityRefusals, m.appInflight, m.smokeChallenge, m.smokeValidation, m.versionAffinityKeys, m.notificationPayloadRejected, m.logDrainDropped, m.logDrainDelivered, m.logDrainFailed, m.logDrainActive, m.logDrainQueueDepth, m.logDrainQueueCapacity, m.logDrainPendingRecords, m.logDrainPendingBytes, m.logDrainPendingCapacity, m.logDrainDeadLetters, m.logDrainOldestPending, m.logDrainDeliveryLatency, m.logDrainRetries, m.logDrainStreamReconnects, m.logDrainGaps, m.logDrainLastSuccess, m.logDrainLastFailure, m.requestTelemetryDropped, m.requestTelemetryPlatformDropped, m.serviceRequests, m.requestIDJournalEvicted, m.requestTelemetryShipped, m.requestAnalyticsRollups, m.instanceRouteMinutesDropped, m.requestTelemetryOverwritten, m.requestDuration, m.requestDurationByDeployment, m.wakeLatency, m.wakeRequestLatency, m.platformWakeLatency, m.platformWakeExcluded, m.wakeLatencyByNode, m.appWakeLatency, m.wakeQueueWait, m.wakePhaseDuration, m.queueDepth, m.wakeQueueDepth, m.wakeAdmissionQueueDepth, m.wakeAdmissionTotal, m.wakeAdmissionWait, m.wakeAdmissionPreemptTotal, m.concurrencyThrottled, m.trafficFenceOff, m.trafficRefusals, m.concurrencyQueueDepth, m.concurrencyQueueWait, m.rateLimited, m.rateLimitDegraded, m.rateLimitLocalFallback, m.rateLimitLeaseRequests, m.rateLimitLeaseTokens, m.rateLimitSyncConsults, m.rateLimitShared, m.accountRateLimited, m.coldBoot, m.tlsCertExpiry, m.tlsCertExpiryByHost, m.tlsCertExpiryRefresherWalkComplete, m.tlsOnDemandDenied, m.tenantSurfaceCert, m.wakeLocality, m.wakeSnapshotTier, m.computeNodeChangedSubscriberAlive, m.responseBytes, m.streamFlushes, m.streamActive, m.vmInflightRequests, m.edgeRuleMatch, m.edgeRuleLoadedGeneration, m.edgeRuleConvergingHosts, m.edgeRuleGenerationLag, m.edgeRuleListenerHeartbeat, m.edgeRuleApply, m.publicAuthConfigErrors, m.edgeRuleValidateFailures, m.validateFailures, m.retryAttempts, m.retryExhausted, m.retryBudgetShared, m.retryBudgetBackend, m.circuitTransitions, m.circuitOpenTargets, m.edgeRuleCompileError, m.edgeRuleLoad, m.responseBodyWarnTotal, m.internalAuthMatch, m.appMaintenance, m.requestsByRoute, m.durationByRoute, m.failuresByRoute, m.leaderBootstrapAborts, m.wsUpgradeTotal, m.wsActiveSessions, m.wsSessionDuration, m.wsSessionBytes, m.geoipDBBuildTime, m.routeConsumerThrottleDecisions, m.responseCache, m.responseCacheByApp, m.responseCacheWakesAvoided, m.cacheStaleWhileWaking, m.responseCacheBytes, m.responseCacheEntries, m.edgeAnswered, m.corsPreflightEdge, m.healthEdgeAnswered, m.mirrorDispatched, m.mirrorLatency, m.mirrorBodyDiff, m.serviceCallTotal, m.serviceChaosInjected, m.serviceDependencyCalls, m.serviceWakeLatency)
+	reg.MustRegister(m.guestDNSDuration)
 	reg.MustRegister(m.environmentRequests.duration, m.environmentRequests.refusals, m.environmentRequests.coldBoots)
 	reg.MustRegister(m.responseCacheRuleActivity, m.responseCacheRuleActivityCreated, m.cacheActivityDrops.byApp, m.cacheActivityDrops.overflow, m.responseCacheCutover, m.responseCacheLastFreshHit, m.responseCacheRefresh)
 	cacheActivityStartedAt := float64(time.Now().UnixNano()) / float64(time.Second)
@@ -2341,7 +2350,7 @@ func NewMetrics() *Metrics {
 	reg.MustRegister(m.retryBudgetBackendInfo)
 	reg.MustRegister(m.requestIDJournalWrites, m.requestIDJournalWriteTime)
 	reg.MustRegister(m.preAuthRateLimited, m.preAuthPolicyShadow, m.edgeRejections)
-	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafEmergencyChecks, m.wafEmergencySkips, m.wafEmergencyMatches, m.wafEmergencySeconds, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
+	reg.MustRegister(m.wafInspections, m.wafDetections, m.wafRuleMatches, m.wafEmergencyChecks, m.wafEmergencySkips, m.wafEmergencySpare, m.wafEmergencyMatches, m.wafEmergencySeconds, m.wafInspectionSeconds, m.wafInline, m.wafInlineSkips, m.wafInlineSeconds, m.edgeChallenge, m.edgeChallengeRaised, m.edgeChallengeKeyInfo, m.edgePenalty, m.aiCrawlerRequests,
 		m.edgePenaltyShare, m.edgePenaltyShareDropped, m.edgePenaltyShareSeconds, m.edgeAttackMode)
 	reg.MustRegister(m.servicePreviewToProduction, m.servicePreviewToPreview)
 	reg.MustRegister(m.serviceDependencyEdges, m.serviceDependencyDuration, m.serviceDependencyEdgeWakes)
@@ -3152,6 +3161,15 @@ func (m *Metrics) ObserveWAFEmergencySkip(appID, reason string) {
 		reason = WAFInlineSkipBusy
 	}
 	m.wafEmergencySkips.WithLabelValues(appID, reason).Inc()
+}
+
+// ObserveWAFEmergencySpare counts a check that ran on the gateway's spare
+// emergency budget.
+func (m *Metrics) ObserveWAFEmergencySpare(appID string) {
+	if m == nil || m.wafEmergencySpare == nil {
+		return
+	}
+	m.wafEmergencySpare.WithLabelValues(appID).Inc()
 }
 
 // ObserveWAFEmergencyCheck counts one in-path emergency rule check;
