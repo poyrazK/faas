@@ -1,4 +1,4 @@
--- filename: 20261203105203268_post_quantum_age_key_limits.sql
+-- filename: 20261215210644100_post_quantum_age_key_limits.sql
 -- migration-compat: contract
 -- ADR-20261203090749 slice 2: hybrid post-quantum age keys (ML-KEM-768 +
 -- X25519, `age1pq1…`, 1,959 characters) fit every column that stores a
@@ -12,7 +12,7 @@
 -- migration: between the drop and the rename the old name is missing, so only
 -- a full release applies it. Plaintext limits do not change.
 -- 56 constraints; the two on platform_mail_producer_outbox are in
--- 20261203105203269_post_quantum_mail_outbox_limits.sql.
+-- 20261215210644200_post_quantum_mail_outbox_limits.sql.
 -- +goose NO TRANSACTION
 
 -- +goose Up
