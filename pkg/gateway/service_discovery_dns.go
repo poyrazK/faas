@@ -168,14 +168,15 @@ func (h *ServiceDiscoveryDNSHandler) refuseBlocked(w dns.ResponseWriter, req *dn
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), serviceDiscoveryTimeout)
-		h.writeBlockedDNS(ctx, w, req, question.Name, category)
+		h.recordDNSBlock(ctx, w, question.Name, category)
+		h.writeRcode(w, req, dns.RcodeNameError)
 		cancel()
 		return true
 	}
 	return false
 }
 
-func (h *ServiceDiscoveryDNSHandler) writeBlockedDNS(ctx context.Context, w dns.ResponseWriter, req *dns.Msg, name, category string) {
+func (h *ServiceDiscoveryDNSHandler) recordDNSBlock(ctx context.Context, w dns.ResponseWriter, name, category string) {
 	caller, remote := "", remoteAddress(w)
 	if h.resolveCaller != nil {
 		caller, _ = h.resolveCaller(ctx, remote)
@@ -184,12 +185,11 @@ func (h *ServiceDiscoveryDNSHandler) writeBlockedDNS(ctx context.Context, w dns.
 	if h.onBlocked != nil {
 		h.onBlocked(category)
 	}
-	h.writeRcode(w, req, dns.RcodeNameError)
 }
 
 // Check the complete upstream answer before returning any records or granting
 // their addresses. An unblocked question must not hide a blocked alias target.
-func (h *ServiceDiscoveryDNSHandler) refuseBlockedAnswer(ctx context.Context, w dns.ResponseWriter, req, resp *dns.Msg) bool {
+func (h *ServiceDiscoveryDNSHandler) blockedAnswer(ctx context.Context, w dns.ResponseWriter, resp *dns.Msg) bool {
 	for _, rr := range resp.Answer {
 		names := []string{rr.Header().Name}
 		switch alias := rr.(type) {
@@ -200,7 +200,7 @@ func (h *ServiceDiscoveryDNSHandler) refuseBlockedAnswer(ctx context.Context, w 
 		}
 		for _, name := range names {
 			if category, blocked := h.blocklist.Match(name); blocked {
-				h.writeBlockedDNS(ctx, w, req, name, category)
+				h.recordDNSBlock(ctx, w, name, category)
 				return true
 			}
 		}
@@ -438,11 +438,22 @@ func (h *ServiceDiscoveryDNSHandler) writeRcodeWithAuthority(w dns.ResponseWrite
 
 func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg) {
 	started := time.Now()
-	qtype := req.Question[0].Qtype
-	outcome := "servfail"
-	defer func() { h.observeDNS(qtype, "forward", outcome, started) }()
 	ctx, cancel := context.WithTimeout(context.Background(), serviceDiscoveryTimeout)
 	defer cancel()
+	resp, upstream, outcome := h.resolveForwardedDNS(ctx, w, req)
+	// A complete upstream answer may need a guest TCP retry. Only the
+	// response writer knows the final UDP size and whether the write failed.
+	if err := writeForwardedDNS(w, req, resp); err != nil {
+		h.log.Debug("forwarded DNS response failed", "upstream", upstream, "err", err)
+		outcome = "write_error"
+	} else if resp.Truncated {
+		outcome = "truncated"
+	}
+	h.observeDNS(req.Question[0].Qtype, "forward", outcome, started)
+}
+
+func (h *ServiceDiscoveryDNSHandler) resolveForwardedDNS(ctx context.Context, w dns.ResponseWriter, req *dns.Msg) (*dns.Msg, string, string) {
+	qtype := req.Question[0].Qtype
 	remote := remoteAddress(w)
 	name := strings.TrimSuffix(strings.ToLower(req.Question[0].Name), ".")
 	hook := h.onResolved
@@ -461,19 +472,24 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 			}
 		}
 	}
+	deadline, bounded := ctx.Deadline()
 	for _, upstream := range h.upstream {
 		attemptStart := time.Now()
+		// An I/O timeout can beat the context timer. Check the deadline
+		// directly too, so an exhausted budget never counts as a retry.
+		if ctx.Err() != nil || (bounded && !attemptStart.Before(deadline)) {
+			break
+		}
 		resp, err := exchangeServiceDNS(ctx, req, upstream)
 		result := dnsUpstreamOutcome(qtype, resp, err)
 		h.observeDNS(qtype, "upstream", result, attemptStart)
 		if err != nil || resp == nil || resp.Truncated || resp.Rcode == dns.RcodeServerFailure {
 			continue
 		}
-		if h.refuseBlockedAnswer(ctx, w, req, resp) {
-			outcome = "blocked"
-			return
+		if h.blockedAnswer(ctx, w, resp) {
+			return new(dns.Msg).SetRcode(req, dns.RcodeNameError), upstream, "blocked"
 		}
-		outcome = result
+		outcome := result
 		if stripAAAA {
 			if qtype == dns.TypeAAAA && result == "answer" {
 				outcome = "filtered"
@@ -490,12 +506,9 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 				}
 			}
 		}
-		h.writeForwardedDNS(w, req, resp, upstream)
-		return
+		return resp, upstream, outcome
 	}
-	msg := new(dns.Msg)
-	msg.SetRcode(req, dns.RcodeServerFailure)
-	_ = w.WriteMsg(msg)
+	return new(dns.Msg).SetRcode(req, dns.RcodeServerFailure), "", "servfail"
 }
 
 // stripAAAARecords drops the AAAA records from an answer for a guest without

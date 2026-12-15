@@ -15,7 +15,7 @@ or `other`. The histogram has no hostname, tenant or IP labels.
 | Phase | Sample boundary |
 | --- | --- |
 | `capture` | Capture the network owner before resolution, when configured. |
-| `upstream` | One configured resolver attempt, including any TCP fallback. |
+| `upstream` | One resolver started within the shared deadline, including any TCP fallback. |
 | `grant` | Register returned addresses for the captured owner, when called. Includes any database endpoint refresh. |
 | `forward` | One full call through the response write attempt, including retries and hooks. |
 
@@ -32,7 +32,9 @@ histogram_quantile(0.95,
 ```
 
 Average resolver attempts per forwarded question shows where the gateway is
-trying additional resolvers. Compare active windows with enough completed calls.
+trying additional resolvers. A request that exhausts its budget during owner
+capture has zero attempts. A skipped backup contributes no sample. Compare
+active windows with enough completed calls.
 
 ```promql
 sum by (instance, qtype) (rate(gateway_guest_dns_duration_seconds_count{phase="upstream"}[15m]))
@@ -44,7 +46,13 @@ For A and AAAA, `nodata` means a successful response lacked a record of the
 requested type, even if it contained a CNAME. `nxdomain` means the resolver
 reported a missing name. A positive AAAA reply suppressed by guest IPv6
 policy has upstream outcome `answer` and forward outcome `filtered`.
-`blocked` indicates a denied answer. Check `capture` and `grant` errors
+`blocked` indicates a denied answer. The forward outcome is `truncated` if the
+gateway wrote a partial UDP response requiring a guest TCP retry. A failed
+response write takes precedence as `write_error`, even for a blocked answer or
+SERVFAIL. Both outcomes preserve the original upstream sample. A successful
+write only confirms acceptance by the local writer.
+
+Check `capture` and `grant` errors
 independently because a guest can receive a DNS reply even when a hook fails.
 
 If upstream dominates, inspect the configured resolver and repeat A and AAAA

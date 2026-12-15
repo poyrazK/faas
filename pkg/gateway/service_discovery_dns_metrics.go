@@ -11,7 +11,7 @@ import (
 func newGuestDNSDuration() *prometheus.HistogramVec {
 	return prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "gateway_guest_dns_duration_seconds",
-		Help:    "Guest DNS forwarding latency by question type, phase and outcome. One forward per request, one upstream per resolver attempt including TCP fallback, capture and grant only when called.",
+		Help:    "Guest DNS forwarding latency by question type, phase and outcome. One forward per response write attempt, one upstream per resolver started within budget including TCP fallback, capture and grant only when called.",
 		Buckets: []float64{.00025, .0005, .001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2},
 	}, []string{"qtype", "phase", "outcome"})
 }
