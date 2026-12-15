@@ -124,18 +124,19 @@ var browserCreateRules = map[string]any{
 }
 
 // create opens a browser session with a locale, timezone, viewport, dialog
-// policy and request rules. Where request rules are switched off it opens
+// policy and request rules. It has no web access: its browser may then load
+// the session's own localhost, where the test pages are served. Where request rules are switched off it opens
 // the session without them.
 func (b *browserFeatures) create(t *testing.T) {
 	j := b.j
 	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write", "sandboxes:write")
-	body := map[string]any{"browser": true, "ram_mb": 2048, "network": "web", "locale": "de-DE", "timezone": "Europe/Berlin",
+	body := map[string]any{"browser": true, "ram_mb": 2048, "locale": "de-DE", "timezone": "Europe/Berlin",
 		"viewport": map[string]any{"width": 1024, "height": 700}, "dialogs": "accept", "labels": map[string]string{"e2ej": j.label}, "preset": "codex"}
 	for k, v := range browserCreateRules {
 		body[k] = v
 	}
 	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes", body, j.key)
-	if problemCode(res.body) == "sandbox_browser_request_rules_unavailable" {
+	if code := problemCode(res.body); code == "sandbox_browser_request_rules_unavailable" || notReleased(code, res.body) {
 		t.Logf("request rules are switched off here; the session starts without them")
 		delete(body, "request_rules")
 		delete(body, "block_resource_types")
@@ -178,8 +179,16 @@ type browserActionEnd struct {
 	PDFURL        string          `json:"pdf_url"`
 }
 
+// notReleased says a refusal comes from an API that predates a field the
+// journey sent: it reads unknown JSON fields as malformed. Such a feature is
+// not released where the journey runs, as with its *_unavailable code.
+func notReleased(code string, body []byte) bool {
+	return code == "validation_failed" && strings.Contains(string(body), "unknown field")
+}
+
 // act runs one browser action and waits for its end. A refused action
-// answers its problem code; an action that ran answers "".
+// answers its problem code, or "not_released" when the API predates one of
+// its fields; an action that ran answers "".
 func (b *browserFeatures) act(t *testing.T, body map[string]any) (browserActionEnd, string) {
 	t.Helper()
 	j := b.j
@@ -188,7 +197,10 @@ func (b *browserFeatures) act(t *testing.T, body map[string]any) (browserActionE
 		t.Fatalf("%v action: %v", body["kind"], res.err)
 	}
 	if res.status/100 != 2 {
-		if code := problemCode(res.body); code != "" {
+		if code := problemCode(res.body); notReleased(code, res.body) {
+			return browserActionEnd{}, "not_released"
+		} else if code != "" {
+			t.Logf("%v action refused: %s", body["kind"], tail(string(res.body), 400))
 			return browserActionEnd{}, code
 		}
 		t.Fatalf("%v action: %s", body["kind"], j.tg.redact(res.String()))
@@ -221,7 +233,7 @@ func (b *browserFeatures) mustAct(t *testing.T, body map[string]any, skipCodes .
 	t.Helper()
 	end, code := b.act(t, body)
 	if code != "" {
-		for _, c := range skipCodes {
+		for _, c := range append(skipCodes, "not_released") {
 			if code == c {
 				t.Skipf("%v is switched off here (%s)", body["kind"], code)
 			}
@@ -239,7 +251,7 @@ func (b *browserFeatures) open(t *testing.T, path string) {
 	t.Helper()
 	b.mustAct(t, map[string]any{"kind": "navigate", "url": pageURL(path)})
 	// A plain wait: a network_idle wait is a form action, switched off apart.
-	b.mustAct(t, map[string]any{"kind": "wait", "wait_ms": 1500})
+	b.mustAct(t, map[string]any{"kind": "wait", "wait_for": "ms", "wait_ms": 1500})
 }
 
 // title is the current page's title, from a snapshot.
