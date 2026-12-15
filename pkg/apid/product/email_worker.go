@@ -271,7 +271,11 @@ func (s *Service) emailMessage(sub productemail.Subscription, d productemail.Del
 	if err != nil || origin.Scheme != "https" || origin.Host == "" || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" {
 		return mail.Message{}, state.ErrProductBindingUnavailable
 	}
-	labels := map[string]string{"work_succeeded": "A run completed.", "work_failed": "A run failed.", "work_cancelled": "A run was cancelled.", "work_attention": "A run needs your product team's attention.", "help_replied": "Your product team updated a help request.", "help_resolved": "Your product team resolved a help request."}
+	labels := map[string]string{"work_succeeded": "A run completed.", "work_failed": "A run failed.", "work_cancelled": "A run was cancelled.", "work_attention": "A run needs your product team's attention.", "help_replied": "Your product team updated a help request.", "help_resolved": "Your product team resolved a help request.",
+		api.ProductTrialEndsSoon:     "Your workspace's trial ends in 3 days. Add a payment method in the customer portal to keep your plan.",
+		api.ProductTrialEndsTomorrow: "Your workspace's trial ends tomorrow. Add a payment method in the customer portal to keep your plan.",
+		api.ProductTrialConverted:    "Your workspace's trial ended and your plan continues with the payment method on file.",
+		api.ProductTrialFellBack:     "Your workspace's trial ended without a payment method, so it moved to a free plan."}
 	label, ok := labels[d.Kind]
 	if !ok {
 		return mail.Message{}, state.ErrInvalidArgument

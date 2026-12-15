@@ -59,6 +59,9 @@ func validProductPilotInboxItem(n api.ProductNotification, p api.ProductNotifica
 	if !ok || id != n.ReferenceID || err != nil || len(hash) != 32 || hex.EncodeToString(hash) != n.Revision || !n.OccurredAt.After(p.WindowStart) || n.OccurredAt.After(observed) || n.ReadVersion < 0 || n.ReadVersion > api.ProductControlNotificationMaxUpdates || (n.Read && n.ReadVersion == 0) {
 		return false
 	}
+	if kind == "trial" {
+		return n.Feature == "" && n.HelpKind == "" && (n.Kind == api.ProductTrialEndsSoon || n.Kind == api.ProductTrialEndsTomorrow || n.Kind == api.ProductTrialConverted || n.Kind == api.ProductTrialFellBack)
+	}
 	if kind == "help" {
 		return n.Feature == "" && (n.HelpKind == "workspace" || n.HelpKind == "feature" || n.HelpKind == "run") && (n.Kind == "help_replied" || n.Kind == "help_resolved")
 	}
