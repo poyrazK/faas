@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
+import http from 'node:http'
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +16,7 @@ function fakeEngine() {
   writeFileSync(file, `#!${process.execPath}
 const http = require('node:http')
 const started = Date.now()
-http.createServer((req, res) => { res.writeHead(Date.now() - started >= Number(process.env.FAKE_READY_AFTER_MS) ? 200 : 503); res.end() })
+http.createServer((req, res) => { res.writeHead(Date.now() - started >= Number(process.env.FAKE_READY_AFTER_MS) ? 200 : 503, { 'x-pid': String(process.pid) }); res.end() })
   .listen(Number(process.env.FAKE_READY_PORT), '127.0.0.1')
 if (process.env.FAKE_EXIT_AFTER_MS) setTimeout(() => process.exit(3), Number(process.env.FAKE_EXIT_AFTER_MS))
 `)
@@ -53,6 +54,32 @@ test('the engine stops for a checkpoint, starts again after a restore and is awa
   // A VM that keeps running after a checkpoint gets its engine back on demand.
   assert.equal(await engine.ready(5000), true)
   assert.deepEqual(exits, [], 'stopping is not an engine failure')
+})
+
+const enginePid = port => new Promise((resolve, reject) => {
+  http.get({ hostname: '127.0.0.1', port, path: '/ready', agent: false }, response => { response.resume(); resolve(response.headers['x-pid']) }).on('error', reject)
+})
+
+test('a restore replaces a running engine and requests wait for the new one', { timeout: 20000 }, async t => {
+  const readyPort = await freePort(), exits = []
+  const engine = createEngine({ bin: fakeEngine(), env: { ...process.env, FAKE_READY_PORT: String(readyPort), FAKE_READY_AFTER_MS: '200' }, readyPort, onExit: exit => exits.push(exit) })
+  t.after(() => engine.stop())
+  // A request after before_checkpoint brought the engine back, so the
+  // snapshot captured it with sessions that die with the source VM.
+  engine.start()
+  assert.equal(await engine.ready(5000), true)
+  const captured = await enginePid(readyPort)
+
+  const restarted = engine.restart()
+  const waiting = engine.ready(5000)
+  engine.start()
+  await restarted
+  assert.equal(await waiting, true, 'a request during the restart is served by the new engine')
+  const fresh = await enginePid(readyPort)
+  assert.notEqual(fresh, captured, 'the captured engine is replaced, not reused')
+  assert.equal(await engine.ready(0), true)
+  assert.equal(await enginePid(readyPort), fresh, 'a start during the restart spawns no second engine')
+  assert.deepEqual(exits, [], 'a restart is not an engine failure')
 })
 
 test('an engine that exits or cannot start on its own is reported', { timeout: 20000 }, async () => {
