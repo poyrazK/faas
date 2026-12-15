@@ -276,7 +276,10 @@ func (t *nativeDeviceTimings) partition(started, ended time.Time) bindTunTimings
 func (v *JailerVMM) bindNativeJailDevices(ctx context.Context, expected nativeLaunchRecord, root, instance string, uid, gid int) (timings bindTunTimings, result error) {
 	started := time.Now()
 	var capture nativeDeviceTimings
-	defer func() { timings = capture.partition(started, time.Now()) }()
+	defer func() {
+		timings = capture.partition(started, time.Now())
+		timings.Native = true
+	}()
 	r := v.nativeRecovery
 	if r == nil || expected.Generation != r.generation(instance) || expected.Lease.Instance != instance || expected.Lease.UID != uid || expected.Lease.GID != gid || root != v.chrootRoot(instance) {
 		return timings, errors.New("native jail device setup: original local lease authority is unavailable")

@@ -152,3 +152,62 @@ func TestNativeJailDeviceTimingBreakdown(t *testing.T) {
 		t.Fatalf("partial handoff reported completed phases: %+v", got)
 	}
 }
+
+// Drive the restore dispatcher with the fixture's own journal and helper.
+// The metal fixture supplies the real Linux device and cgroup backends.
+func nativeJailTimingVMM(t *testing.T, j *nativeHostHelperJournal, owner nativeLaunchRecord, helper string) *JailerVMM {
+	t.Helper()
+	base, ok := strings.CutSuffix(j.deviceRoot, filepath.Join("firecracker", owner.Lease.Instance, "root"))
+	if !ok {
+		t.Fatalf("unexpected jail fixture root %q", j.deviceRoot)
+	}
+	r := &nativeProcessRecoveryRuntime{
+		journal: j.owner, helperGroups: j.groups, startTime: j.startTime, helper: helper,
+		owned: make(map[string]string),
+	}
+	r.remember(owner)
+	t.Cleanup(func() {
+		if r.daemonLock != nil {
+			if err := r.daemonLock.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	return &JailerVMM{chrootBase: filepath.Clean(base), fcName: "firecracker", nativeRecovery: r, destroyWait: 10 * time.Second}
+}
+
+func TestNativeRestoreJailDeviceTimings(t *testing.T) {
+	for _, networkless := range []bool{false, true} {
+		t.Run(fmt.Sprintf("networkless=%t", networkless), func(t *testing.T) {
+			j, owner, backend, root := nativeJailDeviceFixture(t)
+			nativeHelperFixtureCommand(t)
+			v := nativeJailTimingVMM(t, j, owner, os.Args[0])
+			if networkless {
+				owner.Lease.Networkless = true
+				owner.Version = 3
+				owner.Owner = nativeProducerIdentity{Protocol: nativeLaunchOwnerProtocol, PID: os.Getpid(), StartTime: 12345}
+				if err := j.owner.write(owner); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := v.prepareRestoreJailDevices(t.Context(), owner, root, owner.Lease, true); err == nil || backend.prepares != 0 {
+					t.Fatal("networkless setup ran without launch owner support")
+				}
+				j.owner.owners = true
+			}
+			timing, err := v.prepareRestoreJailDevices(t.Context(), owner, root, owner.Lease, networkless)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !timing.Native || timing.NativeSetup == (nativeSetupTimes{}) || backend.prepares != 1 {
+				t.Fatalf("native setup lost its timing or repeated preparation: %+v, prepares=%d", timing, backend.prepares)
+			}
+			frames, err := j.records(owner)
+			if err != nil || len(frames) != 1 || frames[0].JailDevice == nil || frames[0].JailDevice.Receipt == nil {
+				t.Fatalf("missing native device receipt: frames=%d err=%v", len(frames), err)
+			}
+			if frames[0].JailDevice.Receipt.TunAccessible == networkless {
+				t.Fatalf("receipt TUN access disagrees with networkless=%t", networkless)
+			}
+		})
+	}
+}

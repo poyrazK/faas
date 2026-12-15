@@ -1598,7 +1598,7 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 			return err
 		}
 	} else if l.Networkless {
-		if err = v.prepareNetworklessJailDevices(ctx, root, l.Instance, l.UID, l.GID); err != nil {
+		if _, err = v.prepareNetworklessJailDevices(ctx, root, l.Instance, l.UID, l.GID); err != nil {
 			return err
 		}
 	}
@@ -2529,12 +2529,8 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		return err
 	}
 	tStartJailer := time.Now()
-	var tunTimings bindTunTimings
-	if !spec.Networkless {
-		if tunTimings, err = v.bindTunDeviceInJailerForOwner(ctx, stagingOwner, root, l.Instance, l.UID, l.GID); err != nil {
-			return err
-		}
-	} else if err = v.prepareNetworklessJailDevices(ctx, root, l.Instance, l.UID, l.GID); err != nil {
+	tunTimings, err := v.prepareRestoreJailDevices(ctx, stagingOwner, root, l, spec.Networkless)
+	if err != nil {
 		return err
 	}
 	tTunReady := time.Now()
@@ -2692,6 +2688,8 @@ func (v *JailerVMM) Restore(ctx context.Context, l Lease, spec RestoreSpec) (err
 		"start_jailer_ms", breakdown.StartJailerMs,
 		"network_wait_ms", breakdown.NetworkWaitMs,
 		"bind_tun_ms", breakdown.BindTunMs,
+		"jail_device_native", tunTimings.Native,
+		"jail_device_networkless", spec.Networkless,
 		"tun_journal_checks_ms", breakdown.TunJournalChecksMs,
 		"tun_journal_checks_us", tunTimings.JournalChecks.Microseconds(),
 		"tun_wait_mntns_ms", breakdown.TunWaitMntnsMs,
@@ -6805,6 +6803,8 @@ func writeConfigFIFOWithFallback(ctx context.Context, path string, body []byte, 
 // the jailer twice, one nsenter process spawn, then the cgroup fence), so it
 // is split before anything is optimised.
 type bindTunTimings struct {
+	// Native records which implementation ran, even for sub-microsecond samples.
+	Native bool
 	// JournalChecks is the native path's ownership and journal checks before
 	// it starts waiting for the jailer; zero on the legacy path.
 	JournalChecks time.Duration
@@ -6834,6 +6834,13 @@ func parseSetupJailWorkUs(out []byte) int64 {
 		}
 	}
 	return 0
+}
+
+func (v *JailerVMM) prepareRestoreJailDevices(ctx context.Context, owner nativeLaunchRecord, root string, l Lease, networkless bool) (bindTunTimings, error) {
+	if networkless {
+		return v.prepareNetworklessJailDevices(ctx, root, l.Instance, l.UID, l.GID)
+	}
+	return v.bindTunDeviceInJailerForOwner(ctx, owner, root, l.Instance, l.UID, l.GID)
 }
 
 func (v *JailerVMM) bindTunDeviceInJailerForOwner(ctx context.Context, owner nativeLaunchRecord, root, instance string, uid, gid int) (bindTunTimings, error) {
@@ -6906,34 +6913,39 @@ func (v *JailerVMM) waitForJailerChroot(ctx context.Context, instance string) (i
 // have no network, so their Firecracker must never be able to open
 // /dev/net/tun. Under native process recovery the journaled helper owns jail
 // devices through a KVM-only receipt, without inheriting or creating TUN.
-func (v *JailerVMM) prepareNetworklessJailDevices(ctx context.Context, root, instance string, uid, gid int) error {
+func (v *JailerVMM) prepareNetworklessJailDevices(ctx context.Context, root, instance string, uid, gid int) (bindTunTimings, error) {
 	if v.nativeRecovery != nil {
 		if !v.nativeRecovery.journal.owners {
-			return errors.New("native jail device setup: networkless guests require native launch owner records")
+			return bindTunTimings{}, errors.New("native jail device setup: networkless guests require native launch owner records")
 		}
+		checkStart := time.Now()
 		owner, err := v.nativeRecovery.journal.read(instance)
 		if err != nil {
-			return err
+			return bindTunTimings{}, err
 		}
 		if !owner.Lease.Networkless {
-			return errors.New("native jail device setup: networkless owner required")
+			return bindTunTimings{}, errors.New("native jail device setup: networkless owner required")
 		}
-		_, err = v.bindNativeJailDevices(ctx, owner, root, instance, uid, gid)
-		return err
+		ownerCheck := time.Since(checkStart)
+		timings, err := v.bindNativeJailDevices(ctx, owner, root, instance, uid, gid)
+		timings.JournalChecks += ownerCheck
+		return timings, err
 	}
-	pid, _, err := v.waitForJailerChroot(ctx, instance)
+	pid, timings, err := v.waitForJailerChroot(ctx, instance)
 	if err != nil {
-		return err
+		return timings, err
 	}
+	started := time.Now()
 	nsenter := []string{"nsenter", "-t", strconv.Itoa(pid), "-m", "-r", "--", "/faas-mount-helper"}
 	if out, err := v.runHostHelper(ctx, instance, append(nsenter, "--mount-dev", "/dev")); err != nil {
-		return fmt.Errorf("vmm: prepare networkless jail device tree: %w (%s)", err, strings.TrimSpace(string(out)))
+		return timings, fmt.Errorf("vmm: prepare networkless jail device tree: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	if out, err := v.runHostHelper(ctx, instance, append(nsenter, "--mknod-kvm", "/dev/kvm", strconv.Itoa(uid), strconv.Itoa(gid))); err != nil {
-		return fmt.Errorf("vmm: provision networkless KVM device: %w (%s)", err, strings.TrimSpace(string(out)))
+		return timings, fmt.Errorf("vmm: provision networkless KVM device: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
+	timings.SetupJailMs = time.Since(started).Milliseconds()
 	_ = os.Remove(filepath.Join(root, "faas-mount-helper"))
-	return nil
+	return timings, nil
 }
 
 func (v *JailerVMM) bindTunDeviceInJailerLegacy(ctx context.Context, root, instance string, uid, gid int) (bindTunTimings, error) {

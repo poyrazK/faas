@@ -131,7 +131,20 @@ the serialized and concurrent p95 budgets remain the release acceptance gate.
 
 ## Native jail device setup
 
-For native restores, inspect vmmd's `restore timing breakdown` debug record.
+Identify the path on the node under test using vmmd's `restore timing breakdown`
+debug record. Compare samples with the same two flags.
+
+| Field | True | False |
+| --- | --- | --- |
+| `jail_device_native` | Journaled helper with native process recovery | Legacy setup using nsenter |
+| `jail_device_networkless` | KVM only | KVM and TUN |
+
+Missing flags mean the path is unknown. The customer event's `bind_tun_ms`
+includes the cgroup fence and cannot identify the path. Only samples with
+`jail_device_native=true` exercise native journal reuse. Keep the node's
+recovery settings unchanged when collecting a baseline.
+
+Both networked and networkless restores report device timings.
 `tun_journal_checks_us` gives the same pre-handoff interval as
 `tun_journal_checks_ms` with finer resolution. The namespace and chroot waits
 and the cgroup fence remain separate. The following parent-side measurements
@@ -155,6 +168,12 @@ to compare journal checks on the same filesystem. The benchmark stops before
 pinning descriptors and uses fixture kernel state. For the real handoff on a
 dedicated native x86_64 KVM test host, run
 `sudo make test-metal PKGS=./pkg/fcvm RUN_REGEX=TestMetalNativeJailDeviceHandoff RUN_ARGS=-v`.
-Compare like-for-like helper binaries using the logged helper name. This test
-uses an already established jail. Measure full wakes separately with the gate
-above.
+This checks the restore dispatcher, native timings and receipt with a real
+helper in an already established jail. Require a passing test with
+`jail_device_native=true` and compare the same helper binary across runs.
+
+`TestMetalRestoreTimingBench` measures full, networked **legacy** restores.
+It checks both flags before reporting and exports them as 0 or 1 per JSON
+row. Setting `FAAS_RESTORE_BENCH_JOURNAL_DIR` enables the resource journal
+only. For full native wake measurements, correlate the debug record from a
+native node with the wake gate above.
