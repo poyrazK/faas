@@ -1010,6 +1010,8 @@
       - FAAS_SCHEDD_SANDBOXES
       - FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE
       - FAAS_SANDBOX_EPHEMERAL_DETACH
+      - FAAS_SCHEDD_SANDBOX_BASES
+      - FAAS_SCHEDD_SANDBOX_BASE_NODES
   ansible.builtin.assert:
     that:
       - faas_schedd_hand_agent_keys | difference(faas_schedd_managed_agent_keys) | length == 0
