@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.environment_job_input_prefix import EnvironmentJobInputPrefix
     from ..models.failure_rules import FailureRules
     from ..models.schedule_policy import SchedulePolicy
 
@@ -33,6 +34,10 @@ class EnvironmentJobSchedule:
     failure_rules: FailureRules | Unset = UNSET
     """Versioned explicit classification policy for failed Job partitions, command-Cron executions, and HTTP Cron
     outcome codes. HTTP status is not a business outcome matcher."""
+    input_prefix: EnvironmentJobInputPrefix | Unset = UNSET
+    """A bucket prefix every scheduled run lists (preview). Each selected object becomes a task input, and tasks
+    read the bucket and write the output prefix through a run-scoped credential. Gregale resolves the bucket when
+    the environment's workloads have deployed; the release doesn't activate until it resolves."""
 
     def to_dict(self) -> dict[str, Any]:
         cron = self.cron
@@ -47,6 +52,10 @@ class EnvironmentJobSchedule:
         if not isinstance(self.failure_rules, Unset):
             failure_rules = self.failure_rules.to_dict()
 
+        input_prefix: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.input_prefix, Unset):
+            input_prefix = self.input_prefix.to_dict()
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -60,11 +69,14 @@ class EnvironmentJobSchedule:
             field_dict["schedule_policy"] = schedule_policy
         if failure_rules is not UNSET:
             field_dict["failure_rules"] = failure_rules
+        if input_prefix is not UNSET:
+            field_dict["input_prefix"] = input_prefix
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.environment_job_input_prefix import EnvironmentJobInputPrefix
         from ..models.failure_rules import FailureRules
         from ..models.schedule_policy import SchedulePolicy
 
@@ -87,11 +99,19 @@ class EnvironmentJobSchedule:
         else:
             failure_rules = FailureRules.from_dict(_failure_rules)
 
+        _input_prefix = d.pop("input_prefix", UNSET)
+        input_prefix: EnvironmentJobInputPrefix | Unset
+        if isinstance(_input_prefix, Unset):
+            input_prefix = UNSET
+        else:
+            input_prefix = EnvironmentJobInputPrefix.from_dict(_input_prefix)
+
         environment_job_schedule = cls(
             cron=cron,
             timezone=timezone,
             schedule_policy=schedule_policy,
             failure_rules=failure_rules,
+            input_prefix=input_prefix,
         )
 
         return environment_job_schedule

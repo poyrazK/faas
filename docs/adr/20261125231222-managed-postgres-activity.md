@@ -151,3 +151,24 @@ The owner chose a separate cause (2026-12-05) over folding these into
   cause CHECK (expand). Rows recorded before stay `external` until they are
   pruned. An older CLI prints the new cause as is; the never-published
   Python SDK model rejects it until regenerated.
+
+## Amendment 2 (2026-12-10): the awake email goes through the platform mailer
+
+The weekly awake email was queued only in the internal mail producer outbox,
+which only maild delivers; production runs no maild and sends Gregale's own
+mail through the platform mailer, so no awake email was ever sent there.
+
+When the outbox is off apid now mails a recorded notice itself, while the
+new hot runtime flag `managed_postgres_awake_email_enabled` (default off) is
+on: it claims the notice by setting `managed_postgres_awake_notices.mailed_at`,
+sends through the platform mailer with a stable idempotency key, and clears
+`mailed_at` if the send fails so the next pass retries it within the email's
+lifetime. Accounts that are not active, past due or suspended, or are being
+deleted, are skipped as before. The flag exists because the outbox gate was
+the only switch on this email; turning it on is the operator's release
+decision. With `FAAS_INTERNAL_MAIL_MANAGED_POSTGRES_AWAKE_OUTBOX_ENABLED=1`
+the outbox path is unchanged.
+
+The other managed Postgres notices (compute cap, restore slot, plan excess)
+remain outbox-only and are still not mailed in production. Plan excess
+deletion stays safe: it deletes only on a date an email named.

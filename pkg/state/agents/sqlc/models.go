@@ -775,6 +775,18 @@ type SandboxSessionVolumeAttachment struct {
 	CreatedAt             pgtype.Timestamptz
 }
 
+type SandboxStorageBillingPeriod struct {
+	ID                    pgtype.UUID
+	AccountID             pgtype.UUID
+	PeriodStart           pgtype.Timestamptz
+	PeriodEnd             pgtype.Timestamptz
+	StoredByteHours       int64
+	IncludedByteHours     int64
+	MillicentsPerGibMonth int64
+	StorageMillicents     int64
+	FinalizedAt           pgtype.Timestamptz
+}
+
 type SandboxStorageHour struct {
 	AccountID             pgtype.UUID
 	Hour                  pgtype.Timestamptz
@@ -784,6 +796,11 @@ type SandboxStorageHour struct {
 	CreatedAt             pgtype.Timestamptz
 	BrowserProfileBytes   int64
 	BrowserRecordingBytes int64
+}
+
+type SandboxStorageSweep struct {
+	Hour    pgtype.Timestamptz
+	SweptAt pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {

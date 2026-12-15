@@ -9888,6 +9888,8 @@ type JobPrefixListing struct {
 	ErrorDetail      pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 type JobRegistryCredential struct {
@@ -14841,6 +14843,36 @@ type PostgresCapacityTarget struct {
 	Generation         int64
 }
 
+type PostgresDatabaseTask struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	DatabaseID        pgtype.UUID
+	Mode              string
+	ScriptSha256      []byte
+	ScriptBytes       int32
+	MaxRows           int32
+	TimeoutSeconds    int32
+	AttachTokenSha256 []byte
+	Status            string
+	LeaseToken        pgtype.UUID
+	LeaseOwner        pgtype.Text
+	LeaseExpiresAt    pgtype.Timestamptz
+	CancelRequestedAt pgtype.Timestamptz
+	ExitCode          pgtype.Int4
+	FailureCode       pgtype.Text
+	FailureMessage    pgtype.Text
+	StartedAt         pgtype.Timestamptz
+	FinishedAt        pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	// The task's console login as a connection URL sealed to the runtime domain (ADR-20261204214006 §4); NULL before it is issued and after the login is turned off.
+	CredentialCiphertext []byte
+	// When apid issued the task's console login with a new password (ADR-20261204214006 §4); schedd runs only tasks with a login.
+	LoginIssuedAt pgtype.Timestamptz
+	// When apid's sweep turned the ended task's console login off, or found a later task had replaced its password (ADR-20261204214006 §4).
+	LoginDisabledAt pgtype.Timestamptz
+}
+
 type PrPreviewBrowserGrant struct {
 	DeploymentID pgtype.UUID
 	AppID        pgtype.UUID
@@ -19718,6 +19750,31 @@ type SandboxSessionVolumeAttachment struct {
 	CreatedAt             pgtype.Timestamptz
 }
 
+type SandboxStorageBillingPeriod struct {
+	ID                    pgtype.UUID
+	AccountID             pgtype.UUID
+	PeriodStart           pgtype.Timestamptz
+	PeriodEnd             pgtype.Timestamptz
+	StoredByteHours       int64
+	IncludedByteHours     int64
+	MillicentsPerGibMonth int64
+	StorageMillicents     int64
+	FinalizedAt           pgtype.Timestamptz
+}
+
+type SandboxStorageBillingProgress struct {
+	Provider            string
+	AccountID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	Mode                string
+	DeliveredMillicents int64
+	PendingMillicents   int64
+	PendingFixed        bool
+	ClosedAt            pgtype.Timestamptz
+	Version             int64
+	UpdatedAt           pgtype.Timestamptz
+}
+
 type SandboxStorageHour struct {
 	AccountID             pgtype.UUID
 	Hour                  pgtype.Timestamptz
@@ -19727,6 +19784,11 @@ type SandboxStorageHour struct {
 	CreatedAt             pgtype.Timestamptz
 	BrowserProfileBytes   int64
 	BrowserRecordingBytes int64
+}
+
+type SandboxStorageSweep struct {
+	Hour    pgtype.Timestamptz
+	SweptAt pgtype.Timestamptz
 }
 
 // ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.

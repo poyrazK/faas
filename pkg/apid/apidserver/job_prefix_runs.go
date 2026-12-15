@@ -316,19 +316,54 @@ func (s *server) cancelJobPrefixListing(w http.ResponseWriter, r *http.Request, 
 		// the listing is cancelled now, and the caller cancels the run.
 		return false
 	}
+	if l.Status == state.JobPrefixListingCancelled && l.ScheduledFor != nil {
+		if err := st.RecordJobPrefixOccurrence(r.Context(), state.JobPrefixOccurrence{Listing: l, Policy: j.SchedulePolicy,
+			Status: "cancelled", Reason: "the run was cancelled while its prefix was listing"}); err != nil {
+			s.log.Error("record cancelled prefix occurrence failed", "run", runID, "err", err)
+		}
+	}
 	s.audit.Emit(r.Context(), "job.run.cancelled", &acct.ID, map[string]any{"job_id": j.ID, "run_id": runID})
 	writeJSON(w, http.StatusOK, api.JobRunCancelledResponse{Run: jobPrefixListingRunResponse(l, j), CancelledAt: time.Now().UTC().Format(time.RFC3339)})
 	return true
 }
 
-// isJobPrefixRun reports whether runID is a prefix run.
-func (s *server) isJobPrefixRun(ctx context.Context, acct state.Account, runID string) bool {
+// allowJobPrefixReplay checks a replay of runID when it is a prefix run
+// (ADR-20261211103408 amendment 2): the preview must be on, the caller must
+// still reach the listing's bucket, and the listing must have finished
+// listed, so the replay has the source's objects to copy. It writes the
+// problem and returns false on refusal; other runs pass.
+func (s *server) allowJobPrefixReplay(w http.ResponseWriter, r *http.Request, acct state.Account, runID string) bool {
 	st, ok := s.jobPrefixStore()
 	if !ok {
+		return true
+	}
+	l, err := st.JobPrefixListing(r.Context(), acct.ID, runID)
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrInvalidArgument) {
+		return true
+	}
+	if err != nil {
+		s.log.Error("replay failed run: prefix listing lookup failed", "run", runID, "err", err)
+		api.WriteProblem(w, api.ErrCapacity("could not replay run"))
 		return false
 	}
-	_, err := st.JobPrefixListing(ctx, acct.ID, runID)
-	return err == nil
+	if prob := s.jobPrefixAllowed(r, acct); prob != nil {
+		api.WriteProblem(w, prob)
+		return false
+	}
+	if l.Status != state.JobPrefixListingListed {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeJobPrefixReplayUnsupported, "Replay unsupported",
+			"this prefix run's listing did not finish, so it has no inputs to replay; start a new run over the prefix"))
+		return false
+	}
+	// The replay doesn't list, so the lister's object cap is checked here,
+	// against the source's selection, as tasks_per_run is for any replay.
+	if limit := api.JobPrefixMaxObjectsPerRun[acct.Plan.PlanIndex()]; l.SelectedCount > limit {
+		api.WriteProblem(w, jobPrefixProblem(http.StatusForbidden, api.CodeJobPrefixTooLarge, "Run exceeds current plan",
+			fmt.Sprintf("this prefix run selected %d objects; the %s plan allows %d per run. Start a new run over a narrower prefix.",
+				l.SelectedCount, acct.Plan, limit)).WithLimit(int64(limit), int64(l.SelectedCount)))
+		return false
+	}
+	return s.authorizeJobPrefixBucket(w, r, acct, l.Spec)
 }
 
 // jobPrefixPatch is a validated change to a job's stored prefix.

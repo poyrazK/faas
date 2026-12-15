@@ -1,0 +1,20 @@
+# group_vars/control_plane/agentd.yml — production agentd (agentd_service).
+#
+# Production configured agentd by hand at the 2026-12-04 sandbox switch-on
+# (drop-ins 50, 55, 56, 60, 61, 62 on bhs-1). These are the same settings; the
+# first converge renders 50-faas-agentd.conf, issues agentd's own schedd leaf
+# (agentd.faas, for the manifest's tcp:// faas_agentd_schedd_target) and
+# retires the hand drop-ins, including 56, which lent agentd meterd's leaf.
+# Production only: these group_vars are shared by every inventory.
+faas_agentd_managed: "{{ (faas_environment | default('')) == 'production' }}"
+# Peer authentication: the faas OS user maps to faas_shared (pg_ident), so
+# the URL carries no secret.
+faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
+faas_agentd_concurrency: 4
+faas_agentd_sandboxes: true
+faas_agentd_sandbox_concurrency: 500
+faas_agentd_sandbox_workspaces: true
+# On since rc.405 (#8722) became every node's rollback floor, together with
+# schedd's faas_schedd_sandbox_ephemeral_detach (agent_runs.yml). Must stay
+# on while any node sets vmmd_adopt_sandbox_sessions.
+faas_agentd_sandbox_ephemeral_detach: true

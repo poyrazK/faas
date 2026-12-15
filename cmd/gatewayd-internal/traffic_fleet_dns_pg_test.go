@@ -102,7 +102,10 @@ func fleetDNSAlias(t *testing.T, p *fleetDaemonProcess, upstreamQueries *atomic.
 		forwarded := int32(0)
 		answers := 0
 		if want == dns.RcodeSuccess {
-			if !bound || qtype == dns.TypeA {
+			// A bound alias answers A only. A forwarded answer keeps its A
+			// record; its AAAA is stripped, as the fixture's callers have no
+			// IPv6 egress (ADR-20261213134629 §5).
+			if qtype == dns.TypeA {
 				answers = 1
 			}
 			if !bound {

@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import socket
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -17,19 +18,24 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
     CommandExitException,
+    FilesystemEvent,
+    FilesystemEventType,
     InvalidArgumentException,
     NotFoundException,
     PtySize,
     Sandbox,
     SandboxException,
+    SandboxMetrics,
     VolumeAttach,
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
     UnsupportedException,
+    WatchHandle,
     WriteEntry,
 )
 from gregale_sandbox_e2b import commands as commands_module
+from gregale_sandbox_e2b import filesystem as filesystem_module
 
 API = "https://api.gregale.test"
 ID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
@@ -78,6 +84,7 @@ class FakeGregale:
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
+        self.watches: List[Dict[str, str]] = []
         self.browser_running = False
         self.actions: List[Dict[str, Any]] = []
         self.action_results: Dict[int, Dict[str, Any]] = {}
@@ -272,6 +279,17 @@ class FakeGregale:
             if rel not in self.files:
                 return js(404, {"code": "sandbox_entry_not_found", "status": 404})
             return js(200, {"path": rel, "type": "file", "size": len(self.files[rel]), "mode": 0o644, "mtime_unix_ms": 0})
+        if key == "GET /files:watch":
+            self.watches.append(query)
+            if rel == "gone":
+                return js(404, {"code": "sandbox_entry_not_found", "status": 404, "detail": "gone does not exist"})
+            frames = (
+                "event: ready\ndata: {}\n\n: keepalive\n\n"
+                'event: change\ndata: {"name":"a.txt","type":"create"}\n\n'
+                'event: change\ndata: {"name":"sub","type":"remove","is_dir":true}\n\n'
+                'event: end\ndata: {"reason":"timeout","events":2}\n\n'
+            )
+            return FakeResponse(200, frames.encode(), "text/event-stream")
         if key == "GET /files:list":
             return js(200, {"entries": [{"path": p, "type": "file", "size": 1, "mode": 0o644, "mtime_unix_ms": 0} for p in self.files]})
         if key == "POST /files:mkdir":
@@ -285,6 +303,18 @@ class FakeGregale:
             return js(200, {})
         if key == "POST /workspace:persist":
             return js(200, {"snapshot_id": "snap-1"})
+        if key == "GET /stats":
+            if getattr(self, "stats_refusal", None):
+                status, code = self.stats_refusal
+                return js(status, {"code": code, "title": "x", "detail": "y"})
+            return js(200, {
+                "sandbox_id": ID, "state": "running", "vcpus": 2, "memory_limit_mb": 2048, "interval_seconds": 5,
+                "history": [
+                    {"at": "2026-12-14T16:00:00Z", "cpu_percent": 10, "memory_bytes": 100, "rx_bytes": 0, "tx_bytes": 0},
+                    {"at": "2026-12-14T16:00:05Z", "cpu_percent": 50, "memory_bytes": 200, "rx_bytes": 7, "tx_bytes": 9},
+                ],
+                "disk": {"used_bytes": 1000, "total_bytes": 4000, "at": "2026-12-14T16:00:05Z"},
+            })
         return js(404, {"code": "not_found"})
 
 
@@ -296,6 +326,26 @@ class ShimTest(unittest.TestCase):
         time_sleep = time.sleep
         self.addCleanup(setattr, time, "sleep", time_sleep)
         time.sleep = lambda s: None  # the fake starts queued; skip the backoff
+
+    # adr: 20261214155209 §2
+    def test_get_metrics_maps_live_stats(self) -> None:
+        sbx = Sandbox.create("base", **self.opts)
+        got = sbx.get_metrics()
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[1], SandboxMetrics(
+            timestamp=datetime(2026, 12, 14, 16, 0, 5, tzinfo=timezone.utc), cpu_used_pct=50.0, cpu_count=2,
+            mem_used=200, mem_total=2048 * 1024 * 1024, disk_used=1000, disk_total=4000))
+        later = sbx.get_metrics(start=datetime(2026, 12, 14, 16, 0, 1, tzinfo=timezone.utc))
+        self.assertEqual(len(later), 1)
+        for refusal in ((409, "sandbox_not_ready"), (422, "sandbox_unsupported")):
+            self.fake.stats_refusal = refusal
+            self.assertEqual(sbx.get_metrics(), [], refusal)
+        self.fake.stats_refusal = (503, "internal")
+        with self.assertRaises(SandboxException):
+            sbx.get_metrics()
+        self.fake.stats_refusal = None
+        self.fake.state = "paused"
+        self.assertEqual(sbx.get_metrics(), [])
 
     # adr: 20261209094558 §1, §2
     def test_checkpoints_and_named_volumes(self) -> None:
@@ -510,6 +560,22 @@ class ShimTest(unittest.TestCase):
         with self.assertRaisesRegex(SandboxException, "over 1 MiB"):
             sbx.browser_screenshot(full_page=True)
 
+    def test_browser_act(self) -> None:
+        # adr: 20261211201414 §7
+        sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            2: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            3: {"exit_code": 1, "output": "the element of selector \"#terms\" is not a checkbox, radio button or switch"},
+        }
+        res = sbx.browser_act("click", selector="#row", button="right", click_count=2, screenshot=None)
+        self.assertEqual(res["result"], {"url": "https://a.test/"})
+        sbx.browser_act("drag", ref=3, to_selector="#done")
+        self.assertEqual(self.fake.actions[0], {"kind": "click", "selector": "#row", "button": "right", "click_count": 2})
+        self.assertEqual(self.fake.actions[1], {"kind": "drag", "ref": 3, "to_selector": "#done"})
+        with self.assertRaisesRegex(SandboxException, "not a checkbox"):
+            sbx.browser_act("check", selector="#terms", checked=True)
+
     def test_browser_extract(self) -> None:
         # adr: 20261210083758 §4
         sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
@@ -583,8 +649,53 @@ class ShimTest(unittest.TestCase):
             sbx.files.write("/tmp/big", bytes(300 << 10))
         with self.assertRaises(UnsupportedException):
             sbx.files.list("/etc")
+
+    def test_watch_dir_collects_changes(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        handle = sbx.files.watch_dir("/workspace/src", recursive=True, timeout=5)
+        deadline = time.time() + 5
+        events: List[FilesystemEvent] = []
+        while len(events) < 2 and time.time() < deadline:
+            events += handle.get_new_events()
+            time.sleep(0.01)
+        handle.stop()
+        self.assertEqual(
+            events,
+            [FilesystemEvent("a.txt", FilesystemEventType.CREATE), FilesystemEvent("sub", FilesystemEventType.REMOVE)],
+        )
+        self.assertEqual(self.fake.watches[0], {"path": "src", "recursive": "true", "timeout_ms": "5000"})
+        with self.assertRaises(NotFoundException):
+            sbx.files.watch_dir("gone")
         with self.assertRaises(UnsupportedException):
-            sbx.files.watch_dir("/workspace", lambda e: None)
+            sbx.files.watch_dir("/etc")
+        # Without a timeout the watch ends after 60 s, as in E2B and the TS shim.
+        sbx.files.watch_dir("/workspace/src").stop()
+        self.assertEqual(self.fake.watches[-1]["timeout_ms"], "60000")
+
+    def test_watch_stop_wakes_an_idle_reader(self) -> None:
+        # A urllib response over a socket that never sends: stop must not wait
+        # for the next keepalive.
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+
+        class Res:
+            def __init__(self) -> None:
+                self.fp = ours.makefile("rb")
+
+            def __iter__(self) -> Any:
+                return iter(self.fp)
+
+            def close(self) -> None:
+                self.fp.close()
+                ours.close()
+
+        res = Res()
+        handle = WatchHandle(res, filesystem_module._sse_events(res))
+        time.sleep(0.05)  # the reader is now blocked on the socket
+        start = time.time()
+        handle.stop()
+        self.assertLess(time.time() - start, 2)
+        self.assertFalse(handle._thread.is_alive())
 
     def test_connect_list_set_timeout_and_kill(self) -> None:
         first = Sandbox.create(**self.opts)

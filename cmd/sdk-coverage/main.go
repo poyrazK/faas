@@ -68,6 +68,7 @@ var monetizationConsoleRoutes = map[string]bool{
 // intentionally absent from OpenAPI also belong in
 // scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 var routeExclude = map[string]bool{
+	"POST /v1/analytics/organic":                              true, // first-party website events, no Go client credentials
 	"GET /v1/referrals/checkout":                              true, // private browser checkout hint; mounted in sales.go
 	"GET /v1/sales/templates":                                 true, // private sales message tools; session authentication
 	"POST /v1/sales/templates":                                true,
@@ -371,6 +372,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}":                                    true,
 	"PATCH /v1/sandboxes/{id}":                                  true,
 	"DELETE /v1/sandboxes/{id}":                                 true,
+	"GET /v1/sandboxes/{id}/usage":                              true,
 	"GET /v1/sandbox-snapshots":                                 true,
 	"GET /v1/sandbox-snapshots/{id}":                            true,
 	"DELETE /v1/sandbox-snapshots/{id}":                         true,
@@ -1100,6 +1102,8 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/imports/{operation_id}":                                       "GetOrgManagedPostgresImport",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/sessions":                                                     "ListOrgManagedPostgresSessions",
 	"POST /v1/orgs/{organization}/postgres/databases/{id}/cancel-query":                                                "CancelOrgManagedPostgresQuery",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/tasks":                                                       "CreateOrgPostgresDatabaseTask", // ADR-20261204214006
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}":                                              "GetOrgPostgresDatabaseTask",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/autovacuum":                                                   "GetOrgManagedPostgresAutovacuum",
 	"PUT /v1/orgs/{organization}/postgres/databases/{id}/autovacuum":                                                   "SetOrgManagedPostgresAutovacuum",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/errors":                                                       "GetManagedPostgresErrorHistory",
@@ -2178,6 +2182,8 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/data-api-inspections":                                                           "CreateDataAPIInspection",
 	"GET /v1/apps/{slug}/data-api-inspections/{id}":                                                       "GetDataAPIInspection",
 	"POST /v1/postgres/databases/{id}/query":                                                              "QueryManagedPostgresDatabase", // ADR-20261117215858
+	"POST /v1/postgres/databases/{id}/tasks":                                                              "CreatePostgresDatabaseTask",   // ADR-20261204214006
+	"GET /v1/postgres/databases/{id}/tasks/{task_id}":                                                     "GetPostgresDatabaseTask",
 	"DELETE /v1/postgres/databases/{id}":                                                                  "DeleteManagedPostgresDatabase",
 	"PUT /v1/postgres/databases/{id}/recovery-region":                                                     "SetManagedPostgresRecoveryRegion",
 	"POST /v1/postgres/databases/{id}/restore":                                                            "RestoreManagedPostgresDatabase",

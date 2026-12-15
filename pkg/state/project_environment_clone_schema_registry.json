@@ -11333,6 +11333,8 @@
       "region",
       "run_id",
       "run_request",
+      "schedule_revision",
+      "scheduled_for",
       "selected_count",
       "skipped_existing",
       "spec",
@@ -20281,6 +20283,45 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_storage_sweeps",
+    "columns": [
+      "hour",
+      "swept_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_billing_periods",
+    "columns": [
+      "account_id",
+      "finalized_at",
+      "id",
+      "included_byte_hours",
+      "millicents_per_gib_month",
+      "period_end",
+      "period_start",
+      "storage_millicents",
+      "stored_byte_hours"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_billing_progress",
+    "columns": [
+      "account_id",
+      "closed_at",
+      "delivered_millicents",
+      "mode",
+      "pending_fixed",
+      "pending_millicents",
+      "period_start",
+      "provider",
+      "updated_at",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_egress_policies",
     "columns": [
       "account_id",
@@ -27045,6 +27086,36 @@
       "subject_digest",
       "updated_at",
       "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "postgres_database_tasks",
+    "columns": [
+      "account_id",
+      "attach_token_sha256",
+      "cancel_requested_at",
+      "created_at",
+      "credential_ciphertext",
+      "database_id",
+      "exit_code",
+      "failure_code",
+      "failure_message",
+      "finished_at",
+      "id",
+      "lease_expires_at",
+      "lease_owner",
+      "lease_token",
+      "login_disabled_at",
+      "login_issued_at",
+      "max_rows",
+      "mode",
+      "script_bytes",
+      "script_sha256",
+      "started_at",
+      "status",
+      "timeout_seconds",
+      "updated_at"
     ],
     "kind": "operational"
   }

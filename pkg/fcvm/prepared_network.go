@@ -310,6 +310,7 @@ func (p *preparedNetworkPool) fill() {
 		nc.DNSGated = !p.m.dnsGatingOff // every prepared namespace serves a tenant (ADR-373)
 		nc.DatabaseEgress = true        // and may bind a managed database (ADR 20261026150000)
 		nc.EgressCircuitEnabled = p.m.egressCircuitEnabled
+		nc.IPv6 = p.m.tenantIPv6Default() // as tenantIPv6For decides for a pooled app
 		e := preparedNetworkEntry{lease: lease, config: nc, policy: policy}
 		ctx, cancel := context.WithTimeout(p.ctx, preparedNetworkTimeout)
 		if j := p.m.resourceJournal; j != nil {

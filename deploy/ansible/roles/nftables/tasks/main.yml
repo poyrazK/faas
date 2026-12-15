@@ -176,6 +176,30 @@
   changed_when: false
   when: fwd_dropin.changed
 
+# ADR-20261213134629 §4: IPv6 forwarding for tenant IPv6 egress. Turning the
+# manifest key off removes the drop-in; the running value stays until reboot,
+# and vmmd keeps IPv6 off without FAAS_TENANT_IPV6.
+- name: nftables — install tenant IPv6 forwarding sysctl drop-in
+  ansible.builtin.template:
+    src: 92-faas-ipv6-forward.conf.j2
+    dest: /etc/sysctl.d/92-faas-ipv6-forward.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: ipv6_fwd_dropin
+  when: (faas_tenant_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"]
+
+- name: nftables — apply tenant IPv6 forwarding sysctl  # noqa: no-handler (vmmd checks forwarding at start)
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/92-faas-ipv6-forward.conf
+  changed_when: false
+  when: ipv6_fwd_dropin is changed
+
+- name: nftables — remove tenant IPv6 forwarding sysctl drop-in
+  ansible.builtin.file:
+    path: /etc/sysctl.d/92-faas-ipv6-forward.conf
+    state: absent
+  when: (faas_tenant_ipv6 | default(false) | string | lower) not in ["true", "yes", "on", "1"]
+
 # The raw TCP/UDP public port range must not be handed out as ephemeral
 # source ports, or gatewayd-public cannot bind those listeners.
 - name: nftables — install raw ingress reserved-ports sysctl drop-in

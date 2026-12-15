@@ -457,3 +457,16 @@ Five internal warning alerts share the
 [CI operations runbook](../../docs/runbooks/FaasInternalCIOperations.md).
 Validate rules, dashboard JSON/mirror and configuration metrics with
 `make test-ci-observability` (`PROMTOOL` can select the pinned local binary).
+
+## Organic search conversions
+
+[Organic search conversions](organic-conversions.json) uses the Prometheus
+counter `apid_organic_conversions_total`. Release the API before the web
+client. Check that the counter appears in a scrape, then select a landing
+page and engine in Grafana. The default view covers seven days.
+
+A signed-out visitor arriving from a recognized search engine can contribute
+one landing, product click, signup and first live deployment in the same tab
+over 24 hours. The click is optional. Browsers with blocked storage or
+tracking opt-outs can be missing. The counts are browser estimates. Use
+server-side account records for authoritative signup totals.
