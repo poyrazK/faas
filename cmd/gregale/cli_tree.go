@@ -760,6 +760,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai content-policy set", "ai content-policy"},
 	{"ai tag-limit get", "ai tag-limits"},
 	{"ai tag-limit set", "ai tag-limits"},
+	{"ai customer-limit get", "ai customer-limits"},
+	{"ai customer-limit set", "ai customer-limits"},
 	{"ai app-limit get", "ai app-limit"},
 	{"ai app-limit set", "ai app-limit"},
 	{"redis exec", "redis cli"},
