@@ -67,3 +67,7 @@
 # object_storage_billing_from = "" # RFC3339 UTC-month boundary required for shadow/live
 # object_storage_meter_id = "" # separate meter summing metadata.charge_millicents
 # object_storage_usage_event_name = "faas_object_storage_usage"
+# sandbox_storage_billing_mode = "off" # catalog parity with apid; apid owns delivery
+# sandbox_storage_billing_from = "" # RFC3339 UTC-month boundary required for shadow/live
+# sandbox_storage_meter_id = "" # separate meter summing metadata.charge_millicents
+# sandbox_storage_usage_event_name = "faas_sandbox_storage_usage"
