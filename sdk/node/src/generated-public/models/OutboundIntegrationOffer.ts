@@ -96,6 +96,14 @@ export type OutboundIntegrationOffer = {
    */
   ai_user_daily_cost_limit_millicents?: number | null;
   /**
+   * UTC-day input plus output token limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent when unlimited.
+   */
+  ai_customer_daily_token_limit?: number | null;
+  /**
+   * UTC-day cost limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent when unlimited.
+   */
+  ai_customer_daily_cost_limit_millicents?: number | null;
+  /**
    * The sample of answered app calls a judge model scores.
    */
   ai_online_evaluation?: OutboundAIOnlineEvaluation;

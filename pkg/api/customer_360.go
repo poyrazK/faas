@@ -6,17 +6,19 @@ import "time"
 // (ADR-20261209093623). It is read-only and assembled from existing records
 // for one UTC month.
 type Customer360Response struct {
-	Customer    PlatformTenantResponse     `json:"customer"`
-	PeriodStart time.Time                  `json:"period_start"`
-	PeriodEnd   time.Time                  `json:"period_end"`
-	AsOf        time.Time                  `json:"as_of"`
-	Identity    Customer360Identity        `json:"identity"`
-	Billing     Customer360Billing         `json:"billing"`
-	Usage       Customer360Usage           `json:"usage"`
-	Cost        Customer360Cost            `json:"cost"`
-	Issues      []Customer360Issue         `json:"issues"`
-	Flags       []Customer360Flag          `json:"flags"`
-	Timeline    []Customer360TimelineEntry `json:"timeline"`
+	Customer    PlatformTenantResponse `json:"customer"`
+	PeriodStart time.Time              `json:"period_start"`
+	PeriodEnd   time.Time              `json:"period_end"`
+	AsOf        time.Time              `json:"as_of"`
+	Identity    Customer360Identity    `json:"identity"`
+	Billing     Customer360Billing     `json:"billing"`
+	Usage       Customer360Usage       `json:"usage"`
+	Cost        Customer360Cost        `json:"cost"`
+	// AI is the customer's AI gateway spend (ADR-20261212122309).
+	AI       Customer360AI              `json:"ai"`
+	Issues   []Customer360Issue         `json:"issues"`
+	Flags    []Customer360Flag          `json:"flags"`
+	Timeline []Customer360TimelineEntry `json:"timeline"`
 	// User is present when the request selected one end user
 	// (Customer360UserHashQuery).
 	User *Customer360User `json:"user,omitempty"`
@@ -150,30 +152,39 @@ type Customer360ListResponse struct {
 }
 
 type Customer360ListEntry struct {
-	Customer          PlatformTenantResponse `json:"customer"`
-	Requests          int64                  `json:"requests"`
-	Errors            int64                  `json:"errors"`
-	ComputeMS         int64                  `json:"compute_ms"`
-	CostCurrency      string                 `json:"cost_currency,omitempty"`
-	CostMillicents    int64                  `json:"cost_millicents"`
-	RevenueCurrency   string                 `json:"revenue_currency,omitempty"`
-	RevenueMillicents int64                  `json:"revenue_millicents"`
-	MarginMillicents  *int64                 `json:"margin_millicents,omitempty"`
-	Issues            int64                  `json:"issues"`
-	OpenIssues        int64                  `json:"open_issues"`
+	Customer       PlatformTenantResponse `json:"customer"`
+	Requests       int64                  `json:"requests"`
+	Errors         int64                  `json:"errors"`
+	ComputeMS      int64                  `json:"compute_ms"`
+	CostCurrency   string                 `json:"cost_currency,omitempty"`
+	CostMillicents int64                  `json:"cost_millicents"`
+	// AITokens and AICostMillicents are the customer's AI gateway use; the
+	// cost is part of CostMillicents when CostCurrency is USD.
+	AITokens          int64  `json:"ai_tokens"`
+	AICostMillicents  int64  `json:"ai_cost_millicents"`
+	RevenueCurrency   string `json:"revenue_currency,omitempty"`
+	RevenueMillicents int64  `json:"revenue_millicents"`
+	MarginMillicents  *int64 `json:"margin_millicents,omitempty"`
+	Issues            int64  `json:"issues"`
+	OpenIssues        int64  `json:"open_issues"`
 }
 
 // Customer360CostMethod names how cost is estimated: each app's Gregale cost
 // for the period, shared by the customer's compute time over the app's total
-// request time (capped at the whole).
-const Customer360CostMethod = "app_cost_by_request_time_share_v1"
+// request time (capped at the whole), plus the AI gateway cost of the calls
+// that named the customer (ADR-20261212122309).
+const Customer360CostMethod = "app_cost_by_request_time_share_plus_ai_gateway_v2"
 
 // Customer360Cost is an estimate of what the customer costs the owner on
 // Gregale, never a bill.
 type Customer360Cost struct {
-	Method         string `json:"method"`
-	Currency       string `json:"currency"`
-	CostMillicents int64  `json:"cost_millicents"`
+	Method   string `json:"method"`
+	Currency string `json:"currency"`
+	// CostMillicents is ComputeCostMillicents plus AICostMillicents when
+	// both are in Currency; AI cost in another currency is left out.
+	CostMillicents        int64 `json:"cost_millicents"`
+	ComputeCostMillicents int64 `json:"compute_cost_millicents"`
+	AICostMillicents      int64 `json:"ai_cost_millicents"`
 	// MarginMillicents is revenue minus cost, present only when both are in
 	// the same currency.
 	MarginMillicents *int64 `json:"margin_millicents,omitempty"`
@@ -221,4 +232,37 @@ type Customer360TimelineEntry struct {
 	Summary string    `json:"summary"`
 	AppID   string    `json:"app_id,omitempty"`
 	Ref     string    `json:"ref,omitempty"`
+}
+
+// Customer360AI is the customer's AI gateway spend in the period: the calls
+// that named it in X-Gregale-AI-Customer (ADR-20261212122309). Cost is USD
+// millicents at each integration's prices.
+type Customer360AI struct {
+	Currency          string `json:"currency"`
+	Requests          int64  `json:"requests"`
+	ErrorRequests     int64  `json:"error_requests"`
+	InputTokens       int64  `json:"input_tokens"`
+	OutputTokens      int64  `json:"output_tokens"`
+	CachedInputTokens int64  `json:"cached_input_tokens"`
+	CacheWriteTokens  int64  `json:"cache_write_tokens"`
+	Tokens            int64  `json:"tokens"`
+	CostMillicents    int64  `json:"cost_millicents"`
+	// Usage is per integration and calling app, most expensive first; an
+	// empty AppID is a caller outside an app (an access token).
+	Usage []Customer360AIUsage `json:"usage"`
+}
+
+type Customer360AIUsage struct {
+	IntegrationID     string `json:"integration_id"`
+	IntegrationName   string `json:"integration_name,omitempty"`
+	AppID             string `json:"app_id,omitempty"`
+	AppName           string `json:"app_name,omitempty"`
+	Requests          int64  `json:"requests"`
+	ErrorRequests     int64  `json:"error_requests"`
+	InputTokens       int64  `json:"input_tokens"`
+	OutputTokens      int64  `json:"output_tokens"`
+	CachedInputTokens int64  `json:"cached_input_tokens"`
+	CacheWriteTokens  int64  `json:"cache_write_tokens"`
+	Tokens            int64  `json:"tokens"`
+	CostMillicents    int64  `json:"cost_millicents"`
 }

@@ -24,3 +24,12 @@ Environment=FAAS_SANDBOX_BROWSER_ACTIONS_API={{ '1' if (faas_sandbox_browser_act
 Environment=FAAS_SANDBOX_BROWSER_PROFILES={{ '1' if (faas_sandbox_browser_profiles | default(false) | bool) else '0' }}
 Environment=FAAS_SANDBOX_BROWSER_RECORDING={{ '1' if (faas_sandbox_browser_recording | default(false) | bool) else '0' }}
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
+# ADR-20261027090013 step 14: preset code-interpreter boots this image
+# (group_vars/control_plane/sandbox_presets.yml).
+Environment=FAAS_SANDBOX_CODE_INTERPRETER_IMAGE={{ faas_sandbox_code_interpreter_image }}
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_ubuntu | default(false) | bool) %}
+# ADR-20261128180407: preset ubuntu boots this image.
+Environment=FAAS_SANDBOX_UBUNTU_IMAGE={{ faas_sandbox_ubuntu_image }}
+{% endif %}

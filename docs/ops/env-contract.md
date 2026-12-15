@@ -885,7 +885,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_PRODUCT_CONTROL_EMAIL_SEND_ENABLED` | apid | `default` |  | 0 | `` | separate exact 1 opt-in for the Product Control resend transport; never enables Product Control itself |
 | `FAAS_PRODUCT_CONTROL_EMAIL_SINK_DIR` | apid | `default` |  |  | `` | absolute private 0700 directory required only for the opt-in local Product Control email transport |
 | `FAAS_PRODUCT_CONTROL_EMAIL_WEBHOOK_SECRET` | apid | `secrets-env` |  |  | `` | optional distinct provider-feedback signing secret delivered by /etc/faas/sealed.env; unset leaves Product Control email feedback unavailable |
-| `FAAS_PRODUCT_CONTROL_ENABLED` | apid | `default` |  |  | `` | optional override for product_control_enabled TOML; exact 1 enables the internal service, any other nonempty value disables it, unset preserves TOML (default off) |
+| `FAAS_PRODUCT_CONTROL_ENABLED` | apid, shared | `default` |  |  | `` | retired startup switch (ADR-20261215133653): overrides product_control_enabled TOML; exact 1 seeds the product_control platform flag on for every account, any other nonempty value seeds it off, until an operator writes the flag |
 | `FAAS_PROFILED_ROLE` | profiled, shared | `dropin` |  |  | `` |  |
 | `FAAS_PROFILE_SOCKET` | vmmd, profiled | `unit` |  |  | `` |  |
 | `FAAS_PROFILING_ENABLED` | apid, imaged, vmmd, profiled, guest, shared | `default` |  | 0 | `` | operator-only CPU profiling; opt in through /etc/faas/profiling.env (ADR-819); while off imaged turns an app's profiling.enabled off in its guest manifest |

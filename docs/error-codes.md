@@ -2474,6 +2474,18 @@ The response's `title` and `detail` describe the failure.
 
 HTTP 400 Bad Request · The gateway could not read the AI request body to apply the content policy
 
+### `outbound_ai_customer_limit`
+
+HTTP 429 Too Many Requests · The customer this AI call serves reached its daily limit on this integration
+
+### `outbound_ai_customer_limit_held`
+
+The customer's AI calls in flight hold the rest of its daily limit on this integration; retry shortly
+
+### `outbound_ai_customer_limits_full`
+
+HTTP 409 Conflict · Too many customer limits
+
 ### `outbound_ai_endpoint_unmetered`
 
 HTTP 403 Forbidden · The gateway cannot meter this AI call against the integration's caps; set allow_unmetered in the AI policy to let such calls through

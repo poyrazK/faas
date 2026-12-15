@@ -87,3 +87,35 @@ func TestRank(t *testing.T) {
 		t.Fatalf("t3 margin without revenue = %d", *rows[2].MarginMillicents)
 	}
 }
+
+// adr: 20261212122309 — AI gateway cost adds to a USD cost and moves the
+// cost and margin ranking.
+func TestRankIncludesAICost(t *testing.T) {
+	in := customers.RankInputs{
+		Tenants: []state.PlatformTenant{{ID: "t1", Name: "Alpha"}, {ID: "t2", Name: "Beta"}},
+		Usage: []state.Customer360TenantAppUsage{
+			{TenantID: "t1", Customer360AppUsage: state.Customer360AppUsage{AppID: "a1", ComputeMS: 500}},
+			{TenantID: "t2", Customer360AppUsage: state.Customer360AppUsage{AppID: "a1", ComputeMS: 100}},
+		},
+		AppTraffic:        map[string]state.Customer360AppTraffic{"a1": {RequestTimeMS: 1000}},
+		AppCostMillicents: map[string]int64{"a1": 10_000},
+		CostCurrency:      api.BillingCurrency,
+		AI:                map[string]state.Customer360AITotals{"t2": {Tokens: 900, CostMillicents: 8_000}, "gone": {CostMillicents: 1}},
+		Revenue: []state.Customer360TenantRevenue{{TenantID: "t1", Currency: "USD", AmountMillicents: 10_000},
+			{TenantID: "t2", Currency: "USD", AmountMillicents: 10_000}},
+		Sort: api.Customer360SortCost,
+	}
+	out := customers.Rank(in)
+	if len(out) != 2 || out[0].Customer.ID != "t2" || out[0].CostMillicents != 9_000 || out[0].AITokens != 900 ||
+		out[0].AICostMillicents != 8_000 || out[1].CostMillicents != 5_000 || out[1].AICostMillicents != 0 {
+		t.Fatalf("cost ranking = %+v", out)
+	}
+	in.Sort = api.Customer360SortMargin
+	if out := customers.Rank(in); out[0].Customer.ID != "t2" || *out[0].MarginMillicents != 1_000 || *out[1].MarginMillicents != 5_000 {
+		t.Fatalf("margin ranking = %+v", out)
+	}
+	in.CostCurrency = "EUR"
+	if out := customers.Rank(in); out[0].Customer.ID != "t1" || out[1].CostMillicents != 1_000 || out[1].AICostMillicents != 8_000 {
+		t.Fatalf("EUR ranking = %+v", out)
+	}
+}

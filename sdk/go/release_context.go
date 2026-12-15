@@ -3,6 +3,8 @@ package faas
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +37,72 @@ const GregaleRequestDeadlineHeader = "X-Gregale-Request-Deadline"
 const gregaleRequestDeadlineMaxLen = 2048
 
 type gregaleReleaseContextKey struct{}
+
+// GregalePlatformTenantHeader is stamped by Gregale with the request's
+// verified customer (platform tenant) ID; clients cannot author it.
+const GregalePlatformTenantHeader = "X-Faas-Platform-Tenant-Id"
+
+// AICustomerHeader names the customer an AI gateway call serves
+// (ADR-20261212122309).
+const AICustomerHeader = "X-Gregale-AI-Customer"
+
+type gregaleCustomerContextKey struct{}
+
+// WithGregaleCustomer returns ctx carrying the verified customer (platform
+// tenant UUID) of the request being handled. An invalid value leaves ctx
+// unchanged.
+func WithGregaleCustomer(ctx context.Context, tenantID string) context.Context {
+	tenantID = cleanGregaleTenant(tenantID)
+	if tenantID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, gregaleCustomerContextKey{}, tenantID)
+}
+
+// GregaleCustomerFromContext returns the verified customer of the request
+// being handled, if any.
+func GregaleCustomerFromContext(ctx context.Context) (string, bool) {
+	tenantID, ok := ctx.Value(gregaleCustomerContextKey{}).(string)
+	return tenantID, ok && tenantID != ""
+}
+
+func cleanGregaleTenant(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if len(value) != 36 {
+		return ""
+	}
+	for i, c := range value {
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return ""
+			}
+		case (c < '0' || c > '9') && (c < 'a' || c > 'f'):
+			return ""
+		}
+	}
+	return value
+}
+
+// IsAIGatewayURL reports whether u is a call through the app's AI gateway:
+// an integration (/i/), route (/r/) or prompt (/p/) under
+// GREGALE_OUTBOUND_URL.
+func IsAIGatewayURL(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	base, err := url.Parse(os.Getenv("GREGALE_OUTBOUND_URL"))
+	if err != nil || base.Host == "" || !strings.EqualFold(base.Scheme, u.Scheme) || !strings.EqualFold(base.Host, u.Host) {
+		return false
+	}
+	prefix := strings.TrimRight(base.Path, "/")
+	for _, kind := range []string{"/i/", "/r/", "/p/"} {
+		if strings.HasPrefix(u.Path, prefix+kind) {
+			return true
+		}
+	}
+	return false
+}
 
 type gregaleRequestDeadlineContextKey struct{}
 
@@ -120,7 +188,8 @@ func GregaleReleaseFromContext(ctx context.Context) (string, bool) {
 
 // GregaleReleaseMiddleware captures the release selected by Gregale, the
 // request's signed chain deadline (X-Gregale-Request-Deadline) and the time it
-// has left (X-Faas-Deadline-Ms) on an inbound HTTP request and makes them
+// has left (X-Faas-Deadline-Ms) and the verified customer
+// (X-Faas-Platform-Tenant-Id) on an inbound HTTP request and makes them
 // available to outbound service calls made with that request's context.
 // Deadlines are not captured for a WebSocket upgrade: long-lived sessions are
 // not part of an ordinary request chain (ADR-570).
@@ -130,6 +199,9 @@ func GregaleReleaseFromContext(ctx context.Context) (string, bool) {
 // deployment on its own.
 func GregaleReleaseMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tenants := r.Header.Values(GregalePlatformTenantHeader); len(tenants) == 1 {
+			r = r.WithContext(WithGregaleCustomer(r.Context(), tenants[0]))
+		}
 		values := r.Header.Values(GregaleReleaseHeader)
 		if len(values) == 1 {
 			if release := cleanGregaleRelease(values[0]); release != "" {
@@ -168,6 +240,14 @@ type gregaleReleaseRoundTripper struct {
 }
 
 func (t gregaleReleaseRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	// An AI gateway call made while handling a verified customer's request is
+	// that customer's spend (ADR-20261212122309). An explicit header wins.
+	if customer, ok := GregaleCustomerFromContext(req.Context()); ok && req.Header.Get(AICustomerHeader) == "" && IsAIGatewayURL(req.URL) {
+		cloned := req.Clone(req.Context())
+		cloned.Header = req.Header.Clone()
+		cloned.Header.Set(AICustomerHeader, customer)
+		req = cloned
+	}
 	if req.URL == nil || !isGregaleServiceHost(req.URL.Hostname()) {
 		if len(req.Header.Values(GregaleRequestDeadlineHeader)) == 0 {
 			return t.base.RoundTrip(req)

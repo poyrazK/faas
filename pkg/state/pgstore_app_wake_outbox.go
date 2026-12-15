@@ -8,6 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 const appWakeTransitionBatchMax = 32
@@ -147,20 +150,25 @@ func (s *PgStore) AbortAppWakeTransition(ctx context.Context, transitionID strin
 }
 
 func (s *PgStore) CompleteReadyAppWakeTransition(ctx context.Context, transitionID, instanceID, wakeID string) (bool, error) {
+	result, err := s.CompleteReadyAppWakeTransitionWithResult(ctx, transitionID, instanceID, wakeID)
+	return result.Completed, err
+}
+
+func (s *PgStore) CompleteReadyAppWakeTransitionWithResult(ctx context.Context, transitionID, instanceID, wakeID string) (AppWakeCompletion, error) {
 	if transitionID == "" || instanceID == "" || wakeID == "" {
-		return false, nil
+		return AppWakeCompletion{}, nil
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("state: begin ready app wake completion: %w", err)
+		return AppWakeCompletion{}, fmt.Errorf("state: begin ready app wake completion: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	completed, err := completeReadyAppWakeTransitionTx(ctx, tx, transitionID, instanceID, wakeID)
 	if err != nil {
-		return false, err
+		return AppWakeCompletion{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("state: commit ready app wake completion: %w", err)
+		return AppWakeCompletion{}, fmt.Errorf("state: commit ready app wake completion: %w", err)
 	}
 	return completed, nil
 }
@@ -232,11 +240,11 @@ func (s *PgStore) DrainReadyAppWakeTransitions(ctx context.Context, limit int) (
 	rows.Close()
 	completed := 0
 	for _, row := range ready {
-		ok, err := completeReadyAppWakeTransitionTx(ctx, tx, row.transitionID, row.instanceID, row.wakeID)
+		result, err := completeReadyAppWakeTransitionTx(ctx, tx, row.transitionID, row.instanceID, row.wakeID)
 		if err != nil {
 			return 0, err
 		}
-		if ok {
+		if result.Completed {
 			completed++
 		}
 	}
@@ -246,7 +254,7 @@ func (s *PgStore) DrainReadyAppWakeTransitions(ctx context.Context, limit int) (
 	return completed, nil
 }
 
-func completeReadyAppWakeTransitionTx(ctx context.Context, tx pgx.Tx, transitionID, instanceID, wakeID string) (bool, error) {
+func completeReadyAppWakeTransitionTx(ctx context.Context, tx pgx.Tx, transitionID, instanceID, wakeID string) (AppWakeCompletion, error) {
 	var appID, accountID, slug string
 	err := tx.QueryRow(ctx, `
 		select a.id::text, a.account_id::text, a.slug
@@ -258,59 +266,46 @@ func completeReadyAppWakeTransitionTx(ctx context.Context, tx pgx.Tx, transition
 		 for update of a
 	`, transitionID, string(AppActive)).Scan(&appID, &accountID, &slug)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return AppWakeCompletion{}, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("state: lock app for ready wake transition: %w", err)
+		return AppWakeCompletion{}, fmt.Errorf("state: lock app for ready wake transition: %w", err)
 	}
-	var lockedTransition string
+	var lockedTransition pgtype.UUID
 	err = tx.QueryRow(ctx, `
-		select id::text from app_wake_transitions
+		select id from app_wake_transitions
 		 where id = $1::uuid and completed_at is null and superseded_at is null
 		 for update
 	`, transitionID).Scan(&lockedTransition)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return AppWakeCompletion{}, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("state: lock ready app wake transition: %w", err)
+		return AppWakeCompletion{}, fmt.Errorf("state: lock ready app wake transition: %w", err)
 	}
-	var ready bool
+	var readyInstance, readyWake pgtype.UUID
 	err = tx.QueryRow(ctx, `
-		select true from instances
+		select id, wake_id from instances
 		 where id = $1::uuid and app_id = $2::uuid and wake_id = $3::uuid and state = 'running'
 		 for update
-	`, instanceID, appID, wakeID).Scan(&ready)
+	`, instanceID, appID, wakeID).Scan(&readyInstance, &readyWake)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return AppWakeCompletion{}, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("state: lock ready app instance: %w", err)
+		return AppWakeCompletion{}, fmt.Errorf("state: lock ready app instance: %w", err)
 	}
 	now := time.Now().UTC()
 	payload, err := appWokenWebhookPayload(App{ID: appID, AccountID: accountID, Slug: slug}, instanceID, wakeID, now)
 	if err != nil {
-		return false, fmt.Errorf("state: encode app woken webhook payload: %w", err)
+		return AppWakeCompletion{}, fmt.Errorf("state: encode app woken webhook payload: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-		insert into app_webhook_event_outbox
-			(account_id, app_id, event, source_id, payload, recipient_webhook_ids)
-		select $1::uuid, $2::uuid, $3, $4::uuid, $5::jsonb, array_agg(h.id order by h.id)
-		  from app_webhooks h
-		 where h.account_id = $1::uuid and h.app_id = $2::uuid
-		   and h.scope = 'app' and h.enabled
-		   and (cardinality(h.event_filter) = 0 or $3 = any(h.event_filter))
-		having count(*) > 0
-		on conflict (event, source_id) do nothing
-	`, accountID, appID, string(AppWebhookEventAppWoken), transitionID, string(payload)); err != nil {
-		return false, fmt.Errorf("state: enqueue app woken webhook: %w", err)
+	result, err := sqlc.New().CompleteAppWakeAndQueueWebhook(ctx, tx, sqlc.CompleteAppWakeAndQueueWebhookParams{
+		TransitionID: lockedTransition, InstanceID: readyInstance, WakeID: readyWake,
+		CompletedAt: pgTimestamptzUTC(now), AccountID: mustPgUUID(accountID), Payload: payload,
+	})
+	if err != nil {
+		return AppWakeCompletion{}, fmt.Errorf("state: complete app wake transition and queue webhook: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-		update app_wake_transitions
-		   set completed_at = $2, instance_id = $3::uuid, wake_id = $4::uuid
-		 where id = $1::uuid and completed_at is null and superseded_at is null
-	`, transitionID, now, instanceID, wakeID); err != nil {
-		return false, fmt.Errorf("state: complete app wake transition: %w", err)
-	}
-	return true, nil
+	return AppWakeCompletion{Completed: result.Completed, WebhookQueued: result.WebhookQueued}, nil
 }

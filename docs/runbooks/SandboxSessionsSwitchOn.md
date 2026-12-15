@@ -182,6 +182,18 @@ to refuse new placements.
   gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
   security stamp shipped in #8468.
 - **Desktops:** after previews.
+- **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
+  `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
+  each renders its digest-pinned image into apid's `zz-faas-environment.conf`
+  (`FAAS_SANDBOX_CODE_INTERPRETER_IMAGE`, `FAAS_SANDBOX_UBUNTU_IMAGE`). Turn
+  one on, converge the control plane, then create a session with
+  `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
+  `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
+  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  the image's `:latest` from GHCR.
+  Turning on `faas_sandbox_ubuntu` also launches hosted repair (GitHub repair
+  proposals and promotion repair patches on paid accounts run in Ubuntu
+  repair sandboxes): it has no switch of its own.
 
 ## Sandbox CLI
 

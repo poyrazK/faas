@@ -223,3 +223,45 @@ func TestBuildTimelineActivityAndSLOBurn(t *testing.T) {
 		t.Fatalf("app ids = %+v", out.Timeline)
 	}
 }
+
+// adr: 20261212122309 — the AI part sums the customer's AI gateway usage,
+// and cost and margin include its USD cost.
+func TestBuildAISpendInCostAndMargin(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	now := start.Add(48 * time.Hour)
+	in := customers.Inputs{
+		Tenant: state.PlatformTenant{ID: "t1"}, Start: start, End: now, Now: now,
+		Usage:             []state.Customer360AppUsage{{AppID: "a1", Requests: 10, ComputeMS: 500}},
+		AppTraffic:        map[string]state.Customer360AppTraffic{"a1": {Requests: 10, RequestTimeMS: 1000}},
+		AppCostMillicents: map[string]int64{"a1": 10_000},
+		CostCurrency:      api.BillingCurrency,
+		AppNames:          map[string]string{"a1": "api"},
+		AI: []state.Customer360AIUsage{
+			{IntegrationID: "i1", IntegrationName: "openai", AppID: "a1", Requests: 3, ErrorRequests: 1, InputTokens: 300, OutputTokens: 100,
+				CachedInputTokens: 50, CostMillicents: 4_000},
+			{IntegrationID: "i1", IntegrationName: "openai", Requests: 1, InputTokens: 10, OutputTokens: 5, CostMillicents: 500},
+		},
+		Statements: []state.PlatformTenantStatement{{ID: "s1", PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0), Revision: 1,
+			Status: "finalized", Currency: api.BillingCurrency, AmountMillicents: 20_000}},
+	}
+	out := customers.Build(in)
+	if out.AI.Currency != api.BillingCurrency || out.AI.Requests != 4 || out.AI.ErrorRequests != 1 || out.AI.Tokens != 415 ||
+		out.AI.CachedInputTokens != 50 || out.AI.CostMillicents != 4_500 || len(out.AI.Usage) != 2 ||
+		out.AI.Usage[0].AppName != "api" || out.AI.Usage[1].AppID != "" || out.AI.Usage[0].Tokens != 400 {
+		t.Fatalf("ai = %+v", out.AI)
+	}
+	if out.Cost.ComputeCostMillicents != 5_000 || out.Cost.AICostMillicents != 4_500 || out.Cost.CostMillicents != 9_500 ||
+		out.Cost.MarginMillicents == nil || *out.Cost.MarginMillicents != 10_500 {
+		t.Fatalf("cost = %+v", out.Cost)
+	}
+	// AI cost in USD is not added to a cost in another currency.
+	in.CostCurrency = "EUR"
+	if out := customers.Build(in); out.Cost.CostMillicents != 5_000 || out.Cost.AICostMillicents != 4_500 {
+		t.Fatalf("EUR cost = %+v", out.Cost)
+	}
+	// No AI usage: an empty part, never null.
+	in.AI, in.CostCurrency = nil, api.BillingCurrency
+	if out := customers.Build(in); out.AI.Usage == nil || out.AI.CostMillicents != 0 || out.Cost.CostMillicents != 5_000 {
+		t.Fatalf("no AI = %+v %+v", out.AI, out.Cost)
+	}
+}

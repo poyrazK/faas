@@ -3,13 +3,20 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is.
+ * Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is their provider cost with the tenant card's markup, at price 0.
  */
 export type PlatformTenantStatementLineResponse = {
-  app_id: string;
+  /**
+   * Absent only on an AI line for a caller outside Gregale.
+   */
+  app_id?: string;
   consumer_id?: string;
   surface_id?: string;
   jwt_authorization_rule_id?: string;
+  /**
+   * The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id.
+   */
+  ai_integration_id?: string;
   window_start: string;
   /**
    * Exclusive end after the latest included UTC minute; gaps inside the interval may have no usage.

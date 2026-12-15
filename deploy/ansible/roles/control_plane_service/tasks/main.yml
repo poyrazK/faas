@@ -460,6 +460,17 @@
     - faas-meterd
     - faas-outboundd
 
+# A preset switch renders its image into apid's environment, so the image
+# must be digest-pinned (group_vars/control_plane/sandbox_presets.yml).
+- name: control_plane_service — check the sandbox preset images are pinned
+  ansible.builtin.assert:
+    that:
+      - not (faas_sandbox_code_interpreter | default(false) | bool) or (faas_sandbox_code_interpreter_image | default('')) is match('^[a-z0-9./-]+@sha256:[0-9a-f]{64}$')
+      - not (faas_sandbox_ubuntu | default(false) | bool) or (faas_sandbox_ubuntu_image | default('')) is match('^[a-z0-9./-]+@sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      faas_sandbox_code_interpreter and faas_sandbox_ubuntu need their
+      image pinned by digest (registry/name@sha256:<64 hex>).
+
 - name: control_plane_service — set apid's deployment environment
   notify: restart faas-apid
   ansible.builtin.template:
