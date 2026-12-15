@@ -11,7 +11,7 @@ INVENTORY = json.loads(Path(__file__).with_name("inventory.json").read_text())
 INVOKE = "/v1/agent-tools/invoke"
 
 
-def check_schema(name, schema):
+def check_schema(name, schema, publications):
     if not isinstance(schema, dict) or schema.get("type") != "object":
         return "expected an object input schema"
     props, required = schema.get("properties"), schema.get("required", [])
@@ -20,11 +20,15 @@ def check_schema(name, schema):
     ):
         return "missing or invalid input properties"
     if name in {"gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"}:
-        for key in ("result_schema", "required_artifacts"):
-            if key in required or not isinstance(props.get(key), dict):
-                return "missing optional " + key
-        if props["required_artifacts"].get("type") != "array":
-            return "expected an array of required_artifacts"
+        if "result_schema" in required or not isinstance(props.get("result_schema"), dict):
+            return "missing optional result_schema"
+        if publications:
+            if "required_artifacts" in required or not isinstance(props.get("required_artifacts"), dict):
+                return "missing optional required_artifacts"
+            if props["required_artifacts"].get("type") != "array":
+                return "expected an array of required_artifacts"
+        elif "required_artifacts" in props:
+            return "advertises required_artifacts without publication support"
     if name in {"gregale_get_work_contract", "gregale_validate_work_output",
                 "gregale_get_work_validation_errors", "gregale_complete_work"}:
         if not {"queue", "claim_id"}.issubset(required):
@@ -41,6 +45,8 @@ def check(manifest, groups, origin):
     tools = manifest.get("tools")
     if not isinstance(tools, list):
         raise ValueError("expected a list of tools")
+    selected = set(groups) | {"core"} if groups else set(INVENTORY)
+    expected = {name for group in selected for name in INVENTORY[group]}
     errors, names = [], []
     if manifest.get("endpoint") != origin.rstrip("/") + INVOKE:
         errors.append("invocation endpoint differs from the target API")
@@ -51,11 +57,9 @@ def check(manifest, groups, origin):
         names.append(name)
         if not isinstance(item.get("description"), str) or not item["description"].strip():
             errors.append(f"missing description for {name}")
-        issue = check_schema(name, item.get("inputSchema"))
+        issue = check_schema(name, item.get("inputSchema"), "gregale_publish_work_artifact" in expected)
         if issue:
             errors.append(f"{name} {issue}")
-    selected = set(groups) | {"core"} if groups else set(INVENTORY)
-    expected = {name for group in selected for name in INVENTORY[group]}
     got = set(names)
     report = {
         "expected": len(expected),

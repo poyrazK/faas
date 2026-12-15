@@ -75,6 +75,14 @@ func TestAgentToolsetRelease(t *testing.T) {
 					t.Errorf("%s requires undeclared field %s", tool.Name, p)
 				}
 			}
+			switch tool.Name {
+			case "gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after":
+				props := tool.InputSchema.Properties
+				_, files := props["required_artifacts"]
+				if props["result_schema"] == nil || files != slices.Contains(expected, "gregale_publish_work_artifact") {
+					t.Errorf("%s output contract fields do not match available tools", tool.Name)
+				}
+			}
 			if slices.Contains(got, tool.Name) {
 				t.Errorf("duplicate tool %s", tool.Name)
 			}

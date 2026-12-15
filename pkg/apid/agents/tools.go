@@ -146,7 +146,8 @@ func (h *Handler) toolset() rapToolset {
 	if h.ExecOpen != nil {
 		manifest.Tools = append(manifest.Tools, sandboxTool())
 	}
-	if h.artifactStore() != nil {
+	hasArtifacts := h.artifactStore() != nil
+	if hasArtifacts {
 		manifest.Tools = append(manifest.Tools, artifactTools()...)
 		if h.WorkQueues != nil {
 			manifest.Tools = append(manifest.Tools, workPublicationTools()...)
@@ -174,7 +175,7 @@ func (h *Handler) toolset() rapToolset {
 		manifest.Tools = append(manifest.Tools, memoryTools()...)
 	}
 	if h.WorkQueues != nil {
-		manifest.Tools = append(manifest.Tools, queueTools()...)
+		manifest.Tools = append(manifest.Tools, queueTools(hasArtifacts)...)
 	}
 	if h.workerPools() != nil {
 		manifest.Tools = append(manifest.Tools, workerPoolTools()...)

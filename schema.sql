@@ -10069,7 +10069,7 @@ CREATE FUNCTION public.discard_agent_work_contract() RETURNS trigger
 BEGIN
     UPDATE invocations SET state='cancelled',completed_at=clock_timestamp(),
       lease_expires_at=NULL,instance_id=NULL WHERE id=OLD.message_id AND source='queue'
-      AND state IN ('pending','dispatching') AND NOT quota_reserved AND work_policy_name IS NULL;
+      AND state IN ('pending','dispatching','dead_letter') AND NOT quota_reserved AND work_policy_name IS NULL;
     RETURN OLD;
 END $$;
 

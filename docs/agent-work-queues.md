@@ -79,6 +79,9 @@ complex schemas at submission. A schema requires an explicit `result`.
 JSON `null` counts as a value if the schema permits it. The result itself
 has a separate 1,024-byte limit.
 
+Only hosts that offer `gregale_publish_work_artifact` accept
+`required_artifacts`. Other queue hosts still accept `result_schema`.
+
 Supply one to four distinct names in `required_artifacts`. Each name
 starts with an ASCII letter or digit and can contain letters, digits,
 periods, underscores and hyphens, up to 64 bytes. Names are case sensitive.
@@ -116,7 +119,8 @@ contract and start a fresh validation history for each claim.
 Use hosted workers for these jobs. Native pull consumers skip contracted
 jobs because their acknowledgements carry no output. When Gregale cleans
 up the producer receipt after 48 hours, it cancels unfinished contracted
-jobs. Plan to finish within the original submission window.
+jobs, including dead letters. You can no longer replay those jobs.
+Plan to finish within the original submission window.
 
 ## Run jobs in dependency order
 

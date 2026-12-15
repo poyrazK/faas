@@ -42,6 +42,21 @@ class ReleaseInventory(unittest.TestCase):
         report = check(self.manifest, None, self.origin)
         self.assertIn("gregale_enqueue missing optional result_schema", report["errors"])
 
+    def test_enqueue_contract_matches_publication_profile(self):
+        for name in ("gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"):
+            with self.subTest(tool=name):
+                props = {"result_schema": {}}
+                self.manifest["tools"].append({"name": name, "description": "enqueue",
+                    "inputSchema": {"type": "object", "properties": props}})
+                self.assertEqual(check(self.manifest, ["queues"], self.origin)["errors"], [])
+                self.assertIn(name + " missing optional required_artifacts",
+                              check(self.manifest, None, self.origin)["errors"])
+                props["required_artifacts"] = {"type": "array"}
+                self.assertEqual(check(self.manifest, None, self.origin)["errors"], [])
+                self.assertIn(name + " advertises required_artifacts without publication support",
+                              check(self.manifest, ["queues"], self.origin)["errors"])
+                self.manifest["tools"].pop()
+
     def test_invalid_response(self):
         for manifest in (None, [], {}, {"name": "gregale", "tools": [None]}):
             with self.assertRaises(ValueError):

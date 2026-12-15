@@ -157,8 +157,62 @@ func TestAgentWorkContractRetryReplay(t *testing.T) {
 	}
 }
 
+func TestAgentWorkContractWithoutPublications(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	parent := queueResult(t, f.call(t, "producer", "enqueue", "parent", map[string]any{
+		"queue": "jobs", "payload": 0, "result_schema": true,
+	}), "queued")
+	for op, args := range map[string]map[string]any{
+		"enqueue":       {"payload": 1},
+		"enqueue_batch": {"items": []int{1, 2}},
+		"enqueue_after": {"payload": 2, "depends_on": []string{parent.MessageID}},
+	} {
+		args["queue"] = "jobs"
+		args["required_artifacts"] = []string{"report.pdf"}
+		if msg := f.call(t, "producer", op, op, args); !strings.Contains(msg, "required_artifacts") {
+			t.Fatalf("%s accepted an unsupported contract or returned the wrong error: %s", op, msg)
+		}
+	}
+	var count int
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM agent_work_items`).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestAgentWorkContractExpiredDeadLetter(t *testing.T) {
+	f, _ := newArtifactFixture(t)
+	s := bindAgentTestQueue(t, f)
+	job := queueResult(t, f.call(t, "producer", "enqueue", "post", map[string]any{
+		"queue": "jobs", "payload": 0, "required_artifacts": []string{"report.pdf"},
+	}), "queued")
+	if id := failAgentJob(t, f, "expired"); id != job.MessageID {
+		t.Fatal(id)
+	}
+	var eventID string
+	if err := f.pool.QueryRow(t.Context(), `SELECT id FROM dead_letter_events WHERE source='invocation' AND source_id=$1`, job.MessageID).Scan(&eventID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SweepAgentQueueCalls(t.Context(), time.Now().Add(50*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplayDeadLetterEvent(t.Context(), callbackAccount, eventApp, eventID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("replay of expired work: %v", err)
+	}
+	var status string
+	if err := f.pool.QueryRow(t.Context(), `SELECT state FROM invocations WHERE id=$1`, job.MessageID).Scan(&status); err != nil || status != "cancelled" {
+		t.Fatal(status, err)
+	}
+	leases, err := s.LeaseQueueMessages(t.Context(), state.QueueLeaseRequest{
+		AccountID: callbackAccount, AppID: eventApp, QueueName: "jobs", MaxMessages: 1, VisibilitySeconds: 120,
+	})
+	if err != nil || len(leases) != 0 {
+		t.Fatal(leases, err)
+	}
+}
+
 func TestAgentWorkContractAdmissionAndCleanup(t *testing.T) {
-	f, s := newAgentQueueFixture(t)
+	f, _ := newArtifactFixture(t)
+	s := bindAgentTestQueue(t, f)
 	for i, v := range []any{nil, map[string]string{"type": "wrong"}, map[string]string{"$ref": "https://example.com/invalid"}, map[string]string{"title": strings.Repeat("x", api.AgentWorkSchemaBytes)}} {
 		args := map[string]any{"queue": "jobs", "payload": 0, "result_schema": v}
 		if msg := f.call(t, "producer", "enqueue", fmt.Sprint("schema", i), args); !strings.Contains(msg, "invalid output contract") {
