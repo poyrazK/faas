@@ -49,7 +49,8 @@ middleware and `Authorize`. See
 [Application Auth](../../docs/application-auth.md#in-your-backend).
 
 Managed Go workloads can use the runtime Flags client, request middleware, and
-service transport. See [the Go Flags guide](../../docs/flags.md#use-flags-in-a-go-http-application)
+service transport from package `flags` (`github.com/gregale-dev/gregale-go/flags`;
+the `preview` names are deprecated aliases). See [the Go Flags guide](../../docs/flags.md#use-flags-in-a-go-http-application)
 for customer targeting, decision evidence, and propagation examples.
 
 ## Default and preview clients
@@ -69,7 +70,7 @@ client, err := preview.NewClient("https://api.gregale.dev", token)
 
 The helpers for preview capabilities are in `preview` too: operation
 handlers and transactions, the event outbox, acknowledgment and consumer
-libraries, durable entities, data repair, commit, feature flags, issue
+libraries, durable entities, data repair, commit, issue
 reporting, and the object storage and Postgres binding runtimes. apid serves a
 preview capability only to the accounts it is released to; elsewhere its
 calls answer `404 no such API route`. The examples below that use preview

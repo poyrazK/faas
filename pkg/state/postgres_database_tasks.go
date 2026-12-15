@@ -60,15 +60,23 @@ func (s PostgresDatabaseTaskStatus) Active() bool {
 // PostgresDatabaseTask is one database task. The script is never stored:
 // only its SHA-256 and size, which the task's argv carries to guest-init.
 type PostgresDatabaseTask struct {
-	ID                string
-	AccountID         string
-	DatabaseID        string
-	Mode              api.PostgresTaskSQLMode
-	ScriptSHA256      [sha256.Size]byte
-	ScriptBytes       int
-	MaxRows           int
-	TimeoutSeconds    int
-	Status            PostgresDatabaseTaskStatus
+	ID             string
+	AccountID      string
+	DatabaseID     string
+	Mode           api.PostgresTaskSQLMode
+	ScriptSHA256   [sha256.Size]byte
+	ScriptBytes    int
+	MaxRows        int
+	TimeoutSeconds int
+	Status         PostgresDatabaseTaskStatus
+	// AttachTokenSHA256 is the digest of the task's one-time attach token;
+	// schedd hands it to vmmd so only that client reaches the task VM.
+	AttachTokenSHA256 [sha256.Size]byte
+	// LeaseToken, LeaseOwner and LeaseExpiresAt are schedd's lease while the
+	// task is starting or running.
+	LeaseToken        string
+	LeaseOwner        string
+	LeaseExpiresAt    *time.Time
 	CancelRequestedAt *time.Time
 	ExitCode          *int
 	FailureCode       string
@@ -234,6 +242,11 @@ func pgPostgresDatabaseTask(row taskdb.PostgresDatabaseTask) PostgresDatabaseTas
 		CreatedAt: timeFromPgtype(row.CreatedAt), UpdatedAt: timeFromPgtype(row.UpdatedAt),
 	}
 	copy(task.ScriptSHA256[:], row.ScriptSha256)
+	copy(task.AttachTokenSHA256[:], row.AttachTokenSha256)
+	if row.LeaseToken.Valid {
+		task.LeaseToken = uuidString(row.LeaseToken)
+	}
+	task.LeaseOwner, task.LeaseExpiresAt = row.LeaseOwner.String, pgTimePtr(row.LeaseExpiresAt)
 	if row.ExitCode.Valid {
 		code := int(row.ExitCode.Int32)
 		task.ExitCode = &code
@@ -267,7 +280,7 @@ func (m *MemStore) CreatePostgresDatabaseTask(_ context.Context, p CreatePostgre
 	task := PostgresDatabaseTask{
 		ID: p.ID, AccountID: p.AccountID, DatabaseID: p.DatabaseID, Mode: p.Mode,
 		ScriptSHA256: p.ScriptSHA256, ScriptBytes: p.ScriptBytes, MaxRows: p.MaxRows, TimeoutSeconds: p.TimeoutSeconds,
-		Status: PostgresDatabaseTaskQueued, LoginIssuedAt: &now, CreatedAt: now, UpdatedAt: now,
+		AttachTokenSHA256: p.AttachTokenSHA256, Status: PostgresDatabaseTaskQueued, LoginIssuedAt: &now, CreatedAt: now, UpdatedAt: now,
 	}
 	if m.postgresDatabaseTasks == nil {
 		m.postgresDatabaseTasks = make(map[string]PostgresDatabaseTask)
