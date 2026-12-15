@@ -1120,6 +1120,11 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		var secretsErr error
 		buildSecrets, secretsErr = loadBuildSecrets(ctx, b.store, app, dep, buildSecretRefs(dockerfileBuild))
 		if secretsErr != nil {
+			var missing *buildSecretsMissing
+			if errors.As(secretsErr, &missing) {
+				b.markBuildSecretsMissing(ctx, build, missing, buildStart)
+				return BuildResult{}, secretsErr
+			}
 			class := state.FailureInfra
 			if errors.Is(secretsErr, errBuildSecretMissing) {
 				class = state.FailureUserError
@@ -2128,6 +2133,18 @@ func (b *Builderd) markDetectFailed(ctx context.Context, claim state.Build, sour
 	b.markFailedEx(ctx, claim, state.FailureUserError, api.CodeBuildUndetected, sourceRoot, msg, buildStart)
 }
 
+// markBuildSecretsMissing fails a build whose mounted secrets are not set.
+// It stays build_failed, with copy that names the missing secrets and where
+// to set them in place of the catalog's "a build step exited non-zero".
+func (b *Builderd) markBuildSecretsMissing(ctx context.Context, claim state.Build, missing *buildSecretsMissing, buildStart time.Time) {
+	msg := missing.Error()
+	if !b.failBuild(ctx, claim, state.FailureUserError, msg, buildStart) {
+		return
+	}
+	hint, why, fix := missing.copy()
+	b.explainBuildFailureDetail(ctx, claim, api.CodeBuildFailed, "", msg, buildFailureDetail{Hint: hint, Why: why, Fix: fix})
+}
+
 // explainBuildFailure stamps code and its whycopy prose on the failed
 // deployment row.
 func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, code, pkg, msg string) {
@@ -2136,7 +2153,8 @@ func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, c
 
 // explainBuildFailureDetail is explainBuildFailure with what the build's
 // output showed: a proven cause replaces the generic build_failed hint and
-// fix, and the failed step's output becomes the relevant logs.
+// fix (and its why, when the cause is known before a step ran), and the
+// failed step's output becomes the relevant logs.
 func (b *Builderd) explainBuildFailureDetail(ctx context.Context, claim state.Build, code, pkg, msg string, detail buildFailureDetail) {
 	depID, buildID := claim.DeploymentID, claim.ID
 	// 2. Lift the customer-facing prose from the whycopy catalog.
@@ -2155,6 +2173,9 @@ func (b *Builderd) explainBuildFailureDetail(ctx context.Context, claim state.Bu
 	_ = whycopy.Decorate(problem, code, observed)
 	if code == api.CodeBuildFailed && detail.Hint != "" {
 		problem.Hint, problem.Fix = detail.Hint, detail.Fix
+		if detail.Why != "" {
+			problem.Why = detail.Why
+		}
 	}
 	// 3. Persist the prose on the deployment row. Best-effort: a
 	// failure here is logged but does not block the legacy

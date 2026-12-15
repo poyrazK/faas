@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from gregale.preview.flags import GREGALE_FLAG_CONTEXT_HEADER, GregaleFlags
+from gregale.flags import GREGALE_FLAG_CONTEXT_HEADER, GregaleFlags
 
 CUSTOMER = "00000000-0000-4000-8000-000000000101"
 BUNDLE = json.loads((Path(__file__).resolve().parents[3] / "pkg" / "flags" / "testdata" / "decisions.json").read_text())["bundle"]

@@ -1,4 +1,4 @@
--- filename: 20261215073719100_sandbox_browser_request_rules.sql
+-- filename: 20261215112945100_sandbox_browser_request_rules.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -151,8 +151,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		}
 	}
 	// ADR-20261122132055 §8 amendment 2: closing months of sandbox storage
-	// is off until the operator turns it on; it only records, nothing is
-	// sent to the billing provider.
+	// is off until the operator turns it on. Delivering the charges to the
+	// billing provider is then gated again by its own policy.
 	if pool != nil && s.store != nil && strings.TrimSpace(getenv("FAAS_SANDBOX_STORAGE_BILLING")) == "record" {
 		s.sandboxStorageBilling = &sandboxes.StorageBilling{Store: agentstore.New(pool), Accounts: s.store,
 			Log: s.log, Now: time.Now}
