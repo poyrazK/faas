@@ -32,6 +32,56 @@ func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID strin
 	return i, err
 }
 
+const actSandboxDesktopRun = `-- name: ActSandboxDesktopRun :execrows
+UPDATE sandbox_desktop_runs SET state = 'acting', steps = steps + 1, claimed_at = NULL, updated_at = now(),
+  calls = calls + $1::integer, input_tokens = input_tokens + $2::bigint,
+  output_tokens = output_tokens + $3::bigint,
+  cache_read_tokens = cache_read_tokens + $4::bigint
+ WHERE id = $5::text::uuid AND state = 'thinking' AND claimed_at = $6::timestamptz
+ AND steps = $7::integer
+`
+
+type ActSandboxDesktopRunParams struct {
+	Calls           int32
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
+	RunID           string
+	ClaimedAt       pgtype.Timestamptz
+	Steps           int32
+}
+
+// ...and hands it to agentd, with the turn's usage.
+func (q *Queries) ActSandboxDesktopRun(ctx context.Context, db DBTX, arg ActSandboxDesktopRunParams) (int64, error) {
+	result, err := db.Exec(ctx, actSandboxDesktopRun,
+		arg.Calls,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.RunID,
+		arg.ClaimedAt,
+		arg.Steps,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const activeSandboxDesktopRun = `-- name: ActiveSandboxDesktopRun :one
+SELECT id::text AS id FROM sandbox_desktop_runs
+ WHERE session_id = $1::text::uuid
+ AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+`
+
+// The session's active run, if any (§1, §6).
+func (q *Queries) ActiveSandboxDesktopRun(ctx context.Context, db DBTX, sessionID string) (string, error) {
+	row := db.QueryRow(ctx, activeSandboxDesktopRun, sessionID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const addSandboxBrowserChallengeChannel = `-- name: AddSandboxBrowserChallengeChannel :exec
 INSERT INTO sandbox_browser_challenge_channels (account_id, channel_id)
 SELECT $1::text::uuid, nc.id FROM notification_channels nc
@@ -285,6 +335,28 @@ func (q *Queries) CancelQueuedAgentRun(ctx context.Context, db DBTX, arg CancelQ
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const cancelSandboxDesktopRun = `-- name: CancelSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs SET state = 'cancelled', finished_at = now(), updated_at = now(), claimed_at = NULL
+ WHERE id = $1::text::uuid AND session_id = $2::text::uuid
+ AND account_id = $3::text::uuid
+ AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+RETURNING id::text AS id
+`
+
+type CancelSandboxDesktopRunParams struct {
+	ID        string
+	SessionID string
+	AccountID string
+}
+
+// apid ends an active run of the account's session (§2).
+func (q *Queries) CancelSandboxDesktopRun(ctx context.Context, db DBTX, arg CancelSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, cancelSandboxDesktopRun, arg.ID, arg.SessionID, arg.AccountID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const cancelSandboxJob = `-- name: CancelSandboxJob :one
@@ -590,6 +662,61 @@ func (q *Queries) ClaimSandboxBrowserChallenges(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const claimSandboxDesktopRun = `-- name: ClaimSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), updated_at = now()
+ WHERE r.id = (SELECT p.id FROM sandbox_desktop_runs p
+   WHERE p.state IN ('queued', 'thinking')
+   AND (p.claimed_at IS NULL OR p.claimed_at < now() - make_interval(secs => $1::integer))
+   ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
+  r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
+  r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens
+`
+
+type ClaimSandboxDesktopRunRow struct {
+	ID               string
+	SessionID        string
+	AccountID        string
+	Goal             string
+	IntegrationID    string
+	Model            string
+	Schema           []byte
+	MaxSteps         int32
+	Steps            int32
+	TypedCredentials []byte
+	ClaimedAt        pgtype.Timestamptz
+	Calls            int32
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+}
+
+// outboundd's worker claims the run that has waited longest for the model:
+// a queued or thinking run nobody holds, or whose holder went quiet for
+// stale_sec (§3).
+func (q *Queries) ClaimSandboxDesktopRun(ctx context.Context, db DBTX, staleSec int32) (ClaimSandboxDesktopRunRow, error) {
+	row := db.QueryRow(ctx, claimSandboxDesktopRun, staleSec)
+	var i ClaimSandboxDesktopRunRow
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.AccountID,
+		&i.Goal,
+		&i.IntegrationID,
+		&i.Model,
+		&i.Schema,
+		&i.MaxSteps,
+		&i.Steps,
+		&i.TypedCredentials,
+		&i.ClaimedAt,
+		&i.Calls,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CacheReadTokens,
+	)
+	return i, err
+}
+
 const claimSandboxExtraction = `-- name: ClaimSandboxExtraction :one
 UPDATE sandbox_extractions e SET state = 'running', claimed_at = now()
  WHERE e.action_id = (SELECT p.action_id FROM sandbox_extractions p WHERE p.state = 'pending'
@@ -684,6 +811,21 @@ DELETE FROM sandbox_browser_challenge_channels WHERE account_id=$1::text::uuid
 
 func (q *Queries) ClearSandboxBrowserChallengeChannels(ctx context.Context, db DBTX, accountID string) error {
 	_, err := db.Exec(ctx, clearSandboxBrowserChallengeChannels, accountID)
+	return err
+}
+
+const clearSandboxDesktopRunImages = `-- name: ClearSandboxDesktopRunImages :exec
+UPDATE sandbox_desktop_run_steps s
+ SET results = (SELECT jsonb_agg(e - 'image' ORDER BY t.ord) FROM jsonb_array_elements(s.results) WITH ORDINALITY AS t(e, ord))
+ FROM sandbox_desktop_runs r
+ WHERE s.run_id = r.id AND r.state IN ('succeeded', 'failed', 'cancelled')
+ AND s.results IS NOT NULL AND jsonb_path_exists(s.results, '$[*].image')
+ AND r.id = ANY($1::text[]::uuid[])
+`
+
+// An ended run's screenshots leave its steps; the actions keep theirs (§7).
+func (q *Queries) ClearSandboxDesktopRunImages(ctx context.Context, db DBTX, runIds []string) error {
+	_, err := db.Exec(ctx, clearSandboxDesktopRunImages, runIds)
 	return err
 }
 
@@ -1643,6 +1785,35 @@ func (q *Queries) EndPausedSandboxSessions(ctx context.Context, db DBTX) ([]stri
 	return items, nil
 }
 
+const endedSandboxDesktopRunsWithImages = `-- name: EndedSandboxDesktopRunsWithImages :many
+SELECT DISTINCT r.id::text AS id FROM sandbox_desktop_runs r
+ JOIN sandbox_desktop_run_steps s ON s.run_id = r.id
+ WHERE r.state IN ('succeeded', 'failed', 'cancelled') AND s.results IS NOT NULL
+ AND jsonb_path_exists(s.results, '$[*].image')
+ LIMIT $1::integer
+`
+
+// Ended runs whose steps still hold screenshots.
+func (q *Queries) EndedSandboxDesktopRunsWithImages(ctx context.Context, db DBTX, rowLimit int32) ([]string, error) {
+	rows, err := db.Query(ctx, endedSandboxDesktopRunsWithImages, rowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ensureSandboxBrowserRecording = `-- name: EnsureSandboxBrowserRecording :one
 INSERT INTO sandbox_browser_recordings (account_id, sandbox_id, max_bytes, retention_days, truncated)
 VALUES ($1::text::uuid, $2::text::uuid, $3::bigint,
@@ -1872,6 +2043,27 @@ func (q *Queries) ExpiredSandboxScreenshots(ctx context.Context, db DBTX, arg Ex
 	return items, nil
 }
 
+const failActingSandboxDesktopRun = `-- name: FailActingSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs SET state = 'failed', finished_at = now(), updated_at = now(),
+  error_code = $1::text, error_detail = $2::text
+ WHERE id = $3::text::uuid AND state IN ('acting', 'waiting_for_person')
+RETURNING session_id::text AS session_id
+`
+
+type FailActingSandboxDesktopRunParams struct {
+	ErrorCode   string
+	ErrorDetail string
+	RunID       string
+}
+
+// agentd ends a run it works: help expired, or a step it cannot run (§5.4).
+func (q *Queries) FailActingSandboxDesktopRun(ctx context.Context, db DBTX, arg FailActingSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, failActingSandboxDesktopRun, arg.ErrorCode, arg.ErrorDetail, arg.RunID)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
 const failExpiredLiveSandboxSessions = `-- name: FailExpiredLiveSandboxSessions :execrows
 UPDATE sandbox_sessions SET state='failed', outcome_code='lease_lost',
   outcome_message='agentd lost the session; its VM ended with it', lease_token=NULL, lease_expires_at=NULL, closed_at=now(), updated_at=now()
@@ -2065,6 +2257,41 @@ func (q *Queries) FailSandboxCheckpoints(ctx context.Context, db DBTX, arg FailS
 	return result.RowsAffected(), nil
 }
 
+const failSandboxDesktopRunsOfEndedSessions = `-- name: FailSandboxDesktopRunsOfEndedSessions :many
+UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
+  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the desktop session ended before the run did'
+ FROM sandbox_sessions sb
+ WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
+ AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+RETURNING r.id::text AS id, r.session_id::text AS session_id
+`
+
+type FailSandboxDesktopRunsOfEndedSessionsRow struct {
+	ID        string
+	SessionID string
+}
+
+// Active runs whose session ended fail (§2).
+func (q *Queries) FailSandboxDesktopRunsOfEndedSessions(ctx context.Context, db DBTX) ([]FailSandboxDesktopRunsOfEndedSessionsRow, error) {
+	rows, err := db.Query(ctx, failSandboxDesktopRunsOfEndedSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FailSandboxDesktopRunsOfEndedSessionsRow{}
+	for rows.Next() {
+		var i FailSandboxDesktopRunsOfEndedSessionsRow
+		if err := rows.Scan(&i.ID, &i.SessionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findDedupedRun = `-- name: FindDedupedRun :one
 SELECT id::text AS id FROM agent_runs
  WHERE agent_id=$1::text::uuid AND tenant_id IS NOT DISTINCT FROM $2::text::uuid
@@ -2189,6 +2416,52 @@ func (q *Queries) FinishAgentRun(ctx context.Context, db DBTX, arg FinishAgentRu
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const finishClaimedSandboxDesktopRun = `-- name: FinishClaimedSandboxDesktopRun :one
+UPDATE sandbox_desktop_runs SET state = $1::text, finished_at = now(), updated_at = now(), claimed_at = NULL,
+  answer = $2::text, data = $3::jsonb, error_code = $4::text,
+  error_detail = $5::text,
+  calls = calls + $6::integer, input_tokens = input_tokens + $7::bigint,
+  output_tokens = output_tokens + $8::bigint,
+  cache_read_tokens = cache_read_tokens + $9::bigint
+ WHERE id = $10::text::uuid AND state = 'thinking' AND claimed_at = $11::timestamptz
+RETURNING session_id::text AS session_id
+`
+
+type FinishClaimedSandboxDesktopRunParams struct {
+	State           string
+	Answer          pgtype.Text
+	Data            []byte
+	ErrorCode       pgtype.Text
+	ErrorDetail     pgtype.Text
+	Calls           int32
+	InputTokens     int64
+	OutputTokens    int64
+	CacheReadTokens int64
+	RunID           string
+	ClaimedAt       pgtype.Timestamptz
+}
+
+// outboundd ends a claimed run: its answer, or why it failed, and the last
+// call's usage (§3).
+func (q *Queries) FinishClaimedSandboxDesktopRun(ctx context.Context, db DBTX, arg FinishClaimedSandboxDesktopRunParams) (string, error) {
+	row := db.QueryRow(ctx, finishClaimedSandboxDesktopRun,
+		arg.State,
+		arg.Answer,
+		arg.Data,
+		arg.ErrorCode,
+		arg.ErrorDetail,
+		arg.Calls,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.RunID,
+		arg.ClaimedAt,
+	)
+	var session_id string
+	err := row.Scan(&session_id)
+	return session_id, err
 }
 
 const finishDeliveringAgentRun = `-- name: FinishDeliveringAgentRun :execrows
@@ -4140,13 +4413,14 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY($4::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL($4::text[])) AS actions,
+   count(*) FILTER (WHERE a.kind <> ALL($4::text[]) AND a.kind <> 'desktop_help_status') AS actions,
    count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
    count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = $5::text::uuid AND sb.account_id = $6::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND CASE WHEN $1::text = ANY($4::text[])
+ AND CASE WHEN $1::text = 'desktop_help_status' THEN true
+   WHEN $1::text = ANY($4::text[])
    THEN n.capture_reads < $7::integer
    ELSE n.actions < least($7::integer, coalesce(sb.max_actions, $7::integer)) END
  AND ($1::text <> 'pdf' OR n.pdfs < $8::integer)
@@ -4178,7 +4452,9 @@ type InsertSandboxAPIActionRow struct {
 // against max_actions alone; any other action counts the others, against
 // the session's own max_actions too (ADR-20261206083500 amendment 1). A
 // pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
-// §3), an extract fewer than max_extracts (ADR-20261210083758 §5). The count is checked in the same statement that takes the seq: two actions
+// §3), an extract fewer than max_extracts (ADR-20261210083758 §5). A
+// desktop_help_status, which a waiting desktop run polls, counts against
+// nothing (ADR-20261215080439 §5). The count is checked in the same statement that takes the seq: two actions
 // racing for the last one read the same max(seq), so one of them fails on
 // (session_id, seq) and retries against the new count. A session that
 // ended or is full inserts nothing (no row, like a repeat).
@@ -4398,6 +4674,100 @@ type InsertSandboxCheckpointVolumesParams struct {
 // A checkpoint keeps its source's read-only versions.
 func (q *Queries) InsertSandboxCheckpointVolumes(ctx context.Context, db DBTX, arg InsertSandboxCheckpointVolumesParams) (int64, error) {
 	result, err := db.Exec(ctx, insertSandboxCheckpointVolumes, arg.CheckpointID, arg.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSandboxDesktopRun = `-- name: InsertSandboxDesktopRun :one
+
+INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
+  max_steps, typed_credentials)
+SELECT sb.id, sb.account_id, $1::text, $2::text,
+  $3::text::uuid, $4::text, $5::jsonb,
+  $6::integer, $7::jsonb
+ FROM sandbox_sessions sb
+ WHERE sb.id = $8::text::uuid AND sb.account_id = $9::text::uuid
+ AND sb.state NOT IN ('closed', 'expired', 'failed')
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < $10::integer
+ON CONFLICT (session_id, idempotency_key) DO NOTHING
+RETURNING id::text AS id, created_at
+`
+
+type InsertSandboxDesktopRunParams struct {
+	IdempotencyKey   string
+	Goal             string
+	IntegrationID    string
+	Model            string
+	Schema           []byte
+	MaxSteps         int32
+	TypedCredentials []byte
+	SessionID        string
+	AccountID        string
+	MaxRuns          int32
+}
+
+type InsertSandboxDesktopRunRow struct {
+	ID        string
+	CreatedAt pgtype.Timestamptz
+}
+
+// Hosted computer-use runs on a desktop (ADR-20261215080439).
+// apid records a run on a live desktop session of the account, once per
+// Idempotency-Key, while the session has had fewer than max_runs. A second
+// active run fails on sandbox_desktop_runs_active_idx. A session that ended,
+// is not a desktop, or is full inserts nothing.
+func (q *Queries) InsertSandboxDesktopRun(ctx context.Context, db DBTX, arg InsertSandboxDesktopRunParams) (InsertSandboxDesktopRunRow, error) {
+	row := db.QueryRow(ctx, insertSandboxDesktopRun,
+		arg.IdempotencyKey,
+		arg.Goal,
+		arg.IntegrationID,
+		arg.Model,
+		arg.Schema,
+		arg.MaxSteps,
+		arg.TypedCredentials,
+		arg.SessionID,
+		arg.AccountID,
+		arg.MaxRuns,
+	)
+	var i InsertSandboxDesktopRunRow
+	err := row.Scan(&i.ID, &i.CreatedAt)
+	return i, err
+}
+
+const insertSandboxDesktopRunStep = `-- name: InsertSandboxDesktopRunStep :execrows
+INSERT INTO sandbox_desktop_run_steps (run_id, n, content, note, ai_request_id, input_tokens, output_tokens)
+SELECT r.id, r.steps + 1, $1::jsonb, $2::text, $3::text,
+  $4::bigint, $5::bigint
+ FROM sandbox_desktop_runs r
+ WHERE r.id = $6::text::uuid AND r.state = 'thinking' AND r.claimed_at = $7::timestamptz
+ AND r.steps = $8::integer AND r.steps < r.max_steps
+`
+
+type InsertSandboxDesktopRunStepParams struct {
+	Content      []byte
+	Note         string
+	AiRequestID  pgtype.Text
+	InputTokens  int64
+	OutputTokens int64
+	RunID        string
+	ClaimedAt    pgtype.Timestamptz
+	Steps        int32
+}
+
+// outboundd stores a claimed run's model turn as its next step (§3).
+func (q *Queries) InsertSandboxDesktopRunStep(ctx context.Context, db DBTX, arg InsertSandboxDesktopRunStepParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxDesktopRunStep,
+		arg.Content,
+		arg.Note,
+		arg.AiRequestID,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.RunID,
+		arg.ClaimedAt,
+		arg.Steps,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -5990,6 +6360,97 @@ func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListS
 			&i.CaptureBytes,
 			&i.VolumeBytes,
 			&i.RequiresAppRead,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxDesktopRuns = `-- name: ListSandboxDesktopRuns :many
+SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
+  integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
+  coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+ FROM sandbox_desktop_runs
+ WHERE session_id = $1::text::uuid AND account_id = $2::text::uuid
+ ORDER BY created_at DESC, id DESC
+ LIMIT $3::integer
+`
+
+type ListSandboxDesktopRunsParams struct {
+	SessionID string
+	AccountID string
+	RowLimit  int32
+}
+
+type ListSandboxDesktopRunsRow struct {
+	ID               string
+	SessionID        string
+	AccountID        string
+	Goal             string
+	IntegrationID    string
+	Model            string
+	Schema           []byte
+	MaxSteps         int32
+	Steps            int32
+	TypedCredentials []byte
+	State            string
+	HelpReason       string
+	HelpAskedAt      pgtype.Timestamptz
+	Answer           pgtype.Text
+	Data             []byte
+	ErrorCode        string
+	ErrorDetail      string
+	Calls            int32
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+}
+
+// The account's session's runs, newest first.
+func (q *Queries) ListSandboxDesktopRuns(ctx context.Context, db DBTX, arg ListSandboxDesktopRunsParams) ([]ListSandboxDesktopRunsRow, error) {
+	rows, err := db.Query(ctx, listSandboxDesktopRuns, arg.SessionID, arg.AccountID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxDesktopRunsRow{}
+	for rows.Next() {
+		var i ListSandboxDesktopRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AccountID,
+			&i.Goal,
+			&i.IntegrationID,
+			&i.Model,
+			&i.Schema,
+			&i.MaxSteps,
+			&i.Steps,
+			&i.TypedCredentials,
+			&i.State,
+			&i.HelpReason,
+			&i.HelpAskedAt,
+			&i.Answer,
+			&i.Data,
+			&i.ErrorCode,
+			&i.ErrorDetail,
+			&i.Calls,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -8292,6 +8753,15 @@ func (q *Queries) NotifySandboxActionEnded(ctx context.Context, db DBTX, session
 	return err
 }
 
+const notifySandboxDesktopRunChanged = `-- name: NotifySandboxDesktopRunChanged :exec
+SELECT pg_notify('sandbox_desktop_run_changed', $1::text)
+`
+
+func (q *Queries) NotifySandboxDesktopRunChanged(ctx context.Context, db DBTX, sessionID string) error {
+	_, err := db.Exec(ctx, notifySandboxDesktopRunChanged, sessionID)
+	return err
+}
+
 const notifySandboxExtractionCreated = `-- name: NotifySandboxExtractionCreated :exec
 SELECT pg_notify('sandbox_extraction_created', $1::text)
 `
@@ -10008,6 +10478,25 @@ func (q *Queries) ResolveSandboxCLI(ctx context.Context, db DBTX, arg ResolveSan
 	return i, err
 }
 
+const resumeSandboxDesktopRun = `-- name: ResumeSandboxDesktopRun :execrows
+UPDATE sandbox_desktop_runs SET state = 'acting', updated_at = now()
+ WHERE id = $1::text::uuid AND state = 'waiting_for_person' AND steps = $2::integer
+`
+
+type ResumeSandboxDesktopRunParams struct {
+	RunID string
+	Steps int32
+}
+
+// ...and takes it back once they have (§5.3).
+func (q *Queries) ResumeSandboxDesktopRun(ctx context.Context, db DBTX, arg ResumeSandboxDesktopRunParams) (int64, error) {
+	result, err := db.Exec(ctx, resumeSandboxDesktopRun, arg.RunID, arg.Steps)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const retainLiveSandboxJobSource = `-- name: RetainLiveSandboxJobSource :one
 UPDATE sandbox_workspace_snapshots
  SET expires_at = greatest(expires_at, $1::timestamptz)
@@ -10450,6 +10939,209 @@ func (q *Queries) SandboxCLIAppGrantsEnabled(ctx context.Context, db DBTX) (bool
 	return enabled, err
 }
 
+const sandboxDesktopRun = `-- name: SandboxDesktopRun :one
+SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
+  integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
+  coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+ FROM sandbox_desktop_runs
+ WHERE id = $1::text::uuid AND session_id = $2::text::uuid
+ AND account_id = $3::text::uuid
+`
+
+type SandboxDesktopRunParams struct {
+	ID        string
+	SessionID string
+	AccountID string
+}
+
+type SandboxDesktopRunRow struct {
+	ID               string
+	SessionID        string
+	AccountID        string
+	Goal             string
+	IntegrationID    string
+	Model            string
+	Schema           []byte
+	MaxSteps         int32
+	Steps            int32
+	TypedCredentials []byte
+	State            string
+	HelpReason       string
+	HelpAskedAt      pgtype.Timestamptz
+	Answer           pgtype.Text
+	Data             []byte
+	ErrorCode        string
+	ErrorDetail      string
+	Calls            int32
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+}
+
+// One run of the account's session.
+func (q *Queries) SandboxDesktopRun(ctx context.Context, db DBTX, arg SandboxDesktopRunParams) (SandboxDesktopRunRow, error) {
+	row := db.QueryRow(ctx, sandboxDesktopRun, arg.ID, arg.SessionID, arg.AccountID)
+	var i SandboxDesktopRunRow
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.AccountID,
+		&i.Goal,
+		&i.IntegrationID,
+		&i.Model,
+		&i.Schema,
+		&i.MaxSteps,
+		&i.Steps,
+		&i.TypedCredentials,
+		&i.State,
+		&i.HelpReason,
+		&i.HelpAskedAt,
+		&i.Answer,
+		&i.Data,
+		&i.ErrorCode,
+		&i.ErrorDetail,
+		&i.Calls,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CacheReadTokens,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const sandboxDesktopRunCount = `-- name: SandboxDesktopRunCount :one
+SELECT count(*)::integer FROM sandbox_desktop_runs WHERE session_id = $1::text::uuid
+`
+
+func (q *Queries) SandboxDesktopRunCount(ctx context.Context, db DBTX, sessionID string) (int32, error) {
+	row := db.QueryRow(ctx, sandboxDesktopRunCount, sessionID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sandboxDesktopRunIDByKey = `-- name: SandboxDesktopRunIDByKey :one
+SELECT id::text AS id FROM sandbox_desktop_runs
+ WHERE session_id = $1::text::uuid AND idempotency_key = $2::text
+`
+
+type SandboxDesktopRunIDByKeyParams struct {
+	SessionID      string
+	IdempotencyKey string
+}
+
+func (q *Queries) SandboxDesktopRunIDByKey(ctx context.Context, db DBTX, arg SandboxDesktopRunIDByKeyParams) (string, error) {
+	row := db.QueryRow(ctx, sandboxDesktopRunIDByKey, arg.SessionID, arg.IdempotencyKey)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const sandboxDesktopRunSteps = `-- name: SandboxDesktopRunSteps :many
+SELECT n, content, results, note, coalesce(ai_request_id, '')::text AS ai_request_id, acted_at
+ FROM sandbox_desktop_run_steps WHERE run_id = $1::text::uuid ORDER BY n
+`
+
+type SandboxDesktopRunStepsRow struct {
+	N           int32
+	Content     []byte
+	Results     []byte
+	Note        string
+	AiRequestID string
+	ActedAt     pgtype.Timestamptz
+}
+
+// A run's steps in order: the model's content and its tool results.
+func (q *Queries) SandboxDesktopRunSteps(ctx context.Context, db DBTX, runID string) ([]SandboxDesktopRunStepsRow, error) {
+	rows, err := db.Query(ctx, sandboxDesktopRunSteps, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxDesktopRunStepsRow{}
+	for rows.Next() {
+		var i SandboxDesktopRunStepsRow
+		if err := rows.Scan(
+			&i.N,
+			&i.Content,
+			&i.Results,
+			&i.Note,
+			&i.AiRequestID,
+			&i.ActedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxDesktopRunsToAct = `-- name: SandboxDesktopRunsToAct :many
+SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, s.content, s.results
+ FROM sandbox_desktop_runs r
+ JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
+ WHERE r.session_id = ANY($1::text[]::uuid[])
+ AND r.state IN ('acting', 'waiting_for_person')
+ ORDER BY r.updated_at
+`
+
+type SandboxDesktopRunsToActRow struct {
+	ID          string
+	SessionID   string
+	AccountID   string
+	State       string
+	Steps       int32
+	MaxSteps    int32
+	HelpReason  string
+	HelpAskedAt pgtype.Timestamptz
+	Content     []byte
+	Results     []byte
+}
+
+// agentd's runs to work for the sessions it holds: acting ones, and ones
+// waiting for a person, with their last step (§4, §5).
+func (q *Queries) SandboxDesktopRunsToAct(ctx context.Context, db DBTX, sessionIds []string) ([]SandboxDesktopRunsToActRow, error) {
+	rows, err := db.Query(ctx, sandboxDesktopRunsToAct, sessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxDesktopRunsToActRow{}
+	for rows.Next() {
+		var i SandboxDesktopRunsToActRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.AccountID,
+			&i.State,
+			&i.Steps,
+			&i.MaxSteps,
+			&i.HelpReason,
+			&i.HelpAskedAt,
+			&i.Content,
+			&i.Results,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sandboxEgressProxyExists = `-- name: SandboxEgressProxyExists :one
 SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies
   WHERE id=$1::text::uuid AND account_id=$2::text::uuid)::boolean AS present
@@ -10871,6 +11563,43 @@ func (q *Queries) SandboxWorkspaceCanceled(ctx context.Context, db DBTX, arg San
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const saveSandboxDesktopRunResults = `-- name: SaveSandboxDesktopRunResults :execrows
+WITH step AS (
+  UPDATE sandbox_desktop_run_steps s SET results = $2::jsonb,
+    acted_at = CASE WHEN $1::boolean THEN now() ELSE NULL END
+   FROM sandbox_desktop_runs r
+   WHERE s.run_id = r.id AND s.n = r.steps AND r.id = $3::text::uuid AND r.steps = $4::integer
+   AND r.state IN ('acting', 'waiting_for_person')
+  RETURNING s.run_id)
+UPDATE sandbox_desktop_runs r SET updated_at = now(),
+  state = CASE WHEN $1::boolean THEN 'thinking' ELSE r.state END,
+  help_reason = CASE WHEN $1::boolean THEN NULL ELSE r.help_reason END,
+  help_asked_at = CASE WHEN $1::boolean THEN NULL ELSE r.help_asked_at END
+ FROM step WHERE r.id = step.run_id
+`
+
+type SaveSandboxDesktopRunResultsParams struct {
+	Done    bool
+	Results []byte
+	RunID   string
+	Steps   int32
+}
+
+// agentd stores a step's tool results; with done, every call has one and
+// the run goes back to the model (§4).
+func (q *Queries) SaveSandboxDesktopRunResults(ctx context.Context, db DBTX, arg SaveSandboxDesktopRunResultsParams) (int64, error) {
+	result, err := db.Exec(ctx, saveSandboxDesktopRunResults,
+		arg.Done,
+		arg.Results,
+		arg.RunID,
+		arg.Steps,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveSandboxJob = `-- name: SaveSandboxJob :execrows
@@ -11544,4 +12273,25 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 		&i.TcpPublicPort,
 	)
 	return i, err
+}
+
+const waitSandboxDesktopRun = `-- name: WaitSandboxDesktopRun :execrows
+UPDATE sandbox_desktop_runs SET state = 'waiting_for_person', help_reason = $1::text,
+  help_asked_at = now(), updated_at = now()
+ WHERE id = $2::text::uuid AND state = 'acting' AND steps = $3::integer
+`
+
+type WaitSandboxDesktopRunParams struct {
+	Reason string
+	RunID  string
+	Steps  int32
+}
+
+// agentd parks an acting run until a person hands the desktop back (§5).
+func (q *Queries) WaitSandboxDesktopRun(ctx context.Context, db DBTX, arg WaitSandboxDesktopRunParams) (int64, error) {
+	result, err := db.Exec(ctx, waitSandboxDesktopRun, arg.Reason, arg.RunID, arg.Steps)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

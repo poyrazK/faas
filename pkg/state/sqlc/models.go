@@ -19436,6 +19436,48 @@ type SandboxCredentialSealAudit struct {
 	SealedAt      pgtype.Timestamptz
 }
 
+type SandboxDesktopRun struct {
+	ID               pgtype.UUID
+	SessionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	IdempotencyKey   string
+	Goal             string
+	IntegrationID    pgtype.UUID
+	Model            string
+	Schema           []byte
+	MaxSteps         int32
+	TypedCredentials []byte
+	Steps            int32
+	State            string
+	ClaimedAt        pgtype.Timestamptz
+	HelpReason       pgtype.Text
+	HelpAskedAt      pgtype.Timestamptz
+	Answer           pgtype.Text
+	Data             []byte
+	ErrorCode        pgtype.Text
+	ErrorDetail      pgtype.Text
+	Calls            int32
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+}
+
+type SandboxDesktopRunStep struct {
+	RunID        pgtype.UUID
+	N            int32
+	Content      []byte
+	Results      []byte
+	Note         string
+	AiRequestID  pgtype.Text
+	InputTokens  int64
+	OutputTokens int64
+	CreatedAt    pgtype.Timestamptz
+	ActedAt      pgtype.Timestamptz
+}
+
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
