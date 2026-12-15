@@ -788,13 +788,21 @@ UPDATE sandbox_sessions SET placed_node_id=sqlc.arg(node_id)::text,
   placed_instance_id=sqlc.arg(instance_id)::text, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state IN ('starting','resuming');
 
--- name: MarkSandboxSessionReady :execrows
+-- name: MarkSandboxSessionReady :one
 -- The VM is up: record where it runs, so a read mints a token that reaches it.
--- The browser started with the session's request rules (ADR-20261214102716
--- §3), which change only once it is ready, so their revision is applied.
-UPDATE sandbox_sessions SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
-  fork_capture_id=NULL, last_activity_at=now(), browser_request_rules_applied=browser_request_rules_revision, updated_at=now()
- WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
+-- A browser that started fresh did so with the session's request rules
+-- (ADR-20261214102716 §3), which change only once it is ready, so their
+-- revision is applied. One restored from a fork's or checkpoint's capture
+-- holds the rules of the capture's time instead: none is applied until the
+-- resync action the store queues has run (restored says which).
+UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
+  fork_capture_id=NULL, last_activity_at=now(),
+  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
+ FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
+        WHERE o.id=sqlc.arg(session_id)::text::uuid FOR UPDATE) old
+ WHERE sb.id=old.id AND sb.lease_token=sqlc.arg(lease_token)::text AND sb.state='starting'
+ RETURNING old.restored::boolean AS restored, sb.account_id::text AS account_id, (sb.browser AND sb.desktop_resolution IS NULL)::boolean AS browser,
+  coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision;
 
 -- name: RenewSandboxSessionLease :one
 -- Renewing also records the last call agentd has seen, so last_activity_at
@@ -2001,6 +2009,16 @@ SELECT sb.id, sb.account_id, n.next_seq,
  AND (sqlc.arg(kind)::text <> 'extract' OR n.extracts < sqlc.arg(max_extracts)::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
+
+-- name: InsertSandboxRequestRulesResync :execrows
+-- ADR-20261214102716 §3: a browser session restored from a capture gets its
+-- stored rules again as its next action; it is the session's own, outside
+-- the API's budgets, and queued once.
+INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
+SELECT sqlc.arg(session_id)::text::uuid, sqlc.arg(account_id)::text::uuid,
+  coalesce((SELECT max(a.seq) FROM sandbox_actions a WHERE a.session_id = sqlc.arg(session_id)::text::uuid), 0) + 1,
+  'request_rules', sqlc.arg(args)::jsonb, sqlc.arg(idempotency_key)::text
+ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING;
 
 -- name: SandboxActionByIdempotencyKey :one
 SELECT id::text AS id, seq, kind, args FROM sandbox_actions

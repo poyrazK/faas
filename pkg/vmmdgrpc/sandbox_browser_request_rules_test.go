@@ -32,6 +32,8 @@ func TestRequestRulesActionCommand(t *testing.T) {
 			append(slices.Clone(head), "--revision", "3", "--rules-b64", base64.StdEncoding.EncodeToString([]byte(rules)))},
 		{"a clear", rr(`{"revision":4}`),
 			append(slices.Clone(head), "--revision", "4", "--rules-b64", base64.StdEncoding.EncodeToString([]byte("[]")))},
+		{"a resync", rr(`{"revision":2,"rules":` + rules + `,"resync":true}`),
+			append(slices.Clone(head), "--revision", "2", "--rules-b64", base64.StdEncoding.EncodeToString([]byte(rules)), "--resync")},
 	} {
 		argv, problem := vmmdgrpc.SessionActionCommand(tc.a, web)
 		if problem != "" || !slices.Equal(argv, tc.want) {
@@ -48,6 +50,7 @@ func TestRequestRulesActionCommand(t *testing.T) {
 		{"no body", rr(``)},
 		{"not JSON", rr(`--revision`)},
 		{"a bad action", rr(`{"revision":1,"rules":[{"id":"x","url":"**","action":"explode"}]}`)},
+		{"a preset that blocks everything", rr(`{"revision":1,"rules":[{"id":"preset","action":"block"}]}`)},
 		{"a screenshot", screenshot},
 		{"rules on a click", onClick},
 	} {

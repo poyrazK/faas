@@ -1682,6 +1682,32 @@ test('a mock body comes from body, body_base64 or a workspace file', () => {
   assert.match(warned[0], /request rule d: ENOENT; it answers with an empty body/);
 });
 
+test('a body_path read is lazy: a file that lands after the rules is served', () => {
+  const warned = [];
+  let present = false;
+  let reads = 0;
+  const [m] = rr.compileRules([{ id: 'm', url: '*', action: 'mock', body_path: '/workspace/late.json' }], {
+    read: () => { reads++; if (!present) { throw new Error('ENOENT'); } return Buffer.from('late'); }, warn: (w) => warned.push(w) });
+  assert.equal(reads, 0, 'compiling reads nothing');
+  assert.equal(m.mockBody, '');
+  assert.equal(m.mockBody, '');
+  assert.equal(warned.length, 1, 'the same failure warns once');
+  present = true;
+  assert.equal(Buffer.from(m.mockBody, 'base64').toString(), 'late');
+  assert.equal(Buffer.from(m.mockBody, 'base64').toString(), 'late');
+  assert.equal(reads, 3, 'a read body is kept');
+});
+
+test('a resync replaces the rules whatever revision the browser holds', async () => {
+  const store = rr.requestRuleStore({ rules: [{ id: 'a', url: '*', action: 'block' }], revision: 5 });
+  assert.equal((await store.set([], 2)).revision, 5, 'an older change is ignored');
+  const v = await store.set([{ id: 'b', url: '*', action: 'block' }], 2, { resync: true });
+  assert.equal(v.revision, 2);
+  assert.deepEqual(v.rules.map((r) => r.id), ['b']);
+  assert.deepEqual(rr.requestRulesArgs(['request_rules', '--revision', '2', '--rules-b64', Buffer.from('[]').toString('base64'), '--resync']),
+    { get: false, revision: 2, rules: [], resync: true });
+});
+
 test('a mock answers only hosts egress would let out', async () => {
   let t = 0;
   const asked = [];
@@ -1769,7 +1795,7 @@ test('capture marks requests a rule handled, before or after they are logged', (
 test('act request_rules reads its flags', () => {
   const b64 = Buffer.from(JSON.stringify([{ id: 'a', url: '*', action: 'block' }])).toString('base64');
   assert.deepEqual(rr.requestRulesArgs(['request_rules', '--revision', '4', '--rules-b64', b64, '--action-id', 'x']),
-    { get: false, revision: 4, rules: [{ id: 'a', url: '*', action: 'block' }] });
+    { get: false, revision: 4, rules: [{ id: 'a', url: '*', action: 'block' }], resync: false });
   assert.equal(rr.requestRulesArgs(['request_rules', '--get']).get, true);
   assert.throws(() => rr.requestRulesArgs(['request_rules', '--revision', '0', '--rules-b64', b64]), /--revision N/);
   assert.throws(() => rr.requestRulesArgs(['request_rules', '--rules-b64', Buffer.from('{}').toString('base64'), '--revision', '1']), /JSON list/);

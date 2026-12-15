@@ -1589,6 +1589,9 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			rules = []byte("[]")
 		}
 		argv = append(argv, "--revision", strconv.FormatInt(rr.Revision, 10), "--rules-b64", base64.StdEncoding.EncodeToString(rules))
+		if rr.Resync {
+			argv = append(argv, "--resync")
+		}
 	default:
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}

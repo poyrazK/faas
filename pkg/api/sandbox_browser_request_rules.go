@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -66,6 +67,11 @@ type SandboxBrowserRequestRulesAction struct {
 	Get      bool                        `json:"get,omitempty"`
 	Revision int64                       `json:"revision,omitempty"`
 	Rules    []SandboxBrowserRequestRule `json:"rules,omitempty"`
+	// Resync replaces the guest's rules whatever revision it holds: a
+	// session restored from a fork's or checkpoint's capture holds the
+	// rules of the capture's time, which may carry any revision (§3). Only
+	// the store queues one; the HTTP API never takes it.
+	Resync bool `json:"resync,omitempty"`
 }
 
 // ValidateSandboxBrowserRequestRulesAction says why a is not a
@@ -75,7 +81,7 @@ func ValidateSandboxBrowserRequestRulesAction(a *SandboxBrowserRequestRulesActio
 	case a == nil:
 		return "request_rules needs its rules or get"
 	case a.Get:
-		if a.Revision != 0 || a.Rules != nil {
+		if a.Revision != 0 || a.Rules != nil || a.Resync {
 			return "request_rules get takes no rules"
 		}
 		return ""
@@ -83,15 +89,20 @@ func ValidateSandboxBrowserRequestRulesAction(a *SandboxBrowserRequestRulesActio
 		return "request_rules needs a revision of 1 or more"
 	}
 	// The effective list may hold the preset rule, which the caller's
-	// rules can't: check it as the guest gets it.
+	// rules can't: check it as the guest gets it. It is only ever the last
+	// rule, as Effective builds it, so nothing else hides under its id.
 	var own []SandboxBrowserRequestRule
 	var preset []string
-	for _, r := range a.Rules {
-		if r.ID == SandboxBrowserRequestRulePresetID {
-			preset = r.ResourceTypes
+	for i, r := range a.Rules {
+		if r.ID != SandboxBrowserRequestRulePresetID {
+			own = append(own, r)
 			continue
 		}
-		own = append(own, r)
+		want := SandboxBrowserRequestRule{ID: SandboxBrowserRequestRulePresetID, Action: SandboxBrowserRequestRuleBlock, ResourceTypes: r.ResourceTypes}
+		if i != len(a.Rules)-1 || len(r.ResourceTypes) == 0 || !reflect.DeepEqual(r, want) {
+			return "the preset rule is the last rule and blocks resource_types only"
+		}
+		preset = r.ResourceTypes
 	}
 	if p := ValidateSandboxBrowserRequestRules(SandboxBrowserRequestRules{RequestRules: own, BlockResourceTypes: preset}); p != nil {
 		return p.Detail
@@ -165,7 +176,10 @@ var (
 	sandboxRequestRuleIDRE     = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 	sandboxRequestHeaderNameRE = regexp.MustCompile(`^[!#$%&'*+.^_` + "`" + `|~0-9A-Za-z-]{1,256}$`)
 	sandboxRequestMethodRE     = regexp.MustCompile(`^[A-Z]{1,16}$`)
-	sandboxCredentialInValueRE = regexp.MustCompile(`gregale_ph_[a-z2-7]{32}`)
+	// A secret header's value is one placeholder, after at most a scheme
+	// word ("Bearer ") or a cookie name ("sid="), so no literal secret rides
+	// beside it (§2).
+	sandboxCredentialInValueRE = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9-]{0,31} |[A-Za-z0-9_.-]{1,64}=)?gregale_ph_[a-z2-7]{32}$`)
 )
 
 // sandboxRequestFixedHeaders can't be set or removed by a rule (§1).
@@ -365,8 +379,9 @@ func validHeaders(bad func(string, ...any) *SandboxBrowserRequestRulesProblem, f
 			return bad("%s.%s holds no line breaks", field, name)
 		case request && SandboxBrowserSecretHeader(name) && !sandboxCredentialInValueRE.MatchString(value):
 			return &SandboxBrowserRequestRulesProblem{Code: CodeSandboxBrowserRequestRuleSecret, Detail: fmt.Sprintf(
-				"%s.%s carries a secret, so its value must hold a brokered credential's placeholder "+
-					"(gregale_ph_...), which the egress gateway swaps for the value; a literal secret would be "+
+				"%s.%s carries a secret, so its value must be a brokered credential's placeholder "+
+					"(gregale_ph_..., optionally after a scheme such as \"Bearer \" or a cookie name such as \"sid=\"), "+
+					"which the egress gateway swaps for the value; a literal secret would be "+
 					"stored and shown on reads; see %s", field, name, SandboxBrowserDocsURL)}
 		}
 	}

@@ -321,13 +321,10 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	if kind == "" || idempotencyKey == "" || len(idempotencyKey) > 255 {
 		return SandboxAction{}, false, errors.New("create sandbox action: incomplete action")
 	}
-	raw, err := json.Marshal(args)
+	params, err := apiActionParams(accountID, sessionID, kind, args, idempotencyKey, maxActions)
 	if err != nil {
-		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
+		return SandboxAction{}, false, err
 	}
-	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
-		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserCaptureKinds,
-		MaxPdfs: int32(api.SandboxBrowserPDFsPerSessionMax), MaxExtracts: int32(api.SandboxBrowserExtractsPerSessionMax)}
 	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
@@ -351,6 +348,20 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 		return found, ok, err
 	}
 	return SandboxAction{}, false, s.apiActionRefusal(ctx, accountID, sessionID, kind, maxActions)
+}
+
+// apiActionParams is an HTTP API action's insert. Read kinds (capture reads
+// and request_rules, api.SandboxBrowserReadBudgetKinds) count against their
+// own budget, not the session's action cap.
+func apiActionParams(accountID, sessionID, kind string, args SandboxActionArgs, idempotencyKey string,
+	maxActions int) (sqlc.InsertSandboxAPIActionParams, error) {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return sqlc.InsertSandboxAPIActionParams{}, fmt.Errorf("encode sandbox action: %w", err)
+	}
+	return sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
+		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserReadBudgetKinds,
+		MaxPdfs: int32(api.SandboxBrowserPDFsPerSessionMax), MaxExtracts: int32(api.SandboxBrowserExtractsPerSessionMax)}, nil
 }
 
 // apiActionByKey reads the session's action recorded under key, if any.
@@ -386,7 +397,7 @@ func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID, kind
 	}
 	th, err := s.BrowserSessionThread(ctx, accountID, sessionID)
 	live := !slices.Contains([]string{"closed", "expired", "failed"}, th.State)
-	if api.IsSandboxBrowserCaptureKind(kind) {
+	if api.IsSandboxBrowserReadBudgetKind(kind) {
 		if err == nil && th.CaptureReads >= maxActions && live {
 			return &SandboxActionsFullError{Limit: maxActions, CaptureReads: true}
 		}
@@ -566,20 +577,31 @@ func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitC
 	}
 	// No row: the action is not running or the lease is gone, as before
 	// the session id was returned; nothing ended, so nothing is nudged.
-	row, err := s.q.FinishSandboxAction(ctx, s.pool, params)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("finish sandbox action: %w", err)
-	}
 	// ADR-20261214102716 §3: a request_rules action that ran to a clean end
-	// means the guest runs its revision.
-	if row.Kind == api.SandboxBrowserActionRequestRules && exitCode != nil && *exitCode == 0 && row.RequestRulesRevision > 0 {
-		if _, err := s.q.MarkSandboxSessionRequestRulesApplied(ctx, s.pool, sqlc.MarkSandboxSessionRequestRulesAppliedParams{
-			SessionID: row.SessionID, Revision: row.RequestRulesRevision, LeaseToken: token}); err != nil {
-			return fmt.Errorf("mark sandbox request rules applied: %w", err)
+	// means the guest runs its revision. The action's end and that revision
+	// commit together, so a failed second write is retried with the first.
+	var row sqlc.FinishSandboxActionRow
+	found := true
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		row, err = s.q.FinishSandboxAction(ctx, tx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			found = false
+			return nil
 		}
+		if err != nil {
+			return fmt.Errorf("finish sandbox action: %w", err)
+		}
+		if row.Kind == api.SandboxBrowserActionRequestRules && exitCode != nil && *exitCode == 0 && row.RequestRulesRevision > 0 {
+			if _, err := s.q.MarkSandboxSessionRequestRulesApplied(ctx, tx, sqlc.MarkSandboxSessionRequestRulesAppliedParams{
+				SessionID: row.SessionID, Revision: row.RequestRulesRevision, LeaseToken: token}); err != nil {
+				return fmt.Errorf("mark sandbox request rules applied: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil || !found {
+		return err
 	}
 	// An HTTP API action is settled as it ends: apid has nothing to post.
 	if row.Deliver {
@@ -779,7 +801,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, ErrNotFound
 	}
 	row, err := s.q.SandboxActionThread(ctx, s.pool, sqlc.SandboxActionThreadParams{SessionID: id, AccountID: accountID,
-		CaptureKinds: api.SandboxBrowserCaptureKinds})
+		CaptureKinds: api.SandboxBrowserReadBudgetKinds})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxThread{}, ErrNotFound
 	}

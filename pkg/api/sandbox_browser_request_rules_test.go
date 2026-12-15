@@ -130,3 +130,52 @@ func TestSandboxBrowserRequestRulesEffective(t *testing.T) {
 		t.Fatal("empty rules have an effective rule")
 	}
 }
+
+// adr: 20261214102716 §2 — a secret header is one placeholder, after at
+// most a scheme word or a cookie name; nothing literal rides beside it.
+func TestSandboxBrowserSecretHeaderTakesOnlyAPlaceholder(t *testing.T) {
+	const ph = "gregale_ph_abcdefghijklmnopqrstuvwxyz234567"
+	set := func(name, value string) SandboxBrowserRequestRules {
+		return SandboxBrowserRequestRules{RequestRules: []SandboxBrowserRequestRule{{ID: "h", URL: "**",
+			Action: SandboxBrowserRequestRuleModify, SetHeaders: map[string]string{name: value}}}}
+	}
+	for _, v := range []string{ph, "Bearer " + ph, "Basic " + ph} {
+		if p := ValidateSandboxBrowserRequestRules(set("Authorization", v)); p != nil {
+			t.Errorf("%q refused: %s", v, p.Detail)
+		}
+	}
+	if p := ValidateSandboxBrowserRequestRules(set("Cookie", "sid="+ph)); p != nil {
+		t.Errorf("a cookie refused: %s", p.Detail)
+	}
+	for _, v := range []string{"Bearer sk-live-REAL " + ph, ph + " sk-live-REAL", "Bearer sk-live-REAL", "x" + ph} {
+		if p := ValidateSandboxBrowserRequestRules(set("Authorization", v)); p == nil || p.Code != CodeSandboxBrowserRequestRuleSecret {
+			t.Errorf("%q = %v, want a secret refusal", v, p)
+		}
+	}
+}
+
+// adr: 20261214102716 §3 — the preset rule in an action is the one Effective
+// builds: last, block, resource_types only.
+func TestSandboxBrowserRequestRulesActionPresetIsStrict(t *testing.T) {
+	ok := SandboxBrowserRequestRules{RequestRules: []SandboxBrowserRequestRule{{ID: "a", URL: "**/ads/**", Action: SandboxBrowserRequestRuleBlock}},
+		BlockResourceTypes: []string{"image"}}
+	if p := ValidateSandboxBrowserRequestRulesAction(&SandboxBrowserRequestRulesAction{Revision: 1, Rules: ok.Effective()}); p != "" {
+		t.Fatalf("effective list refused: %s", p)
+	}
+	if p := ValidateSandboxBrowserRequestRulesAction(&SandboxBrowserRequestRulesAction{Revision: 1, Rules: ok.Effective(), Resync: true}); p != "" {
+		t.Fatalf("resync refused: %s", p)
+	}
+	preset := SandboxBrowserRequestRulePresetID
+	for name, rules := range map[string][]SandboxBrowserRequestRule{
+		"no types":    {{ID: preset, Action: SandboxBrowserRequestRuleBlock}},
+		"a mock":      {{ID: preset, Action: SandboxBrowserRequestRuleMock, ResourceTypes: []string{"image"}}},
+		"a url":       {{ID: preset, Action: SandboxBrowserRequestRuleBlock, URL: "**", ResourceTypes: []string{"image"}}},
+		"a header":    {{ID: preset, Action: SandboxBrowserRequestRuleModify, ResourceTypes: []string{"image"}, SetHeaders: map[string]string{"Authorization": "x"}}},
+		"not last":    {{ID: preset, Action: SandboxBrowserRequestRuleBlock, ResourceTypes: []string{"image"}}, {ID: "a", URL: "**", Action: SandboxBrowserRequestRuleBlock}},
+		"two presets": {{ID: preset, Action: SandboxBrowserRequestRuleBlock, ResourceTypes: []string{"image"}}, {ID: preset, Action: SandboxBrowserRequestRuleBlock, ResourceTypes: []string{"font"}}},
+	} {
+		if p := ValidateSandboxBrowserRequestRulesAction(&SandboxBrowserRequestRulesAction{Revision: 1, Rules: rules}); p == "" {
+			t.Errorf("%s was taken", name)
+		}
+	}
+}

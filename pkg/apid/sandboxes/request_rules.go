@@ -22,7 +22,8 @@ import (
 // implements it.
 type RequestRulesStore interface {
 	ActionStore
-	UpdateSandboxRequestRules(ctx context.Context, accountID, sessionID string, rules api.SandboxBrowserRequestRules) (int64, error)
+	UpdateSandboxRequestRules(ctx context.Context, accountID, sessionID string, rules api.SandboxBrowserRequestRules,
+		idempotencyKey string, maxReads int) (agentstore.SandboxAction, error)
 }
 
 // requestRulesBodyMaxBytes bounds a PUT body: the list's JSON limit with
@@ -79,22 +80,33 @@ func (h *Handler) requestRulesSession(w http.ResponseWriter, r *http.Request, ac
 		api.WriteProblem(w, api.ErrValidation("request rules go with a browser session"))
 		return nil, agentstore.Sandbox{}, false
 	}
+	// A session gregale_browser opened for an agent thread is that thread's
+	// alone, as for every other action.
+	if p := h.apiActionSessionRefusal(r.Context(), store, acct, sb, api.SandboxBrowserActionRequestRules); p != nil {
+		api.WriteProblem(w, p)
+		return nil, agentstore.Sandbox{}, false
+	}
 	return store, sb, true
 }
 
 // GetRequestRules handles GET /v1/sandboxes/{id}/browser/request-rules: the
-// stored list, and each rule's hits when the browser is running and answers
-// within SandboxBrowserRequestRulesWaitSec.
+// stored list, and each rule's hits when the browser is running (ready) and
+// answers within SandboxBrowserRequestRulesWaitSec. A frozen session is not
+// woken for a read: it answers without hits.
 func (h *Handler) GetRequestRules(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	store, sb, ok := h.requestRulesSession(w, r, acct, "sandbox.request_rules.get")
 	if !ok {
 		return
 	}
 	out := requestRulesView(sb)
-	if sb.State == agentstore.SandboxReady || sb.State == agentstore.SandboxFrozen {
+	if sb.State == agentstore.SandboxReady {
 		args := agentstore.SandboxActionArgs{RequestRules: &api.SandboxBrowserRequestRulesAction{Get: true}}
-		if res, done, _ := h.runRequestRulesAction(r.Context(), store, acct, sb.ID, args); done {
-			out.Hits = guestRuleHits(res)
+		limit := api.SandboxBrowserCaptureReadsMax[acct.Plan.PlanIndex()]
+		if action, _, err := store.CreateSandboxAPIAction(r.Context(), acct.ID, sb.ID, api.SandboxBrowserActionRequestRules,
+			args, randomActionKey(), limit); err == nil {
+			if res, err := h.waitForRequestRules(r.Context(), store, acct.ID, sb.ID, action.Seq); err == nil && res.State == agentstore.SandboxActionDone {
+				out.Hits = guestRuleHits(res)
+			}
 		}
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
@@ -114,7 +126,10 @@ func (h *Handler) PutRequestRules(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, p)
 		return
 	}
-	rev, err := store.UpdateSandboxRequestRules(r.Context(), acct.ID, sb.ID, body)
+	// The rules and the action that carries them commit together: a session
+	// whose read budget is used up keeps its rules.
+	limit := api.SandboxBrowserCaptureReadsMax[acct.Plan.PlanIndex()]
+	action, err := store.UpdateSandboxRequestRules(r.Context(), acct.ID, sb.ID, body, randomActionKey(), limit)
 	if errors.Is(err, agentstore.ErrSandboxRequestRulesNotRunning) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxBrowserRequestRulesNotRunning, "Browser not running",
 			"request rules change on a session whose browser is running (ready); this one is "+sb.State+
@@ -122,17 +137,17 @@ func (h *Handler) PutRequestRules(w http.ResponseWriter, r *http.Request, acct s
 		return
 	}
 	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.request_rules.put", err))
+		api.WriteProblem(w, h.createActionProblem(acct, limit, err))
 		return
 	}
+	rev := action.Args.RequestRules.Revision
 	sb.RequestRules, sb.RequestRulesRevision = body, rev
 	out := requestRulesView(sb)
-	args := agentstore.SandboxActionArgs{RequestRules: &api.SandboxBrowserRequestRulesAction{Revision: rev, Rules: body.Effective()}}
-	res, done, err := h.runRequestRulesAction(r.Context(), store, acct, sb.ID, args)
+	res, err := h.waitForRequestRules(r.Context(), store, acct.ID, sb.ID, action.Seq)
 	switch {
 	case err != nil:
 		api.WriteProblem(w, h.problem(acct, "sandbox.request_rules.action", err))
-	case !done:
+	case res.State != agentstore.SandboxActionDone:
 		httpkit.WriteJSON(w, http.StatusAccepted, out)
 	case res.ExitCode == nil || *res.ExitCode != 0:
 		api.WriteProblem(w, requestRulesActionProblem(res))
@@ -143,19 +158,8 @@ func (h *Handler) PutRequestRules(w http.ResponseWriter, r *http.Request, acct s
 	}
 }
 
-// runRequestRulesAction queues a request_rules action and waits
-// SandboxBrowserRequestRulesWaitSec for it; done says it ended.
-func (h *Handler) runRequestRulesAction(ctx context.Context, store RequestRulesStore, acct state.Account, id string,
-	args agentstore.SandboxActionArgs) (agentstore.SandboxActionResult, bool, error) {
-	limit := api.SandboxBrowserCaptureReadsMax[acct.Plan.PlanIndex()]
-	action, _, err := store.CreateSandboxAPIAction(ctx, acct.ID, id, api.SandboxBrowserActionRequestRules, args, randomActionKey(), limit)
-	if err != nil {
-		return agentstore.SandboxActionResult{}, false, err
-	}
-	res, err := h.waitForRequestRules(ctx, store, acct.ID, id, action.Seq)
-	return res, err == nil && res.State == agentstore.SandboxActionDone, err
-}
-
+// waitForRequestRules waits SandboxBrowserRequestRulesWaitSec for a
+// request_rules action to end.
 func (h *Handler) waitForRequestRules(ctx context.Context, store ActionStore, accountID, id string, seq int) (agentstore.SandboxActionResult, error) {
 	deadline := h.now().Add(time.Duration(api.SandboxBrowserRequestRulesWaitSec) * time.Second)
 	for {

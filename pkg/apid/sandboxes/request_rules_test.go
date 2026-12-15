@@ -16,21 +16,35 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-func (f *fakeStore) UpdateSandboxRequestRules(_ context.Context, accountID, sessionID string, rules api.SandboxBrowserRequestRules) (int64, error) {
+func (f *fakeStore) UpdateSandboxRequestRules(ctx context.Context, accountID, sessionID string, rules api.SandboxBrowserRequestRules,
+	key string, maxReads int) (agentstore.SandboxAction, error) {
+	f.mu.Lock()
+	i := -1
+	for j, sb := range f.sessions {
+		if sb.AccountID == accountID && sb.ID == sessionID {
+			i = j
+		}
+	}
+	if i < 0 {
+		f.mu.Unlock()
+		return agentstore.SandboxAction{}, agentstore.ErrNotFound
+	}
+	if st := f.sessions[i].State; st != agentstore.SandboxReady && st != agentstore.SandboxFrozen {
+		f.mu.Unlock()
+		return agentstore.SandboxAction{}, agentstore.ErrSandboxRequestRulesNotRunning
+	}
+	rev := f.sessions[i].RequestRulesRevision + 1
+	f.mu.Unlock()
+	// Like the store's transaction: no action, no change.
+	args := agentstore.SandboxActionArgs{RequestRules: &api.SandboxBrowserRequestRulesAction{Revision: rev, Rules: rules.Effective()}}
+	a, _, err := f.CreateSandboxAPIAction(ctx, accountID, sessionID, api.SandboxBrowserActionRequestRules, args, key, maxReads)
+	if err != nil {
+		return agentstore.SandboxAction{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for i, sb := range f.sessions {
-		if sb.AccountID != accountID || sb.ID != sessionID {
-			continue
-		}
-		if sb.State != agentstore.SandboxReady && sb.State != agentstore.SandboxFrozen {
-			return 0, agentstore.ErrSandboxRequestRulesNotRunning
-		}
-		f.sessions[i].RequestRules = rules
-		f.sessions[i].RequestRulesRevision++
-		return f.sessions[i].RequestRulesRevision, nil
-	}
-	return 0, agentstore.ErrNotFound
+	f.sessions[i].RequestRules, f.sessions[i].RequestRulesRevision = rules, rev
+	return a, nil
 }
 
 func TestCreateStoresRequestRules(t *testing.T) {
@@ -44,6 +58,11 @@ func TestCreateStoresRequestRules(t *testing.T) {
 	if _, code := f.create(t, pro(), body); code != http.StatusCreated ||
 		len(f.store.admitted.RequestRules.RequestRules) != 1 || f.store.admitted.RequestRules.BlockResourceTypes[0] != "image" {
 		t.Fatalf("create = %d admitted %+v", code, f.store.admitted.RequestRules)
+	}
+	// Reads show the stored rules.
+	if sb, _ := f.create(t, pro(), body); len(sb.RequestRules) != 1 || sb.RequestRules[0].ID != "ads" ||
+		len(sb.BlockResourceTypes) != 1 || sb.BlockResourceTypes[0] != "image" {
+		t.Fatalf("view = %+v %v", sb.RequestRules, sb.BlockResourceTypes)
 	}
 	for name, body := range map[string]string{
 		"no browser":     `{"preset":"codex","block_resource_types":["image"]}`,
@@ -103,5 +122,66 @@ func TestPutRequestRules(t *testing.T) {
 	if w := f.putRules(t, "sbx-web", body); w.Code != http.StatusConflict ||
 		!strings.Contains(w.Body.String(), api.CodeSandboxBrowserRequestRulesNotRunning) {
 		t.Fatalf("a paused session = %d %s", w.Code, w.Body)
+	}
+}
+
+func (f *fixture) getRules(t *testing.T, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/v1/sandboxes/"+id+"/browser/request-rules", nil)
+	r.SetPathValue("id", id)
+	w := httptest.NewRecorder()
+	f.h.GetRequestRules(w, r, pro())
+	return w
+}
+
+func (f *fixture) setState(id, state string) {
+	for i := range f.store.sessions {
+		if f.store.sessions[i].ID == id {
+			f.store.sessions[i].State = state
+		}
+	}
+}
+
+// A read of a frozen session's rules does not queue an action, which would
+// wake its VM; it answers from the stored list without hits.
+func TestGetRequestRulesDoesNotWakeAFrozenSession(t *testing.T) {
+	f := actionsFixture(t)
+	f.h.BrowserRequestRules = true
+	f.setState("sbx-web", agentstore.SandboxFrozen)
+	if w := f.getRules(t, "sbx-web"); w.Code != http.StatusOK || len(f.store.apiActions) != 0 {
+		t.Fatalf("frozen get = %d, %d actions", w.Code, len(f.store.apiActions))
+	}
+	f.setState("sbx-web", agentstore.SandboxReady)
+	if w := f.getRules(t, "sbx-web"); w.Code != http.StatusOK || len(f.store.apiActions) != 1 {
+		t.Fatalf("ready get = %d, %d actions", w.Code, len(f.store.apiActions))
+	}
+}
+
+// A PUT whose action cannot be queued leaves the stored rules as they were.
+func TestPutRequestRulesRefusedKeepsTheRules(t *testing.T) {
+	f := actionsFixture(t)
+	f.h.BrowserRequestRules = true
+	f.store.actionErr = &agentstore.SandboxActionsFullError{Limit: 1, CaptureReads: true}
+	w := f.putRules(t, "sbx-web", `{"request_rules":[{"id":"ads","url":"**/ads/**","action":"block"}]}`)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "SandboxBrowserCaptureReadsMax") {
+		t.Fatalf("full = %d %s", w.Code, w.Body)
+	}
+	for _, sb := range f.store.sessions {
+		if sb.ID == "sbx-web" && (sb.RequestRulesRevision != 0 || !sb.RequestRules.Empty()) {
+			t.Fatalf("rules changed: %+v rev %d", sb.RequestRules, sb.RequestRulesRevision)
+		}
+	}
+}
+
+// An agent thread's browser session takes no rules from the HTTP API.
+func TestRequestRulesRefusedOnAnAgentSession(t *testing.T) {
+	f := actionsFixture(t)
+	f.h.BrowserRequestRules = true
+	f.store.threads = map[string]agentstore.SandboxThread{"sbx-web": {EndpointID: "ep-1", ThreadID: "th-1"}}
+	if w := f.putRules(t, "sbx-web", `{}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), api.CodeSandboxAgentBrowser) {
+		t.Fatalf("put = %d %s", w.Code, w.Body)
+	}
+	if w := f.getRules(t, "sbx-web"); w.Code != http.StatusConflict || len(f.store.apiActions) != 0 {
+		t.Fatalf("get = %d %s", w.Code, w.Body)
 	}
 }

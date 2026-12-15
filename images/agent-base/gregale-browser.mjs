@@ -86,7 +86,7 @@
 //                                            HAR (ADR-20261206083500 §4)
 //
 //   gregale-browser act storage_state_import --path P [--remove]
-//   gregale-browser act request_rules --get | --revision N --rules-b64 B
+//   gregale-browser act request_rules --get | --revision N --rules-b64 B [--resync]
 //   gregale-browser act storage_state_export [--path P]
 //                                            load a Playwright storageState
 //                                            file into the default context,
@@ -4769,34 +4769,47 @@ export function requestResourceType(t) {
   return ['document', 'stylesheet', 'image', 'media', 'font', 'script', 'xhr', 'fetch', 'websocket', 'manifest'].includes(n) ? n : 'other';
 }
 
-// compileRules readies a rule list for matching; a mock's body_path is read
-// here, and one that can't be read answers with an empty body (warn says why).
+// compileRules readies a rule list for matching. A mock's body_path is read
+// when the mock first answers, not here: rules set at create reach the
+// browser before the session's files do. Until the file can be read the mock
+// answers with an empty body (warn says why, once) and tries again on the
+// next request; once read, the body is kept.
 export function compileRules(rules, { read = readFileSync, warn = () => {} } = {}) {
   return (Array.isArray(rules) ? rules : []).map((r) => {
     const c = { ...r, re: ruleGlob(r.url), types: r.resource_types?.length ? new Set(r.resource_types) : null,
       methods: r.methods?.length ? new Set(r.methods) : null };
-    if (r.action === 'mock') {
-      let body = Buffer.alloc(0);
-      try {
-        if (r.body_base64) {
-          body = Buffer.from(r.body_base64, 'base64');
-        } else if (r.body) {
-          body = Buffer.from(r.body, 'utf8');
-        } else if (r.body_path) {
-          if (!uploadPath(r.body_path)) {
-            throw new Error('body_path is not under /workspace');
-          }
-          body = read(r.body_path);
-          if (body.length > REQUEST_RULE_MOCK_FILE_MAX) {
-            throw new Error(`body_path is larger than ${REQUEST_RULE_MOCK_FILE_MAX} bytes`);
-          }
-        }
-      } catch (err) {
-        warn(`request rule ${r.id}: ${err.message}; it answers with an empty body`);
-        body = Buffer.alloc(0);
-      }
-      c.mockBody = body.toString('base64');
+    if (r.action !== 'mock') {
+      return c;
     }
+    if (r.body_base64 || r.body || !r.body_path) {
+      const body = r.body_base64 ? Buffer.from(r.body_base64, 'base64') : Buffer.from(r.body || '', 'utf8');
+      c.mockBody = body.toString('base64');
+      return c;
+    }
+    let kept = null;
+    let warned = '';
+    Object.defineProperty(c, 'mockBody', { enumerable: true, get() {
+      if (kept !== null) {
+        return kept;
+      }
+      try {
+        if (!uploadPath(r.body_path)) {
+          throw new Error('body_path is not under /workspace');
+        }
+        const body = read(r.body_path);
+        if (body.length > REQUEST_RULE_MOCK_FILE_MAX) {
+          throw new Error(`body_path is larger than ${REQUEST_RULE_MOCK_FILE_MAX} bytes`);
+        }
+        kept = body.toString('base64');
+        return kept;
+      } catch (err) {
+        if (err.message !== warned) {
+          warned = err.message;
+          warn(`request rule ${r.id}: ${err.message}; it answers with an empty body until body_path can be read`);
+        }
+        return '';
+      }
+    } });
     return c;
   });
 }
@@ -4937,9 +4950,11 @@ export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = 
     view() {
       return { revision: rev, rules: list, hits: list.map((r) => ({ id: r.id, hits: hits.get(r.id) || 0 })) };
     },
-    // set replaces the list unless revision is older than the one held.
-    async set(rules, revision) {
-      if (!Number.isInteger(revision) || revision < rev) {
+    // set replaces the list unless revision is older than the one held. A
+    // resync (a session restored from a capture) replaces it whatever
+    // revision the restored browser held.
+    async set(rules, revision, { resync = false } = {}) {
+      if (!Number.isInteger(revision) || (revision < rev && !resync)) {
         return store.view();
       }
       const next = compile(rules, { warn });
@@ -5009,7 +5024,7 @@ export function watchRequestRules(cdp, rules, capture) {
 }
 
 // requestRulesRoute answers the capture socket's rules requests: GET
-// /request-rules, and POST /request-rules with {revision, rules}.
+// /request-rules, and POST /request-rules with {revision, rules, resync}.
 export async function requestRulesRoute(rules, method, path, body) {
   if (path !== '/request-rules') {
     return undefined;
@@ -5021,7 +5036,7 @@ export async function requestRulesRoute(rules, method, path, body) {
   if (!Array.isArray(v.rules) || !Number.isInteger(v.revision)) {
     throw new Error('request rules are {revision, rules}');
   }
-  return rules.set(v.rules, v.revision);
+  return rules.set(v.rules, v.revision, { resync: v.resync === true });
 }
 
 // readRequestBody reads a capture socket request's body, at most 1 MiB.
@@ -5076,11 +5091,14 @@ export function requestRulesArgs(argv) {
   if (argv[0] !== 'request_rules') {
     throw new Error('gregale-browser act: kind must be request_rules');
   }
-  const out = { get: false, revision: undefined, rules: undefined };
+  const out = { get: false, revision: undefined, rules: undefined, resync: false };
   for (let i = 1; i < argv.length; i++) {
     switch (argv[i]) {
       case '--get':
         out.get = true;
+        break;
+      case '--resync':
+        out.resync = true;
         break;
       case '--revision':
         out.revision = Number(argv[++i]);
@@ -5112,7 +5130,7 @@ async function requestRulesMain(argv) {
   try {
     const args = requestRulesArgs(argv);
     const out = args.get ? await captureRead('/request-rules')
-      : await captureWrite('/request-rules', { revision: args.revision, rules: args.rules });
+      : await captureWrite('/request-rules', { revision: args.revision, rules: args.rules, resync: args.resync });
     process.stdout.write(JSON.stringify(out) + '\n');
     process.exit(0);
   } catch (err) {

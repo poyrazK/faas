@@ -4657,6 +4657,37 @@ func (q *Queries) InsertSandboxNamedVolume(ctx context.Context, db DBTX, arg Ins
 	return id, err
 }
 
+const insertSandboxRequestRulesResync = `-- name: InsertSandboxRequestRulesResync :execrows
+INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
+SELECT $1::text::uuid, $2::text::uuid,
+  coalesce((SELECT max(a.seq) FROM sandbox_actions a WHERE a.session_id = $1::text::uuid), 0) + 1,
+  'request_rules', $3::jsonb, $4::text
+ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+`
+
+type InsertSandboxRequestRulesResyncParams struct {
+	SessionID      string
+	AccountID      string
+	Args           []byte
+	IdempotencyKey string
+}
+
+// ADR-20261214102716 §3: a browser session restored from a capture gets its
+// stored rules again as its next action; it is the session's own, outside
+// the API's budgets, and queued once.
+func (q *Queries) InsertSandboxRequestRulesResync(ctx context.Context, db DBTX, arg InsertSandboxRequestRulesResyncParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSandboxRequestRulesResync,
+		arg.SessionID,
+		arg.AccountID,
+		arg.Args,
+		arg.IdempotencyKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
@@ -8058,33 +8089,54 @@ func (q *Queries) MarkSandboxSessionPlaced(ctx context.Context, db DBTX, arg Mar
 	return result.RowsAffected(), nil
 }
 
-const markSandboxSessionReady = `-- name: MarkSandboxSessionReady :execrows
-UPDATE sandbox_sessions SET state='ready', node_id=$1::text, instance_id=$2::text,
-  fork_capture_id=NULL, last_activity_at=now(), browser_request_rules_applied=browser_request_rules_revision, updated_at=now()
- WHERE id=$3::text::uuid AND lease_token=$4::text AND state='starting'
+const markSandboxSessionReady = `-- name: MarkSandboxSessionReady :one
+UPDATE sandbox_sessions sb SET state='ready', node_id=$1::text, instance_id=$2::text,
+  fork_capture_id=NULL, last_activity_at=now(),
+  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
+ FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
+        WHERE o.id=$4::text::uuid FOR UPDATE) old
+ WHERE sb.id=old.id AND sb.lease_token=$3::text AND sb.state='starting'
+ RETURNING old.restored::boolean AS restored, sb.account_id::text AS account_id, (sb.browser AND sb.desktop_resolution IS NULL)::boolean AS browser,
+  coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision
 `
 
 type MarkSandboxSessionReadyParams struct {
 	NodeID     string
 	InstanceID string
-	SessionID  string
 	LeaseToken string
+	SessionID  string
+}
+
+type MarkSandboxSessionReadyRow struct {
+	Restored                    bool
+	AccountID                   string
+	Browser                     bool
+	BrowserRequestRules         []byte
+	BrowserRequestRulesRevision int64
 }
 
 // The VM is up: record where it runs, so a read mints a token that reaches it.
-// The browser started with the session's request rules (ADR-20261214102716
-// §3), which change only once it is ready, so their revision is applied.
-func (q *Queries) MarkSandboxSessionReady(ctx context.Context, db DBTX, arg MarkSandboxSessionReadyParams) (int64, error) {
-	result, err := db.Exec(ctx, markSandboxSessionReady,
+// A browser that started fresh did so with the session's request rules
+// (ADR-20261214102716 §3), which change only once it is ready, so their
+// revision is applied. One restored from a fork's or checkpoint's capture
+// holds the rules of the capture's time instead: none is applied until the
+// resync action the store queues has run (restored says which).
+func (q *Queries) MarkSandboxSessionReady(ctx context.Context, db DBTX, arg MarkSandboxSessionReadyParams) (MarkSandboxSessionReadyRow, error) {
+	row := db.QueryRow(ctx, markSandboxSessionReady,
 		arg.NodeID,
 		arg.InstanceID,
-		arg.SessionID,
 		arg.LeaseToken,
+		arg.SessionID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i MarkSandboxSessionReadyRow
+	err := row.Scan(
+		&i.Restored,
+		&i.AccountID,
+		&i.Browser,
+		&i.BrowserRequestRules,
+		&i.BrowserRequestRulesRevision,
+	)
+	return i, err
 }
 
 const markSandboxSessionRequestRulesApplied = `-- name: MarkSandboxSessionRequestRulesApplied :execrows

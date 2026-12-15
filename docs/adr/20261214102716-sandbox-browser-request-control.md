@@ -72,9 +72,11 @@ hop-by-hop headers can't be set or removed.
 `action: mock` answers the request in the browser; nothing goes on the
 network. It takes `status` (100–599, default 200), `headers` (name →
 value) and one body source: `body` (text), `body_base64`, or `body_path`
-(a file under `/workspace`, read when the rule is applied; the caller
-writes it first, as for `upload`). With no body source the body is
-empty.
+(a file under `/workspace`, read when the mock first answers, so rules
+set at create can name a file uploaded after the session is ready; until
+the file can be read the mock answers with an empty body and a console
+warning, and once read its body is kept). With no body source the body
+is empty.
 
 **Resource-type presets.** `block_resource_types` on create and on the
 rules route is a shorthand: a list of resource types that becomes one
@@ -105,8 +107,9 @@ Rules only shape traffic the session's network already allows:
 - **Credentials stay brokered.** A header whose name the capture would
   redact (ADR-20261206083500 §2 and amendment 1: `authorization`,
   `cookie`, names containing `token`, `secret`, `key` and the rest) may
-  be set only to a value holding a brokered credential's placeholder
-  (ADR-20261208174206). The egress gateway swaps the placeholder for the
+  be set only to a brokered credential's placeholder (ADR-20261208174206),
+  alone or after a scheme word (`Bearer `) or a cookie name (`sid=`);
+  nothing else may ride beside it. The egress gateway swaps the placeholder for the
   value on requests to that credential's hosts, as it does for a script.
   A literal secret is refused (`sandbox_browser_request_rule_secret`),
   so rules, which are stored and shown on reads, never hold one.
@@ -125,19 +128,31 @@ Rules only shape traffic the session's network already allows:
   starts at that revision, so a live change older than the rules it
   booted with does not replace them. A fresh start, and a resume that
   had to cold boot, mark the stored revision applied; a resume from
-  memory keeps the guest's rules and their applied revision.
+  memory keeps the guest's rules and their applied revision. A fork or a
+  session from a checkpoint restores another session's capture, whose
+  browser holds the rules of the capture's time at whatever revision:
+  as it becomes ready its applied revision is 0 and the store queues a
+  `request_rules` resync action with the stored list, which `start`
+  takes whatever revision it held; the stored revision is applied once
+  that action ends cleanly.
 - **Live:** `PUT /v1/sandboxes/{id}/browser/request-rules` replaces the
   whole list (`{request_rules, block_resource_types}`; an empty body
-  clears it). apid stores it with a revision, then queues a
-  `request_rules` action carrying it, which hands it to `start` over the
-  capture socket. The route answers 200 with the rules when the action
+  clears it). apid stores it with a revision and queues a
+  `request_rules` action carrying it in one transaction (a refused
+  action leaves the stored list as it was), which hands it to `start`
+  over the capture socket. `request_rules` actions count against the
+  session's capture-read budget (`SandboxBrowserCaptureReadsMax`), not
+  its action cap, so reading hits does not use up the page actions. The route answers 200 with the rules when the action
   ran within `SandboxBrowserRequestRulesWaitSec` (10 s), and 202
   `sandbox_browser_request_rules_pending` when it is still queued
   behind another action; it applies when its turn comes. A later PUT
   supersedes a queued one: the action carries a revision and `start`
   ignores an older one. `GET` on the same route returns the stored list
-  and each rule's hit count since the session started (from `start`,
-  over the same action).
+  and, on a `ready` session, each rule's hit count since the session
+  started (from `start`, over the same action); a `frozen` session is
+  not woken for a read and answers without hits. A session
+  `gregale_browser` opened for an agent thread takes neither route (409
+  `sandbox_agent_browser`), as for every other API action.
 - Replacing rules affects requests that start after `start` has them. A
   request already paused under the old list finishes under it.
 - The route changes a session whose browser is running (`ready`, or

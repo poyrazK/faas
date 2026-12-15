@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -319,10 +320,47 @@ func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instan
 
 // MarkSandboxReady records where the session's VM runs and moves it to
 // ready.
+//
+// A browser session restored from a fork's or checkpoint's capture gets a
+// request_rules resync action with its stored rules, queued with the ready
+// mark (ADR-20261214102716 §3): the restored browser holds the rules of the
+// capture's time.
 func (s *Store) MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error {
-	n, err := s.q.MarkSandboxSessionReady(ctx, s.pool, sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID,
-		SessionID: id, LeaseToken: token})
-	return fenced(n, err, "mark session ready")
+	params := sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token}
+	resynced := false
+	try := func(tx pgx.Tx) error {
+		row, err := s.q.MarkSandboxSessionReady(ctx, tx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("mark session ready: %w", err)
+		}
+		if !row.Restored || !row.Browser || row.BrowserRequestRulesRevision == 0 {
+			return nil
+		}
+		args := SandboxActionArgs{RequestRules: &api.SandboxBrowserRequestRulesAction{Revision: row.BrowserRequestRulesRevision,
+			Rules: claimRequestRules(row.BrowserRequestRules), Resync: true}}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return fmt.Errorf("encode request rules resync: %w", err)
+		}
+		if _, err := s.q.InsertSandboxRequestRulesResync(ctx, tx, sqlc.InsertSandboxRequestRulesResyncParams{SessionID: id,
+			AccountID: row.AccountID, Args: raw, IdempotencyKey: "request-rules-resync"}); err != nil {
+			return fmt.Errorf("queue request rules resync: %w", err)
+		}
+		resynced = true
+		return nil
+	}
+	err := pgx.BeginFunc(ctx, s.pool, try)
+	// An action queued at the same moment took the seq: try again.
+	for attempt := 1; attempt < apiActionInsertAttempts && isUniqueViolation(err); attempt++ {
+		err = pgx.BeginFunc(ctx, s.pool, try)
+	}
+	if err == nil && resynced {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, id)
+	}
+	return err
 }
 
 // RenewSandbox extends the lease and records the last call agentd has seen.
