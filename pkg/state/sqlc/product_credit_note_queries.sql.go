@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const productCreditNoteExportAbandon = `-- name: ProductCreditNoteExportAbandon :execrows
+DELETE FROM product_control_credit_note_exports
+WHERE account_id = $1 AND document_id = $2 AND status = 'pending'
+`
+
+type ProductCreditNoteExportAbandonParams struct {
+	AccountID  pgtype.UUID
+	DocumentID pgtype.UUID
+}
+
+// Removes an attempt Stripe refused, so no credit note exists for it.
+func (q *Queries) ProductCreditNoteExportAbandon(ctx context.Context, db DBTX, arg ProductCreditNoteExportAbandonParams) (int64, error) {
+	result, err := db.Exec(ctx, productCreditNoteExportAbandon, arg.AccountID, arg.DocumentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const productCreditNoteExportComplete = `-- name: ProductCreditNoteExportComplete :one
 UPDATE product_control_credit_note_exports
 SET status = 'completed', provider_credit_note_id = $1, invoice_line_id = $2,
@@ -103,7 +122,9 @@ const productCreditNoteExportStart = `-- name: ProductCreditNoteExportStart :one
 
 INSERT INTO product_control_credit_note_exports
     (document_id, account_id, app_id, tenant_id, period, statement_id, provider, provider_invoice_id, livemode, currency)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text,
+    $6::uuid, $7::text, $8::text, $9::boolean, $10::text
+WHERE EXISTS (SELECT 1 FROM product_control_billing_documents d WHERE d.id = $1::uuid AND d.account_id = $2::uuid)
 ON CONFLICT (document_id) DO UPDATE SET document_id = EXCLUDED.document_id
 RETURNING document_id, account_id, app_id, tenant_id, period, statement_id, provider, provider_invoice_id, livemode, currency, status, provider_credit_note_id, invoice_line_id, amount_minor, total_minor, customer_balance_minor, created_at, completed_at
 `
@@ -122,6 +143,8 @@ type ProductCreditNoteExportStartParams struct {
 }
 
 // ADR-20261215162338: Product Control credit notes issued in the owner's Stripe.
+// Inserts only for a document of the same account; the conflict branch
+// returns the existing row, which the store checks belongs to it too.
 func (q *Queries) ProductCreditNoteExportStart(ctx context.Context, db DBTX, arg ProductCreditNoteExportStartParams) (ProductControlCreditNoteExport, error) {
 	row := db.QueryRow(ctx, productCreditNoteExportStart,
 		arg.DocumentID,

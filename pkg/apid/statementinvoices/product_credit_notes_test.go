@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,7 +29,9 @@ type creditStripe struct {
 	notes      []map[string]any
 	creates    int
 	loseCreate bool
-	forms      []map[string]string
+	// refuseCreate answers the next create with a Stripe 400.
+	refuseCreate bool
+	forms        []map[string]string
 }
 
 func (f *creditStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +52,12 @@ func (f *creditStripe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"id": "cn_preview", "invoice": creditInvoiceID, "total": amount + amount/10})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/credit_notes":
 		_ = r.ParseForm()
+		if f.refuseCreate {
+			f.refuseCreate = false
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","message":"The invoice cannot be credited."}}`))
+			return
+		}
 		form := map[string]string{"Idempotency-Key": r.Header.Get("Idempotency-Key")}
 		for k := range r.PostForm {
 			form[k] = r.PostForm.Get(k)
@@ -176,7 +185,8 @@ func (f *creditFixture) credit(t *testing.T, op int, millicents int64) api.Produ
 }
 
 func (f *creditFixture) export(doc api.ProductBillingDocument) (api.ProductCreditNoteExport, *api.Problem) {
-	return f.service.ExportProductCreditNote(context.Background(), f.account, f.scope, doc.ID)
+	out, _, problem := f.service.ExportProductCreditNote(context.Background(), f.account, f.scope, doc.ID)
+	return out, problem
 }
 
 // adr: 20261215162338
@@ -184,7 +194,7 @@ func TestProductCreditNoteExport(t *testing.T) {
 	ctx := context.Background()
 	f := newCreditFixture(t)
 
-	if _, problem := f.service.ExportProductCreditNote(ctx, f.account, f.scope, f.statement.ID); problem == nil || problem.Status != http.StatusConflict {
+	if _, _, problem := f.service.ExportProductCreditNote(ctx, f.account, f.scope, f.statement.ID); problem == nil || problem.Status != http.StatusConflict {
 		t.Fatalf("statement exported as a credit note: %+v", problem)
 	}
 	open := f.credit(t, 0, 12345) // 12.345 cents: 12, 13 with tax
@@ -202,22 +212,22 @@ func TestProductCreditNoteExport(t *testing.T) {
 	if _, problem := f.export(open); problem == nil {
 		t.Fatal("lost response reported success")
 	}
-	got, problem := f.export(open)
-	if problem != nil {
-		t.Fatalf("resume: %+v", problem)
+	got, created, problem := f.service.ExportProductCreditNote(ctx, f.account, f.scope, open.ID)
+	if problem != nil || !created {
+		t.Fatalf("resume: %+v created=%v", problem, created)
 	}
 	if got.Status != state.ProductCreditNoteExportCompleted || got.CreditNoteID != "cn_1" || got.AmountMinor != 12 || got.TotalMinor != 13 ||
 		got.CustomerBalanceMinor != 8 || got.InvoiceID != creditInvoiceID || got.DashboardURL == "" {
 		t.Fatalf("export = %+v", got)
 	}
-	if again, problem := f.export(open); problem != nil || again.CreditNoteID != "cn_1" {
-		t.Fatalf("repeat = %+v %+v", again, problem)
+	if again, created, problem := f.service.ExportProductCreditNote(ctx, f.account, f.scope, open.ID); problem != nil || created || again.CreditNoteID != "cn_1" {
+		t.Fatalf("repeat = %+v created=%v %+v", again, created, problem)
 	}
 	if f.stripe.creates != 1 {
 		t.Fatalf("stripe credit notes = %d, want 1", f.stripe.creates)
 	}
 	form := f.stripe.forms[0]
-	if form["lines[0][invoice_line_item]"] != "il_0" || form["credit_amount"] != "8" || form["Idempotency-Key"] != "gregale-credit-note-"+open.ID ||
+	if form["lines[0][invoice_line_item]"] != "il_0" || form["credit_amount"] != "8" || !strings.HasPrefix(form["Idempotency-Key"], "gregale-credit-note-"+open.ID+"-") ||
 		form["refund_amount"] != "" || form["memo"] != "service credit" {
 		t.Fatalf("create form = %v", form)
 	}
@@ -254,13 +264,41 @@ func TestProductCreditNoteExport(t *testing.T) {
 	if _, problem := f.export(manual); problem == nil || problem.Status != http.StatusConflict {
 		t.Fatalf("handed-off credit exported: %+v", problem)
 	}
+	// A completed export whose handoff was lost records it on retry.
+	if err := f.store.DeleteProductBillingHandoffForTest(f.scope, paid.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, problem := f.export(paid); problem != nil {
+		t.Fatalf("handoff repair: %+v", problem)
+	}
+	if handoff, err := f.store.GetProductBillingHandoff(ctx, f.scope, paid.ID); err != nil || handoff.ExternalInvoiceID != got.CreditNoteID {
+		t.Fatalf("repaired handoff = %+v %v", handoff, err)
+	}
+
+	// Stripe refuses the create: the attempt is cleared, so the credit can be
+	// handed off by hand, and a retry uses a fresh idempotency key.
+	refused := f.credit(t, 1, 1000)
+	f.stripe.refuseCreate = true
+	if _, problem := f.export(refused); problem == nil || problem.Status != http.StatusConflict {
+		t.Fatalf("refused create: %+v", problem)
+	}
+	if _, err := f.store.GetProductCreditNoteExport(ctx, f.account.ID, refused.ID); err == nil {
+		t.Fatal("refused attempt left its row")
+	}
+	if retried, problem := f.export(refused); problem != nil || retried.CreditNoteID != "cn_3" {
+		t.Fatalf("retry after refusal = %+v %+v", retried, problem)
+	}
+
 	f.stripe.set("void", 0)
 	late := f.credit(t, 0, 1000)
 	if _, problem := f.export(late); problem == nil || problem.Status != http.StatusConflict {
 		t.Fatalf("void invoice: %+v", problem)
 	}
-	if f.stripe.creates != 2 {
-		t.Fatalf("stripe credit notes = %d, want 2", f.stripe.creates)
+	if f.stripe.creates != 3 {
+		t.Fatalf("stripe credit notes = %d, want 3", f.stripe.creates)
+	}
+	if _, err := f.store.GetProductCreditNoteExport(ctx, f.account.ID, late.ID); err == nil {
+		t.Fatal("a refused export left a row that blocks the manual handoff")
 	}
 }
 

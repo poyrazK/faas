@@ -54,8 +54,8 @@ func productCreditNoteExportContract(t *testing.T, s productBillingTestStore, f 
 		Period: scope.Period, StatementID: statement.ID, Provider: BillingProviderStripe, ProviderInvoiceID: "in_1", Currency: "EUR"}
 	foreign := row
 	foreign.AccountID = uuid.NewString()
-	if _, err := notes.StartProductCreditNoteExport(ctx, foreign); err == nil {
-		t.Fatal("foreign account started an export")
+	if _, err := notes.StartProductCreditNoteExport(ctx, foreign); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign account started an export: %v", err)
 	}
 	bad := row
 	bad.Provider = BillingProviderPaddle
@@ -93,5 +93,34 @@ func productCreditNoteExportContract(t *testing.T, s productBillingTestStore, f 
 	}
 	if _, err := notes.GetProductCreditNoteExport(ctx, uuid.NewString(), credit.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("foreign read: %v", err)
+	}
+	// Abandon keeps a completed row and deletes a pending one.
+	if err := notes.AbandonProductCreditNoteExport(ctx, scope.AccountID, credit.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := notes.GetProductCreditNoteExport(ctx, scope.AccountID, credit.ID); err != nil || got.Status != ProductCreditNoteExportCompleted {
+		t.Fatalf("abandon removed a completed export: %+v %v", got, err)
+	}
+	second, err := s.CreditProductReceipt(ctx, scope, api.ProductCreditRequest{ID: uuid.NewString(), TenantID: scope.TenantID,
+		OperationID: op.ID, AmountMillicents: 1000, Reason: "service credit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := row
+	pending.DocumentID = second.ID
+	if _, err := notes.StartProductCreditNoteExport(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := notes.AbandonProductCreditNoteExport(ctx, uuid.NewString(), second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := notes.GetProductCreditNoteExport(ctx, scope.AccountID, second.ID); err != nil {
+		t.Fatalf("foreign abandon removed the row: %v", err)
+	}
+	if err := notes.AbandonProductCreditNoteExport(ctx, scope.AccountID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := notes.GetProductCreditNoteExport(ctx, scope.AccountID, second.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("pending export not abandoned: %v", err)
 	}
 }

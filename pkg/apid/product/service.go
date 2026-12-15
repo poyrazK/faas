@@ -75,7 +75,7 @@ type Service struct {
 	// ExportCreditNote and CreditNoteExport issue and read a credit note's
 	// Stripe credit note; DocumentCreditNote reads it for the document list
 	// and the handoff guard, nil before one starts (ADR-20261215162338).
-	ExportCreditNote   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, *api.Problem)
+	ExportCreditNote   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, bool, *api.Problem)
 	CreditNoteExport   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, *api.Problem)
 	DocumentCreditNote func(context.Context, string, string) (*api.ProductCreditNoteExport, error)
 	// Now pins the overdue recomputation clock in tests.

@@ -1,11 +1,20 @@
 -- ADR-20261215162338: Product Control credit notes issued in the owner's Stripe.
 
 -- name: ProductCreditNoteExportStart :one
+-- Inserts only for a document of the same account; the conflict branch
+-- returns the existing row, which the store checks belongs to it too.
 INSERT INTO product_control_credit_note_exports
     (document_id, account_id, app_id, tenant_id, period, statement_id, provider, provider_invoice_id, livemode, currency)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+SELECT sqlc.arg(document_id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(tenant_id)::uuid, sqlc.arg(period)::text,
+    sqlc.arg(statement_id)::uuid, sqlc.arg(provider)::text, sqlc.arg(provider_invoice_id)::text, sqlc.arg(livemode)::boolean, sqlc.arg(currency)::text
+WHERE EXISTS (SELECT 1 FROM product_control_billing_documents d WHERE d.id = sqlc.arg(document_id)::uuid AND d.account_id = sqlc.arg(account_id)::uuid)
 ON CONFLICT (document_id) DO UPDATE SET document_id = EXCLUDED.document_id
 RETURNING *;
+
+-- name: ProductCreditNoteExportAbandon :execrows
+-- Removes an attempt Stripe refused, so no credit note exists for it.
+DELETE FROM product_control_credit_note_exports
+WHERE account_id = sqlc.arg(account_id) AND document_id = sqlc.arg(document_id) AND status = 'pending';
 
 -- name: ProductCreditNoteExportGet :one
 SELECT * FROM product_control_credit_note_exports WHERE account_id = $1 AND document_id = $2;

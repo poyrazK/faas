@@ -244,13 +244,15 @@ func (s *Service) BillingExportCreditNote(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrCapacity("credit note exports are unavailable"))
 		return
 	}
-	value, problem := s.ExportCreditNote(r.Context(), acct, scope, r.PathValue("document"))
+	value, created, problem := s.ExportCreditNote(r.Context(), acct, scope, r.PathValue("document"))
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
-	s.Host.EmitAudit(r.Context(), "product.billing.credit_note_exported", &acct.ID, map[string]any{"app_id": scope.AppID, "tenant_id": scope.TenantID,
-		"document_id": value.DocumentID, "credit_note_id": value.CreditNoteID, "customer_balance_minor": value.CustomerBalanceMinor})
+	if created {
+		s.Host.EmitAudit(r.Context(), "product.billing.credit_note_exported", &acct.ID, map[string]any{"app_id": scope.AppID, "tenant_id": scope.TenantID,
+			"document_id": value.DocumentID, "credit_note_id": value.CreditNoteID, "customer_balance_minor": value.CustomerBalanceMinor})
+	}
 	httpkit.WriteJSON(w, http.StatusOK, value)
 }
 

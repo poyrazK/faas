@@ -39,6 +39,10 @@ type ProductCreditNoteExportStore interface {
 	// CompleteProductCreditNoteExport records the Stripe credit note on a
 	// pending row; ErrConflict when the row is not pending.
 	CompleteProductCreditNoteExport(context.Context, ProductCreditNoteExport) (ProductCreditNoteExport, error)
+	// AbandonProductCreditNoteExport deletes a pending row after Stripe
+	// refused the attempt, so the credit note can be retried or handed off
+	// by hand. A completed row is kept.
+	AbandonProductCreditNoteExport(ctx context.Context, accountID, documentID string) error
 	GetProductBillingReceipt(ctx context.Context, scope ProductBillingScope, operationID string) (api.ProductReceiptEvidence, error)
 }
 
@@ -104,6 +108,16 @@ func (m *MemStore) CompleteProductCreditNoteExport(_ context.Context, done Produ
 	e.AmountMinor, e.TotalMinor, e.CustomerBalanceMinor = done.AmountMinor, done.TotalMinor, done.CustomerBalanceMinor
 	d.creditNoteExports[e.DocumentID] = e
 	return e, nil
+}
+
+func (m *MemStore) AbandonProductCreditNoteExport(_ context.Context, accountID, documentID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.productLocked()
+	if e, ok := d.creditNoteExports[documentID]; ok && e.AccountID == accountID && e.Status == ProductCreditNoteExportPending {
+		delete(d.creditNoteExports, documentID)
+	}
+	return nil
 }
 
 func (m *MemStore) GetProductBillingReceipt(_ context.Context, scope ProductBillingScope, operationID string) (api.ProductReceiptEvidence, error) {

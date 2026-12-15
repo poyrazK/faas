@@ -34,10 +34,25 @@ func (s *PgStore) StartProductCreditNoteExport(ctx context.Context, e ProductCre
 		DocumentID: mustPgUUID(e.DocumentID), AccountID: mustPgUUID(e.AccountID), AppID: mustPgUUID(e.AppID), TenantID: mustPgUUID(e.TenantID),
 		Period: e.Period, StatementID: mustPgUUID(e.StatementID), Provider: e.Provider, ProviderInvoiceID: e.ProviderInvoiceID,
 		Livemode: e.Livemode, Currency: e.Currency})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ProductCreditNoteExport{}, ErrNotFound
+	}
 	if err != nil {
 		return ProductCreditNoteExport{}, mapErr(err)
 	}
-	return productCreditNoteExportFromPG(row), nil
+	out := productCreditNoteExportFromPG(row)
+	if out.AccountID != pgUUIDString(mustPgUUID(e.AccountID)) {
+		return ProductCreditNoteExport{}, ErrNotFound
+	}
+	return out, nil
+}
+
+func (s *PgStore) AbandonProductCreditNoteExport(ctx context.Context, accountID, documentID string) error {
+	if !productCreditNoteAccount(accountID) || !validProductUUID(documentID) {
+		return ErrNotFound
+	}
+	_, err := sqlc.New().ProductCreditNoteExportAbandon(ctx, s.pool, sqlc.ProductCreditNoteExportAbandonParams{AccountID: mustPgUUID(accountID), DocumentID: mustPgUUID(documentID)})
+	return mapErr(err)
 }
 
 func (s *PgStore) GetProductCreditNoteExport(ctx context.Context, accountID, documentID string) (ProductCreditNoteExport, error) {

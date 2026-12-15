@@ -33,35 +33,68 @@ func creditNoteConflict(detail string) *api.Problem {
 // credit note on the invoice its statement was exported to
 // (ADR-20261215162338). It credits the run's invoice line; the part of the
 // credit the customer already paid goes to their Stripe balance. A retry
-// resumes the same credit note.
+// resumes the same credit note. created reports whether this call completed
+// the export, so the caller audits it once.
 func (s *Service) ExportProductCreditNote(ctx context.Context, acct state.Account, scope state.ProductBillingScope,
-	documentID string) (api.ProductCreditNoteExport, *api.Problem) {
+	documentID string) (export api.ProductCreditNoteExport, created bool, problem *api.Problem) {
 	issue, done, problem := s.creditNoteIssueContext(ctx, acct, scope, documentID)
-	if problem != nil || done != nil {
-		return creditNoteResponse(done), problem
-	}
-	invoice, problem := issue.finalizedInvoice(ctx)
 	if problem != nil {
-		return api.ProductCreditNoteExport{}, problem
+		return api.ProductCreditNoteExport{}, false, problem
+	}
+	if done != nil {
+		// A completed export whose handoff was not recorded gets it now.
+		if problem := issue.recordHandoff(ctx, done.ProviderCreditNoteID); problem != nil {
+			return api.ProductCreditNoteExport{}, false, problem
+		}
+		return creditNoteResponse(done), false, nil
+	}
+	invoice, problem := issue.matchingInvoice(ctx)
+	if problem != nil {
+		return api.ProductCreditNoteExport{}, false, problem
 	}
 	lineKey, amount, problem := issue.creditLine(ctx)
 	if problem != nil {
-		return api.ProductCreditNoteExport{}, problem
+		return api.ProductCreditNoteExport{}, false, problem
 	}
-	row, err := issue.notes.StartProductCreditNoteExport(ctx, state.ProductCreditNoteExport{DocumentID: issue.doc.ID, AccountID: acct.ID,
-		AppID: scope.AppID, TenantID: scope.TenantID, Period: scope.Period, StatementID: issue.doc.StatementID, Provider: state.BillingProviderStripe,
-		ProviderInvoiceID: issue.statement.ProviderInvoiceID, Livemode: issue.statement.Livemode, Currency: issue.doc.Currency})
+	line, found, err := issue.client.ExportedLineItem(ctx, issue.conn.key, invoice.ID, lineKey)
 	if err != nil {
-		return api.ProductCreditNoteExport{}, api.ErrInternal("could not record the credit note export")
+		return api.ProductCreditNoteExport{}, false, stripeCallProblem(err)
 	}
-	if row.Status == state.ProductCreditNoteExportCompleted {
-		return creditNoteResponse(&row), nil
+	if !found {
+		return api.ProductCreditNoteExport{}, false, creditNoteConflict("The credited line is no longer on the Stripe invoice. Check the invoice in Stripe.")
 	}
-	line, note, problem := issue.issue(ctx, invoice, lineKey, amount)
+	note, found, err := issue.client.FindCreditNote(ctx, issue.conn.key, invoice.ID, issue.doc.ID)
+	if err != nil {
+		return api.ProductCreditNoteExport{}, false, stripeCallProblem(err)
+	}
+	if found {
+		// An earlier attempt created it and lost the response: record it.
+		row, problem := issue.start(ctx, acct, scope, false)
+		if problem != nil {
+			return api.ProductCreditNoteExport{}, false, problem
+		}
+		out, problem := issue.complete(ctx, row, line, note, amount)
+		return out, problem == nil, problem
+	}
+	params, problem := issue.prepare(ctx, invoice, line, amount)
 	if problem != nil {
-		return api.ProductCreditNoteExport{}, problem
+		// Stripe has no credit note for it, so an attempt whose response was
+		// lost before Stripe saw it no longer blocks a manual handoff.
+		if err := issue.notes.AbandonProductCreditNoteExport(ctx, acct.ID, issue.doc.ID); err != nil {
+			return api.ProductCreditNoteExport{}, false, api.ErrInternal("could not clear the credit note export")
+		}
+		return api.ProductCreditNoteExport{}, false, problem
 	}
-	return issue.complete(ctx, row, line, note, amount)
+	row, problem := issue.start(ctx, acct, scope, true)
+	if problem != nil {
+		return api.ProductCreditNoteExport{}, false, problem
+	}
+	note, problem = issue.create(ctx, row, params)
+	if problem != nil {
+		return api.ProductCreditNoteExport{}, false, problem
+	}
+	out, problem := issue.complete(ctx, row, line, note, amount)
+	return out, problem == nil, problem
 }
 
 // GetProductCreditNoteExport reads a credit note's Stripe export.
@@ -146,7 +179,7 @@ func (s *Service) creditNoteIssueContext(ctx context.Context, acct state.Account
 	existing, err := notes.GetProductCreditNoteExport(ctx, acct.ID, doc.ID)
 	switch {
 	case err == nil && existing.Status == state.ProductCreditNoteExportCompleted:
-		return issue, &existing, nil
+		return creditNoteIssue{scope: scope, doc: doc, documents: stores.documents, notes: notes}, &existing, nil
 	case err != nil && !errors.Is(err, state.ErrNotFound):
 		return issue, nil, api.ErrInternal("could not load the credit note export")
 	case errors.Is(err, state.ErrNotFound):
@@ -175,9 +208,10 @@ func (s *Service) creditNoteIssueContext(ctx context.Context, acct state.Account
 	return creditNoteIssue{scope: scope, doc: doc, statement: statement, documents: stores.documents, notes: notes, client: client, conn: conn}, nil, nil
 }
 
-// finalizedInvoice reads the statement's invoice and checks it is still the
-// statement's and can take a credit note.
-func (i creditNoteIssue) finalizedInvoice(ctx context.Context) (stripeinvoice.InvoiceState, *api.Problem) {
+// matchingInvoice reads the statement's invoice and checks it is still the
+// statement's. Its status is checked only before a new credit note, so a
+// retry still finds one created before the invoice changed.
+func (i creditNoteIssue) matchingInvoice(ctx context.Context) (stripeinvoice.InvoiceState, *api.Problem) {
 	invoice, err := i.client.GetInvoice(ctx, i.conn.key, i.statement.ProviderInvoiceID)
 	if err != nil {
 		return invoice, stripeCallProblem(err)
@@ -187,13 +221,17 @@ func (i creditNoteIssue) finalizedInvoice(ctx context.Context) (stripeinvoice.In
 		invoice.SourceKind != state.StatementSourceProductControl || invoice.StatementID != i.statement.StatementID {
 		return invoice, creditNoteConflict("The Stripe invoice no longer matches the credit note's statement. Check the invoice in Stripe.")
 	}
+	return invoice, nil
+}
+
+func invoiceTakesCreditNote(invoice stripeinvoice.InvoiceState) *api.Problem {
 	switch invoice.Status {
 	case "open", "paid":
-		return invoice, nil
+		return nil
 	case "draft":
-		return invoice, creditNoteConflict("The statement's Stripe invoice is still a draft. Send or finalize it before issuing a credit note.")
+		return creditNoteConflict("The statement's Stripe invoice is still a draft. Send or finalize it before issuing a credit note.")
 	}
-	return invoice, creditNoteConflict(fmt.Sprintf("The statement's Stripe invoice is %s and cannot take a credit note.", invoice.Status))
+	return creditNoteConflict(fmt.Sprintf("The statement's Stripe invoice is %s and cannot take a credit note; hand the credit note off by hand instead.", invoice.Status))
 }
 
 // creditLine finds the export line the credited run belongs to and the
@@ -243,39 +281,67 @@ func CreditNoteLineKey(statement api.ProductBillingDocument, receipt api.Product
 	return "", false, nil
 }
 
-// issue resumes the document's credit note or creates it. The idempotency key
-// is the document's alone, so concurrent attempts cannot create two; a lost
-// response is found again by the credit note's metadata.
-func (i creditNoteIssue) issue(ctx context.Context, invoice stripeinvoice.InvoiceState, lineKey string,
-	amount int64) (stripeinvoice.InvoiceLine, stripeinvoice.CreditNote, *api.Problem) {
-	line, found, err := i.client.ExportedLineItem(ctx, i.conn.key, invoice.ID, lineKey)
-	if err != nil {
-		return line, stripeinvoice.CreditNote{}, stripeCallProblem(err)
-	}
-	if !found {
-		return line, stripeinvoice.CreditNote{}, creditNoteConflict("The credited line is no longer on the Stripe invoice. Check the invoice in Stripe.")
-	}
-	note, found, err := i.client.FindCreditNote(ctx, i.conn.key, invoice.ID, i.doc.ID)
-	if err != nil {
-		return line, note, stripeCallProblem(err)
-	}
-	if found {
-		return line, note, nil
+// prepare checks a new credit note fits its line and invoice and previews
+// it, before any row exists: a refusal here leaves nothing to clean up.
+func (i creditNoteIssue) prepare(ctx context.Context, invoice stripeinvoice.InvoiceState, line stripeinvoice.InvoiceLine,
+	amount int64) (stripeinvoice.CreditNoteParams, *api.Problem) {
+	params := stripeinvoice.CreditNoteParams{InvoiceID: invoice.ID, LineID: line.ID, AmountMinor: amount, Memo: i.doc.Reason, DocumentID: i.doc.ID}
+	if problem := invoiceTakesCreditNote(invoice); problem != nil {
+		return params, problem
 	}
 	if amount > line.AmountMinor {
-		return line, note, creditNoteConflict("The credit exceeds its line on the Stripe invoice.")
+		return params, creditNoteConflict("The credit exceeds its line on the Stripe invoice; hand the credit note off by hand instead.")
 	}
-	params := stripeinvoice.CreditNoteParams{InvoiceID: invoice.ID, LineID: line.ID, AmountMinor: amount, Memo: i.doc.Reason, DocumentID: i.doc.ID}
 	preview, err := i.client.PreviewCreditNote(ctx, i.conn.key, params)
 	if err != nil {
-		return line, note, creditNoteCallProblem(err)
+		return params, creditNoteCallProblem(err)
 	}
 	params.CreditAmountMinor = CreditNoteCustomerBalance(invoice, preview.TotalMinor)
-	note, err = i.client.CreateCreditNote(ctx, i.conn.key, "gregale-credit-note-"+i.doc.ID, params)
+	return params, nil
+}
+
+// start records the attempt before Stripe is called. Before a new credit
+// note, a manual handoff that landed before the row existed refuses it; one
+// after the row exists is refused by the handoff itself. A credit note Stripe
+// already has is recorded regardless, and complete reports a manual handoff.
+func (i creditNoteIssue) start(ctx context.Context, acct state.Account, scope state.ProductBillingScope,
+	beforeCreate bool) (state.ProductCreditNoteExport, *api.Problem) {
+	row, err := i.notes.StartProductCreditNoteExport(ctx, state.ProductCreditNoteExport{DocumentID: i.doc.ID, AccountID: acct.ID,
+		AppID: scope.AppID, TenantID: scope.TenantID, Period: scope.Period, StatementID: i.doc.StatementID, Provider: state.BillingProviderStripe,
+		ProviderInvoiceID: i.statement.ProviderInvoiceID, Livemode: i.statement.Livemode, Currency: i.doc.Currency})
 	if err != nil {
-		return line, note, creditNoteCallProblem(err)
+		return row, api.ErrInternal("could not record the credit note export")
 	}
-	return line, note, nil
+	if !beforeCreate {
+		return row, nil
+	}
+	handoff, err := i.documents.GetProductBillingHandoff(ctx, i.scope, i.doc.ID)
+	switch {
+	case err == nil && handoff.ExternalInvoiceID != row.ProviderCreditNoteID:
+		_ = i.notes.AbandonProductCreditNoteExport(ctx, acct.ID, i.doc.ID)
+		return row, creditNoteConflict("This credit note was handed off by hand; it is not issued in Stripe.")
+	case err != nil && !errors.Is(err, state.ErrNotFound):
+		return row, api.ErrInternal("could not load the credit note handoff")
+	}
+	return row, nil
+}
+
+// create issues the credit note. Its idempotency key names this attempt's
+// row, so a lost response replays it, while an attempt Stripe refused is
+// abandoned and the next one gets a fresh key.
+func (i creditNoteIssue) create(ctx context.Context, row state.ProductCreditNoteExport, params stripeinvoice.CreditNoteParams) (stripeinvoice.CreditNote, *api.Problem) {
+	key := fmt.Sprintf("gregale-credit-note-%s-%d", i.doc.ID, row.CreatedAt.UnixMicro())
+	note, err := i.client.CreateCreditNote(ctx, i.conn.key, key, params)
+	if err == nil {
+		return note, nil
+	}
+	problem := creditNoteCallProblem(err)
+	if creditNoteRefused(err) {
+		if abandonErr := i.notes.AbandonProductCreditNoteExport(ctx, row.AccountID, row.DocumentID); abandonErr != nil {
+			return note, api.ErrInternal("could not clear the refused credit note export")
+		}
+	}
+	return note, problem
 }
 
 // CreditNoteCustomerBalance is the part of a credit note's total that goes to
@@ -291,11 +357,18 @@ func CreditNoteCustomerBalance(invoice stripeinvoice.InvoiceState, total int64) 
 	return 0
 }
 
+// creditNoteRefused reports a definite Stripe refusal: the request was
+// rejected, so no credit note exists for it.
+func creditNoteRefused(err error) bool {
+	var stripeErr *stripeinvoice.Error
+	return errors.As(err, &stripeErr) && stripeErr.Status >= 400 && stripeErr.Status < 500 &&
+		stripeErr.Status != http.StatusTooManyRequests && stripeErr.Status != http.StatusConflict && !errors.Is(err, stripeinvoice.ErrKeyRejected)
+}
+
 func creditNoteCallProblem(err error) *api.Problem {
 	var stripeErr *stripeinvoice.Error
-	if errors.As(err, &stripeErr) && stripeErr.Status >= 400 && stripeErr.Status < 500 &&
-		stripeErr.Status != http.StatusTooManyRequests && !errors.Is(err, stripeinvoice.ErrKeyRejected) {
-		return creditNoteConflict("Stripe refused the credit note: " + stripeErr.Message + " Retry to resume it.")
+	if creditNoteRefused(err) && errors.As(err, &stripeErr) {
+		return creditNoteConflict("Stripe refused the credit note: " + stripeErr.Message + " Fix it in Stripe and retry, or hand the credit note off by hand.")
 	}
 	return stripeCallProblem(err)
 }
@@ -313,8 +386,27 @@ func (i creditNoteIssue) complete(ctx context.Context, row state.ProductCreditNo
 	if err != nil {
 		return api.ProductCreditNoteExport{}, api.ErrInternal("could not record the Stripe credit note")
 	}
-	if _, err := i.documents.HandoffProductBilling(ctx, i.scope, i.doc.ID, note.ID); err != nil && !errors.Is(err, state.ErrConflict) {
-		return api.ProductCreditNoteExport{}, api.ErrInternal("could not record the credit note handoff")
+	if problem := i.recordHandoff(ctx, note.ID); problem != nil {
+		return api.ProductCreditNoteExport{}, problem
 	}
 	return creditNoteResponse(&done), nil
+}
+
+// recordHandoff makes the Stripe credit note the document's handoff. A
+// different handoff means the credit was also handed off by hand: both
+// credits exist, and the owner must void one.
+func (i creditNoteIssue) recordHandoff(ctx context.Context, creditNoteID string) *api.Problem {
+	_, err := i.documents.HandoffProductBilling(ctx, i.scope, i.doc.ID, creditNoteID)
+	if errors.Is(err, state.ErrConflict) {
+		handoff, getErr := i.documents.GetProductBillingHandoff(ctx, i.scope, i.doc.ID)
+		if getErr == nil && handoff.ExternalInvoiceID == creditNoteID {
+			return nil
+		}
+		return creditNoteConflict(fmt.Sprintf("Stripe credit note %s was issued, but this credit note was also handed off by hand as %q. Void one of them.",
+			creditNoteID, handoff.ExternalInvoiceID))
+	}
+	if err != nil {
+		return api.ErrInternal("could not record the credit note handoff")
+	}
+	return nil
 }
