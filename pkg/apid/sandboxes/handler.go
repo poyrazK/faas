@@ -127,6 +127,11 @@ type Handler struct {
 	// base image carry them. Off, they are
 	// sandbox_browser_form_actions_unavailable.
 	BrowserFormActions bool
+	// BrowserRequestRules is FAAS_SANDBOX_BROWSER_REQUEST_RULES: request
+	// rules on create and the request-rules route (ADR-20261214102716 §8),
+	// once vmmd and the agent base image carry them. Off, they are
+	// sandbox_browser_request_rules_unavailable.
+	BrowserRequestRules bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -747,6 +752,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.Dialogs = sb.Dialogs
+	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials
 	out.Docker = sb.Docker
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {

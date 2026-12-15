@@ -1099,6 +1099,18 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.Dialogs = d
 	}
+	if raw := start.GetBrowserRequestRules(); len(raw) > 0 {
+		// ADR-20261214102716 §3: the list and its revision reach the guest's
+		// environment, so they are checked again here.
+		var rr api.SandboxBrowserRequestRulesAction
+		if !wake.Browser || json.Unmarshal(raw, &rr) != nil || rr.Get || rr.Revision < 1 {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules goes with a browser session and is {revision, rules}")
+		}
+		if problem := api.ValidateSandboxBrowserRequestRulesAction(&rr); problem != "" {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules: " + problem)
+		}
+		wake.RequestRules = raw
+	}
 	if start.GetDocker() {
 		// ADR-20261207161113 §2: the desktop base ships no Docker Engine.
 		if storagekey.IsSandboxDesktopBase(wake.BaseKey) {
@@ -1322,6 +1334,9 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	}
 	if a.GetExtractSelector() != "" && a.GetKind() != api.SandboxBrowserActionExtract {
 		return nil, 0, 0, a.GetKind() + " takes no extract selector"
+	}
+	if len(a.GetRequestRules()) > 0 && a.GetKind() != api.SandboxBrowserActionRequestRules {
+		return nil, 0, 0, a.GetKind() + " takes no request rules"
 	}
 	if d := a.GetDialog(); d != nil {
 		// ADR-20261206152828 §3: flags, before any "--" value.
@@ -1549,6 +1564,34 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			args = "{}"
 		}
 		argv = append(argv, "--tool", a.GetMcpTool(), "--", args)
+	case api.SandboxBrowserActionRequestRules:
+		// ADR-20261214102716 §3: the list reaches the guest as base64 JSON,
+		// so no rule reads as a flag.
+		if a.GetScreenshot() {
+			return nil, 0, 0, "request_rules takes no screenshot"
+		}
+		var rr api.SandboxBrowserRequestRulesAction
+		if json.Unmarshal(a.GetRequestRules(), &rr) != nil {
+			return nil, 0, 0, "request_rules needs its rules or get"
+		}
+		if problem := api.ValidateSandboxBrowserRequestRulesAction(&rr); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if rr.Get {
+			argv = append(argv, "--get")
+			break
+		}
+		rules, err := json.Marshal(rr.Rules)
+		if err != nil {
+			return nil, 0, 0, "request_rules could not be encoded"
+		}
+		if rr.Rules == nil {
+			rules = []byte("[]")
+		}
+		argv = append(argv, "--revision", strconv.FormatInt(rr.Revision, 10), "--rules-b64", base64.StdEncoding.EncodeToString(rules))
+		if rr.Resync {
+			argv = append(argv, "--resync")
+		}
 	default:
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
