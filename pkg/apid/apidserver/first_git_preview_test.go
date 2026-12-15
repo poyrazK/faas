@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
@@ -423,7 +424,7 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	if problem != nil {
 		t.Fatal(problem)
 	}
-	setup := httptest.NewRequestWithContext(middleware.WithPrincipal(ctx, acct, nil, nil), http.MethodPost, "/", nil)
+	setup := httptest.NewRequestWithContext(authmw.WithPrincipal(ctx, acct, nil, nil), http.MethodPost, "/", nil)
 	if problem := s.prepareFirstGitPreview(setup, acct, previewPlan); problem != nil {
 		t.Fatal(problem)
 	}
