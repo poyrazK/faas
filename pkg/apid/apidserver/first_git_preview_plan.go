@@ -314,15 +314,8 @@ func (p firstGitPreviewPlan) sign(key []byte) string {
 	return base64.RawURLEncoding.EncodeToString(payload) + "." + hex.EncodeToString(mac)
 }
 
-func openFirstGitPreview(operation string, key []byte, acct state.Account, now time.Time) (firstGitPreviewPlan, *api.Problem) {
-	p, problem := decodeFirstGitPreview(operation, key, acct)
-	if problem != nil {
-		return p, problem
-	}
-	if !now.Before(p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL)) {
-		return p, expiredFirstGitPreview()
-	}
-	return p, nil
+func (p firstGitPreviewPlan) receiptExpired(now time.Time) bool {
+	return !now.Before(p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL))
 }
 
 func expiredFirstGitPreview() *api.Problem {

@@ -117,7 +117,7 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	key := hostHMACKey
 	hostHMACKey = func() []byte { return []byte("first-production-tracking-test-only") }
 	t.Cleanup(func() { hostHMACKey = key })
-	expiration := time.Now().Add(time.Minute)
+	expiration := time.Now().Add(-api.FirstGitPreviewReceiptTTL - time.Minute)
 	plan := firstGitPreviewPlan{AccountID: acct.ID, AttemptID: strings.Repeat("b", 32), Repo: firstPreviewTestRepo, RepoID: 91, InstallID: 77,
 		Base: "main", Receipt: api.FirstGitPreview{App: "continuous-fastapi", CommitSHA: shaA, SourceRoot: "api", CheckPath: "/ready", ReviewExpires: &expiration}}
 	op := plan.sign(hostHMACKeyBytes())

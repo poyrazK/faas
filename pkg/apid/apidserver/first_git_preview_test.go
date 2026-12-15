@@ -430,6 +430,29 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		}
 	}
 	plan := review()
+	t.Run("failed source storage rolls back the manifest", func(t *testing.T) {
+		t.Setenv("FAAS_STORAGE_BACKEND", "oci")
+		t.Setenv("FAAS_OCI_REGISTRY", "")
+		interrupted.loseRead.Store(true)
+		t.Cleanup(func() { interrupted.loseRead.Store(false) })
+		if _, err := client.ApplyFirstGitPreview(t.Context(), plan.OperationID); err == nil {
+			t.Fatal("expected a source storage failure")
+		}
+		app, err := store.AppBySlug(t.Context(), plan.PreviewApp)
+		if err != nil {
+			t.Fatalf("source handoff failed before the preview app was prepared: %v", err)
+		}
+		policies, err := store.ListAppWorkPolicies(t.Context(), app.ID)
+		if err != nil || len(policies) != 0 {
+			t.Fatalf("failed source handoff kept the staged work policy: %+v %v", policies, err)
+		}
+		if !interrupted.loseRead.Load() {
+			t.Fatal("a failure before acceptance must not attempt an acceptance lookup")
+		}
+		if _, err := store.LatestDeployment(t.Context(), app.ID); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("source handoff failure created a deployment: %v", err)
+		}
+	})
 	interrupted.failNext.Store(true)
 	if _, err := client.ApplyFirstGitPreview(ctx, plan.OperationID); err == nil {
 		t.Fatal("the test did not interrupt first preview apply")
@@ -438,11 +461,22 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	reopen(plan, false, plan.PreviewApp, preview)
 	verify(plan, preview, false)
 
+	expired := expiredFirstGitFixtureOperation(t, acct, plan.OperationID)
+	assertStageExpired := func() {
+		t.Helper()
+		_, err := client.StageFirstGitProduction(ctx, expired)
+		var apiErr *api.APIError
+		if !errors.As(err, &apiErr) || apiErr.Problem.Code != "first_preview_expired" {
+			t.Fatalf("expired receipt must require review before starting a build: %v", err)
+		}
+	}
+	assertStageExpired()
 	interrupted.failNext.Store(true)
 	if _, err := client.StageFirstGitProduction(ctx, plan.OperationID); err == nil {
 		t.Fatal("the test did not interrupt production stage apply")
 	}
 	stage := accepted(plan.App, plan.OperationID)
+	assertStageExpired()
 	reopen(plan, true, plan.App, stage)
 	if _, err := store.SetDeploymentFailed(ctx, stage.ID, api.CodeDeployFailed, "fixture first stage failed"); err != nil {
 		t.Fatal(err)
@@ -463,6 +497,18 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		t.Fatal("restaging lost the original failure receipt")
 	}
 	verify(replacement, accepted(replacement.App, replacement.OperationID), true)
+}
+
+func expiredFirstGitFixtureOperation(t *testing.T, acct state.Account, operation string) string {
+	t.Helper()
+	key := hostHMACKeyBytes()
+	p, problem := decodeFirstGitPreview(operation, key, acct)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	expired := time.Now().Add(-api.FirstGitPreviewReceiptTTL - time.Minute)
+	p.Receipt.ReviewExpires, p.Receipt.OperationID = &expired, ""
+	return p.sign(key)
 }
 
 func TestFirstGitRepositoryPreviewWithoutPullRequest(t *testing.T) {
@@ -654,6 +700,10 @@ func verifyFirstGitProductionFixture(t *testing.T, backend string, s *server, st
 		t.Fatal("the stored production value was not the distinct owner entry")
 	}
 	target.Store(&firstPreviewGatewayTarget{deployment: dep, guest: serveFirstPreviewFixture(t, source, firstPreviewTestKeyName+"="+env[firstPreviewTestKeyName])})
+	// Reopen the accepted stage and obtain a new activation review after
+	// the original first-preview receipt has expired.
+	plan.OperationID = expiredFirstGitFixtureOperation(t, acct, plan.OperationID)
+	confirmed["operation_id"] = plan.OperationID
 	wrongIdentity.Store(true)
 	wrong, err := fresh.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_continue_first_git_preview", Arguments: confirmed})
 	if err != nil || !wrong.IsError {

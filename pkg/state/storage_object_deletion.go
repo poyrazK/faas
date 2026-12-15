@@ -216,8 +216,8 @@ func truncateDetail(s string) string {
 const SourceOrphanGrace = 24 * time.Hour
 
 // SourceArchiveCollectible is shared by the direct sweep and the deferred
-// deletion guard. An old UUIDv7 identifies an orphan safely, and a terminal
-// build supplies the age for older deterministic UUIDv5 source keys.
+// deletion guard. UUIDv7 dates an orphan, and a terminal build's enqueue
+// time can extend retention beyond the timestamp encoded in its source key.
 func SourceArchiveCollectible(ctx context.Context, builds interface {
 	BuildByID(context.Context, string) (Build, error)
 }, key string, now time.Time, retention time.Duration) (bool, error) {
@@ -251,7 +251,7 @@ func SourceArchiveCollectible(ctx context.Context, builds interface {
 	}
 	switch build.Status {
 	case BuildSucceeded, BuildFailed, BuildCancelled:
-		if created.IsZero() {
+		if build.EnqueuedAt.After(created) {
 			created = build.EnqueuedAt
 		}
 		return !created.IsZero() && now.Sub(created) >= retention, nil

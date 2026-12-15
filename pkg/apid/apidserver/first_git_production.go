@@ -59,8 +59,15 @@ func (s *server) firstGitProduction(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, problem)
 		return
 	}
+	unqueued := stage.Status == state.DeployPending && stage.BuildID == ""
+	// A signed operation can identify an accepted build after expiry.
+	// Starting any build still requires a current receipt.
+	if (stage.ID == "" || unqueued) && p.receiptExpired(time.Now()) {
+		api.WriteProblem(w, expiredFirstGitPreview())
+		return
+	}
 	if stage.ID != "" {
-		if apply && stage.Status == state.DeployPending && stage.BuildID == "" {
+		if apply && unqueued {
 			if problem := s.resumeFirstGitBuild(r, acct, p, app, stage, state.DeploymentKindGitHub); problem != nil {
 				api.WriteProblem(w, problem)
 				return

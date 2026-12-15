@@ -71,6 +71,7 @@ func TestSweep_RequestsOnlyGarbage(t *testing.T) {
 	srcGone, srcDone, srcRunning := uuidv7At(t, old), uuidv7At(t, old), uuidv7At(t, old)
 	srcYoung := uuidv7At(t, now.Add(-time.Hour))
 	resumable := uuidv7At(t, now.Add(-24*time.Hour-10*time.Minute))
+	recentBuild := uuidv7At(t, now.Add(-25*time.Hour))
 	legacyDone := uuid.NewSHA1(uuid.NameSpaceURL, []byte("finished workflow")).String()
 	legacyUnknown := uuid.NewSHA1(uuid.NameSpaceURL, []byte("unknown workflow")).String()
 	src := func(id string) string { return "sources/" + id + ".tar.gz" }
@@ -82,7 +83,7 @@ func TestSweep_RequestsOnlyGarbage(t *testing.T) {
 		},
 		"sources/": {
 			src(srcGone), src(srcDone), src(srcRunning), src(srcYoung), src(resumable),
-			src(legacyDone), src(legacyUnknown), src(uuid.NewString()),
+			src(recentBuild), src(legacyDone), src(legacyUnknown), src(uuid.NewString()),
 		},
 	}
 	st := &sweepStore{
@@ -92,9 +93,10 @@ func TestSweep_RequestsOnlyGarbage(t *testing.T) {
 			pending: {ImageMaterializationStatus: "pending"},
 		},
 		builds: map[string]state.Build{
-			srcDone:    {Status: state.BuildSucceeded},
-			srcRunning: {Status: state.BuildRunning},
-			legacyDone: {Status: state.BuildFailed, EnqueuedAt: old},
+			srcDone:     {Status: state.BuildSucceeded},
+			srcRunning:  {Status: state.BuildRunning},
+			recentBuild: {Status: state.BuildSucceeded, EnqueuedAt: now.Add(-time.Hour)},
+			legacyDone:  {Status: state.BuildFailed, EnqueuedAt: old},
 		},
 	}
 	n, err := objectgc.Sweep(context.Background(), lister, st, now)

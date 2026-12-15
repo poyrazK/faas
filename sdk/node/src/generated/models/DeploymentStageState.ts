@@ -47,6 +47,10 @@ export type DeploymentStageState = {
    */
   first_git_production_preview_id?: string;
   first_git_production_proof?: PreviewVerificationResponse;
+  /**
+   * Deadline for resuming an accepted first production stage whose build has not queued.
+   */
+  first_git_production_resume_until?: string;
   first_git_production_tracking?: FirstGitProductionTracking;
   /**
    * Saved state of the exact first release activation and its public response check.

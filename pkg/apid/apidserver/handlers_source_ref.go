@@ -544,7 +544,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		if req.ExpectedSource != nil && !errors.Is(err, state.ErrReleaseReviewChanged) {
 			sourceAccepted = true
 		}
-		if reviewedFirstGit != nil && !errors.Is(err, state.ErrReleaseReviewChanged) {
+		if reviewedFirstGit != nil && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain) {
 			// A committed operation can resume its build. Preserve its
 			// settings and any spool referenced by that deployment.
 			id, _ := apidsource.OperationIDs(operationID, app.ID)

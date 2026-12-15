@@ -78,6 +78,8 @@ class DeploymentStageState:
     """Private repository preview that supplied this staged production build."""
     first_git_production_proof: PreviewVerificationResponse | Unset = UNSET
     """The response check recorded against a specific preview deployment and commit."""
+    first_git_production_resume_until: datetime.datetime | Unset = UNSET
+    """Deadline for resuming an accepted first production stage whose build has not queued."""
     first_git_production_tracking: FirstGitProductionTracking | Unset = UNSET
     """The saved production tracking review, repository binding, or exact push and response evidence."""
     first_git_production_activation: DeploymentStageStateFirstGitProductionActivation | Unset = UNSET
@@ -162,6 +164,10 @@ class DeploymentStageState:
         if not isinstance(self.first_git_production_proof, Unset):
             first_git_production_proof = self.first_git_production_proof.to_dict()
 
+        first_git_production_resume_until: str | Unset = UNSET
+        if not isinstance(self.first_git_production_resume_until, Unset):
+            first_git_production_resume_until = self.first_git_production_resume_until.isoformat()
+
         first_git_production_tracking: dict[str, Any] | Unset = UNSET
         if not isinstance(self.first_git_production_tracking, Unset):
             first_git_production_tracking = self.first_git_production_tracking.to_dict()
@@ -244,6 +250,8 @@ class DeploymentStageState:
             field_dict["first_git_production_preview_id"] = first_git_production_preview_id
         if first_git_production_proof is not UNSET:
             field_dict["first_git_production_proof"] = first_git_production_proof
+        if first_git_production_resume_until is not UNSET:
+            field_dict["first_git_production_resume_until"] = first_git_production_resume_until
         if first_git_production_tracking is not UNSET:
             field_dict["first_git_production_tracking"] = first_git_production_tracking
         if first_git_production_activation is not UNSET:
@@ -387,6 +395,13 @@ class DeploymentStageState:
         else:
             first_git_production_proof = PreviewVerificationResponse.from_dict(_first_git_production_proof)
 
+        _first_git_production_resume_until = d.pop("first_git_production_resume_until", UNSET)
+        first_git_production_resume_until: datetime.datetime | Unset
+        if isinstance(_first_git_production_resume_until, Unset):
+            first_git_production_resume_until = UNSET
+        else:
+            first_git_production_resume_until = datetime.datetime.fromisoformat(_first_git_production_resume_until)
+
         _first_git_production_tracking = d.pop("first_git_production_tracking", UNSET)
         first_git_production_tracking: FirstGitProductionTracking | Unset
         if isinstance(_first_git_production_tracking, Unset):
@@ -492,6 +507,7 @@ class DeploymentStageState:
             preview_response_contract_sha256=preview_response_contract_sha256,
             first_git_production_preview_id=first_git_production_preview_id,
             first_git_production_proof=first_git_production_proof,
+            first_git_production_resume_until=first_git_production_resume_until,
             first_git_production_tracking=first_git_production_tracking,
             first_git_production_activation=first_git_production_activation,
             rebuild=rebuild,

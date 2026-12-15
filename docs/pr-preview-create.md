@@ -61,9 +61,10 @@ The same commit is built with the production app's configuration and held at
 zero traffic. Production secret values come from the default scope. The
 production check pins the new deployment and saves its HTTP status,
 deployment ID, and check time. A fresh connection can recover the accepted
-deployment and saved check with the operation ID even if the branch has
-moved since submission. If staging was interrupted before the build queued,
-apply the same production stage again.
+deployment and verify its response with the operation ID even if the branch
+has moved or the original operation has expired. If staging was interrupted
+before the build queued, apply the same production stage before the operation
+expires. After expiry, review a fresh attempt.
 
 ## Activate the first production release
 

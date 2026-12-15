@@ -310,6 +310,10 @@ type EnqueueResult struct {
 	DeploymentID string
 	BuildID      string
 	StagedReview *api.AppReleaseReview
+
+	// DeploymentAcceptanceUncertain reports a failed read or write at the
+	// acceptance boundary of a replayable operation.
+	DeploymentAcceptanceUncertain bool
 }
 
 // sourceBackendFromEnv enables the split-box source handoff only when the
@@ -586,14 +590,14 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				return EnqueueResult{DeploymentID: existing.ID, BuildID: build.ID}, nil
 			}
 			if !errors.Is(buildErr, state.ErrNotFound) {
-				return EnqueueResult{}, buildErr
+				return EnqueueResult{DeploymentID: existing.ID}, buildErr
 			}
 			if existing.Status != state.DeployPending {
-				return EnqueueResult{}, state.ErrConflict
+				return EnqueueResult{DeploymentID: existing.ID}, state.ErrConflict
 			}
 			recovered = &existing
 		} else if !errors.Is(readErr, state.ErrNotFound) {
-			return EnqueueResult{}, readErr
+			return EnqueueResult{DeploymentAcceptanceUncertain: true}, readErr
 		}
 	}
 	var sourceErr error
@@ -826,17 +830,19 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// the commit boundary during an earlier attempt. Recover the durable
 		// row rather than creating duplicate customer work.
 		if !replayable || !errors.Is(err, state.ErrConflict) {
-			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: create deployment: %w", err)
+			out := EnqueueResult{DeploymentAcceptanceUncertain: replayable && !errors.Is(err, state.ErrReleaseReviewChanged)}
+			return out, fmt.Errorf("apidsource.Enqueue: create deployment: %w", err)
 		}
 		idempotent, ok := store.(interface {
 			DeploymentByID(context.Context, string) (state.Deployment, error)
 		})
 		if !ok {
-			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover deployment: store lacks DeploymentByID")
+			return EnqueueResult{DeploymentAcceptanceUncertain: true}, fmt.Errorf("apidsource.Enqueue: recover deployment: store lacks DeploymentByID")
 		}
 		d, err = idempotent.DeploymentByID(ctx, deploymentID)
 		if err != nil {
-			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover deployment %s: %w", deploymentID, err)
+			return EnqueueResult{DeploymentAcceptanceUncertain: !errors.Is(err, state.ErrNotFound)},
+				fmt.Errorf("apidsource.Enqueue: recover deployment %s: %w", deploymentID, err)
 		}
 		if d.AppID != p.AppID {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: deployment id collision %s", deploymentID)
@@ -849,7 +855,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		prev = state.Deployment{}
 	}
 
-	return finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
+	out, err := finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
+	out.DeploymentID = d.ID
+	return out, err
 }
 
 // ResumeOperationBuild finishes the build handoff for an already accepted

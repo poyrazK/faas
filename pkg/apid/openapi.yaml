@@ -130094,6 +130094,10 @@ components:
           description: Private repository preview that supplied this staged production build.
         first_git_production_proof:
           $ref: '#/components/schemas/PreviewVerificationResponse'
+        first_git_production_resume_until:
+          type: string
+          format: date-time
+          description: Deadline for resuming an accepted first production stage whose build has not queued.
         first_git_production_tracking:
           $ref: '#/components/schemas/FirstGitProductionTracking'
         first_git_production_activation:

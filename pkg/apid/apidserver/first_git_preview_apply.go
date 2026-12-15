@@ -43,7 +43,10 @@ func (s *server) readFirstGitPreviewOperation(w http.ResponseWriter, r *http.Req
 	if !httpkit.DecodeJSONLimit(w, r, input, 128<<10) {
 		return firstGitPreviewPlan{}, false
 	}
-	p, problem := openFirstGitPreview(input.OperationID, hostHMACKeyBytes(), acct, time.Now())
+	p, problem := decodeFirstGitPreview(input.OperationID, hostHMACKeyBytes(), acct)
+	if problem == nil && !input.StageProduction && !input.ActivateProduction && p.receiptExpired(time.Now()) {
+		problem = expiredFirstGitPreview()
+	}
 	if problem != nil {
 		api.WriteProblem(w, problem)
 	}
