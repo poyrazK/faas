@@ -162,3 +162,28 @@ func TestStorageBillingDeliveryHoldsUnderTheCapAndShadowSendsNothing(t *testing.
 		})
 	}
 }
+
+func TestStorageBillingBillable(t *testing.T) {
+	dec := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	now := func() time.Time { return dec.AddDate(0, 0, 14) }
+	for name, tc := range map[string]struct {
+		sink billing.SandboxStorageLineItemSink
+		want bool
+	}{
+		"no sink":                 {nil, false},
+		"off":                     {&recordingSink{}, false},
+		"shadow":                  {&recordingSink{mode: billing.MeterDeliveryShadow, from: dec}, false},
+		"live from a later month": {&recordingSink{mode: billing.MeterDeliveryLive, from: dec.AddDate(0, 1, 0)}, false},
+		"live mid-month":          {&recordingSink{mode: billing.MeterDeliveryLive, from: dec.AddDate(0, 0, 3)}, false},
+		"live this month":         {&recordingSink{mode: billing.MeterDeliveryLive, from: dec}, true},
+		"live since earlier":      {&recordingSink{mode: billing.MeterDeliveryLive, from: dec.AddDate(0, -2, 0)}, true},
+	} {
+		b := &sandboxes.StorageBilling{Sink: tc.sink, Now: now}
+		if got := b.Billable(); got != tc.want {
+			t.Errorf("%s: Billable = %v, want %v", name, got, tc.want)
+		}
+	}
+	if (*sandboxes.StorageBilling)(nil).Billable() {
+		t.Error("a nil loop is billable")
+	}
+}
