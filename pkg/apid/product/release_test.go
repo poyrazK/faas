@@ -6,6 +6,10 @@ import (
 	"testing"
 )
 
+// releaseAll releases Product Control to every app owner without releasing
+// the workers, for handler tests that keep the workers off.
+func releaseAll(string) bool { return true }
+
 // adr: 20261215133653 — Product Control is decided by the product_control
 // flag for the account that owns an app; Enabled still releases everyone.
 func TestProductControlReleaseHooks(t *testing.T) {
