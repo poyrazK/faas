@@ -7,8 +7,6 @@ package vmmdgrpc
 
 import (
 	"context"
-	"slices"
-	"strconv"
 	"time"
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
@@ -58,13 +56,8 @@ func (a *sandboxActivity) credentialBroker(atStart bool) bool {
 // checked (sandboxEgressPolicy); the mode is fcvm's to check.
 func validSandboxNetwork(n *vmmdpb.RunSandboxNetwork) string {
 	allow, deny := n.GetEgressAllow(), n.GetEgressDeny()
-	if len(allow) > api.SandboxEgressRulesMax || len(deny) > 2*api.SandboxEgressRulesMax {
-		return "the egress policy holds too many rules"
-	}
-	for _, rule := range append(slices.Clone(allow), deny...) {
-		if !api.ValidSandboxEgressRule(rule) {
-			return "egress policy rule " + strconv.Quote(rule) + " is not a domain rule"
-		}
+	if why := fcvm.ValidSandboxEgressRules(allow, deny); why != "" {
+		return why
 	}
 	if (len(n.GetCredentialsSealed()) > 0) != (n.GetCredentialsSet() != "") {
 		return "sealed credentials need their credential set"

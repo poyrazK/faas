@@ -367,6 +367,7 @@ export class KeysService {
   public static agentConnectionSelfActivity({
     before,
     limit,
+    run,
   }: {
     /**
      * The `next_before` value of an earlier activity page; omit it for the newest rows.
@@ -376,6 +377,10 @@ export class KeysService {
      * Activity rows per page, 1 to 200. Default 50.
      */
     limit?: number,
+    /**
+     * Only the requests of this keyless CI run: its GitHub Actions run ID, every attempt included.
+     */
+    run?: number,
   }): CancelablePromise<AgentActivityResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -383,6 +388,7 @@ export class KeysService {
       query: {
         'before': before,
         'limit': limit,
+        'run': run,
       },
       errors: {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
@@ -932,6 +938,7 @@ export class KeysService {
     id,
     before,
     limit,
+    run,
   }: {
     /**
      * API key id of the connected agent whose activity to read.
@@ -945,6 +952,10 @@ export class KeysService {
      * Activity rows per page, 1 to 200. Default 50.
      */
     limit?: number,
+    /**
+     * Only the requests of this keyless CI run: its GitHub Actions run ID, every attempt included.
+     */
+    run?: number,
   }): CancelablePromise<AgentActivityResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -955,6 +966,7 @@ export class KeysService {
       query: {
         'before': before,
         'limit': limit,
+        'run': run,
       },
       errors: {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
@@ -1251,6 +1263,7 @@ export class KeysService {
     id,
     before,
     limit,
+    run,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -1268,6 +1281,10 @@ export class KeysService {
      * Activity rows per page, 1 to 200. Default 50.
      */
     limit?: number,
+    /**
+     * Only the requests of this keyless CI run: its GitHub Actions run ID, every attempt included.
+     */
+    run?: number,
   }): CancelablePromise<AgentActivityResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1279,6 +1296,7 @@ export class KeysService {
       query: {
         'before': before,
         'limit': limit,
+        'run': run,
       },
       errors: {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,

@@ -385,8 +385,7 @@ func (s *server) projectEnvironmentCloneReleaseTTL(ctx context.Context, op state
 		// window. Use the shortest supported window, never an invented limit.
 		ttl = min(ttl, spec.Settings.Manifest.RevisionPinTTLSeconds, app.Manifest.RevisionPinTTLSeconds)
 	}
-	if ttl <= 0 {
-		return 0, state.ErrConflict
-	}
-	return ttl, nil
+	// A workload without revision pins makes the minimum 0: the clone's first
+	// release is published unpinned (ADR-590 amendment 2026-12-14).
+	return max(ttl, 0), nil
 }

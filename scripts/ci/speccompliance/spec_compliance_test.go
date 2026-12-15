@@ -407,6 +407,16 @@ var routeExclude = map[string]bool{
 	"POST /v1/product-control/customer/{slug}/payment-method/complete":       true,
 	"GET /v1/product-control/portal-signup.js":                               true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	// ADR-20261209093623: Customer 360 is internal until it joins preview;
+	// absent from the public SDK contract like the ADR-1712 overview.
+	"GET /v1/account/customers":                                     true,
+	"GET /v1/account/customers/{id}":                                true,
+	"GET /v1/apps/{slug}/auth-customers":                            true,
+	"PUT /v1/apps/{slug}/auth-customers":                            true,
+	"DELETE /v1/apps/{slug}/auth-customers":                         true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/customers":               true,
+	"POST /v1/apps/{slug}/issues/{issue_id}/customers":              true,
+	"DELETE /v1/apps/{slug}/issues/{issue_id}/customers/{customer}": true,
 	// ADR-1701: internal Product Control pilot; absent from the public SDK contract.
 	"POST /v1/platform-tenant-self/product/start":                                  true,
 	"GET /v1/apps/{slug}/product":                                                  true,
@@ -535,6 +545,7 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/sandbox-volumes/{id}":                         true,
 	"DELETE /v1/sandbox-volumes/{id}":                        true,
 	"GET /v1/sandbox-storage":                                true,
+	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
 	"DELETE /v1/sandbox-snapshots/{id}":                      true,
@@ -1002,7 +1013,16 @@ var dtoExclude = map[string]bool{
 	"RunHistoryFilter":     true, // Go-only URL query options; selectors are declared on the route.
 	// ADR-20261117215858: a query result column, declared inline in the
 	// ManagedPostgresQueryResponse schema.
-	"ManagedPostgresQueryColumn":     true,
+	"ManagedPostgresQueryColumn": true,
+
+	// ADR-20261204214006: the JSON lines a database task prints on its
+	// attach stream, not an apid body, and two Go-only values with no JSON
+	// form: the built-in's parsed argv and apid's checked request.
+	"PostgresTaskSQLResult":               true,
+	"PostgresTaskSQLColumn":               true,
+	"PostgresTaskSQLCommandArgs":          true,
+	"ResolvedPostgresDatabaseTaskRequest": true,
+
 	"DataAPIInspectionIdentity":      true, // Nested inline in DataAPIInspectionResponse.
 	"NormalizedIssueTrackerLink":     true, // internal provider identity canonicalizer; never a wire DTO
 	"EventSubscriptionDeadlineQuery": true, // client-only query builder; wire parameters are declared on the route
@@ -1785,6 +1805,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
 		filepath.Join(root, "cmd/gatewayd-internal", "run.go"),
@@ -1998,6 +2019,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "api_sandbox_scenario.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_suite.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_webhook_partner.go"),
+		filepath.Join(root, "pkg", "api", "app_resources.go"),
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
@@ -2026,6 +2048,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "config_files.go"),         // ADR-20261206120000 Compose configs baked into the app layer.
 		filepath.Join(root, "pkg", "api", "guest_hosts.go"),          // ADR-20261208090000 Compose hostname and extra_hosts.
 		filepath.Join(root, "pkg", "api", "ulimits.go"),              // ADR-20261208170000 Compose ulimits.
+		filepath.Join(root, "pkg", "api", "container_options.go"),    // ADR-20261213183620 Compose sysctls, capabilities, shm_size and tmpfs.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2199,6 +2222,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "object_storage.go"),
 		filepath.Join(root, "pkg", "api", "object_derive.go"),
 		filepath.Join(root, "pkg", "api", "object_versions.go"),
+		filepath.Join(root, "pkg", "api", "job_prefix_runs.go"), // jobs over a bucket prefix (ADR-20261211103408)
 		filepath.Join(root, "pkg", "api", "durable_entities.go"),
 		filepath.Join(root, "pkg", "api", "durable_entity_inspection.go"),
 		filepath.Join(root, "pkg", "api", "durable_entity_recovery.go"),
@@ -2467,6 +2491,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_environment_queues.go"),
 		filepath.Join(root, "pkg", "api", "project_environment_secrets.go"), // ADR-1139
 		filepath.Join(root, "pkg", "api", "secret_groups.go"),               // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "customer_email.go"),              // ADR-20261209094951
 		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
@@ -2675,6 +2700,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
 		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
 		filepath.Join(root, "pkg", "api", "analytics_sources.go"),      // ADR-20261205221000: analytics event sources and export
+		filepath.Join(root, "pkg", "api", "postgres_database_task.go"), // ADR-20261204214006: database tasks
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {
@@ -2905,6 +2931,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"ManagedRealtimePushDeviceResponse":   "ManagedRealtimePushDevice",
 		"ManagedRealtimePushDeviceRequest":    "ManagedRealtimePushRegistration",
 		"ManagedRealtimePushDeliveryResponse": "ManagedRealtimePushDelivery",
+		"PostgresDatabaseTaskResponse":        "PostgresDatabaseTask",
 	} {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)

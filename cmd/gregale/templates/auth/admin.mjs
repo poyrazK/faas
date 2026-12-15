@@ -9,7 +9,7 @@ import { auditColumns, auditPage, auditReply, HTTPError, readJSON, sqlError } fr
 import { activeHolds, releaseHolds, securityEvents } from './securitylog.mjs'
 import { ssoRoute } from './sso.mjs'
 import { oauthRoute } from './oauth.mjs'
-import { emailRoute } from './emails.mjs'
+import { emailRoute, notifyOrg } from './emails.mjs'
 import { signupsRoute } from './signups.mjs'
 import { impersonationsRoute, startImpersonation } from './impersonation.mjs'
 import { adminRoute as serviceAccountsRoute } from './serviceaccounts.mjs'
@@ -26,7 +26,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // Admin key scopes. A key holds 'all' or a list of these; each /admin/v1
 // route needs one (requiredScope), and a route no scope names needs 'all',
 // so a route added later is closed to narrower keys until it is mapped.
-export const adminScopes = Object.freeze(['users:read', 'users:write', 'impersonate', 'sso', 'oauth-clients', 'service-accounts', 'emails'])
+export const adminScopes = Object.freeze(['users:read', 'users:write', 'impersonate', 'sso', 'oauth-clients', 'service-accounts', 'emails', 'members:notify'])
 
 // adminKeyHashes lists each admin key's ID (the secret name's suffix),
 // SHA-256, scopes and expiry, so actions such as impersonation record which
@@ -61,6 +61,9 @@ export function requiredScope(method, parts) {
   if (parts[0] === 'oauth') return 'oauth-clients'
   if (parts[0] === 'service-accounts') return 'service-accounts'
   if (parts[0] === 'emails') return 'emails'
+  // Customer updates (ADR-20261209093623) mail an organization's owners and
+  // admins and read nothing else, so a workflow's key needs only this.
+  if (parts[0] === 'orgs' && parts[2] === 'notify') return 'members:notify'
   if (['users', 'signups', 'activity', 'security-events', 'orgs'].includes(parts[0])) return reads ? 'users:read' : 'users:write'
   // A test session makes a test user if needed and signs it in.
   if (parts[0] === 'test-sessions') return 'users:write'
@@ -533,6 +536,7 @@ export async function adminRoute({ pool, admin, external, emails = {}, impersona
     return [200, { organizations: rows.map(({ total, ...org }) => org), total: rows[0]?.total ?? 0, page, per_page: perPage }]
   }
   if (path === '/orgs/import' && method === 'POST') return [200, await importOrgs(pool, body?.organizations)]
+  if (parts[0] === 'orgs' && parts.length === 3 && parts[2] === 'notify' && method === 'POST') return notifyOrg({ pool, ...emails }, parts[1], body)
   if (parts[0] === 'orgs' && parts.length === 3 && parts[2] === 'audit-log' && method === 'GET') {
     if (!uuid.test(parts[1])) throw new HTTPError(400, 'invalid_id')
     const { at, id, limit } = auditPage(url.searchParams)

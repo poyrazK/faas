@@ -9,13 +9,14 @@ file produces.
 
 | Keys | Result |
 |---|---|
-| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:` sources), `configs` (`file:` and `content:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied |
+| `build` (`context`, `dockerfile`, `dockerfile_inline`, `args`, `target`, `secrets`, `ssh`, `cache_from`, `network`, `extra_hosts`, `shm_size`, `ulimits`, `labels`), `command`, `cpus`, `depends_on`, `deploy` (`replicas`, `resources.limits.memory`, `resources.limits.cpus`), `entrypoint`, `expose`, `extra_hosts`, `healthcheck`, `hostname`, `image`, `mem_limit`, `ports`, `profiles`, `scale`, `secrets` (`environment:`, `file:` and `external:` sources), `configs` (`file:`, `content:`, `environment:` and `external:` sources), `stop_grace_period`, `stop_signal`, `ulimits`, `user`, `working_dir`, `x-gregale-*` | Applied |
+| `sysctls`, `cap_add`, `cap_drop`, `shm_size`, `tmpfs`, `volumes` of `type: tmpfs` | Applied inside the service's microVM, within limits. See [kernel and capability keys](#kernel-and-capability-keys). |
 | `environment`, `env_file` | Names applied. Variables without a value are listed under **Needs a value**. See [environment variables](compose-environment-variables.md). |
 | `container_name`, `init`, `stdin_open`, `tty`, `platform: linux/amd64`, other `x-*` extensions | Ignored without a warning |
-| `volumes`, `tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem |
+| `volumes` other than `type: tmpfs` | Warning: no persistent volumes or bind mounts; each start gets a fresh filesystem |
 | `restart` | Warning: Gregale starts, parks and restarts services |
 | `networks`, `network_mode`, `links`, `external_links` | Warning: services reach each other through `depends_on` |
-| `cap_add`, `privileged`, `devices`, `security_opt`, `sysctls` and other kernel controls | Warning: each service runs in its own microVM |
+| `privileged`, `devices`, `security_opt` and other kernel controls | Warning: each service runs in its own microVM |
 | `dns`, `dns_search`, `domainname`, `mac_address` and other guest networking keys | Warning: the platform manages guest networking |
 | Other `deploy` keys (`restart_policy`, `placement`, `update_config`, `resources.reservations`, …), `cpu_shares`, `cpu_quota`, `cpuset`, `mem_reservation`, `memswap_limit` | Warning, with the reason for each |
 | `extra_hosts: name:host-gateway` | Left out with a warning: a service has no host machine to reach |
@@ -26,6 +27,25 @@ file produces.
 Datastore services such as `postgres` do not report their keys: the managed
 resource replaces the container. See
 [Databases, caches and buckets in a Compose project](compose-databases.md).
+
+## Kernel and capability keys
+
+Each service runs in its own microVM, so these keys change only that
+service's guest. They apply to the main app process. Sidecars, workers and jobs
+keep the defaults. A value Gregale cannot apply is listed as a warning and
+left out; the deploy still goes ahead.
+
+| Key | What Gregale does |
+|---|---|
+| `sysctls` | Sets `net.*`, `fs.mqueue.*`, the kernel IPC keys (`kernel.shm*`, `kernel.msg*`, `kernel.sem`), `vm.overcommit_memory` and `vm.max_map_count`. Other keys are left out: they control parts of the guest kernel the platform relies on. |
+| `cap_add` | Grants a non-root app user Docker's default capabilities plus `NET_ADMIN`, `NET_BROADCAST`, `IPC_LOCK`, `IPC_OWNER`, `SYS_NICE`, `SYS_RESOURCE`, `LEASE`, `WAKE_ALARM` and `BLOCK_SUSPEND`. `SYS_ADMIN`, `SYS_PTRACE`, `SYS_MODULE`, `SYS_RAWIO`, `SYS_TIME`, `DAC_READ_SEARCH`, `BPF` and the other capabilities that reach the guest's platform processes are left out. A service with `user: root` already has every capability. |
+| `cap_drop` | Removes capabilities from the app, root included. `ALL` drops every capability `cap_add` does not list. |
+| `shm_size` | Resizes `/dev/shm`. |
+| `tmpfs`, `volumes` with `type: tmpfs` | Mounts a RAM-backed directory, with `size`, `mode` and `noexec` honoured. Up to 8 per service; not over `/`, `/tmp`, `/proc`, `/sys`, `/dev`, `/run` or other paths the platform manages. |
+
+What `/dev/shm` and a `tmpfs` hold counts against the service's memory. A
+size above half the service's RAM is lowered to half, the size these
+directories get when no size is given.
 
 ## Gregale keys
 

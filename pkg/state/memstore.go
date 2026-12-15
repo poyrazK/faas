@@ -157,10 +157,12 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
-	previewReviewLinks   map[string]PreviewReviewLink
-	previewFixTracks     map[previewFixTrackKey]PRPreviewFixTrack
-	previewBrowserGrants map[string]PreviewBrowserGrant
-	previewFeedback      map[string]map[string]memPreviewFeedback
+	// customerEmailBindings are keyless email bindings (created lazily).
+	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
+	previewReviewLinks    map[string]PreviewReviewLink
+	previewFixTracks      map[previewFixTrackKey]PRPreviewFixTrack
+	previewBrowserGrants  map[string]PreviewBrowserGrant
+	previewFeedback       map[string]map[string]memPreviewFeedback
 	// deploymentLayerUploads holds developer layers handed off before their
 	// upload (ADR-20261204195146), keyed by deployment id.
 	deploymentLayerUploads         map[string]DeploymentLayerUpload
@@ -195,6 +197,16 @@ type MemStore struct {
 	toolGrants                     map[string]api.ToolGrantRecord
 	toolOAuthConnections           map[string]ToolOAuthConnection
 	cacheSavedChecks               map[string][]memCacheSavedCheck
+	postgresDatabaseTasks          map[string]PostgresDatabaseTask
+	// postgresDatabaseTaskLogins are the tasks' sealed console logins by
+	// task id, dropped when the login is turned off.
+	postgresDatabaseTaskLogins map[string][]byte
+	// postgresDatabaseTaskLoginLocks are AcquirePostgresDatabaseTaskLoginLock's
+	// locks by database id.
+	postgresDatabaseTaskLoginLocks sync.Map
+	// postgresDatabaseTaskClock is the last time given to a database task,
+	// so tasks order as the PG store's clock_timestamp() orders them.
+	postgresDatabaseTaskClock time.Time
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest
@@ -877,6 +889,7 @@ type MemStore struct {
 	jobs                     map[string]Job
 	jobRuns                  map[string]JobRun
 	jobTasks                 map[string]map[int]JobTask // run_id → task_index → task
+	jobPrefix                *memJobPrefixState         // ADR-20261211103408, lazily created
 	jobTaskAttempts          map[string]map[int]map[int]JobTaskAttempt
 	scheduleOccurrences      map[string]ScheduleOccurrence
 	jobMaterializationClaims map[string]jobMaterializationClaim
@@ -1503,7 +1516,8 @@ type MemStore struct {
 	objectStorageBillingDeliveries map[string]ObjectStorageBillingDelivery
 	// objectStorageBillingProgress is the object-storage charge delivered
 	// so far per provider, account, month and mode (ADR-20261027093220).
-	objectStorageBillingProgress map[string]ObjectStorageBillingProgress
+	objectStorageBillingProgress  map[string]ObjectStorageBillingProgress
+	sandboxStorageBillingProgress map[string]SandboxStorageBillingProgress
 	// accountCredits is the in-memory mirror of the `account_credits`
 	// table (migration 00049, issue #279). Keyed by credit id. The
 	// handler is the only writer in production; meterd never reads
@@ -1701,6 +1715,7 @@ type MemStore struct {
 	secretGroups                         map[string]SecretGroup
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
+	secretRotationDigestClaims           map[string]time.Time
 	secretGroupVersions                  map[string][]SecretGroupValueVersion
 	secretGroupLinks                     map[string]SecretGroupLink
 	secretGroupPresenceChangedAt         map[SecretGroupLinkTarget]time.Time
@@ -2623,6 +2638,7 @@ func (m *MemStore) AuthenticateOIDCBearer(_ context.Context, hash []byte) (Accou
 			return acct, k, err
 		}
 		k.AgentRunTokenID = row.ID
+		k.Scopes = api.NarrowAgentRunScopes(slices.Clone(k.Scopes), row.AgentScopes)
 		return acct, k, nil
 	}
 	return acct, row.ToAPIKey(), nil
@@ -2817,6 +2833,11 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 	row.Scopes = append([]string(nil), t.Scopes...)
 	if len(row.Scopes) == 0 {
 		row.Scopes = []string{api.ScopeDeployWrite}
+	}
+	row.AgentScopes = slices.Clone(t.AgentScopes)
+	if t.AgentRun != nil {
+		run := *t.AgentRun
+		row.AgentRun = &run
 	}
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row

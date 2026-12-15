@@ -47,7 +47,7 @@ func TestPlanSandboxNetworkRevokesOnlyAddressesNoAllowedNameHolds(t *testing.T) 
 	sbnGrant(inst, "pypi.org", "192.0.2.3")
 	sbnGrant(inst, "cdn.evil.example", "192.0.2.3")
 
-	plan := planSandboxNetwork(inst, []string{"github.com", "pypi.org"}, nil, nil)
+	plan := planSandboxNetwork(inst, []string{"github.com", "pypi.org"}, nil, nil, nil, nil, time.Now())
 
 	if want := sbnAddrs("192.0.2.2"); !slices.Equal(plan.revoke, want) || !slices.Equal(plan.cut, want) {
 		t.Fatalf("revoke %v cut %v, want %v for both", plan.revoke, plan.cut, want)
@@ -63,7 +63,7 @@ func TestPlanSandboxNetworkRevokesOnlyAddressesNoAllowedNameHolds(t *testing.T) 
 func TestPlanSandboxNetworkDenyWins(t *testing.T) {
 	inst := sbnWebInstance()
 	sbnGrant(inst, "api.github.com", "192.0.2.1")
-	plan := planSandboxNetwork(inst, nil, []string{"api.github.com"}, nil)
+	plan := planSandboxNetwork(inst, nil, []string{"api.github.com"}, nil, nil, nil, time.Now())
 	if !slices.Equal(plan.revoke, sbnAddrs("192.0.2.1")) {
 		t.Fatalf("denied name not revoked: %v", plan.revoke)
 	}
@@ -73,7 +73,7 @@ func TestPlanSandboxNetworkWideningRevokesNothing(t *testing.T) {
 	inst := sbnWebInstance()
 	inst.webAllow = []string{"github.com"}
 	sbnGrant(inst, "github.com", "192.0.2.1")
-	plan := planSandboxNetwork(inst, []string{"github.com", "pypi.org"}, nil, nil)
+	plan := planSandboxNetwork(inst, []string{"github.com", "pypi.org"}, nil, nil, nil, nil, time.Now())
 	if len(plan.revoke)+len(plan.cut) != 0 {
 		t.Fatalf("widening revoked %v cut %v", plan.revoke, plan.cut)
 	}
@@ -83,7 +83,7 @@ func TestPlanSandboxNetworkCutsChangedCredentialHosts(t *testing.T) {
 	inst := sbnWebInstance()
 	sbnGrant(inst, "api.github.com", "192.0.2.1")
 	sbnGrant(inst, "pypi.org", "192.0.2.2")
-	plan := planSandboxNetwork(inst, nil, nil, []string{"*.github.com"})
+	plan := planSandboxNetwork(inst, nil, nil, []string{"*.github.com"}, nil, nil, time.Now())
 	if len(plan.revoke) != 0 {
 		t.Fatalf("an allowed credential host was revoked: %v", plan.revoke)
 	}
@@ -96,7 +96,7 @@ func TestPlanSandboxNetworkSkipsExpiredAddresses(t *testing.T) {
 	inst := sbnWebInstance()
 	sbnGrant(inst, "evil.example", "192.0.2.2")
 	delete(inst.resolvedEgress, netip.MustParseAddr("192.0.2.2"))
-	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil)
+	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil, nil, nil, time.Now())
 	if len(plan.revoke)+len(plan.cut) != 0 {
 		t.Fatalf("an expired address was revoked or cut: %v %v", plan.revoke, plan.cut)
 	}
@@ -105,7 +105,7 @@ func TestPlanSandboxNetworkSkipsExpiredAddresses(t *testing.T) {
 func TestPlanSandboxNetworkRegistriesKeepsGrants(t *testing.T) {
 	inst := &Instance{Net: netns.Config{SandboxRegistries: true}, resolvedEgress: map[netip.Addr]time.Time{}}
 	sbnGrant(inst, "github.com", "192.0.2.1")
-	plan := planSandboxNetwork(inst, nil, nil, []string{"github.com"})
+	plan := planSandboxNetwork(inst, nil, nil, []string{"github.com"}, nil, nil, time.Now())
 	if len(plan.revoke) != 0 || !slices.Equal(plan.cut, sbnAddrs("192.0.2.1")) {
 		t.Fatalf("registries mode: revoke %v cut %v", plan.revoke, plan.cut)
 	}
@@ -116,7 +116,7 @@ func TestRecordSandboxGrantNamesOverflowKeepsAddress(t *testing.T) {
 	for i := 0; i <= sandboxGrantNamesPerAddr; i++ {
 		sbnGrant(inst, "n"+string(rune('a'+i%26))+string(rune('a'+i/26))+".example", "192.0.2.9")
 	}
-	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil)
+	plan := planSandboxNetwork(inst, []string{"github.com"}, nil, nil, nil, nil, time.Now())
 	if len(plan.revoke) != 0 {
 		t.Fatalf("an address with more names than kept was revoked: %v", plan.revoke)
 	}

@@ -941,7 +941,7 @@ ON CONFLICT (sandbox_id) DO UPDATE SET method=excluded.method, samples=excluded.
 
 -- name: GetSandboxSessionUsage :one
 SELECT method, samples, expected_samples, measured_ms, paused_ms, frozen_ms, private_mb_ms, unpaused_private_mb_ms,
-       billable_mb_ms, peak_private_mb, cold_boot, final
+       billable_mb_ms, peak_private_mb, cold_boot, final, updated_at
   FROM sandbox_session_usage WHERE sandbox_id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: RequeueSandboxSession :execrows
@@ -1220,7 +1220,9 @@ DELETE FROM sandbox_volumes v USING sandbox_sessions sb
 
 -- name: RecordSandboxStorageHour :execrows
 -- ADR-20261122132055 §8: each account's paused sessions and the bytes they
--- keep stored this UTC hour; the first sweep of the hour wins. A capture
+-- keep stored in the given UTC hour. §8 amendment 1: every sweep of the
+-- hour records, and a row keeps each column's peak, so a session paused
+-- after the hour's first sweep counts. A capture
 -- counts its memory and vmstate bytes, a volume the data chunks of its
 -- newest backup (4194304 is volbackup.ChunkBytes). ADR-20261128180713 §2:
 -- an account's saved browser profiles count too, with or without paused
@@ -1277,7 +1279,7 @@ WITH dedup AS (
 )
 INSERT INTO sandbox_storage_hours (account_id, hour, paused_sessions, capture_bytes, volume_bytes, browser_profile_bytes,
   browser_recording_bytes)
-SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+SELECT m.account_id, sqlc.arg(hour)::timestamptz,
   coalesce(pa.sessions, 0), coalesce(pa.capture_bytes, 0) + coalesce(ck.capture_bytes, 0),
   coalesce(dd.volume_bytes, coalesce(pa.volume_bytes, 0) + coalesce(ck.volume_bytes, 0) + coalesce(nv.volume_bytes, 0)), coalesce(pr.bytes, 0),
   coalesce(rc.bytes, 0)
@@ -1288,13 +1290,34 @@ SELECT m.account_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE '
   LEFT JOIN checkpoints ck ON ck.account_id=m.account_id
   LEFT JOIN named nv ON nv.account_id=m.account_id
   LEFT JOIN dedup dd ON dd.account_id=m.account_id
-ON CONFLICT (account_id, hour) DO NOTHING;
+ON CONFLICT (account_id, hour) DO UPDATE SET
+  paused_sessions = GREATEST(sandbox_storage_hours.paused_sessions, excluded.paused_sessions),
+  capture_bytes = GREATEST(sandbox_storage_hours.capture_bytes, excluded.capture_bytes),
+  volume_bytes = GREATEST(sandbox_storage_hours.volume_bytes, excluded.volume_bytes),
+  browser_profile_bytes = GREATEST(sandbox_storage_hours.browser_profile_bytes, excluded.browser_profile_bytes),
+  browser_recording_bytes = GREATEST(sandbox_storage_hours.browser_recording_bytes, excluded.browser_recording_bytes)
+WHERE excluded.paused_sessions > sandbox_storage_hours.paused_sessions
+   OR excluded.capture_bytes > sandbox_storage_hours.capture_bytes
+   OR excluded.volume_bytes > sandbox_storage_hours.volume_bytes
+   OR excluded.browser_profile_bytes > sandbox_storage_hours.browser_profile_bytes
+   OR excluded.browser_recording_bytes > sandbox_storage_hours.browser_recording_bytes;
+
+-- name: LastSandboxStorageSweep :one
+-- ADR-20261122132055 §8 amendment 1: the newest UTC hour a storage sweep
+-- recorded; NULL before the first.
+SELECT max(hour)::timestamptz AS hour FROM sandbox_storage_sweeps;
+
+-- name: RecordSandboxStorageSweep :exec
+-- The UTC hour a storage sweep metered, once every account's row for it is
+-- written.
+INSERT INTO sandbox_storage_sweeps (hour) VALUES (sqlc.arg(hour)::timestamptz)
+ON CONFLICT (hour) DO NOTHING;
 
 -- name: MeteredSandboxVolumeManifests :many
 -- The volume manifests RecordSandboxStorageHour meters: paused sessions'
 -- newest backups, live checkpoints' backups and named volumes' stored
--- versions. owner_id is the manifest's volume in its key. Accounts this
--- UTC hour already metered are left out: their row stands.
+-- versions. owner_id is the manifest's volume in its key. Every sweep reads
+-- them all: a row keeps the hour's peak (§8 amendment 1).
 SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
 SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
   FROM sandbox_sessions sb
@@ -1311,9 +1334,7 @@ UNION ALL
 SELECT x.account_id, x.volume_id::text, x.id::text, x.data_chunks
   FROM sandbox_named_volume_versions x
  WHERE x.state='stored'
-) m
- WHERE NOT EXISTS (SELECT 1 FROM sandbox_storage_hours h WHERE h.account_id=m.account_id
-                    AND h.hour = date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC');
+) m;
 
 -- name: ListSandboxStorageHours :many
 -- An account's metered hours from from_hour (inclusive) to to_hour
@@ -1869,7 +1890,8 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
 
 -- name: EndOpenSandboxActions :one
 -- Ends a session's actions that will not run to their end: on a fresh
--- claim (a running action's VM is gone) and as the session ends. It counts
+-- claim (a running action's VM is gone) and as the session ends, with any
+-- extraction waiting on them. It counts
 -- the ended actions apid delivers into a thread (ADR-20261124075005
 -- amendment 20): an HTTP API action is settled as it ends.
 WITH ended AS (
@@ -1878,8 +1900,10 @@ WITH ended AS (
    FROM sandbox_sessions sb
    WHERE a.session_id=sqlc.arg(session_id)::text::uuid AND a.state = ANY(sqlc.arg(states)::text[]) AND sb.id=a.session_id
    AND sb.lease_token=sqlc.arg(lease_token)::text
-   RETURNING a.endpoint_id
-)
+   RETURNING a.id, a.endpoint_id
+),
+-- An ended extract's page text goes with it (ADR-20261210083758 §3).
+gone AS (DELETE FROM sandbox_extractions e USING ended WHERE e.action_id = ended.id)
 SELECT count(*) FILTER (WHERE endpoint_id IS NOT NULL)::integer AS to_deliver FROM ended;
 
 -- name: SandboxActionThread :one
@@ -1892,6 +1916,8 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = ANY(sqlc.arg(capture_kinds)::text[]))::integer AS capture_reads,
   -- ADR-20261208072512 §3: pdf actions have their own cap.
   (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'pdf')::integer AS pdfs,
+  -- ADR-20261210083758 §5: so do extract actions.
+  (SELECT count(*) FROM sandbox_actions c WHERE c.session_id = sb.id AND c.kind = 'extract')::integer AS extracts,
   sb.record,
   (coalesce(sb.desktop_resolution, '') <> '')::boolean AS desktop, coalesce(sb.max_actions, 0)::integer AS max_actions,
   coalesce(sb.desktop_resolution, '')::text AS desktop_resolution,
@@ -1937,7 +1963,7 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- against max_actions alone; any other action counts the others, against
 -- the session's own max_actions too (ADR-20261206083500 amendment 1). A
 -- pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
--- §3). The count is checked in the same statement that takes the seq: two actions
+-- §3), an extract fewer than max_extracts (ADR-20261210083758 §5). The count is checked in the same statement that takes the seq: two actions
 -- racing for the last one read the same max(seq), so one of them fails on
 -- (session_id, seq) and retries against the new count. A session that
 -- ended or is full inserts nothing (no row, like a repeat).
@@ -1948,7 +1974,8 @@ SELECT sb.id, sb.account_id, n.next_seq,
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
    count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[])) AS actions,
-   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs
+   count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
+   count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
@@ -1956,6 +1983,7 @@ SELECT sb.id, sb.account_id, n.next_seq,
    THEN n.capture_reads < sqlc.arg(max_actions)::integer
    ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
  AND (sqlc.arg(kind)::text <> 'pdf' OR n.pdfs < sqlc.arg(max_pdfs)::integer)
+ AND (sqlc.arg(kind)::text <> 'extract' OR n.extracts < sqlc.arg(max_extracts)::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
 
@@ -2317,6 +2345,18 @@ SELECT sb.account_id, sb.id, sqlc.arg(provider)::text, sqlc.arg(page_origin)::te
    AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
                     WHERE c.sandbox_id=sb.id AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
 
+-- name: RecordSandboxDesktopHelp :execrows
+-- agentd asks a person to help a desktop session's agent (ADR-20261124075005
+-- amendment 27 §1), under the session's lease and at most once per interval
+-- per session.
+INSERT INTO sandbox_browser_challenges (account_id, sandbox_id, provider, page_origin, kind, reason)
+SELECT sb.account_id, sb.id, 'desktop', sqlc.arg(page_origin)::text, 'desktop_help', sqlc.arg(reason)::text
+  FROM sandbox_sessions sb
+ WHERE sb.id=sqlc.arg(sandbox_id)::text::uuid AND sb.lease_token=sqlc.arg(lease_token)::text
+   AND NOT EXISTS (SELECT 1 FROM sandbox_browser_challenges c
+                    WHERE c.sandbox_id=sb.id AND c.kind='desktop_help'
+                      AND c.created_at > now() - make_interval(secs => sqlc.arg(interval_sec)::integer));
+
 -- name: ClaimSandboxBrowserChallenges :many
 -- meterd leases due challenge notifications.
 UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs => sqlc.arg(lease_sec)::integer)
@@ -2324,7 +2364,7 @@ UPDATE sandbox_browser_challenges c SET lease_until=now() + make_interval(secs =
                  WHERE d.state='pending' AND d.available_at <= now() AND (d.lease_until IS NULL OR d.lease_until < now())
                  ORDER BY d.available_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
 RETURNING c.id::text AS id, c.account_id::text AS account_id, c.sandbox_id::text AS sandbox_id, c.provider, c.page_origin, c.attempts, c.created_at,
-  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered;
+  (c.channels_notified_at IS NOT NULL)::boolean AS channels_notified, c.channels_delivered, c.kind, COALESCE(c.reason, '')::text AS reason;
 
 -- name: MarkSandboxBrowserChallengeChannelsNotified :exec
 -- meterd sent the challenge to its channels; a retried email does not again.
@@ -2608,6 +2648,72 @@ SELECT EXISTS (
     WHERE config_key='sandbox_cli_app_grants_enabled' AND scope='global' AND scope_id='' AND effective_value='true'::jsonb
 ) AS enabled;
 
+-- ADR-20261210083758 §3: an extract action's model call. agentd inserts
+-- the row when the guest has read the page, outboundd's worker claims it and
+-- writes the answer, and agentd ends the action and deletes the row.
+
+-- name: InsertSandboxExtraction :execrows
+-- agentd hands a running extract action's page to outboundd, under its
+-- session's lease. A repeat (agentd retrying) inserts nothing.
+INSERT INTO sandbox_extractions (action_id, session_id, account_id, integration_id, model, schema, instruction,
+  page_url, page_title, page_text, page_truncated)
+SELECT a.id, a.session_id, a.account_id, sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.arg(schema)::jsonb,
+  sqlc.arg(instruction)::text, sqlc.arg(page_url)::text, sqlc.arg(page_title)::text, sqlc.arg(page_text)::text,
+  sqlc.arg(page_truncated)::boolean
+ FROM sandbox_actions a JOIN sandbox_sessions sb ON sb.id = a.session_id
+ WHERE a.id = sqlc.arg(action_id)::text::uuid AND a.state = 'running' AND a.kind = 'extract'
+ AND sb.lease_token = sqlc.arg(lease_token)::text
+ON CONFLICT (action_id) DO NOTHING;
+
+-- name: NotifySandboxExtractionCreated :exec
+SELECT pg_notify('sandbox_extraction_created', sqlc.arg(action_id)::text);
+
+-- name: ClaimSandboxExtraction :one
+-- outboundd's worker claims the oldest pending extraction.
+UPDATE sandbox_extractions e SET state = 'running', claimed_at = now()
+ WHERE e.action_id = (SELECT p.action_id FROM sandbox_extractions p WHERE p.state = 'pending'
+   ORDER BY p.created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING e.action_id::text AS action_id, e.session_id::text AS session_id, e.account_id::text AS account_id,
+  e.integration_id::text AS integration_id, e.model, e.schema, e.instruction, e.page_url, e.page_title, e.page_text,
+  e.page_truncated, e.created_at;
+
+-- name: CompleteSandboxExtraction :one
+-- outboundd's worker writes a claimed extraction's data or error and usage.
+UPDATE sandbox_extractions SET state = 'done', finished_at = now(), data = sqlc.narg(data)::jsonb,
+  error_code = sqlc.narg(error_code)::text, error_detail = sqlc.narg(error_detail)::text,
+  ai_request_id = sqlc.narg(ai_request_id)::text, input_tokens = sqlc.arg(input_tokens)::bigint,
+  output_tokens = sqlc.arg(output_tokens)::bigint, calls = sqlc.arg(calls)::integer
+ WHERE action_id = sqlc.arg(action_id)::text::uuid AND state = 'running'
+RETURNING session_id::text AS session_id;
+
+-- name: NotifySandboxExtractionDone :exec
+SELECT pg_notify('sandbox_extraction_done', sqlc.arg(session_id)::text);
+
+-- name: SandboxExtractionsToEnd :many
+-- agentd's extractions to end for its sessions: done ones, and ones older
+-- than the timeout, which end as timed out (§3).
+SELECT e.action_id::text AS action_id, e.session_id::text AS session_id, e.state, e.data, coalesce(e.error_code, '')::text AS error_code,
+  coalesce(e.error_detail, '')::text AS error_detail, coalesce(e.ai_request_id, '')::text AS ai_request_id,
+  e.integration_id::text AS integration_id, e.model, e.page_url, e.page_title, e.page_truncated,
+  e.input_tokens, e.output_tokens, e.calls
+ FROM sandbox_extractions e
+ WHERE e.session_id = ANY(sqlc.arg(session_ids)::text[]::uuid[])
+ AND (e.state = 'done' OR e.created_at < now() - make_interval(secs => sqlc.arg(timeout_sec)::integer))
+ ORDER BY e.created_at;
+
+-- name: DeleteSandboxExtraction :exec
+DELETE FROM sandbox_extractions WHERE action_id = sqlc.arg(action_id)::text::uuid;
+
+-- name: SandboxExtractionExists :one
+SELECT EXISTS (SELECT 1 FROM sandbox_extractions WHERE action_id = sqlc.arg(action_id)::text::uuid)::boolean;
+
+-- name: SweepOrphanSandboxExtractions :execrows
+-- Deletes extractions whose action ended without agentd deleting them (its
+-- session ended another way), and any older than an hour: page text never
+-- outlives its action (ADR-20261210083758 §3).
+DELETE FROM sandbox_extractions e USING sandbox_actions a
+ WHERE a.id = e.action_id AND (a.state = 'done' OR e.created_at < now() - interval '1 hour');
+
 -- name: UpdateSandboxSessionNetwork :one
 -- ADR-20261210094342 §1–§3: apid replaces a live session's domain policy
 -- and, when replace_credentials, its brokered credentials, and bumps
@@ -2637,7 +2743,8 @@ RETURNING network_revision, state;
 -- hold only under the lease that recorded them.
 SELECT state, network_revision, network_applied_revision,
   coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
-  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update
+  coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: GetSandboxSessionNetworkPolicy :one
@@ -2946,10 +3053,44 @@ VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.
 -- A session's named volumes in drive order, with what vmmd needs to
 -- prepare them: the size, and the newest version a writer starts from.
 SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
-  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at,
+  a.older_version_accepted_at
  FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
  WHERE a.session_id=sqlc.arg(session_id)::text::uuid
  ORDER BY a.position;
+
+-- name: SandboxResumeVolumeBehind :one
+-- Whether a paused writer's resume would boot without its capture from an
+-- older version than the pause's node holds: a written volume's pauses
+-- stored no version for longer than wait_seconds, and its owner has not
+-- accepted that since (ADR-20261209094558 amendment 1).
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_session_volume_attachments
+   WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw'
+     AND pause_version_missing_at <= now() - make_interval(secs => sqlc.arg(wait_seconds)::double precision)
+     AND (older_version_accepted_at IS NULL OR older_version_accepted_at < pause_version_missing_at)
+)::boolean AS behind;
+
+-- name: AcceptSandboxOlderVolumeVersions :execrows
+-- The owner accepts that a writer whose node copy is out of reach resumes
+-- from its newest stored version, without the pause's capture.
+UPDATE sandbox_session_volume_attachments a SET older_version_accepted_at=now()
+  FROM sandbox_sessions s
+ WHERE a.session_id=s.id AND s.id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid
+   AND a.mode='rw' AND a.pause_version_missing_at IS NOT NULL;
+
+-- name: ClearSandboxVolumePins :exec
+-- A writer resumed from its newest stored version without the capture: its
+-- copy is current again, so neither the pin nor the acceptance carries over
+-- to a later pause.
+UPDATE sandbox_session_volume_attachments SET pause_version_missing_at=NULL, older_version_accepted_at=NULL
+ WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw';
+
+-- name: MarkSandboxResumeVolumeBehind :exec
+-- A paused session whose resume apid refused for an older volume version
+-- shows why until it resumes (ADR-20261207161113 §1).
+UPDATE sandbox_sessions SET outcome_code=sqlc.arg(outcome_code)::text, outcome_message=sqlc.arg(outcome_message)::text, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='paused';
 
 -- name: MarkSandboxPauseVersions :execrows
 -- A pause stored a version of each volume in recorded and none of the
@@ -3118,3 +3259,55 @@ SELECT v.id::text AS volume_id, v.account_id::text AS account_id, v.node_id::tex
 -- name: ClearSandboxNamedVolumeNode :exec
 UPDATE sandbox_named_volumes SET node_id=NULL, updated_at=now()
  WHERE id=sqlc.arg(volume_id)::text::uuid AND deleted_at IS NOT NULL;
+
+-- name: SandboxStorageBilledAccounts :many
+-- ADR-20261122132055 §8 amendment 2: the accounts with metered sandbox
+-- storage in [from, to).
+SELECT DISTINCT account_id::text AS account_id FROM sandbox_storage_hours
+WHERE hour >= sqlc.arg(from_hour)::timestamptz AND hour < sqlc.arg(to_hour)::timestamptz
+ORDER BY account_id;
+
+-- name: SandboxStorageByteHours :one
+-- An account's stored byte-hours in [from, to): each metered hour's bytes,
+-- summed.
+SELECT COALESCE(sum(capture_bytes + volume_bytes + browser_profile_bytes + browser_recording_bytes), 0)::bigint AS byte_hours
+FROM sandbox_storage_hours
+WHERE account_id = sqlc.arg(account_id)::text::uuid AND hour >= sqlc.arg(from_hour)::timestamptz AND hour < sqlc.arg(to_hour)::timestamptz;
+
+-- name: SandboxStorageUnclosedMonths :many
+-- The UTC months before before_hour that hold metered sandbox storage of
+-- an account without a closed record for that month, oldest first.
+SELECT DISTINCT (date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::timestamptz AS month
+FROM sandbox_storage_hours h
+WHERE h.hour < sqlc.arg(before_hour)::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_periods p
+    WHERE p.account_id = h.account_id
+      AND p.period_start = date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+ORDER BY month;
+
+-- name: SandboxStorageUndeliveredPeriods :many
+-- ADR-20261122132055 §8 amendment 2: closed months from from_period on whose
+-- month-close step has not been delivered under this provider and mode.
+SELECT p.account_id::text AS account_id, p.period_start, p.stored_byte_hours, p.included_byte_hours,
+    p.millicents_per_gib_month, p.storage_millicents, p.finalized_at
+FROM sandbox_storage_billing_periods p
+WHERE p.period_start >= sqlc.arg(from_period)::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_progress g
+    WHERE g.provider = sqlc.arg(provider)::text AND g.mode = sqlc.arg(mode)::text
+      AND g.account_id = p.account_id AND g.period_start = p.period_start AND g.closed_at IS NOT NULL)
+ORDER BY p.period_start, p.account_id;
+
+-- name: GetSandboxStorageBillingPeriod :one
+SELECT stored_byte_hours, included_byte_hours, millicents_per_gib_month, storage_millicents, finalized_at
+FROM sandbox_storage_billing_periods
+WHERE account_id = sqlc.arg(account_id)::text::uuid AND period_start = sqlc.arg(period_start)::timestamptz;
+
+-- name: InsertSandboxStorageBillingPeriod :exec
+-- A closed month is immutable: a second apid replica's insert is a no-op.
+INSERT INTO sandbox_storage_billing_periods (account_id, period_start, period_end, stored_byte_hours,
+    included_byte_hours, millicents_per_gib_month, storage_millicents)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz, sqlc.arg(stored_byte_hours),
+    sqlc.arg(included_byte_hours), sqlc.arg(millicents_per_gib_month), sqlc.arg(storage_millicents))
+ON CONFLICT (account_id, period_start) DO NOTHING;

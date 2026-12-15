@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.create_job_request_env_overrides import CreateJobRequestEnvOverrides
     from ..models.failure_rules import FailureRules
+    from ..models.job_prefix_input import JobPrefixInput
     from ..models.schedule_policy import SchedulePolicy
 
 
@@ -25,6 +26,8 @@ class CreateJobRequest:
     name: str
     image_ref: str
     command: list[str]
+    input_prefix: JobPrefixInput | Unset = UNSET
+    """A bucket prefix a run, or a job's runs, list."""
     kind: CreateJobRequestKind | Unset = "batch"
     schedule: str | Unset = UNSET
     """Optional five-field cron expression. When present, the job becomes recurring and the scheduler creates one
@@ -51,6 +54,10 @@ class CreateJobRequest:
         image_ref = self.image_ref
 
         command = self.command
+
+        input_prefix: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.input_prefix, Unset):
+            input_prefix = self.input_prefix.to_dict()
 
         kind: str | Unset = UNSET
         if not isinstance(self.kind, Unset):
@@ -89,6 +96,8 @@ class CreateJobRequest:
                 "command": command,
             }
         )
+        if input_prefix is not UNSET:
+            field_dict["input_prefix"] = input_prefix
         if kind is not UNSET:
             field_dict["kind"] = kind
         if schedule is not UNSET:
@@ -116,6 +125,7 @@ class CreateJobRequest:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.create_job_request_env_overrides import CreateJobRequestEnvOverrides
         from ..models.failure_rules import FailureRules
+        from ..models.job_prefix_input import JobPrefixInput
         from ..models.schedule_policy import SchedulePolicy
 
         d = dict(src_dict)
@@ -124,6 +134,13 @@ class CreateJobRequest:
         image_ref = d.pop("image_ref")
 
         command = cast(list[str], d.pop("command"))
+
+        _input_prefix = d.pop("input_prefix", UNSET)
+        input_prefix: JobPrefixInput | Unset
+        if isinstance(_input_prefix, Unset):
+            input_prefix = UNSET
+        else:
+            input_prefix = JobPrefixInput.from_dict(_input_prefix)
 
         _kind = d.pop("kind", UNSET)
         kind: CreateJobRequestKind | Unset
@@ -169,6 +186,7 @@ class CreateJobRequest:
             name=name,
             image_ref=image_ref,
             command=command,
+            input_prefix=input_prefix,
             kind=kind,
             schedule=schedule,
             timezone=timezone,

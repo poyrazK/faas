@@ -225,6 +225,8 @@ tags:
       `org_role_forbidden` — never 404, to keep the IDOR-safe wire shape.
   - name: audit
     description: Customer-facing security event timeline. Append-only; read-only.
+  - name: email
+    description: Preview transactional email from the account's verified domains.
   - name: secrets
     description: Per-app sealed secrets, injected into authorized app VMs at wake.
   - name: registry
@@ -11371,6 +11373,50 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+  /v1/postgres/databases/{id}/tasks:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      tags: [managed_postgres]
+      operationId: createPostgresDatabaseTask
+      summary: Run SQL on a database no app is bound to, as a database task.
+      description: |
+        Requires the data:read scope (or admin) and MFA; write mode also
+        requires postgres:manage. Admits a database task: the script runs
+        in a task VM that belongs to
+        the database, as a per-task platform login, and its results stream
+        back over the attach session. The request names only the script's
+        SHA-256 and size; the script itself travels over the session.
+        Refused with postgres_database_bound once any app is bound to the
+        database, with postgres_database_not_ready unless the database is
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
+        and size, never its text. Cache-Control no-store: the attach token
+        is shown once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePostgresDatabaseTaskRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/CreatePostgresDatabaseTaskSuccess' }
+        '409': { $ref: '#/components/responses/CreatePostgresDatabaseTaskConflict' }
+        default: { $ref: '#/components/responses/CreatePostgresDatabaseTaskProblem' }
+  /v1/postgres/databases/{id}/tasks/{task_id}:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - $ref: '#/components/parameters/PostgresDatabaseTaskID'
+    get:
+      tags: [managed_postgres]
+      operationId: getPostgresDatabaseTask
+      summary: Read one database task.
+      description: Requires the postgres:read scope (or admin) and MFA. Returns the task's status and outcome, never its script, rows or attach credential.
+      responses:
+        '200': { $ref: '#/components/responses/GetPostgresDatabaseTaskSuccess' }
+        default: { $ref: '#/components/responses/GetPostgresDatabaseTaskProblem' }
   /v1/postgres/databases/{id}/data-api-catalog-preview:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresID'
@@ -18527,6 +18573,33 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/analytics/organic:
+    post:
+      x-internal: true
+      tags: [account]
+      operationId: recordOrganicConversion
+      summary: Count one browser-reported search conversion for the Gregale site.
+      description: "First-party website telemetry. Use the production site origin and omit credentials. Only fixed labels are accepted, with a maximum request size of 256 bytes."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stage, engine, landing]
+              properties:
+                stage: { type: string, enum: [organic_landing, organic_product_click, organic_signup, organic_first_deploy] }
+                engine: { type: string, enum: [google, other] }
+                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools] }
+      responses:
+        '204': { description: Counted in aggregate. }
+        '400': { description: Invalid event. }
+        '403': { description: Unexpected origin. }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { description: Metrics unavailable. }
+
   /v1/account:
     get:
       tags: [account]
@@ -25144,6 +25217,44 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
 
+  /v1/runtime/job-runs/{run}/tasks/{index}/objects:
+    get:
+      tags: [jobs]
+      operationId: getJobPrefixTaskObjects
+      summary: List a prefix run task's objects.
+      description: "The objects assigned to this task, in key order, presigned when the run set presign (preview job-object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store."
+      parameters:
+      - $ref: '#/components/parameters/JobPrefixRunId'
+      - $ref: '#/components/parameters/JobPrefixTaskIndex'
+      security:
+      - jobTaskCapability: []
+      responses:
+        '200':
+          description: The task's objects.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPrefixTaskObjectsResponse'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/runtime/job-runs/{run}/tasks/{index}/object-credentials:
+    get:
+      tags: [jobs]
+      operationId: getJobPrefixTaskCredential
+      summary: Issue a prefix run task's S3 credential.
+      description: "An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store."
+      parameters:
+      - $ref: '#/components/parameters/JobPrefixRunId'
+      - $ref: '#/components/parameters/JobPrefixTaskIndex'
+      security:
+      - jobTaskCapability: []
+      responses:
+        '200':
+          description: The task's run-scoped credential, as an AWS container credentials document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPrefixTaskCredentialResponse'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/runtime/job-operations/{id}/control:
     get:
       tags: [operations]
@@ -40471,6 +40582,11 @@ paths:
           required: false
           schema: { type: boolean, default: false }
           description: "When true, include the newest 100 retained lifecycle rows; PARKED rows expire after 30 days by default."
+        - name: resources
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+          description: Include recent workload resource samples on active instances when available.
       responses:
         '200':
           description: Current instances, or the bounded retained history when `history=true`.
@@ -70654,6 +70770,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the calling agent's write requests, newest first.
@@ -71048,6 +71165,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the connected agent's write requests, newest first.
@@ -71282,6 +71400,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/AgentActivityBefore'
       - $ref: '#/components/parameters/AgentActivityLimit'
+      - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the organization agent's write requests, newest first.
@@ -87850,6 +87969,53 @@ paths:
         '200': { $ref: '#/components/responses/ListPostgresSessionsSuccess' }
         default: { $ref: '#/components/responses/ListPostgresSessionsProblem' }
 
+  /v1/orgs/{organization}/postgres/databases/{id}/tasks:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      tags: [managed_postgres]
+      operationId: createOrgPostgresDatabaseTask
+      summary: Run SQL on an organization database no app is bound to, as a database task.
+      description: |
+        Requires the data:read scope (or admin) and MFA; write mode also
+        requires postgres:manage. On the organization's database. Admits a database task: the script runs
+        in a task VM that belongs to
+        the database, as a per-task platform login, and its results stream
+        back over the attach session. The request names only the script's
+        SHA-256 and size; the script itself travels over the session.
+        Refused with postgres_database_bound once any app is bound to the
+        database, with postgres_database_not_ready unless the database is
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
+        and size, never its text. Cache-Control no-store: the attach token
+        is shown once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePostgresDatabaseTaskRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/CreatePostgresDatabaseTaskSuccess' }
+        '409': { $ref: '#/components/responses/CreatePostgresDatabaseTaskConflict' }
+        default: { $ref: '#/components/responses/CreatePostgresDatabaseTaskProblem' }
+  /v1/orgs/{organization}/postgres/databases/{id}/tasks/{task_id}:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresOrganization'
+      - $ref: '#/components/parameters/ManagedPostgresID'
+      - $ref: '#/components/parameters/PostgresDatabaseTaskID'
+    get:
+      tags: [managed_postgres]
+      operationId: getOrgPostgresDatabaseTask
+      summary: Read one database task of an organization database.
+      description: Requires the postgres:read scope (or admin) and MFA. On the organization's database. Returns the task's status and outcome, never its script, rows or attach credential.
+      responses:
+        '200': { $ref: '#/components/responses/GetPostgresDatabaseTaskSuccess' }
+        default: { $ref: '#/components/responses/GetPostgresDatabaseTaskProblem' }
+
   /v1/orgs/{organization}/postgres/databases/{id}/cancel-query:
     parameters:
       - $ref: '#/components/parameters/ManagedPostgresOrganization'
@@ -91235,6 +91401,383 @@ paths:
             schema:
               $ref: '#/components/schemas/DataPipelineIndexRequest'
 
+  /v1/email/domains:
+    get:
+      tags: [email]
+      operationId: listEmailDomains
+      summary: List sending domains.
+      description: The account's email sending domains, oldest first. Preview.
+      parameters:
+        - $ref: '#/components/parameters/EmailPageLimit'
+        - $ref: '#/components/parameters/EmailPageAfter'
+      responses:
+        '200':
+          description: One page of domains.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailDomainsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [email]
+      operationId: createEmailDomain
+      summary: Add a sending domain.
+      description: |
+        Adds a domain and returns the DNS records to publish: a verification
+        TXT record, DKIM CNAMEs, the bounce subdomain's MX and SPF records and
+        an optional DMARC record. Requires deploy write scope, MFA and a
+        verified account email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEmailDomainRequest' }
+      responses:
+        '201':
+          description: The new domain and its DNS records.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/domains/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EmailDomainID'
+    get:
+      tags: [email]
+      operationId: getEmailDomain
+      summary: Read a sending domain and its DNS records.
+      description: The domain, its verification status and the DNS records it needs.
+      responses:
+        '200':
+          description: The domain.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [email]
+      operationId: deleteEmailDomain
+      summary: Stop sending from a domain.
+      description: Disables the domain; new sends from it are refused.
+      responses:
+        '204': { description: The domain no longer sends. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/domains/{id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/EmailDomainID'
+    post:
+      tags: [email]
+      operationId: verifyEmailDomain
+      summary: Check a domain's DNS records now.
+      description: Looks up the domain's DNS records and marks it verified when they are all published.
+      responses:
+        '200':
+          description: The domain after the check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/test-domain:
+    post:
+      tags: [email]
+      operationId: createEmailTestDomain
+      summary: Set up the account's Gregale test domain.
+      description: |
+        Returns the account's test domain, creating it on first use. It needs
+        no DNS records and sends only to the account's own verified address,
+        at most 50 emails a day.
+      responses:
+        '200':
+          description: The test domain.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailDomain' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/messages:
+    get:
+      tags: [email]
+      operationId: listEmailMessages
+      summary: List messages newest first.
+      description: The message log, newest first, with each recipient's delivery status.
+      parameters:
+        - $ref: '#/components/parameters/EmailPageLimit'
+        - $ref: '#/components/parameters/EmailPageAfter'
+        - name: status
+          in: query
+          required: false
+          description: Keep messages with a recipient in this status.
+          schema: { type: string, enum: [queued, claimed, submitting, submitted, accepted, bounced, complained, suppressed, failed, uncertain, deferred, cancelled, expired] }
+      responses:
+        '200':
+          description: One page of messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailMessagesResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [email]
+      operationId: sendEmail
+      summary: Send one message.
+      description: |
+        Admits one message to up to 10 recipients from an address on a
+        verified domain. Each recipient is one email against the plan's
+        monthly allowance. Send the same Idempotency-Key when retrying.
+        Refusals: 403 email_paused, email_held or email_test_recipient; 429
+        email_allowance_reached, email_daily_ramp, email_test_limit or
+        email_rate_limited.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendEmailRequest' }
+      responses:
+        '202':
+          description: The admitted message and its recipients.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailMessage' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/batch:
+    post:
+      tags: [email]
+      operationId: sendEmailBatch
+      summary: Send up to 100 messages.
+      description: |
+        Admits each message in order and reports each outcome; a refused
+        message does not stop the rest. Every message carries its own
+        idempotency_key, so retrying the whole batch sends nothing twice. At
+        most 100 messages and 4 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendEmailBatchRequest' }
+      responses:
+        '200':
+          description: One result per message, in request order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SendEmailBatchResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/messages/{id}:
+    parameters:
+      - $ref: '#/components/parameters/EmailMessageID'
+    get:
+      tags: [email]
+      operationId: getEmailMessage
+      summary: Read a message and its recipients.
+      description: The message and each recipient's current delivery status.
+      responses:
+        '200':
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailMessage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/messages/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/EmailMessageID'
+    get:
+      tags: [email]
+      operationId: listEmailEvents
+      summary: List a message's delivery events.
+      description: Every delivery event of the message's recipients, oldest first.
+      responses:
+        '200':
+          description: The events.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailEventsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/usage:
+    get:
+      tags: [email]
+      operationId: getEmailUsage
+      summary: Read this month's email use and sending standing.
+      description: Emails sent this UTC month against the plan's allowance, today's limit, pending mail and the sending standing.
+      responses:
+        '200':
+          description: The usage.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailUsage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/bindings:
+    get:
+      tags: [email]
+      operationId: listEmailBindings
+      summary: List an app's keyless email bindings.
+      description: The environments whose deployments of the app may send email with a gregale:email workload token.
+      parameters:
+        - { name: app, in: query, required: true, description: Slug of the app whose bindings to list., schema: { type: string } }
+      responses:
+        '200':
+          description: The bindings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailBindingsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/bindings/{app}/{environment}:
+    parameters:
+      - { name: app, in: path, required: true, description: Slug of the app that sends., schema: { type: string } }
+      - { name: environment, in: path, required: true, description: "The environment; production and default both name the production lane.", schema: { type: string } }
+    put:
+      tags: [email]
+      operationId: putEmailBinding
+      summary: Bind email to an app in one environment.
+      description: Lets the app's deployments in the environment send email with a gregale:email workload token instead of an API key. Idempotent.
+      responses:
+        '200':
+          description: The binding already existed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailBinding' }
+        '201':
+          description: The binding was added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailBinding' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [email]
+      operationId: deleteEmailBinding
+      summary: Remove an app's email binding in one environment.
+      description: The app's workload tokens from that environment stop sending at once.
+      responses:
+        '204': { description: The binding was removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/suppressions:
+    get:
+      tags: [email]
+      operationId: listEmailSuppressions
+      summary: List suppressed addresses.
+      description: Addresses email skips, in address order.
+      parameters:
+        - $ref: '#/components/parameters/EmailPageLimit'
+        - $ref: '#/components/parameters/EmailPageAfter'
+      responses:
+        '200':
+          description: One page of suppressions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEmailSuppressionsResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [email]
+      operationId: addEmailSuppression
+      summary: Stop sending to an address.
+      description: Suppresses an address (reason manual). The address is in the body so it stays out of URLs and logs.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailSuppressionRequest' }
+      responses:
+        '200':
+          description: The address's suppression.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailSuppressionStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/email/suppressions/release:
+    post:
+      tags: [email]
+      operationId: releaseEmailSuppression
+      summary: Send to a suppressed address again.
+      description: |
+        Releases a bounce or manual suppression. A spam complaint is never
+        released (409 email_suppression_protected); an address that is not
+        suppressed is 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailSuppressionRequest' }
+      responses:
+        '200':
+          description: The address's suppression after the release.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailSuppressionStatus' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
 components:
 
   securitySchemes:
@@ -91263,6 +91806,11 @@ components:
       in: header
       name: X-Gregale-Operation-Job-Capability
       description: Private capability derived from the current host task lease; injected into the single Job task by the scheduler.
+    jobTaskCapability:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "A prefix run task's capability, bound to the task's current attempt; the scheduler injects it as AWS_CONTAINER_AUTHORIZATION_TOKEN. Sent raw, as AWS SDKs do, or as a Bearer token."
     dataAPIConnectionsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -91353,6 +91901,18 @@ components:
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
 
   parameters:
+    JobPrefixRunId:
+      name: run
+      in: path
+      required: true
+      description: "The prefix run's ID."
+      schema: { type: string, format: uuid }
+    JobPrefixTaskIndex:
+      name: index
+      in: path
+      required: true
+      description: "The task's zero-based index."
+      schema: { type: integer, minimum: 0 }
     PromotionPostgresWriterEvidence:
       name: postgres_writer_evidence
       in: query
@@ -91642,6 +92202,12 @@ components:
       required: false
       description: Activity rows per page, 1 to 200. Default 50.
       schema: { type: integer, minimum: 1, maximum: 200 }
+    AgentActivityRunFilter:
+      name: run
+      in: query
+      required: false
+      description: "Only the requests of this keyless CI run: its GitHub Actions run ID, every attempt included."
+      schema: { type: integer, format: int64, minimum: 1 }
     EnvironmentPromotionAttempt:
       name: attempt_id
       in: path
@@ -92149,6 +92715,30 @@ components:
         Concurrent accepted/in-progress attempts may return 409 with
         deployment_attempt_accepted or deployment_attempt_pending; recover
         acceptance using the receipt instead of treating that conflict as rejection.
+    EmailPageLimit:
+      name: limit
+      in: query
+      required: false
+      description: Items per page (default 50).
+      schema: { type: integer, minimum: 1, maximum: 100 }
+    EmailPageAfter:
+      name: after
+      in: query
+      required: false
+      description: The previous page's next cursor.
+      schema: { type: string }
+    EmailDomainID:
+      name: id
+      in: path
+      required: true
+      description: ID of the sending domain.
+      schema: { type: string }
+    EmailMessageID:
+      name: id
+      in: path
+      required: true
+      description: ID of the message.
+      schema: { type: string }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -92340,6 +92930,12 @@ components:
       required: true
       schema: { type: string, minLength: 1, maxLength: 128 }
       description: Opaque Gregale managed PostgreSQL resource identifier.
+    PostgresDatabaseTaskID:
+      name: task_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      description: The database task's identifier, from the response that admitted it.
     ManagedPostgresCutoverID:
       name: id
       in: path
@@ -105399,7 +105995,69 @@ components:
           $ref: '#/components/schemas/SchedulePolicy'
         failure_rules:
           $ref: '#/components/schemas/FailureRules'
+        input_prefix:
+          $ref: '#/components/schemas/EnvironmentJobInputPrefix'
       required: [cron]
+      additionalProperties: false
+    EnvironmentJobInputPrefix:
+      type: object
+      description: A bucket prefix every scheduled run lists (preview). Each selected object becomes a task input, and tasks read the bucket and write the output prefix through a run-scoped credential. Gregale resolves the bucket when the environment's workloads have deployed; the release doesn't activate until it resolves.
+      properties:
+        bucket:
+          type: string
+          description: The bucket's name.
+          example: uploads
+        workload:
+          type: string
+          description: The workload whose app owns the bucket. Empty means the scheduled workload itself.
+          example: web
+        scope:
+          type: string
+          description: The bucket's scope within that app. Defaults to the environment's slug, the scope the environment's deployments create their buckets in.
+        prefix:
+          type: string
+          description: Key prefix to list; empty lists the whole bucket.
+          example: incoming/
+        include:
+          type: array
+          description: Key globs, relative to the prefix, that select objects. `*` and `?` stay within one segment; `**` crosses segments.
+          items:
+            type: string
+        min_size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Smallest object size in bytes, inclusive.
+        max_size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Largest object size in bytes, inclusive.
+        modified_after:
+          type: string
+          format: date-time
+          description: Objects last modified at or before this time are skipped.
+        skip_if_exists:
+          type: string
+          description: Output key template ({key} {dir} {name} {stem} {ext}); an object whose output exists gets no task.
+          example: thumbs/{key}
+        per_task:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          default: 1
+          description: Objects per task.
+        output_prefix:
+          type: string
+          description: The only key prefix the run's credential may write.
+          example: thumbs/
+        presign:
+          type: boolean
+          description: Give each scheduled task's object list presigned GET URLs.
+        incremental:
+          type: boolean
+          description: List only objects modified since the job's last successful prefix run.
+      required: [bucket]
       additionalProperties: false
     EnvironmentServiceBinding:
       type: object
@@ -107276,6 +107934,8 @@ components:
       required: [health]
       properties:
         customer_id: { type: string, format: uuid, description: Present only when customer_details=true. Identity names and external references are excluded. }
+        users: { type: integer, format: int64, minimum: 0, description: "Distinct identified end users (keyed digests of the JWT subject) on exact candidate request rows. A lower bound: collapsed rows and requests without a verified subject name no user. Omitted when zero." }
+        affected_users: { type: integer, format: int64, minimum: 0, description: "Of users, those with at least one candidate 5xx. A lower bound. Omitted when zero." }
         health: { $ref: '#/components/schemas/RouteHealthFinding' }
     RouteCustomerHealthRoute:
       type: object
@@ -112822,6 +113482,39 @@ components:
           type: string
           format: date-time
           description: "Time at which the bounds were evaluated. The upper bound is exclusive."
+    CreatePostgresDatabaseTaskRequest:
+      description: A database task request. The script travels over the attach session; the request names its SHA-256 and size.
+      type: object
+      additionalProperties: false
+      required: [mode, script_sha256, script_bytes]
+      properties:
+        mode: { type: string, enum: [read, write], description: "read: one statement in a READ ONLY transaction that is rolled back. write: the script in autocommit mode; needs postgres:manage." }
+        script_sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: The script's SHA-256 in lowercase hex. }
+        script_bytes: { type: integer, minimum: 1, maximum: 1048576 }
+        max_rows: { type: integer, minimum: 1, maximum: 10000, description: Rows kept per result; default 500. }
+        timeout_seconds: { type: integer, minimum: 1, maximum: 1800, description: Statement timeout; default 30 in read mode and 600 in write mode. }
+    PostgresDatabaseTask:
+      description: One database task. attach is set only in the create response.
+      type: object
+      additionalProperties: false
+      required: [id, database_id, mode, script_sha256, script_bytes, max_rows, timeout_seconds, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        database_id: { type: string }
+        mode: { type: string, enum: [read, write] }
+        script_sha256: { type: string }
+        script_bytes: { type: integer }
+        max_rows: { type: integer }
+        timeout_seconds: { type: integer }
+        status: { type: string, enum: [queued, starting, running, succeeded, failed, timed_out, cancelled] }
+        exit_code: { type: integer }
+        failure_code: { type: string }
+        failure_message: { type: string }
+        cancel_requested_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        attach: { $ref: '#/components/schemas/AppTaskAttachInfo' }
     ManagedPostgresQueryRequest:
       description: One read-only SQL statement.
       type: object
@@ -116928,6 +117621,10 @@ components:
       properties:
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         email: { type: string, format: email }
+        created_at:
+          type: string
+          format: date-time
+          description: "Account creation time in UTC. Omitted when unavailable."
         email_verified: { type: boolean }
         display_name: { type: string, maxLength: 80, description: "Optional display name; absent when unset." }
         email_verification_grace_ends_at:
@@ -127541,6 +128238,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -128941,6 +129640,7 @@ components:
         service: { type: string }
         app_id: { type: string }
         deployment_id: { type: string }
+        kind: { type: string, enum: [image], description: "Absent for a dependency that must serve. image (build gates only): the build reads that deployment's built image and waits only for its build to succeed." }
     DeploymentHostingVerification:
       type: object
       description: >-
@@ -139740,6 +140440,7 @@ components:
         state: { type: string }
         host_ip: { type: [string, "null"] }
         ram_mb: { type: integer, example: 256 }
+        resources: { $ref: '#/components/schemas/AppInstanceResources' }
         resident:
           type: boolean
           description: "True when this instance currently holds host memory. Historical parked, stopped, and failed rows report false."
@@ -139777,6 +140478,16 @@ components:
           enum: [startup_fail, readiness_fail, liveness_fail, crash_loop, oom, clean_exit, error_exit, null]
           description: "Reason for the most recent terminal transition. null when still running."
           example: null
+
+    AppInstanceResources:
+      description: Recent app cgroup resource usage. Omitted on instances without a fresh sample.
+      type: object
+      required: [sampled_at, memory_mb]
+      properties:
+        sampled_at: { type: string, format: date-time }
+        memory_mb: { type: integer, minimum: 0, description: App cgroup or estimated guest memory use in MiB. }
+        memory_limit_mb: { type: integer, minimum: 1, description: Memory limit in MiB for the same scope as memory_mb. }
+        cpu_peak_cores: { type: number, minimum: 0, description: Recent peak app cgroup CPU usage in cores. }
 
     MCPInstanceHealthProbeResponse:
       description: Bounded /healthz response from one exact replica with identity stamped by the platform.
@@ -140360,6 +141071,7 @@ components:
       type: object
       required: [name, image_ref, command]
       properties:
+        input_prefix: { $ref: '#/components/schemas/JobPrefixInput' }
         name: { type: string, minLength: 3, maxLength: 40, pattern: '^[a-z0-9][a-z0-9-]*[a-z0-9]$', example: "nightly-export" }
         kind: { type: string, enum: [batch, recurring], default: batch }
         schedule: { type: string, description: "Optional five-field cron expression. When present, the job becomes recurring and the scheduler creates one single-task run per occurrence.", example: "0 3 * * *" }
@@ -140401,6 +141113,9 @@ components:
         timezone: { type: string, description: "Replace the schedule IANA timezone." }
         schedule_policy: { $ref: '#/components/schemas/SchedulePolicy' }
         failure_rules: { $ref: '#/components/schemas/FailureRules' }
+        input_prefix: { $ref: '#/components/schemas/JobPrefixInput' }
+        clear_input_prefix: { type: boolean, description: "Remove the job's stored input prefix." }
+        reset_checkpoint: { type: boolean, description: "Make an incremental job's next run list the whole prefix." }
 
     CreateJobRunRequest:
       description: |
@@ -140428,6 +141143,9 @@ components:
           type: string
           pattern: '^sha256:[0-9a-f]{64}$'
           description: "SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."
+        input_prefix:
+          $ref: '#/components/schemas/JobPrefixInput'
+          description: "Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
         execution_class: { type: string, enum: [standard, flexible], default: standard }
         failure_policy: { type: string, enum: [continue, fail_fast], default: continue }
         eligible_at: { type: string, format: date-time, description: "Earliest admission time for flexible tasks; defaults to now." }
@@ -140547,6 +141265,7 @@ components:
         kind: { type: string, enum: [batch, recurring, image_run] }
         schedule: { type: string, description: "Recurring five-field cron expression, when configured." }
         timezone: { type: string, description: "IANA timezone used to evaluate the recurring schedule." }
+        input_prefix: { $ref: '#/components/schemas/JobPrefixInput' }
         last_scheduled_at: { type: string, format: date-time, description: "Most recent scheduled occurrence that created a run." }
         schedule_policy: { $ref: '#/components/schemas/SchedulePolicy' }
         failure_rules: { $ref: '#/components/schemas/FailureRules' }
@@ -140608,7 +141327,8 @@ components:
           type: object
           additionalProperties: { type: string }
         source_run_id: { type: string, format: uuid }
-        aggregate_status: { type: string, enum: [queued, running, succeeded, failed, cancelled, dead_letter] }
+        aggregate_status: { type: string, enum: [queued, running, succeeded, failed, cancelled, dead_letter], description: "A prefix run still listing is queued, with input_listing.status listing; it has no tasks until the listing finishes." }
+        input_listing: { $ref: '#/components/schemas/JobRunInputListing' }
         tasks_succeeded: { type: integer }
         tasks_failed: { type: integer }
         tasks_cancelled: { type: integer }
@@ -140617,6 +141337,84 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
+
+    JobPrefixInput:
+      description: "A bucket prefix a run, or a job's runs, list."
+      type: object
+      required: [uri]
+      properties:
+        uri: { type: string, description: "obj://<app-id>/<bucket-id>/<prefix>; the prefix may be empty." }
+        include:
+          type: array
+          maxItems: 32
+          description: "Key globs relative to the prefix; * and ? stay within a segment, ** crosses segments. An object is selected when any glob matches."
+          items: { type: string }
+        min_size: { type: integer, format: int64, minimum: 0 }
+        max_size: { type: integer, format: int64, minimum: 0 }
+        modified_after: { type: string, format: date-time }
+        skip_if_exists: { type: string, description: "Output key template ({key} {dir} {name} {stem} {ext}) with a literal prefix; an object whose output exists gets no task." }
+        per_task: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        output_prefix: { type: string, description: "The only key prefix the run's credential may write. Without it the credential is read-only." }
+        presign: { type: boolean, description: "Add presigned GET URLs to each task's object list." }
+        incremental: { type: boolean, description: "On a job only: runs list objects modified since the job's last successful prefix run." }
+
+    JobRunInputListing:
+      description: "A prefix run's listing."
+      type: object
+      required: [uri, status, listed, selected, skipped_existing, tasks, per_task, versioned]
+      properties:
+        uri: { type: string }
+        status: { type: string, enum: [listing, listed, empty, failed, cancelled] }
+        listed: { type: integer }
+        selected: { type: integer }
+        skipped_existing: { type: integer }
+        tasks: { type: integer }
+        per_task: { type: integer }
+        versioned: { type: boolean, description: "Objects are pinned to the version listed." }
+        incremental: { type: boolean }
+        listed_at: { type: string, format: date-time }
+        error_code: { type: string, enum: [job_prefix_too_large, job_prefix_too_many_tasks, input_listing_failed, job_prefix_unavailable] }
+        error_detail: { type: string }
+
+    JobPrefixTaskObject:
+      description: "One object of a prefix run task, as listed."
+      type: object
+      required: [ordinal, key, size]
+      properties:
+        ordinal: { type: integer }
+        key: { type: string }
+        version_id: { type: string }
+        size: { type: integer, format: int64 }
+        etag: { type: string }
+        last_modified: { type: string, format: date-time }
+        url: { type: string, description: "Presigned GET, when the run set presign." }
+        url_expires_at: { type: string, format: date-time }
+
+    JobPrefixTaskObjectsResponse:
+      description: "A prefix run task's objects, in key order, with where to reach them."
+      type: object
+      required: [run_id, task_index, bucket, prefix, endpoint, region, objects]
+      properties:
+        run_id: { type: string, format: uuid }
+        task_index: { type: integer }
+        bucket: { type: string }
+        prefix: { type: string }
+        output_prefix: { type: string }
+        endpoint: { type: string }
+        region: { type: string }
+        objects:
+          type: array
+          items: { $ref: '#/components/schemas/JobPrefixTaskObject' }
+
+    JobPrefixTaskCredentialResponse:
+      description: "The AWS container credentials document."
+      type: object
+      required: [AccessKeyId, SecretAccessKey, Token, Expiration]
+      properties:
+        AccessKeyId: { type: string }
+        SecretAccessKey: { type: string }
+        Token: { type: string }
+        Expiration: { type: string, format: date-time }
 
     JobTaskResponse:
       description: "Wire projection of state.JobTask. LeaseToken is intentionally omitted (internal dispatch primitive)."
@@ -142797,6 +143595,234 @@ components:
         project_slug: { type: string }
         environment: { type: string }
         secret: { $ref: '#/components/schemas/ProjectEnvironmentSharedSecret' }
+
+    EmailDNSRecord:
+      description: A DNS record to publish for a sending domain.
+      type: object
+      required: [name, type, value]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [TXT, CNAME, MX] }
+        value: { type: string }
+        optional: { type: boolean, description: "Recommended but not checked by verification." }
+
+    EmailDomain:
+      description: A sending domain. Status is pending until verified, then verified or disabled.
+      type: object
+      required: [id, name, status, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [pending, verified, disabled] }
+        authorization_state: { type: string }
+        created_at: { type: string, format: date-time }
+        last_verified_at: { type: string, format: date-time }
+        records:
+          type: array
+          items: { $ref: '#/components/schemas/EmailDNSRecord' }
+        test: { type: boolean, description: "The account's Gregale test domain; sends only to the account's own verified address." }
+
+    CreateEmailDomainRequest:
+      description: 'Adds a sending domain.'
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: "Domain to send from, for example shop.example." }
+
+    ListEmailDomainsResponse:
+      description: 'One page of sending domains.'
+      type: object
+      required: [domains]
+      properties:
+        domains:
+          type: array
+          items: { $ref: '#/components/schemas/EmailDomain' }
+        next: { type: string, description: "Cursor for the next page; pass it as after." }
+
+    SendEmailRequest:
+      description: One message. Text and HTML together are at most 256 KiB.
+      type: object
+      required: [from, to, subject, text]
+      properties:
+        from: { type: string, description: "Sender address on a verified domain; a display name is allowed." }
+        to:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { type: string }
+        subject: { type: string }
+        text: { type: string }
+        html: { type: string }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+
+    EmailRecipient:
+      description: "One recipient's delivery state."
+      type: object
+      required: [id, address, status, attempts, updated_at]
+      properties:
+        id: { type: string }
+        address: { type: string }
+        status: { type: string, description: "Delivery status.", enum: [queued, claimed, submitting, submitted, accepted, bounced, complained, suppressed, failed, uncertain, deferred, cancelled, expired] }
+        code: { type: string, description: "Machine status code, for example dsn_5.1.1 or smtp_450." }
+        attempts: { type: integer, format: int32 }
+        updated_at: { type: string, format: date-time }
+
+    EmailMessage:
+      description: 'A sent message and its recipients.'
+      type: object
+      required: [id, domain_id, created_at, recipients]
+      properties:
+        id: { type: string }
+        domain_id: { type: string }
+        created_at: { type: string, format: date-time }
+        recipients:
+          type: array
+          items: { $ref: '#/components/schemas/EmailRecipient' }
+
+    ListEmailMessagesResponse:
+      description: 'One page of the message log, newest first.'
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/EmailMessage' }
+        next: { type: string, description: "Cursor for the next page of messages; pass it as after." }
+
+    SendEmailBatchItem:
+      description: 'One message of a batch, with its own idempotency key.'
+      allOf:
+        - $ref: '#/components/schemas/SendEmailRequest'
+        - type: object
+          required: [idempotency_key]
+          properties:
+            idempotency_key: { type: string, maxLength: 255, description: "Unique within the batch; a retry with the same key returns the first message." }
+
+    SendEmailBatchRequest:
+      description: 'Up to 100 messages sent in one request.'
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/SendEmailBatchItem' }
+
+    SendEmailBatchResult:
+      description: One message's outcome; exactly one of message and error is set.
+      type: object
+      properties:
+        message: { $ref: '#/components/schemas/EmailMessage' }
+        error: { $ref: '#/components/schemas/Problem' }
+
+    SendEmailBatchResponse:
+      description: "Each message's outcome in request order."
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/SendEmailBatchResult' }
+
+    EmailEvent:
+      description: "One delivery event of a message's recipient."
+      type: object
+      required: [id, recipient_id, kind, created_at]
+      properties:
+        id: { type: string }
+        recipient_id: { type: string }
+        kind: { type: string }
+        code: { type: string }
+        created_at: { type: string, format: date-time }
+
+    ListEmailEventsResponse:
+      description: "A message's delivery events."
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/EmailEvent' }
+
+    EmailStanding:
+      description: The account's sending standing. Paused, suspended and held accounts cannot send until Gregale reviews them.
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [ok, warned, paused, suspended, held] }
+        reason: { type: string }
+        samples: { type: integer, format: int64 }
+        bounces: { type: integer, format: int64 }
+        complaints: { type: integer, format: int64 }
+
+    EmailUsage:
+      description: "The account's email use this UTC month against its plan."
+      type: object
+      required: [plan, allowance, month, today, pending, daily_limit, standing]
+      properties:
+        plan: { type: string }
+        allowance: { type: integer, format: int64, description: "Emails the plan includes each UTC month." }
+        month: { type: integer, format: int64 }
+        today: { type: integer, format: int64 }
+        pending: { type: integer, format: int64 }
+        daily_limit: { type: integer, format: int64, description: "Today's send cap: a new sender's ramp, or the account daily limit." }
+        standing: { $ref: '#/components/schemas/EmailStanding' }
+
+    EmailSuppression:
+      description: 'An address email skips: bounced, complained (never released) or manual.'
+      type: object
+      required: [address, reason, created_at]
+      properties:
+        address: { type: string }
+        reason: { type: string, enum: [bounced, complained, manual] }
+        created_at: { type: string, format: date-time }
+
+    ListEmailSuppressionsResponse:
+      description: 'One page of suppressed addresses in address order.'
+      type: object
+      required: [suppressions]
+      properties:
+        suppressions:
+          type: array
+          items: { $ref: '#/components/schemas/EmailSuppression' }
+        next: { type: string, description: "Cursor for the next page of suppressions; pass it as after." }
+
+    EmailSuppressionRequest:
+      description: 'Adds or releases one suppressed address.'
+      type: object
+      required: [address]
+      properties:
+        address: { type: string, format: email }
+
+    EmailBinding:
+      description: An app's keyless email binding in one environment.
+      type: object
+      required: [app, environment, created_at]
+      properties:
+        app: { type: string }
+        environment: { type: string, description: "production for the production lane, else the environment's name." }
+        created_at: { type: string, format: date-time }
+
+    ListEmailBindingsResponse:
+      description: An app's keyless email bindings.
+      type: object
+      required: [bindings]
+      properties:
+        bindings:
+          type: array
+          items: { $ref: '#/components/schemas/EmailBinding' }
+
+    EmailSuppressionStatus:
+      description: "An address's suppression after a change."
+      type: object
+      required: [address, suppressed]
+      properties:
+        address: { type: string }
+        suppressed: { type: boolean }
+        reason: { type: string }
 
     SecretGroup:
       description: A secret group shared across projects and apps. Values are never returned.
@@ -146966,6 +147992,75 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+        environment:
+          type: string
+          maxLength: 128
+          description: "For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty."
+    ContainerOptions:
+      type: object
+      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."
+      properties:
+        sysctls:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/Sysctl'
+          description: "Kernel parameters set before the app starts, sorted by name."
+        cap_add:
+          type: array
+          items:
+            type: string
+          description: "Capabilities granted to a non-root app user, without CAP_, sorted."
+        cap_drop:
+          type: array
+          items:
+            type: string
+          description: "Capabilities removed from the app's bounding set, without CAP_, or just ALL."
+        shm_size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size of /dev/shm; omitted keeps the kernel default."
+        tmpfs:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/TmpfsMount'
+          description: "RAM-backed directories mounted before the app starts, sorted by target."
+    Sysctl:
+      type: object
+      description: "One kernel parameter in dotted form."
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: "The parameter, such as net.core.somaxconn."
+        value:
+          type: string
+          maxLength: 256
+          description: "The value written under /proc/sys."
+    TmpfsMount:
+      type: object
+      description: "A Compose tmpfs mount."
+      required: [target]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute directory the tmpfs is mounted at."
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size in bytes, at most half the guest's RAM; omitted is the kernel default."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: "Permission bits; omitted means 01777."
+        noexec:
+          type: boolean
+          description: "Mount without execute permission."
     HostEntry:
       type: object
       description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
@@ -147129,6 +148224,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "The service's Compose ulimits, set on its app process."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -149947,7 +151044,11 @@ components:
           minLength: 1
           maxLength: 128
           pattern: '^[^\s]{1,128}$'
-          description: Optional verified custom JWT claim name whose exact value resolves to a platform tenant external_ref in the app owner's account. Supports namespaced claims. When set, unknown, suspended, or unavailable tenants are rejected before the request reaches the guest.
+          description: Optional verified custom JWT claim name whose exact value resolves to a platform tenant external_ref in the app owner's account. Supports namespaced claims. When set, unknown, suspended, or unavailable tenants are rejected before the request reaches the guest, unless platform_tenant_unresolved is pass.
+        platform_tenant_unresolved:
+          type: string
+          enum: [reject, pass]
+          description: What a verified token whose platform_tenant_external_ref_claim is absent or names no tenant does. reject (the default) answers 403 platform_tenant_identity_rejected; pass lets it through unattributed, for a customer whose tenant is still being created. A suspended tenant is rejected either way. Needs platform_tenant_external_ref_claim.
         require_exp:
           type: boolean
           description: 'Reject tokens that carry no `exp` claim. Defaults to true when omitted, because a token minted without `exp` never expires; set false to accept such tokens (`exp` is then validated only when present). Rules saved before this default keep their saved value, and responses show the field only when it is true.'
@@ -151921,6 +153022,20 @@ components:
           maxLength: 280
           description: "What the agent said this write was for (its Gregale-Agent-Reason header), if it said. Untrusted agent text."
         created_at: { type: string, format: date-time }
+        run:
+          $ref: '#/components/schemas/AgentActivityRun'
+    AgentActivityRun:
+      type: object
+      description: "The keyless CI run that made the request, from the GitHub Actions OIDC token it exchanged. Absent for requests made with the agent's key itself."
+      required: [repository, workflow_ref, ref, sha, run_id, run_attempt, url]
+      properties:
+        repository: { type: string, description: "The run's repository, owner/name." }
+        workflow_ref: { type: string, description: "The workflow file and ref the run used." }
+        ref: { type: string, description: "The branch the run ran on." }
+        sha: { type: string, description: "The commit the run ran." }
+        run_id: { type: integer, format: int64, description: "The GitHub Actions run ID." }
+        run_attempt: { type: integer, format: int64, description: "The run's attempt, from 1." }
+        url: { type: string, format: uri, description: "The run attempt on GitHub." }
     AgentApprovalResponse:
       description: "One request of an agent connection that needed a person's approval."
       type: object
@@ -161283,6 +162398,13 @@ components:
           type: string
           format: uuid
           description: The agent connection (its API key id) the `agent` capability exchanges for. Only with capability `agent`.
+        scopes:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            maxLength: 64
+          description: Narrows the `agent` run token to these of the connection's scopes. Each must be one the connection has; the token always keeps `agent` and `apps:read`. Omit to keep all of the connection's scopes. Only with capability `agent`.
         browser_check:
           $ref: '#/components/schemas/PreviewBrowserCheckRequest'
         production_smoke:
@@ -161332,7 +162454,7 @@ components:
         scopes:
           type: array
           items: { type: string }
-          description: "The fixed scopes granted to this bearer."
+          description: "The scopes granted to this bearer. For an `agent` run token, the connection's scopes its requests may use."
 
     OAuthTokenExchangeRequest:
       description: |
@@ -169718,6 +170840,7 @@ components:
       required: [identified_customers, observed_events, unattributed_events]
       properties:
         identified_customers: { type: integer }
+        identified_users: { type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers, by JWT sub digest, from audited requests and exact trace samples; a lower bound." }
         observed_events: { type: integer }
         unattributed_events: { type: integer }
         unknown_http_batches: { type: integer, format: int64, minimum: 0, description: Legacy HTTP records with unknown folded weights; observed event counts are lower bounds. }
@@ -169799,6 +170922,7 @@ components:
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time }
         identified_customers: { type: integer }
+        identified_users: { type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers in this window (window_start to window_end), by JWT sub digest, from audited requests and exact trace samples; a lower bound." }
         observed_events: { type: integer }
         unattributed_events: { type: integer }
         unknown_http_batches: { type: integer, format: int64, minimum: 0, description: Legacy HTTP batches in this impact window have unknown folded weights; observed events are a lower bound. }
@@ -179706,6 +180830,36 @@ components:
             $ref: '#/components/schemas/ManagedPostgresSessions'
     ListPostgresSessionsProblem:
       description: Access denied, database not found, or unsupported backend.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CreatePostgresDatabaseTaskSuccess:
+      description: The admitted database task with its one-time attach credential.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PostgresDatabaseTask'
+    CreatePostgresDatabaseTaskConflict:
+      description: An app is bound to the database (postgres_database_bound), the database is not ready (postgres_database_not_ready), or another task of it is in progress (postgres_database_task_active).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CreatePostgresDatabaseTaskProblem:
+      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, a backend that cannot issue the task's login (postgres_database_task_unsupported, 501), managed PostgreSQL unavailable, or the rate limit.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    GetPostgresDatabaseTaskSuccess:
+      description: The database task's status and outcome.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PostgresDatabaseTask'
+    GetPostgresDatabaseTaskProblem:
+      description: Missing sign-in, scope or MFA, no such database task, database tasks not enabled, or the rate limit.
       content:
         application/problem+json:
           schema:

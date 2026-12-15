@@ -3935,10 +3935,16 @@ func (s *server) listInstances(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, api.ErrCapacity("could not list instances"))
 		return
 	}
+	var resources map[string]*api.AppInstanceResources
+	if r.URL.Query().Get("resources") == "true" {
+		w.Header().Set("Cache-Control", "no-store")
+		resources = s.appInstanceResources(r.Context(), app.ID, instances)
+	}
 	out := make([]api.InstanceResponse, 0, len(instances))
 	for _, ins := range instances {
 		response := instanceResponse(ins, app.EffectiveMinInstances())
 		response.Resident = state.State(ins.State).CountsForRAM()
+		response.Resources = resources[ins.ID]
 		out = append(out, response)
 	}
 	writeJSON(w, http.StatusOK, out)

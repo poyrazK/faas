@@ -8,6 +8,7 @@
 package sandboxes
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,7 @@ type Store interface {
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
+	ResumeSandboxAccepting(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	GrowPausedSandboxVolume(ctx context.Context, accountID, id string, volumeGB int) (bool, error)
 	ForkSandbox(ctx context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error)
 	SandboxStorageHours(ctx context.Context, accountID string, from, to time.Time) ([]agentstore.SandboxStorageHour, error)
@@ -115,6 +117,16 @@ type Handler struct {
 	// actions routes (ADR-20261128180713 §3), once vmmd, schedd and agentd
 	// carry the new kinds. Off, they are sandbox_unsupported.
 	BrowserActions bool
+	// BrowserExtract is FAAS_SANDBOX_BROWSER_EXTRACT: the extract action
+	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
+	// Off, extract is sandbox_extract_unavailable.
+	BrowserExtract bool
+	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
+	// CSS selectors, click buttons and counts, and the selector and
+	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
+	// base image carry them. Off, they are
+	// sandbox_browser_form_actions_unavailable.
+	BrowserFormActions bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -183,6 +195,13 @@ type Handler struct {
 	// /v1/sandboxes/{id}/network changes a running session's network
 	// (ADR-20261210094342 §7), on once vmmd, schedd and agentd carry it.
 	NetworkUpdate bool
+	// EgressAddressRules is FAAS_SANDBOX_EGRESS_ADDRESS_RULES: web-mode
+	// rules with a port or an address range (ADR-20261211105334 §4), on
+	// once vmmd, schedd and agentd enforce them.
+	EgressAddressRules bool
+	// EgressIPv6 is FAAS_SANDBOX_EGRESS_IPV6: IPv6 ranges in those rules
+	// (ADR-20261213134629 §7), on once nodes have IPv6 egress.
+	EgressIPv6 bool
 	// EgressProxies is FAAS_SANDBOX_EGRESS_PROXIES: customer egress
 	// proxies (ADR-20261202083459 §1), on once vmmd, schedd and agentd
 	// carry them. SealEgressProxy seals a proxy URL to the fleet recipient
@@ -197,6 +216,12 @@ type Handler struct {
 	Credentials         bool
 	SealCredentials     func(namespace string, plain []byte) ([]byte, error)
 	SealGroupCredential GroupCredentialSealer
+	// TypeSecrets is FAAS_AGENT_DESKTOP_TYPE_SECRET: typed credentials and
+	// the type_secret action on desktops (ADR-20261124075005 amendment 27).
+	TypeSecrets bool
+	// DesktopHelp is FAAS_AGENT_DESKTOP_HELP: the request_help action on
+	// desktops (amendment 27 §1).
+	DesktopHelp bool
 
 	captureSlotsOnce sync.Once
 	captureSlots     chan struct{}
@@ -635,6 +660,17 @@ func (h *Handler) pauseOrResume(w http.ResponseWriter, r *http.Request, acct sta
 	call, action, op := h.Store.ResumeSandbox, "sandbox.resume_requested", "sandbox.resume"
 	if pause {
 		call, action, op = h.Store.PauseSandbox, "sandbox.pause_requested", "sandbox.pause"
+	} else {
+		body, ok := decodeResumeBody(w, r)
+		if !ok {
+			return
+		}
+		if body.AcceptOlderVolumeVersions {
+			// ADR-20261209094558 amendment 1: the owner takes the newest
+			// version they can reach for a named volume whose newer copy
+			// was lost with its node.
+			call = h.Store.ResumeSandboxAccepting
+		}
 	}
 	sb, err := call(r.Context(), acct.ID, r.PathValue("id"))
 	if err != nil {
@@ -793,6 +829,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")
+	case errors.Is(err, agentstore.ErrSandboxVolumeVersionBehind):
+		return api.ErrSandboxVolumeVersionBehind()
 	case errors.Is(err, agentstore.ErrSandboxPlanNoPersistent):
 		// The session stays paused with its capture, so an upgrade resumes it.
 		return api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", api.SandboxPersistentMax[acct.Plan.PlanIndex()], 1)
@@ -816,4 +854,23 @@ func (h *Handler) now() time.Time {
 		return h.Now()
 	}
 	return time.Now()
+}
+
+// decodeResumeBody reads a resume's optional body: none, or an empty one,
+// is the plain resume every client sent before amendment 1.
+func decodeResumeBody(w http.ResponseWriter, r *http.Request) (api.ResumeSandboxRequest, bool) {
+	var body api.ResumeSandboxRequest
+	if r.Body == nil || r.ContentLength == 0 {
+		return body, true
+	}
+	// A chunked request carries no length: an empty one is still plain.
+	br := bufio.NewReader(r.Body)
+	if _, err := br.Peek(1); errors.Is(err, io.EOF) {
+		return body, true
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{br, r.Body}
+	return body, httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes)
 }

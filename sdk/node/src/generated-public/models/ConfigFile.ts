@@ -18,5 +18,9 @@ export type ConfigFile = {
    * The file's bytes, base64-encoded (at most 64 KiB).
    */
   content: string;
+  /**
+   * For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty.
+   */
+  environment?: string;
 };
 

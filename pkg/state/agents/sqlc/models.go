@@ -382,6 +382,8 @@ type SandboxBrowserChallenge struct {
 	CreatedAt          pgtype.Timestamptz
 	ChannelsNotifiedAt pgtype.Timestamptz
 	ChannelsDelivered  bool
+	Kind               string
+	Reason             pgtype.Text
 }
 
 type SandboxBrowserChallengeChannel struct {
@@ -512,6 +514,31 @@ type SandboxEgressProxy struct {
 	AupAcceptedAt pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	Country       pgtype.Text
+}
+
+type SandboxExtraction struct {
+	ActionID      pgtype.UUID
+	SessionID     pgtype.UUID
+	AccountID     pgtype.UUID
+	IntegrationID pgtype.UUID
+	Model         string
+	Schema        []byte
+	Instruction   string
+	PageUrl       string
+	PageTitle     string
+	PageText      string
+	PageTruncated bool
+	State         string
+	ClaimedAt     pgtype.Timestamptz
+	Data          []byte
+	ErrorCode     pgtype.Text
+	ErrorDetail   pgtype.Text
+	AiRequestID   pgtype.Text
+	InputTokens   int64
+	OutputTokens  int64
+	Calls         int32
+	CreatedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
 }
 
 type SandboxJob struct {
@@ -737,15 +764,41 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxSessionVolumeAttachment struct {
-	SessionID             pgtype.UUID
-	VolumeID              pgtype.UUID
+	SessionID              pgtype.UUID
+	VolumeID               pgtype.UUID
+	AccountID              pgtype.UUID
+	Mode                   string
+	VersionID              pgtype.UUID
+	MountPath              string
+	Position               int16
+	PauseVersionMissingAt  pgtype.Timestamptz
+	OlderVersionAcceptedAt pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+}
+
+type SandboxStorageBillingPeriod struct {
+	ID                    pgtype.UUID
 	AccountID             pgtype.UUID
-	Mode                  string
-	VersionID             pgtype.UUID
-	MountPath             string
-	Position              int16
-	PauseVersionMissingAt pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
+	PeriodStart           pgtype.Timestamptz
+	PeriodEnd             pgtype.Timestamptz
+	StoredByteHours       int64
+	IncludedByteHours     int64
+	MillicentsPerGibMonth int64
+	StorageMillicents     int64
+	FinalizedAt           pgtype.Timestamptz
+}
+
+type SandboxStorageBillingProgress struct {
+	Provider            string
+	AccountID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	Mode                string
+	DeliveredMillicents int64
+	PendingMillicents   int64
+	PendingFixed        bool
+	ClosedAt            pgtype.Timestamptz
+	Version             int64
+	UpdatedAt           pgtype.Timestamptz
 }
 
 type SandboxStorageHour struct {
@@ -757,6 +810,11 @@ type SandboxStorageHour struct {
 	CreatedAt             pgtype.Timestamptz
 	BrowserProfileBytes   int64
 	BrowserRecordingBytes int64
+}
+
+type SandboxStorageSweep struct {
+	Hour    pgtype.Timestamptz
+	SweptAt pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {

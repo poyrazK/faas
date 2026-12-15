@@ -337,6 +337,14 @@ type SandboxAction struct {
 	// validates both.
 	FullPage bool
 	PDF      []byte
+	// ExtractSelector narrows an extract action's page (ADR-20261210083758
+	// §2).
+	ExtractSelector string
+	// Button is a browser click's mouse button and Form the other
+	// ADR-20261211201414 fields: a selector beside Ref, click's count,
+	// drag's target and check's state. vmmd validates them.
+	Button string
+	Form   api.SandboxBrowserForm
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -1260,7 +1268,9 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
 				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
 				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
-				FullPage: a.FullPage, Pdf: a.PDF}}}
+				FullPage: a.FullPage, Pdf: a.PDF, ExtractSelector: a.ExtractSelector, Selector: a.Form.Selector, Button: a.Button,
+				ClickCount: int32(a.Form.ClickCount), ToRef: int32(a.Form.ToRef), ToSelector: a.Form.ToSelector, //nolint:gosec // G115: validated by apid.
+				Checked: a.Form.Checked}}}
 		}
 	}
 	return nil

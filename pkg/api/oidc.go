@@ -24,7 +24,10 @@ type OIDCExchangeRequest struct {
 	Capability string            `json:"capability,omitempty"`
 	// Connection is the agent connection's key id the agent capability
 	// exchanges for (ADR-20261211105719).
-	Connection      string                        `json:"connection,omitempty"`
+	Connection string `json:"connection,omitempty"`
+	// Scopes narrows the agent capability's run token to these of the
+	// connection's scopes (ADR-20261211105719 amendment 1). Empty keeps all.
+	Scopes          []string                      `json:"scopes,omitempty"`
 	BrowserCheck    *PreviewBrowserCheckRequest   `json:"browser_check,omitempty"`
 	ProductionSmoke *GitHubProductionSmokeReport  `json:"production_smoke,omitempty"`
 	DeploymentCheck *StagedDeploymentCheckRequest `json:"deployment_check,omitempty"`

@@ -21,8 +21,19 @@ from .errors import (
     TimeoutException,
     UnsupportedException,
 )
-from .filesystem import OUTSIDE_MAX_BYTES, WORKSPACE, EntryInfo, FileType, Filesystem, WriteEntry, WriteInfo
-from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
+from .filesystem import (
+    OUTSIDE_MAX_BYTES,
+    WORKSPACE,
+    EntryInfo,
+    FilesystemEvent,
+    FilesystemEventType,
+    FileType,
+    Filesystem,
+    WatchHandle,
+    WriteEntry,
+    WriteInfo,
+)
+from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
     "DEFAULT_API_BASE",
@@ -42,6 +53,9 @@ __all__ = [
     "EntryInfo",
     "FileType",
     "Filesystem",
+    "FilesystemEvent",
+    "FilesystemEventType",
+    "WatchHandle",
     "InvalidArgumentException",
     "NotEnoughSpaceException",
     "NotFoundException",
@@ -58,6 +72,7 @@ __all__ = [
     "Sandbox",
     "SandboxException",
     "SandboxInfo",
+    "SandboxMetrics",
     "SandboxNotFoundException",
     "SandboxPaginator",
     "SandboxQuery",

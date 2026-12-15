@@ -114,3 +114,58 @@ bearer through apid.
 - Other CI providers (GitLab, CircleCI): the trust table is GitHub-only for now.
 - A run revoking its token at job end.
 - Showing the trust in `mcp connection list`.
+
+## Amendment 1 (2026-12-11): a run narrows its token's scopes
+
+A run token gets all of its connection's scopes, so a job that only runs
+sandboxes can still deploy. The exchange now takes an optional `scopes` list
+with the `agent` capability.
+
+- **Validation at exchange:** each listed scope must be one the connection's
+  key has. Anything else is a 400 naming the connection's scopes, so a run
+  can never widen its connection. At most `AgentRunScopesMax` (64) entries.
+  `scopes` with any other capability is a 400.
+- **Always kept:** `agent` and `apps:read`, when the key has them. They make
+  the key an agent connection, and the MCP tools start with reads.
+- **Storage:** `oidc_exchanged_tokens.agent_scopes text[]`, nullable. NULL
+  keeps the key's scopes, as every run token before this amendment does.
+- **At each request:** the store gives the principal the key's current scopes
+  that are also in `agent_scopes`. A scope the key loses after the exchange is
+  lost to the run; a scope it gains is not gained.
+- **Response and audit:** the exchange's `scopes` and the
+  `auth.agent_run_token.exchanged` event list the scopes the token got.
+- **Workflow:** `mcp connect --ci` writes `GREGALE_RUN_SCOPES: ""` into the
+  job's env. The exchange step sends it as `scopes` when it is set.
+- **Deferred work:** narrowing governs the requests a run makes. Work a request
+  starts and Gregale finishes later (a scheduled release, an approved request)
+  re-checks the key's liveness and the account's standing, as for any key, not
+  the run's scopes.
+- **Skew:** the previous release writes NULL (all of the key's scopes) and
+  never reads the column.
+
+## Amendment 2 (2026-12-12): activity names the run
+
+Every keyless run acts as its connection's key, so the connection's activity
+log cannot tell one run from another: the run's identity is only in the
+exchange's audit event. Owner decisions, all recommended options:
+
+- **What a row shows:** the full run identity, from the verified OIDC claims:
+  repository, workflow (`workflow_ref`), ref, commit SHA, run ID and attempt,
+  and a link to the run (`https://github.com/<repo>/actions/runs/<id>/attempts/<n>`).
+- **Storage:** once, on the run token. The exchange writes the identity to
+  `oidc_exchanged_tokens.agent_run jsonb`; an activity row written for a
+  request made with a run token records `agent_activity.run_token_id`. Reads
+  join the two. One token is one run attempt; re-exchanging for a long run
+  adds a token with the same run ID.
+- **Surface:** each activity entry has a `run` object when a run made it.
+  `?run=<run id>` (and `gregale mcp connection activity --run <run id>`) lists
+  one run's requests, every attempt and token included. The CLI table gains a
+  RUN column (`<run id>/<attempt>`) and prints the link under the row.
+- **Scope:** activity rows only. Sandboxes, deploys and other resources a run
+  creates do not record the run; each write that created one is in the
+  activity log with its run.
+- **Retention:** activity keeps its 7 days (`AgentActivityRetention`). A run
+  token row outlives the activity that points at it; if it is gone, the entry
+  has no `run`.
+- **Skew:** both columns are new and nullable. The previous release writes
+  neither and never reads them; its rows have no `run`.

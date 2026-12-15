@@ -231,9 +231,19 @@ RULES = [
     (r"gdpr|account/export|account-export|dpa|subprocessor|deletion|account-restore|deleted-account", "GDPR export"),
     (r"application-auth|gotrue|/v1/auth/|^auth$|auth-admin|auth-sdk|^/auth/|application_auth|end-user-auth", "Application Auth"),
     (r"application-standard|productstandards|^standards|org-standard", "Org application standards"),
+    # Account guides: moving projects is an org feature, and the email and
+    # password guide is about sign-in, not notification mail.
+    (r"^account-move-projects$", "Orgs:"),
+    (r"^account-change-email-password$", "Signup, login"),
+    # Stored workflow guides: the dashboard and webhook guides are about
+    # building and starting stored workflows, not the dashboard or outbound
+    # webhooks.
+    (r"^stored-workflows-", "Stored workflows:"),
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),
+    # The binding connection guide says "verify", which the auth rule below claims.
+    (r"^service-bindings-verify-connection$", "Service bindings"),
     (r"signup|login|logout|mfa|password|session|cli-auth|email-verif|verify|whoami|account|oauth-links|link$|unlink|^claim$", "Signup, login"),
     (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Feature flags, experiments and product analytics"),
     # --- developer tools
@@ -276,7 +286,7 @@ RULES = [
     (r"realtime", "Realtime channels"),
     (r"entit|durable-entity|__gregale/entities", "Durable entities"),
     (r"redis|valkey|^resp$", "Redis-compatible caches (Valkey)"),
-    (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool", "Data API"),
+    (r"data-api|dataapi|^datamove$|^dataimport$|postgres-pool|pgpool|^pgtunnel$", "Data API"),
     (r"postgres|database|^pg-|^pgarchive$|^pgexport$|managedpostgres|managed-postgres|/databases|pgbouncer", "Managed Postgres"),
     (r"bucket|object|s3|upload-route|storage", "Object storage"),
     # --- async
@@ -293,6 +303,7 @@ RULES = [
     (r"delayed", "Delayed tasks"),
     (r"workflow|recovery-polic|recovery-review", "Workflows:"),
     (r"cron", "Crons, fire-now"),
+    (r"prefixmatch", "Jobs, including"),  # jobs over a bucket prefix (ADR-20261211103408)
     (r"job", "Jobs, including"),
     # --- edge and networking
     (r"route-source-impact|routeimpact|source-impact", "Route source impact"),
@@ -319,7 +330,8 @@ RULES = [
     (r"retry", "Gateway request retry"),
     (r"circuit", "Circuit breaking"),
     (r"static-egress|reserved-ip|egress-ip", "Static egress IP"),
-    (r"egress-allowlist|egress-extra|egress", "Egress allowlist"),
+    # ADR-20261213134629: tenant IPv6 egress (vmmd FAAS_TENANT_IPV6).
+    (r"egress-allowlist|egress-extra|egress|tenant-ipv6", "Egress allowlist"),
     (r"data-placement|data-upstream", "Data upstream discovery"),
     (r"tcp|host-port", "TCP listeners"),
     (r"udp", "UDP listeners"),
@@ -344,6 +356,8 @@ RULES = [
     (r"mcp", "MCP hosting"),
     (r"execution|disposable|image-run|interactive-run|run-artifact-deliver|run-(tasks|controls|history)|gregale-run-roadmap|^run(env|file|filestore|task)$", "Disposable isolated runs"),
     (r"companion|sidecar|extension", "Application companions"),
+    # Requests per function worker is a runtime setting, not autoscaling.
+    (r"^functions-concurrency$", "Function runtimes"),
     (r"reserved-concurrency|eviction-priority", "Reserved concurrency"),
     (r"warm-pool|warm-snapshot|warmpool", "Warm pool"),
     (r"scratch|disk-io|cpu-millicore|workload-class|vcpu|ram-mb|cpu-weight|cpu-quota|cpu-period|replica|node-sizing|resource-shape", "Resource sizing"),
@@ -400,6 +414,8 @@ RULES = [
 # Checked before everything else, for every source: names a broad rule or the
 # infra list would misfile.
 PRIORITY_RULES = [
+    # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
+    (r"^customer-360$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
@@ -407,7 +423,17 @@ PRIORITY_RULES = [
     (r"^docs-and-trust$", "Docs site and trust pages"),
     # The AI budget alert guide is an alert rule guide, not a billing budget.
     (r"^alerts-ai-budget$", "Alerts, notification channels"),
+    # Scale-to-zero guides: hooks, warm snapshots and the warm floor have their
+    # own inventory rows; the generic words otherwise land on wake timeline.
+    (r"^scale-to-zero-(reconnect-after-wake|before-snapshot)$", "Snapshot lifecycle hooks"),
+    (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
+    (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # Release guides: the database rollback is a rollback, and the release diff
+    # guide is the deploy diff; the generic words otherwise land on Postgres
+    # restore and queues.
+    (r"^rollback-with-database$", "Rollback to a named revision"),
+    (r"^releases-diff$", "Affected-workload preview"),
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),

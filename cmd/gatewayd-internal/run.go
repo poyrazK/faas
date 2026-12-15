@@ -3889,6 +3889,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 					PlatformTenantId:                     row.PlatformTenantID,
 					PlatformTenantSurfaceId:              row.PlatformTenantSurfaceID,
 					PlatformTenantJwtAuthorizationRuleId: row.PlatformTenantJWTAuthorizationRuleID,
+					SubjectHash:                          row.SubjectHash,
 					UsageOutboxed:                        row.UsageOutboxed,
 					NodeId:                               row.NodeID,
 					Region:                               row.Region,
@@ -5042,6 +5043,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				dnsHandler, dnsErr := gateway.NewServiceDiscoveryDNSHandler(bridgeIP, upstreams(), log, guestServiceCallerResolver, guestServiceAliasAllowed)
 				if dnsErr != nil {
 					return fmt.Errorf("gatewayd: service discovery DNS: %w", dnsErr)
+				}
+				if dnsPort == gateway.ServiceDiscoveryDNSPort {
+					dnsHandler.WithMetrics(handler.Metrics())
 				}
 				if dnsPort == gateway.RehearsalServiceDiscoveryDNSPort {
 					dnsHandler.WithPrivateServiceNamesOnly()

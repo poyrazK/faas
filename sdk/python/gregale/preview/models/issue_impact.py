@@ -22,6 +22,9 @@ class IssueImpact:
     observed_events: int
     unattributed_events: int
     coverage: str
+    identified_users: int | Unset = UNSET
+    """Distinct end users of verified customers in this window (window_start to window_end), by JWT sub digest,
+    from audited requests and exact trace samples; a lower bound."""
     unknown_http_batches: int | Unset = UNSET
     """Legacy HTTP batches in this impact window have unknown folded weights; observed events are a lower bound."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -39,6 +42,8 @@ class IssueImpact:
 
         coverage = self.coverage
 
+        identified_users = self.identified_users
+
         unknown_http_batches = self.unknown_http_batches
 
         field_dict: dict[str, Any] = {}
@@ -53,6 +58,8 @@ class IssueImpact:
                 "coverage": coverage,
             }
         )
+        if identified_users is not UNSET:
+            field_dict["identified_users"] = identified_users
         if unknown_http_batches is not UNSET:
             field_dict["unknown_http_batches"] = unknown_http_batches
 
@@ -73,6 +80,8 @@ class IssueImpact:
 
         coverage = d.pop("coverage")
 
+        identified_users = d.pop("identified_users", UNSET)
+
         unknown_http_batches = d.pop("unknown_http_batches", UNSET)
 
         issue_impact = cls(
@@ -82,6 +91,7 @@ class IssueImpact:
             observed_events=observed_events,
             unattributed_events=unattributed_events,
             coverage=coverage,
+            identified_users=identified_users,
             unknown_http_batches=unknown_http_batches,
         )
 

@@ -63,6 +63,10 @@ func TestDesktopActionCommands(t *testing.T) {
 			[]string{"open", "/workspace/a.pdf"}},
 		{"choose file", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "-a b.pdf", SettleMs: 500}),
 			[]string{"choose-file", "--", "-a b.pdf"}},
+		{"request help", desktopAction("desktop_request_help", "sign_in", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"request-help"}},
+		{"type secret", desktopAction("desktop_type_secret", "acme-2fa", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
+			[]string{"type-secret", "--name", "acme-2fa"}},
 		{"windows", desktopAction("desktop_windows", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}), []string{"windows"}},
 		{"tree", desktopAction("desktop_tree", "", "", &vmmdpb.RunSandboxDesktopAction{SettleMs: 500}),
 			[]string{"tree", "--scope", "window"}},
@@ -187,6 +191,9 @@ func TestDesktopActionRefusals(t *testing.T) {
 		{"click two lines", desktopAction("desktop_click", "a\nb", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "text"},
 		{"choose no file", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "target"},
 		{"choose two lines", desktopAction("desktop_choose_file", "", "", &vmmdpb.RunSandboxDesktopAction{Target: "a\nb"}), desktopWake(), "target"},
+		{"help in free text", desktopAction("desktop_request_help", "please email me at x@y", "", &vmmdpb.RunSandboxDesktopAction{}),
+			desktopWake(), "reason must be one of"},
+		{"secret by flag", desktopAction("desktop_type_secret", "--site", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "typed credential"},
 		{"unknown", desktopAction("desktop_exec", "", "", &vmmdpb.RunSandboxDesktopAction{}), desktopWake(), "no browser actions"},
 	} {
 		if argv, problem := vmmdgrpc.SessionActionCommand(tc.a, tc.wake); !strings.Contains(problem, tc.want) {

@@ -494,7 +494,7 @@ func (s *PgStore) AdoptEnvironmentGitOps(ctx context.Context, accountID, sourceI
 			if !ok {
 				return ErrConflict
 			}
-			row, err = syncEnvironmentGitOpsJobTx(ctx, tx, source, app, row, workload, snapshot.Plan, false)
+			row, err = syncEnvironmentGitOpsJobTx(ctx, tx, source, app, row, workload, snapshot, false)
 			if err != nil {
 				return err
 			}
@@ -649,7 +649,7 @@ func (s *PgStore) applyEnvironmentGitOpsOnce(ctx context.Context, lease Environm
 			if !ok {
 				return nil, ErrConflict
 			}
-			row, err = syncEnvironmentGitOpsJobTx(ctx, tx, lease.Source, app, row, workload, snapshot.Plan, true)
+			row, err = syncEnvironmentGitOpsJobTx(ctx, tx, lease.Source, app, row, workload, snapshot, true)
 			if err != nil {
 				return nil, err
 			}

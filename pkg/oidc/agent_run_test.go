@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ func (f fakeAgentTrusts) AgentGitHubActionsTrust(_ context.Context, keyID string
 var testAgentTrust = state.AgentGitHubActionsTrust{
 	KeyID: testConnection, AccountID: testAcctID, Repository: "acme/api", RepositoryID: 101, RepositoryOwnerID: 202,
 	WorkflowPath: ".github/workflows/gregale-agent.yml", Ref: "refs/heads/main",
+	KeyScopes: []string{api.ScopeAgent, api.ScopeDeployWrite, api.ScopeSandboxesWrite, api.ScopeAppsRead},
 }
 
 // agentRunClaims are the claims of a dispatch run of the trusted workflow.
@@ -86,15 +88,21 @@ func TestAgentExchangeMintsRunToken(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if !api.ValidAgentRunTokenFormat(resp.Bearer) || resp.ExpiresIn != 3600 || len(resp.Scopes) != 0 {
+	if !api.ValidAgentRunTokenFormat(resp.Bearer) || resp.ExpiresIn != 3600 || !slices.Equal(resp.Scopes, testAgentTrust.KeyScopes) {
 		t.Fatalf("response = %+v", resp)
 	}
 	row, err := tokens.GetByHash(context.Background(), api.HashAPIKey(resp.Bearer))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.AgentKeyID != testConnection || row.AccountID != testAcctID || !row.ExpiresAt.Equal(now.Add(time.Hour)) || row.AppID != "" {
+	if row.AgentKeyID != testConnection || row.AccountID != testAcctID || !row.ExpiresAt.Equal(now.Add(time.Hour)) || row.AppID != "" ||
+		row.AgentScopes != nil {
 		t.Fatalf("row = %+v", row)
+	}
+	// Amendment 2: the row keeps the run the activity log names.
+	if r := row.AgentRun; r == nil || r.Repository != "acme/api" || r.RunID != 77 || r.RunAttempt != 1 || r.SHA != "abc" ||
+		r.Ref != "refs/heads/main" || r.WorkflowRef != "acme/api/.github/workflows/gregale-agent.yml@refs/heads/main" {
+		t.Fatalf("row run = %+v", row.AgentRun)
 	}
 	want := map[string]string{"repository_id": "101", "repository_owner_id": "202",
 		"workflow_ref": "acme/api/.github/workflows/gregale-agent.yml@refs/heads/main", "ref": "refs/heads/main"}
@@ -109,6 +117,53 @@ func TestAgentExchangeMintsRunToken(t *testing.T) {
 	}
 	if len(audit.events) != 1 || audit.events[0].kind != KindAgentRunTokenExchanged || audit.events[0].data["key_id"] != testConnection || audit.events[0].data["run_id"] != "77" {
 		t.Fatalf("audit = %+v", audit.events)
+	}
+}
+
+// adr: 20261211105719 amendment 2 — claims without a numeric run ID store no
+// run; a missing attempt counts as the first.
+func TestAgentRunIdentity(t *testing.T) {
+	c := agentRunClaims()
+	c.RunAttempt = ""
+	if r := agentRunIdentity(&c); r == nil || r.RunID != 77 || r.RunAttempt != 1 {
+		t.Fatalf("no attempt = %+v", r)
+	}
+	for _, id := range []string{"", "0", "-3", "x"} {
+		c.RunID = id
+		if r := agentRunIdentity(&c); r != nil {
+			t.Fatalf("run id %q = %+v, want nil", id, r)
+		}
+	}
+}
+
+// Amendment 1: a run that asks for some of the connection's scopes gets those,
+// plus the agent and apps:read scopes that make it an agent connection.
+func TestAgentExchangeNarrowsScopes(t *testing.T) {
+	t.Parallel()
+	h, tokens, audit, _ := newAgentHarness(t, fakeAgentTrusts{testConnection: testAgentTrust}, agentRunClaims(), time.Now())
+	req := agentRequest(t)
+	req.Scopes = []string{api.ScopeSandboxesWrite}
+	rr := agentExchange(t, h, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body)
+	}
+	var resp ExchangeResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{api.ScopeAgent, api.ScopeSandboxesWrite, api.ScopeAppsRead}
+	if !slices.Equal(resp.Scopes, want) {
+		t.Fatalf("response scopes = %v, want %v", resp.Scopes, want)
+	}
+	row, err := tokens.GetByHash(context.Background(), api.HashAPIKey(resp.Bearer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(row.AgentScopes, []string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeSandboxesWrite}) {
+		t.Fatalf("row scopes = %v", row.AgentScopes)
+	}
+	if got, _ := audit.events[0].data["scopes"].([]string); !slices.Equal(got, want) {
+		t.Fatalf("audit scopes = %v", audit.events[0].data["scopes"])
 	}
 }
 
@@ -138,6 +193,11 @@ func TestAgentExchangeRefusals(t *testing.T) {
 		{name: "not github", req: func(r *ExchangeRequest) { r.Provider = "gitlab" }, status: http.StatusBadRequest},
 		{name: "app", req: func(r *ExchangeRequest) { r.App = "web" }, status: http.StatusBadRequest},
 		{name: "connection without the capability", req: func(r *ExchangeRequest) { r.Capability = "" }, status: http.StatusBadRequest},
+		{name: "scopes without the capability", req: func(r *ExchangeRequest) {
+			r.Capability, r.Connection, r.Scopes = "", "", []string{api.ScopeDeployWrite}
+		}, status: http.StatusBadRequest},
+		{name: "scope the connection lacks", req: func(r *ExchangeRequest) { r.Scopes = []string{api.ScopeEnvWrite} }, status: http.StatusBadRequest},
+		{name: "admin scope", req: func(r *ExchangeRequest) { r.Scopes = []string{api.ScopeAdmin} }, status: http.StatusBadRequest},
 		{name: "store without trusts", trusts: nilTrusts{}, status: http.StatusServiceUnavailable},
 	}
 	for _, tc := range cases {

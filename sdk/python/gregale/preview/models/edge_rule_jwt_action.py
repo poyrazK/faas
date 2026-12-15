@@ -10,6 +10,10 @@ from ..models.edge_rule_jwt_action_algorithms_item import (
     EdgeRuleJWTActionAlgorithmsItem,
     check_edge_rule_jwt_action_algorithms_item,
 )
+from ..models.edge_rule_jwt_action_platform_tenant_unresolved import (
+    EdgeRuleJWTActionPlatformTenantUnresolved,
+    check_edge_rule_jwt_action_platform_tenant_unresolved,
+)
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -44,7 +48,12 @@ class EdgeRuleJWTAction:
     platform_tenant_external_ref_claim: str | Unset = UNSET
     """Optional verified custom JWT claim name whose exact value resolves to a platform tenant external_ref in the
     app owner's account. Supports namespaced claims. When set, unknown, suspended, or unavailable tenants are
-    rejected before the request reaches the guest."""
+    rejected before the request reaches the guest, unless platform_tenant_unresolved is pass."""
+    platform_tenant_unresolved: EdgeRuleJWTActionPlatformTenantUnresolved | Unset = UNSET
+    """What a verified token whose platform_tenant_external_ref_claim is absent or names no tenant does. reject
+    (the default) answers 403 platform_tenant_identity_rejected; pass lets it through unattributed, for a customer
+    whose tenant is still being created. A suspended tenant is rejected either way. Needs
+    platform_tenant_external_ref_claim."""
     require_exp: bool | Unset = UNSET
     """Reject tokens that carry no `exp` claim. Defaults to true when omitted, because a token minted without `exp`
     never expires; set false to accept such tokens (`exp` is then validated only when present). Rules saved before
@@ -75,6 +84,10 @@ class EdgeRuleJWTAction:
 
         platform_tenant_external_ref_claim = self.platform_tenant_external_ref_claim
 
+        platform_tenant_unresolved: str | Unset = UNSET
+        if not isinstance(self.platform_tenant_unresolved, Unset):
+            platform_tenant_unresolved = self.platform_tenant_unresolved
+
         require_exp = self.require_exp
 
         field_dict: dict[str, Any] = {}
@@ -94,6 +107,8 @@ class EdgeRuleJWTAction:
             field_dict["mcp"] = mcp
         if platform_tenant_external_ref_claim is not UNSET:
             field_dict["platform_tenant_external_ref_claim"] = platform_tenant_external_ref_claim
+        if platform_tenant_unresolved is not UNSET:
+            field_dict["platform_tenant_unresolved"] = platform_tenant_unresolved
         if require_exp is not UNSET:
             field_dict["require_exp"] = require_exp
 
@@ -134,6 +149,15 @@ class EdgeRuleJWTAction:
 
         platform_tenant_external_ref_claim = d.pop("platform_tenant_external_ref_claim", UNSET)
 
+        _platform_tenant_unresolved = d.pop("platform_tenant_unresolved", UNSET)
+        platform_tenant_unresolved: EdgeRuleJWTActionPlatformTenantUnresolved | Unset
+        if isinstance(_platform_tenant_unresolved, Unset):
+            platform_tenant_unresolved = UNSET
+        else:
+            platform_tenant_unresolved = check_edge_rule_jwt_action_platform_tenant_unresolved(
+                _platform_tenant_unresolved
+            )
+
         require_exp = d.pop("require_exp", UNSET)
 
         edge_rule_jwt_action = cls(
@@ -144,6 +168,7 @@ class EdgeRuleJWTAction:
             required_claims=required_claims,
             mcp=mcp,
             platform_tenant_external_ref_claim=platform_tenant_external_ref_claim,
+            platform_tenant_unresolved=platform_tenant_unresolved,
             require_exp=require_exp,
         )
 

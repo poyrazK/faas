@@ -785,7 +785,13 @@ func (l *Loop) recordSpendCapHold(ctx context.Context, acct state.Account, now t
 		l.log.Warn("meter: managed postgres charge read failed", "account", acct.ID, "err", err)
 		return err
 	}
-	observed := saturatedAdd(saturatedAdd(saturatedAdd(monthCents, meterCents), objectStorageCents), databaseCents)
+	// Paused sandbox storage too (ADR-20261122132055 §8 amendment 2).
+	sandboxCents, err := SpendCapSandboxStorageCents(ctx, l.store, acct.ID, now)
+	if err != nil {
+		l.log.Warn("meter: sandbox storage charge read failed", "account", acct.ID, "err", err)
+		return err
+	}
+	observed := saturatedAdd(saturatedAdd(saturatedAdd(saturatedAdd(monthCents, meterCents), objectStorageCents), databaseCents), sandboxCents)
 	complimentary := false
 	if capCents == 0 {
 		if complimentary, err = state.IsComplimentaryAccount(ctx, l.store, acct.ID); err != nil {

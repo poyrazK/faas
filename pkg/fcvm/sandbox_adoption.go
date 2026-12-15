@@ -162,6 +162,11 @@ func adoptedSandboxInstance(inst *Instance, b resourceAdoptionSandbox) {
 		applySandboxRegistriesEgress(&inst.Net, inst.Plan)
 	case api.SandboxNetworkWeb:
 		applySandboxWebEgress(&inst.Net, inst.Plan)
+		// The kernel's range sets survived the restart; the config is what
+		// the next live update cuts against (ADR-20261211105334 §3).
+		if err := applySandboxRuleSets(&inst.Net, inst.webAllow, inst.webDeny); err != nil {
+			inst.Net.SandboxRuleRanges, inst.Net.SandboxRuleDeny = nil, nil
+		}
 	}
 	inst.sandboxNetworkRevision = b.NetworkRevision
 	inst.sandboxGrantNamesUnknown = true

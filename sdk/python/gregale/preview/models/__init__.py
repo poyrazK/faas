@@ -107,6 +107,7 @@ from .after_restore_hook_identity import AfterRestoreHookIdentity
 from .agent_activity_entry import AgentActivityEntry
 from .agent_activity_entry_method import AgentActivityEntryMethod
 from .agent_activity_response import AgentActivityResponse
+from .agent_activity_run import AgentActivityRun
 from .agent_approval_channels_request import AgentApprovalChannelsRequest
 from .agent_approval_channels_response import AgentApprovalChannelsResponse
 from .agent_approval_pending_info import AgentApprovalPendingInfo
@@ -428,6 +429,7 @@ from .app_health_response_phase import AppHealthResponsePhase
 from .app_health_response_status import AppHealthResponseStatus
 from .app_health_triage import AppHealthTriage
 from .app_health_triage_code import AppHealthTriageCode
+from .app_instance_resources import AppInstanceResources
 from .app_log_drain_analytics_bucket import AppLogDrainAnalyticsBucket
 from .app_log_drain_analytics_response import AppLogDrainAnalyticsResponse
 from .app_log_drain_analytics_response_bucket_interval import AppLogDrainAnalyticsResponseBucketInterval
@@ -1110,6 +1112,7 @@ from .consumer_signup_settings_response import ConsumerSignupSettingsResponse
 from .consumer_signup_settings_response_provider import ConsumerSignupSettingsResponseProvider
 from .consumer_upgrade_response import ConsumerUpgradeResponse
 from .consumer_upgrade_result import ConsumerUpgradeResult
+from .container_options import ContainerOptions
 from .control_application_standard_operation_request import ControlApplicationStandardOperationRequest
 from .control_data_pipeline_request import ControlDataPipelineRequest
 from .control_data_pipeline_request_action import ControlDataPipelineRequestAction
@@ -1229,6 +1232,7 @@ from .create_edge_rule_request_kind import CreateEdgeRuleRequestKind
 from .create_edge_rule_request_match_headers import CreateEdgeRuleRequestMatchHeaders
 from .create_edge_rule_request_mode import CreateEdgeRuleRequestMode
 from .create_edge_rule_request_validate_mode import CreateEdgeRuleRequestValidateMode
+from .create_email_domain_request import CreateEmailDomainRequest
 from .create_environment_git_source_request import CreateEnvironmentGitSourceRequest
 from .create_environment_git_source_request_approval_policy import CreateEnvironmentGitSourceRequestApprovalPolicy
 from .create_environment_git_source_request_mode import CreateEnvironmentGitSourceRequestMode
@@ -1332,6 +1336,8 @@ from .create_platform_tenant_webhook_request import CreatePlatformTenantWebhookR
 from .create_platform_tenant_webhook_request_delivery_format import CreatePlatformTenantWebhookRequestDeliveryFormat
 from .create_platform_tenant_webhook_request_event_filter_item import CreatePlatformTenantWebhookRequestEventFilterItem
 from .create_platform_tenant_webhook_request_retry_policy import CreatePlatformTenantWebhookRequestRetryPolicy
+from .create_postgres_database_task_request import CreatePostgresDatabaseTaskRequest
+from .create_postgres_database_task_request_mode import CreatePostgresDatabaseTaskRequestMode
 from .create_preview_request import CreatePreviewRequest
 from .create_private_network_peering_request import CreatePrivateNetworkPeeringRequest
 from .create_private_network_request import CreatePrivateNetworkRequest
@@ -1801,6 +1807,7 @@ from .deployment_cron_staging_snapshot import DeploymentCronStagingSnapshot
 from .deployment_dependency_gate import DeploymentDependencyGate
 from .deployment_dependency_gate_status import DeploymentDependencyGateStatus
 from .deployment_dependency_pin import DeploymentDependencyPin
+from .deployment_dependency_pin_kind import DeploymentDependencyPinKind
 from .deployment_failed_webhook_payload import DeploymentFailedWebhookPayload
 from .deployment_failed_webhook_payload_status import DeploymentFailedWebhookPayloadStatus
 from .deployment_failure_evidence import DeploymentFailureEvidence
@@ -2038,6 +2045,7 @@ from .edge_rule_hit_stats_response import EdgeRuleHitStatsResponse
 from .edge_rule_ip_action import EdgeRuleIPAction
 from .edge_rule_jwt_action import EdgeRuleJWTAction
 from .edge_rule_jwt_action_algorithms_item import EdgeRuleJWTActionAlgorithmsItem
+from .edge_rule_jwt_action_platform_tenant_unresolved import EdgeRuleJWTActionPlatformTenantUnresolved
 from .edge_rule_jwt_action_required_claims import EdgeRuleJWTActionRequiredClaims
 from .edge_rule_limit_action import EdgeRuleLimitAction
 from .edge_rule_list_response import EdgeRuleListResponse
@@ -2104,6 +2112,22 @@ from .egress_flow_log_response import EgressFlowLogResponse
 from .egress_overage_request import EgressOverageRequest
 from .egress_overage_response import EgressOverageResponse
 from .egress_overage_response_billing import EgressOverageResponseBilling
+from .email_binding import EmailBinding
+from .email_dns_record import EmailDNSRecord
+from .email_dns_record_type import EmailDNSRecordType
+from .email_domain import EmailDomain
+from .email_domain_status import EmailDomainStatus
+from .email_event import EmailEvent
+from .email_message import EmailMessage
+from .email_recipient import EmailRecipient
+from .email_recipient_status import EmailRecipientStatus
+from .email_standing import EmailStanding
+from .email_standing_state import EmailStandingState
+from .email_suppression import EmailSuppression
+from .email_suppression_reason import EmailSuppressionReason
+from .email_suppression_request import EmailSuppressionRequest
+from .email_suppression_status import EmailSuppressionStatus
+from .email_usage import EmailUsage
 from .email_verification_confirm_request import EmailVerificationConfirmRequest
 from .email_verification_confirm_response import EmailVerificationConfirmResponse
 from .email_verification_confirm_response_status import EmailVerificationConfirmResponseStatus
@@ -2183,6 +2207,7 @@ from .environment_git_source_spec_mode import EnvironmentGitSourceSpecMode
 from .environment_git_source_spec_provider import EnvironmentGitSourceSpecProvider
 from .environment_git_source_update import EnvironmentGitSourceUpdate
 from .environment_git_source_update_mode import EnvironmentGitSourceUpdateMode
+from .environment_job_input_prefix import EnvironmentJobInputPrefix
 from .environment_job_schedule import EnvironmentJobSchedule
 from .environment_job_smoke import EnvironmentJobSmoke
 from .environment_policy import EnvironmentPolicy
@@ -3246,6 +3271,10 @@ from .issue_tracker_provider_status_state import IssueTrackerProviderStatusState
 from .job_artifact_download_response import JobArtifactDownloadResponse
 from .job_deleted_response import JobDeletedResponse
 from .job_finished_webhook_payload import JobFinishedWebhookPayload
+from .job_prefix_input import JobPrefixInput
+from .job_prefix_task_credential_response import JobPrefixTaskCredentialResponse
+from .job_prefix_task_object import JobPrefixTaskObject
+from .job_prefix_task_objects_response import JobPrefixTaskObjectsResponse
 from .job_registry_credential_list_response import JobRegistryCredentialListResponse
 from .job_registry_credential_response import JobRegistryCredentialResponse
 from .job_response import JobResponse
@@ -3255,6 +3284,9 @@ from .job_response_kind import JobResponseKind
 from .job_response_status import JobResponseStatus
 from .job_run_cancelled_response import JobRunCancelledResponse
 from .job_run_input import JobRunInput
+from .job_run_input_listing import JobRunInputListing
+from .job_run_input_listing_error_code import JobRunInputListingErrorCode
+from .job_run_input_listing_status import JobRunInputListingStatus
 from .job_run_response import JobRunResponse
 from .job_run_response_aggregate_status import JobRunResponseAggregateStatus
 from .job_run_response_effective_env_snapshot import JobRunResponseEffectiveEnvSnapshot
@@ -3336,6 +3368,12 @@ from .list_durable_entity_registry_response_200 import ListDurableEntityRegistry
 from .list_edge_rule_events_outcome import ListEdgeRuleEventsOutcome
 from .list_edge_rule_lists_response import ListEdgeRuleListsResponse
 from .list_egress_flows_verdict import ListEgressFlowsVerdict
+from .list_email_bindings_response import ListEmailBindingsResponse
+from .list_email_domains_response import ListEmailDomainsResponse
+from .list_email_events_response import ListEmailEventsResponse
+from .list_email_messages_response import ListEmailMessagesResponse
+from .list_email_messages_status import ListEmailMessagesStatus
+from .list_email_suppressions_response import ListEmailSuppressionsResponse
 from .list_env_values import ListEnvValues
 from .list_environment_changes_response import ListEnvironmentChangesResponse
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
@@ -5779,6 +5817,9 @@ from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
 from .postgres_changes_response import PostgresChangesResponse
+from .postgres_database_task import PostgresDatabaseTask
+from .postgres_database_task_mode import PostgresDatabaseTaskMode
+from .postgres_database_task_status import PostgresDatabaseTaskStatus
 from .postgres_migration_lock_probe import PostgresMigrationLockProbe
 from .postgres_migration_lock_probe_outcome import PostgresMigrationLockProbeOutcome
 from .postgres_migration_lock_risk import PostgresMigrationLockRisk
@@ -6925,6 +6966,10 @@ from .receive_inbound_webhook_body import ReceiveInboundWebhookBody
 from .reconcile_object_storage_compute_triggers_request import ReconcileObjectStorageComputeTriggersRequest
 from .record_dev_sync_request import RecordDevSyncRequest
 from .record_dev_sync_request_status import RecordDevSyncRequestStatus
+from .record_organic_conversion_body import RecordOrganicConversionBody
+from .record_organic_conversion_body_engine import RecordOrganicConversionBodyEngine
+from .record_organic_conversion_body_landing import RecordOrganicConversionBodyLanding
+from .record_organic_conversion_body_stage import RecordOrganicConversionBodyStage
 from .record_release_outcome_check_request import RecordReleaseOutcomeCheckRequest
 from .recover_rollout_request import RecoverRolloutRequest
 from .recover_rollout_request_action import RecoverRolloutRequestAction
@@ -7949,6 +7994,12 @@ from .send_app_message_request_data_content_type import SendAppMessageRequestDat
 from .send_app_message_request_datacontenttype import SendAppMessageRequestDatacontenttype
 from .send_app_message_response import SendAppMessageResponse
 from .send_app_message_response_status import SendAppMessageResponseStatus
+from .send_email_batch_item import SendEmailBatchItem
+from .send_email_batch_request import SendEmailBatchRequest
+from .send_email_batch_response import SendEmailBatchResponse
+from .send_email_batch_result import SendEmailBatchResult
+from .send_email_request import SendEmailRequest
+from .send_email_request_headers import SendEmailRequestHeaders
 from .send_stripe_invoice_request import SendStripeInvoiceRequest
 from .service_abort_receipt import ServiceAbortReceipt
 from .service_authorization_check import ServiceAuthorizationCheck
@@ -8292,6 +8343,7 @@ from .synthetic_check_response_method import SyntheticCheckResponseMethod
 from .synthetic_check_results import SyntheticCheckResults
 from .synthetic_check_run import SyntheticCheckRun
 from .synthetic_check_run_error_class import SyntheticCheckRunErrorClass
+from .sysctl import Sysctl
 from .task_release_review import TaskReleaseReview
 from .task_release_review_status import TaskReleaseReviewStatus
 from .task_release_review_tool_scopes import TaskReleaseReviewToolScopes
@@ -8375,6 +8427,7 @@ from .test_notification_channel_response import TestNotificationChannelResponse
 from .throttle_preview_row import ThrottlePreviewRow
 from .throttle_suggestion_row import ThrottleSuggestionRow
 from .throttle_suggestions_response import ThrottleSuggestionsResponse
+from .tmpfs_mount import TmpfsMount
 from .tool_grant_access import ToolGrantAccess
 from .tool_grant_credential import ToolGrantCredential
 from .tool_grant_credential_scope import ToolGrantCredentialScope
@@ -9017,6 +9070,7 @@ __all__ = (
     "AgentActivityEntry",
     "AgentActivityEntryMethod",
     "AgentActivityResponse",
+    "AgentActivityRun",
     "AgentApprovalChannelsRequest",
     "AgentApprovalChannelsResponse",
     "AgentApprovalPendingInfo",
@@ -9336,6 +9390,7 @@ __all__ = (
     "AppHealthResponseStatus",
     "AppHealthTriage",
     "AppHealthTriageCode",
+    "AppInstanceResources",
     "ApplicationStandardAdoption",
     "ApplicationStandardAssignment",
     "ApplicationStandardAssignmentList",
@@ -10004,6 +10059,7 @@ __all__ = (
     "ConsumerSignupSettingsResponseProvider",
     "ConsumerUpgradeResponse",
     "ConsumerUpgradeResult",
+    "ContainerOptions",
     "ControlApplicationStandardOperationRequest",
     "ControlDataPipelineRequest",
     "ControlDataPipelineRequestAction",
@@ -10122,6 +10178,7 @@ __all__ = (
     "CreateEdgeRuleRequestMatchHeaders",
     "CreateEdgeRuleRequestMode",
     "CreateEdgeRuleRequestValidateMode",
+    "CreateEmailDomainRequest",
     "CreateEnvironmentGitSourceRequest",
     "CreateEnvironmentGitSourceRequestApprovalPolicy",
     "CreateEnvironmentGitSourceRequestMode",
@@ -10215,6 +10272,8 @@ __all__ = (
     "CreatePlatformTenantWebhookRequestDeliveryFormat",
     "CreatePlatformTenantWebhookRequestEventFilterItem",
     "CreatePlatformTenantWebhookRequestRetryPolicy",
+    "CreatePostgresDatabaseTaskRequest",
+    "CreatePostgresDatabaseTaskRequestMode",
     "CreatePreviewRequest",
     "CreatePrivateNetworkPeeringRequest",
     "CreatePrivateNetworkRequest",
@@ -10668,6 +10727,7 @@ __all__ = (
     "DeploymentDependencyGate",
     "DeploymentDependencyGateStatus",
     "DeploymentDependencyPin",
+    "DeploymentDependencyPinKind",
     "DeploymentFailedWebhookPayload",
     "DeploymentFailedWebhookPayloadStatus",
     "DeploymentFailureEvidence",
@@ -10902,6 +10962,7 @@ __all__ = (
     "EdgeRuleIPAction",
     "EdgeRuleJWTAction",
     "EdgeRuleJWTActionAlgorithmsItem",
+    "EdgeRuleJWTActionPlatformTenantUnresolved",
     "EdgeRuleJWTActionRequiredClaims",
     "EdgeRuleLimitAction",
     "EdgeRuleListResponse",
@@ -10968,6 +11029,22 @@ __all__ = (
     "EgressOverageRequest",
     "EgressOverageResponse",
     "EgressOverageResponseBilling",
+    "EmailBinding",
+    "EmailDNSRecord",
+    "EmailDNSRecordType",
+    "EmailDomain",
+    "EmailDomainStatus",
+    "EmailEvent",
+    "EmailMessage",
+    "EmailRecipient",
+    "EmailRecipientStatus",
+    "EmailStanding",
+    "EmailStandingState",
+    "EmailSuppression",
+    "EmailSuppressionReason",
+    "EmailSuppressionRequest",
+    "EmailSuppressionStatus",
+    "EmailUsage",
     "EmailVerificationConfirmRequest",
     "EmailVerificationConfirmResponse",
     "EmailVerificationConfirmResponseStatus",
@@ -11045,6 +11122,7 @@ __all__ = (
     "EnvironmentGitSourceSpecProvider",
     "EnvironmentGitSourceUpdate",
     "EnvironmentGitSourceUpdateMode",
+    "EnvironmentJobInputPrefix",
     "EnvironmentJobSchedule",
     "EnvironmentJobSmoke",
     "EnvironmentPolicy",
@@ -12068,6 +12146,10 @@ __all__ = (
     "JobArtifactDownloadResponse",
     "JobDeletedResponse",
     "JobFinishedWebhookPayload",
+    "JobPrefixInput",
+    "JobPrefixTaskCredentialResponse",
+    "JobPrefixTaskObject",
+    "JobPrefixTaskObjectsResponse",
     "JobRegistryCredentialListResponse",
     "JobRegistryCredentialResponse",
     "JobResponse",
@@ -12077,6 +12159,9 @@ __all__ = (
     "JobResponseStatus",
     "JobRunCancelledResponse",
     "JobRunInput",
+    "JobRunInputListing",
+    "JobRunInputListingErrorCode",
+    "JobRunInputListingStatus",
     "JobRunResponse",
     "JobRunResponseAggregateStatus",
     "JobRunResponseEffectiveEnvSnapshot",
@@ -12150,6 +12235,12 @@ __all__ = (
     "ListEdgeRuleEventsOutcome",
     "ListEdgeRuleListsResponse",
     "ListEgressFlowsVerdict",
+    "ListEmailBindingsResponse",
+    "ListEmailDomainsResponse",
+    "ListEmailEventsResponse",
+    "ListEmailMessagesResponse",
+    "ListEmailMessagesStatus",
+    "ListEmailSuppressionsResponse",
     "ListEnvironmentChangesResponse",
     "ListEnvironmentGitReleasesRequest",
     "ListEnvironmentGitReleasesResponse",
@@ -14400,6 +14491,9 @@ __all__ = (
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesPendingInstall",
     "PostgresChangesResponse",
+    "PostgresDatabaseTask",
+    "PostgresDatabaseTaskMode",
+    "PostgresDatabaseTaskStatus",
     "PostgresMigrationLockProbe",
     "PostgresMigrationLockProbeOutcome",
     "PostgresMigrationLockRisk",
@@ -15491,6 +15585,10 @@ __all__ = (
     "ReconcileObjectStorageComputeTriggersRequest",
     "RecordDevSyncRequest",
     "RecordDevSyncRequestStatus",
+    "RecordOrganicConversionBody",
+    "RecordOrganicConversionBodyEngine",
+    "RecordOrganicConversionBodyLanding",
+    "RecordOrganicConversionBodyStage",
     "RecordReleaseOutcomeCheckRequest",
     "RecoverRolloutRequest",
     "RecoverRolloutRequestAction",
@@ -16469,6 +16567,12 @@ __all__ = (
     "SendAppMessageRequestDataContentType",
     "SendAppMessageResponse",
     "SendAppMessageResponseStatus",
+    "SendEmailBatchItem",
+    "SendEmailBatchRequest",
+    "SendEmailBatchResponse",
+    "SendEmailBatchResult",
+    "SendEmailRequest",
+    "SendEmailRequestHeaders",
     "SendStripeInvoiceRequest",
     "ServiceAbortReceipt",
     "ServiceAuthorizationCheck",
@@ -16794,6 +16898,7 @@ __all__ = (
     "SyntheticCheckResults",
     "SyntheticCheckRun",
     "SyntheticCheckRunErrorClass",
+    "Sysctl",
     "TaskReleaseReview",
     "TaskReleaseReviewStatus",
     "TaskReleaseReviewToolScopes",
@@ -16877,6 +16982,7 @@ __all__ = (
     "ThrottlePreviewRow",
     "ThrottleSuggestionRow",
     "ThrottleSuggestionsResponse",
+    "TmpfsMount",
     "ToolGrantAccess",
     "ToolGrantCredential",
     "ToolGrantCredentialScope",

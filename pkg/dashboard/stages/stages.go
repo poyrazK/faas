@@ -220,7 +220,7 @@ func openStageDurationMs(startedAt *time.Time, status string, terminalAt time.Ti
 	}
 	end := time.Now()
 	switch state.DeploymentStatus(status) {
-	case state.DeployLive, state.DeployFailed, state.DeploySuperseded, state.DeployCancelled:
+	case state.DeployLive, state.DeployFailed, state.DeploySuperseded, state.DeployCancelled, state.DeployBuilt:
 		if terminalAt.IsZero() {
 			return 0
 		}

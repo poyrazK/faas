@@ -70,6 +70,10 @@ func TestAuthTemplateSettingsContract(t *testing.T) {
 	}
 }
 
+// authEmailBindings records the email bindings authSettingsWorld was asked
+// for.
+var authEmailBindings []string
+
 // authSettingsWorld records secret writes and serves a running app's
 // public settings.
 func authSettingsWorld(t *testing.T, existing []string, running map[string]any) (map[string]string, *[]string, *int) {
@@ -99,6 +103,9 @@ func authSettingsWorld(t *testing.T, existing []string, running map[string]any) 
 				return true
 			}
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/email/bindings/"):
+			authEmailBindings = append(authEmailBindings, r.URL.Path)
+			main.WriteJSONTest(w, api.EmailBinding{App: "shop-auth", Environment: "production"})
 		case r.Method == "POST" && r.URL.Path == "/v1/apps/shop-auth/restart":
 			restarts++
 			main.WriteJSONTest(w, map[string]any{"app_id": "auth-app", "wake_id": "w1"})
@@ -118,6 +125,30 @@ func authSettingsWorld(t *testing.T, existing []string, running map[string]any) 
 	})}
 	t.Cleanup(func() { (*main.AuthAdminHTTPClient) = old })
 	return sealed, &removed, &restarts
+}
+
+// adr: 20261209094951 — the gregale provider takes no API key, removes a
+// stored one and binds Gregale email to the Auth app.
+func TestAuthConfigGregaleEmailBindsAndTakesNoKey(t *testing.T) {
+	resetJSONEnv(t)
+	authEmailBindings = nil
+	sealed, removed, restarts := authSettingsWorld(t, []string{"AUTH_EMAIL_API_KEY"}, nil)
+	captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--email-provider", "gregale", "--email-from", "Shop <auth@shop.example.com>"}); code != 0 {
+		t.Fatalf("config = %d", code)
+	}
+	if want := map[string]string{"AUTH_EMAIL_PROVIDER": "gregale", "AUTH_EMAIL_FROM": "Shop <auth@shop.example.com>"}; !reflect.DeepEqual(sealed, want) {
+		t.Fatalf("sealed = %v", sealed)
+	}
+	if !reflect.DeepEqual(*removed, []string{"AUTH_EMAIL_API_KEY"}) || *restarts != 1 {
+		t.Fatalf("removed = %v restarts = %d", *removed, *restarts)
+	}
+	if !reflect.DeepEqual(authEmailBindings, []string{"/v1/email/bindings/shop-auth/production"}) {
+		t.Fatalf("bindings = %v", authEmailBindings)
+	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--email-provider", "gregale", "--email-from", "auth@shop.example.com", "--email-api-key-stdin"}); code == 0 {
+		t.Fatal("gregale accepted an API key")
+	}
 }
 
 func TestAuthConfigWritesTypedSettingsAndRestarts(t *testing.T) {
@@ -284,6 +315,86 @@ func TestAuthConfigEventsMintsThePublishOnlyKeyOnce(t *testing.T) {
 		if code := main.CmdAuth([]string{"config", "shop-auth", "--events", "off"}); code != 0 || sealed["AUTH_LIFECYCLE_EVENTS"] != "0" || minted != wantMinted {
 			t.Fatalf("events off = %d, minted %d", code, minted)
 		}
+	}
+}
+
+// adr: 20261209093623 — linking organizations turns on organization and
+// lifecycle events and links the app before it restarts; off unlinks.
+func TestAuthConfigLinkCustomers(t *testing.T) {
+	resetJSONEnv(t)
+	sealed, calls := map[string]string{}, []string{}
+	authIssuerServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/shop-auth/secrets":
+			main.WriteJSONTest(w, api.AppSecretListResponse{Secrets: []api.AppSecretResponse{{Key: main.AuthEventsKeyName, Scope: api.DefaultEnvScope}}})
+		case r.URL.Path == "/v1/apps/shop-auth/auth-customers":
+			calls = append(calls, r.Method)
+			main.WriteJSONTest(w, api.AuthCustomersResponse{App: "shop-auth", Linked: r.Method == "PUT"})
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/"):
+			var body api.PutAppSecretRequest
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			sealed[strings.TrimPrefix(r.URL.Path, "/v1/apps/shop-auth/secrets/")] = body.Value
+			main.WriteJSONTest(w, map[string]any{})
+		case r.Method == "POST" && r.URL.Path == "/v1/apps/shop-auth/restart":
+			calls = append(calls, "restart")
+			main.WriteJSONTest(w, map[string]any{"app_id": "auth-app", "wake_id": "w1"})
+		default:
+			return false
+		}
+		return true
+	})
+	captureAuthStdout(t)
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--link-customers", "on"}); code != 0 {
+		t.Fatalf("link on = %d", code)
+	}
+	if sealed["AUTH_ORG_EVENTS"] != "1" || sealed["AUTH_LIFECYCLE_EVENTS"] != "1" || !reflect.DeepEqual(calls, []string{"PUT", "restart"}) {
+		t.Fatalf("on: sealed %v calls %v", sealed, calls)
+	}
+	calls = nil
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--link-customers", "off"}); code != 0 || sealed["AUTH_ORG_EVENTS"] != "0" || sealed["AUTH_LIFECYCLE_EVENTS"] != "1" || !reflect.DeepEqual(calls, []string{"DELETE", "restart"}) {
+		t.Fatalf("off = %d: sealed %v calls %v", code, sealed, calls)
+	}
+	// Lifecycle events off takes organization events with them.
+	sealed["AUTH_ORG_EVENTS"] = "1"
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--events", "off"}); code != 0 || sealed["AUTH_ORG_EVENTS"] != "0" {
+		t.Fatalf("events off = %d: sealed %v", code, sealed)
+	}
+	if code := main.CmdAuth([]string{"config", "shop-auth", "--link-customers", "on", "--events", "off"}); code == 0 {
+		t.Fatal("linked with lifecycle events off")
+	}
+}
+
+func TestApplyEdgeRuleCustomers(t *testing.T) {
+	claim, unresolved := "", ""
+	if err := main.ApplyEdgeRuleCustomers("auth-orgs", "shop-auth", &claim, &unresolved); err != nil || claim != "org_id" || unresolved != api.EdgeRuleTenantUnresolvedPass {
+		t.Fatalf("auth-orgs = %q %q %v", claim, unresolved, err)
+	}
+	for _, tt := range []struct{ mode, jwtAuth, claim string }{
+		{"auth-orgs", "", ""},
+		{"auth-orgs", "shop-auth", "customer"},
+		{"users", "shop-auth", ""},
+	} {
+		claim, unresolved := tt.claim, ""
+		if err := main.ApplyEdgeRuleCustomers(tt.mode, tt.jwtAuth, &claim, &unresolved); err == nil {
+			t.Errorf("%+v accepted", tt)
+		}
+	}
+	claim, unresolved = "customer", ""
+	if err := main.ApplyEdgeRuleCustomers("", "", &claim, &unresolved); err != nil || claim != "customer" {
+		t.Fatalf("no mode changed the rule: %q %v", claim, err)
+	}
+}
+
+func TestAuthCustomersSummary(t *testing.T) {
+	line, warnings := main.AuthCustomersSummary(api.AuthCustomersResponse{App: "shop-auth"})
+	if !strings.Contains(line, "--link-customers on") || warnings != nil {
+		t.Fatalf("unlinked = %q %v", line, warnings)
+	}
+	line, warnings = main.AuthCustomersSummary(api.AuthCustomersResponse{App: "shop-auth", Linked: true,
+		Counts: map[string]int64{"linked": 3, "over_limit": 1},
+		Orgs:   []api.AuthCustomerOrgResponse{{Slug: "gamma", Status: "over_limit"}, {Slug: "acme", Status: "linked"}}})
+	if line != "linked; 3 linked, 1 over limit" || len(warnings) != 1 || !strings.Contains(warnings[0], "gamma") {
+		t.Fatalf("linked = %q %v", line, warnings)
 	}
 }
 

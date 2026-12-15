@@ -987,7 +987,7 @@ Generate typed workflow names and transition helpers directly from your manifest
 Import the generated helper into the async transaction callback, pass the state
 from the locked business row and its required milestone payloads, and let it
 queue the facts and transition. Add `--check` in CI to reject stale bindings.
-See the [binding guide](../../docs/operations.md#generate-application-workflow-bindings).
+See the [binding guide](../../docs/ops/operations-operator-notes.md#generate-application-workflow-bindings).
 
 ## Login-target observation
 
@@ -1385,7 +1385,7 @@ reported list alongside declared next actions. These reports do not enforce
 business rules or grant execution authority.
 
 Before upgrading, reinstall the SDK's additive customer Operation database schema
-to add the blocker outbox columns. See [the Operations guide](../../docs/operations.md#report-workflow-blockers)
+to add the blocker outbox columns. See [the Operations guide](../../docs/ops/operations-operator-notes.md#report-workflow-blockers)
 for bounds, replacement, revision, and publication semantics.
 
 ### Workflow attention queue
@@ -1395,7 +1395,7 @@ The response includes public business references, workflow snapshots, blocker
 reasons and a continuation cursor. Workflow and target Operation filters narrow
 the queue; customer routes use identity from credentials. Continue with the same
 filters and `next_cursor`; refresh the first page for the latest view. See
-[the Operations guide](../../docs/operations.md#find-workflows-needing-attention).
+[the Operations guide](../../docs/ops/operations-operator-notes.md#find-workflows-needing-attention).
 
 ### Explain a cleared blocker
 
@@ -1410,7 +1410,7 @@ it must contain the named blocker, which cannot remain in the replacement list.
 Resolution facts survive outbox replay and remain in retained state history even
 after a later snapshot replaces them. Reinstall the SDK's additive customer
 Operation database schema before upgrading the adapter. See
-[the Operations guide](../../docs/operations.md#explain-blocker-resolutions)
+[the Operations guide](../../docs/ops/operations-operator-notes.md#explain-blocker-resolutions)
 for bounds, source retention, publication recovery, and history reads.
 
 #### Attention summaries and blocker age
@@ -1461,19 +1461,19 @@ terminal instances with explicit outcomes once each, independently of pagination
 
 ### Workflow prerequisites
 
-Use `tx.workflow_dependencies(workflow, instance_id, state, [OperationWorkflowDependency(...)])` inside the business transaction to replace up to 16 direct workflow dependencies. Pass an empty list to clear them. Links stay within the same customer/application/environment; an optional required outcome distinguishes successful prerequisites from other terminal results. Other reports inherit current links. Apply the updated customer schema and upgrade all writers first. The existing workflow instance response includes `related_workflows` with retained states and explicit resolution statuses. See [workflow dependencies](../../docs/operations.md#workflow-dependencies) for complete examples and retention semantics.
+Use `tx.workflow_dependencies(workflow, instance_id, state, [OperationWorkflowDependency(...)])` inside the business transaction to replace up to 16 direct workflow dependencies. Pass an empty list to clear them. Links stay within the same customer/application/environment; an optional required outcome distinguishes successful prerequisites from other terminal results. Other reports inherit current links. Apply the updated customer schema and upgrade all writers first. The existing workflow instance response includes `related_workflows` with retained states and explicit resolution statuses. See [workflow dependencies](../../docs/ops/operations-operator-notes.md#workflow-dependencies) for complete examples and retention semantics.
 
 ### Dependency attention
 
-Attention requests support `dependency_status="waiting", required_outcome_code="paid"` and the `dependency` reason. The response includes `dependency_attention` references/statuses and summary counts `dependency_workflow_count` / `dependency_count`. Summaries also support `dependency_status` and `required_outcome_code` grouping. Both dependency filters must match the same unresolved reference. See [dependency-aware attention](../../docs/operations.md#dependency-aware-attention).
+Attention requests support `dependency_status="waiting", required_outcome_code="paid"` and the `dependency` reason. The response includes `dependency_attention` references/statuses and summary counts `dependency_workflow_count` / `dependency_count`. Summaries also support `dependency_status` and `required_outcome_code` grouping. Both dependency filters must match the same unresolved reference. See [dependency-aware attention](../../docs/ops/operations-operator-notes.md#dependency-aware-attention).
 
 ### Reverse dependency impact
 
-Existing business milestones responses now include typed `workflow_instance.dependency_impact`: retained dependent workflows, required outcomes, prerequisite statuses, and affected-workflow counts. The list shows up to 100 items, affected sources first; counts cover all matches and `has_more` signals truncation. Unknown account-side prerequisites require an explicit customer; self reads always use the authenticated customer. See [reverse dependency impact](../../docs/operations.md#reverse-dependency-impact).
+Existing business milestones responses now include typed `workflow_instance.dependency_impact`: retained dependent workflows, required outcomes, prerequisite statuses, and affected-workflow counts. The list shows up to 100 items, affected sources first; counts cover all matches and `has_more` signals truncation. Unknown account-side prerequisites require an explicit customer; self reads always use the authenticated customer. See [reverse dependency impact](../../docs/ops/operations-operator-notes.md#reverse-dependency-impact).
 
 ### Dependency root-cause tracing
 
-Business milestones responses include typed `workflow_instance.dependency_trace` findings with linked reference paths and observed states. The trace follows unmet prerequisites, distinguishes cycles from shared workflows, and exposes missing reports, blockers, mismatched outcomes, staleness, and missed deadlines. Traversal is bounded; inspect `truncated` / `limits_reached` before treating coverage as complete. See [dependency root-cause tracing](../../docs/operations.md#dependency-root-cause-tracing).
+Business milestones responses include typed `workflow_instance.dependency_trace` findings with linked reference paths and observed states. The trace follows unmet prerequisites, distinguishes cycles from shared workflows, and exposes missing reports, blockers, mismatched outcomes, staleness, and missed deadlines. Traversal is bounded; inspect `truncated` / `limits_reached` before treating coverage as complete. See [dependency root-cause tracing](../../docs/ops/operations-operator-notes.md#dependency-root-cause-tracing).
 
 ### Workflow transition readiness
 
@@ -1490,7 +1490,7 @@ result = check_platform_tenant_self_workflow_readiness.sync(client=client, body=
 ))
 ```
 
-Inspect `readiness.ready`, denial reasons, missing milestones, unmet prerequisites, and advisories. Account readers use the account readiness endpoint with an explicit customer selector. Planned names are not committed evidence; business-row checks, authorization, and transaction-time workflow/milestone validation still apply. See [workflow transition readiness](../../docs/operations.md#workflow-transition-readiness).
+Inspect `readiness.ready`, denial reasons, missing milestones, unmet prerequisites, and advisories. Account readers use the account readiness endpoint with an explicit customer selector. Planned names are not committed evidence; business-row checks, authorization, and transaction-time workflow/milestone validation still apply. See [workflow transition readiness](../../docs/ops/operations-operator-notes.md#workflow-transition-readiness).
 
 ### Guard a transition inside the business transaction
 
@@ -1509,39 +1509,39 @@ runs before commit.
 
 ### Business decision evidence
 
-`tx.business_decision("approval-decided", OperationBusinessDecision(workflow="order-approval", instance_id=run_id, code="manual-review-approved", description="An authorized reviewer approved the order.", rule_id="manual-approval", rule_version="2026-10"))` (import the model from `gregale.preview.business_decisions`) queues a bounded explanation with the business transaction. Declare the milestone payload schema and bind its workflow step to `/decision/instance_id`. It uses existing precommit validation and outbox replay; no schema installation is needed. See [business decision evidence](../../docs/operations.md#business-decision-evidence) for declaration and history details.
+`tx.business_decision("approval-decided", OperationBusinessDecision(workflow="order-approval", instance_id=run_id, code="manual-review-approved", description="An authorized reviewer approved the order.", rule_id="manual-approval", rule_version="2026-10"))` (import the model from `gregale.preview.business_decisions`) queues a bounded explanation with the business transaction. Declare the milestone payload schema and bind its workflow step to `/decision/instance_id`. It uses existing precommit validation and outbox replay; no schema installation is needed. See [business decision evidence](../../docs/ops/operations-operator-notes.md#business-decision-evidence) for declaration and history details.
 
 ### Versioned policy requirements
 
-Workflow transitions can declare `requires_policies` with a milestone, rule ID, exact rule version, and decision code. Transactional readiness guards derive planned decisions from actual milestone payloads, and precommit validation requires matching evidence for the same workflow instance. See [policy requirements](../../docs/operations.md#versioned-business-policy-requirements).
+Workflow transitions can declare `requires_policies` with a milestone, rule ID, exact rule version, and decision code. Transactional readiness guards derive planned decisions from actual milestone payloads, and precommit validation requires matching evidence for the same workflow instance. See [policy requirements](../../docs/ops/operations-operator-notes.md#versioned-business-policy-requirements).
 
 ### Business state reconciliation
 
-Reconciliation transaction helpers compare the locked application row with customer-scoped workflow history and queue a fresh explicit snapshot plus discrepancy evidence when needed. Business revisions stay separate from SDK report counters. Ahead/version conflicts record diagnostics without refreshing state. Declare the reconciliation milestone schema and bind its step to `/reconciliation/instance_id`. See [reconciliation usage](../../docs/operations.md#business-state-reconciliation).
+Reconciliation transaction helpers compare the locked application row with customer-scoped workflow history and queue a fresh explicit snapshot plus discrepancy evidence when needed. Business revisions stay separate from SDK report counters. Ahead/version conflicts record diagnostics without refreshing state. Declare the reconciliation milestone schema and bind its step to `/reconciliation/instance_id`. See [reconciliation usage](../../docs/ops/operations-operator-notes.md#business-state-reconciliation).
 
 ### Transition-specific prerequisites
 
-Declare `requires_dependencies` on a transition to select workflow names from the current instance's reported links. Omitted selects all links; `[]` selects none. Missing required links are structured readiness failures. SDK guards apply the selected edge's requirements. See [prerequisite usage](../../docs/operations.md#transition-specific-business-prerequisites).
+Declare `requires_dependencies` on a transition to select workflow names from the current instance's reported links. Omitted selects all links; `[]` selects none. Missing required links are structured readiness failures. SDK guards apply the selected edge's requirements. See [prerequisite usage](../../docs/ops/operations-operator-notes.md#transition-specific-business-prerequisites).
 
 ### Business action previews
 
-Read-only action preview helpers return current-state candidates with revision/version and all transition requirements. Candidates use an empty evidence plan. Use the transaction readiness guard with actual facts and locked business rows before performing an action. See [preview usage](../../docs/operations.md#business-action-previews).
+Read-only action preview helpers return current-state candidates with revision/version and all transition requirements. Candidates use an empty evidence plan. Use the transaction readiness guard with actual facts and locked business rows before performing an action. See [preview usage](../../docs/ops/operations-operator-notes.md#business-action-previews).
 
 ### Business invariant reports
 
-Invariant helpers queue a typed check fact and targeted blocker update with the business transaction. Failed and unknown checks block their target Operations; passed checks clear only their stable invariant code. Supply the complete locked blocker head and chain returned blockers for multiple checks. Guards also consider pending invariant blockers. See [invariant usage](../../docs/operations.md#business-invariant-reports).
+Invariant helpers queue a typed check fact and targeted blocker update with the business transaction. Failed and unknown checks block their target Operations; passed checks clear only their stable invariant code. Supply the complete locked blocker head and chain returned blockers for multiple checks. Guards also consider pending invariant blockers. See [invariant usage](../../docs/ops/operations-operator-notes.md#business-invariant-reports).
 
 ### Required invariant evidence
 
-Transitions may declare `requires_invariants` with a milestone, stable code, and exact version. Guards derive check plans from actual invariant payloads. Passing evidence must match the source state, instance, and target action and accompany the transaction. See [required invariants](../../docs/operations.md#required-invariant-evidence-per-transition).
+Transitions may declare `requires_invariants` with a milestone, stable code, and exact version. Guards derive check plans from actual invariant payloads. Passing evidence must match the source state, instance, and target action and accompany the transaction. See [required invariants](../../docs/ops/operations-operator-notes.md#required-invariant-evidence-per-transition).
 
 ### Business effect evidence
 
-Effect helpers record pending, failed, or confirmed business facts with a reference and optional amount/currency. Transition `requires_effects` requirements need matching confirmed evidence. Guards derive plans from actual effect payloads. External effects still need application idempotency and verified confirmation. See [effect usage](../../docs/operations.md#business-effect-evidence).
+Effect helpers record pending, failed, or confirmed business facts with a reference and optional amount/currency. Transition `requires_effects` requirements need matching confirmed evidence. Guards derive plans from actual effect payloads. External effects still need application idempotency and verified confirmation. See [effect usage](../../docs/ops/operations-operator-notes.md#business-effect-evidence).
 
 ### Compensation workflows
 
-Compensation helpers record required, pending, failed, or confirmed reversal observations linked to a retained confirmed effect. Source ownership/app/environment are checked before commit and publication. Applications execute reversals and report workflow state explicitly. See [compensation usage](../../docs/operations.md#compensation-workflows).
+Compensation helpers record required, pending, failed, or confirmed reversal observations linked to a retained confirmed effect. Source ownership/app/environment are checked before commit and publication. Applications execute reversals and report workflow state explicitly. See [compensation usage](../../docs/ops/operations-operator-notes.md#compensation-workflows).
 
 Workflow final actions expose `upload_workflow_operation_artifact` and
 `reuse_workflow_operation_upload` under `gregale.api.operations`. Supply a current
@@ -3260,18 +3260,18 @@ source-linked resolution facts accept `resolved_by`. Use the existing workflow
 blocker transaction helper to publish the complete replacement list with the
 business write. Assignment is application-authorized and does not grant platform
 permissions. Upgrade all writers to preserve these fields during metadata updates.
-See [blocker ownership](../../docs/operations.md#assign-blocker-ownership-and-a-next-action)
+See [blocker ownership](../../docs/ops/operations-operator-notes.md#assign-blocker-ownership-and-a-next-action)
 for byte limits, reassignment, and resolution tracking.
 
 Attention queues support an exact owner or unassigned-only filter, and summaries
 can group by owner. Empty owner-group values represent unassigned work; shared
-workflows may count in several groups. See [owner queues](../../docs/operations.md#find-work-by-owner)
+workflows may count in several groups. See [owner queues](../../docs/ops/operations-operator-notes.md#find-work-by-owner)
 for filter and count semantics.
 
 Workflow steps can declare versioned `blocker_escalations` policies by blocker
 code, with `after_seconds` and a recommended `owner`. Attention reads support
 `reason=escalated` and return threshold findings and escalated counts; unknown
-ages remain unknown. See [escalation policies](../../docs/operations.md#declare-blocker-escalation-policies).
+ages remain unknown. See [escalation policies](../../docs/ops/operations-operator-notes.md#declare-blocker-escalation-policies).
 
 Blockers also accept application-reported `priority` (`low`, `normal`, `high`,
 `urgent`) and public `business_impact` (at most 512 UTF-8 bytes without control

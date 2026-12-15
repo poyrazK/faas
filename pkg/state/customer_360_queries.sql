@@ -1,0 +1,125 @@
+-- Customer 360 reads (ADR-20261209093623). Read-only; every query is
+-- scoped to one account and a bounded time window.
+
+-- name: Customer360AppTraffic :many
+-- Each app's total requests, errors and request time over the window, from
+-- every caller: the denominator that shares the app's cost across its
+-- customers and the baseline a customer's health is compared with. Route
+-- rows cover every request once. The hour tier is written with every flush
+-- (the minute tier is kept only 48 hours), so it covers a whole month.
+SELECT app_id, COALESCE(sum(requests), 0)::bigint AS requests, COALESCE(sum(error_requests), 0)::bigint AS errors,
+       COALESCE(sum(request_time_ms), 0)::bigint AS request_time_ms
+FROM request_analytics_hours
+WHERE account_id = sqlc.arg(account_id) AND app_id = ANY(sqlc.arg(app_ids)::uuid[])
+  AND dimension_kind = 'route'
+  AND bucket_start >= date_trunc('hour', sqlc.arg(since)::timestamptz, 'UTC') AND bucket_start < sqlc.arg(until)
+GROUP BY app_id;
+
+-- name: Customer360Issues :many
+-- Issues whose verified customer includes the tenant in the window, by
+-- canonical issue, and issues the owner linked to the tenant (slice 4)
+-- that were open at some time in the window: first seen before its end and
+-- not resolved before its start. Most recent first; a linked issue with no
+-- events of the tenant sorts by its last occurrence.
+WITH hits AS (
+  SELECT COALESCE(l.canonical_issue_id, e.issue_id) AS issue_id,
+         count(*)::bigint AS events, max(e.occurred_at)::timestamptz AS last_event_at
+  FROM issue_events e
+  LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
+  WHERE e.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+    AND e.received_at >= sqlc.arg(since) AND e.received_at < sqlc.arg(until)
+    AND e.verified_platform_tenant_id = sqlc.arg(tenant_id)
+  GROUP BY 1
+), linked AS (
+  SELECT l.issue_id FROM issue_customer_links l
+  WHERE l.account_id = sqlc.arg(account_id) AND l.platform_tenant_id = sqlc.arg(tenant_id)
+    AND l.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+), candidates AS (
+  SELECT issue_id FROM hits UNION SELECT issue_id FROM linked
+)
+SELECT i.id, i.app_id, i.environment, i.title, i.state, i.first_seen_at, i.last_seen_at, i.resolved_at,
+       COALESCE(h.events, 0)::bigint AS events, COALESCE(h.last_event_at, i.last_seen_at)::timestamptz AS last_event_at,
+       (lk.issue_id IS NOT NULL)::boolean AS linked
+FROM candidates c
+JOIN app_issues i ON i.id = c.issue_id
+LEFT JOIN hits h ON h.issue_id = c.issue_id
+LEFT JOIN linked lk ON lk.issue_id = c.issue_id
+WHERE i.account_id = sqlc.arg(account_id)
+  AND (h.issue_id IS NOT NULL
+       OR (i.first_seen_at < sqlc.arg(until) AND (i.state <> 'resolved' OR i.resolved_at >= sqlc.arg(since))))
+ORDER BY COALESCE(h.last_event_at, i.last_seen_at) DESC, i.id
+LIMIT sqlc.arg(row_limit);
+
+-- name: Customer360TenantUsage :many
+-- The tenant's usage per app over the window.
+SELECT app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
+       sum(compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
+FROM platform_tenant_usage_minutes
+WHERE account_id = sqlc.arg(account_id) AND platform_tenant_id = sqlc.arg(tenant_id)
+  AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
+GROUP BY app_id
+ORDER BY app_id;
+
+-- name: Customer360AccountUsage :many
+-- Every tenant's usage per app over the window, for the ranked list.
+SELECT platform_tenant_id, app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
+       sum(compute_ms)::bigint AS compute_ms
+FROM platform_tenant_usage_minutes
+WHERE account_id = sqlc.arg(account_id)
+  AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
+GROUP BY platform_tenant_id, app_id;
+
+-- name: Customer360AccountRevenue :many
+-- The current revision of each tenant's statement for exactly one period,
+-- summed per tenant and currency.
+SELECT s.platform_tenant_id, s.currency, sum(s.amount_millicents)::bigint AS amount_millicents
+FROM platform_tenant_statements s
+WHERE s.account_id = sqlc.arg(account_id) AND s.period_start = sqlc.arg(period_start) AND s.period_end = sqlc.arg(period_end)
+  AND s.status <> 'superseded'
+  AND s.revision = (SELECT max(o.revision) FROM platform_tenant_statements o
+                    WHERE o.platform_tenant_id = s.platform_tenant_id AND o.period_start = s.period_start
+                      AND o.period_end = s.period_end AND o.status <> 'superseded')
+GROUP BY s.platform_tenant_id, s.currency
+ORDER BY s.platform_tenant_id, s.currency;
+
+-- name: Customer360AccountIssueCounts :many
+-- How many distinct canonical issues reached each tenant in the window,
+-- and how many of them are still open.
+SELECT e.verified_platform_tenant_id AS platform_tenant_id,
+       count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id))::bigint AS issues,
+       count(DISTINCT COALESCE(l.canonical_issue_id, e.issue_id)) FILTER (WHERE i.state = 'open')::bigint AS open_issues
+FROM issue_events e
+LEFT JOIN issue_group_links l ON l.issue_id = e.issue_id
+JOIN app_issues i ON i.id = COALESCE(l.canonical_issue_id, e.issue_id)
+WHERE e.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+  AND e.received_at >= sqlc.arg(since) AND e.received_at < sqlc.arg(until)
+  AND e.verified_platform_tenant_id IS NOT NULL AND i.account_id = sqlc.arg(account_id)
+GROUP BY e.verified_platform_tenant_id;
+
+-- name: Customer360ActivityEvents :many
+-- The tenant's platform_tenant.* and product.customer.* audit records in a
+-- window, newest first (slice 1c). Only the kind, time and the IDs and plan
+-- or status the record names are read, never its actor.
+SELECT a.id, a.kind, a.received_at,
+       COALESCE(a.data->>'app_id', '')::text AS app_id,
+       COALESCE(a.data->>'plan', '')::text AS plan,
+       COALESCE(a.data->>'status', '')::text AS status
+FROM audit_log a
+WHERE a.account_id = sqlc.arg(account_id)
+  AND a.received_at >= sqlc.arg(since) AND a.received_at < sqlc.arg(until)
+  AND (a.kind LIKE 'platform\_tenant.%' OR a.kind LIKE 'product.customer.%')
+  AND a.data->>'tenant_id' = sqlc.arg(tenant_id)::text
+ORDER BY a.received_at DESC, a.id
+LIMIT sqlc.arg(row_limit);
+
+-- name: Customer360SLOEpisodes :many
+-- SLO burn alert episodes of the given apps that opened or resolved in a
+-- window, most recent change first (slice 1c).
+SELECT e.id, e.app_id, COALESCE(e.rule_name, '')::text AS rule_name, e.opened_at, e.resolved_at
+FROM alert_episodes e
+WHERE e.account_id = sqlc.arg(account_id) AND e.app_id = ANY(sqlc.arg(app_ids)::uuid[])
+  AND e.rule_metric = ANY(sqlc.arg(metrics)::text[])
+  AND ((e.opened_at >= sqlc.arg(since) AND e.opened_at < sqlc.arg(until))
+       OR (e.resolved_at >= sqlc.arg(since) AND e.resolved_at < sqlc.arg(until)))
+ORDER BY GREATEST(e.opened_at, COALESCE(e.resolved_at, e.opened_at)) DESC, e.id
+LIMIT sqlc.arg(row_limit);

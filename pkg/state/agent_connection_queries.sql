@@ -38,7 +38,10 @@ ON CONFLICT (key_id) DO UPDATE
 RETURNING key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref, created_at, updated_at;
 
 -- name: GetAgentGitHubActionsTrust :one
--- ADR-20261211105719: the trust the OIDC exchange verifies a run against.
-SELECT key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref, created_at, updated_at
-FROM agent_github_actions_trusts
-WHERE key_id = sqlc.arg(key_id)::uuid;
+-- ADR-20261211105719: the trust the OIDC exchange verifies a run against, and
+-- its key's scopes, which a run may narrow (amendment 1).
+SELECT t.key_id, t.account_id, t.repository, t.repository_id, t.repository_owner_id, t.workflow_path, t.ref,
+       t.created_at, t.updated_at, k.scopes AS key_scopes
+FROM agent_github_actions_trusts t
+JOIN api_keys k ON k.id = t.key_id
+WHERE t.key_id = sqlc.arg(key_id)::uuid;

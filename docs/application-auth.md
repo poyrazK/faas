@@ -394,6 +394,7 @@ gregale auth config shop-auth --email-provider resend --email-from 'Shop <auth@s
 | `--email-provider`, `--email-from`, `--email-api-key-stdin` | HTTPS email delivery (see Email); `--email-provider none` removes it. |
 | `--authz FILE` | Replace custom roles and policies (see Organizations and roles). |
 | `--events on\|off` | Publish user lifecycle events to your event bus (see Lifecycle events). |
+| `--link-customers on\|off` | Make each organization a platform tenant of your account (see [Platform tenants](platform-tenants.md#make-auth-organizations-your-customers)). Turns `--events` on; `off` keeps the tenants. |
 | `--passkeys on\|off`, `--passkey-rp-id DOMAIN` | Passkey sign-in (see Passkeys). |
 | `--brand-name`, `--brand-color`, `--brand-logo-url` | The hosted pages' name, accent colour and logo (see Hosted pages); `none` removes one. |
 | `--captcha turnstile\|hcaptcha\|off`, `--captcha-site-key`, `--captcha-secret-stdin` | A CAPTCHA on sign-up, sign-in and password reset (see CAPTCHA). |
@@ -1258,8 +1259,24 @@ including read-only ones, can call them but cannot read the organization tables.
 
 ## Email
 
-Application email goes through your own provider over HTTPS; Gregale sends
-none itself, and tenant egress blocks SMTP.
+Application email goes through a provider over HTTPS; tenant egress blocks
+SMTP. Choose Gregale's own [email](email.md) (`gregale`, no API key), or your
+own Resend or Postmark account.
+
+With `gregale`, the Auth app sends with its workload identity, so no key is
+stored. The sender must be on one of your verified email domains, or your
+test domain while you try it out:
+
+```sh
+gregale email domain create shop.example.com          # add the DNS records it prints, then verify
+gregale auth config shop-auth --email-provider gregale --email-from "Shop <auth@shop.example.com>"
+```
+
+Choosing `gregale` also binds email to the Auth app (see
+`gregale email binding list --app shop-auth`). The emails count toward your
+plan's monthly email allowance.
+
+To use your own provider instead:
 
 ```sh
 printf '%s' "$RESEND_API_KEY" | gregale auth create shop-auth --database shop-db --site-url https://shop.example.com --resume --email-provider resend --email-from "Shop <auth@shop.example.com>" --email-api-key-stdin
@@ -1290,6 +1307,7 @@ email, so templates cannot add markup. Separate paragraphs with a blank line.
 | `security_notice` | a password, address, phone, sign-in method or second factor changes | `{{app}}` `{{email}}` `{{event}}` |
 | `organization_invitation` | a member invites someone to an organization | `{{app}}` `{{email}}` `{{org}}` `{{link}}` |
 | `new_device` | the account signs in from a new network and device ([alerts](#new-device-alerts)) | `{{app}}` `{{email}}` `{{device}}` `{{network}}` `{{time}}` |
+| `customer_update` | you send an organization's owners and admins an update ([customer updates](#customer-updates)) | `{{app}}` `{{email}}` `{{org}}` `{{title}}` `{{body}}` |
 
 When an email carries a link or code and your body does not place
 `{{link}}` or `{{code}}`, it is added at the end. Subjects take at most 150
@@ -1307,6 +1325,32 @@ gregale auth emails reset shop-auth signup
 A preview renders with example values and, with `--send-to`, goes out through
 your provider; it saves nothing. Saved templates apply to the next email, with
 no restart. They are kept in your database, in `gregale_auth.email_templates`.
+
+### Customer updates
+
+To tell a customer organization about something that affected it, such as an
+incident that is now fixed, send its owners and admins a `customer_update`
+email through your provider:
+
+```sh
+curl -X POST https://shop-auth.gregale.app/admin/v1/orgs/$ORG_ID/notify \
+  -H "Authorization: Bearer $AUTH_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"title": "Checkout is fixed", "body": "Some checkouts failed between 09:10 and 09:40 UTC. They work again.", "idempotency_key": "incident-42"}'
+```
+
+`title` becomes the subject (at most 150 characters, one line) and `body` the
+text (at most 4,000 bytes); your `customer_update` template places them. Pass
+`roles` (up to 10) to mail other roles instead of `owner` and `admin`. Each
+member is mailed once, up to 500 of them, and the reply says how many were.
+Retrying with the same `idempotency_key` sends each email with the same
+provider key, so providers that honour idempotency keys send nothing twice.
+Without a provider the route answers `409 email_provider_unconfigured`.
+
+A key made with `--scopes members:notify` can send these and do nothing else,
+which suits a workflow. The `issue-resolved-notify-customers` workflow starter
+uses it to mail the organizations [linked to an issue](platform-tenants.md#link-an-issue-to-the-customers-it-hurt)
+when the issue is resolved. An Auth app that predates this scope ignores a key
+that holds it, so update the app before you make such a key.
 
 ## Hosted pages
 
@@ -1584,6 +1628,11 @@ like any other. `--events on` mints the same `events:publish`-only key that
 `--workflows` uses, if the app has none. `--events off` stops recording and
 drops undelivered events.
 
+With `--link-customers on` the app also publishes `auth.organization.created`
+and `auth.organization.deleted`, whose `data` is the organization's `org_id`
+and `slug` only (no `user_id`). Turning them on queues a created event for
+every existing organization once.
+
 ## Manage users and import them
 
 Create an admin key, then open **Manage application Auth users** on the app's
@@ -1606,6 +1655,7 @@ can do everything unless you narrow it with `--scopes`:
 | `oauth-clients` | OAuth server clients |
 | `service-accounts` | Organizations' service accounts |
 | `emails` | Email templates |
+| `members:notify` | Mailing an organization's owners and admins a customer update (`POST /admin/v1/orgs/{id}/notify`), nothing else |
 
 ```sh
 gregale auth admin-key create shop-auth --scopes users:read --expires-in 30

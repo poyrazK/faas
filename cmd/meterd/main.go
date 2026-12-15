@@ -1405,6 +1405,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go meter.RequestTelemetryPartitionLoop(ctx, partitionDB, meter.RequestTelemetryPartitionInterval, log, requestTelemetryPartitions.observe)
 	go meter.RetentionLoopRequestTelemetry(ctx, partitionDB, meter.RequestTelemetryRetentionInterval, log)
 	go meter.RetentionLoopRequestAudit(ctx, partitionDB, time.Hour, log)
+	// ADR-20261209093623: per-user minutes (subject digests) are kept
+	// api.PlatformTenantUserRetention.
+	go meter.RetentionLoopTenantUsers(ctx, partitionDB, time.Hour, log)
 	go meter.LogEventPartitionLoop(ctx, partitionDB, meter.LogEventMaintenanceInterval, log, logEventMaintenance.observePartition)
 	go meter.LogEventRetentionLoop(ctx, partitionDB, meter.LogEventMaintenanceInterval, log, logEventMaintenance.observeRetention)
 	// ADR-20261102183152: job task output follows the account plan's log

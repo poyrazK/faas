@@ -49,6 +49,26 @@ func (c *Client) UpdateSandboxNetwork(ctx context.Context, id string, req Update
 	return out, c.do(ctx, "PATCH", "/v1/sandboxes/"+url.PathEscape(id)+"/network", req, &out)
 }
 
+// SandboxEgressPolicy reads the account's default web-mode egress policy
+// (ADR-20261117091026 §1).
+func (c *Client) SandboxEgressPolicy(ctx context.Context) (SandboxEgressPolicy, error) {
+	var out SandboxEgressPolicy
+	return out, c.do(ctx, "GET", "/v1/sandbox-egress-policy", nil, &out)
+}
+
+// PutSandboxEgressPolicy replaces the account's default web-mode egress
+// policy; empty lists clear it. Sessions admitted afterwards take it.
+func (c *Client) PutSandboxEgressPolicy(ctx context.Context, p SandboxEgressPolicy) (SandboxEgressPolicy, error) {
+	if p.Allow == nil {
+		p.Allow = []string{}
+	}
+	if p.Deny == nil {
+		p.Deny = []string{}
+	}
+	var out SandboxEgressPolicy
+	return out, c.do(ctx, "PUT", "/v1/sandbox-egress-policy", p, &out)
+}
+
 // PauseSandbox asks for a persistent session's pause (ADR-20261122132055);
 // the session answers pausing until its capture is taken.
 func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
@@ -58,8 +78,14 @@ func (c *Client) PauseSandbox(ctx context.Context, id string) (Sandbox, error) {
 
 // ResumeSandbox asks for a paused persistent session's resume.
 func (c *Client) ResumeSandbox(ctx context.Context, id string) (Sandbox, error) {
+	return c.ResumeSandboxWith(ctx, id, ResumeSandboxRequest{})
+}
+
+// ResumeSandboxWith is ResumeSandbox with options (ADR-20261209094558
+// amendment 1).
+func (c *Client) ResumeSandboxWith(ctx context.Context, id string, req ResumeSandboxRequest) (Sandbox, error) {
 	var out Sandbox
-	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/resume", struct{}{}, &out)
+	return out, c.do(ctx, "POST", "/v1/sandboxes/"+url.PathEscape(id)+"/resume", req, &out)
 }
 
 // CreateSandbox queues one session (ADR-20261027090013 §3).
