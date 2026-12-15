@@ -36,7 +36,7 @@ func (m *MemStore) publishOwnedStandardRuntimeLocked(ctx context.Context, p Runt
 	if p.PromotionReceipt != nil {
 		return m.publishStandardPromotionLocked(ctx, *p.PromotionReceipt)
 	}
-	return m.publishStandardRuntimeLocked(ctx, p.ExpectedState, State(p.targetState()), *p.AdmissionReceipt, p.WakeID, p.Inputs)
+	return m.publishStandardRuntimeLocked(ctx, p.ExpectedState, State(p.targetState()), *p.AdmissionReceipt, p.WakeID, p.Inputs, p.StartupCPUBoostUntil)
 }
 
 func publishOwnedStandardRuntimeTx(ctx context.Context, tx pgx.Tx, p RuntimeInstancePublication) (Instance, error) {
@@ -61,7 +61,7 @@ func publishOwnedStandardRuntimeTx(ctx context.Context, tx pgx.Tx, p RuntimeInst
 	if err := recordStandardBootReceipt(ctx, tx, boot, r); err != nil {
 		return Instance{}, err
 	}
-	return publishStandardBootRuntime(ctx, tx, p.ExpectedState, State(p.targetState()), boot, r)
+	return publishStandardBootRuntime(ctx, tx, p.ExpectedState, State(p.targetState()), boot, r, p.StartupCPUBoostUntil)
 }
 
 func publishOwnedRuntimeRow(ctx context.Context, tx pgx.Tx, p RuntimeInstancePublication) (Instance, error) {
@@ -73,7 +73,8 @@ func publishOwnedRuntimeRow(ctx context.Context, tx pgx.Tx, p RuntimeInstancePub
 		InstanceID: mustPgUUID(p.InstanceID), AppID: mustPgUUID(p.AppID), DeploymentID: mustPgUUID(p.Fence.DeploymentID),
 		NodeID: mustPgUUID(p.NodeID), WakeID: mustPgUUID(p.WakeID), ExpectedState: p.ExpectedState, TargetState: p.targetState(),
 		Netns: p.Netns, HostIp: address, GuestUid: int32(p.GuestUID),
-		ConfigFingerprint: p.ConfigFence.Fingerprint,
+		ConfigFingerprint:    p.ConfigFence.Fingerprint,
+		StartupCpuBoostUntil: nullableTimestamptz(p.StartupCPUBoostUntil),
 	})
 	if err != nil {
 		return Instance{}, runtimeSecretFenceError(err)

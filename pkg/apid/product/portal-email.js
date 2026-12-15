@@ -29,11 +29,11 @@
       $('email-deliveries').replaceChildren();
       const [p, history] = await Promise.all([this.host.api(`${this.host.base()}/email-preferences`), this.host.api(`${this.host.base()}/email-deliveries`)]);
       this.host.current(at); if (request !== this.request) return;
-      if (!p || typeof p.work_outcomes !== 'boolean' || typeof p.help_replies !== 'boolean' || typeof p.available !== 'boolean' || !Number.isSafeInteger(p.version) || p.version < 0 || !['disabled', 'local', 'resend'].includes(p.mode) || p.pause_reason && !['hard_bounce', 'complaint'].includes(p.pause_reason) || p.expires_at && !Number.isFinite(new Date(p.expires_at).getTime()) || !Array.isArray(history?.deliveries) || !Number.isSafeInteger(p.delivery_page_size) || p.delivery_page_size < 1 || history.deliveries.length > p.delivery_page_size) throw new Error('Email preferences could not be checked. Refresh to try again.');
+      if (!p || typeof p.work_outcomes !== 'boolean' || typeof p.help_replies !== 'boolean' || typeof (p.billing_notices ?? false) !== 'boolean' || typeof p.available !== 'boolean' || !Number.isSafeInteger(p.version) || p.version < 0 || !['disabled', 'local', 'resend'].includes(p.mode) || p.pause_reason && !['hard_bounce', 'complaint'].includes(p.pause_reason) || p.expires_at && !Number.isFinite(new Date(p.expires_at).getTime()) || !Array.isArray(history?.deliveries) || !Number.isSafeInteger(p.delivery_page_size) || p.delivery_page_size < 1 || history.deliveries.length > p.delivery_page_size) throw new Error('Email preferences could not be checked. Refresh to try again.');
       for (const d of history.deliveries) if (!Object.hasOwn(statuses, d.status) || typeof d.notification_id !== 'string' || !Number.isSafeInteger(d.attempts) || d.attempts < 0 || !Number.isFinite(new Date(d.updated_at).getTime()) || d.reported_at && !Number.isFinite(new Date(d.reported_at).getTime())) throw new Error('Email delivery status could not be checked.');
-      this.paused = Boolean(p.pause_reason); this.version = p.version; this.generation = p.generation; this.pageSize = p.delivery_page_size; $('email-work').checked = p.work_outcomes; $('email-help').checked = p.help_replies;
-      $('email-work').disabled = !p.available && !p.work_outcomes; $('email-help').disabled = !p.available && !p.help_replies;
-      $('email-save').disabled = !p.available && !p.work_outcomes && !p.help_replies;
+      this.paused = Boolean(p.pause_reason); this.version = p.version; this.generation = p.generation; this.pageSize = p.delivery_page_size; $('email-work').checked = p.work_outcomes; $('email-help').checked = p.help_replies; $('email-billing').checked = p.billing_notices === true;
+      $('email-work').disabled = !p.available && !p.work_outcomes; $('email-help').disabled = !p.available && !p.help_replies; $('email-billing').disabled = !p.available && p.billing_notices !== true;
+      $('email-save').disabled = !p.available && !p.work_outcomes && !p.help_replies && p.billing_notices !== true;
       $('email-mode').textContent = p.mode === 'local' ? 'Internal testing: messages are captured locally. No email is sent.' : p.mode === 'resend' ? 'Provider acceptance and receiving-server delivery reports do not confirm inbox placement or reading.' : 'Email delivery is paused.';
       if (!p.available && p.mode !== 'disabled') $('email-mode').textContent += ' Notification setup is unavailable.';
       $('email-status').textContent = p.expires_at ? `${new Date(p.expires_at).getTime() <= Date.now() ? 'Consent expired' : 'Consent expires'} ${new Date(p.expires_at).toISOString().slice(0, 10)}. Save your choices to renew. Only new updates after opt-in are eligible.` : 'Choose which new updates you want by email.';
@@ -51,13 +51,13 @@
       if (this.busy || this.version === undefined) return;
       if (this.pendingRecovery) throw new Error('Check the pending notification recovery before changing preferences.');
       const at = this.host.epoch(), $ = this.host.$;
-      const request = { work_outcomes: $('email-work').checked === true, help_replies: $('email-help').checked === true, expected_version: this.version };
+      const request = { work_outcomes: $('email-work').checked === true, help_replies: $('email-help').checked === true, billing_notices: $('email-billing').checked === true, expected_version: this.version };
       this.busy = true; this.request++; $('email-save').disabled = true; let failure;
       try { await this.host.api(`${this.host.base()}/email-preferences`, { method: 'PUT', body: JSON.stringify(request) }); this.host.current(at); }
       catch (error) { this.host.current(at); failure = error; }
       finally { if (at === this.host.epoch()) this.busy = false; }
       this.host.current(at); await this.load();
-      $('email-status').textContent = failure ? `${failure.message} Preferences reloaded. Review your choices before saving again.` : this.paused ? 'Preferences saved. Personal notifications remain paused after a hard bounce or complaint.' : request.work_outcomes || request.help_replies ? 'Email preferences saved. New eligible updates will be queued while you are away.' : 'Email notifications are off for you in this workspace.';
+      $('email-status').textContent = failure ? `${failure.message} Preferences reloaded. Review your choices before saving again.` : this.paused ? 'Preferences saved. Personal notifications remain paused after a hard bounce or complaint.' : request.work_outcomes || request.help_replies || request.billing_notices ? 'Email preferences saved. New eligible updates will be queued while you are away.' : 'Email notifications are off for you in this workspace.';
     }
     recoveryButtons() {
       const $ = this.host.$;
@@ -71,12 +71,12 @@
       const at = this.host.epoch(), $ = this.host.$;
       if (!this.pendingRecovery) {
         if (!$('email-work').checked && !$('email-help').checked) throw new Error('Choose at least one notification category before confirming recovery.');
-        this.pendingRecovery = { id: crypto.randomUUID(), expected_version: this.version, expected_generation: this.generation, work_outcomes: $('email-work').checked === true, help_replies: $('email-help').checked === true };
+        this.pendingRecovery = { id: crypto.randomUUID(), expected_version: this.version, expected_generation: this.generation, work_outcomes: $('email-work').checked === true, help_replies: $('email-help').checked === true, billing_notices: $('email-billing').checked === true };
       }
       const request = this.pendingRecovery; this.busy = true; this.recoveryButtons();
       try {
         const receipt = await this.host.api(`${this.host.base()}/email-recovery`, { method: 'POST', body: JSON.stringify(request) }); this.host.current(at);
-        if (receipt?.id !== request.id || receipt.expected_version !== request.expected_version || receipt.previous_generation !== request.expected_generation || receipt.version !== request.expected_version + 1 || receipt.generation !== request.expected_generation + 1 || receipt.work_outcomes !== request.work_outcomes || receipt.help_replies !== request.help_replies || !Number.isFinite(new Date(receipt.recovered_at).getTime())) throw new Error('Recovery receipt could not be verified.');
+        if (receipt?.id !== request.id || receipt.expected_version !== request.expected_version || receipt.previous_generation !== request.expected_generation || receipt.version !== request.expected_version + 1 || receipt.generation !== request.expected_generation + 1 || receipt.work_outcomes !== request.work_outcomes || receipt.help_replies !== request.help_replies || (receipt.billing_notices === true) !== request.billing_notices || !Number.isFinite(new Date(receipt.recovered_at).getTime())) throw new Error('Recovery receipt could not be verified.');
         await this.load(); this.host.current(at); this.pendingRecovery = null;
         $('email-status').textContent = `Recovery confirmed: ${receipt.id}. ${this.paused ? 'Notifications are currently paused again; review the current reason.' : 'Only future eligible updates will be queued for your verified replacement address.'}`;
       } catch (error) {

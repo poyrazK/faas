@@ -61,6 +61,8 @@ func ownerNotification(id, kind string) bool {
 	case "work_succeeded", "work_failed", "work_cancelled", "work_attention":
 	case "help_replied", "help_resolved":
 		prefix = "help/"
+	case api.ProductTrialEndsSoon, api.ProductTrialEndsTomorrow, api.ProductTrialConverted, api.ProductTrialFellBack:
+		prefix = "trial/"
 	default:
 		return false
 	}

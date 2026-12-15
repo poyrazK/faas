@@ -153,6 +153,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	if pool != nil && s.store != nil && strings.TrimSpace(getenv("FAAS_SANDBOX_STORAGE_BILLING")) == "record" {
 		s.sandboxStorageBilling = &sandboxes.StorageBilling{Store: agentstore.New(pool), Accounts: s.store,
 			Log: s.log, Now: time.Now}
+		h.StorageBilling = s.sandboxStorageBilling
 	}
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID

@@ -1005,6 +1005,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                    "SetProjectEnvironmentSecret",
 	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                                            "RotateProjectEnvironmentSecret",
 	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                 "DeleteProjectEnvironmentSecret",
+	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions":                                        "PurgeProjectEnvironmentSecretHistory",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview":                            "GetOrgProjectEnvironmentPromotionPreview",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}":                         "GetOrgProjectEnvironmentApprovalStatus",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}":                       "GetOrgProjectEnvironmentPromotionStatus",
@@ -1754,6 +1755,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/outbound/integrations/{integration}/ai-tag-limits":                        "GetOutboundAITagLimits",
 	"PUT /v1/outbound/integrations/{integration}/ai-tag-limits":                        "SetOutboundAITagLimits",
 	"GET /v1/outbound/integrations/{integration}/ai-usage/users/export":                "ExportOutboundAIUserUsage",
+	"GET /v1/outbound/integrations/{integration}/ai-usage/customers":                   "GetOutboundAICustomerUsage",
+	"GET /v1/outbound/integrations/{integration}/ai-customer-limits":                   "ListOutboundAICustomerLimits",
+	"PUT /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}":        "SetOutboundAICustomerLimit",
+	"DELETE /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}":     "DeleteOutboundAICustomerLimit",
 	"GET /v1/outbound/ai-price-catalog":                                                "GetOutboundAIPriceCatalog",
 
 	"GET /v1/apps/{slug}/route-requirements/gate":                     "GetCanaryRouteGate",

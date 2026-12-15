@@ -101,3 +101,43 @@ async def test_flush_batches_and_counts_refused_events():
         down.track("signup")
     await down.flush()
     assert down.dropped_events() == 1
+
+
+@pytest.mark.asyncio
+async def test_flush_reuses_identity_token_and_gives_its_fetch_room():
+    """A cold instance's first token can take up to 4 s (guest-init's host
+    fetch); the identity request gets 5 s and the token is reused until shortly
+    before it expires, then dropped when the API refuses it."""
+    now = [NOW_MS]
+    identity_timeouts: list[float] = []
+    statuses = [200, 401, 200]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "127.0.0.1":
+            identity_timeouts.append(request.extensions["timeout"]["read"])
+            return httpx.Response(200, json={"access_token": f"token-{len(identity_timeouts)}", "expires_in": 300})
+        body = json.loads(request.content)
+        status = statuses.pop(0) if statuses else 200
+        return httpx.Response(status, json={"accepted": len(body["events"])})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    flags = GregaleFlags("https://api.example.test", "http://127.0.0.1:8082/token", async_client=client, now=lambda: now[0])
+
+    async def send_one() -> None:
+        async with flags.run_request({GREGALE_FLAG_CONTEXT_HEADER: TENANT}):
+            flags.track("signup")
+        await flags.flush()
+
+    await send_one()
+    assert identity_timeouts == [5.0]
+    await send_one()  # cached token; the API answers 401, so it is forgotten
+    assert len(identity_timeouts) == 1
+    await send_one()  # a fresh token after the 401
+    assert len(identity_timeouts) == 2
+    now[0] += 239_000
+    await send_one()  # still before expires_in - 60 s
+    assert len(identity_timeouts) == 2
+    now[0] += 2_000
+    await send_one()
+    assert len(identity_timeouts) == 3
+    assert flags.dropped_events() == 1  # only the batch the API refused

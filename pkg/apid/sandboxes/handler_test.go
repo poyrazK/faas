@@ -50,6 +50,9 @@ type fakeStore struct {
 	// resumeErr fails ResumeSandbox, as the store refuses a plan without
 	// persistent sessions.
 	resumeErr error
+	// acceptedResumes counts ResumeSandboxAccepting calls; it resumes
+	// even when resumeErr refuses a plain resume.
+	acceptedResumes int
 	// resumeRace, when set, moves the session on (as a concurrent resume
 	// or agentd would) before ResumeSandbox finds it no longer paused.
 	resumeRace func(*agentstore.Sandbox)
@@ -308,6 +311,13 @@ func (f *fakeStore) ResumeSandbox(_ context.Context, accountID, id string) (agen
 		}
 		return f.sessions[i], agentstore.ErrSandboxNotPausable
 	}
+	return f.pauseOrResume(accountID, id, false)
+}
+
+func (f *fakeStore) ResumeSandboxAccepting(_ context.Context, accountID, id string) (agentstore.Sandbox, error) {
+	f.mu.Lock()
+	f.acceptedResumes++
+	f.mu.Unlock()
 	return f.pauseOrResume(accountID, id, false)
 }
 

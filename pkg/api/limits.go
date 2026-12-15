@@ -2363,6 +2363,10 @@ const (
 const (
 	ProductControlTrialResolutionInterval = time.Minute
 	ProductControlTrialResolutionBatch    = 100
+	// Members who can manage billing get an inbox update this long before
+	// such a trial ends, and again at the final reminder (amendment 1).
+	ProductControlTrialFirstReminder = 3 * 24 * time.Hour
+	ProductControlTrialFinalReminder = 24 * time.Hour
 )
 
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
@@ -4019,6 +4023,34 @@ const (
 	OutboundAITagsPerDay       = 1_000
 	OutboundAITagLimitsMax     = 20
 	OutboundAITagUsagePageMax  = 1_000
+	// AI spend per customer (ADR-20261212122309): how long the per-tenant
+	// UTC-day rollups stay, the page size of their listing, and how long
+	// outboundd trusts a resolved X-Gregale-AI-Customer value (a suspended
+	// tenant stops resolving within this). Each gateway process caches at
+	// most OutboundAICustomerCacheEntries resolutions.
+	OutboundAICustomerUsageRetentionDays = 90
+	OutboundAICustomerUsagePageMax       = 1_000
+	OutboundAICustomerCacheSeconds       = 30
+	OutboundAICustomerCacheEntries       = 10_000
+	// OutboundAICustomerMissCacheSeconds is how long outboundd remembers a
+	// value that named no active tenant, so a caller sending many unknown
+	// values cannot look each one up on every call (code review of #8792);
+	// short, so a tenant created a moment ago resolves soon. At most
+	// OutboundAICustomerCacheEntries misses are kept, apart from the hits.
+	OutboundAICustomerMissCacheSeconds = 5
+	// OutboundAICustomerLimitsPerIntegration caps the customers one AI
+	// integration gives limits of their own (ADR-20261212122309 slice 4).
+	OutboundAICustomerLimitsPerIntegration = 1_000
+	// OutboundAICustomerThresholdPercent is the share of a customer's daily
+	// limit whose first crossing publishes ai.customer_limit_threshold;
+	// the once-a-day markers behind both customer limit events are kept
+	// OutboundAICustomerLimitEventRetentionDays.
+	OutboundAICustomerThresholdPercent        = 80
+	OutboundAICustomerLimitEventRetentionDays = 2
+	// PlatformTenantAIMarkupMaxBasisPoints caps a tenant rate card's
+	// ai_markup_basis_points (ADR-20261212122309 slice 6): 100,000 basis
+	// points bills AI gateway cost at 11 times cost; 0 bills it at cost.
+	PlatformTenantAIMarkupMaxBasisPoints = 100_000
 	// AI traces (ADR 20261020202035): the new traces one integration
 	// records per UTC day (with trace limits set, later new traces are
 	// refused), the distinct models a trace lists, the tool names kept per
@@ -23022,8 +23054,9 @@ const UnclaimedDeployTTLDefault = UnclaimedDeployTTLHoursDefault * time.Hour
 // its pause may take SandboxNamedVolumePauseSecPerGB longer per GB it writes.
 //
 // A resume pinned to its pause's node for a named volume that has no pause
-// version waits SandboxPinnedResumeWaitSec for that node, then boots from the
-// newest version without the capture.
+// version waits SandboxPinnedResumeWaitSec for that node, then is refused
+// (sandbox_volume_version_behind) until the owner accepts booting from the
+// newest version without the capture (ADR-20261209094558 amendment 1).
 const (
 	SandboxNamedVolumePauseSecPerGB = 15
 	SandboxPinnedResumeWaitSec      = 1800

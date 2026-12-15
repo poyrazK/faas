@@ -60,6 +60,24 @@ type StorageBilling struct {
 	pending map[time.Time]bool // ready months with an account still to close
 }
 
+// Billable reports whether paused sandbox storage is billed now: the loop
+// runs and its sink delivers live for the current month. A nil receiver,
+// shadow or off is not billable.
+func (b *StorageBilling) Billable() bool {
+	if b == nil || b.Sink == nil {
+		return false
+	}
+	policy, on := b.Sink.SandboxStorageLineItemPolicy()
+	if !on || policy.Mode != billing.MeterDeliveryLive || !policy.Valid() {
+		return false
+	}
+	now := time.Now().UTC()
+	if b.Now != nil {
+		now = b.Now().UTC()
+	}
+	return !time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Before(policy.EffectiveFrom)
+}
+
 // ClosePeriod closes the month starting at periodStart for every account
 // with metered storage in it and returns how many records it wrote or
 // found. A month still open, or within StorageBillingCloseDelay of its end,

@@ -42,6 +42,8 @@ class PlatformTenantRateCardResponse:
     """The card's minimum monthly usage charge per tenant."""
     prorate_monthly_fees: bool | Unset = UNSET
     """Whether the first month's fees are prorated."""
+    ai_markup_basis_points: int | Unset = UNSET
+    """AI gateway markup this card bills; absent, AI use is not billed while it is in force."""
     tiers: list[APIConsumerRateCardTier] | Unset = UNSET
     """Ladder counted per tenant per UTC calendar month; absent for flat cards."""
     tier_mode: PlatformTenantRateCardResponseTierMode | Unset = UNSET
@@ -72,6 +74,8 @@ class PlatformTenantRateCardResponse:
         minimum_millicents_per_month = self.minimum_millicents_per_month
 
         prorate_monthly_fees = self.prorate_monthly_fees
+
+        ai_markup_basis_points = self.ai_markup_basis_points
 
         tiers: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.tiers, Unset):
@@ -108,6 +112,8 @@ class PlatformTenantRateCardResponse:
             field_dict["minimum_millicents_per_month"] = minimum_millicents_per_month
         if prorate_monthly_fees is not UNSET:
             field_dict["prorate_monthly_fees"] = prorate_monthly_fees
+        if ai_markup_basis_points is not UNSET:
+            field_dict["ai_markup_basis_points"] = ai_markup_basis_points
         if tiers is not UNSET:
             field_dict["tiers"] = tiers
         if tier_mode is not UNSET:
@@ -145,6 +151,8 @@ class PlatformTenantRateCardResponse:
 
         prorate_monthly_fees = d.pop("prorate_monthly_fees", UNSET)
 
+        ai_markup_basis_points = d.pop("ai_markup_basis_points", UNSET)
+
         _tiers = d.pop("tiers", UNSET)
         tiers: list[APIConsumerRateCardTier] | Unset = UNSET
         if _tiers is not UNSET:
@@ -180,6 +188,7 @@ class PlatformTenantRateCardResponse:
             base_fee_millicents_per_month=base_fee_millicents_per_month,
             minimum_millicents_per_month=minimum_millicents_per_month,
             prorate_monthly_fees=prorate_monthly_fees,
+            ai_markup_basis_points=ai_markup_basis_points,
             tiers=tiers,
             tier_mode=tier_mode,
             route_weights=route_weights,

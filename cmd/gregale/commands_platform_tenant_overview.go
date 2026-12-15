@@ -74,6 +74,10 @@ func printCustomer360(out api.Customer360Response) {
 	_, _ = fmt.Fprintf(osStdout, "Usage: %d requests, %d errors, %d ms compute\n", out.Usage.Requests, out.Usage.Errors, out.Usage.ComputeMS)
 	_, _ = fmt.Fprintf(osStdout, "Revenue: %s\n", formatMillicents(out.Billing.Currency, out.Billing.RevenueMillicents))
 	_, _ = fmt.Fprintf(osStdout, "Estimated cost: %s\n", formatMillicents(out.Cost.Currency, out.Cost.CostMillicents))
+	if out.Cost.AICostMillicents > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  compute %s, AI gateway %s\n", formatMillicents(out.Cost.Currency, out.Cost.ComputeCostMillicents),
+			formatMillicents(out.AI.Currency, out.Cost.AICostMillicents))
+	}
 	if out.Cost.MarginMillicents != nil {
 		_, _ = fmt.Fprintf(osStdout, "Margin: %s\n", formatMillicents(out.Cost.Currency, *out.Cost.MarginMillicents))
 	}
@@ -92,6 +96,7 @@ func printCustomer360(out api.Customer360Response) {
 		}
 		_ = tw.Flush()
 	}
+	printCustomer360AI(out.AI)
 	printCustomer360User(out.User)
 	if len(out.Flags) > 0 {
 		_, _ = fmt.Fprintln(osStdout)
@@ -145,6 +150,22 @@ func printCustomer360User(u *api.Customer360User) {
 	_, _ = fmt.Fprintln(tw, "APP\tREQUESTS\tERRORS\tLAST SEEN")
 	for _, a := range u.Apps {
 		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", firstNonEmpty(a.AppName, a.AppID), a.Requests, a.Errors, a.LastSeenAt.Format(time.RFC3339))
+	}
+	_ = tw.Flush()
+}
+
+// printCustomer360AI prints the customer's AI gateway spend by integration
+// and app (ADR-20261212122309).
+func printCustomer360AI(ai api.Customer360AI) {
+	if len(ai.Usage) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "\nAI gateway: %d requests, %d tokens, %s\n", ai.Requests, ai.Tokens, formatMillicents(ai.Currency, ai.CostMillicents))
+	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "INTEGRATION\tAPP\tREQUESTS\tERRORS\tTOKENS\tCOST")
+	for _, u := range ai.Usage {
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%s\n", firstNonEmpty(u.IntegrationName, u.IntegrationID),
+			firstNonEmpty(u.AppName, u.AppID, "-"), u.Requests, u.ErrorRequests, u.Tokens, formatMillicents(ai.Currency, u.CostMillicents))
 	}
 	_ = tw.Flush()
 }

@@ -765,15 +765,16 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxSessionVolumeAttachment struct {
-	SessionID             pgtype.UUID
-	VolumeID              pgtype.UUID
-	AccountID             pgtype.UUID
-	Mode                  string
-	VersionID             pgtype.UUID
-	MountPath             string
-	Position              int16
-	PauseVersionMissingAt pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
+	SessionID              pgtype.UUID
+	VolumeID               pgtype.UUID
+	AccountID              pgtype.UUID
+	Mode                   string
+	VersionID              pgtype.UUID
+	MountPath              string
+	Position               int16
+	PauseVersionMissingAt  pgtype.Timestamptz
+	OlderVersionAcceptedAt pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
 }
 
 type SandboxStorageBillingPeriod struct {
