@@ -70809,6 +70809,7 @@ paths:
       description: Requires the same account and app access as listing. A reply supplies data only. It never approves an action.
       parameters:
         - name: id
+          description: The input_id returned by listAgentInputs for the pending question.
           in: path
           required: true
           schema: { type: string, format: uuid }
@@ -153397,6 +153398,7 @@ components:
           additionalProperties: { type: string, minLength: 1 }
 
     AgentHumanInput:
+      description: A question from a hosted agent, its deadline and state, and the reply if answered.
       type: object
       required: [input_id, app, thread_id, state, created_at, expires_at, question, untrusted]
       properties:
