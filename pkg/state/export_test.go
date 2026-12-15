@@ -1248,3 +1248,20 @@ func (s *PgStore) FinalUsageBeforeForTest(ctx context.Context, accountID string,
 func UsageFinalBefore(at, now time.Time) bool { return usageFinalBefore(at, now) }
 
 var PlatformEventFamiliesContract = platformEventFamiliesContract
+
+// SubjectDigestInRolledBackTx creates the event's digest key inside a
+// transaction that rolls back, as a failed usage write would.
+func (s *PgStore) SubjectDigestInRolledBackTx(ctx context.Context, event APIConsumerUsageEvent) ([]byte, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	return s.subjectKeys.eventSubjectDigest(ctx, tx, event)
+}
+
+// SubjectKeyCached reports whether the account's digest key is cached.
+func (s *PgStore) SubjectKeyCached(accountID string) bool {
+	_, ok := s.subjectKeys.cache.Load(accountID)
+	return ok
+}

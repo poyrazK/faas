@@ -34,6 +34,10 @@ type SandboxPause struct {
 	SandboxID string
 	AccountID string
 	CaptureID string
+	// DeltaBaseKey is the mem key of the session's previous capture, the
+	// base its memory may upload as a delta against (memory delta
+	// amendment); empty uploads the whole image.
+	DeltaBaseKey string
 }
 
 // SandboxPaused is a pause's capture: the snapshot, its sizes, and whether
@@ -43,6 +47,9 @@ type SandboxPaused struct {
 	Snapshot   *Snapshot
 	Info       SnapshotInfo
 	HasBacking bool
+	// MemDeltaBase is the base the memory upload was handed, or "" when it
+	// uploads whole.
+	MemDeltaBase string
 }
 
 // PauseSandbox captures sandboxID's VM and destroys it. kept reports whether
@@ -80,6 +87,10 @@ func (m *Manager) PauseSandbox(ctx context.Context, p SandboxPause) (paused Sand
 	if m.storage != nil {
 		spec.Storage = storage.NodeFirst(m.storage)
 	}
+	var deltaBase string
+	if validMemDeltaBase(p.DeltaBaseKey, memKey, p.AccountID) {
+		spec.memDeltaBase, spec.memDeltaUsed = p.DeltaBaseKey, &deltaBase
+	}
 	info, err := m.Park(ctx, p.Instance, spec)
 	if err != nil {
 		return SandboxPaused{}, m.sandboxLive(p.Instance, p.SandboxID), fmt.Errorf("fcvm: pause sandbox %s: %w", p.Instance, err)
@@ -87,7 +98,7 @@ func (m *Manager) PauseSandbox(ctx context.Context, p SandboxPause) (paused Sand
 	snap := &Snapshot{StorageKey: memKey, VMStateStorageKey: spec.VMStateStorageKey, FCVersion: m.fcVersion,
 		MemBytes: info.MemBytes, Networkless: networkless}
 	backing := state.SnapshotBackingKey(state.Snapshot{StorageKey: memKey})
-	return SandboxPaused{Snapshot: snap, Info: info, HasBacking: m.holdsObject(ctx, backing)}, false, nil
+	return SandboxPaused{Snapshot: snap, Info: info, HasBacking: m.holdsObject(ctx, backing), MemDeltaBase: deltaBase}, false, nil
 }
 
 // holdsObject reports whether this node's store holds key, in its cache or

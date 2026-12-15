@@ -234,6 +234,12 @@ func TestPrivateMultiWorkloadPreviewResponseChecks(t *testing.T) {
 	if readiness, err := server.releasePreviewReadiness(ctx, selected); err != nil || readiness != api.PreviewReadinessFailed {
 		t.Fatalf("the commit follower ignored the failed sibling: %s (%v)", readiness, err)
 	}
+	if got := checks[0].Result.ReviewURL; got != api.PreviewDeploymentReviewURL("api.gregale.dev", web.Slug, frontend.ID) {
+		t.Fatalf("verified workload dashboard link = %q", got)
+	}
+	if got := checks[1].Result.Diagnostics.URL; got != api.PreviewFailureDiagnosticsURL("api.gregale.dev", backend.Slug, failed.ID) {
+		t.Fatalf("failed workload dashboard link = %q", got)
+	}
 	lookup := checks[1].Result.Diagnostics.Lookup
 	if cli := os.Getenv("GREGALE_TEST_WORKLOAD_HTTP_CLI"); cli != "" {
 		cmd := exec.CommandContext(ctx, cli, "--non-interactive", "--json", "preview", "wait", web.Slug, "--commit", head)

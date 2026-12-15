@@ -38,6 +38,21 @@
     "kind": "account_identity"
   },
   {
+    "table": "agent_github_actions_trusts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key_id",
+      "ref",
+      "repository",
+      "repository_id",
+      "repository_owner_id",
+      "updated_at",
+      "workflow_path"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",
@@ -167,6 +182,7 @@
       "org_id",
       "path",
       "reason",
+      "run_token_id",
       "status"
     ],
     "kind": "operational"
@@ -234,6 +250,16 @@
     "columns": [
       "key_id",
       "standing_millicents",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_sandbox_spend",
+    "columns": [
+      "key_id",
+      "month",
+      "spent_millicents",
       "updated_at"
     ],
     "kind": "operational"
@@ -3638,6 +3664,7 @@
       "github_install_binding_id",
       "github_install_id",
       "github_install_linked_at",
+      "github_native_preview_required",
       "github_owner_id",
       "github_preview_enabled",
       "github_production_branch",
@@ -4851,6 +4878,7 @@
       "drain_completed_at",
       "drain_initiated_at",
       "edge_listener_heartbeat_at",
+      "forward_target_url",
       "gateway_target_url",
       "generation",
       "host_certificate",
@@ -5453,6 +5481,20 @@
       "operation_id"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "customer_email_bindings",
+    "columns": [
+      "app_id",
+      "created_at",
+      "environment"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "app",
+      "strategy": "production_only"
+    }
   },
   {
     "table": "customer_operation_webhook_bindings",
@@ -7078,6 +7120,7 @@
       "rule_id",
       "user_agent",
       "waf_categories",
+      "waf_match_locations",
       "waf_rule_ids",
       "waf_score"
     ],
@@ -8781,6 +8824,7 @@
       "created_at",
       "execution_id",
       "finished_at",
+      "memory_mb",
       "output_bytes",
       "peak_memory_mb",
       "recorded_at",
@@ -8832,6 +8876,7 @@
       "max_output_bytes",
       "memory_mb",
       "network_mode",
+      "output_expired_at",
       "output_truncated",
       "peak_memory_mb",
       "pids_max",
@@ -9921,10 +9966,12 @@
       "namespace",
       "payload_fingerprint",
       "payload_pruned_at",
+      "pool",
       "producer_id",
       "sealed_payload",
       "send_at",
-      "sender_address"
+      "sender_address",
+      "sender_app"
     ],
     "kind": "operational"
   },
@@ -9941,6 +9988,39 @@
       "request_hash",
       "resource",
       "result"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_pool_days",
+    "columns": [
+      "day",
+      "pool",
+      "reserved"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_tenant_ramp",
+    "columns": [
+      "day",
+      "day_cap",
+      "namespace"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "internal_mail_tenant_standing",
+    "columns": [
+      "bounces",
+      "complaints",
+      "namespace",
+      "notified_revision",
+      "reason",
+      "revision",
+      "samples",
+      "state",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -10561,7 +10641,8 @@
       "payload_hash",
       "received_at",
       "verified_consumer_id",
-      "verified_platform_tenant_id"
+      "verified_platform_tenant_id",
+      "verified_subject_digest"
     ],
     "kind": "operational"
   },
@@ -11210,6 +11291,71 @@
       "tasks_running",
       "tasks_succeeded",
       "trigger_kind"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_input_prefixes",
+    "columns": [
+      "account_id",
+      "checkpoint_reset_at",
+      "created_at",
+      "incremental",
+      "job_id",
+      "spec",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "job_prefix_listings",
+    "columns": [
+      "account_id",
+      "attempts",
+      "bucket_name",
+      "created_at",
+      "endpoint",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "job_id",
+      "lease_expires_at",
+      "lease_token",
+      "listed_at",
+      "listed_count",
+      "listing_started_at",
+      "next_attempt_at",
+      "region",
+      "run_id",
+      "run_request",
+      "schedule_revision",
+      "scheduled_for",
+      "selected_count",
+      "skipped_existing",
+      "spec",
+      "status",
+      "tasks",
+      "trigger_kind",
+      "versioned"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "job_run_objects",
+    "columns": [
+      "etag",
+      "key",
+      "last_modified",
+      "ordinal",
+      "run_id",
+      "size",
+      "task_index",
+      "version_id"
     ],
     "kind": "operational"
   },
@@ -15244,6 +15390,9 @@
     "table": "oidc_exchanged_tokens",
     "columns": [
       "account_id",
+      "agent_key_id",
+      "agent_run",
+      "agent_scopes",
       "app_id",
       "audience",
       "created_at",
@@ -19800,6 +19949,16 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_session_budget_charges",
+    "columns": [
+      "charged_millicents",
+      "key_id",
+      "sandbox_id",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_session_usage",
     "columns": [
       "account_id",
@@ -19870,9 +20029,14 @@
       "browser_dialogs",
       "browser_profile_id",
       "browser_profile_mode",
+      "checkpoint_id",
+      "checkpoint_requested_at",
+      "close_reason_code",
+      "close_reason_message",
       "close_requested_at",
       "closed_at",
       "created_at",
+      "created_by_key_id",
       "credentials",
       "credentials_sealed",
       "credentials_set",
@@ -19904,7 +20068,12 @@
       "lease_token",
       "locale",
       "max_actions",
+      "network_applied_revision",
+      "network_credentials_update",
+      "network_live_lease",
+      "network_live_update",
       "network_mode",
+      "network_revision",
       "node_id",
       "outcome_code",
       "outcome_message",
@@ -19956,6 +20125,8 @@
       "checked_at",
       "consumed_at",
       "created_at",
+      "delta_base",
+      "delta_depth",
       "fc_version",
       "has_backing",
       "id",
@@ -19978,6 +20149,7 @@
       "account_id",
       "created_at",
       "latest_backup_id",
+      "node_copy_deleted_at",
       "node_id",
       "session_id",
       "size_gb",
@@ -20003,6 +20175,100 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_checkpoints",
+    "columns": [
+      "account_id",
+      "browser",
+      "capture_id",
+      "created_at",
+      "deleted_at",
+      "docker",
+      "id",
+      "image_ref",
+      "kind",
+      "labels",
+      "name",
+      "network_mode",
+      "outcome_code",
+      "outcome_message",
+      "preset",
+      "ram_mb",
+      "ready_at",
+      "source_session_id",
+      "state",
+      "updated_at",
+      "vcpu",
+      "volume_gb"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_checkpoint_volumes",
+    "columns": [
+      "account_id",
+      "checkpoint_id",
+      "created_at",
+      "mount_path",
+      "position",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_named_volumes",
+    "columns": [
+      "account_id",
+      "copy_from_version_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "labels",
+      "latest_version_id",
+      "name",
+      "node_id",
+      "size_gb",
+      "updated_at",
+      "version_requested_at",
+      "writer_session_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_named_volume_versions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "data_chunks",
+      "deleted_at",
+      "id",
+      "node_id",
+      "reason",
+      "session_id",
+      "size_bytes",
+      "state",
+      "stored_at",
+      "uploaded_bytes",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_session_volume_attachments",
+    "columns": [
+      "account_id",
+      "created_at",
+      "mode",
+      "mount_path",
+      "pause_version_missing_at",
+      "position",
+      "session_id",
+      "version_id",
+      "volume_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_storage_hours",
     "columns": [
       "account_id",
@@ -20013,6 +20279,45 @@
       "hour",
       "paused_sessions",
       "volume_bytes"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_sweeps",
+    "columns": [
+      "hour",
+      "swept_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_billing_periods",
+    "columns": [
+      "account_id",
+      "finalized_at",
+      "id",
+      "included_byte_hours",
+      "millicents_per_gib_month",
+      "period_end",
+      "period_start",
+      "storage_millicents",
+      "stored_byte_hours"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_billing_progress",
+    "columns": [
+      "account_id",
+      "closed_at",
+      "delivered_millicents",
+      "mode",
+      "pending_fixed",
+      "pending_millicents",
+      "period_start",
+      "provider",
+      "updated_at",
+      "version"
     ],
     "kind": "operational"
   },
@@ -20781,6 +21086,7 @@
       "request_id",
       "route_template",
       "source_ip",
+      "subject_digest",
       "trace_id"
     ],
     "kind": "operational"
@@ -20932,6 +21238,7 @@
       "route",
       "spans_summary",
       "status",
+      "subject_digest",
       "trace_id",
       "trace_inferred",
       "ua_family",
@@ -21619,6 +21926,7 @@
       "kernel_digest",
       "mem_bytes",
       "memory_mb",
+      "node_id",
       "payload_free",
       "profile",
       "published_at",
@@ -22883,6 +23191,7 @@
       "builder_seconds",
       "cold_boot_count",
       "cpu_usec",
+      "execution_id",
       "instance_id",
       "job_execution_class",
       "job_id",
@@ -24035,6 +24344,34 @@
       "state",
       "thread_id",
       "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_extractions",
+    "columns": [
+      "account_id",
+      "action_id",
+      "ai_request_id",
+      "calls",
+      "claimed_at",
+      "created_at",
+      "data",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "input_tokens",
+      "instruction",
+      "integration_id",
+      "model",
+      "output_tokens",
+      "page_text",
+      "page_title",
+      "page_truncated",
+      "page_url",
+      "schema",
+      "session_id",
+      "state"
     ],
     "kind": "operational"
   },
@@ -25463,6 +25800,7 @@
       "id",
       "key",
       "members",
+      "refresh_claimed_until",
       "refresh_error",
       "refresh_requested_at",
       "refreshed_at",
@@ -25887,10 +26225,13 @@
       "expires_at",
       "id",
       "instance_id",
+      "job_run_id",
       "key_prefix",
       "kid",
       "permission",
-      "secret_sealed"
+      "secret_sealed",
+      "task_index",
+      "write_key_prefix"
     ],
     "kind": "operational"
   },
@@ -25970,10 +26311,12 @@
       "created_at",
       "finished_at",
       "id",
+      "kind",
       "last_error",
       "lease_until",
       "page_origin",
       "provider",
+      "reason",
       "sandbox_id",
       "state"
     ],
@@ -26687,5 +27030,93 @@
       "updated_at"
     ],
     "kind": "account_identity"
+  },
+  {
+    "table": "account_subject_keys",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key_sealed"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "auth_customer_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "auth_customer_orgs",
+    "columns": [
+      "account_id",
+      "app_id",
+      "org_id",
+      "platform_tenant_id",
+      "slug",
+      "status",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "issue_customer_links",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "issue_id",
+      "linked_by_account_id",
+      "platform_tenant_id",
+      "source"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_user_minutes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "error_count",
+      "platform_tenant_id",
+      "request_count",
+      "subject_digest",
+      "updated_at",
+      "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "postgres_database_tasks",
+    "columns": [
+      "account_id",
+      "attach_token_sha256",
+      "cancel_requested_at",
+      "created_at",
+      "credential_ciphertext",
+      "database_id",
+      "exit_code",
+      "failure_code",
+      "failure_message",
+      "finished_at",
+      "id",
+      "lease_expires_at",
+      "lease_owner",
+      "lease_token",
+      "login_disabled_at",
+      "login_issued_at",
+      "max_rows",
+      "mode",
+      "script_bytes",
+      "script_sha256",
+      "started_at",
+      "status",
+      "timeout_seconds",
+      "updated_at"
+    ],
+    "kind": "operational"
   }
 ]

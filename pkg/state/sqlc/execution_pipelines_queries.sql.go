@@ -493,7 +493,7 @@ func (q *Queries) PipelinePreviousRun(ctx context.Context, db DBTX, id pgtype.UU
 }
 
 const pipelineRunByLabel = `-- name: PipelineRunByLabel :one
-SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id FROM executions WHERE account_id=$1 AND runs_principal_id=$2
+SELECT id, account_id, runtime, status, network_mode, timeout_ms, memory_mb, cpu_millicores, ephemeral_disk_mb, max_output_bytes, pids_max, source_bytes, input_bytes, deadline_at, lease_token, lease_owner, lease_expires_at, cancel_requested_at, result, result_bytes, stdout, stderr, output_truncated, exit_code, failure_code, failure_message, wall_time_ms, cpu_time_ms, peak_memory_mb, started_at, finished_at, created_at, updated_at, artifacts, profile, runtime_image_digest, runs_principal_id, workflow_id, step_label, result_validation, max_artifact_bytes, input_file_bytes, execution_class, environment_id, output_expired_at FROM executions WHERE account_id=$1 AND runs_principal_id=$2
 AND workflow_id=$3 AND step_label=$4 AND step_label LIKE 'gwf:%'
 ORDER BY created_at DESC LIMIT 1
 `
@@ -558,6 +558,7 @@ func (q *Queries) PipelineRunByLabel(ctx context.Context, db DBTX, arg PipelineR
 		&i.InputFileBytes,
 		&i.ExecutionClass,
 		&i.EnvironmentID,
+		&i.OutputExpiredAt,
 	)
 	return i, err
 }

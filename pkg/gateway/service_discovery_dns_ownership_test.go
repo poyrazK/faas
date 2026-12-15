@@ -40,14 +40,14 @@ func TestServiceDiscoveryDNSCapturesOwnerBeforeUpstream(t *testing.T) {
 				t.Error("unfenced fallback hook ran")
 				return nil
 			})
-			h.WithResolvedEgressPreparation(func(ctx context.Context, remote, name string) (ResolvedEgressHook, error) {
+			h.WithResolvedEgressPreparation(func(ctx context.Context, remote, name string) (ResolvedEgressHook, bool, error) {
 				prepared.Add(1)
 				original := owner.Load().(string)
 				if _, ok := ctx.Deadline(); !ok || name != "allowed.example" || remote == "" {
 					t.Error("capture lost query identity or deadline")
 				}
 				if scenario == "capture-failed" {
-					return nil, errors.New("owner unavailable")
+					return nil, false, errors.New("owner unavailable")
 				}
 				return func(finishCtx context.Context, finishRemote, finishName string, addrs []netip.Addr, _ time.Duration) error {
 					granted.Add(1)
@@ -55,7 +55,7 @@ func TestServiceDiscoveryDNSCapturesOwnerBeforeUpstream(t *testing.T) {
 						t.Error("completed answer changed its original owner or context")
 					}
 					return nil
-				}, nil
+				}, false, nil
 			})
 			resp := queryServiceDNSFixture(t, "udp", startServiceDNSFixture(t, h), 0)
 			wantGrants, wantRcode := int32(0), dns.RcodeSuccess

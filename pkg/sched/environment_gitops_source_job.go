@@ -11,8 +11,12 @@ func (e *Engine) validateEnvironmentGitOpsSourceJob(ctx context.Context, job sta
 	if intent.Source != nil && intent.Source.Kind == "image" {
 		return nil
 	}
+	prefixRun, err := e.environmentGitOpsPrefixRun(ctx, job, run, intent)
+	if err != nil {
+		return err
+	}
 	id, ok := state.EnvironmentGitOpsJobSourceDeployment(job)
-	if !ok || !environmentGitOpsJobBindingIntentMatches(job, run, job.AccountID, intent) {
+	if !ok || !environmentGitOpsJobBindingIntentMatches(job, run, job.AccountID, intent, prefixRun) {
 		return state.ErrConflict
 	}
 	dep, err := e.store.DeploymentByID(ctx, id)

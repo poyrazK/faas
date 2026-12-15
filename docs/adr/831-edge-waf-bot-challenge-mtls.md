@@ -1861,3 +1861,39 @@ rebuilds the action without it (an update, or accepting a review
 exclusion), dropping paths an N apid stored, and an N-1 gateway ignores it.
 Set `graphql_paths` only once every apid runs N; the default paths need no
 configuration.
+
+## Amendment 27 (2026-12-10): a detection event names where it matched
+
+**Context.** A detection event names the CRS rules, categories and score
+(amendment 5), but not which part of the request scored. To exclude a rule
+on one route, or tell a JSON field from a header, an owner had to replay the
+request. The same is true of a WAF emergency rule's events
+(ADR-20261202210153).
+
+**Decision.** A detection event, in-path or sampled, and an emergency rule's
+event carry `waf_locations`: where the scoring rules matched, as `VARIABLE`
+or `VARIABLE:key` (`ARGS:q`, `ARGS_POST:json.user.name`,
+`REQUEST_HEADERS:x-api-version`, `REQUEST_BODY`).
+
+- Only request variables count (`ARGS*`, `FILES*`, `MULTIPART_*`,
+  `QUERY_STRING`, `REQUEST_*`, `XML`); variables the rules set themselves
+  (`TX`, `MATCHED_VAR`) are not places in the request.
+- Never the matched value. The key is left off when the variable is a
+  `*_NAMES` one (its value is the key), when the key equals the value,
+  when it is longer than `api.EdgeWAFMatchLocationKeyMaxBytes` (64), or
+  when it has a character outside letters, digits and `._-[]/@`: such a
+  key may be attack text (a JSON key holding `${jndi:...}`), and the
+  location then names the variable alone.
+- At most `api.EdgeWAFMatchLocationsMax` (8) distinct locations, sorted;
+  `edge_rule_events.waf_match_locations` checks the count and 1 KiB in all.
+- The CLI and dashboard summary append `· in ARGS:q, ...`.
+
+**Consequences.** An owner can see a false positive's field and narrow the
+rule or its path without replaying. Events stored before this have no
+locations. Tests: `TestMatchLocation`, `TestMatchLocationsBounded`,
+`TestEmergencyMatchLocations`, `TestOffPathDetectionsBecomeEvents`
+(pkg/edgewaf).
+
+Release: an expand migration adds the column with an empty default, so an
+N-1 apid's inserts and reads keep working; an N-1 gateway sends no
+locations.

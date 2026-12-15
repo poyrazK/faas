@@ -61,9 +61,9 @@ Python uses the same receipt/journal format, seconds for durations, and an
 explicit typed definition to preserve type inference across heterogeneous stages:
 
 ```py
-from faas_sdk import JobInput
-from faas_sdk.preview import JobPipeline, JobPipelineContext, PipelineJob
-from faas_sdk.workflows import serve_workflows
+from gregale import JobInput
+from gregale.preview import JobPipeline, JobPipelineContext, PipelineJob
+from gregale.workflows import serve_workflows
 
 validate = PipelineJob(contract=validate_contract, job=validate_job, job_store=job_store)
 

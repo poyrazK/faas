@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .api import Api, ApiError, Transport, to_sandbox_error
 from .code import CodeInterpreter, Context, Execution
@@ -100,6 +100,41 @@ def _info(view: Dict[str, Any]) -> SandboxInfo:
         cpu_count=int(view.get("vcpu") or 0) or max(1, round(ram / 1024)),
         memory_mb=ram,
     )
+
+
+@dataclass
+class SandboxMetrics:
+    """One sampling interval of a running session (E2B's SandboxMetrics).
+    cpu_used_pct is CPU time as a share of the session's vCPUs (100 = all
+    busy); mem_used is private memory in bytes; disk_used and disk_total are
+    /workspace's filesystem at the guest's last answer, 0 before one."""
+
+    timestamp: datetime
+    cpu_used_pct: float
+    cpu_count: int
+    mem_used: int
+    mem_total: int
+    disk_used: int
+    disk_total: int
+
+
+def _metrics_from(stats: Dict[str, Any], start: Optional[datetime], end: Optional[datetime]) -> List[SandboxMetrics]:
+    """Maps live stats (ADR-20261214155209 §2) to metrics within [start, end]."""
+    disk = stats.get("disk") or {}
+    out = []
+    for s in stats.get("history") or []:
+        m = SandboxMetrics(
+            timestamp=parse_time(s["at"]),
+            cpu_used_pct=float(s.get("cpu_percent", 0)),
+            cpu_count=int(stats.get("vcpus", 0)),
+            mem_used=int(s.get("memory_bytes", 0)),
+            mem_total=int(stats.get("memory_limit_mb", 0)) * 1024 * 1024,
+            disk_used=int(disk.get("used_bytes", 0)),
+            disk_total=int(disk.get("total_bytes", 0)),
+        )
+        if (start is None or m.timestamp >= start) and (end is None or m.timestamp <= end):
+            out.append(m)
+    return out
 
 
 def _is_live(view: Dict[str, Any]) -> bool:
@@ -194,6 +229,8 @@ class Sandbox:
         volume_gb: Optional[int] = None,
         vcpu: Optional[int] = None,
         resolution: Optional[Tuple[int, int]] = None,
+        checkpoint: Optional[str] = None,
+        volumes: Optional[List["VolumeAttach"]] = None,
         browser: bool = False,
         browser_profile: Optional[str] = None,
         browser_profile_mode: Optional[str] = None,
@@ -235,6 +272,8 @@ class Sandbox:
             volume_gb=volume_gb,
             vcpu=vcpu,
             resolution=resolution,
+            checkpoint=checkpoint,
+            volumes=volumes,
             locale=locale,
             timezone=timezone,
             geolocation=geolocation,
@@ -485,6 +524,34 @@ class Sandbox:
         """
         return list(self._conn.json("PUT", "/env", json_body={"env": envs}, timeout=request_timeout)["names"])
 
+    def update_network(
+        self,
+        allow: Optional[List[str]] = None,
+        deny: Optional[List[str]] = None,
+        credentials: Optional[List[Dict[str, Any]]] = None,
+        request_timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Gregale only: changes the session's domain rules or brokered
+        credentials while it lives (ADR-20261210094342).
+
+        allow and deny replace the session's rules whole when either is
+        given; credentials replace its credentials whole, and [] removes
+        them. What is not given is kept. A running session applies the
+        change before this returns, cutting connections to addresses it no
+        longer allows; a paused one takes it when it resumes. Returns the
+        change: revision, applied ("live" or "next_start"), network and
+        credentials.
+        """
+        body: Dict[str, Any] = {}
+        if allow is not None or deny is not None:
+            body["network"] = {"allow": list(allow or []), "deny": list(deny or [])}
+        if credentials is not None:
+            body["credentials"] = list(credentials)
+        if not body:
+            raise InvalidArgumentException("give allow, deny or credentials")
+        # The control plane waits up to 20 s for the session to apply it.
+        return self._conn.control("PATCH", "/network", json_body=body, timeout=request_timeout or 30.0)
+
     def is_running(self) -> bool:
         try:
             return _is_live(self._conn.read())
@@ -677,6 +744,25 @@ class Sandbox:
             token_expires_at=view.get("preview_token_expires_at"),
         )
 
+    def get_metrics(self, start: Optional[datetime] = None, end: Optional[datetime] = None) -> List[SandboxMetrics]:
+        """The session's samples of the last hour, one per 5 s, oldest first,
+        within start and end when given (timezone-aware). A session that is
+        not running has none. Reading them never resumes, thaws or keeps the
+        session awake."""
+        view = self._conn.read()
+        if view.get("state") not in ("ready", "frozen"):
+            return []
+        try:
+            stats = self._conn.json("GET", "/stats")
+        except UnsupportedException:
+            return []  # a node without live stats
+        except SandboxException as err:
+            # Paused or moved since the read.
+            if getattr(err.__cause__, "code", "") == "sandbox_not_ready":
+                return []
+            raise
+        return _metrics_from(stats, start, end)
+
     def get_mcp_url(self) -> None:
         raise UnsupportedException("get_mcp_url", "sandbox MCP gateways are not available on Gregale")
 
@@ -826,6 +912,53 @@ class Sandbox:
             raise SandboxException("the page's image is over 1 MiB; take the viewport instead" if too_large else "the screenshot was not kept")
         return self._conn.control_bytes("GET", f"/actions/{res['seq']}/screenshot")
 
+    def browser_act(self, kind: str, **fields: Any) -> Dict[str, Any]:
+        """Runs one browser action to its end and returns it: {seq, kind,
+        result (the page snapshot), screenshot_url, ...}; a failed action
+        raises with its output. fields are the actions API's, in snake case:
+        url, ref, text, submit, key, direction, values, wait_for, wait_ms,
+        paths, tab, max_chars, screenshot, full_page, dialog, and the form
+        and page action fields (ADR-20261211201414): selector (a CSS selector
+        in place of ref), button and click_count (click), to_ref or
+        to_selector (drag) and checked (check). For example
+        browser_act("click", selector="#row", click_count=2),
+        browser_act("drag", ref=3, to_selector="#done"),
+        browser_act("check", selector="#terms", checked=True) or
+        browser_act("wait", wait_for="network_idle"). Needs browser=True."""
+        return self._browser_action({"kind": kind, **{k: v for k, v in fields.items() if v is not None}})
+
+    # Structured extraction (ADR-20261210083758).
+
+    def browser_extract(
+        self,
+        schema: Dict[str, Any],
+        *,
+        integration_id: str,
+        model: str,
+        instruction: Optional[str] = None,
+        selector: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Has a model read the browser's page, or the elements a CSS
+        selector matches, and answer JSON matching schema (its top level an
+        object), through one of the account's AI gateway integrations; its
+        provider bills that integration's account. Returns {data, url,
+        title, page_truncated, integration_id, model, ai_request_id, usage}.
+        data is page content a model read: it can be wrong. A failed
+        extraction raises with its code, such as
+        sandbox_extract_invalid_output. Needs browser=True."""
+        extract = {"integration_id": integration_id, "model": model, "schema": schema, "instruction": instruction, "selector": selector}
+        try:
+            res = self._browser_action({"kind": "extract", "extract": {k: v for k, v in extract.items() if v is not None}})
+        except SandboxException as err:
+            try:
+                failed = json.loads(str(err))
+            except ValueError:
+                raise
+            if not isinstance(failed, dict) or not failed.get("code"):
+                raise
+            raise SandboxException(f"{failed.get('detail') or 'browser extract failed'} ({failed['code']})") from None
+        return dict(res.get("result") or {})
+
     def _browser_capture(self, body: Dict[str, Any]) -> Dict[str, Any]:
         return dict(self._browser_action(body).get("result") or {})
 
@@ -841,6 +974,23 @@ class Sandbox:
         if res.get("exit_code") != 0:
             raise SandboxException((res.get("output") or "").strip() or f"browser {body['kind']} failed")
         return dict(res)
+
+    def create_checkpoint(self, name: str, metadata: Optional[Dict[str, str]] = None, poll: float = 2.0) -> "CheckpointInfo":
+        """Gregale only: captures this session's memory and disk once as a
+        named checkpoint and waits until it is ready. Start sessions from it
+        with Sandbox.create(checkpoint=name); it lives until deleted."""
+        self._conn.control("POST", "/checkpoints", json_body={"name": name, "labels": metadata})
+        while True:
+            try:
+                k = self._conn.api.control("GET", f"/v1/sandbox-checkpoints/{quote(name, safe='')}")
+            except ApiError as err:
+                raise to_sandbox_error(err, "Sandbox.create_checkpoint") from err
+            if k.get("state") == "ready":
+                return CheckpointInfo(id=k["id"], name=k["name"], state="ready")
+            if k.get("state") == "failed":
+                e = k.get("error") or {}
+                raise SandboxException(f"checkpoint {name} failed: {e.get('code', 'unknown')}: {e.get('message', '')}")
+            time.sleep(poll)
 
     def create_snapshot(self) -> "SnapshotInfo":
         res = self._conn.json("POST", "/workspace:persist", json_body={})
@@ -875,6 +1025,25 @@ class BrowserEndpoint:
 
 
 @dataclass
+class VolumeAttach:
+    """A named volume attached at create (ADR-20261209094558 §2). mode "rw"
+    takes the volume's one writer; "ro" reads a stored version, the newest
+    unless version names one."""
+
+    volume: str
+    mount_path: str
+    mode: str = "rw"
+    version: Optional[str] = None
+
+
+@dataclass
+class CheckpointInfo:
+    id: str
+    name: str
+    state: str
+
+
+@dataclass
 class SnapshotInfo:
     snapshot_id: str
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -896,6 +1065,8 @@ def _create_body(
     volume_gb: Optional[int] = None,
     vcpu: Optional[int] = None,
     resolution: Optional[Tuple[int, int]] = None,
+    checkpoint: Optional[str] = None,
+    volumes: Optional[List[VolumeAttach]] = None,
     locale: Optional[str] = None,
     timezone: Optional[str] = None,
     geolocation: Optional[Tuple[float, ...]] = None,
@@ -907,7 +1078,12 @@ def _create_body(
     """The create request for these options, as POST /v1/sandboxes takes it."""
     name = template or "base"
     # A name that is not a preset is one of the account's templates.
-    source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
+    source: Dict[str, Any]
+    if checkpoint:
+        # A checkpoint fixes the session's shape, so no template goes with it.
+        source = {"checkpoint": checkpoint}
+    else:
+        source = {"preset": name} if name in PRESETS else {"preset": "codex"} if name in DEFAULT_TEMPLATES else {"template": name}
     if network is None and allow_internet_access is not None:
         network = "web" if allow_internet_access else "none"
     if egress_proxy:
@@ -942,6 +1118,12 @@ def _create_body(
         "device": device or None,
         "viewport": _viewport(viewport, mobile),
         "user_agent": user_agent or None,
+        "volumes": [
+            {"volume": v.volume, "mount_path": v.mount_path, "mode": v.mode, **({"version": v.version} if v.version else {})}
+            for v in volumes
+        ]
+        if volumes
+        else None,
         "credentials": list(credentials) if credentials else None,
     }
 

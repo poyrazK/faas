@@ -107,7 +107,7 @@ func (s *server) listSavedInsights(w http.ResponseWriter, r *http.Request, acct 
 
 func (s *server) createSavedInsight(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	sc, store, ok := s.savedInsightScope(w, r, acct)
-	if !ok {
+	if !ok || !analyticsPlanAllows(w, acct) {
 		return
 	}
 	var req api.SavedInsightRequest

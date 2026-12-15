@@ -2,6 +2,7 @@ import http from 'node:http'
 import { refreshStatusReader, refreshTokenHash } from './refresh.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { totalmem } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose'
 import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob, configureSlowQueries } from './logging.mjs'
@@ -576,7 +577,7 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
 }
 
 export async function main(env = process.env) {
-  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env), sharedBudget: sharedBudgetConfig(env)}))
+  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env, { memoryBytes: totalmem() }), sharedBudget: sharedBudgetConfig(env)}))
   configureSlowQueries(config.slowQueryMs)
   if (config.connectionObservation || config.sqlDeadline) {
     await startupStage('engine', 'data_api_configuration_invalid', async () => {

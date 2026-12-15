@@ -144,9 +144,16 @@ func TestPg_AnalyticsCohorts(t *testing.T) {
 		t.Fatalf("did_not = %v, %v; want c", got, err)
 	}
 
-	due, err := s.DueAnalyticsCohorts(ctx, now.Add(-time.Hour), 10)
+	due, err := s.ClaimAnalyticsCohorts(ctx, now, now.Add(-time.Hour), time.Minute, 10)
 	if err != nil || len(due) != 1 || due[0].Plan == "" {
 		t.Fatalf("due = %+v, %v; want the new cohort with its plan", due, err)
+	}
+	// Another replica finds it held until the lease lapses.
+	if again, err := s.ClaimAnalyticsCohorts(ctx, now, now.Add(-time.Hour), time.Minute, 10); err != nil || len(again) != 0 {
+		t.Fatalf("second claim = %+v, %v; want none while held", again, err)
+	}
+	if later, err := s.ClaimAnalyticsCohorts(ctx, now.Add(2*time.Minute), now.Add(-time.Hour), time.Minute, 10); err != nil || len(later) != 1 {
+		t.Fatalf("claim after the lease = %+v, %v; want it taken over", later, err)
 	}
 	if err := s.ReplaceAnalyticsCohortMembers(ctx, cohort, []string{b, a, uuid.NewString()}, true, now); err != nil {
 		t.Fatal(err)
@@ -155,13 +162,13 @@ func TestPg_AnalyticsCohorts(t *testing.T) {
 	if err != nil || got.Members != 2 || !got.Truncated || got.RefreshedAt == nil {
 		t.Fatalf("after refresh = %+v, %v; want 2 members of the account", got, err)
 	}
-	if due, err = s.DueAnalyticsCohorts(ctx, now.Add(-time.Hour), 10); err != nil || len(due) != 0 {
+	if due, err = s.ClaimAnalyticsCohorts(ctx, now, now.Add(-time.Hour), time.Minute, 10); err != nil || len(due) != 0 {
 		t.Fatalf("due after refresh = %+v, %v; want none", due, err)
 	}
 	if _, err := s.RequestAnalyticsCohortRefresh(ctx, f.env, "signed-up", now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if due, err = s.DueAnalyticsCohorts(ctx, now.Add(-time.Hour), 10); err != nil || len(due) != 1 {
+	if due, err = s.ClaimAnalyticsCohorts(ctx, now, now.Add(-time.Hour), time.Minute, 10); err != nil || len(due) != 1 {
 		t.Fatalf("due after a requested refresh = %+v, %v", due, err)
 	}
 

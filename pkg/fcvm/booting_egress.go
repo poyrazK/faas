@@ -61,6 +61,8 @@ func (m *Manager) adoptBootingEgressLocked(inst *Instance) {
 	if inst.resolvedEgressGeneration == "" {
 		inst.resolvedEgressGeneration = owner.resolvedEgressGeneration
 	}
+	// The guest confirmed its IPv6 link while booting (watchGuestIPv6Boot).
+	inst.guestIPv6 = inst.guestIPv6 || owner.guestIPv6 && inst.Net.IPv6 && !inst.ipv6Revoked
 	if inst.networkPolicyMu == nil {
 		inst.networkPolicyMu = owner.networkPolicyMu
 	}
@@ -69,5 +71,11 @@ func (m *Manager) adoptBootingEgressLocked(inst *Instance) {
 	}
 	if inst.databaseEgress == nil {
 		inst.databaseEgress = owner.databaseEgress
+	}
+	// The names behind grants made while booting, so a live network update
+	// can revoke an address only a now-refused name holds
+	// (ADR-20261210094342 §4).
+	if inst.sandboxGrantNames == nil {
+		inst.sandboxGrantNames = owner.sandboxGrantNames
 	}
 }

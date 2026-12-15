@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
+	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -302,6 +303,7 @@ const CloudflaredMetricsDiscoveryPath = cloudflaredMetricsDiscoveryPath
 const S3GatewayComputeMetricsDiscoveryPath = s3GatewayComputeMetricsDiscoveryPath
 const CloudflaredS3MetricsDiscoveryPath = cloudflaredS3MetricsDiscoveryPath
 const AgentproxydNodeMetricsDiscoveryPath = agentproxydNodeMetricsDiscoveryPath
+const ForwarddMetricsDiscoveryPath = forwarddMetricsDiscoveryPath
 const ServiceCallerKeysCacheControl = serviceCallerKeysCacheControl
 
 // sessionCookie is the legacy session cookie name test fixtures send; the
@@ -583,6 +585,14 @@ func RunFlagExperimentPass(s *server, now time.Time) {
 	events, _ := s.store.(state.FlagEventStore)
 	r := &flagExperimentReconciler{server: s, store: s.store.(state.FlagExperimentStore), events: events}
 	r.runPass(context.Background(), now)
+	// Cohorts refresh in their own loop (startCohortRefresher); a test pass
+	// runs it too.
+	r.refreshCohorts(context.Background(), now)
+}
+
+// StartCohortRefresher starts the cohort refresher loop until ctx ends.
+func StartCohortRefresher(ctx context.Context, s *server) {
+	startCohortRefresher(ctx, s, nil)
 }
 
 func FeatureFlagRequiredCapabilities(config flags.Config) []string {
@@ -702,6 +712,12 @@ var NewCloneCoordinatorFixture = newCloneCoordinatorFixture
 // fence; postgres binds a point-in-time-restorable managed database.
 func NewCloneSourceFixture(t *testing.T, postgres bool) cloneCoordinatorFixture {
 	return newCloneSourceFixture(t, cloneSourceData{postgres: postgres}, false)
+}
+
+// NewKeylessCloneSourceFixture builds a clone source whose first workload
+// holds a keyless binding to a bucket (ADR-20261208152756 amendment 1).
+func NewKeylessCloneSourceFixture(t *testing.T) cloneCoordinatorFixture {
+	return newCloneSourceFixture(t, cloneSourceData{objects: true, keylessBinding: true}, true)
 }
 
 var NewForceHarness = newForceHarness
@@ -1339,6 +1355,21 @@ func (r *server) ConfigureDurableEntities(p0 context.Context, p1 func(string) st
 func (r *server) ConfigureOperations(p0 Config, p1 func(string) string) error {
 	return r.configureOperations(p0, p1)
 }
+
+const RuntimeConfigOperationsGeneralAdmission = runtimeConfigOperationsGeneralAdmission
+const RuntimeConfigOperationsGeneralAdmissionKinds = runtimeConfigOperationsGeneralAdmissionKinds
+
+// SetRuntimeValueForTest stores a hot setting's JSON value and applies it, as
+// the runtime-config watcher would.
+func (r *server) SetRuntimeValueForTest(t *testing.T, key string, value json.RawMessage) {
+	t.Helper()
+	if _, err := r.store.UpsertRuntimeConfig(t.Context(), state.RuntimeConfigUpdate{Key: key, Scope: state.RuntimeConfigScopeGlobal, DesiredValue: value, ApplyMode: state.RuntimeConfigApplyHot, Reason: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.runtimeConfig.reconcile(t.Context(), r.store); err != nil {
+		t.Fatal(err)
+	}
+}
 func (r *server) ConfigureQueueWorkload(p0 http.ResponseWriter, p1 *http.Request, p2 state.Account) {
 	r.configureQueueWorkload(p0, p1, p2)
 }
@@ -1724,6 +1755,9 @@ func (r *server) CloudflaredS3MetricsDiscovery(p0 http.ResponseWriter, p1 *http.
 }
 func (r *server) AgentproxydNodeMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
 	r.agentproxydNodeMetricsDiscovery(p0, p1)
+}
+func (r *server) ForwarddMetricsDiscovery(p0 http.ResponseWriter, p1 *http.Request) {
+	r.forwarddMetricsDiscovery(p0, p1)
 }
 func (r *server) SendTestAlertPresetCore(p0 context.Context, p1 state.Account, p2 string, p3 string) (api.TestAlertPresetResponse, *api.Problem) {
 	return r.sendTestAlertPresetCore(p0, p1, p2, p3)
@@ -2533,9 +2567,9 @@ func CapabilitiesWithReleasePhase(enabled bool) *httptest.ResponseRecorder {
 // account with the cluster workload-identity verifier set or nil.
 // CapabilitiesWithInstallationGates runs GET /v1/capabilities for a Scale
 // account with the given installation gates.
-func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling bool) *httptest.ResponseRecorder {
+func CapabilitiesWithInstallationGates(crashSnapshots, forks, profiling, imageRuns bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks}
+	s := &server{crashSnapshotsEnabled: crashSnapshots, appForksEnabled: forks, imageRunsEnabled: imageRuns}
 	s.profileCaptures.Enabled = profiling
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanScale})
 	return recorder
@@ -3023,3 +3057,27 @@ var (
 	WorkloadCallerResult        = workloadCallerResult
 	WorkloadCredentialResultFor = workloadCredentialResultFor
 )
+
+// DigestMailHarness is a server over store with a recording mailer and no
+// internal mail outbox, the production shape for account_digest_mail.go.
+func DigestMailHarness(store state.Store) (*server, *recordingMailer) {
+	mailer := &recordingMailer{}
+	srv := newServerWithDeps(store, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		"example.com", noopNotifier{}, "", mailer, nil, nil, nil, 0, "")
+	return srv, mailer
+}
+
+// NoticeSecretRotationDue runs the digest sweep's notify hook.
+func (s *server) NoticeSecretRotationDue(ctx context.Context, recipient string, notice secretrotation.DigestNotice) error {
+	return s.noticeSecretRotationDue(ctx, recipient, notice)
+}
+
+// SetSendErr makes every later send fail with err.
+func (m *recordingMailer) SetSendErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sendErr = err
+}
+
+// SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
+var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}

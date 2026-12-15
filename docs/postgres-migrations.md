@@ -75,7 +75,8 @@ Prisma, Drizzle, Knex or `golang-migrate` at `MIGRATION_DATABASE_URL`.
   login.
 - A failed release command fails the deploy and leaves the previous version
   serving. `gregale postgres doctor orders --app my-api` shows the result of
-  the latest release command.
+  the latest release command; see
+  [Fix a failed release command](release-command-failures.md).
 
 ## Write migrations that survive a rollback
 
@@ -89,7 +90,7 @@ release compatible with the schema before and after it:
 
 When a migration has gone wrong, a rollback can also restore the database to
 the start of the release; see
-[Releases that change the database](releases.md#releases-that-change-the-database).
+[Undo a bad migration](rollback-with-database.md).
 
 ## Try a migration on a copy first
 

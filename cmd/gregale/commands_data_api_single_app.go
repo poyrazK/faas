@@ -328,8 +328,9 @@ func cmdDataAPIDeploy(args []string) int {
 	if err != nil {
 		return printErr("Could not set the Data API lifecycle hooks", err)
 	}
-	// APIs created before the scale-out default get it here too; a value
-	// already on the app stays.
+	// APIs created before the scale-out default get it here too, and a
+	// default declared for another pool or RAM moves to the app's; an
+	// owner's value stays.
 	if updated.Slug == "" {
 		updated.Slug = fs.Arg(0)
 	}

@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -212,6 +213,10 @@ func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) ap
 	out := api.SandboxActionResult{SandboxID: id, Seq: seq, Kind: res.Kind, URL: res.Args.URL, Ref: res.Args.Ref, Key: res.Args.Key,
 		Direction: res.Args.Direction, Values: res.Args.Values, WaitFor: res.Args.WaitFor, WaitMS: res.Args.WaitMS, Paths: res.Args.Paths,
 		Tab: res.Args.Tab, Tool: res.Args.Tool, State: res.State, ExitCode: res.ExitCode}
+	if slices.Contains(api.SandboxBrowserActionKinds, res.Kind) {
+		// ADR-20261211201414: a desktop action's button is its own.
+		out.Button, out.SandboxBrowserForm = res.Args.Button, res.Args.SandboxBrowserForm
+	}
 	if res.Screenshot.Key != "" && res.Screenshot.Bytes > 0 {
 		out.ScreenshotURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/screenshot"
 	}

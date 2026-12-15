@@ -1,0 +1,216 @@
+package api
+
+// Named sandbox volumes (ADR-20261209094558 §2): an account's volumes apart
+// from any session. One session attaches a volume read-write at a time; any
+// number attach a stored version of it read-only. Volumes attach at create.
+
+import (
+	"fmt"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+)
+
+// Named volume attachment modes.
+const (
+	SandboxVolumeModeRW = "rw"
+	SandboxVolumeModeRO = "ro"
+)
+
+// Named volume problem codes.
+const (
+	// CodeSandboxVolumeExists: the account has a volume of that name.
+	CodeSandboxVolumeExists = "sandbox_volume_exists"
+	// CodeSandboxVolumeNotFound: no such volume, or a deleted one.
+	CodeSandboxVolumeNotFound = "sandbox_volume_not_found"
+	// CodeSandboxVolumeVersionNotFound: the volume has no stored version of
+	// that ID.
+	CodeSandboxVolumeVersionNotFound = "sandbox_volume_version_not_found"
+	// CodeSandboxVolumeInUse: a session writes the volume, or a live
+	// session attaches it.
+	CodeSandboxVolumeInUse = "sandbox_volume_in_use"
+	// CodeSandboxVolumeRWAttached: a fork or checkpoint of a session holding
+	// a named volume read-write, or reading one that had no version.
+	CodeSandboxVolumeRWAttached = "sandbox_volume_rw_attached"
+	// CodeSandboxVolumeCopying: the volume's copy of another volume's
+	// version (from_version) is not stored yet; retry shortly.
+	CodeSandboxVolumeCopying = "sandbox_volume_copying"
+)
+
+// SandboxVolumeAttach is one named volume a new session attaches.
+type SandboxVolumeAttach struct {
+	// Volume is the volume's ID or name.
+	Volume string `json:"volume"`
+	// MountPath is where the guest mounts it: absolute, outside the system
+	// directories, /workspace and /tmp, and not inside another attachment.
+	MountPath string `json:"mount_path"`
+	// Mode is rw (the default; the session takes the writer lease) or ro.
+	Mode string `json:"mode,omitempty"`
+	// Version pins a read-only attachment; empty is the newest stored
+	// version at create.
+	Version string `json:"version,omitempty"`
+}
+
+// SandboxVolumeAttachment is a named volume a session attached.
+type SandboxVolumeAttachment struct {
+	VolumeID  string `json:"volume_id"`
+	Name      string `json:"name"`
+	MountPath string `json:"mount_path"`
+	Mode      string `json:"mode"`
+	Version   string `json:"version,omitempty"`
+}
+
+// CreateSandboxVolumeRequest is POST /v1/sandbox-volumes.
+type CreateSandboxVolumeRequest struct {
+	Name string `json:"name"`
+	// SizeGB is required for an empty volume. With FromVersion, 0 takes
+	// the source volume's size, and a smaller one is refused.
+	SizeGB int               `json:"size_gb,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
+	// FromVersion creates the volume from a stored version of another of
+	// the account's volumes: a manifest copy that shares its chunks. The
+	// volume attaches once the copy is stored (copy_from_version clears).
+	FromVersion string `json:"from_version,omitempty"`
+}
+
+// GrowSandboxVolumeRequest is PATCH /v1/sandbox-volumes/{id}.
+type GrowSandboxVolumeRequest struct {
+	SizeGB int `json:"size_gb"`
+}
+
+// SandboxVolume is one named volume.
+type SandboxVolume struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	SizeGB int    `json:"size_gb"`
+	// WriterSandboxID is the session attaching it read-write, if any.
+	WriterSandboxID string `json:"writer_sandbox_id,omitempty"`
+	// VersionRequestedAt is when a version was asked of the writer
+	// (POST /v1/sandbox-volumes/{id}/versions) and not yet stored; the
+	// version that answers it is the first newer than it.
+	VersionRequestedAt *time.Time `json:"version_requested_at,omitempty"`
+	// CopyFromVersion is the version the volume was created from while its
+	// copy is not stored yet; no session attaches it until then.
+	CopyFromVersion string                `json:"copy_from_version,omitempty"`
+	LatestVersion   *SandboxVolumeVersion `json:"latest_version,omitempty"`
+	// StoredBytes is what its stored versions keep, billed as sandbox
+	// storage.
+	StoredBytes int64             `json:"stored_bytes"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	CreatedAt   time.Time         `json:"created_at"`
+}
+
+// SandboxVolumeVersion is one stored backup of a named volume.
+type SandboxVolumeVersion struct {
+	ID        string     `json:"id"`
+	State     string     `json:"state"`
+	Reason    string     `json:"reason,omitempty"`
+	SandboxID string     `json:"sandbox_id,omitempty"`
+	SizeBytes int64      `json:"size_bytes"`
+	CreatedAt time.Time  `json:"created_at"`
+	StoredAt  *time.Time `json:"stored_at,omitempty"`
+}
+
+// SandboxVolumeList is GET /v1/sandbox-volumes, newest first.
+type SandboxVolumeList struct {
+	Items []SandboxVolume `json:"items"`
+}
+
+// SandboxVolumeVersionList is GET /v1/sandbox-volumes/{id}/versions, newest
+// first.
+type SandboxVolumeVersionList struct {
+	Items []SandboxVolumeVersion `json:"items"`
+}
+
+// ValidSandboxVolumeName reports a volume name: 1-63 lowercase letters,
+// digits and inner hyphens, as a template's.
+func ValidSandboxVolumeName(name string) bool { return ValidSandboxTemplateName(name) }
+
+// sandboxVolumeReservedPaths are the guest directories a named volume never
+// mounts on or under. /var holds system state the guest and Docker need
+// (/var/lib/docker, /var/log).
+var sandboxVolumeReservedPaths = []string{"/proc", "/sys", "/dev", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32",
+	"/lib64", "/libx32", "/workspace", "/tmp", "/run", "/boot", "/var"}
+
+// SandboxVolumeMountPathProblem says why a mount path is refused, or "".
+func SandboxVolumeMountPathProblem(p string) string {
+	switch {
+	case p == "" || !strings.HasPrefix(p, "/"):
+		return "mount_path must be absolute"
+	case len(p) > SandboxVolumeMountPathMax:
+		return fmt.Sprintf("mount_path is longer than %d bytes", SandboxVolumeMountPathMax)
+	case path.Clean(p) != p:
+		return "mount_path must be clean (no trailing slash, '.', '..' or '//')"
+	case p == "/":
+		return "mount_path cannot be /"
+	case strings.ContainsAny(p, " \t\n\\,:\"\x00"):
+		return "mount_path cannot hold spaces, commas, colons, quotes or backslashes"
+	}
+	for _, r := range sandboxVolumeReservedPaths {
+		if p == r || strings.HasPrefix(p, r+"/") {
+			return fmt.Sprintf("mount_path cannot be %s or inside it", r)
+		}
+	}
+	return ""
+}
+
+// SandboxVolumeMountsNest reports whether one mount path is inside the
+// other, or they are the same.
+func SandboxVolumeMountsNest(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// ErrSandboxVolumeExists is a volume naming one the account has.
+func ErrSandboxVolumeExists(name string) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeExists, "Sandbox volume exists",
+		fmt.Sprintf("the account already has a sandbox volume named %q; delete it or pick another name", name))
+}
+
+// ErrSandboxVolumeNotFound is a reference to no live volume.
+func ErrSandboxVolumeNotFound(ref string) *Problem {
+	return NewProblem(http.StatusNotFound, CodeSandboxVolumeNotFound, "Sandbox volume not found",
+		fmt.Sprintf("the account has no sandbox volume %q", ref))
+}
+
+// ErrSandboxVolumeVersionNotFound is a read-only attachment naming a version
+// the volume has not stored.
+func ErrSandboxVolumeVersionNotFound(volume string) *Problem {
+	return NewProblem(http.StatusNotFound, CodeSandboxVolumeVersionNotFound, "Sandbox volume version not found",
+		fmt.Sprintf("sandbox volume %q has no stored version of that ID; list them with GET /v1/sandbox-volumes/{id}/versions", volume))
+}
+
+// ErrSandboxVolumeInUse is a second writer, or a grow or delete of a volume
+// a session uses.
+func ErrSandboxVolumeInUse(volume, writer string) *Problem {
+	detail := fmt.Sprintf("sandbox volume %q is attached by a live session", volume)
+	if writer != "" {
+		detail = fmt.Sprintf("sandbox volume %q is written by sandbox %s; a volume has one writer at a time. Attach a version read-only, or wait for that session to end", volume, writer)
+	}
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use", detail)
+}
+
+// ErrSandboxVolumeCheckpointed is a delete of a volume that live
+// checkpoints' sessions attach.
+func ErrSandboxVolumeCheckpointed(volume string, checkpoints int) *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeInUse, "Sandbox volume in use",
+		fmt.Sprintf("sandbox volume %q is attached by %d live sandbox checkpoint(s); delete them first", volume, checkpoints))
+}
+
+// ErrSandboxVolumeCopying is an attach of a volume whose from_version copy
+// is not stored yet.
+func ErrSandboxVolumeCopying() *Problem {
+	p := NewProblem(http.StatusConflict, CodeSandboxVolumeCopying, "Sandbox volume copy in progress",
+		"the volume's copy of its from_version is not stored yet; retry in a few seconds")
+	retry := true
+	p.Retryable = &retry
+	return p
+}
+
+// ErrSandboxVolumeRWAttached is a fork or checkpoint of a session holding
+// a named volume read-write, or reading one that had no version: only
+// read-only versions carry over (ADR-20261209094558 §2.5).
+func ErrSandboxVolumeRWAttached() *Problem {
+	return NewProblem(http.StatusConflict, CodeSandboxVolumeRWAttached, "Sandbox holds named volumes",
+		"a fork or checkpoint carries read-only volume versions only; this session writes a named volume, or reads one that had no version")
+}

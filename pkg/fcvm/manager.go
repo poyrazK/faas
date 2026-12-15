@@ -449,6 +449,13 @@ type Instance struct {
 	Lease                     Lease
 	Net                       netns.Config
 	Method                    WakeMethod // how it came up; a restore that fell back reads WakeColdBoot
+	// guestIPv6 is whether the guest holds its IPv6 link: booted with it,
+	// or confirmed by the resume hook (ADR-20261213134629 §8). Net.IPv6 is
+	// the namespace's side. Guarded by Manager.mu.
+	guestIPv6 bool
+	// ipv6Revoked: the VM lost IPv6 while running (revokeTenantIPv6); later
+	// resume hooks ask the guest to keep it off. Guarded by Manager.mu.
+	ipv6Revoked bool
 
 	runtimeAdmissionReceipt runtimeadmission.Receipt
 	// admissionHeldFrom is the incarnation that issued runtimeAdmissionReceipt
@@ -471,6 +478,10 @@ type Instance struct {
 	// it serves sandbox calls, and only for that session. WakeSandbox sets
 	// it.
 	SandboxID string
+	// sandboxSession is the session owner's state while the session may be
+	// adopted across a vmmd restart, nil otherwise (sandbox_adoption.go).
+	// Guarded by Manager.mu.
+	sandboxSession json.RawMessage
 	// agentEgressIP is the VM's address in this node's agent tunnel slice
 	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
 	agentEgressIP netip.Addr
@@ -585,6 +596,7 @@ type Instance struct {
 	AppID string
 	// WakeID and NodeID bind traffic-readiness observations to this live VM.
 	WakeID, NodeID string
+	appResources   appResourceSample
 
 	// AccountID is the apps.account_id the instance was woken
 	// for (mirrors AppID). Captured from WakeRequest.AccountID
@@ -787,6 +799,27 @@ type Instance struct {
 	// ones a session reports.
 	webLog           []SandboxWebDomain
 	webRefusedLogged map[string]bool
+	// sandboxGrantNames are the names each granted address of a sandbox
+	// session's VM was resolved for, so a live policy change revokes only
+	// addresses no allowed name holds (ADR-20261210094342 §4).
+	sandboxGrantNames map[netip.Addr]map[string]struct{}
+	// sandboxRulePairs is when each address . port pair in a web-mode
+	// session's egress_rule_pairs set expires (ADR-20261211105334 §3).
+	sandboxRulePairs map[databaseEgressKey]time.Time
+	// sandboxNetworkBroken: a live network update failed part way, so the
+	// VM's policy is between two revisions and no later update may build on
+	// it (ADR-20261210094342 §4); the session ends.
+	sandboxNetworkBroken bool
+	// sandboxNetworkMu serialises live network updates to the VM;
+	// sandboxNetworkRevision is the last one applied, so a revision sent
+	// again (after a stream reattach) is answered without redoing it.
+	sandboxNetworkMu       *sync.Mutex
+	sandboxNetworkRevision int64
+	// sandboxGrantNamesUnknown: the session was adopted across a vmmd
+	// restart, so the addresses granted before it have no recorded names;
+	// the next policy change revokes them (ADR-20261122132055 amendment
+	// "adoption across a vmmd restart").
+	sandboxGrantNamesUnknown bool
 	// TailCount (issue #667 / ADR-078) is the in-memory
 	// mirror of the per-instance `tail_count` SQL column.
 	// Incremented by the runner's WaitGroup each time a
@@ -1030,6 +1063,14 @@ type Manager struct {
 	// without the ADR-372 tenant egress gateway (FAAS_SANDBOX_WEB_NODE_EGRESS,
 	// development and test fleets only; ADR-20261112121456 §3).
 	sandboxWebNodeEgress bool
+	// tenantIPv6 gives VMs created from now on IPv6 egress when
+	// tenantIPv6For allows it (ADR-20261213134629 §6).
+	tenantIPv6 bool
+	// tenantIPv6BridgeAddr is br-tenants' IPv6 address, set by
+	// PrepareTenantIPv6Bridge; ensureTenantIPv6Bridge re-asserts it.
+	tenantIPv6BridgeMu   sync.Mutex
+	tenantIPv6BridgeAddr netip.Prefix
+	tenantIPv6BridgeSeen time.Time
 	// releaseConnectionsOnDestroy resets an app guest's TCP connections
 	// before teardown destroys it (ADR-20261109130000).
 	releaseConnectionsOnDestroy bool
@@ -1081,6 +1122,8 @@ type Manager struct {
 	adoptAdmittedRuntimes bool
 	// adoptionDriveBase: see WithAdoptionDriveBase.
 	adoptionDriveBase bool
+	// adoptSandboxSessions: see WithSandboxAdoption.
+	adoptSandboxSessions bool
 	// sandboxSlice holds faas-tenant-sandbox.slice's startup weight while
 	// sessions start (sandbox_slice.go).
 	sandboxSlice sandboxSliceCPU
@@ -4157,6 +4200,15 @@ type WakeRequest struct {
 	// sandboxVolume is a persistent sandbox session's workspace volume
 	// (ADR-20261122132055 §4), a host path WakeSandbox sets.
 	sandboxVolume string
+	// sandboxNamedVolumes are a sandbox session's named volumes
+	// (ADR-20261209094558 §2.4), which WakeSandbox sets; such a wake always
+	// cold boots.
+	sandboxNamedVolumes []SandboxNamedVolumeDrive
+	// sandboxColdLayerKey is the drive1 a sandbox session's capture restore
+	// cold boots on when the capture cannot restore (ADR-20261209094558
+	// §1.4): the capture's own drive, so the disk outlives its memory.
+	// WakeSandbox sets it for a session capture without a workspace volume.
+	sandboxColdLayerKey string
 	// sandboxLayerBytes is an ephemeral sandbox session's drive1 size, its
 	// plan's workspace (WakeSandbox sets it).
 	sandboxLayerBytes int64
@@ -5503,6 +5555,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
 		}
 		applySandboxWebEgress(&nc, req.Plan)
+		if err := applySandboxRuleSets(&nc, req.sandboxEgressAllow, req.sandboxEgressDeny); err != nil {
+			return nil, fmt.Errorf("wake %s: %w", req.Instance, err)
+		}
 	case !req.ExecutionOnly:
 		applyTenantEgressPolicy(&nc, req.Plan, req.EgressPorts)
 		nc.DNSGated = nc.DNSGated && !m.dnsGatingOff
@@ -5669,6 +5724,13 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	if !qualificationOnly && !req.Quarantine {
 		nc.EgressAllowlist = m.mergeOperatorBundle(nc.EgressAllowlist)
 	}
+	// IPv6 is decided on the merged allowlist: an IPv4-only operator bundle
+	// closes the ip6 family as surely as an IPv4-only app list.
+	nc.IPv6 = m.tenantIPv6For(req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
+	// A restore asks the guest to match the namespace's IPv6 and learns
+	// whether it did (ADR-20261213134629 §8).
+	wakeNet := &resumeNetwork{ipv6: nc.IPv6}
+	ctx = withResumeNetwork(ctx, wakeNet)
 
 	// ADR-098 C11: capture the per-boundary timings (netns+TAP /
 	// restore / guest-ready) on a private struct that bringUp
@@ -5683,6 +5745,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	// + veth pair wiring. Stays roughly constant per shape, so a
 	// sudden spike is a host-level signal not a workload signal.
 	phases.mark("pre_network")
+	if nc.IPv6 && req.Snapshot == nil {
+		m.watchGuestIPv6Boot(ctx, req.Instance, nc.Netns)
+	}
 	// Native recovery serializes host helpers and image staging under one
 	// owner. Starting network helpers alongside jail provisioning can leave a
 	// helper in flight when image staging checks the owner's retired effects.
@@ -5776,6 +5841,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		phases.mark("setup_network")
 		timings.prepare = phases.prepareTimings()
 		method, err = m.bringUp(ctx, lease, nc, req, &timings)
+	}
+	if err == nil && nc.IPv6 && req.Snapshot != nil && method == WakeColdBoot {
+		m.watchGuestIPv6Boot(ctx, req.Instance, nc.Netns) // a restore fell back
 	}
 	// Restore fallback replaces the process while retaining its physical lease.
 	// Receipt observation, later lifecycle calls and failed-boot cleanup must
@@ -6000,6 +6068,9 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		functionDestination: m.functionDestinationForWake(req),
 		publicForwardTarget: publicTarget,
 		Lease:               lease, Net: nc, Method: method, wakeID: wakeID, resumeIdentity: resumeIdentity,
+		// A cold boot's guest confirms through its console
+		// (watchGuestIPv6Boot), a restore's through the resume hook.
+		guestIPv6:     nc.IPv6 && wakeNet.guest.Load(),
 		adoptionVCPUs: req.VcpuCount, adoptionMemSizeMiB: req.MemSizeMiB,
 		ExecutionOnly: req.ExecutionOnly, executionTemplateOnly: req.executionTemplateOnly, DataRepairOnly: req.dataRepairOnly, AgentRunOnly: req.agentRunOnly, SandboxID: req.sandboxID, AgentRunRelay: req.agentRunRelay, AppTaskOnly: req.AppTaskOnly, QualificationOnly: qualificationOnly, Paused: req.KeepPaused, warmSpare: req.KeepPaused,
 		ExecutionID:                     executionID,
@@ -6185,6 +6256,12 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 		break
 	}
 	phases.mark("post_bring_up")
+	// A static egress pin that landed during bring-up revoked only the VMs
+	// already live; the pin is published before that scan, so this check
+	// sees any pin the scan missed (ADR-20261213134629 §1).
+	if nc.IPv6 && req.AppID != "" && m.appStaticEgressPinned(req.AppID) {
+		m.revokeTenantIPv6(ctx, inst)
+	}
 	m.markAdoptionDirty(req.Instance)
 	if !req.ExecutionOnly {
 		_ = m.renderHostSMTPAllowlistRules(ctx, true)
@@ -6367,17 +6444,18 @@ func (m *Manager) bringUp(ctx context.Context, lease Lease, nc netns.Config, req
 			// path. Non-empty → Restore stages one extra drive
 			// per entry (read-only for sidecars, read-write for
 			// the main workload's drive1). Additive per ADR-016.
-			Workloads:          buildWorkloadsForRestore(req),
-			SecretsEnvJSON:     req.preparedSecretsEnvJSON,
-			APIEnvJSON:         req.preparedAPIEnvJSON,
-			ServiceDiscoveryIP: serviceDiscoveryIP,
-			Networkless:        req.networkless(),
-			KeepPaused:         req.KeepPaused,
-			AgentInput:         req.agentRunOnly,
-			InputKey:           req.agentRunInputKey,
-			SandboxVolume:      req.sandboxVolume,
-			SandboxLayerBytes:  req.sandboxLayerBytes,
-			sandboxTrackDirty:  req.sandboxTrackDirty,
+			Workloads:           buildWorkloadsForRestore(req),
+			SecretsEnvJSON:      req.preparedSecretsEnvJSON,
+			APIEnvJSON:          req.preparedAPIEnvJSON,
+			ServiceDiscoveryIP:  serviceDiscoveryIP,
+			Networkless:         req.networkless(),
+			KeepPaused:          req.KeepPaused,
+			AgentInput:          req.agentRunOnly,
+			InputKey:            req.agentRunInputKey,
+			SandboxVolume:       req.sandboxVolume,
+			SandboxNamedVolumes: req.sandboxNamedVolumes,
+			SandboxLayerBytes:   req.sandboxLayerBytes,
+			sandboxTrackDirty:   req.sandboxTrackDirty,
 		}
 		if timings != nil {
 			// ADR-192: hand the pre-restore Manager phases to the VMM so
@@ -7224,14 +7302,18 @@ func (m *Manager) resumeAndProbe(ctx context.Context, op string, inst *Instance,
 		if !ok {
 			return fmt.Errorf("%s %s: image healthcheck capability unavailable", op, instance)
 		}
-		if err := m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano()); err != nil {
+		if err := m.resumeHookWithNetwork(ctx, inst, func(ctx context.Context) error {
+			return m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano())
+		}); err != nil {
 			return fmt.Errorf("%s %s: resume hook: %w", op, instance, err)
 		}
 		if err := checker.WaitImageHealthcheck(ctx, inst.Lease, inst.StartupDeadlineS); err != nil {
 			return err
 		}
 	} else if runResumeHook {
-		if err := m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano()); err != nil {
+		if err := m.resumeHookWithNetwork(ctx, inst, func(ctx context.Context) error {
+			return m.vmm.TriggerResumeHook(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, time.Now().UnixNano())
+		}); err != nil {
 			return fmt.Errorf("%s %s: resume hook: %w", op, instance, err)
 		}
 	}
@@ -8185,6 +8267,17 @@ func (m *Manager) updateEgressAllowlist(ctx context.Context, appID string, allow
 		})
 	}
 	m.mu.Unlock()
+	// An allowlist without an IPv6 prefix closes the ip6 family, which
+	// drops silently: an AAAA-first client would wait for its connect
+	// timeout. Such VMs lose IPv6 (ADR-20261213134629 §1) until their next
+	// wake, which decides again.
+	if allowlistClosesIPv6(allowlist) {
+		for _, t := range targets {
+			if t.net.IPv6 {
+				m.revokeTenantIPv6(ctx, t.instance)
+			}
+		}
+	}
 	if len(targets) == 0 {
 		return nil // no live instances for this app — idempotent
 	}
@@ -8833,13 +8926,23 @@ func (m *Manager) applyStaticEgressIPLocked(ctx context.Context, accountID, appI
 
 	// Rebuild using every live or starting VM's lease. Apps without a
 	// source keep their desired pin for their next wake.
+	var revoke []*Instance
 	m.mu.Lock()
 	for id, inst := range m.live {
 		if inst.AppID == appID {
 			m.markAdoptionDirty(id)
+			if (next != nil || blocked) && inst.Net.IPv6 {
+				revoke = append(revoke, inst)
+			}
 		}
 	}
 	m.mu.Unlock()
+	// A pinned app's egress must leave from its static address, which is
+	// IPv4 only: running VMs lose IPv6 now, not at their next wake
+	// (ADR-20261213134629 §1).
+	for _, inst := range revoke {
+		m.revokeTenantIPv6(ctx, inst)
+	}
 	if err := m.rebuildHostStaticEgressRules(ctx); err != nil {
 		return err
 	}
@@ -9630,6 +9733,9 @@ func workloadNamesFor(sidecars []WorkloadSpec) []string {
 func layerKeyForColdBoot(req WakeRequest) string {
 	if len(req.Sidecars) > 0 {
 		return ""
+	}
+	if req.sandboxColdLayerKey != "" {
+		return req.sandboxColdLayerKey
 	}
 	return req.LayerKey
 }

@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     ErrNotFound,
     FaaSClient,
     FaaSClientOptions,
@@ -23,13 +23,13 @@ from faas_sdk import (
     RetryOptions,
     RetryPolicy,
 )
-from faas_sdk.api.deployments import list_app_deployments, list_deployments
-from faas_sdk.models.build_response import BuildResponse
-from faas_sdk.models.deployment_list_response import DeploymentListResponse
-from faas_sdk.models.deployment_response import DeploymentResponse
-from faas_sdk.preview import FaaSClient as PreviewClient
-from faas_sdk.preview.api.deployments import list_app_deployments as preview_list_app
-from faas_sdk.preview.api.deployments import list_deployments as preview_list_account
+from gregale.api.deployments import list_app_deployments, list_deployments
+from gregale.models.build_response import BuildResponse
+from gregale.models.deployment_list_response import DeploymentListResponse
+from gregale.models.deployment_response import DeploymentResponse
+from gregale.preview import FaaSClient as PreviewClient
+from gregale.preview.api.deployments import list_app_deployments as preview_list_app
+from gregale.preview.api.deployments import list_deployments as preview_list_account
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = SDK / "request-contracts/pagination.json"
@@ -199,7 +199,7 @@ def test_cursor_generator_adaptation_is_idempotent_and_fails_closed(tmp_path):
     spec.loader.exec_module(generator)
     for prefix in ("", "preview/"):
         for name in ("list_app_deployments.py", "list_deployments.py"):
-            source = SDK / "faas_sdk" / prefix / "api/deployments" / name
+            source = SDK / "gregale" / prefix / "api/deployments" / name
             target = tmp_path / prefix / "api/deployments" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())

@@ -61,3 +61,41 @@ func TestCreateAppTaskRequestSchemaRunTimeouts(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261201151132 amendment 1 — the migration tunnel built-in.
+func TestAppTaskPgTunnelCommand(t *testing.T) {
+	valid := AppTaskPgTunnelCommandFor("MIGRATION_DATABASE_URL")
+	if key, ok := ParseAppTaskPgTunnelCommand(valid); !ok || key != "MIGRATION_DATABASE_URL" {
+		t.Fatalf("ParseAppTaskPgTunnelCommand(%q) = %q, %v", valid, key, ok)
+	}
+	if key, ok := AppTaskSchemaCommandEnvKey(valid); !ok || key != "MIGRATION_DATABASE_URL" || !IsAppTaskSchemaCommand(valid) {
+		t.Fatalf("schema env key = %q, %v", key, ok)
+	}
+	for name, command := range map[string][]string{
+		"no key":         {AppTaskPgTunnelCommand},
+		"bad key":        {AppTaskPgTunnelCommand, "lower-case"},
+		"extra argument": {AppTaskPgTunnelCommand, "MIGRATION_DATABASE_URL", "x"},
+	} {
+		if _, ok := ParseAppTaskPgTunnelCommand(command); ok {
+			t.Fatalf("%s: %q parsed", name, command)
+		}
+	}
+	resolved, problem := CreateAppTaskRequest{Command: valid, Interactive: true}.Resolve()
+	if problem != nil || resolved.TimeoutSeconds != PostgresMigrationTunnelDefaultTimeoutSeconds {
+		t.Fatalf("default timeout = %d, %v", resolved.TimeoutSeconds, problem)
+	}
+	if resolved, problem := (CreateAppTaskRequest{Command: valid, Interactive: true, TimeoutSeconds: PostgresMigrationTunnelMaxTimeoutSeconds}).Resolve(); problem != nil || resolved.TimeoutSeconds != PostgresMigrationTunnelMaxTimeoutSeconds {
+		t.Fatalf("max timeout = %d, %v", resolved.TimeoutSeconds, problem)
+	}
+	for name, request := range map[string]CreateAppTaskRequest{
+		"over the maximum": {Command: valid, Interactive: true, TimeoutSeconds: PostgresMigrationTunnelMaxTimeoutSeconds + 1},
+		"not interactive":  {Command: valid},
+		"tty":              {Command: valid, Interactive: true, TTY: true},
+		"shell":            {Command: valid, Interactive: true, CommandShell: true},
+		"malformed":        {Command: []string{AppTaskPgTunnelCommand}, Interactive: true},
+	} {
+		if _, problem := request.Resolve(); problem == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}

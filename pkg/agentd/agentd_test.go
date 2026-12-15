@@ -54,6 +54,8 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		CREATE TABLE app_webhook_deliveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), webhook_id uuid NOT NULL, app_id uuid,
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
+		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
+			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
@@ -107,7 +109,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261126171607300_sandbox_volumes.sql", "20261127074004247_sandbox_session_forks.sql", "20261128170918790_sandbox_storage_hours.sql",
 		"20261130084554100_sandbox_browser_profiles.sql", "20261130084554200_sandbox_browser_profiles_idx.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261201164451100_sandbox_browser_recordings.sql",
-		"20261201164451200_sandbox_storage_hours_browser_recordings.sql",
+		"20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
 		// ADR-20261202083459: browser challenges, egress proxies.
@@ -147,7 +149,28 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261208072512: pdf kind (kind CHECK v10) and kept PDFs.
 		"20261209180000100_sandbox_browser_pdf.sql", "20261209180000200_sandbox_browser_pdf_validate.sql",
 		// ADR-20261208174206: brokered credentials on sandbox sessions.
-		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql"} {
+		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
+		// ADR-20261122132055 memory delta amendment: capture delta bases.
+		"20261210095318100_sandbox_capture_delta_base.sql",
+		// ADR-20261209153953: creator key, budget charges; amendment 1: close reasons.
+		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
+		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
+		// ADR-20261209094558 §1: checkpoints.
+		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
+		// ADR-20261209094558 §2: named volumes.
+		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
+		"20261210152323100_sandbox_desktop_choose_file.sql", "20261210152323200_sandbox_desktop_choose_file_validate.sql",
+		// ADR-20261210094342: live network revisions.
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql",
+		// ADR-20261210083758: extract kind and sandbox_extractions.
+		"20261211163609100_sandbox_browser_extract.sql", "20261211163609200_sandbox_browser_extract_validate.sql",
+		// Kind CHECK v12: both kinds the two v11 migrations added.
+		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
+		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
+		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
+		// ADR-20261211201414: drag and check (kind CHECK v14).
+		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -155,6 +178,11 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		if err := pgtest.ExecMigration(ctx, t, pool, string(raw), true); err != nil {
 			t.Fatalf("apply %s: %v", name, err)
 		}
+	}
+	// 20261130084554500, not applied here, drops the first kind CHECK; the
+	// later kinds (extract, ADR-20261210083758) pass only the versioned one.
+	if _, err := pool.Exec(ctx, `ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_check`); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id) VALUES ($1)`, account); err != nil {
 		t.Fatal(err)

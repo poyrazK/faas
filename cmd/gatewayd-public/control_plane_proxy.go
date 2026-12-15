@@ -252,6 +252,14 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"Not found", "the requested API route does not exist"))
 		return
 	}
+	// The API host serves JSON endpoints, not pages. Endpoint URLs quoted in
+	// docs and code otherwise get crawled and reported as 404/4xx pages. Only
+	// the exact API host: the apex site and app hosts keep their own
+	// robots.txt.
+	if r.URL.Path == "/robots.txt" && isAPIHost(r.Host, p.platformDomain) {
+		serveAPIHostRobots(w, r)
+		return
+	}
 	if r.URL.Path == apid.ApidRootHealthz || r.URL.Path == apid.ApidRootReadyz {
 		if isPlatformHealthHost(r.Host, p.platformDomain) {
 			p.proxy.ServeHTTP(w, r)
@@ -280,6 +288,24 @@ func (p *controlPlaneProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.next.ServeHTTP(w, r)
+}
+
+// apiHostRobotsTxt asks every crawler to skip the whole API host.
+const apiHostRobotsTxt = "User-agent: *\nDisallow: /\n"
+
+func serveAPIHostRobots(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		api.WriteProblem(w, api.NewProblem(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed,
+			"Method not allowed", "robots.txt supports GET and HEAD"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write([]byte(apiHostRobotsTxt))
 }
 
 // platformDomain is the domain whose apex, api. and operations. hosts are

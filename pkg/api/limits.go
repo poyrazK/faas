@@ -791,6 +791,10 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // extends it to MCPLoginKeyIdle from now, never past MCPLoginKeyMaxAge after
 // it was created. A connection unused for a week ends; every one ends within
 // 30 days of consent.
+// CLILoginKeyLabel marks the key `gregale login` mints: a sign-in, which a
+// sandbox session never records as its creator (ADR-20261209153953 §1).
+const CLILoginKeyLabel = "cli-login"
+
 const (
 	MCPLoginKeyLabel  = "mcp-login"
 	MCPLoginKeyIdle   = 7 * 24 * time.Hour
@@ -871,6 +875,11 @@ const SelfVerifiedRouteFailuresPerIPPerMinute = 30
 // instant can pass it by one claim batch; it is a fairness bound, not a
 // quota.
 const AppWebhookMaxInFlightPerAccount = 16
+
+// AccountWebhookEventFilterMax caps how many events one account webhook
+// receiver's filter may name (ADR-20261210083328). The app_webhooks_scope_chk
+// constraint holds the same number; every account event fits under it.
+const AccountWebhookEventFilterMax = 24
 
 // WebhookSecretRotationOverlap is how long a rotated webhook secret stays
 // valid beside its replacement (ADR-20261101093517): outbound deliveries
@@ -11040,6 +11049,20 @@ const (
 	// exploit scan cannot crowd out the events of customers' own rules.
 	EdgeWAFEmergencyEventsPerRuleApp = 10
 	EdgeWAFEmergencyEventsMax        = 500
+	// EdgeWAFMatchLocationsMax is how many match locations (VARIABLE or
+	// VARIABLE:key) a detection event names, and
+	// EdgeWAFMatchLocationKeyMaxBytes the longest key a location keeps;
+	// a longer key is left off (ADR-831 amendment 27). edge_rule_events
+	// checks both.
+	EdgeWAFMatchLocationsMax        = 8
+	EdgeWAFMatchLocationKeyMaxBytes = 64
+	// EdgeWAFBodyBrotliMaxWindowBits is the largest brotli window (log2)
+	// the gateway decodes before an in-path check. A decoder fills its ring
+	// buffer before it yields output, so a 14-byte stream declaring a 16 MiB
+	// window costs ~50 ms of CPU for the first 64 KiB, and 4 MiB (22, the
+	// brotli CLI and Go writer default) ~7 ms. A larger window is scored as
+	// sent (ADR-20261202210153 amendment 10).
+	EdgeWAFBodyBrotliMaxWindowBits = 22
 	// EdgeWAFPromotionMinRuleAgeDays is how old an observe or warn WAF rule
 	// must be before suggestions offer to switch it to block
 	// (ADR-20261020105000 amendment 2). The review behind the offer reads
@@ -12707,6 +12730,27 @@ var (
 	// Only live task instances count against JobConcurrentPerAccount.
 	JobMaxTasksPerRun = [4]int{0, 100, 1000, 5000}
 
+	// JobPrefixMaxObjectsPerRun caps the objects one prefix run may select
+	// (ADR-20261211103408). A larger selection fails the run with the limit
+	// and the observed count; nothing is truncated.
+	JobPrefixMaxObjectsPerRun = [4]int{0, 1000, 25000, 100000}
+
+	// JobPrefixMaxObjectsPerTask caps a prefix run's per_task batch, on
+	// every plan.
+	JobPrefixMaxObjectsPerTask = 1000
+
+	// JobPrefixMaxScannedPerRun caps how many objects one prefix listing
+	// reads, before filters, on every plan, so a huge prefix with a narrow
+	// filter cannot list forever.
+	JobPrefixMaxScannedPerRun = 1_000_000
+
+	// JobPrefixMaxLiveTaskCredentials caps the live run-scoped credentials
+	// one job task attempt holds for its bucket (each lives at most 30
+	// minutes). It is wider than an app instance's cap because every AWS
+	// SDK client in the task fetches its own credential from the container
+	// endpoint, and each presigned object list signs with a new one.
+	JobPrefixMaxLiveTaskCredentials = 64
+
 	// JobMaxRetries is the maximum retry count per task before
 	// dead-letter. Retries use the capped exponential backoff
 	// (JobBackoffBaseSeconds × 2^(attempt-1), capped at
@@ -12911,6 +12955,45 @@ var (
 	// SandboxScreenshotFullPageMaxPx device pixels (Chromium's largest
 	// capture; CSS pixels times the device scale); a larger page is clipped.
 	SandboxScreenshotFullPageMaxPx = 16_384
+	// ADR-20261210083758 §1–§5 (browser extract): the schema is at most
+	// SandboxBrowserExtractSchemaMaxBytes, the instruction and selector at
+	// most SandboxBrowserExtractInstructionMaxChars and
+	// SandboxBrowserExtractSelectorMaxChars characters; the page text the
+	// model reads is at most SandboxBrowserExtractPageMaxChars characters and
+	// SandboxBrowserExtractPageMaxBytes bytes; the model answers in at most
+	// SandboxBrowserExtractMaxOutputTokens tokens, and the kept data is at
+	// most SandboxBrowserExtractDataMaxBytes; an extraction not done within
+	// SandboxBrowserExtractTimeoutSec ends the action; a session runs at most
+	// SandboxBrowserExtractsPerSessionMax extracts.
+	SandboxBrowserExtractSchemaMaxBytes      = 16 << 10
+	SandboxBrowserExtractInstructionMaxChars = 2_000
+	SandboxBrowserExtractSelectorMaxChars    = 500
+	SandboxBrowserExtractPageMaxChars        = 100_000
+	SandboxBrowserExtractPageMaxBytes        = 192 << 10
+	SandboxBrowserExtractMaxOutputTokens     = 4_096
+	SandboxBrowserExtractDataMaxBytes        = 64 << 10
+	SandboxBrowserExtractTimeoutSec          = 120
+	SandboxBrowserExtractsPerSessionMax      = 50
+	// The model name is at most SandboxBrowserExtractModelMaxChars and a
+	// schema nests at most SandboxBrowserExtractSchemaMaxDepth deep; a
+	// failure's detail is cut to SandboxBrowserExtractErrorDetailMaxBytes and
+	// quotes at most SandboxBrowserExtractInvalidAnswerMaxBytes of an answer
+	// that did not match; each outboundd runs SandboxExtractWorkersPerNode
+	// extractions at a time, so one slow provider does not hold the queue.
+	SandboxBrowserExtractModelMaxChars         = 200
+	SandboxBrowserExtractSchemaMaxDepth        = 16
+	SandboxBrowserExtractErrorDetailMaxBytes   = 2_000
+	SandboxBrowserExtractInvalidAnswerMaxBytes = 4 << 10
+	SandboxExtractWorkersPerNode               = 8
+	// ADR-20261211201414 §1–§5 (browser form and page actions): a CSS
+	// selector targeting an element is at most SandboxBrowserSelectorMaxChars
+	// characters; a click clicks at most SandboxBrowserClickCountMax times; a
+	// drag moves in SandboxBrowserDragSteps steps; a network_idle wait ends
+	// after SandboxBrowserNetworkIdleMS with no request in flight.
+	SandboxBrowserSelectorMaxChars = 500
+	SandboxBrowserClickCountMax    = 3
+	SandboxBrowserDragSteps        = 10
+	SandboxBrowserNetworkIdleMS    = 500
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -12968,6 +13051,19 @@ var (
 	// reaches a CAPTCHA asks a person to solve it at most once per interval
 	// (ADR-20261202083459 §3).
 	SandboxBrowserChallengeNotifyIntervalSec = 900
+	// SandboxDesktopHelpHoldSec: a desktop's help request (ADR-20261124075005
+	// amendment 27 §1) holds the agent's mouse and keyboard actions while a
+	// person is in the interactive view, until they leave or the request is
+	// this old, so a request nobody answered never holds a session.
+	SandboxDesktopHelpHoldSec = 1800
+	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
+	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
+	// password can be shorter than a brokered value's floor. A TOTP seed
+	// decodes from base32 to SandboxTypedCredentialTOTPSeedMinBytes to
+	// SandboxTypedCredentialTOTPSeedMaxBytes.
+	SandboxTypedCredentialValueMaxBytes    = 4096
+	SandboxTypedCredentialTOTPSeedMinBytes = 10
+	SandboxTypedCredentialTOTPSeedMaxBytes = 64
 	// SandboxScreenshotMaxBytes caps one gregale_browser screenshot; a larger
 	// one is not kept. SandboxScreenshotRetentionSec is how long a session's
 	// screenshots outlive it (ADR-20261117065818 §5).
@@ -13067,10 +13163,29 @@ var (
 	// SandboxEgressRulesMax bounds each list of a web-mode domain policy
 	// (ADR-20261117091026 §1), an account's default and a session's own.
 	SandboxEgressRulesMax = 100
+	// SandboxEgressAddressRules says whether a plan's web-mode sessions may
+	// hold rules with a port or an address range (ADR-20261211105334 §2):
+	// arbitrary-port egress from Free signups is the common scanning path.
+	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxEgressRangeMinPrefixV4 and SandboxEgressRangeMinPrefixV6 are
+	// the widest ranges one rule may name (ADR-20261211105334 §1), so a rule
+	// cannot open a port to a large share of the internet.
+	SandboxEgressRangeMinPrefixV4 = 16
+	SandboxEgressRangeMinPrefixV6 = 32
 	// SandboxEgressRefusedLogMax bounds the refused domains one session's
 	// log keeps (ADR-20261117091026 §4); its granted ones are bounded by
 	// SandboxWebDistinctDomains.
 	SandboxEgressRefusedLogMax = 1000
+	// SandboxNetworkUpdateWaitSec bounds how long PATCH
+	// /v1/sandboxes/{id}/network waits for the running VM to apply the
+	// change (ADR-20261210094342 §2); past it apid answers
+	// sandbox_network_update_pending and the change still applies or the
+	// session closes.
+	SandboxNetworkUpdateWaitSec = 20
+	// SandboxNetworkApplyTimeoutSec bounds how long agentd waits for vmmd's
+	// answer to a network frame before it closes the session
+	// (ADR-20261210094342 §4).
+	SandboxNetworkApplyTimeoutSec = 30
 	// SandboxCredentialsMax bounds a session's brokered credentials
 	// (ADR-20261208174206 §1); SandboxCredentialHostsMax each one's hosts,
 	// SandboxCredentialValueMaxBytes its value, and SandboxCredentialFieldsMax
@@ -13212,12 +13327,37 @@ var (
 	SandboxReattachGraceSec = 120
 	// SandboxForkMax bounds the forks one request makes (§3).
 	SandboxForkMax = [4]int{0, 1, 10, 100}
+	// SandboxCaptureDeltaChainMax bounds the memory deltas a pause capture's
+	// upload may sit on before its own whole image (memory delta amendment):
+	// a restore elsewhere rebuilds at most this many, and the next capture
+	// past it uploads whole.
+	SandboxCaptureDeltaChainMax = 8
 	// SandboxBatchCreateMax bounds the sessions one batch create starts
 	// (ADR-20261027090013 item 16); the queued and persistent caps still
 	// hold for the whole batch. It equals AgentRunConcurrentPerAccount: the
 	// clients wait for every session of a batch to run, so a larger batch
 	// would leave some queued until the clients gave up on all of it.
 	SandboxBatchCreateMax = [4]int{0, 2, 5, 20}
+	// SandboxCheckpointsMax bounds an account's checkpoints
+	// (ADR-20261209094558 §1.6); each keeps a live capture and its volume
+	// backup until deleted, metered as sandbox storage. Failed ones count
+	// until deleted. SandboxCheckpointCaptureSec bounds how long a checkpoint
+	// waits for its capture and SandboxCheckpointUploadSec for the shared
+	// store to hold it before it fails.
+	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
+	SandboxCheckpointCaptureSec = 600
+	SandboxCheckpointUploadSec  = 3600
+	// SandboxNamedVolumesMax bounds an account's named volumes and
+	// SandboxVolumeAttachMax the named volumes one session attaches
+	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
+	// SandboxVolumeMaxGB. Versions younger than SandboxVolumeVersionKeepHours
+	// are kept beside the newest one and those a session or checkpoint names.
+	SandboxNamedVolumesMax        = [4]int{0, 5, 20, 100}
+	SandboxVolumeAttachMax        = [4]int{0, 2, 4, 8}
+	SandboxVolumeVersionKeepHours = 24
+	// SandboxVolumeMountPathMax bounds a named volume's mount path: the
+	// paths ride the guest's kernel command line.
+	SandboxVolumeMountPathMax = 96
 	// SandboxVolumeMaxGB bounds a persistent session's workspace volume, and
 	// SandboxVolumeDefaultGB is its size when create names none (§4). A
 	// running volume is backed up every SandboxVolumeBackupSec.
@@ -13265,8 +13405,14 @@ var (
 	SandboxRegistryCacheStreamsPerAccount = 64
 	SandboxRegistryCacheIdleSec           = 15
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
-	// (captures and volume backups) an account keeps free each month (§8).
-	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
+	// (captures, volume backups, browser profiles and recordings) an account
+	// keeps free each month (§8). Bytes above it are billed at
+	// SandboxStorageMillicentsPerGiBMonth (ADR-20261122132055 §8 amendment 2).
+	SandboxPausedBytesFreePerAccount = [4]int64{0, 10 << 30, 50 << 30, 250 << 30}
+	// SandboxStorageMillicentsPerGiBMonth prices stored sandbox bytes above
+	// SandboxPausedBytesFreePerAccount: the object-storage rate, $0.03 per
+	// GiB-month, so the product has one storage rate (owner, 2026-12-13).
+	SandboxStorageMillicentsPerGiBMonth = ObjectStorageMillicentsPerGiBMonth
 	// SandboxExposedPortsMax, SandboxPreviewRequestsPerSec and
 	// SandboxPublicPreview govern preview URLs (§11): ports per session,
 	// requests per second per session, and whether a port may be public.
@@ -13404,6 +13550,14 @@ const (
 	// VM's cumulative usage (ADR-20261027090013 step 11). A report lost
 	// with vmmd costs at most this much measurement.
 	SandboxUsageReportSec = 60
+	// SandboxStatsSampleSec is how often vmmd samples a running session
+	// VM's CPU, memory and network for its live stats, and
+	// SandboxStatsHistory how many samples it keeps in memory (one hour;
+	// ADR-20261214155209 §2). SandboxStatsDiskSec is how often it asks the
+	// guest how full /workspace is, never while the VM is frozen.
+	SandboxStatsSampleSec = 5
+	SandboxStatsHistory   = 720
+	SandboxStatsDiskSec   = 30
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -19185,11 +19339,27 @@ const (
 	// largest DATA_API_POOL an owner may set.
 	DataAPIDefaultPoolConnections = 2
 	DataAPIMaxPoolConnections     = 8
+	// The default on an app of DataAPILargePoolMinRAMMB or more (amendment 1,
+	// 2026-12-10). A request holds its connection for its database round
+	// trips (~90 ms to Neon us-east-2 from BHS), so one instance serves about
+	// pool / request time: on production 18 req/s with two connections and
+	// 35 with four, while the runtime and Neon's pooler both scaled linearly
+	// to eight.
+	DataAPILargeDefaultPoolConnections = 4
 	// A pool above the default needs an app of at least this much RAM. The
 	// runtime (Node gateway + PostgREST 14.3) measured 96 MB idle and 151 MB
 	// at peak with the default pool, 197 MB at peak with 8 connections, before
-	// guest overhead: the default fits a 256 MB app, a larger pool does not.
-	DataAPILargePoolMinRAMMB = 512
+	// guest overhead: the default fits a 256 MB app, a larger pool fits this.
+	// It is one 64 MB step under the 512 MB default app, so every 512 MB app
+	// clears it whatever its guest kernel keeps.
+	DataAPILargePoolMinRAMMB = 448
+	// The runtime cannot see its app's RAM, only its VM's memory, which the
+	// guest kernel trims by a few tens of MB. It picks the larger default when
+	// that memory reaches the same threshold, so it never picks it where the
+	// CLI does not: an app just above the threshold may run two connections
+	// beside a per-instance concurrency declared for four, which only lets
+	// two more requests wait inside the instance.
+	DataAPILargeDefaultPoolMinMemoryBytes = DataAPILargePoolMinRAMMB << 20
 	// Requests one Data API instance takes before the platform adds another
 	// (scaling_policy.per_instance_concurrency, ADR-20261022203523 amendment
 	// 2): the engine pool plus this headroom, so the pool stays busy while
@@ -19740,6 +19910,10 @@ const (
 	// (gregale_auth.roles), which an imported role is cut to.
 	AuthOrgImportRoleMaxChars = 64
 	AuthRoleNameMaxChars      = 32
+	// AuthNotifyRolesMax bounds the roles one customer update
+	// (POST /admin/v1/orgs/{id}/notify, ADR-20261209093623) mails; it mails at
+	// most ProductControlTeamMaxMembers members.
+	AuthNotifyRolesMax = 10
 	// An imported user's authenticator secret is base32 of
 	// AuthImportTOTPSecretMinChars..MaxChars; a social identity's provider
 	// id is at most AuthImportProviderIDMaxChars.
@@ -21128,6 +21302,16 @@ const (
 	IssueTrackerLinkTitleMaxBytes = 256
 )
 
+// IssueCustomerLinksMax caps the customers (platform tenants) linked to one
+// canonical issue (ADR-20261209093623 slice 4). The issue.resolved event
+// carries every link, so the cap also bounds that payload; `--affected`
+// links the most-hurt customers first and reports the rest as skipped.
+// IssueCustomerLinkBatchMax caps the customers named in one link request.
+const (
+	IssueCustomerLinksMax     = 100
+	IssueCustomerLinkBatchMax = 100
+)
+
 // Provider ticket creation bounds apply before external dispatch.
 const (
 	IssueTrackerTicketBodyMaxBytes    = 16 << 10
@@ -21946,12 +22130,40 @@ const (
 	// DockerfileBuildContextURLMaxBytes caps one HTTPS context URL; a name and
 	// an image reference are capped by DockerfileBuildRefMaxBytes.
 	DockerfileBuildContextURLMaxBytes = 2048
+	// DockerfileBuildServiceImageMaxBytes caps the image archive of one
+	// service:<name> context that builderd stages for a build
+	// (ADR-20261209221722); the builder drive's scratch space holds it.
+	DockerfileBuildServiceImageMaxBytes int64 = 4 << 30
+	// DockerfileBuildServiceImagesMaxBytes caps the service:<name> images one
+	// build stages together: they sit on the builder drive beside the source,
+	// and the guest unpacks each one there.
+	DockerfileBuildServiceImagesMaxBytes int64 = 6 << 30
 )
+
+// BuildOnlyRetireAfter is how long a build-only deployment's kept image and
+// layer outlive the newer deployment that replaced it, once no unfinished
+// build reads them (ADR-20261209221722 amendment 2). It covers an apply that
+// pinned the old image just before the newer one finished.
+const BuildOnlyRetireAfter = time.Hour
+
+// BuildOnlyRetireBatch caps the build-only deployments one imaged GC tick
+// retires.
+const BuildOnlyRetireBatch = 50
 
 // SecretFilesMax caps the Compose secrets one service writes to
 // /run/secrets (ADR-20261023090000). guest-init sizes the tmpfs it mounts
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
+
+// Compose container options a service's guest applies
+// (ADR-20261213183620): at most ComposeTmpfsMountsMax tmpfs mounts and
+// ComposeSysctlsMax sysctls, each value at most ComposeSysctlValueMaxLen
+// bytes.
+const (
+	ComposeTmpfsMountsMax    = 8
+	ComposeSysctlsMax        = 32
+	ComposeSysctlValueMaxLen = 256
+)
 
 // ConfigFilesMax caps the Compose configs one service bakes into its app
 // layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
@@ -22557,6 +22769,10 @@ const (
 	ExecutionTemplateCaptureConcurrency = 1
 	ExecutionTemplateShapesMax          = 32
 	ExecutionTemplateShapesMaxBytes     = 16 << 10
+	// ExecutionTemplateRetiredGrace is how long a superseded template's
+	// objects outlive its retirement (ADR-171 amendment 2): a run resolved just
+	// before retirement may still be restoring from it. Longer than any run.
+	ExecutionTemplateRetiredGrace = time.Hour
 )
 
 const ExecutionTemplateFCVersionMaxBytes = 64
@@ -22766,12 +22982,20 @@ const UnclaimedDeployTTLDefault = UnclaimedDeployTTLHoursDefault * time.Hour
 // node uploads it for up to SandboxCaptureUploadSec, then leaves its copy to
 // eviction; agentd deletes a used capture only after that window. A resume
 // refused for want of its capture's node is claimed again after
-// SandboxResumeRetrySec.
+// SandboxResumeRetrySec. A session that writes named volumes uploads their
+// pause versions before it reports the pause (ADR-20261209094558 §2.5), so
+// its pause may take SandboxNamedVolumePauseSecPerGB longer per GB it writes.
+//
+// A resume pinned to its pause's node for a named volume that has no pause
+// version waits SandboxPinnedResumeWaitSec for that node, then boots from the
+// newest version without the capture.
 const (
-	SandboxPauseTimeoutSec      = 600
-	SandboxPersistentOverrunSec = 1800
-	SandboxCaptureUploadSec     = 86_400
-	SandboxResumeRetrySec       = 30
+	SandboxNamedVolumePauseSecPerGB = 15
+	SandboxPinnedResumeWaitSec      = 1800
+	SandboxPauseTimeoutSec          = 600
+	SandboxPersistentOverrunSec     = 1800
+	SandboxCaptureUploadSec         = 86_400
+	SandboxResumeRetrySec           = 30
 )
 
 // On-demand schema runs (ADR-20261201151132, `gregale postgres migrate`), on
@@ -22782,6 +23006,15 @@ const (
 	PostgresSchemaRunMaxBytes              = 1 << 20
 	PostgresSchemaRunDefaultTimeoutSeconds = 600
 	PostgresSchemaRunMaxTimeoutSeconds     = 1800
+)
+
+// Migration tunnels (ADR-20261201151132 amendment 1, `gregale data-api move`
+// and `data-api import`): a tunnel task runs
+// PostgresMigrationTunnelDefaultTimeoutSeconds unless the caller asks for up
+// to PostgresMigrationTunnelMaxTimeoutSeconds, on every plan.
+const (
+	PostgresMigrationTunnelDefaultTimeoutSeconds = 1800
+	PostgresMigrationTunnelMaxTimeoutSeconds     = 3600
 )
 
 // Database tasks (ADR-20261204214006): SQL on a database no app is bound to
@@ -22800,6 +23033,9 @@ const (
 	PostgresDatabaseTaskMaxNoticeBytes     = 64 << 10
 	PostgresDatabaseTaskReadTimeoutSeconds = 30
 )
+
+// PostgresDatabaseTaskDocsURL documents database tasks and their limits.
+const PostgresDatabaseTaskDocsURL = "https://gregale.dev/docs/postgres"
 
 // Sandbox MCP tool limits are constants so the tools compare them with
 // any integer type.
@@ -22958,3 +23194,47 @@ const (
 	// Postgres prints them (sandbox_actions.args CHECK).
 	SandboxActionArgsMaxBytes = 8192
 )
+
+// AgentRunScopesMax bounds the scopes one keyless CI run may narrow its token
+// to (ADR-20261211105719 amendment 1); the spec's maxItems matches.
+const AgentRunScopesMax = 64
+
+// Customer 360 (ADR-20261209093623) bounds one owner report: the issues it
+// lists, the deployments it puts on the timeline and the timeline itself.
+// Each read covers at most one UTC month.
+const (
+	Customer360MaxIssues      = 50
+	Customer360MaxDeployments = 20
+	Customer360MaxTimeline    = 100
+	// Slice 1c: the customer's platform_tenant.* and product.customer.*
+	// audit records, and the SLO burn episodes of the apps it used.
+	Customer360MaxActivity    = 100
+	Customer360MaxSLOEpisodes = 50
+)
+
+// Customer 360 health and ranking (ADR-20261209093623 slice 1b). A customer
+// is "worse" on an app when both sides have at least
+// Customer360HealthMinRequests requests (route health's per-cohort error
+// minimum) and the customer's error rate is at least Customer360WorseErrorRatio
+// times the app's and at least Customer360WorseMinErrorBasisPoints (1%). The
+// overview reads at most Customer360MaxFlags flag decisions; a ranking reads
+// at most Customer360MaxListed customers and returns at most
+// Customer360ListMax rows (default Customer360ListDefault).
+const (
+	Customer360HealthMinRequests        = 20
+	Customer360WorseErrorRatio          = 2
+	Customer360WorseMinErrorBasisPoints = 100
+	Customer360MaxFlags                 = 200
+	Customer360MaxListed                = 1000
+	Customer360ListDefault              = 50
+	Customer360ListMax                  = 200
+)
+
+// AuthCustomerOrgsListed bounds the organizations GET
+// /v1/apps/{slug}/auth-customers returns; its counts cover every
+// organization (ADR-20261209093623 slice 2).
+const AuthCustomerOrgsListed = 100
+
+// PlatformTenantUserRetention is how long per-user request minutes (subject
+// digests) are kept before meterd deletes them (ADR-20261209093623 slice 3).
+const PlatformTenantUserRetention = 90 * 24 * time.Hour

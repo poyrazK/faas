@@ -123,9 +123,15 @@ type SandboxAdmission struct {
 	// Volume is a persistent session's workspace volume (ADR-20261122132055
 	// §4); a zero GB has none.
 	Volume SandboxVolume
+	// NamedVolumes are the session's named volumes (ADR-20261209094558
+	// §2.4), in drive order.
+	NamedVolumes []SandboxNamedVolume
 	// Reattach takes over a persistent session's VM that kept running on
 	// its node when its stream ended (ADR-20261122132055 §7).
 	Reattach *SandboxReattach
+	// ephemeralReattach: RunSandbox admits Reattach for an ephemeral
+	// session because SandboxEphemeralDetach is on.
+	ephemeralReattach bool
 	// Base names the platform drive0 a preset session boots in place of the
 	// agent base (AgentRunConfig.SandboxBases); empty is the agent base.
 	// Booted echoes it (ADR-20261128180407 amendment 2).
@@ -163,6 +169,38 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	BackupMs      int64
 	Incremental   bool
+	// NamedVolumeID marks a named volume's version (ADR-20261209094558
+	// §2.4); Final is the one taken as the session ended, Requested one
+	// taken because SandboxOpVolumeVersion asked, Pause the one a pause
+	// took.
+	NamedVolumeID string
+	Final         bool
+	Requested     bool
+	Pause         bool
+}
+
+// SandboxNamedVolume is one named volume a session attaches
+// (ADR-20261209094558 §2.4).
+type SandboxNamedVolume struct {
+	VolumeID        string
+	ReadOnly        bool
+	VersionID       string
+	MountPath       string
+	SizeGB          int
+	LatestVersionID string
+}
+
+func namedVolumesToVMMProto(vols []SandboxNamedVolume) []*vmmdpb.RunSandboxNamedVolume {
+	out := make([]*vmmdpb.RunSandboxNamedVolume, 0, len(vols))
+	for _, v := range vols {
+		mode := "rw"
+		if v.ReadOnly {
+			mode = "ro"
+		}
+		out = append(out, &vmmdpb.RunSandboxNamedVolume{VolumeId: v.VolumeID, Mode: mode, VersionId: v.VersionID,
+			MountPath: v.MountPath, SizeGb: int32(v.SizeGB), LatestVersionId: v.LatestVersionID}) //nolint:gosec // G115: bounded volume size.
+	}
+	return out
 }
 
 // SandboxResume is a paused session's capture and the node it was taken on.
@@ -190,6 +228,9 @@ type SandboxForked struct {
 	ForkMs         int64
 	HasBacking     bool
 	VolumeBackupID string
+	// SessionEnvChecked: vmmd found the session's environment empty, as
+	// RequireNoSessionEnv asked (ADR-20261209094558 §1.2).
+	SessionEnvChecked bool
 }
 
 // SandboxPaused is vmmd's answer to a pause: the published capture.
@@ -202,6 +243,9 @@ type SandboxPaused struct {
 	// VolumeBackupID is the volume backup that matches the capture, or
 	// empty for a session without a volume.
 	VolumeBackupID string
+	// DeltaBaseKey is the base vmmd handed the memory upload, or empty when
+	// it uploads whole (memory delta amendment).
+	DeltaBaseKey string
 }
 
 // SandboxTask is a sandbox task as vmmd runs it.
@@ -236,6 +280,12 @@ type SandboxBooted struct {
 	// CredentialBroker: the VM's credentials are brokered and its guest
 	// trusts the session CA (ADR-20261208174206 §6).
 	CredentialBroker bool
+	// NetworkUpdate: the VM's vmmd applies live network updates
+	// (ADR-20261210094342 §3).
+	NetworkUpdate bool
+	// CredentialsUpdate: a live update can give the VM brokered
+	// credentials (ADR-20261210094342 §3).
+	CredentialsUpdate bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -287,6 +337,14 @@ type SandboxAction struct {
 	// validates both.
 	FullPage bool
 	PDF      []byte
+	// ExtractSelector narrows an extract action's page (ADR-20261210083758
+	// §2).
+	ExtractSelector string
+	// Button is a browser click's mouse button and Form the other
+	// ADR-20261211201414 fields: a selector beside Ref, click's count,
+	// drag's target and check's state. vmmd validates them.
+	Button string
+	Form   api.SandboxBrowserForm
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -414,11 +472,20 @@ type SandboxSpec struct {
 	ForkedFrom string
 	// Volume is the session's workspace volume.
 	Volume SandboxVolume
+	// NamedVolumes are the session's named volumes.
+	NamedVolumes []SandboxNamedVolume
 	// Persistent: vmmd keeps the VM for a reattach when the stream is lost;
 	// Reattach takes over such a VM instead of booting one
 	// (ADR-20261122132055 §7).
 	Persistent bool
 	Reattach   bool
+}
+
+// detachable reports whether a's VM outlives a lost stream for a reattach:
+// a persistent session's without a task, and with SandboxEphemeralDetach an
+// ephemeral one's without a task.
+func (r *AgentRunner) detachable(a SandboxAdmission) bool {
+	return (a.Persistent || r.cfg.SandboxEphemeralDetach) && a.Task == nil
 }
 
 // SandboxControl is a request agentd sends a live session's VM: a freeze,
@@ -431,6 +498,31 @@ type SandboxControl struct {
 	Action          *SandboxAction
 	// CaptureID names a pause's capture (ADR-20261122132055 §2).
 	CaptureID string
+	// RequireNoSessionEnv makes a fork a checkpoint capture, refused
+	// while the session's environment holds variables (ADR-20261209094558 §1.2).
+	RequireNoSessionEnv bool
+	// DeltaBaseKey is a pause's delta base: the mem key of the session's
+	// previous capture (memory delta amendment), or empty.
+	DeltaBaseKey string
+	// Network is a live network update (ADR-20261210094342 §3).
+	Network *SandboxNetworkUpdate
+}
+
+// SandboxNetworkUpdate is a running session's new domain policy and
+// credentials (ADR-20261210094342 §3); it replaces both whole.
+type SandboxNetworkUpdate struct {
+	Revision          int64
+	EgressAllow       []string
+	EgressDeny        []string
+	CredentialsSealed []byte
+	CredentialsSet    string
+}
+
+// SandboxNetworkApplied is vmmd's answer to a network update: Error is empty
+// when the VM runs Revision.
+type SandboxNetworkApplied struct {
+	Revision int64
+	Error    string
 }
 
 // SandboxOp is what a SandboxControl asks.
@@ -446,6 +538,11 @@ const (
 	// SandboxOpFork takes a fork capture CaptureID of the running session
 	// (ADR-20261122132055 §3).
 	SandboxOpFork
+	// SandboxOpNetwork applies a live network update (ADR-20261210094342).
+	SandboxOpNetwork
+	// SandboxOpVolumeVersion asks for a version of every named volume the
+	// session writes now (ADR-20261209094558 §2.3).
+	SandboxOpVolumeVersion
 )
 
 // SandboxFreeze and SandboxClose are the controls without a payload.
@@ -579,6 +676,9 @@ type SandboxHooks struct {
 	// VolumeBackup relays a backup of the session's volume taken while it
 	// runs (ADR-20261122132055 §4).
 	VolumeBackup func(ctx context.Context, b SandboxVolumeBackup) error
+	// NetworkApplied relays vmmd's answer to a network update
+	// (ADR-20261210094342 §3).
+	NetworkApplied func(ctx context.Context, a SandboxNetworkApplied) error
 }
 
 type sandboxVMMClient interface {
@@ -625,6 +725,11 @@ func (r *AgentRunner) SandboxesEnabled() bool { return r != nil && r.cfg.Sandbox
 func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed func(AgentRunPlacement) error, hooks SandboxHooks, control <-chan SandboxControl) error {
 	if r.cfg.SandboxLayerKey == "" {
 		return ErrAgentRunsDisabled
+	}
+	if a.Reattach != nil && !a.Persistent && r.detachable(a) {
+		// An ephemeral session reattaches as a persistent one does; the
+		// admission's checks name persistence for it.
+		a.ephemeralReattach = true
 	}
 	if err := a.validate(); err != nil {
 		return err
@@ -723,10 +828,10 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		CPUMillicores: a.CPUMillicores, QuietPauseAfter: api.QuietPauseAfterMillis * time.Millisecond, Network: a.network(),
 		WorkspaceKey: a.WorkspaceKey, ImageKey: a.ImageKey, StartCmd: a.StartCmd, ReadyCmd: a.ReadyCmd, ReadyTimeout: a.ReadyTimeout,
 		Browser: a.Browser, BrowserProfile: a.BrowserProfile, BrowserRecording: a.BrowserRecording, Task: a.Task,
-		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume,
+		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: a.Persistent && a.Task == nil}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: r.detachable(a)}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -817,7 +922,7 @@ func (a SandboxAdmission) validate() error {
 		a.Volume.GB == 0 && (a.Volume.BackupID != "" || a.Volume.BackupEvery != 0 || a.Volume.SourceSandboxID != "") ||
 		a.Volume.SourceSandboxID != "" && (!a.fork() || a.Volume.BackupID == "") || !a.Persistent && a.Volume.BackupEvery != 0:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("a %d GB volume is not a persistent session's or a fork's within the %s plan", a.Volume.GB, a.Plan)}
-	case a.Reattach != nil && (!a.Persistent || a.Resume != nil || a.Reattach.NodeID == "" ||
+	case a.Reattach != nil && (!a.Persistent && !a.ephemeralReattach || a.Resume != nil || a.Reattach.NodeID == "" ||
 		a.Reattach.Instance != SandboxInstanceID(a.SandboxID)):
 		return &AgentRunInvalidError{Reason: "only a running persistent session reattaches, to its own instance on its node"}
 	case a.Persistent && api.SandboxPersistentMax[idx] == 0:
@@ -939,6 +1044,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		VolumeGb:       int32(spec.Volume.GB), //nolint:gosec // G115: bounded by the plan's volume cap.
 		VolumeBackupId: spec.Volume.BackupID, VolumeBackupIntervalMs: spec.Volume.BackupEvery.Milliseconds(),
 		VolumeSourceSandboxId: spec.Volume.SourceSandboxID,
+		NamedVolumes:          namedVolumesToVMMProto(spec.NamedVolumes),
 		Detachable:            spec.Persistent, Reattach: spec.Reattach,
 	}}}); err != nil {
 		return liftErr(err)
@@ -1015,7 +1121,8 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 			if hooks.Booted != nil {
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
-					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker()})
+					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker(),
+					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {
@@ -1071,14 +1178,15 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				err = hooks.Paused(ctx, SandboxPaused{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: p.GetVmstateBytes(), PauseMs: p.GetPauseMs(), HasBacking: p.GetHasBacking(),
-					VolumeBackupID: p.GetVolumeBackupId()})
+					VolumeBackupID: p.GetVolumeBackupId(), DeltaBaseKey: p.GetDeltaBaseKey()})
 			}
 		case event.GetVolumeBackup() != nil:
 			if hooks.VolumeBackup != nil {
 				b := event.GetVolumeBackup()
 				err = hooks.VolumeBackup(ctx, SandboxVolumeBackup{ID: b.GetBackupId(), SizeBytes: b.GetSizeBytes(),
 					DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes(), BackupMs: b.GetBackupMs(),
-					Incremental: b.GetIncremental()})
+					Incremental: b.GetIncremental(), NamedVolumeID: b.GetNamedVolumeId(), Final: b.GetFinal(), Requested: b.GetRequested(),
+					Pause: b.GetPause()})
 			}
 		case event.GetPauseRefused() != nil:
 			if hooks.PauseRefused != nil {
@@ -1091,7 +1199,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				err = hooks.Forked(ctx, SandboxForked{Snapshot: AgentRunSnapshot{StorageKey: s.GetStorageKey(),
 					VMStateStorageKey: s.GetVmstateStorageKey(), FCVersion: s.GetFcVersion(), MemBytes: s.GetMemBytes()},
 					VMStateBytes: f.GetVmstateBytes(), ForkMs: f.GetForkMs(), HasBacking: f.GetHasBacking(),
-					VolumeBackupID: f.GetVolumeBackupId()})
+					VolumeBackupID: f.GetVolumeBackupId(), SessionEnvChecked: f.GetSessionEnvChecked()})
 			}
 		case event.GetForkRefused() != nil:
 			if hooks.ForkRefused != nil {
@@ -1100,6 +1208,11 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 		case event.GetEvacuate() != nil:
 			if hooks.Evacuate != nil {
 				err = hooks.Evacuate(ctx, event.GetEvacuate().GetReason())
+			}
+		case event.GetNetworkApplied() != nil:
+			if hooks.NetworkApplied != nil {
+				a := event.GetNetworkApplied()
+				err = hooks.NetworkApplied(ctx, SandboxNetworkApplied{Revision: a.GetRevision(), Error: a.GetError()})
 			}
 		default:
 			return errors.New("sched: sandbox stream returned an empty event")
@@ -1131,12 +1244,21 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 		}
 	case SandboxOpPause:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Pause{Pause: &vmmdpb.RunSandboxPause{CaptureId: req.CaptureID, DeltaBaseKey: req.DeltaBaseKey}}}
 		}
 	case SandboxOpFork:
 		if req.CaptureID != "" {
-			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID}}}
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Fork{Fork: &vmmdpb.RunSandboxFork{CaptureId: req.CaptureID,
+				RequireNoSessionEnv: req.RequireNoSessionEnv}}}
 		}
+	case SandboxOpNetwork:
+		if n := req.Network; n != nil {
+			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Network{Network: &vmmdpb.RunSandboxNetwork{
+				Revision: n.Revision, EgressAllow: n.EgressAllow, EgressDeny: n.EgressDeny,
+				CredentialsSealed: n.CredentialsSealed, CredentialsSet: n.CredentialsSet}}}
+		}
+	case SandboxOpVolumeVersion:
+		return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_VolumeVersion{VolumeVersion: &vmmdpb.RunSandboxVolumeVersion{}}}
 	case SandboxOpAction:
 		if a := req.Action; a != nil {
 			return &vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Action{Action: &vmmdpb.RunSandboxAction{
@@ -1146,7 +1268,9 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
 				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
 				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
-				FullPage: a.FullPage, Pdf: a.PDF}}}
+				FullPage: a.FullPage, Pdf: a.PDF, ExtractSelector: a.ExtractSelector, Selector: a.Form.Selector, Button: a.Button,
+				ClickCount: int32(a.Form.ClickCount), ToRef: int32(a.Form.ToRef), ToSelector: a.Form.ToSelector, //nolint:gosec // G115: validated by apid.
+				Checked: a.Form.Checked}}}
 		}
 	}
 	return nil

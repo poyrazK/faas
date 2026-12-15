@@ -20,6 +20,9 @@ import (
 // tenant surface or a JWT rule. Malformed context stamps are dropped.
 type usageAttribution struct {
 	ConsumerID, PlatformTenantID, PlatformTenantSurfaceID, PlatformTenantJWTAuthorizationRuleID string
+	// SubjectHash is the tenant's end user (hex SHA-256 of a verified sub),
+	// set only with a tenant (ADR-20261209093623).
+	SubjectHash string
 }
 
 // financial reports whether usage is billed to a customer.
@@ -55,6 +58,9 @@ func requestUsageAttribution(r *http.Request) usageAttribution {
 	if parsed, err := uuid.Parse(auth.PlatformTenantJWTAuthorizationRuleID); err == nil &&
 		a.ConsumerID == "" && a.PlatformTenantSurfaceID == "" && a.PlatformTenantID != "" {
 		a.PlatformTenantJWTAuthorizationRuleID = parsed.String()
+	}
+	if a.PlatformTenantID != "" && api.ValidSubjectHash(auth.SubjectHash) {
+		a.SubjectHash = auth.SubjectHash
 	}
 	return a
 }
@@ -94,6 +100,7 @@ func (h *Handler) usageEvent(r *http.Request, in usageEventInput) usageoutbox.Ev
 		PlatformTenantJWTAuthorizationRuleID: in.attr.PlatformTenantJWTAuthorizationRuleID,
 		WindowStart:                          in.at.UTC().Truncate(time.Minute),
 		RequestCount:                         1, ErrorCount: errorCount, BillableUnits: billableUnits,
+		SubjectHash: in.attr.SubjectHash,
 	}
 	// Consumers and tenant surfaces and JWT rules are billed subjects whose
 	// routes and resources rate cards can price (ADR-952, ADR-1308,

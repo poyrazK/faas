@@ -423,8 +423,8 @@ func configureDataAPI(ctx context.Context, client *api.Client, app api.AppRespon
 	// One instance serves only its engine pool's worth of requests (each
 	// waits on database round trips), so the API scales out past it instead
 	// of answering 503 (ADR-20261022203523 amendment 2). A value the app
-	// already declares stays.
-	update.ScalingPolicy = dataAPIScaleOutPolicy(app, 0, true)
+	// already declares stays unless it is a CLI default for another size.
+	update.ScalingPolicy = dataAPIScaleOutPolicyChecked(ctx, client, app, 0, true, settings[dataAPIPoolKey] != "")
 	for {
 		_, err = client.UpdateApp(ctx, app.Slug, update)
 		var apiErr *APIError

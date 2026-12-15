@@ -629,97 +629,7 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 				// simply unknown; both surface as "invalid
 				// bearer" through the legacy 401 path.
 			} else {
-				noteAccount(r, acct.ID)
-				if !acct.Active() {
-					if !inactiveCallerMayReach(r, acct) {
-						api.WriteProblem(w, api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
-							"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL))
-						return
-					}
-				}
-				// ADR-20261104085712: an agent or mcp-login key limited to
-				// projects reaches only their apps and routes.
-				if m.limitKeyToProjects(w, r, acct, &key) {
-					return
-				}
-				// ADR 20261110190500: a company key cannot manage the
-				// holder's personal account, keys or sessions.
-				if m.refuseOrgKeyOnPersonalRoute(w, r, acct, key) {
-					return
-				}
-				// ADR-20261107220000: an agent's write requests are
-				// recorded once the handler answers; the approval gate
-				// notes the approval a request went through on.
-				// ADR-20261111114059 amendment 2026-11-13: a budget preview
-				// writes nothing, so it opens no approval and records no
-				// activity or undo; it only notes the approval the real
-				// request would wait for.
-				if Previewing(r) && ProjectLimitable(key) {
-					if m.notePreviewApproval(w, r, key) {
-						return
-					}
-					*r = *r.WithContext(withPrincipal(r.Context(), principal{Acct: acct, Key: &key, Membership: nil}))
-					next(w, r, acct)
-					return
-				}
-				var activity *agentActivityNote
-				if ProjectLimitable(key) && (agentWrite(r.Method) || agentapproval.RecordedRead(r.Pattern)) {
-					*r = *r.WithContext(withAgentActivityNote(r.Context(), &activity))
-					// ADR-20261111114059: a budget approval binds the exact
-					// change, so take the binding before the handler reads
-					// the body.
-					if agentapproval.ChargesBudget(r.Pattern) {
-						if binding, err := approvalBinding(r, key.ID); err == nil {
-							activity.binding = &binding
-						}
-					}
-				}
-				// ADR-20261104140058: an agent's risky request waits for a
-				// person's approval.
-				if m.requireAgentApproval(w, r, acct, key) {
-					return
-				}
-				*r = *r.WithContext(withPrincipal(r.Context(), principal{Acct: acct, Key: &key, Membership: nil}))
-				// TouchKeyLastUsed is observability, not auth —
-				// detached context + bounded timeout so a slow PG
-				// cannot block the user's request, and a canceled
-				// client (tab close, SSE disconnect) still leaves
-				// a stamp.
-				if t, fire := m.keyDebounce.shouldTouch(key.ID, time.Now(), m.keyTouchWindow()); fire {
-					//nolint:contextcheck // detached-context is load-bearing; matches cmd/apid.
-					go func(parent context.Context, id string, ticket *TouchTicket) {
-						defer ticket.AfterFire(m.keyTouchWindow())
-						ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-						defer cancel()
-						if err := m.Authn.TouchKeyLastUsed(ctx, id); err != nil && m.Log != nil {
-							m.Log.Warn("api_key last_used_at touch failed", "key_id", id, "error", err.Error())
-						}
-					}(r.Context(), key.ID, t)
-				}
-				if activity != nil {
-					aw := &activityWriter{ResponseWriter: w}
-					activity.id = uuid.NewString()
-					// ADR-20261112080601: read what the write replaces.
-					var undo AgentUndoPending
-					if m.UndoCapture != nil && agentWrite(r.Method) {
-						undo = m.UndoCapture(r, acct, key)
-						aw.keepBody = undo != nil
-					}
-					recorded := false
-					//nolint:contextcheck // the insert outlives the request on purpose, like TouchKeyLastUsed
-					aw.onHijack = func() {
-						recorded = true
-						m.recordAgentActivity(r, acct, key, aw.status, activity)
-					}
-					next(aw, r, acct)
-					m.releaseAgentBudget(key.ID, activity) //nolint:contextcheck // the release outlives the request, like the activity row
-					if !recorded {
-						m.finishAgentUndo(r, undo, aw, activity.id)
-						m.recordAgentActivity(r, acct, key, aw.status, activity) //nolint:contextcheck // the insert outlives the request on purpose, like TouchKeyLastUsed
-					}
-					return
-				}
-				next(w, r, acct)
+				m.serveAPIKey(w, r, acct, key, next)
 				return
 			}
 		}
@@ -774,6 +684,14 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 			return
 		}
 
+		// (1a) Keyless CI run token (ADR-20261211105719): it acts as its
+		// agent key, with everything an agent key's request goes through.
+		if api.ValidAgentRunTokenFormat(tok) {
+			if m.serveAgentRunToken(w, r, tok, next) {
+				return
+			}
+		}
+
 		// (1b) OIDC-derived short-lived bearer branch
 		// (issue #270 / ADR-101). Disjoint prefix from ValidAPIKeyFormat
 		// so the two checks never cross-match; same bearer-token
@@ -798,6 +716,10 @@ func (m *Middleware) RequireSession(next AccountHandler) http.HandlerFunc {
 		//     principal via principalFrom(r)).
 		if api.ValidOIDCKeyFormat(tok) {
 			acct, key, err := m.Authn.AuthenticateOIDCBearer(r.Context(), api.HashAPIKey(tok))
+			if err == nil && key.AgentRunTokenID != "" {
+				// Run tokens are minted fp_run_; never honor one here.
+				err = state.ErrNotFound
+			}
 			if err == nil {
 				noteAccount(r, acct.ID)
 				// A bearer exchanged under a trust policy Gregale created is
@@ -2304,4 +2226,126 @@ func (m *Middleware) storeUnavailable(w http.ResponseWriter, r *http.Request, er
 
 func storeUnavailableProblem(detail string) *api.Problem {
 	return api.ErrCapacity(detail).WithHeader("Retry-After", "1")
+}
+
+// serveAPIKey serves a request authenticated as an account API key: the
+// account's billing gate, the key's project limits, approvals, budget,
+// activity record and last-used stamp. A keyless CI run token that
+// authenticated as its agent key (ADR-20261211105719) takes the same path.
+func (m *Middleware) serveAPIKey(w http.ResponseWriter, r *http.Request, acct state.Account, key state.APIKey, next AccountHandler) {
+	noteAccount(r, acct.ID)
+	if !acct.Active() {
+		if !inactiveCallerMayReach(r, acct) {
+			api.WriteProblem(w, api.NewProblem(http.StatusPaymentRequired, api.CodeBillingPastDue,
+				"Account suspended", "resolve billing to continue: "+wire.DashboardBillingURL))
+			return
+		}
+	}
+	// ADR-20261104085712: an agent or mcp-login key limited to
+	// projects reaches only their apps and routes.
+	if m.limitKeyToProjects(w, r, acct, &key) {
+		return
+	}
+	// ADR 20261110190500: a company key cannot manage the
+	// holder's personal account, keys or sessions.
+	if m.refuseOrgKeyOnPersonalRoute(w, r, acct, key) {
+		return
+	}
+	// ADR-20261107220000: an agent's write requests are
+	// recorded once the handler answers; the approval gate
+	// notes the approval a request went through on.
+	// ADR-20261111114059 amendment 2026-11-13: a budget preview
+	// writes nothing, so it opens no approval and records no
+	// activity or undo; it only notes the approval the real
+	// request would wait for.
+	if Previewing(r) && ProjectLimitable(key) {
+		if m.notePreviewApproval(w, r, key) {
+			return
+		}
+		*r = *r.WithContext(withPrincipal(r.Context(), principal{Acct: acct, Key: &key, Membership: nil}))
+		next(w, r, acct)
+		return
+	}
+	var activity *agentActivityNote
+	if ProjectLimitable(key) && (agentWrite(r.Method) || agentapproval.RecordedRead(r.Pattern)) {
+		*r = *r.WithContext(withAgentActivityNote(r.Context(), &activity))
+		// ADR-20261111114059: a budget approval binds the exact
+		// change, so take the binding before the handler reads
+		// the body.
+		if agentapproval.ChargesBudget(r.Pattern) {
+			if binding, err := approvalBinding(r, key.ID); err == nil {
+				activity.binding = &binding
+			}
+		}
+	}
+	// ADR-20261104140058: an agent's risky request waits for a
+	// person's approval.
+	if m.requireAgentApproval(w, r, acct, key) {
+		return
+	}
+	*r = *r.WithContext(withPrincipal(r.Context(), principal{Acct: acct, Key: &key, Membership: nil}))
+	// TouchKeyLastUsed is observability, not auth —
+	// detached context + bounded timeout so a slow PG
+	// cannot block the user's request, and a canceled
+	// client (tab close, SSE disconnect) still leaves
+	// a stamp.
+	if t, fire := m.keyDebounce.shouldTouch(key.ID, time.Now(), m.keyTouchWindow()); fire {
+		//nolint:contextcheck // detached-context is load-bearing; matches cmd/apid.
+		go func(parent context.Context, id string, ticket *TouchTicket) {
+			defer ticket.AfterFire(m.keyTouchWindow())
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := m.Authn.TouchKeyLastUsed(ctx, id); err != nil && m.Log != nil {
+				m.Log.Warn("api_key last_used_at touch failed", "key_id", id, "error", err.Error())
+			}
+		}(r.Context(), key.ID, t)
+	}
+	if activity != nil {
+		aw := &activityWriter{ResponseWriter: w}
+		activity.id = uuid.NewString()
+		// ADR-20261112080601: read what the write replaces.
+		var undo AgentUndoPending
+		if m.UndoCapture != nil && agentWrite(r.Method) {
+			undo = m.UndoCapture(r, acct, key)
+			aw.keepBody = undo != nil
+		}
+		recorded := false
+		//nolint:contextcheck // the insert outlives the request on purpose, like TouchKeyLastUsed
+		aw.onHijack = func() {
+			recorded = true
+			m.recordAgentActivity(r, acct, key, aw.status, activity)
+		}
+		next(aw, r, acct)
+		m.releaseAgentBudget(key.ID, activity) //nolint:contextcheck // the release outlives the request, like the activity row
+		if !recorded {
+			m.finishAgentUndo(r, undo, aw, activity.id)
+			m.recordAgentActivity(r, acct, key, aw.status, activity) //nolint:contextcheck // the insert outlives the request on purpose, like TouchKeyLastUsed
+		}
+		return
+	}
+	next(w, r, acct)
+}
+
+// serveAgentRunToken serves a request whose bearer is a keyless CI run token
+// as its agent key. False when the token is unknown or expired, so the
+// request falls through to the 401 below.
+func (m *Middleware) serveAgentRunToken(w http.ResponseWriter, r *http.Request, tok string, next AccountHandler) bool {
+	acct, key, err := m.Authn.AuthenticateOIDCBearer(r.Context(), api.HashAPIKey(tok))
+	switch {
+	case err == nil && key.AgentRunTokenID != "":
+		m.serveAPIKey(w, r, acct, key, next)
+	case errors.Is(err, state.ErrAPIKeyExpired):
+		noteAccount(r, key.AccountID)
+		setBearerChallenge(w, "invalid_token")
+		api.WriteProblem(w, api.ErrAPIKeyExpired())
+	case errors.Is(err, state.ErrAPIKeyRevoked):
+		noteAccount(r, key.AccountID)
+		setBearerChallenge(w, "invalid_token")
+		api.WriteProblem(w, api.ErrAPIKeyRevoked())
+	case err == nil || errors.Is(err, state.ErrNotFound):
+		return false
+	default:
+		m.credentialStoreUnavailable(w, r, err)
+	}
+	return true
 }

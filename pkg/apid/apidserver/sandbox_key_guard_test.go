@@ -1,0 +1,117 @@
+// adr: 20261209153953 §2, §4 — revoking a key closes the sandbox sessions it
+// created; the guard pass closes dead keys' sessions and an over-budget agent
+// key's; an agent key at its budget is refused a new session.
+package apidserver_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+type closedByKey struct{ key, code string }
+
+// fakeSandboxKeys records the closes the guard asks for.
+type fakeSandboxKeys struct {
+	accountID string
+	dead      []string
+	charges   []agentstore.SandboxBudgetCharge
+
+	mu     sync.Mutex
+	closed []closedByKey
+}
+
+func (f *fakeSandboxKeys) CloseSandboxesCreatedByKey(_ context.Context, keyID, code, _ string) ([]agentstore.SandboxRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, closedByKey{keyID, code})
+	return []agentstore.SandboxRef{{ID: "00000000-0000-4000-8000-0000000000aa", AccountID: f.accountID}}, nil
+}
+
+func (f *fakeSandboxKeys) DeadKeysWithOpenSandboxes(context.Context, int) ([]string, error) {
+	return f.dead, nil
+}
+
+func (f *fakeSandboxKeys) ChargeSandboxBudgets(context.Context, int64, string, string) ([]agentstore.SandboxBudgetCharge, error) {
+	return f.charges, nil
+}
+
+func (f *fakeSandboxKeys) closes() []closedByKey {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.closed)
+}
+
+func TestSandboxKeyGuard(t *testing.T) {
+	e := entityAPISetup(t)
+	ctx := t.Context()
+	mint := func(label string, scopes ...string) state.APIKey {
+		t.Helper()
+		_, hash, err := api.GenerateAPIKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := e.store.CreateAPIKey(ctx, e.acct.ID, hash, label, scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	agent := mint("agent", api.ScopeAgent, api.ScopeSandboxesWrite)
+	underBudget := mint("agent-2", api.ScopeAgent, api.ScopeSandboxesWrite)
+	plain := mint("ci", api.ScopeSandboxesWrite)
+
+	t.Run("revoke closes the key's sessions", func(t *testing.T) {
+		fake := &fakeSandboxKeys{accountID: e.acct.ID}
+		e.s.SetSandboxKeyGuardForTest(fake)
+		if r := e.do(t, http.MethodDelete, "/v1/keys/"+plain.ID, nil, nil); r.Code != http.StatusNoContent {
+			t.Fatalf("revoke = %d %s", r.Code, r.Body.String())
+		}
+		if got := fake.closes(); !slices.Equal(got, []closedByKey{{plain.ID, apidserver.SandboxOutcomeKeyRevoked}}) {
+			t.Fatalf("closes = %+v", got)
+		}
+	})
+
+	t.Run("guard pass", func(t *testing.T) {
+		// The agent key is at its plan default ($25 on Pro); the other is not.
+		if err := e.store.AddAgentBudgetSpend(ctx, agent.ID, time.Now(), 2500*api.MillicentsPerCent); err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeSandboxKeys{accountID: e.acct.ID, dead: []string{plain.ID}, charges: []agentstore.SandboxBudgetCharge{
+			{KeyID: agent.ID, AccountID: e.acct.ID}, {KeyID: underBudget.ID, AccountID: e.acct.ID},
+		}}
+		e.s.SetSandboxKeyGuardForTest(fake)
+		e.s.GuardSandboxKeysForTest(ctx)
+		want := []closedByKey{{plain.ID, apidserver.SandboxOutcomeKeyRevoked}, {agent.ID, apidserver.SandboxOutcomeBudgetExceeded}}
+		if got := fake.closes(); !slices.Equal(got, want) {
+			t.Fatalf("closes = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("refuses a new session at the budget", func(t *testing.T) {
+		prob := e.s.SandboxBudgetExhaustedForTest(ctx, e.acct, &agent)
+		if prob == nil || prob.Status != http.StatusForbidden {
+			t.Fatalf("problem = %+v, want 403", prob)
+		}
+		raw, _ := json.Marshal(prob)
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil || body["limit"] == nil {
+			t.Fatalf("problem lacks its limit: %s", raw)
+		}
+		if prob := e.s.SandboxBudgetExhaustedForTest(ctx, e.acct, &underBudget); prob != nil {
+			t.Fatalf("under budget refused: %+v", prob)
+		}
+		if prob := e.s.SandboxBudgetExhaustedForTest(ctx, e.acct, &plain); prob != nil {
+			t.Fatalf("a non-agent key refused for budget: %+v", prob)
+		}
+	})
+}

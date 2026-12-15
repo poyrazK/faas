@@ -81,7 +81,9 @@ func (j *flagsJourney) cohortTargetsRule(t *testing.T) {
 	})
 	j.flag(t, "rule", "create", "checkout", "--id", "buyers", "--attr", "cohort=buyers", "--value", "legacy")
 	t.Cleanup(func() {
-		j.tg.run(t, time.Minute, "flag", "rule", "delete", "checkout", "buyers", "--project", j.project)
+		if res := j.tg.run(t, time.Minute, "flag", "rule", "delete", "checkout", "--id", "buyers", "--project", j.project); res.exit != 0 {
+			t.Errorf("delete the cohort rule: %s", res.problem())
+		}
 	})
 	for _, c := range j.customers {
 		want := func(d map[string]any) bool { return str(d, "variant") == "new" }

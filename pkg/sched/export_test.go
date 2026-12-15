@@ -1546,3 +1546,7 @@ func (f *fakeVMM) SetNodeLocalColdFallback() {
 // InvocationCapability exposes invocationCapability (ADR-20261026201726
 // amendment 2026-12-10: a cron run replay is gated by crons).
 var InvocationCapability = invocationCapability
+
+// EnvironmentGitOpsPrefixRunFrom exposes environmentGitOpsPrefixRunFrom
+// (ADR-20261211103408 amendment 1: a lookup error is not a contract mismatch).
+var EnvironmentGitOpsPrefixRunFrom = environmentGitOpsPrefixRunFrom

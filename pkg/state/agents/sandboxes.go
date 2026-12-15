@@ -53,8 +53,11 @@ func SandboxTerminal(state string) bool {
 
 // Sandbox is one session.
 type Sandbox struct {
-	ID               string
-	RequiresAppRead  bool
+	ID              string
+	RequiresAppRead bool
+	// CreatedByKeyID is the API key that created the session, empty for a
+	// sign-in or an agent tool (ADR-20261209153953 §1).
+	CreatedByKeyID   string
 	AccountID        string
 	TenantID         string
 	Kind             string
@@ -103,6 +106,9 @@ type Sandbox struct {
 	Durability        string
 	ResumedCold       bool
 	ForkedFrom        string
+	// CheckpointID is the checkpoint the session started from
+	// (ADR-20261209094558 §1.4).
+	CheckpointID string
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its newest volume backup's data (ADR-20261122132055 §8).
 	StoredBytes int64
@@ -128,6 +134,9 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// CreatedByKeyID is the API key creating the session; empty for a
+	// sign-in (ADR-20261209153953 §1).
+	CreatedByKeyID string
 	// CLIApp is a personal app slug resolved to an immutable ID at admission.
 	CLIApp string
 	// CLIAppIssuerKeyID is the stored API key that delegated app reads.
@@ -209,6 +218,9 @@ type SandboxAdmission struct {
 	BrowserProfile *BrowserProfileClaim
 	// Record records the session's browser (ADR-20261201081510 §2).
 	Record bool
+	// Volumes are the named volumes the session attaches
+	// (ADR-20261209094558 §2.3), in drive order.
+	Volumes []SandboxVolumeAttach
 }
 
 // SandboxTemplatePin identifies the build and commands approved at admission.
@@ -220,9 +232,11 @@ type SandboxTemplatePin struct {
 // SandboxFilter narrows a session listing. Before pages backwards from a
 // session.
 type SandboxFilter struct {
-	State  string
-	Before *Sandbox
-	Limit  int
+	State string
+	// CreatedByKey keeps only the sessions that key created.
+	CreatedByKey string
+	Before       *Sandbox
+	Limit        int
 }
 
 // CreateSandbox inserts a queued session.
@@ -361,7 +375,7 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
-		Docker: a.Docker}
+		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID)}
 	if len(a.CredentialsSealed) > 0 {
 		views, err := json.Marshal(a.Credentials)
 		if err != nil {
@@ -432,6 +446,11 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 			return "", err
 		}
 	}
+	if len(a.Volumes) > 0 {
+		if err := s.attachNamedVolumes(ctx, tx, a.AccountID, id, a.Kind, a.Volumes); err != nil {
+			return "", err
+		}
+	}
 	if a.Record {
 		if err := s.q.SetSandboxSessionRecord(ctx, tx, id); err != nil {
 			return "", fmt.Errorf("set sandbox session record: %w", err)
@@ -493,7 +512,7 @@ func (s *Store) sandboxIn(ctx context.Context, db sqlc.DBTX, accountID, id strin
 
 // Sandboxes lists the account's sessions, newest first.
 func (s *Store) Sandboxes(ctx context.Context, accountID string, f SandboxFilter) ([]Sandbox, error) {
-	params := sqlc.ListSandboxSessionsParams{AccountID: accountID, State: optText(f.State), MaxRows: int32(f.Limit)}
+	params := sqlc.ListSandboxSessionsParams{AccountID: accountID, State: optText(f.State), CreatedByKeyID: optText(f.CreatedByKey), MaxRows: int32(f.Limit)}
 	if b := f.Before; b != nil {
 		params.BeforeCreatedAt = pgtype.Timestamptz{Time: b.CreatedAt, Valid: true}
 		params.BeforeID = optText(b.ID)
@@ -649,7 +668,7 @@ func (s *Store) SandboxSessionRequests(ctx context.Context, log *slog.Logger) (<
 }
 
 func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
-	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
+	sb := Sandbox{ID: row.ID, RequiresAppRead: row.RequiresAppRead, CreatedByKeyID: row.CreatedByKeyID, AccountID: row.AccountID, TenantID: row.TenantID, Kind: row.Kind, Preset: row.Preset,
 		RAMMB: int(row.RamMb), NetworkMode: row.NetworkMode, State: row.State, IdleTimeoutSec: int(row.IdleTimeoutSec),
 		ExpiresAt: row.ExpiresAt.Time.UTC(), OutcomeCode: row.OutcomeCode.String, OutcomeMessage: row.OutcomeMessage.String,
 		CloseRequestedAt: optTime(row.CloseRequestedAt), LastActivityAt: row.LastActivityAt.Time.UTC(),
@@ -657,7 +676,7 @@ func sandboxFrom(row sqlc.ListSandboxSessionsRow) (Sandbox, error) {
 		NodeID: row.NodeID, InstanceID: row.InstanceID, WorkspaceSnapshotID: row.WorkspaceSnapshotID, ImageRef: row.ImageRef, Browser: row.Browser, DesktopResolution: row.DesktopResolution,
 		EgressAllow: row.EgressAllow, EgressDeny: row.EgressDeny, VCPU: int(row.Vcpu), VolumeGB: int(row.VolumeGb),
 		PauseRequestedAt: optTime(row.PauseRequestedAt), ResumeRequestedAt: optTime(row.ResumeRequestedAt), PausedAt: optTime(row.PausedAt),
-		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, StoredBytes: row.StoredBytes,
+		Durability: row.Durability, ResumedCold: row.ResumedCold, ForkedFrom: row.ForkedFrom, CheckpointID: row.CheckpointID, StoredBytes: row.StoredBytes,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker}

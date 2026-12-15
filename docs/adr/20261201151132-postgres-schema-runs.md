@@ -145,3 +145,61 @@ fixing a failed migration all mean a code change and a redeploy.
 - Native metal: a schema run creates tables in a transaction and rolls back
   on error; a single `CREATE INDEX CONCURRENTLY` succeeds;
   `make leakcheck` clean.
+
+## Amendment 1 (2026-12-12): migration tunnels
+
+**Context.** `gregale data-api move` and `data-api import` (without `--as`)
+write a Data API's database with its `migration` binding. They read the
+credential with `printenv` in an ordinary task VM and tunnelled to the
+database with it. Only release and schema tasks receive migration
+credentials (ADR-1448), so on production the read failed with
+`command_failed` for every customer; the journey `TestDataAPISwitching`
+found it on 2026-12-12. The commands need a PostgreSQL connection, not a
+script: `move` streams `pg_dump` output through `COPY` and reads the target
+back to verify.
+
+**Decision.**
+
+1. **A second schema built-in, the tunnel.** `__gregale_pg_tunnel_v1__
+   ENV_KEY` runs as kind `schema` under every rule of §2–§7: an interactive
+   task without a tty or shell, admitted only with `postgres:manage` and a
+   ready `migration` binding with that key in the deployment's scope, never
+   after a release command with an unknown outcome, given only that one
+   secret, serialized with release tasks and other schema tasks, and counted
+   by the rollback guard. It times out after
+   `PostgresMigrationTunnelDefaultTimeoutSeconds` (1,800 s) unless the caller
+   asks for up to `PostgresMigrationTunnelMaxTimeoutSeconds` (3,600 s).
+2. **The credential stays in the VM.** guest-init serves the session as
+   `apptaskmux` streams (the port-forward framing). For each stream it reads
+   the client's startup packet, declines SSL and GSS encryption (the session
+   is the transport), connects and authenticates to the database with the
+   credential over the DSN's TLS, and then answers the client with
+   AuthenticationOk, the server's parameters, its key data and
+   ReadyForQuery, and relays bytes. The client's user, database and password
+   are ignored; only `application_name` is passed on. A failed upstream
+   connection reaches the client as SQLSTATE 08006 with a fixed message,
+   never the driver's error, which can name the host or user. Cancel
+   requests are not relayed.
+3. **No listening socket on the client.** The CLI dials streams in memory
+   (`pkg/pgtunnel`), so no other local process can reach the authenticated
+   connection, unlike `postgres connect`'s localhost port, which still needs
+   the password.
+4. **Its own flag and audit action.** `postgres_migration_tunnels` (off)
+   releases the built-in, independent of `postgres_schema_runs`; off, apid
+   refuses it as an invalid app task and the CLI says so. apid records
+   `postgres.migration_tunnel` with the app, task, deployment, database,
+   scope, environment key and timeout. The traffic is not recorded.
+
+**Rollout.** State, schedd, apid and the CLI tolerate the built-in before
+guest-init has it, because the flag is off. Turn the flag on for the owner
+account only after every compute node runs a runtime release whose guest-init
+has the built-in (an older guest-init runs the name as a program and fails
+with exit 127); run `TestDataAPISwitching`; then widen it.
+
+**Alternatives rejected.** Handing the CLI the DSN from an owner-only API
+would take the migration credential out of Gregale's VMs for the first time.
+Moving the schema with a schema run and the rows through the Data API with a
+server key would depend on the REST path's limits and the server key's row
+security, and would not carry policies or very large tables. A database task
+(ADR-20261204214006) runs only on a database with no binding, and a Data
+API's database always has two.

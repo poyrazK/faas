@@ -10,6 +10,7 @@ import (
 )
 
 func TestLoadPRPreviewSetCheck_ReviewLinkMatchesDeployment(t *testing.T) {
+	t.Setenv("FAAS_PLATFORM_DOMAIN", "console.example.test")
 	const deployment = "11111111-1111-4111-8111-111111111111"
 	const replacement = "22222222-2222-4222-8222-222222222222"
 	head := strings.Repeat("a", 40)
@@ -18,9 +19,16 @@ func TestLoadPRPreviewSetCheck_ReviewLinkMatchesDeployment(t *testing.T) {
 		DeploymentID: deployment, Verified: true, HTTPStatus: 200, CheckedAt: time.Now()}
 	root := []previewMemberStatus{{AppID: "root", DeploymentID: deployment}}
 	got := withPreviewVerification(initial, "root", head, root, proof)
-	if !got.Verified || !strings.Contains(got.Summary, "[Open verified deployment](") ||
+	if !got.Verified || !strings.Contains(got.Summary, "[Open verified deployment](https://api.console.example.test/") ||
 		!strings.Contains(got.Summary, "/deployments/"+deployment+"#preview-response)") {
 		t.Fatalf("verified root link = %q", got.Summary)
+	}
+	pinned := proof
+	pinned.ReviewURL = api.PreviewVerificationReviewURL("console.example.test", proof.RootSlug, deployment, head)
+	got = withPreviewVerification(initial, "root", head, root, pinned)
+	wantPinned := api.PreviewVerificationReviewURL("api.console.example.test", proof.RootSlug, deployment, head)
+	if !strings.Contains(got.Summary, "[Open verified deployment]("+wantPinned+")") {
+		t.Fatalf("reused root check lost the selected PR head: %q", got.Summary)
 	}
 	failed := initial
 	failed.Phase = githubdgrpc.CheckPhaseFailed
@@ -32,7 +40,8 @@ func TestLoadPRPreviewSetCheck_ReviewLinkMatchesDeployment(t *testing.T) {
 	}
 	got = withPreviewVerification(failed, "root", head, root, failureProof)
 	if got.Phase != githubdgrpc.CheckPhaseFailed || got.Verified || !strings.Contains(got.Summary, "HTTP 500") ||
-		!strings.Contains(got.Summary, "[Diagnose failed request](") ||
+		!strings.Contains(got.Summary, "[Diagnose failed request](https://api.console.example.test/") ||
+		!strings.Contains(got.Summary, "[Deployment and logs](https://api.console.example.test/dashboard/apps/pr-42-api/deployments/"+deployment+")") ||
 		!strings.Contains(got.Summary, "/deployments/"+deployment+"?diagnose_preview=1#preview-diagnostics)") ||
 		strings.Contains(got.Summary, requestID) || strings.Contains(got.Summary, "Open verified deployment") {
 		t.Fatalf("failed response check = %+v", got)

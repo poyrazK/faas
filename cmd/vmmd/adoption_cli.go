@@ -67,6 +67,10 @@ type adoptionCheckResult struct {
 	AllAdoptable bool `json:"all_adoptable"`
 	Records      int  `json:"records"`
 	Adoptable    int  `json:"adoptable"`
+	// Sandboxes counts the sandbox sessions the restarted vmmd adopts; a
+	// session it kills is in Killed instead (ADR-20261122132055 amendment
+	// "adoption across a vmmd restart").
+	Sandboxes int `json:"sandboxes"`
 	// Killed lists the app tasks and executions the restart will end; they
 	// need no drain, which would end them too.
 	Killed      []string               `json:"killed"`
@@ -114,13 +118,16 @@ func adoptionCheckCommand(args []string, stdout, stderr io.Writer) int {
 			break
 		}
 		res.Records = len(items)
-		for _, v := range fcvm.CandidateAdoptionVerdicts(items, fcvm.JailerChrootRoot, cfg.AdoptAdmittedRuntimes) {
+		for _, v := range fcvm.CandidateAdoptionVerdicts(items, fcvm.JailerChrootRoot, cfg.AdoptAdmittedRuntimes, cfg.AdoptSandboxSessions) {
 			if v.Adoptable && v.Resolved == fcvm.AdoptionResolvedKilled {
 				res.Killed = append(res.Killed, v.Instance)
 				continue
 			}
 			if v.Adoptable {
 				res.Adoptable++
+				if v.Sandbox {
+					res.Sandboxes++
+				}
 				continue
 			}
 			if v.Gone {

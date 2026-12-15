@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 from compensation_backend import backend
-from faas_sdk.preview import CompensationMCP
+from gregale.preview import CompensationMCP
 
 
 async def execute(request):

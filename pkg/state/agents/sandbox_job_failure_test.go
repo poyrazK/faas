@@ -88,6 +88,17 @@ func TestSandboxJobPersistsProvisioningFailure(t *testing.T) {
 				strings.Contains(res.Body.String(), private) {
 				t.Fatalf("job receipt = %d %s, %v", res.Code, res.Body.String(), err)
 			}
+			wantOutcome := api.SandboxJobOutcome{
+				Category: api.SandboxJobOutcomeInfrastructure, CommandStatus: api.SandboxJobCommandNotStarted,
+				RetryDisposition: api.SandboxJobRetryIfSourceRetained,
+			}
+			if tc.expireSnapshot {
+				wantOutcome.Category = api.SandboxJobOutcomeSetup
+				wantOutcome.RetryDisposition = api.SandboxJobRetryReviewRequired
+			}
+			if receipt.Outcome == nil || *receipt.Outcome != wantOutcome {
+				t.Fatalf("persisted outcome = %+v, want %+v", receipt.Outcome, wantOutcome)
+			}
 			if len(receipt.Timeline) != 2 || receipt.Timeline[0].Outcome != api.SandboxJobFailed ||
 				receipt.Timeline[1].Name != api.SandboxJobPhaseCleanup || receipt.Timeline[1].Outcome != api.SandboxJobSucceeded {
 				t.Fatalf("failure should survive cleanup: %+v", receipt.Timeline)

@@ -15,8 +15,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 import psycopg
-from faas_sdk import JobInput, RequestOptions
-from faas_sdk.preview import (
+from gregale import JobInput, RequestOptions
+from gregale.preview import (
     FaaSClient,
     FileDelivery,
     FileOptions,

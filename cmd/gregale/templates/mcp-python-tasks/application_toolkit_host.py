@@ -18,7 +18,7 @@ def _merge_scopes(existing, added):
 
 
 def _access_for(context, resolve_principal):
-    from faas_sdk.preview import ToolkitAccess
+    from gregale.preview import ToolkitAccess
 
     if not context["subject"]:
         return ToolkitAccess(None, ())
@@ -72,7 +72,7 @@ class ToolkitTaskReadFailed(Exception):
 
 def mount_pipeline_tasks(config, pipeline_tasks, native=None, resolve_principal=None):
     """Use the starter's Tasks protocol for the SDK's owned pipeline bindings."""
-    from faas_sdk.preview import PipelineTaskCaller, QueryToolError
+    from gregale.preview import PipelineTaskCaller, QueryToolError
     from tasks import TaskNotFound, _input_methods_for
 
     if config.get("auth", {}).get("mode") != "external-oauth":
@@ -221,7 +221,7 @@ def install_application_toolkit(config, catalog, toolkit, resolve_principal=None
             raise
 
     if handoffs:
-        from faas_sdk.preview import PipelineTaskCaller
+        from gregale.preview import PipelineTaskCaller
 
         def handoff_handler(name):
             def dispatch(args, context):
@@ -240,7 +240,7 @@ def install_application_toolkit(config, catalog, toolkit, resolve_principal=None
         for definition in handoff_operations:
             catalog.register("tool", definition, handoff_handler(definition["name"]))
     if recovery:
-        from faas_sdk.preview import PipelineTaskCaller
+        from gregale.preview import PipelineTaskCaller
 
         def preview_recovery(args, context):
             caller = PipelineTaskCaller(

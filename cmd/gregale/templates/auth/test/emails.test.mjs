@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { emailTemplate, emailRoute } from '../emails.mjs'
+import { emailTemplate, emailRoute, notifyOrg } from '../emails.mjs'
 import { emailTypes, messagesFor, renderEmail } from '../email.mjs'
 
 const api = 'https://shop-auth.gregale.app/auth/v1'
@@ -103,4 +103,49 @@ test('the admin API lists, changes, resets and previews templates', async () => 
   const [, reset] = await route('DELETE', 'emails/magiclink')
   assert.deepEqual([reset.subject, reset.custom], [emailTypes.magiclink.subject, false])
   await assert.rejects(route('GET', 'emails/newsletter'), { status: 404, code: 'unknown_email_type' })
+})
+
+test("a customer update mails an organization's owners and admins once each", async () => {
+  const org = '11111111-2222-4333-8444-555555555555'
+  const calls = []
+  const pool = {
+    query: async (sql, args) => {
+      calls.push({ sql, args })
+      if (sql.includes('FROM gregale_auth.organizations')) return { rows: args[0] === org ? [{ id: org, name: 'Acme <Ltd>' }] : [] }
+      if (sql.includes('FROM gregale_auth.memberships')) return { rows: [{ user_id: 'u1', email: 'owner@acme.test' }, { user_id: 'u2', email: 'admin@acme.test' }] }
+      if (sql.includes('email_templates')) return { rows: [] }
+      throw new Error(`unexpected ${sql}`)
+    },
+  }
+  const sent = []
+  const mailer = { send: async (m, key) => { sent.push({ m, key }) } }
+  const input = { title: 'Checkout is fixed', body: 'Checkouts failed for 30 minutes.\n\nThey work again.', idempotency_key: 'evt-1' }
+  const [status, reply] = await notifyOrg({ pool, mailer, app: 'Shop' }, org, input)
+  assert.equal(status, 200)
+  assert.deepEqual(reply, { organization: org, roles: ['owner', 'admin'], sent: 2 })
+  assert.deepEqual(calls.find(c => c.sql.includes('memberships')).args.slice(0, 2), [org, ['owner', 'admin']])
+  assert.deepEqual(sent.map(s => [s.m.to, s.m.subject]), [['owner@acme.test', 'Checkout is fixed'], ['admin@acme.test', 'Checkout is fixed']])
+  assert.match(sent[0].m.text, /^Checkouts failed for 30 minutes\.\n\nThey work again\.\n\nYou receive this as an owner or admin of Acme <Ltd> on Shop\.$/)
+  assert.ok(sent[0].m.html.includes('Acme &lt;Ltd&gt;'), 'values are escaped in HTML')
+  assert.notEqual(sent[0].key, sent[1].key)
+  const again = []
+  await notifyOrg({ pool, mailer: { send: async (m, key) => { again.push(key) } }, app: 'Shop' }, org, input)
+  assert.deepEqual(again, sent.map(s => s.key), 'a retry carries the same provider keys')
+  await notifyOrg({ pool, mailer, app: 'Shop' }, org, { ...input, roles: ['billing', 'billing'] })
+  assert.deepEqual(calls.filter(c => c.sql.includes('memberships')).at(-1).args[1], ['billing'])
+  const refused = {
+    'no title': [org, { body: 'b' }, 400, 'invalid_title'],
+    'a title over the limit': [org, { title: 'x'.repeat(151), body: 'b' }, 400, 'invalid_title'],
+    'a line break in the title': [org, { title: 'a\nb', body: 'b' }, 400, 'invalid_title'],
+    'no body': [org, { title: 't' }, 400, 'invalid_body'],
+    'an unknown field': [org, { title: 't', body: 'b', to: 'x@y.test' }, 400, 'invalid_notification'],
+    'empty roles': [org, { title: 't', body: 'b', roles: [] }, 400, 'invalid_roles'],
+    'a bad key': [org, { title: 't', body: 'b', idempotency_key: 'has space' }, 400, 'invalid_idempotency_key'],
+    'a bad id': ['acme', { title: 't', body: 'b' }, 400, 'invalid_id'],
+    'an unknown org': ['11111111-2222-4333-8444-000000000000', { title: 't', body: 'b' }, 404, 'not_found'],
+  }
+  for (const [name, [id, body, status, code]] of Object.entries(refused)) {
+    await assert.rejects(notifyOrg({ pool, mailer, app: 'Shop' }, id, body), { status, code }, name)
+  }
+  await assert.rejects(notifyOrg({ pool, mailer: null, app: 'Shop' }, org, input), { status: 409, code: 'email_provider_unconfigured' })
 })

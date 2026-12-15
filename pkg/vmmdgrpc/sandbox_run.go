@@ -76,9 +76,18 @@ type sandboxActivity struct {
 	sandboxID string
 	accountID string
 	plan      api.Plan
+	// networkUpdated is set once a live network update applied, and
+	// brokerLive then says whether the VM holds brokered credentials, which
+	// a reattach reports in place of its start's (ADR-20261210094342 §3).
+	networkUpdated atomic.Bool
+	brokerLive     atomic.Bool
 
-	mu        sync.Mutex
-	inFlight  int
+	mu       sync.Mutex
+	inFlight int
+	// holds are vmmd's own guest reads (live stats' fs_usage,
+	// ADR-20261214155209 §2): they fence a pause like a call but are not
+	// the session's activity.
+	holds     int
 	lastEnded time.Time
 	dirty     bool
 	// pausing refuses new calls while a pause captures the VM
@@ -95,6 +104,9 @@ type sandboxActivity struct {
 	persists sandboxPersists
 	// usage measures the VM, or is nil when the VMM cannot.
 	usage fcvm.SandboxUsageMeter
+	// stats samples the VM for its live stats (ADR-20261214155209 §2), or
+	// is nil when the VMM cannot.
+	stats *sandboxStats
 	// runAction runs one browser action (ADR-20261117065818 §2), or is nil
 	// for a session that takes none; actionLock runs them and profile
 	// saves one at a time, its wait bounded by the caller's context.
@@ -114,6 +126,20 @@ type sandboxActivity struct {
 	volume            bool
 	volumeBackupEvery time.Duration
 	volumeBackingUp   atomic.Bool
+	// namedWriters are the named volumes the session writes
+	// (ADR-20261209094558 §2.4), backed up as versions every
+	// SandboxVolumeBackupSec and as it closes; namedBackingUp runs one
+	// periodic backup at a time.
+	namedWriters []namedVolumeWriter
+	// releaseNamed drops the session's read-only named volume versions
+	// once its VM is destroyed, whichever stream or timer destroys it: a
+	// VM kept for a reattach still has them open (ADR-20261209094558 §2.4).
+	releaseNamed   func()
+	namedBackingUp atomic.Bool
+	// namedVersionWanted: agentd asked for a version now
+	// (RunSandboxVolumeVersion); the background backup takes one more,
+	// marked requested, once any backup already running ends.
+	namedVersionWanted atomic.Bool
 	// forking runs one fork capture at a time (ADR-20261122132055 §3).
 	forking atomic.Bool
 	// gone: a pause captured and destroyed the VM; detached: its stream
@@ -127,6 +153,18 @@ type sandboxActivity struct {
 	usageStopped bool
 	// owner is the VM's claim on the instance's activity tracker entry.
 	owner *sandboxActivityOwner
+	// adopt is the session's adoption state while the successor of a
+	// stopping vmmd may adopt it, nil otherwise (sandbox_adopt.go).
+	adopt *sandboxAdoptState
+	// handoff closes when a stopping vmmd hands the session to its
+	// successor: the stream ends Unavailable and the VM keeps running.
+	handoff   chan struct{}
+	handedOff atomic.Bool
+	// handingOff (under mu) fences a pause or fork while the handover is
+	// recorded; handoffUsage is the usage recorded for the successor, which
+	// the ending stream reports too, so the owner's total never goes back.
+	handingOff   bool
+	handoffUsage *fcvm.AgentRunUsage
 }
 
 // sandboxActivityOwner is one session VM's claim on its instance's activity
@@ -160,7 +198,7 @@ func (s *Server) forgetSandboxActivity(instance string, owner *sandboxActivityOw
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
 	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
-		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{})}
+		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
 }
 
 // lockActions waits for the session's action lock until ctx ends: a save
@@ -195,11 +233,29 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// tryHold fences a pause while vmmd reads the guest itself, unless one is
+// under way; it marks no activity. release ends the hold.
+func (a *sandboxActivity) tryHold() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pausing || a.handingOff || a.handedOff.Load() {
+		return false
+	}
+	a.holds++
+	return true
+}
+
+func (a *sandboxActivity) release() {
+	a.mu.Lock()
+	a.holds--
+	a.mu.Unlock()
+}
+
 // beginPause fences new calls for a pause, unless one is in flight.
 func (a *sandboxActivity) beginPause() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.inFlight > 0 || a.pausing {
+	if a.inFlight > 0 || a.holds > 0 || a.pausing || a.handingOff || a.handedOff.Load() {
 		return false
 	}
 	a.pausing = true
@@ -278,6 +334,11 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		opErr = problem
 		return grpcerr.ToStatus(problem)
 	}
+	namedVolumes, problem := namedVolumesFromProto(first.GetStart())
+	if problem != nil {
+		opErr = problem
+		return grpcerr.ToStatus(problem)
+	}
 	profile := first.GetStart().GetBrowserProfile()
 	// A browser profile goes with a browser session, a desktop profile with
 	// a desktop (ADR-20261124075005 amendment 10), and neither with a task.
@@ -309,6 +370,27 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 			opErr = err
 			return err
 		}
+	}
+	var namedWriters []namedVolumeWriter
+	releaseNamed := func() {}
+	// vmKept: the VM was kept for a reattach, which releases the versions
+	// when it destroys the VM.
+	vmKept := false
+	if len(namedVolumes) > 0 {
+		writers, release, err := s.prepareNamedVolumes(ctx, &wake, namedVolumes)
+		if err != nil {
+			opErr = err
+			return err
+		}
+		releaseNamed = sync.OnceFunc(release)
+		// Deferred before the VM's destroy, so it runs after it: a reader's
+		// version is removed only once no VM has it open.
+		defer func() {
+			if !vmKept {
+				releaseNamed()
+			}
+		}()
+		namedWriters = writers
 	}
 	// The boot and the desktop's or browser's start commands, which fcvm
 	// runs over its own dial rather than SandboxCall, are in flight until
@@ -370,9 +452,11 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	act := newSandboxActivity(wake.SandboxID, wake.Plan)
 	act.accountID, act.owner = wake.AccountID, owner
 	act.volume, act.volumeBackupEvery = volumeGB > 0, volumeEvery
+	act.namedWriters, act.releaseNamed = namedWriters, releaseNamed
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
+	act.stats = s.startSandboxStats(wake, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {
@@ -403,7 +487,8 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	releaseStart()
 	if err := stream.Send(&vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Booted{Booted: &vmmdpb.RunSandboxBooted{
 		Method: wakeMethodFrom(inst.Method), BootMs: time.Since(started).Milliseconds(), Actions: act.runAction != nil, EgressPolicy: true,
-		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0,
+		EgressProxy: wake.EgressProxyID != "", CredentialBroker: len(wake.CredentialsSealed) > 0, NetworkUpdate: s.networkUpdates(),
+		CredentialsUpdate: s.credentialUpdates(wake.Instance),
 	}}}); err != nil {
 		opErr = err
 		return err
@@ -412,11 +497,23 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if task != nil {
 		go runSandboxTask(ctx, runner, wake, *task, act)
 	}
+	// A session that a restarted vmmd could reattach is recorded for
+	// adoption (ADR-20261122132055 amendment "adoption across a vmmd
+	// restart"): detachable, no task, no egress proxy, recorder or saved
+	// profile, whose state is not journaled.
+	if first.GetStart().GetDetachable() && task == nil && wake.EgressProxyID == "" && recording == nil && act.saveProfile == nil {
+		s.markSandboxAdoptable(wake, act, wakeMethodFrom(inst.Method))
+	}
 	opErr = s.serveSandbox(ctx, stream, wake.Instance, act)
+	if act.handedOff.Load() {
+		detached = true // The successor adopts the VM.
+		return opErr
+	}
 	// A persistent session's VM outlives a lost stream for a reattach
 	// (ADR-20261122132055 §7).
 	if first.GetStart().GetDetachable() && task == nil && opErr != nil {
 		detached = s.detachSandbox(wake, act, sandboxVMM, wakeMethodFrom(inst.Method))
+		vmKept = detached
 	}
 	return opErr
 }
@@ -492,6 +589,12 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		defer t.Stop()
 		volumeTick = t.C
 	}
+	var namedTick <-chan time.Time
+	if len(act.namedWriters) > 0 {
+		t := time.NewTicker(namedVolumeBackupEvery())
+		defer t.Stop()
+		namedTick = t.C
+	}
 	// A session that keeps running is squeezed on a timer (ADR-20261205174347
 	// §5.1); an idle one is squeezed by its freeze.
 	var squeezeTick <-chan time.Time
@@ -505,6 +608,21 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 	finishClose := func() error {
 		if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 			return err
+		}
+		// The final versions go out before the stream ends: recording one
+		// releases its writer lease (ADR-20261209094558 §2.4).
+		if err := s.awaitNamedBackups(ctx, act, stream); err != nil {
+			return err
+		}
+		// The VM still runs: what the session wrote last is flushed to
+		// its drives before the final version reads them.
+		if len(act.namedWriters) > 0 {
+			s.syncSandboxGuest(ctx, instance, act)
+		}
+		for _, ev := range s.backupNamedVolumes(ctx, act, true, false) {
+			if err := stream.Send(ev); err != nil {
+				return err
+			}
 		}
 		if act.usage != nil {
 			act.usageStopped = true
@@ -531,6 +649,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			return err
 		case <-closeSaved:
 			return finishClose()
+		case <-act.handoff:
+			return s.endForHandoff(stream, instance, act)
 		case msg := <-frames:
 			switch {
 			case msg.GetClose() != nil:
@@ -560,6 +680,18 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				// The VM is gone: its last records, then paused, end the
 				// stream (ADR-20261122132055 §2).
 				act.gone.Store(true)
+				// The VM is gone, so each named volume is as the capture
+				// left it: its pause version is what the resume restores
+				// (ADR-20261209094558 §2.5).
+				if err := s.awaitNamedBackups(ctx, act, stream); err != nil {
+					return err
+				}
+				for _, ev := range s.backupNamedVolumes(ctx, act, false, false) {
+					ev.GetVolumeBackup().Pause = true
+					if err := stream.Send(ev); err != nil {
+						return err
+					}
+				}
 				if err := s.sendSandboxWebDomains(stream, instance, act); err != nil {
 					return err
 				}
@@ -575,6 +707,11 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				return stream.Send(paused)
 			case msg.GetFork() != nil:
 				ev = s.forkSandbox(ctx, instance, act, msg.GetFork())
+			case msg.GetNetwork() != nil:
+				go s.runSandboxNetwork(ctx, instance, act, msg.GetNetwork())
+			case msg.GetVolumeVersion() != nil:
+				act.namedVersionWanted.Store(true)
+				s.backupNamedVolumesInBackground(ctx, instance, act)
 			case msg.GetPersistGrant() != nil:
 				act.persists.deliver(msg.GetPersistGrant().GetRequestId(), msg)
 			case msg.GetPersistRecorded() != nil:
@@ -598,6 +735,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			}
 		case <-volumeTick:
 			s.backupSandboxVolume(ctx, act)
+		case <-namedTick:
+			s.backupNamedVolumesInBackground(ctx, instance, act)
 		case <-squeezeTick:
 			// Synchronous, so it never races this loop's freeze; a close
 			// saving its profile needs the guest's memory as it is.
@@ -831,7 +970,7 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 	}
 	started := time.Now()
 	captured, kept, err := pauser.PauseSandbox(ctx, fcvm.SandboxPause{Instance: instance, SandboxID: act.sandboxID,
-		AccountID: act.accountID, CaptureID: p.GetCaptureId()})
+		AccountID: act.accountID, CaptureID: p.GetCaptureId(), DeltaBaseKey: p.GetDeltaBaseKey()})
 	if err != nil {
 		s.log.Warn("sandbox: pause failed", "instance", instance, "vm_kept", kept, "err", err)
 		if kept {
@@ -847,7 +986,7 @@ func (s *Server) pauseSandbox(ctx context.Context, instance string, act *sandbox
 		Snapshot: &vmmdpb.AgentRunSnapshot{StorageKey: snap.StorageKey, VmstateStorageKey: snap.VMStateStorageKey,
 			FcVersion: snap.FCVersion, MemBytes: snap.MemBytes},
 		VmstateBytes: captured.Info.VMStateBytes, PauseMs: time.Since(started).Milliseconds(), HasBacking: captured.HasBacking,
-		VolumeBackupId: volumeBackup}}}, nil, nil
+		VolumeBackupId: volumeBackup, DeltaBaseKey: captured.MemDeltaBase}}}, nil, nil
 }
 
 // thawSandbox thaws a frozen session VM in place before a call. A freeze in
@@ -1065,8 +1204,9 @@ func (s *Server) CaptureSandboxSnapshot(ctx context.Context, req *vmmdpb.Capture
 
 // sandboxEgressPolicy validates a start frame's domain policy
 // (ADR-20261117091026 §3) and puts it on the wake: rules only for a web-mode
-// session, each a domain rule, within SandboxEgressRulesMax (deny may hold
-// the account's and the session's).
+// session, each a domain rule or a port or range rule (ADR-20261211105334),
+// within SandboxEgressRulesMax (deny may hold the account's and the
+// session's).
 func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRequest, invalid func(string) *api.Problem) *api.Problem {
 	allow, deny := start.GetEgressAllow(), start.GetEgressDeny()
 	if len(allow)+len(deny) == 0 {
@@ -1075,13 +1215,8 @@ func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRe
 	if wake.Network != api.SandboxNetworkWeb {
 		return invalid("egress_allow and egress_deny need network_mode web")
 	}
-	if len(allow) > api.SandboxEgressRulesMax || len(deny) > 2*api.SandboxEgressRulesMax {
-		return invalid("the egress policy holds too many rules")
-	}
-	for _, rule := range append(slices.Clone(allow), deny...) {
-		if !api.ValidSandboxEgressRule(rule) {
-			return invalid("egress policy rule " + strconv.Quote(rule) + " is not a domain rule")
-		}
+	if why := fcvm.ValidSandboxEgressRules(allow, deny); why != "" {
+		return invalid(why)
 	}
 	wake.EgressAllow, wake.EgressDeny = slices.Clone(allow), slices.Clone(deny)
 	return nil
@@ -1185,6 +1320,9 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	if len(a.GetPdf()) > 0 && a.GetKind() != api.SandboxBrowserActionPDF {
 		return nil, 0, 0, a.GetKind() + " takes no pdf"
 	}
+	if a.GetExtractSelector() != "" && a.GetKind() != api.SandboxBrowserActionExtract {
+		return nil, 0, 0, a.GetKind() + " takes no extract selector"
+	}
 	if d := a.GetDialog(); d != nil {
 		// ADR-20261206152828 §3: flags, before any "--" value.
 		answer := api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
@@ -1204,6 +1342,27 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return v != "" && utf8.RuneCountInString(v) <= api.SandboxBrowserValueMaxChars && utf8.ValidString(v) &&
 			!strings.ContainsRune(v, 0)
 	}
+	// ADR-20261211201414 §1–§5: the selector, click's button and count,
+	// drag's target and check's state, checked as apid checked them.
+	form := api.SandboxBrowserForm{Selector: a.GetSelector(), ClickCount: int(a.GetClickCount()), ToRef: int(a.GetToRef()),
+		ToSelector: a.GetToSelector(), Checked: a.Checked}
+	if a.GetKind() != api.SandboxBrowserActionMCP && slices.Contains(api.SandboxBrowserActionKinds, a.GetKind()) {
+		if problem := api.ValidateSandboxBrowserForm(a.GetKind(), int(a.GetRef()), a.GetButton(), a.GetWaitFor(), form); problem != "" {
+			return nil, 0, 0, problem
+		}
+	}
+	selectorFlag := func(flag, sel string) {
+		argv = append(argv, flag, base64.StdEncoding.EncodeToString([]byte(sel)))
+	}
+	// target puts the element an action acts on: a CSS selector (base64,
+	// so it never reads as a flag) or a snapshot ref.
+	target := func() bool {
+		if form.Selector != "" {
+			selectorFlag("--selector-b64", form.Selector)
+			return true
+		}
+		return ref()
+	}
 	switch a.GetKind() {
 	case "navigate", "tab_open":
 		if !api.ValidSandboxActionURL(a.GetUrl(), network) {
@@ -1214,11 +1373,31 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--", a.GetUrl())
 	case "click", "hover":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
+		if b := a.GetButton(); b != "" && b != "left" {
+			argv = append(argv, "--button", b)
+		}
+		if n := form.ClickCount; n > 1 {
+			argv = append(argv, "--clicks", strconv.Itoa(n))
+		}
+	case api.SandboxBrowserActionDrag:
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if form.ToSelector != "" {
+			selectorFlag("--to-selector-b64", form.ToSelector)
+		} else {
+			argv = append(argv, "--to-ref", strconv.Itoa(form.ToRef))
+		}
+	case api.SandboxBrowserActionCheck:
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		argv = append(argv, "--checked", strconv.FormatBool(*form.Checked))
 	case "select":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if len(a.GetValues()) == 0 || len(a.GetValues()) > api.SandboxBrowserSelectValuesMax {
@@ -1232,7 +1411,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		argv = append(argv, "--")
 		argv = append(argv, a.GetValues()...)
 	case "upload":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if len(a.GetPaths()) == 0 || len(a.GetPaths()) > api.SandboxBrowserUploadPathsMax {
@@ -1262,9 +1441,11 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 				return nil, 0, 0, "wait_ms must be within the action's timeout"
 			}
 			argv = append(argv, "--ms", strconv.FormatInt(a.GetWaitMs(), 10))
-		case "load":
+		case api.SandboxBrowserWaitSelector:
+			selectorFlag("--selector-b64", form.Selector)
+		case "load", api.SandboxBrowserWaitNetworkIdle:
 		default:
-			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load or ms"
+			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load, ms, selector or network_idle"
 		}
 	case "tab_switch", "tab_close":
 		if a.GetTab() < 1 || int(a.GetTab()) > api.SandboxBrowserTabsMax {
@@ -1272,7 +1453,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--tab", strconv.Itoa(int(a.GetTab())))
 	case "type":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if utf8.RuneCountInString(a.GetText()) > api.SandboxBrowserTypeMaxChars || !utf8.ValidString(a.GetText()) ||
@@ -1341,6 +1522,18 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, "pdf's options could not be encoded"
 		}
 		argv = append(argv, "--path", path, "--", string(opts))
+	case api.SandboxBrowserActionExtract:
+		// ADR-20261210083758 §2: only the selector reaches the guest, as
+		// base64 so no selector reads as a flag.
+		if a.GetScreenshot() {
+			return nil, 0, 0, "extract takes no screenshot"
+		}
+		if sel := a.GetExtractSelector(); sel != "" {
+			if problem := api.ValidateSandboxBrowserExtractSelector(sel); problem != "" {
+				return nil, 0, 0, problem
+			}
+			argv = append(argv, "--selector-b64", base64.StdEncoding.EncodeToString([]byte(sel)))
+		}
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names
@@ -1519,7 +1712,13 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if failed != nil {
 		return failed
 	}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
+	var res fcvm.SandboxTaskResult
+	var err error
+	if a.GetKind() == api.SandboxDesktopActionTypeSecret {
+		res, err = s.runTypeSecret(ctx, runner, wake, a, argv, timeout, maxOutput)
+	} else {
+		res, err = runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
+	}
 	if err != nil {
 		return actionDone(a.GetActionId(), err.Error())
 	}
