@@ -11,6 +11,8 @@ package fcvm
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -24,7 +26,29 @@ import (
 
 // ipv6AppDial keeps dialing the stand-in IPv6 host from the app guest, before
 // and after every snapshot restore.
-const ipv6AppDial = "( while :; do /bin/busybox nc -w 2 " + ipv6MetalHost + " 443 </dev/null >/dev/null 2>&1; /bin/busybox sleep 1; done ) &\n"
+// Each round also leaves the guest's view in /etc/faas/v6diag.txt, which
+// the fixture's httpd serves, for a failed run.
+const ipv6AppDial = "( while :; do { /bin/busybox id; /bin/busybox ip -6 addr; /bin/busybox ip -6 route; " +
+	"/bin/busybox nc -w 2 " + ipv6MetalHost + " 443 </dev/null; echo nc rc=$?; } > /etc/faas/v6diag.new 2>&1; " +
+	"/bin/busybox mv /etc/faas/v6diag.new /etc/faas/v6diag.txt; /bin/busybox sleep 1; done ) &\n"
+
+// logIPv6AppDiag logs a guest's last dial round when the test failed.
+func logIPv6AppDiag(t *testing.T, inst *Instance) {
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		c := &http.Client{Timeout: 5 * time.Second}
+		resp, err := c.Get("http://" + inst.Lease.HostIP.String() + ":8080/etc/faas/v6diag.txt")
+		if err != nil {
+			t.Logf("%s: no guest diagnostics: %v", inst.Lease.Instance, err)
+			return
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		t.Logf("%s guest view (HTTP %d):\n%s", inst.Lease.Instance, resp.StatusCode, body)
+	})
+}
 
 func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 	kernel, _, _ := metalImages(t)
@@ -67,6 +91,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cold boot: %v", err)
 	}
+	logIPv6AppDiag(t, prime)
 	if !prime.Net.IPv6 {
 		t.Fatal("the app's network has IPv6 off")
 	}
@@ -116,6 +141,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 	}
 	srcs := map[string]bool{primeSrc.String(): true}
 	for _, inst := range restored {
+		logIPv6AppDiag(t, inst)
 		if !inst.Net.IPv6 {
 			t.Fatalf("%s: restored with IPv6 off", inst.Lease.Instance)
 		}
