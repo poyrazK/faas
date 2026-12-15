@@ -14,14 +14,14 @@ const applicationResponseTool = "gregale_verify_application_response"
 
 type applicationResponseArgs struct {
 	App           string  `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID  string  `json:"deployment_id" jsonschema:"Exact accepted deployment UUID; not a revision or alias"`
+	DeploymentID  string  `json:"deployment_id" jsonschema:"Live deployment UUID"`
 	Path          string  `json:"path,omitempty" jsonschema:"App-relative GET path; defaults to /"`
-	ExpectJSON    *string `json:"expect_json,omitempty" jsonschema:"Optional whole JSON value as text, at most 4096 bytes; must match to verify"`
-	ExpectSHA256  *string `json:"expect_sha256,omitempty" jsonschema:"Optional lowercase SHA-256 of the exact complete response body. Omit expect_json when supplied. Returns a verdict without the response body"`
+	ExpectJSON    *string `json:"expect_json,omitempty" jsonschema:"Whole JSON value (up to 4096 bytes)"`
+	ExpectSHA256  *string `json:"expect_sha256,omitempty" jsonschema:"Body SHA-256 (exclusive with expect_json)"`
 	Project       string  `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
 	Environment   string  `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
-	ProjectID     string  `json:"project_id,omitempty" jsonschema:"Optional pinned named-environment project UUID; supply environment_id together"`
-	EnvironmentID string  `json:"environment_id,omitempty" jsonschema:"Optional pinned named environment UUID; supply project_id together"`
+	ProjectID     string  `json:"project_id,omitempty" jsonschema:"Project UUID for environment_id"`
+	EnvironmentID string  `json:"environment_id,omitempty" jsonschema:"Environment UUID for project_id"`
 }
 
 type applicationResponseResult struct {
@@ -42,7 +42,7 @@ type applicationResponseSHA256Result struct {
 
 func registerApplicationResponse(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites {
-		registerTool(s, m, applicationResponseTool, "Run one owner-authorized GET against an exact live deployment. Can wake the app, execute application code and incur costs; requires deploy access. Returns HTTP status and up to 4 KB of untrusted response body. A 2xx passes the HTTP check. Use expect_json for whole-value comparison or expect_sha256 for a digest verdict without the response body. Public access remains unverified. Does not follow redirects, promote, deploy or retry the GET.", false, m.verifyApplicationResponse)
+		registerTool(s, m, applicationResponseTool, "Run one GET on a live deployment with deploy access. May wake the app and incur costs. Returns status and up to 4 KB of body, or a digest verdict with expect_sha256. No redirects or retries.", false, m.verifyApplicationResponse)
 	}
 }
 

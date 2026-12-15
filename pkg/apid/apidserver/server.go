@@ -3953,8 +3953,8 @@ func (s *server) handler() http.Handler {
 	})))
 	// Amendment 3: a restore that switches the app and keeps its code.
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createDatabaseSwitch)))))
-	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.verifyPostgresRestoreSwitch))))
-	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/{id}/verification", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getPostgresRestoreSwitchStatus)))
+	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/restore/verification", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.verifyPostgresRestoreSwitch))))
+	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/{id}/restore/verification", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getPostgresRestoreSwitchStatus)))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/migration", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.activateManagedPostgresMigration))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		s.cancelDatabaseSwitch(w, r, acct, false)

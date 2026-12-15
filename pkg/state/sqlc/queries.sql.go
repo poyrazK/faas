@@ -95954,7 +95954,7 @@ const readManagedPostgresScheduledRestoreDrillSummary = `-- name: ReadManagedPos
 WITH current_schedule AS (
     SELECT d.id, d.account_id, d.org_id, d.backend_id, d.backend_fingerprint,
         COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id) AS resource_id,
-        s.schedule_id, s.checked_run_id
+        s.schedule_id, CASE WHEN s.last_run_id=s.checked_run_id THEN s.checked_run_id END AS checked_run_id
     FROM managed_postgres_databases d
     JOIN managed_postgres_restore_drill_schedules s
       ON s.source_database_id=d.id AND s.account_id=d.account_id AND s.org_id IS NOT DISTINCT FROM d.org_id

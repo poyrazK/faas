@@ -17,7 +17,7 @@ func TestPostgresRestoreSwitchStatusHandoff(t *testing.T) {
 		switchID = "bc055def-22ce-4fd0-9a7c-e76073d81aa5"
 		passID   = "d12e4cb2-31ef-4532-9794-ca06f46b7e4a"
 		failID   = "3f1c2a9e-8b7d-4c6e-9a1b-0d2e4f6a8c10"
-		path     = "/v1/apps/alpha/database-switches/" + switchID + "/verification"
+		path     = "/v1/apps/alpha/database-switches/" + switchID + "/restore/verification"
 	)
 	envCreated := time.Date(2026, time.December, 15, 10, 0, 0, 500000, time.UTC)
 	switchCreated := envCreated.Add(time.Millisecond)

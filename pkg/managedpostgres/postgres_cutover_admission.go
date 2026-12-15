@@ -2,10 +2,12 @@ package managedpostgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -36,6 +38,17 @@ func (s *PostgresStore) FenceCutoverAdmission(ctx context.Context, account, id s
 		return CutoverAdmissionFence{}, mapPostgresError(err)
 	}
 	appID := cutoverUUID(initial.AppID)
+	review, err := readReviewedRestoreSwitch(ctx, tx, account, initial)
+	if err != nil {
+		return CutoverAdmissionFence{}, err
+	}
+	if review.rehearsal != "" && initial.Scope != api.DefaultEnvScope {
+		// Route and workload updates lock the environment before the app.
+		params := sqlc.LockReviewedEnvironmentParams{AppID: initial.AppID, Scope: initial.Scope}
+		if _, err := q.LockReviewedEnvironment(ctx, tx, params); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return CutoverAdmissionFence{}, mapPostgresError(err)
+		}
+	}
 	app, err := q.LockManagedPostgresCutoverAdmissionApp(ctx, tx, appID)
 	if err != nil {
 		return CutoverAdmissionFence{}, mapPostgresError(err)
@@ -59,7 +72,7 @@ func (s *PostgresStore) FenceCutoverAdmission(ctx context.Context, account, id s
 		// Reviewed restore switches pin their source and serving release
 		// until admission is fenced. The app lock serializes this check with
 		// deployment promotion and new binding reservations.
-		if err := checkReviewedRestoreSwitch(ctx, tx, account, c); err != nil {
+		if err := checkReviewedRestoreSwitch(ctx, tx, account, c, review); err != nil {
 			return CutoverAdmissionFence{}, err
 		}
 		// The database trigger checks every member's verification against its
@@ -73,31 +86,61 @@ func (s *PostgresStore) FenceCutoverAdmission(ctx context.Context, account, id s
 	return fence, mapPostgresError(tx.Commit(ctx))
 }
 
-func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, cutover sqlc.ManagedPostgresCutover) error {
-	id, app, source := cutoverUUID(cutover.ID), cutoverUUID(cutover.AppID), cutoverUUID(cutover.SourceDatabaseID)
-	var hash, deployment string
+type reviewedRestoreSwitch struct {
+	sourceHash, deployment, rehearsal string
+}
+
+func readReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, cutover sqlc.ManagedPostgresCutover) (reviewedRestoreSwitch, error) {
+	var review reviewedRestoreSwitch
 	err := tx.QueryRow(ctx, `
-		SELECT reviewed_source_hash, from_deployment_id::text
+		SELECT reviewed_source_hash, from_deployment_id::text, COALESCE(rehearsal_run_id::text, '')
 		FROM release_database_switches
-		WHERE id = $1::uuid AND account_id = $2::uuid AND app_id = $3::uuid AND scope = $4
-		  AND source_database_id = $5::uuid AND reviewed_source_hash <> ''`, id, account, app, cutover.Scope, source).Scan(&hash, &deployment)
+		WHERE id = $1 AND account_id = $2 AND app_id = $3 AND scope = $4
+		  AND source_database_id = $5 AND reviewed_source_hash <> ''`,
+		cutover.ID, account, cutover.AppID, cutover.Scope, cutover.SourceDatabaseID).
+		Scan(&review.sourceHash, &review.deployment, &review.rehearsal)
 	if errors.Is(err, pgx.ErrNoRows) {
+		return reviewedRestoreSwitch{}, nil
+	}
+	return review, mapPostgresError(err)
+}
+
+func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, cutover sqlc.ManagedPostgresCutover, expected reviewedRestoreSwitch) error {
+	if expected.sourceHash == "" {
 		return nil
 	}
-	if err != nil {
-		return mapPostgresError(err)
-	}
-	var releaseMatches bool
-	err = tx.QueryRow(ctx, `
-		SELECT count(*) = 1 AND coalesce(bool_and(id = $3::uuid), false)
-		FROM deployments WHERE app_id = $1::uuid AND scope = $2 AND status = 'live'`, app, cutover.Scope, deployment).Scan(&releaseMatches)
-	if err != nil {
-		return mapPostgresError(err)
-	}
-	if !releaseMatches {
+	q := sqlc.New()
+	review, err := q.ReadReleaseReview(ctx, tx, sqlc.ReadReleaseReviewParams{AppID: cutover.AppID, Scope: cutover.Scope})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrRestoreSwitchPlanChanged
 	}
-	q := sqlc.New()
+	if err != nil {
+		return mapPostgresError(err)
+	}
+	if len(review.ServingDeploymentIds) != 1 || review.ServingDeploymentIds[0] != expected.deployment {
+		return ErrRestoreSwitchPlanChanged
+	}
+	if expected.rehearsal != "" {
+		var saved []byte
+		err := tx.QueryRow(ctx, `
+			SELECT a.manifest #> '{api_sandbox_replay,postgres_rehearsal,request}'
+			FROM api_sandbox_runs r JOIN apps a ON a.id = r.sandbox_app_id
+			WHERE r.id = $1 AND r.source_deployment_id = $2 AND r.status = 'passed'
+			  AND a.account_id = $3 AND a.status = 'deleted'
+			  AND a.manifest #>> '{api_sandbox_replay,parent_app_id}' = $4`,
+			expected.rehearsal, expected.deployment, account, review.AppID).Scan(&saved)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return mapPostgresError(err)
+		}
+		var req api.StartPostgresAppRehearsalRequest
+		if json.Unmarshal(saved, &req) != nil || !req.Valid() || req.AppID != review.AppID ||
+			req.SourceDatabaseID != cutoverUUID(cutover.SourceDatabaseID) || req.DeploymentID != expected.deployment ||
+			req.SourceScope() != cutover.Scope || req.ProjectID != review.ProjectID ||
+			req.EnvironmentID != review.EnvironmentID || req.ConfigurationHash != review.ConfigurationHash {
+			return ErrRestoreSwitchPlanChanged
+		}
+	}
+	source, app := cutoverUUID(cutover.SourceDatabaseID), cutoverUUID(cutover.AppID)
 	databases, err := q.LockManagedPostgresCutoverDatabases(ctx, tx, []string{source})
 	if err != nil {
 		return mapPostgresError(err)
@@ -111,7 +154,7 @@ func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, 
 	if err != nil {
 		return mapPostgresError(err)
 	}
-	if restoreSwitchSQLSourceHash(databases[0], bindings) != hash {
+	if restoreSwitchSQLSourceHash(databases[0], bindings) != expected.sourceHash {
 		return ErrRestoreSwitchPlanChanged
 	}
 	return nil

@@ -39774,7 +39774,7 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
-  /v1/apps/{slug}/database-switches/{id}/verification:
+  /v1/apps/{slug}/database-switches/{id}/restore/verification:
     get:
       tags: [deployments]
       operationId: getPostgresRestoreSwitchStatus
@@ -39807,8 +39807,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
-
-  /v1/apps/{slug}/database-switches/{id}/verify:
     post:
       tags: [deployments]
       operationId: verifyPostgresRestoreSwitch
@@ -155397,6 +155395,7 @@ components:
         checked_at: { type: string, format: date-time }
         http_status: { type: integer }
         content_check: { type: string, description: Exact response digest comparison result. }
+        target_fingerprint: { type: string, description: Opaque fingerprint of the configuration and restored binding observed by the probe. }
     DatabaseRestoreSwitchPreview:
       description: Proposed PostgreSQL restore and app switch based on current metadata. No resources are reserved.
       type: object

@@ -17217,8 +17217,18 @@ BEGIN
         WHERE id = NEW.app_id AND starts_with(preview_of_slug, 'api-sandbox:')
           AND NOT (
               NEW.database_id = NEW.app_id AND NEW.scope = 'default'
-              AND ((NEW.environment_key = 'DATABASE_URL' AND NEW.access = 'read_write')
-                  OR (NEW.environment_key = 'MIGRATION_DATABASE_URL' AND NEW.access = 'migration'))
+              AND CASE
+                  WHEN manifest #> '{api_sandbox_replay,postgres_rehearsal}' IS NOT NULL THEN
+                      NEW.access = 'read_only' AND visibility = 'internal' AND public_auth_mode = 'internal_only'
+                      AND NEW.environment_key = COALESCE(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,environment_key}', '')
+                      AND EXISTS (
+                          SELECT 1 FROM managed_postgres_databases d
+                          WHERE d.id = NEW.database_id AND d.account_id = NEW.account_id
+                            AND d.restore_source_database_id::text = manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,source_database_id}'
+                      )
+                  ELSE (NEW.environment_key = 'DATABASE_URL' AND NEW.access = 'read_write')
+                       OR (NEW.environment_key = 'MIGRATION_DATABASE_URL' AND NEW.access = 'migration')
+              END
           )
     ) OR EXISTS (
         SELECT 1 FROM apps
@@ -24848,6 +24858,41 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: managed_postgres_restore_drill_legacy_cleanup(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.managed_postgres_restore_drill_legacy_cleanup() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+    verdicts jsonb;
+BEGIN
+    IF NEW.step NOT IN ('cleanup', 'complete')
+        OR NEW.row_check_state IS DISTINCT FROM OLD.row_check_state
+        OR NOT COALESCE(NEW.row_check_state ? 'definitions', false) THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT jsonb_agg(
+        COALESCE(NEW.row_check_state -> 'results' -> (ordinality - 1)::int,
+            jsonb_build_object('name', item ->> 'name', 'status', 'not_run', 'code', 'restore_drill_row_check_not_run'))
+        ORDER BY ordinality)
+    INTO verdicts
+    FROM jsonb_array_elements(NEW.row_check_state -> 'definitions') WITH ORDINALITY AS checks(item, ordinality);
+
+    NEW.row_check_state := jsonb_build_object('digest', NEW.row_check_state ->> 'digest', 'results', verdicts);
+    IF NEW.status = 'passed' THEN
+        NEW.status := 'failed';
+        NEW.code := 'restore_drill_row_checks_unavailable';
+        NEW.checked_at := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -57337,7 +57382,6 @@ CREATE TABLE public.managed_postgres_restore_drill_schedules (
     check_definitions jsonb,
     checked_run_id uuid,
     revision_started_at timestamp with time zone,
-    CONSTRAINT managed_postgres_restore_drill_schedules_checked_slot CHECK (((check_definitions IS NULL) OR (NOT (last_run_id IS DISTINCT FROM checked_run_id)))),
     CONSTRAINT managed_postgres_restore_drill_schedules_every_seconds_check CHECK (((every_seconds >= 3600) AND (every_seconds <= 2592000)))
 );
 
@@ -114899,6 +114943,13 @@ CREATE CONSTRAINT TRIGGER managed_postgres_resize_receipt_guard AFTER INSERT OR 
 --
 
 CREATE TRIGGER managed_postgres_resource_owner BEFORE INSERT OR UPDATE OF org_id, account_id, restore_source_database_id ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.bind_managed_postgres_resource_owner();
+
+
+--
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drill_legacy_cleanup; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_restore_drill_legacy_cleanup BEFORE UPDATE OF step ON public.managed_postgres_restore_drills FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_restore_drill_legacy_cleanup();
 
 
 --

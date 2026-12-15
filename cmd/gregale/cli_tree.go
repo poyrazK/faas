@@ -858,6 +858,10 @@ var cliTreeAliases = []cliTreeAlias{
 	{"postgres recovery ci run", "postgres recovery-ci dispatch"},
 	{"postgres recovery export", "postgres recovery-record"},
 	{"postgres drill schedule", "postgres restore-drill-schedule"},
+	{"postgres drill schedule run", "postgres restore-drill-schedule run-now"},
+	{"postgres rehearsal switch plan", "postgres rehearsal preview-switch"},
+	{"postgres rehearsal probe verify", "postgres rehearsal verify-probe"},
+	{"postgres switch", "postgres restore-switch"},
 	{"postgres schema capture", "postgres schema snapshot"},
 	{"postgres schema generate", "postgres schema manifest"},
 

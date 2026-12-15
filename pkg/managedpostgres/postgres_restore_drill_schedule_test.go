@@ -245,10 +245,6 @@ func TestPostgresScheduledRestoreDrillRequiresCurrentRowEvidence(t *testing.T) {
 	if retry := setSchedule(); retry.ScheduleRevision != first.ScheduleRevision || !retry.NextDueAt.Equal(*first.NextDueAt) {
 		t.Fatal("identical request changed the schedule revision or slot")
 	}
-	// A worker using the old reservation statement cannot advance this slot.
-	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_restore_drill_schedules SET last_run_id=$1 WHERE source_database_id=$2`, uuid.NewString(), source.ID); err == nil {
-		t.Fatal("catalog advanced a row-check schedule without the checked slot pointer")
-	}
 	clock = *first.NextDueAt
 	startSlot()
 	gate("pending", first.ScheduleRevision)
@@ -273,6 +269,34 @@ func TestPostgresScheduledRestoreDrillRequiresCurrentRowEvidence(t *testing.T) {
 			}
 		}
 	}
+
+	// An older worker can advance the schedule after a binary rollback. Its
+	// unchecked occurrence must supersede the older attempt in the strict gate.
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_restore_drill_schedules SET last_run_id=$1 WHERE source_database_id=$2`, uuid.NewString(), source.ID); err != nil {
+		t.Fatalf("legacy worker could not advance the schedule: %v", err)
+	}
+	gate("unavailable", first.ScheduleRevision)
+
+	// A checked occurrence reserved before rollback remains cleanable when
+	// an old worker reports only a successful table check.
+	clock = clock.Add(time.Minute)
+	legacyReq := api.RunManagedPostgresRestoreDrillScheduleRequest{RequestID: uuid.NewString(), ScheduleRevision: first.ScheduleRevision}
+	legacyRun, _, err := service.RunRestoreDrillSchedule(ctx, account, source.ID, legacyReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_restore_drills
+		SET status='passed', step='cleanup', checked_at=statement_timestamp()
+		WHERE source_database_id=$1 AND run_id=$2`, source.ID, legacyRun.RunID); err != nil {
+		t.Fatalf("legacy worker could not move checked drill to cleanup: %v", err)
+	}
+	legacyReceipt, err := store.getRestoreDrill(ctx, source, legacyRun.RunID)
+	if err != nil || legacyReceipt.Status != "failed" || legacyReceipt.Step != "cleanup" || legacyReceipt.CheckedAt != nil ||
+		len(legacyReceipt.CheckResults) != 2 || legacyReceipt.CheckResults[0].Status != "not_run" || legacyReceipt.CheckResults[1].Status != "not_run" {
+		t.Fatalf("legacy worker produced an invalid checked receipt: %+v (%v)", legacyReceipt.ManagedPostgresRestoreDrillRun, err)
+	}
+	sweep()
+	gate("failed", first.ScheduleRevision)
 
 	request.Checks[1].KeyValue = unexpected
 	edited := setSchedule()

@@ -342,7 +342,7 @@ func verifyRehearsedRestoreSwitch(t *testing.T, f switchFixture, switchID, runID
 	server := *f.env.Srv()
 	bindings := *server.ManagedPostgresBindings()
 	accountID, appID := *f.env.AcctID(), *f.env.AppID()
-	path := "/v1/apps/" + f.slug + "/database-switches/" + switchID + "/verify"
+	path := "/v1/apps/" + f.slug + "/database-switches/" + switchID + "/restore/verification"
 	deployToken, deployTokenHash, err := api.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)
@@ -389,7 +389,7 @@ func verifyRehearsedRestoreSwitch(t *testing.T, f switchFixture, switchID, runID
 	}
 	readStatus := func(wantProbes int32, query string) api.PostgresRestoreSwitchStatus {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, strings.TrimSuffix(path, "/verify")+"/verification"+query, nil)
+		req := httptest.NewRequest(http.MethodGet, path+query, nil)
 		req.Header.Set("Authorization", "Bearer "+readToken)
 		res := httptest.NewRecorder()
 		(*f.env.H()).ServeHTTP(res, req)
@@ -491,6 +491,11 @@ func verifyRehearsedRestoreSwitch(t *testing.T, f switchFixture, switchID, runID
 		t.Fatalf("republish target binding: %+v (%v)", bound, err)
 	}
 	targetBindingID.Store(bound.ID)
+	// A new ready binding to the same restored database needs a new probe.
+	if out := readStatus(1, currentGate); out.Check == nil || out.Check.Passed ||
+		out.Check.Code != "restore_switch_target_changed" || out.Check.CurrentTarget != api.RestoreSwitchCurrentTargetChanged {
+		t.Fatalf("replacement binding reused a probe against the previous binding: %+v", out.Check)
+	}
 	failed := check(state.DatabaseSwitchCompleted, api.RestoreSwitchVerificationFailed, "restore_switch_probe_body_mismatch", 2)
 	if out := readStatus(2, "?max_age=30m"); out.Check == nil || out.Check.Passed ||
 		out.Check.Code != "restore_switch_verification_failed" || out.Switch.Phase != state.DatabaseSwitchCompleted || out.LatestAttempt == nil ||

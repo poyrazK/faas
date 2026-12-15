@@ -2,7 +2,10 @@ package apidserver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -160,7 +163,7 @@ func (s *server) verifyPostgresRestoreSwitch(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	probe := responsecheck.Service{Store: s.store, GatewayURL: s.gatewayControlURL(ctx)}
-	result, problem := probe.Probe(ctx, app.Slug, before.deploymentID, api.DeploymentResponseCheckRequest{
+	result, problem := probe.Probe(ctx, app.Slug, before.DeploymentID, api.DeploymentResponseCheckRequest{
 		AppID: app.ID, Scope: sw.Scope, ProjectID: pin.ProjectID, EnvironmentID: pin.EnvironmentID, Path: pin.ProbePath,
 	})
 	after, ok := observe()
@@ -185,7 +188,8 @@ func (s *server) verifyPostgresRestoreSwitch(w http.ResponseWriter, r *http.Requ
 	evidence := api.EvaluateDeploymentResponseSHA256(result, pin.ExpectedSHA256)
 	at := time.Now().UTC()
 	out.Verification.CheckedAt, out.Verification.HTTPStatus = &at, result.HTTPStatus
-	out.Verification.EnvironmentKey, out.Verification.ContentCheck = before.binding.EnvironmentKey, evidence.ContentCheck
+	out.Verification.EnvironmentKey, out.Verification.ContentCheck = before.Binding.EnvironmentKey, evidence.ContentCheck
+	out.Verification.TargetFingerprint = before.fingerprint()
 	if !evidence.Verified {
 		outcome(api.RestoreSwitchVerificationFailed, "restore_switch_probe_"+evidence.Code,
 			"The serving app did not return the rehearsed response on the restored binding.", "inspect_probe")
@@ -228,7 +232,14 @@ func (s *server) requireCurrentRestoreSwitchTarget(ctx context.Context, app stat
 		if !sameReleaseEvidenceID(receipt.RehearsalRunID, sw.RehearsalRunID) || receipt.Verification.EnvironmentKey != pin.EnvironmentKey {
 			problem = rehearsalConflict("restore_switch_rehearsal_changed", "The verification receipt no longer matches the switch's rehearsal target.")
 		} else {
-			_, problem = s.observeRestoreSwitchVerificationTarget(ctx, app, sw, pin, replay.ArtifactPin)
+			var target restoreSwitchVerificationTarget
+			target, problem = s.observeRestoreSwitchVerificationTarget(ctx, app, sw, pin, replay.ArtifactPin)
+			if problem == nil && receipt.Verification.TargetFingerprint == "" {
+				problem = api.NewProblem(http.StatusNotFound, "restore_switch_target_evidence_missing", "Target evidence missing", "Verify the switch again to record its serving configuration and binding.")
+			}
+			if problem == nil && receipt.Verification.TargetFingerprint != target.fingerprint() {
+				problem = rehearsalConflict("restore_switch_target_changed", "The serving configuration or restored binding changed after verification.")
+			}
 		}
 	}
 	if problem == nil {
@@ -251,9 +262,15 @@ func (s *server) requireCurrentRestoreSwitchTarget(ctx context.Context, app stat
 }
 
 type restoreSwitchVerificationTarget struct {
-	deploymentID, configurationHash, workloadConfigHash string
-	workloadRevision                                    int64
-	binding                                             managedpostgres.AppBindingInventory
+	DeploymentID, ConfigurationHash, WorkloadConfigHash string
+	WorkloadRevision                                    int64
+	Binding                                             managedpostgres.AppBindingInventory
+}
+
+func (t restoreSwitchVerificationTarget) fingerprint() string {
+	// All fields are catalog metadata, with no credentials or runtime values.
+	raw, _ := json.Marshal(t)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
 func (s *server) observeRestoreSwitchVerificationTarget(ctx context.Context, app state.App, sw state.DatabaseSwitch, pin api.StartPostgresAppRehearsalRequest, artifactPin string) (restoreSwitchVerificationTarget, *api.Problem) {
@@ -325,7 +342,7 @@ func (s *server) observeRestoreSwitchVerificationTarget(ctx context.Context, app
 		return out, bindingChanged
 	}
 	return restoreSwitchVerificationTarget{
-		deploymentID: dep.ID, configurationHash: review.ConfigurationHash, workloadConfigHash: review.WorkloadConfigHash,
-		workloadRevision: review.WorkloadRevision, binding: runtime,
+		DeploymentID: dep.ID, ConfigurationHash: review.ConfigurationHash, WorkloadConfigHash: review.WorkloadConfigHash,
+		WorkloadRevision: review.WorkloadRevision, Binding: runtime,
 	}, nil
 }

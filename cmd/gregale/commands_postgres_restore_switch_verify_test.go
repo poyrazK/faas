@@ -38,7 +38,7 @@ func TestPostgresRestoreSwitchVerifyCLI(t *testing.T) {
 			t.Cleanup(func() { *main.OsStdout = oldStdout })
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, err := io.ReadAll(r.Body)
-				if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/apps/checkout/database-switches/"+switchID+"/verify" ||
+				if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/apps/checkout/database-switches/"+switchID+"/restore/verification" ||
 					len(raw) != 0 || err != nil {
 					t.Errorf("unexpected verification request %s %s %q (%v)", r.Method, r.URL, raw, err)
 				}
@@ -96,7 +96,7 @@ func TestPostgresRestoreSwitchStatusCLI(t *testing.T) {
 	*main.OsStdout = &stdout
 	t.Cleanup(func() { *main.OsStdout = previous })
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/checkout/database-switches/"+switchID+"/verification" {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/apps/checkout/database-switches/"+switchID+"/restore/verification" {
 			t.Errorf("status issued %s %s", r.Method, r.URL)
 		}
 		out := api.PostgresRestoreSwitchStatus{

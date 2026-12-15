@@ -18,6 +18,9 @@ and policy, verifies the databases, and runs the live gate using a key with
 ```yaml
 jobs:
   postgres_restore_evidence:
+    permissions:
+      actions: read
+      contents: read
     uses: ./.github/workflows/verify-and-check.yml
     with:
       plan: release/restore-drill-plan.json

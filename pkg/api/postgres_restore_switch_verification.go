@@ -45,14 +45,15 @@ type PostgresRestoreSwitchStatus struct {
 
 // PostgresRestoreSwitchProbe describes the authorized GET and digest verdict.
 type PostgresRestoreSwitchProbe struct {
-	Status         string     `json:"status"`
-	Code           string     `json:"code"`
-	Detail         string     `json:"detail"`
-	NextAction     string     `json:"next_action,omitempty"`
-	EnvironmentKey string     `json:"environment_key,omitempty"`
-	CheckedAt      *time.Time `json:"checked_at,omitempty"`
-	HTTPStatus     int        `json:"http_status,omitempty"`
-	ContentCheck   string     `json:"content_check,omitempty"`
+	Status            string     `json:"status"`
+	Code              string     `json:"code"`
+	Detail            string     `json:"detail"`
+	NextAction        string     `json:"next_action,omitempty"`
+	EnvironmentKey    string     `json:"environment_key,omitempty"`
+	CheckedAt         *time.Time `json:"checked_at,omitempty"`
+	HTTPStatus        int        `json:"http_status,omitempty"`
+	ContentCheck      string     `json:"content_check,omitempty"`
+	TargetFingerprint string     `json:"target_fingerprint,omitempty"`
 }
 
 // VerifyPostgresRestoreSwitch runs the saved probe after a rehearsal-backed
@@ -67,7 +68,7 @@ func (c *Client) VerifyPostgresRestoreSwitch(ctx context.Context, app, switchID 
 	// the saved receipt, so prevent transport replay and redirect resubmission.
 	client := *c.http
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if err := c.doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx, &client, http.MethodPost, path+"/verify", nil, &out, "", nil, false); err != nil {
+	if err := c.doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx, &client, http.MethodPost, path, nil, &out, "", nil, false); err != nil {
 		return out, err
 	}
 	if out.App != app {
@@ -108,7 +109,6 @@ func (c *Client) getPostgresRestoreSwitchStatus(ctx context.Context, app, switch
 	if err != nil {
 		return out, err
 	}
-	path += "/verification"
 	if maxAge > 0 {
 		q := url.Values{"max_age": {maxAge.String()}}
 		if requireCurrent {
@@ -155,7 +155,7 @@ func postgresRestoreSwitchVerificationPath(app, switchID string) (string, uuid.U
 		return "", uuid.Nil, ErrValidation("select an app slug and restore switch UUID")
 	}
 	selected, _ := uuid.Parse(switchID)
-	return "/v1/apps/" + url.PathEscape(app) + "/database-switches/" + selected.String(), selected, nil
+	return "/v1/apps/" + url.PathEscape(app) + "/database-switches/" + selected.String() + "/restore/verification", selected, nil
 }
 
 func validatePostgresRestoreSwitchVerification(out PostgresRestoreSwitchVerification, selected uuid.UUID) error {
