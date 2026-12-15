@@ -674,6 +674,7 @@ touch them. The tables below map each earlier name.
 | `gregale projects environments backup-refresh` | `gregale environment backup refresh` |
 | `gregale projects environments env history` | `gregale environment env history` |
 | `gregale projects environments env list` | `gregale environment env list` |
+| `gregale projects environments env purge-history` | `gregale environment env version purge` |
 | `gregale projects environments env push` | `gregale environment env push` |
 | `gregale projects environments env set` | `gregale environment env set` |
 | `gregale projects environments env unset` | `gregale environment env unset` |

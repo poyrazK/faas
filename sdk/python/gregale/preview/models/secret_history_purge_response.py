@@ -22,10 +22,15 @@ class SecretHistoryPurgeResponse:
     """Deployment scope of an app key; absent for a group key."""
     group: str | Unset = UNSET
     """Secret group of a group key; absent for an app key."""
+    project: str | Unset = UNSET
+    """Project of a shared project environment secret; absent otherwise."""
+    environment: str | Unset = UNSET
+    """Project environment of a shared project environment secret; absent otherwise."""
     project_environment: str | Unset = UNSET
     """The app's project environment when it also shares the key. Its
     earlier values are retained apart and this purge does not reach
-    them; absent otherwise.
+    them (purge them with purgeProjectEnvironmentSecretHistory);
+    absent otherwise.
     """
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -37,6 +42,10 @@ class SecretHistoryPurgeResponse:
         scope = self.scope
 
         group = self.group
+
+        project = self.project
+
+        environment = self.environment
 
         project_environment = self.project_environment
 
@@ -52,6 +61,10 @@ class SecretHistoryPurgeResponse:
             field_dict["scope"] = scope
         if group is not UNSET:
             field_dict["group"] = group
+        if project is not UNSET:
+            field_dict["project"] = project
+        if environment is not UNSET:
+            field_dict["environment"] = environment
         if project_environment is not UNSET:
             field_dict["project_environment"] = project_environment
 
@@ -68,6 +81,10 @@ class SecretHistoryPurgeResponse:
 
         group = d.pop("group", UNSET)
 
+        project = d.pop("project", UNSET)
+
+        environment = d.pop("environment", UNSET)
+
         project_environment = d.pop("project_environment", UNSET)
 
         secret_history_purge_response = cls(
@@ -75,6 +92,8 @@ class SecretHistoryPurgeResponse:
             purged=purged,
             scope=scope,
             group=group,
+            project=project,
+            environment=environment,
             project_environment=project_environment,
         )
 
