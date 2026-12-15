@@ -16,6 +16,11 @@ Environment=FAAS_SANDBOX_DOCKER=1
 # from the agent-pool node's address.
 Environment=FAAS_SANDBOX_WEB_NETWORK=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_egress_policy | default(false) | bool) %}
+# ADR-20261117091026 §3: web-mode domain allow/deny policies (account default
+# and per session). Nodes that cannot enforce one fail the session closed.
+Environment=FAAS_SANDBOX_EGRESS_POLICY=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) %}
 # ADR-20261116182615: browser sandbox sessions; needs web mode. The actions
 # API (ADR-20261128180713 §3), saved profiles and recordings follow it.
