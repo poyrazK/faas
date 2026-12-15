@@ -92,7 +92,7 @@ func TestDesktopRunActionMapsMembers(t *testing.T) {
 // 1280x800, and a zoom's region at the screen's own pixels.
 func TestDesktopRunImageScalesForTheModel(t *testing.T) {
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2560, 1600)), nil); err != nil {
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1920, 1080)), nil); err != nil {
 		t.Fatal(err)
 	}
 	size := func(b64 string) (int, int) {
@@ -110,7 +110,7 @@ func TestDesktopRunImageScalesForTheModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w, h := size(full); w != 1280 || h != 800 {
+	if w, h := size(full); w != 1280 || h != 720 {
 		t.Fatalf("scaled to %dx%d", w, h)
 	}
 	zoom, err := agentd.DesktopRunImage(buf.Bytes(), &desktopscale.Region{X: 0, Y: 0, Width: 400, Height: 200})

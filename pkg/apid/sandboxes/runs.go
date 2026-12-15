@@ -36,7 +36,7 @@ type RunStore interface {
 const runRequestMaxBytes = 64 << 10
 
 // runListLimit is how many runs GET …/runs lists: a session's most.
-const runListLimit = api.SandboxDesktopRunsPerSessionMax
+var runListLimit = api.SandboxDesktopRunsPerSessionMax
 
 func (h *Handler) runStore(w http.ResponseWriter) (RunStore, bool) {
 	if !h.configured(w) {

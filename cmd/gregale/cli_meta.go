@@ -6217,11 +6217,29 @@ var cliCommands = []cliCommand{
 		// ADR-20261124075005 amendment 10: saved desktop profiles.
 		Name:    "sandbox-desktop",
 		DocSlug: "sandbox-desktop",
-		Short:   "Manage sandbox desktop profiles",
+		Short:   "Manage sandbox desktop profiles and computer-use runs",
 		Subcommands: []cliSub{
 			{Name: "profiles", Short: "List or delete saved desktop profiles (a desktop's home between sessions)", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved desktop profiles and the session holding each"},
 				{Name: subRm, Short: "Delete a profile; refused while a live session holds it", Positionals: []string{"<name>"}},
+			}},
+			// ADR-20261215080439: hosted computer-use runs.
+			{Name: "run", Short: "Give a desktop session a goal for a model to work on, and print its answer", Positionals: []string{"<sandbox-id>"},
+				Notes: []string{"The model is called through one of the account's Anthropic AI gateway integrations; Anthropic bills that integration's account, and its budgets and guardrails apply.",
+					"The model sees the screen and uses the mouse and keyboard. For a sign-in, code, CAPTCHA or confirmation it asks a person: the command says how to open the desktop, and the run goes on once they leave it, or fails after 30 minutes.",
+					"A session takes one run at a time; other desktop actions are refused while it works."},
+				Flags: []cliFlag{
+					{Name: "goal", Short: "what the run is to get done on the desktop, in words", Value: "TEXT"},
+					{Name: "integration", Short: "the Anthropic AI gateway integration to call the model through (gregale ai integration list)", Value: "ID"},
+					{Name: "model", Short: "the model, one that takes the computer toolset (such as claude-sonnet-5-5)", Value: "MODEL"},
+					{Name: "schema", Short: "the answer's JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer)", Value: "JSON"},
+					{Name: "max-steps", Short: "the model turns the run may take, 1-100 (default 40)", Value: "N"},
+					{Name: "no-wait", Short: "print the queued run and return", Bool: true},
+				}, Examples: []string{"gregale sandbox desktop run 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --integration 4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11 --model claude-sonnet-5-5 --goal \"Export last month's leads as CSV to ~/Downloads\""}},
+			{Name: "runs", Short: "List, read or cancel a desktop session's computer-use runs", Subcommands: []cliSub{
+				{Name: subList, Short: "List the session's runs, newest first", Positionals: []string{"<sandbox-id>"}},
+				{Name: "get", Short: "Read a run; with --json, its step trace too", Positionals: []string{"<sandbox-id>", "<run-id>"}},
+				{Name: "cancel", Short: "End an active run", Positionals: []string{"<sandbox-id>", "<run-id>"}},
 			}},
 		},
 	},

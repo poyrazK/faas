@@ -393,7 +393,7 @@ func desktopRunActionError(res agentstore.SandboxActionResult) string {
 
 // desktopRunShotMaxPixels bounds the screenshots agentd decodes: the
 // largest desktop screen.
-const desktopRunShotMaxPixels = int64(api.SandboxDesktopWidthMax) * int64(api.SandboxDesktopHeightMax)
+var desktopRunShotMaxPixels = int64(api.SandboxDesktopWidthMax) * int64(api.SandboxDesktopHeightMax)
 
 // desktopRunScreenshot is a kept screenshot as the model gets it: scaled
 // to fit api.SandboxDesktopScaleWidth x api.SandboxDesktopScaleHeight, or

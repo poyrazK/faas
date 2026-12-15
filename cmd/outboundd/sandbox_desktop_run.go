@@ -25,7 +25,7 @@ func sandboxDesktopRunEnabled(getenv func(string) string) bool {
 // sandboxDesktopRunClaimStale is how long a claim lasts before another
 // worker may take the run over: two model calls (a schema retry) and
 // slack, so a live call is never taken over.
-const sandboxDesktopRunClaimStale = 2*time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second + time.Minute
+var sandboxDesktopRunClaimStale = 2*time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second + time.Minute
 
 // sandboxDesktopRunStore adapts the agents store's desktop runs to the
 // worker.
