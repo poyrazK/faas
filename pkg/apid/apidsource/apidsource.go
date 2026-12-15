@@ -210,6 +210,7 @@ type EnqueueParams struct {
 	GitHubInstallationID        int64
 	Rebuild                     *api.DeploymentRebuildSource
 	FirstGitProductionPreviewID string
+	FirstGitStageResumeUntil    *time.Time
 	StagedResponsePath          string
 	StagedBrowserCheckSpec      string
 	StagedVerificationWorkflow  bool
@@ -803,7 +804,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			StagedVerificationWorkflow: p.StagedVerificationWorkflow, StagedCheckPolicyRevision: p.StagedCheckPolicyRevision,
 		})
 	} else if p.FirstGitProductionPreviewID != "" {
-		input.StageState, _ = json.Marshal(state.StageState{FirstGitProductionPreviewID: p.FirstGitProductionPreviewID})
+		input.StageState, _ = json.Marshal(state.StageState{
+			FirstGitProductionPreviewID: p.FirstGitProductionPreviewID, FirstGitStageResumeUntil: p.FirstGitStageResumeUntil,
+		})
 	} else if p.PreviewResponseContractSHA != "" {
 		input.StageState, _ = json.Marshal(state.StageState{PreviewResponseContractSHA: p.PreviewResponseContractSHA})
 	}
@@ -1069,7 +1072,21 @@ func createDeployment(ctx context.Context, store Store, p EnqueueParams, input s
 func OperationIDs(operationID, appID string) (deploymentID, buildID string) {
 	ns := uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/project-migration/v1"))
 	key := operationID + "\x00" + appID
-	return uuid.NewSHA1(ns, []byte(key+"\x00deployment")).String(), uuid.NewSHA1(ns, []byte(key+"\x00build")).String()
+	deployment := uuid.NewSHA1(ns, []byte(key+"\x00deployment"))
+	build := uuid.NewSHA1(ns, []byte(key+"\x00build"))
+	// First Git attempt IDs minted with UUIDv7 supply a stable timestamp for
+	// source retention. Earlier operations must keep their original build ID
+	// to find the archive and queue receipt.
+	for _, prefix := range []string{"first-git-preview-", "first-git-production-"} {
+		if raw, ok := strings.CutPrefix(operationID, prefix); ok {
+			if attempt, err := uuid.Parse(raw); err == nil && attempt.Version() == 7 {
+				copy(build[:6], attempt[:6])
+				build[6] = (build[6] & 0x0f) | 0x70
+			}
+			break
+		}
+	}
+	return deployment.String(), build.String()
 }
 
 func workflowScope(scope string) string {

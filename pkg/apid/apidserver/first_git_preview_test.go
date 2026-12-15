@@ -308,10 +308,19 @@ func testFirstGitPreviewReconnect(t *testing.T, needsSecret bool) {
 type firstGitInterruptedBuildStore struct {
 	MemStore *state.MemStore
 	failNext atomic.Bool
+	loseRead atomic.Bool
+}
+
+func (s *firstGitInterruptedBuildStore) DeploymentByID(ctx context.Context, id string) (state.Deployment, error) {
+	if s.loseRead.Swap(false) {
+		return state.Deployment{}, errors.New("fixture lost the acceptance lookup")
+	}
+	return s.MemStore.DeploymentByID(ctx, id)
 }
 
 func (s *firstGitInterruptedBuildStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, logPath string) (state.Build, error) {
 	if s.failNext.Swap(false) {
+		s.loseRead.Store(true)
 		return state.Build{}, errors.New("fixture interrupted before queue commit")
 	}
 	return s.MemStore.CreateBuildWithID(ctx, id, deploymentID, kind, size, logPath)
@@ -319,6 +328,7 @@ func (s *firstGitInterruptedBuildStore) CreateBuildWithID(ctx context.Context, i
 
 func (s *firstGitInterruptedBuildStore) CreateBuildWithIDAndActivity(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, logPath string, activity state.OrgActivity) (state.Build, int64, error) {
 	if s.failNext.Swap(false) {
+		s.loseRead.Store(true)
 		return state.Build{}, 0, errors.New("fixture interrupted before queue commit")
 	}
 	return s.MemStore.CreateBuildWithIDAndActivity(ctx, id, deploymentID, kind, size, logPath, activity)
@@ -326,8 +336,15 @@ func (s *firstGitInterruptedBuildStore) CreateBuildWithIDAndActivity(ctx context
 
 func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	ctx := t.Context()
-	head, archive, dir := firstPreviewFixtureArchive(t, false)
-	g := &firstPreviewGitHubFixture{archive: archive}
+	_, _, dir := firstPreviewFixtureArchive(t, false)
+	const config = "work_policies:\n  - name: fixture\n    max_running_per_key: 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "api", "gregale.yaml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	firstPreviewGit(t, dir, "add", ".")
+	firstPreviewGit(t, dir, "commit", "--quiet", "--no-gpg-sign", "-m", "Configure request work policy")
+	head := strings.TrimSpace(string(firstPreviewGit(t, dir, "rev-parse", "HEAD")))
+	g := &firstPreviewGitHubFixture{archive: firstPreviewGit(t, dir, "archive", "--format=tar.gz", "--prefix=fixture/", head)}
 	g.head.Store(&head)
 	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
 	interrupted := &firstGitInterruptedBuildStore{MemStore: store}
@@ -387,6 +404,10 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		build, err := store.BuildByID(ctx, queued.BuildID)
 		if err != nil || build.DeploymentID != prior.ID || build.Status != state.BuildQueued {
 			t.Fatalf("resume did not queue the accepted deployment: %+v %v", build, err)
+		}
+		policies, err := store.ListAppWorkPolicies(ctx, queued.AppID)
+		if err != nil || len(policies) != 1 || policies[0].Policy.Name != "fixture" {
+			t.Fatalf("resume lost manifest settings after an ambiguous acceptance lookup: %+v %v", policies, err)
 		}
 		replayed := callFirstPreviewTool(t, session, "gregale_continue_first_git_preview", args)
 		if replayed.DeploymentID != prior.ID || accepted(slug, plan.OperationID).BuildID != build.ID {

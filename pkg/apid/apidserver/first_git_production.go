@@ -120,7 +120,7 @@ func (s *server) firstGitProductionBaseline(ctx context.Context, acct state.Acco
 		return review, api.ErrCapacity("could not read the previous production stage")
 	}
 	if !state.CanRestageFirstGitProduction(app, latest) {
-		return review, api.ErrSourceRefStale("the latest production release is not a failed or withdrawn first Git stage")
+		return review, api.ErrSourceRefStale("the latest production release cannot be replaced by first Git staging")
 	}
 	return review, nil
 }

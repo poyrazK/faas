@@ -159,3 +159,66 @@ func firstGitActivationSuite(t *testing.T, s state.Store) {
 		})
 	}
 }
+
+func TestFirstGitRestageExpiredPendingMem(t *testing.T) {
+	firstGitRestageExpiredPending(t, state.NewMemStore())
+}
+
+func TestFirstGitRestageExpiredPendingPG(t *testing.T) {
+	s, _ := pgStore(t)
+	firstGitRestageExpiredPending(t, s)
+}
+
+func firstGitRestageExpiredPending(t *testing.T, s state.Store) {
+	t.Helper()
+	ctx := t.Context()
+	acct, err := s.CreateAccount(ctx, uuid.NewString()+"@first-restage.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "first-restage-" + uuid.NewString()[:8],
+		RAMMB: 512, MaxConcurrency: 5, IdleTimeoutS: 60, Visibility: api.AppVisibilityInternal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, active := range []bool{true, false} {
+		t.Run(map[bool]string{true: "current receipt", false: "expired receipt"}[active], func(t *testing.T) {
+			deadline := time.Now().Add(-time.Hour)
+			if active {
+				deadline = time.Now().Add(time.Hour)
+			}
+			stages, err := json.Marshal(state.StageState{FirstGitProductionPreviewID: uuid.NewString(), FirstGitStageResumeUntil: &deadline})
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := state.Deployment{AppID: app.ID, Kind: state.DeploymentKindGitHub, Scope: api.DefaultEnvScope,
+				Status: state.DeployPending, TrafficPercentExplicit: true, CommitSHA: strings.Repeat("a", 40), StageState: stages}
+			prior, err := s.CreateDeployment(ctx, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			review, err := s.(state.ReleaseReviewStore).ReadReleaseReview(ctx, app.ID, api.DefaultEnvScope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input.ExpectedReview = &review
+			next, err := s.CreateDeployment(ctx, input)
+			if active {
+				if !errors.Is(err, state.ErrReleaseReviewChanged) {
+					t.Fatalf("replaced a resumable stage: %v", err)
+				}
+				return
+			}
+			if err != nil || next.ID == prior.ID || next.TrafficPercent != 0 {
+				t.Fatalf("failed to replace expired stage at zero traffic: %+v %v", next, err)
+			}
+			old, err := s.DeploymentByID(ctx, prior.ID)
+			if err != nil || old.Status != state.DeploySuperseded || old.BuildID != "" {
+				t.Fatalf("expired stage lost its history: %+v %v", old, err)
+			}
+			if _, err := s.CreateBuildWithID(ctx, uuid.NewString(), prior.ID, prior.Kind, 1, ""); !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("an expired stage queued after replacement: %v", err)
+			}
+		})
+	}
+}

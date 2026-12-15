@@ -107,7 +107,7 @@ func (s *server) mintFirstGitPreviewSecretEntry(w http.ResponseWriter, r *http.R
 	input := api.SecretEntryRequest{Key: key, Scope: api.PreviewEnvScope,
 		Reason: fmt.Sprintf("Set a test secret for %s %s at commit %.12s.", p.Repo, ref, p.Receipt.CommitSHA)}
 	if p.production {
-		source.ReviewExpires = source.ReviewExpires.Add(firstGitPreviewReceiptTTL)
+		source.ReviewExpires = source.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL)
 		input.Scope = api.DefaultEnvScope
 		input.Reason = fmt.Sprintf("Set a production secret for the staged release of %s at commit %.12s.", p.Repo, p.Receipt.CommitSHA)
 	}

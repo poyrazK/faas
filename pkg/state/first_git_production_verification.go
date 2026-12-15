@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -87,6 +88,15 @@ func CanRestageFirstGitProduction(app App, dep Deployment) bool {
 	}
 	if dep.Status == DeployFailed || dep.Status == DeployCancelled {
 		return true
+	}
+	if dep.Status == DeployPending && dep.BuildID == "" {
+		deadline := stage.FirstGitStageResumeUntil
+		if deadline != nil {
+			return !time.Now().Before(*deadline)
+		}
+		// Older receipts did not persist their deadline. The original
+		// review window always expired by this age after acceptance.
+		return !dep.CreatedAt.IsZero() && time.Since(dep.CreatedAt) >= api.FirstGitPreviewReviewTTL+api.FirstGitPreviewReceiptTTL
 	}
 	proof := stage.FirstGitProductionProof
 	return dep.Status == DeployLive && proof != nil && !proof.Verified && proof.HTTPStatus >= 300 &&

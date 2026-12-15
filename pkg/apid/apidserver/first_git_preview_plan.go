@@ -22,11 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-const (
-	firstGitPreviewReviewTTL  = 15 * time.Minute
-	firstGitPreviewReceiptTTL = 24 * time.Hour
-	firstGitPreviewMaxInput   = 8192
-)
+const firstGitPreviewMaxInput = 8192
 
 type firstGitPreviewPlan struct {
 	production         bool
@@ -97,7 +93,7 @@ func (s *server) reviewFirstGitPreview(r *http.Request, acct state.Account, inpu
 	if problem != nil {
 		return p, problem
 	}
-	p = firstGitPreviewPlan{AccountID: acct.ID, AttemptID: strings.ReplaceAll(uuid.NewString(), "-", ""),
+	p = firstGitPreviewPlan{AccountID: acct.ID,
 		Repo: repository.FullName, RepoID: repository.ID, InstallID: install, PR: number}
 	p.Base = repository.DefaultBranch
 	p.Receipt = api.FirstGitPreview{Status: "review_required",
@@ -129,8 +125,6 @@ func (s *server) reviewFirstGitPreview(r *http.Request, acct state.Account, inpu
 	if problem := s.firstGitRepositoryPreviewQuota(ctx, acct, &p); problem != nil {
 		return p, problem
 	}
-	expires := time.Now().UTC().Add(firstGitPreviewReviewTTL)
-	p.Receipt.ReviewExpires = &expires
 	return p, nil
 }
 
@@ -241,6 +235,14 @@ func (s *server) describeFirstGitPreviewSource(r *http.Request, p *firstGitPrevi
 			return api.ErrValidation("the source root did not identify a complete FastAPI entrypoint")
 		}
 	}
+	attempt, err := uuid.NewV7()
+	if err != nil {
+		return api.ErrCapacity("could not create a first Git review")
+	}
+	p.AttemptID = strings.ReplaceAll(attempt.String(), "-", "")
+	sec, nsec := attempt.Time().UnixTime()
+	expires := time.Unix(sec, nsec).UTC().Add(api.FirstGitPreviewReviewTTL)
+	out.ReviewExpires = &expires
 	out.App = "git-preview-" + strings.ReplaceAll(p.parentID().String(), "-", "")[:20]
 	if p.PR == 0 {
 		out.PreviewApp = api.RepositoryPreviewSlugPrefix + strings.ReplaceAll(p.previewID().String(), "-", "")[:20]
@@ -317,7 +319,7 @@ func openFirstGitPreview(operation string, key []byte, acct state.Account, now t
 	if problem != nil {
 		return p, problem
 	}
-	if !now.Before(p.Receipt.ReviewExpires.Add(firstGitPreviewReceiptTTL)) {
+	if !now.Before(p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL)) {
 		return p, expiredFirstGitPreview()
 	}
 	return p, nil

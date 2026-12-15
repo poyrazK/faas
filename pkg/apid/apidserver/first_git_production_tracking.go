@@ -105,7 +105,7 @@ func (s *server) resolveFirstGitTracking(r *http.Request, acct state.Account, p 
 	}
 	// Expired preview operations still identify approved tracking receipts.
 	// Only a current first-preview operation can enable a new binding.
-	if !time.Now().Before(p.Receipt.ReviewExpires.Add(firstGitPreviewReceiptTTL)) {
+	if !time.Now().Before(p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL)) {
 		return out, expiredFirstGitPreview()
 	}
 	if req.CommitSHA != "" {

@@ -70,6 +70,9 @@ func TestSweep_RequestsOnlyGarbage(t *testing.T) {
 	old := now.Add(-48 * time.Hour)
 	srcGone, srcDone, srcRunning := uuidv7At(t, old), uuidv7At(t, old), uuidv7At(t, old)
 	srcYoung := uuidv7At(t, now.Add(-time.Hour))
+	resumable := uuidv7At(t, now.Add(-24*time.Hour-10*time.Minute))
+	legacyDone := uuid.NewSHA1(uuid.NameSpaceURL, []byte("finished workflow")).String()
+	legacyUnknown := uuid.NewSHA1(uuid.NameSpaceURL, []byte("unknown workflow")).String()
 	src := func(id string) string { return "sources/" + id + ".tar.gz" }
 
 	lister := sweepLister{
@@ -78,8 +81,8 @@ func TestSweep_RequestsOnlyGarbage(t *testing.T) {
 			"jobs/not-a-job.ext4",
 		},
 		"sources/": {
-			src(srcGone), src(srcDone), src(srcRunning), src(srcYoung),
-			"sources/" + uuid.NewString() + ".tar.gz", // v4: no creation time
+			src(srcGone), src(srcDone), src(srcRunning), src(srcYoung), src(resumable),
+			src(legacyDone), src(legacyUnknown), src(uuid.NewString()),
 		},
 	}
 	st := &sweepStore{
@@ -91,13 +94,14 @@ func TestSweep_RequestsOnlyGarbage(t *testing.T) {
 		builds: map[string]state.Build{
 			srcDone:    {Status: state.BuildSucceeded},
 			srcRunning: {Status: state.BuildRunning},
+			legacyDone: {Status: state.BuildFailed, EnqueuedAt: old},
 		},
 	}
 	n, err := objectgc.Sweep(context.Background(), lister, st, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{lister["jobs/"][0], lister["jobs/"][1], staleReady, src(srcGone), src(srcDone)}
+	want := []string{lister["jobs/"][0], lister["jobs/"][1], staleReady, src(srcGone), src(srcDone), src(legacyDone)}
 	slices.Sort(want)
 	slices.Sort(st.requested)
 	if n != len(want) || !slices.Equal(st.requested, want) {

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -210,28 +211,56 @@ func truncateDetail(s string) string {
 	return s
 }
 
-// SourceOrphanGrace is how long a source archive with no build row is kept:
-// apid uploads sources/<build>.tar.gz before it creates the build, so an
-// apid crash in between leaves an orphan (builderd's source GC rule).
+// SourceOrphanGrace is the minimum retention of a source handoff. An
+// operation may still need an archive whose deterministic build has no row yet.
 const SourceOrphanGrace = 24 * time.Hour
 
-// sourceObjectReferenced keeps a source archive while its build is queued or
-// running, and keeps any whose name does not carry a UUIDv7 creation time or
-// that is younger than SourceOrphanGrace.
-func (s *PgStore) sourceObjectReferenced(ctx context.Context, key string) (bool, string, error) {
-	const class = StorageObjectClassSource
-	name, ok := strings.CutSuffix(strings.TrimPrefix(key, "sources/"), ".tar.gz")
+// SourceArchiveCollectible is shared by the direct sweep and the deferred
+// deletion guard. An old UUIDv7 identifies an orphan safely, and a terminal
+// build supplies the age for older deterministic UUIDv5 source keys.
+func SourceArchiveCollectible(ctx context.Context, builds interface {
+	BuildByID(context.Context, string) (Build, error)
+}, key string, now time.Time, retention time.Duration) (bool, error) {
+	name, ok := strings.CutPrefix(key, "sources/")
+	if !ok {
+		return false, nil
+	}
+	name, ok = strings.CutSuffix(name, ".tar.gz")
 	id, err := uuid.Parse(name)
-	if !ok || err != nil || id.Version() != 7 || id.String() != name {
-		return true, class, nil //nolint:nilerr // a name without a UUIDv7 creation time is kept, not an error
+	if !ok || err != nil || id.String() != name || (id.Version() != 7 && id.Version() != 5) {
+		return false, nil //nolint:nilerr // An unrecognized archive key stays protected.
 	}
-	sec, nsec := id.Time().UnixTime()
-	if time.Since(time.Unix(sec, nsec)) < SourceOrphanGrace {
-		return true, class, nil
+	var created time.Time
+	if id.Version() == 7 {
+		sec, nsec := id.Time().UnixTime()
+		created = time.Unix(sec, nsec)
+		if now.Sub(created) < retention {
+			return false, nil
+		}
 	}
-	ref, err := sqlc.New().BuildSourceReferenced(ctx, s.pool, pgtype.UUID{Bytes: id, Valid: true})
+	build, err := builds.BuildByID(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		// First Git source keys can date from the review, before the
+		// archive and deployment are published. Keep them through the
+		// receipt window plus time for an apply already reading source.
+		grace := api.FirstGitPreviewReviewTTL + api.FirstGitPreviewReceiptTTL + 5*time.Minute
+		return !created.IsZero() && now.Sub(created) >= max(retention, grace), nil
+	}
 	if err != nil {
-		return true, class, mapErr(err)
+		return false, err
 	}
-	return ref, class, nil
+	switch build.Status {
+	case BuildSucceeded, BuildFailed, BuildCancelled:
+		if created.IsZero() {
+			created = build.EnqueuedAt
+		}
+		return !created.IsZero() && now.Sub(created) >= retention, nil
+	default:
+		return false, nil
+	}
+}
+
+func (s *PgStore) sourceObjectReferenced(ctx context.Context, key string) (bool, string, error) {
+	collectible, err := SourceArchiveCollectible(ctx, s, key, time.Now(), SourceOrphanGrace)
+	return !collectible, StorageObjectClassSource, err
 }

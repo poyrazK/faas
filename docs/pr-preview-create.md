@@ -87,7 +87,9 @@ A fresh client can resume with the original operation ID and read the public
 response proof. If Gregale cannot verify the exact release, it restores private
 visibility and zero traffic while that release still owns the production route.
 After a build fails or an activation is withdrawn, create and verify a fresh
-repository preview to review and stage a new attempt on the same app.
+repository preview to review and stage a new attempt on the same app. A fresh
+review can also replace an interrupted stage once its operation expires, if
+the earlier build never queued.
 
 ## Track the production branch
 

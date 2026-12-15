@@ -404,6 +404,10 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if reviewedFirstGit != nil {
+		if production != nil && !time.Now().Before(reviewedFirstGit.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL)) {
+			api.WriteProblem(w, expiredFirstGitPreview())
+			return
+		}
 		if p := s.checkFirstGitPreviewRuntimeSecrets(r.Context(), *reviewedFirstGit, app); p != nil {
 			api.WriteProblem(w, p)
 			return
@@ -439,9 +443,12 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		operationID = firstPreview.buildOperationID(state.DeploymentKindPreview)
 	}
 	var productionPreviewID string
+	var productionResumeUntil *time.Time
 	if production != nil {
 		operationID = production.plan.buildOperationID(state.DeploymentKindGitHub)
 		productionPreviewID = production.previewID
+		deadline := production.plan.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL)
+		productionResumeUntil = &deadline
 	}
 	var rebuildSource *api.DeploymentRebuildSource
 	if rebuild != nil {
@@ -483,6 +490,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		GitHubSourceRef:             branchRef,
 		GitHubInstallationID:        sourceInstallationID,
 		FirstGitProductionPreviewID: productionPreviewID,
+		FirstGitStageResumeUntil:    productionResumeUntil,
 		StagedResponsePath:          req.StageVerificationPath,
 		StagedBrowserCheckSpec:      req.StageBrowserCheckSpec,
 		StagedVerificationWorkflow:  req.StageVerificationWorkflow,
@@ -543,9 +551,15 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			readCtx, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 			accepted, readErr := s.store.DeploymentByID(readCtx, id)
 			stop()
-			manifestCommitted = readErr == nil && accepted.AppID == app.ID && accepted.CommitSHA == resolvedSHA
-			sourceAccepted = manifestCommitted && accepted.SourcePath == spoolPath ||
-				readErr != nil && !errors.Is(readErr, state.ErrNotFound)
+			switch {
+			case readErr == nil:
+				manifestCommitted = accepted.AppID == app.ID && accepted.CommitSHA == resolvedSHA
+				sourceAccepted = manifestCommitted && accepted.SourcePath == spoolPath
+			case !errors.Is(readErr, state.ErrNotFound):
+				// The submission may have committed. A replay uses its saved
+				// source and does not reapply manifest settings.
+				manifestCommitted, sourceAccepted = true, true
+			}
 		}
 		s.writeDeploymentCreateError(w, err)
 		return

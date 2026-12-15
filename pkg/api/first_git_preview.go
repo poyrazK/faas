@@ -105,7 +105,11 @@ type FirstGitPreviewSecretEntry struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
-const firstGitPreviewEndpoint = "/v1/first-git-previews/"
+const (
+	FirstGitPreviewReviewTTL  = 15 * time.Minute
+	FirstGitPreviewReceiptTTL = 24 * time.Hour
+	firstGitPreviewEndpoint   = "/v1/first-git-previews/"
+)
 
 func (c *Client) PlanFirstGitPreview(ctx context.Context, req FirstGitPreviewPlanRequest) (FirstGitPreview, error) {
 	var out FirstGitPreview
