@@ -44,6 +44,7 @@ type ServiceDiscoveryDNSHandler struct {
 	resolveCaller   ServiceProxyCallerResolver
 	allowAlias      ServiceAliasAllowed
 	blocklist       *DNSBlocklist
+	metrics         *Metrics
 	onBlocked       func(category string)
 	onResolved      ResolvedEgressHook
 	prepareResolved ResolvedEgressPreparation
@@ -436,6 +437,10 @@ func (h *ServiceDiscoveryDNSHandler) writeRcodeWithAuthority(w dns.ResponseWrite
 }
 
 func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg) {
+	started := time.Now()
+	qtype := req.Question[0].Qtype
+	outcome := "servfail"
+	defer func() { h.observeDNS(qtype, "forward", outcome, started) }()
 	ctx, cancel := context.WithTimeout(context.Background(), serviceDiscoveryTimeout)
 	defer cancel()
 	remote := remoteAddress(w)
@@ -445,7 +450,9 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 	if h.prepareResolved != nil {
 		var err error
 		var ipv6 bool
+		captureStart := time.Now()
 		hook, ipv6, err = h.prepareResolved(ctx, remote, name)
+		h.observeDNS(qtype, "capture", dnsHookOutcome(err), captureStart)
 		stripAAAA = err != nil || !ipv6
 		if err != nil {
 			hook = nil
@@ -455,19 +462,30 @@ func (h *ServiceDiscoveryDNSHandler) forward(w dns.ResponseWriter, req *dns.Msg)
 		}
 	}
 	for _, upstream := range h.upstream {
+		attemptStart := time.Now()
 		resp, err := exchangeServiceDNS(ctx, req, upstream)
+		result := dnsUpstreamOutcome(qtype, resp, err)
+		h.observeDNS(qtype, "upstream", result, attemptStart)
 		if err != nil || resp == nil || resp.Truncated || resp.Rcode == dns.RcodeServerFailure {
 			continue
 		}
 		if h.refuseBlockedAnswer(ctx, w, req, resp) {
+			outcome = "blocked"
 			return
 		}
+		outcome = result
 		if stripAAAA {
+			if qtype == dns.TypeAAAA && result == "answer" {
+				outcome = "filtered"
+			}
 			stripAAAARecords(resp)
 		}
 		if resp.Rcode == dns.RcodeSuccess && hook != nil {
 			if addrs, ttl := answerAddresses(resp); len(addrs) > 0 {
-				if hookErr := hook(ctx, remote, name, addrs, ttl); hookErr != nil && h.egressWarns.admit("grant", remote, time.Now()) {
+				grantStart := time.Now()
+				hookErr := hook(ctx, remote, name, addrs, ttl)
+				h.observeDNS(qtype, "grant", dnsHookOutcome(hookErr), grantStart)
+				if hookErr != nil && h.egressWarns.admit("grant", remote, time.Now()) {
 					h.log.Warn("guest DNS answer not registered for egress", "remote", remote, "name", name, "addresses", len(addrs), "err", hookErr)
 				}
 			}
