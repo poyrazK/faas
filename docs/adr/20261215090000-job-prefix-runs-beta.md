@@ -85,10 +85,17 @@ What is missing for beta:
        `retrying` listing, and no `unavailable` task request;
      - listing p95 under 60 s.
 
-   The GitOps schedule (amendment 1) is not in the journey: no production
-   journey drives environment definitions yet. Its apid and schedd tests
-   cover it, and a scheduled run lists and dispatches through the same code
-   the journey checks.
+   The GitOps schedule (amendment 1) is not in the gate because production
+   cannot reach it: the GitOps worker that applies environment definitions
+   and creates managed scheduled Jobs runs only in isolated development
+   acceptance (`FAAS_DEV`, `GREGALE_GITOPS_ACCEPTANCE` and
+   `FAAS_ENVIRONMENT_GITOPS_ACCEPTANCE_ENFORCEMENT`), and production GitOps
+   enforcement stays closed until its native acceptance passes
+   (`docs/environment-gitops.md`). Every prefix run a production customer
+   can start goes through the CLI and API paths the journey and load run
+   check. A GitOps-scheduled listing uses the same lister, credentials and
+   dispatch; its own apid and schedd tests cover the schedule. When GitOps
+   enforcement opens on production, its acceptance adds a prefix schedule.
 5. **The flip** is a separate change after the gate passes: the catalog's
    maturity becomes `beta`, `docs/jobs.md` drops its preview note, and the
    CLI stops marking the flags as preview.
