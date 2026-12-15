@@ -3,9 +3,13 @@
 package state_test
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -106,6 +110,32 @@ func TestPgAppWakeTransitionFailureAndParkSupersede(t *testing.T) {
 	}
 }
 
+func seedReadyAppWake(t *testing.T, store *state.PgStore, suffix string, filter []string) (state.AppWakeTransition, state.Instance, state.AppWebhook) {
+	t.Helper()
+	ctx := t.Context()
+	accountID, appID, depID := seedLiveDeploy(t, store, ctx, suffix, suffix)
+	parked := state.AppEvictedCold
+	if _, err := store.UpdateApp(ctx, appID, state.UpdateAppParams{Status: &parked}); err != nil {
+		t.Fatal(err)
+	}
+	hook := pgSampleWebhook(accountID, appID)
+	hook.EventFilter = filter
+	hook, err := store.CreateAppWebhook(ctx, hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transition, changed, err := store.BeginAppWakeTransition(ctx, appID)
+	if err != nil || !changed {
+		t.Fatalf("begin wake: changed=%v, err=%v", changed, err)
+	}
+	wakeID := uuid.NewString()
+	instance, err := store.CreateInstance(ctx, appID, depID, string(state.StateRunning), 128, resolveDefaultLocal(t, ctx, store), wakeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return transition, instance, hook
+}
+
 // adr: 343 — completion is independent of the recipient snapshot.
 func TestPgAppWakeTransitionRelayResult(t *testing.T) {
 	store, ctx := pgStore(t)
@@ -119,25 +149,7 @@ func TestPgAppWakeTransitionRelayResult(t *testing.T) {
 		{"all", []string{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			accountID, appID, depID := seedLiveDeploy(t, store, ctx, tc.name, tc.name)
-			parked := state.AppEvictedCold
-			if _, err := store.UpdateApp(ctx, appID, state.UpdateAppParams{Status: &parked}); err != nil {
-				t.Fatal(err)
-			}
-			hook := pgSampleWebhook(accountID, appID)
-			hook.EventFilter = tc.filter
-			if _, err := store.CreateAppWebhook(ctx, hook); err != nil {
-				t.Fatal(err)
-			}
-			transition, changed, err := store.BeginAppWakeTransition(ctx, appID)
-			if err != nil || !changed {
-				t.Fatalf("begin wake: changed=%v, err=%v", changed, err)
-			}
-			wakeID := uuid.NewString()
-			instance, err := store.CreateInstance(ctx, appID, depID, string(state.StateRunning), 128, resolveDefaultLocal(t, ctx, store), wakeID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			transition, instance, _ := seedReadyAppWake(t, store, tc.name, tc.filter)
 			complete := func(id string) state.AppWakeCompletion {
 				t.Helper()
 				result, err := state.CompleteReadyAppWake(ctx, store, transition.ID, instance.ID, id)
@@ -150,10 +162,10 @@ func TestPgAppWakeTransitionRelayResult(t *testing.T) {
 				t.Fatalf("wrong wake completed: %+v", got)
 			}
 			want := state.AppWakeCompletion{Completed: true, WebhookQueued: tc.wantRelay}
-			if got := complete(wakeID); got != want {
+			if got := complete(instance.WakeID); got != want {
 				t.Fatalf("completion = %+v, want %+v", got, want)
 			}
-			if got := complete(wakeID); got != (state.AppWakeCompletion{}) {
+			if got := complete(instance.WakeID); got != (state.AppWakeCompletion{}) {
 				t.Fatalf("duplicate completion: %+v", got)
 			}
 			relayed, err := store.RelayAppWebhookEventOutboxSource(ctx, state.AppWebhookEventAppWoken, transition.ID)
@@ -161,5 +173,114 @@ func TestPgAppWakeTransitionRelayResult(t *testing.T) {
 				t.Fatalf("relay = %v, err=%v, want %v", relayed, err, tc.wantRelay)
 			}
 		})
+	}
+}
+
+// adr: 343 — an outbox failure leaves the same wake pending for retry.
+func TestPgAppWakeTransitionOutboxFailureRollsBack(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	transition, instance, _ := seedReadyAppWake(t, store, "rollback", []string{string(state.AppWebhookEventAppWoken)})
+	if _, err := pool.Exec(ctx, `ALTER TABLE app_webhook_event_outbox
+        ADD CONSTRAINT reject_wake_test CHECK (event <> 'app.woken') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	complete := func() (state.AppWakeCompletion, error) {
+		return state.CompleteReadyAppWake(ctx, store, transition.ID, instance.ID, instance.WakeID)
+	}
+	got, err := complete()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_wake_test" || got != (state.AppWakeCompletion{}) {
+		t.Fatalf("expected injected outbox failure and no completion, got %+v, %v", got, err)
+	}
+	var pending, queued bool
+	if err := pool.QueryRow(ctx, `
+        SELECT completed_at IS NULL AND superseded_at IS NULL AND instance_id IS NULL AND wake_id IS NULL,
+               EXISTS (SELECT 1 FROM app_webhook_event_outbox WHERE event='app.woken' AND source_id=$1)
+          FROM app_wake_transitions WHERE id=$1`, transition.ID).Scan(&pending, &queued); err != nil {
+		t.Fatal(err)
+	}
+	if !pending || queued {
+		t.Fatalf("failed wake escaped rollback: pending=%v queued=%v", pending, queued)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE app_webhook_event_outbox DROP CONSTRAINT reject_wake_test`); err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := complete(); err != nil || !retry.Completed || !retry.WebhookQueued {
+		t.Fatalf("retry after removing constraint = %+v, %v", retry, err)
+	}
+}
+
+// adr: 343 — concurrent completions must agree on one winner and one delivery.
+func TestPgAppWakeTransitionConcurrentCompletion(t *testing.T) {
+	store, pool, _ := pgStoreWithPool(t)
+	transition, instance, hook := seedReadyAppWake(t, store, "concurrent", []string{string(state.AppWebhookEventAppWoken)})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	gate, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gate.Rollback(t.Context()) }()
+	// The first caller will hold the app lock while it waits for this instance.
+	if _, err := gate.Exec(ctx, `SELECT id FROM instances WHERE id=$1 FOR UPDATE`, instance.ID); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		result state.AppWakeCompletion
+		err    error
+	}
+	done := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			result, err := state.CompleteReadyAppWake(ctx, store, transition.ID, instance.ID, instance.WakeID)
+			done <- outcome{result, err}
+		}()
+	}
+	// Observe both waits before releasing the instance. A sequential replay
+	// would also return one success but would not exercise lock contention.
+	for {
+		var contended bool
+		if err := gate.QueryRow(ctx, `
+            SELECT EXISTS (
+                SELECT 1 FROM pg_locks a, pg_locks b
+                 WHERE NOT a.granted AND NOT b.granted
+                   AND pg_backend_pid() = ANY(pg_blocking_pids(a.pid))
+                   AND a.pid = ANY(pg_blocking_pids(b.pid))
+            )`).Scan(&contended); err != nil {
+			t.Fatalf("waiting for competing wake completions: %v", err)
+		}
+		if contended {
+			break
+		}
+		select {
+		case early := <-done:
+			t.Fatalf("completion returned before instance was unlocked: %+v, %v", early.result, early.err)
+		case <-ctx.Done():
+			t.Fatal("wake completions never contended")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := gate.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	winners := 0
+	for range 2 {
+		got := <-done
+		if got.err != nil || got.result.Completed != got.result.WebhookQueued {
+			t.Fatalf("inconsistent completion: %+v, %v", got.result, got.err)
+		}
+		if got.result.Completed {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("wake completion winners = %d, want one", winners)
+	}
+	if n, err := store.DrainAppWebhookEventOutbox(ctx, 16); err != nil || n != 1 {
+		t.Fatalf("relayed events = %d, %v, want one", n, err)
+	}
+	deliveries, _, err := store.ListAppWebhookDeliveries(ctx, transition.AppID, hook.ID, 10, "")
+	if err != nil || len(deliveries) != 1 || deliveries[0].Event != state.AppWebhookEventAppWoken {
+		t.Fatalf("deliveries = %+v, %v, want one app.woken", deliveries, err)
 	}
 }
