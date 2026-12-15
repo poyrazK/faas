@@ -27,6 +27,7 @@ import {
   type WriteStdinArgs,
 } from '@openai/agents-core/sandbox';
 import { GregaleApiError, type SandboxApi, type SandboxPortView, type SandboxView } from './api.js';
+import type { GregaleSandboxCredential } from './client.js';
 import { browserRecording, type BrowserRecordingView, type GregaleBrowserRecording, type GregaleRecordingEvent } from './recording.js';
 import { gzipped, tar, type TarEntry } from './tar.js';
 
@@ -58,20 +59,48 @@ export type GregaleBrowserAction = {
     | 'network_body'
     | 'har'
     | 'storage_state_import'
-    | 'storage_state_export';
+    | 'storage_state_export'
+    | 'pdf'
+    | 'extract'
+    | 'drag'
+    | 'check';
   url?: string;
   ref?: number;
+  /**
+   * A CSS selector naming the element in place of `ref` (its first rendered
+   * match), on click, hover, type, select, upload, drag and check; or what a
+   * `waitFor: 'selector'` waits for (ADR-20261211201414 §1, §5).
+   */
+  selector?: string;
+  /** A click's mouse button; `left` by default (ADR-20261211201414 §2). */
+  button?: 'left' | 'middle' | 'right';
+  /** A click's count: 2 double-clicks; 1 by default (ADR-20261211201414 §2). */
+  clickCount?: number;
+  /** A drag's target: a ref from the last snapshot, or a CSS selector (ADR-20261211201414 §3). */
+  toRef?: number;
+  toSelector?: string;
+  /** The state a check sets: true ticks, false unticks (ADR-20261211201414 §4). */
+  checked?: boolean;
   text?: string;
   submit?: boolean;
   key?: string;
   direction?: 'up' | 'down';
   values?: string[];
-  waitFor?: 'text' | 'ref_gone' | 'url_contains' | 'load' | 'ms';
+  waitFor?: 'text' | 'ref_gone' | 'url_contains' | 'load' | 'ms' | 'selector' | 'network_idle';
   waitMs?: number;
   paths?: string[];
   tab?: number;
   maxChars?: number;
   screenshot?: boolean;
+  /**
+   * With `screenshot`: the whole page, not the viewport (ADR-20261208072512
+   * §1); each side at most 16384 px, the JPEG within 1 MiB.
+   */
+  fullPage?: boolean;
+  /** A pdf action's file and print options (ADR-20261208072512 §2). */
+  pdf?: GregalePdfOptions;
+  /** An extract action's model, schema and page part (ADR-20261210083758 §1). */
+  extract?: GregaleExtractOptions;
   /** The capture reads' fields (ADR-20261206083500 §4). */
   limit?: number;
   after?: number;
@@ -117,6 +146,11 @@ export type GregaleStorageStateLoaded = { cookies: number; origins: number; skip
 
 /** The largest storage state a session imports or exports: 4 MiB. */
 const STORAGE_STATE_MAX_BYTES = 4 << 20;
+
+// How long extract() waits for its action: the page read (an action's
+// usual 120 s wait), the model's answer (pkg/api's
+// SandboxBrowserExtractTimeoutSec, 120 s) and agentd's slack.
+const EXTRACT_TIMEOUT_MS = 120_000 + 120_000 + 30_000;
 
 /**
  * A JavaScript dialog a page action's result reports (ADR-20261206152828
@@ -179,6 +213,71 @@ export type GregaleConsolePage = { entries: GregaleConsoleEntry[]; nextAfter: nu
 /** One request's kept body: text, or base64 when `encoding` says so. */
 export type GregaleNetworkBody = { entry: number; mimeType: string; encoding: 'text' | 'base64'; body: string; truncated: boolean };
 
+/**
+ * Print options for `pdf()` (ADR-20261208072512 §2): Playwright's
+ * `page.pdf()` options. Lengths are CSS lengths such as `1cm`, `0.5in`,
+ * `10mm` or `20px`.
+ */
+export type GregalePdfOptions = {
+  /** Where to write it under /workspace; /workspace/page.pdf by default. */
+  path?: string;
+  format?: 'Letter' | 'Legal' | 'Tabloid' | 'Ledger' | 'A0' | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'A6';
+  width?: string;
+  height?: string;
+  landscape?: boolean;
+  /** 0.1 to 2. */
+  scale?: number;
+  printBackground?: boolean;
+  /** Such as `1-5, 8, 11-13`. */
+  pageRanges?: string;
+  margin?: { top?: string; right?: string; bottom?: string; left?: string };
+  displayHeaderFooter?: boolean;
+  /** HTML; elements with class date, title, url, pageNumber or totalPages are filled in. */
+  headerTemplate?: string;
+  footerTemplate?: string;
+  preferCSSPageSize?: boolean;
+  /** Bookmarks from the headings. */
+  outline?: boolean;
+  /** An accessible (tagged) PDF. */
+  tagged?: boolean;
+};
+
+/** A printed PDF: the workspace file, its bytes, and the kept copy's URL. */
+export type GregalePdf = { path: string; bytes: number; pdfUrl: string; data: Uint8Array };
+
+/**
+ * What `extract()` asks (ADR-20261210083758 §1): a model reads the page,
+ * or a CSS selector's part of it, through one of the account's AI gateway
+ * integrations and answers JSON matching `schema`.
+ */
+export type GregaleExtractOptions = {
+  /** One of the account's AI gateway integrations; its provider bills it. */
+  integrationId: string;
+  /** The model to ask, as the integration's provider names it. */
+  model: string;
+  /** The answer's JSON Schema; its top level is an object. */
+  schema: Record<string, unknown>;
+  /** What to extract, in words; the schema's descriptions by default. */
+  instruction?: string;
+  /** Read only the elements this CSS selector matches; the whole page by default. */
+  selector?: string;
+};
+
+/**
+ * An extraction's answer (ADR-20261210083758 §4). `data` is page content
+ * a model read: it can be wrong.
+ */
+export type GregaleExtracted<T = unknown> = {
+  data: T;
+  url: string;
+  title?: string;
+  pageTruncated: boolean;
+  integrationId: string;
+  model: string;
+  aiRequestId?: string;
+  usage: { inputTokens: number; outputTokens: number; calls: number };
+};
+
 /** A browser action's end: the page snapshot as `result`, or why it failed. */
 export type GregaleBrowserActionResult = {
   seq: number;
@@ -187,6 +286,8 @@ export type GregaleBrowserActionResult = {
   result?: unknown;
   output?: string;
   screenshotUrl?: string;
+  /** Serves a pdf action's kept PDF for a day after the session ends. */
+  pdfUrl?: string;
 };
 
 /** A live view link for a person, valid until `expiresAt`. */
@@ -200,7 +301,40 @@ type ActionResultView = {
   result?: unknown;
   output?: string;
   screenshot_url?: string;
+  pdf_url?: string;
 };
+
+/** The pdf field of an action's body, in the API's snake case. */
+/** The extract field of an action's body, in the API's snake case. */
+function extractBody(e: GregaleExtractOptions | undefined): Record<string, unknown> | undefined {
+  if (e === undefined) {
+    return undefined;
+  }
+  return { integration_id: e.integrationId, model: e.model, schema: e.schema, instruction: e.instruction, selector: e.selector };
+}
+
+function pdfBody(p: GregalePdfOptions | undefined): Record<string, unknown> | undefined {
+  if (p === undefined) {
+    return undefined;
+  }
+  return {
+    path: p.path,
+    format: p.format,
+    width: p.width,
+    height: p.height,
+    landscape: p.landscape,
+    scale: p.scale,
+    print_background: p.printBackground,
+    page_ranges: p.pageRanges,
+    margin: p.margin,
+    display_header_footer: p.displayHeaderFooter,
+    header_template: p.headerTemplate,
+    footer_template: p.footerTemplate,
+    prefer_css_page_size: p.preferCSSPageSize,
+    outline: p.outline,
+    tagged: p.tagged,
+  };
+}
 
 function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
   return {
@@ -218,6 +352,9 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     tab: a.tab,
     max_chars: a.maxChars,
     screenshot: a.screenshot,
+    full_page: a.fullPage,
+    pdf: pdfBody(a.pdf),
+    extract: extractBody(a.extract),
     limit: a.limit,
     after: a.after,
     url_contains: a.urlContains,
@@ -227,6 +364,12 @@ function browserActionBody(a: GregaleBrowserAction): Record<string, unknown> {
     path: a.path,
     dialog: a.dialog,
     storage_state: a.storageState,
+    selector: a.selector,
+    button: a.button,
+    click_count: a.clickCount,
+    to_ref: a.toRef,
+    to_selector: a.toSelector,
+    checked: a.checked,
   };
 }
 
@@ -314,6 +457,61 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A shell word, single-quoted. */
 export function shellQuote(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * A session's measured use so far and its estimated cost
+ * (GregaleSandboxSession.usage, ADR-20261214155209 §1). Sandbox sessions are
+ * not billed yet: the estimate prices gbHours at the overage rate, and
+ * estimate.billed is false. Figures lag the session by up to a minute.
+ */
+export interface GregaleSessionUsage {
+  measuredSeconds: number;
+  runningSeconds: number;
+  /** Paused time, frozen time included. */
+  pausedSeconds: number;
+  frozenSeconds: number;
+  /** GiB of private memory held for an hour while running. */
+  gbHours: number;
+  peakMemoryMb: number;
+  /** True once the session ended and its last report is in. */
+  final: boolean;
+  /** RFC 3339; absent before the first report. */
+  updatedAt?: string;
+  estimate: { amountMillicents: number; rateMillicentsPerGbHour: number; basis: string; billed: boolean };
+}
+
+/** One sampling interval of a running session. */
+export interface GregaleStatsSample {
+  /** RFC 3339. */
+  at: string;
+  /** CPU time as a share of the session's vCPUs; 100 = all busy. */
+  cpuPercent: number;
+  /** Private memory. */
+  memoryBytes: number;
+  rxBytes: number;
+  txBytes: number;
+}
+
+/**
+ * A running session's live stats (GregaleSandboxSession.stats,
+ * ADR-20261214155209 §2): samples every intervalSeconds over the last hour,
+ * oldest first, and how full /workspace was at the guest's last answer.
+ */
+export interface GregaleSessionStats {
+  state: 'running' | 'frozen';
+  vcpus: number;
+  memoryLimitMb: number;
+  intervalSeconds: number;
+  current?: GregaleStatsSample;
+  history: GregaleStatsSample[];
+  disk?: { usedBytes: number; totalBytes: number; at: string };
+}
+
+type StatsSampleView = { at: string; cpu_percent: number; memory_bytes: number; rx_bytes: number; tx_bytes: number };
+
+function statsSample(s: StatsSampleView): GregaleStatsSample {
+  return { at: s.at, cpuPercent: s.cpu_percent, memoryBytes: s.memory_bytes, rxBytes: s.rx_bytes, txBytes: s.tx_bytes };
 }
 
 /** A signed link to one workspace file (GregaleSandboxSession.fileLink). */
@@ -518,6 +716,94 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       }
       await sleep(delay);
     }
+  }
+
+  /**
+   * Gregale only: changes the session's domain rules or brokered
+   * credentials while it lives (ADR-20261210094342). allow and deny replace
+   * the session's rules whole when either is given; credentials replace its
+   * credentials whole, and [] removes them. What is not given is kept. A
+   * running session applies the change before this resolves, cutting
+   * connections to addresses it no longer allows; a paused one takes it
+   * when it resumes. Resolves to 'live' or 'next_start'.
+   */
+  async updateNetwork(update: { allow?: string[]; deny?: string[]; credentials?: GregaleSandboxCredential[] }): Promise<'live' | 'next_start'> {
+    const json: Record<string, unknown> = {};
+    if (update.allow !== undefined || update.deny !== undefined) json.network = { allow: update.allow ?? [], deny: update.deny ?? [] };
+    if (update.credentials !== undefined) json.credentials = update.credentials;
+    if (Object.keys(json).length === 0) throw new TypeError('updateNetwork: give allow, deny or credentials');
+    const out = await this.#api.control<{ applied: 'live' | 'next_start' }>('PATCH', `/v1/sandboxes/${this.sandboxId}/network`, { json });
+    return out.applied;
+  }
+
+  /**
+   * Gregale only: the session's measured use so far and its estimated cost
+   * (ADR-20261214155209 §1). Works for any session the key can still read,
+   * ended ones included.
+   */
+  async usage(): Promise<GregaleSessionUsage> {
+    const u = await this.#api.control<{
+      measured_seconds: number;
+      running_seconds: number;
+      paused_seconds: number;
+      frozen_seconds: number;
+      gb_hours: number;
+      peak_memory_mb: number;
+      final: boolean;
+      updated_at?: string;
+      estimate: { amount_millicents: number; rate_millicents_per_gb_hour: number; basis: string; billed: boolean };
+    }>('GET', `/v1/sandboxes/${this.sandboxId}/usage`);
+    return {
+      measuredSeconds: u.measured_seconds,
+      runningSeconds: u.running_seconds,
+      pausedSeconds: u.paused_seconds,
+      frozenSeconds: u.frozen_seconds,
+      gbHours: u.gb_hours,
+      peakMemoryMb: u.peak_memory_mb,
+      final: u.final,
+      ...(u.updated_at ? { updatedAt: u.updated_at } : {}),
+      estimate: {
+        amountMillicents: u.estimate.amount_millicents,
+        rateMillicentsPerGbHour: u.estimate.rate_millicents_per_gb_hour,
+        basis: u.estimate.basis,
+        billed: u.estimate.billed,
+      },
+    };
+  }
+
+  /**
+   * Gregale only: a running session's live CPU, memory, network and disk
+   * (ADR-20261214155209 §2), or undefined when it is not running. Reading
+   * them never resumes, thaws or keeps the session awake.
+   */
+  async stats(): Promise<GregaleSessionStats | undefined> {
+    const view = await this.refresh();
+    if (view.state !== 'ready' && view.state !== 'frozen') return undefined;
+    let s: {
+      state: 'running' | 'frozen';
+      vcpus: number;
+      memory_limit_mb: number;
+      interval_seconds: number;
+      current?: StatsSampleView;
+      history: StatsSampleView[];
+      disk?: { used_bytes: number; total_bytes: number; at: string };
+    };
+    try {
+      s = await this.#json<typeof s>('GET', '/stats');
+    } catch (err) {
+      // Paused or moved since the read, or a node without live stats.
+      if (err instanceof GregaleApiError && (err.code === 'sandbox_not_ready' || err.code === 'sandbox_unsupported')) return undefined;
+      throw err;
+    }
+    return {
+      state: s.state,
+      vcpus: s.vcpus,
+      memoryLimitMb: s.memory_limit_mb,
+      intervalSeconds: s.interval_seconds,
+      ...(s.current ? { current: statsSample(s.current) } : {}),
+      history: (s.history ?? []).map(statsSample),
+      ...(s.disk ? { disk: { usedBytes: s.disk.used_bytes, totalBytes: s.disk.total_bytes, at: s.disk.at } } : {}),
+    };
   }
 
   /** Asks for a paused persistent session's resume; waitReady then waits for it. */
@@ -939,6 +1225,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
           ...(res.result !== undefined ? { result: res.result } : {}),
           ...(res.output ? { output: res.output } : {}),
           ...(res.screenshot_url ? { screenshotUrl: res.screenshot_url } : {}),
+          ...(res.pdf_url ? { pdfUrl: res.pdf_url } : {}),
         };
       }
       if (Date.now() >= deadline) {
@@ -1027,6 +1314,56 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
     } finally {
       await this.#remove(path).catch(() => undefined);
     }
+  }
+
+  /**
+   * Prints the browser's active tab to a PDF (ADR-20261208072512), with
+   * Playwright's `page.pdf()` options. The file is written into the
+   * workspace (`/workspace/page.pdf` by default), and Gregale keeps a copy
+   * for a day after the session ends at `pdfUrl`; `data` is that copy.
+   */
+  async pdf(options: GregalePdfOptions = {}): Promise<GregalePdf> {
+    const res = await this.browserAction({ kind: 'pdf', pdf: options });
+    if (res.exitCode !== 0 || res.result === undefined) {
+      throw new SandboxError(res.output || 'browser pdf failed', 'runtime_error', { seq: res.seq });
+    }
+    const written = res.result as { path: string; bytes: number };
+    if (!res.pdfUrl) {
+      throw new SandboxError(`the PDF was written to ${written.path} but Gregale could not keep a copy; read it with readFile`,
+        'runtime_error', { seq: res.seq, path: written.path });
+    }
+    const data = await this.#api.controlBytes('GET', res.pdfUrl);
+    return { path: written.path, bytes: written.bytes, pdfUrl: res.pdfUrl, data };
+  }
+
+  /**
+   * Has a model read the browser's page and answer JSON matching
+   * `options.schema` (ADR-20261210083758), through one of the account's AI
+   * gateway integrations; its provider bills that integration's account.
+   * A failed extraction throws with its code (such as
+   * `sandbox_extract_invalid_output`) in the error's details.
+   */
+  async extract<T = unknown>(options: GregaleExtractOptions): Promise<GregaleExtracted<T>> {
+    const res = await this.browserAction({ kind: 'extract', extract: options }, { timeoutMs: EXTRACT_TIMEOUT_MS });
+    if (res.exitCode !== 0 || res.result === undefined) {
+      let failed: { code?: string; detail?: string } = {};
+      try {
+        failed = JSON.parse(res.output ?? '') as { code?: string; detail?: string };
+      } catch {
+        // The output is plain words.
+      }
+      throw new SandboxError(failed.detail || res.output || 'browser extract failed', 'runtime_error',
+        { seq: res.seq, code: failed.code ?? 'sandbox_extract_failed' });
+    }
+    const r = res.result as {
+      data: T; url: string; title?: string; page_truncated?: boolean; integration_id: string; model: string; ai_request_id?: string;
+      usage?: { input_tokens?: number; output_tokens?: number; calls?: number };
+    };
+    return {
+      data: r.data, url: r.url, title: r.title, pageTruncated: r.page_truncated ?? false, integrationId: r.integration_id, model: r.model,
+      aiRequestId: r.ai_request_id,
+      usage: { inputTokens: r.usage?.input_tokens ?? 0, outputTokens: r.usage?.output_tokens ?? 0, calls: r.usage?.calls ?? 0 },
+    };
   }
 
   async #captureRead<T>(action: GregaleBrowserAction): Promise<T> {

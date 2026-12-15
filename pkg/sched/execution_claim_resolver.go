@@ -155,11 +155,25 @@ func (r *ExecutionClaimResolver) ResolveExecutionClaim(ctx context.Context, clai
 			return ExecutionRestoreRequest{}, fmt.Errorf("sched: pin execution runtime: %w", err)
 		}
 	}
-	plan, err := r.catalog.Resolve(ctx, RuntimeSnapshotRequest{
+	snapshotRequest := RuntimeSnapshotRequest{
 		FCVersion: artifacts.FCVersion, Shape: shape, Architecture: artifacts.Architecture,
 		KernelDigest: artifacts.KernelDigest, GuestExecutorDigest: artifacts.GuestExecutorDigest,
 		BaseImageDigest: artifacts.BaseImageDigest, FormatVersion: CurrentRuntimeSnapshotFormatVersion,
-	})
+	}
+	// Templates are node-local (ADR-171 amendment 2): this node's own capture
+	// first, then a fleet-wide row from a single local-backend node. A
+	// fleet-wide row whose objects live elsewhere fails verification here and
+	// cold boots, as any unverifiable template does.
+	var plan RuntimeSnapshotPlan
+	err = nil
+	if validRuntimeSnapshotNodeID(r.nodeID) {
+		scoped := snapshotRequest
+		scoped.NodeID = r.nodeID
+		plan, err = r.catalog.Resolve(ctx, scoped)
+	}
+	if err == nil && (plan.Mode == "" || plan.Mode == RuntimeSnapshotColdBoot && plan.FallbackReason == RuntimeSnapshotFallbackMissing) {
+		plan, err = r.catalog.Resolve(ctx, snapshotRequest)
+	}
 	if err != nil {
 		return ExecutionRestoreRequest{}, fmt.Errorf("sched: resolve execution snapshot: %w", err)
 	}

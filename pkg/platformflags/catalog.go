@@ -65,6 +65,15 @@ const (
 	// (ADR-20261201151132): `gregale postgres migrate` and the app task
 	// SQL built-in that runs a script with one migration credential.
 	PostgresSchemaRuns = "postgres_schema_runs"
+	// PostgresMigrationTunnels releases migration tunnels (ADR-20261201151132
+	// amendment 1): the app task built-in that relays PostgreSQL connections
+	// with one migration credential kept in the task VM, which `gregale
+	// data-api move` and `data-api import` use.
+	PostgresMigrationTunnels = "postgres_migration_tunnels"
+	// PostgresDatabaseTasks releases database tasks (ADR-20261204214006):
+	// SQL on a managed database that no app is bound to, run in a task VM
+	// that belongs to the database.
+	PostgresDatabaseTasks = "postgres_database_tasks"
 	// PostgresChanges releases database-change workers (ADR-20261112140000):
 	// the postgres-changes API and the manifest block that captures Postgres
 	// row changes into a worker's queue.
@@ -77,7 +86,8 @@ const (
 	// releases (ADR-20261104141122).
 	PostgresPoolSizing = "postgres_pool_sizing"
 	// UpstreamSharedBases keeps an image built on a popular public base
-	// (node:22-alpine, python:3.12-slim, ...) as its own layers over that
+	// (node:22-alpine, python:3.12-slim, oven/bun, temurin, dotnet, debian,
+	// ...; catalog in pkg/api/upstream_bases.go) as its own layers over that
 	// base as a shared drive0, instead of a full rootfs, for the accounts it
 	// releases (ADR-20261205152258).
 	UpstreamSharedBases = "upstream_shared_bases"
@@ -133,6 +143,9 @@ const (
 	// MCPToolInsights releases per-tool cost and argument-mismatch reads for
 	// hosted MCP servers (ADR-20261122194324).
 	MCPToolInsights = "mcp_tool_insights"
+	// MCPConsumerCredentials lets sellers declare per-consumer upstream
+	// credentials (ADR-20261206150000).
+	MCPConsumerCredentials = "mcp_consumer_credentials"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
@@ -448,6 +461,25 @@ var catalog = []Spec{
 		RetireBy:    "2027-06-30",
 	},
 	{
+		Key:         PostgresMigrationTunnels,
+		Label:       "Postgres migration tunnels",
+		Description: "Relay PostgreSQL connections to a managed database with an app's migration credential, kept in a schema app task VM (gregale data-api move and data-api import). Turn on only after every compute node runs a runtime release whose guest-init has the tunnel built-in. Off, apid refuses the tunnel built-in as an invalid app task request, as before.",
+		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         PostgresDatabaseTasks,
+		Capability:  "postgres-database-tasks",
+		Label:       "Postgres database tasks",
+		Description: "Run SQL on a managed database that no app is bound to, as a database task in a task VM that belongs to the database (POST /v1/postgres/databases/{id}/tasks). Off, the task routes answer 404 and the CLI keeps needing a bound app, as before.",
+		ADR:         "ADR-20261204214006",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
 		Key:         PostgresChanges,
 		Capability:  "postgres-changes",
 		Label:       "Postgres change workers",
@@ -499,7 +531,7 @@ var catalog = []Spec{
 	{
 		Key:         UpstreamSharedBases,
 		Label:       "Shared upstream base images",
-		Description: "Deploy an image built FROM node:22-alpine, node:24-alpine, python:3.12-slim or python:3.13-slim (any digest of those tags seen in the last 90 days) as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
+		Description: "Deploy an image built FROM a cataloged public base (Node, Python, Bun, Temurin, .NET and Debian tags in pkg/api/upstream_bases.go; any digest of a polled tag seen in the last 90 days), whether pulled from a registry, uploaded as an archive or built from a Dockerfile, as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
 		ADR:         "ADR-20261205152258",
 		Consumers:   []string{"imaged"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
@@ -735,6 +767,16 @@ var catalog = []Spec{
 		Description: "Serve each hosted MCP tool's estimated compute cost and argument mismatches beside its calls, errors and latency. " +
 			"Off, the reads leave those fields out.",
 		ADR:        "ADR-20261122194324",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   MCPConsumerCredentials,
+		Label: "MCP consumer credentials",
+		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
+			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
+		ADR:        "ADR-20261206150000",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

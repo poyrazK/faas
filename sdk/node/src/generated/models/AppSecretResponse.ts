@@ -16,9 +16,9 @@ export type AppSecretResponse = {
   key: string;
   scope: string;
   /**
-   * Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope.
+   * Storage policy for this row: ephemeral values prevent future VM snapshots in the row's scope; build values reach builds only.
    */
-  secret_class: 'persistent' | 'ephemeral';
+  secret_class: 'persistent' | 'ephemeral' | 'build';
   created_at: string;
   updated_at: string;
   /**

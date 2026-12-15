@@ -1,15 +1,8 @@
 package objectnode
 
-import (
-	"context"
-	"os"
-	"path/filepath"
-	"strings"
+import "context"
 
-	"github.com/onebox-faas/faas/pkg/api"
-)
-
-func (s *Store) checkReplicaSource(ctx context.Context, source ReplicationSource, head ReplicationStatus) error {
+func (s *Store) verifyReplicaSource(ctx context.Context, source ReplicationSource, head ReplicationStatus) error {
 	local := s.replication
 	if local.Role != "follower" || !validReplicationStatus(head) || head.Version < 2 || head.Role != "primary" && head.Role != "fenced" || head.StreamID != local.StreamID || head.Epoch != local.Epoch || local.PrimaryID != "" && local.PrimaryID != head.PrimaryID || head.AppliedSequence < local.ReceivedSequence {
 		return ErrReplicationFork
@@ -17,9 +10,14 @@ func (s *Store) checkReplicaSource(ctx context.Context, source ReplicationSource
 	if head.Epoch > 1 && (local.Promotion == nil || head.Promotion == nil || local.Promotion.Seal != head.Promotion.Seal) {
 		return ErrReplicationFork
 	}
-	if err := checkSourcePosition(ctx, source, head, local.AppliedSequence, local.AppliedHash); err != nil {
+	return checkSourcePosition(ctx, source, head, local.AppliedSequence, local.AppliedHash)
+}
+
+func (s *Store) checkReplicaSource(ctx context.Context, source ReplicationSource, head ReplicationStatus) error {
+	if err := s.verifyReplicaSource(ctx, source, head); err != nil {
 		return err
 	}
+	local := s.replication
 	if local.PrimaryID == "" {
 		state := *local
 		state.PrimaryID = head.PrimaryID
@@ -132,53 +130,6 @@ func (s *Store) promoteReplica(ctx context.Context, source ReplicationSource) (R
 // live object and part, and retained replay payloads. Only unpublished temporary
 // files are reclaimed; no catalog decision or expiry is executed on the follower.
 func (s *Store) validatePromotionData(ctx context.Context) error {
-	// Vet types and paths before any catalog reader can follow a nested path.
-	count := 0
-	if err := walkBackupTree(ctx, s.root, "", 0, func(path string, info os.FileInfo) error {
-		count++
-		if count > api.ObjectNodeBackupMaxEntries+3 { // Process lock and both local derived indexes.
-			return ErrCapacity
-		}
-		name := filepath.Base(path)
-		if info.Mode().IsRegular() && strings.HasPrefix(name, ".tmp-") && validReceiptID(strings.TrimPrefix(name, ".tmp-")) && validBackupPath(filepath.ToSlash(filepath.Dir(path)), true) {
-			if err := os.Remove(filepath.Join(s.root, path)); err != nil {
-				return err
-			}
-			return syncDirectory(filepath.Join(s.root, filepath.Dir(path)))
-		}
-		if (path == recoveryIndexName || path == catalogIndexName) && info.Mode().IsRegular() {
-			return nil // Local scheduling projection is never promotion authority.
-		}
-		if path != ".lock" && !validBackupPath(path, info.IsDir()) {
-			return ErrCorrupt
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if err := s.validateCatalog(ctx, true); err != nil {
-		return err
-	}
-	buffer := make([]byte, api.ObjectNodeBackupBufferBytes)
-	count = 0
-	return walkBackupTree(ctx, s.root, "", 0, func(path string, info os.FileInfo) error {
-		count++
-		if count > api.ObjectNodeBackupMaxEntries+3 {
-			return ErrCapacity
-		}
-		if path == ".lock" || (path == recoveryIndexName || path == catalogIndexName) && info.Mode().IsRegular() {
-			return nil
-		}
-		if !validBackupPath(path, info.IsDir()) {
-			return ErrCorrupt
-		}
-		if info.IsDir() {
-			return nil
-		}
-		digest, err := copyBackupFile(ctx, filepath.Join(s.root, path), "", info.Size(), buffer)
-		if err != nil {
-			return err
-		}
-		return s.verifyBackupDigest(path, info.Size(), digest)
-	})
+	_, err := s.verifyPromotionData(ctx, true, ReplicaPreflightOptions{})
+	return err
 }

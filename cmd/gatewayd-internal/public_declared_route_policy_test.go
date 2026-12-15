@@ -39,6 +39,37 @@ func assertContractMatch(t *testing.T, matcher *declaredRoutesMatcher, ctx conte
 	}
 }
 
+func TestPublicDeclaredContractPostgresPreviewInheritsParent(t *testing.T) {
+	f := newPublicRoutingPGFixture(t)
+	ctx := t.Context()
+	parent := f.app
+	f.importedContract(t, "/ready")
+	preview, err := f.store.CreateApp(ctx, state.App{
+		AccountID: parent.AccountID, ProjectID: parent.ProjectID, Slug: "pr-42-" + parent.Slug,
+		PreviewOfSlug: parent.Slug, PreviewPrNumber: 42, PreviewPrState: state.PreviewPrStateOpen,
+		Type: state.AppTypeApp, Status: state.AppActive, RAMMB: 128, OnlyAllowDeclaredRoutes: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPolicy := func(path, refused string) {
+		t.Helper()
+		app := gateway.App{ID: preview.ID, AccountID: preview.AccountID, OnlyAllowDeclaredRoutes: true}
+		if err := f.store.WithPublicHostPolicySnapshot(ctx, func(reader state.PublicHostPolicyReader) error {
+			return resolvePublicDeclaredRoutePolicy(ctx, reader, &app)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		matcher := newDeclaredRoutesMatcher(f.store)
+		assertContractMatch(t, matcher, ctx, app, path, true)
+		assertContractMatch(t, matcher, ctx, app, refused, false)
+	}
+	assertPolicy("/ready", "/")
+	f.app = preview
+	f.importedContract(t, "/preview-only")
+	assertPolicy("/preview-only", "/ready")
+}
+
 func TestPublicDeclaredContractPostgresAppAndDocumentShareOneView(t *testing.T) {
 	f := newPublicRoutingPGFixture(t)
 	f.deployment(t, "production", "sha256:contract-view")

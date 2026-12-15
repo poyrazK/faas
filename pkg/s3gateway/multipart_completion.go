@@ -38,6 +38,7 @@ func (h *Handler) completeMultipart(w http.ResponseWriter, r *http.Request, req 
 	token := uuid.NewString()
 	var claimed state.ObjectMultipartUpload
 	var err error
+	var reservation state.OwnedMultipartCompletionReservationStore
 	if state.ObjectMultipartIsCompleting(upload.State) {
 		// The provider upload may already be gone after a lost response. Replay
 		// the persisted intent without listing parts or admitting capacity again.
@@ -51,7 +52,15 @@ func (h *Handler) completeMultipart(w http.ResponseWriter, r *http.Request, req 
 			return
 		}
 		upload.CompletionConditions = writeConditions(r)
-		claimed, err = transfers.PrepareObjectMultipartCompletion(r.Context(), upload, token, total, parts, h.registry.Accounting)
+		owned, supportsReservation := store.(state.OwnedMultipartCompletionReservationStore)
+		node, supportsRejection := req.provider.(objectstorage.MultipartPreFreezeRejectionProvider)
+		if supportsReservation && supportsRejection && node.SupportsMultipartPreFreezeRejection() &&
+			upload.PartCount == 0 && !upload.FixedAdmission && upload.Encryption.Empty() && upload.Protection.Empty() {
+			reservation = owned
+			claimed, err = reservation.PrepareOwnedObjectMultipartCompletion(r.Context(), upload, token, total, parts, h.registry.Accounting)
+		} else {
+			claimed, err = transfers.PrepareObjectMultipartCompletion(r.Context(), upload, token, total, parts, h.registry.Accounting)
+		}
 	} else {
 		h.writeMultipartError(w, r, req, state.ErrConflict, "NoSuchUpload")
 		return
@@ -59,7 +68,7 @@ func (h *Handler) completeMultipart(w http.ResponseWriter, r *http.Request, req 
 	if !h.writeMultipartAdmissionError(w, r, req, err) {
 		return
 	}
-	h.executeMultipartCompletion(w, r, req, store, transfers, claimed)
+	h.executeMultipartCompletion(w, r, req, store, transfers, claimed, reservation)
 }
 
 func (h *Handler) readMultipartCompletion(w http.ResponseWriter, r *http.Request, req requestContext, u state.ObjectMultipartUpload) ([]api.ObjectMultipartCompletedPart, []string, bool) {
@@ -178,9 +187,9 @@ func (h *Handler) multipartCompletionSize(w http.ResponseWriter, r *http.Request
 	return total, true
 }
 
-func (h *Handler) executeMultipartCompletion(w http.ResponseWriter, r *http.Request, req requestContext, store state.ObjectMultipartUploadStore, transfers state.ObjectMultipartTransferStore, u state.ObjectMultipartUpload) {
+func (h *Handler) executeMultipartCompletion(w http.ResponseWriter, r *http.Request, req requestContext, store state.ObjectMultipartUploadStore, transfers state.ObjectMultipartTransferStore, u state.ObjectMultipartUpload, reservation state.OwnedMultipartCompletionReservationStore) {
 	if _, capable := req.provider.(objectstorage.MultipartResultCompleter); capable || !u.Encryption.Empty() || !u.Checksum.Empty() {
-		h.executeMultipartResult(w, r, req, store, u)
+		h.executeMultipartResult(w, r, req, store, u, reservation)
 		return
 	}
 	if !h.recordProviderRequest(w, r, req) {

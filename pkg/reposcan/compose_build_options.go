@@ -57,7 +57,7 @@ func composeBuildTimeOptions(declared map[string]any, options *api.DockerfileBui
 			options.ShmSizeMB = mb
 		}
 	}
-	if ulimits, err := composeBuildUlimits(declared["ulimits"]); err != nil {
+	if ulimits, err := composeUlimits(declared["ulimits"]); err != nil {
 		leaveOut("ulimits", err)
 	} else if err := (&api.DockerfileBuildOptions{Ulimits: ulimits}).Validate(); err != nil {
 		leaveOut("ulimits", err)
@@ -148,9 +148,9 @@ func composeBuildNetwork(raw any) (string, string, error) {
 	}
 }
 
-// composeBuildUlimits reads the mapping of name to one limit (soft and hard)
+// composeUlimits reads the mapping of name to one limit (soft and hard)
 // or to {soft, hard}, sorted by name.
-func composeBuildUlimits(raw any) ([]api.DockerfileBuildUlimit, error) {
+func composeUlimits(raw any) ([]api.DockerfileBuildUlimit, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -182,6 +182,20 @@ func composeBuildUlimits(raw any) ([]api.DockerfileBuildUlimit, error) {
 		return nil, nil
 	}
 	return limits, nil
+}
+
+// composeServiceUlimits reads a service's ulimits (ADR-20261208170000). The
+// scan used to ignore the key with a warning, so a value the guest cannot
+// set is still only a warning and is left out.
+func composeServiceUlimits(raw any) ([]api.Ulimit, string) {
+	ulimits, err := composeUlimits(raw)
+	if err == nil {
+		err = api.ValidateUlimits("ulimits", ulimits)
+	}
+	if err != nil {
+		return nil, fmt.Sprintf("ulimits ignored: %v", err)
+	}
+	return ulimits, ""
 }
 
 func composeUlimitValue(raw any) (int64, bool) {

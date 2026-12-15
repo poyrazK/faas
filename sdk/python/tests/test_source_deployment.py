@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     FaaSClient,
     SourceDeploymentError,
     SourceDeploymentOptions,
@@ -20,8 +20,8 @@ from faas_sdk import (
     SourceDeploymentWaitOptions,
     load_source_deployment_state,
 )
-from faas_sdk.models.upload_deploy_options import UploadDeployOptions
-from faas_sdk.preview import FaaSClient as PreviewClient
+from gregale.models.upload_deploy_options import UploadDeployOptions
+from gregale.preview import FaaSClient as PreviewClient
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT = SDK / "request-contracts/source-deployments.json"
@@ -426,7 +426,7 @@ async def test_hard_process_stop_at_committing_uses_receipt_reads_only(tmp_path)
 import asyncio,json,os,sys
 sys.path.insert(0,sys.argv[1])
 import httpx
-from faas_sdk import FaaSClient,SourceDeploymentOptions
+from gregale import FaaSClient,SourceDeploymentOptions
 total=received=0
 def handler(request):
     global total,received

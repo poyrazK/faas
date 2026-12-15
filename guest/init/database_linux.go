@@ -423,7 +423,7 @@ func (g *databaseGuest) handleControl(conn net.Conn) {
 	case req.Op == dbguest.OpQueryInsights:
 		resp = g.collectQueryInsights(req.DiagnosticDatabase, resp)
 	case req.Op == dbguest.OpSessions:
-		resp = g.collectSessions(req.DiagnosticDatabase, resp)
+		resp = g.collectSessions(req.DiagnosticDatabase, req.SessionPID, resp)
 	case req.Op == dbguest.OpAutovacuum:
 		resp = g.autovacuum(req, resp)
 	case req.Op == dbguest.OpDiagnostics:

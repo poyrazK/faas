@@ -2,7 +2,21 @@ package main
 
 import "github.com/onebox-faas/faas/pkg/api"
 
-var secretDeliveryFilterValues = []string{"delivered", "pending", "failed", "unknown"}
+var secretDeliveryFilterValues = []string{"delivered", "pending", "failed", "unknown", secretDeliveryBuildOnly}
+
+// secretDeliveryBuildOnly is the delivery state of a build-only secret. No
+// workload receives one, so its server-side status stays pending
+// (ADR-20261209114649).
+const secretDeliveryBuildOnly = "build-only"
+
+// secretClassDeliveryStatus is a row's delivery status as shown: build-only
+// secrets are never delivered.
+func secretClassDeliveryStatus(class, status string) string {
+	if class == api.SecretClassBuild {
+		return secretDeliveryBuildOnly
+	}
+	return status
+}
 
 func validSecretDeliveryFilter(value string) bool {
 	if value == "" {
@@ -22,7 +36,7 @@ func secretDeliveryState(status string, current, observed int64) string {
 		if current > 0 && current == observed {
 			return "delivered"
 		}
-	case "pending", "failed":
+	case "pending", "failed", secretDeliveryBuildOnly:
 		return status
 	}
 	return "unknown"
@@ -37,7 +51,7 @@ func filterAppSecretListByDelivery(resp *api.AppSecretListResponse, status strin
 		for scope, rows := range resp.SecretsByScope {
 			kept := rows[:0]
 			for _, row := range rows {
-				if secretDeliveryState(row.DeliveryStatus, row.DeliveryVersion, row.DeliveredVersion) == status {
+				if secretDeliveryState(secretClassDeliveryStatus(row.SecretClass, row.DeliveryStatus), row.DeliveryVersion, row.DeliveredVersion) == status {
 					kept = append(kept, row)
 				}
 			}
@@ -48,7 +62,7 @@ func filterAppSecretListByDelivery(resp *api.AppSecretListResponse, status strin
 	}
 	kept := resp.Secrets[:0]
 	for _, row := range resp.Secrets {
-		if secretDeliveryState(row.DeliveryStatus, row.DeliveryVersion, row.DeliveredVersion) == status {
+		if secretDeliveryState(secretClassDeliveryStatus(row.SecretClass, row.DeliveryStatus), row.DeliveryVersion, row.DeliveredVersion) == status {
 			kept = append(kept, row)
 		}
 	}

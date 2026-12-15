@@ -1,0 +1,69 @@
+name: Gregale PostgreSQL baseline check
+description: Verify that a proposed PostgreSQL baseline matches a reviewed candidate
+author: Gregale
+
+inputs:
+  base-sha:
+    description: Full SHA of the pull request's current target commit, available locally
+    required: true
+  head-sha:
+    description: Full SHA of the pull request's proposed commit, available locally
+    required: true
+  manifest:
+    description: Repository-relative path to the digest manifest in both commits
+    required: true
+  approved-snapshots-dir:
+    description: Private directory containing the approved JSON snapshots when using separate evidence
+    required: false
+  candidate-dir:
+    description: Private directory containing the reviewed candidate when using separate evidence
+    required: false
+  expected-candidate-sha256:
+    description: Candidate fingerprint supplied by the trusted review workflow when using separate evidence
+    required: false
+  handoff-dir:
+    description: Private directory exported by postgres schema review --handoff-out
+    required: false
+  expected-handoff-sha256:
+    description: Checksum of handoff.json supplied by the trusted review workflow
+    required: false
+
+outputs:
+  status:
+    description: PR check result, verified, blocked, or failed
+    value: ${{ steps.check.outputs.status }}
+  code:
+    description: Stable result or blocker code
+    value: ${{ steps.check.outputs.code }}
+  affected-database-ids:
+    description: JSON array of verified affected database IDs
+    value: ${{ steps.check.outputs.affected-database-ids }}
+  candidate-sha256:
+    description: Verified candidate manifest fingerprint
+    value: ${{ steps.check.outputs.candidate-sha256 }}
+  handoff-sha256:
+    description: Verified handoff checksum when a handoff directory was supplied
+    value: ${{ steps.check.outputs.handoff-sha256 }}
+  manifest-path:
+    description: Verified digest manifest for the existing live preflight Action
+    value: ${{ steps.check.outputs.manifest-path }}
+  report-file:
+    description: Path to the JSON report with the exact base and head commit SHAs
+    value: ${{ steps.check.outputs.report-file }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_BASE_SHA: ${{ inputs.base-sha }}
+        INPUT_HEAD_SHA: ${{ inputs.head-sha }}
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_APPROVED_SNAPSHOTS_DIR: ${{ inputs.approved-snapshots-dir }}
+        INPUT_CANDIDATE_DIR: ${{ inputs.candidate-dir }}
+        INPUT_EXPECTED_CANDIDATE_SHA256: ${{ inputs.expected-candidate-sha256 }}
+        INPUT_HANDOFF_DIR: ${{ inputs.handoff-dir }}
+        INPUT_EXPECTED_HANDOFF_SHA256: ${{ inputs.expected-handoff-sha256 }}
+      run: bash "$ACTION_PATH/src/run.sh"

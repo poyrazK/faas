@@ -716,6 +716,11 @@ const (
 	// analytics cohort (payload: environment id). gatewayd empties its
 	// X-Faas-Flag-Cohorts cache (ADR 20261119102741 §4).
 	NotifyAnalyticsCohortsChanged = "analytics_cohorts_changed"
+	// NotifyConsumerCredentialsChanged fires when apid declares or removes
+	// an app's consumer credential field or a consumer's value (payload:
+	// app id). gatewayd drops that app's credential cache
+	// (ADR-20261206150000).
+	NotifyConsumerCredentialsChanged = "consumer_credentials_changed"
 	// NotifyEnvironmentWorkloadImage is a durable apid-to-imaged handoff
 	// for a held GitOps candidate. The deployment row carries its authority;
 	// receiving this event never authorizes priming or live activation.
@@ -1129,6 +1134,16 @@ const (
 	// sandboxActionInterval polls stay the fallback for a lost one.
 	NotifySandboxActionCreated = "sandbox_action_created"
 	NotifySandboxActionEnded   = "sandbox_action_ended"
+
+	// NotifySandboxExtractionCreated carries an extract action's id after
+	// agentd hands its page to outboundd, and NotifySandboxExtractionDone a
+	// session id after outboundd writes the answer (ADR-20261210083758 §3).
+	// The first wakes outboundd's extraction worker, the second the agentd
+	// replica holding the session to end the action. Both are nudges over
+	// sandbox_extractions rows: the worker's and agentd's polls stay the
+	// fallback for a lost one.
+	NotifySandboxExtractionCreated = "sandbox_extraction_created"
+	NotifySandboxExtractionDone    = "sandbox_extraction_done"
 
 	// NotifySandboxSessionClaimable is sent, with no payload, by a trigger on
 	// sandbox_sessions when a session becomes queued or a paused one is asked

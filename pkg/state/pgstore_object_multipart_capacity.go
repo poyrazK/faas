@@ -67,6 +67,10 @@ func (s *PgStore) admitMultipartCapacity(ctx context.Context, account, bucket, i
 	if !validMultipartCapacityUpload(u, account, bucket, completion, now) || completion && u.Key != key {
 		return ErrConflict
 	}
+	provisional := preparation != nil && preparation.provisional
+	if provisional && !canPrepareOwnedMultipartCompletion(u) {
+		return ErrConflict
+	}
 	if preparation != nil {
 		pending, e := q.ObjectMultipartTransfersPending(ctx, tx, mustPgUUID(id))
 		if e != nil {
@@ -130,7 +134,15 @@ func (s *PgStore) admitMultipartCapacity(ctx context.Context, account, bucket, i
 			if err = q.ObjectWriteInsert(ctx, tx, sqlc.ObjectWriteInsertParams{ID: writeID, BucketID: mustPgUUID(bucket), KeyHash: objectKeyHash(key), Kind: "multipart", MultipartUploadID: mustPgUUID(id), NativeVersion: all, NativeBytes: nativeGrantBytes(all, size)}); err != nil {
 				return err
 			}
-			if !all {
+			if provisional {
+				n, e := q.ObjectMultipartSetCompletionHold(ctx, tx, sqlc.ObjectMultipartSetCompletionHoldParams{ID: writeID, LeaseToken: preparation.token, HoldBytes: delta, HoldKeys: keys})
+				if e != nil {
+					return mapErr(e)
+				}
+				if n != 1 {
+					return ErrConflict
+				}
+			} else if !all {
 				err = q.ObjectTrackedGrantUpsert(ctx, tx, sqlc.ObjectTrackedGrantUpsertParams{BucketID: mustPgUUID(bucket), KeyHash: objectKeyHash(key), MaxBytes: size, LastWriteID: writeID})
 			}
 		} else {

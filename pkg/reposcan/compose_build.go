@@ -16,13 +16,14 @@ import (
 // build.target (ADR-20261019142544), build.secrets (ADR-20261022185329),
 // build.ssh (ADR-20261207173000), build.dockerfile_inline
 // (ADR-20261207190000), which builds with Docker whatever the context holds,
-// and the build-time options (ADR-20261208130000).
+// the build-time options (ADR-20261208130000) and build.additional_contexts
+// (ADR-20261209090000).
 // build is the interpolated build declaration and rawBuild the same mapping
 // before interpolation; env is the source's .env, which also supplies
 // arguments declared without a value; secrets are the top-level secret
 // definitions. Options are nil when the service declares none, or when its
 // build context has no Dockerfile and therefore builds with Railpack.
-func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env map[string]string, secrets map[string]any, context, dockerfile string) (*api.DockerfileBuildOptions, []string, error) {
+func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env map[string]string, secrets map[string]any, context, dockerfile string, serviceImage composeServiceImage) (*api.DockerfileBuildOptions, []string, error) {
 	declared, ok := build.(map[string]any)
 	if !ok {
 		return nil, nil, nil
@@ -33,7 +34,8 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	_, hasSSH := declared["ssh"]
 	rawInline, hasInline := declared["dockerfile_inline"]
 	hasBuildTime := slices.ContainsFunc(composeBuildTimeKeys, func(key string) bool { return declared[key] != nil })
-	if !hasArgs && !hasTarget && !hasSecrets && !hasSSH && !hasInline && !hasBuildTime {
+	hasContexts := declared["additional_contexts"] != nil
+	if !hasArgs && !hasTarget && !hasSecrets && !hasSSH && !hasInline && !hasBuildTime && !hasContexts {
 		return nil, nil, nil
 	}
 	inline, isString := rawInline.(string)
@@ -57,6 +59,12 @@ func composeDockerfileBuild(fsys fs.FS, build any, rawBuild map[string]any, env 
 	warnings = append(warnings, sshWarnings...)
 	options := &api.DockerfileBuildOptions{Args: args, Secrets: buildSecrets, SSH: buildSSH, Inline: inline}
 	warnings = append(warnings, composeBuildTimeOptions(declared, options)...)
+	contexts, contextWarnings, err := composeBuildContexts(fsys, declared["additional_contexts"], context, serviceImage)
+	if err != nil {
+		return nil, nil, err
+	}
+	options.Contexts = contexts
+	warnings = append(warnings, contextWarnings...)
 	if raw, ok := declared["target"]; ok && raw != nil {
 		target, isString := raw.(string)
 		if !isString {

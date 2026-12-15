@@ -16,6 +16,7 @@ func TestResolveRuntimeSecretSources(t *testing.T) {
 		{Key: "REAL_TOKEN", Ciphertext: []byte("sealed-real")},
 		{Key: "SHADOWED", Ciphertext: []byte("sealed-own")},
 		{Key: "MIGRATE_URL", Ciphertext: []byte("sealed-migrate"), ManagedPostgresBindingID: "binding", ManagedPostgresAccess: "migration"},
+		{Key: "BUILD_TOKEN", Ciphertext: []byte("sealed-build"), SecretClass: state.SecretClassBuild},
 	}
 	inherited := []state.ProjectEnvironmentSecret{{Key: "SHARED", Ciphertext: []byte("sealed-shared")}}
 	snapshot := func(grants string) state.RuntimeAppValuesSnapshot {
@@ -47,6 +48,11 @@ func TestResolveRuntimeSecretSources(t *testing.T) {
 		{"explicit grants inherit nothing", `{"GRANTED":"secret:REAL_TOKEN"}`, state.AppEnvironmentSecretIntent{}, []string{"GRANTED", "SHARED", "NPM_TOKEN"},
 			[]state.RuntimeSecretSource{{Key: "GRANTED", SourceKey: "REAL_TOKEN", Ciphertext: []byte("sealed-real")}}, []string{"SHARED", "NPM_TOKEN"}, nil},
 		{"unknown key", "", state.AppEnvironmentSecretIntent{}, []string{"NOPE"}, nil, []string{"NOPE"}, nil},
+		// Build-only secrets (ADR-20261209114649) are no serving grant.
+		{"build-only secret", "", state.AppEnvironmentSecretIntent{}, []string{"BUILD_TOKEN"},
+			[]state.RuntimeSecretSource{{Key: "BUILD_TOKEN", Ciphertext: []byte("sealed-build")}}, nil, nil},
+		{"build-only secret outside explicit grants", `{"GRANTED":"secret:REAL_TOKEN"}`, state.AppEnvironmentSecretIntent{}, []string{"BUILD_TOKEN"},
+			[]state.RuntimeSecretSource{{Key: "BUILD_TOKEN", Ciphertext: []byte("sealed-build")}}, nil, nil},
 		{"release-only credential", "", state.AppEnvironmentSecretIntent{}, []string{"MIGRATE_URL"}, nil, nil, state.ErrRuntimeSecretReleaseOnly},
 		{"corrupt grants", `{"bad`, state.AppEnvironmentSecretIntent{}, []string{"NPM_TOKEN"}, nil, nil, state.ErrInvalidArgument},
 	} {

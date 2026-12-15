@@ -20,6 +20,10 @@ import (
 // StartScrub snapshots catalog identities into a bounded, fsynced worklist.
 // File contents are verified later without holding the catalog lock.
 func (s *Store) StartScrub(ctx context.Context) (ScrubStatus, error) {
+	return s.startScrub(ctx, false, nil)
+}
+
+func (s *Store) startScrub(ctx context.Context, includeReplicaParts bool, targets []ScrubTarget) (ScrubStatus, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	if !s.scrubMu.TryLock() {
@@ -39,23 +43,33 @@ func (s *Store) StartScrub(ctx context.Context) (ScrubStatus, error) {
 	if previous.State == "running" {
 		return previous.ScrubStatus, ErrScrubBusy
 	}
-	available, err := s.AvailableBytes()
-	if err != nil {
-		return ScrubStatus{}, err
+	maxManifestBytes := api.ObjectNodeScrubManifestMaxBytes
+	if targets != nil {
+		maxManifestBytes = int64(len(targets)) * api.ObjectNodeScrubRecordMaxBytes
 	}
-	if available < uint64(api.ObjectNodeScrubManifestMaxBytes+api.ObjectUploadSpoolMinFreeBytes) {
-		return ScrubStatus{}, ErrCapacity
+	if err := backupSpace(s.scrubPath(""), maxManifestBytes); err != nil {
+		return ScrubStatus{}, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if err = s.servingError(); err != nil {
+	if err = s.scrubRoleError(); err != nil {
 		return ScrubStatus{}, err
 	}
 	if s.pending != nil {
 		return ScrubStatus{}, ErrCorrupt
 	}
 	p := scrubState{ScrubStatus: ScrubStatus{Version: 1, State: "running", RunID: uuid.NewString(), Snapshot: s.inventorySnapshot(), StartedAt: time.Now().UTC(), LastCompletedAt: previous.LastCompletedAt, LastVerifiedAt: previous.LastVerifiedAt}}
-	if err = s.buildScrubManifest(ctx, &p); err != nil {
+	p.LastVerifiedPosition = previous.LastVerifiedPosition
+	if s.scrubRoot != "" {
+		position := replicaScrubPosition(s.replication)
+		p.Replica = &position
+		p.IncludesParts = includeReplicaParts
+		p.Targeted = targets != nil
+		for _, target := range targets {
+			p.IncludesParts = p.IncludesParts || target.Kind == "part"
+		}
+	}
+	if err = s.buildScrubManifest(ctx, &p, targets); err != nil {
 		return ScrubStatus{}, err
 	}
 	if err = ctx.Err(); err != nil {
@@ -67,7 +81,7 @@ func (s *Store) StartScrub(ctx context.Context) (ScrubStatus, error) {
 	return p.ScrubStatus, nil
 }
 
-func (s *Store) buildScrubManifest(ctx context.Context, p *scrubState) error {
+func (s *Store) buildScrubManifest(ctx context.Context, p *scrubState, targets []ScrubTarget) error {
 	path := s.scrubPath(".tmp-" + p.RunID)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -94,11 +108,24 @@ func (s *Store) buildScrubManifest(ctx context.Context, p *scrubState) error {
 		p.Targets++
 		return nil
 	}
-	if err = s.scrubObjectTargets(ctx, appendTarget); err != nil {
-		return err
-	}
-	if err = s.scrubPartTargets(ctx, appendTarget); err != nil {
-		return err
+	if p.Targeted {
+		for _, target := range targets {
+			if err = appendTarget(target); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err = s.scrubObjectTargets(ctx, appendTarget); err != nil {
+			return err
+		}
+		if p.Replica == nil || p.IncludesParts {
+			if err = s.scrubPartTargets(ctx, appendTarget); err != nil {
+				return err
+			}
+		}
+		if err = s.scrubJournalTargets(ctx, appendTarget); err != nil {
+			return err
+		}
 	}
 	if err = w.Flush(); err != nil {
 		return err
@@ -149,12 +176,20 @@ func (s *Store) scrubObjectTargets(ctx context.Context, appendTarget func(ScrubT
 }
 
 func (s *Store) scrubPartTargets(ctx context.Context, appendTarget func(ScrubTarget) error) error {
-	return visitDirectory(filepath.Join(s.root, "multipart"), func(e os.DirEntry) error {
+	root := filepath.Join(s.root, "multipart")
+	if err := checkScrubRepairDirectories(root); err != nil {
+		return err
+	}
+	return visitDirectory(root, func(e os.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if !e.IsDir() {
 			return ErrCorrupt
+		}
+		ok, err := scrubMultipartRecordPresent(filepath.Join(root, e.Name()), "session.json")
+		if err != nil || !ok {
+			return err
 		}
 		u, err := s.readMultipart(e.Name())
 		if errors.Is(err, ErrNoUpload) {
@@ -163,17 +198,25 @@ func (s *Store) scrubPartTargets(ctx context.Context, appendTarget func(ScrubTar
 		if err != nil {
 			return err
 		}
-		if u.Status != multipartActive && u.Status != multipartCompleting {
+		if u.Status != multipartActive && (s.scrubRoot != "" || u.Status != multipartCompleting) {
 			return nil
 		}
 		b, err := s.bucket(u.Bucket)
 		if err != nil || b.Generation != u.Generation {
 			return ErrCorrupt
 		}
-		return visitDirectory(filepath.Join(s.multipartPath(u.ID), "parts"), func(part os.DirEntry) error {
+		parts := filepath.Join(s.multipartPath(u.ID), "parts")
+		if err := checkScrubRepairDirectories(parts); err != nil {
+			return err
+		}
+		return visitDirectory(parts, func(part os.DirEntry) error {
 			n, err := strconv.ParseInt(part.Name(), 10, 32)
 			if err != nil || n < 1 || n > api.MaxMultipartParts || strconv.FormatInt(n, 10) != part.Name() || !part.IsDir() {
 				return ErrCorrupt
+			}
+			ok, err := scrubMultipartRecordPresent(filepath.Join(parts, part.Name()), "current.json")
+			if err != nil || !ok {
+				return err
 			}
 			p, err := s.readPart(u.ID, int32(n))
 			if errors.Is(err, ErrInvalidPart) {

@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from faas_sdk.preview import LiveJob, LiveJobError, LiveJobSnapshot, realtime_live_job_source
-from faas_sdk.preview.realtime_recovery import RealtimeRecoveryEvent, RealtimeRecoveryTarget
-from faas_sdk.preview.realtime_websocket import RealtimeWebSocketMessage
+from gregale.preview import LiveJob, LiveJobError, LiveJobSnapshot, realtime_live_job_source
+from gregale.preview.realtime_recovery import RealtimeRecoveryEvent, RealtimeRecoveryTarget
+from gregale.preview.realtime_websocket import RealtimeWebSocketMessage
 
 ROOT = Path(__file__).resolve().parents[1] / "request-contracts"
 if not ROOT.exists():

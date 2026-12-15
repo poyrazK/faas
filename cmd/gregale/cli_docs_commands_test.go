@@ -49,7 +49,7 @@ func docCommands(path, text string) []docCommand {
 		for _, code := range codes {
 			for _, loc := range cliTreeCommandWords.FindAllStringSubmatchIndex(code, -1) {
 				rest := code[loc[3]:]
-				if strings.HasPrefix(rest, "://") {
+				if (loc[0] > 0 && code[loc[0]-1] == '@') || strings.HasPrefix(rest, "://") {
 					continue
 				}
 				region := cliTreeCommandFlags.FindString(rest)
@@ -257,7 +257,8 @@ func TestDocCommandsReadsCodeOnly(t *testing.T) {
 		"```\n" +
 		"```json\n" +
 		"{\"command\": \"gregale dev\",}\n" +
-		"```\n"
+		"```\n" +
+		"Post `@gregale repair` in the pull request.\n"
 	var got []string
 	for _, cmd := range docCommands("p.md", page) {
 		got = append(got, cmd.where+" "+strings.Join(cmd.args, " "))

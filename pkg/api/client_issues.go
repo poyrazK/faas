@@ -253,6 +253,31 @@ func (c *Client) DeleteIssueTrackerLink(ctx context.Context, slug, id, link stri
 	return c.do(ctx, "DELETE", issueTrackerLinksPath(slug, id)+"/"+url.PathEscape(link), nil, nil)
 }
 
+func issueCustomersPath(slug, id string) string {
+	return issueAppPath(slug) + "/issues/" + url.PathEscape(id) + "/customers"
+}
+
+// ListIssueCustomers lists the customers linked to an issue
+// (ADR-20261209093623 slice 4).
+func (c *Client) ListIssueCustomers(ctx context.Context, slug, id string) (IssueCustomerLinks, error) {
+	var out IssueCustomerLinks
+	err := c.do(ctx, "GET", issueCustomersPath(slug, id), nil, &out)
+	return out, err
+}
+
+// LinkIssueCustomers links customers (tenant UUIDs or "ref:<external_ref>")
+// and, with Affected, the verified customers the issue hurt.
+func (c *Client) LinkIssueCustomers(ctx context.Context, slug, id string, in LinkIssueCustomersRequest) (IssueCustomerLinks, error) {
+	var out IssueCustomerLinks
+	err := c.do(ctx, "POST", issueCustomersPath(slug, id), in, &out)
+	return out, err
+}
+
+// UnlinkIssueCustomer removes one linked customer.
+func (c *Client) UnlinkIssueCustomer(ctx context.Context, slug, id, customer string) error {
+	return c.do(ctx, "DELETE", issueCustomersPath(slug, id)+"/"+url.PathEscape(customer), nil, nil)
+}
+
 func (c *Client) GetNativeIssueTrackerStatus(ctx context.Context, slug, id, link string) (NativeIssueTrackerStatus, error) {
 	var out NativeIssueTrackerStatus
 	err := c.do(ctx, "GET", issueTrackerLinksPath(slug, id)+"/"+url.PathEscape(link)+"/native-status", nil, &out)

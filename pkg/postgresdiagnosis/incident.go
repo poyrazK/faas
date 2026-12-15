@@ -36,6 +36,14 @@ type IncidentReport struct {
 	Activity         IncidentActivity         `json:"activity"`
 	Dependencies     IncidentDependencies     `json:"dependencies"`
 	ConnectionBudget IncidentConnectionBudget `json:"connection_budget"`
+	LivePressure     *IncidentLivePressure    `json:"live_pressure,omitempty"`
+	PromotionQueries *PromotionQueryImpact    `json:"promotion_queries,omitempty"`
+}
+
+type IncidentReadOptions struct {
+	AllowDependencies bool
+	LivePressure      bool
+	LockDetails       bool
 }
 
 type IncidentEvidence struct {
@@ -60,10 +68,7 @@ type IncidentHealth struct {
 	ObservedAt     *time.Time `json:"observed_at,omitempty"`
 }
 
-type IncidentWindow struct {
-	Start time.Time `json:"start"`
-	End   time.Time `json:"end"`
-}
+type IncidentWindow = api.PostgresObservationWindow
 
 type IncidentActivity struct {
 	IncidentEvidence
@@ -111,17 +116,25 @@ func IncidentLookback(raw string) (time.Duration, error) {
 	return 0, api.ErrValidation("since must be a positive duration up to 30 days, such as 30m or 7d")
 }
 
-// ReadIncident correlates independent recorded sources for a previously
-// authorized app and bound database. Sources keep their own scopes and clocks.
 func ReadIncident(ctx context.Context, client *api.Client, target IncidentTarget, lookback time.Duration, allowDependencies bool) IncidentReport {
+	return ReadIncidentWithOptions(ctx, client, target, lookback, IncidentReadOptions{AllowDependencies: allowDependencies})
+}
+
+func incidentDatabasePath(target IncidentTarget) string {
+	if target.Organization != "" {
+		return "/v1/orgs/" + url.PathEscape(target.Organization) + "/postgres/databases/" + url.PathEscape(target.DatabaseID)
+	}
+	return "/v1/postgres/databases/" + url.PathEscape(target.DatabaseID)
+}
+
+// ReadIncidentWithOptions reads evidence for a previously authorized app and
+// bound database. Sources keep their own scopes and clocks.
+func ReadIncidentWithOptions(ctx context.Context, client *api.Client, target IncidentTarget, lookback time.Duration, options IncidentReadOptions) IncidentReport {
 	now := time.Now().UTC()
 	out := IncidentReport{App: target.App, AppID: target.AppID, Scope: target.Scope, Organization: target.Organization,
 		DatabaseID: target.DatabaseID, Database: target.DatabaseID, Since: now.Add(-lookback)}
 	appPath := "/v1/apps/" + url.PathEscape(target.App)
-	dbPath := "/v1/postgres/databases/" + url.PathEscape(target.DatabaseID)
-	if target.Organization != "" {
-		dbPath = "/v1/orgs/" + url.PathEscape(target.Organization) + "/postgres/databases/" + url.PathEscape(target.DatabaseID)
-	}
+	dbPath := incidentDatabasePath(target)
 
 	var databaseCheck Check
 	var budget api.ManagedPostgresConnectionBudget
@@ -144,8 +157,13 @@ func ReadIncident(ctx context.Context, client *api.Client, target IncidentTarget
 	}
 	reads.Go(func() { out.Activity = readIncidentActivity(ctx, client, target, dbPath, out.Since) })
 	reads.Go(func() {
-		out.Dependencies = readIncidentDependencies(ctx, client, target, appPath, lookback, allowDependencies)
+		out.Dependencies = readIncidentDependencies(ctx, client, target, appPath, lookback, options.AllowDependencies)
 	})
+	if options.LivePressure || options.LockDetails {
+		reads.Go(func() {
+			out.LivePressure = ReadIncidentLivePressure(ctx, client, target, options.LockDetails)
+		})
+	}
 	reads.Wait()
 	out.CheckedAt = time.Now().UTC()
 	out.ConnectionBudget = projectIncidentConnectionBudget(target.DatabaseID, budget, budgetScopeVerified, out.CheckedAt)
@@ -311,6 +329,9 @@ func (r *IncidentReport) summarizeTelemetry() {
 	case observedErrors:
 		r.Status, r.Code, r.Detail, r.NextAction = "attention", "app_postgres_errors_observed",
 			"Retained PostgreSQL spans include errors across the app. Inspect the affected requests and correlate them with the scoped release and wake history.", "inspect_affected_requests"
+	case r.LivePressure != nil && r.LivePressure.LockFinding != nil:
+		finding := r.LivePressure.LockFinding
+		r.Status, r.Code, r.Detail, r.NextAction = "attention", finding.Code, finding.Detail, finding.NextAction
 	case budgetFinding != "":
 		r.Status, r.Code, r.Detail, r.NextAction = "attention", r.ConnectionBudget.Code, budgetFinding, r.ConnectionBudget.NextAction
 	case r.Dependencies.Status != "observed":

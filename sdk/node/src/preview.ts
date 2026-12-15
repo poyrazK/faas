@@ -263,6 +263,18 @@ export {
   type VerifyWebhookOptions,
 } from './webhook.js';
 
+export {
+  POSTGRES_RECOVERY_FINISHED_EVENT,
+  PostgresRecoveryWebhookError,
+  verifyPostgresRecoveryWebhook,
+  checkPostgresRecoveryWebhook,
+  type PostgresRecoveryWebhookScope,
+  type PostgresRecoveryWebhookEvent,
+  type VerifiedPostgresRecoveryWebhook,
+  type PostgresRecoveryWebhookDecision,
+  type PostgresRecoveryWebhookErrorCode,
+} from './postgres-recovery-webhook.js';
+
 // AI gateway helpers for apps: relay URLs, end-user and session headers (ADR-995).
 export {
   AI_SESSION_HEADER,
@@ -630,6 +642,7 @@ export type { BindingVerificationRun } from './generated/models/BindingVerificat
 export type { BindingVerificationRunStep } from './generated/models/BindingVerificationRunStep.js';
 export type { BindingVerificationPlanStep } from './generated/models/BindingVerificationPlanStep.js';
 export type { CreateBindingVerificationRunRequest } from './generated/models/CreateBindingVerificationRunRequest.js';
+export type { RestoredObjectProbe } from './generated/models/RestoredObjectProbe.js';
 
 export type { ProjectBindingVerificationRun } from './generated/models/ProjectBindingVerificationRun.js';
 export type { CreateProjectBindingVerificationRunRequest } from './generated/models/CreateProjectBindingVerificationRunRequest.js';

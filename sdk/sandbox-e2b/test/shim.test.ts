@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CommandExitError, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError } from '../src/index.js';
+import { CommandExitError, FilesystemEventType, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError, type FilesystemEvent } from '../src/index.js';
 
 const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
@@ -32,6 +32,8 @@ class FakeGregale {
   kind = 'ephemeral';
   controls: string[] = [];
   forkReq?: Record<string, unknown>;
+  checkpointReq?: Record<string, unknown>;
+  checkpointPolls = 0;
   created?: Record<string, unknown>;
   patched?: Record<string, unknown>;
   deleted = 0;
@@ -45,7 +47,10 @@ class FakeGregale {
   inputs: { handle: string; data?: string; eof?: boolean; rows?: number; cols?: number }[] = [];
   sessionEnv?: Record<string, string>;
   code: Record<string, unknown>[] = [];
+  watches: Record<string, string>[] = [];
   links: Record<string, unknown>[] = [];
+  /** A code /stats answers with instead of samples. */
+  statsRefusal?: { status: number; code: string };
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -61,6 +66,14 @@ class FakeGregale {
         this.created = JSON.parse(text);
         if (this.created?.kind) this.kind = String(this.created.kind);
         return json(201, this.view());
+      }
+      if (method === 'POST' && path === `${base}/checkpoints`) {
+        this.checkpointReq = JSON.parse(text);
+        return json(202, { id: 'kp-1', name: 'warm', state: 'saving' });
+      }
+      if (method === 'GET' && path === '/v1/sandbox-checkpoints/warm') {
+        this.checkpointPolls++;
+        return json(200, { id: 'kp-1', name: 'warm', state: this.checkpointPolls >= 2 ? 'ready' : 'saving' });
       }
       if (method === 'GET' && path === `/v1/sandboxes/${FORK}`) return json(200, { ...this.view(), id: FORK, state: 'ready', kind: 'ephemeral', forked_from: ID });
       if (method === 'POST' && /^\/(pause|resume|fork)$/.test(path.slice(base.length))) {
@@ -208,6 +221,16 @@ class FakeGregale {
           : json(404, { code: 'sandbox_entry_not_found', status: 404 });
       case 'GET /files:list':
         return json(200, { entries: [...this.files.keys()].map((p) => ({ path: p, type: 'file', size: 1, mode: 0o644, mtime_unix_ms: 0 })) });
+      case 'GET /files:watch': {
+        this.watches.push(Object.fromEntries(url.searchParams));
+        if (rel === 'gone') return json(404, { code: 'sandbox_entry_not_found', status: 404, detail: 'gone does not exist' });
+        const body =
+          'event: ready\ndata: {}\n\n: keepalive\n\n' +
+          'event: change\ndata: {"name":"a.txt","type":"create"}\n\n' +
+          'event: change\ndata: {"name":"sub","type":"remove","is_dir":true}\n\n' +
+          'event: end\ndata: {"reason":"timeout","events":2}\n\n';
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
       case 'POST /files:mkdir':
         return json(200, {});
       case 'POST /files:rename': {
@@ -221,6 +244,16 @@ class FakeGregale {
         return json(200, {});
       case 'POST /workspace:persist':
         return json(200, { snapshot_id: 'snap-1' });
+      case 'GET /stats':
+        if (this.statsRefusal) return json(this.statsRefusal.status, { code: this.statsRefusal.code, title: 'x', detail: 'y' });
+        return json(200, {
+          sandbox_id: ID, state: this.state === 'frozen' ? 'frozen' : 'running', vcpus: 2, memory_limit_mb: 2048, interval_seconds: 5,
+          history: [
+            { at: '2026-12-14T16:00:00Z', cpu_percent: 10, memory_bytes: 100, rx_bytes: 0, tx_bytes: 0 },
+            { at: '2026-12-14T16:00:05Z', cpu_percent: 50, memory_bytes: 200, rx_bytes: 7, tx_bytes: 9 },
+          ],
+          disk: { used_bytes: 1000, total_bytes: 4000, at: '2026-12-14T16:00:05Z' },
+        });
     }
     return json(404, { code: 'not_found' });
   };
@@ -266,12 +299,50 @@ test('Sandbox.create maps E2B options and waits for the VM', async () => {
   assert.deepEqual(fake.created, { template: 'my-template' });
 });
 
+// adr: 20261209094558 §1, §2
+test('createCheckpoint waits until ready; create starts from it and attaches volumes', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create('base', opts);
+  const k = await sbx.createCheckpoint('warm', { metadata: { team: 'a' }, pollMs: 1 });
+  assert.equal(k.state, 'ready');
+  assert.deepEqual(fake.checkpointReq, { name: 'warm', labels: { team: 'a' } });
+  assert.equal(fake.checkpointPolls, 2);
+  await Sandbox.create('base', {
+    ...opts,
+    checkpoint: 'warm',
+    volumes: [{ volume: 'data', mountPath: '/data' }, { volume: 'cache', mountPath: '/cache', mode: 'ro', version: 'v1' }],
+  });
+  assert.deepEqual(fake.created, {
+    checkpoint: 'warm',
+    volumes: [
+      { volume: 'data', mount_path: '/data', mode: 'rw' },
+      { volume: 'cache', mount_path: '/cache', mode: 'ro', version: 'v1' },
+    ],
+  });
+});
+
+test('Sandbox.create asks for Docker', async () => {
+  // adr: 20261207161113 §1
+  const { fake, opts } = setup();
+  await Sandbox.create('base', { ...opts, docker: true });
+  assert.deepEqual(fake.created, { preset: 'codex', docker: true });
+});
+
 test('Sandbox.create names an egress proxy on a web session', async () => {
   // adr: 20261202083459 §1
   const { fake, opts } = setup();
   await Sandbox.create('base', { ...opts, egressProxy: 'office' });
   assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web', egress_proxy: 'office' } });
   await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', egressProxy: 'office' }), (err) => err instanceof InvalidArgumentError);
+});
+
+test('Sandbox.create brokers credentials on a web session', async () => {
+  // adr: 20261208174206 §1, §6
+  const { fake, opts } = setup();
+  const credentials = [{ env: 'OPENAI_API_KEY', hosts: ['api.openai.com'], secret: { group: 'ai', key: 'OPENAI' } }];
+  await Sandbox.create('base', { ...opts, credentials });
+  assert.deepEqual(fake.created, { preset: 'codex', network: { mode: 'web' }, credentials });
+  await assert.rejects(Sandbox.create('base', { ...opts, network: 'none', credentials }), (err) => err instanceof InvalidArgumentError);
 });
 
 test('Sandbox.create caps the session\'s actions', async () => {
@@ -357,7 +428,34 @@ test('files inside /workspace use the files API; outside paths go through comman
   assert.match(fake.execs.at(-1)!.cmd.at(-1)!, /base64 -d > '\/home\/user\/x.txt'/);
   await assert.rejects(sbx.files.write('/tmp/big', new Uint8Array(300 << 10)), UnsupportedError);
   await assert.rejects(sbx.files.list('/etc'), UnsupportedError);
-  await assert.rejects(sbx.files.watchDir(), UnsupportedError);
+});
+
+test('files.watchDir streams changes until the watch ends', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create(opts);
+  const seen: FilesystemEvent[] = [];
+  let exited: { err?: Error } | undefined;
+  const ended = new Promise<void>((resolve) => {
+    void sbx.files
+      .watchDir('/workspace/src', (e) => void seen.push(e), {
+        recursive: true,
+        timeoutMs: 5000,
+        onExit: (err) => {
+          exited = { err };
+          resolve();
+        },
+      })
+      .catch(assert.fail);
+  });
+  await ended;
+  assert.deepEqual(seen, [
+    { name: 'a.txt', type: FilesystemEventType.CREATE },
+    { name: 'sub', type: FilesystemEventType.REMOVE },
+  ]);
+  assert.equal(exited?.err, undefined);
+  assert.deepEqual(fake.watches[0], { path: 'src', recursive: 'true', timeout_ms: '5000' });
+  await assert.rejects(sbx.files.watchDir('gone', () => {}), NotFoundError);
+  await assert.rejects(sbx.files.watchDir('/etc', () => {}), UnsupportedError);
 });
 
 test('connect, list, setTimeout and kill', async () => {
@@ -566,4 +664,26 @@ test('downloadUrl and uploadUrl link one workspace file', async () => {
   assert.deepEqual(fake.links, [{ path: 'out/report.pdf', op: 'read' }, { path: 'in/data.csv', op: 'write', expires_in_s: 60 }]);
   await assert.rejects(sbx.downloadUrl('/etc/passwd'), UnsupportedError);
   await assert.rejects(sbx.uploadUrl('/workspace'), UnsupportedError);
+});
+
+// adr: 20261214155209 §2
+test('getMetrics maps the live stats history and is empty for a session that is not running', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create(opts);
+  const all = await sbx.getMetrics();
+  assert.equal(all.length, 2);
+  assert.deepEqual(all[1], {
+    timestamp: new Date('2026-12-14T16:00:05Z'), cpuUsedPct: 50, cpuCount: 2, memUsed: 200, memTotal: 2048 * 1024 * 1024, diskUsed: 1000, diskTotal: 4000,
+  });
+  const later = await sbx.getMetrics({ start: new Date('2026-12-14T16:00:01Z') });
+  assert.equal(later.length, 1);
+  for (const refusal of [{ status: 409, code: 'sandbox_not_ready' }, { status: 422, code: 'sandbox_unsupported' }]) {
+    fake.statsRefusal = refusal;
+    assert.deepEqual(await sbx.getMetrics(), [], refusal.code);
+  }
+  fake.statsRefusal = { status: 503, code: 'internal' };
+  await assert.rejects(sbx.getMetrics());
+  fake.statsRefusal = undefined;
+  fake.state = 'paused';
+  assert.deepEqual(await sbx.getMetrics(), []);
 });

@@ -60,6 +60,9 @@ type sandboxArguments struct {
 	Network   string `json:"network"`
 	RAMMB     int    `json:"ram_mb"`
 	LifetimeS int    `json:"lifetime_s"`
+	// Credentials are secret group values the session uses without seeing
+	// them (ADR-20261208174206 §8).
+	Credentials []sandboxToolCredential `json:"credentials"`
 	// exec's
 	Argv     []string          `json:"argv"`
 	Shell    string            `json:"shell"`
@@ -72,6 +75,26 @@ type sandboxArguments struct {
 	Encoding string `json:"encoding"`
 	Mode     uint32 `json:"mode"`
 	Depth    int    `json:"depth"`
+}
+
+// sandboxToolCredential is one brokered secret group value open asks for.
+type sandboxToolCredential struct {
+	Env     string   `json:"env"`
+	Hosts   []string `json:"hosts"`
+	Group   string   `json:"group"`
+	Key     string   `json:"key"`
+	Headers []string `json:"headers"`
+	Query   []string `json:"query"`
+}
+
+// apiCredentials is the create request's form of an open's credentials.
+func (a sandboxArguments) apiCredentials() []api.SandboxCredential {
+	var out []api.SandboxCredential
+	for _, c := range a.Credentials {
+		out = append(out, api.SandboxCredential{Env: c.Env, Hosts: c.Hosts, Headers: c.Headers, Query: c.Query,
+			Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
+	}
+	return out
 }
 
 func sandboxTool() rapTool {
@@ -96,6 +119,19 @@ func sandboxTool() rapTool {
 					"description": "open: egress; registries (default) reaches package registries and git hosts, web the general web"},
 				"ram_mb":     map[string]any{"type": "integer", "minimum": 512, "description": "open: RAM in MB, a multiple of 512 within the plan"},
 				"lifetime_s": map[string]any{"type": "integer", "minimum": 1, "description": "open: the session's longest life in seconds, at most the plan's"},
+				"credentials": map[string]any{"type": "array", "maxItems": api.SandboxCredentialsMax,
+					"description": "open: secret group values the session uses without seeing them. Each env variable holds a placeholder " +
+						"that the egress gateway swaps for the value only on HTTPS requests to the credential's hosts, which the account's " +
+						"egress policy must allow. Implies network web",
+					"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"env", "hosts", "group", "key"},
+						"properties": map[string]any{
+							"env":     str("The variable the session sees, such as OPENAI_API_KEY"),
+							"hosts":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Hosts the value may go to, such as api.openai.com or *.example.com"},
+							"group":   str("The secret group that holds the value"),
+							"key":     str("The value's key in the group"),
+							"headers": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Request headers the placeholder is swapped in besides Authorization"},
+							"query":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Query parameters the placeholder is swapped in"},
+						}}},
 				"argv": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": api.SandboxExecArgvMax,
 					"description": "exec: the command and its arguments"},
 				"shell":   str("exec: a shell command line, run as sh -c, instead of argv"),
@@ -127,13 +163,14 @@ func sandboxArgs(plan api.Plan, raw json.RawMessage) (sandboxArguments, api.Sand
 	if dec.Decode(&args) != nil {
 		return args, api.SandboxExecAction{}, "arguments must be an object with an action and that action's fields"
 	}
-	openOnly := args.Preset != "" || args.Image != "" || args.Template != "" || args.Network != "" || args.RAMMB != 0 || args.LifetimeS != 0
+	openOnly := args.Preset != "" || args.Image != "" || args.Template != "" || args.Network != "" || args.RAMMB != 0 || args.LifetimeS != 0 ||
+		len(args.Credentials) > 0
 	actionFields := len(args.Argv) > 0 || args.Shell != "" || args.Workdir != "" || len(args.Env) > 0 || args.TimeoutS != 0 ||
 		args.Path != "" || args.Content != "" || args.Encoding != "" || args.Mode != 0 || args.Depth != 0
 	switch args.Action {
 	case "open":
 		if args.SessionID != "" || actionFields {
-			return args, api.SandboxExecAction{}, "open takes preset, image or template, and network, ram_mb and lifetime_s"
+			return args, api.SandboxExecAction{}, "open takes preset, image or template, and network, ram_mb, lifetime_s and credentials"
 		}
 		return args, api.SandboxExecAction{}, ""
 	case "close":
@@ -150,7 +187,7 @@ func sandboxArgs(plan api.Plan, raw json.RawMessage) (sandboxArguments, api.Sand
 		return args, api.SandboxExecAction{}, "action must be open, exec, read_file, write_file, list_files or close"
 	}
 	if openOnly {
-		return args, api.SandboxExecAction{}, "preset, image, template, network, ram_mb and lifetime_s are open's; a session keeps what it opened with"
+		return args, api.SandboxExecAction{}, "preset, image, template, network, ram_mb, lifetime_s and credentials are open's; a session keeps what it opened with"
 	}
 	if args.SessionID == "" {
 		return args, api.SandboxExecAction{}, args.Action + " needs the session_id open returned"
@@ -231,7 +268,7 @@ func (h *Handler) startSandbox(ctx context.Context, grant CallbackToken, inv rap
 func (h *Handler) openSandbox(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller, args sandboxArguments,
 	call agentstore.SandboxTaskCall) *api.Problem {
 	sb, existing, problem := h.ExecOpen(ctx, caller.Account, agentstore.ExecOpen{Preset: args.Preset, Image: args.Image,
-		Template: args.Template, Network: args.Network, RAMMB: args.RAMMB, LifetimeS: args.LifetimeS}, call)
+		Template: args.Template, Network: args.Network, RAMMB: args.RAMMB, LifetimeS: args.LifetimeS, Credentials: args.apiCredentials()}, call)
 	if problem != nil {
 		if problem.Status < http.StatusInternalServerError {
 			return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", toolSandbox, problem.Title, problem.Detail))

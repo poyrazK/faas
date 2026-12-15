@@ -92,7 +92,7 @@ func (h *Handler) admitGatewayCopy(w http.ResponseWriter, r *http.Request, req r
 	if !h.admit(w, r, sourceReq, copy.SourceKey, 0, false) || !h.recordProviderRequest(w, r, sourceReq) {
 		return state.ObjectUploadCompletion{}, objectstorage.CopySourceSnapshot{}, "", false
 	}
-	source, err := snapshotGatewayCopySource(ctx, sourceReq, copy, copier)
+	source, err := snapshotGatewayCopySource(ctx, req, copy, copier)
 	if err != nil {
 		h.providerError(w, r, req, err, copy.SourceKey)
 		return state.ObjectUploadCompletion{}, objectstorage.CopySourceSnapshot{}, "", false

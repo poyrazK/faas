@@ -1,5 +1,5 @@
-from faas_sdk.preview.models.event_recovery_request import EventRecoveryRequest
-from faas_sdk.preview.models.workflow_initial_recovery_preview import WorkflowInitialRecoveryPreview
+from gregale.preview.models.event_recovery_request import EventRecoveryRequest
+from gregale.preview.models.workflow_initial_recovery_preview import WorkflowInitialRecoveryPreview
 
 
 def test_initial_failure_preview_target_survives_recovery_submission():

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,11 +18,13 @@ import (
 
 // SandboxUsage is a session VM's usage so far: Usage's fields, with
 // PausedMillis counting frozen time too, FrozenMillis its frozen part, and
-// Final set on the record sent at close.
+// Final set on the record sent at close. UpdatedAt, set on a read, is when
+// the record was last kept.
 type SandboxUsage struct {
 	Usage
 	FrozenMillis int64
 	Final        bool
+	UpdatedAt    time.Time
 }
 
 // RecordSandboxUsage keeps a session's latest usage record. It reports
@@ -56,5 +59,5 @@ func (s *Store) SandboxSessionUsage(ctx context.Context, accountID, id string) (
 	return SandboxUsage{Usage: Usage{Method: int(row.Method), Samples: int(row.Samples), ExpectedSamples: int(row.ExpectedSamples),
 		MeasuredMillis: row.MeasuredMs, PausedMillis: row.PausedMs, PrivateMBMillis: row.PrivateMbMs,
 		UnpausedPrivateMBMillis: row.UnpausedPrivateMbMs, BillableMBMillis: row.BillableMbMs, PeakPrivateMB: row.PeakPrivateMb,
-		ColdBoot: row.ColdBoot}, FrozenMillis: row.FrozenMs, Final: row.Final}, true, nil
+		ColdBoot: row.ColdBoot}, FrozenMillis: row.FrozenMs, Final: row.Final, UpdatedAt: row.UpdatedAt.Time}, true, nil
 }

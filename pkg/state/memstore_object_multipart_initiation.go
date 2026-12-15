@@ -1,6 +1,10 @@
 package state
 
-import "context"
+import (
+	"context"
+
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
+)
 
 func (m *MemStore) multipartInitiationLocked(u ObjectMultipartUpload) (ObjectMultipartInitiation, error) {
 	old, ok := m.objectMultipartUploads[u.ID]
@@ -77,6 +81,37 @@ func (m *MemStore) ObserveObjectMultipartInitiation(ctx context.Context, u Objec
 		return ErrConflict
 	}
 	d.ProviderUploadID = id
+	m.objectMultipartInitiations[u.ID] = d
+	return nil
+}
+
+func (m *MemStore) ObserveRecoveredObjectMultipartInitiation(ctx context.Context, u ObjectMultipartUpload, proof objectrecovery.MultipartInitiationProof) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return err
+	}
+	d, err := m.multipartInitiationLocked(u)
+	if err != nil {
+		return err
+	}
+	if !d.acceptsRecovery(u, proof) {
+		return ErrConflict
+	}
+	old, now := m.objectMultipartUploads[u.ID], m.clock()
+	if proof.Status == objectrecovery.MultipartInitiationCancelled && old.ExpiresAt.After(now) {
+		return ErrConflict
+	}
+	if proof.Status == objectrecovery.MultipartInitiationExpired {
+		if old.ExpiresAt.After(now) {
+			old.ExpiresAt = now
+			m.objectMultipartUploads[u.ID] = old
+		}
+	}
+	d.ProviderUploadID = proof.UploadID
 	m.objectMultipartInitiations[u.ID] = d
 	return nil
 }

@@ -43,6 +43,10 @@ func (m *MemStore) QueueEnvironmentGitOpsQualification(_ context.Context, lease 
 			if err != nil {
 				return nil, err
 			}
+			probes := m.bindingReleaseEnvironmentProbes[bindingReleasePolicyKey{request.AppID, policy.Scope}]
+			if err := freezeEnvironmentObjectStorageProbes(request.BindingContext, probes, time.Now()); err != nil {
+				return nil, err
+			}
 		}
 		for _, prior := range memory.qualifications {
 			if prior.GraphID == graph.ID && prior.Resource == member.Resource {

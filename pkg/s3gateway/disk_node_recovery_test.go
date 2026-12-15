@@ -2,7 +2,9 @@ package s3gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -185,5 +188,184 @@ func TestDiskRecoverySettlementRequiresExactSignedPayload(t *testing.T) {
 	proof, err := s.Receipt("test-bucket", "key", id)
 	if err != nil || proof.SettledAt == nil {
 		t.Fatal(proof, err)
+	}
+}
+
+func TestDiskRecoveryInitiationProofRequiresReplicaConfirmation(t *testing.T) {
+	store, h, follower, _, source := replicaDiskFixture(t)
+	ctx := t.Context()
+	confirmDiskReplica(t, follower, source)
+	u, err := store.CreateMultipart("test-bucket", "key", objectnode.MultipartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := store.ReplicationStatus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := objectrecovery.MultipartInitiation{ReceiptID: u.ReceiptID, Bucket: u.Bucket, Key: u.Key}
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/?" + objectrecovery.Query + "=" + objectrecovery.ProveMultipartInitiation
+	req := signedDurabilityRequest(t, ctx, http.MethodPost, path, body, http.Header{"Content-Type": {"application/json"}})
+	pending, cancel := context.WithCancel(ctx)
+	cancel()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req.WithContext(pending))
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), u.ID) {
+		t.Fatal("unconfirmed upload returned a proof", w.Code, w.Body.String())
+	}
+	confirmDiskReplica(t, follower, source)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, signedDurabilityRequest(t, ctx, http.MethodPost, path, body, http.Header{"Content-Type": {"application/json"}}))
+	var proof objectrecovery.MultipartInitiationProof
+	if err := json.Unmarshal(w.Body.Bytes(), &proof); err != nil || w.Code != http.StatusOK || !proof.Matches(request) || proof.Generation != u.Generation || proof.Status != objectrecovery.MultipartInitiationActive || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("confirmed upload did not return its proof", w.Code, w.Body.String(), err)
+	}
+	after, err := store.ReplicationStatus()
+	if err != nil || after.AppliedSequence != head.AppliedSequence || after.AppliedHash != head.AppliedHash {
+		t.Fatal("proof lookup changed the replication journal", after, err)
+	}
+}
+
+func TestDiskRecoveryInitiationCancellationRequiresReplicaConfirmation(t *testing.T) {
+	store, h, follower, _, source := replicaDiskFixture(t)
+	ctx := t.Context()
+	confirmDiskReplica(t, follower, source)
+	receipt := objectrecovery.NewID()
+	issued, _ := objectrecovery.IssuedAt(receipt)
+	request := objectrecovery.MultipartInitiationCancellation{
+		MultipartInitiation: objectrecovery.MultipartInitiation{ReceiptID: receipt, Bucket: "test-bucket", Key: "cancelled"},
+		ExpiresAt:           issued.Add(time.Microsecond),
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/?" + objectrecovery.Query + "=" + objectrecovery.CancelMultipartInitiation
+	headers := http.Header{"Content-Type": {"application/json"}}
+	pending, cancel := context.WithCancel(ctx)
+	cancel()
+	w := httptest.NewRecorder()
+	req := signedDurabilityRequest(t, ctx, http.MethodPost, path, body, headers)
+	h.ServeHTTP(w, req.WithContext(pending))
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), objectrecovery.MultipartInitiationCancelled) {
+		t.Fatal("unconfirmed cancellation returned proof", w.Code, w.Body.String())
+	}
+	head, err := store.ReplicationStatus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replicated := confirmDiskReplica(t, follower, source)
+	if replicated.ConfirmedSequence == nil || *replicated.ConfirmedSequence != head.AppliedSequence {
+		t.Fatal("cancellation record was not confirmed", replicated)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, signedDurabilityRequest(t, ctx, http.MethodPost, path, body, headers))
+	var proof objectrecovery.MultipartInitiationProof
+	if err := json.Unmarshal(w.Body.Bytes(), &proof); err != nil || w.Code != http.StatusOK || !proof.Matches(request.MultipartInitiation) || proof.Status != objectrecovery.MultipartInitiationCancelled {
+		t.Fatal("confirmed cancellation did not return its proof", w.Code, w.Body.String(), err)
+	}
+	after, err := store.ReplicationStatus()
+	if err != nil || after.AppliedSequence != head.AppliedSequence || after.AppliedHash != head.AppliedHash {
+		t.Fatal("cancellation replay changed the replication journal", after, err)
+	}
+}
+
+func TestDiskRecoveryInitiationCancellationSurvivesRestart(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "node")
+	store, err := objectnode.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const bucket, key = "assets", "key"
+	if err := store.CreateBucket(bucket); err != nil {
+		t.Fatal(err)
+	}
+	request := objectrecovery.MultipartInitiationCancellation{
+		MultipartInitiation: objectrecovery.MultipartInitiation{ReceiptID: objectrecovery.NewID(), Bucket: bucket, Key: key},
+		ExpiresAt:           time.Now().Add(time.Hour).UTC(),
+	}
+	if _, _, err := store.CancelMultipartInitiation(request); !errors.Is(err, objectnode.ErrInvalid) {
+		t.Fatal("live admission could be cancelled", err)
+	}
+	issued, _ := objectrecovery.IssuedAt(request.ReceiptID)
+	request.ExpiresAt = issued.Add(time.Microsecond)
+	proof, _, err := store.CancelMultipartInitiation(request)
+	if err != nil || !proof.Matches(request.MultipartInitiation) || proof.Status != objectrecovery.MultipartInitiationCancelled {
+		t.Fatal("missing cancellation proof", proof, err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := objectnode.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store = reopened
+	replay, _, err := store.CancelMultipartInitiation(request)
+	if err != nil || replay != proof {
+		t.Fatal("restart changed the cancellation proof", replay, err)
+	}
+	options := objectnode.MultipartOptions{Headers: http.Header{http.CanonicalHeaderKey(objectnode.MultipartMetadataHeader): {request.ReceiptID}}}
+	if _, err := store.CreateMultipart(bucket, key, options); !errors.Is(err, objectnode.ErrNoUpload) {
+		t.Fatal("restart reopened the cancelled admission", err)
+	}
+	wrong := request
+	wrong.Key = "other"
+	if _, _, err := store.CancelMultipartInitiation(wrong); !errors.Is(err, objectnode.ErrReceiptReuse) {
+		t.Fatal("cancellation could be replayed for another key", err)
+	}
+}
+
+func TestDiskRecoveryPartProofRequiresReplicaConfirmation(t *testing.T) {
+	store, h, follower, _, source := replicaDiskFixture(t)
+	ctx := t.Context()
+	const bucket, key = "test-bucket", "part-proof"
+	u, err := store.CreateMultipart(bucket, key, objectnode.MultipartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmDiskReplica(t, follower, source)
+	attempt := uuid.NewString()
+	unsignedAttempt := signedDurabilityRequest(t, ctx, http.MethodPut, "/"+bucket+"/"+key+"?uploadId="+u.ID+"&partNumber=1", []byte("part"), nil)
+	unsignedAttempt.Header.Set(objectrecovery.MultipartPartAttemptHeader, attempt)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, unsignedAttempt)
+	if w.Code != http.StatusForbidden {
+		t.Fatal("unsigned part attempt accepted", w.Code, w.Body.String())
+	}
+	part, err := store.UploadPart(ctx, bucket, key, u.ID, 1, strings.NewReader("part"), 4, objectnode.PutOptions{MultipartPartAttempt: attempt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := objectrecovery.MultipartPart{
+		ReceiptID: u.ReceiptID, Bucket: u.Bucket, Key: u.Key, UploadID: u.ID, PartNumber: 1, AttemptID: attempt,
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/?" + objectrecovery.Query + "=" + objectrecovery.ProveMultipartPart
+	headers := http.Header{"Content-Type": {"application/json"}}
+	req := signedDurabilityRequest(t, ctx, http.MethodPost, path, body, headers)
+	pending, cancel := context.WithCancel(ctx)
+	cancel()
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req.WithContext(pending))
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), part.Object.SHA256) {
+		t.Fatal("unconfirmed part returned a proof", w.Code, w.Body.String())
+	}
+	confirmDiskReplica(t, follower, source)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, signedDurabilityRequest(t, ctx, http.MethodPost, path, body, headers))
+	var proof objectrecovery.MultipartPartProof
+	if err := json.Unmarshal(w.Body.Bytes(), &proof); err != nil || w.Code != http.StatusOK || proof.Version != 1 || proof.MultipartPart != request ||
+		proof.Generation != u.Generation || proof.ETag != part.Object.ETag || proof.SHA256 != part.Object.SHA256 || proof.Size != part.Object.Size ||
+		w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("confirmed part did not return its proof", w.Code, w.Body.String(), err)
 	}
 }

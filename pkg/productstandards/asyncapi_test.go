@@ -26,8 +26,8 @@ func TestAsyncAPIContract(t *testing.T) {
 		t.Fatalf("defaultContentType = %v, want CloudEvents structured JSON", got)
 	}
 	info := object(t, document, "info")
-	if got := info["version"]; got != "1.12.0" {
-		t.Fatalf("info.version = %v, want 1.12.0 after workflow outcome webhooks", got)
+	if got := info["version"]; got != "1.13.0" {
+		t.Fatalf("info.version = %v, want 1.13.0 after comparison rollout outcome webhooks", got)
 	}
 
 	channels := object(t, document, "channels")
@@ -45,6 +45,7 @@ func TestAsyncAPIContract(t *testing.T) {
 		"deploymentFailed":                        "deployment.failed",
 		"rolloutCompleted":                        "rollout.completed",
 		"rolloutAborted":                          "rollout.aborted",
+		"rolloutOutcomeRecorded":                  "rollout.outcome.recorded",
 		"workflowFinished":                        "workflow.finished",
 		"usageStatementFinalized":                 "usage_statement.finalized",
 		"platformTenantStatementFinalized":        "platform_tenant.statement.finalized",
@@ -111,6 +112,7 @@ func TestAsyncAPIContract(t *testing.T) {
 		"deliverDeploymentFailed":                        "deploymentFailed",
 		"deliverRolloutCompleted":                        "rolloutCompleted",
 		"deliverRolloutAborted":                          "rolloutAborted",
+		"deliverRolloutOutcomeRecorded":                  "rolloutOutcomeRecorded",
 		"deliverWorkflowFinished":                        "workflowFinished",
 		"deliverUsageStatementFinalized":                 "usageStatementFinalized",
 		"deliverPlatformTenantStatementFinalized":        "platformTenantStatementFinalized",

@@ -50,7 +50,7 @@ func mcpGatewayForAccount() bool {
 }
 
 // mcpGatewayPreviewSubcommands are the mcp subcommands the release adds.
-var mcpGatewayPreviewSubcommands = map[string]bool{"auth": true, "replay": true, "insights": true, "keys": true}
+var mcpGatewayPreviewSubcommands = map[string]bool{"auth": true, "replay": true, "insights": true, "keys": true, "credentials": true}
 
 // withoutMCPGatewayPreview is command as the CLI shows it while the
 // commands are hidden. It never modifies the shared manifest.

@@ -22,7 +22,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -306,15 +305,17 @@ func devSeedDiagnostic(err error) devDiagnostic {
 
 // renderDevSeedOutput prints the bounded task output tails with a stable
 // prefix so seed output stays distinguishable from build and runtime lines.
+// Credentials are redacted: `gregale dev` prints this unasked, and a seed
+// script that logs its DATABASE_URL would otherwise show the password.
 func renderDevSeedOutput(task api.AppTaskResponse) {
-	for _, line := range strings.Split(strings.TrimRight(task.StdoutTail, "\n"), "\n") {
+	for _, line := range commandOutputLines(task.StdoutTail, task.OutputTruncated) {
 		if line != "" {
-			_, _ = fmt.Fprintf(osStdout, "seed | %s\n", line)
+			_, _ = fmt.Fprintf(osStdout, "seed | %s\n", redactCommandOutput(line))
 		}
 	}
-	for _, line := range strings.Split(strings.TrimRight(task.StderrTail, "\n"), "\n") {
+	for _, line := range commandOutputLines(task.StderrTail, task.OutputTruncated) {
 		if line != "" {
-			_, _ = fmt.Fprintf(osStderr, "seed | %s\n", line)
+			_, _ = fmt.Fprintf(osStderr, "seed | %s\n", redactCommandOutput(line))
 		}
 	}
 	if task.OutputTruncated {

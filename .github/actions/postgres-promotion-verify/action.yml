@@ -1,0 +1,69 @@
+name: Gregale PostgreSQL promotion verification
+description: Check the query budget for the exact release published by a Gregale promotion
+inputs:
+  project:
+    description: Gregale project slug
+    required: true
+  environment:
+    description: Destination environment slug
+    required: true
+  promotion-id:
+    description: Exact promotion UUID from the promotion output
+    required: true
+  target-release-id:
+    description: Exact destination release set UUID from the same promotion
+    required: true
+  organization:
+    description: Organization slug for an organization project
+    required: false
+  timeout:
+    description: How long to wait for retained evidence
+    required: false
+    default: '40m'
+  min-slowdown-percent:
+    description: Minimum mean query execution time increase as a percentage
+    required: false
+    default: '30'
+  min-added-ms-per-minute:
+    description: Minimum additional query execution milliseconds per minute
+    required: false
+    default: '1000'
+  explain:
+    description: Include aggregate query impact in the job summary using a CLI that supports --explain
+    required: false
+    default: 'false'
+  include-timeline:
+    description: Include saved timeline availability and a follow-up when evidence is retained
+    required: false
+    default: 'false'
+outputs:
+  status:
+    description: Verification verdict
+    value: ${{ steps.verify.outputs.status }}
+  code:
+    description: Stable verdict or error code
+    value: ${{ steps.verify.outputs.code }}
+  timeline-status:
+    description: Saved timeline availability when requested after a valid verification report
+    value: ${{ steps.verify.outputs.timeline-status }}
+  timeline-follow-up:
+    description: JSON MCP tool call for the exact saved timeline when available
+    value: ${{ steps.verify.outputs.timeline-follow-up }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        GREG_ACTION_PATH: ${{ github.action_path }}
+        GREG_PROJECT: ${{ inputs.project }}
+        GREG_ENVIRONMENT: ${{ inputs.environment }}
+        GREG_ORGANIZATION: ${{ inputs.organization }}
+        GREG_PROMOTION_ID: ${{ inputs.promotion-id }}
+        GREG_TARGET_RELEASE_ID: ${{ inputs.target-release-id }}
+        GREG_TIMEOUT: ${{ inputs.timeout }}
+        GREG_MIN_SLOWDOWN_PERCENT: ${{ inputs.min-slowdown-percent }}
+        GREG_MIN_ADDED_MS_PER_MINUTE: ${{ inputs.min-added-ms-per-minute }}
+        GREG_EXPLAIN: ${{ inputs.explain }}
+        GREG_INCLUDE_TIMELINE: ${{ inputs.include-timeline }}
+      run: bash "$GREG_ACTION_PATH/verify.sh"

@@ -65,23 +65,41 @@ func (s *Service) SetQueryInsights(ctx context.Context, account, id string, enab
 	if err != nil {
 		return api.ManagedPostgresQueryInsights{}, mapPostgresError(err)
 	}
-	return s.readQueryInsights(ctx, store, d, time.Hour)
+	now := s.now().UTC()
+	return s.readQueryInsights(ctx, store, d, now.Add(-time.Hour), now, false)
 }
 
 func (s *Service) QueryInsights(ctx context.Context, account, id string, since time.Duration) (api.ManagedPostgresQueryInsights, error) {
 	if since < time.Second || since > dbqueryinsights.Retention {
 		return api.ManagedPostgresQueryInsights{}, ErrInvalid
 	}
+	now := s.now().UTC()
+	return s.queryInsightsWindow(ctx, account, id, now.Add(-since), now, false)
+}
+
+// QueryInsightsBetween reads a fixed range within the retained history.
+func (s *Service) QueryInsightsBetween(ctx context.Context, account, id string, from, to time.Time) (api.ManagedPostgresQueryInsights, error) {
+	now := s.now().UTC()
+	if from.Before(now.Add(-dbqueryinsights.Retention)) || to.After(now) || !from.Before(to) {
+		return api.ManagedPostgresQueryInsights{}, ErrInvalid
+	}
+	return s.queryInsightsWindow(ctx, account, id, from.UTC(), to.UTC(), true)
+}
+
+func (s *Service) queryInsightsWindow(ctx context.Context, account, id string, from, to time.Time, exact bool) (api.ManagedPostgresQueryInsights, error) {
 	store, d, _, err := s.queryInsightsDatabase(ctx, account, id)
 	if err != nil {
 		return api.ManagedPostgresQueryInsights{}, err
 	}
-	return s.readQueryInsights(ctx, store, d, since)
+	return s.readQueryInsights(ctx, store, d, from, to, exact)
 }
 
-func (s *Service) readQueryInsights(ctx context.Context, p *PostgresStore, d Database, since time.Duration) (api.ManagedPostgresQueryInsights, error) {
-	now := s.now().UTC()
-	out := api.ManagedPostgresQueryInsights{DatabaseID: d.ID, Since: now.Add(-since), Queries: []api.ManagedPostgresQueryInsight{}}
+func (s *Service) readQueryInsights(ctx context.Context, p *PostgresStore, d Database, from, to time.Time, exact bool) (api.ManagedPostgresQueryInsights, error) {
+	out := api.ManagedPostgresQueryInsights{DatabaseID: d.ID, Since: from, Queries: []api.ManagedPostgresQueryInsight{}}
+	var boots int
+	if exact {
+		out.Until, out.ObservedBoots = &to, &boots
+	}
 	if d.ProviderResourceID == "" {
 		return out, nil
 	}
@@ -97,14 +115,14 @@ func (s *Service) readQueryInsights(ctx context.Context, p *PostgresStore, d Dat
 			return err
 		}
 		err = tx.QueryRow(ctx, `
-			SELECT max(ended_at), coalesce(sum(extract(epoch FROM ended_at-started_at)),0)::bigint
+			SELECT max(ended_at), coalesce(sum(extract(epoch FROM ended_at-started_at)),0)::bigint, count(DISTINCT boot_at)
 			FROM native_postgres_query_intervals WHERE database_id=$1::uuid
 			  AND started_at >= $2 AND ended_at <= $3
-		`, d.ProviderResourceID, out.Since, now).Scan(&out.ObservedThrough, &out.ObservedSeconds)
+		`, d.ProviderResourceID, from, to).Scan(&out.ObservedThrough, &out.ObservedSeconds, &boots)
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, dbqueryinsights.RankedSQL, d.ProviderResourceID, out.Since, now)
+		rows, err := tx.Query(ctx, dbqueryinsights.RankedSQL, d.ProviderResourceID, from, to)
 		if err != nil {
 			return err
 		}

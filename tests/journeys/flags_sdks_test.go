@@ -26,7 +26,7 @@ var flagsProbes = map[string]flagsProbe{
 	}},
 	// flags.py needs only httpx (in the probe's requirements.txt).
 	"python": {fixture: "flags-checkout-python", addSDK: func(t *testing.T, web string) {
-		copySDKFile(t, filepath.Join("..", "..", "sdk", "python", "faas_sdk", "preview", "flags.py"), filepath.Join(web, "gregale_flags.py"))
+		copySDKFile(t, filepath.Join("..", "..", "sdk", "python", "gregale", "preview", "flags.py"), filepath.Join(web, "gregale_flags.py"))
 	}},
 	// The Go SDK module uses only the standard library; the probe's go.mod
 	// replaces it with this copy.

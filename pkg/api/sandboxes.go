@@ -7,6 +7,8 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/bits"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -48,10 +50,33 @@ var SandboxRegistryDomains = []string{
 	"github.com", "githubusercontent.com",
 	// OS package mirrors over HTTPS (§10).
 	"alpinelinux.org", "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+	// Container registries for Docker sessions (ADR-20261207161113 §5),
+	// with the hosts their blob downloads redirect to. Docker Hub:
+	// registry-1/auth/index on docker.io and its Cloudflare CDN on
+	// docker.com. Its S3 bucket is in SandboxRegistryExactHosts.
+	"docker.io", "docker.com",
+	// GitHub (blobs on pkg-containers.githubusercontent.com, above), Quay
+	// (cdnNN.quay.io), Google (gcr.io, *.pkg.dev, mirror.gcr.io; blobs on
+	// the same hosts), Microsoft (blobs on *.data.mcr.microsoft.com) and
+	// AWS public (its CloudFront distribution is an exact host).
+	"ghcr.io", "quay.io", "gcr.io", "pkg.dev", "mcr.microsoft.com", "public.ecr.aws",
+}
+
+// SandboxRegistryExactHosts are registries-mode names matched exactly, never
+// with subdomains: hosts under a shared cloud domain where anyone can name a
+// subdomain. Any S3 bucket called "<x>.docker-images-prod" is served at
+// <x>.docker-images-prod.s3.dualstack.us-east-1.amazonaws.com, so a suffix
+// match would open a customer-owned bucket to a session.
+var SandboxRegistryExactHosts = []string{
+	// Docker Hub's blob bucket for US clients.
+	"docker-images-prod.s3.dualstack.us-east-1.amazonaws.com",
+	// AWS public ECR's blob CloudFront distribution.
+	"d2glxqk2uabbnd.cloudfront.net",
 }
 
 // SandboxRegistryHost reports whether a registries-mode session may resolve
-// name: one of SandboxRegistryDomains or a subdomain of one.
+// name: one of SandboxRegistryDomains or a subdomain of one, or exactly one
+// of SandboxRegistryExactHosts.
 func SandboxRegistryHost(name string) bool {
 	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
 	if name == "" {
@@ -62,7 +87,7 @@ func SandboxRegistryHost(name string) bool {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(SandboxRegistryExactHosts, name)
 }
 
 // sandboxWebReservedTLDs are the last labels a web-mode session may not
@@ -236,6 +261,22 @@ const (
 	// through its customer egress proxy (ADR-20261202083459 §3); the session
 	// ends rather than waiting for a node that can.
 	CodeSandboxEgressProxyUnavailable = "egress_proxy_unavailable"
+	// CodeSandboxCredentialBrokerUnsupported: the node or the guest could
+	// not broker a session's credentials (ADR-20261208174206 §6); the
+	// session never runs with a value inside.
+	CodeSandboxCredentialBrokerUnsupported = "credential_broker_unsupported"
+	// CodeSandboxDockerUnavailable: a session that asked for Docker could
+	// not start its daemon (ADR-20261207161113 §1), for example an image
+	// without a Docker Engine; the session ends with the guest's reason.
+	CodeSandboxDockerUnavailable = "sandbox_docker_unavailable"
+	// CodeSandboxNetworkUpdateUnsupported: a running session's node
+	// predates live network updates (ADR-20261210094342 §2); nothing
+	// changed.
+	CodeSandboxNetworkUpdateUnsupported = "sandbox_network_update_unsupported"
+	// CodeSandboxNetworkUpdatePending: the change is recorded but the VM
+	// did not apply it within SandboxNetworkUpdateWaitSec; it still applies,
+	// or the session closes (ADR-20261210094342 §2).
+	CodeSandboxNetworkUpdatePending = "sandbox_network_update_pending"
 
 	// Exposed ports (ADR-20261027090013 §11).
 	// CodeSandboxPortClosed: nothing listens on the exposed guest port.
@@ -361,6 +402,15 @@ type CreateSandboxRequest struct {
 	// preset; the session is queued until the image is cached (the
 	// image-run cache, ImageRunCachedImages).
 	Image string `json:"image,omitempty"`
+	// Checkpoint starts the session from a ready checkpoint, by id or name
+	// (ADR-20261209094558 §1.1): it restores the checkpoint's memory and
+	// disk, and takes its source's shape, so the request names no preset,
+	// image, template, size, network or snapshot of its own.
+	Checkpoint string `json:"checkpoint,omitempty"`
+	// Volumes attaches named volumes (ADR-20261209094558 §2.3): one
+	// read-write, or a stored version read-only. At most
+	// SandboxVolumeAttachMax.
+	Volumes []SandboxVolumeAttach `json:"volumes,omitempty"`
 	// Template boots the session from a sandbox template's newest finished
 	// build in place of a preset or image.
 	Template string `json:"template,omitempty"`
@@ -428,6 +478,15 @@ type CreateSandboxRequest struct {
 	// volume within SandboxVolumeMaxGB (SandboxVolumeDefaultGB when 0).
 	VCPU     int `json:"vcpu,omitempty"`
 	VolumeGB int `json:"volume_gb,omitempty"`
+	// Credentials are brokered (ADR-20261208174206 §1): the guest sees only
+	// each one's placeholder, which the agent egress gateway's proxy swaps
+	// for the value on requests to its hosts. They need network web or
+	// registries.
+	Credentials []SandboxCredential `json:"credentials,omitempty"`
+	// Docker starts a Docker Engine in the session before it is ready
+	// (ADR-20261207161113 §1): images and containers live on the
+	// session's own disk, and the session needs SandboxDockerRAMMBMin.
+	Docker bool `json:"docker,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -515,12 +574,14 @@ func IsSandboxBrowserControlPort(port int) bool {
 const SandboxBrowserLivePort = 9223
 
 // Browser action kinds (ADR-20261117065818 §1, ADR-20261128180713 §3,
-// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2), as
-// gregale-browser act takes them.
+// ADR-20261202083459 §4, ADR-20261206083500 §4, ADR-20261206194509 §2,
+// ADR-20261208072512 §2, ADR-20261210083758 §1, ADR-20261211201414 §3–§4),
+// as gregale-browser act takes them.
 var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "scroll", "back", "snapshot",
 	"select", "hover", "wait", "upload", "tab_open", "tab_switch", "tab_close", SandboxBrowserActionMCP,
 	SandboxBrowserActionNetwork, SandboxBrowserActionConsole, SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR,
-	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport}
+	SandboxBrowserActionStorageStateImport, SandboxBrowserActionStorageStateExport, SandboxBrowserActionPDF,
+	SandboxBrowserActionExtract, SandboxBrowserActionDrag, SandboxBrowserActionCheck}
 
 // SandboxDesktopActionKinds are a desktop session's action kinds
 // (ADR-20261124075005 amendment 4): gregale_desktop's actions, each a
@@ -528,9 +589,62 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // it. desktop_screenshot runs no command. desktop_tree and desktop_element
 // read the accessibility tree and act on one of its elements (amendment 9).
 // desktop_steps runs several of the step kinds in order (amendment 23).
+// desktop_find_text reads where text is on the screen (amendment 25).
+// desktop_choose_file chooses a file in the open file dialog (amendment 26).
+// desktop_request_help asks a person for help and desktop_type_secret types
+// one of the session's typed credentials (amendment 27).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
-	"desktop_tree", "desktop_element", SandboxDesktopActionSteps}
+	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile,
+	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret}
+
+// SandboxDesktopActionRequestHelp is the desktop kind that asks a person
+// for help in the live view (ADR-20261124075005 amendment 27 §1). Its text
+// is one of SandboxDesktopHelpReasons.
+const SandboxDesktopActionRequestHelp = "desktop_request_help"
+
+// SandboxDesktopActionTypeSecret is the desktop kind that types one of the
+// session's typed credentials into the focused field (amendment 27 §2). Its
+// text is the credential's name; the value never enters the action.
+const SandboxDesktopActionTypeSecret = "desktop_type_secret"
+
+// SandboxDesktopHelpReasons are why an agent asks a person for help
+// (amendment 27 §1). A reason is one of these words, never the model's own
+// text: it reaches a person's email and channels.
+var SandboxDesktopHelpReasons = []string{"sign_in", "verification_code", "captcha", "confirmation", "other"}
+
+// SandboxDesktopHelpReasonText is how a notification names a help reason.
+func SandboxDesktopHelpReasonText(reason string) string {
+	switch reason {
+	case "sign_in":
+		return "a sign-in"
+	case "verification_code":
+		return "a verification code"
+	case "captcha":
+		return "a CAPTCHA"
+	case "confirmation":
+		return "a confirmation only a person should give"
+	}
+	return "something it cannot do itself"
+}
+
+// SandboxDesktopActionChooseFile is the desktop kind that chooses a file in
+// the open file dialog (ADR-20261124075005 amendment 26): the guest types
+// its target, a path (~ the home folder), into the dialog's location field
+// and confirms it, refusing a path that is not there.
+const SandboxDesktopActionChooseFile = "desktop_choose_file"
+
+// SandboxDesktopActionFindText is the desktop kind that answers where a text
+// is on the screen, read by OCR (ADR-20261124075005 amendment 25). A
+// desktop_click with text and no point clicks the one place that text is.
+const SandboxDesktopActionFindText = "desktop_find_text"
+
+// SandboxDesktopReadsText reports whether a desktop action reads the
+// screen's text (amendment 25): a find_text, or a click with text and no
+// point. It runs within SandboxDesktopTextTimeoutSec.
+func SandboxDesktopReadsText(kind, text string, point bool) bool {
+	return kind == SandboxDesktopActionFindText || kind == "desktop_click" && text != "" && !point
+}
 
 // SandboxDesktopActionSteps is the desktop kind that runs a list of steps,
 // each one of SandboxDesktopStepKinds (ADR-20261124075005 amendment 23).
@@ -540,7 +654,7 @@ const SandboxDesktopActionSteps = "desktop_steps"
 // actions that change the screen; a screenshot, the window list, a tree and
 // steps itself are not steps.
 var SandboxDesktopStepKinds = []string{"desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down", "desktop_mouse_up",
-	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element"}
+	"desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_element", SandboxDesktopActionChooseFile}
 
 // SandboxDesktopTreeScopes are what a desktop tree reads (ADR-20261124075005
 // amendment 9): the focused program's active window, or every program's
@@ -562,7 +676,8 @@ func ValidSandboxDesktopElementAction(action string) bool {
 var SandboxDesktopButtons = []string{"left", "middle", "right"}
 
 // SandboxBrowserWaitFor are the conditions a wait action takes.
-var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms"}
+var SandboxBrowserWaitFor = []string{"text", "ref_gone", "url_contains", "load", "ms",
+	SandboxBrowserWaitSelector, SandboxBrowserWaitNetworkIdle}
 
 // SandboxBrowserKeys are the keys a press action takes.
 var SandboxBrowserKeys = []string{"Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -665,7 +780,12 @@ type SandboxEgress struct {
 	SandboxID string `json:"sandbox_id"`
 	Mode      string `json:"mode"`
 	SandboxEgressPolicy
-	Domains []SandboxEgressDomain `json:"domains"`
+	// Revision is the session's network policy revision, which each PATCH
+	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
+	// runs (ADR-20261210094342 §6).
+	Revision        int64                 `json:"revision"`
+	AppliedRevision int64                 `json:"applied_revision"`
+	Domains         []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -694,8 +814,9 @@ func SandboxEgressRuleMatches(rule, name string) bool {
 }
 
 // SandboxEgressAllows reports whether a policy of allow and deny rules
-// grants name (ADR-20261117091026 §1). Deny wins; an empty allow allows
-// every name the platform does.
+// grants name on the web ports (ADR-20261117091026 §1). Deny wins; an empty
+// allow allows every name the platform does. Rules with a port or a range
+// never match here; see SandboxEgressNamePorts.
 func SandboxEgressAllows(allow, deny []string, name string) bool {
 	for _, rule := range deny {
 		if SandboxEgressRuleMatches(rule, name) {
@@ -714,10 +835,19 @@ func SandboxEgressAllows(allow, deny []string, name string) bool {
 }
 
 // SandboxEgressRuleCovered reports whether rule falls under one of allow:
-// every name rule matches, some allow rule matches too.
+// every name rule matches, some allow rule matches too, on the same port;
+// a range lies inside an allow range with the same port
+// (ADR-20261211105334 §2).
 func SandboxEgressRuleCovered(rule string, allow []string) bool {
-	for _, a := range allow {
-		if SandboxEgressRuleMatches(a, rule) {
+	r, err := ParseSandboxEgressRule(rule)
+	for _, s := range allow {
+		if err != nil {
+			if SandboxEgressRuleMatches(s, rule) {
+				return true
+			}
+			continue
+		}
+		if a, aerr := ParseSandboxEgressRule(s); aerr == nil && sandboxEgressRuleCoveredBy(r, a) {
 			return true
 		}
 	}
@@ -759,6 +889,107 @@ type SandboxStorageUsage struct {
 	GBHours  float64              `json:"gb_hours"`
 	FreeGB   int64                `json:"free_gb"`
 	Billable bool                 `json:"billable"`
+}
+
+// SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
+// session VM's measured use so far, cumulative across pauses and resumes,
+// and what it would cost at the overage rate. Nothing bills it yet. Seconds
+// and GB-hours lag the VM by at most SandboxUsageReportSec; a session with
+// no record yet reads as zeros.
+type SandboxUsage struct {
+	SandboxID       string  `json:"sandbox_id"`
+	MeasuredSeconds float64 `json:"measured_seconds"`
+	RunningSeconds  float64 `json:"running_seconds"`
+	// PausedSeconds counts frozen time too; FrozenSeconds is its frozen part.
+	PausedSeconds float64 `json:"paused_seconds"`
+	FrozenSeconds float64 `json:"frozen_seconds"`
+	// GBHours is the billable measured memory: GiB of private memory held
+	// for an hour, paused and frozen time excluded.
+	GBHours      float64              `json:"gb_hours"`
+	PeakMemoryMB int64                `json:"peak_memory_mb"`
+	Final        bool                 `json:"final"`
+	UpdatedAt    *time.Time           `json:"updated_at,omitempty"`
+	Estimate     SandboxUsageEstimate `json:"estimate"`
+}
+
+// SandboxUsageEstimate prices a session's GB-hours. Basis names the price
+// used; Billed is false while sandbox sessions are not billed.
+type SandboxUsageEstimate struct {
+	AmountMillicents        int64  `json:"amount_millicents"`
+	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
+	Basis                   string `json:"basis"`
+	Billed                  bool   `json:"billed"`
+}
+
+// SandboxStats is GET /v1/sandboxes/{id}/stats on the data plane
+// (ADR-20261214155209 §2): a running session VM's samples of the last
+// SandboxStatsHistory intervals, oldest first, and Current, the newest. State
+// is running or frozen. Disk is the guest's last answer, read every
+// SandboxStatsDiskSec while the VM is awake; nil until it answers.
+type SandboxStats struct {
+	SandboxID       string               `json:"sandbox_id"`
+	State           string               `json:"state"`
+	VCPUs           int                  `json:"vcpus"`
+	MemoryLimitMB   int64                `json:"memory_limit_mb"`
+	IntervalSeconds int                  `json:"interval_seconds"`
+	Current         *SandboxStatsSample  `json:"current,omitempty"`
+	History         []SandboxStatsSample `json:"history"`
+	Disk            *SandboxDiskUsage    `json:"disk,omitempty"`
+}
+
+// SandboxStatsSample is one interval: CPUPercent is the CPU time the VM used
+// as a share of its vCPUs (100 = all busy), MemoryBytes its private memory
+// at the interval's end, RxBytes and TxBytes what the session received and
+// sent during it.
+type SandboxStatsSample struct {
+	At          time.Time `json:"at"`
+	CPUPercent  float64   `json:"cpu_percent"`
+	MemoryBytes int64     `json:"memory_bytes"`
+	RxBytes     int64     `json:"rx_bytes"`
+	TxBytes     int64     `json:"tx_bytes"`
+}
+
+// SandboxDiskUsage is how full the filesystem holding /workspace was At.
+type SandboxDiskUsage struct {
+	UsedBytes  int64     `json:"used_bytes"`
+	TotalBytes int64     `json:"total_bytes"`
+	At         time.Time `json:"at"`
+}
+
+// Sandbox stats states.
+const (
+	SandboxStatsRunning = "running"
+	SandboxStatsFrozen  = "frozen"
+)
+
+// SandboxUsageEstimateBasisOverage is the estimate priced at
+// OverageMillicentsPerGBHour.
+const SandboxUsageEstimateBasisOverage = "overage_rate"
+
+// sandboxMBMillisPerGBHour is MiB·ms in one GiB-hour.
+const sandboxMBMillisPerGBHour = 1024 * 3_600_000
+
+// SandboxUsageGBHours converts billable MiB·ms to GiB-hours.
+func SandboxUsageGBHours(billableMBMillis int64) float64 {
+	return float64(billableMBMillis) / sandboxMBMillisPerGBHour
+}
+
+// SandboxUsageEstimateMillicents prices billable MiB·ms at rate millicents
+// per GiB-hour, rounded down: the sum an agent key's budget is charged for
+// the session (ADR-20261209153953 §3).
+func SandboxUsageEstimateMillicents(billableMBMillis, rate int64) int64 {
+	if billableMBMillis <= 0 || rate <= 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(uint64(billableMBMillis), uint64(rate))
+	if hi >= sandboxMBMillisPerGBHour {
+		return math.MaxInt64
+	}
+	q, _ := bits.Div64(hi, lo, sandboxMBMillisPerGBHour)
+	if q > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(q)
 }
 
 // ForkSandboxRequest forks a running or paused session
@@ -836,6 +1067,15 @@ type Sandbox struct {
 	Durability        string     `json:"durability,omitempty"`
 	ResumedCold       bool       `json:"resumed_cold,omitempty"`
 	ForkedFrom        string     `json:"forked_from,omitempty"`
+	// CheckpointID is the checkpoint the session started from
+	// (ADR-20261209094558 §1.4).
+	CheckpointID string `json:"checkpoint_id,omitempty"`
+	// Volumes are the named volumes the session attached at create
+	// (ADR-20261209094558 §2.3), on GET /v1/sandboxes/{id} only.
+	Volumes []SandboxVolumeAttachment `json:"volumes,omitempty"`
+	// CreatedByKeyID is the API key that created the session; absent for a
+	// sign-in (ADR-20261209153953 §1).
+	CreatedByKeyID string `json:"created_by_key_id,omitempty"`
 	// StoredBytes is what the session keeps stored: its pause capture and
 	// its workspace volume's newest backup (ADR-20261122132055 §8).
 	StoredBytes int64 `json:"stored_bytes,omitempty"`
@@ -855,6 +1095,11 @@ type Sandbox struct {
 	// Dialogs is the browser session's dialog policy (ADR-20261206152828
 	// §2); "" is auto.
 	Dialogs string `json:"dialogs,omitempty"`
+	// Credentials are the session's brokered credentials, never their
+	// values (ADR-20261208174206 §1).
+	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
+	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
+	Docker bool `json:"docker,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a
@@ -903,7 +1148,9 @@ type HydrateSandboxWorkspaceResponse struct {
 	Entries int64 `json:"entries"`
 }
 
-// SandboxOutcome says how a session ended.
+// SandboxOutcome says how a session ended. On a paused session it says why
+// its last resume did not start (code docker_unavailable: Docker did not
+// start, ADR-20261207161113 §1); it clears when the session resumes.
 type SandboxOutcome struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
@@ -939,7 +1186,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp":
+	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false
@@ -1158,6 +1405,13 @@ type SandboxActionResult struct {
 	Output string `json:"output,omitempty"`
 	// ScreenshotURL serves the action's kept screenshot.
 	ScreenshotURL string `json:"screenshot_url,omitempty"`
+	// PDFURL serves a pdf action's kept PDF (ADR-20261208072512 §3).
+	PDFURL string `json:"pdf_url,omitempty"`
+	// Button and the form fields are a browser action's
+	// (ADR-20261211201414): its selector, click's button and count, drag's
+	// target and check's state.
+	Button string `json:"button,omitempty"`
+	SandboxBrowserForm
 }
 
 // SandboxActionRequest is POST /v1/sandboxes/{id}/actions
@@ -1178,6 +1432,9 @@ type SandboxActionRequest struct {
 	Tab        int      `json:"tab,omitempty"`
 	MaxChars   int      `json:"max_chars,omitempty"`
 	Screenshot bool     `json:"screenshot,omitempty"`
+	// FullPage makes the screenshot the whole page, not the viewport
+	// (ADR-20261208072512 §1).
+	FullPage bool `json:"full_page,omitempty"`
 	// Tool and Arguments are an mcp action's Playwright MCP call
 	// (ADR-20261202083459 §4): one of SandboxBrowserMCPTools and its JSON
 	// object of arguments.
@@ -1193,6 +1450,23 @@ type SandboxActionRequest struct {
 	// StorageState is a storage_state_import's or storage_state_export's
 	// workspace file (ADR-20261206194509 §2).
 	StorageState *SandboxBrowserStorageState `json:"storage_state,omitempty"`
+	// PDF is a pdf action's file and print options (ADR-20261208072512 §2).
+	PDF *SandboxBrowserPDF `json:"pdf,omitempty"`
+	// Reason is a desktop_request_help action's reason, one of
+	// SandboxDesktopHelpReasons, and Name a desktop_type_secret action's
+	// typed credential (ADR-20261124075005 amendment 27). They are the only
+	// actions the API takes on a desktop session.
+	Reason string `json:"reason,omitempty"`
+	Name   string `json:"name,omitempty"`
+	// Extract is an extract action's integration, model, schema,
+	// instruction and selector (ADR-20261210083758 §1).
+	Extract *SandboxBrowserExtract `json:"extract,omitempty"`
+	// Button is a click's mouse button (ADR-20261211201414 §2): left (the
+	// default), middle or right.
+	Button string `json:"button,omitempty"`
+	// The form and page action fields (ADR-20261211201414): a CSS selector
+	// beside ref, click's click count, drag's target and check's state.
+	SandboxBrowserForm
 }
 
 // SandboxBrowserProfileRef names a browser profile and how a session holds
@@ -1350,6 +1624,8 @@ type SandboxActionSummary struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 	HasScreenshot bool       `json:"has_screenshot,omitempty"`
+	// HasPDF: a pdf action kept its PDF (ADR-20261208072512 §3).
+	HasPDF bool `json:"has_pdf,omitempty"`
 }
 
 // SandboxActionList is GET /v1/sandboxes/{id}/actions: newest first;

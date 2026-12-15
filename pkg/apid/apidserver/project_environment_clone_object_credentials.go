@@ -103,7 +103,7 @@ func (s *server) newCapturedCloneObjectCredential(ctx context.Context, op state.
 	}
 	credential := state.ObjectS3Credential{ID: uuid.NewString(), AccountID: op.AccountID, BucketID: bucket.ID, AccessKeyID: accessKey,
 		SecretSealed: sealed, KID: kid, Label: source.Label, Permission: source.Permission, Status: state.ObjectS3CredentialStatusActive,
-		ManagedAppID: source.ManagedAppID, ManagedPrefix: source.ManagedPrefix, KeyPrefix: source.KeyPrefix}
+		ManagedAppID: source.ManagedAppID, ManagedPrefix: source.ManagedPrefix, KeyPrefix: source.KeyPrefix, Keyless: source.Keyless}
 	request.Target = state.ObjectS3ComputeBindingCreateRequest{Credential: credential, MaxCredentialsPerBucket: api.MaxObjectS3CredentialsPerBucket}
 	if source.ManagedAppID == "" {
 		return request, nil
@@ -114,6 +114,11 @@ func (s *server) newCapturedCloneObjectCredential(ctx context.Context, op state.
 	}
 	limits := api.MustLimitsFor(account.Plan)
 	values := object.ObjectStorageBindingSecretValues(object.ObjectStorageBindingSecretKeys(source.ManagedPrefix), s.objectStorage.PublicEndpoint, s.objectStorage.PublicRegion, bucket.Name, accessKey, secretKey)
+	if source.Keyless {
+		// A keyless copy keeps its generated key undelivered, as its source
+		// does (ADR-20261208152756).
+		values = s.object.KeylessBindingValuesAt(s.objectStorage.PublicEndpoint, source.ManagedPrefix, bucket.Name, source.AWSSDKDefaults)
+	}
 	secrets, problem := s.object.SealObjectStorageBindingValues(account, state.App{ID: plan.appID}, credential.ID, op.TargetEnvironment, values, limits)
 	if problem != nil {
 		return request, problem

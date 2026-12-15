@@ -15,6 +15,7 @@ OUT_OVERRIDE="$TMP_DIR/production-manifest-override.yaml"
 RUNTIME_BASES_ENV="$TMP_DIR/runtime-bases.env"
 BUILDER_DIGEST=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 KERNEL_DIGEST=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+AGENT_DIGEST=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 FIRECRACKER_DIGEST=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 
 cat > "$RUNTIME_BASES_ENV" <<'EOF'
@@ -32,6 +33,7 @@ bash "$SCRIPT" --template "$TEMPLATE" --git-sha "$SHA" --runtime-bases-env "$RUN
 bash "$SCRIPT" --template "$TEMPLATE" --git-sha "$SHA" --runtime-bases-env "$RUNTIME_BASES_ENV" --output "$OUT_B"
 bash "$SCRIPT" --template "$TEMPLATE" --git-sha "$SHA" \
   --builder-base-digest "sha256:$BUILDER_DIGEST" \
+  --agent-base-digest "sha256:$AGENT_DIGEST" \
   --kernel-digest "sha256:$KERNEL_DIGEST" \
   --firecracker-digest "sha256:$FIRECRACKER_DIGEST" \
   --runtime-bases-env "$RUNTIME_BASES_ENV" --output "$OUT_OVERRIDE"
@@ -45,6 +47,27 @@ if cmp -s "$TEMPLATE" "$OUT_A"; then
 fi
 grep -Fqx "  builder_base_digest: $BUILDER_DIGEST" "$OUT_OVERRIDE"
 grep -Fqx "  kernel_digest: $KERNEL_DIGEST" "$OUT_OVERRIDE"
+# The template carries no agent base: the override inserts exactly one, and
+# the default manifest gains none (compute join then keeps group_vars' pin).
+[[ $(grep -c '^  agent_base_digest:' "$OUT_OVERRIDE") == 1 ]]
+grep -Fqx "  agent_base_digest: $AGENT_DIGEST" "$OUT_OVERRIDE"
+if grep -q '^  agent_base_digest:' "$OUT_A"; then
+  echo "agent base digest appeared without an override" >&2
+  exit 1
+fi
+# A template that already pins an agent base has that line replaced.
+PINNED_TEMPLATE="$TMP_DIR/agent-pinned.template.yaml"
+awk '{ print } /^  git_sha:[[:space:]]/ { print "  agent_base_digest: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" }' \
+  "$TEMPLATE" > "$PINNED_TEMPLATE"
+bash "$SCRIPT" --template "$PINNED_TEMPLATE" --git-sha "$SHA" --agent-base-digest "$AGENT_DIGEST" \
+  --runtime-bases-env "$RUNTIME_BASES_ENV" --output "$TMP_DIR/agent-pinned.yaml"
+[[ $(grep -c '^  agent_base_digest:' "$TMP_DIR/agent-pinned.yaml") == 1 ]]
+grep -Fqx "  agent_base_digest: $AGENT_DIGEST" "$TMP_DIR/agent-pinned.yaml"
+if bash "$SCRIPT" --template "$TEMPLATE" --git-sha "$SHA" --agent-base-digest nothex \
+  --runtime-bases-env "$RUNTIME_BASES_ENV" --output "$TMP_DIR/bad.yaml" 2>/dev/null; then
+  echo "materializer accepted a malformed agent base digest" >&2
+  exit 1
+fi
 grep -Fqx "  firecracker_digest: $FIRECRACKER_DIGEST" "$OUT_OVERRIDE"
 # Without an override the template's upstream digest stays.
 grep -Eq '^  firecracker_digest: [0-9a-f]{64}$' "$OUT_A"

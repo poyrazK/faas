@@ -14,6 +14,10 @@ func (m *MemStore) ListBindingVerificationTasks(_ context.Context, accountID, ap
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.listBindingVerificationTasksLocked(accountID, appID, kinds, selection), nil
+}
+
+func (m *MemStore) listBindingVerificationTasksLocked(accountID, appID string, kinds []string, selection BindingVerificationSelection) []BindingVerificationTask {
 	allowed := map[string]bool{}
 	for _, kind := range kinds {
 		allowed[kind] = true
@@ -63,7 +67,8 @@ func (m *MemStore) ListBindingVerificationTasks(_ context.Context, accountID, ap
 			Pin: *cloneBindingVerificationPin(task.BindingVerification), DeploymentID: task.DeploymentID,
 			Scope: task.DeploymentScope, Status: string(task.Status), Stdout: output,
 			CreatedAt: task.CreatedAt, FinishedAt: cloneAppTaskTimePtr(task.FinishedAt), OutputTruncated: truncated, ExitCode: exit,
+			StartDeadlineAt: cloneAppTaskTimePtr(task.StartDeadlineAt),
 		})
 	}
-	return items, nil
+	return items
 }

@@ -130,7 +130,7 @@ func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error
 	if errors.Is(err, agentstore.ErrNotFound) || err == nil && (agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil) {
 		problem := api.ErrCapacity("the sandbox ended before the job completed")
 		if err == nil {
-			job.Progress.Failure = sandboxJobSessionFailure(job, sb.OutcomeCode)
+			job.Progress.Failure = sandboxJobSessionFailure(job, sb.OutcomeCode, sb.OutcomeMessage)
 			if build := job.Request.TemplateBuild; build != nil && sb.OutcomeCode == api.CodeSandboxTemplateBuildUnavailable {
 				problem = api.ErrSandboxTemplateBuildUnavailable(job.Request.Template, build.BuildID)
 			}
@@ -265,7 +265,8 @@ func (h *Handler) pollJobCommand(ctx context.Context, job *agentstore.SandboxJob
 		return nil
 	}
 	// Older guests omitted zero exit codes from finished command results.
-	exitCode, _ := out.Exited()
+	exitCode, observed := out.Exited()
+	job.Progress.ExitCodeObserved = observed
 	job.Progress.ExitCode = &exitCode
 	job.Progress.Signal = out.Signal
 	outcome := jobCommandOutcome(job)
@@ -470,6 +471,7 @@ func (h *Handler) finishJob(job *agentstore.SandboxJob, state string, problem *a
 		job.Progress.Failure = sandboxJobFailure(job, problem)
 	}
 	now := h.now()
+	job.Progress.Outcome = sandboxJobTerminalOutcome(job, state)
 	finishJobPhase(job, state, now)
 	startJobPhase(job, api.SandboxJobPhaseCleanup, now)
 	job.State = api.SandboxJobClosing

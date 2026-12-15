@@ -135,6 +135,40 @@ a fleet-wide atomic replacement, configuration distributor or automatic renewal.
 An expired window closes admission until another explicit bounded grant is
 installed. Keep node clocks synchronized.
 
+## General admission (beta)
+
+From beta (ADR-20261017102231 amendment 2) the cohort file stops being the
+gate. The hot setting `operations_general_admission` opens every execution kind
+to every tenant of any app whose owning account has the `operations` platform
+flag on. Turn it on only after every apid and gatewayd-internal runs the
+release that reads it:
+
+```sh
+gregalectl config set --key operations_general_admission --value true --reason "Operations beta" --yes
+```
+
+Wait for an apply receipt from every apid and gatewayd-internal. Each apid
+node still needs its workload trust (`operations_workload_jwks_path`); an apid
+node without it stays closed. gatewayd-internal needs no trust: it enqueues
+route admissions, and the work reports to apid.
+
+Rolling back in beta uses the settings, not the cohort file. While the switch
+is on, the file cannot reopen or narrow admission.
+
+- One execution family: drop it from `operations_general_admission_kinds`, for
+  example `--key operations_general_admission_kinds --value workflow,job` to
+  stop new job Operations. Restore `http,workflow,job` to reopen it.
+- One account: turn the `operations` flag off for it.
+- Everyone: set `operations_general_admission` to `false`. New admission closes
+  within one runtime-config refresh, and the cohort file decides again.
+
+Accepted work keeps running in every case, as in the cohort rollback below.
+Suspended, abuse-held and deleted owners, and deleted apps, are refused
+without any setting. `customer-operations doctor` names why the switch refused
+an app: `general_admission_flag_off`, `general_admission_owner_inactive` or
+`general_admission_unavailable` (the owner read failed; apid and
+gatewayd-internal log a throttled warning).
+
 ## Roll back admission
 
 To roll back a native family while retaining HTTP ingress, atomically replace

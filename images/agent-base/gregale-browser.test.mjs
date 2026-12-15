@@ -12,7 +12,7 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
-const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
 const masked = (opcode, text, fin = true) => {
@@ -87,6 +87,48 @@ test('act reads the kinds ADR-20261128180713 adds', () => {
     ['tab_open', '--', 'javascript:alert(1)'], ['tab_switch'], ['tab_close', '--tab', '0']]) {
     assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
   }
+});
+
+test('act reads the form and page actions ADR-20261211201414 adds', () => {
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  assert.equal(actArgs(['click', '--selector-b64', b64('#buy -- now')]).selector, '#buy -- now');
+  const dbl = actArgs(['click', '--ref', '2', '--button', 'right', '--clicks', '2']);
+  assert.equal(dbl.button, 'right');
+  assert.equal(dbl.clicks, 2);
+  const drag = actArgs(['drag', '--selector-b64', b64('.card'), '--to-selector-b64', b64('#done')]);
+  assert.deepEqual([drag.selector, drag.toSelector], ['.card', '#done']);
+  assert.equal(actArgs(['drag', '--ref', '1', '--to-ref', '4']).toRef, 4);
+  assert.equal(actArgs(['check', '--ref', '3', '--checked', 'false']).checked, false);
+  assert.equal(actArgs(['check', '--selector-b64', b64('#terms'), '--checked', 'true']).checked, true);
+  assert.equal(actArgs(['type', '--selector-b64', b64('input[name=q]'), '--', 'shoes']).value, 'shoes');
+  assert.equal(actArgs(['wait', '--for', 'selector', '--selector-b64', b64('.results li')]).selector, '.results li');
+  assert.equal(actArgs(['wait', '--for', 'network_idle']).waitFor, 'network_idle');
+  for (const bad of [
+    ['click', '--ref', '2', '--selector-b64', b64('#buy')],
+    ['click', '--ref', '2', '--clicks', '4'],
+    ['click', '--ref', '2', '--button', 'back'],
+    ['hover', '--ref', '2', '--button', 'right'],
+    ['drag', '--ref', '1'],
+    ['drag', '--ref', '1', '--to-ref', '2', '--to-selector-b64', b64('#done')],
+    ['click', '--ref', '1', '--to-ref', '2'],
+    ['check', '--ref', '1'],
+    ['check', '--ref', '1', '--checked', 'yes'],
+    ['click', '--ref', '1', '--checked', 'true'],
+    ['wait', '--for', 'selector'],
+    ['wait', '--for', 'text', '--selector-b64', b64('a'), '--', 'x'],
+    ['navigate', '--selector-b64', b64('a'), '--', 'https://example.com/'],
+    ['click', '--selector-b64', b64('a\nb')],
+    ['click', '--selector-b64', b64('a'.repeat(501))],
+    ['click', '--selector-b64', '!!notbase64'],
+  ]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('pointScript and refQuery keep caller text out of page script', () => {
+  assert.equal(refQuery('3"]; alert(1); //'), '[data-gregale-ref="NaN"]');
+  assert.match(pointScript('[data-gregale-target]'), /document\.querySelector\('\[data-gregale-target\]'\)/);
+  assert.doesNotThrow(() => new Function(pointScript(refQuery(2))));
 });
 
 test('upload takes only clean paths under /workspace', () => {
@@ -1331,4 +1373,258 @@ test('the capture remembers visited origins and leaves the storage state tab out
   } finally {
     server.close();
   }
+});
+
+// ADR-20261208174206 §5: the browser trusts the session's broker CA by its
+// key hash when egress_trust wrote one, and adds nothing otherwise.
+test('egressTrustArgs trusts the broker CA only when its hash is there', async () => {
+  const { egressTrustArgs } = await import('./gregale-browser.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'egress-'));
+  const hash = 'n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg=';
+  writeFileSync(join(dir, 'ok.spki'), hash + '\n');
+  writeFileSync(join(dir, 'bad.spki'), 'x --evil-flag\n');
+  assert.deepEqual(egressTrustArgs(join(dir, 'ok.spki')), [`--ignore-certificate-errors-spki-list=${hash}`]);
+  assert.deepEqual(egressTrustArgs(join(dir, 'bad.spki')), []);
+  assert.deepEqual(egressTrustArgs(join(dir, 'missing.spki')), []);
+});
+
+// ADR-20261208072512 §1: a full-page screenshot.
+test('act takes --full-page with a screenshot, not on mcp', () => {
+  const shot = '/workspace/.gregale-screenshot-11111111-2222-3333-4444-555555555555.jpg';
+  assert.equal(actArgs(['snapshot', '--screenshot', shot, '--full-page']).fullPage, true);
+  assert.throws(() => actArgs(['snapshot', '--full-page']), /goes with --screenshot/);
+  assert.throws(() => actArgs(['mcp', '--tool', 'browser_take_screenshot', '--screenshot', shot, '--full-page', '--', '{}']),
+    /goes with --screenshot/);
+});
+
+test('a full-page screenshot captures the content size, one pixel per CSS pixel, within the cap', () => {
+  const p = capture.fullPageParams({ width: 1280, height: 5000.4 }, 2, 55);
+  assert.deepEqual(p.params, { format: 'jpeg', quality: 55, captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width: 1280, height: 5001, scale: 0.5 } });
+  assert.equal(p.clipped, false);
+  const tall = capture.fullPageParams({ width: 1280, height: 40_000 }, 1, 70);
+  assert.equal(tall.params.clip.height, capture.FULL_PAGE_MAX_PX);
+  assert.equal(tall.params.clip.scale, 1);
+  assert.equal(tall.clipped, true);
+  // Chromium renders at device pixels: at dpr 3 a side is at most a third
+  // of the cap in CSS pixels.
+  const phone = capture.fullPageParams({ width: 390, height: 10_000 }, 3, 70);
+  assert.equal(phone.params.clip.height, Math.floor(capture.FULL_PAGE_MAX_PX / 3));
+  assert.equal(phone.params.clip.width, 390);
+  assert.equal(phone.clipped, true);
+  assert.equal(capture.fullPageParams({ width: 390, height: 5000 }, 3, 70).clipped, false);
+  assert.deepEqual(capture.FULL_PAGE_QUALITIES, [70, 55, 40]);
+});
+
+// ADR-20261208072512 §2: page ranges Chromium refuses are refused first.
+test('pdf page ranges start at page 1 and never run backwards', () => {
+  for (const ok of ['1', '1-3, 5', '7-', ' 2 - 4 ,9']) {
+    assert.equal(capture.pdfPageRanges(ok), true, ok);
+  }
+  for (const bad of ['0', '0-2', '5-3', '1,4-2', '1;2', '', 3]) {
+    assert.equal(capture.pdfPageRanges(bad), false, String(bad));
+  }
+});
+
+// ADR-20261208072512 §2: act pdf.
+test('act pdf reads its path and Playwright options into printToPDF params', () => {
+  const a = capture.pdfArgs(['pdf', '--path', '/workspace/out/a.pdf', '--timeout', '20', '--', JSON.stringify({
+    format: 'A4', landscape: true, print_background: true, scale: 1.5, page_ranges: '1-3, 5',
+    margin: { top: '1in', right: '2.54cm', bottom: '25.4mm', left: '96px' }, display_header_footer: true,
+    header_template: '<span class=title></span>', footer_template: '<span class=pageNumber></span>', prefer_css_page_size: true,
+    outline: true, tagged: true })]);
+  assert.equal(a.path, '/workspace/out/a.pdf');
+  assert.equal(a.timeout, 20);
+  const near = (x, y) => Math.abs(x - y) < 1e-9;
+  assert.ok(near(a.params.marginRight, 1) && near(a.params.marginBottom, 1) && a.params.marginTop === 1 && a.params.marginLeft === 1);
+  assert.deepEqual({ ...a.params, marginRight: 1, marginBottom: 1 }, { landscape: true, displayHeaderFooter: true, printBackground: true,
+    scale: 1.5, paperWidth: 8.27, paperHeight: 11.7, marginTop: 1, marginRight: 1, marginBottom: 1, marginLeft: 1, pageRanges: '1-3,5',
+    headerTemplate: '<span class=title></span>', footerTemplate: '<span class=pageNumber></span>', preferCSSPageSize: true,
+    generateTaggedPDF: true, generateDocumentOutline: true, transferMode: 'ReturnAsStream' });
+  const d = capture.pdfArgs(['pdf']);
+  assert.equal(d.path, capture.PDF_DEFAULT_PATH);
+  assert.equal(d.params.paperWidth, 8.5);
+  assert.equal(d.params.paperHeight, 11);
+  assert.equal(capture.pdfArgs(['pdf', '--', '{"width":"816","height":"1056px"}']).params.paperWidth, 8.5);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/etc/a.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--path', '/workspace/.gregale-x.pdf']), /under \/workspace/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"format":"B5"}']), /format must be one of/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"width":"8in"}']), /go together/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"scale":3}']), /0.1 to 2/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"page_ranges":"1;2"}']), /page_ranges/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '{"margin":{"top":"1pt"}}']), /is not a length/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', '[1]']), /JSON object/);
+  assert.throws(() => capture.pdfArgs(['pdf', '--', JSON.stringify({ footer_template: 'x'.repeat(capture.PDF_TEMPLATE_MAX_CHARS + 1) })]),
+    /at most/);
+});
+
+test('a PDF stream is read to its end, refused past the cap, and closed either way', async () => {
+  const fake = (chunks) => {
+    const sent = [];
+    return { sent, send: async (method) => {
+      sent.push(method);
+      if (method === 'IO.read') {
+        const c = chunks.shift();
+        return { base64Encoded: true, data: Buffer.from(c).toString('base64'), eof: chunks.length === 0 };
+      }
+      return {};
+    } };
+  };
+  const ok = fake(['%PDF-', '1.7']);
+  assert.equal((await capture.readPDFStream(ok, 's1')).toString(), '%PDF-1.7');
+  assert.deepEqual(ok.sent, ['IO.read', 'IO.read', 'IO.close']);
+  const big = fake(['12345', '67890']);
+  await assert.rejects(capture.readPDFStream(big, 's2', 8), /over/);
+  assert.equal(big.sent.at(-1), 'IO.close');
+  const dir = mkdtempSync(join(tmpdir(), 'gb-pdf-'));
+  capture.writePDF(join(dir, 'sub', 'a.pdf'), Buffer.from('%PDF'));
+  assert.equal(readFileSync(join(dir, 'sub', 'a.pdf'), 'utf8'), '%PDF');
+  assert.deepEqual(readdirSync(join(dir, 'sub')), ['a.pdf']);
+});
+
+// ADR-20261210083758 §2: act extract.
+test('act extract reads its selector as base64 and refuses bad flags', () => {
+  const sel = Buffer.from('main .price').toString('base64');
+  const a = capture.extractArgs(['extract', '--selector-b64', sel, '--timeout', '20', '--max-chars', '4000']);
+  assert.deepEqual({ kind: a.kind, selector: a.selector, timeout: a.timeout }, { kind: 'extract', selector: 'main .price', timeout: 20 });
+  assert.equal(capture.extractArgs(['extract']).selector, '');
+  assert.throws(() => capture.extractArgs(['extract', '--selector-b64', Buffer.from('a\nb').toString('base64')]), /printable/);
+  assert.throws(() => capture.extractArgs(['extract', '--selector-b64', Buffer.from('a'.repeat(501)).toString('base64')]), /1 to 500/);
+  assert.throws(() => capture.extractArgs(['extract', '--bogus', 'x']), /unknown flag/);
+});
+
+// fakeDOM is just enough of a DOM for extractScript.
+function fakeDOM(body, { title = 'Shop', href = 'https://shop.example/p/1' } = {}) {
+  const all = [];
+  const wire = (node, parent) => {
+    node.parentElement = parent;
+    all.push(node);
+    node.children = node.childNodes.filter((c) => c.nodeType === 1);
+    for (const c of node.children) wire(c, node);
+  };
+  wire(body, null);
+  const matches = (node, sel) => sel.split(/\s+/).at(-1).split('.').every((part, i) =>
+    i === 0 ? part === '' || node.tagName === part.toUpperCase() : (node.attrs.class || '').split(' ').includes(part));
+  const document = {
+    body, title, baseURI: href,
+    querySelector(sel) {
+      if (sel.startsWith('label[for=')) {
+        const id = /"(.*)"/.exec(sel)[1];
+        return all.find((e) => e.tagName === 'LABEL' && e.attrs.for === id) || null;
+      }
+      if (sel.includes('!')) {
+        throw new SyntaxError(`'${sel}' is not a valid selector`);
+      }
+      return all.find((e) => matches(e, sel)) || null;
+    },
+    querySelectorAll(sel) {
+      if (sel.includes('!')) {
+        throw new SyntaxError(`'${sel}' is not a valid selector`);
+      }
+      return all.filter((e) => matches(e, sel));
+    },
+  };
+  return { document, location: { href }, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }), CSS: { escape: (s) => s }, URL };
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const e = {
+    nodeType: 1, tagName: tag.toUpperCase(), attrs, hidden: attrs.hidden === true, id: attrs.id || '', name: attrs.name || '',
+    value: attrs.value, checked: attrs.checked === true,
+    childNodes: kids.map((k) => (typeof k === 'string' ? { nodeType: 3, nodeValue: k } : k)),
+    getAttribute(n) { return n in attrs ? String(attrs[n]) : null; },
+    contains(other) {
+      for (let p = other; p; p = p.parentElement) {
+        if (p === this) return true;
+      }
+      return false;
+    },
+    checkVisibility() { return attrs.style !== 'display:none'; },
+    closest(t) {
+      for (let p = this; p; p = p.parentElement) {
+        if (p.tagName === t.toUpperCase()) return p;
+      }
+      return null;
+    },
+    get innerText() { return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.innerText)).join(''); },
+    get textContent() { return this.innerText; },
+  };
+  if (attrs.options) {
+    e.selectedOptions = attrs.options.map((o) => ({ textContent: o }));
+  }
+  return e;
+}
+
+const runExtract = (dom, selector, max) => new Function('document', 'location', 'getComputedStyle', 'CSS', 'URL',
+  `return ${capture.extractScript(selector, max)};`)(dom.document, dom.location, dom.getComputedStyle, dom.CSS, dom.URL);
+
+test('act extract reads the page as compact Markdown', () => {
+  const page = el('body', {},
+    el('nav', {}, el('a', { href: '/' }, 'Home')),
+    el('main', {},
+      el('h1', {}, 'Blue kettle'),
+      el('p', {}, 'Price: ', el('strong', {}, '19.99 EUR'), el('br'), 'In stock'),
+      el('img', { alt: 'A blue kettle' }),
+      el('ul', {}, el('li', {}, '1.7 l'), el('li', {}, 'Steel')),
+      el('table', {}, el('tr', {}, el('th', {}, 'Size'), el('th', {}, 'Price')), el('tr', {}, el('td', {}, 'S|M'), el('td', {}, '19.99'))),
+      el('label', { for: 'qty' }, 'Quantity'), el('input', { id: 'qty', value: '2' }),
+      el('input', { type: 'password', value: 'secret' }),
+      el('select', { name: 'color', options: ['Blue'] }),
+      el('div', { style: 'display:none' }, 'hidden text'),
+      el('script', {}, 'alert(1)'),
+      el('a', { href: 'javascript:void(0)' }, 'Buy'),
+      el('a', { href: '/reviews' }, 'Reviews')));
+  const out = runExtract(fakeDOM(page), '', 100_000);
+  assert.equal(out.url, 'https://shop.example/p/1');
+  assert.equal(out.title, 'Shop');
+  assert.equal(out.truncated, false);
+  for (const want of ['[Home](https://shop.example/)', '# Blue kettle', 'Price: 19.99 EUR', 'In stock', '![A blue kettle]', '- 1.7 l',
+    '- Steel', '| Size | Price |', '| S/M | 19.99 |', '[Quantity: 2]', '[color: Blue]', '[Reviews](https://shop.example/reviews)']) {
+    assert.ok(out.text.includes(want), `missing ${want} in:\n${out.text}`);
+  }
+  for (const gone of ['hidden text', 'alert(1)', 'secret', 'javascript:']) {
+    assert.ok(!out.text.includes(gone), `${gone} leaked into:\n${out.text}`);
+  }
+  assert.ok(!/\n{3,}/.test(out.text));
+});
+
+test('act extract narrows to a selector, says when nothing matches, and cuts long pages', () => {
+  const page = el('body', {}, el('p', {}, 'outside'), el('main', {}, el('p', { class: 'price' }, 'inside ', 'x'.repeat(50))));
+  const narrowed = runExtract(fakeDOM(page), 'main', 100_000);
+  assert.ok(narrowed.text.startsWith('inside') && !narrowed.text.includes('outside'), narrowed.text);
+  assert.deepEqual(runExtract(fakeDOM(page), 'article', 100_000), { no_match: true });
+  assert.match(runExtract(fakeDOM(page), 'a!b', 100_000).bad_selector, /not a valid selector/);
+  const cut = runExtract(fakeDOM(page), '', 20);
+  assert.equal(cut.truncated, true);
+  assert.ok(cut.text.length <= 20);
+  // The selector is data: a quote cannot end its string literal.
+  assert.doesNotThrow(() => new Function(capture.extractScript('"]); throw new Error("x"); (["')));
+  assert.deepEqual(runExtract(fakeDOM(page), '"]); throw 1; (["', 100_000), { no_match: true });
+});
+
+test('act extract reads every match of its selector once, and drops NUL', () => {
+  const page = el('body', {},
+    el('div', { class: 'item' }, el('h2', {}, 'First'), el('p', { class: 'item' }, 'nested')),
+    el('p', {}, 'between'),
+    el('div', { class: 'item' }, el('h2', {}, 'Second'), 'a\u0000b'));
+  const out = runExtract(fakeDOM(page), '.item', 100_000);
+  assert.ok(out.text.includes('## First') && out.text.includes('## Second'), out.text);
+  assert.equal(out.text.split('nested').length, 2, out.text);
+  assert.ok(!out.text.includes('between') && !out.text.includes('\u0000') && out.text.includes('ab'), out.text);
+});
+
+test('extract pages are cut to their byte cap on a character boundary', () => {
+  const p = capture.fitExtractBytes({ url: 'u', title: 't', text: 'é'.repeat(10), truncated: false }, 5);
+  assert.equal(p.text, 'éé');
+  assert.equal(p.truncated, true);
+  const same = { url: 'u', title: 't', text: 'ok', truncated: false };
+  assert.equal(capture.fitExtractBytes(same, 5), same);
+});
+
+test('extract output stays within the action output cap, escapes and all', () => {
+  const page = { url: 'u', title: 't', text: '"\n'.repeat(150_000), truncated: false };
+  const p = capture.fitExtractOutput(page, 100_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 100_000);
+  assert.equal(p.truncated, true);
+  assert.ok(p.text.length > 10_000);
 });

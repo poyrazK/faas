@@ -17,6 +17,17 @@ import (
 // Resolve only the existing parent. The final component must never be a symlink,
 // and publication must never replace an existing file or directory.
 func backupDestination(path string) (string, error) {
+	abs, err := resolveBackupDestination(path)
+	if err != nil {
+		return "", err
+	}
+	if _, err = os.Lstat(abs); !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("object backup: destination must not exist: %w", os.ErrExist)
+	}
+	return abs, nil
+}
+
+func resolveBackupDestination(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -25,11 +36,7 @@ func backupDestination(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	abs = filepath.Join(parent, filepath.Base(abs))
-	if _, err = os.Lstat(abs); !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("object backup: destination must not exist: %w", os.ErrExist)
-	}
-	return abs, nil
+	return filepath.Join(parent, filepath.Base(abs)), nil
 }
 
 func backupDirectory(path string) (string, error) {
@@ -51,6 +58,26 @@ func backupPathsDisjoint(a, b string) bool {
 	return a != b && !strings.HasPrefix(a, b+string(filepath.Separator)) && !strings.HasPrefix(b, a+string(filepath.Separator))
 }
 
+// Directory identities also catch case aliases on case-insensitive disks.
+func directoryContainsDirectory(root, child string) (bool, error) {
+	parent, err := os.Stat(root)
+	if err != nil {
+		return false, err
+	}
+	for dir := child; ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return false, err
+		}
+		if os.SameFile(parent, info) {
+			return true, nil
+		}
+		if dir == filepath.Dir(dir) {
+			return false, nil
+		}
+	}
+}
+
 // A bounded-depth, batched walk rejects symlinks, devices, FIFOs and hard-link
 // aliases before any recovery code can follow a catalog path. The owner must
 // keep other programs from editing these private directories during an operation.
@@ -68,10 +95,10 @@ func walkBackupTree(ctx context.Context, root, relative string, depth int, visit
 			return err
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
-			return fmt.Errorf("object backup: unsupported file type at %s: %w", path, ErrCorrupt)
+			return &os.PathError{Op: "object backup: unsupported file type", Path: filepath.ToSlash(path), Err: ErrCorrupt}
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || !info.IsDir() && stat.Nlink != 1 {
-			return fmt.Errorf("object backup: aliased file at %s: %w", path, ErrCorrupt)
+			return &os.PathError{Op: "object backup: aliased file", Path: filepath.ToSlash(path), Err: ErrCorrupt}
 		}
 		if err = visit(filepath.ToSlash(path), info); err != nil {
 			return err

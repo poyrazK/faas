@@ -78,9 +78,6 @@ func (g *databaseGuest) receiveArchiveImport(conn net.Conn) {
 	defer cancel()
 	vector, code, err := g.checkArchiveImport(ctx, request)
 	if err == nil {
-		err = encoder.Encode(pgarchive.Reply{Ready: true})
-	}
-	if err == nil {
 		code, err = g.receiveArchivePayload(ctx, conn, reader, request, vector)
 	}
 	if err != nil {
@@ -101,6 +98,9 @@ func (g *databaseGuest) checkArchiveImport(ctx context.Context, r pgarchive.Requ
 		return false, dbguest.ErrCodeSourceNewer, errors.New("archive PostgreSQL major is newer than the target")
 	}
 	code, err := g.checkImportExtensions(ctx, r.TargetDatabase, r.Manifest.Extensions, nil)
+	if errors.Is(err, errImportTargetQuery) {
+		return false, dbguest.ErrCodeArchivePreflightUnavailable, err
+	}
 	if err != nil {
 		return false, code, err
 	}
@@ -110,7 +110,10 @@ func (g *databaseGuest) checkArchiveImport(ctx context.Context, r pgarchive.Requ
 		return false, dbguest.ErrCodeExtension, &missingExtensionsError{extensions: []pgextension.Installed{r.Manifest.Extensions[index]}}
 	}
 	if err := g.checkArchiveTargetEmpty(ctx, r.TargetDatabase, vector); err != nil {
-		return false, archiveApplyCode(err), err
+		if errors.Is(err, errImportTargetNotEmpty) {
+			return false, dbguest.ErrCodeTargetNotEmpty, err
+		}
+		return false, dbguest.ErrCodeArchivePreflightUnavailable, err
 	}
 	total, free, err := importVolume()
 	if err != nil {
@@ -138,6 +141,9 @@ func (g *databaseGuest) checkArchiveTargetEmpty(ctx context.Context, target stri
 }
 
 func (g *databaseGuest) receiveArchivePayload(ctx context.Context, conn net.Conn, reader io.Reader, r pgarchive.Request, vector bool) (string, error) {
+	if err := json.NewEncoder(conn).Encode(pgarchive.Reply{Ready: true}); err != nil {
+		return dbguest.ErrCodeArchiveUploadInterrupted, err
+	}
 	total, _, err := importVolume()
 	if err != nil {
 		return dbguest.ErrCodeImportFailed, err
@@ -172,13 +178,25 @@ func (g *databaseGuest) stageArchiveImport(ctx context.Context, reader io.Reader
 		err = pgarchive.ConfirmUpload(reader)
 	}
 	if err != nil {
+		var readErr net.Error
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &readErr) {
+			return dbguest.ErrCodeArchiveUploadInterrupted, err
+		}
 		return dbguest.ErrCodeInvalidArchive, err
 	}
 	if err := os.Chown(databaseImportDump, g.uid, g.gid); err != nil {
 		return dbguest.ErrCodeImportFailed, err
 	}
+	return g.prepareArchiveTOC(ctx, r, vector)
+}
+
+func (g *databaseGuest) prepareArchiveTOC(ctx context.Context, r pgarchive.Request, vector bool) (string, error) {
 	list, err := g.readImportTOC(ctx)
 	if err != nil {
+		// The subprocess can report a killed process instead of the context error.
+		if ctx.Err() != nil {
+			return dbguest.ErrCodeArchiveInspectionInterrupted, ctx.Err()
+		}
 		return dbguest.ErrCodeInvalidArchive, err
 	}
 	if !archiveTOCMatches(list, r.Manifest.Major, r.Manifest.Extensions) {

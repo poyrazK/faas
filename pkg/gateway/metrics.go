@@ -2146,7 +2146,7 @@ func NewMetrics() *Metrics {
 		}
 		m.rateLimitSyncConsults.WithLabelValues(scope)
 	}
-	for _, outcome := range []string{"match", "miss", "blocked", "failed", "missing"} {
+	for _, outcome := range []string{"match", "miss", "blocked", "failed", "missing", "customer_link_pending"} {
 		m.edgeRuleMatch.WithLabelValues("jwt", outcome)
 	}
 	for _, outcome := range []string{"local_snapshot", "local_coldboot"} {

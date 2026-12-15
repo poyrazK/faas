@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,13 +20,31 @@ func cmdPostgresIncident(args []string) int {
 	app := fs.String("app", "", "app slug (defaults to the linked app)")
 	scope := fs.String("scope", "", "exact app binding scope (defaults to the linked environment or default)")
 	since := fs.String("since", "", "lookback such as 30m or 2h (default 30m)")
+	promotion := fs.String("promotion", "", "compare query statistics around a verified promotion UUID or latest")
+	livePressure := fs.Bool("live-pressure", false, "sample connections and lock waits from the running native primary")
+	lockDetails := fs.Bool("lock-details", false, "show sampled waiters grouped by blocker and include live pressure")
+	watch := fs.Bool("watch", false, "watch changes in live lock waits and blocker chains")
+	interval := fs.Duration("interval", postgresIncidentWatchDefaultInterval, "watch poll interval from 1s to 1m")
+	timeout := fs.Duration("timeout", postgresIncidentWatchDefaultTimeout, "watch duration up to 30m")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	ref := strings.TrimSpace(fs.Arg(0))
 	if fs.NArg() != 1 || ref == "" {
-		PrintUsage(os.Stderr, "usage: gregale postgres incident get DATABASE [--app SLUG] [--env SCOPE] [--since DURATION] [--json]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres incident get DATABASE [--app SLUG] [--env SCOPE] [--since DURATION] [--promotion ID|latest] [--live-pressure] [--lock-details] [--follow [--interval DURATION] [--timeout DURATION]] [--json]", "postgres")
 		return 1
+	}
+	watchOptions := postgresIncidentWatchOptions{interval: *interval, timeout: *timeout}
+	if err := validatePostgresIncidentWatch(fs, *watch, watchOptions); err != nil {
+		return printErr("Invalid incident watch options", err)
+	}
+	var promotionID string
+	if flagWasSet(fs, "promotion") {
+		var err error
+		promotionID, err = postgresdiagnosis.PromotionSelector(*promotion)
+		if err != nil {
+			return printErr("Invalid --promotion value", err)
+		}
 	}
 	lookback, err := postgresdiagnosis.IncidentLookback(*since)
 	if err != nil {
@@ -50,13 +69,21 @@ func cmdPostgresIncident(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	if *watch {
+		return cmdPostgresIncidentWatch(client, slug, selectedScope, ref, watchOptions)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	target, err := resolveBoundPostgresTarget(ctx, client, slug, selectedScope, ref)
 	if err != nil {
 		return printErr("Could not select the incident target", err)
 	}
-	report := postgresdiagnosis.ReadIncident(ctx, client, target, lookback, true)
+	report := postgresdiagnosis.ReadIncidentWithOptions(ctx, client, target, lookback, postgresdiagnosis.IncidentReadOptions{
+		AllowDependencies: true, LivePressure: *livePressure, LockDetails: *lockDetails,
+	})
+	if promotionID != "" {
+		report.PromotionQueries = postgresdiagnosis.ReadPromotionQueryImpact(ctx, client, target, promotionID, report.CheckedAt)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(report))
 	}
@@ -113,7 +140,127 @@ func renderPostgresIncident(w io.Writer, r postgresdiagnosis.IncidentReport) {
 		_, _ = fmt.Fprintf(w, "    %d represented calls, %d errors, p95 %d ms\n", group.Calls, group.ErrorCalls, group.P95MS)
 	}
 	renderIncidentConnectionBudget(w, r.ConnectionBudget, r.NextAction)
-	_, _ = fmt.Fprintf(w, "  Next action: %s\n", strings.ReplaceAll(r.NextAction, "_", " "))
+	nextAction := strings.ReplaceAll(r.NextAction, "_", " ")
+	if pressure := r.LivePressure; pressure != nil {
+		_, _ = fmt.Fprintf(w, "  Live pressure: %s (%s)\n", pressure.Status, pressure.Code)
+		if pressure.SampledAt != nil && pressure.Connections != nil && pressure.Transactions != nil {
+			_, _ = fmt.Fprintf(w, "    Sampled at %s\n", formatBackupTimestamp(*pressure.SampledAt))
+			_, _ = fmt.Fprintf(w, "    Primary connections: %d / %d ordinary slots\n", pressure.Connections.InUse, pressure.Connections.Limit)
+			_, _ = fmt.Fprintf(w, "    Database lock waiters: %d\n", pressure.Transactions.LockWaits)
+			age := int64(0)
+			if pressure.Transactions.OldestIdleTransactionMS != nil {
+				age = *pressure.Transactions.OldestIdleTransactionMS
+			}
+			_, _ = fmt.Fprint(w, "    ")
+			writePostgresTransactionAge(w, "Database sessions idle in transaction", pressure.Transactions.IdleInTransaction, age)
+		}
+		if locks := pressure.LockDetails; locks != nil {
+			renderIncidentLockDetails(w, *locks)
+		}
+		if finding := pressure.LockFinding; finding != nil {
+			if r.Code == finding.Code {
+				nextAction = finding.NextActionDetail
+			} else {
+				_, _ = fmt.Fprintf(w, "    Lock finding (%s) · %s\n", finding.Code, finding.Detail)
+				_, _ = fmt.Fprintf(w, "    Lock follow-up · %s\n", finding.NextActionDetail)
+			}
+		}
+	}
+	if impact := r.PromotionQueries; impact != nil {
+		renderIncidentPromotionQueries(w, *impact)
+	}
+	_, _ = fmt.Fprintf(w, "  Next action: %s\n", nextAction)
+}
+
+func renderIncidentLockDetails(w io.Writer, locks postgresdiagnosis.IncidentLockDetails) {
+	coverage := ""
+	if locks.Truncated {
+		coverage = " (partial)"
+	}
+	_, _ = fmt.Fprintf(w, "    Lock details: %d of %d waiters sampled%s\n", locks.SampledWaiters, locks.TotalWaiters, coverage)
+	applicationNames := make(map[int32]string)
+	for _, blocker := range locks.Blockers {
+		_, _ = fmt.Fprintf(w, "      Blocker PID %d, waiting PIDs %v", blocker.PID, blocker.WaiterPIDs)
+		if session := blocker.Session; session.Status == "observed" {
+			_, _ = fmt.Fprint(w, " · ", session.State)
+			if session.TransactionAgeMS != nil {
+				_, _ = fmt.Fprintf(w, ", transaction age %s", time.Duration(*session.TransactionAgeMS)*time.Millisecond)
+			}
+			if session.ApplicationName != "" {
+				applicationNames[blocker.PID] = session.ApplicationName
+				_, _ = fmt.Fprintf(w, ", reported application %s", sessionField(session.ApplicationName))
+			}
+			wait := session.WaitEvent
+			if wait == "" {
+				wait = session.WaitEventType
+			} else if session.WaitEventType != "" {
+				wait = session.WaitEventType + "/" + wait
+			}
+			if wait != "" {
+				_, _ = fmt.Fprintf(w, ", wait event %s", sessionField(wait))
+			} else if session.WaitingOnLock != nil && *session.WaitingOnLock {
+				_, _ = fmt.Fprint(w, ", also waiting on a lock")
+			}
+		} else {
+			_, _ = fmt.Fprint(w, " · session details unavailable")
+		}
+		_, _ = fmt.Fprintln(w)
+	}
+	if len(locks.PreparedTransactionWaiterPIDs) > 0 {
+		_, _ = fmt.Fprintf(w, "      Prepared transactions, waiting PIDs %v\n", locks.PreparedTransactionWaiterPIDs)
+	}
+	if len(locks.WaiterPIDsWithoutKnownBlockers) > 0 {
+		_, _ = fmt.Fprintf(w, "      No blocker identified for waiting PIDs %v\n", locks.WaiterPIDsWithoutKnownBlockers)
+	}
+	if locks.BlockerLimitReached {
+		_, _ = fmt.Fprintln(w, "      The sample reached the per-waiter blocker limit.")
+	}
+	for _, root := range locks.RootBlockers {
+		path := make([]string, 0, len(root.ExampleChain))
+		for _, pid := range root.ExampleChain {
+			path = append(path, strconv.FormatInt(int64(pid), 10))
+		}
+		_, _ = fmt.Fprintf(w, "      Root blocker PID %d, sampled waiters %d", root.PID, len(root.WaiterPIDs))
+		if name := applicationNames[root.PID]; name != "" {
+			_, _ = fmt.Fprintf(w, " · reported application %s", sessionField(name))
+		}
+		_, _ = fmt.Fprintln(w)
+		_, _ = fmt.Fprintf(w, "        Example chain %s\n", strings.Join(path, " → "))
+	}
+	for _, waiter := range locks.UnresolvedWaiters {
+		_, _ = fmt.Fprintf(w, "      Unresolved chain for waiting PID %d (%s)\n", waiter.WaiterPID,
+			strings.ReplaceAll(strings.Join(waiter.Reasons, ", "), "_", " "))
+	}
+}
+
+func renderIncidentPromotionQueries(w io.Writer, impact postgresdiagnosis.PromotionQueryImpact) {
+	if impact.PromotionID == "" {
+		_, _ = fmt.Fprintf(w, "  Database-wide query impact: %s (%s)\n", impact.Status, impact.Code)
+	} else {
+		_, _ = fmt.Fprintf(w, "  Database-wide query impact for promotion %s: %s (%s)\n", impact.PromotionID, impact.Status, impact.Code)
+	}
+	if impact.CutoverAt != nil {
+		_, _ = fmt.Fprintf(w, "    Cutover recorded at %s\n", impact.CutoverAt.Format(time.RFC3339Nano))
+	}
+	if capture := impact.Capture; capture != nil {
+		if capture.CapturedAt != nil {
+			_, _ = fmt.Fprintf(w, "    Historical evidence captured %s, retained until %s\n",
+				capture.CapturedAt.Format(time.RFC3339), capture.ExpiresAt.Format(time.RFC3339))
+		}
+		renderPostgresPromotionQueryNotification(w, capture.RegressionNotification)
+	}
+	if impact.Before != nil && impact.After != nil {
+		_, _ = fmt.Fprintf(w, "    Before %s to %s\n    After  %s to %s\n",
+			impact.Before.Start.Format(time.RFC3339Nano), impact.Before.End.Format(time.RFC3339Nano),
+			impact.After.Start.Format(time.RFC3339Nano), impact.After.End.Format(time.RFC3339Nano))
+	}
+	if impact.Comparison != nil {
+		renderPostgresQueriesComparison(w, *impact.Comparison)
+	} else if impact.RetryAt != nil {
+		_, _ = fmt.Fprintf(w, "    Retry at %s with --promotion %s\n", impact.RetryAt.Format(time.RFC3339Nano), impact.PromotionID)
+	} else if impact.NextAction != "" {
+		_, _ = fmt.Fprintln(w, "    "+impact.NextAction)
+	}
 }
 
 func renderIncidentConnectionBudget(w io.Writer, b postgresdiagnosis.IncidentConnectionBudget, primaryAction string) {

@@ -206,10 +206,17 @@ type EnqueueParams struct {
 	// GitHubSourceRef is populated when a GitHub deployment was resolved from
 	// a mutable branch (source-ref request or webhook push). Imaged rechecks
 	// it immediately before promotion.
-	GitHubSourceRef      string
-	GitHubInstallationID int64
-	Scope                string
-	Handler              string
+	GitHubSourceRef            string
+	GitHubInstallationID       int64
+	Rebuild                    *api.DeploymentRebuildSource
+	StagedResponsePath         string
+	StagedBrowserCheckSpec     string
+	StagedVerificationWorkflow bool
+	StagedGitHubCheck          *state.StagedGitHubCheck
+	StagedCheckPolicyRevision  int64
+	PreviewResponseContractSHA string
+	Scope                      string
+	Handler                    string
 	// FunctionRuntime carries the app's explicit runtime for markerless
 	// function sources. It is used only when static profiling finds no
 	// framework marker; the runtime remains authoritative in builderd.
@@ -416,6 +423,9 @@ func hashSourceFile(path string) (string, error) {
 // <FAAS_SPOOL_ROOT>/projects/<acct>/<project>/<appID>.tar.gz (see
 // cmd/apid/scan_service.go + apply helper).
 func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
+	if p.StagedResponsePath != "" && (p.ExpectedReview == nil || len(p.ExpectedReview.ServingDeploymentIDs) != 1) {
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: staged response verification requires one reviewed predecessor")
+	}
 	if p.IntentID != "" {
 		if p.DeliveryID != "" {
 			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: choose intent or delivery identity")
@@ -521,7 +531,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	}
 	replayable := p.DeliveryID != "" || p.OperationID != ""
 	if p.DeliveryID != "" {
-		deploymentID, buildID = githubDeliveryIDs(p.DeliveryID, p.AppID)
+		deploymentID, buildID = GitHubDeliveryIDs(p.DeliveryID, p.AppID)
 	} else if p.OperationID != "" {
 		deploymentID, buildID = OperationIDs(p.OperationID, p.AppID)
 	}
@@ -762,6 +772,15 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// PORT decides, as before.
 		OverridePort: p.ImagePort,
 	}
+	if p.StagedResponsePath != "" {
+		input.StageState, _ = json.Marshal(state.StageState{
+			Rebuild: p.Rebuild, StagedResponsePath: p.StagedResponsePath, StagedPredecessorID: p.ExpectedReview.ServingDeploymentIDs[0],
+			StagedBrowserCheckSpec: p.StagedBrowserCheckSpec, StagedGitHubCheck: p.StagedGitHubCheck,
+			StagedVerificationWorkflow: p.StagedVerificationWorkflow, StagedCheckPolicyRevision: p.StagedCheckPolicyRevision,
+		})
+	} else if p.PreviewResponseContractSHA != "" {
+		input.StageState, _ = json.Marshal(state.StageState{PreviewResponseContractSHA: p.PreviewResponseContractSHA})
+	}
 	if p.ServiceRollout {
 		// Keep the predecessor live until schedd observes the new service
 		// generation at the desired ready count. This must be stamped before
@@ -975,7 +994,8 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 
 var githubDeliveryNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/github-delivery/v1"))
 
-func githubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
+// GitHubDeliveryIDs ties a native webhook deployment and build to one delivery and app.
+func GitHubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
 	key := deliveryID + "\x00" + appID
 	return uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00deployment")).String(),
 		uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00build")).String()
@@ -984,7 +1004,7 @@ func githubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) 
 // IntentIDs lets an orchestrator recover the exact deployment/build before
 // re-enqueuing a request whose reply was lost.
 func IntentIDs(intentID, appID string) (string, string) {
-	return githubDeliveryIDs("intent:"+intentID, appID)
+	return GitHubDeliveryIDs("intent:"+intentID, appID)
 }
 
 func createDeployment(ctx context.Context, store Store, p EnqueueParams, input state.Deployment) (state.Deployment, error) {

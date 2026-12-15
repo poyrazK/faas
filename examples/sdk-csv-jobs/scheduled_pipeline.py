@@ -1,6 +1,6 @@
 """A fixed, verified import snapshot reviewed on a native nightly schedule."""
 
-from faas_sdk.preview import PipelineSchedule, PipelineScope
+from gregale.preview import PipelineSchedule, PipelineScope
 from reviewed_pipeline_generated import Input, Output, contract
 
 

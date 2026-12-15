@@ -52,15 +52,16 @@ release that renders them.
 
 ## 2. schedd on the control plane
 
-No Ansible template renders these yet. Write the drop-in by hand:
+`roles/control_plane_service` renders schedd's
+`60-faas-schedd-agents.conf` from the control-plane vars (production's are
+in `group_vars/control_plane/agent_runs.yml`):
 
-```ini
-# /etc/systemd/system/faas-schedd.service.d/60-agents.conf
-[Service]
-Environment=FAAS_SCHEDD_AGENT_RUNS=1
-Environment=FAAS_SCHEDD_AGENT_RUN_NODES=<compute node names, e.g. bhs-2.faas,bhs-3.faas>
-Environment=FAAS_SCHEDD_SANDBOXES=1
-Environment=FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE=1
+```yaml
+faas_schedd_agent_runs: true
+faas_schedd_agent_run_nodes: [bhs-3.faas, bhs-2.faas]   # schedd node names
+faas_schedd_sandboxes: true
+faas_schedd_sandbox_measured_charge: true
+faas_schedd_sandbox_ephemeral_detach: false
 ```
 
 List a node only once it runs a release with `vmmd_agent_runs` on: an
@@ -68,9 +69,20 @@ older vmmd refuses the session. Turn measured charge on only once every
 listed node publishes its charges (step 1); until then sessions are
 charged `ram_mb` + 8 MB once their start grace ends.
 
+Converge only this role; it restarts schedd when the drop-in changes:
+
 ```bash
-systemctl daemon-reload && systemctl restart faas-schedd
+ansible-playbook -i deploy/ansible/.generated/inventory/hosts.ini deploy/ansible/bootstrap.yml \
+  --limit control_plane -e '{"faas_cp_converge_roles": ["control_plane_service"]}'
 ```
+
+With `faas_schedd_agent_runs` on, the role deletes the 2026-12-04 hand
+drop-in `/etc/systemd/system/faas-schedd.service.d/60-agents.conf`, and
+refuses to while that file sets anything the managed drop-in does not render
+(move such settings, e.g. `FAAS_SCHEDD_AGENT_STEPS`, to their own drop-in
+first). Names that are not compute nodes of the converged inventory are dropped.
+Off, or with none of the listed nodes in the inventory, it renders nothing and
+leaves a hand drop-in alone.
 
 ## 3. agentd on the control plane
 
@@ -78,7 +90,10 @@ systemctl daemon-reload && systemctl restart faas-schedd
 
 ```yaml
 faas_agentd_managed: true
-faas_agentd_env_src: <controller-local file>   # DATABASE_URL=postgres:///faas?host=/run/postgresql&user=faas_shared
+# DATABASE_URL: a local-socket URL with peer authentication carries no
+# secret, so it can live in group_vars; any other URL goes in a
+# controller-local file (faas_agentd_env_src). Set exactly one.
+faas_agentd_database_url: "postgres:///faas?host=/run/postgresql&user=faas_shared"
 faas_agentd_sandboxes: true
 # Optional: sessions this replica holds at once, 1-1000 (default 64). Size it
 # to the sandbox nodes' memory (ADR-20261205174347 §3).
@@ -106,17 +121,25 @@ For a `tcp://` target, the role:
 
 `pki_renew.yml` renews it.
 
-**From the 2026-12-04 hand setup:** delete these stopgap drop-ins after the
-role's first run, then `systemctl daemon-reload && systemctl restart faas-agentd`:
+Production's values are in `group_vars/control_plane/agentd.yml` (managed only
+when `faas_environment` is `production`), so a release's control-plane
+converge runs this role.
 
-- `/etc/systemd/system/faas-agentd.service.d/55-faas-agentd-db.conf`:
-  `faas_agentd_env_src` replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/56-faas-agentd-schedd.conf`:
-  agentd borrowed meterd's leaf; the role's own leaf replaces it.
-- `/etc/systemd/system/faas-agentd.service.d/60-sandboxes.conf`:
-  `faas_agentd_sandboxes` replaces it.
+**From the 2026-12-04 hand setup:** the role retires these drop-ins itself,
+and refuses while one sets anything it does not render
+(`roles/_shared/tasks/retire_hand_dropin.yml`):
 
-Keep `50-faas-agentd.conf`: the role renders that one.
+- `55-faas-agentd-db.conf`: the role's `agentd.env` replaces it;
+- `56-faas-agentd-schedd.conf`, which lent agentd meterd's leaf: retired only
+  for a `tcp://` target, once agentd has its own;
+- `60-sandboxes.conf`, `61-sandbox-concurrency.conf`,
+  `62-sandbox-workspaces.conf`: `50-faas-agentd.conf` renders them.
+
+apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
+way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
+`FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
+`faas_sandbox_web_network` and `faas_sandbox_browser*`
+(`group_vars/control_plane/sandbox_sessions.yml`).
 
 ## 4. Release to an account
 

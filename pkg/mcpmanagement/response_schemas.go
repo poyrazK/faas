@@ -165,13 +165,21 @@ func stringSchemaList(value any) []string {
 // result's structured content) follows, once for the whole catalog
 // (ADR-20261103193000, amendment 2026-11-13).
 const errorContractURI = "gregale://contracts/errors"
+const releaseVerificationContractURI = "gregale://contracts/release-verification"
 
 func readErrorContract(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-	schema := toolErrorSchema()
+	return readContract(req.Params.URI, toolErrorSchema())
+}
+
+func readReleaseVerificationContract(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+	return readContract(req.Params.URI, verificationSchema(true))
+}
+
+func readContract(uri string, schema map[string]any) (*mcp.ReadResourceResult, error) {
 	schema["$defs"] = map[string]any{"recovery": recoverySchema()}
 	data, err := json.Marshal(schema)
 	if err != nil {
 		return nil, err
 	}
-	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/schema+json", Text: string(data)}}}, nil
+	return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "application/schema+json", Text: string(data)}}}, nil
 }

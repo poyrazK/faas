@@ -119,7 +119,16 @@ func (j *sandboxJourney) persistent(t *testing.T) {
 // plan without them (SandboxPersistentMax 0).
 func (j *sandboxJourney) createPersistent(t *testing.T) string {
 	t.Helper()
+	return j.createPersistentWith(t, nil)
+}
+
+// createPersistentWith is createPersistent with extra create fields.
+func (j *sandboxJourney) createPersistentWith(t *testing.T, extra map[string]any) string {
+	t.Helper()
 	body := map[string]any{"preset": "codex", "kind": "persistent", "labels": map[string]string{"e2ej": j.label}}
+	for k, v := range extra {
+		body[k] = v
+	}
 	res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes", body, j.key)
 	if res.err != nil {
 		t.Fatalf("create persistent sandbox: %v", res.err)

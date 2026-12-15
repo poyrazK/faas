@@ -5,12 +5,12 @@ from uuid import UUID
 import httpx
 import pytest
 
-from faas_sdk import FaaSClient
-from faas_sdk.preview.api.apps import get_route_health_investigation
-from faas_sdk.preview.models import (
+from gregale import FaaSClient
+from gregale.preview.api.apps import get_route_health_investigation
+from gregale.preview.models import (
     RouteHealthInvestigation,
 )
-from faas_sdk.types import UNSET
+from gregale.types import UNSET
 
 
 @pytest.mark.parametrize("fixture", ["route-investigation.json", "route-latency-investigation.json"])

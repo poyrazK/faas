@@ -105,7 +105,7 @@ func TestDockerfileBuildTimeOptionsHashAndCopy(t *testing.T) {
 	if full.CacheFrom[0] != "node:22" || full.ExtraHosts[0].IP != "1.2.3.4" || full.Ulimits[0].Soft != 1 || full.Labels["a"] != "b" {
 		t.Fatalf("Clone shares state: %+v", full)
 	}
-	if got := (&api.DockerfileBuildOptions{CacheFrom: []string{"node:22", "docker.io/library/node:20", "ghcr.io/acme/api:c"}}).CacheFromRepositories(); !slices.Equal(got, []string{"docker.io/library/node", "ghcr.io/acme/api"}) {
-		t.Fatalf("CacheFromRepositories() = %q", got)
+	if got := (&api.DockerfileBuildOptions{CacheFrom: []string{"node:22", "docker.io/library/node:20", "ghcr.io/acme/api:c"}}).RegistryRepositories(); !slices.Equal(got, []string{"docker.io/library/node", "ghcr.io/acme/api"}) {
+		t.Fatalf("RegistryRepositories() = %q", got)
 	}
 }

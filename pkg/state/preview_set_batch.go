@@ -344,6 +344,8 @@ func (s *PgStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, a
 		on conflict (account_id, installation_id, repo_full_name, pr_number)
 		do update set commit_sha = excluded.commit_sha, root_app_id = excluded.root_app_id,
 		member_app_ids = excluded.member_app_ids, closed_at = null, setup_error = null,
+		configuration_preflight = case when pr_preview_sets.commit_sha = excluded.commit_sha
+		  and pr_preview_sets.root_app_id = excluded.root_app_id then pr_preview_sets.configuration_preflight end,
 		member_pins = null, member_pins_head = null, branch_fallback = excluded.branch_fallback, updated_at = now()`,
 		set.InstallationID, set.RepoFullName, set.PRNumber, set.CommitSHA, set.RootAppID, set.MemberAppIDs, set.BranchFallback); err != nil {
 		return nil, fmt.Errorf("state: replace PR preview set: %w", err)
@@ -773,6 +775,9 @@ func (m *MemStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, 
 	}
 	if m.previewSets == nil {
 		m.previewSets = make(map[string]PRPreviewSet)
+	}
+	if previous.RootAppID == set.RootAppID && previous.CommitSHA == set.CommitSHA {
+		set.Configuration = previous.Configuration
 	}
 	m.previewSets[key] = set
 	return reserved, nil

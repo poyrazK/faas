@@ -48,6 +48,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
+	"github.com/onebox-faas/faas/pkg/apid/buildimagepins"
 	"github.com/onebox-faas/faas/pkg/apid/deploystaging"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	"github.com/onebox-faas/faas/pkg/apid/projectmigration"
@@ -1071,6 +1072,9 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 	// The whole selection deploys or none of it: a budget that runs out
 	// part-way left the project on mixed releases.
 	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, len(touched), timeNow().UTC())
+	// service:<name> build contexts wait for the build of the service whose
+	// image they read (ADR-20261209221722).
+	imagePins := buildimagepins.New(s.store, acct.ID, project.ID, environment, touched)
 	for _, app := range touched {
 		res := appliedBuild{Slug: app.Slug, AppID: app.ID}
 		if rateShortfall != "" {
@@ -1140,6 +1144,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 				}
 			}
 			res.DeploymentID, res.BuildID = cronPlan.plan.Reuse.ID, cronPlan.plan.Reuse.BuildID
+			imagePins.Record(app, res.DeploymentID)
 			res.Configuration = s.readProjectDeploymentConfiguration(ctx, acct.ID, res.DeploymentID)
 			accepted[strings.ToLower(app.WorkloadName)] = true
 			out = append(out, res)
@@ -1204,6 +1209,12 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			// layout to the customer.
 			s.log.Warn("apid: apply stage tarball failed", "app_id", app.ID, "slug", app.Slug, "project_id", project.ID, "err", stageErr)
 			res.Error = "stage failed (server logs carry the detail)"
+			out = append(out, res)
+			continue
+		}
+		if detail := stagedContextsOverLimit(app, bytes, acct.Plan); detail != "" {
+			_ = os.Remove(staged)
+			res.Error = detail
 			out = append(out, res)
 			continue
 		}
@@ -1384,6 +1395,21 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			operationID = run.OperationID(app.ID)
 			buildDependencies = run.BuildDependencies(app.ID)
 		}
+		pins, refusal, pinErr := imagePins.Pins(ctx, app)
+		if refusal != "" || pinErr != nil {
+			_ = os.Remove(staged)
+			if rbErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), settings); rbErr != nil {
+				s.log.Warn("apid: roll back project service settings", "app_id", app.ID, "err", rbErr)
+			}
+			res.Error = refusal
+			if pinErr != nil {
+				s.log.Warn("apid: pin service build contexts", "app_id", app.ID, "err", pinErr)
+				res.Error = "service build contexts could not be resolved (server logs carry the detail)"
+			}
+			out = append(out, res)
+			continue
+		}
+		buildDependencies = append(buildDependencies, pins...)
 		readinessCheck, livenessCheck := projectReadinessOverrides(app.Manifest, acct.Plan)
 		enqParams := apidsource.EnqueueParams{
 			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, capture),
@@ -1468,6 +1494,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			continue
 		}
 		res.DeploymentID = enqRes.DeploymentID
+		imagePins.Record(app, enqRes.DeploymentID)
 		if capture.postgresChanges != nil && capture.postgresChanges.OwnerEnv != "" {
 			res.PostgresChanges = &api.ProjectPostgresChangesInstall{
 				OwnerEnv: capture.postgresChanges.OwnerEnv,
@@ -1581,7 +1608,12 @@ func (s *server) stageApplyTarball(
 	}
 	repackage := func() error { return githubd.RepackageRepositoryTree(ctx, os.DirFS(scanDir), dst) }
 	if composeContext {
-		repackage = func() error { return githubd.RepackageRootTree(ctx, os.DirFS(scanDir), app.RootDir, dst) }
+		// Local build.additional_contexts travel with the narrowed context
+		// (ADR-20261209090000).
+		contexts := app.Manifest.DockerfileBuild.LocalContextDirs()
+		repackage = func() error {
+			return githubd.RepackageRootTreeWithContexts(ctx, os.DirFS(scanDir), app.RootDir, contexts, dst)
+		}
 	}
 	if err := repackage(); err != nil {
 		_ = os.Remove(dst)
@@ -2134,7 +2166,8 @@ func (s *server) scanService(
 	if _, shared := projectaccess.From(r.Context()); shared {
 		observedApps = 0
 		for _, app := range acctApps {
-			if (app.Status == state.AppActive || app.Status == state.AppEvictedCold) && !state.IsDeveloperApp(app) && app.PreviewOfSlug == "" {
+			// The exempt Gregale Auth app is not a deployed app (ADR-20261206194000).
+			if (app.Status == state.AppActive || app.Status == state.AppEvictedCold) && !state.IsDeveloperApp(app) && app.PreviewOfSlug == "" && app.ManagedKind == "" {
 				observedApps++
 			}
 		}

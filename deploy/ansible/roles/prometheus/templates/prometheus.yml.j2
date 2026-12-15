@@ -44,6 +44,10 @@ rule_files:
   # ADR-1027 native database nodes (pgproxyd, vmmd, dbbackupd). Inert on
   # a fleet without database nodes: no series match.
   - /etc/prometheus/database_nodes.rules.yml
+{% if prom_object_storage_follower_targets | default([]) | length > 0 %}
+  - /etc/prometheus/object_node_follower_inventory.yml
+  - /etc/prometheus/object_node_follower.yaml
+{% endif %}
 
 # Alertmanager — loopback-only, dialed from the Prometheus binary on the
 # same box. Wired here so the operator's pager sees what the dashboard
@@ -113,6 +117,15 @@ scrape_configs:
   - job_name: "schedd-compute"
     http_sd_configs:
       - url: "{{ prom_compute_schedd_discovery_url }}"
+        refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
+    target_limit: {{ prom_compute_metrics_target_limit }}
+    metrics_path: "/metrics"
+  # Connection-survival ADR: forwardd where its overlay listener is on; apid
+  # lists only nodes that publish forward_target_url, so this stays empty
+  # until one does.
+  - job_name: "forwardd"
+    http_sd_configs:
+      - url: "{{ prom_compute_forwardd_discovery_url }}"
         refresh_interval: "{{ prom_compute_metrics_discovery_refresh_interval }}"
     target_limit: {{ prom_compute_metrics_target_limit }}
     metrics_path: "/metrics"

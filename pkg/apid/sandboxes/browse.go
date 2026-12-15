@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -212,8 +213,15 @@ func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) ap
 	out := api.SandboxActionResult{SandboxID: id, Seq: seq, Kind: res.Kind, URL: res.Args.URL, Ref: res.Args.Ref, Key: res.Args.Key,
 		Direction: res.Args.Direction, Values: res.Args.Values, WaitFor: res.Args.WaitFor, WaitMS: res.Args.WaitMS, Paths: res.Args.Paths,
 		Tab: res.Args.Tab, Tool: res.Args.Tool, State: res.State, ExitCode: res.ExitCode}
+	if slices.Contains(api.SandboxBrowserActionKinds, res.Kind) {
+		// ADR-20261211201414: a desktop action's button is its own.
+		out.Button, out.SandboxBrowserForm = res.Args.Button, res.Args.SandboxBrowserForm
+	}
 	if res.Screenshot.Key != "" && res.Screenshot.Bytes > 0 {
 		out.ScreenshotURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/screenshot"
+	}
+	if res.PDF.Key != "" && res.PDF.Bytes > 0 {
+		out.PDFURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/pdf"
 	}
 	switch {
 	case res.ExitCode != nil && *res.ExitCode == 0 && json.Valid(res.Output):
@@ -260,6 +268,59 @@ func (h *Handler) ActionScreenshot(w http.ResponseWriter, r *http.Request, acct 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	_, _ = io.Copy(w, src)
+}
+
+// ActionPDF handles GET /v1/sandboxes/{id}/actions/{seq}/pdf: the PDF a pdf
+// action kept (ADR-20261208072512 §3), until its retention ends.
+func (h *Handler) ActionPDF(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !h.configured(w) {
+		return
+	}
+	body, size, problem := h.openActionPDF(r, acct)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	defer func() { _ = body.Close() }()
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.Header().Set("Content-Disposition", `attachment; filename="`+r.PathValue("id")+"-"+r.PathValue("seq")+`.pdf"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = io.Copy(w, io.LimitReader(body, size))
+}
+
+// openActionPDF opens the PDF the request's action kept and answers its
+// size, or the problem why it cannot be served.
+func (h *Handler) openActionPDF(r *http.Request, acct state.Account) (io.ReadCloser, int64, *api.Problem) {
+	store, ok := h.Store.(BrowserStore)
+	if !ok {
+		return nil, 0, api.ErrCapacity("browser sessions are unavailable on this control-plane host")
+	}
+	seq, err := strconv.Atoi(r.PathValue("seq"))
+	if err != nil || seq < 1 {
+		return nil, 0, api.ErrValidation("seq must be an action's sequence number, from 1")
+	}
+	res, err := store.SandboxActionResult(r.Context(), acct.ID, r.PathValue("id"), seq)
+	if err != nil {
+		return nil, 0, h.problem(acct, "sandbox.action.pdf", err)
+	}
+	pdf := res.PDF
+	if pdf.Key == "" || pdf.Bytes <= 0 || pdf.Bytes > int64(api.SandboxBrowserPDFMaxBytes) {
+		return nil, 0, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "PDF not found",
+			"the action is not a pdf action that kept its PDF, or the PDF is past its retention")
+	}
+	if h.Files == nil {
+		return nil, 0, api.ErrCapacity("PDFs are unavailable on this control-plane host")
+	}
+	body, err := h.Files.Get(r.Context(), pdf.Key)
+	if err != nil {
+		if h.Log != nil {
+			h.Log.Warn("sandboxes: read pdf", "sandbox_id", r.PathValue("id"), "err", err)
+		}
+		return nil, 0, api.ErrCapacity("the PDF could not be read")
+	}
+	return body, pdf.Bytes, nil
 }
 
 // openActionScreenshot opens the screenshot the request's action kept and

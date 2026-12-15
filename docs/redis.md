@@ -1,7 +1,6 @@
 # Redis-compatible caches (Valkey)
 
-> Preview. Redis-compatible caches are available on Hobby, Pro and Scale
-> once they are enabled for your account.
+> Beta. Redis-compatible caches are available on Hobby, Pro and Scale.
 
 Gregale runs Redis-compatible caches on [Valkey](https://valkey.io), the
 open-source fork of Redis. Every Redis client library and `redis-cli` work

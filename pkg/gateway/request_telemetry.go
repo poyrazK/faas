@@ -38,6 +38,8 @@ import (
 	"github.com/google/uuid"
 )
 
+type previewTelemetryRequestIDKey struct{}
+
 // RequestTelemetryRow is the unit of work shared between recorder +
 // publisher + apid receiver. Field names match the
 // request_telemetry table columns in migrations/00427_ verbatim so
@@ -54,9 +56,8 @@ import (
 // recorder's enqueue boundary (RecordFromObserve) so a publisher
 // collapse never has to reason about zero.
 type RequestTelemetryRow struct {
-	// preserveExact is set only for an authoritatively resolved scenario
-	// target. It retains per-request time/instance evidence without changing
-	// ordinary production aggregation or the bounded ring (ADR-429).
+	// preserveExact marks an authoritatively resolved scenario target or an
+	// authenticated production serving check. The bounded ring still applies.
 	preserveExact bool
 	// exactSample marks a request the debugger is likely to be asked about:
 	// a server error, or a request to an app with in-guest tracing. The
@@ -72,19 +73,20 @@ type RequestTelemetryRow struct {
 	// EventID identifies the collapsed usage increment represented by this
 	// row. It is generated once at the recorder boundary and retained through
 	// publisher retries for idempotent apid ledger writes.
-	EventID        uuid.UUID
-	AccountID      uuid.UUID
-	AppID          uuid.UUID
-	DeploymentID   uuid.UUID
-	Route          string // route template (e.g. "GET /v1/users/{id}"), NOT expanded URL
-	Method         string // closed enum: GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS
-	Status         int    // 100-599 (CHECK constraint)
-	LatencyMS      int    // wall-clock from Handler.ServeHTTP entry to observe exit
-	ColdBoot       bool   // true when this request woke a fresh instance
-	TraceID        string // W3C trace-id hex (32 chars); "" when unset
-	ReceivedAt     time.Time
-	AdmittedMinute time.Time // Public request start minute used by release comparisons.
-	Count          int       // PR-B: collapse aggregate; >= 1 (CHECK in 00428). Recorder sets to 1.
+	EventID         uuid.UUID
+	AccountID       uuid.UUID
+	AppID           uuid.UUID
+	DeploymentID    uuid.UUID
+	Route           string // route template (e.g. "GET /v1/users/{id}"), NOT expanded URL
+	Method          string // closed enum: GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS
+	Status          int    // 100-599 (CHECK constraint)
+	LatencyMS       int    // wall-clock from Handler.ServeHTTP entry to observe exit
+	ColdBoot        bool   // true when this request woke a fresh instance
+	PublicRequestID string // Gateway-minted ID for exact preview or production check evidence.
+	TraceID         string // W3C trace-id hex (32 chars); "" when unset
+	ReceivedAt      time.Time
+	AdmittedMinute  time.Time // Public request start minute used by release comparisons.
+	Count           int       // PR-B: collapse aggregate; >= 1 (CHECK in 00428). Recorder sets to 1.
 	// AnalyticsCounted is set when the gateway counted the row into its own
 	// analytics rollups, so apid must not count it again
 	// (ADR-20261103113952 amendment 5).
@@ -129,6 +131,10 @@ type RequestTelemetryRow struct {
 	// Set only for anonymous traffic on an authoritative tenant surface.
 	PlatformTenantSurfaceID              string
 	PlatformTenantJWTAuthorizationRuleID string
+	// SubjectHash is api.SubjectHash of the verified JWT's sub, with a tenant
+	// only (ADR-20261209093623 slice 3c). Only exact rows keep it: a bucket
+	// representative is not one request, so collapse clears it.
+	SubjectHash string
 	// UsageOutboxed suppresses the debugger's legacy financial increment when
 	// usage is in the outbox or this is deliberately nonfinancial evidence
 	// (rejected admissions and internal dependency observations). It is not
@@ -275,7 +281,7 @@ func (r *requestTelemetryRecorder) RecordFromObserve(row RequestTelemetryRow) {
 	if row.EventID == uuid.Nil {
 		row.EventID = uuid.New()
 	}
-	row.AnalyticsCounted = r.analytics.count(row)
+	row.AnalyticsCounted = row.AnalyticsCounted || r.analytics.count(row)
 	r.enqueue(row)
 }
 

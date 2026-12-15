@@ -241,6 +241,30 @@
     path: /etc/systemd/system/faas-s3-gatewayd.service
   register: prom_s3_gateway_unit
 
+- name: prometheus — read the follower monitoring inventory
+  ansible.builtin.include_tasks: object_storage_followers.yml
+
+- name: prometheus — install enrolled follower monitoring rules
+  when: prom_object_storage_follower_targets | length > 0
+  block:
+    - name: prometheus — install the canonical follower rules
+      ansible.builtin.copy:
+        src: ../../../../../pkg/promqlrules/object_node_follower.yaml
+        dest: /etc/prometheus/object_node_follower.yaml
+        owner: prometheus
+        group: prometheus
+        mode: "0644"
+      notify: reload prometheus
+
+    - name: prometheus — render independently expected follower targets
+      ansible.builtin.template:
+        src: object_node_follower_inventory.yml.j2
+        dest: /etc/prometheus/object_node_follower_inventory.yml
+        owner: prometheus
+        group: prometheus
+        mode: "0644"
+      notify: reload prometheus
+
 - name: prometheus — drop scrape config
   ansible.builtin.template:
     src: prometheus.yml.j2

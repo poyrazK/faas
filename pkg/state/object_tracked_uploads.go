@@ -97,7 +97,7 @@ func validTrackedUploadFinish(c ObjectUploadCompletion) bool {
 		return false
 	}
 	switch c.ErrorCode {
-	case "preparation_expired", "usage_unavailable", "dispatch_failed", "provider_write_rejected":
+	case "preparation_expired", "staging_failed", "usage_unavailable", "dispatch_failed", "provider_write_rejected":
 		return true
 	default:
 		return false

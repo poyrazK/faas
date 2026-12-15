@@ -66,6 +66,7 @@ func (m *MemStore) SetProductCustomerPaymentMethod(_ context.Context, account, a
 	if !ok {
 		return api.ProductCustomer{}, ErrNotFound
 	}
+	prior := customer
 	switch {
 	case onFile && customer.PaymentMethodAt == nil:
 		// Postgres keeps microseconds; both stores return what they keep.
@@ -75,6 +76,7 @@ func (m *MemStore) SetProductCustomerPaymentMethod(_ context.Context, account, a
 		customer.PaymentMethodAt = nil
 	}
 	d.customers[app+"/"+tenant] = customer
+	m.publishProductCustomerEventsLocked(account, app, &prior, customer, time.Now().UTC())
 	return customer, nil
 }
 
@@ -108,6 +110,7 @@ func (m *MemStore) ResolveProductTrials(_ context.Context, now time.Time) ([]Pro
 	for _, c := range due {
 		app := c.key[:strings.Index(c.key, "/")]
 		customer, ended := c.customer, *c.customer.TrialEndsAt
+		prior := c.customer
 		plan := d.revisions[app+"/"+customer.Revision].Spec.Plans[customer.Plan]
 		r := ProductTrialResolution{AccountID: m.apps[app].AccountID, AppID: app, TenantID: customer.TenantID, Plan: customer.Plan,
 			RequiresPaymentMethod: plan.RequiresPaymentMethod, TrialEndsAt: ended}
@@ -122,6 +125,7 @@ func (m *MemStore) ResolveProductTrials(_ context.Context, now time.Time) ([]Pro
 		}
 		customer.TrialResolvedAt = &resolved
 		d.customers[c.key] = customer
+		m.publishProductCustomerEventsLocked(r.AccountID, app, &prior, customer, now)
 		out = append(out, r)
 	}
 	return out, nil

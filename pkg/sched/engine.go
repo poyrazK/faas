@@ -590,6 +590,10 @@ type Engine struct {
 	jobExitWaiter JobExitWaiter
 	// jobContext is the schedd lifecycle context used by exit supervisors.
 	jobContext context.Context
+	// jobExitWatches holds one key per claimed task attempt this process
+	// supervises (jobExitWatchKey), so dispatch and the restart re-arm in
+	// RearmJobExitWatches never wait on the same attempt twice.
+	jobExitWatches sync.Map
 
 	// rebalanceCooldownSeconds is the Tier A4 (ADR-064) cooldown
 	// between two successful reassignments of the same app. Default
@@ -9869,15 +9873,28 @@ func sealedEnvDeliveryFromRowsWithIntent(rows []state.AppSecret, accountID, appI
 	}
 	// Implicit legacy all-secrets delivery omits migration credentials, while
 	// explicit Git aliases cannot bypass the release-task privilege boundary.
+	// A build-only secret is skipped, not refused (ADR-20261209114649).
 	for source := range requestedSources {
-		if !allowed[source] {
+		if !allowed[source] && index[source].SecretClass != state.SecretClassBuild {
 			return sealedEnvDelivery{}, fmt.Errorf("secret %q is restricted to release tasks", source)
 		}
 	}
+	var withheld []string
 	for envKey, ref := range refs {
-		if !allowed[strings.TrimPrefix(ref, api.SecretRefPrefix)] {
+		source := strings.TrimPrefix(ref, api.SecretRefPrefix)
+		if !allowed[source] {
+			if _, explicit := requestedSources[source]; explicit && index[source].SecretClass == state.SecretClassBuild {
+				withheld = append(withheld, envKey)
+			}
 			delete(refs, envKey)
 		}
+	}
+	if len(withheld) > 0 {
+		// Names only: a reference to a build-only secret leaves its key unset,
+		// and this is the trail from a missing variable back to the class.
+		sort.Strings(withheld)
+		slog.Default().Info("sched: build-only secrets withheld from workload",
+			"app_id", appID, "scope", scope, "env_keys", strings.Join(withheld, ","))
 	}
 	if release {
 		for _, row := range eligible {

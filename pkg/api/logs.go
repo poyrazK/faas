@@ -6,7 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // MaxLogGrepPatternBytes caps LogFilter.Grep. It lives here, not in
@@ -43,6 +46,8 @@ type LogFilter struct {
 	Grep string
 	// Since is an RFC3339 timestamp lower-bound on the line timestamp.
 	Since string
+	// Until is an exclusive RFC3339 upper bound for a non-follow snapshot.
+	Until string
 	// Level is a severity floor on the structured `level` field
 	// (info, warn, error). Empty = no level filter. The CLI and the
 	// apid handler both call IsValidLogLevel before forwarding so an
@@ -73,6 +78,9 @@ type LogFilter struct {
 type ArchiveLogSelector struct {
 	InstanceID string
 	Date       string
+	// Optional inclusive start and exclusive end within the selected UTC day.
+	Since string
+	Until string
 }
 
 // validLogLevels is the canonical set the CLI (cmd/faas/commands2.go)
@@ -136,7 +144,16 @@ func (c *Client) StreamAppLogs(ctx context.Context, slug, deploymentID string, f
 	if opts.Level != "" {
 		q.Set("level", opts.Level)
 	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
 	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?"+q.Encode())
+}
+
+// StreamAppLatestArchivedLogs opens the server-selected latest per-app
+// archive day for a logs-only app token. It cannot name an instance or date.
+func (c *Client) StreamAppLatestArchivedLogs(ctx context.Context, slug string) (io.ReadCloser, error) {
+	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?archive=latest")
 }
 
 // StreamAppArchivedLogs opens the durable log archive for one instance and UTC
@@ -147,6 +164,12 @@ func (c *Client) StreamAppArchivedLogs(ctx context.Context, slug string, selecto
 	q.Set("archive", "1")
 	q.Set("date", selector.Date)
 	q.Set("instance", selector.InstanceID)
+	if selector.Since != "" {
+		q.Set("since", selector.Since)
+	}
+	if selector.Until != "" {
+		q.Set("until", selector.Until)
+	}
 	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?"+q.Encode())
 }
 
@@ -180,6 +203,28 @@ func (c *Client) StreamDeploymentLogs(ctx context.Context, id string, beforeSeq 
 		path += q[1:]
 	}
 	return c.stream(ctx, path)
+}
+
+// DeploymentBuildLogsIDHeader confirms a snapshot was attributed by APID.
+const DeploymentBuildLogsIDHeader = "X-Gregale-Build-ID"
+
+// StreamDeploymentBuildLogs opens a bounded snapshot for an exact build.
+// APID versions that only support deployment-wide logs omit the identity header.
+func (c *Client) StreamDeploymentBuildLogs(ctx context.Context, deploymentID, buildID string, limit int) (io.ReadCloser, error) {
+	if !ValidDeploymentResponseCheckID(deploymentID) || !ValidDeploymentResponseCheckID(buildID) {
+		return nil, ErrValidation("exact deployment and build IDs are required")
+	}
+	build := uuid.MustParse(buildID).String()
+	query := url.Values{"build_id": {build}, "follow": {"0"}, "limit": {strconv.Itoa(limit)}}
+	resp, err := c.streamResponse(ctx, "/v1/deployments/"+url.PathEscape(deploymentID)+"/logs?"+query.Encode())
+	if err != nil {
+		return nil, err
+	}
+	if resp.Header.Get(DeploymentBuildLogsIDHeader) != build {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("API did not confirm the selected build's log snapshot")
+	}
+	return resp.Body, nil
 }
 
 // StreamEvents opens GET /v1/events — the multi-channel push surface
@@ -219,6 +264,14 @@ func (c *Client) StreamEvents(ctx context.Context) (io.ReadCloser, error) {
 // public API can stay "return io.ReadCloser, error" without dragging
 // response.closer semantics into every helper.
 func (c *Client) stream(ctx context.Context, path string) (io.ReadCloser, error) {
+	resp, err := c.streamResponse(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+func (c *Client) streamResponse(ctx context.Context, path string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return nil, err
@@ -236,7 +289,7 @@ func (c *Client) stream(ctx context.Context, path string) (io.ReadCloser, error)
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return nil, apiErrorFromResponse(resp, data)
 	}
-	return resp.Body, nil
+	return resp, nil
 }
 
 // ParkedLogsSelection picks the archive that holds a parked app's most recent

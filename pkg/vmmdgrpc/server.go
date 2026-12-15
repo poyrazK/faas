@@ -303,6 +303,8 @@ type Server struct {
 	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
 	sandboxDetachMu sync.Mutex
 	sandboxStopping bool
+	// sandboxAdopt: see WithSandboxAdoption.
+	sandboxAdopt bool
 	// sandboxReattachGrace is how long a detached VM waits; zero is
 	// api.SandboxReattachGraceSec. Tests shorten it.
 	sandboxReattachGrace time.Duration
@@ -314,7 +316,10 @@ type Server struct {
 	sandboxStorage storage.StorageBackend
 	// sandboxVolumes keeps persistent sessions' workspace volumes
 	// (ADR-20261122132055 §4); nil refuses sessions with one.
-	sandboxVolumes       *fcvm.SandboxVolumes
+	sandboxVolumes *fcvm.SandboxVolumes
+	// namedVolumeReads counts the VMs reading each materialised named
+	// volume version (ADR-20261209094558 §2.4).
+	namedVolumeReads     materialised
 	executionFileStorage storage.StorageBackend
 
 	vmm VmmdAPI
@@ -347,6 +352,9 @@ type Server struct {
 	// in cmd/vmmd; nil-safe so unit tests that don't care about
 	// CPU can pass nil to NewWithCPU.
 	cpuCache *cpustats.Cache
+	// sandboxStatsEvery is the session stats sampling interval;
+	// api.SandboxStatsSampleSec when zero. Tests shorten it.
+	sandboxStatsEvery time.Duration
 	// netCache holds the per-instance byte counter cache used by
 	// Stats() to populate net_tx_bytes on the wire (ADR-046,
 	// step 7). The cache is fed by cmd/vmmd/network_poller.go
@@ -376,6 +384,9 @@ type Server struct {
 	// edgeHeaderSecrets opens sealed edge-rule request headers
 	// (ADR-20261110210000 slice 3i); nil refuses forwards that name one.
 	edgeHeaderSecrets EdgeHeaderSecretOpener
+	// consumerTickets issues fetch-mode consumer credential tickets
+	// (ADR-20261206150000 §5); nil refuses forwards that need one.
+	consumerTickets *ConsumerCredentialTickets
 	// bridgeStreamHeadroom is vmmd's bridge_stream_headroom switch
 	// (ADR-20261026120000); every stream bridge manager takes it.
 	bridgeStreamHeadroom bool
@@ -687,6 +698,7 @@ func (s *Server) ForgetActivity(instance string) {
 	if s == nil || s.activity == nil {
 		return
 	}
+	s.streamBridges.takeActivityHold(instance)
 	s.activity.Forget(instance)
 }
 
@@ -2675,6 +2687,13 @@ func toProblem(err error) *api.Problem {
 		return api.NewProblem(402, "financial_budget_held", "Compute budget held", "The workload cannot reserve its next compute execution window.")
 	}
 
+	if errors.Is(err, fcvm.ErrCredentialBrokerUnsupported) {
+		return api.NewProblem(409, api.CodeSandboxCredentialBrokerUnsupported,
+			"Credential broker unavailable", "the node could not broker the session's credentials")
+	}
+	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
+		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
 	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
 		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,
 			"Egress proxy unavailable", "the node could not send the session through its egress proxy")

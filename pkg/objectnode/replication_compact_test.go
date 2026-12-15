@@ -193,6 +193,14 @@ func TestReplicationCompactionPreservesReceiptsMultipartBackupAndPromotion(t *te
 		t.Fatal(err)
 	}
 	next := reopenCompactionPrimary(t, follower)
+	completed, file, err := next.Get(complete.Bucket, complete.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	if len(completed.CompletedParts) != 1 || completed.CompletedParts[0].Number != part.Number || completed.CompletedParts[0].Size != part.Object.Size {
+		t.Fatal("backup and promotion lost the completed part layout", completed.CompletedParts)
+	}
 	if _, err = next.CompleteMultipart(t.Context(), active.Bucket, active.Key, active.ID, completion(selected), nil); err != nil {
 		t.Fatal("selected parts could not resume after promotion", err)
 	}

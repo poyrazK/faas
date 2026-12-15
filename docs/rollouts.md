@@ -2,36 +2,24 @@
 
 A new revision reaches traffic in stages. Deploy it dark first, optionally mirror live traffic to it, let Gregale move it through canary stages on evidence, and keep a user on one revision while it does.
 
+## Guides
+
+- [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md)
+- [Choose how a release reaches traffic](rollouts-canary-ladders.md)
+- [How the default canary decides](rollouts-automatic-canary.md)
+- [Keep one user on one revision during a rollout](rollouts-sticky-revisions.md)
+- [Roll back to an earlier revision](rollback-to-revision.md)
+
 ## Dark deployments
 
-Stage a revision, wait until it is ready, and keep production traffic on the
-current release:
-
-```bash
-gregale deploy --no-traffic
-```
-
-The command prints the new revision's preview URL and a copy-paste promotion
-command after readiness succeeds. For example:
-
-```
-✓ Staged v44 with 0% production traffic.
-  Preview: https://deploy-44-my-api.gregale.dev
-  Production remains on v43. https://my-api.gregale.app
-  Promote: gregale release traffic promote --app my-api --release v44 --if-serving v43
-```
-
-`--no-traffic` is the discoverable spelling for `--traffic-percent 0`. It is
-mutually exclusive with `--traffic-percent`, `--safe`, and canary flags. With
-`--json`, a waited dark deployment adds `preview_url` (when the platform's
-preview zone is enabled) and `promotion_command` to the deployment receipt.
-When one revision owns all production traffic, the command includes
-`--if-serving` so promotion fails with `traffic_serving_changed` (409) if
-another release takes over before you promote. If traffic is split or the
-CLI cannot read current traffic, inspect `gregale release traffic status APP` before
-promoting; the receipt omits `promotion_command` in that case.
-`--no-wait` returns once the dark deployment is queued, before a preview URL
-is guaranteed to be live.
+`gregale deploy --no-traffic` (the same as `--traffic-percent 0`) stages a
+revision, waits until it is ready, and keeps production traffic on the current
+release. It prints the revision's preview URL and a promotion command such as
+`gregale release traffic promote --app my-api --release v44 --if-serving v43`;
+`--if-serving` makes the promotion fail with `traffic_serving_changed` (409)
+if another release took over first. With `--json`, the receipt adds
+`preview_url` and `promotion_command`. See
+[Deploy a new version without traffic, then promote](rollouts-dark-deploy.md).
 
 ## Traffic mirroring
 
@@ -138,7 +126,8 @@ revision holds each one before moving on:
 | `custom` | the stages you give in `--canary-stages`, as `percent@duration` | |
 | `none` | all traffic at once, like `--rollout immediate` | |
 
-An unknown name fails with `invalid_canary_preset`.
+An unknown name fails with `invalid_canary_preset`. See
+[Choose how a release reaches traffic](rollouts-canary-ladders.md).
 
 Promotion is health-gated. If an alert rule with a `rollback` or `demote`
 action is firing, the ladder holds at its current stage rather than advancing.
@@ -185,95 +174,30 @@ on the serving release.
 
 A production release of an app that already serves traffic rolls out on the
 `adaptive` ladder with first-wake 5xx rollback even when the deploy names no
-rollout policy. This covers
-`gregale deploy`, GitHub App pushes, `gregale project apply`, the API, and
-Terraform, into the default scope or a project's `production` environment.
-It does not apply to an app's first deploy into that scope, PR previews,
-other project environments, atomic project releases (which cut every app
-over together), or service, worker, and job apps, which keep their own
-rollout behavior. A promotion into `production` gets the first-wake 5xx
-rollback and the post-release watch but no canary: its protected approval
-already stands in for the app's approval policy.
+rollout policy. This covers `gregale deploy`, GitHub App pushes,
+`gregale project apply`, the API, and Terraform, into the default scope or a
+project's `production` environment. It does not apply to an app's first deploy
+into that scope, PR previews, other project environments, atomic project
+releases, or service, worker, and job apps. A promotion into `production` gets
+the first-wake 5xx rollback and the post-release watch but no canary: its
+protected approval already stands in for the app's approval policy.
 
-The adaptive ladder sends 1%, then 10%, then 50%, then 100% of traffic to the
-new revision. Each stage lasts at least a minute and advances as soon as both
-revisions have answered at least 20 requests in that stage (your traffic, or
-the probes below) with no regression, no OOM kills, and no liveness restarts. A typical release
-reaches 100% in 3 to 5 minutes. When the evidence isn't in after 2 minutes,
-the stage follows the rules below.
+Each stage lasts at least a minute and advances once both revisions have
+answered 20 requests with no regression, OOM kill or liveness restart; a
+typical release reaches 100% in 3 to 5 minutes. For quiet apps Gregale probes
+both revisions with `GET /` twenty times a minute (billed like other running
+time); `release_probe_paths` (`gregale app my-api --release-probe-paths`)
+names up to three other paths, and a function is probed only when it sets
+them. A revision that its liveness probe restarts twice, and more than twice
+as often as the release it replaces, is aborted. For 30 minutes after 100%,
+the post-release watch rolls back a clear 5xx or p95 latency regression.
 
-At a terminal, `gregale deploy` follows the rollout live, printing each stage
-and why it advanced, until the release reaches 100% or is aborted. Press
-Ctrl-C to stop watching: the rollout keeps running, and
-`gregale release wait <id> --rollout` picks it up again. In CI, with
-`--json`, or with `--no-wait`, deploy returns once the candidate is live at
-1% and prints how to follow it; `--rollout safe` always waits for 100%.
-
-A quiet app may not send enough requests to compare the two revisions, so
-while the rollout runs Gregale sends `GET /` twenty times a minute to both the
-new and the previous revision. These probes go through your app's normal
-routing and auth, are not counted in your request analytics, and wake both
-revisions for the rollout, which is billed like any other running time
-(about 5 minutes for a quiet app). If the new revision answers the probes
-with 5xx more often than the previous one, the rollout is aborted and traffic
-returns to the previous revision. If the probes are clean, each stage
-advances after its first minute.
-
-To probe the routes that matter instead of `/`, name up to three of them:
-
-```bash
-gregale app my-api --release-probe-paths /healthz,/api/orders
-gregale app my-api --release-probe-paths ""   # back to /
-```
-
-Probes are always `GET`, and the twenty a minute are split across the paths.
-Pick cheap, read-only routes your app answers without a login; each path must
-be concrete, with no query, wildcard, or `{parameter}`. The setting is
-`release_probe_paths` in the app manifest and the API.
-
-A function is not probed unless it sets `release_probe_paths`: every path of
-a function is its handler, so a probe of `/` would run a queue or cron
-handler on an empty event. Its canary is judged on real traffic and runtime
-signals instead.
-
-Probes are ordinary requests to your app: they wake the new release and the
-one it replaces and keep both running while the rollout waits for evidence,
-and that running time is billed like any other request (about 0.09 GB-h for a
-quiet rollout of a 256 MB app). `release_policy: immediate` skips them.
-
-When probes cannot give an answer (for example, the probed path requires a login), a
-stage whose only problem is too few samples waits up to 5 more minutes after
-its 2 minutes and then advances, provided the new revision returned no 5xx
-responses, had no OOM kills, and was never restarted by its liveness probe.
-The first-wake 5xx rollback still protects the release once real traffic
-arrives. Set `release_policy: immediate` to turn both the rollout and its
-probes off.
-
-A new revision that its liveness probe restarts twice (and more than twice as
-often as the release it replaces) is treated as crash-looping: the rollout is
-aborted and traffic returns to the previous revision, even with no traffic.
-
-For 30 minutes after a release reaches 100%, Gregale keeps comparing it with
-the previous release's traffic from before the rollout. A clear 5xx or p95
-latency regression rolls it back automatically and records why on the
-deployment (`gregale release summary`). When the previous release had too
-little traffic to compare, the first-window bar applies instead, again leaving
-out 5xx the previous release also returned. This also covers immediate
-releases, and anything the canary's share of traffic did not show. Releases
-deployed with `--rollback-on-5xx=false` are not watched. The watch ends early
-only when a newer release takes traffic; deploying one with `--no-traffic`,
-scheduling one, or a build still running leaves the serving release watched.
-
-Opt out when you need an immediate cutover:
-
-```bash
-gregale deploy --rollout immediate             # this deploy only
-gregale deploy --rollback-on-5xx=false         # skip the automatic rollback
-gregale app my-api --release-policy immediate  # every future deploy
-```
-
+Opt out with `gregale deploy --rollout immediate`,
+`--rollback-on-5xx=false`, or `gregale app my-api --release-policy immediate`.
 An explicit `--rollout`, `--traffic-percent`, or `--rollback-on-5xx` (or the
-deprecated `--canary-preset`) always wins over the default.
+deprecated `--canary-preset`) always wins over the default. See
+[How the default canary decides](rollouts-automatic-canary.md) for the full
+rules.
 
 ### Why a rollout advanced, waits, or stopped
 
@@ -297,57 +221,22 @@ gate keeps only its `reason`.
 
 ### Keep one user on one revision
 
-Send a stable, opaque user or tenant identifier in `Gregale-Version-Key` when
-the same caller must stay in one rollout cohort across requests:
+Send a stable, opaque user or tenant identifier in `Gregale-Version-Key` (at
+most 256 bytes) and every request with that key lands on the same revision
+for the whole rollout, on every gateway; as a canary grows, callers already on
+the new revision stay there. The key is forwarded to the app, honored by
+managed service-to-service calls, and partitions response-cache entries by
+revision. Missing or invalid keys get normal weighted routing. It is cohort
+affinity, not a revision override or an authorization boundary.
 
-```bash
-curl -H 'Gregale-Version-Key: customer-42' https://my-api.gregale.app/account
-```
-
-Gregale hashes the app, the active rollout revisions, and the key, then applies
-the current traffic weights. The same key therefore selects the same revision
-across gateway replicas. When a two-revision canary grows from 1% to 10% to
-50%, callers already in the candidate cohort remain there and the cohort only
-expands. Session affinity still prefers the same VM, but only inside the
-revision selected by the version key.
-
-The key is forwarded to the app and honored by managed service-to-service
-calls, so propagate it when one request chain must see a consistent revision.
-Response-cache entries are partitioned by the selected revision as well. The
-value is trimmed, must be a single non-empty header no longer than 256 bytes,
-and cannot contain control characters; it is otherwise opaque. Missing or
-invalid values retain the normal weighted request distribution.
-
-This is cohort affinity, not a revision override or an authorization boundary:
-clients cannot name a deployment with it, and changing weights still controls
-the size of each cohort.
-
-For browser traffic, configure a cookie source on the app so ordinary page,
-image, and script requests share a cohort without JavaScript setting a custom
-header. For example, `PATCH /v1/apps/my-app` with
-`{"version_affinity_cookie":"visitor_id"}` uses the `visitor_id` cookie when
-`Gregale-Version-Key` is absent. The cookie should contain a stable, opaque,
-non-secret value of at most 256 bytes. Gregale hashes it before exposing the
-derived key to the guest or managed service calls. An explicit version-key
-header takes precedence, including when invalid; duplicate or invalid cookie
-values fall back to normal weighted routing. Set the field to `""` to disable
-cookie sourcing. This setting is distinct from `session_affinity`, which
-targets a running VM rather than a rollout revision.
-
-If the app has no visitor cookie, set
-`{"version_affinity_managed_cookie":true}` instead. Gregale mints a random,
-opaque `__Host-gregale_version` cookie before the first rollout decision, so
-the initial page and its later assets share a cohort across gateways. It is
-host-only, Secure, HttpOnly, SameSite=Lax, and expires after seven days. An
-explicit `Gregale-Version-Key` still wins. The edge removes its own cookie
-before forwarding the request or evaluating response-cache eligibility;
-customer cookies retain the normal cache bypass, and responses setting any
-other cookie are never stored. When a first cache miss issues only Gregale's
-cookie, the public origin response can populate the cache without storing that
-cookie; each later visitor still receives their own cookie. This option and
-`version_affinity_cookie` are mutually exclusive. Set it to `false` to disable.
-When enabled, guest responses cannot set the reserved
-`__Host-gregale_version` cookie; other application cookies are unaffected.
+For browser traffic, `version_affinity_cookie` (`PATCH /v1/apps/{slug}`, or
+`gregale app my-api --version-affinity-cookie visitor_id`) names a visitor
+cookie to use when the header is absent, and
+`version_affinity_managed_cookie` makes Gregale set a host-only, Secure,
+HttpOnly `__Host-gregale_version` cookie that lasts seven days. The two are
+mutually exclusive, an explicit header always wins, and both are distinct from
+`session_affinity`, which targets a running VM. See
+[Keep one user on one revision during a rollout](rollouts-sticky-revisions.md).
 
 Traffic splitting and canary rollouts are available on every plan. During a
 rollout an app runs one instance above its plan's concurrency limit so both

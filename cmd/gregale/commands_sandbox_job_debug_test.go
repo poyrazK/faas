@@ -59,7 +59,7 @@ func TestSandboxJobCLIDebugPreparesPinnedSource(t *testing.T) {
 			})
 			for range 2 {
 				stdout.Reset()
-				args := []string{"--json", "sandbox", "job", "debug", jobID, "--key", "repeat-debug"}
+				args := []string{"--json", "sandbox-jobs", "debug", jobID, "--key", "repeat-debug"}
 				code := main.Run(args)
 				var result api.SandboxJobDebugSession
 				if code != 0 || json.Unmarshal(stdout.Bytes(), &result) != nil || result.SandboxID != sandboxID ||

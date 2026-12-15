@@ -44,7 +44,7 @@ cannot reset a key or change its original response. Receipts have no automatic
 expiry. Owner maintenance that removes receipts also ends the guarantee for
 those keys; define retention before adopting this pattern for production.
 For a separate mutable-business-row pattern with server-enforced expiry, see the
-[starter's opt-in v2 contract](../../docs/data-api.md#versioned-replay-expiry).
+[starter's opt-in v2 contract](../../docs/data-api-reference.md#versioned-replay-expiry).
 That contract uses different RPCs and receipt storage; changing this example's
 UUID generator alone does not add expiry to `create_order_once`.
 For mutable orders, keep a separate immutable receipt recording the original

@@ -40,8 +40,13 @@ type fakeStore struct {
 	admitted     agentstore.SandboxAdmission
 	// egress is the account's default egress policy.
 	egress agentstore.SandboxEgressPolicy
-	queued int // queued agent runs, which share the cap
-	err    error
+	// network is each session's network revisions (ADR-20261210094342);
+	// networkApplies has the "VM" apply each change at once.
+	network        map[string]*agentstore.SandboxNetworkState
+	networkApplies bool
+	networkRace    bool
+	queued         int // queued agent runs, which share the cap
+	err            error
 	// resumeErr fails ResumeSandbox, as the store refuses a plan without
 	// persistent sessions.
 	resumeErr error
@@ -79,6 +84,8 @@ type fakeStore struct {
 	actionErr  error
 	// storage are metered storage hours by account.
 	storage map[string][]agentstore.SandboxStorageHour
+	// usage is each session's measured usage record.
+	usage map[string]agentstore.SandboxUsage
 	// recordings are browser recordings by session, and recordingSegs
 	// their stored segments by recording.
 	recordings    map[string]agentstore.BrowserRecording
@@ -132,7 +139,7 @@ func (f *fakeStore) CreateSandbox(_ context.Context, a agentstore.SandboxAdmissi
 		IdleTimeoutSec: a.IdleTimeoutSec, ExpiresAt: a.ExpiresAt, Labels: a.Labels, CreatedAt: now, UpdatedAt: now, LastActivityAt: now,
 		WorkspaceSnapshotID: a.WorkspaceSnapshotID, ImageRef: a.ImageRef, EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny,
 		VCPU: a.VCPU, VolumeGB: a.VolumeGB, DesktopResolution: a.DesktopResolution, Browser: a.Browser, Locale: a.Locale, Device: a.Device, CaptureBodies: a.CaptureBodies,
-		Dialogs: a.Dialogs}
+		Dialogs: a.Dialogs, Credentials: a.Credentials, Docker: a.Docker}
 	f.admitted = a
 	f.sessions = append([]agentstore.Sandbox{sb}, f.sessions...)
 	if len(a.Ports) > 0 {
@@ -219,6 +226,13 @@ func (f *fakeStore) GrowPausedSandboxVolume(_ context.Context, accountID, id str
 }
 
 // SandboxStorageHours returns the metered hours in [from, to).
+func (f *fakeStore) SandboxSessionUsage(_ context.Context, accountID, id string) (agentstore.SandboxUsage, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.usage[accountID+"/"+id]
+	return u, ok, nil
+}
+
 func (f *fakeStore) SandboxStorageHours(_ context.Context, accountID string, from, to time.Time) ([]agentstore.SandboxStorageHour, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

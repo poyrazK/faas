@@ -1,0 +1,13 @@
+{
+  "id": "evt-resolved",
+  "source": "gregale.alerts",
+  "type": "alert.resolved",
+  "data": {
+    "rule_id": "rule-42",
+    "episode_id": "episode-42",
+    "opened_at": "2026-12-08T09:00:00Z",
+    "app_id": "app-42",
+    "metric": "error_rate",
+    "resolved_at": "2026-12-08T09:20:00Z"
+  }
+}

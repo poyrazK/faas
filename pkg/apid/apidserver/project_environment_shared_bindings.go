@@ -362,11 +362,10 @@ func (s *server) cloneSharedObjectStorageBinding(r *http.Request, acct state.Acc
 		return fmt.Errorf("seal isolated object storage credential: %w", err)
 	}
 	credentialID := uuid.NewString()
-	values := object.ObjectStorageBindingSecretValues(
-		object.ObjectStorageBindingSecretKeys(plan.objectCred.ManagedPrefix),
-		s.objectStorage.PublicEndpoint, s.objectStorage.PublicRegion,
-		plan.bucket.Name, accessKeyID, secretAccessKey,
-	)
+	values, err := s.object.CloneBindingSecretValues(r.Context(), plan.objectCred, s.objectStorage.PublicEndpoint, plan.bucket.Name, accessKeyID, secretAccessKey)
+	if err != nil {
+		return err
+	}
 	limits := api.MustLimitsFor(acct.Plan)
 	secrets, problem := s.object.SealObjectStorageBindingValues(acct, plan.app, credentialID, target, values, limits)
 	if problem != nil {
@@ -377,6 +376,7 @@ func (s *server) cloneSharedObjectStorageBinding(r *http.Request, acct state.Acc
 		SecretSealed: sealed, KID: kid, Label: plan.objectCred.Label,
 		Permission: plan.objectCred.Permission, Status: state.ObjectS3CredentialStatusActive,
 		ManagedAppID: plan.app.ID, ManagedScope: target, ManagedPrefix: plan.objectCred.ManagedPrefix, KeyPrefix: plan.objectCred.KeyPrefix,
+		Keyless: plan.objectCred.Keyless,
 	}, Secrets: secrets, MaxCredentialsPerBucket: api.MaxObjectS3CredentialsPerBucket, MaxSecretsPerApp: limits.SecretCountMax})
 	if err != nil {
 		return fmt.Errorf("create isolated object storage credential: %w", err)

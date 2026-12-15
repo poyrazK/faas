@@ -17,6 +17,20 @@ type QueryControlResult struct {
 	Outcome  string
 }
 
+func (s *Scheduler) LookupSession(ctx context.Context, id, database string, pid int32) (dbguest.Sessions, error) {
+	if pid <= 0 {
+		return dbguest.Sessions{}, ErrInvalid
+	}
+	state, response, err := s.readDiagnostics(ctx, id, dbguest.Request{Op: dbguest.OpSessions, DiagnosticDatabase: database, SessionPID: pid})
+	if err != nil || state != dbguest.DiagnosticsAvailable {
+		return dbguest.Sessions{State: state}, err
+	}
+	if !response.Sessions.MatchesPID(pid) {
+		return dbguest.Sessions{State: dbguest.DiagnosticsUnavailable}, nil
+	}
+	return dbguest.Sessions{State: state, Sample: response.Sessions}, nil
+}
+
 func (s *Scheduler) ListSessions(ctx context.Context, id, database string) (dbguest.Sessions, error) {
 	vm, err := s.store.Get(ctx, id)
 	if err != nil {

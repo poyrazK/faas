@@ -179,7 +179,7 @@ func secretsRotate(args []string) int {
 			resp.Key, resp.RotatedAt, shortKid)
 	}
 	if *restart {
-		wakeID, parked, err := restartAfterSecretChange(context.Background(), client, *app)
+		wakeID, parked, err := restartAfterSecretChange(context.Background(), client, *app, *scope)
 		if err != nil {
 			return printConfigurationPartialError("Restart failed", err, *app, *scope, "Secret rotation was saved; restart was not confirmed.", []string{pair.Key}, "")
 		}

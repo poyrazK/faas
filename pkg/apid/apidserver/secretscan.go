@@ -218,7 +218,11 @@ func newSecretScanRejectionProblem(findings []secretscan.Finding) *api.Problem {
 			Snippet:  f.Snippet,
 		})
 	}
-	const hint = "move detected secrets to `gregale secrets set` (see https://gregale.dev/docs/secrets)"
+	// The allow marker is the way out for a deliberately committed value
+	// (a test fixture, a documented example key, a PEM header constant):
+	// without it a repository whose tests carry a key can never deploy.
+	const hint = "move detected secrets to `gregale secrets set` (see https://gregale.dev/docs/secrets); " +
+		"to keep a deliberate test fixture or example key, add a `gregale:allow-secret` comment to its line"
 	return api.NewProblem(
 		http.StatusUnprocessableEntity,
 		api.CodeSecretScanStrict,

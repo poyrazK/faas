@@ -21,6 +21,7 @@ CREATE TABLE api_keys (
  account_id uuid NOT NULL,
  org_id uuid NOT NULL,
  scopes text[] NOT NULL,
+ label text,
  status text NOT NULL,
  expires_at timestamptz
 );
@@ -304,6 +305,8 @@ CREATE TABLE sandbox_sessions (
  fork_capture_id uuid,
  fork_requested_at timestamptz,
  fork_local_refused_at timestamptz,
+ checkpoint_requested_at timestamptz,
+ checkpoint_id uuid,
  pause_requested_at timestamptz,
  resume_requested_at timestamptz,
  paused_at timestamptz,
@@ -325,7 +328,33 @@ CREATE TABLE sandbox_sessions (
  viewport_mobile boolean,
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
- browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave'))
+ browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
+ credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
+ credentials_set uuid,
+ credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
+ docker boolean NOT NULL DEFAULT false,
+ created_by_key_id uuid,
+ network_revision bigint NOT NULL DEFAULT 0,
+ network_applied_revision bigint NOT NULL DEFAULT 0,
+ network_live_update boolean NOT NULL DEFAULT false,
+ network_credentials_update boolean NOT NULL DEFAULT false,
+ network_live_lease text,
+ CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
+);
+
+CREATE TABLE sandbox_session_budget_charges (
+ sandbox_id uuid PRIMARY KEY,
+ key_id uuid NOT NULL,
+ charged_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_sandbox_spend (
+ key_id uuid NOT NULL,
+ month date NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (key_id, month)
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -345,14 +374,42 @@ CREATE TABLE sandbox_session_captures (
  state text NOT NULL DEFAULT 'live',
  created_at timestamptz NOT NULL DEFAULT now(),
  consumed_at timestamptz,
- checked_at timestamptz
+ checked_at timestamptz,
+ delta_base uuid,
+ delta_depth smallint NOT NULL DEFAULT 0
 );
+CREATE TABLE sandbox_checkpoints (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ source_session_id uuid NOT NULL,
+ capture_id uuid,
+ state text NOT NULL DEFAULT 'saving',
+ outcome_code text,
+ outcome_message text,
+ labels jsonb NOT NULL DEFAULT '{}',
+ kind text NOT NULL,
+ preset text NOT NULL,
+ ram_mb integer NOT NULL,
+ vcpu smallint,
+ network_mode text NOT NULL,
+ volume_gb integer,
+ browser boolean NOT NULL DEFAULT false,
+ docker boolean NOT NULL DEFAULT false,
+ image_ref text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ ready_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_checkpoints_name ON sandbox_checkpoints (account_id, name) WHERE deleted_at IS NULL;
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  node_id text NOT NULL,
  size_gb integer NOT NULL,
  latest_backup_id uuid,
+ node_copy_deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -370,6 +427,59 @@ CREATE TABLE sandbox_volume_backups (
  deleted_at timestamptz
 );
 
+CREATE TABLE sandbox_named_volumes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ size_gb integer NOT NULL,
+ node_id text,
+ writer_session_id uuid,
+ version_requested_at timestamptz,
+ latest_version_id uuid,
+ copy_from_version_id uuid,
+ labels jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_named_volumes_name ON sandbox_named_volumes (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_named_volume_versions (
+ id uuid PRIMARY KEY,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ session_id uuid,
+ node_id text NOT NULL,
+ reason text NOT NULL,
+ state text NOT NULL,
+ size_bytes bigint NOT NULL DEFAULT 0,
+ data_chunks integer NOT NULL DEFAULT 0,
+ uploaded_bytes bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ stored_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE TABLE sandbox_checkpoint_volumes (
+ checkpoint_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ version_id uuid NOT NULL,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (checkpoint_id, volume_id)
+);
+CREATE TABLE sandbox_session_volume_attachments (
+ session_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ mode text NOT NULL,
+ version_id uuid,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ pause_version_missing_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (session_id, volume_id)
+);
 CREATE TABLE sandbox_storage_hours (
  account_id uuid NOT NULL,
  hour timestamptz NOT NULL,
@@ -380,6 +490,22 @@ CREATE TABLE sandbox_storage_hours (
  browser_profile_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_profile_bytes >= 0),
  browser_recording_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_recording_bytes >= 0),
  PRIMARY KEY (account_id, hour)
+);
+CREATE TABLE sandbox_storage_sweeps (
+ hour timestamptz PRIMARY KEY,
+ swept_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_storage_billing_periods (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ period_start timestamptz NOT NULL,
+ period_end timestamptz NOT NULL,
+ stored_byte_hours bigint NOT NULL,
+ included_byte_hours bigint NOT NULL,
+ millicents_per_gib_month bigint NOT NULL,
+ storage_millicents bigint NOT NULL,
+ finalized_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, period_start)
 );
 CREATE TABLE agent_sandbox_task_calls (
  sandbox_id uuid PRIMARY KEY,
@@ -411,6 +537,31 @@ CREATE TABLE sandbox_actions (
  delivered_at timestamptz,
  screenshot_key text,
  screenshot_bytes bigint
+);
+-- ADR-20261210083758 §3 (migration 20261211163609100).
+CREATE TABLE sandbox_extractions (
+ action_id uuid PRIMARY KEY,
+ session_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb NOT NULL,
+ instruction text NOT NULL DEFAULT '',
+ page_url text NOT NULL,
+ page_title text NOT NULL DEFAULT '',
+ page_text text NOT NULL,
+ page_truncated boolean NOT NULL DEFAULT false,
+ state text NOT NULL DEFAULT 'pending',
+ claimed_at timestamptz,
+ data jsonb,
+ error_code text,
+ error_detail text,
+ ai_request_id text,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ calls integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
 );
 CREATE TABLE sandbox_session_usage (
  sandbox_id uuid PRIMARY KEY,
@@ -560,7 +711,9 @@ CREATE TABLE sandbox_browser_challenges (
  last_error text,
  created_at timestamptz NOT NULL DEFAULT now(),
  channels_notified_at timestamptz,
- channels_delivered boolean NOT NULL DEFAULT false
+ channels_delivered boolean NOT NULL DEFAULT false,
+ kind text NOT NULL DEFAULT 'captcha',
+ reason text
 );
 CREATE TABLE sandbox_browser_challenge_channels (
  account_id uuid NOT NULL,

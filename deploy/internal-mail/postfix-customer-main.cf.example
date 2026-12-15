@@ -1,0 +1,13 @@
+# Customer email relay additions to main.cf (ADR-20261209094951, slice 3c).
+# Merge with postfix-main.cf.example. The inbound bounce MX listens on the
+# customer-mail IPs (master.cf), so inet_interfaces must include them.
+inet_interfaces = 127.0.0.1, 198.51.100.11, 198.51.100.12, 198.51.100.13, 198.51.100.14
+# Bounce subdomains of customer domains (and the test zone's) are accepted for
+# the bounce MX and for Postfix's own DSNs to tenant envelope senders.
+relay_domains = regexp:/etc/postfix/gregale-bounce-domains
+# Local DSNs to tenant envelope senders go to the trusted report pipe; add the
+# tenant line below to /etc/postfix/gregale-report-transports beside the
+# platform domain lines:
+#   /^bounce\+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@bounces\.[a-z0-9.-]+$/ gregale-report:
+gregale-inbound_destination_recipient_limit = 1
+gregale-inbound_time_limit = 45s

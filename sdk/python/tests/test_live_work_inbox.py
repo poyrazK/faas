@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from faas_sdk.preview import (
+from gregale.preview import (
     LiveWorkInboxError,
     parse_live_work_inbox_snapshot,
     read_work_inbox_snapshot,

@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="gregale-dashboard-host" content="__GREGALE_DASHBOARD_HOST__">
+<title>Gregale production release</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.5 var(--font-sans, system-ui), sans-serif; }
+  :root[data-theme=light] { color-scheme: light; }
+  :root[data-theme=dark] { color-scheme: dark; }
+  body { margin: 0; padding: var(--safe-area, 0); color: var(--color-text-primary, CanvasText); background: Canvas; }
+  [hidden] { display: none !important; }
+  main { border: 1px solid var(--color-border-primary, color-mix(in srgb, CanvasText 20%, transparent)); border-radius: 14px; overflow: hidden; }
+  header, #details, footer { padding: 14px 18px; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+  header { background: color-mix(in srgb, CanvasText 4%, Canvas); }
+  h1, p, dl { margin: 0; }
+  h1 { font-size: 1.1rem; font-weight: 650; }
+  #phase { background: color-mix(in srgb, CanvasText 8%, Canvas); border-radius: 999px; padding: 3px 10px; font-size: .85rem; font-weight: 650; }
+  #phase[data-tone=good] { background: light-dark(#d7f3e7, #133c32); color: light-dark(#14523d, #95e0bc); }
+  #phase[data-tone=bad] { background: light-dark(#fce4e3, #532b2d); color: light-dark(#802828, #ffb1ad); }
+  #source, #notice, #feedback { color: var(--color-text-secondary, color-mix(in srgb, CanvasText 74%, Canvas)); }
+  #source { overflow-wrap: anywhere; }
+  code, textarea { font-family: ui-monospace, monospace; }
+  code { display: block; margin-top: 3px; font-size: .82rem; overflow-wrap: anywhere; }
+  dl { margin-top: 13px; }
+  .stage { display: grid; grid-template-columns: minmax(5.7rem, 8.25rem) minmax(0, 1fr); gap: 8px; padding-block: 8px; border-top: 1px solid color-mix(in srgb, CanvasText 13%, Canvas); }
+  dt { font-weight: 600; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  dd a { margin-inline-start: .6em; }
+  dd ul { margin: 4px 0 0; padding-inline-start: 1.15em; }
+  dd li { margin-block: 3px; }
+  #deployment-choices button { max-width: 100%; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+  a { color: var(--color-text-info, LinkText); }
+  #notice, #feedback { padding: 0 18px 12px; overflow-wrap: anywhere; }
+  #build-logs, #rebuild { margin: 0 18px 14px; border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); border-radius: 8px; overflow: hidden; }
+  summary { cursor: pointer; font-weight: 600; padding: 8px 10px; }
+  #build-output { margin: 0; padding: 10px; max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.55 ui-monospace, monospace; background: color-mix(in srgb, CanvasText 5%, Canvas); }
+  #build-log-status { padding: 6px 10px; color: var(--color-text-secondary, CanvasText); }
+  #rebuild { padding: 10px; }
+  #rebuild-title { margin: 0; font-size: 1rem; font-weight: 650; }
+  #promotion-handoff, #production-investigation, #repair-handoff, #repair-submission-handoff { margin-top: 14px; border-top: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); }
+  #promotion-handoff p { margin-block: 5px; overflow-wrap: anywhere; }
+  #production-investigation, #repair-handoff, #repair-submission-handoff { overflow-wrap: anywhere; }
+  #production-investigation pre { white-space: pre-wrap; }
+  #promotion-handoff button, #promotion-handoff a { margin: 8px 8px 0 0; }
+  .rebuild-controls { display: flex; gap: 8px 12px; align-items: baseline; flex-wrap: wrap; }
+  #rebuild-actions, #rebuild-status, #rebuild-watch-command { margin-top: 8px; }
+  #rebuild-status { overflow-wrap: anywhere; }
+  #rebuild select { font: inherit; }
+  footer { justify-content: flex-start; border-top: 1px solid color-mix(in srgb, CanvasText 13%, Canvas); }
+  footer:not(:has(:not([hidden]))) { display: none; }
+  button { font: inherit; color: inherit; background: Canvas; padding: 5px 9px; border: 1px solid color-mix(in srgb, CanvasText 25%, Canvas); border-radius: 7px; cursor: pointer; }
+  button:disabled { cursor: wait; opacity: .65; }
+  textarea { display: block; margin: 0 18px 14px; width: calc(100% - 36px); box-sizing: border-box; resize: vertical; }
+  @media (max-width: 320px) {
+    header, #details, footer { padding-inline: 12px; }
+    .stage { display: block; }
+    dd { margin-top: 2px; }
+  }
+</style>
+</head>
+<body>
+<main aria-labelledby="title">
+  <header><h1 id="title">Production release</h1><span id="phase" role="status" aria-live="polite">Waiting for release status</span></header>
+  <section id="details" hidden>
+    <p id="source"></p>
+    <code id="commit"></code>
+    <dl>
+      <div class="stage" id="ci-row" hidden><dt>Required CI</dt><dd id="ci"></dd></div>
+      <div class="stage" id="actions-row" hidden><dt>Deploy workflow</dt><dd id="actions"></dd></div>
+      <div class="stage" id="build-row" hidden><dt>Build</dt><dd id="build"></dd></div>
+      <div class="stage" id="deployment-row" hidden><dt>Deployment</dt><dd id="deployment"></dd></div>
+      <div class="stage" id="deployment-choices-row" hidden>
+        <dt id="deployment-choices-label">Follow deployment</dt><dd><ul id="deployment-choices"></ul></dd>
+      </div>
+      <div class="stage" id="http-row" hidden><dt>HTTP check</dt><dd id="http"></dd></div>
+    </dl>
+  </section>
+  <details id="build-logs" hidden>
+    <summary>Build logs</summary>
+    <pre id="build-output" aria-label="Build log excerpt" hidden></pre>
+    <p id="build-log-status" role="status" hidden></p>
+  </details>
+  <section id="rebuild" aria-label="Rebuild failed release" hidden>
+    <h2 id="rebuild-title" hidden></h2>
+    <div id="rebuild-review" class="rebuild-controls" hidden>
+      <label for="rebuild-cache">Build cache</label>
+      <select id="rebuild-cache">
+        <option value="reuse">Reuse</option>
+        <option value="bypass">Bypass</option>
+      </select>
+      <button type="button" id="review-rebuild">Review rebuild</button>
+    </div>
+    <dl id="rebuild-details" hidden></dl>
+    <p id="rebuild-status" role="status" hidden></p>
+    <code id="rebuild-watch-command" aria-label="Rebuild watch command" hidden></code>
+    <div id="rebuild-actions" class="rebuild-controls">
+      <button type="button" id="start-rebuild" hidden>Start rebuild</button>
+      <button type="button" id="refresh-rebuild" hidden>Refresh rebuild</button>
+      <a id="rebuild-dashboard" target="_blank" rel="noopener noreferrer" hidden>Review rebuild in dashboard</a>
+      <a id="rebuilt-release" target="_blank" rel="noopener noreferrer" hidden>Open rebuilt release</a>
+    </div>
+    <details id="promotion-handoff" hidden></details>
+    <section id="production-investigation" aria-label="Production investigation" hidden></section>
+    <details id="repair-handoff" hidden></details>
+    <details id="repair-submission-handoff" hidden></details>
+  </section>
+  <p id="notice" role="status" hidden></p>
+  <footer>
+    <a id="open-release" target="_blank" rel="noopener noreferrer" hidden>Open exact release</a>
+    <button id="copy" type="button" hidden>Copy CLI resume command</button>
+    <button id="refresh" type="button" hidden>Refresh</button>
+  </footer>
+  <p id="feedback" role="status" hidden></p>
+  <textarea id="command" aria-label="CLI resume command" readonly rows="3" hidden></textarea>
+</main>
+<script>
+/* GREGALE_REBUILD_PROMOTION */
+/* GREGALE_RELEASE_WATCH_RETRY */
+(() => {
+  "use strict";
+  const protocolVersion = "2026-01-26";
+  const node = id => document.getElementById(id);
+  const matches = (pattern, value) => typeof value === "string" && pattern.test(value);
+  const isID = value => matches(/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/, value);
+  const runNumber = value => matches(/^[1-9][0-9]{0,18}$/, value);
+  const normalizedID = value => value?.replace(/-/g, "");
+  const hasIdentity = run => runNumber(run.id) && runNumber(run.attempt);
+  const sameRun = (next, prior) => !prior || next?.id === prior.id && next?.attempt === prior.attempt;
+  const pretty = value => String(value || "").replace(/_/g, " ");
+  const pending = new Map();
+  const dashboard = document.querySelector('meta[name="gregale-dashboard-host"]').content;
+  let selected, initialArgs, pendingDeployment, timer, resize, parentOrigin;
+  let sequence = 0, capabilities = {};
+  let retryDelay = 0;
+  let connected = false, available = false, refreshing = false;
+  let logGeneration = 0, pendingNestedCalls = 0;
+  let rebuild, rebuildTimer, rebuildBusy = false, rebuildNeedsRead = false;
+  const showPromotion = rebuildPromotionPanel({node, isID, call: nestedTool,
+    refresh: () => updateRebuild("read"), openLink: () => {}});
+
+  function send(message) {
+    window.parent.postMessage({jsonrpc: "2.0", ...message}, parentOrigin && parentOrigin !== "null" ? parentOrigin : "*");
+  }
+
+  class HostTimeoutError extends Error {}
+
+  function request(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(new HostTimeoutError("No response from the host"));
+      }, 35000);
+      pending.set(id, {resolve, reject, timeout});
+      send({id, method, params});
+    });
+  }
+
+  function snapshot(result) {
+    if (result?.isError) return null;
+    const value = result?.structuredContent ?? result?.content?.[0]?.text;
+    if (typeof value !== "string") return value;
+    try { return JSON.parse(value); } catch { return null; }
+  }
+
+  function resumeArgs(release) {
+    const args = {app: release.app, commit_sha: release.commit_sha, branch: release.branch};
+    if (release.deployment_id) args.deployment_id = release.deployment_id;
+    const run = release.ci_run || release.actions_run;
+    if (run) Object.assign(args, {run_id: run.id, run_attempt: run.attempt});
+    if (release.ci_run && release.actions_run) {
+      Object.assign(args, {deploy_run_id: release.actions_run.id, deploy_run_attempt: release.actions_run.attempt});
+    }
+    return args;
+  }
+
+  function resumeCommand(args) {
+    const quote = value => "'" + value.replace(/'/g, "'\\''") + "'";
+    const flags = {app: "app", commit_sha: "commit", branch: "branch", deployment_id: "deployment",
+      run_id: "run-id", run_attempt: "run-attempt", deploy_run_id: "deploy-run-id", deploy_run_attempt: "deploy-run-attempt"};
+    return "gregale release follow " + Object.entries(args).map(([name, value]) => "--" + flags[name] + " " + quote(value)).join(" ");
+  }
+
+  function showCommand(command) {
+    const text = node("command");
+    text.value = command;
+    text.hidden = false;
+    clearTimeout(timer);
+    text.focus();
+    text.select();
+    feedback("Copy the selected command.");
+  }
+
+  function validRelease(next) {
+    if (!next || !isID(next.app_id) || !matches(/^[a-z0-9][a-z0-9-]*$/, next.app) ||
+        !matches(/^[a-f0-9]{40}$/, next.commit_sha) || !matches(/^[\w.-]+\/[\w.-]+$/, next.repository) ||
+        next.repository.split("/").some(part => part === "." || part === "..") ||
+        !matches(/^[^\s\u0000-\u001f\u007f]{1,255}$/, next.branch) ||
+        !matches(/^[a-z_]+$/, next.status) || typeof next.terminal !== "boolean" ||
+        (next.ci_run && !hasIdentity(next.ci_run)) || (next.actions_run && !hasIdentity(next.actions_run)) ||
+        (next.deployment_id && !isID(next.deployment_id)) || (next.build_id && !isID(next.build_id)) ||
+        (pendingDeployment && normalizedID(next.deployment_id) !== normalizedID(pendingDeployment))) return false;
+
+    const args = resumeArgs(next);
+    for (const key of ["app", "commit_sha", "branch", "deployment_id", "run_id", "run_attempt", "deploy_run_id", "deploy_run_attempt"]) {
+      if (!initialArgs?.[key]) continue;
+      if (key === "deployment_id" && isID(initialArgs[key])) {
+        if (normalizedID(args[key]) !== normalizedID(initialArgs[key])) return false;
+      } else if (args[key] !== initialArgs[key]) return false;
+    }
+    return !selected || (
+      next.app_id === selected.app_id && next.app === selected.app && next.repository === selected.repository &&
+      next.commit_sha === selected.commit_sha && next.branch === selected.branch &&
+      sameRun(next.ci_run, selected.ci_run) && sameRun(next.actions_run, selected.actions_run) &&
+      !(selected.actions_run && !selected.ci_run && next.ci_run) &&
+      (!selected.deployment_id || next.deployment_id === selected.deployment_id) &&
+      (!selected.build_id || next.build_id === selected.build_id)
+    );
+  }
+
+  function receive(result) {
+    const retry = releaseWatchRetryDelay(result);
+    if (retry !== null && selected) {
+      if (available) {
+        retryDelay = retry;
+        feedback(followingRelease() && node("command").hidden ? "Release status temporarily unavailable. Retrying the selected release…" :
+          "Release status temporarily unavailable. Refresh to try again.", "notice");
+        schedule();
+      }
+      return;
+    }
+    const next = snapshot(result);
+    if (!validRelease(next)) {
+      pause("Could not confirm the selected release.");
+      return;
+    }
+    selected = next;
+    retryDelay = 0;
+    pendingDeployment = undefined;
+    available = true;
+    render();
+    schedule();
+  }
+
+  function feedback(message, id = "feedback") {
+    node(id).textContent = message || "";
+    node(id).hidden = !message;
+  }
+
+  function pause(message) {
+    available = false;
+    clearTimeout(timer);
+    node("phase").textContent = "Status unavailable";
+    node("phase").dataset.tone = "";
+    for (const id of ["details", "open-release", "copy", "command"]) node(id).hidden = true;
+    resetBuildLogs();
+    node("build-logs").hidden = true;
+    clearTimeout(rebuildTimer);
+    node("rebuild").hidden = true;
+    node("refresh").hidden = !selected || !connected || !capabilities.serverTools;
+    feedback("");
+    feedback(message, "notice");
+  }
+
+  function field(id, text) {
+    node(id).textContent = text || "";
+    node(id + "-row").hidden = !text;
+  }
+
+  function resetBuildLogs() {
+    logGeneration++;
+    node("build-logs").open = false;
+    node("build-output").textContent = "";
+    node("build-output").hidden = true;
+    feedback("", "build-log-status");
+  }
+
+  async function readBuildLogs() {
+    if (!node("build-logs").open) {
+      resetBuildLogs();
+      return;
+    }
+    if (!connected || !available || !capabilities.serverTools || !selected.deployment_id || !selected.build_id) return;
+    const {app, app_id, commit_sha, deployment_id, build_id} = selected;
+    const generation = ++logGeneration;
+    feedback("Reading build logs…", "build-log-status");
+    try {
+      const result = await nestedTool("gregale_get_release_build_logs", {app, deployment_id, build_id});
+      if (!connected || generation !== logGeneration || !node("build-logs").open) return;
+      const excerpt = snapshot(result);
+      if (!excerpt || excerpt.source !== "build" || excerpt.app !== app || excerpt.app_id !== app_id ||
+          excerpt.commit_sha !== commit_sha || !isID(excerpt.deployment_id) || !isID(excerpt.build_id) ||
+          normalizedID(excerpt.deployment_id) !== normalizedID(deployment_id) ||
+          normalizedID(excerpt.build_id) !== normalizedID(build_id) ||
+          !Array.isArray(excerpt.items) || !excerpt.items.every(item => typeof item?.line === "string")) {
+        throw new Error("Could not confirm the build log snapshot");
+      }
+      const output = node("build-output");
+      output.textContent = excerpt.items.map(({line}) => line.endsWith("\n") ? line : line + "\n").join("");
+      output.hidden = !excerpt.items.length;
+      feedback(excerpt.items.length ? (excerpt.truncated ? "Showing the latest retained lines." : "") : "No build logs are available yet.", "build-log-status");
+    } catch {
+      if (connected && generation === logGeneration && node("build-logs").open) {
+        feedback("Could not read logs for this build.", "build-log-status");
+      }
+    }
+  }
+
+  async function nestedTool(name, args) {
+    pendingNestedCalls++;
+    try {
+      return await request("tools/call", {name, arguments: args});
+    } finally {
+      pendingNestedCalls--;
+    }
+  }
+
+  function rebuildAction() {
+    const action = selected?.rebuild_review;
+    const args = action?.arguments;
+    if (!args || !selected.terminal || selected.status !== "failed" || selected.build_status !== "failed" ||
+        !isID(selected.deployment_id) || !isID(selected.build_id) ||
+        args.app !== selected.app || args.deployment_id !== selected.deployment_id ||
+        args.build_id !== selected.build_id || args.commit_sha !== selected.commit_sha) return null;
+    return action;
+  }
+
+  function isRebuildReceipt(value, mode) {
+    if (!isID(value?.id) || value.app !== selected.app || value.original_deployment_id !== selected.deployment_id ||
+        value.repository !== selected.repository || value.commit_sha !== selected.commit_sha ||
+        value.cache_mode !== mode || value.traffic_percent !== 0 ||
+        (rebuild && (rebuild.id !== value.id || (rebuild.deployment_id && rebuild.deployment_id !== value.deployment_id) ||
+          (rebuild.build_id && rebuild.build_id !== value.build_id)))) return false;
+    if (value.status === "accepted") {
+      return isID(value.deployment_id) && normalizedID(value.deployment_id) !== normalizedID(selected.deployment_id) &&
+        isID(value.build_id) && normalizedID(value.build_id) !== normalizedID(selected.build_id);
+    }
+    return ["planned", "submitting", "resume_available", "expired"].includes(value.status) &&
+      !value.deployment_id && !value.build_id;
+  }
+
+  function renderRebuild() {
+    const action = rebuildAction();
+    const inline = !!capabilities.serverTools && action?.tool === "gregale_plan_deployment_rebuild";
+    node("rebuild").hidden = !action || !(inline || dashboard);
+    node("rebuild-review").hidden = !inline || !!rebuild;
+    node("review-rebuild").disabled = rebuildBusy;
+    node("rebuild-cache").disabled = rebuildBusy;
+    const dashboardLink = node("rebuild-dashboard");
+    dashboardLink.hidden = !action || !dashboard || (inline && !rebuild);
+    if (!dashboardLink.hidden) {
+      const query = rebuild ? "?rebuild=" + encodeURIComponent(rebuild.id) : "";
+      dashboardLink.textContent = rebuild ? "Open saved rebuild in dashboard" : "Review rebuild in dashboard";
+      dashboardLink.href = "https://" + dashboard + "/dashboard/apps/" + encodeURIComponent(selected.app) +
+        "/deployments/" + encodeURIComponent(selected.deployment_id) + query + "#deployment-rebuild";
+    }
+    node("start-rebuild").hidden = !inline || !["planned", "resume_available"].includes(rebuild?.status);
+    node("start-rebuild").disabled = rebuildBusy || rebuildNeedsRead;
+    node("start-rebuild").textContent = rebuild?.status === "resume_available" ? "Resume rebuild" : "Start rebuild";
+    node("refresh-rebuild").hidden = !inline || !rebuild;
+    node("refresh-rebuild").disabled = rebuildBusy;
+    node("rebuilt-release").hidden = !dashboard || !rebuild?.deployment_id;
+    if (!node("rebuilt-release").hidden) node("rebuilt-release").href = "https://" + dashboard +
+      "/dashboard/releases/" + encodeURIComponent(rebuild.deployment_id);
+    if (!rebuild) return;
+    const heading = node("rebuild-title");
+    heading.textContent = rebuild.status === "accepted" ? "Rebuild status" : "Rebuild review";
+    heading.hidden = false;
+    const observation = rebuild.observation;
+    const check = observation?.http_check;
+    const details = node("rebuild-details");
+    const rows = [
+      ["Commit", rebuild.commit_sha], ["Build root", rebuild.source_root || "."],
+      ["Build cache", rebuild.cache_mode === "bypass" ? "Bypass" : "Reuse"],
+      ["Initial production traffic", "0%"],
+      ["Required checks", Array.isArray(rebuild.required_checks) && rebuild.required_checks.length ? rebuild.required_checks.join(", ") : "None"],
+      ["Deployment", rebuild.deployment_id], ["Build", rebuild.build_id],
+      ["Stage", observation?.phase === "verified" ? "" :
+        observation?.failed_step || observation?.step || (observation?.stage && pretty(observation.stage))],
+      ["Staged response", check?.deployment_id && check.deployment_id === rebuild.deployment_id ?
+        "GET " + check.path + " · HTTP " + check.http_status : ""],
+    ];
+    details.replaceChildren();
+    for (const [label, value] of rows) {
+      if (!value) continue;
+      const row = document.createElement("div");
+      row.className = "stage";
+      const term = document.createElement("dt"), description = document.createElement("dd");
+      term.textContent = label;
+      description.textContent = value;
+      row.append(term, description);
+      details.append(row);
+    }
+    details.hidden = false;
+    showPromotion(rebuild, capabilities.serverTools && available);
+    const command = node("rebuild-watch-command");
+    command.textContent = "gregale release rebuild " + selected.deployment_id + " --rebuild " + rebuild.id + " --watch";
+    command.hidden = false;
+    clearTimeout(rebuildTimer);
+    if (available && inline && !rebuildBusy && (observation?.terminal === false || rollbackInProgress(rebuild) || repairVerificationInProgress(rebuild)) && !document.hidden) {
+      rebuildTimer = setTimeout(() => updateRebuild("read"), 4000);
+    }
+  }
+
+  async function updateRebuild(operation) {
+    const action = rebuildAction();
+    if (!connected || !available || rebuildBusy || !capabilities.serverTools ||
+        action?.tool !== "gregale_plan_deployment_rebuild" ||
+        (operation === "review" ? !!rebuild : !rebuild) ||
+        (operation === "apply" && (rebuildNeedsRead || !["planned", "resume_available"].includes(rebuild.status)))) return;
+    if (operation === "apply") rebuildNeedsRead = true;
+    rebuildBusy = true;
+    renderRebuild();
+    const mode = rebuild?.cache_mode ?? node("rebuild-cache").value;
+    const {app, deployment_id, build_id, commit_sha} = action.arguments;
+    const receiptArgs = {app, deployment_id, rebuild_id: rebuild?.id};
+    const tool = operation === "review" ? action.tool :
+      operation === "apply" ? "gregale_apply_deployment_rebuild" : "gregale_get_deployment_rebuild";
+    const args = operation === "review" ? {app, deployment_id, build_id, commit_sha, cache_mode: mode} : receiptArgs;
+    feedback(operation === "apply" ? "Submitting rebuild…" : "Reading rebuild…", "rebuild-status");
+    try {
+      const result = await nestedTool(tool, args);
+      if (!connected || !available) return;
+      const next = snapshot(result);
+      if (!isRebuildReceipt(next, mode) || (operation === "review" && next.status !== "planned") ||
+          (operation === "read" && (typeof next.observation?.phase !== "string" || typeof next.observation.terminal !== "boolean"))) {
+        throw new Error(result?.isError && result.structuredContent?.message || "Could not confirm this rebuild.");
+      }
+      rebuild = next;
+      if (operation === "read") rebuildNeedsRead = false;
+      const phase = next.observation?.phase || next.status;
+      const status = {planned: "Review saved", accepted: "Rebuild submitted", building: "Building release",
+        checking: "Running staged checks", verified: "Staged release verified", failed: "Rebuild failed"};
+      feedback(status[phase] || pretty(phase), "rebuild-status");
+    } catch (error) {
+      if (connected && available) {
+        feedback(operation === "apply" ? "Reading the saved receipt after the submission attempt…" :
+          (error.message || "Could not read the saved rebuild."), "rebuild-status");
+      }
+    } finally {
+      rebuildBusy = false;
+      if (connected && available) renderRebuild();
+    }
+    if (operation === "apply") await updateRebuild("read");
+  }
+
+  function externalLink(url, label) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.textContent = label;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+
+  function renderRun(id, run) {
+    node(id).replaceChildren();
+    node(id + "-row").hidden = !run;
+    if (!run) return;
+    const base = "https://github.com/" + selected.repository + "/actions/runs/" + run.id;
+    node(id).append(run.id + "/" + run.attempt + " · " + pretty(run.conclusion || run.status));
+    node(id).append(externalLink(base + "/attempts/" + run.attempt, "Open run"));
+    if (!Array.isArray(run.failure?.jobs) || !run.failure.jobs.length) return;
+    const list = document.createElement("ul");
+    for (const job of run.failure.jobs) {
+      if (!runNumber(job?.id)) continue;
+      const item = document.createElement("li");
+      item.append([job.name || "Job " + job.id, job.failed_step].filter(Boolean).join(" · "));
+      item.append(externalLink(base + "/job/" + job.id, "Open job"));
+      list.append(item);
+    }
+    if (list.childElementCount) node(id).append(list);
+  }
+
+  function renderDeploymentChoices(release) {
+    const list = node("deployment-choices");
+    list.replaceChildren();
+    const ids = release.status === "ambiguous" && Array.isArray(release.deployment_ids)
+      ? new Set(release.deployment_ids.filter(isID)) : new Set();
+    node("deployment-choices-row").hidden = !ids.size;
+    node("deployment-choices-label").textContent = capabilities.serverTools ? "Follow deployment" : "Resume in CLI";
+    for (const id of ids) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = id;
+      button.addEventListener("click", () => {
+        if (!available || refreshing || selected !== release) return;
+        if (!capabilities.serverTools) {
+          showCommand(resumeCommand({...resumeArgs(release), deployment_id: id}));
+          return;
+        }
+        pendingDeployment = id;
+        feedback("Opening selected deployment…");
+        return refresh();
+      });
+      item.append(button);
+      list.append(item);
+    }
+    return ids.size > 0;
+  }
+
+  function render() {
+    const labels = {
+      awaiting_ci: "Waiting for CI", ci_queued: "CI queued", ci_running: "CI running", ci_failed: "CI failed",
+      awaiting_ci_deploy: "Waiting for deploy workflow", awaiting_actions: "Waiting for deploy workflow",
+      actions_queued: "Deploy queued", actions_running: "Deploy running", actions_failed: "Deploy workflow failed",
+      actions_unavailable: "Deploy workflow unavailable",
+      waiting_for_delivery: "Waiting for GitHub push", processing_delivery: "Processing GitHub push",
+      queued: "Build queued", building: "Building", checking: "Checking readiness", verified: "Release verified", live: "Release ready",
+      ambiguous: "Select a deployment", ci_ambiguous: "Select a CI attempt", actions_ambiguous: "Select a deploy attempt",
+    };
+    const {status, http_check: check, deployment_id: releaseID} = selected;
+    node("phase").textContent = labels[status] || pretty(status);
+    node("phase").dataset.tone = status === "verified" ? "good" : status.includes("failed") ? "bad" : "";
+    node("details").hidden = false;
+    node("source").textContent = selected.app + " · " + selected.repository + " · " + selected.branch;
+    node("commit").textContent = selected.commit_sha;
+    renderRun("ci", selected.ci_run);
+    renderRun("actions", selected.actions_run);
+    field("build", [pretty(selected.build_status), selected.build_id].filter(Boolean).join(" · "));
+    field("deployment", releaseID ? [pretty(selected.deployment_status), releaseID].filter(Boolean).join(" · ") : "");
+    const hasChoices = renderDeploymentChoices(selected);
+    node("build-logs").hidden = !(releaseID && selected.build_id && capabilities.serverTools);
+    renderRebuild();
+    const confirmed = releaseID && check?.deployment_id === releaseID && typeof check.path === "string" &&
+      check.path.startsWith("/") && Number.isInteger(check.http_status) && check.http_status >= 200 && check.http_status < 300;
+    field("http", confirmed ? "GET " + check.path + " · HTTP " + check.http_status : "");
+    feedback(confirmed && status === "verified" ? "" : selected.message, "notice");
+    const link = node("open-release");
+    link.hidden = !releaseID || !dashboard;
+    if (!link.hidden) link.href = "https://" + dashboard + "/dashboard/releases/" + encodeURIComponent(releaseID);
+    node("copy").hidden = status.endsWith("ambiguous");
+    node("refresh").hidden = !capabilities.serverTools || hasChoices;
+    node("command").hidden = true;
+    feedback("");
+  }
+
+  function followingRelease() {
+    return !selected.terminal || !!pendingDeployment;
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (connected && available && followingRelease() && !refreshing && !document.hidden && node("command").hidden && capabilities.serverTools) {
+      timer = setTimeout(refresh, Math.max(4000, retryDelay));
+    }
+  }
+
+  async function refresh() {
+    if (!connected || !selected || refreshing || !capabilities.serverTools) return;
+    clearTimeout(timer);
+    refreshing = node("refresh").disabled = true;
+    node("deployment-choices").inert = true;
+    try {
+      const args = resumeArgs(selected);
+      if (pendingDeployment) args.deployment_id = pendingDeployment;
+      const result = await request("tools/call", {name: "gregale_get_github_push_release", arguments: args});
+      if (connected) receive(result);
+    } catch (error) {
+      if (!connected) return;
+      if (error instanceof HostTimeoutError && available) {
+        feedback(followingRelease() && node("command").hidden ? "The host timed out. Retrying the selected release…" :
+          "The host timed out. Refresh to try again.", "notice");
+      } else {
+        pause("Could not refresh the selected release.");
+      }
+    } finally {
+      refreshing = node("refresh").disabled = false;
+      node("deployment-choices").inert = false;
+      schedule();
+    }
+  }
+
+  function applyContext(context) {
+    if (context?.theme === "light" || context?.theme === "dark") document.documentElement.dataset.theme = context.theme;
+    if (context?.safeAreaInsets) {
+      const edges = ["top", "right", "bottom", "left"];
+      const padding = edges.map(edge => Math.max(0, Number(context.safeAreaInsets[edge]) || 0) + "px").join(" ");
+      document.documentElement.style.setProperty("--safe-area", padding);
+    }
+  }
+
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent || (parentOrigin !== undefined && event.origin !== parentOrigin)) return;
+    const message = event.data;
+    if (message?.jsonrpc !== "2.0") return;
+    const call = pending.get(message.id);
+    if (call && !message.method) {
+      pending.delete(message.id);
+      clearTimeout(call.timeout);
+      if (message.error) call.reject(new Error("The host refused the request"));
+      else {
+        if (parentOrigin === undefined) parentOrigin = event.origin;
+        call.resolve(message.result);
+      }
+      return;
+    }
+    if (!connected) return;
+    switch (message.method) {
+      case "ui/notifications/tool-input":
+        if (!selected && !initialArgs) initialArgs = message.params?.arguments;
+        break;
+      case "ui/notifications/tool-result": {
+        const value = snapshot(message.params);
+        if (!pendingDeployment && value?.source !== "build" && !value?.original_deployment_id && !value?.plan_id && !value?.serving_verification &&
+            value?.schema_version !== rebuildIncidentSchema && !isRebuildPreviewVerification(value) &&
+            !(pendingNestedCalls && message.params?.isError)) receive(message.params);
+        break;
+      }
+      case "ui/notifications/tool-cancelled":
+        if (!pendingNestedCalls) pause("Release status read cancelled.");
+        break;
+      case "ui/notifications/host-context-changed":
+        applyContext(message.params);
+        break;
+      case "ui/resource-teardown":
+        connected = false;
+        clearTimeout(timer);
+        clearTimeout(rebuildTimer);
+        resetBuildLogs();
+        resize?.disconnect();
+        if (message.id != null) send({id: message.id, result: {}});
+        for (const item of pending.values()) {
+          clearTimeout(item.timeout);
+          item.reject(new Error("Release card closed"));
+        }
+        pending.clear();
+        break;
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    schedule();
+    if (connected && available) renderRebuild();
+  });
+  node("build-logs").addEventListener("toggle", readBuildLogs);
+  node("review-rebuild").addEventListener("click", () => updateRebuild("review"));
+  node("start-rebuild").addEventListener("click", () => updateRebuild("apply"));
+  node("refresh-rebuild").addEventListener("click", () => updateRebuild("read"));
+  node("refresh").addEventListener("click", refresh);
+  node("copy").addEventListener("click", async () => {
+    if (!available || node("copy").hidden) return;
+    const current = selected;
+    const command = resumeCommand(resumeArgs(current));
+    try {
+      await navigator.clipboard.writeText(command);
+      if (available && selected === current) feedback("CLI resume command copied.");
+    } catch {
+      if (available && selected === current) showCommand(command);
+    }
+  });
+  document.querySelector("main").addEventListener("click", async event => {
+    const link = event.target.closest?.("a");
+    if (!link || !available || !capabilities.openLinks) return;
+    event.preventDefault();
+    try {
+      const result = await request("ui/open-link", {url: link.href});
+      if (result?.isError) throw new Error();
+    } catch { feedback("Could not open the link."); }
+  });
+
+  if (window.parent !== window) {
+    request("ui/initialize", {protocolVersion, appInfo: {name: "Gregale production release", version: "1.0.0"}, appCapabilities: {}})
+      .then(result => {
+        if (result?.protocolVersion !== protocolVersion) throw new Error();
+        capabilities = result.hostCapabilities ?? {};
+        applyContext(result.hostContext);
+        connected = true;
+        send({method: "ui/notifications/initialized", params: {}});
+        if (typeof ResizeObserver !== "undefined") {
+          resize = new ResizeObserver(() => send({method: "ui/notifications/size-changed",
+            params: {height: Math.ceil(document.body.getBoundingClientRect().height)}}));
+          resize.observe(document.body);
+        }
+      }).catch(() => pause("The host could not open the release card."));
+  }
+})();
+</script>
+</body>
+</html>

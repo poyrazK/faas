@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,7 @@ import (
 )
 
 var _ ObjectMultipartCompletionStore = (*PgStore)(nil)
+var _ OwnedMultipartCompletionReservationStore = (*PgStore)(nil)
 
 func (s *PgStore) lockObjectMultipartResult(ctx context.Context, u ObjectMultipartUpload) (pgx.Tx, ObjectMultipartUpload, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -42,12 +44,81 @@ func (s *PgStore) lockObjectMultipartResult(ctx context.Context, u ObjectMultipa
 }
 
 func (s *PgStore) DispatchObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload) error {
-	tx, _, err := s.lockObjectMultipartResult(ctx, u)
+	tx, old, err := s.lockObjectMultipartResult(ctx, u)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	n, err := sqlc.New().ObjectMultipartDispatch(ctx, tx, sqlc.ObjectMultipartDispatchParams{ID: mustPgUUID(u.ID), LeaseToken: pgtype.Text{String: u.LeaseToken, Valid: true}})
+	q := sqlc.New()
+	hold, err := q.ObjectMultipartCompletionHold(ctx, tx, mustPgUUID(u.ID))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return mapErr(err)
+	}
+	if err == nil {
+		if old.CompletionDispatched || hold.BucketID != mustPgUUID(u.BucketID) || hold.KeyHash != objectKeyHash(u.Key) {
+			return ErrConflict
+		}
+		// The hold is already charged. Materialize the key grant before making
+		// dispatch sticky, including when a fresh lease is recovering an attempt.
+		if !hold.NativeVersion {
+			if err = q.ObjectTrackedGrantUpsert(ctx, tx, sqlc.ObjectTrackedGrantUpsertParams{BucketID: hold.BucketID, KeyHash: hold.KeyHash, MaxBytes: u.SizeBytes, LastWriteID: hold.ID}); err != nil {
+				return mapErr(err)
+			}
+		}
+		n, e := q.ObjectMultipartClearCompletionHold(ctx, tx, sqlc.ObjectMultipartClearCompletionHoldParams{ID: hold.ID, MultipartHoldLease: hold.MultipartHoldLease})
+		if e != nil {
+			return mapErr(e)
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+	}
+	n, err := q.ObjectMultipartDispatch(ctx, tx, sqlc.ObjectMultipartDispatchParams{ID: mustPgUUID(u.ID), LeaseToken: pgtype.Text{String: u.LeaseToken, Valid: true}})
+	if err != nil {
+		return mapErr(err)
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PgStore) ReleaseUnstartedObjectMultipartCompletion(ctx context.Context, u ObjectMultipartUpload) error {
+	tx, old, err := s.lockObjectMultipartResult(ctx, u)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if !canReleaseUnstartedMultipart(old, u, time.Now()) {
+		return ErrConflict
+	}
+	q := sqlc.New()
+	id := mustPgUUID(u.ID)
+	hold, err := q.ObjectMultipartCompletionHold(ctx, tx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrConflict
+	}
+	if err != nil {
+		return mapErr(err)
+	}
+	if hold.BucketID != mustPgUUID(u.BucketID) || hold.KeyHash != objectKeyHash(u.Key) || hold.MultipartHoldLease != u.LeaseToken {
+		return ErrConflict
+	}
+	n, err := q.ObjectMultipartReleaseUnstarted(ctx, tx, sqlc.ObjectMultipartReleaseUnstartedParams{ID: id, LeaseToken: pgtype.Text{String: u.LeaseToken, Valid: true}})
+	if err != nil {
+		return mapErr(err)
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	n, err = q.ObjectMultipartReleaseCompletionCapacity(ctx, tx, sqlc.ObjectMultipartReleaseCompletionCapacityParams{BucketID: hold.BucketID, HoldBytes: hold.MultipartHoldBytes, HoldKeys: hold.MultipartHoldKeys})
+	if err != nil {
+		return mapErr(err)
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	n, err = q.ObjectMultipartDropCompletionHold(ctx, tx, sqlc.ObjectMultipartDropCompletionHoldParams{ID: hold.ID, MultipartHoldLease: hold.MultipartHoldLease})
 	if err != nil {
 		return mapErr(err)
 	}

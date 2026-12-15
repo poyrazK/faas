@@ -70,7 +70,8 @@ func (c *deploymentBindingProbeClient) GetApp(_ context.Context, slug string) (a
 }
 
 func (c *deploymentBindingProbeClient) CreateAppTask(ctx context.Context, slug string, request api.CreateAppTaskRequest) (api.AppTaskResponse, error) {
-	if slug != c.slug || !api.IsBindingVerificationCommand(request.Command, request.CommandShell) {
+	objectRead := api.IsObjectStorageReadProbeCommand(request.Command, request.CommandShell)
+	if slug != c.slug || !objectRead && !api.IsBindingVerificationCommand(request.Command, request.CommandShell) {
 		return api.AppTaskResponse{}, fmt.Errorf("deployment selection is limited to binding verification probes")
 	}
 	if len(request.Command) > 1 && (request.Command[0] == api.AppTaskServiceBindingProbeCommand || request.Command[0] == api.AppTaskServiceBindingTargetProbeCommand) {
@@ -80,10 +81,14 @@ func (c *deploymentBindingProbeClient) CreateAppTask(ctx context.Context, slug s
 			}
 		}
 	}
-	pinManagedServiceRequest(c.inventory, &request)
-	request.VerificationDeploymentID = c.inventory.RequestedDeploymentID
+	if objectRead {
+		request.SmokeDeploymentID = c.inventory.RequestedDeploymentID
+	} else {
+		pinManagedServiceRequest(c.inventory, &request)
+		request.VerificationDeploymentID = c.inventory.RequestedDeploymentID
+	}
 	task, err := c.Client.CreateAppTask(ctx, slug, request)
-	if err == nil && (!sameBindingDeployment(task.DeploymentID, request.VerificationDeploymentID) || task.DeploymentScope != c.inventory.VerificationScope) {
+	if err == nil && (!sameBindingDeployment(task.DeploymentID, c.inventory.RequestedDeploymentID) || task.DeploymentScope != c.inventory.VerificationScope) {
 		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bindingProbeCancelTimeout)
 		defer cancel()
 		if _, cancelErr := c.CancelAppTask(cancelCtx, slug, task.ID); cancelErr != nil {

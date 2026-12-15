@@ -15,6 +15,16 @@ type diagnosticsVMM struct {
 }
 
 func (v *diagnosticsVMM) Control(ctx context.Context, node Node, id string, req dbguest.Request) (dbguest.Response, error) {
+	if req.Op == dbguest.OpSessions {
+		v.probes++
+		pid := req.SessionPID
+		if v.legacy {
+			pid = 0
+		}
+		return dbguest.Response{State: dbguest.StateReady, Sessions: &dbguest.SessionSample{
+			SampledAt: time.Now(), SelectedPID: pid, Sessions: []dbguest.SessionRow{},
+		}}, nil
+	}
 	if req.Op != dbguest.OpDiagnostics {
 		return v.VMM.Control(ctx, node, id, req)
 	}
@@ -25,6 +35,33 @@ func (v *diagnosticsVMM) Control(ctx context.Context, node Node, id string, req 
 		}}, nil
 	}
 	return dbguest.Response{State: dbguest.StateReady, Activity: &dbguest.ActivitySample{SampledAt: time.Now(), ConnectionLimit: 100}}, nil
+}
+
+func TestLookupSessionKeepsParkedDatabaseAsleepAndRequiresSelectorEcho(t *testing.T) {
+	s, store, vmm := newTestScheduler(t, 4096)
+	ctx := t.Context()
+	parked, running := provision(t, s), provision(t, s)
+	vm, err := s.Wake(ctx, running.DatabaseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := &diagnosticsVMM{VMM: vmm}
+	s.vmm = probe
+	result, err := s.LookupSession(ctx, parked.DatabaseID, "gregale", 789)
+	if err != nil || result.State != dbguest.DiagnosticsParked || probe.probes != 0 {
+		t.Fatalf("parked session lookup: %+v (%v), probes %d", result, err, probe.probes)
+	}
+	result, err = s.LookupSession(ctx, running.DatabaseID, "gregale", 789)
+	if err != nil || result.State != dbguest.DiagnosticsAvailable || !result.Sample.MatchesPID(789) {
+		t.Fatalf("running session lookup: %+v (%v)", result, err)
+	}
+	probe.legacy = true
+	result, err = s.LookupSession(ctx, running.DatabaseID, "gregale", 789)
+	after, readErr := store.Get(ctx, running.DatabaseID)
+	if err != nil || readErr != nil || result.State != dbguest.DiagnosticsUnavailable || result.Sample != nil ||
+		!after.LastActiveAt.Equal(vm.LastActiveAt) {
+		t.Fatalf("legacy lookup: %+v (%v), activity %s (%v)", result, err, after.LastActiveAt, readErr)
+	}
 }
 
 func TestDiagnosticsPreservesIdleDeadlineAndKeepsParkedDatabaseAsleep(t *testing.T) {

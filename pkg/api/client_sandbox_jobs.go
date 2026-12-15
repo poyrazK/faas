@@ -62,6 +62,34 @@ type SandboxJobFailure struct {
 	NextAction string `json:"next_action"`
 }
 
+// SandboxJobOutcome is an additive terminal receipt. Retry disposition only
+// describes the risk of repeating the command, not whether rerun admission
+// (including source retention, budget, and permissions) will succeed.
+type SandboxJobOutcome struct {
+	Category         string `json:"category"`
+	CommandStatus    string `json:"command_status"`
+	RetryDisposition string `json:"retry_disposition"`
+}
+
+const (
+	SandboxJobOutcomeSuccess        = "success"
+	SandboxJobOutcomeInfrastructure = "infrastructure"
+	SandboxJobOutcomeCommand        = "command"
+	SandboxJobOutcomeReport         = "report"
+	SandboxJobOutcomeSetup          = "setup"
+	SandboxJobOutcomeCancelled      = "cancelled"
+	SandboxJobOutcomeUnknown        = "unknown"
+
+	SandboxJobCommandNotStarted = "not_started"
+	SandboxJobCommandUnknown    = "unknown"
+	SandboxJobCommandStarted    = "started"
+	SandboxJobCommandCompleted  = "completed"
+
+	SandboxJobRetryIfSourceRetained = "retry_if_source_retained"
+	SandboxJobRetryReviewRequired   = "review_required"
+	SandboxJobRetryNotRecommended   = "not_recommended"
+)
+
 // CreateSandboxJobRequest runs argv in a connected repository checkout or an
 // account-owned workspace snapshot. Artifact is relative to that source.
 type CreateSandboxJobRequest struct {
@@ -73,6 +101,10 @@ type CreateSandboxJobRequest struct {
 	Command        []string              `json:"command" jsonschema:"Program and arguments to run directly in the checkout"`
 	Artifact       string                `json:"artifact,omitempty" jsonschema:"Result directory relative to the checkout"`
 	TimeoutSeconds int                   `json:"timeout_seconds,omitempty" jsonschema:"Command timeout in seconds; defaults to the plan's limit"`
+	// Docker starts a Docker Engine in the job's session before the source
+	// is prepared (ADR-20261207161113 §8); the session needs
+	// SandboxDockerRAMMBMin.
+	Docker bool `json:"docker,omitempty" jsonschema:"Start a Docker Engine in the job's session before the command runs, for docker compose or Testcontainers"`
 }
 
 func (r CreateSandboxJobRequest) Validate() *Problem {
@@ -136,6 +168,12 @@ func validateSandboxJobSecrets(secrets []SandboxJobSecretRef) *Problem {
 		if _, problem := ParseSandboxJobSecretPath(binding.Reference); problem != nil {
 			return problem
 		}
+		// The value is checked when the job opens it; "-" stands in here.
+		if cred := binding.SandboxCredential(strings.Repeat("x", SandboxCredentialValueMinBytes)); cred != nil {
+			if problem := ValidateSandboxCredentials([]SandboxCredential{*cred}); problem != nil {
+				return problem
+			}
+		}
 	}
 	return nil
 }
@@ -154,6 +192,8 @@ type SandboxJob struct {
 	RerunOf        string `json:"rerun_of,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 	Template       string `json:"template,omitempty"`
+	// Docker says the job's session runs a Docker Engine.
+	Docker bool `json:"docker,omitempty"`
 	// Network is the effective egress policy at admission.
 	Network         *SandboxNetwork                  `json:"network,omitempty"`
 	Secrets         []SandboxJobSecretBinding        `json:"secrets,omitempty"`
@@ -170,6 +210,7 @@ type SandboxJob struct {
 	Signal          int                              `json:"signal,omitempty"`
 	Archive         *PersistSandboxWorkspaceResponse `json:"archive,omitempty"`
 	Failure         *SandboxJobFailure               `json:"failure,omitempty"`
+	Outcome         *SandboxJobOutcome               `json:"outcome,omitempty"`
 	Problem         *Problem                         `json:"problem,omitempty"`
 	LogsTruncated   bool                             `json:"logs_truncated,omitempty"`
 	CreatedAt       time.Time                        `json:"created_at"`

@@ -16,10 +16,12 @@ import type { PasswordLoginResponse } from '../models/PasswordLoginResponse.js';
 import type { PasswordResetConfirm } from '../models/PasswordResetConfirm.js';
 import type { PasswordResetRequest } from '../models/PasswordResetRequest.js';
 import type { PasswordSignupRequest } from '../models/PasswordSignupRequest.js';
+import type { PreviewBrowserCheckGrant } from '../models/PreviewBrowserCheckGrant.js';
 import type { ProgrammaticAuthResponse } from '../models/ProgrammaticAuthResponse.js';
 import type { SessionListResponse } from '../models/SessionListResponse.js';
 import type { SessionsRevokeAllResponse } from '../models/SessionsRevokeAllResponse.js';
 import type { SetPasswordRequest } from '../models/SetPasswordRequest.js';
+import type { StagedDeploymentCheckAccess } from '../models/StagedDeploymentCheckAccess.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
@@ -1017,15 +1019,19 @@ export class AuthService {
    * `subject_token` (a JWT), `subject_token_type` set to the registered
    * JWT identifier, and one `audience`; it returns an opaque deploy bearer
    * as an OAuth `access_token`. The legacy JSON shape remains supported.
+   * The JSON `production-smoke` capability records a smoke attempt from an
+   * authenticated GitHub Actions deployment-status run and returns no bearer.
+   * The `staged-deployment-check` capability returns temporary access for
+   * the configured job of the exact GitHub deployment status.
    *
-   * @returns any Exchanged. The bearer is in the response body.
+   * @returns any Exchanged. Returns a bearer or temporary access for a deployment check.
    * @throws ApiError
    */
   public static oidcExchange({
     requestBody,
   }: {
     requestBody: OIDCExchangeRequest,
-  }): CancelablePromise<(OIDCExchangeResponse | OAuthTokenExchangeResponse)> {
+  }): CancelablePromise<(OIDCExchangeResponse | OAuthTokenExchangeResponse | PreviewBrowserCheckGrant | StagedDeploymentCheckAccess)> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/auth/oidc/exchange',
@@ -1034,6 +1040,8 @@ export class AuthService {
       errors: {
         400: `Malformed request body, empty fields, or an invalid RFC 8693 token-exchange request.`,
         401: `JWT signature / issuer / audience / subject failed verification, OR no account is bound to the (issuer, subject) pair.`,
+        403: `The signed workflow is ineligible for the requested check.`,
+        409: `The report does not match its deployment event or workflow attempt.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

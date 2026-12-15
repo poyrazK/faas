@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
@@ -34,6 +35,7 @@ type ObjectMultipartMetadata struct {
 var ErrObjectMultipartResumeMismatch = fmt.Errorf("multipart resume fingerprint differs: %w", ErrConflict)
 
 const ObjectMultipartLeaseDuration = 2 * time.Minute
+const ObjectMultipartRecoveryMaxCooldown = 2 * time.Minute
 
 const (
 	ObjectMultipartInitiating            = "initiating"
@@ -77,6 +79,7 @@ type ObjectMultipartUpload struct {
 	LeaseUntil, RetryAt             time.Time
 	AttemptCount                    int32
 	LastErrorCode                   string
+	recoveryFirstFailedAt           time.Time
 }
 
 type ObjectMultipartUploadStore interface {
@@ -89,6 +92,63 @@ type ObjectMultipartUploadStore interface {
 	FinishObjectMultipartUpload(context.Context, string, string, string) error
 	RetryObjectMultipartUpload(context.Context, string, string, string, time.Duration) error
 	DueObjectMultipartUploads(context.Context, int32) ([]ObjectMultipartUpload, error)
+}
+
+type ObjectMultipartRecoveryCandidate struct {
+	Upload    ObjectMultipartUpload
+	BackendID string
+}
+
+type ObjectMultipartBackendBacklog struct {
+	DueUploads    int64
+	OldestDueAt   time.Time
+	SlotBusy      bool
+	OldestFailure ObjectMultipartRecoveryFailure
+}
+
+type ObjectMultipartRecoveryFailure struct {
+	FirstFailedAt time.Time
+	Operation     string
+	ErrorCode     string
+}
+
+// ObjectMultipartRecoveryBacklog is a point-in-time observation of due uploads
+// and live recovery slots keyed by backend ID.
+type ObjectMultipartRecoveryBacklog map[string]ObjectMultipartBackendBacklog
+
+func (b ObjectMultipartRecoveryBacklog) OldestDueAt() time.Time {
+	var oldest time.Time
+	for _, backend := range b {
+		if !backend.OldestDueAt.IsZero() && (oldest.IsZero() || backend.OldestDueAt.Before(oldest)) {
+			oldest = backend.OldestDueAt
+		}
+	}
+	return oldest
+}
+
+var ErrObjectMultipartBackendBusy = errors.New("object storage backend already has a multipart recovery in progress")
+
+func (c ObjectMultipartRecoveryCandidate) operation() string {
+	if c.Upload.State == ObjectMultipartActive {
+		return ObjectMultipartAborting
+	}
+	return c.Upload.State
+}
+
+// ObjectMultipartRecoveryStore selects due work without claiming a lease.
+// Backends already at their concurrency limit are filtered before selection.
+type ObjectMultipartRecoveryStore interface {
+	ObjectMultipartUploadStore
+	NextObjectMultipartRecovery(ctx context.Context, excludedBackends, skippedUploads []string, pauseInitiation bool) (ObjectMultipartRecoveryCandidate, error)
+	ClaimObjectMultipartRecovery(ctx context.Context, candidate ObjectMultipartRecoveryCandidate, token string) (ObjectMultipartUpload, error)
+	ReleaseObjectMultipartRecoverySlot(ctx context.Context, backendID, token string) error
+	DeferObjectMultipartRecoverySlot(ctx context.Context, backendID, token string, delay time.Duration) error
+	OldestDueObjectMultipartRecovery(ctx context.Context, pauseInitiation bool) (time.Time, error)
+	ObjectMultipartRecoveryBacklog(ctx context.Context, pauseInitiation bool) (ObjectMultipartRecoveryBacklog, error)
+}
+
+func validMultipartRecoveryCooldown(delay time.Duration) bool {
+	return delay >= time.Second && delay <= ObjectMultipartRecoveryMaxCooldown && delay%time.Second == 0
 }
 
 // ObjectMultipartPartURLStore commits a legacy part URL's drain deadline before
@@ -107,6 +167,13 @@ type ObjectMultipartCompletionStore interface {
 	RejectObjectMultipartCompletionResult(context.Context, ObjectMultipartUpload, ObjectMultipartCompletionResult, string) error
 }
 
+// OwnedMultipartCompletionReservationStore isolates the first owned-node
+// attempt's capacity hold until dispatch becomes definitive or uncertain.
+type OwnedMultipartCompletionReservationStore interface {
+	PrepareOwnedObjectMultipartCompletion(context.Context, ObjectMultipartUpload, string, int64, []api.ObjectMultipartCompletedPart, api.ObjectStoragePolicy) (ObjectMultipartUpload, error)
+	ReleaseUnstartedObjectMultipartCompletion(context.Context, ObjectMultipartUpload) error
+}
+
 type ObjectMultipartCompletionResult struct {
 	ETag               string
 	Checksum           objectchecksum.Digest `json:"-"`
@@ -123,6 +190,27 @@ func validObjectMultipartOperation(operation string) bool {
 
 func validObjectMultipartRetry(code string, delay time.Duration) bool {
 	return code != "" && len(code) <= 32 && delay >= time.Second && delay <= time.Hour
+}
+
+func (u *ObjectMultipartUpload) deferRecovery(now time.Time, code string, delay time.Duration) {
+	u.LeaseToken, u.LeaseUntil = "", time.Time{}
+	u.LastErrorCode, u.UpdatedAt, u.RetryAt = code, now, now.Add(delay)
+	if u.recoveryFirstFailedAt.IsZero() {
+		u.recoveryFirstFailedAt = now
+	}
+}
+
+func (f ObjectMultipartRecoveryFailure) earlierThan(other ObjectMultipartRecoveryFailure) bool {
+	if other.FirstFailedAt.IsZero() {
+		return true
+	}
+	if comparison := f.FirstFailedAt.Compare(other.FirstFailedAt); comparison != 0 {
+		return comparison < 0
+	}
+	if f.Operation != other.Operation {
+		return f.Operation < other.Operation
+	}
+	return f.ErrorCode < other.ErrorCode
 }
 
 func cloneMultipartParts(parts []api.ObjectMultipartCompletedPart) []api.ObjectMultipartCompletedPart {

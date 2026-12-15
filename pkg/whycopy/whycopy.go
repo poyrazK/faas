@@ -27,6 +27,7 @@ package whycopy
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -285,6 +286,25 @@ var catalog = map[string]Render{
 		Why:   "the build VM ran your app's install and build steps and one of them exited non-zero; the failing command and its output are in the build log",
 		Fix:   "• read the build log: `gregale logs <slug> --deployment <id>` (`gregale deploy` prints the failing lines)\n• reproduce the step locally, fix it, and deploy again",
 	},
+	// No app at the source root: detection found nothing to build, so no
+	// install or build step ran. observed is the configured source root;
+	// nil (the root of the deployed source) keeps the static copy. A
+	// GitHub-connected app's folder comes from the repository scan of a
+	// project deploy; the deployment policy's root_dir only sets a project's
+	// root app, and an app outside a project has no folder setting.
+	api.CodeBuildUndetected: {
+		Title: "No app found",
+		Hint:  "Gregale found no app to build in the source root, so no build step ran",
+		Why:   "Gregale picks how to build from a " + appMarkerFiles + " at the root of the deployed source (for a GitHub deploy, the repository root) and found none there; an app in a subfolder is found only by deploying the repository as a project",
+		Fix:   "• if the app is in a subfolder, deploy the repository as a project, which finds the app's folder and builds from it on every push: " + projectDeployCommands + "\n• to upload only that folder once: `gregale deploy --path <DIR>`\n• or add a Dockerfile at the root of the deployed source and deploy again",
+		Observed: func(observed any) (why, fix string) {
+			root, _ := observed.(string)
+			if root == "" {
+				return "", ""
+			}
+			return buildUndetectedRootCopy(quotedSourceRoot(root))
+		},
+	},
 	api.CodeBuildInfrastructure: {
 		Title: "Build could not run",
 		Hint:  "a platform problem stopped the build; your code did not cause it",
@@ -538,6 +558,27 @@ func appLayerWhy(b api.AppLayerBreakdown) string {
 	}
 	return base + fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
 		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+}
+
+// appMarkerFiles are the files framework detection selects a build from
+// (pkg/markers; builderd's detect error lists the same).
+const appMarkerFiles = "package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod or Dockerfile"
+
+// projectDeployCommands plan a repository as a project, which gives each app
+// it finds its own folder (docs/compose-deploy.md).
+const projectDeployCommands = "`gregale deploy --project` in a checkout, or `gregale deploy --repo <OWNER/NAME> --ref <BRANCH> --project`"
+
+// buildUndetectedRootCopy is build_undetected's why and fix for an app whose
+// configured source root holds no app. root is already quoted.
+func buildUndetectedRootCopy(root string) (why, fix string) {
+	return fmt.Sprintf("Gregale picks how to build from a %s in the app's source root, %s, and found none there; the app may have moved, or the source root may name the wrong folder", appMarkerFiles, root),
+		fmt.Sprintf("• deploy the repository as a project again so each app gets the folder it is in now: %s\n• for a project's root app, `gregale github setup <slug> --root-dir <DIR>` sets its folder\n• or add a Dockerfile in %s and deploy again", projectDeployCommands, root)
+}
+
+// quotedSourceRoot is a customer's source root for copy: cut to 60 bytes and
+// double-quoted, never in backticks, which mark runnable commands (Commands).
+func quotedSourceRoot(root string) string {
+	return strconv.Quote(strings.ReplaceAll(shortPartName(root), "`", "'"))
 }
 
 // shortPartName keeps a part's name valid UTF-8 and at most 60 bytes, with

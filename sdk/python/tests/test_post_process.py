@@ -129,7 +129,7 @@ def test_regen_is_deterministic(_regen_skip_reason: None, tmp_path: Path) -> Non
         ignore=shutil.ignore_patterns(".venv", "__pycache__", "tests", ".pytest_cache", ".ruff_cache"),
     )
     helpers = {
-        name: (copied_sdk / "faas_sdk" / name).read_bytes()
+        name: (copied_sdk / "gregale" / name).read_bytes()
         for name in (
             "preview/object_storage_runtime.py",
             "secret_reload_runtime.py",
@@ -145,11 +145,11 @@ def test_regen_is_deterministic(_regen_skip_reason: None, tmp_path: Path) -> Non
     script = copied_sdk / "scripts" / "gen.py"
     env_args = {"cwd": str(copied_sdk), "env": {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}}
     subprocess.run([sys.executable, str(script)], check=True, **env_args)
-    first = generated_snapshot(copied_sdk / "faas_sdk")
+    first = generated_snapshot(copied_sdk / "gregale")
     subprocess.run([sys.executable, str(script)], check=True, **env_args)
-    second = generated_snapshot(copied_sdk / "faas_sdk")
+    second = generated_snapshot(copied_sdk / "gregale")
     assert first == second, "regen is non-deterministic: the second regen changed generated files"
-    assert {name: (copied_sdk / "faas_sdk" / name).read_bytes() for name in helpers} == helpers
+    assert {name: (copied_sdk / "gregale" / name).read_bytes() for name in helpers} == helpers
 
 
 def _fixture_generator(tmp_path, monkeypatch):
@@ -158,77 +158,77 @@ def _fixture_generator(tmp_path, monkeypatch):
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
     output = tmp_path / "sdk"
-    package = output / "faas_sdk"
+    package = output / "gregale"
     package.mkdir(parents=True)
     originals = {
-        "faas_sdk/_wrapper.py": b"# existing custom wrapper\n",
-        "faas_sdk/job_runtime.py": b"# uncommitted typed worker runtime\n",
-        "faas_sdk/_typed_jobs.py": b"# uncommitted typed job handles\n",
-        "faas_sdk/job_types.py": b"# uncommitted job type generator\n",
-        "faas_sdk/_project_verification.py": b"# uncommitted exact-deployment verification\n",
-        "faas_sdk/preview/_binding_runner.py": b"# uncommitted verification runner\n",
-        "faas_sdk/preview/files.py": b"# uncommitted preview file workflows\n",
-        "faas_sdk/preview/event_contract.py": b"# uncommitted event schemas\n",
-        "faas_sdk/preview/event_types.py": b"# uncommitted event generation\n",
-        "faas_sdk/preview/event_pipeline_state.py": b"# uncommitted event start receipts\n",
-        "faas_sdk/preview/_event_outbox_protocol.py": b"# uncommitted outbox runtime\n",
-        "faas_sdk/preview/event_outbox.py": b"# uncommitted outbox runtime\n",
-        "faas_sdk/preview/event_outbox_state.py": b"# uncommitted outbox runtime\n",
-        "faas_sdk/preview/event_outbox_transaction.py": b"# uncommitted outbox runtime\n",
-        "faas_sdk/preview/event_publication.py": b"# uncommitted outbox runtime\n",
-        "faas_sdk/preview/pipeline_schedules.py": b"# uncommitted schedules\n",
-        "faas_sdk/preview/pipeline_schedule_state.py": b"# uncommitted schedule metadata\n",
-        "faas_sdk/preview/_stripe_webhook_protocol.py": b"# uncommitted Stripe adapter\n",
-        "faas_sdk/preview/stripe_webhook_state.py": b"# uncommitted Stripe adapter\n",
-        "faas_sdk/preview/_pipeline_tool_protocol.py": b"# uncommitted pipeline tools\n",
-        "faas_sdk/preview/pipeline_tool_state.py": b"# uncommitted pipeline tools\n",
-        "faas_sdk/preview/_outbound_action_protocol.py": b"# uncommitted action wrapper\n",
-        "faas_sdk/preview/outbound_action_state.py": b"# uncommitted action wrapper\n",
-        "faas_sdk/preview/work_inbox.py": b"# uncommitted inbox wrapper\n",
-        "faas_sdk/preview/pipeline_tasks.py": b"# uncommitted pipeline Task wrapper\n",
-        "faas_sdk/preview/pipeline_task_client.py": b"# uncommitted pipeline Task client\n",
-        "faas_sdk/preview/pipeline_task_http.py": b"# uncommitted pipeline Task HTTP transport\n",
-        "faas_sdk/preview/pipeline_task_manifest.py": b"# uncommitted pipeline Task manifest\n",
-        "faas_sdk/preview/pipeline_task_types.py": b"# uncommitted pipeline Task generator\n",
-        "faas_sdk/preview/pipeline_task_input.py": b"# uncommitted pipeline Task form wrapper\n",
-        "faas_sdk/preview/live_work_inbox.py": b"# uncommitted live inbox wrapper\n",
-        "faas_sdk/preview/work_inbox_follow_up.py": b"# uncommitted follow-up wrapper\n",
-        "faas_sdk/preview/_work_inbox_protocol.py": b"# uncommitted inbox protocol\n",
-        "faas_sdk/preview/application_toolkit.py": b"# uncommitted application toolkit wrapper\n",
-        "faas_sdk/preview/query_tools.py": b"# uncommitted query wrapper\n",
-        "faas_sdk/preview/query_tool_mcp.py": b"# uncommitted query wrapper\n",
-        "faas_sdk/preview/outbound_actions.py": b"# uncommitted action wrapper\n",
-        "faas_sdk/preview/outbound_action_mcp.py": b"# uncommitted action wrapper\n",
-        "faas_sdk/preview/stripe_refund_actions.py": b"# uncommitted action wrapper\n",
-        "faas_sdk/preview/_pipeline_compensation_protocol.py": b"# uncommitted compensation\n",
-        "faas_sdk/preview/pipeline_compensation_state.py": b"# uncommitted compensation\n",
-        "faas_sdk/preview/pipeline_compensations.py": b"# uncommitted compensation\n",
-        "faas_sdk/preview/pipeline_compensation_mcp.py": b"# uncommitted compensation\n",
-        "faas_sdk/preview/pipeline_tools.py": b"# uncommitted pipeline tools\n",
-        "faas_sdk/preview/pipeline_tool_mcp.py": b"# uncommitted pipeline tools\n",
-        "faas_sdk/preview/pipeline_output_resources.py": b"# uncommitted pipeline output resources\n",
-        "faas_sdk/preview/stripe_webhooks.py": b"# uncommitted Stripe adapter\n",
-        "faas_sdk/preview/event_pipelines.py": b"# uncommitted event adapters\n",
-        "faas_sdk/preview/pipeline_children.py": b"# uncommitted child runtime\n",
-        "faas_sdk/preview/pipeline_children_state.py": b"# uncommitted child receipts\n",
-        "faas_sdk/preview/pipeline_gates.py": b"# uncommitted approval/input gates\n",
-        "faas_sdk/preview/file_pipelines.py": b"# uncommitted typed file pipelines\n",
-        "faas_sdk/preview/_binding_runner_diagnostics.py": b"# uncommitted automatic diagnostics\n",
-        "faas_sdk/preview/_binding_creation.py": b"# uncommitted reviewed creation\n",
-        "faas_sdk/preview/_binding_qualification.py": b"# uncommitted qualification waiting\n",
-        "faas_sdk/preview/operations_runtime.py": b"# uncommitted runtime authority\n",
-        "faas_sdk/secret_reload_runtime.py": b"# uncommitted secret reload authority\n",
-        "faas_sdk/lifecycle_runtime.py": b"# uncommitted lifecycle hooks\n",
-        "faas_sdk/functions_runtime.py": b"# uncommitted typed function calls\n",
-        "faas_sdk/_binding_client_runtime.py": b"# shared owned-resource lifecycle\n",
-        "faas_sdk/preview/postgres_pool_runtime.py": b"# PostgreSQL pool adoption\n",
-        "faas_sdk/preview/async_postgres_pool_runtime.py": b"# async PostgreSQL pool adoption\n",
-        "faas_sdk/_async_binding_client_runtime.py": b"# async owned resource lifecycle\n",
-        "faas_sdk/preview/async_object_storage_runtime.py": b"# async object storage adoption\n",
-        "faas_sdk/async_secret_reload_runtime.py": b"# async secret adoption\n",
-        "faas_sdk/preview/operations.py": b"# managed operation transaction helper\n",
-        "faas_sdk/preview/_operation_contract.py": b"# managed operation wire contract\n",
-        "faas_sdk/preview/operation_schema.sql": b"-- managed operation receipt schema\n",
+        "gregale/_wrapper.py": b"# existing custom wrapper\n",
+        "gregale/job_runtime.py": b"# uncommitted typed worker runtime\n",
+        "gregale/_typed_jobs.py": b"# uncommitted typed job handles\n",
+        "gregale/job_types.py": b"# uncommitted job type generator\n",
+        "gregale/_project_verification.py": b"# uncommitted exact-deployment verification\n",
+        "gregale/preview/_binding_runner.py": b"# uncommitted verification runner\n",
+        "gregale/preview/files.py": b"# uncommitted preview file workflows\n",
+        "gregale/preview/event_contract.py": b"# uncommitted event schemas\n",
+        "gregale/preview/event_types.py": b"# uncommitted event generation\n",
+        "gregale/preview/event_pipeline_state.py": b"# uncommitted event start receipts\n",
+        "gregale/preview/_event_outbox_protocol.py": b"# uncommitted outbox runtime\n",
+        "gregale/preview/event_outbox.py": b"# uncommitted outbox runtime\n",
+        "gregale/preview/event_outbox_state.py": b"# uncommitted outbox runtime\n",
+        "gregale/preview/event_outbox_transaction.py": b"# uncommitted outbox runtime\n",
+        "gregale/preview/event_publication.py": b"# uncommitted outbox runtime\n",
+        "gregale/preview/pipeline_schedules.py": b"# uncommitted schedules\n",
+        "gregale/preview/pipeline_schedule_state.py": b"# uncommitted schedule metadata\n",
+        "gregale/preview/_stripe_webhook_protocol.py": b"# uncommitted Stripe adapter\n",
+        "gregale/preview/stripe_webhook_state.py": b"# uncommitted Stripe adapter\n",
+        "gregale/preview/_pipeline_tool_protocol.py": b"# uncommitted pipeline tools\n",
+        "gregale/preview/pipeline_tool_state.py": b"# uncommitted pipeline tools\n",
+        "gregale/preview/_outbound_action_protocol.py": b"# uncommitted action wrapper\n",
+        "gregale/preview/outbound_action_state.py": b"# uncommitted action wrapper\n",
+        "gregale/preview/work_inbox.py": b"# uncommitted inbox wrapper\n",
+        "gregale/preview/pipeline_tasks.py": b"# uncommitted pipeline Task wrapper\n",
+        "gregale/preview/pipeline_task_client.py": b"# uncommitted pipeline Task client\n",
+        "gregale/preview/pipeline_task_http.py": b"# uncommitted pipeline Task HTTP transport\n",
+        "gregale/preview/pipeline_task_manifest.py": b"# uncommitted pipeline Task manifest\n",
+        "gregale/preview/pipeline_task_types.py": b"# uncommitted pipeline Task generator\n",
+        "gregale/preview/pipeline_task_input.py": b"# uncommitted pipeline Task form wrapper\n",
+        "gregale/preview/live_work_inbox.py": b"# uncommitted live inbox wrapper\n",
+        "gregale/preview/work_inbox_follow_up.py": b"# uncommitted follow-up wrapper\n",
+        "gregale/preview/_work_inbox_protocol.py": b"# uncommitted inbox protocol\n",
+        "gregale/preview/application_toolkit.py": b"# uncommitted application toolkit wrapper\n",
+        "gregale/preview/query_tools.py": b"# uncommitted query wrapper\n",
+        "gregale/preview/query_tool_mcp.py": b"# uncommitted query wrapper\n",
+        "gregale/preview/outbound_actions.py": b"# uncommitted action wrapper\n",
+        "gregale/preview/outbound_action_mcp.py": b"# uncommitted action wrapper\n",
+        "gregale/preview/stripe_refund_actions.py": b"# uncommitted action wrapper\n",
+        "gregale/preview/_pipeline_compensation_protocol.py": b"# uncommitted compensation\n",
+        "gregale/preview/pipeline_compensation_state.py": b"# uncommitted compensation\n",
+        "gregale/preview/pipeline_compensations.py": b"# uncommitted compensation\n",
+        "gregale/preview/pipeline_compensation_mcp.py": b"# uncommitted compensation\n",
+        "gregale/preview/pipeline_tools.py": b"# uncommitted pipeline tools\n",
+        "gregale/preview/pipeline_tool_mcp.py": b"# uncommitted pipeline tools\n",
+        "gregale/preview/pipeline_output_resources.py": b"# uncommitted pipeline output resources\n",
+        "gregale/preview/stripe_webhooks.py": b"# uncommitted Stripe adapter\n",
+        "gregale/preview/event_pipelines.py": b"# uncommitted event adapters\n",
+        "gregale/preview/pipeline_children.py": b"# uncommitted child runtime\n",
+        "gregale/preview/pipeline_children_state.py": b"# uncommitted child receipts\n",
+        "gregale/preview/pipeline_gates.py": b"# uncommitted approval/input gates\n",
+        "gregale/preview/file_pipelines.py": b"# uncommitted typed file pipelines\n",
+        "gregale/preview/_binding_runner_diagnostics.py": b"# uncommitted automatic diagnostics\n",
+        "gregale/preview/_binding_creation.py": b"# uncommitted reviewed creation\n",
+        "gregale/preview/_binding_qualification.py": b"# uncommitted qualification waiting\n",
+        "gregale/preview/operations_runtime.py": b"# uncommitted runtime authority\n",
+        "gregale/secret_reload_runtime.py": b"# uncommitted secret reload authority\n",
+        "gregale/lifecycle_runtime.py": b"# uncommitted lifecycle hooks\n",
+        "gregale/functions_runtime.py": b"# uncommitted typed function calls\n",
+        "gregale/_binding_client_runtime.py": b"# shared owned-resource lifecycle\n",
+        "gregale/preview/postgres_pool_runtime.py": b"# PostgreSQL pool adoption\n",
+        "gregale/preview/async_postgres_pool_runtime.py": b"# async PostgreSQL pool adoption\n",
+        "gregale/_async_binding_client_runtime.py": b"# async owned resource lifecycle\n",
+        "gregale/preview/async_object_storage_runtime.py": b"# async object storage adoption\n",
+        "gregale/async_secret_reload_runtime.py": b"# async secret adoption\n",
+        "gregale/preview/operations.py": b"# managed operation transaction helper\n",
+        "gregale/preview/_operation_contract.py": b"# managed operation wire contract\n",
+        "gregale/preview/operation_schema.sql": b"-- managed operation receipt schema\n",
         "pyproject.toml": b"# curated project configuration\n",
         "README.md": b"curated SDK documentation\n",
     }
@@ -238,7 +238,7 @@ def _fixture_generator(tmp_path, monkeypatch):
     (package / "obsolete_generated.py").write_text("# obsolete generated model\n")
     source, config = tmp_path / "spec.json", tmp_path / "config.yaml"
     source.write_text('{"components": {"schemas": {}}}')
-    config.write_text("project_name_override: faas_sdk\n")
+    config.write_text("project_name_override: gregale\n")
     monkeypatch.setattr(generator, "OUT", output)
     monkeypatch.setattr(generator, "SPEC", source)
     monkeypatch.setattr(generator, "PUBLIC_SPEC", source)
@@ -274,7 +274,7 @@ def test_failed_regeneration_preserves_handwritten_source(tmp_path, monkeypatch,
         original_rmtree = generator.shutil.rmtree
 
         def partial_cleanup(path, *args, **kwargs):
-            if path == output / "faas_sdk":
+            if path == output / "gregale":
                 (path / "preview" / "operations_runtime.py").unlink()
                 raise OSError("cleanup interrupted")
             return original_rmtree(path, *args, **kwargs)
@@ -292,7 +292,7 @@ def test_backup_failure_leaves_original_tree_untouched(tmp_path, monkeypatch):
     original_copy = generator.shutil.copy2
 
     def interrupted_copy(source, destination, *args, **kwargs):
-        if source == output / "faas_sdk" / "preview" / "operations_runtime.py":
+        if source == output / "gregale" / "preview" / "operations_runtime.py":
             raise OSError("backup unavailable")
         return original_copy(source, destination, *args, **kwargs)
 
@@ -300,16 +300,16 @@ def test_backup_failure_leaves_original_tree_untouched(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="backup unavailable"):
         generator.regen()
     assert {name: (output / name).read_bytes() for name in originals} == originals
-    assert (output / "faas_sdk" / "obsolete_generated.py").exists()
+    assert (output / "gregale" / "obsolete_generated.py").exists()
 
 
 def test_postprocessing_cannot_modify_preserved_handwritten_source(tmp_path, monkeypatch):
     """ADR-521: generator formatting must not rewrite runtime authority helpers."""
     generator, output, originals = _fixture_generator(tmp_path, monkeypatch)
     with generator._preserve_handwritten_sdk(output) as restore:
-        generator.shutil.rmtree(output / "faas_sdk")
+        generator.shutil.rmtree(output / "gregale")
         restore()
-        (output / "faas_sdk" / "preview" / "operations_runtime.py").write_text("# modified by formatter\n")
+        (output / "gregale" / "preview" / "operations_runtime.py").write_text("# modified by formatter\n")
         (output / "pyproject.toml").write_text("# overwritten metadata\n")
     assert {name: (output / name).read_bytes() for name in originals} == originals
 
@@ -335,14 +335,14 @@ def test_restore_failure_retains_recoverable_source_backup(tmp_path, monkeypatch
     original_copy = generator.shutil.copy2
 
     def failed_restore(source, destination, *args, **kwargs):
-        if source == stash / "faas_sdk" / "preview" / "operations_runtime.py":
+        if source == stash / "gregale" / "preview" / "operations_runtime.py":
             raise OSError("destination unavailable")
         return original_copy(source, destination, *args, **kwargs)
 
     monkeypatch.setattr(generator.shutil, "copy2", failed_restore)
     with pytest.raises(RuntimeError, match="source backup retained") as error:
         with generator._preserve_handwritten_sdk(output):
-            generator.shutil.rmtree(output / "faas_sdk")
+            generator.shutil.rmtree(output / "gregale")
     assert str(stash) in str(error.value)
     assert {name: (stash / name).read_bytes() for name in originals} == originals
 

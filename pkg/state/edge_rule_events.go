@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net"
@@ -73,6 +74,8 @@ type EdgeRuleEvent struct {
 	WAFRuleIDs    []int
 	WAFCategories []string
 	WAFScore      int
+	// WAFLocations name where a detection matched (ADR-831 amendment 27).
+	WAFLocations []string
 }
 
 // EdgeRuleEventQuery selects an app's events newest first. RuleID, Outcome
@@ -127,10 +130,17 @@ func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEve
 	ips, countries, agents := make([]*string, n), make([]string, n), make([]string, n)
 	// Per-row arrays cannot pass through unnest (it flattens nested arrays),
 	// so each row's WAF lists travel as one comma-joined string.
+	// Locations may hold commas, so they travel as a JSON array each.
 	wafRules, wafCategories, wafScores := make([]string, n), make([]string, n), make([]int32, n)
+	wafLocations := make([]string, n)
 	for i, e := range events {
 		wafRules[i] = joinInts(e.WAFRuleIDs)
 		wafCategories[i] = strings.Join(e.WAFCategories, ",")
+		locs, err := json.Marshal(nonNilStrings(e.WAFLocations))
+		if err != nil {
+			return fmt.Errorf("state: record edge-rule events: %w", err)
+		}
+		wafLocations[i] = string(locs)
 		wafScores[i] = int32(e.WAFScore)
 		rules[i], apps[i], outcomes[i], at[i] = e.RuleID, e.AppID, e.Outcome, e.OccurredAt.UTC()
 		reqIDs[i], methods[i], hosts[i], paths[i] = e.RequestID, e.Method, e.Host, e.Path
@@ -142,11 +152,12 @@ func (s *PgStore) RecordEdgeRuleEvents(ctx context.Context, events []EdgeRuleEve
 	}
 	_, err := s.pool.Exec(ctx, `
 		insert into edge_rule_events (rule_id, app_id, outcome, occurred_at, request_id, method, host, path, client_ip, country, user_agent,
-		                              waf_rule_ids, waf_categories, waf_score)
-		select r, a, o, t, q, m, h, p, ip, cc, ua, string_to_array(wr, ',')::integer[], string_to_array(wc, ','), ws
+		                              waf_rule_ids, waf_categories, waf_score, waf_match_locations)
+		select r, a, o, t, q, m, h, p, ip, cc, ua, string_to_array(wr, ',')::integer[], string_to_array(wc, ','), ws,
+		       array(select jsonb_array_elements_text(wl::jsonb))
 		from unnest($1::uuid[], $2::uuid[], $3::text[], $4::timestamptz[], $5::text[], $6::text[], $7::text[], $8::text[], $9::inet[], $10::text[], $11::text[],
-		            $12::text[], $13::text[], $14::integer[]) as u(r, a, o, t, q, m, h, p, ip, cc, ua, wr, wc, ws)`,
-		rules, apps, outcomes, at, reqIDs, methods, hosts, paths, ips, countries, agents, wafRules, wafCategories, wafScores)
+		            $12::text[], $13::text[], $14::integer[], $15::text[]) as u(r, a, o, t, q, m, h, p, ip, cc, ua, wr, wc, ws, wl)`,
+		rules, apps, outcomes, at, reqIDs, methods, hosts, paths, ips, countries, agents, wafRules, wafCategories, wafScores, wafLocations)
 	if err != nil {
 		return fmt.Errorf("state: record edge-rule events: %w", err)
 	}
@@ -193,6 +204,9 @@ func (s *PgStore) ListEdgeRuleEvents(ctx context.Context, q EdgeRuleEventQuery) 
 		e := EdgeRuleEvent{ID: r.ID, RuleID: r.RuleID, AppID: r.AppID, OccurredAt: r.OccurredAt.Time, Outcome: r.Outcome,
 			RequestID: r.RequestID, Method: r.Method, Host: r.Host, Path: r.Path, ClientIP: r.ClientIp, Country: r.Country,
 			UserAgent: r.UserAgent, WAFCategories: r.WafCategories, WAFScore: int(r.WafScore)}
+		if len(r.WafMatchLocations) > 0 {
+			e.WAFLocations = r.WafMatchLocations
+		}
 		for _, id := range r.WafRuleIds {
 			e.WAFRuleIDs = append(e.WAFRuleIDs, int(id))
 		}
@@ -223,6 +237,7 @@ func (m *MemStore) RecordEdgeRuleEvents(_ context.Context, events []EdgeRuleEven
 			e.ClientIP = ""
 		}
 		e.WAFRuleIDs, e.WAFCategories = slices.Clone(e.WAFRuleIDs), slices.Clone(e.WAFCategories)
+		e.WAFLocations = slices.Clone(e.WAFLocations)
 		m.edgeRuleEvents = append(m.edgeRuleEvents, e)
 	}
 	return nil

@@ -2,7 +2,7 @@
 import json
 from typing import Literal, NotRequired, TypedDict
 
-from faas_sdk.job_runtime import JobContract
+from gregale.job_runtime import JobContract
 
 Input = TypedDict("Input", {"row": int, "email": str, "fail_once": NotRequired[bool]})
 Output = TypedDict(

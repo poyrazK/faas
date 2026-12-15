@@ -245,8 +245,8 @@
       "locations": [
         "pkg/apid/apidserver/handlers_request_analytics.go:1158",
         "pkg/api/dto.go:12533",
-        "sdk/python/faas_sdk/models/request_analytics_timeseries_response.py:163",
-        "sdk/python/faas_sdk/preview/models/request_analytics_timeseries_response.py:163"
+        "sdk/python/gregale/models/request_analytics_timeseries_response.py:163",
+        "sdk/python/gregale/preview/models/request_analytics_timeseries_response.py:163"
       ],
       "trigger": "GET analytics/timeseries with group_by=country or another supported grouping.",
       "impact": "The successful response has points:null despite the required array schema. Both stable and preview Python clients raise TypeError before reading series.",

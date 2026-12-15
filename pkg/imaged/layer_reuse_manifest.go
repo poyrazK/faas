@@ -26,7 +26,7 @@ var layerContentFields = []string{"Entrypoint", "WorkingDir", "User", "Execution
 // layerRuntimeOnlyFields only change the embedded manifest.
 var layerRuntimeOnlyFields = []string{
 	"EnvSecrets", "Port", "ServiceBindingTransport", "Ports", "Healthz", "Healthcheck",
-	"StopSignal", "SecretReloadSignal", "SecretReloadReadiness", "SecretFiles", "StopGracePeriod",
+	"StopSignal", "SecretReloadSignal", "SecretReloadReadiness", "SecretFiles", "ContainerOptions", "StopGracePeriod",
 	"RestartPolicy", "AfterRestore", "BeforeCheckpoint", "Warmup", "Pause", "Profiling", "Tracing",
 	"ProfilingOnDemand", "StartupDeadlineS", "MaxRetries", "RequestTimeoutS", "FunctionConcurrency",
 	"ServiceReplicas", "WorkerReplicas", "Favicon", "RobotsTxt", "HeadWakes", "CrawlerPolicy",
@@ -34,6 +34,8 @@ var layerRuntimeOnlyFields = []string{
 	"VersionAffinityManagedCookie", "RevisionPinTTLSeconds", "ReleasePolicy", "ReleaseProbePaths",
 	// guest-init applies Compose hostname/extra_hosts at boot (ADR-20261208090000).
 	"Hostname", "ExtraHosts",
+	// guest-init sets Compose ulimits on the app process (ADR-20261208170000).
+	"Ulimits",
 }
 
 // layerContentManifest keeps the fields of m that are layer content. Env

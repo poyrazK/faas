@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{.Title}} — Gregale</title>
+  <style nonce="{{.Nonce}}">
+    :root { color-scheme: light dark; }
+    body { font: 1rem/1.55 ui-sans-serif, system-ui, sans-serif; max-width: 54rem; margin: 2rem auto; padding: 0 1rem; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .75rem; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+{{with .Data}}
+  <p><a href="{{.OriginalURL}}">Back to rollout repair</a></p>
+  <h1>Review repair promotion</h1>
+  <p>{{.App}} · <a href="{{.Fix.PullRequestURL}}">Repair pull request</a></p>
+  <p role="status">{{.Status}}</p>
+  <dl>
+    {{with .Fix.MergeCommitSHA}}<dt>Merge commit</dt><dd><code>{{.}}</code></dd>{{end}}
+    {{with .Fix.DeploymentID}}<dt>Production candidate</dt><dd><a href="/dashboard/releases/{{.}}"><code>{{.}}</code></a></dd>{{end}}
+    {{with .Fix.CurrentTraffic}}
+      <dt>Serving now</dt><dd>{{range .Deployments}}<code>{{.DeploymentID}}</code> · {{.TrafficPercent}}%<br>{{else}}No release serving{{end}}</dd>
+    {{end}}
+    {{if .StagedHTTP}}<dt>Staged check</dt><dd>GET <code>{{.Fix.Path}}</code> returned HTTP {{.StagedHTTP}} from <code>{{.Fix.DeploymentID}}</code> at zero traffic.</dd>{{end}}
+    {{with .Fix.PromotionAttemptID}}<dt>Promotion attempt</dt><dd><code>{{.}}</code></dd>{{end}}
+    {{with .Fix.Verification}}<dt>Production check</dt><dd>GET <code>{{.ProductionVerificationPath}}</code> returned HTTP {{.HTTPStatus}} from <code>{{.ObservedDeploymentID}}</code>.</dd>{{end}}
+  </dl>
+  {{with .ApprovalURL}}<p><a href="{{.}}">Open release approval</a></p>{{end}}
+  {{if .CSRF}}
+  <form method="post" action="{{.Action}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="review" value="{{.Payload}}">
+    <input type="hidden" name="intent" value="{{.Intent}}">
+    {{if eq .Intent "promote"}}
+      <p>Send 100% of production traffic to this candidate and verify the original GET on production.</p>
+      <button type="submit">Approve and promote repair</button>
+    {{else}}<button type="submit">Check staged repair</button>{{end}}
+  </form>
+  {{end}}
+{{end}}
+</main>
+</body>
+</html>

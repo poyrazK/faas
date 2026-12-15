@@ -54,7 +54,7 @@ func (m *MemStore) ReleaseCustomDomainVerificationLeases(_ context.Context, clai
 		}
 		d.VerificationAttempts--
 		d.VerificationNextCheckAt = time.Now()
-		m.domains[d.Domain] = d
+		m.putCustomDomainLocked(d.Domain, d)
 	}
 	return nil
 }

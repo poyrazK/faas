@@ -37,10 +37,12 @@ func (s *Service) executeObjectMultipartResult(ctx context.Context, uploads stat
 	if bindErr != nil {
 		return bindErr
 	}
+	node, owned := provider.(objectstorage.MultipartPreFreezeRejectionProvider)
+	recovering := u.CompletionDispatched || owned && node.SupportsMultipartPreFreezeRejection() && u.AttemptCount > 1
 	result, err := objectstorageactivity.ExecuteMultipart(ctx, s.Host.Store(), store, bucket, u, func(mutationCtx context.Context) (objectstorage.MultipartCompletionResult, error) {
 		return objectstorage.CompleteMultipartWithResult(mutationCtx, provider, bucket.PhysicalName, objectstorage.MultipartCompleteRequest{Checksum: u.Checksum.Clone(),
 			Encryption: encryption, SessionID: u.ID, Key: u.Key, ProviderUploadID: u.ProviderUploadID, SizeBytes: u.SizeBytes, Parts: parts,
-			Recovering: u.CompletionDispatched, RecoveryCursor: u.CompletionRecoveryCursor,
+			Recovering: recovering, RecoveryCursor: u.CompletionRecoveryCursor,
 			BeforeRequest: func(ctx context.Context) error {
 				metrics, ok := s.Host.Store().(state.ObjectStorageProviderUsageStore)
 				if !ok {

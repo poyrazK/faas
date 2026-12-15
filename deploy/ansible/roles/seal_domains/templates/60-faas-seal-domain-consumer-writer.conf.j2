@@ -1,0 +1,7 @@
+# Managed by the seal_domains role (ADR-20261206150000): apid seals API
+# consumers' upstream credentials to the consumer seal domain. It holds the
+# public recipient only and cannot open what it seals; secretd alone holds
+# the identity.
+[Service]
+LoadCredential=faas_seal_domain_consumer_recipient:/etc/faas/secrets/domains/consumer.age.pub
+Environment=FAAS_SEAL_DOMAIN_CONSUMER_RECIPIENT_PATH=%d/faas_seal_domain_consumer_recipient

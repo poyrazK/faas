@@ -71,3 +71,22 @@ organizations the account belongs to. No invitations or role changes.
 - **Gate log search behind `data:read`.** `gregale_get_logs` already returns
   log lines on every connection; gating the search alone would protect
   nothing.
+
+## App-bound runtime logs-only credentials (2026-12-09)
+
+An app administrator can mint a headless credential with
+`gregale app deploy-token create --app APP --agent --scopes logs:read --label support`.
+This uses the existing app credential’s issuance, expiry, rotation and
+revocation lifecycle, but grants only `logs:read`; it cannot include
+`apps:read`, environment access, secret access, deploy access or app ingress
+authentication. Store the one-time credential in the MCP client's secret
+configuration and use it as the bearer for the hosted management MCP server.
+
+The catalog contains only `gregale_get_logs`; the credential supplies the app,
+so omit the app, project and service fields. It reads a finite runtime snapshot
+from that app, selecting a recent archive day internally if the app is parked.
+Build logs, arbitrary archive selection, live tails, OIDC log windows and
+logs from other apps are out of scope. The connection identity handshake
+returns only the credential's own app binding and opaque account ID. As with
+ordinary runtime logs, application output itself can contain sensitive data;
+do not print secrets to stdout or stderr.

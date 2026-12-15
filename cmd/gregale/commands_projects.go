@@ -67,7 +67,7 @@ func cmdProjects(args []string) int {
 
 func cmdProjectsEnvironments(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|change|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|change|backup-policy|backup-check|backup-alerts|backup-coverage|backup-refresh|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|writer-evidence|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
 		return 1
 	}
 	// Environment branches are dark (envbranch.go); hidden, the verb is unknown.
@@ -85,6 +85,16 @@ func cmdProjectsEnvironments(args []string) int {
 		return cmdProjectsEnvironmentProtection(args[1:], true)
 	case "unprotect":
 		return cmdProjectsEnvironmentProtection(args[1:], false)
+	case "backup-policy":
+		return cmdProjectsEnvironmentBackupPolicy(args[1:])
+	case "backup-check":
+		return cmdProjectsEnvironmentBackupCheck(args[1:])
+	case "backup-alerts":
+		return cmdProjectsEnvironmentBackupAlerts(args[1:])
+	case "backup-coverage":
+		return cmdProjectsEnvironmentBackupCoverage(args[1:])
+	case "backup-refresh":
+		return cmdProjectsEnvironmentBackupBatch(args[1:])
 	case "change", "changes":
 		return cmdProjectsEnvironmentChanges(args[1:])
 	case "inspect":
@@ -117,6 +127,8 @@ func cmdProjectsEnvironments(args []string) int {
 		return cmdProjectsEnvironmentConfigDiff(args[1:])
 	case "preview", "promotion-preview":
 		return cmdProjectsEnvironmentPromotionPreview(args[1:])
+	case "writer-evidence":
+		return cmdProjectsEnvironmentWriterEvidence(args[1:])
 	case "promote":
 		return cmdProjectsEnvironmentPromote(args[1:])
 	case "status":
@@ -197,16 +209,17 @@ func cmdProjectsEnvironmentReleases(args []string) int {
 }
 
 func cmdProjectsEnvironmentHistory(args []string) int {
-	flags, positional := splitArgsForFlags(args, "all")
+	flags, positional := splitArgsForFlags(args, "all", "postgres")
 	fs := newFlagSet("projects-environments-history", flag.ContinueOnError)
 	from := fs.String("from", "", "source environment filter")
 	status := fs.String("status", "", "promotion status filter: running|succeeded|failed")
 	before := fs.String("before", "", "opaque cursor from a previous page")
 	fs.StringVar(before, "cursor", "", "alias for --before")
 	all := fs.Bool("all", false, "walk every page using --limit and --cursor")
+	withPostgres := fs.Bool("postgres", false, "include PostgreSQL captures, saved timelines, and regression notifications")
 	limit := fs.Int("limit", 50, "page size (1-100)")
 	if err := fs.Parse(flags); err != nil || len(positional) != 2 || rejectUnexpectedFlagArgs(fs) || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) {
-		PrintUsage(os.Stderr, "usage: gregale environment history <project-slug> <environment-slug> [--from <environment>] [--status running|succeeded|failed] [--cursor <CURSOR>] [--all] [--limit <N>]", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale environment history <project-slug> <environment-slug> [--from <environment>] [--status running|succeeded|failed] [--cursor <CURSOR>] [--all] [--limit <N>] [--postgres]", "projects environments")
 		return 1
 	}
 	if *from != "" && !api.ValidProjectEnvironmentSlug(*from) {
@@ -224,7 +237,16 @@ func cmdProjectsEnvironmentHistory(args []string) int {
 	}
 	var history api.ProjectEnvironmentPromotionListResponse
 	items, next, err := collectListPages(context.Background(), *before, *all, func(ctx context.Context, cursor string) ([]api.ProjectEnvironmentPromotionSummaryResponse, string, error) {
-		current, err := client.ListProjectEnvironmentPromotions(ctx, positional[0], positional[1], cursor, *limit, *from, *status)
+		current, err := client.ListProjectEnvironmentPromotionsWithOptions(ctx, positional[0], positional[1], api.ProjectEnvironmentPromotionHistoryOptions{
+			Before: cursor, Limit: *limit, SourceEnvironment: *from, Status: *status, IncludePostgres: *withPostgres,
+		})
+		if err == nil && *withPostgres {
+			for _, item := range current.Items {
+				if item.PostgresCapture == nil {
+					return nil, "", api.ErrCapacity("this API did not return PostgreSQL promotion capture history")
+				}
+			}
+		}
 		return current.Items, current.NextBefore, err
 	})
 	history.Items, history.NextBefore = items, next
@@ -237,13 +259,17 @@ func cmdProjectsEnvironmentHistory(args []string) int {
 			NextCursor string `json:"next_cursor,omitempty"`
 		}{history, next}))
 	}
-	_, _ = fmt.Fprintf(osStdout, "Promotion history %s/%s\n%-36s %-12s %-16s %-16s %-10s %s\n", positional[0], positional[1], "PROMOTION", "STATUS", "FROM", "TO", "CONFIG", "CREATED")
-	for _, promotion := range history.Items {
-		configSync := "target"
-		if promotion.SyncConfig {
-			configSync = "synced"
+	if *withPostgres {
+		renderPostgresEnvironmentHistory(positional[0], positional[1], client.ProjectOrganization(), history.Items)
+	} else {
+		_, _ = fmt.Fprintf(osStdout, "Promotion history %s/%s\n%-36s %-12s %-16s %-16s %-10s %s\n", positional[0], positional[1], "PROMOTION", "STATUS", "FROM", "TO", "CONFIG", "CREATED")
+		for _, promotion := range history.Items {
+			configSync := "target"
+			if promotion.SyncConfig {
+				configSync = "synced"
+			}
+			_, _ = fmt.Fprintf(osStdout, "%-36s %-12s %-16s %-16s %-10s %s\n", promotion.PromotionID, promotion.Status, promotion.FromEnvironment, promotion.ToEnvironment, configSync, promotion.CreatedAt)
 		}
-		_, _ = fmt.Fprintf(osStdout, "%-36s %-12s %-16s %-16s %-10s %s\n", promotion.PromotionID, promotion.Status, promotion.FromEnvironment, promotion.ToEnvironment, configSync, promotion.CreatedAt)
 	}
 	if history.NextBefore != "" {
 		_, _ = fmt.Fprintf(osStdout, "next page: gregale environment history %s %s --cursor '%s' --limit %d", positional[0], positional[1], strings.ReplaceAll(history.NextBefore, "'", "'\"'\"'"), *limit)
@@ -253,9 +279,60 @@ func cmdProjectsEnvironmentHistory(args []string) int {
 		if *status != "" {
 			_, _ = fmt.Fprintf(osStdout, " --status %s", *status)
 		}
+		if *withPostgres {
+			_, _ = fmt.Fprint(osStdout, " --postgres")
+		}
 		_, _ = fmt.Fprintln(osStdout)
 	}
 	return 0
+}
+
+func renderPostgresEnvironmentHistory(project, environment, org string, items []api.ProjectEnvironmentPromotionSummaryResponse) {
+	_, _ = fmt.Fprintf(osStdout, "PostgreSQL promotion history %s/%s\n", project, environment)
+	table := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "PROMOTION\tSTATUS\tCAPTURE\tCOMPARISON\tREASON\tNOTIFICATION\tTIMELINE\tCREATED")
+	for _, promotion := range items {
+		capture := promotion.PostgresCapture
+		comparison := capture.ComparisonOutcome
+		if comparison == "" {
+			comparison = "—"
+		}
+		notification := "—"
+		if capture.RegressionNotification != nil {
+			notification = capture.RegressionNotification.Status
+		}
+		timeline := "—"
+		if capture.SavedTimeline != nil {
+			timeline = capture.SavedTimeline.Snapshot.Status
+		}
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			promotion.PromotionID, promotion.Status, capture.Status, comparison, capture.Code, notification, timeline, promotion.CreatedAt)
+	}
+	_ = table.Flush()
+	for _, promotion := range items {
+		timeline := promotion.PostgresCapture.SavedTimeline
+		if timeline == nil || timeline.FollowUp == nil {
+			continue
+		}
+		target := timeline.FollowUp.Arguments
+		var args []string
+		if org != "" {
+			args = append(args, "--org", org)
+		}
+		args = append(args, "postgres", "promotion-capture", "timeline", target.PromotionID,
+			"--project", target.Project, "--scope", target.Environment, "--saved")
+		if target.ByBinding {
+			args = append(args, "--by-binding")
+		}
+		_, _ = fmt.Fprint(osStdout, "\nSaved timeline ", promotion.PromotionID)
+		if timeline.Snapshot.SavedAt != nil {
+			_, _ = fmt.Fprint(osStdout, "  saved ", timeline.Snapshot.SavedAt.Format(time.RFC3339))
+		}
+		if timeline.Snapshot.ExpiresAt != nil {
+			_, _ = fmt.Fprint(osStdout, "  expires ", timeline.Snapshot.ExpiresAt.Format(time.RFC3339))
+		}
+		_, _ = fmt.Fprintf(osStdout, "\n  %s %s\n", recoveryCLI(), devSetupShellCommand(args))
+	}
 }
 
 func cmdProjectsEnvironmentConfig(args []string) int {
@@ -621,6 +698,8 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	verify := fs.Bool("verify", false, "require destination HTTP health before cutover and success (requires --sync-config)")
 	workers := fs.Bool("workers", false, "promote HTTP services and production push workers together (requires --sync-config --verify)")
 	migrate := fs.Bool("migrate", false, "run one backward-compatible release command at destination (requires --sync-config --verify)")
+	schemaBaselinesArg := fs.String("postgres-schema-baselines", "", "reviewed destination PostgreSQL schema manifest")
+	writerEvidenceArg := fs.String("postgres-writer-evidence", "", "require reviewed PostgreSQL writer evidence at promotion admission and queued dispatch")
 	releaseSecrets := fs.String("release-secrets-file", "", "complete production secret snapshots by workload (requires --sync-config --verify --yes)")
 	secretRequestID := fs.String("release-secrets-request-id", "", "replay the printed encrypted staging request")
 	overrideFreeze := fs.String("override-freeze", "", "promote into production during a deploy freeze; the reason is audited (ADR-20261019071733)")
@@ -676,9 +755,55 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	if *releaseSecrets != "" && (!*syncConfig || !*verify || !*yes || *to != "production" || *workers || *migrate) || *secretRequestID != "" && *releaseSecrets == "" {
 		return printErr("Invalid secret promotion options", errors.New("--release-secrets-file requires --sync-config --verify --yes to production without workers or migrations; request IDs require a secret file"))
 	}
-	preview, err := previewProjectPromotionWithSecrets(context.Background(), client, positional[0], *from, *to, *syncConfig, *verify, *migrate, *workers, *releaseSecrets, *secretRequestID)
+	opts := api.ProjectEnvironmentPromotionPreviewOptions{SyncConfig: *syncConfig, Verify: *verify, Migrate: *migrate, Workers: *workers}
+	if flagWasSet(fs, "postgres-schema-baselines") {
+		opts.PostgresSchemaBaselines, err = readPromotionPostgresSchemaManifest(*schemaBaselinesArg)
+		if err != nil {
+			return printErr("Invalid --postgres-schema-baselines", err)
+		}
+	}
+	if flagWasSet(fs, "postgres-writer-evidence") {
+		opts.PostgresWriterEvidence, err = readPromotionPostgresWriterManifest(*writerEvidenceArg)
+		if err != nil {
+			return printErr("Invalid --postgres-writer-evidence", err)
+		}
+	}
+	preview, err := previewProjectPromotionWithSecrets(context.Background(), client, positional[0], *from, *to, opts, *releaseSecrets, *secretRequestID)
 	if err != nil {
 		return printErr("Promotion preview failed", err)
+	}
+	manifest, gate := opts.PostgresSchemaBaselines, preview.PostgresSchema
+	if manifest != nil && gate != nil && gate.Status == "match" &&
+		(gate.ManifestSHA256 != manifest.Fingerprint() || (preview.CanPromote && preview.PromotionToken == "" && gate.Matches(*manifest))) {
+		preview.PostgresSchema = &api.ProjectPromotionPostgresSchemaGate{
+			Status: "unknown", Code: "postgres_schema_admission_unavailable",
+			NextStep:  "Use a server that binds the reviewed schema manifest to promotion admission.",
+			Databases: []api.ProjectPromotionPostgresSchemaRow{},
+		}
+	}
+	schemaPassed := applyRequestedPromotionSchemaGate(&preview, manifest)
+	writerPassed := applyRequestedPromotionWriterGate(&preview, opts.PostgresWriterEvidence)
+	if opts.PostgresWriterEvidence != nil && writerPassed && preview.CanPromote &&
+		(!preview.PostgresWriter.EnforcedAtPromotion || preview.PromotionToken == "") {
+		preview.PostgresWriter = &api.ProjectPromotionPostgresWriterGate{
+			Evidence: *opts.PostgresWriterEvidence, Status: "insufficient_evidence", Code: "postgres_writer_admission_unavailable",
+			NextStep: "Use a server that enforces the reviewed writer evidence at promotion admission and queued dispatch.",
+		}
+		writerPassed = applyRequestedPromotionWriterGate(&preview, opts.PostgresWriterEvidence)
+	}
+	if !schemaPassed || !writerPassed {
+		if jsonOutput {
+			if code := jsonOut(writeJSON(preview)); code != 0 {
+				return code
+			}
+		} else {
+			renderPromotionPostgresSchema(preview.PostgresSchema)
+			renderPromotionPostgresWriter(preview.PostgresWriter)
+			if !writerPassed {
+				_, _ = fmt.Fprintln(osStdout, preview.PostgresWriter.NextStep)
+			}
+		}
+		return 1
 	}
 	if *workers && preview.CanPromote && (preview.Health == nil || len(api.ProjectPromotionWorkers(preview.Health)) == 0) {
 		return printErr("Worker promotion unavailable", errors.New("server omitted the requested worker contract; no promotion was submitted"))
@@ -700,6 +825,9 @@ func cmdProjectsEnvironmentPromote(args []string) int {
 	}
 	if !jsonOutput {
 		renderPromotionSecretChanges(preview.Changes)
+		if opts.PostgresWriterEvidence != nil {
+			renderPromotionPostgresWriter(preview.PostgresWriter)
+		}
 	}
 	if !*yes {
 		if jsonOutput {
@@ -822,10 +950,15 @@ func cmdProjectsEnvironmentPromotionStatus(args []string) int {
 	if err != nil {
 		return printErr("Promotion status failed", err)
 	}
+	postgres := promotionPostgresFollowUp(status)
 	if jsonOutput {
-		return jsonOut(writeJSON(status))
+		return jsonOut(writeJSON(struct {
+			api.ProjectEnvironmentPromotionStatusResponse
+			projectEnvironmentPromotionPostgres
+		}{status, postgres}))
 	}
-	renderProjectEnvironmentPromotionStatus(status)
+	renderProjectEnvironmentPromotionStatus(status, postgres)
+	renderPromotionGateFollowUp(osStdout, postgres.next())
 	return 0
 }
 
@@ -889,12 +1022,41 @@ func cmdProjectsEnvironmentPromotionPreview(args []string) int {
 	verify := fs.Bool("verify", false, "preview destination HTTP health gates (requires --sync-config)")
 	workers := fs.Bool("workers", false, "preview coordinated HTTP and push-worker promotion (requires --sync-config --verify)")
 	migrate := fs.Bool("migrate", false, "preview one backward-compatible destination migration (requires --sync-config --verify)")
+	backupMaxAgeArg := fs.String("backup-max-age", "", "maximum capture age for the destination portable backup advisory")
+	schemaBaselinesArg := fs.String("postgres-schema-baselines", "", "reviewed destination PostgreSQL schema manifest")
+	writerEvidenceArg := fs.String("postgres-writer-evidence", "", "manifest selecting retained PostgreSQL writer evidence")
 	if err := fs.Parse(flags); err != nil || len(positional) != 1 || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(*from) || !api.ValidProjectEnvironmentSlug(*to) {
-		PrintUsage(os.Stderr, "usage: gregale environment preview <project-slug> --from <environment> --to <environment> [--sync-config]", "projects environments")
+		PrintUsage(os.Stderr, "usage: gregale environment preview <project-slug> --from <environment> --to <environment> [--sync-config] [--backup-max-age DURATION]", "projects environments")
 		return 1
 	}
 	if *from == *to {
 		return printErr("Invalid environments", fmt.Errorf("--from and --to must be different"))
+	}
+	var backupMaxAge time.Duration
+	var backupAgeErr error
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "backup-max-age" {
+			backupMaxAge, backupAgeErr = api.ParseManagedPostgresRestoreDrillMaxAge(*backupMaxAgeArg)
+		}
+	})
+	if backupAgeErr != nil {
+		return printErr("Invalid --backup-max-age", backupAgeErr)
+	}
+	var schemaBaselines *api.ProjectPromotionPostgresSchemaManifest
+	if flagWasSet(fs, "postgres-schema-baselines") {
+		var err error
+		schemaBaselines, err = readPromotionPostgresSchemaManifest(*schemaBaselinesArg)
+		if err != nil {
+			return printErr("Invalid --postgres-schema-baselines", err)
+		}
+	}
+	var writerEvidence *api.ProjectPromotionPostgresWriterEvidence
+	if flagWasSet(fs, "postgres-writer-evidence") {
+		var err error
+		writerEvidence, err = readPromotionPostgresWriterManifest(*writerEvidenceArg)
+		if err != nil {
+			return printErr("Invalid --postgres-writer-evidence", err)
+		}
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -906,7 +1068,10 @@ func cmdProjectsEnvironmentPromotionPreview(args []string) int {
 	if *workers && (!*syncConfig || !*verify || *to != "production") {
 		return printErr("Invalid worker promotion options", errors.New("--workers requires --sync-config --verify to production"))
 	}
-	preview, err := client.GetProjectEnvironmentPromotionPreviewWithMigration(context.Background(), positional[0], *to, *from, *syncConfig, *verify, *migrate, *workers)
+	preview, err := client.GetProjectEnvironmentPromotionPreviewWithOptions(context.Background(), positional[0], *to, *from, api.ProjectEnvironmentPromotionPreviewOptions{
+		SyncConfig: *syncConfig, Verify: *verify, Migrate: *migrate, Workers: *workers, BackupMaxAge: backupMaxAge,
+		PostgresSchemaBaselines: schemaBaselines, PostgresWriterEvidence: writerEvidence,
+	})
 	if err != nil {
 		return printErr("Promotion preview failed", err)
 	}
@@ -916,14 +1081,25 @@ func cmdProjectsEnvironmentPromotionPreview(args []string) int {
 	if *migrate && preview.CanPromote && (preview.Health == nil || preview.Health.Migration == nil) {
 		return printErr("Migration promotion unavailable", errors.New("server did not return the requested migration contract"))
 	}
+	schemaPassed := applyRequestedPromotionSchemaGate(&preview, schemaBaselines)
+	writerPassed := applyRequestedPromotionWriterGate(&preview, writerEvidence)
 	if jsonOutput {
-		return jsonOut(writeJSON(preview))
+		if code := jsonOut(writeJSON(preview)); code != 0 {
+			return code
+		}
+	} else {
+		renderProjectPromotionPreview(preview, backupMaxAge)
+		if backupMaxAge > 0 && (preview.PostgresRecovery == nil || preview.PostgresRecovery.BackupMaxAgeSeconds == 0) {
+			_, _ = fmt.Fprintln(osStdout, "Portable backup advisory unavailable for this preview.")
+		}
 	}
-	renderProjectPromotionPreview(preview)
+	if !schemaPassed || !writerPassed {
+		return 1
+	}
 	return 0
 }
 
-func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPreviewResponse) {
+func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPreviewResponse, backupMaxAge time.Duration) {
 	if preview.DestinationConfigHash != "" {
 		_, _ = fmt.Fprintf(osStdout, "Resolved destination configuration: %s\n", preview.DestinationConfigHash)
 	}
@@ -942,6 +1118,16 @@ func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPrevie
 	for _, reason := range preview.BlockingReasons {
 		_, _ = fmt.Fprintf(osStdout, "  blocked: %s\n", reason)
 	}
+	if policy := preview.PromotionBackupPolicy; policy != nil && policy.MaxAgeSeconds > 0 {
+		_, _ = fmt.Fprintf(osStdout, "Required destination backup freshness: %s (policy revision %d)\n",
+			time.Duration(policy.MaxAgeSeconds)*time.Second, policy.Revision)
+	}
+	if backupMaxAge == 0 && preview.PostgresRecovery != nil && preview.PromotionBackupPolicy != nil {
+		backupMaxAge = time.Duration(preview.PromotionBackupPolicy.MaxAgeSeconds) * time.Second
+	}
+	renderPromotionPostgresRecovery(preview.PostgresRecovery, backupMaxAge)
+	renderPromotionPostgresSchema(preview.PostgresSchema)
+	renderPromotionPostgresWriter(preview.PostgresWriter)
 	printPromotionReleaseSet("source", preview.FromReleaseSet)
 	printPromotionReleaseSet("target", preview.ToReleaseSet)
 	for _, change := range preview.Changes {
@@ -955,6 +1141,32 @@ func renderProjectPromotionPreview(preview api.ProjectEnvironmentPromotionPrevie
 	}
 	if preview.SyncConfig {
 		renderPromotionConfigChanges(preview.ConfigDiff.Changes)
+	}
+}
+
+func renderPromotionPostgresRecovery(report *api.ProjectPromotionPostgresRecovery, backupMaxAge time.Duration) {
+	if report == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "PostgreSQL recovery advisory (%s): %s [%s]\n", report.Environment, report.Status, report.Code)
+	for _, db := range report.Databases {
+		_, _ = fmt.Fprintf(osStdout, "  %s  %s  %s\n", db.Name, db.Status, db.Code)
+		if check := db.BackupCheck; check != nil {
+			_, _ = fmt.Fprintf(osStdout, "    Portable backup %s [%s]\n      %s\n", check.Status, check.Code, check.Detail)
+			renderPostgresBackupCheckEvidence("      ", backupMaxAge, *check)
+		}
+		if db.LastPassingAt != nil {
+			_, _ = fmt.Fprintf(osStdout, "    Last passing check %s\n", db.LastPassingAt.UTC().Format(time.RFC3339))
+		}
+		if db.LatestRunID != "" {
+			_, _ = fmt.Fprintf(osStdout, "    Latest drill %s\n", db.LatestRunID)
+		}
+		for _, binding := range db.Bindings {
+			_, _ = fmt.Fprintf(osStdout, "    %s / %s (%s)\n", binding.WorkloadSlug, binding.EnvironmentKey, binding.State)
+		}
+		if db.Action != nil {
+			_, _ = fmt.Fprintf(osStdout, "    Next  %s\n", strings.Join(db.Action.CommandArgs, " "))
+		}
 	}
 }
 
@@ -1085,23 +1297,64 @@ func cmdProjectsEnvironmentDelete(args []string) int {
 }
 
 func cmdProjectsEnvironmentProtection(args []string, protected bool) int {
-	if len(args) != 2 || !api.ValidProjectSlug(args[0]) || !api.ValidProjectEnvironmentSlug(args[1]) {
-		verb := "unprotect"
-		if protected {
-			verb = "protect"
-		}
-		PrintUsage(os.Stderr, "usage: gregale projects environments "+verb+" <project-slug> <environment-slug>", "projects environments")
+	verb, usage := "unprotect", "usage: gregale environment unprotect <project-slug> <environment-slug>"
+	if protected {
+		verb, usage = "protect", "usage: gregale environment protect <project-slug> <environment-slug> [--expires-in D] [--notify CHANNEL,...]"
+	}
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("projects-environments-"+verb, flag.ContinueOnError)
+	req := api.UpdateProjectEnvironmentRequest{Protected: &protected}
+	if protected {
+		fs.Func("expires-in", "how long a held change waits for a decision, 1h to 336h; default restores 72h", func(v string) error {
+			minutes, err := parseChangeExpiry(v)
+			req.ChangeExpiryMinutes = &minutes
+			return err
+		})
+		fs.Func("notify", "Slack or email channels told when a change is held, decided or expires; \"\" tells none", func(v string) error {
+			channels := splitCommaList(v)
+			req.NotifyChannels = &channels
+			return nil
+		})
+	}
+	if err := fs.Parse(flags); err != nil || len(positional) != 2 || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) {
+		PrintUsage(os.Stderr, usage, "projects environments")
 		return 1
+	}
+	if err := req.ValidateChangePolicy(); err != nil {
+		return printErr("Invalid flags", err)
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	environment, err := client.UpdateProjectEnvironment(context.Background(), args[0], args[1], api.UpdateProjectEnvironmentRequest{Protected: &protected})
+	environment, err := client.UpdateProjectEnvironment(context.Background(), positional[0], positional[1], req)
 	if err != nil {
 		return printErr("Could not update environment protection", err)
 	}
 	return renderProjectEnvironment(environment)
+}
+
+// parseChangeExpiry reads --expires-in as whole minutes; "default" is 0.
+func parseChangeExpiry(v string) (int, error) {
+	if strings.TrimSpace(v) == "default" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d%time.Minute != 0 {
+		return 0, fmt.Errorf("--expires-in takes a duration in whole minutes, such as 6h or 90m, or \"default\"")
+	}
+	return int(d / time.Minute), nil
+}
+
+// splitCommaList splits a comma list, dropping blanks.
+func splitCommaList(v string) []string {
+	out := []string{}
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func renderProjectEnvironment(environment api.ProjectEnvironmentResponse) int {
@@ -1109,6 +1362,12 @@ func renderProjectEnvironment(environment api.ProjectEnvironmentResponse) int {
 		return jsonOut(writeJSON(environment))
 	}
 	_, _ = fmt.Fprintf(osStdout, "%s\n  protected: %t\n  updated: %s\n", environment.Slug, environment.Protected, environment.UpdatedAt)
+	if environment.ChangeExpiryMinutes > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  held changes expire after: %s\n", time.Duration(environment.ChangeExpiryMinutes)*time.Minute)
+	}
+	if len(environment.NotifyChannels) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  notify: %s\n", strings.Join(environment.NotifyChannels, ", "))
+	}
 	if environment.Clone != nil {
 		_, _ = fmt.Fprintf(osStdout, "  cloned from: %s\n  copied: config=%t variables=%d secrets=%d secret references=%d workloads=%d bindings=%d routes=%d policies=%d\n  shared: %s\n",
 			environment.ClonedFrom, environment.Clone.ConfigurationCopied, environment.Clone.VariablesCopied,

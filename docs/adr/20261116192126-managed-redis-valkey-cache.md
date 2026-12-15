@@ -751,6 +751,11 @@ closed by a later slice:
     anyway. Client sessions re-attach to the new VM on their next command.
   - The same applies on the reaper's repair path.
 
+- **Beta (2026-12-09).** ADR-20261208222405 (proposed) moves caches to
+  beta on Hobby, Pro and Scale with pricing, size cap and counts unchanged;
+  the flip waits for `TestManagedRedis` on production on the release with
+  #8603 and #8617.
+
 ## Rejected alternatives
 
 - **Database nodes (first draft of this ADR).** Owner chose compute nodes.

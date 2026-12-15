@@ -12,6 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -274,6 +275,9 @@ func forwardedResponseHeaderWithUpgrade(ctx context.Context, dst http.Header, na
 	if strings.EqualFold(strings.TrimSpace(name), api.DeploymentIDHeader) || strings.EqualFold(strings.TrimSpace(name), apihostingreceipt.ServedResponseHeader) || strings.EqualFold(strings.TrimSpace(name), api.RevisionHeader) || strings.EqualFold(strings.TrimSpace(name), api.ReleaseHeader) {
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(name), routeprobe.ServingRequestHeader) {
+		return
+	}
 	if strings.EqualFold(strings.TrimSpace(name), "Sec-WebSocket-Protocol") {
 		var keep bool
 		value, keep = stripManagedReleaseSubprotocol(value)
@@ -284,7 +288,7 @@ func forwardedResponseHeaderWithUpgrade(ctx context.Context, dst http.Header, na
 	if guestSetsManagedVersionCookie(ctx, name, value) {
 		return
 	}
-	if guestSetsManagedReleaseContextCookie(ctx, name, value) {
+	if guestSetsManagedReleaseContextCookie(ctx, name, value) || isPreviewBrowserSetCookie(name, value) {
 		return
 	}
 	if !recordGuestExecutionEvidence(ctx, name, value) && !platformResponseHeader(ctx, name) {
@@ -308,7 +312,7 @@ func stripGuestManagedPlatformCookiesResponseHeader(resp *http.Response) {
 	resp.Header.Del("Set-Cookie")
 	for _, value := range values {
 		if !guestSetsManagedVersionCookie(ctx, "Set-Cookie", value) &&
-			!guestSetsManagedReleaseContextCookie(ctx, "Set-Cookie", value) {
+			!guestSetsManagedReleaseContextCookie(ctx, "Set-Cookie", value) && !isPreviewBrowserSetCookie("Set-Cookie", value) {
 			resp.Header.Add("Set-Cookie", scopeTenantCookie("Set-Cookie", value))
 		}
 	}
@@ -342,6 +346,7 @@ func stripGuestEvidenceResponseHeaders(resp *http.Response) {
 	resp.Header.Del(api.ReleaseHeader)
 	resp.Header.Del(api.DeploymentIDHeader)
 	resp.Header.Del(apihostingreceipt.ServedResponseHeader)
+	resp.Header.Del(routeprobe.ServingRequestHeader)
 	resp.Header.Del(api.ErrorCodeHeader)
 	resp.Header.Del(InstanceNodeHeader)
 	resp.Header.Del(InstanceNodesHeader)

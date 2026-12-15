@@ -86,7 +86,7 @@ await issues.close();
 Python:
 
 ```python
-from faas_sdk.preview import IssueReporter
+from gregale.preview import IssueReporter
 
 issues = IssueReporter(api_url, "exports")
 try:
@@ -296,6 +296,13 @@ thresholds never fire. Use event-count alerts instead.
 
 Counts cover the occurrences Gregale received and still retains. Failures your
 code never reported, or that have expired, are not counted.
+
+When a JWT edge rule verifies a customer, impact also reports
+`identified_users`: the distinct end users (the token's `sub`) behind those
+occurrences. Gregale never stores a `sub`, only a digest private to your
+account. A user is counted when the occurrence's request was kept by exact
+request collection or as an exact debugger sample of its trace; requests
+folded into a telemetry summary name no user, so the number is a lower bound.
 
 ## Alerts
 

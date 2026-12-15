@@ -71,7 +71,29 @@ func (s *server) auth(next accountHandler) http.HandlerFunc {
 // the wrapping because the spec §11 "10/min/IP" rule is a
 // middleware-level concern, not a per-daemon configuration detail.
 func (s *server) authLimited(next accountHandler) http.HandlerFunc {
-	pkgNext := middleware.AccountHandler(s.recordCustomerErrors(s.requireAPIRequestBudget(s.capabilityAllowed(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(s.authorizeAppResource(next)))))))))
+	return s.authLimitedWithCapability(s.authorizeAppResource(next), s.capabilityAllowed)
+}
+
+// Organization-bound API keys already carry the rollout subject. A browser
+// session needs project authorization to establish its organization first.
+func (s *server) authLimitedOrgProjectPreview(next accountHandler) http.HandlerFunc {
+	gateForCredential := func(next accountHandler, session bool) accountHandler {
+		gated := s.capabilityAllowed(next)
+		return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			if _, key, ok := middleware.AccountFromContext(r); ok && (key == nil) == session {
+				gated(w, r, acct)
+				return
+			}
+			next(w, r, acct)
+		}
+	}
+	return s.authLimitedWithCapability(s.authorizeAppResource(gateForCredential(next, true)), func(next accountHandler) accountHandler {
+		return gateForCredential(next, false)
+	})
+}
+
+func (s *server) authLimitedWithCapability(authorized accountHandler, gate func(accountHandler) accountHandler) http.HandlerFunc {
+	pkgNext := middleware.AccountHandler(s.recordCustomerErrors(s.requireAPIRequestBudget(gate(s.unclaimedAllowed(s.sameOriginSessionWrites(s.requireMFA(s.requireVerificationNotOverdue(authorized))))))))
 	return s.recordCredentialRefusals(s.authMw.RequireLimited(pkgNext))
 }
 

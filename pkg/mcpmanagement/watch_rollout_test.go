@@ -2,6 +2,7 @@ package mcpmanagement
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -85,5 +86,68 @@ func TestWatchWorkerCompletesResidencyOnly(t *testing.T) {
 	var worker api.WorkerRolloutObservation
 	if json.Unmarshal(out["worker_observation"], &worker) != nil || worker.QueueProcessingConfirmed {
 		t.Fatal("watch claimed queue completion")
+	}
+}
+
+// Free plans have no per-app request telemetry, so health for a fully serving
+// release stays "unknown". Only that exact shape ends the watch early; it is
+// never completion.
+func TestWatchRolloutPlanRestrictedRequestHealth(t *testing.T) {
+	now := time.Now()
+	restricted := api.AppHealthCheck{Code: "requests", Status: "unknown", Reason: "request_plan_restricted"}
+	for _, tc := range []struct {
+		name       string
+		edit       func(*watchRolloutResult, *api.DeploymentResponse)
+		unobserved bool
+		blocker    string
+	}{
+		{name: "serving", unobserved: true, blocker: reasonRequestHealthPlanRestricted},
+		{name: "staged", edit: func(_ *watchRolloutResult, d *api.DeploymentResponse) { d.TrafficPercent = 0 }, blocker: "serving_promotion_or_rollout_unconfirmed"},
+		{name: "rollout_pending", edit: func(_ *watchRolloutResult, d *api.DeploymentResponse) { d.RolloutState = "in_progress" }, blocker: "serving_promotion_or_rollout_unconfirmed"},
+		{name: "not_live", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) { o.Live = false }, blocker: "artifact_not_live"},
+		{name: "stale", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) {
+			o.Health.EvaluatedAt = now.Add(-time.Hour).Format(time.RFC3339Nano)
+		}, blocker: "exact_deployment_health_unconfirmed"},
+		{name: "neighbor", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) {
+			o.Health.ServingDeploymentIDs = []string{"old"}
+		}, blocker: "exact_deployment_health_unconfirmed"},
+		{name: "split", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) {
+			o.Health.ServingDeploymentIDs = []string{"new", "old"}
+		}, blocker: "exact_deployment_health_unconfirmed"},
+		{name: "readiness_unknown", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) {
+			o.Health.Checks[1].Status = "unknown"
+		}, blocker: "exact_deployment_health_unconfirmed"},
+		{name: "warning", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) {
+			o.Health.Checks = append(o.Health.Checks, api.AppHealthCheck{Code: "memory", Status: "warning"})
+		}, blocker: "exact_deployment_health_unconfirmed"},
+		{name: "other_request_reason", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) {
+			o.Health.Checks[2].Reason = "request_evidence_unavailable"
+		}, blocker: "exact_deployment_health_unconfirmed"},
+		{name: "degraded", edit: func(o *watchRolloutResult, _ *api.DeploymentResponse) { o.Health.Status = "degraded" }, blocker: "exact_deployment_health_unconfirmed"},
+		{name: "service", edit: func(o *watchRolloutResult, d *api.DeploymentResponse) {
+			o.Mode = api.ExecutionModeService
+			d.ServiceRolloutHandoff = &api.ServiceRolloutHandoffResponse{Action: "promote", CompletedAt: &now}
+		}, blocker: reasonRequestHealthPlanRestricted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := api.DeploymentResponse{ID: "new", Status: "live", TrafficPercent: 100, RolloutState: "complete"}
+			health := watchHealthy(now)
+			health.Status = "unknown"
+			health.Checks = []api.AppHealthCheck{{Code: "deployment", Status: "pass"}, {Code: "readiness", Status: "pass"}, restricted}
+			out := watchRolloutResult{Mode: api.ExecutionModeRequest, CheckedAt: now, Live: true, Health: health, Blockers: []string{}}
+			if tc.edit != nil {
+				tc.edit(&out, &d)
+			}
+			deriveRolloutWatch(&out, d)
+			if out.Completed || out.Healthy {
+				t.Fatalf("plan-restricted health completed the rollout: %+v", out)
+			}
+			if out.RequestHealthUnobservable != tc.unobserved || !slices.Contains(out.Blockers, tc.blocker) {
+				t.Fatalf("unobserved=%v blockers=%v want unobserved=%v blocker=%s", out.RequestHealthUnobservable, out.Blockers, tc.unobserved, tc.blocker)
+			}
+			if tc.unobserved && (len(out.Blockers) != 1 || out.NextRead != "gregale_get_health") {
+				t.Fatalf("blockers=%v next=%s", out.Blockers, out.NextRead)
+			}
+		})
 	}
 }

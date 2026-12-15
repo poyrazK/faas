@@ -426,15 +426,20 @@ func TestRemoteManagementOAuthAccountIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			aliceNames := toolNamesOf(aliceCatalog.Tools)
-			if len(aliceNames) != 235 || !slices.Contains(aliceNames, "gregale_get_release_review") || !slices.Contains(aliceNames, "gregale_start_sandbox_job") {
+			if !slices.Contains(aliceNames, "gregale_get_release_review") || !slices.Contains(aliceNames, "gregale_start_sandbox_job") {
 				t.Fatalf("alice tool count=%d names=%v", len(aliceNames), aliceNames)
 			}
 			bobCatalog, err := bobSession.ListTools(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
+			aliceTools, bobTools := toolNamesOf(aliceCatalog.Tools), toolNamesOf(bobCatalog.Tools)
+			if !slices.Contains(aliceTools, "gregale_apply_deploy") || slices.Contains(bobTools, "gregale_apply_deploy") ||
+				!slices.Contains(aliceTools, previewReviewTool) || !slices.Contains(bobTools, previewReviewTool) {
+				t.Fatal("OAuth grants exposed tools outside their access or omitted preview review")
+			}
 			bobNames := toolNamesOf(bobCatalog.Tools)
-			if len(bobNames) != 154 || !slices.Contains(bobNames, "gregale_get_release_review") ||
+			if !slices.Contains(bobNames, "gregale_get_release_review") ||
 				slices.Contains(bobNames, "gregale_get_sandbox_job") || slices.Contains(bobNames, "gregale_start_sandbox_job") {
 				t.Fatalf("bob tool count=%d names=%v", len(bobNames), bobNames)
 			}

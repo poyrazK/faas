@@ -3,3 +3,24 @@
 # object storage provisioning while the safety policy sells plans less than
 # they promise (ADR-20261101214152).
 Environment=FAAS_ENVIRONMENT={{ faas_environment }}
+{% if faas_environment == 'production' and (faas_sandbox_persistent | default(false) | bool) %}
+# ADR-20261122132055. Use this managed drop-in so host-config rollback removes the setting.
+Environment=FAAS_SANDBOX_PERSISTENT=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_docker | default(false) | bool) %}
+# ADR-20261207161113 §1. Use this managed drop-in so host-config rollback removes the setting.
+Environment=FAAS_SANDBOX_DOCKER=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) %}
+# ADR-20261112121456 §3, §6: admit sandbox network.mode web; egress leaves
+# from the agent-pool node's address.
+Environment=FAAS_SANDBOX_WEB_NETWORK=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) %}
+# ADR-20261116182615: browser sandbox sessions; needs web mode. The actions
+# API (ADR-20261128180713 §3), saved profiles and recordings follow it.
+Environment=FAAS_SANDBOX_BROWSER=1
+Environment=FAAS_SANDBOX_BROWSER_ACTIONS_API={{ '1' if (faas_sandbox_browser_actions_api | default(false) | bool) else '0' }}
+Environment=FAAS_SANDBOX_BROWSER_PROFILES={{ '1' if (faas_sandbox_browser_profiles | default(false) | bool) else '0' }}
+Environment=FAAS_SANDBOX_BROWSER_RECORDING={{ '1' if (faas_sandbox_browser_recording | default(false) | bool) else '0' }}
+{% endif %}

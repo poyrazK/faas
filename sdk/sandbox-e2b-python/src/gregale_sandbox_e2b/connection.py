@@ -147,3 +147,9 @@ class Connection:
             return self.api.control(method, self.path + sub, **args)
         except ApiError as err:
             raise to_sandbox_error(err, f"{method} {self.path + sub}") from err
+
+    def control_bytes(self, method: str, sub: str, **args: Any) -> bytes:
+        try:
+            return self.api.control_bytes(method, self.path + sub, **args)
+        except ApiError as err:
+            raise to_sandbox_error(err, f"{method} {self.path + sub}") from err

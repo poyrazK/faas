@@ -2,6 +2,7 @@ import http from 'node:http'
 import { refreshStatusReader, refreshTokenHash } from './refresh.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { totalmem } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose'
 import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob, configureSlowQueries } from './logging.mjs'
@@ -22,13 +23,15 @@ import { createUserConcurrency, admitUserConcurrency, createServerKeyConcurrency
 import { qualifiedConnectionEngine, startConnectionReporter } from './connection-observations.mjs'
 import { createPoolObservation } from './pool.mjs'
 import { createUsage, addResponseBytes, accessReport } from './usage.mjs'
-import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor } from './storage.mjs'
+import { storageRoute, handleStorage, storageAnonymousTarget, storageServerKeyAllows, checkStorageTable, storageActor, isSignedObjectRequest, serveSignedObject, objectURL } from './storage.mjs'
+import { supabaseError } from './storage-compat.mjs'
 import { createEngine, lifecyclePaths, engineStopGraceMs } from './engine.mjs'
-import { publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
+import { normalizeCredentials, normalizeProfile, publicReadTarget, publicRpcTarget, publicRpcListed, publicReadCache, anonymousClient, matchServerKey, serverKeyAllows, serverSubject, serverAgent, checkPublicRelations, checkPublicFunctions, loadRowSecurity, rowSecurityDenial, createAccessSafety } from './access.mjs'
 import { relayTables, changeHooksDrainPath, createChangeRelay, checkChangeEvents } from './changes.mjs'
 import { embedTables, queryEmbeddingHeader, createEmbedder, checkEmbeddings, reportNoEmbeddings, EmbeddingError } from './embeddings.mjs'
 import { createJobs, jobRequest } from './jobs.mjs'
 import { uploadTable } from './storage-sessions.mjs'
+import { isAuthProxyRequest, proxyAuth } from './auth-proxy.mjs'
 
 export function createServer(config, verify, upstreamPort = 3000, readyPort = 3001, log) {
   const servingFingerprint = config.fingerprint
@@ -59,10 +62,12 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     const guarded = /^\/__gregale\/contract\/([a-f0-9]{64})(\/rest\/v1\/.*)$/.exec(req.url)
     if (guarded) req.url = guarded[2]
     traceRequest(req, res, log)
+    normalizeCredentials(req, config.publishableKey); normalizeProfile(req, config.schemas)
     const origin = req.headers.origin
-    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS') {
+    if (config.publicReadMaxAge && req.headers.authorization === undefined && req.method !== 'OPTIONS' && !isAuthProxyRequest(req.url)) {
       // Edge-cached public reads are shared across origins, so they cannot vary
       // on Origin. They carry no credentials; any origin may read public rows.
+      // Sign-in is not a public read: it keeps the origin allowlist.
       res.setHeader('Access-Control-Allow-Origin', '*')
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range,Preference-Applied,X-Request-Id,Retry-After,X-Gregale-Storage-Version')
     } else if (origin && config.origins.includes(origin)) {
@@ -72,7 +77,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     if (req.method === 'OPTIONS') {
       if (!origin || !config.origins.includes(origin)) return problem(res, 403, 'origin_not_allowed')
-      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256', 'Access-Control-Max-Age': '600' })
+      res.writeHead(204, { 'Access-Control-Allow-Methods': config.storage || config.authProxy ? 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS' : 'GET,HEAD,POST,PATCH,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Authorization,Content-Type,Prefer,Range,Range-Unit,Accept-Profile,Content-Profile,X-Content-Sha256,Apikey,X-Client-Info,X-Supabase-Api-Version,X-Upsert,Cache-Control', 'Access-Control-Max-Age': '600' })
       return res.end()
     }
     if (req.url === '/livez' && req.method === 'GET') return healthResponse(res, 200, { version: 1, live: true })
@@ -95,11 +100,11 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     // A drain schedule's platform cron (ADR-20261022121642 amendment 1) wakes
     // a parked API so changes other writers recorded meanwhile publish. Only
-    // invocations the platform dispatches carry x-faas-cron; the answer is
+    // invocations the platform dispatches qualify (platformCron); the answer is
     // delivery counts, and a drain publishes nothing that would not publish.
     // The same schedule embeds rows queued while parked (ADR-20261129170000
     // amendment 1); both drains share the wait.
-    if (req.method === 'POST' && req.url === changeHooksDrainPath && req.headers['x-faas-cron'] === 'true') {
+    if (req.method === 'POST' && req.url === changeHooksDrainPath && platformCron(req)) {
       if (!changes && !embedder) return problem(res, 409, 'data_api_change_hooks_off')
       const [state, embedded] = await Promise.all([changes?.drain(limits.changeHooksDrainWaitMs), embedder?.drain(limits.changeHooksDrainWaitMs)])
       const embeddings = embedded ? { embeddings: { tables: embedded.tables.map(t => ({ table: t.table, pending: t.pending, failed: t.failed })) } } : {}
@@ -112,7 +117,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     }
     // A scheduled job's platform cron names a job the owner defined; the
     // definition, not the request, chooses the function, args and subject.
-    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && req.headers['x-faas-cron'] === 'true') {
+    if (req.method === 'POST' && req.url.startsWith('/__gregale/jobs/') && platformCron(req)) {
       const parsed = jobRequest(req.url)
       if (!parsed || !jobs) return problem(res, 404, 'data_api_job_unknown', { detail: 'no scheduled jobs are defined; add one with gregale data-api cron add' })
       return admitted(req, res, async () => {
@@ -123,8 +128,16 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
         return problem(res, answer.status, code, extra)
       })
     }
+    // Sign-in on the Data API's URL for supabase-js (ADR-20261208120000):
+    // forwarded to the bound Auth app, not Data API usage.
+    if (isAuthProxyRequest(req.url)) {
+      if (!config.authProxy) return problem(res, 404, 'not_found')
+      return proxyAuth(req, res, config.authProxy, problem, fetch, config.authForwardSecret)
+    }
     // Health checks and preflights are not usage.
     const counted = usage?.start(res)
+    // A storage-js signed URL carries its own authority to the bucket.
+    if (!config.storageUnavailable && isSignedObjectRequest(req, config.storage)) return serveSignedObject(req, res, config.storage, problem, objectURL)
     // Keep the access gate current with the owner's migrations (amendment 1).
     config.accessSafety?.maybeRefresh()
     // File storage (ADR-20261021101510) shares REST's credentials and admission.
@@ -137,7 +150,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
       // A missing or unsafe storage_objects table disables storage, not the API.
       if (config.storageUnavailable) return problem(res, 503, 'storage_unavailable')
       storage = storageRoute(req, config.storage)
-      if (storage.code) return problem(res, storage.status, storage.code)
+      if (storage.code) { const { code: _, ...fields } = supabaseError(storage.status, storage.code); return problem(res, storage.status, storage.code, storage.compat ? { ...supabaseError(storage.status, storage.code), gregale_code: storage.code } : fields) }
     } else if (!hooksOperation && !indexes && !req.url.startsWith('/rest/v1/') && !['/openapi.json', '/openapi-3.1.json', '/__gregale/schema'].includes(req.url)) return problem(res, 404, 'not_found')
     const writes = storage ? storage.write : !['GET', 'HEAD'].includes(req.method)
     // A committed write may have recorded changes: publish them promptly.
@@ -199,14 +212,15 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
     if (cap) {
       counted.capped = true
       res.setHeader('Retry-After', String(cap.retryAfter))
-      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api#usage-and-monthly-caps' })
+      return problem(res, 429, 'data_api_monthly_cap_reached', { cap: cap.name, limit: cap.limit, observed: cap.observed, docs: 'https://gregale.dev/docs/data-api-reference#usage-and-monthly-caps' })
     }
     const declared = Number(req.headers['content-length'] ?? 0)
     if (storage?.action === 'upload' || storage?.action === 'sessionPart') {
       // The bucket stores exactly the size the owner's policy approved.
       if (req.headers['content-length'] === undefined || req.headers['transfer-encoding'] !== undefined) return problem(res, 411, 'storage_length_required')
       if (!Number.isSafeInteger(declared) || declared < 0) return problem(res, 400, 'storage_invalid_length')
-      const maxBytes = storage.action === 'sessionPart' ? limits.storageChunkBytes : config.storage.maxObjectBytes
+      // A storage-js FormData upload carries its form fields around the file.
+      const maxBytes = storage.action === 'sessionPart' ? limits.storageChunkBytes : config.storage.maxObjectBytes + (storage.multipart ? limits.storageMultipartOverheadBytes : 0)
       if (declared > maxBytes) return problem(res, 413, 'storage_object_too_large', { limit: maxBytes, observed: declared })
     } else if (!Number.isSafeInteger(declared) || declared < 0 || declared > limits.bodyBytes) return problem(res, 413, 'request_too_large')
     // A server-key lease spans admission's queue too, and settles even when
@@ -259,7 +273,7 @@ export function createServer(config, verify, upstreamPort = 3000, readyPort = 30
             if(!deadline.check())return
             if(refusal){
               if(refusal.retry)res.setHeader('Retry-After',String(refusal.retry))
-              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api#shared-request-budgets'}:{})})
+              return problem(res,refusal.status,refusal.code,{reason:'shared_tenant',...(refusal.status===429?{limit:{requests:config.sharedBudget.requests,window_seconds:config.sharedBudget.window_seconds},observed:{available_requests:0},docs:'https://gregale.dev/docs/data-api-reference#shared-request-budgets'}:{})})
             }
           }
           if ((config.readOnly === true || payload.gregale_read_only === true) && writes) return problem(res, 403, 'read_only_identity')
@@ -427,6 +441,22 @@ async function admitRefreshRequest(config, req, res, deadline, userLease) {
   }
 }
 
+// platformCron reports a request the platform's cron dispatched. The gateway
+// delivers it with x-faas-invocation-source: cron and strips every other
+// x-faas-* header, including the x-faas-cron the scheduler stores, so
+// checking only that one sent every job and drain to 404 in production. A
+// public request can carry neither: the gateway strips inbound x-faas-*.
+// x-faas-cron still counts for local serving, which does not strip it.
+// An owner's replay of a failed cron run arrives as source replay with the
+// gateway's x-faas-invocation-replay-of: cron and runs the job again. A replay
+// of anything else (an async invoke someone aimed at a job path) never carries
+// it. The job definition, not the request, still chooses what runs.
+export function platformCron(req) {
+  const source = req.headers['x-faas-invocation-source']
+  if (source === 'replay') return req.headers['x-faas-invocation-replay-of'] === 'cron' && Boolean(req.headers['x-faas-invocation-replayed-from'])
+  return source === 'cron' || req.headers['x-faas-cron'] === 'true'
+}
+
 function problem(res, status, code, extra = {}) {
   if (res.destroyed || res.writableEnded) return
   markRequest(res, code)
@@ -547,7 +577,7 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
 }
 
 export async function main(env = process.env) {
-  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env), sharedBudget: sharedBudgetConfig(env)}))
+  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env, { memoryBytes: totalmem() }), sharedBudget: sharedBudgetConfig(env)}))
   configureSlowQueries(config.slowQueryMs)
   if (config.connectionObservation || config.sqlDeadline) {
     await startupStage('engine', 'data_api_configuration_invalid', async () => {

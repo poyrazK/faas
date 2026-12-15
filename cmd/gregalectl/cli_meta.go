@@ -388,12 +388,25 @@ var cliCommands = []cliCommand{
 	{
 		Name:    dispatchObjectStorage,
 		DocSlug: "object-storage",
-		Short:   "Inspect bucket placement capacity and reconcile the object bucket catalog after a database restore",
+		Short:   "Inspect bucket placement, reconcile bucket catalogs after restores, and recover multipart uploads",
 		Subcommands: []cliSub{
 			{Name: "headroom", Short: "Report configured bucket capacity and remaining placements, read-only", Flags: []cliFlag{{Name: "config", Short: "provider registry JSON"}, {Name: "provider-env", Short: "provider credential env file"}, {Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "json", Short: "emit structured JSON"}}},
 			{Name: "reconcile", Short: "List each backend's Gregale buckets and report catalog disagreements, read-only (exit 4 on findings)", Flags: []cliFlag{{Name: "config", Short: "provider registry JSON"}, {Name: "provider-env", Short: "provider credential env file"}, {Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "json", Short: "emit structured JSON"}}},
 			{Name: "hold", Short: "Turn s3_enabled off directly in the database, without apid, right after a restore", Flags: []cliFlag{{Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}}},
 			{Name: "accept", Short: "Accept the database's PostgreSQL timeline for serving S3 after a restore has been reconciled", Flags: []cliFlag{{Name: "pg-dsn", Short: "PostgreSQL DSN"}, {Name: "db-env", Short: "file containing DATABASE_URL"}, {Name: "by", Short: "who accepts, for the record"}}},
+			{Name: "multipart-recovery", Short: "List the multipart recovery queue for one backend", Flags: []cliFlag{
+				{Name: "backend", Short: "storage backend ID", Req: true},
+				{Name: "limit", Short: "maximum rows (1..100)"},
+				{Name: "offset", Short: "next offset from the previous page"},
+				{Name: "json", Short: "emit structured JSON"},
+			}},
+			{Name: "retry-multipart", Short: "Advance one eligible retry", Flags: []cliFlag{
+				{Name: "upload-id", Short: "Gregale multipart upload UUID", Req: true},
+				{Name: "operation", Short: "operation from multipart-recovery", Req: true},
+				{Name: "expected-retry-at", Short: "retry_at from multipart-recovery", Req: true},
+				{Name: "reason", Short: "audit reason slug", Req: true},
+				{Name: "yes", Short: "acknowledge advancing this retry", Req: true},
+			}},
 		},
 	},
 	{

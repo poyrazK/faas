@@ -11,9 +11,9 @@ export type CreateDeployTokenRequest = {
    */
   agent?: boolean;
   /**
-   * Requires agent=true. Agent and apps:read are included; omitted scopes also include deploy:write.
+   * Requires agent=true. Use logs:read alone for an app runtime logs-only token. Other sets include agent and apps:read; omitted scopes also include deploy:write.
    */
-  scopes?: Array<'agent' | 'apps:read' | 'deploy:write' | 'env:write' | 'secrets:request' | 'storage:manage' | 'usage:read'>;
+  scopes?: Array<'agent' | 'apps:read' | 'deploy:write' | 'env:write' | 'secrets:request' | 'storage:manage' | 'usage:read' | 'previews:request' | 'logs:read'>;
   label?: string;
   /**
    * Optional future expiry; defaults to 90 days and is capped at 365 days.

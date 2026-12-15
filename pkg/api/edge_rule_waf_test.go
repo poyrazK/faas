@@ -67,6 +67,19 @@ func TestEdgeRuleEventWAFSummary(t *testing.T) {
 	if got, want := e.WAFSummary(), "sqli, xss · CRS 942100, 941100 · score 10"; got != want {
 		t.Errorf("summary = %q, want %q", got, want)
 	}
+	gm := EdgeRuleEventResponse{RuleID: EdgeWAFEmergencyRuleUUID("GM-0001"), Outcome: "detected", WAFRuleIDs: []int{10001}}
+	if got, want := gm.WAFSummary(), "Gregale emergency rule GM-0001"; got != want {
+		t.Errorf("emergency summary = %q, want %q", got, want)
+	}
+	// ADR-831 amendment 27: where it matched follows the summary.
+	e.WAFLocations = []string{"ARGS:q", "REQUEST_HEADERS:referer"}
+	if got, want := e.WAFSummary(), "sqli, xss · CRS 942100, 941100 · score 10 · in ARGS:q, REQUEST_HEADERS:referer"; got != want {
+		t.Errorf("summary = %q, want %q", got, want)
+	}
+	gm.WAFLocations = []string{"REQUEST_BODY"}
+	if got, want := gm.WAFSummary(), "Gregale emergency rule GM-0001 · in REQUEST_BODY"; got != want {
+		t.Errorf("emergency summary = %q, want %q", got, want)
+	}
 }
 
 // adr: 831 amendment 12 — one in-path check slot per processor but one,

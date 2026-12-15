@@ -91,6 +91,7 @@ func TestPgCloneDeploymentBorrowers(t *testing.T) {
 			// requires the deployment, so an intent for a removed one goes stale, and
 			// observations are permanent skip receipts that would block cleanup forever.
 			// deployment_failure_app_id is an app id the name pattern happens to match.
+			// Preview feedback also retains historical deployment IDs without borrowing a release.
 			softRows, err := pool.Query(t.Context(), `SELECT c.table_name||'.'||c.column_name
  FROM information_schema.columns c JOIN information_schema.tables t USING(table_schema,table_name)
  WHERE c.table_schema='public' AND t.table_type='BASE TABLE'
@@ -99,6 +100,7 @@ func TestPgCloneDeploymentBorrowers(t *testing.T) {
  AND NOT (c.table_name='github_deployments' AND c.column_name='github_deployment_id')
  AND NOT (c.table_name='platform_mail_producer_outbox' AND c.column_name IN ('deployment_failure_id','deployment_failure_app_id'))
  AND NOT (c.table_name='platform_mail_deployment_observations' AND c.column_name='deployment_id')
+ AND NOT (c.table_name='pr_preview_feedback' AND c.column_name IN ('deployment_id','resolved_deployment_id'))
  AND NOT EXISTS(SELECT 1 FROM pg_constraint f JOIN pg_class tab ON tab.oid=f.conrelid
  JOIN pg_namespace ns ON ns.oid=tab.relnamespace JOIN pg_attribute a ON a.attrelid=tab.oid AND a.attnum=ANY(f.conkey)
  WHERE f.contype='f' AND f.confrelid='deployments'::regclass AND ns.nspname=c.table_schema AND tab.relname=c.table_name AND a.attname=c.column_name)

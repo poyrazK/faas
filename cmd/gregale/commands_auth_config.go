@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	authConfigUsage    = "usage: gregale auth config NAME [--site-url URL] [--redirect-urls URLS] [--signup on|off] [--autoconfirm on|off] [--password-min-length N] [--password-require CLASSES] [--leaked-password-check on|off] [--mfa on|off] [--mfa-phone on|off] [--recovery-codes on|off] [--email-provider resend|postmark|none --email-from FROM --email-api-key-stdin] [--authz FILE] [--events on|off] [--passkeys on|off] [--passkey-rp-id DOMAIN|none] [--brand-name NAME] [--brand-color #RRGGBB] [--brand-logo-url URL] [--captcha turnstile|hcaptcha|off --captcha-site-key KEY --captcha-secret-stdin] [--activity-retention DAYS|forever] [--sms twilio|twilio_verify|messagebird|textlocal|vonage|off --sms-account ID --sms-sender SENDER --sms-secret-stdin] [--sms-countries CODES|all] [--sso on|off] [--anonymous on|off] [--anonymous-retention DAYS|forever] [--identity-linking on|off] [--self-deletion on|off] [--org-claims on|off] [--signup-domains DOMAINS|any] [--blocked-domains DOMAINS|none] [--block-disposable on|off] [--signup-access open|invite|waitlist] [--impersonation on|off] [--web3 ethereum,solana|off] [--session-max-age DURATION|off] [--session-idle DURATION|off] [--single-session on|off] [--org-domains on|off] [--service-accounts on|off] [--new-device-alerts on|off] [--messages-per-recipient N|default] [--messages-per-network N|off] [--security-log-days N|default] [--oauth-server on|off] [--oauth-registration on|off] [--org-sso on|off] [--test-users on|off --test-code CODE] [--test-app on|off]"
+	authConfigUsage    = "usage: gregale auth config NAME [--site-url URL] [--redirect-urls URLS] [--signup on|off] [--autoconfirm on|off] [--password-min-length N] [--password-require CLASSES] [--leaked-password-check on|off] [--mfa on|off] [--mfa-phone on|off] [--recovery-codes on|off] [--email-provider resend|postmark|gregale|none --email-from FROM --email-api-key-stdin] [--authz FILE] [--events on|off] [--link-customers on|off] [--passkeys on|off] [--passkey-rp-id DOMAIN|none] [--brand-name NAME] [--brand-color #RRGGBB] [--brand-logo-url URL] [--captcha turnstile|hcaptcha|off --captcha-site-key KEY --captcha-secret-stdin] [--activity-retention DAYS|forever] [--sms twilio|twilio_verify|messagebird|textlocal|vonage|off --sms-account ID --sms-sender SENDER --sms-secret-stdin] [--sms-countries CODES|all] [--sso on|off] [--anonymous on|off] [--anonymous-retention DAYS|forever] [--identity-linking on|off] [--self-deletion on|off] [--org-claims on|off] [--signup-domains DOMAINS|any] [--blocked-domains DOMAINS|none] [--block-disposable on|off] [--signup-access open|invite|waitlist] [--impersonation on|off] [--web3 ethereum,solana|off] [--session-max-age DURATION|off] [--session-idle DURATION|off] [--single-session on|off] [--org-domains on|off] [--service-accounts on|off] [--new-device-alerts on|off] [--messages-per-recipient N|default] [--messages-per-network N|off] [--security-log-days N|default] [--oauth-server on|off] [--oauth-registration on|off] [--org-sso on|off] [--test-users on|off --test-code CODE] [--test-app on|off]"
 	authProvidersUsage = "usage: gregale auth providers list NAME | gregale auth providers enable NAME PROVIDER --client-id ID [--client-secret-stdin] [--url URL] | gregale auth providers disable NAME PROVIDER"
 )
 
@@ -52,11 +52,12 @@ func cmdAuthConfig(args []string) int {
 		captchaSecretIn: fs.Bool("captcha-secret-stdin", false, "read the CAPTCHA provider's secret key from stdin (prompted on a terminal)"),
 		retention:       fs.String("activity-retention", "", "days to keep sign-in activity, or forever"),
 	}
-	emailProvider := fs.String("email-provider", "", "HTTPS email provider: resend, postmark, or none to remove it")
+	emailProvider := fs.String("email-provider", "", "email provider: resend, postmark, gregale (no API key), or none to remove it")
 	emailFrom := fs.String("email-from", "", "sender address, or a display name with the address in angle brackets")
 	emailKeyStdin := fs.Bool("email-api-key-stdin", false, "read the email provider API key from stdin (prompted on a terminal)")
 	authzFile := fs.String("authz", "", "JSON file declaring custom roles and policies (applied on restart)")
 	events := fs.String("events", "", "on or off: publish user lifecycle events (auth.user.*) to Gregale's event bus")
+	linkCustomers := fs.String("link-customers", "", "on or off: make each organization a platform tenant of your account (turns --events on); off keeps the tenants")
 	sso := fs.String("sso", "", "on or off: organization single sign-on (SAML); manage identity providers with `gregale auth sso`")
 	orgSSO := fs.String("org-sso", "", "on or off: let organizations verify their email domains and connect their own identity provider (needs --sso on)")
 	oauthServer := fs.String("oauth-server", "", "on or off: the OAuth 2.1 authorization server, for third-party apps and MCP clients; manage clients with `gregale auth oauth-clients`")
@@ -224,6 +225,9 @@ func cmdAuthConfig(args []string) int {
 		}
 		set["AUTH_LIFECYCLE_EVENTS"] = authFlag(on)
 	}
+	if err := authLinkCustomersFlag(given, *linkCustomers, set); err != nil {
+		return printErr("Invalid Auth settings", err)
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -250,6 +254,19 @@ func cmdAuthConfig(args []string) int {
 	if set["AUTH_LIFECYCLE_EVENTS"] == "1" {
 		if err := ensureAuthEventsKey(ctx, client, app.Slug, *scope); err != nil {
 			return printErr("Could not create the events key", err)
+		}
+	}
+	if set["AUTH_EMAIL_PROVIDER"] == authsettings.EmailProviderGregale {
+		// The binding comes first, so the restarted app can send at once.
+		if err := bindAuthEmail(ctx, client, app.Slug, *scope); err != nil {
+			return printErr("Could not bind Gregale email", err)
+		}
+	}
+	// The link exists before the app restarts, so the organizations it
+	// queues on startup find it (ADR-20261209093623).
+	if given["link-customers"] {
+		if err := setAuthCustomerLink(ctx, client, app.Slug, set["AUTH_ORG_EVENTS"] == "1"); err != nil {
+			return printErr("Could not link the organizations to platform tenants", err)
 		}
 	}
 	if err := applyAuthSecrets(ctx, client, app.Slug, *scope, set, unset); err != nil {
@@ -575,7 +592,13 @@ func authConfigExtras(given map[string]bool, set map[string]string, unset *[]str
 		if err := authEmailSettings(&opts, provider, from, keyFromStdin); err != nil {
 			return err
 		}
-		set["AUTH_EMAIL_PROVIDER"], set["AUTH_EMAIL_FROM"], set["AUTH_EMAIL_API_KEY"] = opts.emailProvider, opts.emailFrom, opts.emailAPIKey
+		set["AUTH_EMAIL_PROVIDER"], set["AUTH_EMAIL_FROM"] = opts.emailProvider, opts.emailFrom
+		if opts.emailAPIKey == "" {
+			// gregale: no key, and a stored one goes.
+			*unset = append(*unset, "AUTH_EMAIL_API_KEY")
+		} else {
+			set["AUTH_EMAIL_API_KEY"] = opts.emailAPIKey
+		}
 	}
 	if given["authz"] {
 		authz, err := readAuthzFile(authzFile)

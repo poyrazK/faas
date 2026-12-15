@@ -1,0 +1,14 @@
+name: customer-lifecycle-slack
+trigger:
+  type: event
+  source: gregale.product
+  event_type: "product.customer.*"
+steps:
+  - name: notify
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#customers"
+      text: "{{input.type}}: customer {{input.data.tenant_id}} of app {{input.data.app_id}}."

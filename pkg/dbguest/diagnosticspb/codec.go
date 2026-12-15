@@ -20,6 +20,14 @@ func Encode(s *dbguest.ActivitySample) *vmmdpb.DatabaseActivitySample {
 			Pid: wait.PID, BlockingPids: wait.BlockingPIDs,
 		})
 	}
+	for _, blocker := range s.BlockerSessions {
+		out.BlockerSessions = append(out.BlockerSessions, &vmmdpb.DatabaseActivitySample_BlockerSession{
+			Pid: blocker.PID, State: blocker.State, TransactionAgeMs: blocker.TransactionAgeMS,
+			WaitingOnLock: blocker.WaitingOnLock, ApplicationName: blocker.ApplicationName,
+			WaitEventType: blocker.WaitEventType, WaitEvent: blocker.WaitEvent,
+			BackendStart: encodeBackendStart(blocker.BackendStart),
+		})
+	}
 	return out
 }
 
@@ -36,6 +44,17 @@ func Decode(s *vmmdpb.DatabaseActivitySample) *dbguest.ActivitySample {
 	for _, wait := range s.GetBlockedSessions() {
 		pids := append([]int32{}, wait.GetBlockingPids()...)
 		out.BlockedSessions = append(out.BlockedSessions, dbguest.LockWait{PID: wait.GetPid(), BlockingPIDs: pids})
+	}
+	for _, blocker := range s.GetBlockerSessions() {
+		if blocker.GetPid() <= 0 {
+			continue
+		}
+		out.BlockerSessions = append(out.BlockerSessions, dbguest.LockBlockerSession{
+			PID: blocker.GetPid(), State: blocker.GetState(), TransactionAgeMS: blocker.TransactionAgeMs,
+			WaitingOnLock: blocker.GetWaitingOnLock(), ApplicationName: blocker.GetApplicationName(),
+			WaitEventType: blocker.GetWaitEventType(), WaitEvent: blocker.GetWaitEvent(),
+			BackendStart: decodeBackendStart(blocker.GetBackendStart()),
+		})
 	}
 	return out
 }

@@ -21,7 +21,7 @@ language; regenerate after changing a job name or schema:
 
 ```sh
 node sdk/node/dist/job-types.js examples/sdk-csv-jobs/contract.json typescript examples/sdk-csv-jobs/generated.ts
-python -m faas_sdk.job_types examples/sdk-csv-jobs/contract.json python examples/sdk-csv-jobs/generated.py
+python -m gregale.job_types examples/sdk-csv-jobs/contract.json python examples/sdk-csv-jobs/generated.py
 ```
 
 For cloud execution, configure an existing Jobs template whose image runs
@@ -447,7 +447,7 @@ Generate payload types after changing the event contract:
 
 ```sh
 node sdk/node/dist/event-types.js examples/sdk-csv-jobs/event-contract.json typescript examples/sdk-csv-jobs/event-generated.ts
-python -m faas_sdk.preview.event_types examples/sdk-csv-jobs/event-contract.json python examples/sdk-csv-jobs/event_generated.py
+python -m gregale.preview.event_types examples/sdk-csv-jobs/event-contract.json python examples/sdk-csv-jobs/event_generated.py
 ```
 
 Install [the start-receipt schema](../../sdk/request-contracts/event-pipelines.sql)

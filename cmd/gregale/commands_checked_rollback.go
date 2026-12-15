@@ -52,8 +52,14 @@ func freshRollbackReceiptStatus(status string) bool {
 }
 
 func rollbackReceiptMatches(got, pin api.RollbackOperation) bool {
-	return sameBindingDeployment(got.ID, pin.ID) && got.AppID == pin.AppID && got.Scope == pin.Scope && sameBindingDeployment(got.TargetDeploymentID, pin.TargetDeploymentID) && sameBindingDeployment(got.CurrentDeploymentID, pin.CurrentDeploymentID) && got.Service == pin.Service
+	return sameBindingDeployment(got.ID, pin.ID) && got.AppID == pin.AppID && got.Scope == pin.Scope && sameBindingDeployment(got.TargetDeploymentID, pin.TargetDeploymentID) && sameBindingDeployment(got.CurrentDeploymentID, pin.CurrentDeploymentID) && got.Service == pin.Service &&
+		got.PromotionAttemptID == pin.PromotionAttemptID && got.VerificationPath == pin.VerificationPath
 }
+
+func rollbackVerificationPending(op api.RollbackOperation) bool {
+	return op.PromotionAttemptID != "" && (op.ServingVerification == nil || op.ServingVerification.Status == api.PromotionServingPending)
+}
+
 func pollRollbackOperation(ctx context.Context, client rollbackOperationClient, slug string, pin api.RollbackOperation, wait bool, interval time.Duration) (api.RollbackOperation, error) {
 	var last api.RollbackOperation
 	for {
@@ -90,7 +96,9 @@ func pollRollbackOperation(ctx context.Context, client rollbackOperationClient, 
 			if got.AuditID == "" || got.CompletedAt == nil {
 				return last, fmt.Errorf("rollback completion is missing its committed receipt")
 			}
-			return last, nil
+			if !wait || !rollbackVerificationPending(got) {
+				return last, nil
+			}
 		}
 		if !wait {
 			return last, nil
@@ -180,6 +188,13 @@ func outputRollbackOperation(r api.RollbackOperation) int {
 	}
 	if r.AuditID != "" {
 		_, _ = fmt.Fprintf(osStdout, "  routing audit: %s\n", r.AuditID)
+	}
+	if proof := r.ServingVerification; proof != nil {
+		_, _ = fmt.Fprintf(osStdout, "  production GET %s: %s", r.VerificationPath, proof.Status)
+		if proof.HTTPStatus > 0 {
+			_, _ = fmt.Fprintf(osStdout, " · HTTP %d from %s", proof.HTTPStatus, proof.ObservedDeploymentID)
+		}
+		_, _ = fmt.Fprintln(osStdout)
 	}
 	return 0
 }

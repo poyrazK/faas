@@ -2,6 +2,7 @@ package s3gateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -10,7 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (h *Handler) executeMultipartResult(w http.ResponseWriter, r *http.Request, req requestContext, store state.ObjectMultipartUploadStore, u state.ObjectMultipartUpload) {
+func (h *Handler) executeMultipartResult(w http.ResponseWriter, r *http.Request, req requestContext, store state.ObjectMultipartUploadStore, u state.ObjectMultipartUpload, reservation state.OwnedMultipartCompletionReservationStore) {
 	results, ok := store.(state.ObjectMultipartCompletionStore)
 	if !ok {
 		h.providerError(w, r, req, objectstorage.ErrUnavailable, u.Key)
@@ -18,9 +19,11 @@ func (h *Handler) executeMultipartResult(w http.ResponseWriter, r *http.Request,
 	}
 	callCtx, cancel := context.WithTimeout(r.Context(), api.ObjectMultipartOperationTimeout)
 	defer cancel()
-	if err := results.DispatchObjectMultipartCompletion(callCtx, u); err != nil {
-		h.writeMultipartError(w, r, req, err, "OperationAborted")
-		return
+	if reservation == nil {
+		if err := results.DispatchObjectMultipartCompletion(callCtx, u); err != nil {
+			h.writeMultipartError(w, r, req, err, "OperationAborted")
+			return
+		}
 	}
 	var encryption *objectstorage.ResolvedObjectEncryption
 	if !u.Encryption.Empty() {
@@ -33,9 +36,12 @@ func (h *Handler) executeMultipartResult(w http.ResponseWriter, r *http.Request,
 		h.providerError(w, r, req, bindErr, u.Key)
 		return
 	}
+	node, owned := req.provider.(objectstorage.MultipartPreFreezeRejectionProvider)
+	recovering := u.CompletionDispatched || owned && node.SupportsMultipartPreFreezeRejection() && u.AttemptCount > 1
 	result, err := objectstorageactivity.ExecuteMultipart(callCtx, h.store, store, req.bucket, u, func(mutationCtx context.Context) (objectstorage.MultipartCompletionResult, error) {
 		return objectstorage.CompleteMultipartWithResult(mutationCtx, req.provider, req.bucket.PhysicalName, objectstorage.MultipartCompleteRequest{Checksum: u.Checksum.Clone(),
-			Encryption: encryption, SessionID: u.ID, Key: u.Key, ProviderUploadID: u.ProviderUploadID, SizeBytes: u.SizeBytes, Parts: toProviderParts(u.Parts), Recovering: u.CompletionDispatched, RecoveryCursor: u.CompletionRecoveryCursor,
+			Encryption: encryption, SessionID: u.ID, Key: u.Key, ProviderUploadID: u.ProviderUploadID, SizeBytes: u.SizeBytes, Parts: toProviderParts(u.Parts), Recovering: recovering, RecoveryCursor: u.CompletionRecoveryCursor,
+			AllowPreFreezeRejection: reservation != nil,
 			BeforeRequest: func(ctx context.Context) error {
 				if h.requestMetrics == nil {
 					return nil
@@ -47,6 +53,22 @@ func (h *Handler) executeMultipartResult(w http.ResponseWriter, r *http.Request,
 	proof := state.ObjectMultipartCompletionResult{Checksum: result.Checksum, ETag: result.ETag, ProviderVersionID: result.ProviderVersionID, RecoveryCursor: result.RecoveryCursor, VersionsObserved: result.VersionsObserved, VerifiedProtection: result.VerifiedProtection, VerifiedEncryption: result.Encryption}
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(r.Context()), api.ObjectUploadSettlementTimeout)
 	defer finishCancel()
+	if reservation != nil {
+		if errors.Is(err, objectstorage.ErrOwnedNodeMultipartNotStarted) {
+			if releaseErr := reservation.ReleaseUnstartedObjectMultipartCompletion(finishCtx, u); releaseErr != nil {
+				h.writeMultipartError(w, r, req, releaseErr, "OperationAborted")
+			} else {
+				w.Header().Set("Retry-After", "1")
+				writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", "The node has no multipart assembly capacity available.", r.URL.Path, req.requestID)
+			}
+			return
+		}
+		// A successful or uncertain response makes the original selection permanent.
+		if dispatchErr := results.DispatchObjectMultipartCompletion(finishCtx, u); dispatchErr != nil {
+			h.writeMultipartError(w, r, req, dispatchErr, "OperationAborted")
+			return
+		}
+	}
 	if err != nil {
 		h.deferMultipartResult(w, r, req, finishCtx, results, u, proof, err)
 		return

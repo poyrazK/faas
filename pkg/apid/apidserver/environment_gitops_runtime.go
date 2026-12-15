@@ -219,6 +219,9 @@ func (b *environmentGitOpsBackend) prepareWorkloadCandidates(ctx context.Context
 	}
 	if graph.Phase == "prepared" {
 		if err := b.queueWorkloadQualification(ctx, lease, plan); err != nil {
+			if errors.Is(err, state.ErrBindingReleaseRequired) {
+				return false, nil
+			}
 			return false, fmt.Errorf("queue qualification: %w", err)
 		}
 		if err := b.verifyCandidateCredentials(ctx, graph.ID); err != nil {

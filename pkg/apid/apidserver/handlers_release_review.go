@@ -87,6 +87,11 @@ func (s *server) reviewedEnvironmentApp(w http.ResponseWriter, r *http.Request, 
 }
 
 func writeReleaseReviewError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, state.ErrReviewedCanaryAborted) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeReleaseReviewChanged, "Canary rollout aborted",
+			"Inspect the rollout and stage a corrected release before reviewing promotion."))
+		return true
+	}
 	if !errors.Is(err, state.ErrReleaseReviewChanged) {
 		return false
 	}

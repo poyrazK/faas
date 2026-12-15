@@ -123,11 +123,16 @@ warns when a batch is charged at its reservation.
     outbound_ai_batches WHERE state <> 'settled' ORDER BY created_at`.
   - A batch that holds a customer at a cap is released by its settlement.
     Never delete an open row by hand: its usage would then never be recorded.
-- **Access tokens.** The public listener is off unless `public_listen_addr`
-  is set. A burst of `401 outbound_access_token_invalid` on one host is
+- **Access tokens.** The public host (`ai.<platform domain>`) is served only
+  while the manifest sets `ai_gateway: {public_host: true}`. That one switch
+  adds the host to the control plane's Caddy, opens outboundd's loopback
+  listener (`FAAS_OUTBOUNDD_PUBLIC_LISTEN_ADDR`) and makes apid list AI access
+  tokens as available. Create the host's proxied Cloudflare record before
+  turning it on. A burst of `401 outbound_access_token_invalid` on one host is
   usually a leaked or stale token; the customer revokes it with
-  `gregale ai tokens revoke`. To close the public host, unset
-  `public_listen_addr` and restart outboundd.
+  `gregale ai tokens revoke`. To close the public host, remove the manifest
+  switch and converge the control plane. A `public_listen_addr` set by hand in
+  outboundd.toml stays open until it is removed too.
 - **Evaluations.** `outbound_ai_evaluations_total{result="failed"}` counts
   evaluations that could not run. Most failures name the customer's setup
   (no captures, a deleted judge integration). Many `outbound_ai_evaluation_interrupted`

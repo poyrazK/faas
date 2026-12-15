@@ -1,0 +1,15 @@
+# ADR-20261122132055. The apid deployment environment gates this production rollout.
+# The agents platform capability and plan limits still control account access.
+faas_sandbox_persistent: true
+
+# Production ran these from hand drop-ins on bhs-1 since 2026-12-06 (owner):
+# 60-sandbox-web.conf and 60-sandbox-browser.conf. apid's environment drop-in
+# renders them now and the converge retires the hand files.
+# ADR-20261112121456 §3, §6: sandbox network.mode web.
+faas_sandbox_web_network: true
+# ADR-20261116182615 browser sessions (need web mode), with the actions API
+# (ADR-20261128180713 §3), saved profiles and recordings.
+faas_sandbox_browser: true
+faas_sandbox_browser_actions_api: true
+faas_sandbox_browser_profiles: true
+faas_sandbox_browser_recording: true

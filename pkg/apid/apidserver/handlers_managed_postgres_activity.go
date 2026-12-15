@@ -3,10 +3,16 @@ package apidserver
 import (
 	"net/http"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func (s *server) getManagedPostgresDiagnostics(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !postgresAccountWideAccess(r) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Account-wide PostgreSQL access required",
+			"live diagnostics include database transactions and primary-wide connection usage"))
+		return
+	}
 	if s.managedPostgres == nil {
 		managedPostgresNotConfiguredProblem(w)
 		return

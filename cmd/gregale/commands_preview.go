@@ -31,6 +31,7 @@ type previewSummary struct {
 	Changes              *api.PreviewProductionChangesResponse `json:"changes_from_production,omitempty"`
 	Links                *api.PreviewResourceLinksResponse     `json:"links,omitempty"`
 	Environment          *api.PreviewEnvironmentStatusResponse `json:"environment,omitempty"`
+	Production           *api.PreviewProductionHandoff         `json:"production,omitempty"`
 }
 
 type previewDeploymentStatus struct {
@@ -161,9 +162,45 @@ func previewParentFilter(explicit string) (string, error) {
 }
 
 func cmdPreviewShow(args []string) int {
-	if len(args) != 1 {
-		PrintUsage(osStderr, "usage: gregale preview get <preview-slug>", "preview")
+	fs := newFlagSet("preview show", flag.ContinueOnError)
+	production := fs.Bool("production", false, "follow the pull request to its staged production release")
+	pr := fs.Int("pr", 0, "pull request number of an app-mode preview")
+	app := fs.String("app", "", "parent app slug for a PR number or URL (defaults to the linked app)")
+	if err := parseInterspersed(fs, args); err != nil {
 		return 1
+	}
+	byPR := false
+	fs.Visit(func(f *flag.Flag) {
+		byPR = byPR || f.Name == "pr"
+	})
+	isURL := fs.NArg() == 1 && strings.Contains(fs.Arg(0), "://")
+	if (byPR && (*pr <= 0 || fs.NArg() != 0)) || (!byPR && (fs.NArg() != 1 || *app != "" && !isURL)) {
+		PrintUsage(osStderr, "usage: gregale preview get <preview-slug> | <GitHub PR URL> [--app SLUG] | --pr NUMBER [--app SLUG] [--production]", "preview")
+		return 1
+	}
+	slug, parent := fs.Arg(0), ""
+	repo := ""
+	if isURL {
+		var err error
+		repo, *pr, err = api.ParseGitHubPullRequestURL(slug)
+		if err != nil {
+			return printErr("Invalid pull request URL", err)
+		}
+		byPR = true
+	}
+	if byPR {
+		var err error
+		parent, err = previewParentFilter(*app)
+		if err != nil {
+			return printErr("Could not resolve preview scope", err)
+		}
+		if parent == "" {
+			return printErr("No linked app", errors.New("run from a linked checkout or pass --app SLUG"))
+		}
+		slug, err = api.PRPreviewSlug(parent, *pr)
+		if err != nil {
+			return printErr("Invalid preview target", err)
+		}
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -171,13 +208,42 @@ func cmdPreviewShow(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	preview, err := client.GetPreview(ctx, args[0])
+	var handoff *api.PreviewProductionHandoff
+	if *production {
+		result, err := client.GetPreviewProductionForRepository(ctx, slug, repo)
+		if err != nil {
+			return printErr("Could not read the preview production handoff", err)
+		}
+		parentSlug, number := api.ParsePRPreviewSlug(slug)
+		if result.App != parentSlug || result.PRNumber != number || repo != "" && !strings.EqualFold(result.Repository, repo) {
+			return printErr("Could not match the pull request", errors.New("the production review does not match the selected app and repository"))
+		}
+		handoff = &result
+		if result.PreviewRetired {
+			if jsonOutput {
+				return jsonOut(writeJSON(previewSummary{Slug: result.Preview, ParentSlug: result.App,
+					PRNumber: result.PRNumber, Kind: "github", Production: handoff}))
+			}
+			renderPreviewProduction(result)
+			return 0
+		}
+	}
+	preview, err := client.GetPreview(ctx, slug)
 	if err != nil {
 		return printErr("Could not load preview", err)
 	}
-	environment, err := previewEnvironmentForApp(ctx, client, preview.App)
+	if byPR && (preview.App.Slug != slug || preview.App.PreviewOfSlug != parent || preview.App.PreviewPRNumber != *pr) {
+		return printErr("Could not match the pull request preview", errors.New("the preview does not belong to the selected app and pull request"))
+	}
+	environment, err := client.GetRecordedPreviewEnvironment(ctx, preview.App)
 	if err != nil {
 		return printErr("Could not load preview environment", err)
+	}
+	if byPR && environment == nil {
+		return printErr("No recorded pull request preview", errors.New("PR lookup requires a GitHub-managed app-mode preview"))
+	}
+	if repo != "" && !strings.EqualFold(environment.RepoFullName, repo) {
+		return printErr("Could not match the pull request preview", errors.New("no recorded preview for that repository under the selected parent app"))
 	}
 	latest := preview.LatestDeployment
 	if environment != nil {
@@ -187,6 +253,9 @@ func cmdPreviewShow(args []string) int {
 	item := previewSummaryFromResource(preview)
 	if environment != nil {
 		item.LatestDeployment = nil
+		if byPR {
+			item.Changes = environment.RootMember(preview.App.ID).Changes
+		}
 		if latest != nil {
 			item.LatestDeployment = &previewDeploymentStatus{
 				ID: latest.ID, Status: latest.Status, CreatedAt: latest.CreatedAt,
@@ -194,6 +263,10 @@ func cmdPreviewShow(args []string) int {
 		}
 	}
 	item.Environment = environment
+	if handoff != nil && !handoff.MatchesPreview(preview, environment) {
+		return printErr("Could not match the pull request preview", errors.New("the preview changed during the lookup, run the command again"))
+	}
+	item.Production = handoff
 	if jsonOutput {
 		return jsonOut(writeJSON(item))
 	}
@@ -201,7 +274,67 @@ func cmdPreviewShow(args []string) int {
 	if environment != nil {
 		renderPreviewEnvironmentDetails(*environment)
 	}
+	if item.Production != nil {
+		renderPreviewProduction(*item.Production)
+	}
 	return 0
+}
+
+func renderPreviewProduction(handoff api.PreviewProductionHandoff) {
+	_, _ = fmt.Fprintf(osStdout, "\nProduction handoff · %s\n", handoff.Summary)
+	if handoff.PreviewRetired {
+		_, _ = fmt.Fprintln(osStdout, "  Preview             torn down")
+	}
+	if handoff.ReviewURL != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Production review  %s\n", handoff.ReviewURL)
+	}
+	if handoff.PreviewDeploymentID != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Preview release     %s (%s)\n", handoff.PreviewDeploymentID, handoff.PreviewCommitSHA)
+	}
+	if handoff.PreviewVerifiedAt != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Preview verified    %s\n", handoff.PreviewVerifiedAt.Format(time.RFC3339))
+	}
+	if handoff.PreviewBrowserCheckID != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Preview browser     passed (%s)\n", handoff.PreviewBrowserCheckID)
+	}
+	if handoff.MergeCommitSHA != "" {
+		_, _ = fmt.Fprintf(osStdout, "  GitHub merge        %s (%s)\n", handoff.MergeCommitSHA, handoff.ProductionBranch)
+	}
+	candidate := handoff.Candidate
+	if candidate == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "  Production release  %s (v%d, %s)\n",
+		candidate.DeploymentID, candidate.Revision, candidate.Phase)
+	if candidate.URL != "" {
+		_, _ = fmt.Fprintf(osStdout, "  Release page        %s\n", candidate.URL)
+	}
+	evidence := candidate.Evidence
+	if evidence == nil {
+		return
+	}
+	if staging := evidence.Staging; staging != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Staged response     %s (%s)\n", staging.Status, staging.Path)
+	}
+	if evidence.ApprovalState != "" && evidence.ApprovalState != api.ReleaseApprovalStateNotRequired {
+		_, _ = fmt.Fprintf(osStdout, "  Approval            %s\n", evidence.ApprovalState)
+	}
+	if evidence.Promotion != nil && evidence.Promotion.Verification != nil {
+		if proof := evidence.Promotion.Verification.Production; proof != nil {
+			_, _ = fmt.Fprintf(osStdout, "  Production response %s (HTTP %d, observed release %s)\n", proof.Status, proof.HTTPStatus, proof.ObservedDeploymentID)
+		}
+	}
+	if traffic := evidence.CurrentTraffic; traffic != nil {
+		for _, serving := range traffic.Deployments {
+			_, _ = fmt.Fprintf(osStdout, "  Serving now        %s (%d%%)\n", serving.DeploymentID, serving.TrafficPercent)
+		}
+	}
+	if action := evidence.NextAction; action != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Next action         %s\n", action.Message)
+		if action.URL != "" {
+			_, _ = fmt.Fprintf(osStdout, "                      %s\n", action.URL)
+		}
+	}
 }
 
 func renderPreviewList(items []previewSummary, parent string) {

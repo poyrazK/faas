@@ -109,3 +109,28 @@ func TestSandboxJobCLIReadsAllAvailableTextLogPages(t *testing.T) {
 		t.Fatalf("JSON log page exited %d, cursor %d, stderr %q", code, page.StdoutOffset, stderr.String())
 	}
 }
+
+// The sandbox job dispatcher honours --json: list prints the API's page as
+// JSON (json_parity_test inventories this dispatcher by its call).
+func TestSandboxJobListPrintsJSON(t *testing.T) {
+	const id = "0a095ba6-8793-476e-b0b2-9fb3dac80e34"
+	stdout, _ := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/sandbox-jobs" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.SandboxJobList{Items: []api.SandboxJob{{ID: id, State: api.SandboxJobQueued}}})
+	})
+	original := *main.JsonOutput
+	*main.JsonOutput = true
+	t.Cleanup(func() { *main.JsonOutput = original })
+	if code := main.CmdSandboxJobs([]string{"list"}); code != 0 {
+		t.Fatalf("sandbox job list --json exited %d", code)
+	}
+	var page api.SandboxJobList
+	if err := json.Unmarshal(stdout.Bytes(), &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != id {
+		t.Fatalf("stdout %q is not the job page: %v", stdout.String(), err)
+	}
+}

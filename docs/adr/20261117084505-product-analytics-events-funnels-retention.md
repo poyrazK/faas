@@ -73,7 +73,7 @@ disagree.
 | Free | 0 (off) | 0 |
 | Hobby | 30 days | 100,000 |
 | Pro | 90 days | 1,000,000 |
-| Scale | 365 days | 10,000,000 |
+| Scale | 365 days | 5,000,000 (amendment 1) |
 
 These are provisional until the financial model carries an analytics storage
 row. They live in `pkg/api/limits.go` with the other plan limits.
@@ -83,7 +83,7 @@ by environment, name and time, and by account and day for the sweep. The
 reconciler that sweeps conversion rows also deletes events older than the
 plan's retention, in batches of `AnalyticsSweepBatch` rows. When an account
 moves to a plan with shorter retention, the next sweep shortens its history.
-At 10 M events a month a Scale account holds about 120 M rows at the end of
+At 5 M events a month a Scale account holds about 60 M rows at the end of
 its retention. Partitioning or a columnar store is left for when an account
 actually reaches that, and needs its own record.
 
@@ -153,3 +153,13 @@ units and says so when it is truncated.
 - Breakdowns by flag depend on the app tracking events in requests that
   evaluate the flag. Units without such an event are reported as `(none)`.
   The surfaces and docs say so rather than guessing.
+
+## Amendment 1 (2026-12-09): Scale events 5,000,000 a month
+
+Scale's shared monthly event quota (`FlagEventsPerMonth`) drops from
+10,000,000 to 5,000,000. Raw events cost 437 bytes a row in Postgres
+(ADR 20261208165344), so a Scale environment at its cap held about 13 GB for
+the 90 hot days; at 5,000,000 it holds about 6.5 GB, and about 3 GB a year
+in the archive bucket. Other plans and every plan's retention are unchanged.
+Accounts over the new quota have further events dropped and counted until
+the month resets, as with any quota.

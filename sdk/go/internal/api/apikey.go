@@ -63,6 +63,8 @@ const (
 	ScopeUsageRead         = "usage:read"
 	ScopeRunsRead          = "runs:read"
 	ScopeRunsWrite         = "runs:write"
+	ScopeSandboxesRead     = "sandboxes:read"
+	ScopeSandboxesWrite    = "sandboxes:write"
 	ScopeDelayedTasksRead  = "delayed_tasks:read"
 	ScopeDelayedTasksWrite = "delayed_tasks:write"
 )
@@ -78,6 +80,8 @@ var validScopes = map[string]struct{}{
 	ScopeUsageRead:         {},
 	ScopeRunsRead:          {},
 	ScopeRunsWrite:         {},
+	ScopeSandboxesRead:     {},
+	ScopeSandboxesWrite:    {},
 	ScopeDelayedTasksRead:  {},
 	ScopeDelayedTasksWrite: {},
 }

@@ -2,6 +2,7 @@ package builderd
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -100,6 +101,20 @@ func TestSelectDockerfileBuildDefersBuildTimeOptions(t *testing.T) {
 	only := state.App{Manifest: state.AppManifest{DockerfileBuild: &api.DockerfileBuildOptions{ShmSizeMB: api.DockerfileBuildShmSizeMaxMB + 1}}}
 	if got, _, deferred, err := selectDockerfileBuild(only, state.Deployment{}, false, FrameworkDocker, false); err != nil || !deferred || got != nil {
 		t.Fatalf("only build-time options, off: options=%+v deferred=%t err=%v", got, deferred, err)
+	}
+}
+
+// Named contexts cannot be left out like the other build-time options: FROM
+// and COPY --from would read the name from a registry (ADR-20261209090000).
+func TestSelectDockerfileBuildRefusesContextsWhenOff(t *testing.T) {
+	options := &api.DockerfileBuildOptions{Contexts: []api.DockerfileBuildContext{{Name: "shared", Local: "libs/shared"}}}
+	app := state.App{Manifest: state.AppManifest{DockerfileBuild: options}}
+	if _, _, _, err := selectDockerfileBuild(app, state.Deployment{}, false, FrameworkDocker, false); !errors.Is(err, errBuildContextsUnavailable) {
+		t.Fatalf("off: err = %v, want errBuildContextsUnavailable", err)
+	}
+	got, _, deferred, err := selectDockerfileBuild(app, state.Deployment{}, false, FrameworkDocker, true)
+	if err != nil || deferred || !reflect.DeepEqual(got, options) {
+		t.Fatalf("on: options=%+v deferred=%t err=%v", got, deferred, err)
 	}
 }
 

@@ -18,6 +18,7 @@ WHERE key_id = $1::uuid
   AND path = $3
   AND body_sha256 IS NOT DISTINCT FROM $4::bytea
   AND status = 'consumed'
+  AND comparison_execution_status IS NULL
   AND consumed_at > now() - $5::int * interval '1 second'
 ORDER BY consumed_at DESC
 LIMIT 1
@@ -107,6 +108,71 @@ func (q *Queries) ClaimAgentApprovalNotifications(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const claimApprovedComparisonAdvance = `-- name: ClaimApprovedComparisonAdvance :one
+UPDATE agent_approval_requests
+SET comparison_execution_status = 'applying', comparison_execution_lease_until = clock_timestamp() + interval '45 seconds'
+WHERE id = (
+    SELECT id FROM agent_approval_requests
+    WHERE comparison_execution_status IN ('queued', 'applying') AND expires_at > clock_timestamp()
+      AND (comparison_execution_lease_until IS NULL OR comparison_execution_lease_until <= clock_timestamp())
+    ORDER BY decided_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+RETURNING id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by, created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance, comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
+`
+
+func (q *Queries) ClaimApprovedComparisonAdvance(ctx context.Context, db DBTX) (AgentApprovalRequest, error) {
+	row := db.QueryRow(ctx, claimApprovedComparisonAdvance)
+	var i AgentApprovalRequest
+	err := row.Scan(
+		&i.ID,
+		&i.KeyID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.Category,
+		&i.Method,
+		&i.Path,
+		&i.BodySha256,
+		&i.Status,
+		&i.DecidedBy,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.DecisionNote,
+		&i.Reason,
+		&i.BudgetCostMillicents,
+		&i.ComparisonAdvance,
+		&i.ComparisonExecutionStatus,
+		&i.ComparisonExecutionLeaseUntil,
+		&i.ComparisonExecutionAuditID,
+		&i.ComparisonExecutionCode,
+	)
+	return i, err
+}
+
+const commitApprovedComparisonAdvance = `-- name: CommitApprovedComparisonAdvance :execrows
+UPDATE agent_approval_requests
+SET comparison_execution_status = 'applied', comparison_execution_lease_until = NULL,
+    comparison_execution_audit_id = $1::bigint
+WHERE id = $2::uuid AND comparison_execution_status = 'applying'
+  AND comparison_execution_lease_until = $3::timestamptz
+  AND comparison_execution_lease_until > clock_timestamp() AND expires_at > clock_timestamp()
+`
+
+type CommitApprovedComparisonAdvanceParams struct {
+	AuditID    int64
+	ID         pgtype.UUID
+	LeaseUntil pgtype.Timestamptz
+}
+
+func (q *Queries) CommitApprovedComparisonAdvance(ctx context.Context, db DBTX, arg CommitApprovedComparisonAdvanceParams) (int64, error) {
+	result, err := db.Exec(ctx, commitApprovedComparisonAdvance, arg.AuditID, arg.ID, arg.LeaseUntil)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeAgentApproval = `-- name: ConsumeAgentApproval :one
 UPDATE agent_approval_requests
 SET status = 'consumed', consumed_at = now()
@@ -164,7 +230,8 @@ SET status = $1, decided_by = $2::uuid, decided_at = now(),
     decision_note = $3
 WHERE id = $4::uuid AND status = 'pending' AND expires_at > now()
 RETURNING id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-          created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+          created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+          comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 `
 
 type DecideAgentApprovalParams struct {
@@ -203,6 +270,11 @@ func (q *Queries) DecideAgentApproval(ctx context.Context, db DBTX, arg DecideAg
 		&i.DecisionNote,
 		&i.Reason,
 		&i.BudgetCostMillicents,
+		&i.ComparisonAdvance,
+		&i.ComparisonExecutionStatus,
+		&i.ComparisonExecutionLeaseUntil,
+		&i.ComparisonExecutionAuditID,
+		&i.ComparisonExecutionCode,
 	)
 	return i, err
 }
@@ -314,6 +386,34 @@ func (q *Queries) FinishAgentApprovalNotifications(ctx context.Context, db DBTX,
 	return err
 }
 
+const finishApprovedComparisonAdvance = `-- name: FinishApprovedComparisonAdvance :execrows
+UPDATE agent_approval_requests
+SET comparison_execution_status = $1::text, comparison_execution_lease_until = NULL,
+    comparison_execution_code = $2::text
+WHERE id = $3::uuid AND comparison_execution_status = 'applying'
+  AND comparison_execution_lease_until = $4::timestamptz
+`
+
+type FinishApprovedComparisonAdvanceParams struct {
+	Status     string
+	Code       string
+	ID         pgtype.UUID
+	LeaseUntil pgtype.Timestamptz
+}
+
+func (q *Queries) FinishApprovedComparisonAdvance(ctx context.Context, db DBTX, arg FinishApprovedComparisonAdvanceParams) (int64, error) {
+	result, err := db.Exec(ctx, finishApprovedComparisonAdvance,
+		arg.Status,
+		arg.Code,
+		arg.ID,
+		arg.LeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAPIKeyApprovalCategories = `-- name: GetAPIKeyApprovalCategories :one
 SELECT categories FROM api_key_approval_categories WHERE key_id = $1::uuid
 `
@@ -354,7 +454,8 @@ func (q *Queries) GetAccountAgentApprovalDefault(ctx context.Context, db DBTX, a
 
 const getAgentApproval = `-- name: GetAgentApproval :one
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM agent_approval_requests WHERE id = $1::uuid
 `
 
@@ -379,6 +480,11 @@ func (q *Queries) GetAgentApproval(ctx context.Context, db DBTX, id pgtype.UUID)
 		&i.DecisionNote,
 		&i.Reason,
 		&i.BudgetCostMillicents,
+		&i.ComparisonAdvance,
+		&i.ComparisonExecutionStatus,
+		&i.ComparisonExecutionLeaseUntil,
+		&i.ComparisonExecutionAuditID,
+		&i.ComparisonExecutionCode,
 	)
 	return i, err
 }
@@ -451,10 +557,10 @@ func (q *Queries) InsertAPIKeyConnectGrant(ctx context.Context, db DBTX, arg Ins
 
 const insertAgentApproval = `-- name: InsertAgentApproval :exec
 INSERT INTO agent_approval_requests (id, key_id, account_id, org_id, category, method, path, body_sha256, expires_at, reason,
-                                     budget_cost_millicents)
+                                     budget_cost_millicents, comparison_advance)
 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid,
         $5, $6, $7, $8::bytea, $9,
-        $10, $11::bigint)
+        $10, $11::bigint, $12::jsonb)
 `
 
 type InsertAgentApprovalParams struct {
@@ -469,6 +575,7 @@ type InsertAgentApprovalParams struct {
 	ExpiresAt            pgtype.Timestamptz
 	Reason               pgtype.Text
 	BudgetCostMillicents pgtype.Int8
+	ComparisonAdvance    []byte
 }
 
 func (q *Queries) InsertAgentApproval(ctx context.Context, db DBTX, arg InsertAgentApprovalParams) error {
@@ -484,6 +591,7 @@ func (q *Queries) InsertAgentApproval(ctx context.Context, db DBTX, arg InsertAg
 		arg.ExpiresAt,
 		arg.Reason,
 		arg.BudgetCostMillicents,
+		arg.ComparisonAdvance,
 	)
 	return err
 }
@@ -622,7 +730,8 @@ func (q *Queries) ListAgentApprovalChannelBindings(ctx context.Context, db DBTX,
 
 const listAgentApprovalsForKey = `-- name: ListAgentApprovalsForKey :many
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM agent_approval_requests
 WHERE key_id = $1::uuid
 ORDER BY created_at DESC
@@ -661,6 +770,11 @@ func (q *Queries) ListAgentApprovalsForKey(ctx context.Context, db DBTX, arg Lis
 			&i.DecisionNote,
 			&i.Reason,
 			&i.BudgetCostMillicents,
+			&i.ComparisonAdvance,
+			&i.ComparisonExecutionStatus,
+			&i.ComparisonExecutionLeaseUntil,
+			&i.ComparisonExecutionAuditID,
+			&i.ComparisonExecutionCode,
 		); err != nil {
 			return nil, err
 		}
@@ -674,7 +788,8 @@ func (q *Queries) ListAgentApprovalsForKey(ctx context.Context, db DBTX, arg Lis
 
 const listPendingAgentApprovals = `-- name: ListPendingAgentApprovals :many
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM agent_approval_requests
 WHERE status = 'pending' AND expires_at > now()
   AND (account_id = $1::uuid OR org_id = ANY($2::uuid[]))
@@ -717,6 +832,11 @@ func (q *Queries) ListPendingAgentApprovals(ctx context.Context, db DBTX, arg Li
 			&i.DecisionNote,
 			&i.Reason,
 			&i.BudgetCostMillicents,
+			&i.ComparisonAdvance,
+			&i.ComparisonExecutionStatus,
+			&i.ComparisonExecutionLeaseUntil,
+			&i.ComparisonExecutionAuditID,
+			&i.ComparisonExecutionCode,
 		); err != nil {
 			return nil, err
 		}
@@ -726,6 +846,137 @@ func (q *Queries) ListPendingAgentApprovals(ctx context.Context, db DBTX, arg Li
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockApprovedComparisonAdvance = `-- name: LockApprovedComparisonAdvance :one
+SELECT a.id, a.key_id, a.account_id, a.org_id, a.category, a.method, a.path, a.body_sha256, a.status, a.decided_by, a.created_at, a.decided_at, a.consumed_at, a.expires_at, a.decision_note, a.reason, a.budget_cost_millicents, a.comparison_advance, a.comparison_execution_status, a.comparison_execution_lease_until, a.comparison_execution_audit_id, a.comparison_execution_code FROM agent_approval_requests a
+JOIN api_keys k ON k.id = a.key_id AND k.account_id = a.account_id AND k.org_id = a.org_id
+WHERE a.id = $1::uuid AND comparison_execution_status = 'applying'
+  AND comparison_execution_lease_until = $2::timestamptz
+  AND comparison_execution_lease_until > clock_timestamp() AND a.expires_at > clock_timestamp()
+  AND k.status IN ('active', 'grace') AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+FOR UPDATE OF a FOR SHARE OF k
+`
+
+type LockApprovedComparisonAdvanceParams struct {
+	ID         pgtype.UUID
+	LeaseUntil pgtype.Timestamptz
+}
+
+// Serialize the traffic write with lease replacement and revocation of the key.
+func (q *Queries) LockApprovedComparisonAdvance(ctx context.Context, db DBTX, arg LockApprovedComparisonAdvanceParams) (AgentApprovalRequest, error) {
+	row := db.QueryRow(ctx, lockApprovedComparisonAdvance, arg.ID, arg.LeaseUntil)
+	var i AgentApprovalRequest
+	err := row.Scan(
+		&i.ID,
+		&i.KeyID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.Category,
+		&i.Method,
+		&i.Path,
+		&i.BodySha256,
+		&i.Status,
+		&i.DecidedBy,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.DecisionNote,
+		&i.Reason,
+		&i.BudgetCostMillicents,
+		&i.ComparisonAdvance,
+		&i.ComparisonExecutionStatus,
+		&i.ComparisonExecutionLeaseUntil,
+		&i.ComparisonExecutionAuditID,
+		&i.ComparisonExecutionCode,
+	)
+	return i, err
+}
+
+const lockComparisonApprovalDeployment = `-- name: LockComparisonApprovalDeployment :one
+SELECT d.id::text AS deployment_id, d.app_id::text AS app_id, d.scope, d.status, d.rollout_state,
+       d.canary_preset, d.canary_step, d.canary_total_steps, d.traffic_percent, d.stage_state,
+       a.org_id AS owning_org_id, coalesce(a.preview_of_slug, '') AS preview_of_slug
+FROM deployments d
+JOIN apps a ON a.id = d.app_id
+WHERE d.id = $1::uuid
+FOR UPDATE OF d
+`
+
+type LockComparisonApprovalDeploymentRow struct {
+	DeploymentID     string
+	AppID            string
+	Scope            string
+	Status           string
+	RolloutState     string
+	CanaryPreset     string
+	CanaryStep       int32
+	CanaryTotalSteps int32
+	TrafficPercent   int32
+	StageState       []byte
+	OwningOrgID      pgtype.UUID
+	PreviewOfSlug    string
+}
+
+func (q *Queries) LockComparisonApprovalDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (LockComparisonApprovalDeploymentRow, error) {
+	row := db.QueryRow(ctx, lockComparisonApprovalDeployment, deploymentID)
+	var i LockComparisonApprovalDeploymentRow
+	err := row.Scan(
+		&i.DeploymentID,
+		&i.AppID,
+		&i.Scope,
+		&i.Status,
+		&i.RolloutState,
+		&i.CanaryPreset,
+		&i.CanaryStep,
+		&i.CanaryTotalSteps,
+		&i.TrafficPercent,
+		&i.StageState,
+		&i.OwningOrgID,
+		&i.PreviewOfSlug,
+	)
+	return i, err
+}
+
+const lockPendingAgentApprovalForDecision = `-- name: LockPendingAgentApprovalForDecision :one
+SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
+FROM agent_approval_requests
+WHERE id = $1::uuid AND status = 'pending' AND expires_at > now()
+FOR UPDATE
+`
+
+// Serialize an approval decision with a retry populating its review evidence.
+func (q *Queries) LockPendingAgentApprovalForDecision(ctx context.Context, db DBTX, id pgtype.UUID) (AgentApprovalRequest, error) {
+	row := db.QueryRow(ctx, lockPendingAgentApprovalForDecision, id)
+	var i AgentApprovalRequest
+	err := row.Scan(
+		&i.ID,
+		&i.KeyID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.Category,
+		&i.Method,
+		&i.Path,
+		&i.BodySha256,
+		&i.Status,
+		&i.DecidedBy,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.DecisionNote,
+		&i.Reason,
+		&i.BudgetCostMillicents,
+		&i.ComparisonAdvance,
+		&i.ComparisonExecutionStatus,
+		&i.ComparisonExecutionLeaseUntil,
+		&i.ComparisonExecutionAuditID,
+		&i.ComparisonExecutionCode,
+	)
+	return i, err
 }
 
 const markAgentApprovalChannelsNotified = `-- name: MarkAgentApprovalChannelsNotified :exec
@@ -850,11 +1101,58 @@ func (q *Queries) PruneAgentApprovals(ctx context.Context, db DBTX, keyID pgtype
 	return err
 }
 
+const queueApprovedComparisonAdvance = `-- name: QueueApprovedComparisonAdvance :one
+UPDATE agent_approval_requests
+SET status = 'consumed', decided_by = $1::uuid, decided_at = now(),
+    consumed_at = now(), comparison_execution_status = 'queued'
+WHERE id = $2::uuid AND status = 'pending' AND expires_at > clock_timestamp()
+  AND comparison_advance IS NOT NULL
+RETURNING id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by, created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance, comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
+`
+
+type QueueApprovedComparisonAdvanceParams struct {
+	DecidedBy pgtype.UUID
+	ID        pgtype.UUID
+}
+
+// Consume the approval into the operation in the human decision transaction.
+// A direct API retry cannot also claim it.
+func (q *Queries) QueueApprovedComparisonAdvance(ctx context.Context, db DBTX, arg QueueApprovedComparisonAdvanceParams) (AgentApprovalRequest, error) {
+	row := db.QueryRow(ctx, queueApprovedComparisonAdvance, arg.DecidedBy, arg.ID)
+	var i AgentApprovalRequest
+	err := row.Scan(
+		&i.ID,
+		&i.KeyID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.Category,
+		&i.Method,
+		&i.Path,
+		&i.BodySha256,
+		&i.Status,
+		&i.DecidedBy,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.DecisionNote,
+		&i.Reason,
+		&i.BudgetCostMillicents,
+		&i.ComparisonAdvance,
+		&i.ComparisonExecutionStatus,
+		&i.ComparisonExecutionLeaseUntil,
+		&i.ComparisonExecutionAuditID,
+		&i.ComparisonExecutionCode,
+	)
+	return i, err
+}
+
 const recentAgentApprovalOutcome = `-- name: RecentAgentApprovalOutcome :one
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
-       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents
+       created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,
+       comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code
 FROM (
-    SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by, created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents FROM agent_approval_requests
+    SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by, created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance, comparison_execution_status, comparison_execution_lease_until, comparison_execution_audit_id, comparison_execution_code FROM agent_approval_requests
     WHERE key_id = $1::uuid
       AND method = $2
       AND path = $3
@@ -864,6 +1162,8 @@ FROM (
 ) latest
 WHERE (status = 'denied' AND decided_at > now() - $5::int * interval '1 second')
    OR (status IN ('pending', 'approved') AND expires_at <= now()
+       AND expires_at > now() - $5::int * interval '1 second')
+   OR (comparison_execution_status IS NOT NULL
        AND expires_at > now() - $5::int * interval '1 second')
 `
 
@@ -905,6 +1205,11 @@ func (q *Queries) RecentAgentApprovalOutcome(ctx context.Context, db DBTX, arg R
 		&i.DecisionNote,
 		&i.Reason,
 		&i.BudgetCostMillicents,
+		&i.ComparisonAdvance,
+		&i.ComparisonExecutionStatus,
+		&i.ComparisonExecutionLeaseUntil,
+		&i.ComparisonExecutionAuditID,
+		&i.ComparisonExecutionCode,
 	)
 	return i, err
 }
@@ -949,6 +1254,24 @@ func (q *Queries) RetryAgentApprovalNotification(ctx context.Context, db DBTX, a
 		arg.MaxAttempts,
 		arg.ApprovalID,
 	)
+	return err
+}
+
+const setPendingAgentApprovalComparisonAdvance = `-- name: SetPendingAgentApprovalComparisonAdvance :exec
+UPDATE agent_approval_requests
+SET comparison_advance = $1::jsonb
+WHERE id = $2::uuid AND body_sha256 = $3::bytea
+  AND status = 'pending' AND expires_at > now() AND comparison_advance IS NULL
+`
+
+type SetPendingAgentApprovalComparisonAdvanceParams struct {
+	ComparisonAdvance []byte
+	ID                pgtype.UUID
+	BodySha256        []byte
+}
+
+func (q *Queries) SetPendingAgentApprovalComparisonAdvance(ctx context.Context, db DBTX, arg SetPendingAgentApprovalComparisonAdvanceParams) error {
+	_, err := db.Exec(ctx, setPendingAgentApprovalComparisonAdvance, arg.ComparisonAdvance, arg.ID, arg.BodySha256)
 	return err
 }
 

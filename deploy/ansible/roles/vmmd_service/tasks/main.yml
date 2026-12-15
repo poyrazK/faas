@@ -144,15 +144,38 @@
   when: vmmd_cpu_template | default('') | length == 0
   notify: restart faas-vmmd
 
+# ADR-171 amendment 2: code-run template capture publishes into vmmd's
+# private native tree (/srv/fc/native-snap, created by compute_only_service).
+# On with compute_only_service's faas_code_runs_enabled and a template account.
+- name: vmmd_service — set the native snapshot tree for code-run templates (ADR-171)
+  ansible.builtin.template:
+    src: 99-faas-vmmd-code-run-templates.conf.j2
+    dest: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-code-run-templates.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - faas_code_runs_enabled | default(false) | bool
+    - faas_execution_template_account_id | default('') | length > 0
+  notify: restart faas-vmmd
+
+- name: vmmd_service — remove the code-run template drop-in while capture is off (ADR-171)
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-code-run-templates.conf
+    state: absent
+  when: not (faas_code_runs_enabled | default(false) | bool) or faas_execution_template_account_id | default('') | length == 0
+  notify: restart faas-vmmd
+
 - name: vmmd_service — validate the restart adoption switches
   ansible.builtin.assert:
     that:
       - not (vmmd_adopt_running_vms | bool) or (vmmd_adoption_record | bool)
       - not (vmmd_adopt_admitted_runtimes | bool) or (vmmd_adopt_running_vms | bool)
+      - not (vmmd_adopt_sandbox_sessions | bool) or (vmmd_adopt_running_vms | bool)
     fail_msg: >-
       vmmd_adopt_running_vms needs vmmd_adoption_record, and
-      vmmd_adopt_admitted_runtimes needs vmmd_adopt_running_vms
-      (roles/vmmd_service/defaults/main.yml).
+      vmmd_adopt_admitted_runtimes and vmmd_adopt_sandbox_sessions need
+      vmmd_adopt_running_vms (roles/vmmd_service/defaults/main.yml).
 
 - name: vmmd_service — install the restart adoption drop-in
   ansible.builtin.template:
@@ -289,6 +312,23 @@
     state: absent
   notify: restart faas-vmmd
   when: not (faas_vmmd_build_registry_mirror | default(false) | bool)
+
+- name: vmmd_service — install vmmd's sandbox Docker Hub cache drop-in (ADR-20261207161113)
+  ansible.builtin.template:
+    src: 99-faas-vmmd-sandbox-registry-cache.conf.j2
+    dest: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-sandbox-registry-cache.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-vmmd
+  when: faas_vmmd_sandbox_registry_cache | default(false) | bool
+
+- name: vmmd_service — remove vmmd's sandbox Docker Hub cache drop-in (ADR-20261207161113)
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-vmmd.service.d/99-faas-vmmd-sandbox-registry-cache.conf
+    state: absent
+  notify: restart faas-vmmd
+  when: not (faas_vmmd_sandbox_registry_cache | default(false) | bool)
 
 - name: vmmd_service — install app outbound relay target (ADR-989)
   ansible.builtin.template:

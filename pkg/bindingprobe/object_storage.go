@@ -4,8 +4,10 @@ package bindingprobe
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -66,8 +68,16 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 		return report
 	}
 	report.Prefix = prefix
+	// A keyless binding (ADR-20261208152756) carries a credentials URL in
+	// place of its two key variables; the probe fetches from it as an AWS
+	// SDK would.
+	keylessURI := getenv(prefix + api.ObjectStorageKeylessCredentialsURISuffix)
+	suffixes := []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"}
+	if keylessURI != "" {
+		suffixes = []string{"_ENDPOINT", "_REGION", "_BUCKET", api.ObjectStorageKeylessCredentialsURISuffix, api.ObjectStorageKeylessCredentialsURISuffix, "_ADDRESSING_STYLE"}
+	}
 	values := make([]string, 0, 6)
-	for _, suffix := range []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"} {
+	for _, suffix := range suffixes {
 		value := getenv(prefix + suffix)
 		if value == "" {
 			report.Environment = api.ObjectStorageBindingProbeCheck{Status: "failed", Detail: "required environment variables are missing from this deployment"}
@@ -77,6 +87,9 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 		values = append(values, value)
 	}
 	report.Environment = api.ObjectStorageBindingProbeCheck{Status: "passed", Detail: "all six binding environment variables are present"}
+	if keylessURI != "" {
+		report.Environment.Detail = "all five keyless binding environment variables are present"
+	}
 	endpoint, err := url.Parse(values[0])
 	if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "https" && endpoint.Scheme != "http") ||
 		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
@@ -92,15 +105,17 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	defer transport.CloseIdleConnections()
 	observation := &objectStorageTransport{base: transport}
-	client := s3.New(s3.Options{
-		Region: values[1], BaseEndpoint: aws.String(values[0]), UsePathStyle: true,
-		Credentials: credentials.NewStaticCredentialsProvider(values[3], values[4], ""),
-		HTTPClient: &http.Client{Transport: observation, Timeout: objectStorageAttemptTimeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		RetryMaxAttempts:           1,
-		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
-		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
-	})
+	var provider aws.CredentialsProvider = credentials.NewStaticCredentialsProvider(values[3], values[4], "")
+	if keylessURI != "" {
+		creds, err := keylessCredentials(probeContext, keylessURI)
+		if err != nil {
+			report.Authorization = api.ObjectStorageBindingProbeCheck{Status: "failed", Detail: "the workload credential endpoint did not issue a credential for this bucket"}
+			report.Error = "keyless object-storage credential was not issued"
+			return report
+		}
+		provider = credentials.StaticCredentialsProvider{Value: creds}
+	}
+	client := objectStorageProbeClientWith(values[0], values[1], provider, observation)
 	if mode != "" {
 		return objectStorageWrite(probeContext, client, observation, values[2], report)
 	}
@@ -127,6 +142,61 @@ func objectStorage(ctx context.Context, prefix string, getenv func(string) strin
 		report.Error = "read-only object-storage bucket listing failed"
 	}
 	return report
+}
+
+// keylessCredentialsHost is guest-init's loopback credential listener; tests
+// point it at a local server.
+var keylessCredentialsHost = "127.0.0.1:2773"
+
+// keylessCredentials fetches a credential from a keyless binding's loopback
+// URL, in the AWS container credential shape. Only the guest's own endpoint
+// is accepted, so a tampered variable cannot send the probe elsewhere.
+func keylessCredentials(ctx context.Context, rawURL string) (aws.Credentials, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "http" || u.Host != keylessCredentialsHost || u.Path != api.WorkloadObjectCredentialsPath {
+		return aws.Credentials{}, errors.New("keyless credentials URL is not the guest endpoint")
+	}
+	ctx, cancel := context.WithTimeout(ctx, objectStorageAttemptTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return aws.Credentials{}, err
+	}
+	resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		return aws.Credentials{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return aws.Credentials{}, fmt.Errorf("credential endpoint answered %d", resp.StatusCode)
+	}
+	var body struct {
+		AccessKeyID     string    `json:"AccessKeyId"`
+		SecretAccessKey string    `json:"SecretAccessKey"`
+		Token           string    `json:"Token"`
+		Expiration      time.Time `json:"Expiration"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16*1024)).Decode(&body); err != nil || body.AccessKeyID == "" || body.SecretAccessKey == "" {
+		return aws.Credentials{}, errors.New("credential endpoint answered without a credential")
+	}
+	return aws.Credentials{AccessKeyID: body.AccessKeyID, SecretAccessKey: body.SecretAccessKey, SessionToken: body.Token,
+		CanExpire: !body.Expiration.IsZero(), Expires: body.Expiration}, nil
+}
+
+func objectStorageProbeClient(endpoint, region, accessKey, secretKey string, transport http.RoundTripper) *s3.Client {
+	return objectStorageProbeClientWith(endpoint, region, credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""), transport)
+}
+
+func objectStorageProbeClientWith(endpoint, region string, provider aws.CredentialsProvider, transport http.RoundTripper) *s3.Client {
+	return s3.New(s3.Options{
+		Region: region, BaseEndpoint: aws.String(endpoint), UsePathStyle: true,
+		Credentials: provider,
+		HTTPClient: &http.Client{Transport: transport, Timeout: objectStorageAttemptTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		RetryMaxAttempts:           1,
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	})
 }
 
 type objectStorageTransport struct {

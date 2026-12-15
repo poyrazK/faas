@@ -8,5 +8,9 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12"
+  },
+  "overrides": {
+    "glob": "14.0.7",
+    "tar": "8.0.2"
   }
 }

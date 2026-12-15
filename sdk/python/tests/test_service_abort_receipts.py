@@ -2,10 +2,10 @@
 import pytest
 from uuid import UUID
 
-from faas_sdk.api.deployments import get_service_abort_receipt, recover_rollout
-from faas_sdk.models.app_release_review import AppReleaseReview
-from faas_sdk.models.recover_rollout_request import RecoverRolloutRequest
-from faas_sdk.models.service_abort_receipt import ServiceAbortReceipt
+from gregale.api.deployments import get_service_abort_receipt, recover_rollout
+from gregale.models.app_release_review import AppReleaseReview
+from gregale.models.recover_rollout_request import RecoverRolloutRequest
+from gregale.models.service_abort_receipt import ServiceAbortReceipt
 
 
 @pytest.mark.parametrize("scope", ["default", "staging"])

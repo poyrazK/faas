@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -20,8 +21,9 @@ type RequestTelemetryLogStore interface {
 // RequestTelemetryInsert is one accepted telemetry row and its gateway event
 // ID, for RequestTelemetryBatchLogStore.
 type RequestTelemetryInsert struct {
-	Params  sqlc.InsertRequestTelemetryParams
-	EventID string
+	Params          sqlc.InsertRequestTelemetryParams
+	EventID         string
+	PublicRequestID string
 }
 
 // RequestTelemetryBatchLogStore commits a group of telemetry rows and their
@@ -31,6 +33,28 @@ type RequestTelemetryInsert struct {
 // each row's outcome.
 type RequestTelemetryBatchLogStore interface {
 	InsertRequestTelemetryBatchWithLogEvents(context.Context, []RequestTelemetryInsert) error
+}
+
+// LogEvent projects the telemetry row to a customer log. Preserve the exact
+// public ID only when the publisher retained one individual observation.
+func (row RequestTelemetryInsert) LogEvent() (LogEvent, error) {
+	event, err := requestTelemetryLogEvent(row.Params, row.EventID)
+	if err != nil || row.PublicRequestID == "" || event.Occurrences != 1 {
+		return event, err
+	}
+	event.RequestID = row.PublicRequestID
+	event.Fields = json.RawMessage(`{"exact_public_request":true}`)
+	return normalizeLogEventForInsert(event, time.Now())
+}
+
+// HasExactPublicRequestID distinguishes telemetry carrying a public request
+// ID from legacy log projections that put a trace ID in request_id.
+func (event LogEvent) HasExactPublicRequestID(id string) bool {
+	var identity struct {
+		Exact bool `json:"exact_public_request"`
+	}
+	return event.Source == LogEventSourceHTTP && event.RequestID == id && event.Occurrences == 1 &&
+		json.Unmarshal(event.Fields, &identity) == nil && identity.Exact
 }
 
 func requestTelemetryLogEvent(arg sqlc.InsertRequestTelemetryParams, eventID string) (LogEvent, error) {

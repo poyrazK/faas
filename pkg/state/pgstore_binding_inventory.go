@@ -26,6 +26,7 @@ func (s *PgStore) ListObjectStorageBindingsForApp(ctx context.Context, accountID
 			BindingID:          uuidString(row.BindingID),
 			BucketName:         row.BucketName, Scope: row.Scope.String, Prefix: row.Prefix.String,
 			Permission: row.Permission, State: row.State, RotationPending: row.RotationPending, RotationWakeID: row.RotationWakeID,
+			Keyless: row.Keyless,
 		})
 	}
 	return items, nil

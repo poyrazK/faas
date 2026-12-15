@@ -168,6 +168,33 @@ func (s *server) getDebugRequestTelemetry(ctx context.Context, accountID, appID,
 	return res.row, nil
 }
 
+// A journal resolves a public ID to a trace and approximate start. Require the
+// exact HTTP log written with the telemetry row before attributing that row to
+// the public ID in an evidence response.
+func (s *server) attestedDebugRequestID(ctx context.Context, accountID, appID, identifier string, row sqlc.GetRequestTelemetryByAppAndIdentifierRow) string {
+	if !api.ValidPromotionServingRequestID(identifier) || row.Count != 1 || !row.ReceivedAt.Valid || !row.DeploymentID.Valid {
+		return ""
+	}
+	events, more, err := s.store.ListLogEvents(ctx, state.LogEventFilter{
+		AccountID: accountID, AppID: appID, DeploymentID: uuidFromPg(row.DeploymentID),
+		RequestID: identifier, Source: state.LogEventSourceHTTP, Status: int(row.Status),
+		Since: row.ReceivedAt.Time.Add(-time.Millisecond), Until: row.ReceivedAt.Time.Add(time.Millisecond),
+		Limit: 2, Timeout: time.Second,
+	})
+	if err != nil || more || len(events) != 1 {
+		return ""
+	}
+	event := events[0]
+	if event.HasExactPublicRequestID(identifier) && event.OccurredAt.Equal(row.ReceivedAt.Time) &&
+		event.TraceID == row.TraceID.String && event.Method == row.Method &&
+		event.Route == strings.TrimPrefix(row.Route, row.Method+" ") &&
+		event.LatencyMS != nil && *event.LatencyMS == int(row.LatencyMs) &&
+		event.InstanceID == row.InstanceID.String {
+		return identifier
+	}
+	return ""
+}
+
 // debugRequestIDCandidates returns the spellings of a request ID to look up.
 // The gateway issues x-faas-request-id as 32 lowercase hex characters, while
 // app errors store it in a uuid column and return the dashed form; a dashed

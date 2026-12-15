@@ -10,7 +10,7 @@ import (
 // the candidate-pinned hosting verifier, the MCP client and the SQL handoff
 // to apid; tests implement it with fakes.
 type Executor interface {
-	HTTP(ctx context.Context, check HTTPCheck) (HTTPResponse, error)
+	HTTP(ctx context.Context, name string, check HTTPCheck) (HTTPResponse, error)
 	// MCP runs one MCP check. allowMutatingTools is false in production: a
 	// tool call whose tool does not declare readOnlyHint must then return a
 	// *CheckError with CodeMCPToolNotReadOnly without calling the tool.
@@ -89,7 +89,7 @@ func runCheck(ctx context.Context, check Check, exec Executor, production bool, 
 	switch {
 	case check.HTTP != nil:
 		var resp HTTPResponse
-		resp, err = exec.HTTP(ctx, *check.HTTP)
+		resp, err = exec.HTTP(ctx, check.Name, *check.HTTP)
 		if err == nil {
 			result.HTTPStatus = resp.StatusCode
 			failures = EvaluateHTTP(check.HTTP.Expect, resp)

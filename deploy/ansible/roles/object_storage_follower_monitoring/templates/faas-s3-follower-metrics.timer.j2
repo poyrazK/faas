@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect S3 follower status metrics every 30 seconds
+
+[Timer]
+OnCalendar=*-*-* *:*:00,30
+AccuracySec=1s
+Unit=faas-s3-follower-metrics.service
+
+[Install]
+WantedBy=timers.target

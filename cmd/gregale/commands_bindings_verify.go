@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe/handoff"
 )
 
 const (
@@ -83,6 +85,25 @@ func cmdBindingsVerify(args []string) int {
 	postgresKey := fs.String("postgres", "", "verify a managed PostgreSQL binding by environment key")
 	objectStoragePrefix := fs.String("object-storage", "", "verify an object-storage binding by environment prefix (read access only)")
 	objectStorageWrite := fs.Bool("object-storage-write", false, "opt into storage upload and cleanup (plus download for read/write); --all requires --deployment")
+	approvedProbes := map[string]api.RestoredObjectProbe{}
+	fs.Func("object-storage-probe", "use the checked restore probe from PREFIX=FILE (repeatable; requires --release-policy --durable --release)", func(value string) error {
+		prefix, probe, err := readRestoredObjectProbeFlag(value)
+		if err != nil {
+			return err
+		}
+		if _, exists := approvedProbes[prefix]; exists {
+			return fmt.Errorf("object-storage prefix %s was supplied more than once", prefix)
+		}
+		approvedProbes[prefix] = probe
+		return nil
+	})
+	var restoredObject objectreadprobe.Spec
+	probeFile := fs.String("probe-file", "", "read the exact restored object from a checked probe file")
+	fs.StringVar(&restoredObject.Key, "object-key", "", "read this exact restored object from the selected deployment")
+	fs.StringVar(&restoredObject.SHA256, "expected-sha256", "", "Base64 SHA-256 from the snapshot manifest")
+	fs.StringVar(&restoredObject.Bucket, "expected-bucket", "", "expected restored bucket name")
+	fs.StringVar(&restoredObject.Endpoint, "expected-endpoint", "", "expected HTTPS endpoint of the restored bucket")
+	fs.StringVar(&restoredObject.Region, "expected-region", "us-east-1", "expected signing region of the restored bucket")
 	outboundID := fs.String("outbound", "", "verify a configured outbound integration by UUID")
 	deployment := fs.String("deployment", "", "exact live deployment id or vN revision to verify, including zero-traffic candidates")
 	pollInterval := fs.Duration("poll-interval", executionPollIntervalDefault, "status polling interval while the canary runs")
@@ -93,7 +114,16 @@ func cmdBindingsVerify(args []string) int {
 		return 1
 	}
 	explicitProgress := false
-	fs.Visit(func(f *flag.Flag) { explicitProgress = explicitProgress || f.Name == "progress" })
+	objectReadFlags, probeFileRequested := false, false
+	fs.Visit(func(f *flag.Flag) {
+		explicitProgress = explicitProgress || f.Name == "progress"
+		switch f.Name {
+		case "object-key", "expected-sha256", "expected-bucket", "expected-endpoint", "expected-region":
+			objectReadFlags = true
+		case "probe-file":
+			probeFileRequested = true
+		}
+	})
 	if !validBindingProgress(*progressMode) || explicitProgress && (!*durable || *dryRun) {
 		return printErr("Invalid progress option", errors.New("--progress auto|plain|ndjson|off requires durable execution"))
 	}
@@ -111,6 +141,9 @@ func cmdBindingsVerify(args []string) int {
 	if *durable && (!*releasePolicy || *waitTimeout < time.Second) || *runID != "" && !*durable {
 		printBindingsVerifyUsage()
 		return 1
+	}
+	if len(approvedProbes) > 0 && (!*durable || !*releasePolicy || *deployment == "") {
+		return printErr("Invalid restored-object check", errors.New("--object-storage-probe requires --release-policy, --durable, and --release"))
 	}
 	if *runID != "" {
 		id, err := uuid.Parse(*runID)
@@ -154,6 +187,25 @@ func cmdBindingsVerify(args []string) int {
 		printBindingsVerifyUsage()
 		return 1
 	}
+	restoredObject.Prefix = objectStoragePrefixValue
+	var probeExpiresAt time.Time
+	if probeFileRequested {
+		if *probeFile == "" || *deployment == "" || objectStoragePrefixValue == "" || *objectStorageWrite || objectReadFlags {
+			return printErr("Invalid restored-object check", errors.New("--probe-file requires --object-storage and --release and cannot be combined with explicit object settings or --object-storage-write"))
+		}
+		file, err := handoff.ReadFile(*probeFile)
+		if err != nil {
+			return printErr("Could not read restore probe file", err)
+		}
+		restoredObject, err = file.Spec(objectStoragePrefixValue, time.Now())
+		if err != nil {
+			return printErr("Invalid restore probe file", err)
+		}
+		probeExpiresAt = file.ExpiresAt
+	}
+	if objectReadFlags && (*deployment == "" || *objectStorageWrite || !api.IsObjectStorageReadProbeCommand(restoredObject.Args(), false)) {
+		return printErr("Invalid restored-object check", errors.New("use --object-storage, --release, --object-key, --expected-sha256, --expected-bucket, and --expected-endpoint together"))
+	}
 	service := ""
 	if selections == 0 {
 		services, normalizeErr := api.NormalizeServiceBindingTargets([]string{strings.TrimSpace(positionals[1])})
@@ -168,7 +220,7 @@ func cmdBindingsVerify(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	if *durable {
-		return runDurableBindingVerification(withBindingProgress(withBindingStatusReadRetries(withBindingVerificationBudget(context.Background(), *concurrency), statusRetries), *progressMode), client, slug, *deployment, *runID, *dryRun, *objectStorageWrite, *queuePublish, *pollInterval, *waitTimeout)
+		return runDurableBindingVerification(withBindingProgress(withBindingStatusReadRetries(withBindingVerificationBudget(context.Background(), *concurrency), statusRetries), *progressMode), client, slug, *deployment, *runID, *dryRun, *objectStorageWrite, *queuePublish, *pollInterval, *waitTimeout, approvedProbes)
 	}
 	if *releasePolicy {
 		return runBindingPolicyVerification(withBindingVerificationBudget(context.WithValue(context.Background(), queueCanaryConsentKey{}, *queuePublish), *concurrency), client, slug, *deployment, *dryRun, *objectStorageWrite, *pollInterval, *waitTimeout)
@@ -190,6 +242,12 @@ func cmdBindingsVerify(args []string) int {
 		return runOutboundBindingProbe(context.Background(), probeClient, slug, outboundValue, *pollInterval, *waitTimeout)
 	}
 	if objectStoragePrefixValue != "" {
+		if objectReadFlags || probeFileRequested {
+			if probeFileRequested && time.Now().After(probeExpiresAt) {
+				return printErr("Invalid restore probe file", errors.New("restore probe file has expired"))
+			}
+			return runObjectStorageReadProbe(context.Background(), probeClient, slug, restoredObject, *pollInterval, *waitTimeout)
+		}
 		return runObjectStorageBindingProbeWithWrite(context.Background(), probeClient, slug, objectStoragePrefixValue, *objectStorageWrite, *pollInterval, *waitTimeout)
 	}
 	return runServiceBindingProbe(context.Background(), probeClient, slug, service, *pollInterval, *waitTimeout)

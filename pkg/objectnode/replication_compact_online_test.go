@@ -58,7 +58,7 @@ func TestOnlineCompactionPreservesSharedPayloadsAndFollowerPins(t *testing.T) {
 		}
 	}
 	head, _ := primary.ReplicationStatus()
-	if head.BaseSequence != 1 || primary.retentionIndex.refs[first.SHA256] != 1 {
+	if head.BaseSequence != 1 || primary.retentionIndex.refs[first.SHA256].count != 1 {
 		t.Fatal("pin/shared reference lost", head, primary.retentionIndex.refs)
 	}
 	file, err := primary.OpenReplicationBlob(head.StreamID, first.SHA256)

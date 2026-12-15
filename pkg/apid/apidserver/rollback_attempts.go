@@ -12,6 +12,11 @@ import (
 
 func (s *server) rollbackAttempt(ctx context.Context, r *http.Request, acct state.Account, app state.App, req api.RollbackRequest) (string, *api.Problem) {
 	values := r.Header.Values(api.RollbackAttemptHeader)
+	if req.ComparisonID != "" && (!api.ValidProductionReplayComparisonID(req.ComparisonID) ||
+		!api.ValidDeploymentAttemptID(req.PromotionAttemptID) || req.RestoreLastPassing || len(values) != 1 ||
+		values[0] != api.ComparisonRollbackAttemptID(app.ID, req.ComparisonID, req.PromotionAttemptID)) {
+		return "", api.ErrValidation("comparison rollback requires its exact promotion and rollback attempt")
+	}
 	if len(values) == 0 {
 		return "", nil
 	}
@@ -29,8 +34,7 @@ func (s *server) rollbackAttempt(ctx context.Context, r *http.Request, acct stat
 	}
 	prior, err := store.GetCheckedRollback(ctx, acct.ID, app.ID, uuid.MustParse(values[0]).String())
 	if err == nil {
-		original := api.RollbackRequest{TargetDeploymentID: &prior.TargetDeploymentID, ExpectedCurrentDeploymentID: &prior.CurrentDeploymentID, Reason: prior.Reason}
-		if prior.AppID != app.ID || api.RollbackRequestHash(prior.AppID, original) != api.RollbackRequestHash(app.ID, req) || prior.Scope != api.DefaultEnvScope || prior.Trigger != "" {
+		if prior.AppID != app.ID || api.RollbackRequestHash(prior.AppID, prior.CheckedRequest()) != api.RollbackRequestHash(app.ID, req) || prior.Scope != api.DefaultEnvScope || prior.Trigger != "" {
 			return "", rollbackAttemptProblem(state.ErrRollbackAttemptConflict)
 		}
 		return "", rollbackAttemptProblem(state.ErrRollbackAttemptAccepted)
