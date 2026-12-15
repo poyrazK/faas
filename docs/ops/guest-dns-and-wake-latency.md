@@ -75,3 +75,16 @@ overlap and cannot predict customer latency.
 ```sh
 go test ./pkg/sched -run '^$' -bench '^BenchmarkWakePolicySelection$' -benchmem -benchtime=80x -count=5
 ```
+
+## Startup CPU reservation
+
+For a boosted wake, the scheduler reserves the peak CPU quota before boot.
+The update that marks the instance running also records the shorter deadline
+based on the VM response. If publication rolls back, the provisional deadline
+remains in place until cleanup or retry.
+
+Compare boosted cold boots and restores separately. For each wake, add
+`post_rpc_pre_commit_ms` and `post_rpc_publish_ms` before calculating percentiles.
+Check the full RPC-to-running interval and client first-byte time too. Use wakes
+without a boost as a control. Keep the database location and connection reuse
+constant across builds.
