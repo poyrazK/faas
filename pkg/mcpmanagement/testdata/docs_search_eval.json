@@ -25,7 +25,7 @@
     {"query": "connect my app to Postgres", "want": ["postgres#connect-an-app"]},
     {"query": "restore the database to a point in time", "want": ["postgres#restore-to-a-point-in-time", "postgres-point-in-time-restore"]},
     {"query": "connect to the database from my laptop", "want": ["postgres#connect-from-your-laptop"]},
-    {"query": "send logs to a log drain", "want": ["logs#log-drains"]},
+    {"query": "send logs to a log drain", "want": ["logs-drains", "logs-drains#create-a-drain", "logs#log-drains"]},
     {"query": "how long are logs kept", "want": ["logs#retention"]},
     {"query": "alert me on Slack when errors spike", "want": ["alerts#notification-channels", "alerts#configure-an-alert", "alerts-channels"]},
     {"query": "connect Claude Code to Gregale", "want": ["agents#connect-an-agent-to-gregale", "agents#install-the-claude-code-plugin"]},
@@ -184,6 +184,15 @@
     {"query": "wait for a job image to be ready before running it", "want": ["cli-jobs-readiness#wait-for-image-preparation-before-starting-a-job", "cli-jobs-readiness#wait-for-a-job-image-to-become-ready", "cli-jobs#wait-for-image-preparation-before-starting-a-job", "cli-jobs#wait-for-a-job-image-to-become-ready"]},
     {"query": "list a job task's earlier attempts without the run ID", "want": ["cli-jobs-inspect#inspect-earlier-task-attempts-without-copying-run-ids", "cli-jobs#inspect-earlier-task-attempts-without-copying-run-ids"]},
     {"query": "read the logs of every failed job task", "want": ["cli-jobs-failed-logs", "cli-jobs-failed-logs#read-all-failed-task-logs-in-one-command", "cli-jobs#read-all-failed-task-logs-in-one-command"]},
-    {"query": "retry a job task without copying the run ID", "want": ["cli-jobs-retry", "cli-jobs-retry#retry-a-task-without-copying-the-run-id", "cli-jobs#retry-a-task-without-copying-the-run-id"]}
+    {"query": "retry a job task without copying the run ID", "want": ["cli-jobs-retry", "cli-jobs-retry#retry-a-task-without-copying-the-run-id", "cli-jobs#retry-a-task-without-copying-the-run-id"]},
+    {"query": "see recent audit events for my account", "want": ["audit-log", "audit-log#list-recent-events"]},
+    {"query": "list audit events for one app from the CLI", "want": ["audit-log#list-recent-events", "audit-log"]},
+    {"query": "can a read-only API key see sign-in events in the audit log", "want": ["audit-log#who-can-read-it", "audit-log"]},
+    {"query": "is Gregale having an outage", "want": ["platform-status", "platform-status#what-the-page-shows"]},
+    {"query": "get notified about Gregale platform incidents", "want": ["platform-status#get-notified", "platform-status"]},
+    {"query": "read Gregale's status from an API", "want": ["platform-status#over-the-api", "platform-status"]},
+    {"query": "why is my log drain degraded", "want": ["logs-drains#check-a-drains-health", "logs-drains"]},
+    {"query": "how does a log drain retry failed deliveries", "want": ["logs-drains#retries-and-dead-letters", "logs-drains"]},
+    {"query": "how many log drains each plan allows", "want": ["logs-drains#drains-per-plan", "logs-drains"]}
   ]
 }
