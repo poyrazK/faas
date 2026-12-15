@@ -18,12 +18,12 @@ func TestFlagsInit(t *testing.T) {
 		created  bool
 	}{
 		{name: "node by default, creates the flag", args: []string{"init"}, created: true,
-			wantOut: []string{"Created new-feature", "process.env.GREGALE_API_URL", "flags.boolean('new-feature'", "gregale flag rollout set new-feature 10"}},
+			wantOut: []string{"Created new-feature", "process.env.GREGALE_API_URL", "flags.boolean('new-feature'", "gregale flag rollout set new-feature 10", "'@gregale/sdk-node/flags'"}},
 		{name: "go detected", files: []string{"go.mod"}, args: []string{"init", "checkout-v2"}, created: true,
-			wantOut: []string{"Created checkout-v2", `os.Getenv("GREGALE_API_URL")`, `"checkout-v2"`}},
+			wantOut: []string{"Created checkout-v2", `os.Getenv("GREGALE_API_URL")`, `"checkout-v2"`, `"github.com/gregale-dev/gregale-go/flags"`, "flags.NewGregaleFlags("}},
 		{name: "python detected, existing flag kept", files: []string{"requirements.txt"}, args: []string{"init", "new-feature"}, existing: true,
 			wantOut: []string{"already exists", `os.environ["GREGALE_API_URL"]`}},
-		{name: "no-create prints only", args: []string{"init", "--no-create", "--lang", "python"}, wantOut: []string{"gregale.preview"}},
+		{name: "no-create prints only", args: []string{"init", "--no-create", "--lang", "python"}, wantOut: []string{"from gregale.flags import"}},
 		{name: "unknown language", args: []string{"init", "--lang", "ruby"}, wantCode: 1},
 		{name: "invalid key", args: []string{"init", "Bad Key"}, wantCode: 1},
 	}
