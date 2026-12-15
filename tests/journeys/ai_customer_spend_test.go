@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 	"testing"
@@ -153,6 +154,18 @@ func (j *aiCustomerSpendJourney) customerUsage(t *testing.T, tenant string, extr
 	return doc, nil
 }
 
+// answeredCalls is a customer's answered calls in `ai customers`, -1 when
+// it is not listed. The gateway settles a call after answering it, so a
+// read right after a call can miss it.
+func (j *aiCustomerSpendJourney) answeredCalls(t *testing.T, tenant string) (int64, map[string]any) {
+	t.Helper()
+	doc, item := j.customerUsage(t, tenant)
+	if item == nil {
+		return -1, doc
+	}
+	return intField(t, item, "requests") - intField(t, item, "error_requests"), item
+}
+
 func (j *aiCustomerSpendJourney) usageByCustomer(t *testing.T) {
 	// Earlier runs today used other integrations, so this one's rows are
 	// this run's. Calls answered with an error cost nothing.
@@ -160,13 +173,15 @@ func (j *aiCustomerSpendJourney) usageByCustomer(t *testing.T) {
 		tenant, ref string
 		least       int64
 	}{{j.tenantA, aiCustomerRefA, j.answeredA}, {j.tenantB, aiCustomerRefB, 1}} {
-		doc, item := j.customerUsage(t, c.tenant)
-		if item == nil {
-			t.Fatalf("ai customers does not list customer %s: %s", c.ref, compact(doc))
-		}
+		var item map[string]any
+		eventually(t, "ai customers counts customer "+c.ref+"'s calls", time.Minute, 3*time.Second, func() (bool, string) {
+			var answered int64
+			answered, item = j.answeredCalls(t, c.tenant)
+			return answered >= c.least, compact(item)
+		})
 		answered := intField(t, item, "requests") - intField(t, item, "error_requests")
-		if answered < c.least || intField(t, item, "cost_millicents") != answered*72 || str(item, "external_ref") != c.ref {
-			t.Errorf("customer %s should have at least %d answered calls at 72 millicents each: %s", c.ref, c.least, compact(item))
+		if intField(t, item, "cost_millicents") != answered*72 || str(item, "external_ref") != c.ref {
+			t.Errorf("customer %s should be billed 72 millicents per answered call: %s", c.ref, compact(item))
 		}
 	}
 	doc, b := j.customerUsage(t, j.tenantB, "--customer", "ref:"+aiCustomerRefA)
@@ -179,6 +194,12 @@ func (j *aiCustomerSpendJourney) usageByCustomer(t *testing.T) {
 // used, so B's next call is refused before the provider while A, which has
 // no limit, still goes through.
 func (j *aiCustomerSpendJourney) customerOwnLimit(t *testing.T) {
+	// The limit is reached only by settled use: a call still settling would
+	// hold it instead (outbound_ai_customer_limit_held).
+	eventually(t, "B's call is settled", time.Minute, 3*time.Second, func() (bool, string) {
+		answered, item := j.answeredCalls(t, j.tenantB)
+		return answered >= 1, compact(item)
+	})
 	j.gw.tg.ok(t, time.Minute, "ai", "customer-limits", j.gw.integration, "--set", "ref:"+aiCustomerRefB+":tokens=40")
 	refused, problem := j.aiCallFor(100, aiCustomerRefB)
 	if problem != "" {
@@ -201,45 +222,42 @@ func (j *aiCustomerSpendJourney) customerOwnLimit(t *testing.T) {
 
 func (j *aiCustomerSpendJourney) customer360AI(t *testing.T) {
 	skipHidden(t, hiddenCapabilities(t, j.gw.tg), "customer-360")
-	doc := object(t, j.gw.tg.ok(t, time.Minute, "api", "tenant", "overview", "--external-ref", aiCustomerRefA).stdout)
-	answered := intField(t, doc, "ai.requests") - intField(t, doc, "ai.error_requests")
-	if answered < j.answeredA || intField(t, doc, "ai.cost_millicents") < j.answeredA*72 {
-		t.Fatalf("Customer 360 should count A's %d AI calls at 72 millicents each: %s", j.answeredA, compact(field(doc, "ai")))
-	}
+	var doc map[string]any
+	// A's last call may still be settling.
+	eventually(t, "Customer 360 counts A's AI calls at 72 millicents each", time.Minute, 3*time.Second, func() (bool, string) {
+		doc = object(t, j.gw.tg.ok(t, time.Minute, "api", "tenant", "overview", "--external-ref", aiCustomerRefA).stdout)
+		answered := intField(t, doc, "ai.requests") - intField(t, doc, "ai.error_requests")
+		return answered >= j.answeredA && intField(t, doc, "ai.cost_millicents") >= j.answeredA*72, compact(field(doc, "ai"))
+	})
 	if intField(t, doc, "cost.ai_cost_millicents") != intField(t, doc, "ai.cost_millicents") {
 		t.Errorf("the cost estimate should include the AI cost: cost %s, ai %s", compact(field(doc, "cost")), compact(field(doc, "ai")))
 	}
 }
 
 // statementBillsAI drafts A's statement from the card's start to the
-// minute after the last call. Each AI line bills its tokens at cost plus
-// 20%, rounded half up: a line of k calls is 42k tokens and 72k millicents
-// of cost.
+// minute after the last call. Revisions are additive (a later one holds
+// only usage delivered after the earlier ones), so the AI tokens are summed
+// over every revision of the period. Each AI line bills its tokens at cost
+// plus 20%, rounded half up: a line of k calls is 42k tokens and 72k
+// millicents of cost.
 func (j *aiCustomerSpendJourney) statementBillsAI(t *testing.T) {
 	end := j.lastCallAt.Truncate(time.Minute).Add(time.Minute)
-	var doc map[string]any
-	var tokens int64
-	eventually(t, "A's statement bills its AI calls", time.Minute, 5*time.Second, func() (bool, string) {
-		// Until the AI minutes are recorded, the period has nothing to bill
-		// and the draft is refused.
-		res := j.gw.tg.run(t, time.Minute, "api", "tenant", "statement-draft", "--id", j.tenantA,
-			"--period-start", j.cardStart.Format(time.RFC3339), "--period-end", end.Format(time.RFC3339))
-		if res.exit != 0 {
+	period := []string{"--id", j.tenantA, "--period-start", j.cardStart.Format(time.RFC3339), "--period-end", end.Format(time.RFC3339)}
+	var lines []map[string]any
+	eventually(t, "A's statements bill its AI calls", 2*time.Minute, 5*time.Second, func() (bool, string) {
+		// A draft is refused while the period has nothing to bill yet, and
+		// replays the latest revision when nothing new arrived.
+		if res := j.gw.tg.run(t, time.Minute, append([]string{"api", "tenant", "statement-draft"}, period...)...); res.exit != 0 {
 			return false, res.problem()
 		}
-		doc = object(t, res.stdout)
-		tokens = 0
-		for _, line := range issueObjects(field(doc, "lines")) {
-			if str(line, "ai_integration_id") == j.gw.integration {
-				tokens += intField(t, line, "billable_units")
-			}
+		lines = j.aiStatementLines(t, period)
+		var tokens int64
+		for _, line := range lines {
+			tokens += intField(t, line, "billable_units")
 		}
-		return tokens >= j.answeredA*42, compact(doc)
+		return tokens >= j.answeredA*42, fmt.Sprintf("%d AI tokens billed, want %d", tokens, j.answeredA*42)
 	})
-	for _, line := range issueObjects(field(doc, "lines")) {
-		if str(line, "ai_integration_id") != j.gw.integration {
-			continue
-		}
+	for _, line := range lines {
 		units := intField(t, line, "billable_units")
 		cost := units / 42 * 72
 		want := (cost*(10_000+aiCustomerMarkup) + 5_000) / 10_000
@@ -247,4 +265,22 @@ func (j *aiCustomerSpendJourney) statementBillsAI(t *testing.T) {
 			t.Errorf("an AI line of %d tokens should bill %d millicents (cost %d plus 20%%): %s", units, want, cost, compact(line))
 		}
 	}
+}
+
+// aiStatementLines is this integration's AI lines across every revision of
+// A's statements for the period. The list has no lines, so each revision
+// is shown.
+func (j *aiCustomerSpendJourney) aiStatementLines(t *testing.T, period []string) []map[string]any {
+	t.Helper()
+	list := object(t, j.gw.tg.ok(t, time.Minute, append([]string{"api", "tenant", "statements"}, period...)...).stdout)
+	var lines []map[string]any
+	for _, header := range issueObjects(field(list, "statements")) {
+		doc := object(t, j.gw.tg.ok(t, time.Minute, "api", "tenant", "statement-show", "--id", j.tenantA, "--statement-id", str(header, "id")).stdout)
+		for _, line := range issueObjects(field(doc, "lines")) {
+			if str(line, "ai_integration_id") == j.gw.integration {
+				lines = append(lines, line)
+			}
+		}
+	}
+	return lines
 }
