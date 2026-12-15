@@ -7,7 +7,11 @@
 # to :latest from main 352b9b23e0 (2026-12-14). Pin the linux/amd64 child
 # manifest, not the index, as release.yml does for agent-base. A node pulls
 # the image on a session's first start (code interpreter 192 MiB, Ubuntu
-# 349 MiB compressed).
+# 349 MiB compressed). A release manifest that carries
+# release.sandbox_code_interpreter_digest or release.sandbox_ubuntu_digest
+# pins the image that release was built with, and control-plane convergence
+# renders that one instead (faas_release_sandbox_*_image); these pins are the
+# fallback for releases that carry none.
 
 # ADR-20261027090013 step 14: preset code-interpreter, Jupyter kernels behind
 # run_code (E2B Code Interpreter).

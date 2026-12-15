@@ -41,8 +41,8 @@ func TestNodeJoinRendersTheAgentBaseRef(t *testing.T) {
 	}
 	// ADR-20261124075005 amendment 2: the same imaged stages the shared
 	// desktop base; empty stages nothing, so a set one must be digest-pinned.
-	if want := "Environment=FAAS_SANDBOX_DESKTOP_BASE_REF={{ imaged_sandbox_desktop_base_ref | default('') }}"; !strings.Contains(content, want) {
-		t.Fatalf("drop-in does not render FAAS_SANDBOX_DESKTOP_BASE_REF from imaged_sandbox_desktop_base_ref:\n%s", content)
+	if want := "Environment=FAAS_SANDBOX_DESKTOP_BASE_REF={{ (faas_join_sandbox_desktop_base_ref | default('')) or (imaged_sandbox_desktop_base_ref | default('')) }}"; !strings.Contains(content, want) {
+		t.Fatalf("drop-in does not render FAAS_SANDBOX_DESKTOP_BASE_REF from the release's ref, falling back to imaged_sandbox_desktop_base_ref:\n%s", content)
 	}
 	if desktop, _ := vars["imaged_sandbox_desktop_base_ref"].(string); desktop != "" &&
 		!regexp.MustCompile(`^ghcr\.io/poyrazk/sandbox-desktop@sha256:[0-9a-f]{64}$`).MatchString(desktop) {
