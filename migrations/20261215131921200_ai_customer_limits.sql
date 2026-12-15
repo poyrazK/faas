@@ -1,10 +1,10 @@
--- filename: 20261215085106200_ai_customer_limits.sql
+-- filename: 20261215131921200_ai_customer_limits.sql
 -- AI spend per customer (ADR-20261212122309), slice 4: per-customer daily
 -- AI limits. Two integration settings cap each customer (platform tenant)
 -- per UTC day; outbound_ai_customer_limits overrides them for one customer;
 -- a lease carries its customer so live reservations count against that
 -- customer's caps. Additive: the CHECKs on existing tables are added NOT
--- VALID and validated by 20261215085106300.
+-- VALID and validated by 20261215131921300.
 -- migration-compat: expand
 
 -- +goose Up
