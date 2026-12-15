@@ -111,104 +111,104 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 	keyScope := "preview"
 	if out.Production != nil {
 		action, keyScope = " --stage-production", "production"
-		fmt.Fprintf(osStdout, "First production stage for %s (%s, %d%% traffic)\n", out.App, out.Status, out.Production.TrafficPercent)
-		fmt.Fprintf(osStdout, "%s %s @ %s\n", out.RepositoryURL, out.BaseBranch, out.CommitSHA)
-		fmt.Fprintf(osStdout, "Verified preview deployment %s\n", out.Production.PreviewDeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "First production stage for %s (%s, %d%% traffic)\n", out.App, out.Status, out.Production.TrafficPercent)
+		_, _ = fmt.Fprintf(osStdout, "%s %s @ %s\n", out.RepositoryURL, out.BaseBranch, out.CommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "Verified preview deployment %s\n", out.Production.PreviewDeploymentID)
 	} else if out.RepositoryURL != "" {
-		fmt.Fprintf(osStdout, "Private repository preview %s (%s)\n", out.PreviewApp, out.Status)
-		fmt.Fprintf(osStdout, "%s %s @ %s\n", out.RepositoryURL, out.BaseBranch, out.CommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "Private repository preview %s (%s)\n", out.PreviewApp, out.Status)
+		_, _ = fmt.Fprintf(osStdout, "%s %s @ %s\n", out.RepositoryURL, out.BaseBranch, out.CommitSHA)
 	} else {
-		fmt.Fprintf(osStdout, "Private PR preview %s (%s)\n", out.PreviewApp, out.Status)
-		fmt.Fprintf(osStdout, "%s @ %s\n", out.PullRequest, out.CommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "Private PR preview %s (%s)\n", out.PreviewApp, out.Status)
+		_, _ = fmt.Fprintf(osStdout, "%s @ %s\n", out.PullRequest, out.CommitSHA)
 	}
 	if quota := out.Quota; quota != nil {
-		fmt.Fprintf(osStdout, "Personal workspace slots available: %d app, %d developer preview\n", quota.AppSlotsAvailable, quota.DeveloperSlotsAvailable)
+		_, _ = fmt.Fprintf(osStdout, "Personal workspace slots available: %d app, %d developer preview\n", quota.AppSlotsAvailable, quota.DeveloperSlotsAvailable)
 		if out.Status == "quota_blocked" {
-			fmt.Fprintln(osStdout, "Make room in the required quota and resume this review.")
-			fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s\n", out.OperationID)
+			_, _ = fmt.Fprintln(osStdout, "Make room in the required quota and resume this review.")
+			_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s\n", out.OperationID)
 		}
 	}
 	if out.StartCommand != "" {
-		fmt.Fprintf(osStdout, "FastAPI root %q, start %q, verify GET %q\n", out.SourceRoot, out.StartCommand, out.CheckPath)
+		_, _ = fmt.Fprintf(osStdout, "FastAPI root %q, start %q, verify GET %q\n", out.SourceRoot, out.StartCommand, out.CheckPath)
 	}
 	if len(out.MissingKeys) != 0 {
-		fmt.Fprintf(osStdout, "Required %s keys: %s\n", keyScope, strings.Join(out.MissingKeys, ", "))
+		_, _ = fmt.Fprintf(osStdout, "Required %s keys: %s\n", keyScope, strings.Join(out.MissingKeys, ", "))
 	}
 	if out.SecretEntry != nil {
-		fmt.Fprintf(osStdout, "Set %s in %s: %s\n", out.SecretEntry.Key, out.SecretEntry.Scope, out.SecretEntry.EntryURL)
+		_, _ = fmt.Fprintf(osStdout, "Set %s in %s: %s\n", out.SecretEntry.Key, out.SecretEntry.Scope, out.SecretEntry.EntryURL)
 	}
 	if out.Status == "review_required" || out.Status == "configuration_required" {
-		fmt.Fprintf(osStdout, "Apply: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
+		_, _ = fmt.Fprintf(osStdout, "Apply: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
 	}
 	if out.Status == "pending" && out.DeploymentState == "pending" && out.OperationID != "" {
-		fmt.Fprintf(osStdout, "If submission was interrupted: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
+		_, _ = fmt.Fprintf(osStdout, "If submission was interrupted: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
 	}
 	if out.Status == "review_stale" {
-		fmt.Fprintln(osStdout, "Review the current GitHub source before applying.")
+		_, _ = fmt.Fprintln(osStdout, "Review the current GitHub source before applying.")
 	}
 	if out.DeploymentID != "" {
-		fmt.Fprintf(osStdout, "Deployment %s (%s)\n", out.DeploymentID, out.DeploymentState)
+		_, _ = fmt.Fprintf(osStdout, "Deployment %s (%s)\n", out.DeploymentID, out.DeploymentState)
 		if out.PreviewURL != "" {
-			fmt.Fprintln(osStdout, out.PreviewURL)
+			_, _ = fmt.Fprintln(osStdout, out.PreviewURL)
 		}
 		if out.ReviewURL != "" {
-			fmt.Fprintln(osStdout, out.ReviewURL)
+			_, _ = fmt.Fprintln(osStdout, out.ReviewURL)
 		}
 	}
 	if out.HeadStatus == "changed" || out.HeadStatus == "closed" {
-		fmt.Fprintf(osStdout, "Source head status: %s %s\n", out.HeadStatus, out.CurrentHeadSHA)
+		_, _ = fmt.Fprintf(osStdout, "Source head status: %s %s\n", out.HeadStatus, out.CurrentHeadSHA)
 	}
 	if out.Verification != nil {
-		fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.CheckPath, out.Verification.HTTPStatus, out.Verification.DeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.CheckPath, out.Verification.HTTPStatus, out.Verification.DeploymentID)
 	} else if out.Proof != nil {
-		fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.Proof.CheckedPath, out.Proof.HTTPStatus, out.Proof.DeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.Proof.CheckedPath, out.Proof.HTTPStatus, out.Proof.DeploymentID)
 	}
 	if out.RepositoryPreviews {
-		fmt.Fprintf(osStdout, "Private previews are enabled for eligible pull requests into %s. The workspace plan allows %d concurrent previews.\n",
+		_, _ = fmt.Fprintf(osStdout, "Private previews are enabled for eligible pull requests into %s. The workspace plan allows %d concurrent previews.\n",
 			out.BaseBranch, out.PreviewAppLimit)
 	} else if out.AutomaticPreviews {
-		fmt.Fprintln(osStdout, "Automatic private previews are enabled for this pull request.")
+		_, _ = fmt.Fprintln(osStdout, "Automatic private previews are enabled for this pull request.")
 	} else if out.Production == nil && out.Verified && out.HeadStatus == "current" && api.ValidPreviewReviewPath(out.CheckPath) {
 		if out.PullRequest != "" {
-			fmt.Fprintf(osStdout, "Enable automatic private previews with gregale preview first --resume %s --enable-previews\n", out.OperationID)
+			_, _ = fmt.Fprintf(osStdout, "Enable automatic private previews with gregale preview first --resume %s --enable-previews\n", out.OperationID)
 		}
 		if out.RepositoryURL != "" {
-			fmt.Fprintf(osStdout, "Review a zero-traffic production stage with gregale preview first --resume %s --stage-production\n", out.OperationID)
+			_, _ = fmt.Fprintf(osStdout, "Review a zero-traffic production stage with gregale preview first --resume %s --stage-production\n", out.OperationID)
 		}
 		if out.BaseBranch != "" {
-			fmt.Fprintf(osStdout, "To allow same-repository pull requests into %s to use this app's preview configuration (plan limit %d previews):\n",
+			_, _ = fmt.Fprintf(osStdout, "To allow same-repository pull requests into %s to use this app's preview configuration (plan limit %d previews):\n",
 				out.BaseBranch, out.PreviewAppLimit)
-			fmt.Fprintf(osStdout, "gregale preview first --resume %s --enable-repository-previews\n", out.OperationID)
+			_, _ = fmt.Fprintf(osStdout, "gregale preview first --resume %s --enable-repository-previews\n", out.OperationID)
 		}
 	}
 	if out.Production != nil && out.Verified {
-		fmt.Fprintf(osStdout, "Review public activation with gregale preview first --resume %s --activate-production\n", out.OperationID)
+		_, _ = fmt.Fprintf(osStdout, "Review public activation with gregale preview first --resume %s --activate-production\n", out.OperationID)
 	}
 	if out.Status == "pending" || out.Status == "ready_for_verification" {
-		fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s%s\n", out.OperationID, action)
+		_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s%s\n", out.OperationID, action)
 	}
 }
 
 func renderFirstGitActivation(out api.FirstGitPreview) {
 	a := out.Activation
-	fmt.Fprintf(osStdout, "First production activation for %s (%s)\n", out.App, out.Status)
-	fmt.Fprintf(osStdout, "Deployment %s @ %s\n", out.DeploymentID, out.CommitSHA)
-	fmt.Fprintf(osStdout, "GET %s\n", a.ProductionURL)
+	_, _ = fmt.Fprintf(osStdout, "First production activation for %s (%s)\n", out.App, out.Status)
+	_, _ = fmt.Fprintf(osStdout, "Deployment %s @ %s\n", out.DeploymentID, out.CommitSHA)
+	_, _ = fmt.Fprintf(osStdout, "GET %s\n", a.ProductionURL)
 	switch out.Status {
 	case api.FirstGitActivationReviewRequired:
-		fmt.Fprintln(osStdout, "Approval will make this app public and send 100% of production traffic to this deployment.")
-		fmt.Fprintf(osStdout, "Approve: gregale preview first --resume %s --activate-production --activation-review %s --yes\n", out.OperationID, a.ReviewToken)
+		_, _ = fmt.Fprintln(osStdout, "Approval will make this app public and send 100% of production traffic to this deployment.")
+		_, _ = fmt.Fprintf(osStdout, "Approve: gregale preview first --resume %s --activate-production --activation-review %s --yes\n", out.OperationID, a.ReviewToken)
 	case api.FirstGitActivationVerified:
-		fmt.Fprintf(osStdout, "Review production branch tracking with gregale preview first --resume %s --track-production\n", out.OperationID)
+		_, _ = fmt.Fprintf(osStdout, "Review production branch tracking with gregale preview first --resume %s --track-production\n", out.OperationID)
 	case api.FirstGitActivationPending:
-		fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s --activate-production\n", out.OperationID)
+		_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s --activate-production\n", out.OperationID)
 	case api.FirstGitActivationWithdrawn:
-		fmt.Fprintln(osStdout, "The public check failed. The app is private with 0% production traffic.")
+		_, _ = fmt.Fprintln(osStdout, "The public check failed. The app is private with 0% production traffic.")
 	case api.FirstGitActivationSuperseded:
-		fmt.Fprintln(osStdout, "Production routing changed during verification.")
+		_, _ = fmt.Fprintln(osStdout, "Production routing changed during verification.")
 	}
 	if proof := a.Proof; proof != nil && proof.ObservedDeploymentID != "" {
-		fmt.Fprintf(osStdout, "HTTP %d from deployment %s\n", proof.HTTPStatus, proof.ObservedDeploymentID)
+		_, _ = fmt.Fprintf(osStdout, "HTTP %d from deployment %s\n", proof.HTTPStatus, proof.ObservedDeploymentID)
 	}
 }
 
@@ -221,22 +221,22 @@ func renderFirstGitTracking(out api.FirstGitProductionTracking, err error, opera
 			return code
 		}
 	} else {
-		fmt.Fprintf(osStdout, "%s on %s for %s (%s)\n", out.Repository, out.Branch, out.App, out.Status)
-		fmt.Fprintf(osStdout, "Reviewed branch tip %s, activation commit %s\n", out.HeadSHA, out.ServingCommitSHA)
+		_, _ = fmt.Fprintf(osStdout, "%s on %s for %s (%s)\n", out.Repository, out.Branch, out.App, out.Status)
+		_, _ = fmt.Fprintf(osStdout, "Reviewed branch tip %s, activation commit %s\n", out.HeadSHA, out.ServingCommitSHA)
 		if out.ReviewToken != "" {
-			fmt.Fprintln(osStdout, "Approval enables eligible future GitHub pushes to deploy the production app.")
-			fmt.Fprintf(osStdout, "gregale preview first --resume %s --track-production --tracking-review %s --yes\n", operation, out.ReviewToken)
+			_, _ = fmt.Fprintln(osStdout, "Approval enables eligible future GitHub pushes to deploy the production app.")
+			_, _ = fmt.Fprintf(osStdout, "gregale preview first --resume %s --track-production --tracking-review %s --yes\n", operation, out.ReviewToken)
 		} else if out.Release == nil {
-			fmt.Fprintf(osStdout, "gregale preview first --resume %s --track-production --follow-commit COMMIT_SHA\n", operation)
+			_, _ = fmt.Fprintf(osStdout, "gregale preview first --resume %s --track-production --follow-commit COMMIT_SHA\n", operation)
 		}
 		if release := out.Release; release != nil {
-			fmt.Fprintf(osStdout, "Push %s (%s) %s\n", release.CommitSHA, release.Status, release.DeploymentID)
-			fmt.Fprintln(osStdout, release.Message)
+			_, _ = fmt.Fprintf(osStdout, "Push %s (%s) %s\n", release.CommitSHA, release.Status, release.DeploymentID)
+			_, _ = fmt.Fprintln(osStdout, release.Message)
 		}
 		if proof := out.PublicProof; proof != nil {
-			fmt.Fprintf(osStdout, "Public check %s at %s\n", proof.Status, out.ProductionURL)
+			_, _ = fmt.Fprintf(osStdout, "Public check %s at %s\n", proof.Status, out.ProductionURL)
 			if proof.ObservedDeploymentID != "" {
-				fmt.Fprintf(osStdout, "HTTP %d from deployment %s\n", proof.HTTPStatus, proof.ObservedDeploymentID)
+				_, _ = fmt.Fprintf(osStdout, "HTTP %d from deployment %s\n", proof.HTTPStatus, proof.ObservedDeploymentID)
 			}
 		}
 	}

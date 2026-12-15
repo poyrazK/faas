@@ -44,16 +44,16 @@ func (g *firstGitTrackingGitHub) GetInstallationRepository(_ context.Context, _ 
 	return githubdgrpc.InstallationRepository{ID: 91, OwnerID: 19, FullName: firstPreviewTestRepo}, installation == 77 && repo == firstPreviewTestRepo, nil
 }
 
-type firstGitTrackingWebhookStore struct{ *state.PgStore }
+type firstGitTrackingWebhookStore struct{ store *state.PgStore }
 
 func (s firstGitTrackingWebhookStore) GetAppBinding(ctx context.Context, repo, branch string) (state.GitHubBinding, error) {
-	return s.GithubInstallBindingForRepoBranchInstallation(ctx, repo, branch, 77)
+	return s.store.GithubInstallBindingForRepoBranchInstallation(ctx, repo, branch, 77)
 }
 func (s firstGitTrackingWebhookStore) ListForAccount(ctx context.Context, account string) (map[string]state.GitHubBinding, error) {
-	return s.ListGithubInstallBindingsForAccount(ctx, account)
+	return s.store.ListGithubInstallBindingsForAccount(ctx, account)
 }
 func (s firstGitTrackingWebhookStore) ForAccount(ctx context.Context, account string) (state.GitHubInstall, error) {
-	return s.GitHubInstallForAccountInstallation(ctx, account, 77)
+	return s.store.GitHubInstallForAccountInstallation(ctx, account, 77)
 }
 
 type firstGitTrackingTree struct{ source fs.FS }
@@ -290,7 +290,7 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 		t.Fatal("a fresh MCP session did not recover the original approval")
 	}
 
-	webhookStore := firstGitTrackingWebhookStore{store}
+	webhookStore := firstGitTrackingWebhookStore{store: store}
 	worker := githubd.NewService(logger)
 	worker.Bindings, worker.Installs = webhookStore, webhookStore
 	worker.WorkDir = t.TempDir()

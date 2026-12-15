@@ -138,7 +138,13 @@ and refuses while one sets anything it does not render
 apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
 way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
-`faas_sandbox_web_network` and `faas_sandbox_browser*`
+`faas_sandbox_web_network` and `faas_sandbox_browser*`, and
+`FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
+`faas_sandbox_egress_policy`, which needs web mode on;
+`FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
+policies on) from `faas_sandbox_egress_address_rules`; and
+`FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
+mode) from `faas_sandbox_network_update`
 (`group_vars/control_plane/sandbox_sessions.yml`).
 
 ## 4. Release to an account

@@ -39,6 +39,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 const firstPreviewTestRepo = "fixtures/private-fastapi"
@@ -305,7 +306,7 @@ func testFirstGitPreviewReconnect(t *testing.T, needsSecret bool) {
 }
 
 type firstGitInterruptedBuildStore struct {
-	*state.MemStore
+	MemStore *state.MemStore
 	failNext atomic.Bool
 }
 
@@ -330,7 +331,7 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	g.head.Store(&head)
 	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
 	interrupted := &firstGitInterruptedBuildStore{MemStore: store}
-	s.store = interrupted
+	s.store = statetest.NewMem(interrupted)
 	var target atomic.Pointer[firstPreviewGatewayTarget]
 	var probes atomic.Int32
 	var wrong atomic.Bool
@@ -370,6 +371,7 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	}
 	reopen := func(plan api.FirstGitPreview, prod bool, slug string, prior state.Deployment) {
 		t.Helper()
+		ctx := t.Context()
 		if prior.BuildID != "" || prior.Status != state.DeployPending {
 			t.Fatalf("fixture did not interrupt the accepted deployment: %s %s", prior.Status, prior.BuildID)
 		}
@@ -394,6 +396,7 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	}
 	verify := func(plan api.FirstGitPreview, dep state.Deployment, prod bool) {
 		t.Helper()
+		ctx := t.Context()
 		finishFirstPreviewFixtureDeployment(t, store, dep.ID)
 		target.Store(&firstPreviewGatewayTarget{deployment: dep, guest: serveFirstPreviewFixture(t, []byte(firstPreviewFixture))})
 		check := client.ContinueFirstGitPreview

@@ -66,8 +66,8 @@ func (s *server) readReleasePreview(r *http.Request, acct state.Account, slug, i
 			return nil, nil
 		}
 	} else {
-		expected, err := api.PRPreviewSlug(preview.PreviewOfSlug, dep.PRNumber)
-		if err != nil || preview.Slug != expected {
+		expected, _ := api.PRPreviewSlug(preview.PreviewOfSlug, dep.PRNumber)
+		if expected == "" || preview.Slug != expected {
 			return nil, nil
 		}
 	}
