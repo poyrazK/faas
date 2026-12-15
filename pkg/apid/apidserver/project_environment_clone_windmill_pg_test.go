@@ -35,20 +35,25 @@ func TestPGDatabaseFullCloneOfComposeShapedProjectPublishes(t *testing.T) {
 	if err := store.SetDeploymentRootfs(ctx, second.ID, "/second.ext4", "layers/"+second.ID, 4096); err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range []string{
-		`update apps set manifest = manifest - 'revision_pin_ttl_seconds' where project_id = $1`,
-		`update apps set manifest = manifest || '{"execution_mode":"worker","worker_replicas":{"min":1,"max":1}}'::jsonb where id = $2`,
-		`update apps set manifest = manifest || '{"project_release_command":["/bin/sh","-c","psql \"$MIGRATION_DATABASE_URL\" -c ''select 1''"]}'::jsonb where id = $3`,
-		`update deployments set release_command = array['/bin/sh','-c','true'] where app_id = any(array[$2, $3]::uuid[]) and release_command = '{}'`,
+	both := []string{worker.ID, web.ID}
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`update apps set manifest = manifest - 'revision_pin_ttl_seconds' where project_id = $1`, []any{d.project.ID}},
+		{`update apps set manifest = manifest || '{"execution_mode":"worker","worker_replicas":{"min":1,"max":1}}'::jsonb where id = $1`, []any{worker.ID}},
+		{`update apps set manifest = manifest || '{"project_release_command":["/bin/sh","-c","psql \"$MIGRATION_DATABASE_URL\" -c ''select 1''"]}'::jsonb where id = $1`, []any{web.ID}},
+		{`update deployments set release_command = array['/bin/sh','-c','true'] where app_id = any($1::uuid[]) and release_command = '{}'`, []any{both}},
 		// The second web deployment serves beside the first at 0%.
-		`update deployments set status = 'live', traffic_percent = 0 where id = $4`,
-		`update deployments set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
-		`update app_envs set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
-		`update app_secrets set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
-		`update managed_postgres_bindings set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
+		{`update deployments set status = 'live', traffic_percent = 0 where id = $1`, []any{second.ID}},
+		{`update deployments set scope = 'default' where app_id = any($1::uuid[]) and scope = 'production'`, []any{both}},
+		{`update app_envs set scope = 'default' where app_id = any($1::uuid[]) and scope = 'production'`, []any{both}},
+		// A managed secret must name its binding's scope, so bindings move first.
+		{`update managed_postgres_bindings set scope = 'default' where app_id = any($1::uuid[]) and scope = 'production'`, []any{both}},
+		{`update app_secrets set scope = 'default' where app_id = any($1::uuid[]) and scope = 'production'`, []any{both}},
 	} {
-		if _, err := pool.Exec(ctx, stmt, d.project.ID, worker.ID, web.ID, second.ID); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
+		if _, err := pool.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			t.Fatalf("%s: %v", stmt.sql, err)
 		}
 	}
 
