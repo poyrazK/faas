@@ -73,7 +73,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 
 **Python client differences:**
 
-- Synchronous only: use `Sandbox`; there is no `AsyncSandbox` yet.
+- `AsyncSandbox` works as in E2B: `await AsyncSandbox.create(...)`, `await sbx.commands.run(...)`, `async with`. Output handlers may be `async def`; they run on your event loop.
 - A background command's `on_stdout` and `on_stderr` run while you `wait()` on the handle or iterate it (`for stdout, stderr, _ in handle`), not on a thread of their own.
 - A terminal from `pty.create(PtySize(rows, cols))` gives its output the same way: as the third item when you iterate the handle, or to `handle.wait(on_pty=...)`.
 - Pass `api_base` instead of `domain`. Unsupported calls raise `UnsupportedException`; a non-zero exit raises `CommandExitException`.
