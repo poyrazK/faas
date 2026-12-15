@@ -176,9 +176,9 @@ out=$("${base[@]}" bash "$escrow" retire edge_tls)
 # generated on the "control plane", only its recipient is printed, and CD
 # fetches and stages it for the control plane like any other domain.
 out=$("${rot[@]}" bash "$escrow" init consumer) || fail "init failed: $out"
-[[ "$(tail -n1 <<<"$out")" == age1rotatedconsumer ]] || fail "init did not print the recipient: $out"
+[[ "$(tail -n1 <<<"$out")" == age1pq1rotatedconsumer ]] || fail "init did not print the recipient: $out"
 ! grep -q 'AGE-SECRET-KEY' <<<"$out" || fail "init printed an identity"
-[[ "$(<"$dir/consumer.age")" == AGE-SECRET-KEY-1ROTATEDCONSUMER && ! -e "$dir/consumer.age.previous" ]] || fail "init did not install the identity alone"
+[[ "$(<"$dir/consumer.age")" == AGE-SECRET-KEY-PQ-1ROTATEDCONSUMER && ! -e "$dir/consumer.age.previous" ]] || fail "init did not install the identity alone"
 if "${rot[@]}" bash "$escrow" init consumer >/dev/null 2>&1; then
   fail "a second init replaced an escrowed identity"
 fi
