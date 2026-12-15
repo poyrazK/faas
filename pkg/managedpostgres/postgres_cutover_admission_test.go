@@ -501,18 +501,21 @@ func TestPostgresRehearsedRestoreSwitchFencesOnlyTheReviewedConfiguration(t *tes
 		t.Helper()
 		d, err := ps.CreateDeployment(ctx, state.Deployment{
 			AppID: c.AppID, Scope: c.Scope, Kind: state.DeploymentKindImage,
-			Status: state.DeployLive, TrafficPercent: weight, ImageDigest: "sha256:" + strings.Repeat(digest, 64),
+			Status: state.DeployLive, TrafficPercent: weight, TrafficPercentExplicit: true, ImageDigest: "sha256:" + strings.Repeat(digest, 64),
 		})
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ps.SetDeploymentRootfs(ctx, d.ID, "/test/"+d.ID, "test/"+d.ID, 4096); err != nil {
+			t.Fatal(err)
+		}
+		if err := ps.UpdateDeploymentStatus(ctx, d.ID, state.DeployLive, ""); err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
 	live := createRelease(100, "a")
-	staged := createRelease(0, "b")
-	if _, err := s.pool.Exec(ctx, `UPDATE deployments SET traffic_percent=0 WHERE id=$1`, staged.ID); err != nil {
-		t.Fatal(err)
-	}
+	createRelease(0, "b")
 	review, err := ps.ReadReleaseReview(ctx, c.AppID, c.Scope)
 	if err != nil || len(review.ServingDeploymentIDs) != 1 || review.ServingDeploymentIDs[0] != live.ID {
 		t.Fatalf("release review: %+v (%v)", review, err)
