@@ -66,7 +66,7 @@ named volumes, so a start takes only `kind`, `labels`, `idle_timeout_s` and
 ```sh
 gregale sandbox checkpoint list
 gregale sandbox checkpoint get warm-env
-gregale sandbox checkpoint rm warm-env
+gregale sandbox checkpoint delete warm-env
 ```
 
 A checkpoint's `stored_bytes` count as sandbox storage until it is deleted.
@@ -116,7 +116,7 @@ gregale sandbox volume list
 gregale sandbox volume get data
 gregale sandbox volume version list data
 gregale sandbox volume resize data --size-gb 20
-gregale sandbox volume rm data
+gregale sandbox volume delete data
 ```
 
 - A volume grows while no session writes it, and never shrinks.
