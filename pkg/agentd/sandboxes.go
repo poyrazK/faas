@@ -546,6 +546,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		Locale: sandboxLocaleToProto(claim), Device: sandboxDeviceToProto(claim),
 		BrowserCaptureBodies: claim.Browser && claim.CaptureBodies,
 		BrowserDialogs:       sandboxDialogs(claim),
+		BrowserRequestRules:  sandboxRequestRules(claim),
 		Docker:               claim.Docker,
 	}
 	profile, profileStart, err := s.sessionBrowserProfile(ctx, claim)
