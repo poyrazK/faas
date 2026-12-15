@@ -155,6 +155,20 @@
     {"query": "resume a failed stored workflow run with expected resume count", "want": ["stored-workflows-resume-run", "stored-workflows-resume-run#resume-with-the-api", "stored-workflow-recovery#resume-after-a-terminal-failure"]},
     {"query": "recover missed scheduled starts with catch_up latest", "want": ["stored-workflows-missed-schedules", "stored-workflows-missed-schedules#recover-the-latest-missed-start", "stored-workflow-recovery#recovering-missed-scheduled-starts"]},
     {"query": "resume many failed stored workflow runs after an outage", "want": ["stored-workflows-outage-recovery", "stored-workflows-outage-recovery#resume-a-selection", "stored-workflow-recovery#controlled-recovery-of-selected-runs"]},
-    {"query": "alert when stored workflow runs fail or back up", "want": ["stored-workflows-failure-alerts", "stored-workflows-failure-alerts#alert-on-failed-runs", "stored-workflows-failure-alerts#alert-on-a-backlog"]}
+    {"query": "alert when stored workflow runs fail or back up", "want": ["stored-workflows-failure-alerts", "stored-workflows-failure-alerts#alert-on-failed-runs", "stored-workflows-failure-alerts#alert-on-a-backlog"]},
+    {"query": "call a gRPC method in a scenario test", "want": ["scenario-tests-http-steps#grpc-steps", "scenario-tests#grpc-steps"]},
+    {"query": "run gregale test against my app on localhost", "want": ["scenario-tests-local", "scenario-tests-local#local-http-tests-and-case-data", "scenario-tests#local-http-tests-and-case-data"]},
+    {"query": "load test my app with gregale test", "want": ["scenario-tests-load", "scenario-tests-load#run-a-load-test", "scenario-tests#native-local-load-tests"]},
+    {"query": "make a dependency return 429 with Retry-After in a test", "want": ["scenario-tests-dependency-faults#http-rate-limiting-and-retry-after", "scenario-tests#http-rate-limiting-and-retry-after"]},
+    {"query": "restart a service between steps of a scenario test", "want": ["scenario-tests-staged-faults#restart-a-staged-workload", "scenario-tests#restart-a-staged-workload"]},
+    {"query": "generate a GitHub Actions workflow for scenario tests", "want": ["scenario-tests-suites#generate-a-github-actions-workflow", "scenario-tests#generate-a-github-actions-workflow"]},
+    {"query": "compare two git revisions of my app before deploying", "want": ["scenario-tests-rehearse#rehearse-two-git-revisions", "scenario-tests#rehearse-two-git-revisions"]},
+    {"query": "test cold and restored wakes in real microVMs", "want": ["scenario-tests-lifecycle", "scenario-tests-lifecycle#run-the-lifecycle-profiles", "scenario-tests#real-vm-lifecycle-tests"]},
+    {"query": "require each endpoint to recover after a dependency fault", "want": ["scenario-tests-recovery#per-endpoint-recovery-assertions", "scenario-tests#per-endpoint-recovery-assertions"]},
+    {"query": "check that my circuit breaker stops calling a failing dependency", "want": ["scenario-tests-retry-limits#circuit-breaker-activity-assertions", "scenario-tests#circuit-breaker-activity-assertions"]},
+    {"query": "find the smallest fault that still breaks recovery", "want": ["scenario-tests-minimize", "scenario-tests-minimize#minimizing-a-recovery-failures-fault-rules", "scenario-tests#minimizing-a-recovery-failures-fault-rules"]},
+    {"query": "repeat a dependency outage several times in one test run", "want": ["scenario-tests-degradation#repeating-dependency-outages-in-one-run", "scenario-tests#repeating-dependency-outages-in-one-run"]},
+    {"query": "run a seeded fault campaign across several seeds", "want": ["scenario-tests-campaigns", "scenario-tests-campaigns#seeded-fault-campaigns", "scenario-tests-campaigns#campaign-coverage-across-multiple-seeds", "scenario-tests#seeded-fault-campaigns"]},
+    {"query": "fail CI when fault campaign coverage drops", "want": ["scenario-tests-campaign-gates#campaign-coverage-regression-checks-for-ci", "scenario-tests-campaign-gates#per-choice-coverage-drop-tolerances", "scenario-tests#campaign-coverage-regression-checks-for-ci"]}
   ]
 }
