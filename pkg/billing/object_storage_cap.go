@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -23,10 +24,74 @@ type objectStorageCapStore interface {
 // takes what remains after their billable cost is reserved. An uncapped
 // account is charged in full. The record keeps the full priced usage; only
 // the delivered charge is capped, and capped usage is never billed later.
+//
+// Paused sandbox storage, which apid steps under the same cap, keeps its live
+// delivered and pending charge (ADR-20261122132055 §8 amendment 2), so the
+// two loops never spend the same headroom.
 func objectStorageChargeWithinCap(ctx context.Context, store state.ObjectStorageBillingStore, policies MeterUsagePolicyProvider, account state.Account, start, end time.Time, charge int64) (int64, error) {
 	if charge == 0 {
 		return 0, nil
 	}
+	sandboxes, err := liveChargeMillicents(ctx, store, account.ID, start, false, true, false)
+	if err != nil {
+		return 0, err
+	}
+	return chargeWithinCap(ctx, store, policies, account, start, end, charge, sandboxes)
+}
+
+// SandboxStorageChargeWithinCap returns the part of a cumulative paused
+// sandbox storage charge for the month starting at start that the account's
+// overage cap allows (ADR-20261122132055 §8 amendment 2). Compute and live
+// egress keep their place under the cap, as for object storage, and so do
+// the live object-storage and managed PostgreSQL charges, delivered and
+// pending. An uncapped account is charged in full.
+func SandboxStorageChargeWithinCap(ctx context.Context, store any, policies MeterUsagePolicyProvider, account state.Account, start, end time.Time, charge int64) (int64, error) {
+	if charge == 0 {
+		return 0, nil
+	}
+	others, err := liveChargeMillicents(ctx, store, account.ID, start, true, false, true)
+	if err != nil {
+		return 0, err
+	}
+	return chargeWithinCap(ctx, store, policies, account, start, end, charge, others)
+}
+
+// liveChargeMillicents sums the chosen live charges, delivered and pending,
+// for the account's month of start. A store without a ledger adds nothing.
+func liveChargeMillicents(ctx context.Context, store any, accountID string, start time.Time, objects, sandboxes, databases bool) (int64, error) {
+	var total int64
+	add := func(delivered, pending int64) {
+		total = min(total+delivered+pending, api.MaxObjectStoragePolicyValue)
+	}
+	period := state.ObjectStoragePeriod(start)
+	if s, ok := store.(state.ObjectStorageBillingProgressStore); ok && objects {
+		d, p, err := s.LiveObjectStorageMillicents(ctx, accountID, period)
+		if err != nil {
+			return 0, fmt.Errorf("load live object storage charge: %w", err)
+		}
+		add(d, p)
+	}
+	if s, ok := store.(state.SandboxStorageLiveChargeStore); ok && sandboxes {
+		d, p, err := s.LiveSandboxStorageMillicents(ctx, accountID, period)
+		if err != nil {
+			return 0, fmt.Errorf("load live sandbox storage charge: %w", err)
+		}
+		add(d, p)
+	}
+	if s, ok := store.(state.ManagedPostgresLiveChargeStore); ok && databases {
+		d, p, err := s.LiveManagedPostgresMillicents(ctx, accountID, period)
+		if err != nil {
+			return 0, fmt.Errorf("load live managed postgres charge: %w", err)
+		}
+		add(d, p)
+	}
+	return total, nil
+}
+
+// chargeWithinCap caps a cumulative charge at what remains of the account's
+// overage cap once the month's compute, live egress and reserved millicents
+// of other live charges are taken out.
+func chargeWithinCap(ctx context.Context, store any, policies MeterUsagePolicyProvider, account state.Account, start, end time.Time, charge, reserved int64) (int64, error) {
 	caps, ok := store.(objectStorageCapStore)
 	if !ok {
 		return 0, errors.New("billing: overage cap store is unavailable")
@@ -48,7 +113,7 @@ func objectStorageChargeWithinCap(ctx context.Context, store state.ObjectStorage
 	if err != nil {
 		return 0, err
 	}
-	remaining, ok := CapRemainingMillicents(capCents, compute, egress, egressPolicy, 0)
+	remaining, ok := CapRemainingMillicents(capCents, compute, egress, egressPolicy, reserved)
 	if !ok {
 		return 0, errors.New("billing: invalid overage cap reservation")
 	}

@@ -7,6 +7,8 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/bits"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -889,6 +891,107 @@ type SandboxStorageUsage struct {
 	Billable bool                 `json:"billable"`
 }
 
+// SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
+// session VM's measured use so far, cumulative across pauses and resumes,
+// and what it would cost at the overage rate. Nothing bills it yet. Seconds
+// and GB-hours lag the VM by at most SandboxUsageReportSec; a session with
+// no record yet reads as zeros.
+type SandboxUsage struct {
+	SandboxID       string  `json:"sandbox_id"`
+	MeasuredSeconds float64 `json:"measured_seconds"`
+	RunningSeconds  float64 `json:"running_seconds"`
+	// PausedSeconds counts frozen time too; FrozenSeconds is its frozen part.
+	PausedSeconds float64 `json:"paused_seconds"`
+	FrozenSeconds float64 `json:"frozen_seconds"`
+	// GBHours is the billable measured memory: GiB of private memory held
+	// for an hour, paused and frozen time excluded.
+	GBHours      float64              `json:"gb_hours"`
+	PeakMemoryMB int64                `json:"peak_memory_mb"`
+	Final        bool                 `json:"final"`
+	UpdatedAt    *time.Time           `json:"updated_at,omitempty"`
+	Estimate     SandboxUsageEstimate `json:"estimate"`
+}
+
+// SandboxUsageEstimate prices a session's GB-hours. Basis names the price
+// used; Billed is false while sandbox sessions are not billed.
+type SandboxUsageEstimate struct {
+	AmountMillicents        int64  `json:"amount_millicents"`
+	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
+	Basis                   string `json:"basis"`
+	Billed                  bool   `json:"billed"`
+}
+
+// SandboxStats is GET /v1/sandboxes/{id}/stats on the data plane
+// (ADR-20261214155209 §2): a running session VM's samples of the last
+// SandboxStatsHistory intervals, oldest first, and Current, the newest. State
+// is running or frozen. Disk is the guest's last answer, read every
+// SandboxStatsDiskSec while the VM is awake; nil until it answers.
+type SandboxStats struct {
+	SandboxID       string               `json:"sandbox_id"`
+	State           string               `json:"state"`
+	VCPUs           int                  `json:"vcpus"`
+	MemoryLimitMB   int64                `json:"memory_limit_mb"`
+	IntervalSeconds int                  `json:"interval_seconds"`
+	Current         *SandboxStatsSample  `json:"current,omitempty"`
+	History         []SandboxStatsSample `json:"history"`
+	Disk            *SandboxDiskUsage    `json:"disk,omitempty"`
+}
+
+// SandboxStatsSample is one interval: CPUPercent is the CPU time the VM used
+// as a share of its vCPUs (100 = all busy), MemoryBytes its private memory
+// at the interval's end, RxBytes and TxBytes what the session received and
+// sent during it.
+type SandboxStatsSample struct {
+	At          time.Time `json:"at"`
+	CPUPercent  float64   `json:"cpu_percent"`
+	MemoryBytes int64     `json:"memory_bytes"`
+	RxBytes     int64     `json:"rx_bytes"`
+	TxBytes     int64     `json:"tx_bytes"`
+}
+
+// SandboxDiskUsage is how full the filesystem holding /workspace was At.
+type SandboxDiskUsage struct {
+	UsedBytes  int64     `json:"used_bytes"`
+	TotalBytes int64     `json:"total_bytes"`
+	At         time.Time `json:"at"`
+}
+
+// Sandbox stats states.
+const (
+	SandboxStatsRunning = "running"
+	SandboxStatsFrozen  = "frozen"
+)
+
+// SandboxUsageEstimateBasisOverage is the estimate priced at
+// OverageMillicentsPerGBHour.
+const SandboxUsageEstimateBasisOverage = "overage_rate"
+
+// sandboxMBMillisPerGBHour is MiB·ms in one GiB-hour.
+const sandboxMBMillisPerGBHour = 1024 * 3_600_000
+
+// SandboxUsageGBHours converts billable MiB·ms to GiB-hours.
+func SandboxUsageGBHours(billableMBMillis int64) float64 {
+	return float64(billableMBMillis) / sandboxMBMillisPerGBHour
+}
+
+// SandboxUsageEstimateMillicents prices billable MiB·ms at rate millicents
+// per GiB-hour, rounded down: the sum an agent key's budget is charged for
+// the session (ADR-20261209153953 §3).
+func SandboxUsageEstimateMillicents(billableMBMillis, rate int64) int64 {
+	if billableMBMillis <= 0 || rate <= 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(uint64(billableMBMillis), uint64(rate))
+	if hi >= sandboxMBMillisPerGBHour {
+		return math.MaxInt64
+	}
+	q, _ := bits.Div64(hi, lo, sandboxMBMillisPerGBHour)
+	if q > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(q)
+}
+
 // ForkSandboxRequest forks a running or paused session
 // (ADR-20261122132055 §3): Count new sessions (1 when 0, at most the plan's
 // SandboxForkMax) start from its memory and volume as they are now. Kind is
@@ -1083,7 +1186,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp":
+	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false

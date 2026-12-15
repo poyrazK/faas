@@ -235,6 +235,10 @@ RULES = [
     # password guide is about sign-in, not notification mail.
     (r"^account-move-projects$", "Orgs:"),
     (r"^account-change-email-password$", "Signup, login"),
+    # Stored workflow guides: the dashboard and webhook guides are about
+    # building and starting stored workflows, not the dashboard or outbound
+    # webhooks.
+    (r"^stored-workflows-", "Stored workflows:"),
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),
@@ -565,7 +569,7 @@ def collect():
     src["platform_flags"] = set(re.findall(r'^\s+[A-Z][A-Za-z]+\s+=\s+"([a-z_.]+)"', pf, re.M))
     src["feature_env_flags"] = {e.replace("FAAS_", "").replace("GREGALE_", "") for e in envs}
     src["catalog"] = {c["id"] for c in json.load(open(os.path.join(ROOT, "pkg/productcap/catalog.json")))["capabilities"]}
-    sdk_go = glob.glob(os.path.join(ROOT, "sdk/go/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/preview/*.go"))
+    sdk_go = glob.glob(os.path.join(ROOT, "sdk/go/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/preview/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/flags/*.go"))
     src["sdk_go"] = {os.path.splitext(os.path.basename(p))[0] for p in sdk_go if not p.endswith("_test.go")}
     schema = open(os.path.join(ROOT, "schema.sql")).read()
     src["tables"] = {t.split(".")[-1] for t in re.findall(r"^CREATE TABLE (?:IF NOT EXISTS )?([a-z_0-9.]+)", schema, re.M)}

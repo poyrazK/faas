@@ -1214,7 +1214,7 @@ HTTP 409 Conflict · Stage policy collection unavailable
 
 HTTP 413 Request Entity Too Large · Event envelope too large
 
-See [Build stored workflows in Gregale](stored-workflow-authoring.md).
+See [Build stored workflows in Gregale](stored-workflow-authoring.md), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
 
 ### `event_publish_batch_too_large`
 
@@ -1896,7 +1896,7 @@ HTTP 409 Conflict · Replay unsupported
 
 ### `job_prefix_too_large`
 
-The response's `title` and `detail` describe the failure.
+Run exceeds current plan
 
 ### `job_prefix_too_many_tasks`
 
@@ -4812,7 +4812,7 @@ HTTP 403 Forbidden · Step-up required
 
 HTTP 409 Conflict · Custom events are not enabled
 
-See [Build stored workflows in Gregale](stored-workflow-authoring.md#start-on-an-event).
+See [Build stored workflows in Gregale](stored-workflow-authoring.md#start-on-an-event), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
 
 ### `stored_workflow_failure_policy_conflict`
 

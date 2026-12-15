@@ -233,6 +233,12 @@ func projectObsTenantBilling(r *http.Request, st state.Store, provider billing.P
 		return api.ObsTenantBilling{}, err
 	}
 	billingView.CurrentMonthOverageCents = saturatingAddCents(billingView.CurrentMonthOverageCents, databaseCents)
+	// And paused sandbox storage (ADR-20261122132055 §8 amendment 2).
+	sandboxCents, err := meter.SpendCapSandboxStorageCents(r.Context(), st, acct.ID, month)
+	if err != nil {
+		return api.ObsTenantBilling{}, err
+	}
+	billingView.CurrentMonthOverageCents = saturatingAddCents(billingView.CurrentMonthOverageCents, sandboxCents)
 	capCents, hasCap, err := st.GetAccountOverageCapCents(r.Context(), acct.ID)
 	if err != nil {
 		return api.ObsTenantBilling{}, err

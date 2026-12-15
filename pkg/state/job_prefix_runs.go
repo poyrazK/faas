@@ -1001,3 +1001,72 @@ func (m *MemStore) RecordJobPrefixOccurrence(_ context.Context, o JobPrefixOccur
 	m.scheduleOccurrences[occurrence.ID] = occurrence
 	return nil
 }
+
+// replayJobPrefixRunTx gives a replay of a prefix run its listing and
+// objects in the replay's transaction (ADR-20261211103408 amendment 2):
+// the source's listing, finished as listed, and the objects of the replayed
+// tasks under their new indexes. A source that isn't a prefix run needs
+// nothing; one whose listing didn't finish listed is a conflict.
+func replayJobPrefixRunTx(ctx context.Context, tx pgx.Tx, sourceRunID, runID string, sourceIndexes []int32) error {
+	q := sqlc.New()
+	status, err := q.JobPrefixListingStatusForReplay(ctx, tx, mustPgUUID(sourceRunID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return mapErr(err)
+	}
+	if status != JobPrefixListingListed {
+		return ErrConflict
+	}
+	n, err := q.JobPrefixListingReplayCopy(ctx, tx, sqlc.JobPrefixListingReplayCopyParams{RunID: mustPgUUID(runID),
+		SourceTaskIndexes: sourceIndexes, Tasks: int32(len(sourceIndexes)), SourceRunID: mustPgUUID(sourceRunID)}) //nolint:gosec // bounded by tasks per run
+	if err != nil {
+		return mapErr(err)
+	}
+	if n != 1 {
+		return ErrConflict
+	}
+	if _, err := q.JobRunObjectsReplayCopy(ctx, tx, sqlc.JobRunObjectsReplayCopyParams{RunID: mustPgUUID(runID),
+		SourceTaskIndexes: sourceIndexes, SourceRunID: mustPgUUID(sourceRunID)}); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+// replayJobPrefixRunLocked is the in-memory store's form of
+// replayJobPrefixRunTx; sourceIndexes[i] becomes the replay's task i.
+func (m *MemStore) replayJobPrefixRunLocked(sourceRunID, runID string, sourceIndexes []int, now time.Time) error {
+	st := m.jobPrefixLocked()
+	source, ok := st.listings[sourceRunID]
+	if !ok {
+		return nil
+	}
+	if source.Status != JobPrefixListingListed {
+		return ErrConflict
+	}
+	replayIndex := make(map[int]int, len(sourceIndexes))
+	for i, index := range sourceIndexes {
+		replayIndex[index] = i
+	}
+	var objects []JobRunObject
+	for _, o := range st.objects[sourceRunID] {
+		if i, ok := replayIndex[o.TaskIndex]; ok {
+			o.TaskIndex = i
+			o.LastModified = cloneTimePtr(o.LastModified)
+			objects = append(objects, o)
+		}
+	}
+	listing := source
+	listing.RunID, listing.TriggerKind = runID, "manual"
+	listing.ScheduledFor, listing.ScheduleRevision = nil, 0
+	listing.RunRequest = append(json.RawMessage(nil), source.RunRequest...)
+	listing.SelectedCount, listing.SkippedExisting, listing.Tasks = len(objects), 0, len(sourceIndexes)
+	listing.Attempts, listing.ErrorCode, listing.ErrorDetail, listing.LeaseToken = 0, "", "", ""
+	listing.ListingStartedAt, listing.ListedAt = cloneTimePtr(source.ListingStartedAt), cloneTimePtr(source.ListedAt)
+	finished := now
+	listing.CreatedAt, listing.FinishedAt = now, &finished
+	st.listings[runID] = listing
+	st.objects[runID] = objects
+	return nil
+}

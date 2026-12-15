@@ -126,9 +126,9 @@ cancels it.
 A prefix run cannot be submitted as an exclusive (locked) operation. For
 the same reason, a job whose schedule is bound to an exclusive operation
 policy cannot store a prefix, and a job that stores one cannot be bound:
-the policy submits one-task runs that cannot list. A prefix run cannot be
-replayed (`job_prefix_replay_unsupported`): a new run
-over the prefix with `skip_if_exists` does the remaining work.
+the policy submits one-task runs that cannot list. A prefix run's failed
+inputs can be replayed (amendment 2); a run whose listing didn't finish
+can't (`job_prefix_replay_unsupported`).
 
 Listing is not billed. Tasks bill as job tasks do today.
 
@@ -290,8 +290,8 @@ Credentials without a write prefix are unchanged.
   that the run's credential cannot write outside the output prefix, re-runs
   and checks that nothing is redone.
 
-Replaying a prefix run's failed inputs is refused at first
-(`job_prefix_replay_unsupported`). It is a follow-up.
+Replaying a prefix run's failed inputs was refused at first
+(`job_prefix_replay_unsupported`); amendment 2 adds it.
 
 ## Consequences
 
@@ -393,3 +393,33 @@ only declarative job is a scheduled workload of an environment definition
    object, because the proof needs a run. Customers with an empty bucket
    should drop `incremental` or seed an object for the first run.
 
+## Amendment 2 (2026-12-13) · Replaying a prefix run's failed inputs
+
+`POST /v1/jobs/{name}/runs/{id}/replay-failed` (`gregale job replay`) now
+accepts a prefix run. It replays what the source run selected, not what the
+prefix holds now:
+
+1. **The replay reuses the source's listing.** In the transaction that
+   creates the replay run and its tasks (failed, timed-out, OOM-killed and
+   cancelled ones, as for any replay), the store copies the source's listing
+   to the replay: same spec, bucket, endpoint, region and versioning,
+   `trigger_kind` `manual`, no occurrence, finished as `listed` with the
+   source's `listed_at`. It copies the objects of the replayed tasks,
+   with their version IDs, under the replay's task indexes. The lister never
+   sees the replay, and dispatch, task objects and task credentials read it
+   like any listed run. Objects aren't listed again, and `skip_if_exists`
+   isn't checked again; a task that must not redo finished work checks its
+   own output.
+2. **Checkpoint.** The replay's listing keeps the source's `listed_at`, so
+   when the replay succeeds an incremental job's checkpoint (§4) moves to
+   the time the source listed, which is where the source would have moved
+   it had it succeeded. A replay never moves it past objects the source
+   didn't see.
+3. **Refusals.** The replay needs the preview to be enabled for the account and the
+   caller's key to reach the listing's bucket, as a new prefix run does. A
+   run whose listing didn't finish `listed` (it failed, was cancelled, or
+   found nothing) has no inputs to replay and is refused with
+   `job_prefix_replay_unsupported`. Every other replay rule (terminal source,
+   same ready image, plan limits) is unchanged.
+4. **No schema change.** The replay is a listing row and object rows of the
+   existing tables.

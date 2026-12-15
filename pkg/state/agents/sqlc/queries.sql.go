@@ -3452,7 +3452,7 @@ func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, ar
 
 const getSandboxSessionUsage = `-- name: GetSandboxSessionUsage :one
 SELECT method, samples, expected_samples, measured_ms, paused_ms, frozen_ms, private_mb_ms, unpaused_private_mb_ms,
-       billable_mb_ms, peak_private_mb, cold_boot, final
+       billable_mb_ms, peak_private_mb, cold_boot, final, updated_at
   FROM sandbox_session_usage WHERE sandbox_id=$1::text::uuid AND account_id=$2::text::uuid
 `
 
@@ -3474,6 +3474,7 @@ type GetSandboxSessionUsageRow struct {
 	PeakPrivateMb       int64
 	ColdBoot            bool
 	Final               bool
+	UpdatedAt           pgtype.Timestamptz
 }
 
 func (q *Queries) GetSandboxSessionUsage(ctx context.Context, db DBTX, arg GetSandboxSessionUsageParams) (GetSandboxSessionUsageRow, error) {
@@ -3492,6 +3493,7 @@ func (q *Queries) GetSandboxSessionUsage(ctx context.Context, db DBTX, arg GetSa
 		&i.PeakPrivateMb,
 		&i.ColdBoot,
 		&i.Final,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -10800,6 +10802,64 @@ func (q *Queries) SandboxStorageUnclosedMonths(ctx context.Context, db DBTX, bef
 			return nil, err
 		}
 		items = append(items, month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sandboxStorageUndeliveredPeriods = `-- name: SandboxStorageUndeliveredPeriods :many
+SELECT p.account_id::text AS account_id, p.period_start, p.stored_byte_hours, p.included_byte_hours,
+    p.millicents_per_gib_month, p.storage_millicents, p.finalized_at
+FROM sandbox_storage_billing_periods p
+WHERE p.period_start >= $1::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_progress g
+    WHERE g.provider = $2::text AND g.mode = $3::text
+      AND g.account_id = p.account_id AND g.period_start = p.period_start AND g.closed_at IS NOT NULL)
+ORDER BY p.period_start, p.account_id
+`
+
+type SandboxStorageUndeliveredPeriodsParams struct {
+	FromPeriod pgtype.Timestamptz
+	Provider   string
+	Mode       string
+}
+
+type SandboxStorageUndeliveredPeriodsRow struct {
+	AccountID             string
+	PeriodStart           pgtype.Timestamptz
+	StoredByteHours       int64
+	IncludedByteHours     int64
+	MillicentsPerGibMonth int64
+	StorageMillicents     int64
+	FinalizedAt           pgtype.Timestamptz
+}
+
+// ADR-20261122132055 §8 amendment 2: closed months from from_period on whose
+// month-close step has not been delivered under this provider and mode.
+func (q *Queries) SandboxStorageUndeliveredPeriods(ctx context.Context, db DBTX, arg SandboxStorageUndeliveredPeriodsParams) ([]SandboxStorageUndeliveredPeriodsRow, error) {
+	rows, err := db.Query(ctx, sandboxStorageUndeliveredPeriods, arg.FromPeriod, arg.Provider, arg.Mode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxStorageUndeliveredPeriodsRow{}
+	for rows.Next() {
+		var i SandboxStorageUndeliveredPeriodsRow
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.PeriodStart,
+			&i.StoredByteHours,
+			&i.IncludedByteHours,
+			&i.MillicentsPerGibMonth,
+			&i.StorageMillicents,
+			&i.FinalizedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

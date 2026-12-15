@@ -1521,7 +1521,8 @@ type MemStore struct {
 	objectStorageBillingDeliveries map[string]ObjectStorageBillingDelivery
 	// objectStorageBillingProgress is the object-storage charge delivered
 	// so far per provider, account, month and mode (ADR-20261027093220).
-	objectStorageBillingProgress map[string]ObjectStorageBillingProgress
+	objectStorageBillingProgress  map[string]ObjectStorageBillingProgress
+	sandboxStorageBillingProgress map[string]SandboxStorageBillingProgress
 	// accountCredits is the in-memory mirror of the `account_credits`
 	// table (migration 00049, issue #279). Keyed by credit id. The
 	// handler is the only writer in production; meterd never reads
@@ -1719,6 +1720,7 @@ type MemStore struct {
 	secretGroups                         map[string]SecretGroup
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
+	secretRotationDigestClaims           map[string]time.Time
 	secretGroupVersions                  map[string][]SecretGroupValueVersion
 	secretGroupLinks                     map[string]SecretGroupLink
 	secretGroupPresenceChangedAt         map[SecretGroupLinkTarget]time.Time

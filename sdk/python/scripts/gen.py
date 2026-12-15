@@ -227,6 +227,9 @@ ROOT_WRAPPER_MODULES = (
     "functions_runtime.py",
     "_binding_client_runtime.py",
     "_async_binding_client_runtime.py",
+    # The runtime flags client's stable path (ADR-20261210122852 §3);
+    # gregale/preview/flags.py is its deprecated alias.
+    "flags.py",
 )
 
 # Hand-written modules of preview and internal capabilities,
@@ -1213,7 +1216,7 @@ from .webhook import (
     verify_webhook,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 # Generated model classes load on first use (PEP 562), so `import gregale`
 # does not import every generated model, and `gregale.preview` does not
@@ -1715,7 +1718,7 @@ from .dev_bridge import (
 from .tasks import Task, TaskRun, TaskIntent, TaskResult, TaskDestination, TaskExecutionError, TaskSubmissionError, TaskDeliveryError
 from .executions import ExecutionEvent, ExecutionID, awatch_execution, decode_execution_artifact, watch_execution
 from .execution_environments import awatch_execution_environment, watch_execution_environment
-from .flags import (
+from ..flags import (
     GREGALE_CLIENT_COUNTRY_HEADER,
     GREGALE_CLIENT_UA_FAMILY_HEADER,
     GREGALE_FLAG_CONTEXT_HEADER,
@@ -1736,6 +1739,7 @@ from .flags import (
     parse_kills,
     validate_bundle,
 )
+from . import flags as flags  # deprecated alias of gregale.flags
 from .issues import IssueReporter
 from .operations import (
     CustomerOperationRequest,
