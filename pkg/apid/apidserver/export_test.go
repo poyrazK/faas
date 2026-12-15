@@ -23,6 +23,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"io"
@@ -30,6 +31,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -3114,3 +3116,31 @@ func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Con
 
 // ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
 var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
+
+// ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
+// linker, and managed_postgres_notice_email_enabled on when enabled.
+func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
+	t.Helper()
+	srv, mailer := DigestMailHarness(store)
+	srv.managedPostgresNoticeLinker = linker
+	srv.runtimeConfig = newRuntimeConfigManager(nil)
+	if err := srv.runtimeConfig.apply(runtimeConfigManagedPostgresNoticeEmail, json.RawMessage(strconv.FormatBool(enabled))); err != nil {
+		t.Fatal(err)
+	}
+	return srv, mailer
+}
+
+// NoticeManagedPostgresCap runs the cap sweep's notify hook.
+func (s *server) NoticeManagedPostgresCap(ctx context.Context, event managedpostgres.CapEvent) error {
+	return s.noticeManagedPostgresCap(ctx, event)
+}
+
+// NoticeManagedPostgresRestoreSlot runs the restore slot sweep's notify hook.
+func (s *server) NoticeManagedPostgresRestoreSlot(ctx context.Context, notice managedpostgres.RestoreSlotNotice) error {
+	return s.noticeManagedPostgresRestoreSlot(ctx, notice)
+}
+
+// NoticeManagedPostgresPlanExcess runs the plan excess sweep's notify hook.
+func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
+	return s.noticeManagedPostgresPlanExcess(ctx, notice)
+}

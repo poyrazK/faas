@@ -4597,6 +4597,17 @@ type Querier interface {
 	LinearOAuthRefreshClaim(ctx context.Context, db DBTX, arg LinearOAuthRefreshClaimParams) (IssueTrackerLinearConnection, error)
 	LinearOAuthRefreshFinish(ctx context.Context, db DBTX, arg LinearOAuthRefreshFinishParams) (IssueTrackerLinearConnection, error)
 	LinearOAuthSetStatus(ctx context.Context, db DBTX, arg LinearOAuthSetStatusParams) (IssueTrackerLinearConnection, error)
+	// Direct platform-mailer sends (ADR-20261025094915 amendment 2026-12-15):
+	// apid mails a notice through the platform mailer first and then records
+	// the send by storing the send's id in mail_intent_id, which the outbox
+	// fills with its intent id. A row already linked is left alone.
+	LinkManagedPostgresCapEventMail(ctx context.Context, db DBTX, arg LinkManagedPostgresCapEventMailParams) (int64, error)
+	LinkManagedPostgresEgressHoldNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresEgressHoldNoticeMailParams) (int64, error)
+	// delete_at is the deletion date the sent email named (ADR-20261110184700):
+	// the database is deleted only on a date its owner was mailed.
+	LinkManagedPostgresPlanExcessNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresPlanExcessNoticeMailParams) (int64, error)
+	LinkManagedPostgresPlanExcessReminderMail(ctx context.Context, db DBTX, arg LinkManagedPostgresPlanExcessReminderMailParams) (int64, error)
+	LinkManagedPostgresRestoreSlotNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresRestoreSlotNoticeMailParams) (int64, error)
 	LinkProjectBindingVerificationMember(ctx context.Context, db DBTX, arg LinkProjectBindingVerificationMemberParams) (int64, error)
 	LinkReleaseEventRoutingHandlerFollowupReplay(ctx context.Context, db DBTX, arg LinkReleaseEventRoutingHandlerFollowupReplayParams) (int64, error)
 	LinkReleaseEventRoutingRetryBatchHandlerReplay(ctx context.Context, db DBTX, arg LinkReleaseEventRoutingRetryBatchHandlerReplayParams) (int64, error)
