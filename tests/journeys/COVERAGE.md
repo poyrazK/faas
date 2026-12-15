@@ -57,6 +57,21 @@ tenant-attributed traffic through a consumer key or JWT rule), Auth
 organization linking, the `issue.resolved` event's `linked_customers` and the
 `issue-resolved-notify-customers` starter.
 
+AI spend per customer (ADR-20261212122309, dark behind the AI gateway) has
+`TestAICustomerSpend` (full tier; the run's shared probe as the provider):
+`customers_added` (stable `e2e-ai-customer-a`/`-b` tenants), `deploy_caller`,
+`add_ai`, `price` (72 millicents a call), `redeploy_caller`, `markup_card`
+(`api tenant rate-card-create --ai-markup-basis-points 2000`, waits until in
+force), `calls_name_customers` (`X-Gregale-AI-Customer: ref:...`),
+`usage_by_customer` (`ai customers`, `--customer`), `customer_own_limit`
+(`ai customer-limits --set ref:...:tokens=40`: 429
+`outbound_ai_customer_limit` with the limit and `Retry-After`, the other
+customer still served), `customer_360_ai` (skips while `customer-360` is
+hidden; `ai` part and AI cost in the estimate) and
+`statement_bills_ai_markup` (`api tenant statement-draft`: AI lines at cost
+plus 20%, half up). Not covered: SDK header forwarding from a signed-in
+request, `gregale.ai` limit events, held-limit refusals and invoices.
+
 Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
