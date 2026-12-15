@@ -3044,6 +3044,30 @@ func RunAnalyticsArchivePass(s *server, now time.Time) {
 	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
 }
 
+// WithJobPrefixMetrics counts prefix listings and task requests on reg
+// (ADR-20261215090000).
+func (r *server) WithJobPrefixMetrics(reg prometheus.Registerer) {
+	r.jobPrefixMetrics = newJobPrefixMetrics(reg, "apid")
+}
+
+// Prefix task request results (ADR-20261215090000).
+var (
+	JobPrefixFailureResult = jobPrefixFailureResult
+)
+
+// JobPrefixListingRetry reports whether a listing error is retried (not
+// terminal) and the result its attempt counts as.
+func JobPrefixListingRetry(err error) (bool, string) {
+	var terminal errJobPrefixTerminal
+	return !errors.As(jobPrefixSelectError(err), &terminal), jobPrefixRetryResult(err, "retrying")
+}
+
+// JobPrefixIssueResultFor writes the credential problem for err, as the
+// runtime handlers do, and names its result.
+func JobPrefixIssueResultFor(r *http.Request, err error) string {
+	return jobPrefixIssueResult(r, err, jobPrefixCredentialProblem(httptest.NewRecorder(), err))
+}
+
 // Workload credential metrics (ADR-20261210085843).
 var WorkloadCredentialResult = workloadCredentialResult
 
@@ -3081,3 +3105,12 @@ func (m *recordingMailer) SetSendErr(err error) {
 
 // SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
 var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}
+
+// RefuseCheckpointDirectOnlyPostgresLoginsForTest runs the checkpoint path's
+// refusal of migration logins (ADR-590 amendment 2026-12-15).
+func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Context, op state.ProjectEnvironmentCloneOperation) error {
+	return s.refuseCheckpointDirectOnlyPostgresLogins(ctx, op)
+}
+
+// ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
+var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
