@@ -24,6 +24,20 @@ done
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$repo_root"
 [[ $(cat .faas-run-lifecycle-source-sha) == "$FAAS_RUN_LIFECYCLE_SOURCE_SHA" ]] || die 'archive marker does not match selected source'
+# Release mode (ADR-171 amendment 3): run the matrix on a signed release's own
+# vmmd, jail helper, guest init, kernel and runtime base instead of source
+# builds, so the evidence can pin the bytes nodes run. Checkpoint scenarios
+# need a test-tagged vmmd and run in a separate fault-injection pass.
+release_dir=${FAAS_RUN_LIFECYCLE_RELEASE_DIR:-}
+if [[ -n $release_dir ]]; then
+  [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-recovery ]] || die 'release mode covers the warm/OOM, template and native recovery cohorts only'
+  [[ $release_dir == /* && -d $release_dir && ! -L $release_dir ]] || die 'release directory must be an absolute real directory'
+  for artifact in vmmd vmmd-jail-helper init vmlinux runner-node24-amd64.ext4 firecracker jailer; do
+    [[ -f $release_dir/$artifact && ! -L $release_dir/$artifact ]] || die "release artifact missing or a symlink: $artifact"
+  done
+  [[ $(realpath "${FAAS_TEST_KERNEL:-}") == "$release_dir/vmlinux" ]] || die 'release mode needs FAAS_TEST_KERNEL set to the release kernel'
+  export FAAS_RUN_LIFECYCLE_RELEASE_BINARIES=1
+fi
 expected_go=$(awk '$1 == "go" {language=$2} $1 == "toolchain" {compiler=$2; sub(/^go/, "", compiler)} END {print compiler ? compiler : language}' go.mod)
 [[ $($FAAS_RUN_LIFECYCLE_GO version) == "go version go${expected_go} linux/amd64" ]] || die 'Go version does not match source go.mod'
 if [[ ( $cohort == native-recovery || $cohort == system-environments || $cohort == report-agent-* ) && ${FAAS_RUN_NATIVE_PRIVATE_MOUNT_NS:-} != 1 ]]; then
@@ -67,6 +81,15 @@ export GOPATH=/var/cache/faas-native-e2e
 export GOTOOLCHAIN=local GOMEMLIMIT=6GiB
 go_bin_dir=$(dirname "$FAAS_RUN_LIFECYCLE_GO")
 export PATH="$go_bin_dir:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if [[ -n $release_dir ]]; then
+  # The release's own Firecracker and jailer, ahead of anything on the host.
+  mkdir -p "$stage/release-fc"
+  install -m 0755 "$release_dir/firecracker" "$release_dir/jailer" "$stage/release-fc/"
+  chmod 0755 "$stage/release-fc"
+  export PATH="$stage/release-fc:$PATH"
+  cmp "$(command -v firecracker)" "$release_dir/firecracker" || die 'firecracker on PATH is not the release binary'
+  cmp "$(command -v jailer)" "$release_dir/jailer" || die 'jailer on PATH is not the release binary'
+fi
 # Match the repository's bounded compiler settings for the largest packages.
 export GOFLAGS='-p=1 -trimpath -buildvcs=false "-gcflags=github.com/onebox-faas/faas/pkg/state=-c=1 -dwarf=false" "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-c=1 -dwarf=false" "-gcflags=github.com/onebox-faas/faas/pkg/sched=-c=1 -dwarf=false" "-gcflags=github.com/onebox-faas/faas/cmd/gregale=-c=1 -dwarf=false"'
 export FAAS_TEST_KERNEL=${FAAS_TEST_KERNEL:-/srv/fc/base/vmlinux-6.1.134}
@@ -84,7 +107,7 @@ fi
 export FAAS_TEST_REFERENCE_SSD=0
 # The dedicated acceptance role needs CREATE on its database, not CREATEDB.
 unset FAAS_PGTEST_TEMPLATE_DATABASE
-source_rc=125 oci_rc=125 warm_oom_rc=125 before_rc=125 after_rc=125
+source_rc=125 oci_rc=125 warm_oom_rc=125 before_rc=125 after_rc=125 fault_rc=125
 cleanup() {
   rc=$?
   trap - EXIT INT TERM
@@ -95,13 +118,15 @@ cleanup() {
   fi
   bash deploy/scripts/leakcheck.sh >"$output/leakcheck-after.log" 2>&1
   after_rc=$?
-  python3 - "$output" "$cohort" "$source_rc" "$oci_rc" "$warm_oom_rc" "$before_rc" "$after_rc" <<'PY'
+  python3 - "$output" "$cohort" "$source_rc" "$oci_rc" "$warm_oom_rc" "$before_rc" "$after_rc" "$fault_rc" "${release_dir:-}" <<'PY'
 import json,sys
 from pathlib import Path
-source,oci,warm,before,after=map(int,sys.argv[3:])
+source,oci,warm,before,after,fault=map(int,sys.argv[3:9])
 cohort=sys.argv[2]
 exits={"source":source,"oci":oci} if cohort=="baseline" else {cohort.replace("-","_"):warm}
 exits.update(leakcheck_before=before,leakcheck_after=after)
+if sys.argv[9] and cohort=="native-recovery":
+    exits["fault_injection"]=fault
 Path(sys.argv[1],"process-exits.json").write_text(json.dumps(exits,indent=2)+"\n")
 PY
   if ((rc == 0 && after_rc == 0)); then
@@ -164,8 +189,24 @@ for daemon in apid schedd vmmd imaged gatewayd-internal gatewayd-public meterd b
   CGO_ENABLED=0 "$FAAS_RUN_LIFECYCLE_GO" build -tags metal -ldflags=-w -o "$stage/bin/$daemon" "./cmd/$daemon" >>"$output/build.log" 2>&1
 done
 chmod 0755 "$stage"/bin/*
-echo 'Run lifecycle acceptance: staging a private Node 24 base with exact-source guest init'
 export FAAS_TEST_EXECUTION_BASE=$stage/work/run-node24.ext4
+if [[ -n $release_dir ]]; then
+  echo 'Run lifecycle acceptance: staging the release vmmd, jail helper, guest init and runtime base'
+  install -m 0755 "$release_dir/vmmd" "$stage/bin/vmmd.release"
+  install -m 0755 "$release_dir/vmmd-jail-helper" "$stage/bin/vmmd-jail-helper"
+  install -m 0755 "$release_dir/init" "$FAAS_GUEST_INIT"
+  mkdir -p "$stage/bin-fault"
+  cp -a "$stage"/bin/. "$stage/bin-fault/"
+  rm -f "$stage/bin-fault/vmmd.release"
+  mv "$stage/bin/vmmd.release" "$stage/bin/vmmd"
+  chmod 0755 "$stage/bin-fault"
+  cp --reflink=auto --sparse=always "$release_dir/runner-node24-amd64.ext4" "$FAAS_TEST_EXECUTION_BASE"
+  cmp "$release_dir/runner-node24-amd64.ext4" "$FAAS_TEST_EXECUTION_BASE" || die 'release base copy changed bytes'
+  debugfs -R "dump /sbin/init $stage/work/staged-init" "$FAAS_TEST_EXECUTION_BASE" >>"$output/build.log" 2>&1
+  cmp "$FAAS_GUEST_INIT" "$stage/work/staged-init" || die 'release base does not carry the release guest init'
+  chmod 0444 "$FAAS_TEST_EXECUTION_BASE"
+else
+echo 'Run lifecycle acceptance: staging a private Node 24 base with exact-source guest init'
 cp --reflink=auto --sparse=always /srv/fc/base/runner-node24-amd64.ext4 "$FAAS_TEST_EXECUTION_BASE"
 chmod 0600 "$FAAS_TEST_EXECUTION_BASE"
 # debugfs resolves links for reads, but its write commands require a real parent.
@@ -185,6 +226,7 @@ esac
 cmp "$FAAS_GUEST_INIT" "$stage/work/staged-init" || die 'guest init staging did not preserve exact bytes'
 e2fsck -fn "$FAAS_TEST_EXECUTION_BASE" >>"$output/build.log" 2>&1 || die 'staged base filesystem is inconsistent'
 chmod 0444 "$FAAS_TEST_EXECUTION_BASE"
+fi
 if [[ $cohort == report-agent-background ]]; then
   source scripts/ci/run-hosted-report-fixture.sh
   prepare_report_bundle
@@ -294,6 +336,9 @@ if [[ $cohort == files-contracts ]]; then
 fi
 if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-recovery ]]; then
   sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
+  if [[ -n $release_dir ]]; then
+    sha256sum "$stage/bin-fault/vmmd" | sed 's/$/ (fault-injection)/' >"$output/fault-injection-vmmd.sha256"
+  fi
   echo 'Run lifecycle acceptance: checking guest resume fence and OOM attribution'
   "$FAAS_RUN_LIFECYCLE_GO" test -json -race -count=1 -timeout=3m -run '^(TestExecutionPayloadRevokesPristineRestoreFence|TestResumeWithoutEntropyNacks|TestResumeCapabilityAdvertisement|TestServeExecutionOnceHandlesOneRequest)$' ./guest/init >"$output/warm-oom-guest-checks.jsonl" 2>"$output/warm-oom-guest-checks.stderr"
   "$FAAS_RUN_LIFECYCLE_GO" test -json -race -count=1 -timeout=3m -run '^(TestGuestOOMCounterRequiresValidEvidence|TestExecutionOOMNeedsKernelCounterAndKilledProcess)$' ./guest/executor >"$output/warm-oom-executor-checks.jsonl" 2>"$output/warm-oom-executor-checks.stderr"
@@ -315,6 +360,15 @@ if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-rec
     warm_oom_rc=$?
     set -e
     ((warm_oom_rc == 0)) || die 'template/clone matrix failed; inspect retained logs'
+    if [[ -n $release_dir && $cohort == native-recovery ]]; then
+      echo 'Run lifecycle acceptance: running checkpoint scenarios on the test-tagged vmmd (fault-injection pass)'
+      # Its own fixture root: the release pass retains source-fixture/<test>.
+      set +e
+      FAAS_RUN_LIFECYCLE_RELEASE_BINARIES= FAAS_E2E_BIN_DIR=$stage/bin-fault FAAS_TEST_RUN_FIXTURE_ROOT=$stage/work/fault-fixture "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run '^TestSourceNativeRecoveryMetal$' ./pkg/e2etest/runlifecycle >"$output/fault-injection.jsonl" 2>"$output/fault-injection.stderr"
+      fault_rc=$?
+      set -e
+      ((fault_rc == 0)) || die 'fault-injection checkpoint pass failed; inspect retained logs'
+    fi
     exit 0
   fi
   echo 'Run lifecycle acceptance: running warm restore and real guest OOM matrix'
