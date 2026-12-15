@@ -1,0 +1,81 @@
+//go:build !no_pg
+
+// adr: 590
+package apidserver_test
+
+import (
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// A data clone of a source shaped like a real Compose project: no revision
+// pins, a worker service, a release command that reads a migration binding,
+// values in the legacy default scope and an app serving with two live
+// deployments (one at 0% traffic) publishes a stage that binds the restored
+// copy (ADR-590, ADR-20261024224230).
+func TestPGDatabaseFullCloneOfComposeShapedProjectPublishes(t *testing.T) {
+	d := newDatabaseCloneFixture(t)
+	ctx := t.Context()
+	store := *d.f.Store()
+	pool := *d.f.Pool()
+	apps := *d.f.Apps()
+	web, worker := apps[0], apps[1]
+	database := d.stageDatabase(web.ID, "production")
+	if _, err := (*(*d.f.Srv()).ManagedPostgresBindings()).Create(ctx, managedpostgres.CreateBindingRequest{AccountID: d.acct.ID, DatabaseID: database,
+		AppID: web.ID, Scope: "production", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration}); err != nil {
+		t.Fatal("migration binding: ", err)
+	}
+	second, err := store.CreateDeployment(ctx, state.Deployment{AppID: web.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: "sha256:second",
+		ReleaseCommand: []string{"/bin/sh", "-c", "psql \"$MIGRATION_DATABASE_URL\" -c 'select 1'"}, ReleaseCommandShell: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetDeploymentRootfs(ctx, second.ID, "/second.ext4", "layers/"+second.ID, 4096); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`update apps set manifest = manifest - 'revision_pin_ttl_seconds' where project_id = $1`,
+		`update apps set manifest = manifest || '{"execution_mode":"worker","worker_replicas":{"min":1,"max":1}}'::jsonb where id = $2`,
+		`update apps set manifest = manifest || '{"project_release_command":["/bin/sh","-c","psql \"$MIGRATION_DATABASE_URL\" -c ''select 1''"]}'::jsonb where id = $3`,
+		`update deployments set release_command = array['/bin/sh','-c','true'] where app_id = any(array[$2, $3]::uuid[]) and release_command = '{}'`,
+		// The second web deployment serves beside the first at 0%.
+		`update deployments set status = 'live', traffic_percent = 0 where id = $4`,
+		`update deployments set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
+		`update app_envs set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
+		`update app_secrets set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
+		`update managed_postgres_bindings set scope = 'default' where app_id = any(array[$2, $3]::uuid[]) and scope = 'production'`,
+	} {
+		if _, err := pool.Exec(ctx, stmt, d.project.ID, worker.ID, web.ID, second.ID); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	op := d.admitted("stage", "compose-shaped")
+	current := d.step(op.OperationID)
+	for range 8 {
+		if current.Status == state.CloneOperationReady || current.Status == state.CloneOperationCompensated || current.ErrorCode != "" {
+			break
+		}
+		for _, view := range d.targets(op.OperationID) {
+			if view.TargetDeploymentID == "" {
+				continue
+			}
+			if err := store.MarkDeploymentLiveDark(ctx, view.TargetDeploymentID); err != nil {
+				t.Logf("live-dark %s: %v", view.TargetDeploymentID, err)
+			}
+		}
+		current = d.step(op.OperationID)
+		t.Logf("clone %s status=%s error=%s", op.OperationID, current.Status, current.ErrorCode)
+	}
+	if current.Status != state.CloneOperationReady || current.TargetReleaseSetID == "" {
+		t.Fatalf("a Compose-shaped data clone must publish: %+v", current)
+	}
+	target := databaseResources(current)[0].TargetID
+	for _, app := range apps {
+		if got := d.stageDatabase(app.ID, "stage"); got != target {
+			t.Fatalf("stage workload %s binds %s, want the restored copy %s", app.Slug, got, target)
+		}
+	}
+}
