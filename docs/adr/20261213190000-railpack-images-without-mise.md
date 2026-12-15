@@ -48,6 +48,10 @@ image, not the caps.
    command, app start command or release command that runs `mise`, quoted or
    not. Any rewrite failure also leaves the plan unchanged.
 5. Existing app layers change on their next build.
+6. The shared-runtime classifier (`pkg/sharedruntime`, ADR-1500 amendment 2)
+   reads the rewritten plan, so it treats `packages:mise:runtime` as a
+   toolchain step like `packages:mise`. An app that qualified for the
+   /app-only layer still does.
 
 ## Consequences
 
