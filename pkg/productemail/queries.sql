@@ -156,7 +156,7 @@ SELECT count(*) FROM product_control_email_recoveries WHERE subscription_id=$1 A
 INSERT INTO product_control_email_recoveries(id,subscription_id,expected_version,previous_generation,version,generation,work_outcomes,help_replies,recovered_at,billing_notices) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
 
 -- name: RecoverSubscription :exec
-UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='',billing_notices=$9,billing_since=CASE WHEN $9::boolean THEN $6 ELSE NULL END WHERE id=$1;
+UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='',billing_notices=$9,billing_since=CASE WHEN $9::boolean THEN $6::timestamptz ELSE NULL END WHERE id=$1;
 
 -- name: Recoveries :many
 SELECT r.*,s.tenant_id FROM product_control_email_recoveries r JOIN product_control_email_subscriptions s ON s.id=r.subscription_id

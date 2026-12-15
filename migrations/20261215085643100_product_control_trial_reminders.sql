@@ -1,5 +1,8 @@
 -- filename: 20261215085643100_product_control_trial_reminders.sql
 -- migration-compat: expand
+-- +goose NO TRANSACTION
+
+-- +goose Up
 --
 -- ADR-20261022180921 slice 2 (amendment 1): trial reminders in the customer
 -- inbox and a "billing notices" email category.
@@ -18,9 +21,6 @@
 --
 -- Every step is its own transaction and re-runnable
 -- (TestNewMigrationsAreReplaySafe).
--- +goose NO TRANSACTION
-
--- +goose Up
 SET lock_timeout = '5s';
 SET statement_timeout = 0;
 

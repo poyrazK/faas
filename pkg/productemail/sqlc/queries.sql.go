@@ -1378,7 +1378,7 @@ func (q *Queries) Recent(ctx context.Context, db DBTX, arg RecentParams) ([]Prod
 }
 
 const recoverSubscription = `-- name: RecoverSubscription :exec
-UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='',billing_notices=$9,billing_since=CASE WHEN $9::boolean THEN $6 ELSE NULL END WHERE id=$1
+UPDATE product_control_email_subscriptions SET version=$2,recipient_generation=$3,work_outcomes=$4,help_replies=$5,work_since=$6,help_since=$6,expires_at=$7,grant_sealed=$8,scan_cursor='',pause_reason='',paused_at=NULL,pause_recipient_sealed='',billing_notices=$9,billing_since=CASE WHEN $9::boolean THEN $6::timestamptz ELSE NULL END WHERE id=$1
 `
 
 type RecoverSubscriptionParams struct {
