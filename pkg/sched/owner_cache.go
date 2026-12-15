@@ -383,11 +383,7 @@ func (e *Engine) loadOwnerEntry(ctx context.Context, appID string) (ownerEntry, 
 	if err != nil {
 		return ownerEntry{}, err
 	}
-	resolved, err := state.ResolveAppForDeployment(ctx, e.store, app, dep)
-	if err != nil {
-		return ownerEntry{}, err
-	}
-	scaling, err := e.runtimeScalingStateForDeployment(ctx, resolved, dep)
+	resolved, scaling, err := e.resolveWakePolicy(ctx, app, dep)
 	if err != nil {
 		return ownerEntry{}, err
 	}
