@@ -176,7 +176,7 @@ func TestAgentPlatformScopesAndExpiry(t *testing.T) {
 		}
 	}
 	f.caller = keyCaller(callbackAccount)
-	f.caller.ResolveEventApp = func(slug string) (string, *api.Problem) {
+	f.caller.ResolveEventApp = func(_ context.Context, slug string) (string, *api.Problem) {
 		if slug != "other-app" {
 			t.Fatal(slug)
 		}

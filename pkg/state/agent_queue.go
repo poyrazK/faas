@@ -242,11 +242,12 @@ func (s *PgStore) AgentQueue(ctx context.Context, in AgentQueueRequest) (AgentQu
 			out, err = listDependencyArtifacts(ctx, tx, in, route)
 			return err
 		}
-		if in.Operation == AgentReplayWork || in.Operation == AgentReplayFailedBatch {
+		switch in.Operation {
+		case AgentReplayWork, AgentReplayFailedBatch:
 			out, err = replayAgentFailures(ctx, tx, in, route, account)
-		} else if in.Operation == AgentWaitForResults || in.Operation == AgentCancelBatch || in.Operation == AgentCancelWork {
+		case AgentWaitForResults, AgentCancelBatch, AgentCancelWork:
 			out, err = agentResultWrite(ctx, tx, in, route)
-		} else {
+		default:
 			out, err = s.agentQueueWrite(ctx, tx, in, route, account, prepared)
 		}
 		return err

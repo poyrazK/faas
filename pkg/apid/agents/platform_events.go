@@ -48,7 +48,7 @@ func (h *Handler) subscribeEvent(ctx context.Context, owner agentstore.EventOwne
 	}
 	in := agentstore.PlatformRegistration{Owner: owner, IssuedAt: grant.IssuedAt, EventSubscription: sub}
 	if args.App != "" && caller.AppID == "" && caller.ResolveEventApp != nil {
-		id, problem := caller.ResolveEventApp(args.App)
+		id, problem := caller.ResolveEventApp(ctx, args.App)
 		if problem != nil && problem.Status >= 500 {
 			return nil, errors.New("platform event app lookup unavailable")
 		}

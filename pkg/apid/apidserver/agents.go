@@ -240,8 +240,8 @@ func (s *server) agentCallbackCallerRoute(next func(http.ResponseWriter, *http.R
 			return s.authorizeCallbackEndpoint(r, acct, endpoint)
 		}, Issuer: func(endpoint state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
 			return s.callbackIssuer(r, acct, endpoint)
-		}, ResolveEventApp: func(slug string) (string, *api.Problem) {
-			app, err := s.store.AppBySlug(r.Context(), slug)
+		}, ResolveEventApp: func(ctx context.Context, slug string) (string, *api.Problem) {
+			app, err := s.store.AppBySlug(ctx, slug)
 			if errors.Is(err, state.ErrNotFound) || err == nil && app.AccountID != acct.ID {
 				return "", api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
 			}

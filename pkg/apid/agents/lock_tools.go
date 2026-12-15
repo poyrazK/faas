@@ -108,7 +108,12 @@ func parseLock(inv rapInvocation) (agentstore.LockRequest, error) {
 			Resource string `json:"resource"`
 			ID       string `json:"lock_id"`
 		}
-		if !eventArgs(inv.Arguments, &args) || !((args.ID == "" && resourceName.MatchString(args.Resource)) || (args.Resource == "" && eventUUID(args.ID))) {
+		if !eventArgs(inv.Arguments, &args) {
+			return in, invalid
+		}
+		byName := args.ID == "" && resourceName.MatchString(args.Resource)
+		byID := args.Resource == "" && eventUUID(args.ID)
+		if !byName && !byID {
 			return in, invalid
 		}
 		in.Resource, in.ID, in.Operation = args.Resource, args.ID, agentstore.LockGet

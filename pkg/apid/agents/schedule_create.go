@@ -156,21 +156,10 @@ func (h *Handler) CheckAgentSchedule(ctx context.Context, row state.ManagedRealt
 		row.IntervalSeconds < api.AgentScheduleMinSeconds || row.MaxOccurrences < 1 || row.MaxOccurrences > api.AgentScheduleMaxRuns {
 		return false, nil
 	}
-	m := row.Metadata
-	issuer := strings.Split(m["agent_issuer"], "|")
-	if len(issuer) != 3 {
+	g, ok := agentScheduleToken(row)
+	if !ok {
 		return false, nil
 	}
-	rev, err := strconv.ParseInt(issuer[2], 10, 64)
-	if err != nil {
-		return false, nil
-	}
-	at, err := time.Parse(time.RFC3339Nano, m["agent_issued"])
-	if err != nil {
-		return false, nil
-	}
-	g := CallbackToken{AccountID: m["agent_account"], EndpointID: row.EndpointID, ThreadID: m["thread_id"], IssuedAt: at,
-		IssuerOrgID: issuer[0], IssuerAccountID: issuer[1], IssuerOrgVersion: rev}
 	revokedAt, revoked, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)
 	if err != nil || revoked && !g.IssuedAt.After(revokedAt) || !h.AgentsEnabled(ctx, g.AccountID) {
 		return false, err
@@ -182,7 +171,7 @@ func (h *Handler) CheckAgentSchedule(ctx context.Context, row state.ManagedRealt
 	if err != nil {
 		return false, err
 	}
-	if ep.AccountID != g.AccountID || ep.AppID != m["agent_app"] {
+	if ep.AccountID != g.AccountID || ep.AppID != row.Metadata["agent_app"] {
 		return false, nil
 	}
 	if p := h.admitIssuer(ctx, g, ep); p != nil {
@@ -192,4 +181,23 @@ func (h *Handler) CheckAgentSchedule(ctx context.Context, row state.ManagedRealt
 		return false, errors.New(p.Title)
 	}
 	return true, nil
+}
+
+// Malformed identity metadata permanently invalidates a schedule.
+func agentScheduleToken(row state.ManagedRealtimeSchedule) (CallbackToken, bool) {
+	m := row.Metadata
+	issuer := strings.Split(m["agent_issuer"], "|")
+	if len(issuer) != 3 {
+		return CallbackToken{}, false
+	}
+	rev, err := strconv.ParseInt(issuer[2], 10, 64)
+	if err != nil {
+		return CallbackToken{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, m["agent_issued"])
+	if err != nil {
+		return CallbackToken{}, false
+	}
+	return CallbackToken{AccountID: m["agent_account"], EndpointID: row.EndpointID, ThreadID: m["thread_id"], IssuedAt: at,
+		IssuerOrgID: issuer[0], IssuerAccountID: issuer[1], IssuerOrgVersion: rev}, true
 }
