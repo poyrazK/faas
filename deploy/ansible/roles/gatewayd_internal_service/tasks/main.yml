@@ -154,6 +154,37 @@
     group: root
     mode: "0644"
 
+# ADR-20261027090013 step 8: sandbox preview hosts
+# (group_vars/compute_nodes/sandbox_previews.yml). Off removes the drop-in.
+- name: gatewayd_internal_service — check the sandbox preview domain
+  ansible.builtin.assert:
+    that:
+      - (faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain | default('')) is match('^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$')
+    fail_msg: >-
+      faas_sandbox_previews needs a preview domain: set
+      faas_sandbox_preview_domain or gatewayd_apps_domain.
+  when: faas_sandbox_previews | default(false) | bool
+
+- name: gatewayd_internal_service — install the sandbox preview domain drop-in
+  notify: restart faas-gatewayd-internal
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-gatewayd-internal.service.d/99-faas-sandbox-preview.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible. ADR-20261027090013 step 8.
+      [Service]
+      Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain }}
+  when: faas_sandbox_previews | default(false) | bool
+
+- name: gatewayd_internal_service — remove the sandbox preview domain drop-in when off
+  notify: restart faas-gatewayd-internal
+  ansible.builtin.file:
+    path: /etc/systemd/system/faas-gatewayd-internal.service.d/99-faas-sandbox-preview.conf
+    state: absent
+  when: not (faas_sandbox_previews | default(false) | bool)
+
 - name: gatewayd_internal_service — create realtimed drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/system/faas-realtimed.service.d
