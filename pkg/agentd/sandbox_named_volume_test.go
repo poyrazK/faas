@@ -339,6 +339,8 @@ func TestSandboxNamedVolumeStaleResumeNeedsTheOwner(t *testing.T) {
 	if got := sandboxState(t, store, sb.ID); got.OutcomeCode != api.CodeSandboxVolumeVersionBehind {
 		t.Fatalf("refused resume outcome = %q %q", got.OutcomeCode, got.OutcomeMessage)
 	}
+	// The refused claim ends; the accepted resume is a new one.
+	<-done
 	// A plain resume asked now is refused at once.
 	if _, err := store.ResumeSandbox(ctx, account, sb.ID); !errors.Is(err, agentstore.ErrSandboxVolumeVersionBehind) {
 		t.Fatalf("plain resume after the wait = %v", err)
@@ -346,6 +348,7 @@ func TestSandboxNamedVolumeStaleResumeNeedsTheOwner(t *testing.T) {
 	if _, err := store.ResumeSandboxAccepting(ctx, account, sb.ID); err != nil {
 		t.Fatal(err)
 	}
+	done = holdSandbox(t, sbx)
 	waitFor(t, "resumed cold", func() bool { return sandboxState(t, store, sb.ID).State == agentstore.SandboxReady })
 	start := lastStart(t, fake, sb.ID)
 	if start.GetResume() != nil || len(start.GetNamedVolumes()) != 1 {
