@@ -236,6 +236,24 @@ heading from the prompt), and skips that part while extraction is off; with an o
 proxies add`, starts a web session through it and sees the proxy's address
 from a command and from the browser.
 
+`TestSandboxBrowserFeatures` (full tier) starts a browser session with a
+locale, timezone, viewport, `dialogs: accept` and request rules
+(ADR-20261214102716: a header on `/api`, images blocked), serves its own pages
+from a small server on the guest's loopback, and drives the HTTP API and CLI:
+the page sees `de-DE`, `Europe/Berlin` and the width (ADR-20261204171327,
+ADR-20261205144118); the create-time rules hold (no image reached the server,
+`/api` carried the header), show on the session read, the rules route (revision
+1 applied, hits) and `gregale sandbox browser rule get`; a live PUT mocks `/api`
+(the server sees nothing, the page gets the mock) and an empty PUT clears them;
+the network read marks the mocked request and the console read has the page's
+log line (ADR-20261206083500); select, check, type and click by CSS selector
+fill a form (ADR-20261211201414); a `confirm()` is answered by the policy
+(ADR-20261206152828); a pdf action and a full-page screenshot download
+(ADR-20261208072512); and `storage_state_export` writes the page's cookie
+(ADR-20261206194509). A feature switched off answers its `*_unavailable` code
+and its check skips: request rules are left out of the create, form actions
+skip their checks.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
