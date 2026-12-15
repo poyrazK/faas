@@ -86,8 +86,7 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	if l.Attempts > jobPrefixMaxAttempts {
 		// Each claim after a lapsed lease counts: a listing whose lister
 		// keeps stopping mid-way fails instead of being claimed forever.
-		s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept stopping before it finished; retry the run")
-		s.jobPrefixMetrics.listing("failed", 0)
+		s.countJobPrefixFailure(s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept stopping before it finished; retry the run"), "failed")
 		return true
 	}
 	claimed := time.Now()
@@ -103,16 +102,17 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	case errors.Is(err, state.ErrConflict):
 		// the lease moved on: the apid that holds it records the result
 		s.jobPrefixMetrics.listing("lease_lost", 0)
+	case ctx.Err() != nil:
+		// apid is stopping: the lease lapses and another apid lists it. Not
+		// a listing failure, so not counted.
 	case errors.As(err, &terminal):
-		s.failJobPrefixListing(ctx, st, l, terminal.code, terminal.detail)
 		result := "refused"
 		if terminal.platform {
 			result = "failed"
 		}
-		s.jobPrefixMetrics.listing(result, 0)
+		s.countJobPrefixFailure(s.failJobPrefixListing(ctx, st, l, terminal.code, terminal.detail), result)
 	case l.Attempts >= jobPrefixMaxAttempts:
-		s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept failing; retry the run")
-		s.jobPrefixMetrics.listing("failed", 0)
+		s.countJobPrefixFailure(s.failJobPrefixListing(ctx, st, l, api.CodeJobPrefixListingFailed, "listing the bucket kept failing; retry the run"), "failed")
 	default:
 		s.jobPrefixMetrics.listing("retrying", 0)
 		backoff := time.Duration(1<<min(l.Attempts, 6)) * 5 * time.Second
@@ -126,12 +126,25 @@ func (s *server) listOneJobPrefix(ctx context.Context, st state.JobPrefixRunStor
 	return true
 }
 
-func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, code, detail string) {
+// countJobPrefixFailure counts a listing this apid failed as result, or as
+// lease_lost when it no longer held the listing: the holder counts it.
+func (s *server) countJobPrefixFailure(committed bool, result string) {
+	if !committed {
+		result = "lease_lost"
+	}
+	s.jobPrefixMetrics.listing(result, 0)
+}
+
+// failJobPrefixListing marks the listing failed. It returns false only when
+// another apid holds the listing's lease: that apid counts the listing. A
+// store failure still counts here; the lease lapses and the listing retries.
+func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRunStore, l state.JobPrefixListing, code, detail string) bool {
 	if err := st.FailJobPrefixListing(ctx, l.RunID, l.LeaseToken, code, detail); err != nil {
-		if !errors.Is(err, state.ErrConflict) {
-			s.log.Error("fail prefix listing failed", "run", l.RunID, "err", err)
+		if errors.Is(err, state.ErrConflict) {
+			return false
 		}
-		return
+		s.log.Error("fail prefix listing failed", "run", l.RunID, "err", err)
+		return true
 	}
 	// A run created before the listing could be marked listed never gets
 	// its task context (dispatch holds it back): cancel it with the listing.
@@ -145,6 +158,7 @@ func (s *server) failJobPrefixListing(ctx context.Context, st state.JobPrefixRun
 	}
 	s.audit.Emit(ctx, "job.run.input_listing_failed", &l.AccountID, map[string]any{"job_id": l.JobID, "run_id": l.RunID, "code": code})
 	s.notifyJobRun(ctx, "run_finished", l)
+	return true
 }
 
 func (s *server) notifyJobRun(ctx context.Context, kind string, l state.JobPrefixListing) {

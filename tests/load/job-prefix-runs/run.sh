@@ -47,10 +47,10 @@ export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALI
 curl -fsS -H "Authorization: $AWS_CONTAINER_AUTHORIZATION_TOKEN" "$GREGALE_INPUT_OBJECTS_URL" |
   grep -o "\"key\":\"[^\"]*\"" | cut -d\" -f4 > /tmp/keys
 n=0
-while read -r key; do
-  aws s3 cp --quiet "s3://$GREGALE_INPUT_BUCKET/$key" "s3://$GREGALE_INPUT_BUCKET/${GREGALE_OUTPUT_PREFIX}$(basename "$key")"
+while read -r key <&3; do
+  aws s3 cp --quiet "s3://$GREGALE_INPUT_BUCKET/$key" "s3://$GREGALE_INPUT_BUCKET/${GREGALE_OUTPUT_PREFIX}$(basename "$key")" </dev/null
   n=$((n + 1))
-done < /tmp/keys
+done 3< /tmp/keys
 [ "$n" -eq "$GREGALE_INPUT_COUNT" ] || { echo "copied $n of $GREGALE_INPUT_COUNT"; exit 4; }
 echo "copied $n"'
 
@@ -90,7 +90,9 @@ done
 apid_status=0
 if [ -n "$NODE_SSH" ]; then
   sleep 30 # one scrape after the window
-  window=$((end - start + 30))
+  # The window opens 60 s before the runs: increase() needs a sample from
+  # before the first listing, or it drops what the first scrape counted.
+  window=$((end - start + 30 + 60))
   query() {
     printf '%s' "$1" | "$NODE_SSH" "$CP" \
       "curl -fsS --get --data-urlencode query@- --data-urlencode time=$((end + 30)) $PROMETHEUS/api/v1/query"
