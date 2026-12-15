@@ -1935,6 +1935,7 @@ func newServerWithDeps(
 		return s.platformFlagOr(platformflags.OperationChildren, platformflags.Subject{AccountID: accountID}, api.OperationChildrenEnabled(accountID))
 	}
 	s.productControl.Host = operationHost{s}
+	s.wireProductControlRelease()
 	s.productControl.StartOperation = s.operation.StartProductOperation
 	s.productControl.AuthOrigin = s.productAuthOrigin
 	s.productControl.OwnerSessions = func() *session.Manager { return s.sessions }

@@ -876,7 +876,6 @@ var catalog = []Spec{
 		ADR:       "ADR-20261215133653",
 		Consumers: []string{"apid"},
 		LegacyEnv: []string{"FAAS_PRODUCT_CONTROL_ENABLED"},
-		Default:   Definition{Enabled: true, Default: false},
 	},
 }
 
