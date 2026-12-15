@@ -1,8 +1,12 @@
 package organic
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +17,7 @@ import (
 func TestOrganicCounters(t *testing.T) {
 	count := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_organic_total", Help: "Test events."}, []string{"stage", "engine", "landing"})
 	InitCounters(count)
-	const series = 4 * 3 * 26 // stages, engines, landing pages
+	const series = 4 * 7 * 28 // stages, engines, landing pages
 	if n := testutil.CollectAndCount(count); n != series {
 		t.Fatalf("initial series = %d", n)
 	}
@@ -27,6 +31,8 @@ func TestOrganicCounters(t *testing.T) {
 		{origin, `{"stage":"organic_landing","engine":"chatgpt","landing":"free_backend"}`, 204},
 		{origin, `{"stage":"organic_first_deploy","engine":"chatgpt","landing":"discord_hosting"}`, 204},
 		{origin, strings.Replace(valid, "google", "chatgpt.com", 1), 400},
+		{origin, strings.Replace(valid, "google", "claude.ai", 1), 400},
+		{origin, strings.Replace(valid, "docker_hosting", "/integrations/chatgpt", 1), 400},
 		{"", valid, 403},
 		{"https://example.org", valid, 403},
 		{origin, strings.Replace(valid, "google", "invalid", 1), 400},
@@ -53,5 +59,65 @@ func TestOrganicCounters(t *testing.T) {
 	}
 	if n := testutil.CollectAndCount(count); n != series {
 		t.Fatalf("unexpected series count = %d", n)
+	}
+}
+
+func TestAIReferralsThroughFirstDeployment(t *testing.T) {
+	count := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_organic_total", Help: "Test events."}, []string{"stage", "engine", "landing"})
+	for _, engine := range []string{"chatgpt", "claude", "perplexity", "gemini", "copilot"} {
+		for _, landing := range []string{"integration_chatgpt", "integration_claude_code"} {
+			for _, stage := range []string{"organic_landing", "organic_product_click", "organic_signup", "organic_first_deploy"} {
+				event := fmt.Sprintf(`{"stage":%q,"engine":%q,"landing":%q}`, stage, engine, landing)
+				req := httptest.NewRequest(http.MethodPost, "/v1/analytics/organic", strings.NewReader(event))
+				req.Header.Set("Origin", "https://gregale.dev")
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				Record(w, req, count)
+				if w.Code != http.StatusNoContent || testutil.ToFloat64(count.WithLabelValues(stage, engine, landing)) != 1 {
+					t.Fatalf("expected one accepted event for %s, got status %d", event, w.Code)
+				}
+			}
+		}
+	}
+}
+
+func TestDashboardFiltersMatchAcceptedLabels(t *testing.T) {
+	for _, path := range []string{"../../../deploy/grafana/organic-conversions.json", "../../../deploy/ansible/roles/grafana/files/organic-conversions.json"} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dashboard struct {
+			Templating struct {
+				List []struct {
+					Name    string
+					Query   string
+					Options []struct{ Value string }
+				}
+			}
+		}
+		if err := json.Unmarshal(raw, &dashboard); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string][]string{"engine": organicEngines, "landing": organicLandings}
+		for _, filter := range dashboard.Templating.List {
+			labels, ok := want[filter.Name]
+			if !ok {
+				continue
+			}
+			var options []string
+			for _, opt := range filter.Options {
+				if opt.Value != "$__all" {
+					options = append(options, opt.Value)
+				}
+			}
+			if filter.Query != strings.Join(labels, ",") || !slices.Equal(options, labels) {
+				t.Errorf("%s: stale %s labels", path, filter.Name)
+			}
+			delete(want, filter.Name)
+		}
+		if len(want) > 0 {
+			t.Errorf("%s: missing filters %v", path, want)
+		}
 	}
 }

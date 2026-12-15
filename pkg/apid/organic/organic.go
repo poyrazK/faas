@@ -13,7 +13,7 @@ import (
 // Keep browser-reported conversions separate from authoritative signup metrics.
 // Never create labels from arbitrary paths, query strings or account data.
 var organicStages = []string{"organic_landing", "organic_product_click", "organic_signup", "organic_first_deploy"}
-var organicEngines = []string{"google", "other", "chatgpt"}
+var organicEngines = []string{"google", "other", "chatgpt", "claude", "perplexity", "gemini", "copilot"}
 var organicLandings = []string{
 	"home", "docker_hosting", "railway_alternatives", "railway_migration",
 	"railway_comparison", "postgres_pricing", "postgres_docs", "mcp_comparison",
@@ -21,7 +21,7 @@ var organicLandings = []string{
 	"cloud_run_timeout", "go_deadline", "compatibility", "pricing",
 	"templates", "articles", "docs", "features",
 	"solutions", "research", "vs", "tools",
-	"free_backend", "discord_hosting",
+	"free_backend", "discord_hosting", "integration_claude_code", "integration_chatgpt",
 }
 
 // InitCounters pre-initializes all combinations. Otherwise the first conversion for a
