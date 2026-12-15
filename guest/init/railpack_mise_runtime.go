@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sharedruntime"
 )
 
 // miseRuntimeHelperValue selects the helper that keeps the mise binary out of
@@ -18,7 +19,7 @@ const miseRuntimeHelperValue = "mise-runtime"
 
 const (
 	railpackMiseStep        = "packages:mise"
-	railpackMiseRuntimeStep = "packages:mise:runtime"
+	railpackMiseRuntimeStep = sharedruntime.ToolchainRuntimeStep
 	railpackMiseBinary      = "/usr/local/bin/mise"
 	railpackMiseState       = "/root/.local/state/mise"
 )

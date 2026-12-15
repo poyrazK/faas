@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/sharedruntime"
 )
 
 // The fixture is `railpack plan` (0.46.1) for a Node 22 app with no
@@ -282,5 +284,26 @@ func TestRailpackMiseShimCommandNeverFails(t *testing.T) {
 	run.Env = append(os.Environ(), "PATH=/usr/bin:/bin")
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// The guest classifies the shared runtime from the plan after this rewrite,
+// so the deploy-only step must not cost an app its /app-only layer.
+func TestDropRailpackRuntimeMiseKeepsSharedRuntimeVerdict(t *testing.T) {
+	plan := readRailpackNodePlan(t)
+	// The builder VM's shape: the platform runner base, no apt step.
+	plan["deploy"].(map[string]any)["base"] = map[string]any{"image": "registry.gregale.dev/runner-node24@sha256:" + strings.Repeat("ab", 32)}
+	before := miseTestMarshal(t, plan)
+	after, changed, err := dropRailpackRuntimeMise(before, "", "")
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	const pkg = `{"scripts":{"start":"node index.js"}}`
+	want := sharedruntime.ClassifyNode(before, []byte(pkg))
+	if !want.Eligible {
+		t.Fatalf("fixture not eligible before the rewrite: %+v", want)
+	}
+	if got := sharedruntime.ClassifyNode(after, []byte(pkg)); got.Eligible != want.Eligible || got.Reason != want.Reason || !slices.Equal(got.Start, want.Start) {
+		t.Fatalf("verdict after rewrite = %+v, want %+v", got, want)
 	}
 }
