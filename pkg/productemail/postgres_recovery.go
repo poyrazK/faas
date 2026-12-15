@@ -12,7 +12,7 @@ import (
 )
 
 func recoveryReceiptRow(r sqlc.RecoveryReceiptRow) api.ProductEmailRecoveryReceipt {
-	return api.ProductEmailRecoveryReceipt{ID: stringID(r.ID), RecipientID: stringID(r.SubscriptionID), TenantID: stringID(r.TenantID), ExpectedVersion: r.ExpectedVersion, PreviousGeneration: r.PreviousGeneration, Version: r.Version, Generation: r.Generation, WorkOutcomes: r.WorkOutcomes, HelpReplies: r.HelpReplies, RecoveredAt: r.RecoveredAt.Time}
+	return api.ProductEmailRecoveryReceipt{ID: stringID(r.ID), RecipientID: stringID(r.SubscriptionID), TenantID: stringID(r.TenantID), ExpectedVersion: r.ExpectedVersion, PreviousGeneration: r.PreviousGeneration, Version: r.Version, Generation: r.Generation, WorkOutcomes: r.WorkOutcomes, HelpReplies: r.HelpReplies, BillingNotices: r.BillingNotices, RecoveredAt: r.RecoveredAt.Time}
 }
 func readRecovery(ctx context.Context, db sqlc.DBTX, k Key, id string, now time.Time) (api.ProductEmailRecoveryReceipt, error) {
 	row, err := sqlc.New().RecoveryReceipt(ctx, db, sqlc.RecoveryReceiptParams{ID: pgID(id), SubscriptionID: pgID(k.ID()), WindowStart: pgTime(now.Add(-api.ProductControlNotificationWindow))})
@@ -65,7 +65,7 @@ func (p *Postgres) Recover(ctx context.Context, next Subscription, r api.Product
 	if count >= api.ProductControlEmailRecoveryLimit {
 		return v, ErrLimit
 	}
-	err = q.InsertRecovery(ctx, tx, sqlc.InsertRecoveryParams{ID: pgID(v.ID), SubscriptionID: pgID(v.RecipientID), ExpectedVersion: v.ExpectedVersion, PreviousGeneration: v.PreviousGeneration, Version: v.Version, Generation: v.Generation, WorkOutcomes: v.WorkOutcomes, HelpReplies: v.HelpReplies, RecoveredAt: pgTime(now)})
+	err = q.InsertRecovery(ctx, tx, sqlc.InsertRecoveryParams{ID: pgID(v.ID), SubscriptionID: pgID(v.RecipientID), ExpectedVersion: v.ExpectedVersion, PreviousGeneration: v.PreviousGeneration, Version: v.Version, Generation: v.Generation, WorkOutcomes: v.WorkOutcomes, HelpReplies: v.HelpReplies, BillingNotices: v.BillingNotices, RecoveredAt: pgTime(now)})
 	if err != nil {
 		var failure *pgconn.PgError
 		if errors.As(err, &failure) && failure.Code == "23505" {
@@ -75,7 +75,7 @@ func (p *Postgres) Recover(ctx context.Context, next Subscription, r api.Product
 	}
 	err = q.CancelSuppressedPending(ctx, tx, sqlc.CancelSuppressedPendingParams{SubscriptionID: pgID(next.ID()), UpdatedAt: pgTime(now)})
 	if err == nil {
-		err = q.RecoverSubscription(ctx, tx, sqlc.RecoverSubscriptionParams{ID: pgID(next.ID()), Version: next.Version, RecipientGeneration: next.Generation, WorkOutcomes: next.Work, HelpReplies: next.Help, WorkSince: pgTime(now), ExpiresAt: pgTime(next.ExpiresAt), GrantSealed: append([]byte{}, next.Grant...)})
+		err = q.RecoverSubscription(ctx, tx, sqlc.RecoverSubscriptionParams{ID: pgID(next.ID()), Version: next.Version, RecipientGeneration: next.Generation, WorkOutcomes: next.Work, HelpReplies: next.Help, WorkSince: pgTime(now), ExpiresAt: pgTime(next.ExpiresAt), GrantSealed: append([]byte{}, next.Grant...), BillingNotices: next.Billing})
 	}
 	if err != nil {
 		return v, err

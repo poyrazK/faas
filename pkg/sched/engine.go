@@ -3331,6 +3331,14 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		markOwnerCacheUse(ctx)
 		app, acct, limits, dep = cached.resolved, cached.acct, cached.limits, cached.dep
 		ctx = state.WithRuntimeGenerationGuard(ctx, appID, cached.generation)
+	} else if deploymentID == "" {
+		// Read the live pointer here, then check retirement and pinned settings
+		// once, after the barrier, alongside scaling. resolveApp would apply
+		// the same deployment's policy twice on this path.
+		app, acct, limits, err = e.resolveAppAccount(ctx, appID)
+		if err == nil {
+			dep, err = e.resolveLiveDeployment(ctx, appID)
+		}
 	} else {
 		app, acct, limits, dep, err = e.resolveApp(ctx, appID)
 	}
@@ -3381,12 +3389,9 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		scaling = cached.scaling
 		app.LastScaleInAt, app.LastScaleOutAt = scaling.LastScaleInAt, scaling.LastScaleOutAt
 	} else {
-		app, err = state.ResolveAppForDeployment(ctx, e.store, app, dep)
+		app, scaling, err = e.resolveWakePolicy(ctx, app, dep)
 		if err == nil {
-			scaling, err = e.runtimeScalingStateForDeployment(ctx, app, dep)
-			if err == nil {
-				err = checkWakeEnvironmentOwner(ctx, scaling)
-			}
+			err = checkWakeEnvironmentOwner(ctx, scaling)
 			app.LastScaleInAt, app.LastScaleOutAt = scaling.LastScaleInAt, scaling.LastScaleOutAt
 		}
 	}

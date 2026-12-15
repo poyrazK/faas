@@ -2348,6 +2348,10 @@ const (
 const (
 	ProductControlTrialResolutionInterval = time.Minute
 	ProductControlTrialResolutionBatch    = 100
+	// Members who can manage billing get an inbox update this long before
+	// such a trial ends, and again at the final reminder (amendment 1).
+	ProductControlTrialFirstReminder = 3 * 24 * time.Hour
+	ProductControlTrialFinalReminder = 24 * time.Hour
 )
 
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
@@ -22987,8 +22991,9 @@ const UnclaimedDeployTTLDefault = UnclaimedDeployTTLHoursDefault * time.Hour
 // its pause may take SandboxNamedVolumePauseSecPerGB longer per GB it writes.
 //
 // A resume pinned to its pause's node for a named volume that has no pause
-// version waits SandboxPinnedResumeWaitSec for that node, then boots from the
-// newest version without the capture.
+// version waits SandboxPinnedResumeWaitSec for that node, then is refused
+// (sandbox_volume_version_behind) until the owner accepts booting from the
+// newest version without the capture (ADR-20261209094558 amendment 1).
 const (
 	SandboxNamedVolumePauseSecPerGB = 15
 	SandboxPinnedResumeWaitSec      = 1800

@@ -677,7 +677,7 @@ export async function main(env = process.env) {
     // a report still in flight keeps its id and is applied once.
     // The snapshot carries no health answer: the engine it described stops here.
     beforeCheckpoint: () => { server?.invalidateHealth(); return Promise.all([engine.stop(), refresh?.release(), server?.usage?.flush(checkpointFlushMs)]) },
-    afterRestore: () => { server?.invalidateHealth(); engine.start(); config.accessSafety.restored() },
+    afterRestore: () => { server?.invalidateHealth(); void engine.restart(); config.accessSafety.restored() },
   }
   engine.start()
   server = createServer(config, verify)

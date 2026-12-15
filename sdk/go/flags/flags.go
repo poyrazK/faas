@@ -1,4 +1,4 @@
-package preview
+package flags
 
 import (
 	"bytes"
@@ -172,6 +172,10 @@ type GregaleFlags struct {
 	timeout     time.Duration
 	now         func() time.Time
 	appID       string
+
+	identityMu        sync.Mutex
+	identityToken_    string
+	identityRefreshAt time.Time
 
 	refreshMu sync.Mutex
 	stateMu   sync.RWMutex
@@ -372,12 +376,12 @@ func (f *GregaleFlags) isFresh(now time.Time) bool {
 }
 
 func (f *GregaleFlags) load(parent context.Context) error {
-	ctx, cancel := context.WithTimeout(parent, f.timeout)
-	defer cancel()
-	token, err := f.identityToken(ctx)
+	token, err := f.identityToken(parent)
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(parent, f.timeout)
+	defer cancel()
 	apiURL := *f.apiURL
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL.String(), nil)
 	if err != nil {
@@ -392,6 +396,9 @@ func (f *GregaleFlags) load(parent context.Context) error {
 		return fmt.Errorf("faas: fetch runtime Flags: %w", err)
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		f.forgetIdentityToken()
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("faas: runtime Flags request failed (%s)", response.Status)
 	}

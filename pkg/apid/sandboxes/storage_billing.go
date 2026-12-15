@@ -51,10 +51,31 @@ type StorageBilling struct {
 	Accounts StorageBillingAccounts
 	Log      *slog.Logger
 	Now      func() time.Time
+	// Sink delivers the charges to the billing provider under its policy;
+	// nil, or a sink whose policy is off, only records the months.
+	Sink billing.SandboxStorageLineItemSink
 
 	mu      sync.Mutex
 	scanned time.Time          // the newest ready month already searched for unclosed months
 	pending map[time.Time]bool // ready months with an account still to close
+}
+
+// Billable reports whether paused sandbox storage is billed now: the loop
+// runs and its sink delivers live for the current month. A nil receiver,
+// shadow or off is not billable.
+func (b *StorageBilling) Billable() bool {
+	if b == nil || b.Sink == nil {
+		return false
+	}
+	policy, on := b.Sink.SandboxStorageLineItemPolicy()
+	if !on || policy.Mode != billing.MeterDeliveryLive || !policy.Valid() {
+		return false
+	}
+	now := time.Now().UTC()
+	if b.Now != nil {
+		now = b.Now().UTC()
+	}
+	return !time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Before(policy.EffectiveFrom)
 }
 
 // ClosePeriod closes the month starting at periodStart for every account
@@ -233,6 +254,9 @@ func (b *StorageBilling) CloseDue(ctx context.Context, now time.Time) error {
 		}
 		delete(b.pending, m)
 		b.Log.Info("sandbox storage billing period closed", "period", m.Format("2006-01"), "accounts", n)
+	}
+	if err := b.deliver(ctx, now); err != nil {
+		errs = append(errs, fmt.Errorf("deliver: %w", err))
 	}
 	return errors.Join(errs...)
 }

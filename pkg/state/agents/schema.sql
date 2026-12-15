@@ -477,6 +477,7 @@ CREATE TABLE sandbox_session_volume_attachments (
  mount_path text NOT NULL,
  position smallint NOT NULL,
  pause_version_missing_at timestamptz,
+ older_version_accepted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (session_id, volume_id)
 );
@@ -494,6 +495,19 @@ CREATE TABLE sandbox_storage_hours (
 CREATE TABLE sandbox_storage_sweeps (
  hour timestamptz PRIMARY KEY,
  swept_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_storage_billing_progress (
+ provider text NOT NULL,
+ account_id uuid NOT NULL,
+ period_start timestamptz NOT NULL,
+ mode text NOT NULL,
+ delivered_millicents bigint NOT NULL,
+ pending_millicents bigint NOT NULL,
+ pending_fixed boolean NOT NULL,
+ closed_at timestamptz,
+ version bigint NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (provider, account_id, period_start, mode)
 );
 CREATE TABLE sandbox_storage_billing_periods (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

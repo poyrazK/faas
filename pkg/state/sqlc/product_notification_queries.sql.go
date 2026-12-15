@@ -55,6 +55,32 @@ WITH events AS (
  AND h.version>1 AND h.updated_at>$9::timestamptz
  AND (h.kind='workspace' OR (h.kind='run' AND $8::boolean) OR (h.kind='feature' AND $15::boolean))
  AND ($10::text='' OR ($10='help' AND h.id=$11::uuid))
+ UNION ALL
+ -- A trial that requires a payment method, for members who can manage
+ -- billing: a reminder from 3 days and from 1 day before it ends, then its
+ -- outcome (ADR-20261022180921 amendment 1; notificationTrialSource is the
+ -- memory twin).
+ SELECT 'trial',c.tenant_id,t.kind,''::text,''::text,t.occurred_at,t.source_version
+ FROM product_control_customers c
+ JOIN product_control_revisions v ON v.app_id=c.app_id AND v.revision=c.revision
+ CROSS JOIN LATERAL (
+  SELECT CASE WHEN c.trial_resolved_at IS NOT NULL THEN 'trial_'||c.trial_outcome
+   WHEN $12::timestamptz>=c.trial_ends_at-interval '1 day' THEN 'trial_ends_tomorrow'
+   ELSE 'trial_ends_soon' END AS kind,
+  CASE WHEN c.trial_resolved_at IS NOT NULL THEN c.trial_resolved_at
+   WHEN $12::timestamptz>=c.trial_ends_at-interval '1 day' THEN greatest(c.trial_ends_at-interval '1 day',c.trial_starts_at)
+   ELSE greatest(c.trial_ends_at-interval '3 days',c.trial_starts_at) END AS occurred_at,
+  CASE WHEN c.trial_resolved_at IS NOT NULL THEN 'trial:'||c.trial_outcome||':'||(extract(epoch FROM c.trial_resolved_at)*1000000)::bigint::text
+   WHEN $12::timestamptz>=c.trial_ends_at-interval '1 day' THEN 'trial:1d:'||(extract(epoch FROM c.trial_ends_at)*1000000)::bigint::text
+   ELSE 'trial:3d:'||(extract(epoch FROM c.trial_ends_at)*1000000)::bigint::text END AS source_version
+ ) t
+ WHERE c.account_id=$5 AND c.app_id=$6 AND c.tenant_id=$7
+ AND $16::boolean AND c.trial_ends_at IS NOT NULL
+ AND ((c.trial_resolved_at IS NOT NULL AND c.trial_outcome<>'')
+  OR (c.trial_resolved_at IS NULL AND $12::timestamptz>=c.trial_ends_at-interval '3 days'
+   AND COALESCE((v.spec->'plans'->c.plan->>'requires_payment_method')::boolean,false)))
+ AND t.occurred_at>$9::timestamptz
+ AND ($10::text='' OR ($10='trial' AND c.tenant_id=$11::uuid))
 ), states AS (
  SELECT e.source_kind, e.source_id, e.kind, e.feature, e.help_kind, e.occurred_at, e.source_version,e.source_kind||'/'||e.source_id::text AS notification_id,
  coalesce(a.is_read AND a.source_version=e.source_version,false) AS is_read,
@@ -79,21 +105,22 @@ ORDER BY e.occurred_at DESC,e.notification_id COLLATE "C" DESC
 `
 
 type ProductNotificationListParams struct {
-	UnreadOnly     bool
-	AfterKey       string
-	AfterAt        pgtype.Timestamptz
-	PageLimit      int32
-	AccountID      pgtype.UUID
-	AppID          pgtype.UUID
-	TenantID       pgtype.UUID
-	CanViewWork    bool
-	WindowStart    pgtype.Timestamptz
-	SourceFilter   string
-	SourceIDFilter pgtype.UUID
-	ObservedAt     pgtype.Timestamptz
-	AuthAppID      pgtype.UUID
-	OrganizationID pgtype.UUID
-	CanViewFeature bool
+	UnreadOnly       bool
+	AfterKey         string
+	AfterAt          pgtype.Timestamptz
+	PageLimit        int32
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	TenantID         pgtype.UUID
+	CanViewWork      bool
+	WindowStart      pgtype.Timestamptz
+	SourceFilter     string
+	SourceIDFilter   pgtype.UUID
+	ObservedAt       pgtype.Timestamptz
+	AuthAppID        pgtype.UUID
+	OrganizationID   pgtype.UUID
+	CanViewFeature   bool
+	CanManageBilling bool
 }
 
 type ProductNotificationListRow struct {
@@ -127,6 +154,7 @@ func (q *Queries) ProductNotificationList(ctx context.Context, db DBTX, arg Prod
 		arg.AuthAppID,
 		arg.OrganizationID,
 		arg.CanViewFeature,
+		arg.CanManageBilling,
 	)
 	if err != nil {
 		return nil, err

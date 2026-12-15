@@ -1,4 +1,4 @@
-package preview
+package flags
 
 import (
 	"bytes"
@@ -26,7 +26,12 @@ const (
 	flagEventBatch         = 100
 	flagEventQueueMax      = 1000
 	flagEventFlushInterval = 5 * time.Second
-	flagEventMaxAbsValue   = int64(1_000_000_000_000)
+	// flagIdentityTimeout covers guest-init's 4 s token fetch from the host.
+	flagIdentityTimeout = 5 * time.Second
+	// maxFlagIdentityCacheSeconds caps how long a token is reused; workload
+	// identity tokens live 5 minutes.
+	maxFlagIdentityCacheSeconds = 3600
+	flagEventMaxAbsValue        = int64(1_000_000_000_000)
 	// Product analytics bounds (ADR 20261117084505, pkg/api/limits.go).
 	flagEventMaxProperties       = 10
 	flagEventPropertyValueMaxLen = 256
@@ -199,12 +204,12 @@ func (f *GregaleFlags) Flush(ctx context.Context) error {
 }
 
 func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exposures []flagExposure) (int, error) {
-	ctx, cancel := context.WithTimeout(parent, f.timeout)
-	defer cancel()
-	token, err := f.identityToken(ctx)
+	token, err := f.identityToken(parent)
 	if err != nil {
 		return 0, err
 	}
+	ctx, cancel := context.WithTimeout(parent, f.timeout)
+	defer cancel()
 	payload := map[string]any{"events": batch}
 	if len(exposures) > 0 {
 		payload["exposures"] = exposures
@@ -228,6 +233,9 @@ func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exp
 		return 0, fmt.Errorf("faas: send Flags events: %w", err)
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		f.forgetIdentityToken()
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return 0, fmt.Errorf("faas: Flags events refused (%s)", response.Status)
 	}
@@ -244,16 +252,41 @@ func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exp
 	return min(*result.Accepted, len(batch)), nil
 }
 
-func (f *GregaleFlags) identityToken(ctx context.Context) (string, error) {
+// identityToken returns the workload identity token, cached until shortly
+// before it expires. The fetch has its own budget, flagIdentityTimeout,
+// because guest-init may take up to 4 s to get a token from the host on a
+// cold instance; sharing the request's 2 s timeout dropped event batches.
+func (f *GregaleFlags) identityToken(parent context.Context) (string, error) {
+	f.identityMu.Lock()
+	defer f.identityMu.Unlock()
+	now := f.now()
+	if f.identityToken_ != "" && now.Before(f.identityRefreshAt) {
+		return f.identityToken_, nil
+	}
+	ctx, cancel := context.WithTimeout(parent, max(f.timeout, flagIdentityTimeout))
+	defer cancel()
 	identity, err := f.getJSON(ctx, f.identityURL.String(), maxFlagIdentityBytes, nil)
 	if err != nil {
 		return "", fmt.Errorf("faas: read workload identity: %w", err)
 	}
 	var credentials struct {
 		AccessToken string `json:"access_token"`
+		ExpiresIn   int64  `json:"expires_in"`
 	}
 	if err := json.Unmarshal(identity, &credentials); err != nil || credentials.AccessToken == "" || len(credentials.AccessToken) > maxFlagIdentityTokenSize || strings.ContainsAny(credentials.AccessToken, "\r\n \t") {
 		return "", errors.New("faas: invalid Flags workload identity")
 	}
+	f.identityToken_ = ""
+	if credentials.ExpiresIn > 0 && credentials.ExpiresIn <= maxFlagIdentityCacheSeconds {
+		lifetime := time.Duration(credentials.ExpiresIn) * time.Second
+		f.identityToken_, f.identityRefreshAt = credentials.AccessToken, now.Add(max(lifetime-time.Minute, lifetime/2))
+	}
 	return credentials.AccessToken, nil
+}
+
+// forgetIdentityToken drops the cached token after the API refused it.
+func (f *GregaleFlags) forgetIdentityToken() {
+	f.identityMu.Lock()
+	f.identityToken_ = ""
+	f.identityMu.Unlock()
 }

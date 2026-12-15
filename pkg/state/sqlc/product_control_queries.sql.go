@@ -559,24 +559,28 @@ func (q *Queries) ProductControlPutRevision(ctx context.Context, db DBTX, arg Pr
 }
 
 const productControlResolveTrial = `-- name: ProductControlResolveTrial :exec
-UPDATE product_control_customers SET trial_resolved_at=$1::timestamptz, plan=COALESCE($2::text, plan)
-WHERE account_id=$3 AND app_id=$4 AND tenant_id=$5 AND trial_resolved_at IS NULL
+UPDATE product_control_customers SET trial_resolved_at=$1::timestamptz, plan=COALESCE($2::text, plan),
+  trial_outcome=$3::text
+WHERE account_id=$4 AND app_id=$5 AND tenant_id=$6 AND trial_resolved_at IS NULL
 `
 
 type ProductControlResolveTrialParams struct {
 	ResolvedAt   pgtype.Timestamptz
 	FallbackPlan pgtype.Text
+	TrialOutcome string
 	AccountID    pgtype.UUID
 	AppID        pgtype.UUID
 	TenantID     pgtype.UUID
 }
 
 // Marks a customer's ended trial resolved, moving them to fallback_plan when
-// given (ADR-20261022180921).
+// given (ADR-20261022180921), and records the outcome the inbox reports
+// (amendment 1).
 func (q *Queries) ProductControlResolveTrial(ctx context.Context, db DBTX, arg ProductControlResolveTrialParams) error {
 	_, err := db.Exec(ctx, productControlResolveTrial,
 		arg.ResolvedAt,
 		arg.FallbackPlan,
+		arg.TrialOutcome,
 		arg.AccountID,
 		arg.AppID,
 		arg.TenantID,

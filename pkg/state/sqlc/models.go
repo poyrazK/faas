@@ -15094,6 +15094,7 @@ type ProductControlCustomer struct {
 	TrialEndsAt        pgtype.Timestamptz
 	PaymentMethodAt    pgtype.Timestamptz
 	TrialResolvedAt    pgtype.Timestamptz
+	TrialOutcome       string
 }
 
 type ProductControlCustomerChange struct {
@@ -15160,6 +15161,7 @@ type ProductControlEmailRecovery struct {
 	WorkOutcomes       bool
 	HelpReplies        bool
 	RecoveredAt        pgtype.Timestamptz
+	BillingNotices     bool
 }
 
 type ProductControlEmailRetryReceipt struct {
@@ -15190,6 +15192,8 @@ type ProductControlEmailSubscription struct {
 	PausedAt             pgtype.Timestamptz
 	RecipientGeneration  int64
 	PauseRecipientSealed []byte
+	BillingNotices       bool
+	BillingSince         pgtype.Timestamptz
 }
 
 type ProductControlHead struct {
@@ -19739,15 +19743,16 @@ type SandboxSessionUsage struct {
 
 // ADR-20261209094558 §2.3: the named volumes a session attached at create, read-write or a version read-only.
 type SandboxSessionVolumeAttachment struct {
-	SessionID             pgtype.UUID
-	VolumeID              pgtype.UUID
-	AccountID             pgtype.UUID
-	Mode                  string
-	VersionID             pgtype.UUID
-	MountPath             string
-	Position              int16
-	PauseVersionMissingAt pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
+	SessionID              pgtype.UUID
+	VolumeID               pgtype.UUID
+	AccountID              pgtype.UUID
+	Mode                   string
+	VersionID              pgtype.UUID
+	MountPath              string
+	Position               int16
+	PauseVersionMissingAt  pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	OlderVersionAcceptedAt pgtype.Timestamptz
 }
 
 type SandboxStorageBillingPeriod struct {
