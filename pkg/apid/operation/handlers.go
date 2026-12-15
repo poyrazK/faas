@@ -275,7 +275,7 @@ func (s *Service) StartPlatformTenantSelfOperation(w http.ResponseWriter, r *htt
 
 // StartProductOperation preserves the separate scoped Operations preview gate.
 func (s *Service) StartProductOperation(w http.ResponseWriter, r *http.Request, acct state.Account, req api.ProductStartRequest) {
-	if !s.ProductControlEnabled {
+	if !s.ProductControlEnabled && (s.ProductControlReleased == nil || !s.ProductControlReleased(acct.ID)) {
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "Product Control is unavailable"))
 		return
 	}

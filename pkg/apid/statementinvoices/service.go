@@ -71,12 +71,13 @@ type Service struct {
 	// (ADR-20261020170649); the worker skips accounts it is not. Nil
 	// releases every account.
 	Released func(accountID string) bool
-	// ProductControlEnabled reports the internal release gate for Product Control invoice handling.
-	ProductControlEnabled func() bool
+	// ProductControlEnabled reports whether Product Control is released to an
+	// account (the product_control platform flag, ADR-20261215133653).
+	ProductControlEnabled func(accountID string) bool
 }
 
 func (s *Service) productInvoiceWorkflowEnabled(export state.StatementInvoiceExport) bool {
-	return export.SourceKind == state.StatementSourceProductControl && s.ProductControlEnabled != nil && s.ProductControlEnabled()
+	return export.SourceKind == state.StatementSourceProductControl && s.ProductControlEnabled != nil && s.ProductControlEnabled(export.AccountID)
 }
 
 // released reports whether the worker serves an account's monetization.
