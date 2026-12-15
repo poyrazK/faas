@@ -397,6 +397,16 @@ func admitWithBookings(ctx context.Context, pool interface {
 // count. A non-positive value is left unset, keeping the app's and the
 // plan's.
 func setInstanceBookings(ctx context.Context, tx pgx.Tx, bookedCPU, bookedVCPU int) error {
+	// App wakes normally supply both. Set them in one round trip before
+	// the insert, keeping each setting local to the admission transaction.
+	if bookedCPU > 0 && bookedVCPU > 0 {
+		_, err := tx.Exec(ctx, `SELECT set_config('faas.instance_booked_cpu_millicores', $1::text, true),
+			set_config('faas.instance_booked_vcpu', $2::text, true)`, strconv.Itoa(bookedCPU), strconv.Itoa(bookedVCPU))
+		if err != nil {
+			return fmt.Errorf("booked CPU and vCPU: %w", err)
+		}
+		return nil
+	}
 	if bookedCPU > 0 {
 		if _, err := tx.Exec(ctx, `SELECT set_config('faas.instance_booked_cpu_millicores', $1::text, true)`, strconv.Itoa(bookedCPU)); err != nil {
 			return fmt.Errorf("booked CPU: %w", err)
