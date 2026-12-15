@@ -28,72 +28,151 @@ type SealedBuildSecret struct {
 var errBuildSecretMissing = errors.New("build secrets are not set")
 
 // buildSecretsMissing names the build secrets a deployment's app does not
-// have and where to set them. A PR preview never receives its production
-// app's secrets: it builds with the test values set in that app's pr-preview
-// scope (ADR-20261028090000), so its copy names that scope of the production
-// app, not the preview's own default scope (prod 2026-12-14: a preview build
-// said "not set in scope default" for a secret its production app had in
-// default, and pointed at a build step that never ran).
+// have and where to set them. A pull request's build never receives its
+// production app's secrets: an app preview and a project's PR branch both get
+// the test values set in that app's pr-preview scope (ADR-20261028090000,
+// ADR-20261113121342 amendment 2026-12-03b), so their copy names that scope of
+// the production app, not the scope the build ran in (prod 2026-12-14: a
+// preview build said "not set in scope default" for a secret its production
+// app had in default, and pointed at a build step that never ran).
 type buildSecretsMissing struct {
-	keys  []string
-	app   string // the app the secrets are set on
-	scope string // the scope they are set in
-	// preview is the PR preview's own slug when the build is one; app and
-	// scope are then its production app and api.PreviewEnvScope.
+	// set names the secrets to set: an alias's source, else the key. labels
+	// is how the copy names each: the key, plus its source for an alias.
+	set, labels []string
+	// notGranted are keys the deployment's env_secrets grant leaves out:
+	// setting a secret by that name alone would not reach the build.
+	notGranted []string
+	app        string // the app the secrets are set on
+	scope      string // the scope they are set in
+	// preview names the pull request's build when it is one, such as
+	// "PR preview pr-12-shop" or "PR branch pr-12 of shop"; app and scope
+	// are then the production app and api.PreviewEnvScope.
 	preview string
 }
 
-func newBuildSecretsMissing(app state.App, scope string, keys []string) *buildSecretsMissing {
-	if app.PreviewOfSlug != "" && app.PreviewPrNumber > 0 {
-		return &buildSecretsMissing{keys: keys, app: app.PreviewOfSlug, scope: api.PreviewEnvScope, preview: app.Slug}
+func newBuildSecretsMissing(app state.App, dep state.Deployment, scope string, missing []state.MissingRuntimeSecret) *buildSecretsMissing {
+	e := &buildSecretsMissing{app: app.Slug, scope: scope}
+	switch {
+	case app.PreviewOfSlug != "" && app.PreviewPrNumber > 0:
+		e.app, e.scope, e.preview = app.PreviewOfSlug, api.PreviewEnvScope, "PR preview "+app.Slug
+	case app.PreviewOfSlug == "" && dep.Kind == state.DeploymentKindPreview && strings.HasPrefix(scope, "pr-") && scope != api.PreviewEnvScope:
+		// A project on branch previews builds the pull request into
+		// environment branch pr-{N} of the production app itself.
+		e.scope, e.preview = api.PreviewEnvScope, "PR branch "+scope+" of "+app.Slug
 	}
-	return &buildSecretsMissing{keys: keys, app: app.Slug, scope: scope}
+	for _, m := range missing {
+		switch {
+		case m.NotGranted:
+			e.notGranted = append(e.notGranted, m.Key)
+		case m.Source != "":
+			e.set, e.labels = append(e.set, m.Source), append(e.labels, m.Key+" (reads "+m.Source+")")
+		default:
+			e.set, e.labels = append(e.set, m.Key), append(e.labels, m.Key)
+		}
+	}
+	return e
 }
 
 func (e *buildSecretsMissing) Unwrap() error { return errBuildSecretMissing }
 
 func (e *buildSecretsMissing) Error() string {
-	keys := strings.Join(e.keys, ", ")
-	if e.preview != "" {
-		return fmt.Sprintf("%s: %s not set for PR preview %s, which gets secrets only from the %s scope of %s; set them with `%s`",
-			errBuildSecretMissing, keys, e.preview, e.scope, e.app, e.setCommand())
+	var parts []string
+	if len(e.set) > 0 {
+		labels := strings.Join(e.labels, ", ")
+		if e.preview != "" {
+			parts = append(parts, fmt.Sprintf("%s not set for %s, which receives none of the secrets of %s, only the values in its %s scope; set %s with `%s`",
+				labels, e.preview, e.app, e.scope, pronoun(e.set), e.setCommand(false)))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s not set in scope %s of %s; set %s with `%s`", labels, e.scope, e.app, pronoun(e.set), e.setCommand(false)))
+		}
 	}
-	return fmt.Sprintf("%s: %s not set in scope %s of %s; set them with `%s`", errBuildSecretMissing, keys, e.scope, e.app, e.setCommand())
+	if len(e.notGranted) > 0 {
+		parts = append(parts, fmt.Sprintf("%s left out of the deployment's env_secrets grant; add %s to env_secrets",
+			strings.Join(e.notGranted, ", "), e.grantEntries()))
+	}
+	return fmt.Sprintf("%s: %s", errBuildSecretMissing, strings.Join(parts, "; "))
+}
+
+// pronoun is "it" for one name and "them" for more.
+func pronoun(names []string) string {
+	if len(names) > 1 {
+		return "them"
+	}
+	return "it"
 }
 
 // setCommand is the CLI command that sets every missing secret where the
-// build reads it. Slugs, scopes and secret names are validated identifiers,
-// so the command never carries customer free text.
-func (e *buildSecretsMissing) setCommand() string {
-	pairs := make([]string, len(e.keys))
-	for i, key := range e.keys {
-		pairs[i] = key + "=<value>"
+// build reads it, or the keys a grant leaves out as build-only secrets, which
+// builds read outside the grant (ADR-20261209114649). Slugs, scopes and
+// secret names are validated identifiers, so the command never carries
+// customer free text.
+func (e *buildSecretsMissing) setCommand(buildOnly bool) string {
+	names, flag := e.set, ""
+	if buildOnly {
+		names, flag = e.notGranted, " --build-only"
 	}
-	return fmt.Sprintf("gregale env set --app %s --env %s %s", e.app, e.scope, strings.Join(pairs, " "))
+	pairs := make([]string, len(names))
+	for i, name := range names {
+		pairs[i] = name + "=<value>"
+	}
+	return fmt.Sprintf("gregale env set --app %s --env %s %s%s", e.app, e.scope, strings.Join(pairs, " "), flag)
+}
+
+// grantEntries is the env_secrets entries that grant the left-out keys.
+func (e *buildSecretsMissing) grantEntries() string {
+	entries := make([]string, len(e.notGranted))
+	for i, key := range e.notGranted {
+		entries[i] = "`" + key + ": " + api.SecretRefPrefix + key + "`"
+	}
+	return strings.Join(entries, ", ")
 }
 
 // copy is the deployment's hint, why and fix. No build step ran, so
 // build_failed's "one of your build steps exited non-zero" would send the
 // customer to an empty build log.
 func (e *buildSecretsMissing) copy() (hint, why, fix string) {
-	keys, them := strings.Join(e.keys, ", "), "it"
-	if len(e.keys) > 1 {
-		them = "them"
-	}
 	hint = "a secret the build mounts is not set, so no build step ran"
+	var whys, fixes []string
+	if len(e.set) > 0 {
+		labels, them := strings.Join(e.labels, ", "), pronoun(e.set)
+		switch {
+		case e.preview != "":
+			whys = append(whys, fmt.Sprintf("the build mounts %s, and %s does not have %s: a pull request's build never receives the secrets of %s, only the test values set in its %s scope",
+				labels, e.preview, them, e.app, e.scope))
+			fixes = append(fixes, fmt.Sprintf("• set a test value for pull requests: `%s`", e.setCommand(false)),
+				"• use a test credential, never a production one: anyone who can open a pull request runs code that can read it")
+		case len(e.set) > 1:
+			whys = append(whys, fmt.Sprintf("the build mounts %s, and %s has no secrets by those names in scope %s", labels, e.app, e.scope))
+			fixes = append(fixes, fmt.Sprintf("• set them: `%s`", e.setCommand(false)))
+		default:
+			whys = append(whys, fmt.Sprintf("the build mounts %s, and %s has no secret by that name in scope %s", labels, e.app, e.scope))
+			fixes = append(fixes, fmt.Sprintf("• set it: `%s`", e.setCommand(false)))
+		}
+	}
+	if len(e.notGranted) > 0 {
+		keys := strings.Join(e.notGranted, ", ")
+		whys = append(whys, fmt.Sprintf("the deployment lists the secrets it receives in env_secrets, and %s %s not among them, so the build cannot read %s even where %s has %s",
+			keys, isAre(e.notGranted), pronoun(e.notGranted), e.app, pronoun(e.notGranted)))
+		fixes = append(fixes, fmt.Sprintf("• add %s to the deployment's env_secrets", e.grantEntries()))
+		if e.preview == "" {
+			fixes = append(fixes, fmt.Sprintf("• or, if only the build reads %s, set %s build-only, which builds read outside env_secrets: `%s`",
+				pronoun(e.notGranted), pronoun(e.notGranted), e.setCommand(true)))
+		}
+	}
 	if e.preview != "" {
-		why = fmt.Sprintf("the build mounts %s, and PR preview %s does not have %s: a pull-request preview never receives the secrets of %s, only the test values set in its %s scope",
-			keys, e.preview, them, e.app, e.scope)
-		fix = fmt.Sprintf("• set a test value for previews: `%s`\n• push to the pull request again; its next preview build receives the value\n• use a test credential, never a production one: anyone who can open a pull request runs code that can read it",
-			e.setCommand())
-		return hint, why, fix
+		fixes = append(fixes, "• push to the pull request again; its next build receives the change")
+	} else {
+		fixes = append(fixes, "• deploy again")
 	}
-	why = fmt.Sprintf("the build mounts %s, and %s has no secret by that name in scope %s", keys, e.app, e.scope)
-	if len(e.keys) > 1 {
-		why = fmt.Sprintf("the build mounts %s, and %s has no secrets by those names in scope %s", keys, e.app, e.scope)
+	return hint, strings.Join(whys, "; and "), strings.Join(fixes, "\n")
+}
+
+// isAre is "is" for one name and "are" for more.
+func isAre(names []string) string {
+	if len(names) > 1 {
+		return "are"
 	}
-	fix = fmt.Sprintf("• set %s: `%s`\n• deploy again", them, e.setCommand())
-	return hint, why, fix
+	return "is"
 }
 
 // loadBuildSecrets reads the ciphertext of the secrets a build mounts. Each
@@ -124,7 +203,7 @@ func loadBuildSecrets(ctx context.Context, store state.Store, app state.App, dep
 	for _, secret := range secrets {
 		names = append(names, secret.Secret)
 	}
-	sources, missing, err := state.ResolveRuntimeSecretSources(snapshot, intent, names)
+	sources, missing, err := state.ResolveRuntimeSecretSourcesExplained(snapshot, intent, names)
 	if errors.Is(err, state.ErrRuntimeSecretReleaseOnly) {
 		return nil, fmt.Errorf("%w: %w", errBuildSecretMissing, err)
 	}
@@ -132,7 +211,7 @@ func loadBuildSecrets(ctx context.Context, store state.Store, app state.App, dep
 		return nil, fmt.Errorf("load build secrets: %w", err)
 	}
 	if len(missing) > 0 {
-		return nil, newBuildSecretsMissing(app, scope, missing)
+		return nil, newBuildSecretsMissing(app, dep, scope, missing)
 	}
 	sealed := make([]SealedBuildSecret, len(sources))
 	for i, source := range sources {

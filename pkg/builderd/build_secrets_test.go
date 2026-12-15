@@ -55,62 +55,135 @@ func TestLoadBuildSecrets(t *testing.T) {
 	if got, err := loadBuildSecrets(t.Context(), store, app, defaultDep, nil); err != nil || got != nil {
 		t.Fatalf("no secrets = %+v, %v", got, err)
 	}
+
+	// A PR preview of the app does not see its production secret and is
+	// told to set a test value in the production app's pr-preview scope.
+	preview, err := store.CreateApp(t.Context(), state.App{AccountID: acct.ID, Slug: "pr-7-build-secrets", PreviewOfSlug: app.Slug, PreviewPrNumber: 7,
+		RAMMB: 256, IdleTimeoutS: 60, MaxConcurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewDep, err := store.CreateDeployment(t.Context(), state.Deployment{AppID: preview.ID, Kind: state.DeploymentKindPreview})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = loadBuildSecrets(t.Context(), store, preview, previewDep, []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}})
+	if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), "NPM_TOKEN not set for PR preview pr-7-build-secrets") ||
+		!strings.Contains(err.Error(), "`gregale env set --app build-secrets --env pr-preview NPM_TOKEN=<value>`") {
+		t.Fatalf("PR preview missing secret error = %v", err)
+	}
 }
 
-// A PR preview never has its production app's secrets; it builds with the
-// production app's pr-preview scope, so a missing secret names that scope of
-// the production app (ADR-20261028090000), not the preview's default scope.
+// A pull request's build never has its production app's secrets; an app
+// preview and a PR branch both build with the production app's pr-preview
+// scope, so a missing secret names that scope of the production app
+// (ADR-20261028090000, ADR-20261113121342), not the scope the build ran in.
+// An alias names its source, and a key the deployment's env_secrets grant
+// leaves out is reported as that, not as unset.
 func TestBuildSecretsMissingNamesWhereToSetThem(t *testing.T) {
+	notSet := func(keys ...string) []state.MissingRuntimeSecret {
+		out := make([]state.MissingRuntimeSecret, len(keys))
+		for i, key := range keys {
+			out[i] = state.MissingRuntimeSecret{Key: key}
+		}
+		return out
+	}
 	for _, tc := range []struct {
 		name               string
 		app                state.App
+		dep                state.Deployment
 		scope              string
-		keys               []string
+		missing            []state.MissingRuntimeSecret
 		wantErr, wantCmd   string
 		wantWhy, wantFixes string
 	}{
 		{
-			name:    "production app",
-			app:     state.App{Slug: "shop-api"},
-			scope:   api.DefaultEnvScope,
-			keys:    []string{"GH_TOKEN"},
-			wantErr: "build secrets are not set: GH_TOKEN not set in scope default of shop-api; set them with `gregale env set --app shop-api --env default GH_TOKEN=<value>`",
-			wantCmd: "`gregale env set --app shop-api --env default GH_TOKEN=<value>`",
-			wantWhy: "the build mounts GH_TOKEN, and shop-api has no secret by that name in scope default",
+			name:      "production app",
+			app:       state.App{Slug: "shop-api"},
+			scope:     api.DefaultEnvScope,
+			missing:   notSet("GH_TOKEN"),
+			wantErr:   "build secrets are not set: GH_TOKEN not set in scope default of shop-api; set it with `gregale env set --app shop-api --env default GH_TOKEN=<value>`",
+			wantCmd:   "`gregale env set --app shop-api --env default GH_TOKEN=<value>`",
+			wantWhy:   "the build mounts GH_TOKEN, and shop-api has no secret by that name in scope default",
+			wantFixes: "• deploy again",
 		},
 		{
 			name:    "project environment, two keys",
 			app:     state.App{Slug: "shop-api"},
 			scope:   "staging",
-			keys:    []string{"GH_TOKEN", "NPM_TOKEN"},
-			wantErr: "build secrets are not set: GH_TOKEN, NPM_TOKEN not set in scope staging of shop-api",
+			missing: notSet("GH_TOKEN", "NPM_TOKEN"),
+			wantErr: "build secrets are not set: GH_TOKEN, NPM_TOKEN not set in scope staging of shop-api; set them",
 			wantCmd: "`gregale env set --app shop-api --env staging GH_TOKEN=<value> NPM_TOKEN=<value>`",
 			wantWhy: "the build mounts GH_TOKEN, NPM_TOKEN, and shop-api has no secrets by those names in scope staging",
 		},
 		{
+			name:    "alias of an unset secret",
+			app:     state.App{Slug: "shop-api"},
+			scope:   "production",
+			missing: []state.MissingRuntimeSecret{{Key: "NPM_TOKEN", Source: "REAL_NPM_TOKEN"}},
+			wantErr: "NPM_TOKEN (reads REAL_NPM_TOKEN) not set in scope production of shop-api",
+			wantCmd: "`gregale env set --app shop-api --env production REAL_NPM_TOKEN=<value>`",
+			wantWhy: "the build mounts NPM_TOKEN (reads REAL_NPM_TOKEN), and shop-api has no secret by that name",
+		},
+		{
+			name:      "left out of the grant",
+			app:       state.App{Slug: "shop-api"},
+			scope:     "production",
+			missing:   []state.MissingRuntimeSecret{{Key: "SHARED_TOKEN", NotGranted: true}},
+			wantErr:   "SHARED_TOKEN left out of the deployment's env_secrets grant; add `SHARED_TOKEN: secret:SHARED_TOKEN` to env_secrets",
+			wantCmd:   "`gregale env set --app shop-api --env production SHARED_TOKEN=<value> --build-only`",
+			wantWhy:   "the deployment lists the secrets it receives in env_secrets, and SHARED_TOKEN is not among them, so the build cannot read it even where shop-api has it",
+			wantFixes: "• add `SHARED_TOKEN: secret:SHARED_TOKEN` to the deployment's env_secrets",
+		},
+		{
 			name:      "PR preview",
 			app:       state.App{Slug: "pr-12-shop-api", PreviewOfSlug: "shop-api", PreviewPrNumber: 12},
+			dep:       state.Deployment{Kind: state.DeploymentKindPreview},
 			scope:     api.DefaultEnvScope,
-			keys:      []string{"GH_TOKEN"},
-			wantErr:   "build secrets are not set: GH_TOKEN not set for PR preview pr-12-shop-api, which gets secrets only from the pr-preview scope of shop-api",
+			missing:   notSet("GH_TOKEN"),
+			wantErr:   "build secrets are not set: GH_TOKEN not set for PR preview pr-12-shop-api, which receives none of the secrets of shop-api, only the values in its pr-preview scope; set it with",
 			wantCmd:   "`gregale env set --app shop-api --env pr-preview GH_TOKEN=<value>`",
-			wantWhy:   "PR preview pr-12-shop-api does not have it: a pull-request preview never receives the secrets of shop-api, only the test values set in its pr-preview scope",
+			wantWhy:   "PR preview pr-12-shop-api does not have it: a pull request's build never receives the secrets of shop-api, only the test values set in its pr-preview scope",
 			wantFixes: "push to the pull request again",
+		},
+		{
+			// A project on branch previews builds the pull request into
+			// environment branch pr-{N} of the production app.
+			name:      "PR branch",
+			app:       state.App{Slug: "shop-api", ProjectID: "project"},
+			dep:       state.Deployment{Kind: state.DeploymentKindPreview},
+			scope:     "pr-12",
+			missing:   notSet("GH_TOKEN"),
+			wantErr:   "GH_TOKEN not set for PR branch pr-12 of shop-api, which receives none of the secrets of shop-api, only the values in its pr-preview scope",
+			wantCmd:   "`gregale env set --app shop-api --env pr-preview GH_TOKEN=<value>`",
+			wantWhy:   "PR branch pr-12 of shop-api does not have it",
+			wantFixes: "push to the pull request again",
+		},
+		{
+			// A branch someone made by hand copies production's secrets and
+			// keeps its own scope.
+			name:    "hand-made branch",
+			app:     state.App{Slug: "shop-api", ProjectID: "project"},
+			dep:     state.Deployment{Kind: state.DeploymentKindDockerfile},
+			scope:   "pr-12",
+			missing: notSet("GH_TOKEN"),
+			wantErr: "GH_TOKEN not set in scope pr-12 of shop-api",
+			wantCmd: "`gregale env set --app shop-api --env pr-12 GH_TOKEN=<value>`",
 		},
 		{
 			// An ad-hoc preview (no pull request) keeps its own scope.
 			name:    "developer preview",
 			app:     state.App{Slug: "dev-shop-api", PreviewOfSlug: "shop-api"},
 			scope:   api.DefaultEnvScope,
-			keys:    []string{"GH_TOKEN"},
+			missing: notSet("GH_TOKEN"),
 			wantErr: "GH_TOKEN not set in scope default of dev-shop-api",
 			wantCmd: "`gregale env set --app dev-shop-api --env default GH_TOKEN=<value>`",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := newBuildSecretsMissing(tc.app, tc.scope, tc.keys)
-			if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), tc.wantCmd) {
-				t.Fatalf("error = %q; want %q and %q", err.Error(), tc.wantErr, tc.wantCmd)
+			err := newBuildSecretsMissing(tc.app, tc.dep, tc.scope, tc.missing)
+			if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %q; want %q", err.Error(), tc.wantErr)
 			}
 			hint, why, fix := err.copy()
 			if !strings.Contains(hint, "no build step ran") || !strings.Contains(why, tc.wantWhy) || !strings.Contains(fix, tc.wantCmd) || !strings.Contains(fix, tc.wantFixes) {
@@ -184,7 +257,7 @@ func TestLoadBuildSecretsResolvesLikeTheRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = loadBuildSecrets(ctx, store, app, granted, []api.DockerfileBuildSecret{{ID: "shared", Secret: "SHARED_TOKEN"}})
-	if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), "SHARED_TOKEN not set") {
+	if !errors.Is(err, errBuildSecretMissing) || !strings.Contains(err.Error(), "SHARED_TOKEN left out of the deployment's env_secrets grant") {
 		t.Fatalf("granted deployment read a project secret: %v", err)
 	}
 }
