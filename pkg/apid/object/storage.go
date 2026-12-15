@@ -288,7 +288,11 @@ func BucketProblem(w http.ResponseWriter, err error) {
 }
 
 func decodeBucketRequest(w http.ResponseWriter, r *http.Request, out any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	return decodeBucketRequestLimit(w, r, out, api.MaxObjectControlRequestBytes)
+}
+
+func decodeBucketRequestLimit(w http.ResponseWriter, r *http.Request, out any, limit int64) bool {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	var extra any
 	if d.Decode(out) != nil || d.Decode(&extra) != io.EOF {
@@ -799,12 +803,16 @@ func (s *Service) DeleteBucketObject(w http.ResponseWriter, r *http.Request, acc
 
 func (s *Service) SignBucketObject(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
-	var req objectstorage.SignRequest
+	var req api.ObjectRecoverySignRequest
 	if !decodeBucketRequest(w, r, &req) {
 		return
 	}
+	if req.Recovery != nil && !req.ValidRecoveryRead() {
+		BucketProblem(w, objectstorage.ErrInvalid)
+		return
+	}
 	handler := func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		s.issueSignedBucketObject(w, r, acct, req)
+		s.issueSignedBucketObject(w, r, acct, objectstorage.SignRequest(req.ObjectSignRequest), req.Recovery)
 	}
 	if req.Method == http.MethodPut {
 		s.Host.RequireScope(api.ScopesStorageWriteSurface...)(handler)(w, r, acct)

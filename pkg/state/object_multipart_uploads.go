@@ -167,6 +167,18 @@ type ObjectMultipartCompletionStore interface {
 	RejectObjectMultipartCompletionResult(context.Context, ObjectMultipartUpload, ObjectMultipartCompletionResult, string) error
 }
 
+// ObjectMultipartRepairGuardStore fences the first dispatch of a repair
+// until the completion owner has checked the destination under key custody.
+type ObjectMultipartRepairGuardStore interface {
+	ObjectMultipartRepairGuard(context.Context, ObjectMultipartUpload) (*ObjectMultipartRepairGuard, error)
+	DispatchVerifiedObjectMultipartCompletion(context.Context, ObjectMultipartUpload, ObjectMultipartRepairGuard) error
+}
+
+type ObjectMultipartRepairGuard struct {
+	// Empty means the key must have no current object or delete marker.
+	ExpectedNativeVersionID string
+}
+
 // OwnedMultipartCompletionReservationStore isolates the first owned-node
 // attempt's capacity hold until dispatch becomes definitive or uncertain.
 type OwnedMultipartCompletionReservationStore interface {

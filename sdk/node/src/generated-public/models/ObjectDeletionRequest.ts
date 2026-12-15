@@ -12,5 +12,9 @@ export type ObjectDeletionRequest = {
    * Omit for ordinary deletion; use null or an owned public version UUID for permanent deletion.
    */
   version_id?: string;
+  /**
+   * For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to require an empty key. Omit version_id when using this precondition.
+   */
+  expected_current_version_id?: string;
 };
 

@@ -1,0 +1,259 @@
+package s3replication
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/s3replication/backfilldb"
+	"github.com/onebox-faas/faas/pkg/s3replication/workdb"
+)
+
+type SourceAuditRunner struct {
+	Store     Store
+	Placement APIPlacement
+}
+
+// Start resumes the active source coverage audit or starts a fresh scan.
+func (r SourceAuditRunner) Start(ctx context.Context, policyID string) (string, error) {
+	if _, err := r.Store.readBackfill(ctx, policyID); err != nil {
+		return "", err
+	}
+	id, err := workdb.New().StartReplicationSourceAudit(ctx, r.Store.Pool, workdb.StartReplicationSourceAuditParams{
+		PolicyID: policyID, AuditID: uuid.NewString(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrPolicyUnavailable
+	}
+	return id, err
+}
+
+type sourceAuditPage struct {
+	next             sourceVersionCursor
+	lastReviewedKey  string
+	scanned, skipped int64
+	candidates       []sourceVersionCandidate
+}
+
+// RunPage checks a bounded source inventory page. It persists evidence and
+// the continuation together so an interruption can safely replay the page.
+func (r SourceAuditRunner) RunPage(ctx context.Context, policyID, auditID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, auditPageTimeout)
+	defer cancel()
+	q, pool := workdb.New(), r.Store.Pool
+	scan, err := readSourceAudit(ctx, pool, policyID, auditID)
+	if err != nil || scan.CompletedAt.Valid {
+		return scan.CompletedAt.Valid, err
+	}
+	current, err := r.Store.readBackfill(ctx, policyID)
+	if err != nil {
+		return false, err
+	}
+	policy := current.policy
+	preflight, stop := context.WithTimeout(ctx, auditPreflightTimeout)
+	err = r.Placement.CheckVersioning(preflight, policy)
+	stop()
+	if err != nil {
+		return false, fmt.Errorf("check source audit placements: %w", err)
+	}
+	page, err := r.readPage(ctx, policy, scan)
+	if err != nil {
+		return false, err
+	}
+	if len(page.candidates) == 0 {
+		return r.Store.checkpointSourceAudit(ctx, policy, scan, page, nil, nil)
+	}
+
+	payload, err := json.Marshal(page.candidates)
+	if err != nil {
+		return false, err
+	}
+	initial, err := q.ReadReplicationSourceAuditEvidence(ctx, pool, workdb.ReadReplicationSourceAuditEvidenceParams{
+		PolicyID: policyID, Candidates: payload,
+	})
+	if err != nil {
+		return false, fmt.Errorf("read initial source coverage evidence: %w", err)
+	}
+	seen := make(map[string]string, len(initial))
+	for _, row := range initial {
+		seen[row.ObjectKey] = row.CoverageState
+	}
+	for _, item := range page.candidates {
+		if seen[item.Key] != "gap" {
+			continue
+		}
+		probe, stop := context.WithTimeout(ctx, auditProbeTimeout)
+		observed, err := r.Placement.Current(probe, policy.App, policy.SourceBucket, item.Key)
+		stop()
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		switch {
+		case err != nil:
+			seen[item.Key] = "unverified"
+		case observed.Deleted || observed.ID != item.Version:
+			seen[item.Key] = "deferred"
+		case observed.ETag != item.ETag:
+			seen[item.Key] = "unverified"
+		}
+	}
+	return r.Store.checkpointSourceAudit(ctx, policy, scan, page, payload, seen)
+}
+
+func (r SourceAuditRunner) readPage(ctx context.Context, policy Policy, scan workdb.ObjectReplicationSourceAudit) (sourceAuditPage, error) {
+	cursor := sourceVersionCursor{scan.KeyMarker, scan.VersionMarker}
+	listing, err := r.Placement.Client.ListObjectBucketVersions(ctx, policy.App, policy.SourceBucket,
+		api.ObjectVersionListRequest{Prefix: policy.Prefix, Limit: auditPageSize, KeyMarker: cursor.key, VersionIDMarker: cursor.version})
+	if err != nil {
+		return sourceAuditPage{}, fmt.Errorf("list source audit versions: %w", err)
+	}
+	batch, err := validateSourceVersionPage(policy.Prefix, cursor, listing, auditPageSize)
+	if err != nil {
+		return sourceAuditPage{}, fmt.Errorf("validate source audit listing: %w", err)
+	}
+	// The provider can group data versions and delete markers separately
+	// within a page. Visit keys in order without changing its continuation.
+	slices.SortFunc(batch.items, func(a, b sourceVersionCandidate) int { return strings.Compare(a.Key, b.Key) })
+	page := sourceAuditPage{
+		next: batch.next, lastReviewedKey: scan.LastReviewedKey,
+		scanned: int64(batch.scanned), skipped: int64(batch.markers + batch.nulls),
+		candidates: make([]sourceVersionCandidate, 0, len(batch.items)),
+	}
+	for _, item := range batch.items {
+		// A page can start inside the history of the previous key. Count
+		// that key once even when the listing shifts during pagination.
+		if item.Key <= page.lastReviewedKey {
+			continue
+		}
+		page.lastReviewedKey = item.Key
+		if item.Size > MaxPilotObjectBytes || !validKey(item.Key) {
+			page.skipped++
+			continue
+		}
+		page.candidates = append(page.candidates, item)
+	}
+	return page, nil
+}
+
+func (s Store) checkpointSourceAudit(ctx context.Context, policy Policy, scan workdb.ObjectReplicationSourceAudit,
+	page sourceAuditPage, candidates []byte, seen map[string]string,
+) (bool, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := backfilldb.New().LockBackfillPolicy(ctx, tx, policy.ID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = ErrPolicyUnavailable
+		}
+		return false, err
+	}
+	current, err := readBackfill(ctx, tx, policy.ID)
+	if err != nil {
+		return false, err
+	}
+	if current.policy != policy {
+		return false, ErrPolicyUnavailable
+	}
+	q := workdb.New()
+	id := scan.ID.String()
+	_, err = q.LockReplicationSourceAuditPage(ctx, tx, workdb.LockReplicationSourceAuditPageParams{
+		PolicyID: policy.ID, AuditID: id, ExpectedPages: scan.Pages,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if page.next.key != "" {
+		saved, err := q.RecordReplicationSourceAuditBoundary(ctx, tx, workdb.RecordReplicationSourceAuditBoundaryParams{
+			AuditID: id, KeyMarker: page.next.key, VersionMarker: page.next.version,
+		})
+		if err != nil {
+			return false, err
+		}
+		if saved == 0 {
+			return false, errors.New("source audit pagination repeated a committed boundary")
+		}
+	}
+
+	checkpoint := workdb.CheckpointReplicationSourceAuditParams{
+		AuditID: id, KeyMarker: page.next.key, VersionMarker: page.next.version, LastReviewedKey: page.lastReviewedKey,
+		Scanned: page.scanned, Skipped: page.skipped,
+	}
+	if len(page.candidates) > 0 {
+		// Read exact-version evidence again after locking the checkpoint.
+		// Capture or copy may have advanced while we checked the source.
+		rows, err := q.ReadReplicationSourceAuditEvidence(ctx, tx, workdb.ReadReplicationSourceAuditEvidenceParams{
+			PolicyID: policy.ID, Candidates: candidates,
+		})
+		if err != nil {
+			return false, err
+		}
+		latest := make(map[string]string, len(rows))
+		for _, row := range rows {
+			latest[row.ObjectKey] = row.CoverageState
+		}
+		findings := classifySourceAuditPage(&checkpoint, page.candidates, seen, latest)
+		if len(findings) != 0 {
+			payload, err := json.Marshal(findings)
+			if err != nil {
+				return false, err
+			}
+			if err := q.RecordReplicationSourceAuditFindings(ctx, tx, workdb.RecordReplicationSourceAuditFindingsParams{
+				AuditID: id, Findings: payload,
+			}); err != nil {
+				return false, err
+			}
+		}
+	}
+	if err := q.CheckpointReplicationSourceAudit(ctx, tx, checkpoint); err != nil {
+		return false, err
+	}
+	return page.next.key == "", tx.Commit(ctx)
+}
+
+func classifySourceAuditPage(checkpoint *workdb.CheckpointReplicationSourceAuditParams,
+	candidates []sourceVersionCandidate, seen, latest map[string]string,
+) []SourceAuditFinding {
+	var findings []SourceAuditFinding
+	for _, item := range candidates {
+		state := latest[item.Key]
+		switch observation := seen[item.Key]; {
+		case observation == "deferred" || observation == "unverified":
+			state = observation
+		case state == "gap" && observation != "gap":
+			// Coverage vanished after the initial check. Revisit this key
+			// in a later scan because we did not recheck its source identity.
+			state = "deferred"
+		}
+		switch state {
+		case "replicated":
+			checkpoint.Replicated++
+		case "queued":
+			checkpoint.Queued++
+		case "blocked":
+			checkpoint.Blocked++
+		default:
+			switch state {
+			case "gap":
+				checkpoint.Gaps++
+			case "deferred":
+				checkpoint.Deferred++
+			default:
+				state = "unverified"
+				checkpoint.Unverified++
+			}
+			findings = append(findings, SourceAuditFinding{Key: item.Key, SourceVersionID: item.Version, Code: state})
+		}
+	}
+	return findings
+}

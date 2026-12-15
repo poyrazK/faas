@@ -16,7 +16,7 @@ type ObjectDeletion struct {
 	NativeGCS                                                  bool                                   `json:"-"`
 	RecoveryClaimed                                            bool                                   `json:"-"`
 	AccountID, AppID, Token, ProviderStatus, ProviderVersionID string                                 `json:"-"`
-	TargetProviderVersionID                                    string                                 `json:"-"`
+	TargetProviderVersionID, ExpectedCurrentVersionID          string                                 `json:"-"`
 	Baseline                                                   []string                               `json:"-"`
 	LeaseUntil, RetryAt                                        time.Time                              `json:"-"`
 	ReservedBytes                                              int64                                  `json:"-"`
@@ -57,7 +57,7 @@ type ObjectLifecycleDeletionActivityStore interface {
 }
 
 func newDeletionIntent(j ObjectDeletion) ObjectDeletion {
-	return ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: j.ID, BucketID: j.BucketID, Key: j.Key, Selector: j.Selector}, AccountID: j.AccountID, AppID: j.AppID, Token: j.Token, NativeGCS: j.NativeGCS, Lifecycle: cloneLifecycleDeletionBinding(j.Lifecycle)}
+	return ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: j.ID, BucketID: j.BucketID, Key: j.Key, Selector: j.Selector}, AccountID: j.AccountID, AppID: j.AppID, Token: j.Token, NativeGCS: j.NativeGCS, ExpectedCurrentVersionID: j.ExpectedCurrentVersionID, Lifecycle: cloneLifecycleDeletionBinding(j.Lifecycle)}
 }
 
 func deletionActive(j ObjectDeletion) bool    { return j.State == "prepared" || j.State == "dispatched" }
@@ -77,6 +77,10 @@ func validDeletionIdentity(j ObjectDeletion) bool {
 		if e != nil {
 			return false
 		}
+	}
+	if expected := j.ExpectedCurrentVersionID; expected != "" &&
+		(j.Selector != "" || j.NativeGCS || j.Lifecycle != nil || expected != api.ObjectDeletionExpectAbsent && (expected == "null" || !ValidObjectVersionID(expected))) {
+		return false
 	}
 	return j.Key != "" && len(j.Key) <= api.MaxObjectS3ListTextBytes && utf8.ValidString(j.Key) && !strings.ContainsRune(j.Key, 0) && (j.Selector == "" || ValidObjectVersionID(j.Selector)) && j.Token != "" && len(j.Token) <= 128 && validLifecycleDeletionBinding(j.Lifecycle, j.Selector)
 }

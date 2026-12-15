@@ -91,7 +91,7 @@ func (m *MemStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, po
 		if old.AccountID != j.AccountID || old.BucketID != j.BucketID {
 			return ObjectDeletion{}, false, ErrNotFound
 		}
-		if old.Key != j.Key || old.Selector != j.Selector || !sameLifecycleDeletionBinding(old.Lifecycle, j.Lifecycle) {
+		if old.Key != j.Key || old.Selector != j.Selector || old.ExpectedCurrentVersionID != j.ExpectedCurrentVersionID || !sameLifecycleDeletionBinding(old.Lifecycle, j.Lifecycle) {
 			return old, false, ErrConflict
 		}
 		return cloneDeletion(old), false, nil
@@ -143,6 +143,9 @@ func (m *MemStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, po
 			}
 			j.ProviderStatus = "GCS_" + v.ObservedStatus
 		}
+	}
+	if j.ExpectedCurrentVersionID != "" && (j.ProviderStatus != "Enabled" || v.DesiredStatus != "Enabled" || v.State != "ready") {
+		return j, false, ErrConflict
 	}
 	if j.Selector == "" && j.ProviderStatus != "" && !nativeGCSDeletionStatus(j.ProviderStatus) {
 		j.ReservedBytes = int64(len(j.Key))

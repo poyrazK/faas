@@ -1,6 +1,8 @@
 package s3gateway
 
 import (
+	"bytes"
+	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -119,6 +121,60 @@ func TestGatewayVerifiedDownloadPinsETagAndRequiresFullChecksum(t *testing.T) {
 	store.credential.URL.Request.VerifyMultipart = true
 	if w := send(nil); w.Code != http.StatusOK || w.Body.String() != "abc" || w.Header().Get("X-Amz-Checksum-Sha256") != checksum+"-2" {
 		t.Fatalf("multipart verified response = %d %v %s", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestConditionalURLReadsStoredGzipBytes(t *testing.T) {
+	const etag = `"selected"`
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	if _, err := io.WriteString(writer, `{"size":7}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	headers := http.Header{"Etag": {etag}, "Content-Encoding": {"gzip"}, "Content-Language": {"en-US"}}
+	calls := 0
+	h, store, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionRead, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Header.Get("If-Match") != etag || r.Header.Get("X-Amz-Checksum-Mode") != "" {
+			t.Fatalf("unexpected provider headers: %v", r.Header)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK, Header: headers.Clone(), ContentLength: int64(compressed.Len()),
+			Body: io.NopCloser(bytes.NewReader(compressed.Bytes())), Request: r,
+		}, nil
+	})
+	req := api.ObjectSignRequest{Method: http.MethodGet, Key: "data.json", IfMatch: etag, ExpiresIn: 60}
+	store.credential.URL = &state.ObjectURLCapability{Request: req, ExpiresAt: h.now().Add(time.Minute)}
+	signed, err := objectstorage.PresignPublicObject(t.Context(), "https://s3.gregale.dev", "us-east-1", "assets", testAccess, testSecret, objectstorage.SignRequest(req), h.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(useCondition bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(signed.Method, signed.URL, nil)
+		for name, value := range signed.Headers {
+			r.Header.Set(name, value)
+		}
+		if !useCondition {
+			r.Header.Del("If-Match")
+		}
+		result := httptest.NewRecorder()
+		h.ServeHTTP(result, r)
+		return result
+	}
+	w := send(true)
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), compressed.Bytes()) ||
+		w.Header().Get("Content-Encoding") != "gzip" || w.Header().Get("Content-Language") != "en-US" {
+		t.Fatalf("conditional read did not preserve gzip bytes and headers: %d %v", w.Code, w.Header())
+	}
+	if w := send(false); w.Code != http.StatusForbidden || calls != 1 {
+		t.Fatalf("unbound read reached provider: %d with %d calls", w.Code, calls)
+	}
+	headers.Set("ETag", `"replacement"`)
+	if w := send(true); w.Code != http.StatusPreconditionFailed {
+		t.Fatalf("different ETag returned %d: %s", w.Code, w.Body)
 	}
 }
 

@@ -1,0 +1,233 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/s3backup"
+)
+
+type bucketBackupVersionCleanupStore interface {
+	bucketBackupRetentionReader
+	bucketBackupPolicyStore
+	OpenVersion(context.Context, string, string) (io.ReadCloser, error)
+	OpenCurrentVersion(context.Context, string) (io.ReadCloser, string, error)
+	PutVersion(context.Context, string, io.Reader, int64) (string, error)
+	DeleteVersion(context.Context, string, string) error
+	QualifyVersionedCleanup(context.Context, string) error
+}
+
+type bucketBackupVersionCleanupResult struct {
+	PlanSHA256       string                               `json:"plan_sha256"`
+	BackupID         string                               `json:"backup_id"`
+	ArchiveVersionID string                               `json:"archive_version_id"`
+	Outcomes         []bucketBackupVersionDeletionOutcome `json:"outcomes"`
+}
+
+func cmdApplyBucketBackupVersionCleanup(ctx context.Context, raw []byte, digest string, legacyWritersStopped bool) int {
+	var plan bucketBackupVersionCleanupPlan
+	if err := decodeBucketBackupCleanupPlan(raw, &plan); err != nil {
+		return printErr("Could not read versioned cleanup plan", err)
+	}
+	if err := validateBucketBackupVersionCleanupPlan(plan); err != nil {
+		return printErr("Could not read versioned cleanup plan", err)
+	}
+	target, err := openBucketBackupTarget(plan.Destination)
+	if err != nil {
+		return printErr("Invalid backup destination", err)
+	}
+	result, err := applyBucketBackupVersionCleanup(ctx, target, plan, digest, legacyWritersStopped)
+	if err != nil {
+		return printErr("Versioned backup cleanup stopped", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(result))
+	}
+	if _, err := fmt.Fprintf(osStdout, "Verified versioned cleanup of backup %s with %d completed deletion records\n",
+		result.BackupID, len(result.Outcomes)); err != nil {
+		return printErr("Could not write versioned cleanup result", err)
+	}
+	return 0
+}
+
+func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVersionCleanupStore,
+	plan bucketBackupVersionCleanupPlan, digest string, legacyWritersStopped bool,
+) (result bucketBackupVersionCleanupResult, err error) {
+	result = bucketBackupVersionCleanupResult{
+		BackupID: plan.BackupID, PlanSHA256: digest, ArchiveVersionID: plan.ArchiveVersionID,
+		Outcomes: []bucketBackupVersionDeletionOutcome{},
+	}
+	base := bucketBackupPolicyKey(plan.Policy) + "cleanup/"
+	if err := target.QualifyVersionedCleanup(ctx, base+"probes/"); err != nil {
+		return result, fmt.Errorf("destination exact-version deletion is unverified: %w", err)
+	}
+	guard, err := acquireBucketBackupGuard(ctx, target, plan.Policy, "cleanup")
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		if releaseErr := releaseBucketBackupGuard(ctx, target, plan.Policy, guard.Owner); releaseErr != nil {
+			err = errors.Join(err, fmt.Errorf("release cleanup guard %s: %w", guard.Owner, releaseErr))
+		}
+	}()
+	policy, etag, err := readBucketBackupRetentionPolicy(ctx, target, plan.Policy)
+	if err != nil {
+		return result, err
+	}
+	if policy.sourceIdentity() != plan.Source {
+		return result, errors.New("backup policy changed after the plan was saved")
+	}
+	if !policy.Guarded && !legacyWritersStopped {
+		return result, errors.New("drain older backup writers and pass --confirm-legacy-writers-stopped to migrate this policy")
+	}
+
+	journal := bucketBackupVersionCleanupJournal{store: target, base: base + digest + "/", policy: plan.Policy, guardOwner: guard.Owner}
+	intent, _, err := readBucketBackupRecord[string](ctx, target, journal.base+"intent.json", bucketBackupPolicyRecordMax)
+	resume := err == nil
+	switch {
+	case resume && intent != digest:
+		return result, errors.New("cleanup journal belongs to a different plan")
+	case !resume && !errors.Is(err, s3backup.ErrMissing):
+		return result, err
+	case !resume && (time.Since(plan.EvaluatedAt) < 0 || time.Since(plan.EvaluatedAt) > time.Hour):
+		return result, errors.New("review a fresh cleanup plan before starting; unused plans expire after an hour")
+	}
+
+	manifest := bucketBackupVersionDeletion{Key: plan.ManifestKey, VersionID: plan.ManifestVersionID}
+	var retirement bucketBackupVersionRetirement
+	if resume && plan.ArchiveVersionID == "" {
+		retirement, err = journal.loadArchive(ctx, plan)
+		if err != nil {
+			return result, err
+		}
+		if retirement.ArchiveVersionID != "" {
+			// Recover the receipt before rescanning. The original may have
+			// disappeared while its verified archive was still journaled.
+			present, err := observeExactBackupVersion(ctx, target, manifest)
+			if err != nil {
+				return result, err
+			}
+			if !present {
+				requested, err := journal.requested(ctx, manifest)
+				if err != nil {
+					return result, err
+				}
+				if !requested {
+					return result, errors.New("original manifest disappeared before its deletion was journaled")
+				}
+				if err := journal.recordRetirement(ctx, plan, retirement); err != nil {
+					return result, err
+				}
+			}
+		}
+	}
+	if err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume); err != nil {
+		return result, err
+	}
+	if !policy.Guarded {
+		if err := enableBucketBackupGuardProtocol(ctx, target, plan.Policy, policy, etag); err != nil {
+			return result, err
+		}
+	}
+	if !resume {
+		if err := saveExactVersionCleanupRecord(ctx, target, journal.base+"intent.json", digest); err != nil {
+			return result, err
+		}
+	}
+	if plan.ArchiveVersionID == "" {
+		if retirement.ArchiveVersionID == "" {
+			retirement, err = journal.prepareArchive(ctx, plan)
+			if err != nil {
+				return result, err
+			}
+		}
+		outcome, err := journal.deleteVersion(ctx, manifest)
+		if err != nil {
+			return result, err
+		}
+		if err := journal.recordRetirement(ctx, plan, retirement); err != nil {
+			return result, err
+		}
+		result.ArchiveVersionID = retirement.ArchiveVersionID
+		result.Outcomes = append(result.Outcomes, outcome)
+	}
+	for _, payload := range plan.Payloads {
+		outcome, err := journal.deleteVersion(ctx, bucketBackupVersionDeletion{Key: payload.Key, VersionID: payload.VersionID})
+		if err != nil {
+			return result, err
+		}
+		result.Outcomes = append(result.Outcomes, outcome)
+	}
+	return result, nil
+}
+
+func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackupVersionCleanupJournal,
+	plan bucketBackupVersionCleanupPlan, retirement bucketBackupVersionRetirement, resume bool,
+) error {
+	scan := bucketBackupRetentionScanOptions{Versioned: true, guardOwner: journal.guardOwner}
+	report, err := inspectBucketBackupRetention(ctx, journal.store, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, scan, plan.BackupID)
+	if err != nil {
+		return err
+	}
+	run, err := bucketBackupCleanupRun(report, plan.BackupID)
+	if err != nil {
+		return err
+	}
+	if report.selectedBaseInUse {
+		return errors.New("selected backup is the frozen base of a resumable run")
+	}
+	if run.RunID != plan.RunID || run.ManifestSHA256 != plan.ManifestSHA256 ||
+		run.ManifestVersionID != plan.ManifestVersionID || report.Source != plan.Source {
+		return errors.New("selected run or manifest changed after the plan was saved")
+	}
+	switch {
+	case plan.ArchiveVersionID != "" && run.ArchiveVersionID != plan.ArchiveVersionID:
+		return errors.New("archived manifest version changed after the plan was saved")
+	case plan.ArchiveVersionID == "" && run.ArchiveVersionID != "" &&
+		(!resume || run.ArchiveVersionID != retirement.ArchiveVersionID):
+		return errors.New("retired manifest does not match the cleanup journal")
+	}
+	if !resume {
+		raw, err := json.Marshal(report)
+		if err != nil {
+			return err
+		}
+		if bucketBackupDigest(raw) != plan.InventorySHA {
+			return errors.New("versioned retention inventory changed; review a fresh plan")
+		}
+	}
+
+	candidates, err := bucketBackupVersionCleanupCandidates(report, plan.ArchiveVersionID == "")
+	if err != nil {
+		return err
+	}
+	eligible := make(map[bucketBackupPayloadVersion]bucketBackupVersionCandidate, len(candidates))
+	for _, candidate := range candidates {
+		eligible[bucketBackupPayloadVersion{candidate.Key, candidate.VersionID}] = candidate
+	}
+	listed := make(map[bucketBackupPayloadVersion]bool, len(report.Payloads))
+	for _, payload := range report.Payloads {
+		listed[bucketBackupPayloadVersion{payload.Key, payload.VersionID}] = true
+	}
+	for _, payload := range plan.Payloads {
+		id := bucketBackupPayloadVersion{payload.Key, payload.VersionID}
+		if current, ok := eligible[id]; ok && current == payload {
+			continue
+		}
+		if resume && !listed[id] {
+			requested, err := journal.requested(ctx, bucketBackupVersionDeletion{Key: payload.Key, VersionID: payload.VersionID})
+			if err != nil {
+				return err
+			}
+			if requested {
+				continue
+			}
+		}
+		return fmt.Errorf("payload %q version %q is no longer a reviewed reclaim candidate", id.key, id.versionID)
+	}
+	return nil
+}

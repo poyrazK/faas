@@ -4779,6 +4779,8 @@ const (
 	MaxObjectSignedURLTTL                            = 15 * time.Minute
 	MaxObjectURLCapabilitiesPerBucket                = 1024
 	MaxObjectURLRequestBytes                         = 32 << 10
+	MaxObjectControlRequestBytes                     = 16 << 10
+	MaxObjectMultipartMetadataRequestBytes           = 2 << 20
 	ObjectUploadRecoveryBatch                        = 10
 	ObjectUploadPreparationTimeout                   = time.Minute
 	ObjectUploadRecoveryRetry                        = 30 * time.Second

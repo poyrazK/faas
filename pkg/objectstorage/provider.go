@@ -512,7 +512,7 @@ func (r SignRequest) Validate(maxBytes int64) error {
 		if !api.ObjectSignRequest(r).ValidSignedChecksumRead() {
 			return ErrInvalid
 		}
-	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut {
+	} else if !conditions.Valid() || !conditions.Empty() && r.Method != http.MethodPut && !api.ObjectSignRequest(r).ValidSignedConditionalRead() {
 		return ErrInvalid
 	}
 	if r.ChecksumSHA256 != "" && (r.Method != http.MethodPut || !objectchecksum.ValidPart("SHA256", r.ChecksumSHA256)) {

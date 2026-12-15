@@ -7,12 +7,16 @@ import (
 	"time"
 )
 
+// ObjectDeletionExpectAbsent requires an exact key without a current version.
+const ObjectDeletionExpectAbsent = "absent"
+
 // ObjectDeletionRequest identifies one mutation. Reuse ID for retries of the
-// same key and selector; a new ID requests a distinct deletion.
+// same key, selector, and precondition. A new ID requests a distinct deletion.
 type ObjectDeletionRequest struct {
-	ID        string `json:"id"`
-	Key       string `json:"key"`
-	VersionID string `json:"version_id,omitempty"`
+	ID                       string `json:"id"`
+	Key                      string `json:"key"`
+	VersionID                string `json:"version_id,omitempty"`
+	ExpectedCurrentVersionID string `json:"expected_current_version_id,omitempty"`
 }
 
 // ObjectDeletion retains uncertain attempts without expiry. Recovery can retry

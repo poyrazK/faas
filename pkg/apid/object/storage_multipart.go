@@ -57,6 +57,9 @@ func ViewMultipartUpload(upload state.ObjectMultipartUpload) api.ObjectMultipart
 	out := api.ObjectMultipartUpload{
 		ID: upload.ID, Key: upload.Key, SizeBytes: upload.SizeBytes, PartSizeBytes: upload.PartSizeBytes,
 		PartCount: upload.PartCount, ContentType: upload.ContentType, State: upload.State,
+		CacheControl: upload.Metadata.CacheControl, ContentDisposition: upload.Metadata.ContentDisposition,
+		ContentEncoding: upload.Metadata.ContentEncoding, ContentLanguage: upload.Metadata.ContentLanguage,
+		Metadata: upload.Metadata.UserMetadata, Tags: upload.Metadata.Tags,
 		ResumeFingerprint: upload.Metadata.ResumeFingerprint, ChecksumAlgorithm: upload.Checksum.Algorithm, IfMatch: upload.Metadata.IfMatch, IfNoneMatch: upload.Metadata.IfNoneMatch,
 		ExpiresAt: upload.ExpiresAt, CreatedAt: upload.CreatedAt, CompletionErrorCode: upload.CompletionErrorCode,
 		ETag: upload.CompletionETag, VersionID: upload.CompletionVersionID,
@@ -144,7 +147,8 @@ func (s *Service) CreateObjectMultipartUpload(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req api.CreateObjectMultipartUploadRequest
-	if !decodeBucketRequest(w, r, &req) {
+	// The maximum portable metadata map can exceed the ordinary control-body limit.
+	if !decodeBucketRequestLimit(w, r, &req, api.MaxObjectMultipartMetadataRequestBytes) {
 		return
 	}
 	upload, status, err := s.createControlMultipart(r.Context(), bucket, store, req)
@@ -458,6 +462,17 @@ func (s *Service) ExecuteObjectMultipartOperation(ctx context.Context, store sta
 		case state.ObjectMultipartCompleting, state.ObjectMultipartCompletingConditional:
 			if _, capable := backend.Provider.(objectstorage.MultipartResultCompleter); capable || !upload.Encryption.Empty() {
 				return s.executeObjectMultipartResult(callCtx, store, bucket, upload, backend.Provider)
+			}
+			if guards, ok := store.(state.ObjectMultipartRepairGuardStore); ok && !upload.CompletionConditions.Empty() {
+				var guard *state.ObjectMultipartRepairGuard
+				guard, err = guards.ObjectMultipartRepairGuard(callCtx, upload)
+				if err != nil {
+					break
+				}
+				if guard != nil {
+					err = objectstorage.ErrUnsupported
+					break
+				}
 			}
 			parts := make([]objectstorage.CompletedPart, 0, len(upload.Parts))
 			for _, part := range upload.Parts {

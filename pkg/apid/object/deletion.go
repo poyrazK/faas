@@ -47,7 +47,7 @@ func (s *Service) CreateObjectDeletion(w http.ResponseWriter, r *http.Request, a
 		BucketProblem(w, objectstorage.ErrInvalid)
 		return
 	}
-	j, e := s.deletionService(b, p).Start(r.Context(), b, input.Key, input.VersionID, input.ID, s.Host.ObjectStorage().Accounting)
+	j, e := s.deletionService(b, p).StartRequest(r.Context(), b, input, s.Host.ObjectStorage().Accounting)
 	if e != nil && j.State != "dispatched" {
 		BucketProblem(w, e)
 		return

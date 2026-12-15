@@ -928,3 +928,49 @@ sql:
             go_type: string
           - column: data_api_shared_budgets.app_id
             go_type: string
+
+  - engine: postgresql
+    queries: pkg/s3replication/backfill_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: backfilldb
+        out: pkg/s3replication/backfilldb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/s3replication/qualification_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: qualificationdb
+        out: pkg/s3replication/qualificationdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+
+  - engine: postgresql
+    queries: pkg/s3replication/metrics_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: metricsdb
+        out: pkg/s3replication/metricsdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+
+  - engine: postgresql
+    queries:
+      - pkg/s3replication/work_queries.sql
+      - pkg/s3replication/audit_queries.sql
+      - pkg/s3replication/repair_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: workdb
+        out: pkg/s3replication/workdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true

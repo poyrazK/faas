@@ -46,6 +46,7 @@ func readDeletion(ctx context.Context, db sqlc.DBTX, id string) (ObjectDeletion,
 	}
 	j := ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: id, BucketID: pgUUIDString(r.BucketID), Key: r.ObjectKey, Selector: r.Selector, State: r.State, VersionID: r.VersionID, DeleteMarker: r.DeleteMarker, LastErrorCode: r.LastErrorCode, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}, AccountID: pgUUIDString(r.AccountID), AppID: pgUUIDString(r.AppID), Token: r.LeaseToken, LeaseUntil: r.LeaseUntil.Time, RetryAt: r.RetryAt.Time, ProviderStatus: r.ProviderStatus, ProviderVersionID: r.ProviderVersionID, ReservedBytes: r.ReservedBytes}
 	j.TargetProviderVersionID = r.TargetProviderVersionID
+	j.ExpectedCurrentVersionID = r.ExpectedCurrentVersionID
 	j.RecoveryClaimed = r.RecoveryClaimed
 	j.ProtectionRequired, j.ProtectionVerified, j.DeletionVerified = r.ProtectionRequired, r.ProtectionVerified, r.DeletionVerified
 	j.ProtectionDeferral = lifecycleProtectionDeferralFromSQL(r.ProtectionReason, r.ObservedAt, r.RetainUntil)
@@ -109,7 +110,7 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		if old.AccountID != j.AccountID || old.BucketID != j.BucketID {
 			return ObjectDeletion{}, false, ErrNotFound
 		}
-		if old.Key != j.Key || old.Selector != j.Selector || !sameLifecycleDeletionBinding(old.Lifecycle, j.Lifecycle) {
+		if old.Key != j.Key || old.Selector != j.Selector || old.ExpectedCurrentVersionID != j.ExpectedCurrentVersionID || !sameLifecycleDeletionBinding(old.Lifecycle, j.Lifecycle) {
 			return old, false, ErrConflict
 		}
 		return old, false, tx.Commit(ctx)
@@ -200,6 +201,9 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		}
 		return ObjectDeletion{}, false, ErrConflict
 	}
+	if j.ExpectedCurrentVersionID != "" && (j.ProviderStatus != "Enabled" || v.DesiredStatus != "Enabled" || v.State != "ready") {
+		return j, false, ErrConflict
+	}
 	if j.Selector == "" && j.ProviderStatus != "" && !nativeGCSDeletionStatus(j.ProviderStatus) {
 		j.ReservedBytes = int64(len(j.Key))
 		if _, _, e = checkObjectAdmission(snapshot, j.BucketID, j.ReservedBytes, 0, false, true, policy, now.Time); e != nil {
@@ -228,7 +232,7 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 			return j, false, e
 		}
 	}
-	e = q.ObjectDeletionInsert(ctx, tx, sqlc.ObjectDeletionInsertParams{ID: mustPgUUID(j.ID), BucketID: mustPgUUID(j.BucketID), ObjectKey: j.Key, Selector: j.Selector, TargetProviderVersionID: j.TargetProviderVersionID, ProviderStatus: j.ProviderStatus, ReservedBytes: j.ReservedBytes, LeaseToken: j.Token, LeaseUntil: objectUsageTime(j.LeaseUntil), RetryAt: objectUsageTime(now.Time), LifecycleScanID: lifecycleID, LifecycleBinding: bound, ProtectionRequired: j.ProtectionRequired})
+	e = q.ObjectDeletionInsert(ctx, tx, sqlc.ObjectDeletionInsertParams{ID: mustPgUUID(j.ID), BucketID: mustPgUUID(j.BucketID), ObjectKey: j.Key, Selector: j.Selector, TargetProviderVersionID: j.TargetProviderVersionID, ExpectedCurrentVersionID: j.ExpectedCurrentVersionID, ProviderStatus: j.ProviderStatus, ReservedBytes: j.ReservedBytes, LeaseToken: j.Token, LeaseUntil: objectUsageTime(j.LeaseUntil), RetryAt: objectUsageTime(now.Time), LifecycleScanID: lifecycleID, LifecycleBinding: bound, ProtectionRequired: j.ProtectionRequired})
 	if e != nil {
 		return j, false, mapErr(e)
 	}

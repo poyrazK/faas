@@ -1,0 +1,170 @@
+package main_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestBucketBackupRetentionApplyPreservesOwnershipAcrossRetries(t *testing.T) {
+	data, old, _, latest := seedBucketBackupRetention(t)
+	data.allowCleanup = true
+	target := serveBucketBackupRetention(t, data, false)
+	configureBucketBackupRetentionTest(t, target)
+	options := []string{"--endpoint", target.URL, "--region", "test", "--destination", "backups"}
+	planPath, digest := saveRetentionCleanupFixture(t, old.ID, options)
+	apply := []string{"bucket", "backup", "retention-apply", planPath, "--confirm", "--plan-sha256", digest}
+	if code, _, stderr := runCLI(t, apply...); code == 0 || !strings.Contains(stderr, "drain older backup writers") {
+		t.Fatalf("legacy writer migration did not require a drain: %d %s", code, stderr)
+	}
+
+	base := "gregale-backups/policies/reports/"
+	owner := uuid.NewString()
+	busy, err := json.Marshal(map[string]string{"revision": owner, "owner": owner, "action": "backup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.mu.Lock()
+	data.entries[base+"guard.json"] = busy
+	data.mu.Unlock()
+	apply = append(apply, "--confirm-legacy-writers-stopped")
+	if code, _, stderr := runCLI(t, apply...); code == 0 || !strings.Contains(stderr, owner) {
+		t.Fatalf("cleanup did not stop for an active writer: %d %s", code, stderr)
+	}
+	unlock := append([]string{"bucket", "backup", "retention-unlock", "reports", "--confirm-stopped"}, options...)
+	if code, _, _ := runCLI(t, append(slices.Clone(unlock), "--owner", uuid.NewString())...); code == 0 {
+		t.Fatal("guard recovery accepted a different owner")
+	}
+	if code, _, stderr := runCLI(t, append(unlock, "--owner", owner)...); code != 0 {
+		t.Fatalf("could not recover confirmed stopped writer guard: %d %s", code, stderr)
+	}
+
+	reclaim := retentionTestPayloadKey(old.ID, "docs/old-only")
+	shared := retentionTestPayloadKey(old.ID, "docs/shared")
+	archive := base + "runs/" + old.RunID + "/retired-manifest.json"
+	data.mu.Lock()
+	data.failDelete = reclaim
+	data.mu.Unlock()
+	if code, _, stderr := runCLI(t, apply...); code == 0 || !strings.Contains(stderr, "could not confirm deletion") {
+		t.Fatalf("cleanup did not surface the partial deletion: %d %s", code, stderr)
+	}
+	data.mu.Lock()
+	_, manifestPresent := data.entries[old.ManifestKey]
+	_, archivePresent := data.entries[archive]
+	_, reclaimPresent := data.entries[reclaim]
+	data.failDelete = ""
+	data.mu.Unlock()
+	if manifestPresent || !archivePresent || !reclaimPresent {
+		t.Fatal("cleanup failed to preserve ownership before an interrupted deletion")
+	}
+
+	for range 2 {
+		if code, _, stderr := runCLI(t, apply...); code != 0 {
+			t.Fatalf("cleanup retry did not reconcile its journal: %d %s", code, stderr)
+		}
+	}
+	if !retentionFixtureContains(data, shared) || retentionFixtureContains(data, reclaim) {
+		t.Fatal("cleanup removed a shared payload or failed to reclaim the reviewed payload")
+	}
+	restore := t.TempDir()
+	args := append([]string{"bucket", "backup", "restore", latest.ID, restore, "--manifest-sha256", latest.ManifestSHA256}, options...)
+	if code, _, stderr := runCLI(t, args...); code != 0 {
+		t.Fatalf("could not restore a newer backup after retiring its payload owner: %d %s", code, stderr)
+	}
+	got, err := os.ReadFile(filepath.Join(restore, "shared"))
+	if err != nil || string(got) != "kept" {
+		t.Fatalf("shared payload restore = %q (%v)", got, err)
+	}
+
+	verify := append([]string{"bucket", "backup", "verify", "reports", "--json"}, options...)
+	if code, stdout, stderr := runCLI(t, verify...); code != 0 {
+		t.Fatalf("could not verify a newer backup after retiring its payload owner: %d %s %s (%v)", code, stdout, stderr, latest.ID)
+	}
+
+	scratch := t.TempDir()
+	sibling := filepath.Join(scratch, "existing.txt")
+	if err := os.WriteFile(sibling, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	receipt := filepath.Join(t.TempDir(), "drill.json")
+	drill := append([]string{"bucket", "backup", "restore-drill", "reports", "--max-bytes", "5",
+		"--scratch", scratch, "--out", receipt, "--json"}, options...)
+	code, stdout, stderr := runCLI(t, drill...)
+	var drilled restoreDrillTestReport
+	if err := json.Unmarshal([]byte(stdout), &drilled); err != nil || code != 0 || drilled.Status != "passed" ||
+		drilled.BackupID != latest.ID || drilled.ManifestSHA256 != latest.ManifestSHA256 ||
+		!drilled.CapturedAt.Equal(latest.CapturedAt) || drilled.SnapshotAgeSeconds < 3600 ||
+		drilled.CompletedAt.Before(drilled.StartedAt) || drilled.RestoredObjects != 2 || drilled.RestoredBytes != 5 ||
+		len(drilled.Issues) != 0 {
+		t.Fatalf("restore drill after retiring the payload owner: %d %s %s (%v)", code, stdout, stderr, err)
+	}
+	payload, err := os.ReadFile(receipt)
+	var saved restoreDrillTestReport
+	if err != nil || json.Unmarshal(payload, &saved) != nil || saved.BackupID != latest.ID ||
+		saved.Status != "passed" || saved.RestoredBytes != drilled.RestoredBytes {
+		t.Fatalf("unexpected restore drill receipt: %s (%v)", payload, err)
+	}
+	files, err := os.ReadDir(scratch)
+	if err != nil || len(files) != 1 || files[0].Name() != "existing.txt" {
+		t.Fatalf("drill failed to clean its workspace safely: %v (%v)", files, err)
+	}
+	if got, err := os.ReadFile(sibling); err != nil || string(got) != "keep" {
+		t.Fatalf("drill modified a neighboring file: %q (%v)", got, err)
+	}
+
+	preview := append([]string{"bucket", "backup", "retention-preview", "reports", "--keep-last", "1", "--json"}, options...)
+	code, stdout, stderr = runCLI(t, preview...)
+	var report retentionTestReport
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil || code != 0 || !report.Complete ||
+		report.Protected.Bytes != 10 || report.Reclaimable.Bytes != 0 {
+		t.Fatalf("second preview lost archived ownership evidence: %d %s %s (%v)", code, stdout, stderr, err)
+	}
+}
+
+func TestBucketBackupRetentionApplyRejectsUnqualifiedDestination(t *testing.T) {
+	data, old, _, _ := seedBucketBackupRetention(t)
+	data.allowCleanup = true
+	data.ignoreDeleteConditions = true
+	target := serveBucketBackupRetention(t, data, false)
+	configureBucketBackupRetentionTest(t, target)
+	options := []string{"--endpoint", target.URL, "--region", "test", "--destination", "backups"}
+	planPath, digest := saveRetentionCleanupFixture(t, old.ID, options)
+	code, _, stderr := runCLI(t, "bucket", "backup", "retention-apply", planPath,
+		"--confirm", "--plan-sha256", digest, "--confirm-legacy-writers-stopped")
+	if code == 0 || !strings.Contains(stderr, "destination conditional requests are unverified") {
+		t.Fatalf("destination that ignores a delete condition passed the probe: %d %s", code, stderr)
+	}
+	if !retentionFixtureContains(data, old.ManifestKey) ||
+		!retentionFixtureContains(data, retentionTestPayloadKey(old.ID, "docs/old-only")) {
+		t.Fatal("an unsupported provider received a real backup deletion")
+	}
+}
+
+func saveRetentionCleanupFixture(t *testing.T, id string, destination []string) (string, string) {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "retention.json")
+	args := append([]string{"bucket", "backup", "retention-plan", "reports", "--backup-id", id,
+		"--keep-last", "1", "--out", out, "--json"}, destination...)
+	code, stdout, stderr := runCLI(t, args...)
+	var plan struct {
+		Digest string `json:"plan_sha256"`
+		Count  int    `json:"payload_count"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &plan); err != nil || code != 0 ||
+		plan.Count != 1 || len(plan.Digest) != 64 {
+		t.Fatalf("unexpected cleanup plan: %d %s %s (%v)", code, stdout, stderr, err)
+	}
+	return out, plan.Digest
+}
+
+func retentionFixtureContains(data *retentionTestObjects, key string) bool {
+	data.mu.Lock()
+	defer data.mu.Unlock()
+	_, present := data.entries[key]
+	return present
+}

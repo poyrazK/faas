@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -44,6 +45,8 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	}
 	u, err := c.CreateObjectMultipartUpload(ctx, o.app, o.bucket, api.CreateObjectMultipartUploadRequest{
 		Key: o.key, SizeBytes: size, ContentType: o.contentType, ChecksumAlgorithm: o.checksumAlgorithm,
+		CacheControl: o.cacheControl, ContentDisposition: o.contentDisposition, Metadata: o.userMetadata, Tags: o.tags,
+		ContentEncoding: o.contentEncoding, ContentLanguage: o.contentLanguage,
 		IfMatch: o.conditions.IfMatch, IfNoneMatch: o.conditions.IfNoneMatch,
 	})
 	if err != nil {
@@ -53,8 +56,10 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	if err = validateBucketMultipartSession(u, o, size); err != nil {
 		return result, err
 	}
-	if u.ContentType != o.contentType {
-		return result, errors.New("multipart content type differs from the requested value")
+	if u.ContentType != o.contentType || u.CacheControl != o.cacheControl || u.ContentDisposition != o.contentDisposition ||
+		u.ContentEncoding != o.contentEncoding || u.ContentLanguage != o.contentLanguage ||
+		!maps.Equal(u.Metadata, o.userMetadata) || !maps.Equal(u.Tags, o.tags) {
+		return result, errors.New("multipart HTTP metadata differs from the requested values")
 	}
 	if u.ChecksumAlgorithm != o.checksumAlgorithm {
 		return result, errors.New("multipart checksum algorithm differs from the requested value")
@@ -62,7 +67,7 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	if bucketMultipartConditions(u) != o.conditions {
 		return result, errors.New("multipart write condition differs from the requested value")
 	}
-	path, err := bucketUploadCheckpointPath(c.BaseURL(), u.ID)
+	path, err := bucketUploadCheckpointPathIn(c.BaseURL(), u.ID, o.multipartCheckpointDir)
 	if err != nil {
 		return result, err
 	}
@@ -84,6 +89,8 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	cp := bucketUploadCheckpoint{
 		Version: bucketUploadCheckpointVersion, APIBase: c.BaseURL(), App: o.app, Bucket: o.bucket, UploadID: u.ID,
 		Key: o.key, Size: size, ContentType: u.ContentType, ChecksumAlgorithm: u.ChecksumAlgorithm,
+		CacheControl: u.CacheControl, ContentDisposition: u.ContentDisposition, Metadata: u.Metadata, Tags: u.Tags,
+		ContentEncoding: u.ContentEncoding, ContentLanguage: u.ContentLanguage,
 		IfMatch: u.IfMatch, IfNoneMatch: u.IfNoneMatch,
 		SHA256: hash, PartSize: u.PartSizeBytes, Phase: "uploading", Parts: parts,
 	}
@@ -103,7 +110,7 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 
 func resumeBucketMultipart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file *os.File, size int64) (bucketTransferResult, error) {
 	result := bucketTransferResult{Key: o.key, Path: o.path, Bytes: size, UploadID: o.resumeID, Status: "pending"}
-	path, err := bucketUploadCheckpointPath(c.BaseURL(), o.resumeID)
+	path, err := bucketUploadCheckpointPathIn(c.BaseURL(), o.resumeID, o.multipartCheckpointDir)
 	if err != nil {
 		return result, err
 	}
@@ -118,6 +125,18 @@ func resumeBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	}
 	if cp.APIBase != c.BaseURL() || cp.App != o.app || cp.Bucket != o.bucket || cp.UploadID != o.resumeID || cp.Key != o.key || cp.Size != size || o.contentTypeSet && o.contentType != cp.ContentType {
 		return result, errors.New("upload checkpoint does not match this destination, source size or content type")
+	}
+	if o.httpMetadataSet && (o.cacheControl != cp.CacheControl || o.contentDisposition != cp.ContentDisposition) {
+		return result, errors.New("HTTP metadata differs from the saved multipart upload")
+	}
+	if o.encodingAndLanguageSet && (o.contentEncoding != cp.ContentEncoding || o.contentLanguage != cp.ContentLanguage) {
+		return result, errors.New("Content-Encoding or Content-Language differs from the saved multipart upload")
+	}
+	if o.userMetadata != nil && !maps.Equal(o.userMetadata, cp.Metadata) {
+		return result, errors.New("user metadata differs from the saved multipart upload")
+	}
+	if o.tags != nil && !maps.Equal(o.tags, cp.Tags) {
+		return result, errors.New("object tags differ from the saved multipart upload")
 	}
 	if o.multipartSourceSHA256 != "" && cp.SHA256 != o.multipartSourceSHA256 {
 		return result, errors.New("multipart checkpoint fingerprint differs from the planned source")
@@ -150,7 +169,9 @@ func resumeBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	if err != nil {
 		return result, err
 	}
-	if u.ID != cp.UploadID || u.PartSizeBytes != cp.PartSize || int(u.PartCount) != len(cp.Parts) || u.ContentType != cp.ContentType || u.ChecksumAlgorithm != cp.ChecksumAlgorithm {
+	if u.ID != cp.UploadID || u.PartSizeBytes != cp.PartSize || int(u.PartCount) != len(cp.Parts) || u.ContentType != cp.ContentType || u.ChecksumAlgorithm != cp.ChecksumAlgorithm ||
+		u.CacheControl != cp.CacheControl || u.ContentDisposition != cp.ContentDisposition ||
+		u.ContentEncoding != cp.ContentEncoding || u.ContentLanguage != cp.ContentLanguage || !maps.Equal(u.Metadata, cp.Metadata) || !maps.Equal(u.Tags, cp.Tags) {
 		return result, errors.New("multipart session differs from its saved checkpoint")
 	}
 	if err = validateBucketMultipartSession(u, o, size); err != nil {
@@ -377,7 +398,9 @@ func completeBucketMultipart(ctx context.Context, c bucketTransferClient, o buck
 		}
 		return result, fmt.Errorf("multipart completion outcome is pending; resume the same upload to recover: %w", err)
 	}
-	if done.ID != u.ID || done.PartSizeBytes != u.PartSizeBytes || done.PartCount != u.PartCount || done.ContentType != u.ContentType {
+	if done.ID != u.ID || done.PartSizeBytes != u.PartSizeBytes || done.PartCount != u.PartCount || done.ContentType != u.ContentType ||
+		done.CacheControl != u.CacheControl || done.ContentDisposition != u.ContentDisposition ||
+		done.ContentEncoding != u.ContentEncoding || done.ContentLanguage != u.ContentLanguage || !maps.Equal(done.Metadata, u.Metadata) || !maps.Equal(done.Tags, u.Tags) {
 		return result, errors.New("multipart completion differs from its session; inspect its status")
 	}
 	return finishBucketMultipart(o, done, path, cp)

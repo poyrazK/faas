@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -31,6 +33,12 @@ var (
 
 func (s *Service) BatchBucketObjectSyncHead(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	scope := api.ObjectSyncHeadTagScope(query.Get("tag_scope"))
+	if err != nil || len(query["tag_scope"]) > 1 || scope != "" && scope != api.ObjectSyncHeadVersionedTags && scope != api.ObjectSyncHeadCurrentTags {
+		BucketProblem(w, objectstorage.ErrInvalid)
+		return
+	}
 	var in api.ObjectSyncHeadBatchRequest
 	if err := httpkit.DecodeJSONSized(r, &in, objectSyncHeadBodyLimit); err != nil || !validObjectSyncHeadBatch(in.Entries) {
 		BucketProblem(w, objectstorage.ErrInvalid)
@@ -56,14 +64,18 @@ func (s *Service) BatchBucketObjectSyncHead(w http.ResponseWriter, r *http.Reque
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), objectSyncHeadBatchTimeout)
 	defer cancel()
-	result := api.ObjectSyncHeadBatch{Entries: make([]api.ObjectSyncHeadResult, len(in.Entries))}
+	tagger, tagsSupported := provider.(objectstorage.ObjectVersionTagger)
+	result := api.ObjectSyncHeadBatch{
+		TagsSupported: tagsSupported, EncodingAndLanguageSupported: true,
+		Entries: make([]api.ObjectSyncHeadResult, len(in.Entries)), HTTPMetadataSupported: true, UserMetadataSupported: true,
+	}
 	record := s.CustomerObjectRequestRecorder(bucket)
 	workers := min(objectSyncHeadWorkers, len(in.Entries))
 	var group sync.WaitGroup
 	for worker := range workers {
 		group.Go(func() {
 			for i := worker; i < len(in.Entries); i += workers {
-				result.Entries[i] = s.readSyncHead(ctx, bucket, provider, in.Entries[i], record)
+				result.Entries[i] = s.readSyncHead(ctx, bucket, provider, in.Entries[i], record, tagger, scope)
 			}
 		})
 	}
@@ -89,7 +101,9 @@ func validObjectSyncHeadBatch(entries []api.ObjectSyncHeadTarget) bool {
 	return true
 }
 
-func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, target api.ObjectSyncHeadTarget, record func(context.Context) error) api.ObjectSyncHeadResult {
+func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, target api.ObjectSyncHeadTarget, record func(context.Context) error,
+	tagger objectstorage.ObjectVersionTagger, scope api.ObjectSyncHeadTagScope,
+) api.ObjectSyncHeadResult {
 	result := api.ObjectSyncHeadResult{ObjectSyncHeadTarget: target, Status: api.ObjectSyncHeadUnverified}
 	ctx, cancel := context.WithTimeout(ctx, objectSyncHeadTimeout)
 	defer cancel()
@@ -126,18 +140,81 @@ func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, p
 		len(markers) > 0 && (len(markers) != 1 || markers[0] != "false") {
 		return result
 	}
-	tags := response.Header.Values("ETag")
-	if len(tags) != 1 || !utf8.ValidString(tags[0]) || !objectstorage.ValidExactETag(tags[0]) {
+	etags := response.Header.Values("ETag")
+	if len(etags) != 1 || !utf8.ValidString(etags[0]) || !objectstorage.ValidExactETag(etags[0]) {
 		return result
 	}
-	if native != "" {
+	if native != "" || tagger != nil && scope != "" {
 		version, err := objectstorage.ProviderReadVersionHeader(provider, response)
-		if err != nil || version != native || len(response.Header.Values("X-Amz-Version-Id")) > 1 {
+		if err != nil || native != "" && version != native || len(response.Header.Values("X-Amz-Version-Id")) > 1 {
 			return result
 		}
+		if tagger != nil && scope != "" && (scope == api.ObjectSyncHeadCurrentTags || version != "" && version != "null") {
+			if err := record(ctx); err != nil {
+				return result
+			}
+			out, err := tagger.GetObjectVersionTags(ctx, bucket.PhysicalName, target.Key, version)
+			switch {
+			case scope == api.ObjectSyncHeadVersionedTags && errors.Is(err, objectstorage.ErrUnsupported):
+				// This provider can verify the object revision but offers no tag lookup.
+			case err != nil || out.Tags == nil || out.ProviderVersionID != version ||
+				objectstorage.ValidateObjectMetadata(objectstorage.ObjectMetadata{Tags: out.Tags}) != nil:
+				return result
+			default:
+				result.Tags = out.Tags
+			}
+		}
 	}
-	result.Status, result.ETag, result.SizeBytes = api.ObjectSyncHeadObserved, tags[0], &response.ContentLength
+	result.Status, result.ETag, result.SizeBytes = api.ObjectSyncHeadObserved, etags[0], &response.ContentLength
+	result.HTTPMetadata = syncHeadHTTPMetadata(response.Header)
+	result.UserMetadata = syncHeadUserMetadata(response.Header)
 	return result
+}
+
+func syncHeadHTTPMetadata(headers http.Header) *api.ObjectHTTPMetadata {
+	if len(headers.Values("Content-Type")) > 1 || len(headers.Values("Content-Disposition")) > 1 {
+		return nil
+	}
+	// Cache-Control, Content-Encoding and Content-Language are list fields.
+	metadata := api.ObjectHTTPMetadata{
+		ContentType:        headers.Get("Content-Type"),
+		CacheControl:       strings.Join(headers.Values("Cache-Control"), ", "),
+		ContentDisposition: headers.Get("Content-Disposition"),
+		ContentEncoding:    strings.Join(headers.Values("Content-Encoding"), ", "),
+		ContentLanguage:    strings.Join(headers.Values("Content-Language"), ", "),
+	}
+	for _, value := range []string{metadata.ContentType, metadata.CacheControl, metadata.ContentDisposition, metadata.ContentEncoding, metadata.ContentLanguage} {
+		if !utf8.ValidString(value) || objectstorage.ValidateContentType(value) != nil {
+			return nil
+		}
+	}
+	return &metadata
+}
+
+func syncHeadUserMetadata(headers http.Header) map[string]string {
+	if missing := headers.Values("X-Amz-Missing-Meta"); len(missing) != 0 && (len(missing) != 1 || missing[0] != "0") {
+		return nil
+	}
+	metadata := make(map[string]string)
+	for name, values := range headers {
+		lower := strings.ToLower(name)
+		key, ok := strings.CutPrefix(lower, "x-amz-meta-")
+		if !ok {
+			key, ok = strings.CutPrefix(lower, "x-goog-meta-")
+		}
+		if !ok || objectstorage.IsReservedObjectMetadataKey(key) {
+			continue
+		}
+		if _, exists := metadata[key]; exists || len(values) != 1 {
+			return nil
+		}
+		metadata[key] = values[0]
+	}
+	normalized, err := objectstorage.NormalizeObjectUserMetadata(metadata)
+	if err != nil {
+		return nil
+	}
+	return normalized
 }
 
 func sendSyncHead(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, key, native string, record func(context.Context) error) (*http.Response, error) {

@@ -64,10 +64,23 @@ func (s DeletionService) begin(ctx context.Context, j state.ObjectDeletion, p ap
 	}
 }
 func (s DeletionService) Start(ctx context.Context, b state.ObjectBucket, key, selector, id string, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
-	return s.start(ctx, b, key, selector, id, nil, p)
+	return s.StartRequest(ctx, b, api.ObjectDeletionRequest{ID: id, Key: key, VersionID: selector}, p)
 }
 
-func (s DeletionService) start(ctx context.Context, b state.ObjectBucket, key, selector, id string, binding *state.ObjectLifecycleDeletionBinding, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
+func (s DeletionService) StartRequest(ctx context.Context, b state.ObjectBucket, req api.ObjectDeletionRequest, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
+	if expected := req.ExpectedCurrentVersionID; expected != "" {
+		if req.VersionID != "" || expected != api.ObjectDeletionExpectAbsent && (expected == "null" || !state.ValidObjectVersionID(expected)) {
+			return state.ObjectDeletion{}, ErrInvalid
+		}
+		if provider, ok := s.Provider.(*S3); !ok || provider.unversioned {
+			return state.ObjectDeletion{}, ErrUnsupported
+		}
+	}
+	return s.start(ctx, b, req, nil, p)
+}
+
+func (s DeletionService) start(ctx context.Context, b state.ObjectBucket, req api.ObjectDeletionRequest, binding *state.ObjectLifecycleDeletionBinding, p api.ObjectStoragePolicy) (state.ObjectDeletion, error) {
+	key, selector, id := req.Key, req.VersionID, req.ID
 	if !ValidKey(key) || selector != "" && !state.ValidObjectVersionID(selector) {
 		return state.ObjectDeletion{}, ErrInvalid
 	}
@@ -94,7 +107,7 @@ func (s DeletionService) start(ctx context.Context, b state.ObjectBucket, key, s
 	}
 	ctx, cancel := context.WithTimeout(ctx, api.ObjectDeletionOperationTimeout)
 	defer cancel()
-	j, created, e := s.begin(ctx, state.ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: id, BucketID: b.ID, Key: key, Selector: selector}, AccountID: b.AccountID, AppID: b.AppID, Lifecycle: binding, NativeGCS: isGCSProvider(s.Provider)}, p)
+	j, created, e := s.begin(ctx, state.ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: id, BucketID: b.ID, Key: key, Selector: selector}, AccountID: b.AccountID, AppID: b.AppID, Lifecycle: binding, ExpectedCurrentVersionID: req.ExpectedCurrentVersionID, NativeGCS: isGCSProvider(s.Provider)}, p)
 	if e != nil || !created {
 		return j, e
 	}
@@ -242,12 +255,50 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 	if e != nil {
 		return nil, status, e
 	}
+	if j.ExpectedCurrentVersionID != "" {
+		if err := s.verifyExpectedDeletionHead(ctx, b, j, entries); err != nil {
+			return nil, status, err
+		}
+	}
 	baseline := []string{}
 	for _, v := range entries {
 		baseline = append(baseline, deletionVersionHash(v.ProviderVersionID))
 	}
 	return baseline, status, nil
 }
+
+// The journal fences writes to this key before history is read and until
+// the deletion settles. The expected public version resolves only on this key.
+func (s DeletionService) verifyExpectedDeletionHead(ctx context.Context, b state.ObjectBucket, j state.ObjectDeletion, entries []ListedObjectVersion) error {
+	if j.ExpectedCurrentVersionID == api.ObjectDeletionExpectAbsent {
+		if len(entries) == 0 {
+			return nil
+		}
+		return ErrConflict
+	}
+	refs, ok := s.Store.(state.ObjectVersionReferenceStore)
+	if !ok {
+		return ErrUnsupported
+	}
+	expected, err := refs.ResolveObjectVersion(ctx, b.AccountID, b.ID, j.Key, j.ExpectedCurrentVersionID)
+	if err != nil {
+		return err
+	}
+	var current string
+	for _, entry := range entries {
+		if entry.IsLatest {
+			if current != "" {
+				return ErrUnavailable
+			}
+			current = entry.ProviderVersionID
+		}
+	}
+	if current == "" || current != expected {
+		return ErrConflict
+	}
+	return nil
+}
+
 func deletionVersionHash(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(sum[:])

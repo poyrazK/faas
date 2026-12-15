@@ -76,6 +76,45 @@ gregale bucket copy-source revoke my-api DEST_BUCKET_ID CREDENTIAL_ID SOURCE_BUC
 Revoking stops new copies from that source. A credential can hold grants on
 up to 32 source buckets.
 
+## Copy a prefix across storage placements
+
+Use `gregale bucket copy` to migrate a prefix between two distinct Gregale
+buckets on the same management API. The CLI reads from the source placement
+and uploads to the destination placement. Use an API token with read access
+to the source and read and write access to the destination.
+
+```sh
+gregale bucket copy plan source-app SOURCE_BUCKET_ID \
+  --prefix exports/ --target-app target-app --target-bucket TARGET_BUCKET_ID \
+  --out copy.json --json
+```
+
+The plan lists up to 10,000 current objects. It reads their bytes to compute
+SHA-256 and records source ETags, stored headers, custom metadata, and tags.
+Review the object count, total bytes, and destination conflicts. Planning
+performs reads only and can incur source transfer charges.
+
+```sh
+gregale bucket copy apply copy.json --confirm --plan-sha256 REVIEWED_SHA256 \
+  --state ./copy-state --scratch /tmp --json
+```
+
+Apply uses create-only writes. It skips keys occupied at review and reports
+source changes or competing destination writes as conflicts. A successful
+copy is read back to verify its bytes, headers, custom metadata, and tags.
+Placements must expose those metadata fields through the API. Large objects
+require conditional multipart support on the destination. Allow space for
+one staged object in `--scratch` and one temporary multipart part in `--state`.
+Use `--max-staging-bytes` to set the per-object scratch budget.
+
+To resume on another worker, keep the reviewed plan and the entire private
+`--state` directory, then repeat apply with `--resume`. The state includes
+multipart checkpoints, so completed parts can be reused. When running apply
+in a Job, arrange for its entrypoint to open the same durable state directory
+on each attempt. Resume after the original worker has stopped. The command
+returns a nonzero exit code if any object conflicts, remains pending, or
+fails verification.
+
 ## Notes
 
 - A token limited to some projects can grant copy access only when the apps

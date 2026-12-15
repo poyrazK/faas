@@ -1,0 +1,563 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectstorage"
+	"github.com/onebox-faas/faas/pkg/s3backup"
+)
+
+type backupRecoveryTestSource map[string][]byte
+
+func (s backupRecoveryTestSource) Open(_ context.Context, key string) (io.ReadCloser, error) {
+	value, ok := s[key]
+	if !ok {
+		return nil, s3backup.ErrMissing
+	}
+	return io.NopCloser(bytes.NewReader(value)), nil
+}
+
+type backupRecoveryTestClient struct {
+	bucketBackupRecoveryClient
+	server                *httptest.Server
+	bucket                string
+	mu                    sync.Mutex
+	objects               map[string][]byte
+	metadata              map[string]api.ObjectHTTPMetadata
+	attemptMetadata       map[string]api.ObjectHTTPMetadata
+	userMetadata          map[string]map[string]string
+	attemptUserMetadata   map[string]map[string]string
+	legacyMetadataAPI     bool
+	legacyUserMetadataAPI bool
+	legacyEncodingAPI     bool
+	omitContentLanguage   bool
+	omitUserMetadata      bool
+	tags                  map[string]map[string]string
+	attemptTags           map[string]map[string]string
+	legacyTagAPI          bool
+	omitTags              bool
+	receipts              map[string]api.ObjectWriteReceipt
+	writes                map[string]int
+	loseResponseFor       string
+	omitCreateGuard       bool
+	omitContentType       bool
+	omitCacheControl      bool
+	singlePutBytes        int64
+}
+
+func newBackupRecoveryTestClient(t *testing.T, bucket string) *backupRecoveryTestClient {
+	t.Helper()
+	client := &backupRecoveryTestClient{
+		bucket: bucket, objects: map[string][]byte{}, receipts: map[string]api.ObjectWriteReceipt{},
+		writes: map[string]int{}, metadata: map[string]api.ObjectHTTPMetadata{},
+		attemptMetadata: map[string]api.ObjectHTTPMetadata{}, singlePutBytes: 1024,
+		userMetadata: map[string]map[string]string{}, attemptUserMetadata: map[string]map[string]string{},
+		tags: map[string]map[string]string{}, attemptTags: map[string]map[string]string{},
+	}
+	client.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		key := r.URL.Query().Get("key")
+		switch r.Method {
+		case http.MethodPut:
+			if r.Header.Get("If-None-Match") != "*" {
+				t.Error("recovery issued a PUT without the create-only condition")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			client.writes[key]++
+			if _, ok := client.objects[key]; ok {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			id := r.URL.Query().Get("id")
+			receipt, metadata := client.receipts[id], client.attemptMetadata[id]
+			data, err := io.ReadAll(r.Body)
+			got := api.ObjectHTTPMetadata{ContentType: r.Header.Get("Content-Type"), CacheControl: r.Header.Get("Cache-Control"),
+				ContentDisposition: r.Header.Get("Content-Disposition"),
+				ContentEncoding:    r.Header.Get("Content-Encoding"), ContentLanguage: r.Header.Get("Content-Language")}
+			userMetadata := map[string]string{}
+			for name, values := range r.Header {
+				if key, ok := strings.CutPrefix(strings.ToLower(name), "x-amz-meta-"); ok {
+					userMetadata[key] = values[0]
+				}
+			}
+			tags, tagErr := objectstorage.ParseObjectTags(r.Header.Get("X-Amz-Tagging"))
+			if err != nil || tagErr != nil || !maps.Equal(tags, client.attemptTags[id]) || int64(len(data)) != receipt.Bytes || receipt.Key != key || got != metadata ||
+				!maps.Equal(userMetadata, client.attemptUserMetadata[id]) {
+				t.Errorf("unexpected upload for %q: %+v, want %+v (%v)", key, got, metadata, err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			client.objects[key] = data
+			client.metadata[key] = metadata
+			client.userMetadata[key] = userMetadata
+			client.tags[key] = tags
+			receipt.ETag, receipt.Status = backupRecoveryTestETag(data), "completed"
+			client.receipts[receipt.ID] = receipt
+			if key == client.loseResponseFor {
+				client.loseResponseFor = ""
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_ = conn.Close()
+				return
+			}
+			w.Header().Set("ETag", receipt.ETag)
+		case http.MethodGet, http.MethodHead:
+			data, ok := client.objects[key]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("ETag", backupRecoveryTestETag(data))
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			metadata := client.metadata[key]
+			if metadata.ContentEncoding != "" {
+				w.Header().Set("Content-Encoding", metadata.ContentEncoding)
+			}
+			if metadata.ContentLanguage != "" {
+				w.Header().Set("Content-Language", metadata.ContentLanguage)
+			}
+			if r.Method == http.MethodHead {
+				w.Header().Set("Content-Type", client.metadata[key].ContentType)
+				w.Header().Set("Cache-Control", "no-transform")
+				w.Header().Set("Content-Disposition", "attachment")
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(data)
+		default:
+			t.Errorf("unexpected recovery capability method: %s", r.Method)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(client.server.Close)
+	return client
+}
+
+func backupRecoveryTestETag(data []byte) string {
+	return `"` + bucketBackupDigest(data) + `"`
+}
+
+func (c *backupRecoveryTestClient) BaseURL() string { return "https://gregale.example.test" }
+
+func (c *backupRecoveryTestClient) ListObjectBuckets(_ context.Context, _ string) (api.ObjectBucketList, error) {
+	return api.ObjectBucketList{
+		Enabled: true, MaxSinglePutBytes: c.singlePutBytes, MaxUploadBytes: 4096,
+		Items: []api.ObjectBucket{{ID: c.bucket, State: "ready"}},
+	}, nil
+}
+
+func (c *backupRecoveryTestClient) BatchBucketObjectSyncHead(ctx context.Context, app, bucket string,
+	req api.ObjectSyncHeadBatchRequest,
+) (api.ObjectSyncHeadBatch, error) {
+	return c.BatchBucketObjectSyncHeadWithTags(ctx, app, bucket, req, "")
+}
+
+func (c *backupRecoveryTestClient) BatchBucketObjectSyncHeadWithTags(_ context.Context, _, bucket string,
+	req api.ObjectSyncHeadBatchRequest, scope api.ObjectSyncHeadTagScope,
+) (api.ObjectSyncHeadBatch, error) {
+	if bucket != c.bucket {
+		return api.ObjectSyncHeadBatch{}, errors.New("unexpected destination bucket")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	result := api.ObjectSyncHeadBatch{Entries: make([]api.ObjectSyncHeadResult, len(req.Entries)), HTTPMetadataSupported: !c.legacyMetadataAPI,
+		UserMetadataSupported: !c.legacyMetadataAPI && !c.legacyUserMetadataAPI, TagsSupported: !c.legacyTagAPI,
+		EncodingAndLanguageSupported: !c.legacyMetadataAPI && !c.legacyEncodingAPI}
+	for i, query := range req.Entries {
+		row := api.ObjectSyncHeadResult{ObjectSyncHeadTarget: query, Status: api.ObjectSyncHeadMissing}
+		if p, ok := c.objects[query.Key]; ok {
+			size := int64(len(p))
+			row.Status, row.SizeBytes, row.ETag = api.ObjectSyncHeadObserved, &size, backupRecoveryTestETag(p)
+			if result.HTTPMetadataSupported {
+				metadata := c.metadata[query.Key]
+				row.HTTPMetadata = &metadata
+			}
+			if result.UserMetadataSupported {
+				row.UserMetadata = map[string]string{}
+				maps.Copy(row.UserMetadata, c.userMetadata[query.Key])
+			}
+			if result.TagsSupported && scope == api.ObjectSyncHeadCurrentTags {
+				row.Tags = map[string]string{}
+				maps.Copy(row.Tags, c.tags[query.Key])
+			}
+		}
+		result.Entries[i] = row
+	}
+	return result, nil
+}
+
+func (c *backupRecoveryTestClient) SignBucketObject(_ context.Context, _, bucket string, req api.ObjectSignRequest) (api.ObjectSignedRequest, error) {
+	if bucket != c.bucket {
+		return api.ObjectSignedRequest{}, errors.New("unexpected destination bucket")
+	}
+	u := c.server.URL + "/?" + url.Values{"key": {req.Key}}.Encode()
+	out := api.ObjectSignedRequest{Method: req.Method, URL: u, ExpiresAt: time.Now().Add(time.Minute)}
+	if req.Method == http.MethodPut {
+		if req.IfNoneMatch != "*" || req.SizeBytes == nil {
+			return out, errors.New("recovery PUT lacks a create-only condition or declared size")
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		id := uuid.NewString()
+		out.UploadID, out.URL = id, u+"&id="+id
+		out.Headers = map[string]string{}
+		if !c.omitCreateGuard {
+			out.Headers["If-None-Match"] = "*"
+		}
+		if !c.omitContentType {
+			out.Headers["Content-Type"] = req.ContentType
+		}
+		if !c.omitCacheControl && req.CacheControl != "" {
+			out.Headers["Cache-Control"] = req.CacheControl
+		}
+		if req.ContentEncoding != "" {
+			out.Headers["Content-Encoding"] = req.ContentEncoding
+		}
+		if !c.omitContentLanguage && req.ContentLanguage != "" {
+			out.Headers["Content-Language"] = req.ContentLanguage
+		}
+		if req.ContentDisposition != "" {
+			out.Headers["Content-Disposition"] = req.ContentDisposition
+		}
+		if !c.omitUserMetadata {
+			for key, value := range req.Metadata {
+				out.Headers["X-Amz-Meta-"+key] = value
+			}
+		}
+		tags, err := objectstorage.EncodeObjectTags(req.Tags)
+		if err != nil {
+			return out, err
+		}
+		if tags != "" && !c.omitTags {
+			out.Headers["X-Amz-Tagging"] = tags
+		}
+		c.attemptTags[id] = maps.Clone(req.Tags)
+		c.attemptUserMetadata[id] = maps.Clone(req.Metadata)
+		c.attemptMetadata[id] = api.ObjectHTTPMetadata{
+			ContentType: req.ContentType, CacheControl: req.CacheControl, ContentDisposition: req.ContentDisposition,
+			ContentEncoding: req.ContentEncoding, ContentLanguage: req.ContentLanguage,
+		}
+		c.receipts[id] = api.ObjectWriteReceipt{
+			ID: id, BucketID: bucket, Key: req.Key, Bytes: *req.SizeBytes, Operation: "put", Status: "pending", ContentType: req.ContentType,
+		}
+	}
+	return out, nil
+}
+
+func (c *backupRecoveryTestClient) GetObjectWriteReceipt(_ context.Context, _, _ string, id string) (api.ObjectWriteReceipt, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	receipt, ok := c.receipts[id]
+	if !ok {
+		return receipt, errors.New("unknown fixture receipt")
+	}
+	return receipt, nil
+}
+
+func newBackupRecoveryFixture(t *testing.T) (backupRecoveryTestSource, *backupRecoveryTestClient, bucketBackupRecoveryPlan) {
+	t.Helper()
+	id, older := uuid.NewString(), uuid.NewString()
+	originalBucket, replacement := uuid.NewString(), uuid.NewString()
+	client := newBackupRecoveryTestClient(t, replacement)
+	source := make(backupRecoveryTestSource)
+	manifest := bucketBackupManifest{
+		Version: bucketBackupIncrementalVersion, ID: id, App: "demo", Bucket: originalBucket,
+		Prefix: "docs/", PlanSHA256: strings.Repeat("0", 64),
+	}
+	for i, key := range []string{"docs/shared", "docs/competing", "docs/fresh", "docs/existing"} {
+		bytes := []byte(key)
+		entry := bucketBackupObject{
+			Key: key, SHA256: bucketBackupDigest(bytes),
+			Source: bucketSyncRemoteObject{SizeBytes: int64(len(bytes)), ETag: `"source"`},
+		}
+		if i == 0 {
+			// Retention removed this owner's live manifest, while the newer
+			// snapshot still refers directly to its original payload.
+			entry.PayloadBackupID = older
+			entry.ContentType = "application/vnd.gregale.archive"
+			entry.CacheControl = "max-age=120"
+			entry.ContentDisposition = `attachment; filename="original.bin"`
+			entry.StoredHTTPMetadata = true
+			entry.StoredEncodingAndLanguage = true
+			entry.ContentLanguage = "en-US"
+			entry.UserMetadata = map[string]string{"owner": "platform", "empty": ""}
+			entry.Tags = map[string]string{"Team": "archive", "empty": ""}
+		}
+		manifest.Objects = append(manifest.Objects, entry)
+		source[bucketBackupPayloadKey(id, entry)] = bytes
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source[bucketBackupManifestKey(id)] = data
+	return source, client, bucketBackupRecoveryPlan{
+		Version: 1, BackupID: id, ManifestSHA256: bucketBackupDigest(data),
+		Backup: bucketBackupDestination{Endpoint: "https://offsite.example.test", Region: "test", Bucket: "backups"},
+		Target: bucketBackupRecoveryTarget{APIBase: client.BaseURL(), App: "demo", Bucket: replacement},
+	}
+}
+
+// Use an addressable version map with no current objects. All manifest and
+// payload reads in this fixture must request the saved version.
+type pinnedBackupRecoveryTestSource map[string]backupRecoveryTestSource
+
+func (pinnedBackupRecoveryTestSource) Open(context.Context, string) (io.ReadCloser, error) {
+	return nil, s3backup.ErrMissing
+}
+
+func (s pinnedBackupRecoveryTestSource) OpenVersion(ctx context.Context, key, version string) (io.ReadCloser, error) {
+	return s[version].Open(ctx, key)
+}
+
+func TestBucketBackupRecoveryPreservesCompetingWritesAfterLostAcknowledgment(t *testing.T) {
+	t.Run("unversioned", func(t *testing.T) { testBucketBackupRecoveryResume(t, false) })
+	t.Run("versioned", func(t *testing.T) { testBucketBackupRecoveryResume(t, true) })
+}
+
+func testBucketBackupRecoveryResume(t *testing.T, versioned bool) {
+	t.Helper()
+	fixture, client, plan := newBackupRecoveryFixture(t)
+	var source bucketBackupReader = fixture
+	if versioned {
+		key := bucketBackupManifestKey(plan.BackupID)
+		var manifest bucketBackupManifest
+		if err := json.Unmarshal(fixture[key], &manifest); err != nil {
+			t.Fatal(err)
+		}
+		manifest.Version, manifest.Incremental = bucketBackupPinnedVersion, true
+		versions := make(pinnedBackupRecoveryTestSource)
+		for i := range manifest.Objects {
+			object := &manifest.Objects[i]
+			object.PayloadVersionID = uuid.NewString()
+			payload := bucketBackupPayloadKey(plan.BackupID, *object)
+			versions[object.PayloadVersionID] = backupRecoveryTestSource{payload: fixture[payload]}
+		}
+		data, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.ManifestSHA256, plan.ManifestVersionID = bucketBackupDigest(data), uuid.NewString()
+		versions[plan.ManifestVersionID] = backupRecoveryTestSource{key: data}
+		source = versions
+	}
+	client.objects["docs/existing"] = []byte("before review")
+	client.loseResponseFor = "docs/shared"
+	plan, err := planBackupRecovery(context.Background(), source, client, plan)
+	if err != nil || len(plan.Entries) != 4 || plan.TotalBytes != 48 || plan.Entries[3].Action != "conflict" {
+		t.Fatalf("unexpected backup recovery plan: %+v (%v)", plan, err)
+	}
+	path := filepath.Join(t.TempDir(), "recovery.json")
+	if err := writeNewPrivateJSONFile(path, plan); err != nil {
+		t.Fatal(err)
+	}
+	plan, digest, err := readBucketBackupRecoveryPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := bucketBackupRecoveryOptions{
+		State: filepath.Join(t.TempDir(), "state"), Scratch: t.TempDir(),
+		MaxStagingBytes: 1024, Timeout: time.Minute,
+	}
+	report, err := applyBackupRecovery(context.Background(), source, client, plan, digest, options)
+	if err != nil || len(report.Results) != 4 || report.Results[0].Status != "pending" ||
+		report.Results[1].Status != "not_attempted" {
+		t.Fatalf("the first apply did not leave a resumable interruption: %+v (%v)", report, err)
+	}
+	client.mu.Lock()
+	client.objects["docs/competing"] = []byte("written after review")
+	client.tags["docs/competing"] = map[string]string{"Team": "competitor"}
+	client.mu.Unlock()
+
+	options.Resume = true
+	report, err = applyBackupRecovery(context.Background(), source, client, plan, digest, options)
+	if err != nil || len(report.Results) != 4 || report.Results[0].Status != "verified" ||
+		report.Results[1].Status != "conflict" || report.Results[2].Status != "restored" ||
+		report.Results[3].Status != "conflict" {
+		t.Fatalf("recovery did not reconcile the interrupted PUT and continue safely: %+v (%v)", report, err)
+	}
+	client.mu.Lock()
+	if string(client.objects["docs/shared"]) != "docs/shared" || client.writes["docs/shared"] != 1 ||
+		!maps.Equal(client.tags["docs/shared"], map[string]string{"Team": "archive", "empty": ""}) ||
+		!maps.Equal(client.tags["docs/competing"], map[string]string{"Team": "competitor"}) ||
+		!maps.Equal(client.userMetadata["docs/shared"], map[string]string{"owner": "platform", "empty": ""}) ||
+		string(client.objects["docs/competing"]) != "written after review" || client.writes["docs/competing"] != 0 ||
+		string(client.objects["docs/fresh"]) != "docs/fresh" || client.metadata["docs/fresh"].ContentType != uploadContentTypeFor("docs/fresh", "docs/fresh") ||
+		string(client.objects["docs/existing"]) != "before review" {
+		t.Error("recovery wrote over an existing object or failed to recover the incremental payload")
+	}
+	// A retry must detect metadata changes even when the bytes and ETag match.
+	client.userMetadata["docs/shared"]["owner"] = "different"
+	client.mu.Unlock()
+	report, err = applyBackupRecovery(context.Background(), source, client, plan, digest, options)
+	if err != nil || report.Results[0].Status != "conflict" || report.Results[2].Status != "verified" {
+		t.Fatalf("retry did not recheck destination user metadata: %+v (%v)", report, err)
+	}
+	client.mu.Lock()
+	client.userMetadata["docs/shared"]["owner"] = "platform"
+	client.tags["docs/shared"]["Team"] = "changed"
+	client.mu.Unlock()
+	report, err = applyBackupRecovery(context.Background(), source, client, plan, digest, options)
+	if err != nil || report.Results[0].Status != "conflict" || !strings.Contains(report.Results[0].Detail, "object tags") {
+		t.Fatalf("retry did not recheck destination object tags: %+v (%v)", report, err)
+	}
+	client.mu.Lock()
+	client.tags["docs/shared"]["Team"] = "archive"
+	metadata := client.metadata["docs/shared"]
+	metadata.ContentEncoding = "gzip"
+	client.metadata["docs/shared"] = metadata
+	client.mu.Unlock()
+	report, err = applyBackupRecovery(context.Background(), source, client, plan, digest, options)
+	if err != nil || report.Results[0].Status != "conflict" || !strings.Contains(report.Results[0].Detail, "Content-Encoding") {
+		t.Fatalf("retry did not detect an encoding added to unchanged bytes: %+v (%v)", report, err)
+	}
+	if files, err := os.ReadDir(options.Scratch); err != nil || len(files) != 0 {
+		t.Fatalf("recovery left staged objects: %v (%v)", files, err)
+	}
+}
+
+func TestBucketBackupRecoveryRejectsUnguardedOrUnverifiedWrites(t *testing.T) {
+	for _, scenario := range []string{"guard omitted", "content type omitted", "cache control omitted", "content language omitted", "legacy encoding API", "user metadata omitted", "tags omitted", "legacy tagging API", "legacy replacement API", "legacy user metadata API", "source payload corrupt", "unsupported multipart"} {
+		t.Run(scenario, func(t *testing.T) {
+			source, client, plan := newBackupRecoveryFixture(t)
+			switch scenario {
+			case "guard omitted":
+				client.omitCreateGuard = true
+			case "content type omitted":
+				client.omitContentType = true
+			case "cache control omitted":
+				client.omitCacheControl = true
+			case "content language omitted":
+				client.omitContentLanguage = true
+			case "legacy encoding API":
+				client.legacyEncodingAPI = true
+			case "user metadata omitted":
+				client.omitUserMetadata = true
+			case "tags omitted":
+				client.omitTags = true
+			case "legacy tagging API":
+				client.legacyTagAPI = true
+			case "legacy user metadata API":
+				client.legacyUserMetadataAPI = true
+			case "legacy replacement API":
+				client.legacyMetadataAPI = true
+			case "source payload corrupt":
+				for key := range source {
+					if strings.HasSuffix(key, "/"+bucketBackupDigest([]byte("docs/shared"))) {
+						source[key] = []byte("mismatching payload")
+					}
+				}
+			case "unsupported multipart":
+				client.singlePutBytes = 1
+			}
+			plan, err := planBackupRecovery(context.Background(), source, client, plan)
+			if scenario == "unsupported multipart" {
+				if err == nil || !strings.Contains(err.Error(), "conditional multipart") {
+					t.Fatalf("plan accepted an upload without the required multipart guard: %v", err)
+				}
+			} else if scenario == "legacy replacement API" {
+				if err == nil || !strings.Contains(err.Error(), "cannot verify stored HTTP metadata") {
+					t.Fatalf("plan accepted a replacement API without stored metadata: %v", err)
+				}
+			} else if scenario == "legacy tagging API" {
+				if err == nil || !strings.Contains(err.Error(), "cannot verify stored object tags") {
+					t.Fatalf("plan accepted a replacement API without tag verification: %v", err)
+				}
+			} else if scenario == "legacy encoding API" {
+				if err == nil || !strings.Contains(err.Error(), "cannot verify Content-Encoding and Content-Language") {
+					t.Fatalf("plan accepted a replacement API without encoding and language verification: %v", err)
+				}
+			} else if scenario == "legacy user metadata API" {
+				if err == nil || !strings.Contains(err.Error(), "cannot verify stored user metadata") {
+					t.Fatalf("plan accepted a replacement API without stored user metadata: %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				report, err := applyBackupRecovery(context.Background(), source, client, plan, strings.Repeat("0", 64),
+					bucketBackupRecoveryOptions{State: filepath.Join(t.TempDir(), "state"), Scratch: t.TempDir(),
+						MaxStagingBytes: 1024, Timeout: time.Minute})
+				if err != nil || len(report.Results) == 0 || report.Results[0].Status != "failed" {
+					t.Fatalf("recovery did not reject unsafe upload: %+v (%v)", report, err)
+				}
+			}
+			if len(client.writes) != 0 {
+				t.Fatal("recovery published a payload without all required checks")
+			}
+		})
+	}
+}
+
+type backupRecoveryMultipartTypeClient struct {
+	*backupRecoveryTestClient
+	request api.CreateObjectMultipartUploadRequest
+}
+
+func (c *backupRecoveryMultipartTypeClient) CreateObjectMultipartUpload(_ context.Context, _, _ string,
+	req api.CreateObjectMultipartUploadRequest,
+) (api.ObjectMultipartUpload, error) {
+	c.request = req
+	return api.ObjectMultipartUpload{}, errors.New("stop after observing the multipart creation request")
+}
+
+func TestBucketBackupRecoverySetsMultipartHTTPMetadata(t *testing.T) {
+	source, fixture, plan := newBackupRecoveryFixture(t)
+	manifest, err := readBucketBackupManifest(t.Context(), source, plan.BackupID, plan.ManifestSHA256, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &backupRecoveryMultipartTypeClient{backupRecoveryTestClient: fixture}
+	fixture.singlePutBytes = 1
+	catalog, err := client.ListObjectBuckets(t.Context(), plan.Target.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Items[0].ConditionalMultipart = true
+	object := manifest.Objects[0]
+	scratch := t.TempDir()
+	_, status, err := uploadReviewedBucketObject(t.Context(), readBackupRecoveryPayload(source, plan.BackupID), client, plan.Target, object, catalog,
+		filepath.Join(t.TempDir(), "attempt.json"), bucketBackupRecoveryOptions{Scratch: scratch, MaxStagingBytes: 1024},
+		bucketBackupRecoveryCheckpoint{}, "")
+	if err == nil || status != "failed" || client.request.Key != object.Key ||
+		client.request.ContentType != object.ContentType || client.request.CacheControl != object.CacheControl ||
+		client.request.ContentDisposition != object.ContentDisposition || client.request.IfNoneMatch != "*" ||
+		client.request.ContentEncoding != object.ContentEncoding || client.request.ContentLanguage != object.ContentLanguage ||
+		!maps.Equal(client.request.Metadata, object.UserMetadata) || !maps.Equal(client.request.Tags, object.Tags) {
+		t.Fatalf("unexpected multipart recovery request: %+v (%s, %v)", client.request, status, err)
+	}
+}
+
+func TestBucketBackupLoadsLegacyObjectCheckpoint(t *testing.T) {
+	state := t.TempDir()
+	digest := strings.Repeat("a", 64)
+	if err := writeBucketSyncCheckpoint(filepath.Join(state, "legacy.json"), digest); err != nil {
+		t.Fatal(err)
+	}
+	got, err := localBucketBackupCheckpoints(state).load(t.Context(), "legacy")
+	if err != nil || got.SHA256 != digest || !got.bucketBackupMetadata.equal(bucketBackupMetadata{}) {
+		t.Fatalf("read legacy backup checkpoint: %+v (%v)", got, err)
+	}
+}
