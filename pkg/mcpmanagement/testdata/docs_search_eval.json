@@ -178,6 +178,15 @@
     {"query": "minimize the fault rules of a failed recovery test", "want": ["scenario-tests-minimize", "scenario-tests-minimize#minimizing-a-recovery-failures-fault-rules", "scenario-tests#minimizing-a-recovery-failures-fault-rules"]},
     {"query": "repeat a dependency outage several times in one test run", "want": ["scenario-tests-degradation#repeating-dependency-outages-in-one-run", "scenario-tests#repeating-dependency-outages-in-one-run"]},
     {"query": "run a seeded fault campaign across several seeds", "want": ["scenario-tests-campaigns", "scenario-tests-campaigns#seeded-fault-campaigns", "scenario-tests-campaigns#campaign-coverage-across-multiple-seeds", "scenario-tests#seeded-fault-campaigns"]},
-    {"query": "fail CI when fault campaign coverage drops", "want": ["scenario-tests-campaign-gates#campaign-coverage-regression-checks-for-ci", "scenario-tests-campaign-gates#per-choice-coverage-drop-tolerances", "scenario-tests#campaign-coverage-regression-checks-for-ci"]}
+    {"query": "fail CI when fault campaign coverage drops", "want": ["scenario-tests-campaign-gates#campaign-coverage-regression-checks-for-ci", "scenario-tests-campaign-gates#per-choice-coverage-drop-tolerances", "scenario-tests#campaign-coverage-regression-checks-for-ci"]},
+    {"query": "give my app more RAM", "want": ["app-sizing", "app-sizing#set-ram-directly", "app-sizing#choose-a-size"]},
+    {"query": "change an app to the small size", "want": ["app-sizing#choose-a-size", "app-sizing"]},
+    {"query": "how many instances can my app run at once", "want": ["app-sizing#how-many-instances", "app-sizing"]},
+    {"query": "take an unhealthy instance out of routing with a readiness probe", "want": ["health-checks#take-a-struggling-instance-out-of-routing", "health-checks"]},
+    {"query": "why was my instance replaced after failed health checks", "want": ["health-checks#replace-an-instance-that-stops-answering", "health-checks#when-an-app-keeps-failing", "health-checks"]},
+    {"query": "set the stop signal and shutdown grace period", "want": ["health-checks#how-an-instance-shuts-down", "health-checks"]},
+    {"query": "list the running instances of my app", "want": ["app-instances", "app-instances#list-instances"]},
+    {"query": "what does a browser see while my app is waking", "want": ["scale-to-zero-wake-page", "scale-to-zero-wake-page#what-the-page-does", "scale-to-zero-wake-page#which-requests-get-the-page"]},
+    {"query": "find out why one wake was slow", "want": ["wake-timeline", "wake-timeline#read-one-wake", "wake-timeline#read-the-latest-wake"]}
   ]
 }
