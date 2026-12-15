@@ -8,6 +8,7 @@
 package sandboxes
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,7 @@ type Store interface {
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	PauseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	ResumeSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
+	ResumeSandboxAccepting(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	GrowPausedSandboxVolume(ctx context.Context, accountID, id string, volumeGB int) (bool, error)
 	ForkSandbox(ctx context.Context, a agentstore.SandboxForkAdmission) ([]agentstore.Sandbox, error)
 	SandboxStorageHours(ctx context.Context, accountID string, from, to time.Time) ([]agentstore.SandboxStorageHour, error)
@@ -658,6 +660,17 @@ func (h *Handler) pauseOrResume(w http.ResponseWriter, r *http.Request, acct sta
 	call, action, op := h.Store.ResumeSandbox, "sandbox.resume_requested", "sandbox.resume"
 	if pause {
 		call, action, op = h.Store.PauseSandbox, "sandbox.pause_requested", "sandbox.pause"
+	} else {
+		body, ok := decodeResumeBody(w, r)
+		if !ok {
+			return
+		}
+		if body.AcceptOlderVolumeVersions {
+			// ADR-20261209094558 amendment 1: the owner takes the newest
+			// version they can reach for a named volume whose newer copy
+			// was lost with its node.
+			call = h.Store.ResumeSandboxAccepting
+		}
 	}
 	sb, err := call(r.Context(), acct.ID, r.PathValue("id"))
 	if err != nil {
@@ -816,6 +829,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrSandboxNotPausable):
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxNotPausable, "Sandbox cannot be paused or resumed",
 			"only a running persistent session pauses, and only a paused one resumes")
+	case errors.Is(err, agentstore.ErrSandboxVolumeVersionBehind):
+		return api.ErrSandboxVolumeVersionBehind()
 	case errors.Is(err, agentstore.ErrSandboxPlanNoPersistent):
 		// The session stays paused with its capture, so an upgrade resumes it.
 		return api.ErrAgentLimit(acct.Plan, "SandboxPersistentMax", api.SandboxPersistentMax[acct.Plan.PlanIndex()], 1)
@@ -839,4 +854,23 @@ func (h *Handler) now() time.Time {
 		return h.Now()
 	}
 	return time.Now()
+}
+
+// decodeResumeBody reads a resume's optional body: none, or an empty one,
+// is the plain resume every client sent before amendment 1.
+func decodeResumeBody(w http.ResponseWriter, r *http.Request) (api.ResumeSandboxRequest, bool) {
+	var body api.ResumeSandboxRequest
+	if r.Body == nil || r.ContentLength == 0 {
+		return body, true
+	}
+	// A chunked request carries no length: an empty one is still plain.
+	br := bufio.NewReader(r.Body)
+	if _, err := br.Peek(1); errors.Is(err, io.EOF) {
+		return body, true
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{br, r.Body}
+	return body, httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes)
 }

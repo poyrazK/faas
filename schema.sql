@@ -73296,6 +73296,7 @@ CREATE TABLE public.sandbox_session_volume_attachments (
     "position" smallint NOT NULL,
     pause_version_missing_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    older_version_accepted_at timestamp with time zone,
     CONSTRAINT sandbox_session_volume_attachments_check CHECK (((mode = 'ro'::text) OR (version_id IS NULL))),
     CONSTRAINT sandbox_session_volume_attachments_mode_check CHECK ((mode = ANY (ARRAY['rw'::text, 'ro'::text]))),
     CONSTRAINT sandbox_session_volume_attachments_mount_path_check CHECK ((((char_length(mount_path) >= 2) AND (char_length(mount_path) <= 255)) AND (mount_path ~ '^/'::text))),
