@@ -97,7 +97,8 @@ def sync_detailed(
     review or read the activation receipt without probing.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,7 +131,8 @@ def sync(
     review or read the activation receipt without probing.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -158,7 +160,8 @@ async def asyncio_detailed(
     review or read the activation receipt without probing.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -189,7 +192,8 @@ async def asyncio(
     review or read the activation receipt without probing.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

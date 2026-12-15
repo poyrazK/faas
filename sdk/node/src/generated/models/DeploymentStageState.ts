@@ -8,8 +8,10 @@ import type { DeploymentDependencyGate } from './DeploymentDependencyGate.js';
 import type { DeploymentHostingVerification } from './DeploymentHostingVerification.js';
 import type { DeploymentRetryIntent } from './DeploymentRetryIntent.js';
 import type { DeploymentStageHistoryEntry } from './DeploymentStageHistoryEntry.js';
+import type { FirstGitProductionTracking } from './FirstGitProductionTracking.js';
 import type { PreviewBrowserCheck } from './PreviewBrowserCheck.js';
 import type { PreviewVerificationResponse } from './PreviewVerificationResponse.js';
+import type { PromotionServingVerification } from './PromotionServingVerification.js';
 import type { StagedPreviewRoute } from './StagedPreviewRoute.js';
 /**
  * Customer-visible deployment stage progress. `current` is the open stage, or an empty string once the deployment is live, failed or cancelled and that stage has moved into `history`.
@@ -40,6 +42,28 @@ export type DeploymentStageState = {
    * Digest of the verification contract selected for a PR preview.
    */
   preview_response_contract_sha256?: string;
+  /**
+   * Private repository preview that supplied this staged production build.
+   */
+  first_git_production_preview_id?: string;
+  first_git_production_proof?: PreviewVerificationResponse;
+  first_git_production_tracking?: FirstGitProductionTracking;
+  /**
+   * Saved state of the exact first release activation and its public response check.
+   */
+  first_git_production_activation?: {
+    account_id: string;
+    app_id: string;
+    app_slug: string;
+    deployment_id: string;
+    commit_sha: string;
+    path: string;
+    url: string;
+    status: 'pending' | 'verified' | 'withdrawn' | 'superseded';
+    accepted_at: string;
+    next_check_at: string;
+    proof?: PromotionServingVerification;
+  };
   /**
    * Exact deployment and cache mode selected when this rebuild was accepted.
    */

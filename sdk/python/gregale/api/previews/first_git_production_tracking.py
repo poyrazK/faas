@@ -98,7 +98,8 @@ def sync_detailed(
     its exact response on the canonical production hostname.
 
     Args:
-        body (FirstGitTrackingRequest):
+        body (FirstGitTrackingRequest): Selectors and approval for enabling or following
+            production pushes from the first connected repository.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -132,7 +133,8 @@ def sync(
     its exact response on the canonical production hostname.
 
     Args:
-        body (FirstGitTrackingRequest):
+        body (FirstGitTrackingRequest): Selectors and approval for enabling or following
+            production pushes from the first connected repository.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -161,7 +163,8 @@ async def asyncio_detailed(
     its exact response on the canonical production hostname.
 
     Args:
-        body (FirstGitTrackingRequest):
+        body (FirstGitTrackingRequest): Selectors and approval for enabling or following
+            production pushes from the first connected repository.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -193,7 +196,8 @@ async def asyncio(
     its exact response on the canonical production hostname.
 
     Args:
-        body (FirstGitTrackingRequest):
+        body (FirstGitTrackingRequest): Selectors and approval for enabling or following
+            production pushes from the first connected repository.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

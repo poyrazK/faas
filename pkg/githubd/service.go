@@ -1800,11 +1800,12 @@ func (s *Service) resolvePullRequestTarget(ctx context.Context, ev PullRequestEv
 		return target, err
 	}
 	bound, err := s.resolveBoundPullRequestTarget(ctx, ev)
-	if !IsNoBinding(err) {
+	trackingOnly := err == nil && state.IsFirstGitTrackingBinding(bound.binding.BindingID) && bound.binding.PreviewsOff && bound.previewsOff != ""
+	if !IsNoBinding(err) && !trackingOnly {
 		return bound, err
 	}
-	// A preview-only enrollment fills the gap for an unbound repository.
-	// It must not displace a connected app's existing PR preview.
+	// Preview enrollment supplies the private target independently of a
+	// production-only binding, including when closing an existing preview.
 	if target, enrolled, err := s.firstGitPreviewTarget(ctx, ev, true); enrolled || err != nil {
 		return target, err
 	}
@@ -2161,6 +2162,9 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 		PreviewExpiresAt:    &expiresAt,
 	}
 	previewApp = withParentAccessGates(applyGitHubRootPolicy(previewApp, policy), parentApp)
+	if target.firstPreview {
+		previewApp.Visibility = api.AppVisibilityInternal
+	}
 	// Resolve the account server-side so the separate, bounded PR-preview
 	// allowance comes from the plan table, including dependency previews. It
 	// is the account that owns the project's resources, as for a project

@@ -82,8 +82,12 @@ type sandboxActivity struct {
 	networkUpdated atomic.Bool
 	brokerLive     atomic.Bool
 
-	mu        sync.Mutex
-	inFlight  int
+	mu       sync.Mutex
+	inFlight int
+	// holds are vmmd's own guest reads (live stats' fs_usage,
+	// ADR-20261214155209 §2): they fence a pause like a call but are not
+	// the session's activity.
+	holds     int
 	lastEnded time.Time
 	dirty     bool
 	// pausing refuses new calls while a pause captures the VM
@@ -100,6 +104,9 @@ type sandboxActivity struct {
 	persists sandboxPersists
 	// usage measures the VM, or is nil when the VMM cannot.
 	usage fcvm.SandboxUsageMeter
+	// stats samples the VM for its live stats (ADR-20261214155209 §2), or
+	// is nil when the VMM cannot.
+	stats *sandboxStats
 	// runAction runs one browser action (ADR-20261117065818 §2), or is nil
 	// for a session that takes none; actionLock runs them and profile
 	// saves one at a time, its wait bounded by the caller's context.
@@ -226,11 +233,29 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// tryHold fences a pause while vmmd reads the guest itself, unless one is
+// under way; it marks no activity. release ends the hold.
+func (a *sandboxActivity) tryHold() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pausing || a.handingOff || a.handedOff.Load() {
+		return false
+	}
+	a.holds++
+	return true
+}
+
+func (a *sandboxActivity) release() {
+	a.mu.Lock()
+	a.holds--
+	a.mu.Unlock()
+}
+
 // beginPause fences new calls for a pause, unless one is in flight.
 func (a *sandboxActivity) beginPause() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.inFlight > 0 || a.pausing || a.handingOff || a.handedOff.Load() {
+	if a.inFlight > 0 || a.holds > 0 || a.pausing || a.handingOff || a.handedOff.Load() {
 		return false
 	}
 	a.pausing = true
@@ -431,6 +456,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
+	act.stats = s.startSandboxStats(wake, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {

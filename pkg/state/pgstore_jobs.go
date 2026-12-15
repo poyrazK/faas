@@ -1181,6 +1181,13 @@ func (s *PgStore) JobRunReplayFailed(ctx context.Context, sourceRunID, accountID
 		}
 		fanned = append(fanned, created)
 	}
+	sourceIndexes := make([]int32, len(failed))
+	for i, task := range failed {
+		sourceIndexes[i] = int32(task.TaskIndex) //nolint:gosec // task indexes are bounded by tasks per run
+	}
+	if err := replayJobPrefixRunTx(ctx, tx, sourceRunID, run.ID, sourceIndexes); err != nil {
+		return JobRun{}, nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return JobRun{}, nil, err
 	}

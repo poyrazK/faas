@@ -106,7 +106,8 @@ def sync_detailed(
     after approval. Retries recover the exact accepted deployment or activation.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -142,7 +143,8 @@ def sync(
     after approval. Retries recover the exact accepted deployment or activation.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -173,7 +175,8 @@ async def asyncio_detailed(
     after approval. Retries recover the exact accepted deployment or activation.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -207,7 +210,8 @@ async def asyncio(
     after approval. Retries recover the exact accepted deployment or activation.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

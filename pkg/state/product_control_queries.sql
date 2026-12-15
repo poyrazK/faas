@@ -108,8 +108,10 @@ FOR UPDATE OF c SKIP LOCKED;
 
 -- name: ProductControlResolveTrial :exec
 -- Marks a customer's ended trial resolved, moving them to fallback_plan when
--- given (ADR-20261022180921).
-UPDATE product_control_customers SET trial_resolved_at=sqlc.arg(resolved_at)::timestamptz, plan=COALESCE(sqlc.narg(fallback_plan)::text, plan)
+-- given (ADR-20261022180921), and records the outcome the inbox reports
+-- (amendment 1).
+UPDATE product_control_customers SET trial_resolved_at=sqlc.arg(resolved_at)::timestamptz, plan=COALESCE(sqlc.narg(fallback_plan)::text, plan),
+  trial_outcome=sqlc.arg(trial_outcome)::text
 WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND tenant_id=sqlc.arg(tenant_id) AND trial_resolved_at IS NULL;
 
 -- name: ProductControlAppendTrialFallback :exec

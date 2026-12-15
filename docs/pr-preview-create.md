@@ -84,6 +84,8 @@ public release, include `apply: true` and put `activation.review_token` into
 A fresh client can resume with the original operation ID and read the public
 response proof. If Gregale cannot verify the exact release, it restores private
 visibility and zero traffic while that release still owns the production route.
+After a build fails or an activation is withdrawn, create and verify a fresh
+repository preview to review and stage a new attempt on the same app.
 
 ## Track the production branch
 

@@ -501,6 +501,43 @@ func (q *Queries) JobPrefixListingRenew(ctx context.Context, db DBTX, arg JobPre
 	return held, err
 }
 
+const jobPrefixListingReplayCopy = `-- name: JobPrefixListingReplayCopy :execrows
+INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request, status,
+    listed_count, selected_count, skipped_existing, tasks, listing_started_at, listed_at,
+    bucket_name, endpoint, region, versioned, finished_at)
+SELECT $1::uuid, s.job_id, s.account_id, 'manual', s.spec, s.run_request, 'listed',
+    s.listed_count,
+    (SELECT count(*) FROM job_run_objects o
+     WHERE o.run_id = s.run_id AND o.task_index = ANY($2::int[]))::int,
+    0, $3::int, s.listing_started_at, s.listed_at, s.bucket_name, s.endpoint, s.region, s.versioned, now()
+FROM job_prefix_listings s
+WHERE s.run_id = $4::uuid AND s.status = 'listed'
+`
+
+type JobPrefixListingReplayCopyParams struct {
+	RunID             pgtype.UUID
+	SourceTaskIndexes []int32
+	Tasks             int32
+	SourceRunID       pgtype.UUID
+}
+
+// A replay's listing (ADR-20261211103408 amendment 2): the source's spec,
+// bucket and listing time, finished as listed. Keeping the source's
+// listed_at makes the checkpoint a succeeded replay sets the one the
+// source would have set.
+func (q *Queries) JobPrefixListingReplayCopy(ctx context.Context, db DBTX, arg JobPrefixListingReplayCopyParams) (int64, error) {
+	result, err := db.Exec(ctx, jobPrefixListingReplayCopy,
+		arg.RunID,
+		arg.SourceTaskIndexes,
+		arg.Tasks,
+		arg.SourceRunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const jobPrefixListingRetry = `-- name: JobPrefixListingRetry :execrows
 UPDATE job_prefix_listings
 SET lease_token = NULL, lease_expires_at = NULL, next_attempt_at = $1,
@@ -526,6 +563,19 @@ func (q *Queries) JobPrefixListingRetry(ctx context.Context, db DBTX, arg JobPre
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const jobPrefixListingStatusForReplay = `-- name: JobPrefixListingStatusForReplay :one
+SELECT status FROM job_prefix_listings WHERE run_id = $1 FOR SHARE
+`
+
+// A replayed run's listing, held while its replay copies it
+// (ADR-20261211103408 amendment 2).
+func (q *Queries) JobPrefixListingStatusForReplay(ctx context.Context, db DBTX, runID pgtype.UUID) (string, error) {
+	row := db.QueryRow(ctx, jobPrefixListingStatusForReplay, runID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const jobPrefixListingsForJob = `-- name: JobPrefixListingsForJob :many
@@ -783,6 +833,31 @@ func (q *Queries) JobRunObjectsInsertBatch(ctx context.Context, db DBTX, arg Job
 	var held bool
 	err := row.Scan(&held)
 	return held, err
+}
+
+const jobRunObjectsReplayCopy = `-- name: JobRunObjectsReplayCopy :execrows
+INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
+SELECT $1::uuid, o.ordinal,
+    array_position($2::int[], o.task_index) - 1,
+    o.key, o.version_id, o.size, o.etag, o.last_modified
+FROM job_run_objects o
+WHERE o.run_id = $3::uuid AND o.task_index = ANY($2::int[])
+`
+
+type JobRunObjectsReplayCopyParams struct {
+	RunID             pgtype.UUID
+	SourceTaskIndexes []int32
+	SourceRunID       pgtype.UUID
+}
+
+// A replay's objects: those of the source's replayed tasks, the task at
+// source_task_indexes[i] (1-based) becoming the replay's task i-1.
+func (q *Queries) JobRunObjectsReplayCopy(ctx context.Context, db DBTX, arg JobRunObjectsReplayCopyParams) (int64, error) {
+	result, err := db.Exec(ctx, jobRunObjectsReplayCopy, arg.RunID, arg.SourceTaskIndexes, arg.SourceRunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const jobTaskRuntimeAuthority = `-- name: JobTaskRuntimeAuthority :one

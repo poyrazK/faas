@@ -15773,6 +15773,7 @@
     "table": "outbound_admission_leases",
     "columns": [
       "ai_end_user",
+      "ai_platform_tenant_id",
       "ai_reserved_cost_millicents",
       "ai_reserved_tokens",
       "ai_tags",
@@ -15840,6 +15841,7 @@
       "model",
       "next_check_at",
       "outcome",
+      "platform_tenant_id",
       "provider",
       "provider_batch_id",
       "request_path",
@@ -16145,6 +16147,7 @@
       "model",
       "outcome",
       "output_tokens",
+      "platform_tenant_id",
       "prompt_id",
       "prompt_version",
       "quality_flags",
@@ -16372,6 +16375,23 @@
     }
   },
   {
+    "table": "outbound_ai_customer_limits",
+    "columns": [
+      "created_at",
+      "daily_cost_limit_millicents",
+      "daily_token_limit",
+      "integration_id",
+      "platform_tenant_id",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
     "table": "outbound_ai_tag_usage_daily",
     "columns": [
       "cost_millicents",
@@ -16382,6 +16402,36 @@
       "requests",
       "tag",
       "updated_at",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_customer_usage_daily",
+    "columns": [
+      "cache_write_tokens",
+      "cached_input_tokens",
+      "cost_millicents",
+      "error_requests",
+      "input_tokens",
+      "integration_id",
+      "output_tokens",
+      "platform_tenant_id",
+      "requests",
+      "updated_at",
+      "usage_date"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_customer_limit_events",
+    "columns": [
+      "created_at",
+      "event",
+      "integration_id",
+      "limit_kind",
+      "percent",
+      "platform_tenant_id",
       "usage_date"
     ],
     "kind": "operational"
@@ -16551,6 +16601,8 @@
       "ai_content_iban",
       "ai_content_payment_card",
       "ai_content_secret",
+      "ai_customer_daily_cost_limit_millicents",
+      "ai_customer_daily_token_limit",
       "ai_daily_cost_limit_millicents",
       "ai_daily_token_limit",
       "ai_log_export",
@@ -16996,6 +17048,7 @@
     "table": "platform_tenant_rate_cards",
     "columns": [
       "account_id",
+      "ai_markup_basis_points",
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
@@ -17131,6 +17184,7 @@
     "table": "platform_tenant_statements",
     "columns": [
       "account_id",
+      "ai_coverage",
       "amount_millicents",
       "as_of",
       "billable_units",
@@ -17176,6 +17230,25 @@
       "request_count",
       "response_bytes",
       "source_kind",
+      "updated_at",
+      "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_ai_usage_minutes",
+    "columns": [
+      "account_id",
+      "app_id",
+      "cache_write_tokens",
+      "cached_input_tokens",
+      "cost_millicents",
+      "error_requests",
+      "input_tokens",
+      "integration_id",
+      "output_tokens",
+      "platform_tenant_id",
+      "requests",
       "updated_at",
       "window_start"
     ],
@@ -17446,6 +17519,7 @@
       "suspended",
       "tenant_id",
       "trial_ends_at",
+      "trial_outcome",
       "trial_resolved_at",
       "trial_starts_at"
     ],
@@ -17509,6 +17583,7 @@
   {
     "table": "product_control_email_recoveries",
     "columns": [
+      "billing_notices",
       "expected_version",
       "generation",
       "help_replies",
@@ -17539,6 +17614,8 @@
       "app_slug",
       "auth_app_id",
       "auth_slug",
+      "billing_notices",
+      "billing_since",
       "expires_at",
       "grant_sealed",
       "help_replies",
@@ -20276,6 +20353,7 @@
       "created_at",
       "mode",
       "mount_path",
+      "older_version_accepted_at",
       "pause_version_missing_at",
       "position",
       "session_id",
@@ -20318,6 +20396,22 @@
       "period_start",
       "storage_millicents",
       "stored_byte_hours"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_storage_billing_progress",
+    "columns": [
+      "account_id",
+      "closed_at",
+      "delivered_millicents",
+      "mode",
+      "pending_fixed",
+      "pending_millicents",
+      "period_start",
+      "provider",
+      "updated_at",
+      "version"
     ],
     "kind": "operational"
   },

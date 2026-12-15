@@ -30,7 +30,7 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
 
 `docs/sandbox-migration.md` lists every call and difference. In short:
 
-- Synchronous only: `Sandbox`, not `AsyncSandbox`. Times are in seconds, as in E2B's Python SDK.
+- `AsyncSandbox` is the async twin: `sbx = await AsyncSandbox.create(...)` (or `async with await AsyncSandbox.create(...) as sbx`), and every `Sandbox` method is a coroutine except `get_host`, `get_tcp_address` and `preview_token`. It runs the same client in a thread pool of its own (`aio.MAX_THREADS`, 128), so a command you `wait()` on holds a thread until it ends. `on_stdout` and the other handlers may be plain or `async def`; both run on your event loop. Cancelling `create`, `create_many` or `fork` closes the sessions it started; cancelling `wait()` stops following the command, which keeps running. Times are in seconds, as in E2B's Python SDK.
 - `get_host(port)` answers only for exposed ports: pass `ports=` to `create`, or call `sandbox.expose_port(port)`.
 - `sandbox.expose_port(5432, tcp=True)` also gives the port a public TCP port (Gregale only); `sandbox.get_tcp_address(5432)` answers its `host:port`.
 - Files inside `/workspace` use Gregale's files API; other paths go through commands and are capped at 256 KB.
@@ -42,6 +42,7 @@ with Sandbox.create(network="web", ram_mb=1024, browser=True) as sbx:
 - `pause`/`beta_pause` work on sessions created with `kind="persistent"` (memory and `/workspace` kept; `Sandbox.connect` resumes); `fork(n)` is Gregale-only. In a fork, commands see `GREGALE_FORKED_FROM`, and a background command run with `reseed_on_fork=True` gets `SIGUSR2` to reseed its own random state. An ephemeral session freezes on its own instead.
 - `Desktop.create(resolution=(1280, 800))` (Pro and Scale) is E2B Desktop's sandbox: `screenshot()`, `left_click(x, y)`, `write`, `press(["ctrl", "c"])`, `scroll`, `drag`, `launch("chromium", url)`, windows, and `stream.get_url(view_only=...)` for the noVNC live view behind a private preview token. Every action runs `gregale-desktop` in the session as an argv, never shell text.
 - `files.watch_dir` watches inside /workspace; the handle's `get_new_events()` returns the changes since the last call (ADR-20261212122259).
+- `get_metrics(start, end)` returns a running session's 5-second samples of the last hour; a session that is not running returns `[]` and is never resumed (ADR-20261214155209).
 - Unsupported calls (`pause` on an ephemeral session, MCP) raise `UnsupportedException` naming the call and the alternative.
 
 Gregale options: `network`, `ram_mb`, `lifetime`, `ports`, `port_visibility`, `snapshot_id`, `ready_timeout`, `api_base` (default `GREGALE_API_BASE`, then `https://api.gregale.dev`).

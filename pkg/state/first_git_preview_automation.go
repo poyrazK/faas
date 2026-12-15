@@ -118,8 +118,12 @@ func readFirstGitPreviewEnrollments(ctx context.Context, db previewEnrollmentDB,
 		   and ($4='' or p.account_id::text=$4) and p.first_preview_repository_id is not null
 		   and preview.preview_pr_number=p.pr_number and preview.project_id is null and preview.visibility='internal'
 		   and preview.status in ('active', 'evicted_cold') and preview.preview_pr_state in ('open','closed')
-		   and parent.visibility='internal' and parent.project_id is null and parent.status='active'
-		   and parent.github_install_binding_id is null and preview.deleted_at is null and parent.deleted_at is null`, installation, repo, pr, account)
+		   and parent.visibility in ('internal','public') and parent.project_id is null and parent.status='active'
+		   and preview.deleted_at is null and parent.deleted_at is null
+		   and (parent.github_install_binding_id is null or
+		     (parent.github_install_binding_id like 'first-git-production-%' and parent.github_preview_enabled is false
+		      and parent.github_install_id=p.installation_id and parent.github_install_account_id=p.account_id
+		      and parent.github_repo_id=p.first_preview_repository_id and lower(parent.github_repo_full_name)=lower(p.repo_full_name)))`, installation, repo, pr, account)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +149,8 @@ func (m *MemStore) EnableFirstGitPreviewAutomation(_ context.Context, set PRPrev
 		return m.enableVerifiedRepositoryPreviewsLocked(set, target, baseBranch, proof)
 	}
 	key := target.AccountID + "\x00" + previewSetKey(set.InstallationID, set.RepoFullName, set.PRNumber)
-	if !m.firstGitPreviewTargetLocked(set, target) {
+	if parent := m.apps[target.ParentID]; parent.Visibility != api.AppVisibilityInternal ||
+		m.githubBindings[parent.ID].BindingID != "" || !m.firstGitPreviewTargetLocked(set, target) {
 		return ErrConflict
 	}
 	previous, exists := m.previewSets[key]
@@ -217,8 +222,19 @@ func (m *MemStore) firstGitPreviewTargetLocked(set PRPreviewSet, target FirstGit
 	return installed && set.RootAppID == root.ID && parent.AccountID == target.AccountID && root.AccountID == target.AccountID &&
 		root.DeletedAt == nil && parent.DeletedAt == nil && root.OrgID == parent.OrgID && root.PreviewOfSlug == parent.Slug && root.RootDir == parent.RootDir &&
 		root.PreviewPrNumber == set.PRNumber && root.ProjectID == "" && parent.ProjectID == "" &&
-		root.Visibility == api.AppVisibilityInternal && parent.Visibility == api.AppVisibilityInternal &&
-		m.githubBindings[parent.ID].BindingID == "" && parent.Status == AppActive &&
+		root.Visibility == api.AppVisibilityInternal && parent.Status == AppActive &&
+		firstGitPreviewParentCanRoute(parent, m.githubBindings[parent.ID], set.InstallationID, target.RepoID, set.RepoFullName) &&
 		(root.Status == AppActive || root.Status == AppEvictedCold) &&
 		(root.PreviewPrState == PreviewPrStateOpen || root.PreviewPrState == PreviewPrStateClosed)
+}
+
+// The independently approved preview can coexist with production-only
+// tracking of the same installation and repository.
+func firstGitPreviewParentCanRoute(parent App, binding GitHubBinding, installationID, repoID int64, repo string) bool {
+	if parent.Visibility != api.AppVisibilityInternal && parent.Visibility != api.AppVisibilityPublic {
+		return false
+	}
+	return binding.BindingID == "" || IsFirstGitTrackingBinding(binding.BindingID) && binding.PreviewsOff &&
+		binding.AccountID == parent.AccountID && binding.InstallID == installationID &&
+		binding.RepoID == repoID && strings.EqualFold(binding.RepoFullName, repo)
 }

@@ -196,6 +196,7 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 	opened openedAISettlement) ([]aiBudgetCrossing, error) {
 	plan := aiSettlementPlan{
 		endUser:  record.EndUser != "",
+		customer: record.PlatformTenantID != "",
 		tags:     len(record.Tags) > 0,
 		trace:    record.TraceID != "",
 		counters: record.Usage.BudgetTokens() > 0 || record.CostMillicents > 0 || record.CostFraction > 0,
@@ -220,6 +221,9 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 	}
 	if plan.tags {
 		queueAITagUsageRollup(batch, integrationID, record)
+	}
+	if plan.customer {
+		queueAICustomerUsageRollups(batch, integrationID, opened.limits.accountID, record)
 	}
 	if plan.trace {
 		queueAITraceRollup(batch, integrationID, record)
@@ -259,7 +263,7 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 
 // aiSettlementPlan names the statements one settlement sends.
 type aiSettlementPlan struct {
-	endUser, tags, trace, counters, binding, lease, content, evaluation, route, prompt, deployment, logCost, export bool
+	endUser, tags, customer, trace, counters, binding, lease, content, evaluation, route, prompt, deployment, logCost, export bool
 }
 
 // queueAIDeploymentMinute adds an app instance's call to its deployment's
@@ -424,6 +428,13 @@ func scanAIUsageRows(results pgx.BatchResults, record AIUsageRecord, opened open
 		var err error
 		if tagDays, err = scanAITagDays(results); err != nil {
 			return nil, err
+		}
+	}
+	if plan.customer {
+		for range 2 {
+			if _, err := results.Exec(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if plan.trace {
@@ -673,11 +684,11 @@ func enqueueAIBudgetWebhooks(ctx context.Context, tx pgx.Tx, integrationID uuid.
 		   AND (cardinality(hook.event_filter) = 0 OR 'outbound.ai_budget.threshold' = ANY(hook.event_filter))
 		 GROUP BY target.app_id
 		ON CONFLICT (event, source_id) DO NOTHING`,
-		limits.accountID, alert.ID, string(encoded), integrationID, nullableAppID(notifyApp))
+		limits.accountID, alert.ID, string(encoded), integrationID, nullableUUID(notifyApp))
 	return err
 }
 
-func nullableAppID(appID string) *uuid.UUID {
+func nullableUUID(appID string) *uuid.UUID {
 	if appID == "" {
 		return nil
 	}
@@ -701,16 +712,16 @@ func queueAIRequestLog(batch *pgx.Batch, integrationID uuid.UUID, record AIUsage
 		INSERT INTO outbound_ai_request_log
 		    (integration_id, caller, route_id, model, status, outcome, input_tokens, cached_input_tokens,
 		     cache_write_tokens, output_tokens, cost_millicents, duration_ms, ttfb_ms, attempts, end_user, tags,
-		     trace_id, tool_calls, id, quality_flags, prompt_id, prompt_version)
+		     trace_id, tool_calls, id, quality_flags, prompt_id, prompt_version, platform_tenant_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''), $16, NULLIF($17, ''), $18,
-		        COALESCE($19::uuid, gen_random_uuid()), $20, $21, $22)
+		        COALESCE($19::uuid, gen_random_uuid()), $20, $21, $22, $23)
 		ON CONFLICT (id) DO NOTHING
 		RETURNING id`,
 		integrationID, record.Caller, routeID, usage.Model, record.Log.Status, string(record.Outcome), usage.InputTokens,
 		usage.CachedInputTokens, usage.CacheWriteTokens, usage.OutputTokens, record.CostMillicents,
 		record.Log.DurationMS, record.Log.TTFBMS, record.Log.Attempts, record.EndUser, nilIfEmpty(record.Tags),
-		record.TraceID, nilIfEmpty(record.ToolCalls), nullableAppID(record.CallID), nilIfEmpty(record.QualityFlags),
-		promptID, promptVersion)
+		record.TraceID, nilIfEmpty(record.ToolCalls), nullableUUID(record.CallID), nilIfEmpty(record.QualityFlags),
+		promptID, promptVersion, nullableUUID(record.PlatformTenantID))
 }
 
 // queueAIOnlineEvaluation marks a sampled call pending for the online
@@ -791,6 +802,11 @@ func (b *PostgresBackend) PruneAIUsage(ctx context.Context) (int64, error) {
 		// ADR-997: replays and their results.
 		{`DELETE FROM outbound_ai_replays WHERE created_at < now() - make_interval(days => $1::int)`, api.OutboundAIReplayRetentionDays},
 		{`DELETE FROM outbound_ai_user_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAIUserUsageRetentionDays},
+		// ADR-20261212122309: per-customer days. The per-minute tenant rows
+		// are billing evidence and stay, like platform_tenant_usage_minutes.
+		{`DELETE FROM outbound_ai_customer_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAICustomerUsageRetentionDays},
+		// Customer limit event markers only dedupe today's events.
+		{`DELETE FROM outbound_ai_customer_limit_events WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAICustomerLimitEventRetentionDays},
 		// ADR-1436: tag rows follow the per-user rollup retention.
 		{`DELETE FROM outbound_ai_tag_usage_daily WHERE usage_date < (now() AT TIME ZONE 'UTC')::date - $1::int`, api.OutboundAIUserUsageRetentionDays},
 		// ADR-995: end users' alerts follow the per-user rollup retention, and

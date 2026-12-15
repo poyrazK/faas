@@ -40,7 +40,7 @@ func (s *Service) RunEmail(ctx context.Context, report func(error)) {
 }
 
 func (s *Service) EmailStep(ctx context.Context, after string) (string, error) {
-	if !s.Enabled || s.EmailTransport == nil || s.EmailOpen == nil || (s.EmailReady != nil && !s.EmailReady()) {
+	if !s.On() || s.EmailTransport == nil || s.EmailOpen == nil || (s.EmailReady != nil && !s.EmailReady()) {
 		return after, nil
 	}
 	repositories, ok := s.Host.Store().(state.ProductEmailStore)
@@ -122,6 +122,9 @@ func emailScope(sub productemail.Subscription, role string) state.ProductNotific
 	return state.ProductNotificationScope{ProductPlanScope: state.ProductPlanScope{AccountID: sub.AccountID, AppID: sub.AppID, TenantID: sub.TenantID, AuthAppID: sub.AuthAppID, AuthApp: sub.AuthSlug, OrganizationID: sub.OrganizationID, Role: role}}
 }
 func (s *Service) scanEmail(ctx context.Context, repository productemail.Store, sub productemail.Subscription) error {
+	if !s.OnFor(sub.AccountID) {
+		return nil // not released to the app's owner: queue nothing new
+	}
 	recipient, err := s.emailResolve(ctx, sub)
 	if err != nil {
 		return err
@@ -203,7 +206,7 @@ func (s *Service) deliverEmail(ctx context.Context, repository productemail.Stor
 		}
 		return err
 	}
-	if !s.Enabled {
+	if !s.OnFor(sub.AccountID) {
 		return emailRetry(ctx, repository, d, "transport_unavailable", 0)
 	}
 	send, cancel := context.WithTimeout(ctx, api.ProductControlEmailSendTimeout)
@@ -271,7 +274,11 @@ func (s *Service) emailMessage(sub productemail.Subscription, d productemail.Del
 	if err != nil || origin.Scheme != "https" || origin.Host == "" || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" {
 		return mail.Message{}, state.ErrProductBindingUnavailable
 	}
-	labels := map[string]string{"work_succeeded": "A run completed.", "work_failed": "A run failed.", "work_cancelled": "A run was cancelled.", "work_attention": "A run needs your product team's attention.", "help_replied": "Your product team updated a help request.", "help_resolved": "Your product team resolved a help request."}
+	labels := map[string]string{"work_succeeded": "A run completed.", "work_failed": "A run failed.", "work_cancelled": "A run was cancelled.", "work_attention": "A run needs your product team's attention.", "help_replied": "Your product team updated a help request.", "help_resolved": "Your product team resolved a help request.",
+		api.ProductTrialEndsSoon:     "Your workspace's trial ends in 3 days. Add a payment method in the customer portal to keep your plan.",
+		api.ProductTrialEndsTomorrow: "Your workspace's trial ends tomorrow. Add a payment method in the customer portal to keep your plan.",
+		api.ProductTrialConverted:    "Your workspace's trial ended and your plan continues with the payment method on file.",
+		api.ProductTrialFellBack:     "Your workspace's trial ended without a payment method, so it moved to a free plan."}
 	label, ok := labels[d.Kind]
 	if !ok {
 		return mail.Message{}, state.ErrInvalidArgument

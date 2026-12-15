@@ -15,12 +15,12 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
 | Short untrusted code (playgrounds, judges, user scripts) | Sandbox sessions, or functions and image runs | Available at launch |
 | Custom templates (`e2b.Dockerfile`, `e2b.toml`) | `gregale sandbox template publish` builds the template; sessions start from it by name, or from your own OCI image (`image` on create) | Available at launch |
-| Open internet egress | The `web` network mode | Not yet: `none` and `registries` (package registries and GitHub over 443) only |
-| Headless browser agents | A browser preset, Pro and up | After the agent egress gateway |
-| Code interpreter: stateful Python cells and charts | A stateful kernel preset | Follow-up; until then, run Python with `commands.run` and files |
+| Open internet egress | The `web` network mode: public hosts over HTTP and HTTPS (TCP 80 and 443), with account and session domain rules | Available |
+| Headless browser agents | `"browser": true` in `web` mode, Hobby and up: CDP, browser actions, live view, profiles and recordings | Available |
+| Code interpreter: stateful Python cells and charts | `Sandbox.create('code-interpreter')`: Jupyter kernels behind `runCode` / `run_code` | Built; off until the operator publishes the code-interpreter image. Until then, run Python with `commands.run` and files |
 | Evals and RL rollouts, hundreds or thousands in parallel | Sessions fanned out from one snapshot | By contract, above the plan's concurrency |
-| Long-lived agents with memory-keeping pause and volumes | Persistent sessions: pause, resume, fork and a `/workspace` volume (ADR-20261122132055) | Built; off until switched on |
-| Docker inside the sandbox | Not designed yet | Later |
+| Long-lived agents with memory-keeping pause and volumes | Persistent sessions: pause, resume, fork and a `/workspace` volume, Hobby and up (ADR-20261122132055) | Available |
+| Docker inside the sandbox | `"docker": true`: Docker Engine with compose and buildx (ADR-20261207161113) | Available |
 | Desktop and computer use (VNC) | Preset `desktop`: Xfce on a virtual screen, `gregale-desktop` actions, a noVNC live view (ADR-20261124075005), Pro and Scale | Built; off until the operator publishes the desktop image |
 | GPU workloads | Out of scope: no GPU passthrough | — |
 | Windows, or custom kernels | Out of scope | — |
@@ -73,7 +73,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 
 **Python client differences:**
 
-- Synchronous only: use `Sandbox`; there is no `AsyncSandbox` yet.
+- `AsyncSandbox` works as in E2B: `await AsyncSandbox.create(...)`, `await sbx.commands.run(...)`, `async with`. Output handlers may be `async def`; they run on your event loop.
 - A background command's `on_stdout` and `on_stderr` run while you `wait()` on the handle or iterate it (`for stdout, stderr, _ in handle`), not on a thread of their own.
 - A terminal from `pty.create(PtySize(rows, cols))` gives its output the same way: as the third item when you iterate the handle, or to `handle.wait(on_pty=...)`.
 - Pass `api_base` instead of `domain`. Unsupported calls raise `UnsupportedException`; a non-zero exit raises `CommandExitException`.
@@ -134,6 +134,31 @@ POST /v1/sandboxes
 - A paused session's stored bytes (`stored_bytes` in its view, `GET /v1/sandbox-storage` per hour) are metered but not billed yet. Running time is billed as for any session.
 - In the clients: `Sandbox.create({ kind: 'persistent' })`, `sandbox.betaPause()`, `Sandbox.connect(id)` and `sandbox.fork(n)` in the E2B clients (`kind="persistent"`, `beta_pause()` in Python); `options.kind`, `session.stop()` (which pauses a persistent session) and `client.resume(state)` in `@gregale/agents-sandbox`.
 - In the CLI: `gregale sandbox session list --paused`, `gregale sandbox session pause <id>`, `resume <id>`, `fork <id> --count N` and `delete <id>`.
+
+## See what a session uses
+
+`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes. It also shows what that would cost at the overage rate:
+
+```json
+{"sandbox_id": "…", "running_seconds": 5400, "paused_seconds": 3600, "frozen_seconds": 2400,
+ "gb_hours": 3, "peak_memory_mb": 2100, "final": true, "updated_at": "2026-12-14T16:00:00Z",
+ "estimate": {"amount_millicents": 15000, "rate_millicents_per_gb_hour": 5000, "basis": "overage_rate", "billed": false}}
+```
+
+- **What a GB-hour measures.** `gb_hours` counts the session's private memory (GiB held for an hour) while it runs. Paused and frozen time count nothing.
+- **The estimate is not a charge.** It prices `gb_hours` at $0.05 per GB-hour (`OverageMillicentsPerGBHour`), in integer millicents (100,000 per dollar). Sandbox sessions are not billed yet, so `billed` is `false`. An agent key's monthly budget is charged the same amount for the sessions the key starts.
+- **How current it is.** The figures lag a running session by up to a minute. A session that has not reported yet reads as zeros, with no `updated_at`. `final` is `true` once the session has ended and its last report is in.
+- **CLI.** `gregale sandbox session usage <id>` prints the same figures.
+
+`GET /v1/sandboxes/{id}/stats`, called with the session token like exec and files, shows a running session's live use. Its node samples the VM every 5 seconds and keeps the last hour:
+
+- **`current`** is the newest sample and **`history`** holds up to 720, oldest first.
+- **Each sample** has `cpu_percent` (a share of the session's vCPUs, 100 = all busy) and `memory_bytes` (private memory). It also has `rx_bytes` and `tx_bytes`, the bytes received and sent in that interval.
+- **`disk`** is how full `/workspace`'s filesystem was at the guest's last answer. The guest is asked every 30 seconds while the session is awake.
+- **Reading stats changes nothing.** It never resumes a paused session, thaws a frozen one or keeps one from idling out.
+  - A paused session answers `sandbox_not_ready`; use `/usage` for it.
+  - The history starts again after a pause and resume.
+- **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
 
 ## Desktops and computer use
 
@@ -244,7 +269,7 @@ Create the session with `"docker": true` (CLI `gregale sandbox session create --
 |---|---|
 | `none` | Nothing |
 | `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, the Alpine, Debian and Ubuntu mirrors, and the container registries Docker pulls from, over HTTPS only |
-| `web` | Not available yet |
+| `web` | Public hosts over HTTP and HTTPS (TCP 80 and 443) only. Private, link-local and metadata ranges, mail ports and QUIC stay blocked. An account's domain policy and a session's `allow`/`deny` lists narrow it |
 
 ## React to sandbox events
 

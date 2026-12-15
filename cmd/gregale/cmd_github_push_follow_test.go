@@ -16,6 +16,7 @@ func TestFollowGitHubPushVerifiesCanonicalResponse(t *testing.T) {
 	const appID = "22222222-2222-4222-8222-222222222222"
 	commit := strings.Repeat("a", 40)
 	var checks atomic.Int32
+	var unverified atomic.Bool
 	deployReliabilityCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/apps/api/github/pushes/"+commit {
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -33,6 +34,10 @@ func TestFollowGitHubPushVerifiesCanonicalResponse(t *testing.T) {
 			release.ProductionProof = &api.PromotionServingVerification{Status: api.PromotionServingVerified,
 				ExpectedDeploymentID: deployment, ObservedDeploymentID: deployment, HTTPStatus: 200,
 				URL: "https://api.gregale.app/ready", CheckedAt: time.Now().UTC()}
+			if unverified.Load() {
+				release.ProductionProof.Status = api.PromotionServingPending
+				release.ProductionProof.ObservedDeploymentID = ""
+			}
 		}
 		_ = json.NewEncoder(w).Encode(release)
 	})
@@ -47,5 +52,14 @@ func TestFollowGitHubPushVerifiesCanonicalResponse(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &verified); err != nil || code != 0 ||
 		!verified.ProductionResponseVerified() || verified.WatchStatus != "complete" || checks.Load() != 1 {
 		t.Fatalf("exact response not verified: exit %d, stdout %q, stderr %q (%v)", code, stdout, stderr, err)
+	}
+
+	unverified.Store(true)
+	code, stdout, stderr = capturePreviewRun(t, append(base, "--verify", "--no-wait"))
+	snapshot = githubPushFollowResult{}
+	if err := json.Unmarshal([]byte(stdout), &snapshot); err != nil || code != 1 ||
+		snapshot.WatchStatus != "snapshot" || snapshot.ProductionProof == nil ||
+		snapshot.ProductionProof.Status != api.PromotionServingPending || checks.Load() != 2 {
+		t.Fatalf("unverified exact check accepted: exit %d, stdout %q, stderr %q (%v)", code, stdout, stderr, err)
 	}
 }

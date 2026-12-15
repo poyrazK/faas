@@ -318,8 +318,9 @@ A run selects at most 1,000 objects on Hobby, 25,000 on Pro and 100,000 on
 Scale. Its tasks must also fit the plan's tasks per run. A larger selection
 fails the run with the limit and the count it saw, and nothing is truncated.
 If too many tasks is the problem, the error names the `--per-task` that
-fits. Prefix runs can't be replayed; run the prefix again with
-`--skip-if-exists` instead.
+fits. `gregale job replay` reruns a prefix run's failed tasks over the
+objects the run selected; it doesn't list the prefix again. To pick up new
+objects, run the prefix again with `--skip-if-exists`.
 
 ### Reading and writing the objects
 
@@ -483,7 +484,8 @@ outcome of each completed attempt; its output follows the
 inputs from a terminal run, call
 `POST /v1/jobs/{name}/runs/{id}/replay-failed`. This creates a linked standard
 run with a fresh attempt budget. Each replay task includes `source_task_index`
-so its original input can be traced. Replay runs the source run's captured command and settings, not
+so its original input can be traced. A prefix run's replay reruns the
+objects its failed tasks had. Replay runs the source run's captured command and settings, not
 the job's current ones: after `gregale job update --command` fixes a failing
 command, start a new run with `gregale job run`. `gregale job replay --dry-run`
 shows the command a replay runs. Replay requires the current ready job

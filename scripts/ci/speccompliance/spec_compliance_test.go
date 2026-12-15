@@ -545,6 +545,7 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/sandbox-volumes/{id}":                         true,
 	"DELETE /v1/sandbox-volumes/{id}":                        true,
 	"GET /v1/sandbox-storage":                                true,
+	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
 	"DELETE /v1/sandbox-snapshots/{id}":                      true,

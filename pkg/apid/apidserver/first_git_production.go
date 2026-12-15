@@ -98,10 +98,43 @@ func (s *server) firstGitProductionBaseline(ctx context.Context, acct state.Acco
 	if err != nil {
 		return review, api.ErrCapacity("could not review production configuration")
 	}
-	if review.LatestDeploymentID != "" || len(review.ServingDeploymentIDs) != 0 || review.EnvironmentID != "" || review.Protected {
-		return review, api.ErrSourceRefStale("first production staging requires an app with no accepted production releases")
+	if len(review.ServingDeploymentIDs) != 0 || review.EnvironmentID != "" || review.Protected {
+		return review, api.ErrSourceRefStale("first production staging requires an empty, unprotected production serving set")
+	}
+	if review.LatestDeploymentID == "" {
+		return review, nil
+	}
+	latest, err := s.store.DeploymentByID(ctx, review.LatestDeploymentID)
+	if err != nil {
+		return review, api.ErrCapacity("could not read the previous production stage")
+	}
+	if !canRestageFirstGitProduction(app, latest) {
+		return review, api.ErrSourceRefStale("the latest production release is not a failed or withdrawn first Git stage")
 	}
 	return review, nil
+}
+
+// A fresh approved preview can replace a failed first stage. The old
+// operation retains its original deployment and any activation receipt.
+func canRestageFirstGitProduction(app state.App, dep state.Deployment) bool {
+	var stage state.StageState
+	if dep.AppID != app.ID || dep.Scope != api.DefaultEnvScope || dep.Kind != state.DeploymentKindGitHub ||
+		dep.DeletedAt != nil || !dep.TrafficPercentExplicit || dep.TrafficPercent != 0 ||
+		json.Unmarshal(dep.StageState, &stage) != nil || !api.ValidDeploymentResponseCheckID(stage.FirstGitProductionPreviewID) {
+		return false
+	}
+	if activation := stage.FirstGitProductionActivation; activation != nil {
+		return activation.Status == api.FirstGitActivationWithdrawn && activation.DeploymentID == dep.ID
+	}
+	if dep.PromotedAt != nil || dep.ServingEndedAt != nil {
+		return false
+	}
+	if dep.Status == state.DeployFailed || dep.Status == state.DeployCancelled {
+		return true
+	}
+	proof := stage.FirstGitProductionProof
+	return dep.Status == state.DeployLive && proof != nil && !proof.Verified && proof.HTTPStatus >= 300 &&
+		proof.HTTPStatus <= 599 && proof.Matches(app.Slug, dep.CommitSHA, dep.ID)
 }
 
 func (s *server) reviewFirstGitProduction(w http.ResponseWriter, r *http.Request, acct state.Account, p firstGitPreviewPlan, app state.App, previewID string, apply bool) {

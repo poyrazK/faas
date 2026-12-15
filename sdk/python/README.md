@@ -1066,7 +1066,7 @@ decisions to managed Gregale services:
 
 ~~~python
 import httpx
-from gregale.preview import (
+from gregale.flags import (
     AsyncGregaleFlagsTransport,
     GregaleFlags,
     GregaleFlagsMiddleware,

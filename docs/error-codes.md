@@ -1214,7 +1214,7 @@ HTTP 409 Conflict · Stage policy collection unavailable
 
 HTTP 413 Request Entity Too Large · Event envelope too large
 
-See [Build stored workflows in Gregale](stored-workflow-authoring.md).
+See [Build stored workflows in Gregale](stored-workflow-authoring.md), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
 
 ### `event_publish_batch_too_large`
 
@@ -1856,6 +1856,54 @@ HTTP 403 Forbidden · IP address not allowed; IP denied; IP not allowed
 
 See [Allow or block IP addresses](edge-ip-rules.md), [Edge rules](edge-rules.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `issue_compound_alert_revision_conflict`
+
+HTTP 409 Conflict · Policy changed
+
+### `issue_event_conflict`
+
+HTTP 409 Conflict · Conflict
+
+### `issue_frequency_alert_revision_conflict`
+
+HTTP 409 Conflict · Policy changed
+
+### `issue_grouping_conflict`
+
+HTTP 409 Conflict · Conflict
+
+### `issue_ingest_unauthorized`
+
+HTTP 401 Unauthorized · Unauthorized
+
+### `issue_lifecycle_alert_policy_changed`
+
+HTTP 409 Conflict · Policy changed
+
+### `issue_policy_changed`
+
+HTTP 403 Forbidden · Issues unavailable
+
+### `issue_quota_exceeded`
+
+HTTP 409 Conflict · Quota exceeded
+
+### `issue_rate_limited`
+
+HTTP 429 Too Many Requests · Rate limited
+
+### `issue_source_maps_conflict`
+
+HTTP 409 Conflict · Conflict
+
+### `issue_source_maps_unavailable`
+
+HTTP 503 Service Unavailable · Source maps unavailable
+
+### `issue_team_in_use`
+
+HTTP 409 Conflict · Team in use
+
 ## J
 
 ### `job_artifact_verification_limit`
@@ -1896,7 +1944,7 @@ HTTP 409 Conflict · Replay unsupported
 
 ### `job_prefix_too_large`
 
-The response's `title` and `detail` describe the failure.
+Run exceeds current plan
 
 ### `job_prefix_too_many_tasks`
 
@@ -2425,6 +2473,18 @@ The response's `title` and `detail` describe the failure.
 ### `outbound_ai_content_unreadable`
 
 HTTP 400 Bad Request · The gateway could not read the AI request body to apply the content policy
+
+### `outbound_ai_customer_limit`
+
+HTTP 429 Too Many Requests · The customer this AI call serves reached its daily limit on this integration
+
+### `outbound_ai_customer_limit_held`
+
+The customer's AI calls in flight hold the rest of its daily limit on this integration; retry shortly
+
+### `outbound_ai_customer_limits_full`
+
+HTTP 409 Conflict · Too many customer limits
 
 ### `outbound_ai_endpoint_unmetered`
 
@@ -4072,7 +4132,7 @@ HTTP 409 Conflict · Promotion regression webhook unavailable
 
 HTTP 501 Not Implemented · Rehearsal capability not enabled
 
-See [Application scenario tests](scenario-tests.md).
+See [Rehearse two revisions before you deploy](scenario-tests-rehearse.md).
 
 ### `release_approval_canary_required`
 
@@ -4800,7 +4860,7 @@ HTTP 403 Forbidden · Step-up required
 
 HTTP 409 Conflict · Custom events are not enabled
 
-See [Build stored workflows in Gregale](stored-workflow-authoring.md#start-on-an-event).
+See [Build stored workflows in Gregale](stored-workflow-authoring.md#start-on-an-event), [Start a stored workflow from a webhook or an event](stored-workflows-webhooks.md).
 
 ### `stored_workflow_failure_policy_conflict`
 
@@ -5008,7 +5068,7 @@ HTTP 401 Unauthorized · Many operations send this code; the response's `title` 
 
 Migration unavailable
 
-See [Apps](apps.md), [Billing](billing.md), [Jobs from the CLI](cli-jobs.md), [Secrets and required configuration](cli-secrets.md).
+See [Apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
 
 ### `undo_plan_changed`
 

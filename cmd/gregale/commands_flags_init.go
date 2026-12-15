@@ -15,7 +15,7 @@ import (
 // URL comes from GREGALE_API_URL, which Gregale sets in every app
 // (ADR-20261018101500 amendment 2026-12-04).
 var flagInitSnippets = map[string]string{
-	"node": `import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER } from '@gregale/sdk-node/preview';
+	"node": `import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER } from '@gregale/sdk-node/flags';
 
 const flags = new GregaleFlags({ apiURL: process.env.GREGALE_API_URL! });
 await flags.start();
@@ -30,7 +30,7 @@ return flags.runRequest(request.headers, async () => {
   return response;
 });`,
 	"python": `import os
-from gregale.preview import GregaleFlags, GregaleFlagsMiddleware
+from gregale.flags import GregaleFlags, GregaleFlagsMiddleware
 
 flags = GregaleFlags(api_url=os.environ["GREGALE_API_URL"])
 app = GregaleFlagsMiddleware(existing_app, flags)  # await flags.start() on startup
@@ -40,23 +40,25 @@ if flags.boolean("%[1]s", False).value:
     flags.used("%[1]s")
     ...  # new behavior
 flags.track("%[1]s_done")  # an event experiments and insights can count`,
-	"go": `flags, err := preview.NewGregaleFlags(preview.GregaleFlagsOptions{APIURL: os.Getenv("GREGALE_API_URL")})
+	"go": `import "github.com/gregale-dev/gregale-go/flags"
+
+flagClient, err := flags.NewGregaleFlags(flags.GregaleFlagsOptions{APIURL: os.Getenv("GREGALE_API_URL")})
 if err != nil {
 	return err
 }
-if err := flags.Start(ctx); err != nil {
+if err := flagClient.Start(ctx); err != nil {
 	return err
 }
-defer flags.Close()
-handler := flags.Middleware(mux)
+defer flagClient.Close()
+handler := flagClient.Middleware(mux)
 
 // In a request handler:
-decision, _ := flags.Boolean(r.Context(), "%[1]s", false)
-_ = flags.Used(r.Context(), "%[1]s")
+decision, _ := flagClient.Boolean(r.Context(), "%[1]s", false)
+_ = flagClient.Used(r.Context(), "%[1]s")
 if decision.Value.(bool) {
 	// new behavior
 }
-flags.Track(r.Context(), "%[1]s_done", 0) // an event experiments and insights can count`,
+flagClient.Track(r.Context(), "%[1]s_done", 0) // an event experiments and insights can count`,
 }
 
 // detectFlagInitLanguage reads the project files in dir.

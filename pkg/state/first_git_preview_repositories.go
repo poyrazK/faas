@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubscope"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -78,8 +77,9 @@ func (m *MemStore) FirstGitPreviewRepositories(ctx context.Context, installation
 		}
 		_, installed := m.githubInstalls[r.AccountID+"\x00"+strconv.FormatInt(r.InstallationID, 10)]
 		parent := m.apps[r.ParentID]
-		if installed && parent.AccountID == r.AccountID && parent.RootDir == r.SourceRoot && parent.Visibility == api.AppVisibilityInternal &&
-			parent.ProjectID == "" && parent.Status == AppActive && parent.DeletedAt == nil && m.githubBindings[parent.ID].BindingID == "" {
+		if installed && parent.AccountID == r.AccountID && parent.RootDir == r.SourceRoot &&
+			parent.ProjectID == "" && parent.Status == AppActive && parent.DeletedAt == nil &&
+			firstGitPreviewParentCanRoute(parent, m.githubBindings[parent.ID], r.InstallationID, r.RepositoryID, r.Repository) {
 			repositories = append(repositories, r)
 		}
 	}

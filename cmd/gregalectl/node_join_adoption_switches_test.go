@@ -204,6 +204,20 @@ func TestVMMDServiceAdoptionSwitchesDefaultOff(t *testing.T) {
 		}
 		seen[name] = true
 	}
+	// Sandbox session adoption is a narrower canary within the adoption one
+	// (ADR-20261122132055 §7): never on where running VMs are not adopted.
+	if adopt, _ := vars["vmmd_adopt_sandbox_sessions"].(string); !strings.Contains(adopt, "vmmd_adopt_running_vms | bool and") || !strings.Contains(adopt, "in vmmd_adoption_sandbox_canary_nodes") {
+		t.Errorf("vmmd_adopt_sandbox_sessions = %v, want it limited to vmmd_adoption_sandbox_canary_nodes and to nodes adopting running VMs", vars["vmmd_adopt_sandbox_sessions"])
+	}
+	sandboxCanary, _ := vars["vmmd_adoption_sandbox_canary_nodes"].([]any)
+	if len(sandboxCanary) == 0 {
+		t.Errorf("vmmd_adoption_sandbox_canary_nodes = %v, want named canary nodes", vars["vmmd_adoption_sandbox_canary_nodes"])
+	}
+	for _, n := range sandboxCanary {
+		if name, _ := n.(string); !seen[name] {
+			t.Errorf("vmmd_adoption_sandbox_canary_nodes has %v, which is not an adoption canary node", n)
+		}
+	}
 	if _, set := vars["vmmd_adopt_admitted_runtimes"]; set {
 		t.Error("compute_nodes group vars set vmmd_adopt_admitted_runtimes")
 	}

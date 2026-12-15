@@ -2826,14 +2826,14 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 			"occurred_at": time.Now().UTC(),
 		}
 		if hasWakeTransitions && wakeTransition.ID != "" {
-			completed, completeErr := wakeTransitions.CompleteReadyAppWakeTransition(
-				leaderCtx, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
+			completion, completeErr := state.CompleteReadyAppWake(
+				leaderCtx, wakeTransitions, wakeTransition.ID, out.Instance.InstanceID, out.Instance.WakeID,
 			)
 			if completeErr != nil {
 				e.log.Warn("sched: complete ready app wake transition", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", completeErr)
-			} else if completed {
+			} else if completion.Completed {
 				eventRecorded = true
-				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok {
+				if outbox, ok := e.store.(state.AppWebhookEventOutboxStore); ok && completion.WebhookQueued {
 					if _, relayErr := outbox.RelayAppWebhookEventOutboxSource(leaderCtx, state.AppWebhookEventAppWoken, wakeTransition.ID); relayErr != nil {
 						e.log.Warn("sched: relay app.woken webhook outbox", "app", logsanitize.Field(appID), "transition", wakeTransition.ID, "err", relayErr)
 					}
@@ -3331,6 +3331,14 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		markOwnerCacheUse(ctx)
 		app, acct, limits, dep = cached.resolved, cached.acct, cached.limits, cached.dep
 		ctx = state.WithRuntimeGenerationGuard(ctx, appID, cached.generation)
+	} else if deploymentID == "" {
+		// Read the live pointer here, then check retirement and pinned settings
+		// once, after the barrier, alongside scaling. resolveApp would apply
+		// the same deployment's policy twice on this path.
+		app, acct, limits, err = e.resolveAppAccount(ctx, appID)
+		if err == nil {
+			dep, err = e.resolveLiveDeployment(ctx, appID)
+		}
 	} else {
 		app, acct, limits, dep, err = e.resolveApp(ctx, appID)
 	}
@@ -3381,12 +3389,9 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		scaling = cached.scaling
 		app.LastScaleInAt, app.LastScaleOutAt = scaling.LastScaleInAt, scaling.LastScaleOutAt
 	} else {
-		app, err = state.ResolveAppForDeployment(ctx, e.store, app, dep)
+		app, scaling, err = e.resolveWakePolicy(ctx, app, dep)
 		if err == nil {
-			scaling, err = e.runtimeScalingStateForDeployment(ctx, app, dep)
-			if err == nil {
-				err = checkWakeEnvironmentOwner(ctx, scaling)
-			}
+			err = checkWakeEnvironmentOwner(ctx, scaling)
 			app.LastScaleInAt, app.LastScaleOutAt = scaling.LastScaleInAt, scaling.LastScaleOutAt
 		}
 	}
@@ -4687,26 +4692,11 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 	if !bootInput.spec.DisableStartupCPUBoost {
 		startupBootCPU = startupCPUBoostQuota(configuredBootCPU)
 	}
+	var boostUntil time.Time
 	if startupBootCPU > configuredBootCPU {
-		// vmmd's readiness boundary is inside the RPC; using response time plus
-		// the same tail interval is conservative by the small RPC-return delay.
-		// Persist before publishing so recovery and peer schedulers keep the
-		// temporary peak in their fleet-wide CPU aggregate.
-		boostUntil := time.Now().Add(fcvm.StartupCPUBoostTailDuration)
-		if err := e.store.SetInstanceStartupCPUBoostUntil(ctx, bootInput.insID, &boostUntil); err != nil {
-			cleanupCtx := ctx
-			if mode == string(state.InstanceModeMirror) {
-				var cleanupCancel context.CancelFunc
-				cleanupCtx, cleanupCancel = e.cleanupFailedMirrorAdmission(ctx, bootInput)
-				defer cleanupCancel()
-			} else {
-				e.bestEffortDestroy(ctx, bootInput.nodeID, bootInput.insID)
-			}
-			e.ledger.Release(bootInput.insID)
-			e.transitionWithKind(cleanupCtx, bootInput.insID, bootInput.appID, state.StateFailed, "wake_boot_error", "startup_cpu_reservation_failed")
-			return WakeResult{}, fmt.Errorf("sched: wake: persist startup CPU boost tail deadline: %w", err)
-		}
-		e.ledger.SetCPUStartupBoostUntil(bootInput.insID, boostUntil)
+		// vmmd reached readiness inside the RPC. Anchor its tail to the reply,
+		// keeping the longer pre-boot reservation until publication commits.
+		boostUntil = time.Now().Add(fcvm.StartupCPUBoostTailDuration).UTC().Truncate(time.Microsecond)
 	}
 
 	// A restore that fell back to cold boot means the snapshot is bad:
@@ -4768,6 +4758,7 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		NodeID: bootInput.nodeID, WakeID: bootInput.wakeID, Fence: bootInput.secretFence, ConfigFence: bootInput.configFence, Inputs: confirmedInputs,
 		ExpectedState: string(bootInput.initState), Netns: out.Netns, HostIP: out.HostIP, GuestUID: int(out.LeaseUID),
 		Bookkeeping: bookkeeping, ReleaseConfig: releaseConfig,
+		StartupCPUBoostUntil: boostUntil,
 	})
 	tPublished := time.Now()
 	if errors.Is(publishErr, state.ErrFinancialBudgetHeld) {
@@ -4842,6 +4833,10 @@ func (e *Engine) admitAndDispatchOnce(ctx context.Context, appID, deploymentID, 
 		}
 		e.transitionWithKind(cleanupCtx, bootInput.insID, bootInput.appID, state.StateFailed, "wake_boot_error", "record_runtime_failed")
 		return WakeResult{}, fmt.Errorf("sched: wake: record runtime: %w", applicationStandardRuntimeProblem(publishErr))
+	}
+
+	if !boostUntil.IsZero() {
+		e.ledger.SetCPUStartupBoostUntil(bootInput.insID, boostUntil)
 	}
 
 	// A completed wake proves that the deployment can boot again: a recorded

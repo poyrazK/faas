@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from ..release_context import AI_CUSTOMER_HEADER
+
 AI_USER_HEADER = "X-Gregale-AI-User"
 AI_SESSION_HEADER = "X-Gregale-AI-Session"
 AI_TAGS_HEADER = "X-Gregale-AI-Tags"
@@ -42,6 +44,17 @@ _AI_PROMPT_NAME_PATTERN = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 class AIGatewayError(ValueError):
     """A helper argument the gateway would reject. Messages never include header values."""
+
+
+_AI_CUSTOMER_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def is_valid_ai_customer(value: str) -> bool:
+    """Whether a value is accepted as X-Gregale-AI-Customer: a customer (platform tenant) UUID or ``ref:EXTERNAL_REF``."""
+    if value.startswith("ref:"):
+        ref = value[4:].encode()
+        return 1 <= len(ref) <= 256 and "\r" not in value and "\n" not in value
+    return bool(_AI_CUSTOMER_UUID.fullmatch(value)) and value != "00000000-0000-0000-0000-000000000000"
 
 
 def is_valid_ai_user_id(value: str) -> bool:
@@ -78,8 +91,14 @@ def ai_gateway_headers(
     session: str | None = None,
     tags: Mapping[str, str] | None = None,
     trace: str | None = None,
+    customer: str | None = None,
 ) -> dict[str, str]:
-    """Headers naming a call's end user, conversation, tags and trace.
+    """Headers naming a call's end user, conversation, tags, trace and customer.
+
+    ``customer`` names the customer (platform tenant) the call serves: its UUID
+    or ``ref:EXTERNAL_REF``. Without it, a call made through
+    ``GregaleReleaseTransport`` while handling a verified customer's request
+    names that customer.
 
     ``tags`` holds up to five tags, such as ``{"feature": "search"}``, to see
     and cap cost by; ``trace`` names the agent task the call belongs to.
@@ -93,6 +112,10 @@ def ai_gateway_headers(
         if not is_valid_ai_user_id(value):
             raise AIGatewayError(f"{name} must be 1 to 64 letters, digits or . _ : @ + = / | -")
         headers[name] = value
+    if customer is not None:
+        if not is_valid_ai_customer(customer):
+            raise AIGatewayError(f"{AI_CUSTOMER_HEADER} must be a customer UUID or ref:EXTERNAL_REF of 1 to 256 bytes")
+        headers[AI_CUSTOMER_HEADER] = customer
     if trace is not None:
         if not _AI_ID_PATTERN.fullmatch(trace):
             raise AIGatewayError(f"{AI_TRACE_HEADER} must be 1 to 64 letters, digits or . _ : @ + = / | -")
@@ -249,6 +272,8 @@ def ai_prompt(name: str) -> AIPrompt:
 
 __all__ = (
     "AI_CALL_HEADER",
+    "AI_CUSTOMER_HEADER",
+    "is_valid_ai_customer",
     "AI_PROMPT_VERSION_HEADER",
     "AIPrompt",
     "AIPromptResult",

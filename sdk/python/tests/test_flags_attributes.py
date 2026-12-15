@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from gregale.preview import (
+from gregale.flags import (
     GREGALE_CLIENT_COUNTRY_HEADER,
     GREGALE_CLIENT_UA_FAMILY_HEADER,
     GREGALE_FLAG_CONTEXT_HEADER,

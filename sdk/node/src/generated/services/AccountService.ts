@@ -95,8 +95,8 @@ export class AccountService {
   }: {
     requestBody: {
       stage: 'organic_landing' | 'organic_product_click' | 'organic_signup' | 'organic_first_deploy';
-      engine: 'google' | 'other';
-      landing: 'home' | 'docker_hosting' | 'railway_alternatives' | 'railway_migration' | 'railway_comparison' | 'postgres_pricing' | 'postgres_docs' | 'mcp_comparison' | 'mcp_hosting' | 'websocket_comparison' | 'realtime_hosting' | 'scale_to_zero' | 'cloud_run_timeout' | 'go_deadline' | 'compatibility' | 'pricing' | 'templates' | 'articles' | 'docs' | 'features' | 'solutions' | 'research' | 'vs' | 'tools';
+      engine: 'google' | 'other' | 'chatgpt' | 'claude' | 'perplexity' | 'gemini' | 'copilot';
+      landing: 'home' | 'docker_hosting' | 'railway_alternatives' | 'railway_migration' | 'railway_comparison' | 'postgres_pricing' | 'postgres_docs' | 'mcp_comparison' | 'mcp_hosting' | 'websocket_comparison' | 'realtime_hosting' | 'scale_to_zero' | 'cloud_run_timeout' | 'go_deadline' | 'compatibility' | 'pricing' | 'templates' | 'articles' | 'docs' | 'features' | 'solutions' | 'research' | 'vs' | 'tools' | 'free_backend' | 'discord_hosting' | 'integration_claude_code' | 'integration_chatgpt';
     },
   }): CancelablePromise<void> {
     return __request(this?.clientConfig ?? OpenAPI, {

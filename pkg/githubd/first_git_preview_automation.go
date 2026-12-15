@@ -76,8 +76,8 @@ func (s *Service) firstGitPreviewTarget(ctx context.Context, ev PullRequestEvent
 	if err != nil {
 		return target, true, err
 	}
-	if parent.AccountID != e.AccountID || parent.Visibility != api.AppVisibilityInternal ||
-		parent.ProjectID != "" || parent.Status != state.AppActive {
+	if parent.AccountID != e.AccountID || parent.ProjectID != "" || parent.Status != state.AppActive ||
+		(parent.Visibility != api.AppVisibilityInternal && parent.Visibility != api.AppVisibilityPublic) {
 		return target, true, ErrNoBinding
 	}
 	install, err := installForAccount(ctx, s.Installs, e.AccountID, ev.Installation.ID)

@@ -30,7 +30,8 @@ assigned production traffic when a different push fails.
 - `--deployment ID` resumes with that release, or selects one when the same
   branch and SHA were pushed more than once.
 - The command waits up to 10 minutes by default. Use `--timeout` to change the
-  deadline or `--no-wait` to get one snapshot.
+  deadline or `--no-wait` to get one snapshot. With `--verify`, the snapshot
+  exits successfully only when it contains proof from the selected release.
 
 The watch reports webhook skips and delivery failures, so a push that deployed
 nothing says why. Gregale prunes completed webhook receipts after seven days.

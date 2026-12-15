@@ -2332,6 +2332,7 @@ from instances where id = $1;
 -- request that woke it (ADR-1151).
 UPDATE instances SET netns=sqlc.arg(netns)::text, host_ip=sqlc.arg(host_ip)::inet,
     guest_uid=sqlc.arg(guest_uid)::integer, started_at=clock_timestamp(), state=sqlc.arg(target_state)::text,
+    startup_cpu_boost_until=COALESCE(sqlc.narg(startup_cpu_boost_until)::timestamptz,startup_cpu_boost_until),
     last_request_at=CASE WHEN sqlc.arg(expected_state)::text IN ('warm','frozen') THEN clock_timestamp() ELSE last_request_at END
 WHERE id=sqlc.arg(instance_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
     AND deployment_id=sqlc.arg(deployment_id)::uuid AND node_id=sqlc.arg(node_id)::uuid
@@ -2344,7 +2345,7 @@ WHERE id=sqlc.arg(instance_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
 RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deployment_id,
     state, coalesce(netns,'')::text AS netns, coalesce(guest_uid,0)::integer AS guest_uid,
     coalesce(host(host_ip),'')::text AS host_ip, ram_mb, started_at, last_request_at, parked_at,
-    node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count;
+    node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count, startup_cpu_boost_until;
 
 -- name: LockAppRuntimeGeneration :one
 -- ADR-1741: an admission insert decided from schedd's owner cache commits
@@ -2410,7 +2411,7 @@ WITH generation_lock AS (
     RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deployment_id,
         state, coalesce(netns,'')::text AS netns, coalesce(guest_uid,0)::integer AS guest_uid,
         coalesce(host(host_ip),'')::text AS host_ip, ram_mb, started_at, last_request_at, parked_at,
-        node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count
+        node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count, startup_cpu_boost_until
 ), transition_event AS (
     INSERT INTO events(actor,kind,subject,data)
     SELECT 'schedd',sqlc.narg(event_kind)::text,thawed.id::uuid,sqlc.narg(event_data)::jsonb FROM thawed
@@ -15375,13 +15376,14 @@ WHERE token=sqlc.arg(token)::uuid AND receipt IS NULL;
 
 -- name: PublishInstanceApplicationStandardRuntime :execrows
 UPDATE instances SET application_standard_boot_token=sqlc.arg(token)::uuid,netns=sqlc.arg(netns)::text,
+ startup_cpu_boost_until=COALESCE(sqlc.narg(startup_cpu_boost_until)::timestamptz,startup_cpu_boost_until),
  host_ip=sqlc.arg(host_ip)::inet,guest_uid=sqlc.arg(guest_uid)::integer,state=sqlc.arg(next_state)::text,started_at=clock_timestamp()
 WHERE id=sqlc.arg(instance_id)::uuid AND state=sqlc.arg(expected_state)::text;
 
 -- name: GetPublishedApplicationStandardInstance :one
 SELECT id,app_id,deployment_id,state,COALESCE(netns,'')::text AS netns,COALESCE(guest_uid,0)::integer AS guest_uid,
  COALESCE(host(host_ip),'')::text AS host_ip,ram_mb,started_at,last_request_at,parked_at,node_id,wake_id,
- framework_ready_at,tail_count,mode,request_count
+ framework_ready_at,tail_count,mode,request_count, startup_cpu_boost_until
 FROM instances WHERE id=sqlc.arg(instance_id)::uuid;
 
 -- name: LockInstanceApplicationStandardPromotion :one
@@ -33921,8 +33923,12 @@ WHERE (sqlc.arg(installation_id)::bigint = 0 OR r.installation_id = sqlc.arg(ins
   AND lower(r.repo_full_name) = lower(sqlc.arg(repo_full_name)::text)
   AND (sqlc.arg(account_id)::text = '' OR r.account_id::text = sqlc.arg(account_id))
   AND parent.root_dir = r.source_root
-  AND parent.visibility = 'internal' AND parent.project_id IS NULL AND parent.status = 'active'
-  AND parent.github_install_binding_id IS NULL AND parent.deleted_at IS NULL;
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = r.installation_id AND parent.github_install_account_id = r.account_id
+     AND parent.github_repo_id = r.repository_id AND lower(parent.github_repo_full_name) = lower(r.repo_full_name)));
 
 -- name: RecordRepositoryPreviewVerification :execrows
 UPDATE deployments d
@@ -33942,3 +33948,29 @@ WHERE preview.id = sqlc.arg(preview_app_id)::uuid AND preview.account_id = sqlc.
   AND d.id = sqlc.arg(deployment_id)::uuid AND d.app_id = preview.id AND d.pr_number IS NULL
   AND d.kind = 'preview' AND d.scope = 'default' AND d.deleted_at IS NULL
   AND d.status = 'live' AND d.commit_sha = sqlc.arg(commit_sha)::text;
+
+-- name: CompleteAppWakeAndQueueWebhook :one
+-- ADR-343. The caller holds the app, transition and running instance locks.
+-- A wake completes even when no webhook matches. Only a new outbox row
+-- needs an immediate relay after commit.
+WITH completed AS (
+    UPDATE app_wake_transitions AS t
+       SET completed_at = sqlc.arg(completed_at)::timestamptz,
+           instance_id = sqlc.arg(instance_id)::uuid, wake_id = sqlc.arg(wake_id)::uuid
+     WHERE t.id = sqlc.arg(transition_id)::uuid
+       AND t.completed_at IS NULL AND t.superseded_at IS NULL
+    RETURNING t.id, t.app_id
+), queued AS (
+    INSERT INTO app_webhook_event_outbox
+        (account_id, app_id, event, source_id, payload, recipient_webhook_ids)
+    SELECT h.account_id, c.app_id, 'app.woken', c.id, sqlc.arg(payload)::jsonb, array_agg(h.id ORDER BY h.id)
+      FROM completed c
+      JOIN app_webhooks h ON h.app_id = c.app_id AND h.account_id = sqlc.arg(account_id)::uuid
+     WHERE h.scope = 'app' AND h.enabled
+       AND (cardinality(h.event_filter) = 0 OR 'app.woken' = ANY(h.event_filter))
+     GROUP BY h.account_id, c.app_id, c.id
+    ON CONFLICT (event, source_id) DO NOTHING
+    RETURNING id
+)
+SELECT EXISTS (SELECT 1 FROM completed) AS completed,
+       EXISTS (SELECT 1 FROM queued) AS webhook_queued;

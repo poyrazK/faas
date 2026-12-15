@@ -98,7 +98,8 @@ def sync_detailed(
     wake the app.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -132,7 +133,8 @@ def sync(
     wake the app.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -161,7 +163,8 @@ async def asyncio_detailed(
     wake the app.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -193,7 +196,8 @@ async def asyncio(
     wake the app.
 
     Args:
-        body (FirstGitPreviewOperation):
+        body (FirstGitPreviewOperation): An exact Git preview operation that a developer or
+            assistant can resume.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

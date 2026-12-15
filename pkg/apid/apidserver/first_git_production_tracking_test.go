@@ -125,6 +125,21 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 		Type: state.AppTypeApp, Status: state.AppActive, RootDir: "api", RAMMB: 128, Visibility: api.AppVisibilityInternal}, api.MustLimitsFor(acct.Plan))
 	must(err)
 
+	// Retain an independently approved preview enrollment across the two
+	// production transitions, including when the binding disables previews.
+	_, err = pool.Exec(ctx, `insert into first_git_preview_repositories
+		(account_id, installation_id, repository_id, repo_full_name, parent_app_id, base_branch, source_root, check_path)
+		values ($1, 77, 91, $2, $3, 'main', 'api', '/ready')`, acct.ID, firstPreviewTestRepo, app.ID)
+	must(err)
+	checkPreviewEnrollment := func() {
+		t.Helper()
+		enrolled, err := store.FirstGitPreviewRepositories(ctx, 77, firstPreviewTestRepo)
+		if err != nil || len(enrolled) != 1 || enrolled[0].ParentID != app.ID {
+			t.Fatalf("approved private previews became unavailable: %v %+v", err, enrolled)
+		}
+	}
+	checkPreviewEnrollment()
+
 	previewID := uuid.NewString()
 	stage, err := json.Marshal(state.StageState{FirstGitProductionPreviewID: previewID})
 	must(err)
@@ -213,6 +228,7 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	if !activated.Verified || activated.DeploymentID != a.ID {
 		t.Fatalf("first FastAPI release didn't activate: %+v", activated)
 	}
+	checkPreviewEnrollment()
 	if _, err := api.NewClient(backend.URL, unprivileged).FirstGitProductionTracking(ctx, api.FirstGitTrackingRequest{OperationID: op}); err == nil {
 		t.Fatal("deploy scope alone managed the GitHub binding")
 	}
@@ -266,6 +282,7 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	if enabled.Status != "tracking" || !state.IsFirstGitTrackingBinding(enabled.BindingID) || enabled.EnabledAt == nil {
 		t.Fatalf("tracking didn't return a saved native binding: %+v", enabled)
 	}
+	checkPreviewEnrollment()
 	_ = session.Close()
 	remote.Close()
 	fresh, _ := startFirstPreviewMCP(t, backend.URL, token)
@@ -278,11 +295,19 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	worker.Bindings, worker.Installs = webhookStore, webhookStore
 	worker.WorkDir = t.TempDir()
 	worker.Reconcile = reconcile.NewService(store, nil, logger)
+	worker.PullRequests = fixture
 	worker.Source = firstGitTrackingSources{shaA: []byte(firstPreviewFixture), shaB: sourceB, shaC: sourceC}
 	builds := map[string]state.Build{}
 	worker.Enqueuer = firstGitTrackingEnqueue(func(ctx context.Context, spec githubd.BuildSpec) (state.Build, error) {
+		kind := state.DeploymentKindGitHub
+		if spec.PRNumber != 0 {
+			kind = state.DeploymentKindPreview
+			if spec.App.Visibility != api.AppVisibilityInternal {
+				t.Fatalf("approved PR preview inherited public visibility: %s", spec.App.Visibility)
+			}
+		}
 		accepted, err := apidsource.Enqueue(ctx, store, noopNotifier{}, apidsource.EnqueueParams{
-			AppID: spec.App.ID, Kind: state.DeploymentKindGitHub, SourcePath: spec.SourcePath, SourceRoot: spec.App.RootDir,
+			AppID: spec.App.ID, Kind: kind, PRNumber: int(spec.PRNumber), SourcePath: spec.SourcePath, SourceRoot: spec.App.RootDir,
 			SourceBytes: spec.SourceBytes, SourceURL: spec.SourceURL, CommitSHA: spec.CommitSHA, DeliveryID: spec.DeliveryID,
 			GitHubSourceRef: spec.GitHubSourceRef, GitHubInstallationID: spec.GitHubInstallationID,
 			Scope: spec.Scope, Source: "github", Log: logger, LogSpool: t.TempDir(),
@@ -426,4 +451,27 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	}
 	t.Logf("Fresh hosted MCP verified that production returned HTTP %d from exact tracked deployment %s after the next build failed.",
 		after.PublicProof.HTTPStatus, b.DeploymentID)
+
+	fixture.head.Store(&shaB)
+	event := githubd.PullRequestEvent{
+		Action: githubd.PullRequestActionSynchronize, Number: 42,
+		Repository:   githubd.PushRepository{ID: 91, FullName: firstPreviewTestRepo, DefaultBranch: "main"},
+		Installation: githubd.InstallationPayload{ID: 77},
+		PullRequest: githubd.PullRequestPayload{State: "open", HeadSHA: shaB,
+			Head: githubd.PullRequestHeadRef{SHA: shaB, Ref: "feature", Repo: githubd.PullRequestHeadRepo{FullName: firstPreviewTestRepo}},
+			Base: githubd.PullRequestBaseRef{Ref: "main"}},
+	}
+	payload, err := json.Marshal(event)
+	must(err)
+	must(worker.HandleWebhookDelivery(ctx, githubd.WebhookDelivery{EventType: "pull_request", DeliveryID: uuid.NewString(), Payload: payload}))
+	private, err := store.AppBySlug(ctx, "pr-42-"+app.Slug)
+	must(err)
+	if private.Visibility != api.AppVisibilityInternal || private.PreviewOfSlug != app.Slug {
+		t.Fatalf("expected a private preview for the public production parent, got %s %s", private.Visibility, private.PreviewOfSlug)
+	}
+	previews, err := store.ListDeploymentsForApp(ctx, private.ID, 10, 0)
+	must(err)
+	if len(previews) != 1 || previews[0].CommitSHA != shaB || previews[0].Kind != state.DeploymentKindPreview {
+		t.Fatalf("post-activation PR did not create the exact private release: %+v", previews)
+	}
 }

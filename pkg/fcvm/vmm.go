@@ -1,6 +1,7 @@
 package fcvm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -3133,20 +3134,44 @@ const (
 // resume request.
 var ErrGuestLacksRestoreReseed = errors.New("vmm: restored guest-init lacks the userspace RNG reseed barrier (ADR-687)")
 
+// A single reader owns the replies for one resume attempt, from Firecracker's
+// CONNECT line through the guest ACK. Guest-init writes the ACK, capability,
+// length and timing body together. Preserve read-ahead within that frame.
+func newResumeReplyReader(r io.Reader) *bufio.Reader {
+	return bufio.NewReaderSize(r, 2+4+resumetimingproto.MaxBodyBytes)
+}
+
+var errPrematureResumeReply = errors.New("vmm: unexpected data after CONNECT before resume request")
+
+func readResumeConnectAck(replies *bufio.Reader) error {
+	ack, err := readConnectAck(replies)
+	if err != nil {
+		return err
+	}
+	if ack != "OK" {
+		return errors.New("vmm: resume CONNECT rejected")
+	}
+	// Only Firecracker can reply at this point. Bytes already read cannot
+	// acknowledge the fresh entropy we have yet to send.
+	if replies.Buffered() != 0 {
+		return errPrematureResumeReply
+	}
+	return nil
+}
+
 // readResumeCapabilities reads the capability byte after an OK ack and, when
 // the guest announces it, the guest-side timing frame (ADR-022 amendment).
 // The timings are advisory: a malformed frame costs the diagnostics, never
 // the restore, so it returns nil timings rather than an error.
-func readResumeCapabilities(conn net.Conn) (*resumetimingproto.Timings, error) {
-	_ = conn.SetReadDeadline(time.Now().Add(resumeCapabilityWait))
+func readResumeCapabilities(replies io.Reader) (*resumetimingproto.Timings, error) {
 	caps := make([]byte, 1)
-	if _, err := io.ReadFull(conn, caps); err != nil || caps[0]&resumeCapUserspaceReseed == 0 {
+	if _, err := io.ReadFull(replies, caps); err != nil || caps[0]&resumeCapUserspaceReseed == 0 {
 		return nil, ErrGuestLacksRestoreReseed
 	}
 	if caps[0]&resumetimingproto.CapTimings == 0 {
 		return nil, nil
 	}
-	timings, err := resumetimingproto.ReadFrame(conn)
+	timings, err := resumetimingproto.ReadFrame(replies)
 	if err != nil {
 		slog.Default().Debug("resume hook: guest timing frame unreadable", "err", err)
 		return nil, nil
@@ -3207,7 +3232,7 @@ const resumeHookMaxBodyBytes = 8 * 1024
 // Firecracker. Returns the first whitespace-delimited token. Reads
 // until newline so the byte count doesn't matter (FC's host-assigned
 // port is a 32-bit integer — variable digit count).
-func readConnectAck(conn net.Conn) (string, error) {
+func readConnectAck(conn io.Reader) (string, error) {
 	const max = 64
 	buf := make([]byte, 0, max)
 	one := [1]byte{}
@@ -3303,6 +3328,8 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	sock := v.vsockUDSSock(l.Instance)
 	deadline := time.Now().Add(resumeHookDialDeadline)
 	var conn net.Conn
+	var replies *bufio.Reader
+	var connectSent time.Time
 	var lastErr error
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
@@ -3328,11 +3355,16 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 				// ephemeral port with "OK ". We don't care about the value (it's
 				// for connection-multiplexing bookkeeping on the FC side), only
 				// that the response starts with "OK ".
-				var connectAck string
-				connectAck, err = readConnectAck(c)
-				if err == nil && connectAck == "OK" {
+				connectSent = time.Now()
+				replies = newResumeReplyReader(c)
+				err = readResumeConnectAck(replies)
+				if err == nil {
 					conn = c
 					break
+				}
+				if errors.Is(err, errPrematureResumeReply) {
+					_ = c.Close()
+					return err
 				}
 			}
 			_ = c.Close()
@@ -3429,12 +3461,11 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	sent := time.Now()
 
 	// Step 4: read the 1-byte ack from the guest.
-	ack := [1]byte{}
-	if _, err := io.ReadFull(conn, ack[:]); err != nil {
+	ackValue, err := replies.ReadByte()
+	if err != nil {
 		return fmt.Errorf("vmm: read resume ack: %w", err)
 	}
 	acked := time.Now()
-	ackValue := ack[0]
 	if ackValue != 0 {
 		if ackValue == resumeHookAckAfterRestore {
 			return fmt.Errorf("vmm: %w (ack=%d)", ErrAfterRestoreHook, ackValue)
@@ -3444,7 +3475,8 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 		}
 		return fmt.Errorf("vmm: resume hook failed (ack=%d)", ackValue)
 	}
-	guest, err := readResumeCapabilities(conn)
+	_ = conn.SetReadDeadline(time.Now().Add(resumeCapabilityWait))
+	guest, err := readResumeCapabilities(replies)
 	if err != nil {
 		return err
 	}
@@ -3477,7 +3509,9 @@ func (v *JailerVMM) triggerResumeHookObservedWithPeer(ctx context.Context, l Lea
 	attrs := []any{"instance", l.Instance,
 		"connect_ms", connected.Sub(started).Milliseconds(),
 		"write_ms", sent.Sub(connected).Milliseconds(),
-		"ack_ms", ackWait.Milliseconds(), "attempts", attempts}
+		"ack_ms", ackWait.Milliseconds(), "attempts", attempts,
+		"connect_wait_us", connected.Sub(connectSent).Microseconds(),
+		"post_ack_us", time.Since(acked).Microseconds()}
 	if guest != nil {
 		attrs = append(attrs, resumeGuestTimingAttrs(*guest, ackWait)...)
 		v.wakePhaseMetrics.ObserveResumeGuestStages(*guest, ackWait)

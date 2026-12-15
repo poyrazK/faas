@@ -1395,6 +1395,63 @@ func TestEngineWake_ColdBoot(t *testing.T) {
 	}
 }
 
+type wakeRelaySpy struct {
+	MemStore *state.MemStore
+	calls    int
+}
+
+func (s *wakeRelaySpy) RelayAppWebhookEventOutboxSource(ctx context.Context, event state.AppWebhookEvent, sourceID string) (bool, error) {
+	if event == state.AppWebhookEventAppWoken {
+		s.calls++
+	}
+	return s.MemStore.RelayAppWebhookEventOutboxSource(ctx, event, sourceID)
+}
+
+// adr: 343 — every completed wake is audited. Only a matching webhook needs a relay.
+func TestEnsureWake_RelaysOnlyQueuedWebhooks(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		event     state.AppWebhookEvent
+		wantCalls int
+	}{
+		{"no subscriptions", "", 0},
+		{"different event", state.AppWebhookEventAppParked, 0},
+		{"matching event", state.AppWebhookEventAppWoken, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mem := state.NewMemStore()
+			acct, app, _ := seedApp(t, mem, api.PlanPro, 512, 5)
+			parked := state.AppEvictedCold
+			if _, err := mem.UpdateApp(ctx, app.ID, state.UpdateAppParams{Status: &parked}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.event != "" {
+				if _, err := mem.CreateAppWebhook(ctx, state.AppWebhook{
+					AccountID: acct.ID, AppID: app.ID, TargetURL: "https://example.com/woken",
+					SecretSealed: []byte("sealed"), EventFilter: []string{string(tc.event)},
+					RetryPolicy: state.AppWebhookRetryDefault, Enabled: true,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			spy := &wakeRelaySpy{MemStore: mem}
+			store := statetest.NewMem(spy)
+			engine := newEngine(t, store, &fakeVMM{}, &fakeNotifier{}, "1.10.0").WithAudit(audit.New(store, testLog(), nil, "schedd"))
+			if _, err := engine.EnsureWake(ctx, app.ID, TriggerGateway); err != nil {
+				t.Fatal(err)
+			}
+			if spy.calls != tc.wantCalls {
+				t.Fatalf("app.woken relays = %d, want %d", spy.calls, tc.wantCalls)
+			}
+			events, err := mem.ListEventsBySubjectKind(ctx, acct.ID, "app.woken", time.Time{}, 10)
+			if err != nil || len(events) != 1 {
+				t.Fatalf("app.woken audit events = %d, err=%v, want one", len(events), err)
+			}
+		})
+	}
+}
+
 func TestEnsureWake_EvictedColdActivatesAndEmitsOneCompletedEvent(t *testing.T) {
 	store := state.NewMemStore()
 	acct, app, _ := seedApp(t, store, api.PlanPro, 512, 5)

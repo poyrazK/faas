@@ -164,7 +164,7 @@ func cmdGitHubPushFollow(args []string) int {
 				if jsonOutput && jsonOut(writeJSON(pushFollowResult(current, status))) != 0 {
 					return 1
 				}
-				if *once || *verify && current.ProductionResponseVerified() || !*verify && current.Status == "verified" {
+				if *verify && current.ProductionResponseVerified() || !*verify && (*once || current.Status == "verified") {
 					return 0
 				}
 				return 1
