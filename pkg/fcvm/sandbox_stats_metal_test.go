@@ -2,7 +2,8 @@
 
 // adr: 20261214155209 §2 — every source vmmd's live-stats sampler reads for a
 // session VM answers on a real one: the CPU cgroup leaf cgroupstats samples
-// (in the sandbox slice), the root-side veth the network poller reads
+// (in the sandbox slice when the node uses it, else the plan's sub-slice or
+// the flat tenant slice), the root-side veth the network poller reads
 // (SnapshotLive), the VM's private memory, and the guest's fs_usage for
 // /workspace. The counters grow when the guest works.
 package fcvm
@@ -19,12 +20,41 @@ import (
 	"github.com/onebox-faas/faas/pkg/netns"
 )
 
-// sandboxCPUUsageUsec reads usage_usec from the cpu.stat that
-// cgroupstats.Reader.Sample reads for a session VM (it cannot be imported
-// here: it imports this package).
-func sandboxCPUUsageUsec(t *testing.T, instance string) uint64 {
+// sandboxStatsParent is the cgroup a live session VM was launched under. It
+// must be one cgroupstats.Reader enumerates and samples (that package cannot
+// be imported here: it imports this one).
+func sandboxStatsParent(t *testing.T, m *Manager, instance string) string {
 	t.Helper()
-	path := filepath.Join(cgroupRoot, SandboxCgroupParent, PerInstanceScope(instance), "cpu.stat")
+	m.mu.Lock()
+	inst := m.live[instance]
+	m.mu.Unlock()
+	if inst == nil {
+		t.Fatalf("%s is not live", instance)
+	}
+	parent := tenantCgroupParent(inst.Lease)
+	switch parent {
+	case SandboxCgroupParent, CgroupMountRoot, ParentCgroupFor(inst.Lease.Plan), LegacyParentCgroupFor(inst.Lease.Plan):
+	default:
+		t.Fatalf("%s runs under %s, which cgroupstats never reads", instance, parent)
+	}
+	entries, err := os.ReadDir(filepath.Join(cgroupRoot, parent))
+	if err != nil {
+		t.Fatalf("the session's parent cgroup: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() && e.Name() == PerInstanceScope(instance) {
+			return parent
+		}
+	}
+	t.Fatalf("%s is not a leaf of %s", instance, parent)
+	return ""
+}
+
+// sandboxCPUUsageUsec reads usage_usec from the cpu.stat that
+// cgroupstats.Reader.Sample reads for a session VM.
+func sandboxCPUUsageUsec(t *testing.T, parent, instance string) uint64 {
+	t.Helper()
+	path := filepath.Join(cgroupRoot, parent, PerInstanceScope(instance), "cpu.stat")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("the session's cpu.stat: %v", err)
@@ -69,20 +99,10 @@ func TestMetalSandboxStatsSources(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Destroy(context.Background(), req.Instance) })
 
-	// cgroupstats enumerates the sandbox slice's leaves: the session is one.
-	entries, err := os.ReadDir(filepath.Join(cgroupRoot, SandboxCgroupParent))
-	if err != nil {
-		t.Fatalf("the sandbox slice: %v", err)
-	}
-	listed := false
-	for _, e := range entries {
-		listed = listed || (e.IsDir() && e.Name() == req.Instance)
-	}
-	if !listed {
-		t.Fatalf("%s is not a leaf of %s", req.Instance, SandboxCgroupParent)
-	}
+	parent := sandboxStatsParent(t, m, req.Instance)
+	t.Logf("session cgroup parent %s", parent)
 
-	cpu0 := sandboxCPUUsageUsec(t, req.Instance)
+	cpu0 := sandboxCPUUsageUsec(t, parent, req.Instance)
 	sent0, recv0 := sandboxVethBytes(t, m, req.Instance)
 	mem0, err := m.SandboxPrivateBytes(req.Instance)
 	if err != nil || mem0 <= 0 {
@@ -105,7 +125,7 @@ while time.time() - t < 1: pass' && dd if=/dev/urandom of=/workspace/stats.bin b
 		t.Fatalf("work exit %d:\n%s", code, out)
 	}
 
-	cpu1 := sandboxCPUUsageUsec(t, req.Instance)
+	cpu1 := sandboxCPUUsageUsec(t, parent, req.Instance)
 	sent1, recv1 := sandboxVethBytes(t, m, req.Instance)
 	mem1, err := m.SandboxPrivateBytes(req.Instance)
 	if err != nil {
