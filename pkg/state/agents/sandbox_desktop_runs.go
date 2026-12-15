@@ -1,0 +1,526 @@
+package agents
+
+// Hosted computer-use runs on a desktop (ADR-20261215080439). apid records
+// and cancels runs; outboundd claims a run that waits for the model and
+// stores the model's turn or ends the run; agentd runs a turn's tool calls
+// on the session it holds and stores their results. Every hand-off is a
+// state change on the run row and a sandbox_desktop_run_changed nudge.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// ErrSandboxDesktopRunsFull is a session that has had
+// SandboxDesktopRunsPerSessionMax runs.
+var ErrSandboxDesktopRunsFull = errors.New("agents: the session has had its most desktop runs")
+
+// SandboxDesktopRunActiveError is a run refused because another is active
+// on the session.
+type SandboxDesktopRunActiveError struct{ RunID string }
+
+func (e *SandboxDesktopRunActiveError) Error() string {
+	return "agents: desktop run " + e.RunID + " is active on the session"
+}
+
+// SandboxDesktopRunTypedCredential is what a run's model may know of a
+// session's typed credential: never its value (§3).
+type SandboxDesktopRunTypedCredential struct {
+	Name  string   `json:"name"`
+	Hosts []string `json:"hosts"`
+	TOTP  bool     `json:"totp,omitempty"`
+}
+
+// SandboxDesktopRun is a run as the store keeps it.
+type SandboxDesktopRun struct {
+	ID               string
+	SessionID        string
+	AccountID        string
+	Goal             string
+	IntegrationID    string
+	Model            string
+	Schema           json.RawMessage
+	MaxSteps         int
+	Steps            int
+	TypedCredentials []SandboxDesktopRunTypedCredential
+	State            string
+	HelpReason       string
+	HelpAskedAt      *time.Time
+	Answer           *string
+	Data             json.RawMessage
+	ErrorCode        string
+	ErrorDetail      string
+	Usage            api.SandboxDesktopRunUsage
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	FinishedAt       *time.Time
+}
+
+// SandboxDesktopRunResult is one tool call's result in a step (§4, §7): the
+// tool_result the model gets back, and the session action it ran as.
+type SandboxDesktopRunResult struct {
+	ToolUseID string `json:"tool_use_id"`
+	// Toolset is "computer" for a computer toolset member, empty for the
+	// run's own tools.
+	Toolset string          `json:"toolset,omitempty"`
+	Member  string          `json:"member"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Seq     int             `json:"seq,omitempty"`
+	IsError bool            `json:"is_error,omitempty"`
+	Text    string          `json:"text,omitempty"`
+	// Image is a base64 JPEG while the run is active; it is cleared when the
+	// run ends, leaving the action's kept screenshot (Seq).
+	Image string `json:"image,omitempty"`
+	// ShotSeq is the action whose kept screenshot this result's image is.
+	ShotSeq int `json:"shot_seq,omitempty"`
+}
+
+// SandboxDesktopRunStep is one model turn.
+type SandboxDesktopRunStep struct {
+	N           int
+	Content     json.RawMessage
+	Results     []SandboxDesktopRunResult
+	Note        string
+	AIRequestID string
+	Acted       bool
+}
+
+// CreateSandboxDesktopRun records a run on the account's live desktop
+// session, once per idempotency key. A key already used returns its run
+// with existing set.
+func (s *Store) CreateSandboxDesktopRun(ctx context.Context, accountID, sessionID, key string, req api.SandboxDesktopRunRequest,
+	typed []SandboxDesktopRunTypedCredential, maxRuns int) (id string, existing bool, err error) {
+	if !isUUID(sessionID) || key == "" {
+		return "", false, errors.New("create sandbox desktop run: incomplete run")
+	}
+	if typed == nil {
+		typed = []SandboxDesktopRunTypedCredential{}
+	}
+	typedJSON, err := json.Marshal(typed)
+	if err != nil {
+		return "", false, fmt.Errorf("encode typed credentials: %w", err)
+	}
+	var schema []byte
+	if len(req.Schema) > 0 {
+		schema = req.Schema
+	}
+	row, err := s.q.InsertSandboxDesktopRun(ctx, s.pool, sqlc.InsertSandboxDesktopRunParams{IdempotencyKey: key, Goal: req.Goal,
+		IntegrationID: req.IntegrationID, Model: req.Model, Schema: schema, MaxSteps: int32(req.MaxSteps), //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
+		TypedCredentials: typedJSON, SessionID: sessionID, AccountID: accountID, MaxRuns: int32(maxRuns)}) //nolint:gosec // a small limit
+	switch {
+	case err == nil:
+		s.nudgeSandboxDesktopRun(ctx, sessionID)
+		return row.ID, false, nil
+	case isUniqueIndexViolation(err, "sandbox_desktop_runs_active_idx"):
+		active, aerr := s.q.ActiveSandboxDesktopRun(ctx, s.pool, sessionID)
+		if aerr != nil {
+			active = ""
+		}
+		return "", false, &SandboxDesktopRunActiveError{RunID: active}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return "", false, fmt.Errorf("insert sandbox desktop run: %w", err)
+	}
+	// No row: the key was used, the session ended, or it is full.
+	found, err := s.q.SandboxDesktopRunIDByKey(ctx, s.pool, sqlc.SandboxDesktopRunIDByKeyParams{SessionID: sessionID, IdempotencyKey: key})
+	if err == nil {
+		return found, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, fmt.Errorf("read sandbox desktop run: %w", err)
+	}
+	n, err := s.q.SandboxDesktopRunCount(ctx, s.pool, sessionID)
+	if err != nil {
+		return "", false, fmt.Errorf("count sandbox desktop runs: %w", err)
+	}
+	if int(n) >= maxRuns {
+		return "", false, ErrSandboxDesktopRunsFull
+	}
+	return "", false, ErrNotFound
+}
+
+// isUniqueIndexViolation reports whether err is a unique violation of index.
+func isUniqueIndexViolation(err error, index string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == index
+}
+
+// ActiveSandboxDesktopRun is the session's active run, or "" (§6).
+func (s *Store) ActiveSandboxDesktopRun(ctx context.Context, sessionID string) (string, error) {
+	if !isUUID(sessionID) {
+		return "", nil
+	}
+	id, err := s.q.ActiveSandboxDesktopRun(ctx, s.pool, sessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read active sandbox desktop run: %w", err)
+	}
+	return id, nil
+}
+
+// GetSandboxDesktopRun is one run of the account's session.
+func (s *Store) GetSandboxDesktopRun(ctx context.Context, accountID, sessionID, id string) (SandboxDesktopRun, error) {
+	if !isUUID(id) || !isUUID(sessionID) {
+		return SandboxDesktopRun{}, ErrNotFound
+	}
+	row, err := s.q.SandboxDesktopRun(ctx, s.pool, sqlc.SandboxDesktopRunParams{ID: id, SessionID: sessionID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxDesktopRun{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxDesktopRun{}, fmt.Errorf("read sandbox desktop run: %w", err)
+	}
+	return desktopRunFrom(sqlc.ListSandboxDesktopRunsRow(row)), nil
+}
+
+// ListSandboxDesktopRuns is the account's session's runs, newest first.
+func (s *Store) ListSandboxDesktopRuns(ctx context.Context, accountID, sessionID string, limit int) ([]SandboxDesktopRun, error) {
+	if !isUUID(sessionID) {
+		return nil, nil
+	}
+	rows, err := s.q.ListSandboxDesktopRuns(ctx, s.pool, sqlc.ListSandboxDesktopRunsParams{SessionID: sessionID, AccountID: accountID,
+		RowLimit: int32(limit)}) //nolint:gosec // a page size
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox desktop runs: %w", err)
+	}
+	out := make([]SandboxDesktopRun, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, desktopRunFrom(row))
+	}
+	return out, nil
+}
+
+func desktopRunFrom(row sqlc.ListSandboxDesktopRunsRow) SandboxDesktopRun {
+	r := SandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
+		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
+		State: row.State, HelpReason: row.HelpReason, Data: row.Data, ErrorCode: row.ErrorCode, ErrorDetail: row.ErrorDetail,
+		Usage: api.SandboxDesktopRunUsage{Calls: int(row.Calls), InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
+			CacheReadTokens: row.CacheReadTokens},
+		CreatedAt: row.CreatedAt.Time.UTC(), UpdatedAt: row.UpdatedAt.Time.UTC()}
+	_ = json.Unmarshal(row.TypedCredentials, &r.TypedCredentials)
+	if row.HelpAskedAt.Valid {
+		t := row.HelpAskedAt.Time.UTC()
+		r.HelpAskedAt = &t
+	}
+	if row.Answer.Valid {
+		a := row.Answer.String
+		r.Answer = &a
+	}
+	if row.FinishedAt.Valid {
+		t := row.FinishedAt.Time.UTC()
+		r.FinishedAt = &t
+	}
+	return r
+}
+
+// SandboxDesktopRunSteps is a run's steps in order.
+func (s *Store) SandboxDesktopRunSteps(ctx context.Context, runID string) ([]SandboxDesktopRunStep, error) {
+	if !isUUID(runID) {
+		return nil, nil
+	}
+	rows, err := s.q.SandboxDesktopRunSteps(ctx, s.pool, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox desktop run steps: %w", err)
+	}
+	out := make([]SandboxDesktopRunStep, 0, len(rows))
+	for _, row := range rows {
+		st := SandboxDesktopRunStep{N: int(row.N), Content: row.Content, Note: row.Note, AIRequestID: row.AiRequestID,
+			Acted: row.ActedAt.Valid}
+		if len(row.Results) > 0 {
+			if err := json.Unmarshal(row.Results, &st.Results); err != nil {
+				return nil, fmt.Errorf("decode sandbox desktop run step %d: %w", row.N, err)
+			}
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// CancelSandboxDesktopRun ends an active run of the account's session. It
+// reports false when the run is not active (or not the session's).
+func (s *Store) CancelSandboxDesktopRun(ctx context.Context, accountID, sessionID, id string) (bool, error) {
+	if !isUUID(id) || !isUUID(sessionID) {
+		return false, nil
+	}
+	_, err := s.q.CancelSandboxDesktopRun(ctx, s.pool, sqlc.CancelSandboxDesktopRunParams{ID: id, SessionID: sessionID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("cancel sandbox desktop run: %w", err)
+	}
+	s.nudgeSandboxDesktopRun(ctx, sessionID)
+	s.clearSandboxDesktopRunImages(ctx, id)
+	return true, nil
+}
+
+func (s *Store) nudgeSandboxDesktopRun(ctx context.Context, sessionID string) {
+	_ = s.q.NotifySandboxDesktopRunChanged(ctx, s.pool, sessionID)
+}
+
+// ClaimedSandboxDesktopRun is a run outboundd holds for one model call
+// (§3); ClaimedAt is the claim every write checks.
+type ClaimedSandboxDesktopRun struct {
+	ID               string
+	SessionID        string
+	AccountID        string
+	Goal             string
+	IntegrationID    string
+	Model            string
+	Schema           json.RawMessage
+	MaxSteps         int
+	Steps            int
+	TypedCredentials []SandboxDesktopRunTypedCredential
+	ClaimedAt        time.Time
+}
+
+// ClaimSandboxDesktopRun claims the run that has waited longest for the
+// model; ok is false when none waits.
+func (s *Store) ClaimSandboxDesktopRun(ctx context.Context, stale time.Duration) (ClaimedSandboxDesktopRun, bool, error) {
+	row, err := s.q.ClaimSandboxDesktopRun(ctx, s.pool, int32(stale/time.Second)) //nolint:gosec // seconds
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ClaimedSandboxDesktopRun{}, false, nil
+	}
+	if err != nil {
+		return ClaimedSandboxDesktopRun{}, false, fmt.Errorf("claim sandbox desktop run: %w", err)
+	}
+	c := ClaimedSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, Goal: row.Goal,
+		IntegrationID: row.IntegrationID, Model: row.Model, Schema: row.Schema, MaxSteps: int(row.MaxSteps), Steps: int(row.Steps),
+		ClaimedAt: row.ClaimedAt.Time}
+	_ = json.Unmarshal(row.TypedCredentials, &c.TypedCredentials)
+	return c, true, nil
+}
+
+// SandboxDesktopRunTurn is a model turn outboundd stores (§3).
+type SandboxDesktopRunTurn struct {
+	Content     json.RawMessage
+	Note        string
+	AIRequestID string
+	Usage       api.SandboxDesktopRunUsage
+}
+
+// RecordSandboxDesktopRunTurn stores a claimed run's turn as its next step
+// and hands the run to agentd. It reports false when the claim is gone (the
+// run was cancelled, or another worker took it over).
+func (s *Store) RecordSandboxDesktopRunTurn(ctx context.Context, c ClaimedSandboxDesktopRun, t SandboxDesktopRunTurn) (bool, error) {
+	claimed := pgtype.Timestamptz{Time: c.ClaimedAt, Valid: true}
+	reqID := pgtype.Text{String: t.AIRequestID, Valid: t.AIRequestID != ""}
+	ok := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		n, err := s.q.InsertSandboxDesktopRunStep(ctx, tx, sqlc.InsertSandboxDesktopRunStepParams{Content: t.Content, Note: t.Note,
+			AiRequestID: reqID, InputTokens: t.Usage.InputTokens, OutputTokens: t.Usage.OutputTokens, RunID: c.ID, ClaimedAt: claimed,
+			Steps: int32(c.Steps)}) //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
+		if err != nil || n == 0 {
+			return err
+		}
+		n, err = s.q.ActSandboxDesktopRun(ctx, tx, sqlc.ActSandboxDesktopRunParams{Calls: int32(t.Usage.Calls), //nolint:gosec // a few calls
+			InputTokens: t.Usage.InputTokens, OutputTokens: t.Usage.OutputTokens, CacheReadTokens: t.Usage.CacheReadTokens,
+			RunID: c.ID, ClaimedAt: claimed, Steps: int32(c.Steps)}) //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
+		ok = err == nil && n == 1
+		if err == nil && !ok {
+			return errClaimLost
+		}
+		return err
+	})
+	if errors.Is(err, errClaimLost) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("record sandbox desktop run turn: %w", err)
+	}
+	if ok {
+		s.nudgeSandboxDesktopRun(ctx, c.SessionID)
+	}
+	return ok, nil
+}
+
+var errClaimLost = errors.New("agents: the run's claim is gone")
+
+// SandboxDesktopRunOutcome is how outboundd ends a claimed run (§3): an
+// answer (text or data) or an error code.
+type SandboxDesktopRunOutcome struct {
+	Answer      *string
+	Data        json.RawMessage
+	ErrorCode   string
+	ErrorDetail string
+	Usage       api.SandboxDesktopRunUsage
+}
+
+// FinishClaimedSandboxDesktopRun ends a claimed run. It reports false when
+// the claim is gone.
+func (s *Store) FinishClaimedSandboxDesktopRun(ctx context.Context, c ClaimedSandboxDesktopRun, o SandboxDesktopRunOutcome) (bool, error) {
+	state := api.SandboxDesktopRunSucceeded
+	if o.ErrorCode != "" {
+		state = api.SandboxDesktopRunFailed
+	}
+	params := sqlc.FinishClaimedSandboxDesktopRunParams{State: state, Calls: int32(o.Usage.Calls), //nolint:gosec // a few calls
+		InputTokens: o.Usage.InputTokens, OutputTokens: o.Usage.OutputTokens, CacheReadTokens: o.Usage.CacheReadTokens,
+		RunID: c.ID, ClaimedAt: pgtype.Timestamptz{Time: c.ClaimedAt, Valid: true}, Data: o.Data,
+		ErrorCode: pgtype.Text{String: o.ErrorCode, Valid: o.ErrorCode != ""}, ErrorDetail: pgtype.Text{String: o.ErrorDetail, Valid: o.ErrorCode != ""}}
+	if o.Answer != nil && o.ErrorCode == "" {
+		params.Answer = pgtype.Text{String: *o.Answer, Valid: true}
+	}
+	if o.ErrorCode != "" {
+		params.Data = nil
+	}
+	sessionID, err := s.q.FinishClaimedSandboxDesktopRun(ctx, s.pool, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("finish sandbox desktop run: %w", err)
+	}
+	s.nudgeSandboxDesktopRun(ctx, sessionID)
+	s.clearSandboxDesktopRunImages(ctx, c.ID)
+	return true, nil
+}
+
+// ActingSandboxDesktopRun is a run agentd works (§4, §5): its last step's
+// content and the results stored so far.
+type ActingSandboxDesktopRun struct {
+	ID          string
+	SessionID   string
+	AccountID   string
+	State       string
+	Steps       int
+	MaxSteps    int
+	HelpReason  string
+	HelpAskedAt *time.Time
+	Content     json.RawMessage
+	Results     []SandboxDesktopRunResult
+}
+
+// SandboxDesktopRunsToAct is the acting and waiting runs of sessionIDs.
+func (s *Store) SandboxDesktopRunsToAct(ctx context.Context, sessionIDs []string) ([]ActingSandboxDesktopRun, error) {
+	if len(sessionIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q.SandboxDesktopRunsToAct(ctx, s.pool, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list sandbox desktop runs to act: %w", err)
+	}
+	out := make([]ActingSandboxDesktopRun, 0, len(rows))
+	for _, row := range rows {
+		r := ActingSandboxDesktopRun{ID: row.ID, SessionID: row.SessionID, AccountID: row.AccountID, State: row.State,
+			Steps: int(row.Steps), MaxSteps: int(row.MaxSteps), HelpReason: row.HelpReason, Content: row.Content}
+		if row.HelpAskedAt.Valid {
+			t := row.HelpAskedAt.Time.UTC()
+			r.HelpAskedAt = &t
+		}
+		if len(row.Results) > 0 {
+			if err := json.Unmarshal(row.Results, &r.Results); err != nil {
+				return nil, fmt.Errorf("decode sandbox desktop run %s results: %w", row.ID, err)
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// SaveSandboxDesktopRunResults stores the results of a run's last step; with
+// done, every tool call has one and the run goes back to the model. It
+// reports false when the run is no longer acting or waiting at that step.
+func (s *Store) SaveSandboxDesktopRunResults(ctx context.Context, r ActingSandboxDesktopRun, results []SandboxDesktopRunResult,
+	done bool) (bool, error) {
+	raw, err := json.Marshal(results)
+	if err != nil {
+		return false, fmt.Errorf("encode sandbox desktop run results: %w", err)
+	}
+	n, err := s.q.SaveSandboxDesktopRunResults(ctx, s.pool, sqlc.SaveSandboxDesktopRunResultsParams{Results: raw, Done: done,
+		RunID: r.ID, Steps: int32(r.Steps)}) //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
+	if err != nil {
+		return false, fmt.Errorf("save sandbox desktop run results: %w", err)
+	}
+	if n == 1 && done {
+		s.nudgeSandboxDesktopRun(ctx, r.SessionID)
+	}
+	return n == 1, nil
+}
+
+// WaitSandboxDesktopRun parks an acting run until a person hands the
+// desktop back (§5).
+func (s *Store) WaitSandboxDesktopRun(ctx context.Context, r ActingSandboxDesktopRun, reason string) (bool, error) {
+	n, err := s.q.WaitSandboxDesktopRun(ctx, s.pool, sqlc.WaitSandboxDesktopRunParams{Reason: reason, RunID: r.ID,
+		Steps: int32(r.Steps)}) //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
+	if err != nil {
+		return false, fmt.Errorf("park sandbox desktop run: %w", err)
+	}
+	if n == 1 {
+		s.nudgeSandboxDesktopRun(ctx, r.SessionID)
+	}
+	return n == 1, nil
+}
+
+// ResumeSandboxDesktopRun takes a waiting run back once the person has
+// handed the desktop back (§5.3).
+func (s *Store) ResumeSandboxDesktopRun(ctx context.Context, r ActingSandboxDesktopRun) (bool, error) {
+	n, err := s.q.ResumeSandboxDesktopRun(ctx, s.pool, sqlc.ResumeSandboxDesktopRunParams{RunID: r.ID,
+		Steps: int32(r.Steps)}) //nolint:gosec // ≤ SandboxDesktopRunMaxSteps
+	if err != nil {
+		return false, fmt.Errorf("resume sandbox desktop run: %w", err)
+	}
+	return n == 1, nil
+}
+
+// FailActingSandboxDesktopRun ends a run agentd works (§5.4).
+func (s *Store) FailActingSandboxDesktopRun(ctx context.Context, runID, code, detail string) (bool, error) {
+	sessionID, err := s.q.FailActingSandboxDesktopRun(ctx, s.pool, sqlc.FailActingSandboxDesktopRunParams{ErrorCode: code,
+		ErrorDetail: detail, RunID: runID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("fail sandbox desktop run: %w", err)
+	}
+	s.nudgeSandboxDesktopRun(ctx, sessionID)
+	s.clearSandboxDesktopRunImages(ctx, runID)
+	return true, nil
+}
+
+// FailSandboxDesktopRunsOfEndedSessions fails the active runs of sessions
+// that ended (§2) and returns how many.
+func (s *Store) FailSandboxDesktopRunsOfEndedSessions(ctx context.Context) (int, error) {
+	rows, err := s.q.FailSandboxDesktopRunsOfEndedSessions(ctx, s.pool)
+	if err != nil {
+		return 0, fmt.Errorf("fail sandbox desktop runs of ended sessions: %w", err)
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		s.nudgeSandboxDesktopRun(ctx, row.SessionID)
+		ids = append(ids, row.ID)
+	}
+	if len(ids) > 0 {
+		if err := s.q.ClearSandboxDesktopRunImages(ctx, s.pool, ids); err != nil {
+			return len(rows), fmt.Errorf("clear sandbox desktop run images: %w", err)
+		}
+	}
+	return len(rows), nil
+}
+
+// ClearEndedSandboxDesktopRunImages clears the screenshots ended runs still
+// hold, up to limit runs; a clear the end missed (a crash) catches up here.
+func (s *Store) ClearEndedSandboxDesktopRunImages(ctx context.Context, limit int) (int, error) {
+	ids, err := s.q.EndedSandboxDesktopRunsWithImages(ctx, s.pool, int32(limit)) //nolint:gosec // a batch size
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	if err := s.q.ClearSandboxDesktopRunImages(ctx, s.pool, ids); err != nil {
+		return 0, fmt.Errorf("clear sandbox desktop run images: %w", err)
+	}
+	return len(ids), nil
+}
+
+func (s *Store) clearSandboxDesktopRunImages(ctx context.Context, runID string) {
+	_ = s.q.ClearSandboxDesktopRunImages(ctx, s.pool, []string{runID})
+}
