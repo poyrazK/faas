@@ -139,6 +139,10 @@ class FakeGregale:
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
                 return js(202, self.view())
+            if path == f"{base}/browser/request-rules":
+                if method == "PUT":
+                    self.request_rules = json.loads(text)
+                return js(200, {**getattr(self, "request_rules", {}), "revision": 2, "applied_revision": 2, "hits": [{"id": "img", "hits": 3}]})
             if method == "POST" and path == f"{base}/actions":
                 self.actions.append(json.loads(text))
                 return js(202, {"sandbox_id": ID, "seq": len(self.actions), "state": "pending"})
@@ -502,6 +506,21 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.actions, [{"kind": "snapshot", "dialog": {"accept": True, "text": "Ada"}}])
         with self.assertRaises(InvalidArgumentException):
             sbx.browser_answer_dialog(False, "x")
+
+    def test_browser_request_rules(self) -> None:
+        # adr: 20261214102716 §3, §6
+        mock = {"id": "api", "url": "*://api.test/**", "action": "mock", "status": 201, "body": "[]"}
+        sbx = Sandbox.create("base", network="web", browser=True, request_rules=[mock], block_resource_types=["image"], **self.opts)
+        self.assertEqual(self.fake.created["request_rules"], [mock])
+        self.assertEqual(self.fake.created["block_resource_types"], ["image"])
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", block_resource_types=["image"], **self.opts)
+        out = sbx.set_browser_request_rules([{"id": "h", "url": "**", "action": "modify", "set_headers": {"X-T": "1"}}])
+        self.assertEqual(self.fake.request_rules, {"request_rules": [{"id": "h", "url": "**", "action": "modify", "set_headers": {"X-T": "1"}}]})
+        self.assertEqual(out["applied_revision"], 2)
+        self.assertEqual(sbx.browser_request_rules()["hits"], [{"id": "img", "hits": 3}])
+        sbx.set_browser_request_rules()
+        self.assertEqual(self.fake.request_rules, {}, "no arguments clear the rules")
 
     def test_browser_storage_state(self) -> None:
         # adr: 20261206194509 §5
