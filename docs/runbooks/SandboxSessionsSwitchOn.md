@@ -159,8 +159,9 @@ wildcard DNS record, edge certificate and Caddy site first.
 
 Verify: create a session with `"ports": [3000]`, run
 `python3 -m http.server 3000` in the background, then fetch the port's `url`:
-without its preview token it answers 401; with
-`?gregale_preview_token=<token>` it answers the directory listing.
+without its preview token it answers 404; with
+`?gregale_preview_token=<token>` it sets a host-only cookie and redirects
+(303) to the same URL, which then answers the directory listing.
 
 ## 4. Release to an account
 
