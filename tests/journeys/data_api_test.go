@@ -136,7 +136,7 @@ func (j *dataAPIJourney) health(t *testing.T) {
 	eventually(t, "Data API "+j.app+" healthy", 5*time.Minute, 10*time.Second, func() (bool, string) {
 		res := j.tg.run(t, time.Minute, "data-api", "health", j.app)
 		doc = object(t, res.stdout)
-		return res.exit == 0 && str(doc, "status") == "healthy", "status " + str(doc, "status") + " " + compact(field(doc, "current_findings"))
+		return res.exit == 0 && str(doc, "status") == "healthy", "status " + str(doc, "status") + " findings " + compact(field(doc, "current_findings")) + " partial " + compact(field(doc, "partial_reasons")) + " pool " + str(doc, "readiness.pool.state") + "/" + str(doc, "readiness.pool.reason")
 	})
 	if state := str(doc, "runtime.state"); state != "" && state != "current" && state != "unknown" {
 		t.Errorf("the API runs runtime %s, not the platform's current %s", str(doc, "runtime.running"), str(doc, "runtime.current"))
