@@ -1,12 +1,12 @@
+-- migration-compat: expand
 -- +goose Up
+SET LOCAL lock_timeout = '5s';
+
 -- An infinite legacy deadline keeps older evaluators from claiming strict policies.
 ALTER TABLE managed_postgres_recovery_alert_policies
     ADD COLUMN scheduled_evaluate_at timestamptz,
     ADD CONSTRAINT managed_postgres_recovery_alert_policies_evaluator_mode
-        CHECK ((scheduled_evaluate_at IS NOT NULL) = (evaluate_at = 'infinity'::timestamptz));
-
-CREATE INDEX managed_postgres_recovery_alert_policies_effective_due
-    ON managed_postgres_recovery_alert_policies (LEAST(evaluate_at, scheduled_evaluate_at), source_database_id);
+        CHECK ((scheduled_evaluate_at IS NOT NULL) = (evaluate_at = 'infinity'::timestamptz)) NOT VALID;
 
 ALTER TABLE managed_postgres_restore_drill_schedules
     ADD COLUMN revision_started_at timestamptz;
@@ -28,7 +28,6 @@ ALTER TABLE managed_postgres_recovery_alerts
 
 ALTER TABLE managed_postgres_restore_drill_schedules DROP COLUMN revision_started_at;
 
-DROP INDEX managed_postgres_recovery_alert_policies_effective_due;
 ALTER TABLE managed_postgres_recovery_alert_policies DROP CONSTRAINT managed_postgres_recovery_alert_policies_evaluator_mode;
 UPDATE managed_postgres_recovery_alert_policies
 SET evaluate_at = scheduled_evaluate_at WHERE scheduled_evaluate_at IS NOT NULL;

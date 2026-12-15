@@ -5378,6 +5378,7 @@ type Querier interface {
 	// requests, including rows with missing spans so coverage remains visible.
 	// At minute boundaries, retain single-request rows with span evidence.
 	ListReleaseCompareTraceSamples(ctx context.Context, db DBTX, arg ListReleaseCompareTraceSamplesParams) ([]ListReleaseCompareTraceSamplesRow, error)
+	ListReleaseDatabaseSwitchVerifications(ctx context.Context, db DBTX, arg ListReleaseDatabaseSwitchVerificationsParams) ([]ListReleaseDatabaseSwitchVerificationsRow, error)
 	ListReleaseDatabaseSwitches(ctx context.Context, db DBTX, arg ListReleaseDatabaseSwitchesParams) ([]ReleaseDatabaseSwitch, error)
 	ListReleaseEventRoutingIncidents(ctx context.Context, db DBTX, arg ListReleaseEventRoutingIncidentsParams) ([]ReleaseEventRoutingIncident, error)
 	ListReleaseEventRoutingReceiptWatches(ctx context.Context, db DBTX, arg ListReleaseEventRoutingReceiptWatchesParams) ([]ReleaseEventRoutingReceiptWatch, error)
@@ -8175,6 +8176,7 @@ type Querier interface {
 	ReadManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillScheduleParams) (ManagedPostgresRestoreDrillSchedule, error)
 	ReadManagedPostgresRestoreDrillSummaries(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillSummariesParams) ([]ReadManagedPostgresRestoreDrillSummariesRow, error)
 	ReadManagedPostgresRestoreVerification(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreVerificationParams) (ManagedPostgresRestoreVerification, error)
+	ReadManagedPostgresScheduledRestoreDrillSummary(ctx context.Context, db DBTX, arg ReadManagedPostgresScheduledRestoreDrillSummaryParams) ([]ReadManagedPostgresScheduledRestoreDrillSummaryRow, error)
 	ReadManagedWorkflowRunForUpdate(ctx context.Context, db DBTX, runID string) (ReadManagedWorkflowRunForUpdateRow, error)
 	ReadManagedWorkflowStepForUpdate(ctx context.Context, db DBTX, arg ReadManagedWorkflowStepForUpdateParams) (ReadManagedWorkflowStepForUpdateRow, error)
 	ReadMigrationAdmission(ctx context.Context, db DBTX, id pgtype.UUID) (MigrationAdmission, error)
@@ -8923,6 +8925,7 @@ type Querier interface {
 	// One notice per suspension; later sweeps leave it alone.
 	RecordManagedPostgresPlanExcessNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresPlanExcessNoticeParams) (int64, error)
 	RecordManagedPostgresProviderResource(ctx context.Context, db DBTX, arg RecordManagedPostgresProviderResourceParams) (int64, error)
+	RecordManagedPostgresRestoreDrillScheduleRunNow(ctx context.Context, db DBTX, arg RecordManagedPostgresRestoreDrillScheduleRunNowParams) (int64, error)
 	// ADR-20261031123259: one notice per copy and kind; the first sweep to reach
 	// it records it and later sweeps leave it alone.
 	RecordManagedPostgresRestoreSlotNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresRestoreSlotNoticeParams) (int64, error)
@@ -9512,6 +9515,7 @@ type Querier interface {
 	ResolveEnvironmentFieldOwnershipScope(ctx context.Context, db DBTX, arg ResolveEnvironmentFieldOwnershipScopeParams) (ResolveEnvironmentFieldOwnershipScopeRow, error)
 	ResolveExclusiveWebhookEffectTarget(ctx context.Context, db DBTX, arg ResolveExclusiveWebhookEffectTargetParams) (string, error)
 	ResolveManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX, arg ResolveManagedPostgresRecoveryAlertsParams) error
+	ResolveObsoleteManagedPostgresScheduledAlerts(ctx context.Context, db DBTX, arg ResolveObsoleteManagedPostgresScheduledAlertsParams) error
 	// Public release selectors retain their configured access window. Private
 	// execution retention is resolved only through an owned operation/workload.
 	ResolvePublicProjectRelease(ctx context.Context, db DBTX, arg ResolvePublicProjectReleaseParams) (ResolvePublicProjectReleaseRow, error)
@@ -9938,6 +9942,10 @@ type Querier interface {
 	// cancellable phase: the drain's advance to switching is not saved and the
 	// switch is due at once, so the next step aborts it.
 	SaveReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg SaveReleaseDatabaseSwitchParams) (ReleaseDatabaseSwitch, error)
+	// Each attempt updates the latest slot and, when passing, the last-pass slot
+	// in one statement. A delayed older attempt can fill the pass slot without
+	// replacing a newer outcome.
+	SaveReleaseDatabaseSwitchVerification(ctx context.Context, db DBTX, arg SaveReleaseDatabaseSwitchVerificationParams) (bool, error)
 	SaveReleaseEventExecutionWatch(ctx context.Context, db DBTX, arg SaveReleaseEventExecutionWatchParams) error
 	SaveReleaseEventHandlerCheck(ctx context.Context, db DBTX, arg SaveReleaseEventHandlerCheckParams) (ReleaseEventHandlerCheck, error)
 	SaveReleaseEventHandlerSubscriber(ctx context.Context, db DBTX, arg SaveReleaseEventHandlerSubscriberParams) (pgtype.UUID, error)
@@ -10205,7 +10213,7 @@ type Querier interface {
 	SetManagedPostgresPreviewOwner(ctx context.Context, db DBTX, arg SetManagedPostgresPreviewOwnerParams) (ManagedPostgresDatabase, error)
 	SetManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryAlertPolicyParams) error
 	SetManagedPostgresRecoveryRegion(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryRegionParams) (int64, error)
-	SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (bool, error)
+	SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (string, error)
 	// Customer-chosen scale-to-zero suspend timeouts (gregale postgres
 	// suspend-timeout). No row is the platform default. apid checks the caller owns
 	// the database before writing.
@@ -10651,6 +10659,7 @@ type Querier interface {
 	UpdateEventExecutionLineageCaseRetry(ctx context.Context, db DBTX, arg UpdateEventExecutionLineageCaseRetryParams) (EventExecutionLineageCase, error)
 	UpdateInstanceState(ctx context.Context, db DBTX, arg UpdateInstanceStateParams) error
 	UpdateInstanceStateIf(ctx context.Context, db DBTX, arg UpdateInstanceStateIfParams) (int64, error)
+	UpdateManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg UpdateManagedPostgresRestoreDrillScheduleParams) (ManagedPostgresRestoreDrillSchedule, error)
 	// Renames a channel or replaces its sealed destination (ADR-20261104142830).
 	// A new destination clears the last error, which was the old one's.
 	UpdateNotificationChannel(ctx context.Context, db DBTX, arg UpdateNotificationChannelParams) (NotificationChannel, error)

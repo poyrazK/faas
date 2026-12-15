@@ -653,6 +653,7 @@ touch them. The tables below map each earlier name.
 | `gregale postgres restore-drill-check` | `gregale postgres drill check` |
 | `gregale postgres restore-drill-list` | `gregale postgres drill list` |
 | `gregale postgres restore-drill-plan` | `gregale postgres drill plan` |
+| `gregale postgres restore-drill-policy` | `gregale postgres drill policy` |
 | `gregale postgres restore-drill-run` | `gregale postgres drill run` |
 | `gregale postgres restore-drill-schedule` | `gregale postgres drill schedule` |
 | `gregale postgres restore-drill-status` | `gregale postgres drill status` |

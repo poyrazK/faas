@@ -1,4 +1,7 @@
+-- migration-compat: expand
 -- +goose Up
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE release_database_switches ADD COLUMN rehearsal_run_id uuid;
 
 -- +goose Down

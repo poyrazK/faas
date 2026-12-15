@@ -57172,8 +57172,10 @@ CREATE TABLE public.managed_postgres_recovery_alert_policies (
     blocked_schedule_id uuid,
     blocked_due_at timestamp with time zone,
     backup_grace_seconds integer DEFAULT 0 NOT NULL,
+    scheduled_evaluate_at timestamp with time zone,
     CONSTRAINT managed_postgres_recovery_alert_pol_blocked_after_seconds_check CHECK (((blocked_after_seconds >= 60) AND (blocked_after_seconds <= 86400))),
     CONSTRAINT managed_postgres_recovery_alert_poli_backup_grace_seconds_check CHECK (((backup_grace_seconds = 0) OR ((backup_grace_seconds >= 60) AND (backup_grace_seconds <= 86400)))),
+    CONSTRAINT managed_postgres_recovery_alert_policies_evaluator_mode CHECK (((scheduled_evaluate_at IS NOT NULL) = (evaluate_at = 'infinity'::timestamp with time zone))),
     CONSTRAINT managed_postgres_recovery_alert_policies_max_age_seconds_check CHECK (((max_age_seconds >= 300) AND (max_age_seconds <= 2592000)))
 );
 
@@ -57203,6 +57205,9 @@ CREATE TABLE public.managed_postgres_recovery_alerts (
     attempts smallint DEFAULT 0 NOT NULL,
     lease_token uuid,
     archive_id uuid,
+    scheduled_checks boolean DEFAULT false NOT NULL,
+    schedule_revision uuid,
+    failed_check_names text[],
     CONSTRAINT managed_postgres_recovery_alerts_condition_check CHECK ((((condition = ANY (ARRAY['failed'::text, 'stale'::text, 'blocked'::text])) AND (archive_id IS NULL)) OR ((condition = ANY (ARRAY['backup_failed'::text, 'backup_overdue'::text, 'backup_cleanup_stalled'::text])) AND (archive_id IS NOT NULL)))),
     CONSTRAINT managed_postgres_recovery_alerts_email_status_check CHECK ((email_status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT managed_postgres_recovery_alerts_resolution_check CHECK ((resolution = ANY (ARRAY[''::text, 'verified'::text, 'condition_cleared'::text, 'source_changed'::text, 'monitoring_disabled'::text])))
@@ -57329,6 +57334,10 @@ CREATE TABLE public.managed_postgres_restore_drill_schedules (
     last_run_id uuid,
     code text DEFAULT ''::text NOT NULL,
     next_action text DEFAULT ''::text NOT NULL,
+    check_definitions jsonb,
+    checked_run_id uuid,
+    revision_started_at timestamp with time zone,
+    CONSTRAINT managed_postgres_restore_drill_schedules_checked_slot CHECK (((check_definitions IS NULL) OR (NOT (last_run_id IS DISTINCT FROM checked_run_id)))),
     CONSTRAINT managed_postgres_restore_drill_schedules_every_seconds_check CHECK (((every_seconds >= 3600) AND (every_seconds <= 2592000)))
 );
 
@@ -57359,6 +57368,9 @@ CREATE TABLE public.managed_postgres_restore_drills (
     cleaned_at timestamp with time zone,
     lease_token uuid,
     lease_until timestamp with time zone,
+    row_check_state jsonb,
+    schedule_revision uuid,
+    CONSTRAINT managed_postgres_restore_drills_confirm_row_checks CHECK (((status <> 'passed'::text) OR (row_check_state IS NULL) OR ((NOT (row_check_state ? 'definitions'::text)) AND (row_check_state ? 'results'::text) AND ((row_check_state -> 'results'::text) <> '[]'::jsonb)))),
     CONSTRAINT managed_postgres_restore_drills_status_check CHECK ((status = ANY (ARRAY['running'::text, 'passed'::text, 'failed'::text]))),
     CONSTRAINT managed_postgres_restore_drills_step_check CHECK ((step = ANY (ARRAY['restore'::text, 'check'::text, 'cleanup'::text, 'complete'::text])))
 );
@@ -69131,6 +69143,20 @@ CREATE TABLE public.release_bundles (
 
 
 --
+-- Name: release_database_switch_verifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_database_switch_verifications (
+    switch_id uuid NOT NULL,
+    slot text NOT NULL,
+    attempted_at timestamp with time zone NOT NULL,
+    attempt_id uuid NOT NULL,
+    receipt jsonb NOT NULL,
+    CONSTRAINT release_database_switch_verifications_slot_check CHECK ((slot = ANY (ARRAY['latest_attempt'::text, 'last_pass'::text])))
+);
+
+
+--
 -- Name: release_database_switches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -69172,6 +69198,8 @@ CREATE TABLE public.release_database_switches (
     migration_operation_id uuid,
     migration_lease_token text,
     migration_lease_until timestamp with time zone,
+    reviewed_source_hash text DEFAULT ''::text NOT NULL,
+    rehearsal_run_id uuid,
     CONSTRAINT release_database_switches_attempt_count_check CHECK (((attempt_count >= 0) AND (attempt_count <= 1000000))),
     CONSTRAINT release_database_switches_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
     CONSTRAINT release_database_switches_check1 CHECK (((phase = ANY (ARRAY['completed'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
@@ -91633,6 +91661,14 @@ ALTER TABLE ONLY public.release_bundles
 
 
 --
+-- Name: release_database_switch_verifications release_database_switch_verifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_database_switch_verifications
+    ADD CONSTRAINT release_database_switch_verifications_pkey PRIMARY KEY (switch_id, slot);
+
+
+--
 -- Name: release_database_switches release_database_switches_migration_lease_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102529,6 +102565,13 @@ CREATE UNIQUE INDEX managed_postgres_preview_key ON public.managed_postgres_data
 --
 
 CREATE INDEX managed_postgres_recovery_alert_policies_due ON public.managed_postgres_recovery_alert_policies USING btree (evaluate_at, source_database_id);
+
+
+--
+-- Name: managed_postgres_recovery_alert_policies_effective_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_recovery_alert_policies_effective_due ON public.managed_postgres_recovery_alert_policies USING btree (LEAST(evaluate_at, scheduled_evaluate_at), source_database_id);
 
 
 --
@@ -135370,6 +135413,14 @@ ALTER TABLE ONLY public.release_approval_events
 
 ALTER TABLE ONLY public.release_automation
     ADD CONSTRAINT release_automation_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_database_switch_verifications release_database_switch_verifications_switch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_database_switch_verifications
+    ADD CONSTRAINT release_database_switch_verifications_switch_id_fkey FOREIGN KEY (switch_id) REFERENCES public.release_database_switches(id) ON DELETE CASCADE;
 
 
 --

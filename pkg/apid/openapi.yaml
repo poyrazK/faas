@@ -13033,7 +13033,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         default:
-          description: Database access, plan admission, lookup or validation failed
+          description: The personal database schedule update failed admission or input validation.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -13521,7 +13521,7 @@ paths:
           schema: { type: string, format: date-time }
         - name: scope
           in: query
-          description: Named source environment. Omit for the default scope.
+          description: Source environment for the rehearsal preflight. Omit to check the default binding.
           schema: { type: string }
         - name: project_id
           in: query
@@ -13566,15 +13566,15 @@ paths:
           schema: { type: string, format: uuid }
         - name: scope
           in: query
-          description: Named source environment. Omit for the default scope.
+          description: Source environment whose live deployment should receive the reviewed probe.
           schema: { type: string }
         - name: project_id
           in: query
-          description: Reviewed project ID for a named scope.
+          description: Project UUID pinned by the saved rehearsal when it uses a named environment.
           schema: { type: string, format: uuid }
         - name: environment_id
           in: query
-          description: Reviewed environment ID for a named scope.
+          description: Environment UUID pinned by the saved rehearsal for this probe.
           schema: { type: string, format: uuid }
       responses:
         '200':
@@ -39534,6 +39534,7 @@ paths:
       description: Read the serving release, affected bindings, restore evidence and admission blockers. Needs apps:read and postgres:read. The preview leaves traffic and the database unchanged.
       parameters:
         - name: database_id
+          description: UUID of the PostgreSQL database bound to the app and selected as the restore source.
           in: query
           required: true
           schema: { type: string, format: uuid }
@@ -39543,6 +39544,7 @@ paths:
           schema: { type: string }
           description: New name for the restored copy.
         - name: point_in_time
+          description: UTC recovery time to review for the proposed restore switch.
           in: query
           required: true
           schema: { type: string, format: date-time }
@@ -39817,7 +39819,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: Restore switch UUID.
+          description: UUID of the completed restore switch whose application response should be verified.
           schema: { type: string, format: uuid }
       responses:
         '200':
@@ -89009,7 +89011,7 @@ paths:
         - $ref: '#/components/parameters/RestoreDrillMaxAge'
         - name: require_scheduled_checks
           in: query
-          description: Require passing row checks recorded for the active schedule revision and current source data.
+          description: Require passing row checks for the organization's current source and active schedule revision.
           schema: { type: boolean }
       responses:
         '200':
@@ -89151,11 +89153,11 @@ paths:
       parameters:
         - name: every_seconds
           in: query
-          description: Preview a cadence edit with this interval in seconds.
+          description: Proposed interval in seconds for an organization database's cadence preview.
           schema: { type: integer, minimum: 3600, maximum: 2592000 }
         - name: clear_checks
           in: query
-          description: Preview clearing the saved row checks when true.
+          description: Preview removing saved checks from this organization database's schedule.
           schema: { type: boolean }
       responses:
         '200':
@@ -89191,8 +89193,8 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
     patch:
       operationId: updateOrgManagedPostgresRestoreDrillSchedule
-      summary: Apply a partial update to the reviewed restore drill schedule
-      description: Requires managed PostgreSQL manage permission and a regular credential. The active revision must match schedule_revision. Saved row checks are preserved unless clear_checks is true or replacement checks are supplied with the review_digest from a preview.
+      summary: Apply a reviewed organization restore drill schedule update
+      description: Requires a regular organization credential with managed PostgreSQL manage permission. Submit the active schedule revision. Preserve saved checks by omitting check changes or provide reviewed replacements and their digest. Use clear_checks to remove the checks.
       tags: [managed_postgres]
       requestBody:
         required: true
@@ -89201,17 +89203,17 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateManagedPostgresRestoreDrillScheduleRequest' }
       responses:
         '200':
-          description: Active schedule configuration after the update
+          description: The organization database's active schedule after the reviewed update.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
         '409':
-          description: The schedule revision or reviewed configuration changed, or the schedule was disabled
+          description: The reviewed organization schedule is disabled or its configuration or revision has changed.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         default:
-          description: Database access, plan admission, lookup or validation failed
+          description: Organization access or validation prevented the reviewed schedule update.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -89236,13 +89238,13 @@ paths:
       - name: organization
         in: path
         required: true
-        description: Organization owning the source database and its drill schedule.
+        description: Organization whose proposed restore drill check changes should be reviewed.
         schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
       - $ref: '#/components/parameters/ManagedPostgresID'
     post:
       operationId: previewOrgManagedPostgresRestoreDrillScheduleUpdate
       summary: Preview replacement restore drill checks for an organization database
-      description: Requires managed PostgreSQL read permission. Compares the proposed checks with the active schedule without changing it. Returns only check names, the reviewed revision and the digest of the proposed replacement.
+      description: Compares replacement checks against the organization's active schedule without changing it. Requires managed PostgreSQL read permission and returns only the check names, reviewed revision and proposed replacement digest.
       tags: [managed_postgres]
       requestBody:
         required: true
@@ -89251,12 +89253,12 @@ paths:
             schema: { $ref: '#/components/schemas/PreviewManagedPostgresRestoreDrillScheduleUpdateRequest' }
       responses:
         '200':
-          description: Active schedule and redacted replacement preview
+          description: Current organization schedule with a preview that omits row-check values.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule' }
         default:
-          description: Database access, lookup or validation failed
+          description: The organization database schedule or its proposed replacement inputs could not be read.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -89265,13 +89267,13 @@ paths:
       - name: organization
         in: path
         required: true
-        description: Organization owning the source database and its drill schedule.
+        description: Organization whose restore drill schedule should run on demand.
         schema: { type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$' }
       - $ref: '#/components/parameters/ManagedPostgresID'
     post:
       operationId: runOrgManagedPostgresRestoreDrillSchedule
       summary: Run the active restore drill schedule for an organization database
-      description: Starts a private restore with the active schedule's checks and preserves the next recurring slot. Requires a regular credential with managed PostgreSQL manage permission. Reuse the request ID to recover an existing run.
+      description: Admits a private drill with the organization's active row checks and leaves the recurring slot in place. Requires a regular credential with managed PostgreSQL manage permission. Replay the same request ID to retrieve the admitted drill.
       tags: [managed_postgres]
       requestBody:
         required: true
@@ -89280,17 +89282,17 @@ paths:
             schema: { $ref: '#/components/schemas/RunManagedPostgresRestoreDrillScheduleRequest' }
       responses:
         '202':
-          description: The scheduled run was accepted.
+          description: The organization database's scheduled drill was accepted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
         '200':
-          description: The run already admitted for this request ID.
+          description: The existing organization drill for the submitted request ID.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun' }
         default:
-          description: Authorization, readiness, schedule revision, or capacity prevented a start.
+          description: The organization's run-now request was blocked by access, readiness, revision or capacity.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -130098,6 +130100,7 @@ components:
         environment_id: { type: string, format: uuid }
         accepted_at: { type: string, format: date-time }
     PostgresAppRehearsalCheck:
+      description: Freshness and outcome of the latest rehearsal for the app's selected database binding.
       type: object
       required: [app, app_id, scope, source_database_id, passed, status, code, detail, next_action, evaluated_at, max_age_seconds]
       properties:
@@ -130121,6 +130124,7 @@ components:
         last_success:
           $ref: '#/components/schemas/PostgresAppRehearsal'
     PostgresAppRehearsalProbe:
+      description: Live response check made from the HTTP probe saved by an app recovery rehearsal.
       type: object
       required: [run_id, app, app_id, scope, source_database_id, probe_path, expected_body_sha256]
       properties:
@@ -130134,6 +130138,7 @@ components:
         probe_path: { type: string }
         expected_body_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     PostgresAppRehearsalAppCapacity:
+      description: Used and available app capacity when computing rehearsal admission for the restored copy.
       type: object
       required: [limit, used, available]
       properties:
@@ -130141,6 +130146,7 @@ components:
         used: { type: integer, minimum: 0 }
         available: { type: integer, minimum: 0 }
     PostgresAppRehearsalAdmission:
+      description: Readiness verdict for starting a PostgreSQL recovery rehearsal with an isolated app.
       type: object
       required: [status, code, detail, next_action, checked_at]
       properties:
@@ -130152,13 +130158,14 @@ components:
         app_capacity:
           $ref: '#/components/schemas/PostgresAppRehearsalAppCapacity'
     StartPostgresAppRehearsalRequest:
+      description: Reviewed source scope and HTTP probe for admitting a PostgreSQL app recovery rehearsal.
       type: object
       required: [approved, app_id, deployment_id, configuration_hash, source_database_id, source_binding_id, environment_key, point_in_time, probe_path, expected_body_sha256]
       properties:
         approved: { type: boolean, enum: [true] }
-        scope: { type: string, description: Named source environment. Omit for the default scope. }
-        project_id: { type: string, format: uuid, description: Reviewed project ID for a named scope. }
-        environment_id: { type: string, format: uuid, description: Reviewed environment ID for a named scope. }
+        scope: { type: string, description: Named environment selected for the new rehearsal. Omit to use the default binding. }
+        project_id: { type: string, format: uuid, description: Project UUID reviewed before admitting a rehearsal for a named environment. }
+        environment_id: { type: string, format: uuid, description: Environment UUID reviewed before admitting this rehearsal. }
         app_id: { type: string, format: uuid }
         deployment_id: { type: string }
         configuration_hash: { type: string, pattern: '^[0-9a-f]{64}$' }
@@ -130169,14 +130176,15 @@ components:
         probe_path: { type: string }
         expected_body_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     PostgresAppRehearsal:
+      description: Lifecycle and evidence receipt for an isolated PostgreSQL app recovery rehearsal.
       type: object
       required: [id, app, source_database_id, deployment_id, point_in_time, status, phase, cleanup, created_at]
       properties:
         id: { type: string, format: uuid }
         app: { type: string }
-        scope: { type: string, description: Named source environment. Omit for the default scope. }
-        project_id: { type: string, format: uuid, description: Reviewed project ID for a named scope. }
-        environment_id: { type: string, format: uuid, description: Reviewed environment ID for a named scope. }
+        scope: { type: string, description: Named source environment recorded for the admitted rehearsal. }
+        project_id: { type: string, format: uuid, description: Project UUID recorded on the rehearsal receipt for a named scope. }
+        environment_id: { type: string, format: uuid, description: Environment UUID retained on this rehearsal receipt. }
         source_status: { type: string, description: 'Current source review for a named scope. Values are current, changed, and unavailable.' }
         source_code: { type: string, description: Reason the named source was changed or could not be verified. }
         source_database_id: { type: string, format: uuid }
@@ -155382,7 +155390,7 @@ components:
       required: [status, code, detail]
       properties:
         status: { type: string, enum: [passed, failed, pending, stale, unavailable] }
-        code: { type: string, description: Stable reason for the verdict. }
+        code: { type: string, description: Machine-readable reason for the restore switch probe outcome. }
         detail: { type: string }
         next_action: { type: string, description: Stable follow-up action when verification cannot pass. }
         environment_key: { type: string }
@@ -155423,6 +155431,7 @@ components:
         rehearsal: { $ref: '#/components/schemas/DatabaseRestoreSwitchRehearsal' }
 
     DatabaseRestoreSwitchRehearsal:
+      description: Completed app rehearsal evidence attached to a reviewed PostgreSQL restore switch.
       type: object
       required: [run_id, status, code, detail]
       properties:
@@ -155438,6 +155447,7 @@ components:
         finished_at: { type: string, format: date-time }
 
     DatabaseRestoreSwitchBinding:
+      description: A database binding reviewed for the release environment that will receive the restored copy.
       type: object
       required: [id, environment_key, access, state]
       properties:
@@ -155447,6 +155457,7 @@ components:
         state: { type: string }
 
     DatabaseRestoreSwitchCapacity:
+      description: Database capacity observation associated with a PostgreSQL restore switch preview.
       type: object
       required: [used, limit]
       properties:
