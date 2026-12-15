@@ -134,24 +134,16 @@ func (f *fixture) getRules(t *testing.T, id string) *httptest.ResponseRecorder {
 	return w
 }
 
-func (f *fixture) setState(id, state string) {
-	for i := range f.store.sessions {
-		if f.store.sessions[i].ID == id {
-			f.store.sessions[i].State = state
-		}
-	}
-}
-
 // A read of a frozen session's rules does not queue an action, which would
 // wake its VM; it answers from the stored list without hits.
 func TestGetRequestRulesDoesNotWakeAFrozenSession(t *testing.T) {
 	f := actionsFixture(t)
 	f.h.BrowserRequestRules = true
-	f.setState("sbx-web", agentstore.SandboxFrozen)
+	f.setState(t, "sbx-web", agentstore.SandboxFrozen, true)
 	if w := f.getRules(t, "sbx-web"); w.Code != http.StatusOK || len(f.store.apiActions) != 0 {
 		t.Fatalf("frozen get = %d, %d actions", w.Code, len(f.store.apiActions))
 	}
-	f.setState("sbx-web", agentstore.SandboxReady)
+	f.setState(t, "sbx-web", agentstore.SandboxReady, true)
 	if w := f.getRules(t, "sbx-web"); w.Code != http.StatusOK || len(f.store.apiActions) != 1 {
 		t.Fatalf("ready get = %d, %d actions", w.Code, len(f.store.apiActions))
 	}

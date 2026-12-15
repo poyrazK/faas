@@ -44,18 +44,14 @@ func TestSandboxRequestRules(t *testing.T) {
 	if got, err := s.Sandbox(ctx, account, sb.ID); err != nil || got.RequestRulesAppliedRevision != 1 {
 		t.Fatalf("after ready = %d, %v", got.RequestRulesAppliedRevision, err)
 	}
-	// A session whose read budget is used up keeps its rules.
-	var full *agents.SandboxActionsFullError
-	if _, err := s.UpdateSandboxRequestRules(ctx, account, sb.ID, api.SandboxBrowserRequestRules{}, "full", 0); !errors.As(err, &full) ||
-		!full.CaptureReads {
-		t.Fatalf("a full session = %v", err)
-	}
-	if got, err := s.Sandbox(ctx, account, sb.ID); err != nil || got.RequestRulesRevision != 1 || got.RequestRules.Empty() {
-		t.Fatalf("after a refused change = %+v, %v", got, err)
-	}
 	action, err := s.UpdateSandboxRequestRules(ctx, account, sb.ID, api.SandboxBrowserRequestRules{}, "rules-2", 100)
 	if err != nil || action.Args.RequestRules == nil || action.Args.RequestRules.Revision != 2 {
 		t.Fatalf("clear = %+v, %v", action, err)
+	}
+	// A session whose read budget is used up keeps its rules.
+	var full *agents.SandboxActionsFullError
+	if _, err := s.UpdateSandboxRequestRules(ctx, account, sb.ID, rules, "full", 1); !errors.As(err, &full) || !full.CaptureReads {
+		t.Fatalf("a full session = %v", err)
 	}
 	got, err := s.Sandbox(ctx, account, sb.ID)
 	if err != nil || got.RequestRulesRevision != 2 || got.RequestRulesAppliedRevision != 1 || !got.RequestRules.Empty() {
