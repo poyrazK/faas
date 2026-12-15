@@ -205,7 +205,19 @@ to refuse new placements.
 - **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
   store sizing and a billing decision.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
-- **Desktops:** after previews.
+- **Desktops** (`faas_sandbox_desktop` in
+  `group_vars/control_plane/sandbox_presets.yml`, Pro and Scale): every
+  compute node's imaged stages the desktop base from
+  `imaged_sandbox_desktop_base_ref` (`group_vars/compute_nodes/agent_base.yml`)
+  at its next join. Once `journalctl -u faas-imaged` on each agent-run node
+  logs `imaged: a sandbox base is staged` with `base=desktop`, turn the switch
+  on and converge the control plane: schedd gets
+  `FAAS_SCHEDD_SANDBOX_BASES=desktop` and `FAAS_SCHEDD_SANDBOX_BASE_NODES`
+  (the agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1` (only with
+  previews on, since the live view is a preview). Verify:
+  `{"preset":"desktop"}` on a Pro account (`SandboxDesktopEnabled`) reaches
+  `ready`, an action with `screenshot: true` keeps a JPEG, and
+  `POST /v1/sandboxes/{id}/live` returns a link that opens the noVNC view.
 - **Checkpoints and named volumes:** see
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
