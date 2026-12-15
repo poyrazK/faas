@@ -8126,6 +8126,44 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/job-runs/{run}/tasks/{index}/objects:
+    get:
+      tags: [jobs]
+      operationId: getJobPrefixTaskObjects
+      summary: List a prefix run task's objects.
+      description: "The objects assigned to this task, in key order, presigned when the run set presign (capability job-object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store."
+      parameters:
+        - $ref: '#/components/parameters/JobPrefixRunId'
+        - $ref: '#/components/parameters/JobPrefixTaskIndex'
+      security:
+        - jobTaskCapability: []
+      responses:
+        '200':
+          description: The task's objects.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPrefixTaskObjectsResponse'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/runtime/job-runs/{run}/tasks/{index}/object-credentials:
+    get:
+      tags: [jobs]
+      operationId: getJobPrefixTaskCredential
+      summary: Issue a prefix run task's S3 credential.
+      description: "An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (capability job-object-prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store."
+      parameters:
+        - $ref: '#/components/parameters/JobPrefixRunId'
+        - $ref: '#/components/parameters/JobPrefixTaskIndex'
+      security:
+        - jobTaskCapability: []
+      responses:
+        '200':
+          description: The task's run-scoped credential, as an AWS container credentials document.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/JobPrefixTaskCredentialResponse'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/consumer-credential-fields:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -37637,6 +37675,18 @@ components:
         type: string
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
   parameters:
+    JobPrefixRunId:
+      name: run
+      in: path
+      required: true
+      description: "The prefix run's ID."
+      schema: {type: string, format: uuid}
+    JobPrefixTaskIndex:
+      name: index
+      in: path
+      required: true
+      description: "The task's zero-based index."
+      schema: {type: integer, minimum: 0}
     ProjectImageUploadID:
       name: upload_id
       in: query
@@ -60205,7 +60255,7 @@ components:
           description: "SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."
         input_prefix:
           $ref: '#/components/schemas/JobPrefixInput'
-          description: "Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
+          description: "Run over the objects under a bucket prefix (capability job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
         execution_class: {type: string, enum: [standard, flexible], default: standard}
         failure_policy: {type: string, enum: [continue, fail_fast], default: continue}
         eligible_at: {type: string, format: date-time, description: "Earliest admission time for flexible tasks; defaults to now."}
@@ -60346,6 +60396,43 @@ components:
         listed_at: {type: string, format: date-time}
         error_code: {type: string, enum: [job_prefix_too_large, job_prefix_too_many_tasks, input_listing_failed, job_prefix_unavailable]}
         error_detail: {type: string}
+    JobPrefixTaskObject:
+      description: "One object of a prefix run task, as listed."
+      type: object
+      required: [ordinal, key, size]
+      properties:
+        ordinal: {type: integer}
+        key: {type: string}
+        version_id: {type: string}
+        size: {type: integer, format: int64}
+        etag: {type: string}
+        last_modified: {type: string, format: date-time}
+        url: {type: string, description: "Presigned GET, when the run set presign."}
+        url_expires_at: {type: string, format: date-time}
+    JobPrefixTaskObjectsResponse:
+      description: "A prefix run task's objects, in key order, with where to reach them."
+      type: object
+      required: [run_id, task_index, bucket, prefix, endpoint, region, objects]
+      properties:
+        run_id: {type: string, format: uuid}
+        task_index: {type: integer}
+        bucket: {type: string}
+        prefix: {type: string}
+        output_prefix: {type: string}
+        endpoint: {type: string}
+        region: {type: string}
+        objects:
+          type: array
+          items: {$ref: '#/components/schemas/JobPrefixTaskObject'}
+    JobPrefixTaskCredentialResponse:
+      description: "The AWS container credentials document."
+      type: object
+      required: [AccessKeyId, SecretAccessKey, Token, Expiration]
+      properties:
+        AccessKeyId: {type: string}
+        SecretAccessKey: {type: string}
+        Token: {type: string}
+        Expiration: {type: string, format: date-time}
     JobTaskResponse:
       description: "Wire projection of state.JobTask. LeaseToken is intentionally omitted (internal dispatch primitive)."
       type: object

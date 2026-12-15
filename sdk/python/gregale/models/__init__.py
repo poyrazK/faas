@@ -1517,6 +1517,9 @@ from .job_artifact_download_response import JobArtifactDownloadResponse
 from .job_deleted_response import JobDeletedResponse
 from .job_finished_webhook_payload import JobFinishedWebhookPayload
 from .job_prefix_input import JobPrefixInput
+from .job_prefix_task_credential_response import JobPrefixTaskCredentialResponse
+from .job_prefix_task_object import JobPrefixTaskObject
+from .job_prefix_task_objects_response import JobPrefixTaskObjectsResponse
 from .job_registry_credential_list_response import JobRegistryCredentialListResponse
 from .job_registry_credential_response import JobRegistryCredentialResponse
 from .job_response import JobResponse
@@ -5867,6 +5870,9 @@ __all__ = (
     "JobDeletedResponse",
     "JobFinishedWebhookPayload",
     "JobPrefixInput",
+    "JobPrefixTaskCredentialResponse",
+    "JobPrefixTaskObject",
+    "JobPrefixTaskObjectsResponse",
     "JobRegistryCredentialListResponse",
     "JobRegistryCredentialResponse",
     "JobResponse",

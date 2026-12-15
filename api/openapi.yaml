@@ -25348,7 +25348,7 @@ paths:
       tags: [jobs]
       operationId: getJobPrefixTaskObjects
       summary: List a prefix run task's objects.
-      description: "The objects assigned to this task, in key order, presigned when the run set presign (preview job-object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store."
+      description: "The objects assigned to this task, in key order, presigned when the run set presign (capability job-object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler injected; it answers no-store."
       parameters:
       - $ref: '#/components/parameters/JobPrefixRunId'
       - $ref: '#/components/parameters/JobPrefixTaskIndex'
@@ -25367,7 +25367,7 @@ paths:
       tags: [jobs]
       operationId: getJobPrefixTaskCredential
       summary: Issue a prefix run task's S3 credential.
-      description: "An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store."
+      description: "An AWS container credentials document for a credential that reads the run's prefix and writes only its output prefix, and resolves only while this attempt holds its lease (capability job-object-prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store."
       parameters:
       - $ref: '#/components/parameters/JobPrefixRunId'
       - $ref: '#/components/parameters/JobPrefixTaskIndex'
@@ -141428,7 +141428,7 @@ components:
           description: "SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."
         input_prefix:
           $ref: '#/components/schemas/JobPrefixInput'
-          description: "Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
+          description: "Run over the objects under a bucket prefix (capability job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
         execution_class: { type: string, enum: [standard, flexible], default: standard }
         failure_policy: { type: string, enum: [continue, fail_fast], default: continue }
         eligible_at: { type: string, format: date-time, description: "Earliest admission time for flexible tasks; defaults to now." }

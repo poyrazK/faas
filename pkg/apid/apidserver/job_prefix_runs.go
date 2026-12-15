@@ -38,7 +38,7 @@ func (s *server) jobPrefixAllowed(r *http.Request, acct state.Account) *api.Prob
 	if _, ok := s.jobPrefixStore(); !ok || !s.object.ObjectStorageEnabled() ||
 		(s.capGate != nil && !s.capGate.Enabled(api.JobPrefixCapability, flagSubject(r, acct))) {
 		return jobPrefixProblem(http.StatusForbidden, api.CodeJobPrefixUnavailable, "Prefix runs unavailable",
-			"jobs over a bucket prefix are a preview that is not enabled for this account")
+			"jobs over a bucket prefix are not available to this account (they need the Hobby plan or higher)")
 	}
 	return nil
 }
@@ -328,7 +328,7 @@ func (s *server) cancelJobPrefixListing(w http.ResponseWriter, r *http.Request, 
 }
 
 // allowJobPrefixReplay checks a replay of runID when it is a prefix run
-// (ADR-20261211103408 amendment 2): the preview must be on, the caller must
+// (ADR-20261211103408 amendment 2): the capability must be on, the caller must
 // still reach the listing's bucket, and the listing must have finished
 // listed, so the replay has the source's objects to copy. It writes the
 // problem and returns false on refusal; other runs pass.

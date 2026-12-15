@@ -72,8 +72,8 @@ def sync_detailed(
     """Issue a prefix run task's S3 credential.
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
-    its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
+    its output prefix, and resolves only while this attempt holds its lease (capability job-object-
+    prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):
@@ -108,8 +108,8 @@ def sync(
     """Issue a prefix run task's S3 credential.
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
-    its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
+    its output prefix, and resolves only while this attempt holds its lease (capability job-object-
+    prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):
@@ -139,8 +139,8 @@ async def asyncio_detailed(
     """Issue a prefix run task's S3 credential.
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
-    its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
+    its output prefix, and resolves only while this attempt holds its lease (capability job-object-
+    prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):
@@ -173,8 +173,8 @@ async def asyncio(
     """Issue a prefix run task's S3 credential.
 
      An AWS container credentials document for a credential that reads the run's prefix and writes only
-    its output prefix, and resolves only while this attempt holds its lease (preview job-object-prefix-
-    runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
+    its output prefix, and resolves only while this attempt holds its lease (capability job-object-
+    prefix-runs). AWS SDKs call it through AWS_CONTAINER_CREDENTIALS_FULL_URI; it answers no-store.
 
     Args:
         run (UUID):

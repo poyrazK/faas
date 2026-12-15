@@ -772,6 +772,11 @@ export type { JobArtifactDownloadResponse } from './models/JobArtifactDownloadRe
 export type { JobDeletedResponse } from './models/JobDeletedResponse.js';
 export type { JobFinishedWebhookPayload } from './models/JobFinishedWebhookPayload.js';
 export type { JobPrefixInput } from './models/JobPrefixInput.js';
+export type { JobPrefixRunId } from './models/JobPrefixRunId.js';
+export type { JobPrefixTaskCredentialResponse } from './models/JobPrefixTaskCredentialResponse.js';
+export type { JobPrefixTaskIndex } from './models/JobPrefixTaskIndex.js';
+export type { JobPrefixTaskObject } from './models/JobPrefixTaskObject.js';
+export type { JobPrefixTaskObjectsResponse } from './models/JobPrefixTaskObjectsResponse.js';
 export type { JobRegistryCredentialListResponse } from './models/JobRegistryCredentialListResponse.js';
 export type { JobRegistryCredentialResponse } from './models/JobRegistryCredentialResponse.js';
 export type { JobResponse } from './models/JobResponse.js';

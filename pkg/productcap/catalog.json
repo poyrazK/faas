@@ -3258,7 +3258,7 @@
       "name": "Jobs over a bucket prefix",
       "category": "async",
       "description": "Run a job over the objects under a bucket prefix, with filters, objects per task, skipped outputs, incremental cron runs and a run-scoped storage credential.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

@@ -282,7 +282,7 @@ with `--tasks` or inline `--input` values.
 
 ## Jobs over a bucket prefix
 
-> Preview (`job-object-prefix-runs`), on Hobby, Pro and Scale.
+> Beta (`job-object-prefix-runs`), on Hobby, Pro and Scale.
 
 A run can process every object under a bucket prefix. You don't build a
 list, and you don't put storage keys in the job:

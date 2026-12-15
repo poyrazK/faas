@@ -71,7 +71,7 @@ def sync_detailed(
 ) -> Response[JobPrefixTaskObjectsResponse | Problem]:
     """List a prefix run task's objects.
 
-     The objects assigned to this task, in key order, presigned when the run set presign (preview job-
+     The objects assigned to this task, in key order, presigned when the run set presign (capability job-
     object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
     injected; it answers no-store.
 
@@ -107,7 +107,7 @@ def sync(
 ) -> JobPrefixTaskObjectsResponse | Problem | None:
     """List a prefix run task's objects.
 
-     The objects assigned to this task, in key order, presigned when the run set presign (preview job-
+     The objects assigned to this task, in key order, presigned when the run set presign (capability job-
     object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
     injected; it answers no-store.
 
@@ -138,7 +138,7 @@ async def asyncio_detailed(
 ) -> Response[JobPrefixTaskObjectsResponse | Problem]:
     """List a prefix run task's objects.
 
-     The objects assigned to this task, in key order, presigned when the run set presign (preview job-
+     The objects assigned to this task, in key order, presigned when the run set presign (capability job-
     object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
     injected; it answers no-store.
 
@@ -172,7 +172,7 @@ async def asyncio(
 ) -> JobPrefixTaskObjectsResponse | Problem | None:
     """List a prefix run task's objects.
 
-     The objects assigned to this task, in key order, presigned when the run set presign (preview job-
+     The objects assigned to this task, in key order, presigned when the run set presign (capability job-
     object-prefix-runs). Only the task's live attempt may call it, with the capability the scheduler
     injected; it answers no-store.
 
