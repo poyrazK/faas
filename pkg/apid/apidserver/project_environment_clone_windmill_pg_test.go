@@ -4,8 +4,10 @@
 package apidserver_test
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -63,14 +65,6 @@ func TestPGDatabaseFullCloneOfComposeShapedProjectPublishes(t *testing.T) {
 		if current.Status == state.CloneOperationReady || current.Status == state.CloneOperationCompensated || current.ErrorCode != "" {
 			break
 		}
-		for _, view := range d.targets(op.OperationID) {
-			if view.TargetDeploymentID == "" {
-				continue
-			}
-			if err := store.MarkDeploymentLiveDark(ctx, view.TargetDeploymentID); err != nil {
-				t.Logf("live-dark %s: %v", view.TargetDeploymentID, err)
-			}
-		}
 		current = d.step(op.OperationID)
 		t.Logf("clone %s status=%s error=%s", op.OperationID, current.Status, current.ErrorCode)
 	}
@@ -92,5 +86,34 @@ func TestPGDatabaseFullCloneOfComposeShapedProjectPublishes(t *testing.T) {
 	}
 	if migrationDatabase != target || access != string(managedpostgres.CredentialMigration) {
 		t.Fatalf("stage migration login binds %s with %s access, want the restored copy %s with migration access", migrationDatabase, access, target)
+	}
+}
+
+// The checkpoint path hands each stage login the one endpoint the provider
+// assigned, with no direct-endpoint guarantee, so it refuses a migration
+// login before capturing anything (ADR-590 amendment 2026-12-15).
+func TestPGCheckpointCloneRefusesMigrationLogins(t *testing.T) {
+	for _, migration := range []bool{false, true} {
+		d := newDatabaseCloneFixture(t)
+		ctx := t.Context()
+		web := (*d.f.Apps())[0]
+		if migration {
+			if _, err := (*(*d.f.Srv()).ManagedPostgresBindings()).Create(ctx, managedpostgres.CreateBindingRequest{AccountID: d.acct.ID, DatabaseID: d.stageDatabase(web.ID, "production"),
+				AppID: web.ID, Scope: "production", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		admitted := d.admitted("stage", "checkpoint")
+		op, err := (*d.f.Store()).ProjectEnvironmentCloneOperationByID(ctx, d.acct.ID, d.project.ID, admitted.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = (*d.f.Srv()).RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx, op)
+		if migration && !errors.Is(err, apidserver.ErrCloneCheckpointUnavailable) {
+			t.Fatalf("a migration login must keep the clone off the checkpoint path: %v", err)
+		}
+		if !migration && err != nil {
+			t.Fatalf("read-write logins must not be refused: %v", err)
+		}
 	}
 }

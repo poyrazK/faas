@@ -3081,3 +3081,12 @@ func (m *recordingMailer) SetSendErr(err error) {
 
 // SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
 var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}
+
+// RefuseCheckpointDirectOnlyPostgresLoginsForTest runs the checkpoint path's
+// refusal of migration logins (ADR-590 amendment 2026-12-15).
+func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Context, op state.ProjectEnvironmentCloneOperation) error {
+	return s.refuseCheckpointDirectOnlyPostgresLogins(ctx, op)
+}
+
+// ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
+var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
