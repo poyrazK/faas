@@ -53,6 +53,9 @@ type buildFailureDetail struct {
 	Lines []string // the step's last output lines, oldest first
 	Hint  string
 	Fix   string
+	// Why replaces the catalog's why when the cause is known before any
+	// build step ran; empty keeps it.
+	Why string
 }
 
 // readBuildFailure reads the customer's [build] section of a failed build's
