@@ -110,9 +110,8 @@ func TestPgAppWakeTransitionFailureAndParkSupersede(t *testing.T) {
 	}
 }
 
-func seedReadyAppWake(t *testing.T, store *state.PgStore, suffix string, filter []string) (state.AppWakeTransition, state.Instance, state.AppWebhook) {
+func seedReadyAppWake(t *testing.T, ctx context.Context, store *state.PgStore, suffix string, filter []string) (state.AppWakeTransition, state.Instance, state.AppWebhook) {
 	t.Helper()
-	ctx := t.Context()
 	accountID, appID, depID := seedLiveDeploy(t, store, ctx, suffix, suffix)
 	parked := state.AppEvictedCold
 	if _, err := store.UpdateApp(ctx, appID, state.UpdateAppParams{Status: &parked}); err != nil {
@@ -149,7 +148,7 @@ func TestPgAppWakeTransitionRelayResult(t *testing.T) {
 		{"all", []string{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			transition, instance, _ := seedReadyAppWake(t, store, tc.name, tc.filter)
+			transition, instance, _ := seedReadyAppWake(t, ctx, store, tc.name, tc.filter)
 			complete := func(id string) state.AppWakeCompletion {
 				t.Helper()
 				result, err := state.CompleteReadyAppWake(ctx, store, transition.ID, instance.ID, id)
@@ -179,7 +178,7 @@ func TestPgAppWakeTransitionRelayResult(t *testing.T) {
 // adr: 343 — an outbox failure leaves the same wake pending for retry.
 func TestPgAppWakeTransitionOutboxFailureRollsBack(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)
-	transition, instance, _ := seedReadyAppWake(t, store, "rollback", []string{string(state.AppWebhookEventAppWoken)})
+	transition, instance, _ := seedReadyAppWake(t, ctx, store, "rollback", []string{string(state.AppWebhookEventAppWoken)})
 	if _, err := pool.Exec(ctx, `ALTER TABLE app_webhook_event_outbox
         ADD CONSTRAINT reject_wake_test CHECK (event <> 'app.woken') NOT VALID`); err != nil {
 		t.Fatal(err)
@@ -213,7 +212,7 @@ func TestPgAppWakeTransitionOutboxFailureRollsBack(t *testing.T) {
 // adr: 343 — concurrent completions must agree on one winner and one delivery.
 func TestPgAppWakeTransitionConcurrentCompletion(t *testing.T) {
 	store, pool, _ := pgStoreWithPool(t)
-	transition, instance, hook := seedReadyAppWake(t, store, "concurrent", []string{string(state.AppWebhookEventAppWoken)})
+	transition, instance, hook := seedReadyAppWake(t, t.Context(), store, "concurrent", []string{string(state.AppWebhookEventAppWoken)})
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	gate, err := pool.Begin(ctx)
