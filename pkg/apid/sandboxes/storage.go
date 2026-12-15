@@ -3,8 +3,9 @@ package sandboxes
 // adr: 20261122132055 §8 — GET /v1/sandbox-storage shows the bytes an
 // account's paused sessions (and, ADR-20261128180713 §2, its saved browser
 // profiles) kept stored, hour by hour, and their total in
-// GB-hours beside the plan's free allowance. Metered dark: billable stays
-// false until the GB-month price is set.
+// GB-hours beside the plan's free allowance. billable is true once the
+// storage above the allowance is billed live (ADR-20261122132055 §8
+// amendment 2).
 
 import (
 	"net/http"
@@ -48,6 +49,10 @@ func (h *Handler) Storage(w http.ResponseWriter, r *http.Request, acct state.Acc
 		byteHours += hr.CaptureBytes + hr.VolumeBytes + hr.BrowserProfileBytes + hr.BrowserRecordingBytes
 	}
 	out.GBHours = float64(byteHours) / float64(1<<30)
+	out.Billable = h.StorageBilling != nil && h.StorageBilling.Billable()
+	if out.Billable {
+		out.MillicentsPerGiBMonth = api.SandboxStorageMillicentsPerGiBMonth
+	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
 }
 
