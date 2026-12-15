@@ -1,4 +1,4 @@
--- filename: 20261214184326100_ai_customer_usage.sql
+-- filename: 20261215085106100_ai_customer_usage.sql
 -- AI spend per customer (ADR-20261212122309), slice 1: an AI gateway call
 -- names its platform tenant with X-Gregale-AI-Customer, and outboundd rolls
 -- the call up per integration, UTC day and tenant, and per tenant, calling

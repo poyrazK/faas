@@ -1,9 +1,9 @@
--- filename: 20261214184326500_ai_customer_billing.sql
+-- filename: 20261215085106500_ai_customer_billing.sql
 -- AI spend per customer (ADR-20261212122309), slice 6: a tenant rate card
 -- can bill AI gateway cost on to the customer with a markup, and tenant
 -- statements record which AI minutes they billed. Additive: the CHECK on
 -- platform_tenant_rate_cards is added NOT VALID and validated by
--- 20261214184326600.
+-- 20261215085106600.
 -- migration-compat: expand
 
 -- +goose Up

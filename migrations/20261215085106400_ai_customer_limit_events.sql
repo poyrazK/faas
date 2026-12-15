@@ -1,4 +1,4 @@
--- filename: 20261214184326400_ai_customer_limit_events.sql
+-- filename: 20261215085106400_ai_customer_limit_events.sql
 -- AI spend per customer (ADR-20261212122309), slice 5: gregale.ai platform
 -- events. outboundd inserts one row the first time a customer's UTC day
 -- crosses OutboundAICustomerThresholdPercent of a limit, and the first time
