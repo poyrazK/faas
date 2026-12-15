@@ -3,9 +3,13 @@ package vmmdgrpc
 // Live stats of a session VM (ADR-20261214155209 §2). While RunSandbox
 // keeps the VM, a sampler records its CPU, private memory and network every
 // SandboxStatsSampleSec into a ring of SandboxStatsHistory samples, and asks
-// the guest how full /workspace is every SandboxStatsDiskSec unless the VM
-// is frozen, quiet-paused or pausing. Every read is host-side but the disk
-// one, and none of them counts as the session's activity.
+// the guest how full /workspace is every SandboxStatsDiskSec, and at the
+// first sample after a call ends, unless the VM is frozen, quiet-paused or
+// pausing. The second read lands before the idle freeze
+// (SandboxIdleFreezeSec after the last call), so a session that writes and
+// then goes quiet shows what it wrote while it stays frozen. Every read is
+// host-side but the disk one, and none of them counts as the session's
+// activity.
 
 import (
 	"context"
@@ -65,6 +69,8 @@ type sandboxStats struct {
 	disk     sandboxproto.FsUsageResult
 	diskAt   time.Time
 	diskNext time.Time
+	// diskCalls is the end of the last call the newest disk reading saw.
+	diskCalls time.Time
 }
 
 func newSandboxStats(vcpus, memLimitMB int, interval time.Duration) *sandboxStats {
@@ -98,16 +104,22 @@ func (st *sandboxStats) observe(c sandboxStatsCounters) {
 	st.head = (st.head + 1) % len(st.samples)
 }
 
-// wantDisk reports whether a disk reading is due at now and, if so, books
-// the next one.
-func (st *sandboxStats) wantDisk(now time.Time) bool {
+// wantDisk reports whether a disk reading is due at now: SandboxStatsDiskSec
+// passed since the last one, or a call ended (lastCall) after it. A reading
+// that does not happen books nothing, so the next sample tries again.
+func (st *sandboxStats) wantDisk(now, lastCall time.Time) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if now.Before(st.diskNext) {
-		return false
-	}
-	st.diskNext = now.Add(api.SandboxStatsDiskSec * time.Second)
-	return true
+	return !now.Before(st.diskNext) || lastCall.After(st.diskCalls)
+}
+
+// diskRead books the next reading after one was asked at now, covering
+// calls that ended by lastCall. A failed one waits the full interval too: a
+// guest that cannot answer is not asked every sample.
+func (st *sandboxStats) diskRead(now, lastCall time.Time) {
+	st.mu.Lock()
+	st.diskNext, st.diskCalls = now.Add(api.SandboxStatsDiskSec*time.Second), lastCall
+	st.mu.Unlock()
 }
 
 func (st *sandboxStats) setDisk(u sandboxproto.FsUsageResult, at time.Time) {
@@ -180,13 +192,15 @@ func (s *Server) sampleSandboxStats(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 		c.memBytes = b
 	}
 	st.observe(c)
-	if !st.wantDisk(now) || !act.tryHold() {
+	lastCall := act.lastCallEnded()
+	if !st.wantDisk(now, lastCall) || !act.tryHold() {
 		return
 	}
 	defer act.release()
 	if !sandboxGuestAwake(vmm, wake.Instance) {
 		return
 	}
+	st.diskRead(now, lastCall)
 	ctx, cancel := context.WithTimeout(context.Background(), sandboxStatsDiskTimeout)
 	defer cancel()
 	if u, err := vmm.SandboxFsUsage(ctx, wake.Instance, wake.SandboxID); err == nil {

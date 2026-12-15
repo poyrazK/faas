@@ -275,6 +275,13 @@ func (a *sandboxActivity) end(now time.Time) {
 	a.mu.Unlock()
 }
 
+// lastCallEnded is when the session's last call ended; zero before one has.
+func (a *sandboxActivity) lastCallEnded() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastEnded
+}
+
 // report returns the activity to send when it changed since the last one.
 func (a *sandboxActivity) report() (*vmmdpb.RunSandboxActivity, bool) {
 	a.mu.Lock()
