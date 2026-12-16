@@ -3,9 +3,9 @@ package vmmdgrpc
 // Live stats of a session VM (ADR-20261214155209 §2). While RunSandbox
 // keeps the VM, a sampler records its CPU, private memory and network every
 // SandboxStatsSampleSec into a ring of SandboxStatsHistory samples, and asks
-// the guest how full /workspace is every SandboxStatsDiskSec, and at the
-// first sample after a call ends, unless the VM is frozen, quiet-paused or
-// pausing. The second read lands before the idle freeze
+// the guest how full /workspace is every SandboxStatsDiskSec, and once the
+// session has been quiet for a sample interval after a call, unless the VM
+// is frozen, quiet-paused or pausing. The second read lands before the idle freeze
 // (SandboxIdleFreezeSec after the last call), so a session that writes and
 // then goes quiet shows what it wrote while it stays frozen. Every read is
 // host-side but the disk one, and none of them counts as the session's
@@ -105,12 +105,18 @@ func (st *sandboxStats) observe(c sandboxStatsCounters) {
 }
 
 // wantDisk reports whether a disk reading is due at now: SandboxStatsDiskSec
-// passed since the last one, or a call ended (lastCall) after it. A reading
-// that does not happen books nothing, so the next sample tries again.
-func (st *sandboxStats) wantDisk(now, lastCall time.Time) bool {
+// passed since the last one, or a call ended (lastCall) after it and the
+// session has been quiet (no call in flight) for a sample interval since. A
+// session with steady calls is read at the interval only; a quiet one is
+// read before its idle freeze. A reading that does not happen books
+// nothing, so the next sample tries again.
+func (st *sandboxStats) wantDisk(now, lastCall time.Time, quiet bool) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return !now.Before(st.diskNext) || lastCall.After(st.diskCalls)
+	if !now.Before(st.diskNext) {
+		return true
+	}
+	return quiet && lastCall.After(st.diskCalls) && now.Sub(lastCall) >= st.interval
 }
 
 // diskRead books the next reading after one was asked at now, covering
@@ -192,8 +198,10 @@ func (s *Server) sampleSandboxStats(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 		c.memBytes = b
 	}
 	st.observe(c)
-	lastCall := act.lastCallEnded()
-	if !st.wantDisk(now, lastCall) || !act.tryHold() {
+	lastCall, quiet := act.lastCallEnded()
+	// Awake is checked before the hold too: a frozen session, whose reading
+	// stays due, must not hold off a pause every sample.
+	if !st.wantDisk(now, lastCall, quiet) || !sandboxGuestAwake(vmm, wake.Instance) || !act.tryHold() {
 		return
 	}
 	defer act.release()

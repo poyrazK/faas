@@ -275,11 +275,12 @@ func (a *sandboxActivity) end(now time.Time) {
 	a.mu.Unlock()
 }
 
-// lastCallEnded is when the session's last call ended; zero before one has.
-func (a *sandboxActivity) lastCallEnded() time.Time {
+// lastCallEnded is when the session's last call ended, zero before one has,
+// and whether none is in flight now.
+func (a *sandboxActivity) lastCallEnded() (time.Time, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.lastEnded
+	return a.lastEnded, a.inFlight == 0
 }
 
 // report returns the activity to send when it changed since the last one.
