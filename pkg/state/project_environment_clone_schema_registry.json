@@ -17464,6 +17464,7 @@
       "amount_millicents",
       "app_id",
       "created_at",
+      "credit_target",
       "currency",
       "id",
       "kind",

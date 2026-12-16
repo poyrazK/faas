@@ -67,7 +67,10 @@ type ProductBillingDocument struct {
 	AmountMillicents int64                 `json:"amount_millicents"`
 	StatementID      string                `json:"statement_id,omitempty"`
 	OperationID      string                `json:"operation_id,omitempty"`
-	Reason           string                `json:"reason,omitempty"`
+	// CreditTarget is a credit note's target: run or fee
+	// (ADR-20261215162338 amendment 1).
+	CreditTarget string `json:"credit_target,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 	CreatedAt        time.Time             `json:"created_at"`
 	Snapshot         *ProductBillingReview `json:"snapshot,omitempty"`
 	// Invoice is a statement's export to the account's billing provider
@@ -147,12 +150,30 @@ type ProductWaiverRequest struct {
 	Reason   string `json:"reason"`
 }
 
+// Credit note targets (ADR-20261215162338 amendment 1): a credit note
+// credits one successful run, or the month's plan fee.
+const (
+	ProductCreditTargetRun = "run"
+	ProductCreditTargetFee = "fee"
+)
+
 type ProductCreditRequest struct {
-	ID               string `json:"id"`
-	TenantID         string `json:"tenant_id"`
-	OperationID      string `json:"operation_id"`
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+	// OperationID names the credited run; empty when Target is fee.
+	OperationID      string `json:"operation_id,omitempty"`
 	AmountMillicents int64  `json:"amount_millicents"`
 	Reason           string `json:"reason"`
+	// Target is run (the default) or fee.
+	Target string `json:"target,omitempty"`
+}
+
+// CreditTarget is the request's target, run when unset.
+func (r ProductCreditRequest) CreditTarget() string {
+	if r.Target == "" {
+		return ProductCreditTargetRun
+	}
+	return r.Target
 }
 
 type ProductInvoiceHandoff struct {
