@@ -176,7 +176,7 @@ func TestBucketBackupRetentionPlansAbovePreviewRunLimit(t *testing.T) {
 			// The reference is deliberately in the run beyond the old cap.
 			borrowed := shared
 			borrowed.PayloadBackupID = oldestID
-			manifest.Version, manifest.Incremental = bucketBackupIncrementalVersion, true
+			manifest.Version = bucketBackupIncrementalVersion
 			manifest.Objects = []bucketBackupObject{borrowed}
 		}
 		key := bucketBackupManifestKey(id)
