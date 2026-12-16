@@ -214,9 +214,19 @@ func TestAgentWorkAtomic(t *testing.T) {
 	in := state.AgentQueueRequest{AccountID: callbackAccount, EndpointID: eventEndpoint, ThreadID: "producer", IssuedAt: f.now,
 		Operation: state.AgentWaitForResults, Queue: "jobs", CallID: "collide", BatchID: b.BatchID}
 	ctx := context.Background()
+	in.Payload = json.RawMessage(`{"private":"must not be stored"}`)
+	if _, err := s.AgentQueue(ctx, in); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("wait routing with private content: %v", err)
+	}
+	in.Payload = nil
 	if _, err := s.AgentQueue(ctx, in); err != nil {
 		t.Fatal(err)
 	}
+	in.Payload = json.RawMessage("null")
+	if _, err := s.AgentQueue(ctx, in); err != nil {
+		t.Fatalf("replay of serialized wait: %v", err)
+	}
+	in.Payload = nil
 	in.Operation = state.AgentCancelBatch
 	if _, err := s.AgentQueue(ctx, in); !errors.Is(err, state.ErrAgentQueueCall) {
 		t.Fatal(err)
