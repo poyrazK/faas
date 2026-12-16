@@ -3,8 +3,17 @@
 Turns on reusable sandbox checkpoints and named sandbox volumes
 (ADR-20261209094558 and its amendment 1) on a fleet that already serves
 persistent sandbox sessions ([SandboxSessionsSwitchOn](SandboxSessionsSwitchOn.md)).
-Both are apid switches. With them off, apid answers the checkpoint and volume
-routes with `sandbox_unsupported`, and nothing else changes.
+Each sits behind two gates (ADR-20261209094558 amendment 2):
+
+- an apid switch (`FAAS_SANDBOX_CHECKPOINTS`, `FAAS_SANDBOX_NAMED_VOLUMES`):
+  can the platform serve it at all;
+- an account flag (`sandbox_checkpoints`, `sandbox_named_volumes`, the
+  capability flags of `sandbox-checkpoints` and `sandbox-named-volumes`,
+  children of `agents`): may this account use it. Off by default.
+
+With either off for an account, apid answers the routes with
+`sandbox_unsupported` or 404, `GET /v1/capabilities` lists the capability as
+hidden, and the CLI and MCP server leave its commands and tools out.
 
 ## 0. Prerequisites
 
@@ -34,9 +43,25 @@ Converge the control plane. `control_plane_service` renders
 `zz-faas-environment.conf` and restarts apid. The two can go on separately;
 they share the switch-on because the customer guide covers both.
 
-## 2. Verify
+## 2. Release to accounts
 
-1. On an owner account, run the sandbox journey's two steps against
+Release the account flags the way every capability flag is released, first
+to the owner account only (its `agents` flag is already on):
+
+```sh
+gregalectl flags allow --key sandbox_checkpoints --account-id <owner-account-id> --reason "checkpoints trial" --yes
+gregalectl flags allow --key sandbox_named_volumes --account-id <owner-account-id> --reason "named volumes trial" --yes
+gregalectl flags inspect --key sandbox_checkpoints --account-id <owner-account-id>
+```
+
+`GET /v1/capabilities` for that account then leaves `sandbox-checkpoints`
+and `sandbox-named-volumes` out of `hidden_capabilities`; for any other
+account it still lists them. Widen the rule (plans, then default on) only
+after section 3 passes.
+
+## 3. Verify
+
+1. On the owner account, run the sandbox journey's two steps against
    production (`scripts/e2e-journeys.sh`, `TestSandboxes`): `named_volumes`
    and `checkpoints_and_volumes_cli` pass.
 2. By hand once: create a session with a volume, write a file, pause it,
@@ -50,7 +75,7 @@ they share the switch-on because the customer guide covers both.
    - `sandbox_resumed_cold_total` gains no `restore_failed` from sessions with
      volumes.
 
-## 3. Publish the guide
+## 4. Publish the guide
 
 Drop the `unpublished` field from the `sandbox-checkpoints-volumes` entry in
 `docs/customer-pages.json`, so `docs/sandbox-checkpoints-volumes.md` goes out
@@ -58,7 +83,9 @@ with the next docs build.
 
 ## Off switch
 
-Set both back to `false` and converge. New checkpoints and volumes are
+For one account, or everyone, turn the account flags off: their routes and
+tools disappear at once, with no converge. For the platform, set both
+switches back to `false` and converge. New checkpoints and volumes are
 refused. Existing sessions keep their attached volumes until they end, and
 stored checkpoints and volume versions stay (they still count as sandbox
 storage); delete them by hand if the rollback is for good. Republish the
