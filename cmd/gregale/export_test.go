@@ -391,6 +391,12 @@ type ZeroConfigStubServer = zeroConfigStubServer
 // Package-level consts
 const AuthBanForever = authBanForever
 const AuthEventsKeyName = authEventsKeyName
+
+var (
+	AuthCustomersSummary   = authCustomersSummary
+	ApplyEdgeRuleCustomers = applyEdgeRuleCustomers
+)
+
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix
@@ -549,6 +555,8 @@ var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+var SandboxCheckpointPoll = &sandboxCheckpointPoll
+var SandboxVolumePoll = &sandboxVolumePoll
 
 // SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
 func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
@@ -776,6 +784,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdEmail = cmdEmail
 var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
@@ -3751,9 +3760,22 @@ func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClie
 	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
 }
 
+var ServeCompletedRestart = serveCompletedRestart
+
 // SandboxCredentialFlags exposes sandboxCredentialFlags (ADR-20261208174206).
 func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
 	return sandboxCredentialFlags(groups, inline, getenv)
+}
+
+// SandboxAllCredentialFlags exposes sandboxAllCredentialFlags
+// (ADR-20261124075005 amendment 27).
+func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxAllCredentialFlags(groups, inline, typed, typedInline, getenv)
+}
+
+// SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
+func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
 }
 
 // SandboxJobSecretRefs exposes sandboxJobSecretRefs.
@@ -3768,3 +3790,9 @@ func RedactCommandOutput(line string) string { return redactCommandOutput(line) 
 func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
 	return releaseOutputLines(stdout, stderr, truncated)
 }
+
+var (
+	SetDataAPIScaleOut            = setDataAPIScaleOut
+	ReportDataAPIScaleOut         = reportDataAPIScaleOut
+	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
+)

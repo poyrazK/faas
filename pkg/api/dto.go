@@ -568,7 +568,12 @@ type ServiceReliabilityPolicy struct {
 type CreateAppRequest struct {
 	// ProjectID places a new app in an existing project in the same workspace.
 	ProjectID string `json:"project_id,omitempty"`
-	Slug      string `json:"slug"`
+	// ManagedKind "auth" creates the app for Gregale Auth (`gregale auth
+	// create`): up to ExemptAuthAppsPerAccount such apps run outside the
+	// plan's deployed apps, and one deploys only with a ready auth database
+	// binding (ADR-20261206194000). Requires the application_auth gate.
+	ManagedKind string `json:"managed_kind,omitempty"`
+	Slug        string `json:"slug"`
 	// Visibility controls public versus authenticated private ingress. Empty
 	// defaults to public; internal is available on every plan.
 	Visibility string `json:"visibility,omitempty"`
@@ -2187,7 +2192,10 @@ type AppResponse struct {
 	ServiceBindingFingerprint string `json:"service_binding_fingerprint,omitempty"`
 	ID                        string `json:"id"`
 	Slug                      string `json:"slug"`
-	Type                      string `json:"type"`
+	// ManagedKind is "auth" for the app a quota owner runs for Gregale Auth
+	// outside its plan's deployed apps (ADR-20261206194000).
+	ManagedKind string `json:"managed_kind,omitempty"`
+	Type        string `json:"type"`
 	// ProjectID is the parent project (ADR-050) as the canonical UUID text
 	// Postgres renders for apps.project_id. Omitted for standalone apps.
 	// Read-only: no app create/update request accepts it.
@@ -4574,6 +4582,7 @@ type AccountResponse struct {
 	AbuseHold     *AccountAbuseHold `json:"abuse_hold,omitempty"`
 	ID            string            `json:"id"`
 	Email         string            `json:"email"`
+	CreatedAt     *time.Time        `json:"created_at,omitempty"`
 	EmailVerified bool              `json:"email_verified"`
 	// DisplayName is the account's optional human name; omitted when unset.
 	DisplayName string `json:"display_name,omitempty"`
@@ -5244,7 +5253,8 @@ type InstanceResponse struct {
 	ParkedAt      string `json:"parked_at,omitempty"`
 	// Resident reports whether the row currently holds host memory. Historical
 	// parked/stopped/failed rows return false when explicitly requested.
-	Resident bool `json:"resident"`
+	Resident  bool                  `json:"resident"`
+	Resources *AppInstanceResources `json:"resources,omitempty"`
 	// WakeID is the per-wake stable identifier minted by schedd at
 	// CreateInstance time (UUIDv7). Distinct from `id` (the row PK):
 	// one row can carry many WakeIDs over its lifetime as the app is
@@ -8124,6 +8134,9 @@ type PlanWorkload struct {
 	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
 	// Ulimits are the service's Compose ulimits (ADR-20261208170000).
 	Ulimits []Ulimit `json:"ulimits,omitempty"`
+	// ContainerOptions are the service's Compose sysctls, capabilities,
+	// shm_size and tmpfs (ADR-20261213183620).
+	ContainerOptions *ContainerOptions `json:"container_options,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`
@@ -9950,13 +9963,19 @@ var edgeRuleJWTAllowedAlgs = map[string]struct{}{
 
 // EdgeRuleJWTAction validates an inbound Bearer JWT.
 type EdgeRuleJWTAction struct {
-	Issuer                         string             `json:"issuer"`
-	Audience                       []string           `json:"audience,omitempty"`
-	JWKSURL                        string             `json:"jwks_url"`
-	Algorithms                     []string           `json:"algorithms"`
-	RequiredClaims                 map[string]string  `json:"required_claims,omitempty"`
-	PlatformTenantExternalRefClaim string             `json:"platform_tenant_external_ref_claim,omitempty"`
-	MCP                            *MCPResourcePolicy `json:"mcp,omitempty"`
+	Issuer                         string            `json:"issuer"`
+	Audience                       []string          `json:"audience,omitempty"`
+	JWKSURL                        string            `json:"jwks_url"`
+	Algorithms                     []string          `json:"algorithms"`
+	RequiredClaims                 map[string]string `json:"required_claims,omitempty"`
+	PlatformTenantExternalRefClaim string            `json:"platform_tenant_external_ref_claim,omitempty"`
+	// PlatformTenantUnresolved is what a verified token whose claim is
+	// absent or names no tenant does: "" or "reject" answers 403
+	// platform_tenant_identity_rejected; "pass" lets it through unattributed
+	// (ADR-20261209093623, `--customers auth-orgs`). A suspended tenant is
+	// rejected either way.
+	PlatformTenantUnresolved string             `json:"platform_tenant_unresolved,omitempty"`
+	MCP                      *MCPResourcePolicy `json:"mcp,omitempty"`
 	// RequireExp rejects tokens without an `exp` claim. Nil means true: a
 	// token minted without exp would never expire, so accepting one takes
 	// an explicit false (ADR-091 amendment 2026-10-27). Rules saved before
@@ -10036,8 +10055,23 @@ func (a *EdgeRuleJWTAction) Validate() *Problem {
 			return ErrValidation("platform_tenant_external_ref_claim must name a custom JWT claim (1-128 characters, no whitespace), not a registered JWT claim")
 		}
 	}
+	switch a.PlatformTenantUnresolved {
+	case "", EdgeRuleTenantUnresolvedReject:
+	case EdgeRuleTenantUnresolvedPass:
+		if claim == "" {
+			return ErrValidation("platform_tenant_unresolved needs platform_tenant_external_ref_claim")
+		}
+	default:
+		return ErrValidation(`platform_tenant_unresolved must be "reject" or "pass"`)
+	}
 	return nil
 }
+
+// Values of EdgeRuleJWTAction.PlatformTenantUnresolved.
+const (
+	EdgeRuleTenantUnresolvedReject = "reject"
+	EdgeRuleTenantUnresolvedPass   = "pass"
+)
 
 // EdgeRuleIPAction is a CIDR allow/deny evaluator.
 type EdgeRuleIPAction struct {
@@ -11557,15 +11591,22 @@ type EdgeRuleEventResponse struct {
 	WAFRuleIDs    []int    `json:"waf_rule_ids,omitempty"`
 	WAFCategories []string `json:"waf_categories,omitempty"`
 	WAFScore      int      `json:"waf_score,omitempty"`
+	// WAFLocations name where the detection matched, as VARIABLE or
+	// VARIABLE:key (ADR-831 amendment 27); never the matched value.
+	WAFLocations []string `json:"waf_locations,omitempty"`
 }
 
 // WAFSummary renders a detection's detail for people, for example
-// "sqli, xss · CRS 942100, 941100 · score 10"; empty for other events.
-// A Gregale emergency rule's match (ADR-20261202210153) names the rule: its
-// SecLang id and score say nothing to a customer.
+// "sqli, xss · CRS 942100, 941100 · score 10 · in ARGS:q"; empty for other
+// events. A Gregale emergency rule's match (ADR-20261202210153) names the
+// rule: its SecLang id and score say nothing to a customer.
 func (e EdgeRuleEventResponse) WAFSummary() string {
+	in := ""
+	if len(e.WAFLocations) > 0 {
+		in = " · in " + strings.Join(e.WAFLocations, ", ")
+	}
 	if id, ok := EdgeWAFEmergencyRuleIDForUUID(e.RuleID); ok {
-		return EdgeWAFEmergencyRuleLabel(id)
+		return EdgeWAFEmergencyRuleLabel(id) + in
 	}
 	if len(e.WAFRuleIDs) == 0 && len(e.WAFCategories) == 0 {
 		return ""
@@ -11582,7 +11623,7 @@ func (e EdgeRuleEventResponse) WAFSummary() string {
 		parts = append(parts, "CRS "+strings.Join(ids, ", "))
 	}
 	parts = append(parts, "score "+strconv.Itoa(e.WAFScore))
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, " · ") + in
 }
 
 // EdgeRuleEventsResponse is GET /v1/apps/{slug}/edge-rules/events. Since is
@@ -13794,6 +13835,9 @@ type CreateJobRequest struct {
 	// dispatch tick increments up to (RetryMax+1).
 	// 0 → handler applies the plan cap.
 	RetryMax int `json:"retry_max,omitempty"`
+	// InputPrefix stores a bucket prefix on the job (ADR-20261211103408):
+	// runs that name no inputs, and every cron run, list it.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 }
 
 // UpdateJobRequest is the PATCH /v1/jobs/{name} body. nil
@@ -13809,6 +13853,12 @@ type UpdateJobRequest struct {
 	TaskTimeoutSec *int                       `json:"task_timeout_sec,omitempty"`
 	MaxParallelism *int                       `json:"max_parallelism,omitempty"`
 	RetryMax       *int                       `json:"retry_max,omitempty"`
+	// InputPrefix replaces the job's stored prefix; ClearInputPrefix removes
+	// it; ResetCheckpoint makes an incremental job's next run list the whole
+	// prefix again (ADR-20261211103408).
+	InputPrefix      *JobPrefixInput `json:"input_prefix,omitempty"`
+	ClearInputPrefix bool            `json:"clear_input_prefix,omitempty"`
+	ResetCheckpoint  bool            `json:"reset_checkpoint,omitempty"`
 	// Status is the open-set {active, paused}. Setting
 	// status='paused' halts future dispatches without
 	// killing live tasks (the dispatch tick skips paused
@@ -13857,6 +13907,10 @@ type CreateJobRunRequest struct {
 	// JSON array of JobRunInput entries. SHA256 pins the exact object bytes.
 	InputManifestURI    string `json:"input_manifest_uri,omitempty"`
 	InputManifestSHA256 string `json:"input_manifest_sha256,omitempty"`
+	// InputPrefix lists a bucket prefix and runs the job over the objects it
+	// selects (ADR-20261211103408). It excludes tasks, inputs and an input
+	// manifest. The run is listed after it is accepted.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 	// Flexible runs may start tasks only within this window.
 	ExecutionClass string     `json:"execution_class,omitempty"`
 	FailurePolicy  string     `json:"failure_policy,omitempty"`
@@ -13906,6 +13960,8 @@ type JobResponse struct {
 	// list and read while the resource-labels capability is on for the
 	// caller. Labels are not secret.
 	Labels map[string]string `json:"labels,omitempty"`
+	// InputPrefix is the job's stored bucket prefix, when it has one.
+	InputPrefix *JobPrefixInput `json:"input_prefix,omitempty"`
 }
 
 // JobRunResponse is the wire projection of state.JobRun.
@@ -13950,6 +14006,9 @@ type JobRunResponse struct {
 	StartedAt                   string                   `json:"started_at,omitempty"`
 	FinishedAt                  string                   `json:"finished_at,omitempty"`
 	CreatedAt                   string                   `json:"created_at"`
+	// InputListing reports a prefix run's listing. While it lists, the run
+	// has aggregate_status "listing" and no tasks.
+	InputListing *JobRunInputListing `json:"input_listing,omitempty"`
 }
 
 // JobTaskResponse is the wire projection of state.JobTask.

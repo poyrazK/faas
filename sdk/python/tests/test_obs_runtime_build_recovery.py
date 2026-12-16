@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeBuildRecoveryHealth, ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeBuildRecoveryHealth, ObsRuntimeBuilds
 
 
 @pytest.mark.parametrize("state", ("empty", "running", "cleanup", "both", "collection_failed", "partial", "maximum"))

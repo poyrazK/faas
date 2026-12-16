@@ -21,6 +21,15 @@ class SandboxNotFoundException(NotFoundException):
     """A session that does not exist or has ended."""
 
 
+class VolumeVersionBehindException(SandboxException):
+    """Gregale only: a paused session writes a named volume whose newer copy
+    was lost with its node, so it resumes only from the volume's newest stored
+    version, without its memory, once you accept that: connect again with
+    accept_older_volume_versions=True (ADR-20261209094558 amendment 1)."""
+
+    code = "sandbox_volume_version_behind"
+
+
 class AuthenticationException(SandboxException):
     """The API key is missing or refused."""
 

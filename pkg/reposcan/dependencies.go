@@ -2,6 +2,7 @@ package reposcan
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -95,7 +96,9 @@ func DependencyOrder(workloads []Workload, managed []Managed, references ...[]Wo
 	for _, w := range workloads {
 		name := strings.ToLower(w.Name)
 		seenDeps := make(map[string]struct{}, len(w.DependsOn))
-		for _, dep := range w.DependsOn {
+		// A service whose built image this one's build reads
+		// (ADR-20261209221722) enqueues first, like a dependency.
+		for _, dep := range slices.Concat(w.DependsOn, w.DockerfileBuild.ServiceContexts()) {
 			dep = strings.ToLower(strings.TrimSpace(dep))
 			if _, duplicate := seenDeps[dep]; duplicate {
 				continue

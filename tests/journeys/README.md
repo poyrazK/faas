@@ -307,6 +307,22 @@ app in each account and verifies that one fixture push deploys both. It skips
 when the second credential is absent. Use disposable fixture accounts and a
 dedicated repository; the journey changes its `version.txt` on `main`.
 
+### Private-registry image runs
+
+`TestImageRunsPrivateRegistry` runs a private image with `gregale run
+--registry-username … --registry-password-stdin` and with `--docker-config`,
+and checks that the same image does not run without a credential. It skips
+unless all three are set:
+
+- `GREGALE_E2E_PRIVATE_IMAGE`: an image only the token can pull, on a
+  registry other than Docker Hub (for example
+  `ghcr.io/<org>/<private-repo>:tag`); it needs `sh` and `echo`.
+- `GREGALE_E2E_PRIVATE_IMAGE_USER` and `GREGALE_E2E_PRIVATE_IMAGE_PASSWORD`:
+  the registry user and a read-only token for it.
+
+`TestRunsFreePlanRefused` runs only on a Free account; the
+`free-plan-journeys` workflow runs it daily on the Free fixture.
+
 ### Payment journeys
 
 `TestBillingCheckout` and `TestBillingSubscription` change a subscription,
@@ -456,4 +472,24 @@ message must arrive, and the delivery p99 must stay within 2 seconds. Set
 ```sh
 GREGALE_E2E_REALTIME_LOAD=1 GREGALE_E2E_REALTIME_LOAD_OUT=/tmp/realtime-load.json \
   scripts/e2e-journeys.sh --tier full --run '^TestRealtimeLoad$'
+```
+
+## Flags and analytics load
+
+The opt-in `TestFlagsAnalyticsLoad` (ADR-20261210122852, the beta's
+production load run) deploys the flags probe on a new project, lets it scale
+to 20 instances and sends `/checkout` from 64 workers for three minutes,
+changing the rollout halfway: no request may answer 5xx, and every instance
+must serve the new configuration version within 90 seconds. It then sends
+full `POST /v1/events` batches at the ingest key's rate for a minute and at
+400 a second for 5 seconds (429 with `Retry-After`), and compares the event
+series and export with the events the API accepted. `quota_drops` runs only
+on an account with at most 150,000 events left in its month (a Hobby
+account): it fills the quota and checks that a further batch is dropped,
+counted and never exported. Production runs need the owner's approval first;
+the runbook is `docs/ops/flags-analytics-load-runbook.md`.
+
+```sh
+GREGALE_E2E_FLAGS_LOAD=1 GREGALE_E2E_FLAGS_LOAD_OUT=/tmp/flags-load.json \
+  scripts/e2e-journeys.sh --tier full --run '^TestFlagsAnalyticsLoad$'
 ```

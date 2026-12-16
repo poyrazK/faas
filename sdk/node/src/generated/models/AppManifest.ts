@@ -6,6 +6,7 @@ import type { AfterRestoreHook } from './AfterRestoreHook.js';
 import type { AppManifestHealthcheck } from './AppManifestHealthcheck.js';
 import type { BeforeCheckpointHook } from './BeforeCheckpointHook.js';
 import type { ConfigFile } from './ConfigFile.js';
+import type { ContainerOptions } from './ContainerOptions.js';
 import type { HostEntry } from './HostEntry.js';
 import type { PreAuthRateLimitConfig } from './PreAuthRateLimitConfig.js';
 import type { ProfilingConfig } from './ProfilingConfig.js';
@@ -78,6 +79,7 @@ export type AppManifest = {
    * Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name.
    */
   ulimits?: Array<Ulimit>;
+  container_options?: ContainerOptions;
   /**
    * OCI StopGracePeriod as a Go duration string (e.g. "30s"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate.
    */

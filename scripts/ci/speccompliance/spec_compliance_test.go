@@ -394,6 +394,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/apps/{slug}/product/billing/receipts/{operation}/waive":        true,
 	"POST /v1/apps/{slug}/product/billing/statements/finalize":               true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/invoice":       true,
+	"GET /v1/apps/{slug}/product/billing/documents/{document}/credit-note":   true,
 	"GET /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"PUT /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"DELETE /v1/apps/{slug}/product/billing/overdue-policy":                  true,
@@ -407,6 +408,17 @@ var routeExclude = map[string]bool{
 	"POST /v1/product-control/customer/{slug}/payment-method/complete":       true,
 	"GET /v1/product-control/portal-signup.js":                               true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	"POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note":  true,
+	// ADR-20261209093623: Customer 360 is internal until it joins preview;
+	// absent from the public SDK contract like the ADR-1712 overview.
+	"GET /v1/account/customers":                                     true,
+	"GET /v1/account/customers/{id}":                                true,
+	"GET /v1/apps/{slug}/auth-customers":                            true,
+	"PUT /v1/apps/{slug}/auth-customers":                            true,
+	"DELETE /v1/apps/{slug}/auth-customers":                         true,
+	"GET /v1/apps/{slug}/issues/{issue_id}/customers":               true,
+	"POST /v1/apps/{slug}/issues/{issue_id}/customers":              true,
+	"DELETE /v1/apps/{slug}/issues/{issue_id}/customers/{customer}": true,
 	// ADR-1701: internal Product Control pilot; absent from the public SDK contract.
 	"POST /v1/platform-tenant-self/product/start":                                  true,
 	"GET /v1/apps/{slug}/product":                                                  true,
@@ -523,64 +535,81 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/resume":                            true,
 	"POST /v1/sandboxes/{id}/fork":                              true,
 	"POST /v1/sandboxes:batch_create":                           true,
-	"GET /v1/sandbox-storage":                                   true,
-	"GET /v1/sandbox-snapshots":                                 true,
-	"GET /v1/sandbox-snapshots/{id}":                            true,
-	"DELETE /v1/sandbox-snapshots/{id}":                         true,
-	"GET /v1/sandbox-templates":                                 true,
-	"GET /v1/sandbox-templates/{name}":                          true,
-	"PUT /v1/sandbox-templates/{name}":                          true,
-	"DELETE /v1/sandbox-templates/{name}":                       true,
-	"POST /v1/sandboxes/{id}/file-links":                        true, // ADR-20261027090013 amendment "file links"
-	"POST /v1/sandboxes/{id}/ports":                             true,
-	"GET /v1/sandboxes/{id}/ports":                              true,
-	"GET /v1/sandboxes/{id}/ports/{port}":                       true,
-	"DELETE /v1/sandboxes/{id}/ports/{port}":                    true,
-	"GET /v1/sandboxes/{id}/task":                               true,
-	"POST /v1/sandboxes/{id}/actions":                           true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
-	"GET /v1/sandboxes/{id}/actions":                            true,
-	"POST /v1/sandboxes/{id}/live":                              true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
-	"GET /v1/browser-profiles":                                  true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
-	"DELETE /v1/browser-profiles/{name}":                        true,
-	"GET /v1/desktop-profiles":                                  true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
-	"DELETE /v1/desktop-profiles/{name}":                        true,
-	"GET /v1/browser-recordings":                                true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
-	"GET /v1/sandboxes/{id}/recording":                          true,
-	"GET /v1/sandboxes/{id}/recording/timeline":                 true,
-	"GET /v1/sandboxes/{id}/recording/segments/{n}":             true,
-	"GET /v1/sandboxes/{id}/recording/player":                   true,
-	"DELETE /v1/sandboxes/{id}/recording":                       true,
-	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
-	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
-	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                  true,
-	"GET /v1/sandboxes/{id}/egress":                             true,
-	"GET /v1/sandbox-egress-policy":                             true,
-	"PUT /v1/sandbox-egress-policy":                             true,
-	"GET /v1/sandbox-egress-proxies":                            true,
-	"POST /v1/sandbox-egress-proxies":                           true,
-	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
-	"GET /v1/sandbox-browser-challenge-channels":                true,
-	"PUT /v1/sandbox-browser-challenge-channels":                true,
-	"GET /v1/orgs/{organization}/browser-profiles":              true,
-	"POST /v1/orgs/{organization}/browser-profiles":             true,
-	"DELETE /v1/orgs/{organization}/browser-profiles/{name}":    true,
-	"GET /v1/agents":                                            true,
-	"GET /v1/agents/{agent}":                                    true,
-	"DELETE /v1/agents/{agent}":                                 true,
-	"POST /v1/agents/{agent}/versions":                          true,
-	"GET /v1/agents/{agent}/versions/{version}":                 true,
-	"POST /v1/agents/{agent}/runs":                              true,
-	"GET /v1/agent-runs":                                        true,
-	"GET /v1/agent-runs/{id}":                                   true,
-	"DELETE /v1/agent-runs/{id}":                                true,
-	"GET /v1/agent-runs/{id}/approvals":                         true,
-	"POST /v1/agent-runs/{id}/approvals/{approval_id}":          true,
-	"GET /v1/agent-runs/{id}/outputs":                           true,
-	"GET /v1/agent-runs/{id}/outputs/files/{name...}":           true,
-	"GET /v1/agent-tools/pipelines/{id}/events":                 true, // internal app/workload Agent progress
-	"GET /v1/agent-tools/pipelines/{id}":                        true, // internal app/workload Agent continuation receipt
-	"GET /v1/agent-tools/runs/{id}":                             true,
-	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":     true,
+	// ADR-20261209094558 §1, dark behind FAAS_SANDBOX_CHECKPOINTS.
+	"POST /v1/sandboxes/{id}/checkpoints":                    true,
+	"GET /v1/sandbox-checkpoints":                            true,
+	"GET /v1/sandbox-checkpoints/{id}":                       true,
+	"DELETE /v1/sandbox-checkpoints/{id}":                    true,
+	"POST /v1/sandbox-checkpoints/{id}/start":                true,
+	"POST /v1/sandbox-volumes":                               true,
+	"GET /v1/sandbox-volumes":                                true,
+	"GET /v1/sandbox-volumes/{id}":                           true,
+	"GET /v1/sandbox-volumes/{id}/versions":                  true,
+	"POST /v1/sandbox-volumes/{id}/versions":                 true,
+	"PATCH /v1/sandbox-volumes/{id}":                         true,
+	"DELETE /v1/sandbox-volumes/{id}":                        true,
+	"GET /v1/sandbox-storage":                                true,
+	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
+	"GET /v1/sandbox-snapshots":                              true,
+	"GET /v1/sandbox-snapshots/{id}":                         true,
+	"DELETE /v1/sandbox-snapshots/{id}":                      true,
+	"GET /v1/sandbox-templates":                              true,
+	"GET /v1/sandbox-templates/{name}":                       true,
+	"PUT /v1/sandbox-templates/{name}":                       true,
+	"DELETE /v1/sandbox-templates/{name}":                    true,
+	"POST /v1/sandboxes/{id}/file-links":                     true, // ADR-20261027090013 amendment "file links"
+	"POST /v1/sandboxes/{id}/ports":                          true,
+	"GET /v1/sandboxes/{id}/ports":                           true,
+	"GET /v1/sandboxes/{id}/ports/{port}":                    true,
+	"DELETE /v1/sandboxes/{id}/ports/{port}":                 true,
+	"GET /v1/sandboxes/{id}/task":                            true,
+	"POST /v1/sandboxes/{id}/actions":                        true, // ADR-20261128180713, dark behind FAAS_SANDBOX_BROWSER_ACTIONS_API
+	"GET /v1/sandboxes/{id}/actions":                         true,
+	"POST /v1/sandboxes/{id}/live":                           true, // dark behind FAAS_SANDBOX_BROWSER_LIVE
+	"GET /v1/browser-profiles":                               true, // dark behind FAAS_SANDBOX_BROWSER_PROFILES
+	"DELETE /v1/browser-profiles/{name}":                     true,
+	"GET /v1/desktop-profiles":                               true, // dark behind FAAS_SANDBOX_DESKTOP_PROFILES
+	"DELETE /v1/desktop-profiles/{name}":                     true,
+	"GET /v1/browser-recordings":                             true, // dark behind FAAS_SANDBOX_BROWSER_RECORDING
+	"GET /v1/sandboxes/{id}/recording":                       true,
+	"GET /v1/sandboxes/{id}/recording/timeline":              true,
+	"GET /v1/sandboxes/{id}/recording/segments/{n}":          true,
+	"GET /v1/sandboxes/{id}/recording/player":                true,
+	"DELETE /v1/sandboxes/{id}/recording":                    true,
+	"GET /v1/sandboxes/{id}/actions/{seq}":                   true,
+	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":        true,
+	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":               true,
+	"GET /v1/sandboxes/{id}/egress":                          true,
+	"PATCH /v1/sandboxes/{id}/network":                       true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
+	"GET /v1/sandboxes/{id}/browser/request-rules":           true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
+	"PUT /v1/sandboxes/{id}/browser/request-rules":           true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
+	"GET /v1/sandbox-egress-policy":                          true,
+	"PUT /v1/sandbox-egress-policy":                          true,
+	"GET /v1/sandbox-egress-proxies":                         true,
+	"POST /v1/sandbox-egress-proxies":                        true,
+	"DELETE /v1/sandbox-egress-proxies/{name}":               true,
+	"GET /v1/sandbox-browser-challenge-channels":             true,
+	"PUT /v1/sandbox-browser-challenge-channels":             true,
+	"GET /v1/orgs/{organization}/browser-profiles":           true,
+	"POST /v1/orgs/{organization}/browser-profiles":          true,
+	"DELETE /v1/orgs/{organization}/browser-profiles/{name}": true,
+	"GET /v1/agents":                                         true,
+	"GET /v1/agents/{agent}":                                 true,
+	"DELETE /v1/agents/{agent}":                              true,
+	"POST /v1/agents/{agent}/versions":                       true,
+	"GET /v1/agents/{agent}/versions/{version}":              true,
+	"POST /v1/agents/{agent}/runs":                           true,
+	"GET /v1/agent-runs":                                     true,
+	"GET /v1/agent-runs/{id}":                                true,
+	"DELETE /v1/agent-runs/{id}":                             true,
+	"GET /v1/agent-runs/{id}/approvals":                      true,
+	"POST /v1/agent-runs/{id}/approvals/{approval_id}":       true,
+	"GET /v1/agent-runs/{id}/outputs":                        true,
+	"GET /v1/agent-runs/{id}/outputs/files/{name...}":        true,
+	"GET /v1/agent-tools/pipelines/{id}/events":              true, // internal app/workload Agent progress
+	"GET /v1/agent-tools/pipelines/{id}":                     true, // internal app/workload Agent continuation receipt
+	"GET /v1/agent-tools/runs/{id}":                          true,
+	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":  true,
 
 	"POST /v1/apps/{slug}/operation-schedules/{id}/cancel":                   true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
 	"POST /v1/platform-tenant-self/customer-operation-schedules":             true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
@@ -990,7 +1019,16 @@ var dtoExclude = map[string]bool{
 	"RunHistoryFilter":     true, // Go-only URL query options; selectors are declared on the route.
 	// ADR-20261117215858: a query result column, declared inline in the
 	// ManagedPostgresQueryResponse schema.
-	"ManagedPostgresQueryColumn":     true,
+	"ManagedPostgresQueryColumn": true,
+
+	// ADR-20261204214006: the JSON lines a database task prints on its
+	// attach stream, not an apid body, and two Go-only values with no JSON
+	// form: the built-in's parsed argv and apid's checked request.
+	"PostgresTaskSQLResult":               true,
+	"PostgresTaskSQLColumn":               true,
+	"PostgresTaskSQLCommandArgs":          true,
+	"ResolvedPostgresDatabaseTaskRequest": true,
+
 	"DataAPIInspectionIdentity":      true, // Nested inline in DataAPIInspectionResponse.
 	"NormalizedIssueTrackerLink":     true, // internal provider identity canonicalizer; never a wire DTO
 	"EventSubscriptionDeadlineQuery": true, // client-only query builder; wire parameters are declared on the route
@@ -1773,6 +1811,7 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg/apid/apidserver", "secretgroups_host.go"),   // ADR-20261130214124
 		filepath.Join(root, "pkg/apid/apidserver", "secretrotation_host.go"), // ADR-20261205144951
 		filepath.Join(root, "pkg/apid/apidserver", "handlers_issues.go"),
+		filepath.Join(root, "pkg/apid/apidserver", "handlers_customer_email.go"), // ADR-20261209094951
 		filepath.Join(root, "pkg/apid/apidserver", "customer_support.go"),
 		filepath.Join(root, "pkg/apid/apidserver", "support_notifications.go"),
 		filepath.Join(root, "cmd/gatewayd-internal", "run.go"),
@@ -1986,6 +2025,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "api_sandbox_scenario.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_suite.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_webhook_partner.go"),
+		filepath.Join(root, "pkg", "api", "app_resources.go"),
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
@@ -2014,6 +2054,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "config_files.go"),         // ADR-20261206120000 Compose configs baked into the app layer.
 		filepath.Join(root, "pkg", "api", "guest_hosts.go"),          // ADR-20261208090000 Compose hostname and extra_hosts.
 		filepath.Join(root, "pkg", "api", "ulimits.go"),              // ADR-20261208170000 Compose ulimits.
+		filepath.Join(root, "pkg", "api", "container_options.go"),    // ADR-20261213183620 Compose sysctls, capabilities, shm_size and tmpfs.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2187,6 +2228,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "object_storage.go"),
 		filepath.Join(root, "pkg", "api", "object_derive.go"),
 		filepath.Join(root, "pkg", "api", "object_versions.go"),
+		filepath.Join(root, "pkg", "api", "job_prefix_runs.go"), // jobs over a bucket prefix (ADR-20261211103408)
 		filepath.Join(root, "pkg", "api", "durable_entities.go"),
 		filepath.Join(root, "pkg", "api", "durable_entity_inspection.go"),
 		filepath.Join(root, "pkg", "api", "durable_entity_recovery.go"),
@@ -2455,6 +2497,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "project_environment_queues.go"),
 		filepath.Join(root, "pkg", "api", "project_environment_secrets.go"), // ADR-1139
 		filepath.Join(root, "pkg", "api", "secret_groups.go"),               // ADR-20261130214124
+		filepath.Join(root, "pkg", "api", "customer_email.go"),              // ADR-20261209094951
 		filepath.Join(root, "pkg", "api", "secret_rotation.go"),             // ADR-20261205144951
 		filepath.Join(root, "pkg", "api", "secret_group_links.go"),          // ADR-20261130214124
 		filepath.Join(root, "pkg", "api", "secret_group_versions.go"),       // ADR-20261130214124
@@ -2656,12 +2699,14 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_approvals.go"),        // ADR-20261104140058: approvals for risky agent actions
 		filepath.Join(root, "pkg", "api", "agent_activity.go"),         // ADR-20261107220000: agent activity log
 		filepath.Join(root, "pkg", "api", "agent_budget.go"),           // ADR-20261111114059: agent budgets
+		filepath.Join(root, "pkg", "api", "agent_github_actions.go"),   // ADR-20261211105719: keyless CI agents
 		filepath.Join(root, "pkg", "api", "agent_undo.go"),             // ADR-20261112080601: agent undo
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health
 		filepath.Join(root, "pkg", "api", "feature_flag_kill.go"),      // ADR-20261117215858: flag kill switch
 		filepath.Join(root, "pkg", "api", "managed_postgres_query.go"), // ADR-20261117215858: read-only queries
 		filepath.Join(root, "pkg", "api", "env_exec.go"),               // ADR-20261128195037: env exec
 		filepath.Join(root, "pkg", "api", "analytics_sources.go"),      // ADR-20261205221000: analytics event sources and export
+		filepath.Join(root, "pkg", "api", "postgres_database_task.go"), // ADR-20261204214006: database tasks
 	}
 	dtos, err := scanDTOs(files)
 	if err != nil {
@@ -2892,6 +2937,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		"ManagedRealtimePushDeviceResponse":   "ManagedRealtimePushDevice",
 		"ManagedRealtimePushDeviceRequest":    "ManagedRealtimePushRegistration",
 		"ManagedRealtimePushDeliveryResponse": "ManagedRealtimePushDelivery",
+		"PostgresDatabaseTaskResponse":        "PostgresDatabaseTask",
 	} {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)

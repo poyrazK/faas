@@ -1,0 +1,4 @@
+# Install as /etc/postfix/gregale-inbound-recipients (regexp table, no postmap).
+# The inbound bounce MX accepts only bounce+<recipient UUID>@bounces.<domain>;
+# everything else falls through to the listener's final reject.
+/^bounce\+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}@bounces\.[a-z0-9.-]+$/ OK

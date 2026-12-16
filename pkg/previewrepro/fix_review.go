@@ -126,6 +126,18 @@ func DashboardHost(apiBase string) string {
 	return host
 }
 
+// AuthenticatedDashboardHost addresses the dashboard on the API origin.
+func AuthenticatedDashboardHost(apiBase string) string {
+	dashboard, apiHost := fixReviewHosts(apiBase)
+	if dashboard == "" {
+		return ""
+	}
+	if apiHost == "" || apiHost == dashboard {
+		return "api." + dashboard
+	}
+	return apiHost
+}
+
 func fixReviewHosts(apiBase string) (dashboard, apiHost string) {
 	u, err := url.Parse(apiBase)
 	if err != nil || u.Hostname() == "" {

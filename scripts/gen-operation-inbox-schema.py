@@ -74,15 +74,15 @@ def outputs():
         "sdk/go/testdata/operation-request.json": (ROOT / "sdk/operation-tests/request-fixture.json").read_text(),
         "sdk/go/preview/operation_schema.sql": schema,
         "sdk/go/preview/event_consumer_schema.sql": event_schema,
-        "sdk/python/faas_sdk/preview/event_consumer_schema.sql": event_schema,
-        "sdk/python/faas_sdk/preview/event_consumer_processing_schema.sql": processing_schema,
-        "sdk/python/faas_sdk/preview/event_acknowledgment_intent_schema.sql": intent_schema,
-        "sdk/python/faas_sdk/preview/event_acknowledgment_intent_stored_retry_policy_schema.sql": intent_policy_schema,
-        "sdk/python/faas_sdk/preview/event_acknowledgment_intent_policy_adoption_schema.sql": intent_adoption_schema,
-        "sdk/python/faas_sdk/preview/event_acknowledgment_intent_retry_budget_schema.sql": intent_budget_schema,
-        "sdk/python/faas_sdk/preview/event_acknowledgment_intent_retry_resume_schema.sql": intent_resume_schema,
-        "sdk/python/faas_sdk/preview/event_acknowledgment_intent_budget_adoption_schema.sql": intent_budget_adoption_schema,
-        "sdk/python/faas_sdk/preview/_event_consumer_contract.py": f"# {header}\n"
+        "sdk/python/gregale/preview/event_consumer_schema.sql": event_schema,
+        "sdk/python/gregale/preview/event_consumer_processing_schema.sql": processing_schema,
+        "sdk/python/gregale/preview/event_acknowledgment_intent_schema.sql": intent_schema,
+        "sdk/python/gregale/preview/event_acknowledgment_intent_stored_retry_policy_schema.sql": intent_policy_schema,
+        "sdk/python/gregale/preview/event_acknowledgment_intent_policy_adoption_schema.sql": intent_adoption_schema,
+        "sdk/python/gregale/preview/event_acknowledgment_intent_retry_budget_schema.sql": intent_budget_schema,
+        "sdk/python/gregale/preview/event_acknowledgment_intent_retry_resume_schema.sql": intent_resume_schema,
+        "sdk/python/gregale/preview/event_acknowledgment_intent_budget_adoption_schema.sql": intent_budget_adoption_schema,
+        "sdk/python/gregale/preview/_event_consumer_contract.py": f"# {header}\n"
         + "".join(f"{re.sub(r'(?<!^)(?=[A-Z])', '_', name).upper()} = {value}\n" for name, value in event_values.items()),
         "sdk/node/src/event-consumer-contract.ts": f"// {header}\nexport const eventConsumerReceiptSchema = {json.dumps(event_schema)};\n"
         + "".join(f"export const {name[0].lower() + name[1:]} = {value};\n" for name, value in event_values.items()),
@@ -90,12 +90,12 @@ def outputs():
         + "".join(f"\t{name[0].lower() + name[1:]} = {value}\n" for name, value in event_values.items())
         + ")\n",
         "sdk/go/preview/customer_operation_schema.sql": customer_schema,
-        "sdk/python/faas_sdk/preview/operation_schema.sql": schema,
-        "sdk/python/faas_sdk/preview/customer_operation_schema.sql": customer_schema,
+        "sdk/python/gregale/preview/operation_schema.sql": schema,
+        "sdk/python/gregale/preview/customer_operation_schema.sql": customer_schema,
         "sdk/node/src/operation-contract.ts": f"// {header}\nexport const operationReceiptSchema = {json.dumps(schema)};\n"
         + f"export const customerOperationReceiptSchema = {json.dumps(customer_schema)};\n"
         + "".join(f"export const OPERATION_{key} = {value};\n" for key, value in values.items()),
-        "sdk/python/faas_sdk/preview/_operation_contract.py": f"# {header}\n"
+        "sdk/python/gregale/preview/_operation_contract.py": f"# {header}\n"
         + "".join(f"OPERATION_{key} = {value}\n" for key, value in values.items()),
         "sdk/go/preview/operation_limits.go": f"// {header}\npackage preview\n\nconst (\n"
         + "".join(f"\toperation{key.title().replace('_', '')} = {value}\n" for key, value in values.items())

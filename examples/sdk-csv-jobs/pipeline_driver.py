@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from faas_sdk import JobInput
-from faas_sdk.preview import (
+from gregale import JobInput
+from gregale.preview import (
     FaaSClient,
     FileOptions,
     JobPipeline,
@@ -20,7 +20,7 @@ from faas_sdk.preview import (
     PipelineScope,
     PostgresPipelineJobStore,
 )
-from faas_sdk.workflows import run_workflow_invocation
+from gregale.workflows import run_workflow_invocation
 from generated import contract as import_contract
 from pipeline_generated import Input, Output, contract
 from psycopg.rows import dict_row
@@ -147,7 +147,7 @@ async def execute(request_path: str) -> dict[str, Any]:
             run=run,
         )
         if os.environ.get("GREGALE_REVIEWED_PIPELINE") == "1":
-            from faas_sdk.preview import PostgresPipelineGateStore
+            from gregale.preview import PostgresPipelineGateStore
             from reviewed_pipeline import reviewed_csv_pipeline
             pipeline = reviewed_csv_pipeline(scope=scope, store=PostgresPipelineJobStore(query), gate_store=PostgresPipelineGateStore(query), validate=validate, importer=importer, report=report)
         if os.environ.get("GREGALE_PIPELINE_BARRIER"):
@@ -171,7 +171,7 @@ async def execute(request_path: str) -> dict[str, Any]:
         request = json.loads(Path(request_path).read_text())
         if request["workflow"] == "csv-batch-pipeline":
             from batch_pipeline import csv_batch_pipeline
-            from faas_sdk.preview import PostgresPipelineChildrenStore
+            from gregale.preview import PostgresPipelineChildrenStore
             pipeline, _coordinator = csv_batch_pipeline(scope=scope, token=os.environ["FAAS_TOKEN"], store=PostgresPipelineJobStore(query), children_store=PostgresPipelineChildrenStore(query), gate_store=PostgresPipelineGateStore(query), request_timeout=30)
         if request["workflow"].startswith("action-"):
             from refund_backend import backend as refund_backend

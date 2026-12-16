@@ -106,6 +106,7 @@ func TestCallerPolicyCoversEveryMethod(t *testing.T) {
 		vmmdpb.Vmmd_SandboxCall_FullMethodName:               true,
 		vmmdpb.Vmmd_PersistSandboxWorkspace_FullMethodName:   true,
 		vmmdpb.Vmmd_SaveSandboxBrowserProfile_FullMethodName: true,
+		vmmdpb.Vmmd_SandboxStats_FullMethodName:              true,
 	}
 	for _, m := range methods {
 		want := callerSchedd

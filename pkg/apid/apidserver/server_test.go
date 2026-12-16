@@ -241,6 +241,37 @@ func (s stubNotifier) WaitFor(ctx context.Context, channel string, predicate fun
 	return s.hook(ctx, channel, predicate, timeout)
 }
 
+func TestOrganicCountersRoute(t *testing.T) {
+	e := setup(t, api.PlanFree)
+	const payload = `{"stage":"organic_signup","engine":"google","landing":"docker_hosting"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/analytics/organic", strings.NewReader(payload))
+	req.Header.Set("Origin", "https://gregale.dev")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("POST organic event = %d, want 204", rec.Code)
+	}
+	families, err := e.ops.Registry().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() != "apid_test_organic_conversions_total" {
+			continue
+		}
+		var total float64
+		for _, metric := range family.GetMetric() {
+			total += metric.GetCounter().GetValue()
+		}
+		if total != 1 {
+			t.Fatalf("recorded %g organic events, want 1", total)
+		}
+		return
+	}
+	t.Fatal("organic conversion metric missing from server registry")
+}
+
 func TestWhoami(t *testing.T) {
 	e := setup(t, api.PlanPro)
 	rec := e.do(t, "GET", "/v1/account", nil, nil)
@@ -249,6 +280,9 @@ func TestWhoami(t *testing.T) {
 	}
 	var out api.AccountResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out.CreatedAt == nil || !out.CreatedAt.Equal(e.acct.CreatedAt) {
+		t.Fatalf("account creation time = %v, want %v", out.CreatedAt, e.acct.CreatedAt)
+	}
 	if out.Plan != "pro" || out.Email != "pro@example.com" {
 		t.Errorf("unexpected account: %+v", out)
 	}

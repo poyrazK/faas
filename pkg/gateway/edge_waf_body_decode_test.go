@@ -216,9 +216,9 @@ func TestWAFInlineBodyDecodesOnce(t *testing.T) {
 	r.Header.Set("Content-Encoding", "gzip")
 	w := newDeadlineRecorder()
 	var b wafInlineBody
-	full := b.inspect(w, r, App{ID: "app-1"}, api.EdgeWAFEmergencyMaxBodyBytes)
+	full := b.inspect(w, r, App{ID: "app-1"}, api.EdgeWAFEmergencyMaxBodyBytes, nil)
 	decoded := b.decoded
-	small := b.inspect(w, r, App{ID: "app-1"}, api.EdgeWAFMaxInlineBodyBytes)
+	small := b.inspect(w, r, App{ID: "app-1"}, api.EdgeWAFMaxInlineBodyBytes, nil)
 	if string(full.Body) != big || full.Truncated || !bytes.Equal(full.Sent, sent) {
 		t.Fatalf("full view = %d bytes (truncated %v, sent %d)", len(full.Body), full.Truncated, len(full.Sent))
 	}

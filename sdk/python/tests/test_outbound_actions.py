@@ -4,11 +4,11 @@ import copy
 import pytest
 from outbound_action_fixture import F, Fixture
 
-from faas_sdk.preview.outbound_action_mcp import OutboundActionMCP
-from faas_sdk.preview.outbound_action_state import OutboundActionError
-from faas_sdk.preview.outbound_actions import OutboundActionResponse
-from faas_sdk.preview.pipeline_tool_mcp import PipelineToolMCPError
-from faas_sdk.preview.stripe_refund_actions import stripe_refund_contract
+from gregale.preview.outbound_action_mcp import OutboundActionMCP
+from gregale.preview.outbound_action_state import OutboundActionError
+from gregale.preview.outbound_actions import OutboundActionResponse
+from gregale.preview.pipeline_tool_mcp import PipelineToolMCPError
+from gregale.preview.stripe_refund_actions import stripe_refund_contract
 
 
 async def approved():
@@ -259,7 +259,7 @@ async def test_workflow_completion_and_fresh_approval_reuse_result():
 
 
 async def test_provider_pagination_bounds_and_repeated_cursors():
-    from faas_sdk.preview.stripe_refund_actions import StripeRefundActionProvider
+    from gregale.preview.stripe_refund_actions import StripeRefundActionProvider
 
     record = dict(intent=F["intent"], version=1, outcome=dict(state="unknown", code="dispatch_unconfirmed"))
     for repeat in (False, True):

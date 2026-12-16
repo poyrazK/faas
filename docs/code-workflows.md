@@ -70,7 +70,7 @@ workflows; it dispatches on the workflow name in the request.
 
 ```python
 from fastapi import FastAPI
-from faas_sdk.workflows import serve_workflows, workflow
+from gregale.workflows import serve_workflows, workflow
 
 @workflow("order_followup")
 async def order_followup(order, wf):

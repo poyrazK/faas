@@ -3,14 +3,14 @@ from uuid import UUID
 
 import pytest
 
-from faas_sdk.preview.api.projects import (
+from gregale.preview.api.projects import (
     get_environment_promotion_receipt,
     get_org_environment_promotion_receipt,
     promote_project_environment,
     promote_org_project_environment,
 )
-from faas_sdk.preview.models.environment_promotion_receipt import EnvironmentPromotionReceipt
-from faas_sdk.preview.models.promote_project_environment_request import PromoteProjectEnvironmentRequest
+from gregale.preview.models.environment_promotion_receipt import EnvironmentPromotionReceipt
+from gregale.preview.models.promote_project_environment_request import PromoteProjectEnvironmentRequest
 
 
 @pytest.mark.parametrize("company", [False, True])

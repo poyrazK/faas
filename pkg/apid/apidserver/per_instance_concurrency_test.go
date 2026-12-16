@@ -108,3 +108,89 @@ func TestUpdateAppPerInstanceConcurrencySurvivesDelisting(t *testing.T) {
 		}
 	}
 }
+
+// TestUpdateAppPerInstanceConcurrencyDataAPIExemption pins amendment 2: an
+// app carrying the Data API runtime's lifecycle hooks (stored, or set by the
+// same request) declares up to the largest pool plus headroom without the
+// account gate; any other app, or a larger value, still needs the gate.
+func TestUpdateAppPerInstanceConcurrencyDataAPIExemption(t *testing.T) {
+	limit := api.DataAPIMaxPoolConnections + api.DataAPIPerInstanceHeadroom
+	withHooks := func(n int) api.UpdateAppRequest {
+		req := perInstancePolicy(n)
+		req.SetDataAPILifecycle()
+		return req
+	}
+	for _, tc := range []struct {
+		name   string
+		stored bool // hooks set by an earlier request
+		req    api.UpdateAppRequest
+		want   int
+	}{
+		{name: "plain app stays gated", req: perInstancePolicy(4), want: http.StatusUnprocessableEntity},
+		{name: "stored Data API hooks", stored: true, req: perInstancePolicy(api.DataAPIPerInstanceConcurrency(0, 0)), want: http.StatusOK},
+		{name: "hooks in the same request", req: withHooks(4), want: http.StatusOK},
+		{name: "largest pool plus headroom", stored: true, req: perInstancePolicy(limit), want: http.StatusOK},
+		{name: "above the Data API bound stays gated", stored: true, req: perInstancePolicy(limit + 1), want: http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := apidserver.Setup(t, api.PlanScale)
+			t.Setenv("FAAS_PER_INSTANCE_CONCURRENCY_ACCOUNTS", "")
+			apidserver.MustSeedApp(t, e, "notes")
+			if tc.stored {
+				hooks := api.UpdateAppRequest{}
+				hooks.SetDataAPILifecycle()
+				if rec := e.Do(t, http.MethodPatch, "/v1/apps/notes", hooks, nil); rec.Code != http.StatusOK {
+					t.Fatalf("set hooks: %d %s", rec.Code, rec.Body)
+				}
+			}
+			if rec := e.Do(t, http.MethodPatch, "/v1/apps/notes", tc.req, nil); rec.Code != tc.want {
+				t.Fatalf("status %d, want %d: %s", rec.Code, tc.want, rec.Body)
+			}
+		})
+	}
+}
+
+// TestUpdateAppRAMMovesDataAPIDefaultPerInstance pins ADR-20261021180534
+// amendment 1: the runtime's default pool follows the app's RAM, so a
+// per-instance value the CLI declared for the old size's default follows a
+// RAM change; an owner's value, or any app without the runtime, stays.
+func TestUpdateAppRAMMovesDataAPIDefaultPerInstance(t *testing.T) {
+	small := api.DataAPIPerInstanceConcurrency(0, 256)
+	for _, tc := range []struct {
+		name   string
+		hooks  bool
+		stored int
+		want   int
+	}{
+		{name: "a default follows the RAM", hooks: true, stored: small, want: api.DataAPIPerInstanceConcurrency(0, 512)},
+		{name: "an owner's value stays", hooks: true, stored: 5, want: 5},
+		{name: "a plain app stays", stored: small, want: small},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := apidserver.Setup(t, api.PlanScale)
+			t.Setenv("FAAS_PER_INSTANCE_CONCURRENCY_ACCOUNTS", "*")
+			apidserver.MustSeedApp(t, e, "notes")
+			ram := 256
+			setup := perInstancePolicy(tc.stored)
+			setup.RAMMB = &ram
+			if tc.hooks {
+				setup.SetDataAPILifecycle()
+			}
+			if rec := e.Do(t, http.MethodPatch, "/v1/apps/notes", setup, nil); rec.Code != http.StatusOK {
+				t.Fatalf("setup: %d %s", rec.Code, rec.Body)
+			}
+			larger := 512
+			rec := e.Do(t, http.MethodPatch, "/v1/apps/notes", api.UpdateAppRequest{RAMMB: &larger}, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("ram change: %d %s", rec.Code, rec.Body)
+			}
+			var out api.AppResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatalf("decode app: %v", err)
+			}
+			if out.RAMMB != larger || out.ScalingPolicy == nil || out.ScalingPolicy.PerInstanceConcurrency != tc.want {
+				t.Fatalf("ram %d, scaling_policy %+v; want per_instance_concurrency %d", out.RAMMB, out.ScalingPolicy, tc.want)
+			}
+		})
+	}
+}

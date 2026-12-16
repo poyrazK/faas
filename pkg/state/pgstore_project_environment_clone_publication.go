@@ -209,7 +209,13 @@ func (s *PgStore) PublishProjectEnvironmentCloneReleaseSet(ctx context.Context, 
 		members = append(members, ProjectReleaseMember{AppID: record.AppID, DeploymentID: record.TargetDeploymentID})
 	}
 	empty := ""
-	release, err := s.publishProjectReleaseSetTx(ctx, tx, accountID, projectID, op.TargetEnvironment, ttl, members, &empty)
+	// ttl 0: a stage workload keeps no revision pins, so the clone's first
+	// release is recorded unpinned (ADR-590 amendment 2026-12-14).
+	pinsOptional := ttl == 0
+	if pinsOptional {
+		ttl = UnpinnedCloneReleaseTTLSeconds
+	}
+	release, err := s.publishProjectReleaseSetPinsTx(ctx, tx, accountID, projectID, op.TargetEnvironment, ttl, members, &empty, pinsOptional)
 	if err != nil {
 		return ProjectReleaseSet{}, err
 	}

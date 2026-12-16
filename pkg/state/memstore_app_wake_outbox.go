@@ -74,7 +74,12 @@ func (m *MemStore) AbortAppWakeTransition(_ context.Context, transitionID string
 	return true, nil
 }
 
-func (m *MemStore) CompleteReadyAppWakeTransition(_ context.Context, transitionID, instanceID, wakeID string) (bool, error) {
+func (m *MemStore) CompleteReadyAppWakeTransition(ctx context.Context, transitionID, instanceID, wakeID string) (bool, error) {
+	result, err := m.CompleteReadyAppWakeTransitionWithResult(ctx, transitionID, instanceID, wakeID)
+	return result.Completed, err
+}
+
+func (m *MemStore) CompleteReadyAppWakeTransitionWithResult(_ context.Context, transitionID, instanceID, wakeID string) (AppWakeCompletion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.completeReadyAppWakeTransitionLocked(transitionID, instanceID, wakeID), nil
@@ -124,30 +129,30 @@ func (m *MemStore) DrainReadyAppWakeTransitions(_ context.Context, limit int) (i
 				ready = &copy
 			}
 		}
-		if ready != nil && m.completeReadyAppWakeTransitionLocked(transition.ID, ready.ID, ready.WakeID) {
+		if ready != nil && m.completeReadyAppWakeTransitionLocked(transition.ID, ready.ID, ready.WakeID).Completed {
 			completed++
 		}
 	}
 	return completed, nil
 }
 
-func (m *MemStore) completeReadyAppWakeTransitionLocked(transitionID, instanceID, wakeID string) bool {
+func (m *MemStore) completeReadyAppWakeTransitionLocked(transitionID, instanceID, wakeID string) AppWakeCompletion {
 	transition, ok := m.appWakeTransitions[transitionID]
 	if !ok || transition.CompletedAt != nil || transition.SupersededAt != nil || wakeID == "" ||
 		m.appWakeTransitionByApp[transition.AppID] != transitionID {
-		return false
+		return AppWakeCompletion{}
 	}
 	app, ok := m.apps[transition.AppID]
 	if !ok || app.Status != AppActive {
-		return false
+		return AppWakeCompletion{}
 	}
 	account, ok := m.accounts[app.AccountID]
 	if !ok || !account.Active() {
-		return false
+		return AppWakeCompletion{}
 	}
 	instance, ok := m.instances[instanceID]
 	if !ok || instance.AppID != app.ID || instance.State != string(StateRunning) || instance.WakeID != wakeID {
-		return false
+		return AppWakeCompletion{}
 	}
 	now := time.Now().UTC()
 	var recipients []string
@@ -160,7 +165,7 @@ func (m *MemStore) completeReadyAppWakeTransitionLocked(transitionID, instanceID
 	if len(recipients) > 0 {
 		payload, err := appWokenWebhookPayload(app, instanceID, wakeID, now)
 		if err != nil {
-			return false
+			return AppWakeCompletion{}
 		}
 		sort.Strings(recipients)
 		outboxID := uuid.NewString()
@@ -175,7 +180,7 @@ func (m *MemStore) completeReadyAppWakeTransitionLocked(transitionID, instanceID
 	transition.WakeID = wakeID
 	m.appWakeTransitions[transitionID] = transition
 	m.publishAppTransitionEventLocked(app.ID, transitionID, api.AppEventWoken, now)
-	return true
+	return AppWakeCompletion{Completed: true, WebhookQueued: len(recipients) > 0}
 }
 
 func (m *MemStore) clearCurrentAppWakeTransitionLocked(appID string) {

@@ -87,6 +87,15 @@ func (v *JailerVMM) WaitAgentRunReady(ctx context.Context, instance string, dead
 }
 
 // waitConsoleMarker waits until the VM's console holds marker.
+// consoleShows reports whether a guest's console holds marker now
+// (consoleMarkerChecker).
+func (v *JailerVMM) consoleShows(instance, marker string) bool {
+	v.mu.Lock()
+	rec := v.recs[instance]
+	v.mu.Unlock()
+	return rec != nil && consoleContains(rec.consolePath, marker)
+}
+
 func (v *JailerVMM) waitConsoleMarker(ctx context.Context, instance, marker string, deadline time.Duration) error {
 	v.mu.Lock()
 	rec := v.recs[instance]

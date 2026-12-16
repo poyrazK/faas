@@ -124,3 +124,27 @@ See [FaasJobsQueueBacklog](FaasJobsQueueBacklog.md).
 ## FaasJobInstanceCleanupFailed
 
 See [FaasJobInstanceCleanupFailed](FaasJobInstanceCleanupFailed.md).
+
+## FaasJobPrefixRunsFailing
+
+Jobs over a bucket prefix (ADR-20261211103408, beta gate ADR-20261215090000)
+depend on apid twice: its lister lists the bucket before the run's tasks
+start, and each task asks apid for a run-scoped storage credential and its
+object list. The alert fires when more than 5% of listings fail or retry, or
+more than 5% of those task requests fail on apid's side, for 10 minutes.
+
+Look at which half fires:
+
+- `sum by (result) (rate(apid_job_prefix_listings_total[10m]))`. `retrying`
+  and `failed` come from object storage list calls or the store; the apid
+  journal has `prefix listing did not finish` with the error.
+- `sum by (route, result) (rate(apid_job_prefix_task_requests_total[10m]))`.
+  `unavailable` is apid's store or credential issuing failing; the journal has
+  `issue job task credential failed` or `job task runtime lookup failed`.
+- `histogram_quantile(0.95, sum by (le) (rate(apid_job_prefix_listing_duration_seconds_bucket[30m])))`
+  shows whether listings are slow rather than failing.
+
+Customer refusals (`refused`, `not_enabled`, `bucket_unavailable`, `limit`)
+never count. If object storage itself is down, follow
+[FaasObjectStorage](FaasObjectStorage.md) first: prefix runs recover once
+listing works, and a failed listing is retried by running the job again.

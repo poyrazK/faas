@@ -132,8 +132,8 @@ jobs:
         working-directory: sdk/python
       - name: Publish source drift for remote regeneration handoff
         run: |
-          git add --intent-to-add sdk/node/src/generated sdk/python/faas_sdk
-          git diff --binary -- sdk/node/src/generated sdk/python/faas_sdk > /tmp/management-sdk.patch
+          git add --intent-to-add sdk/node/src/generated sdk/python/gregale
+          git diff --binary -- sdk/node/src/generated sdk/python/gregale > /tmp/management-sdk.patch
           python - <<'PYCODE'
           import base64
           data = open('/tmp/management-sdk.patch', 'rb').read()
@@ -142,4 +142,4 @@ jobs:
               print('SDK_PATCH_CHUNK ' + encoded[i:i+6000])
           print('SDK_PATCH_BYTES ' + str(len(data)))
           PYCODE
-          git diff --exit-code -- sdk/node/src/generated sdk/python/faas_sdk
+          git diff --exit-code -- sdk/node/src/generated sdk/python/gregale

@@ -7,6 +7,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -22,6 +24,10 @@ import (
 type SandboxClaim struct {
 	ID        string
 	AccountID string
+	// NetworkAppliedRevision is the network revision the session's VM last
+	// applied (ADR-20261210094342 §3): what a reattached VM still runs. A
+	// booted VM runs SandboxLease.NetworkRevision as of the claim.
+	NetworkAppliedRevision int64
 	// EgressProxyID and EgressProxySealed are a web session's customer
 	// egress proxy, its URL sealed to the fleet recipient
 	// (ADR-20261202083459 §1). An id without a sealed URL is a proxy
@@ -78,6 +84,12 @@ type SandboxClaim struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list
+	// (ADR-20261214102716 §3), nil for none; its start command carries it.
+	RequestRules []api.SandboxBrowserRequestRule
+	// RequestRulesRevision is RequestRules' revision; the guest starts at it,
+	// so an older live change does not replace them.
+	RequestRulesRevision int64
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -109,8 +121,11 @@ type SandboxClaim struct {
 	// ForkOf is a fork's source session (ADR-20261122132055 §3): Resume is
 	// the source's capture, which the shared store holds, and the volume
 	// restores from the source's backup VolumeBackupID.
-	ForkOf     string
-	LeaseToken string
+	ForkOf string
+	// CheckpointID: the session starts from a checkpoint
+	// (ADR-20261209094558 §1.4); it restores as a fork does.
+	CheckpointID string
+	LeaseToken   string
 	// CreatedAt is when apid admitted the session: the start of its
 	// sandbox_session_start_seconds queue stage (ADR-20261128180407).
 	CreatedAt time.Time
@@ -147,19 +162,44 @@ type SandboxCapture struct {
 	// with that backup.
 	VolumeBackupID string
 	HasVolume      bool
+	// DeltaBase is the capture whose memory this one's went up as a delta
+	// against, "" for a whole image; DeltaDepth is its place in the chain
+	// and DeltaChainKeys the mem keys of every base, nearest first, the
+	// shared store must hold too (ADR-20261122132055 memory delta
+	// amendment).
+	DeltaBase      string
+	DeltaDepth     int
+	DeltaChainKeys []string
 }
 
 // SandboxLease is what a renewal reports: the fields apid may change while
 // agentd holds the session.
 type SandboxLease struct {
 	CloseRequested bool
+	// CloseCode and CloseMessage are the outcome a requested close records:
+	// a revoked key's or exhausted budget's reason, "" for an ordinary close
+	// (ADR-20261209153953 amendment 1).
+	CloseCode, CloseMessage string
 	// PauseRequested: apid asked to pause a persistent session.
 	PauseRequested bool
 	// ForkRequested: apid queued forks of the running session and waits for
 	// its fork capture (ADR-20261122132055 §3).
 	ForkRequested bool
-	IdleTimeout   time.Duration
-	ExpiresAt     time.Time
+	// CheckpointRequested: apid recorded checkpoints of the running session
+	// and waits for their capture (ADR-20261209094558 §1.3).
+	CheckpointRequested bool
+	// VolumeVersionRequested: apid asked for a version of a named volume the
+	// session writes (ADR-20261209094558 §2.3).
+	VolumeVersionRequested bool
+	IdleTimeout            time.Duration
+	ExpiresAt              time.Time
+	// RenewedAt is the database's clock at the renewal: a capture or
+	// version asked for after it answers every request made by then, with
+	// no skew between agentd's clock and apid's rows.
+	RenewedAt time.Time
+	// NetworkRevision is the session's network policy revision
+	// (ADR-20261210094342 §3); agentd sends the VM a newer one.
+	NetworkRevision int64
 }
 
 // ClaimSandbox moves the oldest claimable queued session to starting under
@@ -207,10 +247,11 @@ type SandboxPlacement struct {
 
 // ClaimDetachedSandbox takes over a running persistent session whose
 // replica stopped renewing, within grace of its lease (ADR-20261122132055
-// §7): the claim reattaches to its VM.
+// §7): the claim reattaches to its VM. With WithSandboxEphemeralDetach, an
+// ephemeral session without a task too.
 func (s *Store) ClaimDetachedSandbox(ctx context.Context, owner, token string, ttl, grace time.Duration) (SandboxClaim, bool, error) {
 	row, err := s.q.ClaimDetachedSandboxSession(ctx, s.pool, sqlc.ClaimDetachedSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
-		TtlSeconds: ttl.Seconds(), GraceSeconds: grace.Seconds()})
+		TtlSeconds: ttl.Seconds(), EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace.Seconds()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxClaim{}, false, nil
 	}
@@ -240,7 +281,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 	if row.State == SandboxResuming && row.CaptureID != "" {
 		resume = &SandboxCapture{ID: row.CaptureID, NodeID: row.CaptureNodeID, StorageKey: row.CaptureStorageKey,
 			VMStateStorageKey: row.CaptureVmstateStorageKey, FCVersion: row.CaptureFcVersion, MemBytes: row.CaptureMemBytes,
-			Remote: row.Durability == "remote"}
+			Remote: row.Durability == "remote", DeltaDepth: int(row.CaptureDeltaDepth)}
 	}
 	volumeBackup, forkOf := row.VolumeBackupID, ""
 	if row.ForkCaptureID != "" {
@@ -252,7 +293,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
 	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed,
-		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
+		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf,
+		CheckpointID: row.CheckpointID, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,
 		VolumeStoredBackupID: row.VolumeStoredBackupID, ID: row.ID, AccountID: row.AccountID, Plan: row.Plan, RAMMB: int(row.RamMb), Network: row.NetworkMode,
 		WorkspaceKey: row.WorkspaceKey, WorkspaceMissing: row.WorkspaceMissing, ImageKey: row.ImageKey,
@@ -262,8 +304,11 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		RequestRules:           claimRequestRules(row.BrowserRequestRules),
+		RequestRulesRevision:   row.BrowserRequestRulesRevision,
+		NetworkAppliedRevision: row.NetworkAppliedRevision,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
-			ExpiresAt: row.ExpiresAt.Time.UTC()}}, nil
+			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil
 }
 
 // MarkSandboxPlaced records the node schedd placed the session on, before
@@ -275,10 +320,47 @@ func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instan
 
 // MarkSandboxReady records where the session's VM runs and moves it to
 // ready.
+//
+// A browser session restored from a fork's or checkpoint's capture gets a
+// request_rules resync action with its stored rules, queued with the ready
+// mark (ADR-20261214102716 §3): the restored browser holds the rules of the
+// capture's time.
 func (s *Store) MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error {
-	n, err := s.q.MarkSandboxSessionReady(ctx, s.pool, sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID,
-		SessionID: id, LeaseToken: token})
-	return fenced(n, err, "mark session ready")
+	params := sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token}
+	resynced := false
+	try := func(tx pgx.Tx) error {
+		row, err := s.q.MarkSandboxSessionReady(ctx, tx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("mark session ready: %w", err)
+		}
+		if !row.Restored || !row.Browser || row.BrowserRequestRulesRevision == 0 {
+			return nil
+		}
+		args := SandboxActionArgs{RequestRules: &api.SandboxBrowserRequestRulesAction{Revision: row.BrowserRequestRulesRevision,
+			Rules: claimRequestRules(row.BrowserRequestRules), Resync: true}}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return fmt.Errorf("encode request rules resync: %w", err)
+		}
+		if _, err := s.q.InsertSandboxRequestRulesResync(ctx, tx, sqlc.InsertSandboxRequestRulesResyncParams{SessionID: id,
+			AccountID: row.AccountID, Args: raw, IdempotencyKey: "request-rules-resync"}); err != nil {
+			return fmt.Errorf("queue request rules resync: %w", err)
+		}
+		resynced = true
+		return nil
+	}
+	err := pgx.BeginFunc(ctx, s.pool, try)
+	// An action queued at the same moment took the seq: try again.
+	for attempt := 1; attempt < apiActionInsertAttempts && isUniqueViolation(err); attempt++ {
+		err = pgx.BeginFunc(ctx, s.pool, try)
+	}
+	if err == nil && resynced {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, id)
+	}
+	return err
 }
 
 // RenewSandbox extends the lease and records the last call agentd has seen.
@@ -292,8 +374,11 @@ func (s *Store) RenewSandbox(ctx context.Context, id, token string, ttl time.Dur
 	if err != nil {
 		return SandboxLease{}, fmt.Errorf("renew session lease: %w", err)
 	}
-	return SandboxLease{CloseRequested: row.CloseRequested, PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
-		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC()}, nil
+	return SandboxLease{CloseRequested: row.CloseRequested, CloseCode: row.CloseReasonCode, CloseMessage: row.CloseReasonMessage,
+		PauseRequested: row.PauseRequested, ForkRequested: row.ForkRequested,
+		CheckpointRequested: row.CheckpointRequested, VolumeVersionRequested: row.VolumeVersionRequested,
+		IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second, ExpiresAt: row.ExpiresAt.Time.UTC(),
+		RenewedAt: row.RenewedAt.Time.UTC(), NetworkRevision: row.NetworkRevision}, nil
 }
 
 // MarkSandboxResumed moves a resumed session to ready on its new VM
@@ -372,7 +457,7 @@ func (s *Store) RecordAbandonedSandboxCapture(ctx context.Context, sessionID str
 func (s *Store) MarkSandboxPaused(ctx context.Context, id, token string, c SandboxCapture, retention time.Duration, resume bool) error {
 	n, err := s.q.MarkSandboxSessionPaused(ctx, s.pool, sqlc.MarkSandboxSessionPausedParams{SessionID: id, LeaseToken: token, ResumeAfter: resume,
 		CaptureID: c.ID, NodeID: c.NodeID, StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey, FcVersion: c.FCVersion,
-		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID,
+		MemBytes: c.MemBytes, VmstateBytes: c.VMStateBytes, HasBacking: c.HasBacking, VolumeBackupID: c.VolumeBackupID, DeltaBase: c.DeltaBase,
 		RetentionSeconds: retention.Seconds()})
 	return fenced(n, err, "mark session paused")
 }
@@ -402,7 +487,8 @@ func (s *Store) NodeOnlySandboxCaptures(ctx context.Context, limit int) ([]Sandb
 	out := make([]SandboxCapture, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, StorageKey: r.StorageKey,
-			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID, HasVolume: r.HasVolume})
+			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID, HasVolume: r.HasVolume,
+			DeltaChainKeys: r.DeltaChainKeys})
 	}
 	return out, nil
 }
@@ -500,7 +586,8 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, 0, 0, fmt.Errorf("pause expired persistent sessions: %w", err)
 	}
 	requeued += paused
-	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, grace); err != nil {
+	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, sqlc.FailExpiredLiveSandboxSessionsParams{
+		EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace}); err != nil {
 		return requeued, 0, 0, fmt.Errorf("fail expired sessions: %w", err)
 	}
 	if expired, err = s.q.ExpireQueuedSandboxSessions(ctx, s.pool); err != nil {
@@ -520,4 +607,16 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, failed, expired, fmt.Errorf("fail sessions without their image: %w", err)
 	}
 	return requeued, failed + unavailable, expired, nil
+}
+
+// claimRequestRules is a claimed session's effective request rule list. A
+// stored list that does not decode boots without rules rather than not at
+// all: apid checked it, so this is a store bug, and the session's reads
+// still show the stored list.
+func claimRequestRules(raw []byte) []api.SandboxBrowserRequestRule {
+	var r api.SandboxBrowserRequestRules
+	if len(raw) == 0 || json.Unmarshal(raw, &r) != nil {
+		return nil
+	}
+	return r.Effective()
 }

@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -160,7 +161,8 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, o
 		Browser: true, Record: open.Record, Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb, EgressProxy: open.EgressProxy},
 		IdleTimeoutS: idle, LifetimeS: lifetime, MaxActions: open.MaxActions, Locale: open.Locale, Timezone: open.Timezone,
 		Geolocation: open.Geolocation, Device: open.Device, Viewport: open.Viewport, UserAgent: open.UserAgent,
-		CaptureBodies: open.CaptureBodies, Dialogs: open.Dialogs}})
+		CaptureBodies: open.CaptureBodies, Dialogs: open.Dialogs,
+		RequestRules: open.RequestRules.RequestRules, BlockResourceTypes: open.RequestRules.BlockResourceTypes}})
 	if prob != nil {
 		return sb, false, prob
 	}
@@ -212,6 +214,10 @@ func ActionResultView(id string, seq int, res agentstore.SandboxActionResult) ap
 	out := api.SandboxActionResult{SandboxID: id, Seq: seq, Kind: res.Kind, URL: res.Args.URL, Ref: res.Args.Ref, Key: res.Args.Key,
 		Direction: res.Args.Direction, Values: res.Args.Values, WaitFor: res.Args.WaitFor, WaitMS: res.Args.WaitMS, Paths: res.Args.Paths,
 		Tab: res.Args.Tab, Tool: res.Args.Tool, State: res.State, ExitCode: res.ExitCode}
+	if slices.Contains(api.SandboxBrowserActionKinds, res.Kind) {
+		// ADR-20261211201414: a desktop action's button is its own.
+		out.Button, out.SandboxBrowserForm = res.Args.Button, res.Args.SandboxBrowserForm
+	}
 	if res.Screenshot.Key != "" && res.Screenshot.Bytes > 0 {
 		out.ScreenshotURL = "/v1/sandboxes/" + id + "/actions/" + strconv.Itoa(seq) + "/screenshot"
 	}

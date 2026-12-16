@@ -41,7 +41,7 @@ func (r PutAppSecretRequest) Validate(maxBytes int) *Problem {
 //
 // ADR-092 PR-B: scope is selected via ?scope= on the URL path,
 // NOT in the body — the body stays byte-equivalent to pre-PR-B
-// callers. Mirrors Python sdk/python/faas_sdk/models/rotate_app_secret_request.py
+// callers. Mirrors Python sdk/python/gregale/models/rotate_app_secret_request.py
 // and Node sdk/node/src/generated/models/RotateAppSecretRequest.ts.
 type RotateAppSecretRequest struct {
 	Value string `json:"value"`
@@ -55,7 +55,7 @@ type RotateAppSecretRequest struct {
 // rotated but the kid was not stampable (rare — happens only if apid
 // started without host.age.pub, which the handler 503s for instead).
 //
-// Mirrors Python sdk/python/faas_sdk/models/rotate_app_secret_response.py
+// Mirrors Python sdk/python/gregale/models/rotate_app_secret_response.py
 // and Node sdk/node/src/generated/models/RotateAppSecretResponse.ts.
 type RotateAppSecretResponse struct {
 	Key       string `json:"key"`

@@ -40,6 +40,7 @@ func (s *Service) workspace(r *http.Request, scope Scope) (dashboard.StoredWorkf
 		{Name: "alert-incident-io", Description: "Fire and resolve an incident.io alert with your Gregale alerts.", Setup: "Connect an incident.io integration, replace its placeholder ID, and set the alert source."},
 		{Name: "budget-stop-incident-io", Description: "Page through incident.io when a budget stops work.", Setup: "Connect an incident.io integration, replace its placeholder ID, and set the alert source."},
 		{Name: "customer-lifecycle-slack", Description: "Post Product Control customer changes to Slack.", Setup: "Connect a Slack integration, replace its placeholder ID, and set the channel."},
+		{Name: "issue-resolved-notify-customers", Description: "Mail the customer organizations linked to an issue when it is resolved.", Setup: "Connect an integration for your Auth app with a members:notify admin key, replace its placeholder ID, and set the title and body."},
 	} {
 		item.URL = "/dashboard/apps/" + url.PathEscape(scope.Slug) + "/workflows/stored?template=" + url.QueryEscape(item.Name)
 		data.Starters = append(data.Starters, item)

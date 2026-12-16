@@ -5,9 +5,9 @@ from uuid import UUID
 import httpx
 import pytest
 
-from faas_sdk.preview.api.apps import list_binding_verification_runs
-from faas_sdk.preview.api.projects import list_project_binding_verification_runs
-from faas_sdk.client import Client
+from gregale.preview.api.apps import list_binding_verification_runs
+from gregale.preview.api.projects import list_project_binding_verification_runs
+from gregale.client import Client
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])

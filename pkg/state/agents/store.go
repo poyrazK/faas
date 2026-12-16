@@ -269,6 +269,17 @@ type RunFilter struct {
 type Store struct {
 	pool *pgxpool.Pool
 	q    *sqlc.Queries
+	// ephemeralDetach: see WithSandboxEphemeralDetach.
+	ephemeralDetach bool
+}
+
+// WithSandboxEphemeralDetach lets an ephemeral session without a task wait
+// for a reattach after its replica's stream ends, as a persistent one does
+// (ADR-20261122132055 amendment "adoption across a vmmd restart", step 3;
+// FAAS_SANDBOX_EPHEMERAL_DETACH). Startup only.
+func (s *Store) WithSandboxEphemeralDetach(on bool) *Store {
+	s.ephemeralDetach = on
+	return s
 }
 
 // New returns a store over pool.

@@ -27,6 +27,24 @@ func (c *Client) UpdateSandbox(ctx context.Context, id string, req UpdateSandbox
 	return out, c.do(ctx, http.MethodPatch, "/v1/sandboxes/"+url.PathEscape(id), req, &out)
 }
 
+// SandboxUsage reads a session's measured usage and its unbilled estimate
+// (ADR-20261214155209 §1).
+func (c *Client) SandboxUsage(ctx context.Context, id string) (SandboxUsage, error) {
+	var out SandboxUsage
+	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/usage", nil, &out)
+}
+
+// SandboxStats reads a running session's live CPU, memory, network and disk
+// with its session token (ADR-20261214155209 §2).
+func (c *Client) SandboxStats(ctx context.Context, id, token string) (SandboxStats, error) {
+	var out SandboxStats
+	raw, err := c.SandboxData(ctx, id, token, http.MethodGet, "/stats", nil, nil)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
 // ExposeSandboxPort gives a guest port a preview URL; a private port's
 // answer carries its preview token.
 func (c *Client) ExposeSandboxPort(ctx context.Context, id string, req ExposeSandboxPortRequest) (SandboxPort, error) {
@@ -38,6 +56,13 @@ func (c *Client) ExposeSandboxPort(ctx context.Context, id string, req ExposeSan
 func (c *Client) ListSandboxPorts(ctx context.Context, id string) (SandboxPortList, error) {
 	var out SandboxPortList
 	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/ports", nil, &out)
+}
+
+// GetSandboxPort reads one exposed port; a private port's answer carries a
+// fresh preview token.
+func (c *Client) GetSandboxPort(ctx context.Context, id string, port int) (SandboxPort, error) {
+	var out SandboxPort
+	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, &out)
 }
 
 // CloseSandboxPort stops a port's preview URL answering.

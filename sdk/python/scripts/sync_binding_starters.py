@@ -6,13 +6,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SOURCE = ROOT / "sdk/python/faas_sdk"
+SOURCE = ROOT / "sdk/python/gregale"
 TARGETS = {
     "rest-api-postgres-python": ["async_postgres_pool_runtime", "async_secret_reload_runtime"],
     "object-storage-python": ["async_object_storage_runtime", "async_secret_reload_runtime"],
 }
 HEADER = "# Generated from sdk/python; run python sdk/python/scripts/sync_binding_starters.py.\n"
-# Preview runtimes live in faas_sdk.preview and import the package's shared
+# Preview runtimes live in gregale.preview and import the package's shared
 # helpers with `..` (ADR-20261023115741); starters vendor one flat directory.
 PREVIEW = SOURCE / "preview"
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/netip"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/runtimeadmission"
@@ -22,6 +23,9 @@ type RuntimeInstancePublication struct {
 	ReleaseConfig                                *DeploymentRuntimeConfig
 	AdmissionReceipt, PromotionReceipt           *runtimeadmission.Receipt
 	RuntimeUpgradeColdBoot                       *RuntimeUpgradeColdBoot
+	// StartupCPUBoostUntil shortens a boot's provisional CPU reservation
+	// atomically with RUNNING. Zero leaves the reservation unchanged.
+	StartupCPUBoostUntil time.Time
 	// Bookkeeping, when set, commits a wake's bookkeeping with the
 	// publication instead of after it.
 	Bookkeeping *RuntimePublicationBookkeeping
@@ -68,7 +72,18 @@ type RuntimeInstancePublicationStore interface {
 	RecordObservedWorkloadClass(context.Context, string, string, string, WorkloadClass) (bool, error)
 }
 
+func (ins *Instance) applyStartupCPUBoostUntil(until time.Time) {
+	if !until.IsZero() {
+		stamp := until.UTC()
+		ins.StartupCPUBoostUntil = &stamp
+	}
+}
+
 func validateRuntimeInstancePublication(p RuntimeInstancePublication) error {
+	if !p.StartupCPUBoostUntil.IsZero() && (p.targetState() != string(StateRunning) ||
+		(p.ExpectedState != string(StateWaking) && p.ExpectedState != string(StateColdBooting))) {
+		return ErrInvalidArgument
+	}
 	if err := validateOwnedNativeReceipt(p); err != nil {
 		return err
 	}

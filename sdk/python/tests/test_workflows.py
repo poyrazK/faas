@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from faas_sdk.workflows import (
+from gregale.workflows import (
     WORKFLOW_CODE_PROTOCOL,
     WORKFLOW_RESPONSE_MAX_BYTES,
     NonRetryableError,
@@ -259,7 +259,7 @@ def test_workflow_requires_async_function():
 def test_call_parks_on_the_callee_and_resumes_with_its_output():
     # ADR-20261113120824 section 2: wf.call reports a call operation and
     # suspends; a recorded call returns the output or raises WorkflowCallError.
-    from faas_sdk.workflows import WorkflowCallError
+    from gregale.workflows import WorkflowCallError
 
     @workflow("signup")
     async def signup(data, wf):

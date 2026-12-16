@@ -60,6 +60,9 @@ One SecLang `SecRule` per rule (a chain counts as one):
   The gateway first undoes gzip, deflate and br, a declared UTF-16, UTF-32,
   UTF-7 or other non-ASCII charset and a UTF-8 BOM, as Express does
   (ADR-20261202210153 amendment 9), so rules see the body the app parses;
+  a br stream with a window over 4 MiB is only scanned as sent, and decode
+  time counts against the app's and the client network's budget
+  (amendment 10);
 - metadata, transforms and `chain` only. No `deny`, `block`, `ctl`,
   `setvar`, `nolog` or file operators: the rule's mode decides what a match
   does;

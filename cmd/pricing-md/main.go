@@ -48,7 +48,7 @@ func render() string {
 			formatDuration(l.IdleTimeoutS), formatDuration(int(l.RequestBudgetMaxDuration().Seconds())))
 	}
 	b.WriteString("\n## What each limit means\n\n")
-	b.WriteString("- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance.\n")
+	b.WriteString("- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance. One [Gregale Auth](application-auth.md) app per account doesn't count; its running time still counts toward the included GB-RAM-hours.\n")
 	b.WriteString("- **PR preview environments** is the separate limit for temporary pull-request previews: one per open pull request, however many workloads it runs. One environment runs at most as many workloads as the plan can deploy, and a closed pull request frees its environment at once. See [PR preview environments](preview-environments.md#quota).\n")
 	// 80 is production's app_request_concurrency_default (runtime config,
 	// ADR-20261101215228); change this line when that value changes.
@@ -114,6 +114,7 @@ func render() string {
 		api.RealtimeAccountNodeSharePercent)
 	renderObjectStorage(&b)
 	renderManagedPostgres(&b)
+	renderSandboxStorage(&b)
 	b.WriteString("\n## Choose a plan\n\n")
 	b.WriteString("Start on **Free** for a small public API or a trial. **Hobby** unlocks the paid observability, async, and data surfaces. **Pro** is the normal production tier for teams, while **Scale** raises the app, concurrency, RAM, and usage ceilings. Feature maturity and entitlement are listed in the [capability matrix](capabilities.md).\n\n")
 	b.WriteString("Plan changes are safe to preview with `gregale billing plan`; quota errors include the exact observed value, limit, and next action.\n")
@@ -142,6 +143,25 @@ func renderObjectStorage(b *strings.Builder) {
 	}
 	fmt.Fprintf(b, "\nIncluded storage is the average over the month, so 20 GiB held for half a month uses 10 GiB of it. A lower spend cap lowers how much a paid plan stores: a $0 cap stops at the included storage. Need more than the plan stores? Ask support to raise your account's ceiling; your spend cap still applies. At the ceiling, uploads are refused, and downloads stop while you store more than it until you delete objects. A downgrade waits until your data fits. Every plan stores up to %s objects per account, counting retained versions. Egress counts the bytes Gregale serves from your buckets, through `s3.gregale.dev`, signed URLs and public buckets; a public object served from the CDN's cache does not count. At the egress limit, requests other than deletes are refused until the month ends; at the request limit, every request is refused until the month ends. See [object storage](object-storage.md#limits).\n",
 		formatCount(api.MaxObjectStorageAccountKeys))
+}
+
+// renderSandboxStorage lists each plan's free stored bytes of paused sandbox
+// sessions and the rate beyond them (ADR-20261122132055 §8 amendment 2).
+func renderSandboxStorage(b *strings.Builder) {
+	b.WriteString("\n## Sandbox storage\n\n")
+	fmt.Fprintf(b, "Paused sandbox sessions keep their memory capture, volume backup, browser profiles and recordings in storage. Each paid plan stores an average amount free each month; storage beyond it costs %s per GiB-month. It is separate from the plan's object storage. Free has no persistent sessions.\n\n",
+		formatPrice(api.SandboxStorageMillicentsPerGiBMonth))
+	b.WriteString("| Plan | Free sandbox storage | Beyond it |\n")
+	b.WriteString("|---|---:|---|\n")
+	for _, plan := range api.Plans {
+		free := api.SandboxPausedBytesFreePerAccount[plan.PlanIndex()]
+		if free == 0 {
+			fmt.Fprintf(b, "| **%s** | — | — |\n", titlePlan(plan))
+			continue
+		}
+		fmt.Fprintf(b, "| **%s** | %s | %s per GiB-month |\n", titlePlan(plan), formatGiB(free), formatPrice(api.SandboxStorageMillicentsPerGiBMonth))
+	}
+	b.WriteString("\nStorage is measured every hour and averaged over the month, so 20 GiB held for half a month counts as 10 GiB. A fork's own capture is not counted. The charge counts toward your [spend cap](billing.md#spend-cap). `GET /v1/sandbox-storage` shows the hours measured so far.\n")
 }
 
 // renderManagedPostgres lists each plan's managed PostgreSQL allowances and

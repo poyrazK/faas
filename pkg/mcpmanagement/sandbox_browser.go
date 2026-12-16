@@ -54,6 +54,7 @@ var browserTools = map[string]string{
 	"gregale_sandbox_browser_screenshot":    api.SandboxBrowserMCPScreenshotTool,
 	"gregale_sandbox_browser_tabs":          "browser_tabs",
 	"gregale_sandbox_browser_file_upload":   "browser_file_upload",
+	"gregale_sandbox_browser_drag":          "browser_drag",
 }
 
 type browserNavigateArgs struct {
@@ -109,6 +110,16 @@ type browserHoverArgs struct {
 	Target    string `json:"target" jsonschema:"Exact target element reference from the last snapshot (e.g. e12), or a unique element selector"`
 	Element   string `json:"element,omitempty" jsonschema:"Human-readable description of the element, for the session's timeline"`
 	MaxChars  int    `json:"max_chars,omitempty" jsonschema:"Characters of the tool's text answer to keep, 1 to 100000; default 20000"`
+}
+
+// browserDragArgs is browser_drag's (ADR-20261211201414 §6).
+type browserDragArgs struct {
+	SandboxID    string `json:"sandbox_id" jsonschema:"Browser session (gregale_create_sandbox with browser: true)"`
+	StartTarget  string `json:"start_target" jsonschema:"The element to drag: exact target element reference from the last snapshot (e.g. e12), or a unique element selector"`
+	StartElement string `json:"start_element,omitempty" jsonschema:"Human-readable description of the element to drag, for the session's timeline"`
+	EndTarget    string `json:"end_target" jsonschema:"The element to drop it on: exact target element reference from the last snapshot, or a unique element selector"`
+	EndElement   string `json:"end_element,omitempty" jsonschema:"Human-readable description of the drop target, for the session's timeline"`
+	MaxChars     int    `json:"max_chars,omitempty" jsonschema:"Characters of the tool's text answer to keep, 1 to 100000; default 20000"`
 }
 
 type browserWaitForArgs struct {
@@ -184,6 +195,13 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 			setIf(args, "element", a.Element, a.Element != "")
 			return m.browserCall(ctx, a.SandboxID, "gregale_sandbox_browser_hover", args, a.MaxChars)
 		})
+	registerTool(s, m, "gregale_sandbox_browser_drag", "Drag an element of a browser session's page onto another, as Playwright MCP's browser_drag."+untrusted, false,
+		func(ctx context.Context, a browserDragArgs) (any, error) {
+			args := map[string]any{"startTarget": a.StartTarget, "endTarget": a.EndTarget}
+			setIf(args, "startElement", a.StartElement, a.StartElement != "")
+			setIf(args, "endElement", a.EndElement, a.EndElement != "")
+			return m.browserCall(ctx, a.SandboxID, "gregale_sandbox_browser_drag", args, a.MaxChars)
+		})
 	registerTool(s, m, "gregale_sandbox_browser_wait_for", "Wait in a browser session for text to appear or disappear, or for some seconds, as Playwright MCP's browser_wait_for."+untrusted, true,
 		func(ctx context.Context, a browserWaitForArgs) (any, error) {
 			if a.Time != nil && (*a.Time <= 0 || *a.Time > 25) {
@@ -219,8 +237,10 @@ func registerSandboxBrowser(s *mcp.Server, m *management) {
 		})
 	registerSandboxBrowserCapture(s, m)
 	registerSandboxBrowserDialogs(s, m)
+	registerSandboxBrowserRequestRules(s, m)
 	registerSandboxBrowserStorageState(s, m)
 	registerSandboxBrowserPDF(s, m)
+	registerSandboxBrowserExtract(s, m)
 }
 
 type browserScreenshotArgs struct {

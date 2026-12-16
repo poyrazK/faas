@@ -112,14 +112,14 @@ func TestPersistentSandboxPausesOnRequestAndResumes(t *testing.T) {
 	if sb.ResumedCold || sb.PausedAt != nil || sb.Durability != "" || sb.NodeID != "agents-1" || !sb.ExpiresAt.After(time.Now().Add(23*time.Hour)) {
 		t.Fatalf("resumed session = %+v", sb)
 	}
-	// The capture is used: the sweep deletes its objects and its row.
+	// The capture is used, but the VM was restored from it: the sweep keeps
+	// it while the session runs, as its next pause's memory delta base
+	// (memory delta amendment).
 	if err := sbx.SweepOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for key := range blobs.blob {
-		if strings.Contains(key, capture) {
-			t.Fatalf("the used capture's %s was kept", key)
-		}
+	if _, ok := blobs.blob[mem]; !ok {
+		t.Fatal("the sweep deleted the capture the running VM was restored from")
 	}
 	if _, err := store.CloseSandbox(ctx, account, id); err != nil {
 		t.Fatal(err)
@@ -127,6 +127,15 @@ func TestPersistentSandboxPausesOnRequestAndResumes(t *testing.T) {
 	<-done
 	if sb := sandboxState(t, store, id); sb.State != agentstore.SandboxClosed {
 		t.Fatalf("closed session = %s", sb.State)
+	}
+	// The session ended: the sweep deletes the used capture's objects.
+	if err := sbx.SweepOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for key := range blobs.blob {
+		if strings.Contains(key, capture) {
+			t.Fatalf("the used capture's %s was kept", key)
+		}
 	}
 }
 

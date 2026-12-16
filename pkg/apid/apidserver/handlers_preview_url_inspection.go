@@ -90,7 +90,7 @@ func (s *server) resolvePreviewURLInspection(ctx context.Context, input api.Prev
 	member, root, parent state.App, deploymentID string, revision int, problem *api.Problem,
 ) {
 	if input.Path != "" {
-		if !strings.EqualFold(host, s.platformHost()) {
+		if !isDashboardLinkHost(host, s.platformHost()) {
 			return member, root, parent, "", 0, api.ErrValidation("use an exact deployment link from this Gregale dashboard")
 		}
 		slug, id, err := input.DashboardDeployment()

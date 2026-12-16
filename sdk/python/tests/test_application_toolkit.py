@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from faas_sdk.preview import ApplicationToolkit, ApplicationToolkitError, ToolkitAccess, ToolkitMount
+from gregale.preview import ApplicationToolkit, ApplicationToolkitError, ToolkitAccess, ToolkitMount
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "request-contracts/application-toolkit.json").read_text())
 URI = FIXTURE["uri_prefix"] + "owned"

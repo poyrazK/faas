@@ -89,7 +89,7 @@ func (s *server) checkPromotionRepairPreview(ctx context.Context, store state.Pr
 	proof := api.PreviewVerificationResponse{RootSlug: preview.Slug, CommitSHA: plan.FixCommit, DeploymentID: deployment,
 		HTTPStatus: result.HTTPStatus, Verified: result.HTTPStatus < 300, CheckedAt: time.Now().UTC(), CheckedPath: plan.Path}
 	if proof.Verified {
-		proof.ReviewURL = api.PreviewDeploymentReviewURL(s.platformHost(), preview.Slug, deployment)
+		proof.ReviewURL = api.PreviewDeploymentReviewURL(dashboardAPIHost(s.platformHost()), preview.Slug, deployment)
 	}
 	return store.CompletePromotionRepairPreview(ctx, claim, env.Set, proof)
 }

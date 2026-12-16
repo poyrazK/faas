@@ -14,27 +14,17 @@ enable a preview cohort or qualify native VM lifecycle or fleet rollout.
 gregale init --template customer-operation-workflow-export --path customer-operation-workflow-export
 ```
 
-The Node SDK is not on npm yet. Build it from its public repository,
-[gregale-dev/gregale-js](https://github.com/gregale-dev/gregale-js), then copy
-the package into the generated source:
+The starter installs the published Node SDK, `@gregale/sdk-node`, from npm:
 
 ```sh
-git clone --depth 1 https://github.com/gregale-dev/gregale-js
-cd gregale-js/packages/sdk-node
-npm ci --ignore-scripts
-npm run build
-npm pack --ignore-scripts
-cd <generated-source>/customer-operation-workflow-export
-mkdir -p packages
-cp /path/to/gregale-js/packages/sdk-node/gregale-sdk-node-*.tgz packages/gregale-sdk.tgz
+cd customer-operation-workflow-export
 npm install --ignore-scripts
 npm test
 ```
 
-Keep `packages/gregale-sdk.tgz` and the generated `package-lock.json` with the source
-for deployment. The builder installs this local package; it does not require a
-public registry release or a repository-relative import. Replace the bundle only
-when deliberately upgrading the SDK and rerun the tests.
+Commit the generated `package-lock.json` with the source, so a deployment installs
+the same SDK version you tested. Upgrade deliberately with
+`npm install @gregale/sdk-node@latest` and rerun the tests.
 
 ## Validate and run locally
 
@@ -58,7 +48,7 @@ npm run typecheck
 
 The freshness check exits nonzero when the file is missing or stale and never
 rewrites it. `npm run typecheck` checks the browser app and workflow progress
-types against the generated declarations and packed SDK without emitting files.
+types against the generated declarations and installed SDK without emitting files.
 
 For a deployment whose Workflow Operations preview has already been qualified, use
 its public app, environment and immutable definition selectors:
@@ -188,7 +178,7 @@ Cooperative cancellation aborts I/O through the scope signal; it cannot undo an
 already committed write or stop code that ignores its signal. Keep file work inside
 its original trusted action and preserve report metadata across approved resumes.
 
-`npm test` exercises the packed SDK's lost acknowledgements, retained-file resume,
+`npm test` exercises the installed SDK's lost acknowledgements, retained-file resume,
 cancellation, input bounds, private bootstrap and progress behavior. Gregale's
 repository checks CLI generation, source packing and example parity, and runs the
 shipped UI in Chromium for login, reload, progress, cancellation and downloads.

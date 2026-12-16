@@ -73,7 +73,7 @@ The Node helper accepts a `Headers` object or Node's incoming header map.
 With an async request API, read raw bytes before decoding JSON:
 
 ```python
-from faas_sdk import verify_webhook
+from gregale import verify_webhook
 
 raw_body = await request.body()
 verified = verify_webhook(webhook_secret, request.headers, raw_body)
