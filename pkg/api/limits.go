@@ -2343,7 +2343,58 @@ const (
 	MCPToolScanFindingsMax         = 100
 	MCPToolScanExcerptMaxRunes     = 120
 	MCPToolScanDescriptionMaxBytes = 4096
+	// Server status (ADR-20261209184217): apid keeps an app's hourly call
+	// status for APIStatusRetentionDays on every plan, flushing its
+	// in-memory sums every APIStatusFlushInterval and holding at most
+	// APIStatusMaxPendingRows app-hours between flushes. A day with fewer
+	// than APIStatusMinDailyCalls counted calls shows "not enough calls".
+	// A status read spans at most APIStatusRetentionDays days, by default
+	// APIStatusDefaultDays.
+	APIStatusRetentionDays = 90
+	APIStatusDefaultDays   = 7
+	// The public listing block (§3) shows MCPListingStatusWindowDays of
+	// availability and latency and a MCPListingStatusStripDays daily strip.
+	MCPListingStatusWindowDays = 30
+	MCPListingStatusStripDays  = 90
+	APIStatusMinDailyCalls     = 20
+	APIStatusFlushInterval     = time.Minute
+	APIStatusMaxPendingRows    = 50_000
+	// Consumer email (§5): Gregale sends at most ConsumerEmailsPerAppPerDay
+	// emails a UTC day for one app, at most one a day to each consumer. An
+	// unsubscribe link stays valid for ConsumerEmailUnsubscribeTTL. A
+	// breaking-change notice names at most ConsumerEmailNoticeMaxTools
+	// tools in at most ConsumerEmailNoticeToolsMaxBytes of JSON (the
+	// column's CHECK allows 16 KiB); the email links the full changelog.
+	ConsumerEmailsPerAppPerDay       = 1000
+	ConsumerEmailUnsubscribeTTL      = 365 * 24 * time.Hour
+	ConsumerEmailNoticeMaxTools      = 50
+	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
+
+// Call outcomes a consumer usage event reports for the app's status
+// (ADR-20261209184217 §1).
+const (
+	// APICallOutcomeOK: the guest answered below 500, or the gateway served
+	// it without the guest (a cached or redirected response).
+	APICallOutcomeOK = "ok"
+	// APICallOutcomeAppError: the guest answered with a 5xx.
+	APICallOutcomeAppError = "app_error"
+	// APICallOutcomePlatformError: a 5xx the guest never began to answer
+	// (failed wake, capacity, queue timeout, unreachable target).
+	APICallOutcomePlatformError = "platform_error"
+	// APICallOutcomeRefused: a refusal the gateway authored (authentication,
+	// plan and route caps, edge rules, the app's own budget or capacity).
+	APICallOutcomeRefused = "refused"
+)
+
+// ValidAPICallOutcome reports whether outcome is one of the call outcomes.
+func ValidAPICallOutcome(outcome string) bool {
+	switch outcome {
+	case APICallOutcomeOK, APICallOutcomeAppError, APICallOutcomePlatformError, APICallOutcomeRefused:
+		return true
+	}
+	return false
+}
 
 // Consumer and platform tenant controls (ADR-1314, ADR-1315, ADR-1322,
 // ADR-1324).

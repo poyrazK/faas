@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sync/atomic"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/usageoutbox"
 )
 
@@ -58,6 +59,29 @@ func usageUnbillable(r *http.Request, status int) bool {
 // platformFailureUnbillable.
 func platformErrorForSLO(r *http.Request, status int) bool {
 	return platformFailureUnbillable(r, status) && !appBudgetExpiredFrom(r)
+}
+
+// callStatusOutcome is how a call ended for the app's public and seller
+// status (ADR-20261209184217 §1), and the latency to record with it: only a
+// call the guest answered has one. A 5xx the guest never began to answer is
+// a platform error by the availability SLO's rule (platformErrorForSLO); any
+// other response the guest never answered is a gateway refusal when it is an
+// error, and served by the gateway otherwise.
+func callStatusOutcome(r *http.Request, status, latencyMS int) (string, int) {
+	if _, answered := FirstByteFrom(r); answered {
+		latencyMS = min(max(latencyMS, 0), 86_400_000)
+		if status >= http.StatusInternalServerError {
+			return api.APICallOutcomeAppError, latencyMS
+		}
+		return api.APICallOutcomeOK, latencyMS
+	}
+	switch {
+	case platformErrorForSLO(r, status):
+		return api.APICallOutcomePlatformError, 0
+	case status >= http.StatusBadRequest:
+		return api.APICallOutcomeRefused, 0
+	}
+	return api.APICallOutcomeOK, 0
 }
 
 // capacityRefusalForSLO reports whether a response counts in
