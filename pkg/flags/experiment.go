@@ -25,17 +25,33 @@ const (
 const (
 	ExperimentMetricConversion = "conversion"
 	ExperimentMetricMean       = "mean"
+	// ExperimentMetricAICost compares the mean AI gateway cost per exposed
+	// customer, in millicents; lower is better (ADR-20261215190241 §4).
+	ExperimentMetricAICost = "ai_cost"
+	// ExperimentMetricAICostEvent is the metric event stored for ai_cost,
+	// which reads no event.
+	ExperimentMetricAICostEvent = "ai.cost"
 )
 
 // ValidMetricKind reports whether kind is a metric kind.
 func ValidMetricKind(kind string) bool {
 	switch kind {
 	case ExperimentMetricConversion, ExperimentMetricMean, ExperimentMetricFunnel, ExperimentMetricRetention,
-		ExperimentMetricRatio, ExperimentMetricPercentile:
+		ExperimentMetricRatio, ExperimentMetricPercentile, ExperimentMetricAICost:
 		return true
 	}
 	return false
 }
+
+// NumericMetric reports whether kind compares a mean value per exposed
+// unit with the numeric machinery (ADR 20261116190208 §2).
+func NumericMetric(kind string) bool {
+	return kind == ExperimentMetricMean || kind == ExperimentMetricAICost
+}
+
+// LowerIsBetter reports whether a smaller value of kind is the better
+// outcome; every kind but ai_cost is higher-is-better.
+func LowerIsBetter(kind string) bool { return kind == ExperimentMetricAICost }
 
 var eventNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 
@@ -333,7 +349,7 @@ type Results struct {
 // cupedTau is the mixing scale of an adjusted comparison: the same as the
 // unadjusted one's.
 func cupedTau(in ResultsInput, control, variant Arm) float64 {
-	if in.Kind != ExperimentMetricMean {
+	if !NumericMetric(in.Kind) {
 		return in.MixingLift
 	}
 	nc, nv := float64(control.Exposed), float64(variant.Exposed)
@@ -386,7 +402,7 @@ func ExperimentResults(in ResultsInput) Results {
 	control.Variant = in.Control
 	value := Arm.Rate
 	compare := CompareSequential
-	if in.Kind == ExperimentMetricMean {
+	if NumericMetric(in.Kind) {
 		value, compare = Arm.Mean, CompareMeans
 	}
 	out.Control, out.ControlRate = control, value(control)

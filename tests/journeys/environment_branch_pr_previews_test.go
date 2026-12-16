@@ -67,6 +67,11 @@ func TestEnvironmentBranchPRPreviews(t *testing.T) {
 	})
 	production := tg.appURL(app)
 	var branchURL string
+	// copiedAPI is api's deployment when the branch first appears: the copy
+	// of production the branch starts from. Status reports only a live
+	// deployment, and api's own build from the pull request takes longer than
+	// the first status poll, so the first one seen is the copy.
+	var copiedAPI string
 	s := newStory(t)
 
 	s.step("base_branch", func(t *testing.T) {
@@ -148,6 +153,9 @@ func TestEnvironmentBranchPRPreviews(t *testing.T) {
 				return false, res.problem()
 			}
 			doc := object(t, res.stdout)
+			if copiedAPI == "" {
+				copiedAPI = branchWorkload(doc, api, "deployment_id")
+			}
 			branchURL = strings.TrimSuffix(branchWorkload(doc, app, "url"), "/")
 			return str(doc, "branch.parent") == "production" && branchURL != "", compact(doc)
 		})
@@ -164,12 +172,14 @@ func TestEnvironmentBranchPRPreviews(t *testing.T) {
 	}
 	s.step("push_rebuilds_only_the_changed_service", func(t *testing.T) {
 		// The first push built both services into the branch; api's build
-		// must be live before the second push can keep it.
+		// must be live before the second push can keep it. Until then the
+		// branch serves its copy of production's api, and a push that finds
+		// api's build unfinished rightly builds api again.
 		var apiDeployment string
 		eventually(t, "api's branch build is live", 15*time.Minute, 10*time.Second, func() (bool, string) {
 			doc := status(t)
 			apiDeployment = branchWorkload(doc, api, "deployment_id")
-			return branchWorkload(doc, api, "status") == "live" && apiDeployment != "", compact(doc)
+			return branchWorkload(doc, api, "status") == "live" && apiDeployment != "" && apiDeployment != copiedAPI, compact(doc)
 		})
 		ghPutFile(t, repo, head, "web/version.txt", "brpr-two\n", "e2e journeys branch preview push "+tg.runID)
 		expectVersion(t, branchURL, "brpr-two", 15*time.Minute)

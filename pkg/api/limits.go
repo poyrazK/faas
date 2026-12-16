@@ -3839,6 +3839,19 @@ const (
 	// before a guardrail can breach, and that control needs before its p95
 	// latency is fixed as the latency threshold.
 	FlagExperimentGuardrailMinRequests = 1000
+	// FlagExperimentSpendFoldLag is how long the reconciler waits before it
+	// folds a minute of AI gateway use and issue events into experiment
+	// units, so late settlements and attributions land
+	// (ADR-20261215190241 §2).
+	FlagExperimentSpendFoldLag = 5 * time.Minute
+	// FlagExperimentAICostGuardrailMinCustomers is how many customers with
+	// AI use each arm needs before the AI cost guardrail can breach
+	// (ADR-20261215190241 §5).
+	FlagExperimentAICostGuardrailMinCustomers = 50
+	// FlagExperimentAICostMaxIncreaseMin and Max bound the AI cost
+	// guardrail's tolerance, a relative increase of the mean (5% to 1000%).
+	FlagExperimentAICostMaxIncreaseMin = 0.05
+	FlagExperimentAICostMaxIncreaseMax = 10.0
 )
 
 // Progressive rollout controls are structural bounds, not plan allowances.

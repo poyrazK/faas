@@ -29,6 +29,7 @@ cd "$repo_root"
 # builds, so the evidence can pin the bytes nodes run. Checkpoint scenarios
 # need a test-tagged vmmd and run in a separate fault-injection pass.
 release_dir=${FAAS_RUN_LIFECYCLE_RELEASE_DIR:-}
+extra_runtimes=()
 if [[ -n $release_dir ]]; then
   [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-recovery ]] || die 'release mode covers the warm/OOM, template and native recovery cohorts only'
   [[ $release_dir == /* && -d $release_dir && ! -L $release_dir ]] || die 'release directory must be an absolute real directory'
@@ -36,6 +37,12 @@ if [[ -n $release_dir ]]; then
     [[ -f $release_dir/$artifact && ! -L $release_dir/$artifact ]] || die "release artifact missing or a symlink: $artifact"
   done
   [[ $(realpath "${FAAS_TEST_KERNEL:-}") == "$release_dir/vmlinux" ]] || die 'release mode needs FAAS_TEST_KERNEL set to the release kernel'
+  # ADR-171 amendment 4: the preview gate cold boots every offered runtime on
+  # its own release base, not only node24.
+  if [[ $cohort == template-clones ]]; then extra_runtimes=(node22 python312 python313); fi
+  for runtime in "${extra_runtimes[@]}"; do
+    [[ -f $release_dir/runner-$runtime-amd64.ext4 && ! -L $release_dir/runner-$runtime-amd64.ext4 ]] || die "release artifact missing or a symlink: runner-$runtime-amd64.ext4"
+  done
   export FAAS_RUN_LIFECYCLE_RELEASE_BINARIES=1
 fi
 expected_go=$(awk '$1 == "go" {language=$2} $1 == "toolchain" {compiler=$2; sub(/^go/, "", compiler)} END {print compiler ? compiler : language}' go.mod)
@@ -127,6 +134,9 @@ exits={"source":source,"oci":oci} if cohort=="baseline" else {cohort.replace("-"
 exits.update(leakcheck_before=before,leakcheck_after=after)
 if sys.argv[9] and cohort=="native-recovery":
     exits["fault_injection"]=fault
+if sys.argv[9] and cohort=="template-clones":
+    # The per-runtime cold boots ran in the same go test as the matrix.
+    exits["runtime_bases"]=warm
 Path(sys.argv[1],"process-exits.json").write_text(json.dumps(exits,indent=2)+"\n")
 PY
   if ((rc == 0 && after_rc == 0)); then
@@ -205,6 +215,15 @@ if [[ -n $release_dir ]]; then
   debugfs -R "dump /sbin/init $stage/work/staged-init" "$FAAS_TEST_EXECUTION_BASE" >>"$output/build.log" 2>&1
   cmp "$FAAS_GUEST_INIT" "$stage/work/staged-init" || die 'release base does not carry the release guest init'
   chmod 0444 "$FAAS_TEST_EXECUTION_BASE"
+  for runtime in "${extra_runtimes[@]}"; do
+    staged=$stage/work/run-$runtime.ext4
+    cp --reflink=auto --sparse=always "$release_dir/runner-$runtime-amd64.ext4" "$staged"
+    cmp "$release_dir/runner-$runtime-amd64.ext4" "$staged" || die "release $runtime base copy changed bytes"
+    debugfs -R "dump /sbin/init $stage/work/staged-init-$runtime" "$staged" >>"$output/build.log" 2>&1
+    cmp "$FAAS_GUEST_INIT" "$stage/work/staged-init-$runtime" || die "release $runtime base does not carry the release guest init"
+    chmod 0444 "$staged"
+    export "FAAS_TEST_EXECUTION_BASE_${runtime^^}=$staged"
+  done
 else
 echo 'Run lifecycle acceptance: staging a private Node 24 base with exact-source guest init'
 cp --reflink=auto --sparse=always /srv/fc/base/runner-node24-amd64.ext4 "$FAAS_TEST_EXECUTION_BASE"
@@ -336,7 +355,8 @@ if [[ $cohort == files-contracts ]]; then
 fi
 if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-recovery ]]; then
   sha256sum "$FAAS_TEST_EXECUTION_BASE" "$FAAS_GUEST_INIT" "$FAAS_TEST_KERNEL" "$(command -v firecracker)" "$(command -v jailer)" "$stage"/bin/* >"$output/artifacts.sha256"
-  if [[ -n $release_dir ]]; then
+  for runtime in "${extra_runtimes[@]}"; do sha256sum "$stage/work/run-$runtime.ext4" >>"$output/artifacts.sha256"; done
+  if [[ -n $release_dir && $cohort == native-recovery ]]; then
     sha256sum "$stage/bin-fault/vmmd" | sed 's/$/ (fault-injection)/' >"$output/fault-injection-vmmd.sha256"
   fi
   echo 'Run lifecycle acceptance: checking guest resume fence and OOM attribution'
@@ -354,6 +374,7 @@ if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-rec
     fi
     echo 'Run lifecycle acceptance: running production templates, concurrent clones and warm/OOM regression'
     tests='^(TestSourceTemplateClonesMetal|TestSourceWarmRestoreOOMMetal)$'
+    if ((${#extra_runtimes[@]})); then tests='^(TestSourceTemplateClonesMetal|TestSourceWarmRestoreOOMMetal|TestSourceRuntimeBasesMetal)$'; fi
     if [[ $cohort == native-recovery ]]; then tests='^(TestSourceTemplateClonesMetal|TestSourceWarmRestoreOOMMetal|TestSourceNativeRecoveryMetal)$'; fi
     set +e
     "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run "$tests" ./pkg/e2etest/runlifecycle >"$output/template-clones.jsonl" 2>"$output/template-clones.stderr"

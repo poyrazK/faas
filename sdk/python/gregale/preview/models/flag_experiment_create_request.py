@@ -46,7 +46,8 @@ class FlagExperimentCreateRequest:
     """conversion (default) compares the share of exposed customers that sent the event; mean compares the mean
     event value per exposed customer; funnel and retention compare the share that completed the funnel or came back,
     and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile
-    compares a percentile of per-customer values (fixed-horizon bootstrap)."""
+    compares a percentile of per-customer values (fixed-horizon bootstrap); ai_cost compares the mean AI gateway
+    cost per exposed customer in millicents, lower is better, takes no metric_event and is in preview."""
     funnel: FlagExperimentFunnel | Unset = UNSET
     """A funnel metric: a customer converts when it completes the steps in order within the window after its first
     exposure."""
@@ -58,7 +59,8 @@ class FlagExperimentCreateRequest:
     """mSPRT mixing standard deviation: an absolute conversion-rate lift (default 0.02), or a standardized effect
     size for mean metrics (default 0.1)."""
     guardrails: FlagExperimentGuardrailsRequest | Unset = UNSET
-    """Changes the default guardrails; both are on unless turned off."""
+    """Changes the default guardrails; server error rate and p95 latency are on unless turned off, AI cost is off
+    unless set."""
     start: bool | Unset = UNSET
     """Start the experiment at once."""
     unit: FlagExperimentCreateRequestUnit | Unset = UNSET

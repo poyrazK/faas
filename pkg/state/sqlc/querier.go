@@ -2592,6 +2592,10 @@ type Querier interface {
 	// Create a row version so repeatable-read writers waiting on admission locks
 	// cannot commit promotion/retirement decisions from an older snapshot.
 	FenceStoredWorkflowLiveBaselineMutation(ctx context.Context, db DBTX, arg FenceStoredWorkflowLiveBaselineMutationParams) error
+	// Sets the CUPED covariate of up to max_rows units without one: the
+	// customer's AI cost in millicents from the project's apps in
+	// [pre_from, pre_until), 0 when it had none (ADR-20261215190241 §4).
+	FillFlagExperimentAICostPreValues(ctx context.Context, db DBTX, arg FillFlagExperimentAICostPreValuesParams) (int64, error)
 	FinalizeRetainedServiceRolloutAbortTarget(ctx context.Context, db DBTX, arg FinalizeRetainedServiceRolloutAbortTargetParams) (string, error)
 	FinancialAdjustmentInsert(ctx context.Context, db DBTX, arg FinancialAdjustmentInsertParams) error
 	// ADR-566. Policy mutations serialize per account and publish an atomic audit.
@@ -2905,6 +2909,13 @@ type Querier interface {
 	// Accounts holding conversion rows older than cutoff, for the retention sweep.
 	FlagConversionAccounts(ctx context.Context, db DBTX, arg FlagConversionAccountsParams) ([]FlagConversionAccountsRow, error)
 	FlagEventNamesKnown(ctx context.Context, db DBTX, arg FlagEventNamesKnownParams) ([]string, error)
+	// Per-variant count, count with AI use, sum and sum of squares of the
+	// units' folded AI cost in millicents, clamped to the 1st and 99th
+	// percentile once there are min_units units (ADR-20261215190241 §4).
+	FlagExperimentAICostArms(ctx context.Context, db DBTX, arg FlagExperimentAICostArmsParams) ([]FlagExperimentAICostArmsRow, error)
+	// FlagExperimentAICostArms' winsorized unit costs with each unit's
+	// pre-period cost, summed per variant for CUPED.
+	FlagExperimentAICostCupedArms(ctx context.Context, db DBTX, arg FlagExperimentAICostCupedArmsParams) ([]FlagExperimentAICostCupedArmsRow, error)
 	FlagExperimentArms(ctx context.Context, db DBTX, experimentID pgtype.UUID) ([]FlagExperimentArmsRow, error)
 	// Per-variant CUPED sums of a binary metric (Y is converted) over counted
 	// units, and how many counted units still lack a pre-period value. A
@@ -2947,6 +2958,9 @@ type Querier interface {
 	// (the unit's customer is a current member). A horizon of 0 counts every
 	// unit; otherwise units whose deadline is at or before until.
 	FlagExperimentSegmentArms(ctx context.Context, db DBTX, arg FlagExperimentSegmentArmsParams) ([]FlagExperimentSegmentArmsRow, error)
+	// Per variant: exposed customer units (crossed ones left out) and their
+	// folded AI use and issue events (ADR-20261215190241 §3).
+	FlagExperimentSpendArms(ctx context.Context, db DBTX, experimentID pgtype.UUID) ([]FlagExperimentSpendArmsRow, error)
 	// Each unit's metric value (folded plus open days) for a percentile
 	// metric, at most max_rows per variant.
 	FlagExperimentUnitValues(ctx context.Context, db DBTX, arg FlagExperimentUnitValuesParams) ([]FlagExperimentUnitValuesRow, error)
@@ -2954,8 +2968,19 @@ type Querier interface {
 	// The account's notification channels among ids; a deleted channel is
 	// skipped.
 	FlagNotificationChannels(ctx context.Context, db DBTX, arg FlagNotificationChannelsParams) ([]NotificationChannel, error)
+	// Adds the AI gateway use of minutes in [window_from, window_until) to each
+	// customer unit: calls from the experiment's project's apps, from the
+	// minute of first exposure on (ADR-20261215190241 §1). Calls from outside
+	// Gregale have no app and are left out.
+	FoldFlagExperimentAISpend(ctx context.Context, db DBTX, arg FoldFlagExperimentAISpendParams) (int64, error)
 	// A ratio metric's denominator: like FoldFlagExperimentValues into den_sum.
 	FoldFlagExperimentDenominators(ctx context.Context, db DBTX, arg FoldFlagExperimentDenominatorsParams) (int64, error)
+	// Adds the issue events received in [window_from, window_until) to each
+	// customer unit: events of the customer from the experiment environment's
+	// deployments, from first exposure on. An issue-day counts at the
+	// customer's first event of that issue in that UTC day, so it is counted
+	// once however the windows split the day (ADR-20261215190241 §2).
+	FoldFlagExperimentIssueSpend(ctx context.Context, db DBTX, arg FoldFlagExperimentIssueSpendParams) (int64, error)
 	// Adds the metric event's values of closed days (from_day..through_day) to
 	// each unit, counting a day when it ends at or after the unit's first
 	// exposure.
@@ -10275,6 +10300,9 @@ type Querier interface {
 	SetFlagExperimentLatencyThreshold(ctx context.Context, db DBTX, arg SetFlagExperimentLatencyThresholdParams) error
 	// The arrays are parallel.
 	SetFlagExperimentPreValues(ctx context.Context, db DBTX, arg SetFlagExperimentPreValuesParams) (int64, error)
+	// Advances the fold cursor only from the value the fold started at, so two
+	// reconcilers never fold one window twice.
+	SetFlagExperimentSpendThrough(ctx context.Context, db DBTX, arg SetFlagExperimentSpendThroughParams) (int64, error)
 	SetFlagExperimentValueThrough(ctx context.Context, db DBTX, arg SetFlagExperimentValueThroughParams) error
 	SetFunctionMigrationCapturePermission(ctx context.Context, db DBTX, arg SetFunctionMigrationCapturePermissionParams) (int64, error)
 	SetFunctionMigrationDestination(ctx context.Context, db DBTX, arg SetFunctionMigrationDestinationParams) (int64, error)

@@ -50,6 +50,9 @@ EXTENDED_ENVIRONMENT_CASES = (
     "five_minute_deadline_and_cancel_release_capacity", "retirement_preserves_admitted_run_then_collects",
     "completion_deliveries_survive_scheduler_restart", "payload_erasure_single_usage_and_no_live_resources",
 )
+RUNTIME_BASE_CASES = (
+    "node22_cold_boot", "node24_cold_boot", "python312_cold_boot", "python313_cold_boot", "payload_erasure_and_single_usage_entry",
+)
 # Scenarios that kill a daemon at a capture checkpoint compiled only into
 # test-tagged vmmd builds (pkg/fcvm/execution_template_checkpoint_metal.go).
 CHECKPOINT_CASES = (
@@ -163,6 +166,14 @@ def template_clone_verdict(host, root, exits, skippable=()):
     result["auxiliary_tests"] = {name: coverage(root / (name + ".jsonl"), "github.com/onebox-faas/faas/" + package, tests)
                                  for name, (package, tests) in TEMPLATE_AUXILIARY.items()}
     result.update(schema="gregale.run-template-clones-functional/v1", cohort="template-clones")
+    if "runtime_bases" in exits:
+        # ADR-171 amendment 4: release mode cold boots every offered runtime
+        # on its own release base.
+        if exits["runtime_bases"] != 0:
+            raise ValueError("per-runtime release base cold boots must exit zero")
+        result["release_binaries"] = True
+        result["runtime_base_tests"] = coverage(root / "template-clones.jsonl", SOURCE,
+                                                ["TestSourceRuntimeBasesMetal"] + ["TestSourceRuntimeBasesMetal/" + case for case in RUNTIME_BASE_CASES])
     result["limits"] = ["node24 standard 256 MiB / 64 MiB scratch only", "four simultaneous same-node networkless clones only",
                         "local artifact backend only", "production publisher code uses operator-provided release pins and a dedicated platform account",
                         "fixture scan is not image provenance or vulnerability evidence", "cross-node/CPU-cohort behavior, other profiles, full billing and native release qualification remain open"]
