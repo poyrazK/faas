@@ -122,6 +122,11 @@ func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, n
 // deletes a deleted volume's writer copy from its node.
 func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 	var errs []error
+	if n, err := s.store.CountSandboxSessionsVolumeBehind(ctx); err != nil {
+		errs = append(errs, err)
+	} else {
+		s.metrics.volumeBehind(n)
+	}
 	if n, err := s.store.ReleaseEndedSandboxNamedVolumeWriters(ctx); err != nil {
 		errs = append(errs, err)
 	} else if n > 0 {

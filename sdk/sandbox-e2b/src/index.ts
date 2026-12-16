@@ -18,6 +18,7 @@ export {
   SandboxNotFoundError,
   TimeoutError,
   UnsupportedError,
+  VolumeVersionBehindError,
 } from './errors.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';
 export { Sandbox as default } from './sandbox.js';

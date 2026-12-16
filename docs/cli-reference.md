@@ -8416,57 +8416,148 @@ Check restored files against local checkpoints or a receipt
 | `--receipt <PATH>` | verify against an exported restore receipt |  |
 | `--directory <PATH>` | verify a copied restore directory with --receipt |  |
 
-### bucket copy-source
-
-Manage copy-only owned source grants
-
-#### bucket copy-source list
-
-List source grants for a destination credential
-
-`gregale bucket copy-source list <app> <bucket-id> <credential-id>`
-
-#### bucket copy-source grant
-
-Allow copying an owned source bucket or prefix
-
-`gregale bucket copy-source grant <app> <bucket-id> <credential-id> <source-bucket-id> [prefix]`
-
-#### bucket copy-source revoke
-
-Prevent new copy dispatch from a source
-
-`gregale bucket copy-source revoke <app> <bucket-id> <credential-id> <source-bucket-id>`
-
-### bucket usage
-
-Account object storage observations, safety policy and billing state
-
-### bucket list
-
-List an app&#39;s object-storage buckets and their IDs
-
-`gregale bucket list [<app>]`
-
-### bucket objects
-
-Browse a bucket&#39;s current objects
-
-#### bucket objects list
-
-List a page of objects
-
-`gregale bucket objects list [--prefix <PREFIX>] [--limit <N>] [--cursor <CURSOR>] <app> <bucket-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--prefix <PREFIX>` | key prefix |  |
-| `--limit <N>` | page size (1 to 1000, default 100) |  |
-| `--cursor <CURSOR>` | continuation cursor from the previous page |  |
-
 ### bucket backup
 
 Copy and verify a saved pull plan in a separate S3 bucket
+
+#### bucket backup drill
+
+Restore the latest offsite backup into temporary storage and record the result
+
+`gregale bucket backup drill <run>`
+
+##### bucket backup drill run
+
+Restore the latest offsite backup into temporary storage and record the result
+
+`gregale bucket backup drill run <policy> --endpoint <URL> --region <REGION> --destination <BUCKET> [--max-bytes <N>] [--scratch <DIRECTORY>] [--timeout <DURATION>] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--max-bytes <N>` | maximum total payload bytes to restore (default 1 GiB) |  |
+| `--scratch <DIRECTORY>` | directory for temporary drill files (default system temp directory) |  |
+| `--timeout <DURATION>` | deadline for reading and restoring the backup (default 15m) |  |
+| `--out <PATH>` | save a successful restore drill receipt to a new private file |  |
+
+#### bucket backup recovery
+
+apply · plan
+
+`gregale bucket backup recovery <apply|plan>`
+
+##### bucket backup recovery apply
+
+Recover reviewed objects into a replacement bucket with create-only writes
+
+`gregale bucket backup recovery apply <plan.json> --confirm --plan-sha256 <SHA256> --state <DIRECTORY> [--resume] [--scratch <DIRECTORY>] [--max-staging-bytes <N>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed recovery plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--state <DIRECTORY>` | private recovery checkpoint directory | required |
+| `--resume` | continue using the original recovery checkpoint directory |  |
+| `--scratch <DIRECTORY>` | directory for staging one verified object at a time |  |
+| `--max-staging-bytes <N>` | maximum bytes to stage for one object (default 8 GiB) |  |
+| `--timeout <DURATION>` | deadline per object (default 30m) |  |
+
+##### bucket backup recovery plan
+
+Review recovery from a verified backup into a replacement bucket
+
+`gregale bucket backup recovery plan <backup-id> --manifest-sha256 <SHA256> [--manifest-version-id <VERSION>] --endpoint <URL> --region <REGION> --destination <BUCKET> --target-app <APP> --target-bucket <BUCKET_ID> --out <PATH> [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest-sha256 <SHA256>` | SHA-256 from the offsite backup receipt | required |
+| `--manifest-version-id <VERSION>` | exact destination version from the backup receipt |  |
+| `--endpoint <URL>` | offsite backup S3 HTTPS endpoint | required |
+| `--region <REGION>` | offsite backup signing region | required |
+| `--destination <BUCKET>` | offsite backup bucket | required |
+| `--target-app <APP>` | app that owns the replacement bucket | required |
+| `--target-bucket <BUCKET_ID>` | replacement Gregale bucket UUID | required |
+| `--out <PATH>` | save a new private recovery plan | required |
+| `--timeout <DURATION>` | deadline for inspecting the manifest and replacement bucket (default 5m) |  |
+
+#### bucket backup retention
+
+apply · plan · review
+
+`gregale bucket backup retention <apply|plan|review>`
+
+##### bucket backup retention apply
+
+Apply a reviewed backup cleanup plan
+
+`gregale bucket backup retention apply <plan.json> --confirm --plan-sha256 <SHA256> [--confirm-legacy-writers-stopped] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed cleanup plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--confirm-legacy-writers-stopped` | confirm older backup writers have drained before migrating an existing policy |  |
+| `--timeout <DURATION>` | deadline for cleanup (default 15m) |  |
+
+##### bucket backup retention plan
+
+Save a reviewed cleanup plan for one older backup
+
+`gregale bucket backup retention plan <policy> --backup-id <UUID> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> --out <PATH> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--backup-id <UUID>` | older backup to inspect | required |
+| `--keep-last <N>` | number of newest verified backups to keep | required |
+| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
+| `--versioned` | save a review plan with exact S3 versions |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--out <PATH>` | save a new private cleanup plan | required |
+| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
+| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
+| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
+
+##### bucket backup retention review
+
+Inspect older backups and shared payloads without deleting
+
+`gregale bucket backup retention review <policy> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--keep-last <N>` | number of newest verified backups to keep | required |
+| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
+| `--versioned` | inspect exact payload versions in a versioned backup bucket |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
+| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
+| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
+
+#### bucket backup guard
+
+Recover a backup policy guard after its owner stops
+
+`gregale bucket backup guard <clear>`
+
+##### bucket backup guard clear
+
+Recover a backup policy guard after its owner stops
+
+`gregale bucket backup guard clear <policy> --owner <UUID> --confirm-stopped --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--owner <UUID>` | observed guard owner UUID | required |
+| `--confirm-stopped` | confirm the guard owner and its requests have stopped | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
 
 #### bucket backup create
 
@@ -8544,120 +8635,53 @@ Read and verify every payload in the latest offsite backup
 | `--timeout <DURATION>` | deadline for verifying the entire snapshot (default 15m) |  |
 | `--out <PATH>` | save a successful verification receipt to a new private file |  |
 
-#### bucket backup restore-drill
+### bucket copy-source
 
-Restore the latest offsite backup into temporary storage and record the result
+Manage copy-only owned source grants
 
-`gregale bucket backup restore-drill <policy> --endpoint <URL> --region <REGION> --destination <BUCKET> [--max-bytes <N>] [--scratch <DIRECTORY>] [--timeout <DURATION>] [--out <PATH>]`
+#### bucket copy-source list
 
-| Flag | Meaning | |
-|---|---|---|
-| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
-| `--region <REGION>` | destination signing region | required |
-| `--destination <BUCKET>` | destination S3 bucket | required |
-| `--max-bytes <N>` | maximum total payload bytes to restore (default 1 GiB) |  |
-| `--scratch <DIRECTORY>` | directory for temporary drill files (default system temp directory) |  |
-| `--timeout <DURATION>` | deadline for reading and restoring the backup (default 15m) |  |
-| `--out <PATH>` | save a successful restore drill receipt to a new private file |  |
+List source grants for a destination credential
 
-#### bucket backup restore-to-bucket-plan
+`gregale bucket copy-source list <app> <bucket-id> <credential-id>`
 
-Review recovery from a verified backup into a replacement bucket
+#### bucket copy-source grant
 
-`gregale bucket backup restore-to-bucket-plan <backup-id> --manifest-sha256 <SHA256> [--manifest-version-id <VERSION>] --endpoint <URL> --region <REGION> --destination <BUCKET> --target-app <APP> --target-bucket <BUCKET_ID> --out <PATH> [--timeout <DURATION>]`
+Allow copying an owned source bucket or prefix
 
-| Flag | Meaning | |
-|---|---|---|
-| `--manifest-sha256 <SHA256>` | SHA-256 from the offsite backup receipt | required |
-| `--manifest-version-id <VERSION>` | exact destination version from the backup receipt |  |
-| `--endpoint <URL>` | offsite backup S3 HTTPS endpoint | required |
-| `--region <REGION>` | offsite backup signing region | required |
-| `--destination <BUCKET>` | offsite backup bucket | required |
-| `--target-app <APP>` | app that owns the replacement bucket | required |
-| `--target-bucket <BUCKET_ID>` | replacement Gregale bucket UUID | required |
-| `--out <PATH>` | save a new private recovery plan | required |
-| `--timeout <DURATION>` | deadline for inspecting the manifest and replacement bucket (default 5m) |  |
+`gregale bucket copy-source grant <app> <bucket-id> <credential-id> <source-bucket-id> [prefix]`
 
-#### bucket backup restore-to-bucket-apply
+#### bucket copy-source revoke
 
-Recover reviewed objects into a replacement bucket with create-only writes
+Prevent new copy dispatch from a source
 
-`gregale bucket backup restore-to-bucket-apply <plan.json> --confirm --plan-sha256 <SHA256> --state <DIRECTORY> [--resume] [--scratch <DIRECTORY>] [--max-staging-bytes <N>] [--timeout <DURATION>]`
+`gregale bucket copy-source revoke <app> <bucket-id> <credential-id> <source-bucket-id>`
 
-| Flag | Meaning | |
-|---|---|---|
-| `--confirm` | apply the reviewed recovery plan | required |
-| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
-| `--state <DIRECTORY>` | private recovery checkpoint directory | required |
-| `--resume` | continue using the original recovery checkpoint directory |  |
-| `--scratch <DIRECTORY>` | directory for staging one verified object at a time |  |
-| `--max-staging-bytes <N>` | maximum bytes to stage for one object (default 8 GiB) |  |
-| `--timeout <DURATION>` | deadline per object (default 30m) |  |
+### bucket usage
 
-#### bucket backup retention-preview
+Account object storage observations, safety policy and billing state
 
-Inspect older backups and shared payloads without deleting
+### bucket list
 
-`gregale bucket backup retention-preview <policy> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
+List an app&#39;s object-storage buckets and their IDs
+
+`gregale bucket list [<app>]`
+
+### bucket objects
+
+Browse a bucket&#39;s current objects
+
+#### bucket objects list
+
+List a page of objects
+
+`gregale bucket objects list [--prefix <PREFIX>] [--limit <N>] [--cursor <CURSOR>] <app> <bucket-id>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--keep-last <N>` | number of newest verified backups to keep | required |
-| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
-| `--versioned` | inspect exact payload versions in a versioned backup bucket |  |
-| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
-| `--region <REGION>` | destination signing region | required |
-| `--destination <BUCKET>` | destination S3 bucket | required |
-| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
-| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
-| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
-
-#### bucket backup retention-plan
-
-Save a reviewed cleanup plan for one older backup
-
-`gregale bucket backup retention-plan <policy> --backup-id <UUID> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> --out <PATH> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--backup-id <UUID>` | older backup to inspect | required |
-| `--keep-last <N>` | number of newest verified backups to keep | required |
-| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
-| `--versioned` | save a review plan with exact S3 versions |  |
-| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
-| `--region <REGION>` | destination signing region | required |
-| `--destination <BUCKET>` | destination S3 bucket | required |
-| `--out <PATH>` | save a new private cleanup plan | required |
-| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
-| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
-| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
-
-#### bucket backup retention-apply
-
-Apply a reviewed backup cleanup plan
-
-`gregale bucket backup retention-apply <plan.json> --confirm --plan-sha256 <SHA256> [--confirm-legacy-writers-stopped] [--timeout <DURATION>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--confirm` | apply the reviewed cleanup plan | required |
-| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
-| `--confirm-legacy-writers-stopped` | confirm older backup writers have drained before migrating an existing policy |  |
-| `--timeout <DURATION>` | deadline for cleanup (default 15m) |  |
-
-#### bucket backup retention-unlock
-
-Recover a backup policy guard after its owner stops
-
-`gregale bucket backup retention-unlock <policy> --owner <UUID> --confirm-stopped --endpoint <URL> --region <REGION> --destination <BUCKET>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--owner <UUID>` | observed guard owner UUID | required |
-| `--confirm-stopped` | confirm the guard owner and its requests have stopped | required |
-| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
-| `--region <REGION>` | destination signing region | required |
-| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--prefix <PREFIX>` | key prefix |  |
+| `--limit <N>` | page size (1 to 1000, default 100) |  |
+| `--cursor <CURSOR>` | continuation cursor from the previous page |  |
 
 ### bucket delete
 
