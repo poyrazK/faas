@@ -104,7 +104,8 @@
         "sandbox-desktop",
         "sandbox-jobs",
         "sandbox-sessions",
-        "sandbox-templates"
+        "sandbox-templates",
+        "sandbox-egress-policy"
       ],
       "consumers": [
         "schedd"
@@ -2933,7 +2934,12 @@
       ],
       "cli": [
         "connect",
-        "github"
+        "github",
+        "release-automation",
+        "release-checks",
+        "release-follow",
+        "release-open",
+        "release-rebuild"
       ]
     },
     {
@@ -3309,9 +3315,6 @@
       ],
       "routes": [
         "/v1/runtime/job-runs"
-      ],
-      "cli": [
-        "job run"
       ]
     },
     {
@@ -3943,10 +3946,10 @@
         "/v1/postgres/databases/{}/upgrade-rehearsals"
       ],
       "cli": [
-        "environment backup-alerts",
-        "environment backup-coverage",
-        "environment backup-check",
-        "environment backup-refresh",
+        "projects environments backup-alerts",
+        "projects environments backup-coverage",
+        "projects environments backup-check",
+        "projects environments backup-refresh",
         "postgres auto-grow",
         "postgres autovacuum",
         "postgres backup",
