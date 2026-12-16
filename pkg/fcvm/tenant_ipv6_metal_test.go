@@ -126,19 +126,30 @@ type ipv6MetalSources struct {
 	seen map[netip.Addr]int
 }
 
-// waitFor waits until a connection from src arrived.
-func (s *ipv6MetalSources) waitFor(t *testing.T, src netip.Addr, within time.Duration) {
+// counts returns how many connections came from each source so far.
+func (s *ipv6MetalSources) counts() map[netip.Addr]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[netip.Addr]int, len(s.seen))
+	for a, n := range s.seen {
+		out[a] = n
+	}
+	return out
+}
+
+// waitFor waits until more than after connections came from src.
+func (s *ipv6MetalSources) waitFor(t *testing.T, src netip.Addr, after int, within time.Duration) {
 	t.Helper()
 	for deadline := time.Now().Add(within); ; time.Sleep(100 * time.Millisecond) {
 		s.mu.Lock()
 		n := s.seen[src]
 		all := fmt.Sprint(s.seen)
 		s.mu.Unlock()
-		if n > 0 {
+		if n > after {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no IPv6 connection from %s within %s; sources seen: %s", src, within, all)
+			t.Fatalf("no new IPv6 connection from %s within %s (had %d); sources seen: %s", src, within, after, all)
 		}
 	}
 }

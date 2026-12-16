@@ -80,7 +80,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 	primeSrc := netns.TenantIPv6Addr(prime.Net.HostIP)
 	dumpIPv6AppNetns(t, prime)
 	grantIPv6AppEgress(t, ctx, m, prime)
-	sources.waitFor(t, primeSrc, 30*time.Second)
+	sources.waitFor(t, primeSrc, 0, 30*time.Second)
 	t.Logf("cold-booted app reached %s from %s", ipv6MetalHost, primeSrc)
 
 	snapDir := t.TempDir()
@@ -93,6 +93,9 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 	if _, err := m.Park(ctx, names[0], SnapshotSpec{VMStatePath: snap.VMStatePath, StorageKey: snap.StorageKey, VMStateStorageKey: snap.VMStateStorageKey}); err != nil {
 		t.Fatalf("park: %v", err)
 	}
+	// A restore may take the parked VM's lease, and so its per-VM address:
+	// count only connections made after the park.
+	parked := sources.counts()
 
 	// Two restores of one snapshot at once: same inner guest address,
 	// different per-VM source addresses.
@@ -123,7 +126,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 			t.Fatalf("restore %s: %v", names[i+1], err)
 		}
 	}
-	srcs := map[string]bool{primeSrc.String(): true}
+	srcs := map[string]bool{}
 	for _, inst := range restored {
 		if !inst.Net.IPv6 {
 			t.Fatalf("%s: restored with IPv6 off", inst.Lease.Instance)
@@ -131,7 +134,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 		src := netns.TenantIPv6Addr(inst.Net.HostIP)
 		dumpIPv6AppNetns(t, inst)
 		if srcs[src.String()] {
-			t.Fatalf("%s: source %s already used by another VM", inst.Lease.Instance, src)
+			t.Fatalf("%s: source %s already used by the other restore", inst.Lease.Instance, src)
 		}
 		srcs[src.String()] = true
 		// The resume hook told the guest to keep IPv6 and it answered, so
@@ -139,7 +142,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 		grantIPv6AppEgress(t, ctx, m, inst)
 		// Well inside neighbour unreachability detection (~30 s): the guest's
 		// cached gateway entry must still be right (netns.TapIPv6MAC).
-		sources.waitFor(t, src, 10*time.Second)
+		sources.waitFor(t, src, parked[src], 10*time.Second)
 		t.Logf("restore %s reached %s from %s", inst.Lease.Instance, ipv6MetalHost, src)
 	}
 }
