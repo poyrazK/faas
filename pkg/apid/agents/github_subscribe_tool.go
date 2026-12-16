@@ -228,6 +228,13 @@ func (h *Handler) deliverSubscriptionEvent(ctx context.Context, sub agentstore.G
 		}
 		return nil
 	}
+	ctx, grant, err = h.deferredOwner(ctx, grant, toolGitHubSubscribe, sub.ToolCallID)
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, grant), grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 		callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
 	// Not found: the endpoint went away since the read. A conflict cannot

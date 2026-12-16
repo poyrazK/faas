@@ -103,7 +103,7 @@ func (h *Handler) deliverPipelineCallback(ctx context.Context, link state.Execut
 		if p != nil {
 			return p
 		}
-		err = h.appendToolReply(ctx, grant, toolPipeline, post)
+		err = h.appendToolReply(ctx, grant, toolPipeline, link.Callback.ToolCallID, post)
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
 			return err
 		}

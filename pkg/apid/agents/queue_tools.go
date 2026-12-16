@@ -257,7 +257,7 @@ func (h *Handler) resumeQueueClaim(ctx context.Context, in state.AgentQueueReque
 		operation = toolWaitForResults
 	}
 	ctx = state.WithAgentWaitDelivery(ctx, in)
-	if err := h.appendToolReply(ctx, g, operation, post); err != nil {
+	if err := h.appendToolReply(ctx, g, operation, in.CallID, post); err != nil {
 		// A prior append can outlive both its acknowledgement and the
 		// claim. The stale reply cannot replace the original inbox result.
 		if errors.Is(err, state.ErrConflict) {

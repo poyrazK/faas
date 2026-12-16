@@ -641,6 +641,9 @@ UNION ALL
 SELECT operation FROM agent_result_calls c
  WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
  AND c.tool_call_id=sqlc.arg(tool_call_id) AND c.wait_until IS NOT NULL
+UNION ALL
+SELECT substr(d.operation,9)::text AS operation FROM agent_inbox_calls d
+ WHERE d.endpoint_id=sqlc.arg(endpoint_id) AND d.reply_key=sqlc.arg(reply_key)
 LIMIT 1;
 
 -- name: SaveAgentInboxPayload :one
@@ -683,3 +686,42 @@ UNION ALL
 SELECT w.id,w.operation,w.tool_call_id FROM agent_result_calls w
  WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id) AND w.wait_until IS NOT NULL
  AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean);
+
+-- name: AgentInboxCall :one
+SELECT * FROM agent_inbox_calls WHERE endpoint_id=$1 AND reply_key=$2;
+
+-- name: InsertAgentInboxCall :exec
+INSERT INTO agent_inbox_calls(endpoint_id,reply_key,account_id,operation,tool_call_id,request_digest,
+ issued_at,issuer_org,issuer_account,issuer_revision)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
+
+-- The longest sleep and GitHub subscription last 30 days. Keep their
+-- authority through the additional 48-hour inbox retry window.
+-- name: SweepAgentInboxCalls :exec
+DELETE FROM agent_inbox_calls WHERE (endpoint_id,reply_key) IN (
+ SELECT endpoint_id,reply_key FROM agent_inbox_calls
+ WHERE created_at < statement_timestamp() - interval '32 days'
+ ORDER BY created_at LIMIT 2048 FOR UPDATE SKIP LOCKED);
+
+-- Calls already in flight when upgrading have no reservation yet. Do not
+-- let a new waiter take their result. Only inspect the pending links in
+-- this lane and compare their normalized message IDs in the application.
+-- name: AgentPendingReplies :many
+SELECT tool_call_id FROM agent_run_callbacks
+ WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(lane)::text AND delivered_at IS NULL
+UNION ALL
+SELECT tool_call_id FROM agent_sandbox_task_calls
+ WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(lane)::text AND delivered_at IS NULL
+UNION ALL
+SELECT coalesce(tool_call_id,'')::text FROM sandbox_actions
+ WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(lane)::text AND delivered_at IS NULL
+UNION ALL
+SELECT (t.callback->>'tool_call_id')::text FROM execution_task_invocations t
+ WHERE t.callback_key IS NOT NULL AND t.delivered_at IS NULL
+ AND t.callback->>'endpoint_id'=sqlc.arg(endpoint_id)::uuid::text AND t.callback->>'thread_id'=sqlc.arg(lane)::text
+UNION ALL
+SELECT (p.policy->'callback'->>'tool_call_id')::text FROM execution_workflow_pipelines p
+ JOIN agent_execution_workflows w ON w.id=p.job_id
+ WHERE w.account_id=sqlc.arg(account_id)::uuid AND p.policy ? 'callback' AND p.delivered_at IS NULL
+ AND p.policy->'callback'->>'endpoint_id'=sqlc.arg(endpoint_id)::uuid::text
+ AND p.policy->'callback'->>'thread_id'=sqlc.arg(lane)::text;

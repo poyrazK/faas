@@ -14,8 +14,12 @@ import (
 
 // Only propagate the original authority, never the callback URL or its signature.
 func privateInbox(ctx context.Context, g CallbackToken) context.Context {
-	return state.WithPrivateAgentInbox(ctx, state.AgentInboxGrant{AccountID: g.AccountID, IssuedAt: g.IssuedAt,
-		IssuerOrg: g.IssuerOrgID, IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion})
+	return state.WithPrivateAgentInbox(ctx, inboxGrant(g))
+}
+
+func inboxGrant(g CallbackToken) state.AgentInboxGrant {
+	return state.AgentInboxGrant{AccountID: g.AccountID, IssuedAt: g.IssuedAt,
+		IssuerOrg: g.IssuerOrgID, IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion}
 }
 
 type inboxReader interface {

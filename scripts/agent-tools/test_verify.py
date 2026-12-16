@@ -12,7 +12,7 @@ class ReleaseInventory(unittest.TestCase):
             "endpoint": self.origin + INVOKE,
             "tools": [{"name": name, "description": "test",
                        "inputSchema": {"type": "object", "required": REQUIRED[name],
-                                       "properties": {k: TYPES[name][k] for k in REQUIRED[name]}}}
+                                       "properties": deepcopy(TYPES[name])}}
                       for name in INVENTORY["core"]],
         }
 
@@ -47,7 +47,8 @@ class ReleaseInventory(unittest.TestCase):
     def test_enqueue_contract_matches_publication_profile(self):
         for name in ("gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"):
             with self.subTest(tool=name):
-                props = {"result_schema": {}, **{k: TYPES[name][k] for k in REQUIRED[name]}}
+                props = deepcopy(TYPES[name])
+                del props["required_artifacts"]
                 self.manifest["tools"].append({"name": name, "description": "enqueue",
                     "inputSchema": {"type": "object", "properties": props, "required": REQUIRED[name]}})
                 self.assertEqual(check(self.manifest, ["queues"], self.origin)["errors"], [])
@@ -87,6 +88,26 @@ class ReleaseInventory(unittest.TestCase):
                 self.assertEqual(report["advertised"], len(TYPES))
                 self.assertTrue(any(name in e and key in e for e in report["errors"]))
                 props[key] = TYPES[name][key]
+
+    def test_missing_selectors_or_optional_features(self):
+        for name, removed in (
+            ("gregale_wait_for_results", ["batch_id", "message_ids"]),
+            ("gregale_get_lock", ["resource", "lock_id"]),
+            ("gregale_subscribe_event", ["source", "webhook_id"]),
+            ("gregale_claim_work", ["wait_seconds"]),
+        ):
+            with self.subTest(name=name):
+                self.manifest["tools"] = [
+                    {"name": tool, "description": "test", "inputSchema": {
+                        "type": "object", "properties": deepcopy(props), "required": REQUIRED[tool]}}
+                    for tool, props in TYPES.items()]
+                props = next(t for t in self.manifest["tools"] if t["name"] == name)["inputSchema"]["properties"]
+                for field in removed:
+                    del props[field]
+                report = check(self.manifest, None, self.origin)
+                self.assertEqual(report["advertised"], len(TYPES))
+                self.assertFalse(report["ready"])
+                self.assertEqual(report["errors"], [name + " missing input properties " + ", ".join(sorted(removed))])
 
     def test_missing_or_weakened_arguments(self):
         for name in ("gregale_enqueue", "gregale_enqueue_after", "gregale_enqueue_batch",

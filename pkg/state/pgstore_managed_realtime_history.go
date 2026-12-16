@@ -116,6 +116,9 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if channel == api.AgentInboxChannel {
+		if schedule != nil {
+			ctx = context.WithValue(ctx, agentSleepKey{}, schedule.ID)
+		}
 		if err := guardAgentInboxPublication(ctx, tx, endpointID, idempotencyKey, metadata); err != nil {
 			return ManagedRealtimeChannelMessage{}, err
 		}

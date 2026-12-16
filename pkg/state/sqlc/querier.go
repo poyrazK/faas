@@ -184,10 +184,15 @@ type Querier interface {
 	AgentApprovalUsedWithin(ctx context.Context, db DBTX, arg AgentApprovalUsedWithinParams) (pgtype.UUID, error)
 	// ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
 	AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedWorkParams) ([]AgentFailedWorkRow, error)
+	AgentInboxCall(ctx context.Context, db DBTX, arg AgentInboxCallParams) (AgentInboxCall, error)
 	AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentInboxReplyExistsParams) (bool, error)
 	// Ordinary IDs have an indexed exact lookup. The digest form of a long
 	// or non-identifier call ID also needs to check aliases on the same thread.
 	AgentInboxReplyWaits(ctx context.Context, db DBTX, arg AgentInboxReplyWaitsParams) ([]AgentInboxReplyWaitsRow, error)
+	// Calls already in flight when upgrading have no reservation yet. Do not
+	// let a new waiter take their result. Only inspect the pending links in
+	// this lane and compare their normalized message IDs in the application.
+	AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPendingRepliesParams) ([]string, error)
 	AgentPoolCallByKey(ctx context.Context, db DBTX, arg AgentPoolCallByKeyParams) (AgentWorkerPoolCall, error)
 	AgentPoolProgress(ctx context.Context, db DBTX, poolID pgtype.UUID) (AgentPoolProgressRow, error)
 	AgentPoolUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentPoolUsageRow, error)
@@ -3601,6 +3606,7 @@ type Querier interface {
 	// dispatcher signs, sends and retries it. source_event_id is unique per
 	// receiver, so each event of a request is enqueued once.
 	InsertAgentApprovalWebhookDeliveries(ctx context.Context, db DBTX, arg InsertAgentApprovalWebhookDeliveriesParams) (int64, error)
+	InsertAgentInboxCall(ctx context.Context, db DBTX, arg InsertAgentInboxCallParams) error
 	// §4: one email about one pause; meterd sends it.
 	InsertAgentPauseNotification(ctx context.Context, db DBTX, arg InsertAgentPauseNotificationParams) error
 	// §4: one agent.connection.paused delivery per enabled account receiver
@@ -10574,6 +10580,9 @@ type Querier interface {
 	// consumer group redelivers under a new item identifier (ADR-1322).
 	SupersedeTriggerRecordItems(ctx context.Context, db DBTX, arg SupersedeTriggerRecordItemsParams) (int64, error)
 	SuppressMCPReminder(ctx context.Context, db DBTX, arg SuppressMCPReminderParams) error
+	// The longest sleep and GitHub subscription last 30 days. Keep their
+	// authority through the additional 48-hour inbox retry window.
+	SweepAgentInboxCalls(ctx context.Context, db DBTX) error
 	SweepAgentInboxPayloads(ctx context.Context, db DBTX) error
 	SweepAgentQueueCalls(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error
 	SweepAgentWorkerPools(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error

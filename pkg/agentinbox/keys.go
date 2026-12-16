@@ -66,3 +66,9 @@ func SplitReplyKey(key string) (thread, suffix string, digest bool) {
 	suffix = strings.TrimPrefix(id, ResultPrefix)
 	return strings.ReplaceAll(lane, "~", ":"), suffix, len(suffix) == 33 && suffix[0] == 'h'
 }
+
+// SleepID identifies the persisted one-shot wake for an admitted call.
+func SleepID(threadID, callID string) string {
+	sum := sha256.Sum256([]byte(threadID + "\x00" + callID))
+	return "agent-sleep-" + hex.EncodeToString(sum[:16])
+}

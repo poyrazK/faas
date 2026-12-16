@@ -62,13 +62,19 @@ def check_schema(name, schema, publications):
         return "no required argument contract"
     if sorted(required) != sorted(expected):
         return "expected required arguments " + str(expected)
+    fields = TYPES.get(name, {})
+    missing = set(fields) - set(props)
+    if not publications and name in {"gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"}:
+        missing.discard("required_artifacts")
+    if missing:
+        return "missing input properties " + ", ".join(sorted(missing))
     for field, schema in props.items():
         try:
             actual = argument_types(schema)
         except ValueError:
             return f"invalid schema for {field}"
         # {} deliberately permits arbitrary JSON for payloads and results.
-        if actual != TYPES.get(name, {}).get(field):
+        if field not in fields or actual != fields[field]:
             return f"unexpected argument type for {field}"
     return None
 

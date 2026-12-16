@@ -39280,6 +39280,27 @@ CREATE TABLE public.agent_human_inputs (
 
 
 --
+-- Name: agent_inbox_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_inbox_calls (
+    endpoint_id uuid NOT NULL,
+    reply_key text NOT NULL,
+    account_id uuid NOT NULL,
+    operation text NOT NULL,
+    tool_call_id text NOT NULL,
+    request_digest text NOT NULL,
+    issued_at timestamp with time zone NOT NULL,
+    issuer_org text NOT NULL,
+    issuer_account text NOT NULL,
+    issuer_revision bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT agent_inbox_calls_reply_key_check CHECK (((octet_length(reply_key) >= 1) AND (octet_length(reply_key) <= 128))),
+    CONSTRAINT agent_inbox_calls_request_digest_check CHECK ((length(request_digest) = 64))
+);
+
+
+--
 -- Name: agent_inbox_payloads; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -79046,6 +79067,14 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 
 --
+-- Name: agent_inbox_calls agent_inbox_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_calls
+    ADD CONSTRAINT agent_inbox_calls_pkey PRIMARY KEY (endpoint_id, reply_key);
+
+
+--
 -- Name: agent_inbox_payloads agent_inbox_payloads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -96977,6 +97006,20 @@ CREATE INDEX agent_human_input_gc ON public.agent_human_inputs USING btree (clos
 --
 
 CREATE INDEX agent_human_input_pending ON public.agent_human_inputs USING btree (account_id, expires_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_inbox_calls_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_calls_account_idx ON public.agent_inbox_calls USING btree (account_id);
+
+
+--
+-- Name: agent_inbox_calls_cleanup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_calls_cleanup_idx ON public.agent_inbox_calls USING btree (created_at);
 
 
 --
@@ -121057,6 +121100,22 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 ALTER TABLE ONLY public.agent_human_inputs
     ADD CONSTRAINT agent_human_inputs_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_inbox_calls agent_inbox_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_calls
+    ADD CONSTRAINT agent_inbox_calls_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_inbox_calls agent_inbox_calls_endpoint_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_calls
+    ADD CONSTRAINT agent_inbox_calls_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
 
 
 --

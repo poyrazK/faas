@@ -434,26 +434,33 @@ func TestAgentQueueWaitBlocksDirectCallbacks(t *testing.T) {
 func TestAgentQueueWaitAdmissionAndAppendSerialize(t *testing.T) {
 	f, pg := newAgentQueueFixture(t)
 	ctx := t.Context()
-	for i := range 10 {
+	for i := range 15 {
 		thread := fmt.Sprintf("test:%d", i)
 		req := state.AgentQueueRequest{AccountID: callbackAccount, EndpointID: eventEndpoint, ThreadID: thread,
 			CallID: "same", Operation: state.AgentClaimWork, Queue: "jobs", Wait: 120, IssuedAt: f.now}
 		park := func() error { _, err := pg.AgentQueue(ctx, req); return err }
 		key := agentinbox.ReplyKey(thread, "same")
-		if i%4 >= 2 {
+		if i%6 >= 2 {
 			key = ""
 		}
 		appendReply := func() error {
+			if i%6 >= 4 {
+				_, err := pg.AppendManagedRealtimeChannelBatch(ctx, eventEndpoint, api.AgentInboxChannel, thread, []state.ManagedRealtimeBatchItem{
+					{Data: []byte("unrelated")},
+					{Data: []byte("batch"), Metadata: map[string]string{"thread_id": thread, "message_id": "rap-tool-result-same", "kind": "tool_result"}},
+				})
+				return err
+			}
 			_, err := pg.AppendManagedRealtimeChannelMetadata(ctx, eventEndpoint, api.AgentInboxChannel, []byte(`{"text":"direct"}`), false,
 				key, map[string]string{"thread_id": thread, "message_id": "rap-tool-result-same", "kind": "tool_result"})
 			return err
 		}
 		var a, b error
 		switch i {
-		case 0, 2:
+		case 0, 2, 4:
 			b = appendReply()
 			a = park()
-		case 1, 3:
+		case 1, 3, 5:
 			a = park()
 			b = appendReply()
 		default:
@@ -466,8 +473,14 @@ func TestAgentQueueWaitAdmissionAndAppendSerialize(t *testing.T) {
 		}
 		waitWon := a == nil && errors.Is(b, state.ErrConflict)
 		postWon := b == nil && errors.Is(a, state.ErrAgentQueueCall)
-		if !waitWon && !postWon || i < 4 && (i%2 == 0 && !postWon || i%2 == 1 && !waitWon) {
+		if !waitWon && !postWon || i < 6 && (i%2 == 0 && !postWon || i%2 == 1 && !waitWon) {
 			t.Fatalf("round %d: wait=%v callback=%v", i, a, b)
+		}
+		if i%6 >= 4 && waitWon {
+			var count int
+			if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM managed_realtime_channel_batches WHERE batch_id=$1", thread).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("partial batch commit: %d %v", count, err)
+			}
 		}
 	}
 }

@@ -106,6 +106,9 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 			inv.reserved = true
 		}
 	}
+	if problem == nil && deferredTool(inv.Operation) {
+		ctx, g, problem = h.reserveDeferred(ctx, g, inv, caller)
+	}
 	if problem == nil {
 		problem = handle(ctx, g, inv, caller)
 	}
@@ -180,14 +183,20 @@ func (h *Handler) recordTool(ctx context.Context, span oteltrace.Span, tool, key
 
 // Preserve the original append error. A conflict means the inbox already
 // has a reply. Missing destinations and retryable failures are distinct.
-func (h *Handler) appendToolReply(ctx context.Context, g CallbackToken, tool string, post api.AgentCallbackPost) error {
+func (h *Handler) appendToolReply(ctx context.Context, g CallbackToken, tool, callID string, post api.AgentCallbackPost) error {
 	start := time.Now()
 	key := toolKey(g, post.MessageID)
 	ctx, span := trace.StartSpan(ctx, "agent.tool.deliver", attribute.String("agent.tool", tool), attribute.String("agent.call_key", key), attribute.Int("agent.reply_bytes", len(post.Data)))
 	defer span.End()
 	// Async tool output can include arbitrary files, stdout and job results.
 	// Seal at this shared boundary so new delivery paths inherit it too.
-	_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, g), g.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(g.ThreadID, post.MessageID), callbackMetadata(g.ThreadID, post))
+	var err error
+	if deferredTool(tool) {
+		ctx, g, err = h.deferredOwner(ctx, g, tool, callID)
+	}
+	if err == nil {
+		_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, g), g.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(g.ThreadID, post.MessageID), callbackMetadata(g.ThreadID, post))
+	}
 	outcome := "published"
 	switch {
 	case errors.Is(err, state.ErrConflict):

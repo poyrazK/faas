@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -226,7 +227,7 @@ func extendAgentClaim(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, acct
 // AgentWaitOwner also covers waits that have leased work but still need
 // their inbox append acknowledged.
 func (s *PgStore) AgentWaitOwner(ctx context.Context, endpoint, thread, call string) (string, error) {
-	owner, err := sqlc.New().AgentWaitOwner(ctx, s.pool, sqlc.AgentWaitOwnerParams{EndpointID: mustPgUUID(endpoint), ThreadID: thread, ToolCallID: call})
+	owner, err := sqlc.New().AgentWaitOwner(ctx, s.pool, sqlc.AgentWaitOwnerParams{EndpointID: mustPgUUID(endpoint), ThreadID: thread, ToolCallID: call, ReplyKey: agentinbox.ReplyKey(thread, call)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -257,6 +258,9 @@ func (s *PgStore) AckAgentQueueWaiter(ctx context.Context, id string) error {
 }
 
 func (s *PgStore) SweepAgentQueueCalls(ctx context.Context, now time.Time) error {
+	if err := sqlc.New().SweepAgentInboxCalls(ctx, s.pool); err != nil {
+		return err
+	}
 	if err := sqlc.New().SweepAgentInboxPayloads(ctx, s.pool); err != nil {
 		return err
 	}

@@ -634,6 +634,20 @@ type AgentHumanInput struct {
 	NextAttemptAt  pgtype.Timestamptz
 }
 
+type AgentInboxCall struct {
+	EndpointID     pgtype.UUID
+	ReplyKey       string
+	AccountID      pgtype.UUID
+	Operation      string
+	ToolCallID     string
+	RequestDigest  string
+	IssuedAt       pgtype.Timestamptz
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	CreatedAt      pgtype.Timestamptz
+}
+
 type AgentInboxPayload struct {
 	ID         pgtype.UUID
 	AccountID  pgtype.UUID

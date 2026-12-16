@@ -24526,6 +24526,23 @@
     "kind": "operational"
   },
   {
+    "table": "agent_inbox_calls",
+    "columns": [
+      "account_id",
+      "created_at",
+      "endpoint_id",
+      "issued_at",
+      "issuer_account",
+      "issuer_org",
+      "issuer_revision",
+      "operation",
+      "reply_key",
+      "request_digest",
+      "tool_call_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_inbox_payloads",
     "columns": [
       "account_id",

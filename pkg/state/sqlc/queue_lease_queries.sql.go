@@ -145,6 +145,34 @@ func (q *Queries) AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedW
 	return items, nil
 }
 
+const agentInboxCall = `-- name: AgentInboxCall :one
+SELECT endpoint_id, reply_key, account_id, operation, tool_call_id, request_digest, issued_at, issuer_org, issuer_account, issuer_revision, created_at FROM agent_inbox_calls WHERE endpoint_id=$1 AND reply_key=$2
+`
+
+type AgentInboxCallParams struct {
+	EndpointID pgtype.UUID
+	ReplyKey   string
+}
+
+func (q *Queries) AgentInboxCall(ctx context.Context, db DBTX, arg AgentInboxCallParams) (AgentInboxCall, error) {
+	row := db.QueryRow(ctx, agentInboxCall, arg.EndpointID, arg.ReplyKey)
+	var i AgentInboxCall
+	err := row.Scan(
+		&i.EndpointID,
+		&i.ReplyKey,
+		&i.AccountID,
+		&i.Operation,
+		&i.ToolCallID,
+		&i.RequestDigest,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const agentInboxReplyExists = `-- name: AgentInboxReplyExists :one
 SELECT EXISTS(SELECT 1 FROM managed_realtime_channel_messages m
  WHERE m.endpoint_id=$1 AND m.channel=$2 AND (m.target_message_id=$3
@@ -216,6 +244,56 @@ func (q *Queries) AgentInboxReplyWaits(ctx context.Context, db DBTX, arg AgentIn
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentPendingReplies = `-- name: AgentPendingReplies :many
+SELECT tool_call_id FROM agent_run_callbacks
+ WHERE endpoint_id=$1::uuid AND thread_id=$2::text AND delivered_at IS NULL
+UNION ALL
+SELECT tool_call_id FROM agent_sandbox_task_calls
+ WHERE endpoint_id=$1::uuid AND thread_id=$2::text AND delivered_at IS NULL
+UNION ALL
+SELECT coalesce(tool_call_id,'')::text FROM sandbox_actions
+ WHERE endpoint_id=$1::uuid AND thread_id=$2::text AND delivered_at IS NULL
+UNION ALL
+SELECT (t.callback->>'tool_call_id')::text FROM execution_task_invocations t
+ WHERE t.callback_key IS NOT NULL AND t.delivered_at IS NULL
+ AND t.callback->>'endpoint_id'=$1::uuid::text AND t.callback->>'thread_id'=$2::text
+UNION ALL
+SELECT (p.policy->'callback'->>'tool_call_id')::text FROM execution_workflow_pipelines p
+ JOIN agent_execution_workflows w ON w.id=p.job_id
+ WHERE w.account_id=$3::uuid AND p.policy ? 'callback' AND p.delivered_at IS NULL
+ AND p.policy->'callback'->>'endpoint_id'=$1::uuid::text
+ AND p.policy->'callback'->>'thread_id'=$2::text
+`
+
+type AgentPendingRepliesParams struct {
+	EndpointID pgtype.UUID
+	Lane       string
+	AccountID  pgtype.UUID
+}
+
+// Calls already in flight when upgrading have no reservation yet. Do not
+// let a new waiter take their result. Only inspect the pending links in
+// this lane and compare their normalized message IDs in the application.
+func (q *Queries) AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPendingRepliesParams) ([]string, error) {
+	rows, err := db.Query(ctx, agentPendingReplies, arg.EndpointID, arg.Lane, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var tool_call_id string
+		if err := rows.Scan(&tool_call_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tool_call_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -616,6 +694,9 @@ UNION ALL
 SELECT operation FROM agent_result_calls c
  WHERE c.endpoint_id=$1 AND c.thread_id=$2
  AND c.tool_call_id=$3 AND c.wait_until IS NOT NULL
+UNION ALL
+SELECT substr(d.operation,9)::text AS operation FROM agent_inbox_calls d
+ WHERE d.endpoint_id=$1 AND d.reply_key=$4
 LIMIT 1
 `
 
@@ -623,12 +704,18 @@ type AgentWaitOwnerParams struct {
 	EndpointID pgtype.UUID
 	ThreadID   string
 	ToolCallID string
+	ReplyKey   string
 }
 
 // A parked call owns its callback even before it has a result. Reads and
 // argument refusals share the same ID namespace as queue writes.
 func (q *Queries) AgentWaitOwner(ctx context.Context, db DBTX, arg AgentWaitOwnerParams) (string, error) {
-	row := db.QueryRow(ctx, agentWaitOwner, arg.EndpointID, arg.ThreadID, arg.ToolCallID)
+	row := db.QueryRow(ctx, agentWaitOwner,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+		arg.ReplyKey,
+	)
 	var operation string
 	err := row.Scan(&operation)
 	return operation, err
@@ -1423,6 +1510,41 @@ func (q *Queries) HoldAgentWork(ctx context.Context, db DBTX, id pgtype.UUID) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertAgentInboxCall = `-- name: InsertAgentInboxCall :exec
+INSERT INTO agent_inbox_calls(endpoint_id,reply_key,account_id,operation,tool_call_id,request_digest,
+ issued_at,issuer_org,issuer_account,issuer_revision)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+`
+
+type InsertAgentInboxCallParams struct {
+	EndpointID     pgtype.UUID
+	ReplyKey       string
+	AccountID      pgtype.UUID
+	Operation      string
+	ToolCallID     string
+	RequestDigest  string
+	IssuedAt       pgtype.Timestamptz
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+}
+
+func (q *Queries) InsertAgentInboxCall(ctx context.Context, db DBTX, arg InsertAgentInboxCallParams) error {
+	_, err := db.Exec(ctx, insertAgentInboxCall,
+		arg.EndpointID,
+		arg.ReplyKey,
+		arg.AccountID,
+		arg.Operation,
+		arg.ToolCallID,
+		arg.RequestDigest,
+		arg.IssuedAt,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+	)
+	return err
 }
 
 const insertAgentPoolCall = `-- name: InsertAgentPoolCall :exec
@@ -2812,6 +2934,20 @@ UPDATE agent_worker_pools SET next_check_at=expires_at WHERE id=$1
 
 func (q *Queries) StopAgentPoolChecks(ctx context.Context, db DBTX, id pgtype.UUID) error {
 	_, err := db.Exec(ctx, stopAgentPoolChecks, id)
+	return err
+}
+
+const sweepAgentInboxCalls = `-- name: SweepAgentInboxCalls :exec
+DELETE FROM agent_inbox_calls WHERE (endpoint_id,reply_key) IN (
+ SELECT endpoint_id,reply_key FROM agent_inbox_calls
+ WHERE created_at < statement_timestamp() - interval '32 days'
+ ORDER BY created_at LIMIT 2048 FOR UPDATE SKIP LOCKED)
+`
+
+// The longest sleep and GitHub subscription last 30 days. Keep their
+// authority through the additional 48-hour inbox retry window.
+func (q *Queries) SweepAgentInboxCalls(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, sweepAgentInboxCalls)
 	return err
 }
 

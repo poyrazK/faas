@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -219,5 +220,137 @@ func TestPrivateAgentInboxAsyncOutputs(t *testing.T) {
 		if err != nil || !bytes.Contains(opened.Data, []byte("private-"+call+"-output")) {
 			t.Fatalf("could not recover %s output: %v", call, err)
 		}
+	}
+}
+
+func TestDeferredReplyOwnsInboxAndOriginalGrant(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	ctx := t.Context()
+	store := &fakeStore{}
+	access := &fakeCallbackAccess{member: true, revision: 7, status: state.AccountActive}
+	f.h.Inbox, f.h.Store, f.h.Access = pg, store, access
+	caller := f.caller
+	caller.Issuer = func(state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
+		return agents.CallbackIssuer{OrgID: "org", AccountID: "issuer", Revision: access.revision}, nil
+	}
+	const thread = "deferred:one"
+	token, code := f.issueAs(t, caller, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+	if code != 201 {
+		t.Fatal(code)
+	}
+	call := strings.Repeat("long:", 20)
+	request := runInvocation(token, thread, call, map[string]string{"agent": "reviewer"})
+	for range 2 {
+		if code := f.invokeAs(t, request, &caller); code != 200 {
+			t.Fatalf("admission/retry: %d", code)
+		}
+	}
+	if store.admission.Callback == nil {
+		t.Fatal("missing run callback")
+	}
+	original := *store.admission.Callback
+	if code := f.invokeAs(t, runInvocation(token, thread, call, map[string]string{"agent": "other"}), &caller); code != 409 {
+		t.Fatalf("changed arguments: %d", code)
+	}
+	expectToolCallConflict(t, f, thread, "claim_work", call, map[string]any{"queue": "jobs", "wait_seconds": 120})
+	id := agentinbox.MessageID(agentinbox.ResultPrefix, call)
+	alias := strings.TrimPrefix(id, agentinbox.ResultPrefix)
+	req := state.AgentQueueRequest{AccountID: callbackAccount, EndpointID: eventEndpoint, ThreadID: thread,
+		CallID: alias, Operation: state.AgentClaimWork, Queue: "jobs", Wait: 120, IssuedAt: f.now}
+	if _, err := pg.AgentQueue(ctx, req); !errors.Is(err, state.ErrAgentQueueCall) {
+		t.Fatalf("alias wait: %v", err)
+	}
+	if code, _ := f.post(t, token, toolResult(id, "{}")); code != 409 {
+		t.Fatalf("direct post: %d", code)
+	}
+	end := runEnd("test", thread, call, f.now)
+	end.Callback = original
+	runs := &fakeRunCallbacks{ends: []agentstore.RunCallbackEnd{end}, delivered: map[string]bool{}}
+	// Resolve the reservation through a fresh store, as on a second apid.
+	fresh := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	f.h.WorkQueues, f.h.Inbox, f.h.RunCallbacks = fresh, fresh, runs
+	if n, err := f.h.DeliverRunCallbacks(ctx); err != nil || n != 1 {
+		t.Fatalf("delivery: %d %v", n, err)
+	}
+	var raw []byte
+	if err := f.pool.QueryRow(ctx, "SELECT data FROM managed_realtime_channel_messages WHERE metadata->>'message_id'=$1", id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var ref map[string]string
+	if err := json.Unmarshal(raw, &ref); err != nil || ref["gregale_inbox_payload"] == "" {
+		t.Fatal("missing reference", err)
+	}
+	ref["endpoint_id"], ref["message_id"], ref["thread_id"], ref["kind"] = eventEndpoint, id, thread, "tool_result"
+	body, _ := json.Marshal(ref)
+	resolve := func(want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		f.h.ResolveInboxPayload(w, httptest.NewRequest("POST", "/", bytes.NewReader(body)), caller)
+		if w.Code != want {
+			t.Fatalf("resolve: got %d want %d", w.Code, want)
+		}
+	}
+	resolve(200)
+	access.revision++
+	resolve(404)
+	if code := f.invokeAs(t, request, &caller); code != 404 {
+		t.Fatalf("changed membership: %d", code)
+	}
+}
+
+func TestDeferredReplyRejectedBeforeDelivery(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	access := &fakeCallbackAccess{member: true, revision: 1, status: state.AccountActive}
+	store := &fakeStore{}
+	f.h.Inbox, f.h.Store, f.h.Access = pg, store, access
+	caller := f.caller
+	caller.Issuer = func(state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
+		return agents.CallbackIssuer{OrgID: "org", AccountID: "issuer", Revision: access.revision}, nil
+	}
+	token, code := f.issueAs(t, caller, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: "worker"})
+	if code != 201 {
+		t.Fatal(code)
+	}
+	if code := f.invokeAs(t, runInvocation(token, "worker", "run", map[string]string{"agent": "reviewer"}), &caller); code != 200 {
+		t.Fatal(code)
+	}
+	end := runEnd("lost", "worker", "run", f.now)
+	end.Callback = *store.admission.Callback
+	f.h.RunCallbacks = &fakeRunCallbacks{ends: []agentstore.RunCallbackEnd{end}, delivered: map[string]bool{}}
+	access.member = false
+	if _, err := f.h.DeliverRunCallbacks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := f.pool.QueryRow(t.Context(), "select count(*) from agent_inbox_payloads").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("revoked publication: %d %v", count, err)
+	}
+}
+
+func TestDeferredReplyAllowsOnlyOriginalSleep(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	f.h.Inbox, f.h.Sleeps = pg, pg
+	ctx := t.Context()
+	const thread, call = "sleep:test", "wake"
+	token, status := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+	if status != 201 {
+		t.Fatal(status)
+	}
+	if code := f.invoke(t, invocation(token, thread, call, map[string]any{"seconds": 120})); code != 200 {
+		t.Fatal(code)
+	}
+	expectToolCallConflict(t, f, thread, "claim_work", call, map[string]any{"queue": "jobs", "wait_seconds": 60})
+	f.sql(t, "UPDATE managed_realtime_schedules SET deliver_at=now()-interval '1 second' WHERE endpoint_id=$1", eventEndpoint)
+	rows, err := pg.ListDueManagedRealtimeSchedules(ctx, 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("due schedules = %d, %v", len(rows), err)
+	}
+	other := rows[0]
+	other.ID = "other"
+	if _, err := pg.PublishManagedRealtimeSchedule(ctx, other); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("different schedule: %v", err)
+	}
+	if _, err := pg.PublishManagedRealtimeSchedule(ctx, rows[0]); err != nil {
+		t.Fatalf("wake: %v", err)
 	}
 }

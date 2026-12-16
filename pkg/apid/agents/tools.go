@@ -17,8 +17,6 @@ package agents
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -446,8 +445,7 @@ func sleepWake(raw json.RawMessage, now time.Time) (time.Time, string, error) {
 // sleepScheduleID is one call's schedule: a retried invocation of the call
 // finds it, and no other thread's call can name it.
 func sleepScheduleID(threadID, callID string) string {
-	sum := sha256.Sum256([]byte(threadID + "\x00" + callID))
-	return sleepSchedulePrefix + hex.EncodeToString(sum[:16])
+	return agentinbox.SleepID(threadID, callID)
 }
 
 // cancelSleeps cancels sleeps and recurring wake-ups, so a revoked thread does

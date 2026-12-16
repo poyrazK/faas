@@ -14,7 +14,9 @@ the applicable authorization.
    [argument types](../scripts/agent-tools/types.json) and compatibility with
    jobs submitted without output contracts. An empty schema in the type
    inventory permits arbitrary JSON. Review contract changes against the
-   tool handler before updating either inventory.
+   tool handler before updating either inventory. Every listed input property
+   must be present, including optional selectors. The three enqueue tools
+   omit `required_artifacts` when publications are disabled.
 2. Use a disposable PostgreSQL database and run
    `go test -count=1 ./pkg/apid/agents ./pkg/state/agents`. Start with an
    empty public schema. Run `make migration-lint` and
@@ -59,6 +61,19 @@ and Node starters accept both ordinary callbacks and private references.
 Custom consumers must resolve references before handing data to the RAP
 bridge. Keep resolution available throughout a rollback until outstanding
 messages have drained.
+
+Apply `20261216164000000_agent_inbox_calls.sql` before upgrading API replicas.
+Once all writers are upgraded, a deferred call reserves its result message
+ID in the thread before dispatch. A parked waiter or another publisher
+cannot take that ID. A conflicting batch fails as a whole. For a transport
+retry, reuse the same tool call ID, operation, arguments and issuer.
+
+The reservation keeps a request fingerprint and the original grant for
+32 days, covering a 30-day subscription or sleep and the inbox retry window.
+It stores neither the callback URL nor the arguments. Delivery and private
+resolution check the original issuer's membership. Older pending callbacks
+can still drain, but the upgrade cannot reconstruct issuer details that
+were never saved. Drain those calls before relying on issuer revalidation.
 
 For a private tool result or event, the decoded inbox data contains only
 `{"gregale_inbox_payload":"<uuid>"}`. The consumer group and trigger
