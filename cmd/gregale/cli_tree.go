@@ -649,6 +649,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp approval set", "mcp approval-defaults"},
 	{"mcp connection approval get", "mcp connections approvals"},
 	{"mcp connection approval set", "mcp connections approvals"},
+	{"mcp connection limit get", "mcp connections limits"},
+	{"mcp connection limit set", "mcp connections limits"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},
