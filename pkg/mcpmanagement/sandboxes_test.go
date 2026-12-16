@@ -35,8 +35,12 @@ type sandboxAPI struct {
 	exposed         []api.ExposeSandboxPortRequest
 	written         map[string]string
 	gone            bool
-	dataAuth        []string
-	statsReads      int
+	// resumes are the resume bodies posted; refuseResume answers a plain
+	// one with sandbox_volume_version_behind (ADR-20261209094558 amendment 1).
+	resumes      []api.ResumeSandboxRequest
+	refuseResume bool
+	dataAuth     []string
+	statsReads   int
 	// execAnswer, when set, answers foreground execs instead of "hello".
 	execAnswer func(body map[string]any) (int, any)
 	// actions are the browser actions posted; actionAnswer ends each one
@@ -116,6 +120,13 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(api.SandboxCheckout{SandboxID: id, Repository: req.Repository,
 			Ref: req.Ref, CommitSHA: strings.Repeat("a", 40), Workdir: "/workspace/checkout-123/repo"})
 	case op == "/resume":
+		var req api.ResumeSandboxRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.resumes = append(f.resumes, req)
+		if f.refuseResume && !req.AcceptOlderVolumeVersions {
+			api.WriteProblem(w, api.ErrSandboxVolumeVersionBehind())
+			return
+		}
 		sb := f.session(id)
 		sb.State = "resuming"
 		_ = json.NewEncoder(w).Encode(sb)
@@ -539,5 +550,24 @@ func TestSandboxJobToolsCoverSnapshotAdmission(t *testing.T) {
 		if got, want := managementToolTimeout(name, api.DefaultClientTimeout), api.SandboxJobSnapshotAdmissionTimeout+work; got <= want {
 			t.Errorf("%s uses %s, want more than %s for admission and other work", name, got, want)
 		}
+	}
+}
+
+// TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked: the resume tool
+// answers a refusal for a lost newer volume copy with its code and sends the
+// acceptance only when the argument is set (ADR-20261209094558 amendment 1).
+func TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked(t *testing.T) {
+	f := newSandboxAPI()
+	f.refuseResume = true
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	out := callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused"}, true)
+	if toolErrorCode(t, out) != api.CodeSandboxVolumeVersionBehind || !strings.Contains(stringField(t, out, "message"), "accept_older_volume_versions") {
+		t.Fatalf("refused resume = %v", out)
+	}
+	callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused", "accept_older_volume_versions": true}, false)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.resumes) != 2 || f.resumes[0].AcceptOlderVolumeVersions || !f.resumes[1].AcceptOlderVolumeVersions {
+		t.Fatalf("resume bodies = %+v", f.resumes)
 	}
 }

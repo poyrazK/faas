@@ -10379,3 +10379,47 @@ TTL. No migration is needed.
 
 Verification: `TestPGDatalessFullClonePublishesWithoutRevisionPins`
 (pkg/apid/apidserver).
+
+## Amendment 2026-12-15: a clone copies migration logins
+
+A rehearsal shaped like a production Compose project (windmill) found that a
+data clone refused, at admission, any source whose workloads hold a managed
+PostgreSQL binding with `migration` access. Binding capture accepted only
+`read_write` and `read_only`, and the refusal surfaced as the generic
+`conflict`. Compose projects whose release command runs DDL bind such a login
+(`MIGRATION_DATABASE_URL`), so they could not be cloned.
+
+The clone now captures `migration` bindings like the others. The stage gets its
+own migration login on its restored database, issued at generation 1 with the
+same access, so a release command in the stage runs its DDL against the copy
+and never against the source. Only the restore path copies them: it issues
+the login through the provider, which returns the direct endpoint a migration
+login needs. The checkpoint path hands each stage login the one endpoint the
+provider assigned, so it refuses a direct-only login before capturing
+anything. `data_api`, `auth`, `session` and `replica_only` bindings are still
+refused. No migration is needed.
+
+Verification: `TestPGDatabaseFullCloneOfComposeShapedProjectPublishes`
+(pkg/apid/apidserver): no revision pins, a worker, release commands, legacy
+`default` scope, two live deployments and a migration binding; the stage's
+`DATABASE_URL` and `MIGRATION_DATABASE_URL` both bind the restored copy;
+`TestPGCheckpointCloneRefusesMigrationLogins`.
+
+## Amendment 2026-12-15: binding refusals are named
+
+The windmill refusal above took a per-trait rehearsal to find because a
+binding the clone could not capture surfaced as the generic `conflict` at
+admission and `clone_fence_rejected` in the coordinator.
+
+- A login whose access a stage cannot copy (`data_api`, `auth`, `session`,
+  `replica_only`) is an inventory blocker at admission, as the missing restore
+  window is: field `resource_coverage.managed_postgres_bindings.<KEY>`, code
+  `postgres_access_unsupported`. No target is created.
+- Any other binding capture refusal (a binding not ready, for example while a
+  credential rotates) answers 409 `full_environment_clone_unavailable` with
+  field `source.resource_bindings`, code `binding_capture_refused`.
+- The coordinator records `postgres_access_unsupported` or
+  `binding_capture_refused` for these instead of `clone_fence_rejected`.
+
+Verification: `TestPGDatabaseFullCloneNamesUnsupportedLogin`,
+`TestCloneCoordinatorNamesBindingRefusals` (pkg/apid/apidserver).

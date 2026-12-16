@@ -2789,21 +2789,18 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		}
 		return out, out.Err
 	}
+	var verifyStarted time.Time
 	if lifecycleChanged {
-		latestApp, readErr := e.store.AppByID(leaderCtx, appID)
+		verifyStarted = time.Now()
+		lifecycle, readErr := state.ReadAppWakeLifecycle(leaderCtx, e.store, appID)
 		if readErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify app lifecycle after boot: %w", readErr)
+			out.Err = fmt.Errorf("sched: EnsureWake: %w", readErr)
 			return out, out.Err
 		}
-		latestAccount, accountErr := state.AppResourceAccount(leaderCtx, e.store, latestApp)
-		if accountErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify account lifecycle after boot: %w", accountErr)
-			return out, out.Err
-		}
-		if latestApp.Status != state.AppActive || !latestAccount.Active() {
+		if lifecycle.Status != state.AppActive || lifecycle.InactiveOwner != nil {
 			_, parkErr := e.ParkApp(context.WithoutCancel(leaderCtx), appID)
-			if !latestAccount.Active() {
-				out.Err = errors.Join(ErrPermanentWake, latestAccount.InactiveProblem(), parkErr)
+			if lifecycle.InactiveOwner != nil {
+				out.Err = errors.Join(ErrPermanentWake, lifecycle.InactiveOwner, parkErr)
 			} else {
 				out.Err = errors.Join(ErrPermanentWake, api.NewProblem(http.StatusConflict, api.CodeConflict,
 					"App was parked during wake", "the newer park request took precedence"), parkErr)
@@ -2816,6 +2813,7 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		out.Additional = append(out.Additional, coordinateWakeResult(result))
 	}
 	if lifecycleChanged && out.Instance != nil {
+		completionStarted := time.Now()
 		eventRecorded := false
 		payload := map[string]any{
 			"app_id":      appID,
@@ -2849,8 +2847,23 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 		if eventRecorded && e.audit != nil {
 			e.audit.Emit(leaderCtx, "app.woken", &loadedApp.AccountID, payload)
 		}
+		if e.ops != nil {
+			e.observeWakeCompletion(appID, out.Instance.WakeID, completionStarted.Sub(verifyStarted), time.Since(completionStarted))
+		}
 	}
 	return out, nil
+}
+
+// Only the leader that claimed the park pays these costs. Completion includes
+// any immediate relay and audit before the coordinator releases its followers.
+func (e *Engine) observeWakeCompletion(appID, wakeID string, verify, complete time.Duration) {
+	exemplar := prometheus.Labels{"wake_id": wakeID}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_verify").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(verify.Seconds(), exemplar)
+	}
+	if obs, ok := e.ops.WakeRPCDuration(appID, "post_wake_complete").(prometheus.ExemplarObserver); ok {
+		obs.ObserveWithExemplar(complete.Seconds(), exemplar)
+	}
 }
 
 type appStatusCompareAndSetter interface {
