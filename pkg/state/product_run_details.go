@@ -15,7 +15,7 @@ type ProductRunDetailsStore interface {
 }
 
 func productRunDetails(s ProductRunDetailsScope, id string, r api.ProductOperationReceipt, resolved api.OperationState, resolvedAt *time.Time, live string, result bool, waived bool, p api.ProductPermissions, now time.Time) api.ProductRunDetails {
-	d := api.ProductRunDetails{AccountID: s.AccountID, AppID: s.AppID, TenantID: s.TenantID, OperationID: id, Feature: r.Feature, Plan: r.Plan, Period: r.Period, AdmittedAt: r.AdmittedAt.UTC(), ObservedAt: now.UTC(), StartsConsumed: 1, Outcome: productRunOutcome(resolved, resolvedAt, live, result)}
+	d := api.ProductRunDetails{AccountID: s.AccountID, AppID: s.AppID, TenantID: s.TenantID, OperationID: id, Feature: r.Feature, Plan: r.Plan, Period: r.Period, AdmittedAt: r.AdmittedAt.UTC(), ObservedAt: now.UTC(), StartsConsumed: 1, Outcome: productRunOutcome(resolved, resolvedAt, live, result), CustomerKeyID: r.CustomerKeyID}
 	if a := r.Admission; a != nil {
 		d.Allowance = &api.ProductRunAllowance{MonthlyStarts: a.MonthlyStarts, StartsBefore: a.StartsBefore, StartsAfter: a.StartsBefore + 1}
 	}

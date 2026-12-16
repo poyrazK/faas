@@ -7497,6 +7497,16 @@ type Querier interface {
 	// Operations or Auth journals are read; no signed reviews, inputs or result payloads are returned.
 	// Source IDs identify retained receipts; kind disambiguates their milestones.
 	ProductCustomerActivity(ctx context.Context, db DBTX, arg ProductCustomerActivityParams) ([]ProductCustomerActivityRow, error)
+	ProductCustomerKeyByPrefix(ctx context.Context, db DBTX, prefix string) (ProductControlCustomerKey, error)
+	ProductCustomerKeyCountLive(ctx context.Context, db DBTX, arg ProductCustomerKeyCountLiveParams) (int64, error)
+	ProductCustomerKeyGet(ctx context.Context, db DBTX, arg ProductCustomerKeyGetParams) (ProductControlCustomerKey, error)
+	ProductCustomerKeyInsert(ctx context.Context, db DBTX, arg ProductCustomerKeyInsertParams) error
+	ProductCustomerKeyList(ctx context.Context, db DBTX, arg ProductCustomerKeyListParams) ([]ProductControlCustomerKey, error)
+	ProductCustomerKeyRevoke(ctx context.Context, db DBTX, arg ProductCustomerKeyRevokeParams) (int64, error)
+	ProductCustomerKeyTouch(ctx context.Context, db DBTX, arg ProductCustomerKeyTouchParams) error
+	// A key's month at admission, counted like the plan's caps: every start, and
+	// units as ProductControlUnitsInUse holds them (ADR-20261216185411).
+	ProductCustomerKeyUsage(ctx context.Context, db DBTX, arg ProductCustomerKeyUsageParams) (ProductCustomerKeyUsageRow, error)
 	ProductCustomerWorkSummary(ctx context.Context, db DBTX, arg ProductCustomerWorkSummaryParams) (ProductCustomerWorkSummaryRow, error)
 	ProductHelpCount(ctx context.Context, db DBTX, arg ProductHelpCountParams) (ProductHelpCountRow, error)
 	ProductHelpGet(ctx context.Context, db DBTX, arg ProductHelpGetParams) (ProductControlHelpRequest, error)

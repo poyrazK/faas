@@ -65355,6 +65355,31 @@ CREATE TABLE public.product_control_heads (
 -- Name: product_control_help_requests; Type: TABLE; Schema: public; Owner: -
 --
 
+CREATE TABLE public.product_control_customer_keys (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    auth_app_id uuid NOT NULL,
+    auth_organization_id uuid NOT NULL,
+    prefix text NOT NULL,
+    secret_hash text NOT NULL,
+    name text NOT NULL,
+    permissions text[] NOT NULL,
+    features text[] DEFAULT '{}'::text[] NOT NULL,
+    monthly_starts bigint,
+    monthly_units bigint,
+    creator_actor_id text NOT NULL,
+    creator_role text NOT NULL,
+    replaces_key_id uuid,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    revoked_by text
+);
+
+
 CREATE TABLE public.product_control_help_requests (
     id uuid NOT NULL,
     account_id uuid NOT NULL,
@@ -65587,6 +65612,7 @@ CREATE TABLE public.product_control_receipts (
     units_reported boolean DEFAULT false NOT NULL,
     units_capped boolean DEFAULT false NOT NULL,
     usage_amount_millicents bigint DEFAULT 0 NOT NULL,
+    customer_key_id uuid,
     CONSTRAINT product_control_receipts_admission_evidence_check CHECK (((admission_evidence IS NULL) OR (jsonb_typeof(admission_evidence) = 'object'::text))),
     CONSTRAINT product_control_receipts_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT product_control_receipts_period_check CHECK ((period ~ '^[0-9]{4}-[0-9]{2}$'::text)),

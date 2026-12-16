@@ -102,7 +102,7 @@ func ownerAccessPreview(r *http.Request, c *ownerContext, f url.Values) (api.Pro
 		for _, entry := range []struct {
 			field      string
 			permission api.ProductPermission
-		}{{"view_work", api.ProductPermissionViewWork}, {"run_work", api.ProductPermissionRunWork}, {"view_billing", api.ProductPermissionViewBilling}, {"manage_plan", api.ProductPermissionManagePlan}, {"manage_team", api.ProductPermissionManageTeam}, {"manage_billing", api.ProductPermissionManageBilling}} {
+		}{{"view_work", api.ProductPermissionViewWork}, {"run_work", api.ProductPermissionRunWork}, {"view_billing", api.ProductPermissionViewBilling}, {"manage_plan", api.ProductPermissionManagePlan}, {"manage_team", api.ProductPermissionManageTeam}, {"manage_billing", api.ProductPermissionManageBilling}, {"manage_keys", api.ProductPermissionManageKeys}} {
 			if f.Get(entry.field) == "true" {
 				permissions = append(permissions, entry.permission)
 			}
@@ -162,6 +162,9 @@ func accessDescription(permissions api.ProductPermissions) string {
 	}
 	if permissions.ManageBilling {
 		labels = append(labels, "Manage billing details")
+	}
+	if permissions.ManageKeys {
+		labels = append(labels, "Manage API keys")
 	}
 	if len(labels) == 0 {
 		return "No product access"

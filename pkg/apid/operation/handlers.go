@@ -310,7 +310,7 @@ func (s *Service) startTenantOperation(w http.ResponseWriter, r *http.Request, a
 	}
 	admission := state.OperationAdmission{AccountID: acct.ID, PlatformTenantID: tenant, DefinitionID: req.DefinitionID, ExpectedIdentity: req.ExpectedIdentity, ExpectedScope: req.ExpectedScope, IdempotencyKey: r.Header.Get("Idempotency-Key"), Input: req.Input, ProductFeature: feature, ProductControlEnabled: productEnabled, ExpectedProductQuote: quote, RequireProductQuote: productEnabled, ProductMaxUnits: product.maxUnits}
 	if identity, ok := authmw.ProductCustomerFromContext(r.Context()); ok && productEnabled {
-		admission.ProductAuthOrganizationID, admission.ProductAuthApp = identity.OrganizationID, identity.AuthApp
+		admission.ProductAuthOrganizationID, admission.ProductAuthApp, admission.ProductCustomerKeyID = identity.OrganizationID, identity.AuthApp, identity.KeyID
 	}
 	op, _, err := store.AdmitOperation(r.Context(), admission)
 	if err != nil {

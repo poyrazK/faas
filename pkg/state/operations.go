@@ -105,8 +105,11 @@ type OperationAdmission struct {
 	ProductControlEnabled     bool
 	// ProductMaxUnits is a usage-priced start's max_units
 	// (ADR-20261216100339).
-	ProductMaxUnits  int64
-	AccountID        string
+	ProductMaxUnits int64
+	// ProductCustomerKeyID is the customer API key starting the run; its
+	// monthly caps apply and the receipt records it (ADR-20261216185411).
+	ProductCustomerKeyID string
+	AccountID            string
 	DefinitionID     string
 	PlatformTenantID string
 	IdempotencyKey   string
