@@ -108,7 +108,8 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	if err != nil || len(steps) != 1 || !steps[0].Acted || len(steps[0].Results) != 2 || steps[0].Note != "looking" {
 		t.Fatalf("steps = %+v, %v", steps, err)
 	}
-	if n, err := s.ClearEndedSandboxDesktopRunImages(ctx, 10); err != nil || n < 1 {
+	// Finishing cleared the run's screenshots, so the catch-up sweep finds none.
+	if n, err := s.ClearEndedSandboxDesktopRunImages(ctx, 10); err != nil || n != 0 {
 		t.Fatalf("clear images = %d, %v", n, err)
 	}
 	if steps, _ = s.SandboxDesktopRunSteps(ctx, id); steps[0].Results[0].Image != "" || steps[0].Results[0].ShotSeq != 3 {
