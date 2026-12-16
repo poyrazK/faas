@@ -307,8 +307,9 @@ verify_app_policy_controls() {
 
 	# Consumer auth is an independent gateway gate. Verify anonymous traffic is
 	# rejected in required mode, then restore the original optional mode.
-	# Required mode belongs to the internal API consumers capability (rc.302).
-	if capability_released api-consumers; then
+	# Required mode belongs to the flag-customers capability (rc.302,
+	# ADR-20261210122852 amendment 2).
+	if capability_released flag-customers; then
 		set_app_policy "$slug" "$receipt" --consumer-auth-mode required
 		jq -e '.consumer_auth_mode == "required"' "$receipt" >/dev/null
 		wait_for_http_status "${app_url%/}/" 401 "$headers" "$body"
@@ -317,7 +318,7 @@ verify_app_policy_controls() {
 		jq -e '.consumer_auth_mode == "optional"' "$receipt" >/dev/null
 		wait_for_http_status "${app_url%/}/" 200 "$headers" "$body"
 	else
-		echo "consumer auth check skipped: api-consumers is not released to the acceptance account" >&2
+		echo "consumer auth check skipped: flag-customers is not released to the acceptance account" >&2
 	fi
 
 	# Toggle the plan-enabled transport/telemetry settings together and read

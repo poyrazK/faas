@@ -128,7 +128,7 @@ case "$1" in
         --route-metrics) route_metrics=true ;;
         --no-route-metrics) route_metrics=false ;;
         --consumer-auth-mode)
-          if [[ "$2" == required ]]; then refuse api-consumers; fi
+          if [[ "$2" == required ]]; then refuse flag-customers; fi
           consumer_auth="$2"; shift ;;
       esac
       shift
@@ -217,7 +217,7 @@ if [[ "$*" == *"--write-out"* ]]; then
   count=$((count + 1))
   printf '%s\n' "$count" >"$count_file"
   # Without the consumer auth leg the WebSocket probe is the third request.
-  if [[ ",${TEST_HIDDEN_CAPS:-}," == *",api-consumers,"* && "$count" -ge 3 ]]; then count=$((count + 2)); fi
+  if [[ ",${TEST_HIDDEN_CAPS:-}," == *",flag-customers,"* && "$count" -ge 3 ]]; then count=$((count + 2)); fi
   case "$count" in
     1) status=503; response='{"code":"app_maintenance_mode"}'; extra='Retry-After: 60' ;;
     2|4) status=200; response='{}'; extra='' ;;
@@ -283,9 +283,9 @@ fi
 	// answers its setting with 403, so that check is skipped and every other
 	// policy check still runs.
 	for _, tt := range []struct{ hidden, skipped string }{
-		{"api-consumers", "consumer auth check skipped"},
+		{"flag-customers", "consumer auth check skipped"},
 		{"route-insights", "route metrics check skipped"},
-		{"api-consumers,route-insights", "route metrics check skipped"},
+		{"flag-customers,route-insights", "route metrics check skipped"},
 	} {
 		hiddenCmd := exec.Command("bash", script)
 		hiddenCmd.Env = append(os.Environ(),

@@ -165,3 +165,45 @@ as one step of the flip, and the check reads them afterwards:
 
 The exact commands go in `docs/ops/flags-operator-notes.md` with the flip.
 
+
+## Amendment 2 (2026-12-16): flag customers
+
+**Problem.** Flag rules, rollouts and experiments match only a verified
+customer: a request carrying a consumer key, whose consumer is linked to a
+platform tenant. Customers are registered through routes and app settings
+owned by `platform-tenants` and `api-consumers`. Both capabilities are
+`internal` and cover API monetization (tenant plans, rate cards, statements,
+credits, webhooks). After the flip, only the owner account could register
+a customer for a rule to match.
+
+**Decision.** A new capability, `flag-customers`, owns the customer basics
+that flags need. It is a sub-feature of `feature-flags` with `inherits_flag`,
+so it is released exactly when `feature-flags` is. It has no platform flag of
+its own and adds no stored operator value to the flip. It moves to `beta`
+with `feature-flags` in the flip. It owns:
+
+- exact routes: tenant list, create, get and status update
+  (`/v1/account/platform-tenants`, `/v1/account/platform-tenants/{}`),
+  linking a consumer to a tenant
+  (`/v1/account/platform-tenants/{}/consumers`), consumer list, create,
+  get and revoke (`/v1/apps/{}/consumers`, `/v1/apps/{}/consumers/{}`),
+  and consumer keys (`/v1/apps/{}/consumers/{}/keys`, `.../keys/{}`);
+- the app settings `app.consumer_auth_mode` and
+  `app.platform_tenant_required`, which move from `api-consumers` and
+  `platform-tenants`;
+- the CLI verbs `api tenant list|create|get|suspend|resume|consumer link` and
+  `api consumer list|create|get|revoke|key list|key create|key revoke`.
+  Help shows these verbs even while the rest of `api tenant` and
+  `api consumer` is hidden.
+
+Everything else under those paths, including tenant billing, plans, holds,
+credits, usage, statements, credentials, access tokens, webhooks and consumer
+usage, stays with `platform-tenants` and `api-consumers` and stays
+`internal`. Production release acceptance checks consumer auth when
+`flag-customers` is released, instead of `api-consumers`.
+
+**Free.** Tenant and consumer key creation are bounded by
+`ConsumerKeysPerAccount` and `ConsumerKeysPerApp`, which are 0 on Free. Free
+therefore still cannot register a customer, and its rules match no one,
+until the owner decides on a Free quota. Changing that quota is a plan limit
+change in `pkg/api/limits.go` and needs its own amendment.

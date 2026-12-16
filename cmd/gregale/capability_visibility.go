@@ -424,6 +424,12 @@ func (view capabilityView) discoverableCommands(commands []cliCommand) []cliComm
 	discoverable := make([]cliCommand, 0, len(commands))
 	for _, command := range commands {
 		if view.hidesPath(command.Name) {
+			// A hidden command still shows the verbs another released
+			// capability owns (flag-customers' `api tenant create` under
+			// platform-tenants, ADR-20261210122852 amendment 2).
+			if partial, ok := view.releasedPart(command); ok {
+				discoverable = append(discoverable, partial)
+			}
 			continue
 		}
 		command.Examples = view.withoutHiddenFlags(command.Examples, command.Flags)
@@ -433,6 +439,23 @@ func (view capabilityView) discoverableCommands(commands []cliCommand) []cliComm
 		discoverable = append(discoverable, command)
 	}
 	return discoverable
+}
+
+// releasedPart is a hidden command cut down to the subcommands the view
+// shows, with only the examples that run one of them; false when it shows
+// none.
+func (v capabilityView) releasedPart(command cliCommand) (cliCommand, bool) {
+	subs := v.discoverableSubcommands(command.Name, command.Subcommands)
+	if len(subs) == 0 {
+		return cliCommand{}, false
+	}
+	command.Subcommands = subs
+	command.Examples = slices.DeleteFunc(slices.Clone(command.Examples), func(line string) bool {
+		return !slices.ContainsFunc(subs, func(sub cliSub) bool { return strings.Contains(line, " "+sub.Name) })
+	})
+	command.HelpNotes = nil
+	command.Flags = v.discoverableFlags(command.Flags)
+	return command, true
 }
 
 func (v capabilityView) discoverableSubcommands(parent string, subs []cliSub) []cliSub {
