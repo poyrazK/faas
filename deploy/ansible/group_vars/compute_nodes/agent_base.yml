@@ -22,5 +22,9 @@ imaged_agent_base_ref: "ghcr.io/poyrazk/agent-base@sha256:dedc4f2fd5781ad3591bce
 # preset stays refused until faas_sandbox_desktop
 # (group_vars/control_plane/sandbox_presets.yml) turns on schedd's desktop
 # base and apid's preset. The linux/amd64 child of :latest promoted from main
-# 352b9b23e0 (2026-12-14). Empty stages nothing.
+# 352b9b23e0 (2026-12-14). A release manifest's release.sandbox_desktop_digest
+# wins over it as agent_base_digest does (faas_join_sandbox_desktop_base_ref).
+# To stage another image or none whatever the release pins, set
+# imaged_sandbox_desktop_base_ref_override (empty stages nothing).
+# Empty stages nothing.
 imaged_sandbox_desktop_base_ref: "ghcr.io/poyrazk/sandbox-desktop@sha256:7291e82de8980aeb33ff27e8d0c4a9f14fec23b6533db7d04fd81d088ee2b84a"

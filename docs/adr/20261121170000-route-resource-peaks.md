@@ -347,3 +347,30 @@ delete the app, so nothing clears the mark. Splits made before this
 amendment are not backfilled (none were live on prod when it shipped). Raw
 TCP/UDP ports and service-to-service calls by service name are outside the
 HTTP gateway path and are not covered.
+
+## Amendment 7 (2026-12-15): raw ports and service calls
+
+Amendment 6 left two ways to the route's app: a public raw TCP or UDP port,
+and a call from another app by service name or service address. Both now
+see the mark:
+
+- **Public TCP and UDP.** `ingressroute.CheckApp`, the public access gate
+  every raw session passes (tcpd and udpd, on each target resolution),
+  refuses a marked app. apid refuses creating a TCP or UDP listener on it
+  with 409 `route_split_route_app`, so the customer learns why instead of
+  getting a port that never answers. The gate, not the refusal, is the
+  enforcement: the split marks the app only after creating it, and a
+  listener made in between, or by an apid older than this amendment, stays
+  closed.
+- **Service calls.** gatewayd-internal's service resolvers treat a marked
+  app as no service: the name resolver behind HTTP service calls, service
+  DNS and the pinned service policy (global names, project aliases, PR
+  preview siblings, scenario test members, preview-set peers), the GitOps
+  and project binding resolver (the binding is denied, as for a deleted
+  target), and the service TCP address resolver. That holds for the source
+  app too: it reaches its route only through its own route rule, like any
+  client.
+
+The route rule itself resolves its target by slug in the edge backend, not
+through these resolvers, so routed requests are unaffected. Outbound calls
+from the route's app (its copied bindings) are unaffected.

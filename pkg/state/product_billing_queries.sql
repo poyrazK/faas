@@ -53,12 +53,17 @@ WHERE account_id=$1 AND app_id=$2 AND tenant_id=$3 AND period=$4 AND id::text>sq
 ORDER BY id::text LIMIT sqlc.arg(page_limit);
 
 -- name: ProductBillingInsertDocument :exec
-INSERT INTO product_control_billing_documents(id,account_id,app_id,tenant_id,period,kind,currency,amount_millicents,statement_id,operation_id,reason,snapshot,created_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13);
+INSERT INTO product_control_billing_documents(id,account_id,app_id,tenant_id,period,kind,currency,amount_millicents,statement_id,operation_id,reason,snapshot,created_at,credit_target)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14);
 
 -- name: ProductBillingCredited :one
 SELECT coalesce(-sum(amount_millicents),0)::bigint FROM product_control_billing_documents
 WHERE operation_id=$1 AND kind='credit_note';
+
+-- name: ProductBillingFeeCredited :one
+-- ADR-20261215162338 amendment 1: what a statement's plan fee was already credited.
+SELECT coalesce(-sum(amount_millicents),0)::bigint FROM product_control_billing_documents
+WHERE statement_id=$1 AND kind='credit_note' AND credit_target='fee';
 
 -- name: ProductBillingGetHandoff :one
 SELECT h.document_id,h.external_invoice_id,d.currency,d.amount_millicents,h.created_at

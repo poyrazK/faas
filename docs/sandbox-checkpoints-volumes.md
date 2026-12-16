@@ -31,6 +31,13 @@ checkpoint is `ready`, which means its capture is in object storage; pass
   until `state` is `ready`. A `failed` checkpoint says why in `error`.
 - **From the Agents SDK:** `await session.checkpoint('warm-env')` resolves
   once it is ready.
+- **From the E2B-compatible SDKs:** `await sandbox.createCheckpoint('warm-env')`
+  (TypeScript) or `sandbox.create_checkpoint("warm-env")` (Python) waits until
+  it is ready. `Sandbox.listCheckpoints()`, `getCheckpoint(name)` and
+  `deleteCheckpoint(name)` manage them (`list_checkpoints`, `get_checkpoint`,
+  `delete_checkpoint` in Python), and the `Volume` class manages named
+  volumes: `create`, `get`, `list`, `listVersions`, `publish`, `grow` and
+  `delete`.
 - **Which sessions.** The session must be running (ready or frozen). It must
   have no session environment variables set, or the checkpoint fails with
   `session_env_set`, so clear them before you checkpoint.

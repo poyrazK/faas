@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -171,5 +172,34 @@ func TestInteractiveAppSessionsCapabilityFollowsItsGate(t *testing.T) {
 	tasks, sessions = read(true, true)
 	if sessions.Enabled != tasks.Enabled || tasks.Enabled != tasksOnly {
 		t.Fatalf("both gates on: app-tasks=%v sessions=%v (app-tasks alone %v); want sessions to follow app-tasks", tasks.Enabled, sessions.Enabled, tasksOnly)
+	}
+}
+
+// ADR-20261209094558: checkpoints and named volumes are hidden while apid's
+// switch for them (or for persistent sessions) is off, so the CLI and the
+// MCP server do not offer what every request would refuse.
+func TestSandboxCheckpointsAndVolumesFollowTheirSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		persistent, checkpoints, volumes bool
+		hideCheckpoints, hideVolumes     bool
+	}{
+		{hideCheckpoints: true, hideVolumes: true},
+		{checkpoints: true, volumes: true, hideCheckpoints: true, hideVolumes: true},
+		{persistent: true, hideCheckpoints: true, hideVolumes: true},
+		{persistent: true, checkpoints: true, hideVolumes: true},
+		{persistent: true, volumes: true, hideCheckpoints: true},
+		{persistent: true, checkpoints: true, volumes: true},
+	} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithSandboxSwitches(tc.persistent, tc.checkpoints, tc.volumes)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-checkpoints"); got != tc.hideCheckpoints {
+			t.Errorf("%+v: sandbox-checkpoints hidden = %t", tc, got)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "sandbox-named-volumes"); got != tc.hideVolumes {
+			t.Errorf("%+v: sandbox-named-volumes hidden = %t", tc, got)
+		}
 	}
 }

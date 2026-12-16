@@ -22,3 +22,15 @@
   - **A custom credit line.** Refused by Stripe under automatic tax, and it would lose the line's tax treatment.
   - **Refund to the card, or let the owner choose per credit.** The owner chose the customer balance: Gregale does not move money.
   - **Export credit notes automatically when created.** Issuing a credit note in Stripe can email the customer and changes what they owe; it stays an explicit owner action like statement exports.
+
+## Amendment 1 (2026-12-16): plan-fee credits
+
+- **Decision:** a credit note can credit a finalized month's plan fee, not only a run (owner decisions 2026-12-16).
+  - **Target.** `POST …/product/billing/credits` takes `"target": "fee"` and no `operation_id`; `target` defaults to `run`, today's behaviour. CLI: `gregale product statements credit --fee`. The document carries `credit_target` (`run` or `fee`).
+  - **Any amount up to the fee.** A fee credit is any positive amount; the fee credits of one statement add up to at most the plan fees it charged (`snapshot.fees`), including concurrent requests, serialized by the existing per-customer, per-month billing transaction. A month without a fee cannot take one (409).
+  - **Stripe export.** `statements export-credit` issues a fee credit like a run credit, crediting the statement's plan-fee line on its Stripe invoice; the already-paid part goes to the customer balance, never a refund.
+  - **Manual handoff, Paddle and Lago** are unchanged.
+- **Consequences:**
+  - **Schema.** `product_control_billing_documents.credit_target text NOT NULL DEFAULT 'run'`; the document CHECK is replaced by `product_billing_document_kind_v2`, which lets a fee credit name no run (added NOT VALID, then validated and the original dropped in a second migration).
+  - **Release compatibility.** An N-1 apid writes run credits, which take the default; it reads fee credits as credit notes without an operation, which every credit query already tolerates. The owner console's reviewed credit action still credits runs only.
+- **Rejected alternatives:** crediting only the whole fee (owner chose any amount); fee credits recorded but never exportable (owner chose export like runs).

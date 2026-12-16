@@ -20,6 +20,9 @@ func TestCheckAppRefusesWhatTheGatewayRefuses(t *testing.T) {
 	internalOnly.PublicAuthMode = state.AppPublicAuthModeInternalOnly
 	basic := app
 	basic.PublicAuthMode = state.AppPublicAuthModeBasic
+	// ADR-20261121170000 amendment 7: a route split's route app.
+	routeApp := app
+	routeApp.RouteOfAppID = "source"
 	inside := WithPeer(context.Background(), netip.MustParseAddr("198.51.100.7"))
 	outside := WithPeer(context.Background(), netip.MustParseAddr("203.0.113.7"))
 	for _, tc := range []struct {
@@ -34,6 +37,7 @@ func TestCheckAppRefusesWhatTheGatewayRefuses(t *testing.T) {
 		{name: "client outside allowlist", ctx: outside, app: allowlisted, refused: true},
 		{name: "allowlist without client address", ctx: context.Background(), app: allowlisted, refused: true},
 		{name: "basic auth does not apply", ctx: context.Background(), app: basic},
+		{name: "route split route app", ctx: inside, app: routeApp, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := CheckApp(tc.ctx, tc.app)
