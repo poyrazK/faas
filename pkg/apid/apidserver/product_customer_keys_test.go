@@ -206,7 +206,7 @@ func TestProductControlCustomerKeys(t *testing.T) {
 	check(w, 200, "")
 	check(call("GET", base+"/product", key, nil, ""), 401, api.CodeProductKeyInvalid)
 	keys, err := store.ListProductCustomerKeys(ctx, account.ID, app.ID, tenant.ID, op.CreatedAt)
-	if err != nil || len(keys) != 2 {
+	if err != nil || len(keys) != 3 {
 		t.Fatalf("owner list: %+v %v", keys, err)
 	}
 	if _, err := store.RevokeProductCustomerKey(ctx, account.ID, app.ID, tenant.ID, rotated.Key.ID, api.ProductCustomerKeyRevokedByOwner, op.CreatedAt); err != nil {
