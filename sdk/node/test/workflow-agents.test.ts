@@ -133,6 +133,68 @@ test('the journal budget stops the loop before the platform limit', async () => 
   assert.ok(output.turns >= 1 && output.turns < 10);
 });
 
+test('a turn runs only the calls that fit the operation budget, then stops', async () => {
+  let ran = 0;
+  const { model, seen } = scripted({ toolCalls: Array.from({ length: 8 }, (_, n) => call(String(n), 't')), stopReason: 'tool_use' }, { text: 'never asked' });
+  const agent = defineAgent({ name: 'p', model, operationBudget: 6, tools: [defineTool({ name: 't', description: '', inputSchema: schema, run: () => { ran++; return 'ok'; } })] });
+  const result = await runWorkflowLocally(flow(agent), 'go');
+  assert.equal(result.status, 'succeeded', result.error);
+  // 6 operations: the model step and five calls.
+  assert.equal(ran, 5);
+  assert.deepEqual((result.output as { stop: string; turns: number }).stop, 'journal_limit');
+  assert.equal(seen.length, 1);
+  assert.equal(result.journal.length, 6);
+});
+
+test('a turn runs only the calls whose results fit the journal budget', async () => {
+  const { model } = scripted({ toolCalls: Array.from({ length: 4 }, (_, n) => call(String(n), 't')), stopReason: 'tool_use' });
+  const agent = defineAgent({ name: 'p', model, journalBudgetBytes: 2500, tools: [defineTool({ name: 't', description: '', inputSchema: schema, maxResultBytes: 1000, run: () => 'ok' })] });
+  const result = await runWorkflowLocally(flow(agent), 'go');
+  assert.deepEqual(names(result.journal), ['agent.p.turn.1', 'agent.p.tool.1.0', 'agent.p.tool.1.1']);
+  assert.equal((result.output as { stop: string }).stop, 'journal_limit');
+});
+
+test('a notify that keeps failing denies its call and the run goes on', async () => {
+  let ran = 0;
+  const { model, seen } = scripted({ toolCalls: [call('r', 'refund'), call('l', 'lookup')], stopReason: 'tool_use' }, { text: 'Could not ask.' });
+  const agent = defineAgent({
+    name: 'support', model,
+    tools: [
+      defineTool({ name: 'refund', description: '', inputSchema: schema, requiresApproval: true, run: () => { ran++; } }),
+      defineTool({ name: 'lookup', description: '', inputSchema: schema, run: () => 'found' }),
+    ],
+    approval: { notify: () => { throw new NonRetryableError('slack is down'); } },
+  });
+  const result = await runWorkflowLocally(flow(agent), 'refund');
+  assert.equal(result.status, 'succeeded', result.error);
+  assert.equal(ran, 0);
+  const [denied, found] = toolMessages(seen[1]!);
+  assert.ok(denied.is_error && /could not be sent.*slack is down/.test(denied.content), denied.content);
+  assert.equal(found.content, 'found');
+  assert.ok(!names(result.journal).includes('agent.support.approval.1.0'));
+});
+
+test('the same agent cannot run twice in a workflow without distinct names', async () => {
+  const { model } = scripted({ text: 'a' }, { text: 'b' }, { text: 'c' });
+  const agent = defineAgent({ name: 'support', model });
+  const twice = defineWorkflow('twice', async (input: { named: boolean }, wf) => {
+    await runAgent(wf, agent, 'one', input.named ? { name: 'first' } : {});
+    return (await runAgent(wf, agent, 'two', input.named ? { name: 'second' } : {})).text;
+  });
+  const refused = await runWorkflowLocally(twice, { named: false });
+  assert.equal(refused.status, 'failed');
+  assert.match(refused.error ?? '', /already ran in this workflow/);
+  assert.equal((await runWorkflowLocally(twice, { named: true })).status, 'succeeded');
+});
+
+test('a model call that outlives its timeout fails with a clear message', async () => {
+  const fetcher = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal!.addEventListener('abort', () => reject(init.signal!.reason));
+  })) as unknown as typeof fetch;
+  const adapter = anthropic({ model: 'm', apiKey: 'k', timeoutMs: 20, fetch: fetcher });
+  await assert.rejects(adapter.call({ messages: [], tools: [] }, { attempt: 1, idempotencyKey: 'k' }), (error: unknown) => !(error instanceof NonRetryableError) && /within 20 ms.*code\.timeout/.test((error as Error).message));
+});
+
 test('a run name overrides the agent name and a message list is used as is', async () => {
   const { model, seen } = scripted({ text: 'hi' });
   const result = await runWorkflowLocally(flow(defineAgent({ name: 'p', model }), { name: 'second' }), [{ role: 'user', content: 'hello' }]);

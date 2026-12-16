@@ -33,6 +33,7 @@ import inspect
 import json
 import os
 import re
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -74,6 +75,12 @@ DEFAULT_MAX_RESULT_BYTES = 16 * 1024
 DEFAULT_JOURNAL_BUDGET_BYTES = 1 << 20
 DEFAULT_OPERATION_BUDGET = 900
 DEFAULT_APPROVAL_TIMEOUT: Duration = "1d"
+# A model call must answer inside one call of the entry handler (code.timeout, 30 s by default).
+DEFAULT_MODEL_TIMEOUT = 25.0
+_REFUSED_NEAR_LIMIT = "not run: this agent run is near its workflow journal limit; the tool did not run"
+
+# The agent run names each workflow invocation has used (see run_agent).
+_RUN_NAMES: weakref.WeakKeyDictionary[WorkflowContext, set[str]] = weakref.WeakKeyDictionary()
 
 
 # ---------------------------------------------------------------- data shapes
@@ -214,12 +221,21 @@ async def run_agent(
 ) -> AgentResult:
     """Runs ``agent`` on ``input`` (a string or a list of the model's messages).
 
-    ``name`` overrides the agent name in operation and event names, for a
-    workflow that runs the same agent more than once.
+    ``name`` overrides the agent name in operation and event names. A
+    workflow that runs the same agent more than once must give each run its
+    own name, so an approval sent to one run can never approve a call of
+    another.
     """
     prefix = f"agent.{name or agent.name}"
     if name is not None and not _AGENT_NAME.match(name):
         raise ValueError(f'invalid agent run name "{name}"')
+    used = _RUN_NAMES.setdefault(wf, set())
+    if prefix in used:
+        raise ValueError(
+            f'agent "{name or agent.name}" already ran in this workflow; pass a distinct name= to run_agent '
+            "for each run, so approval events cannot cross between runs"
+        )
+    used.add(prefix)
     adapter = agent.model
     tools = {t.name: t for t in agent.tools}
     specs = [t.spec() for t in agent.tools]
@@ -229,7 +245,7 @@ async def run_agent(
     turn = 0
     while turn < agent.max_turns:
         turn += 1
-        if _over_budget(agent, messages, operations, len(specs)):
+        if _over_budget(agent, messages, operations):
             return AgentResult(_last_text(messages, adapter), "journal_limit", turn - 1, usage, messages)
         request = ModelRequest(system=agent.system, messages=list(messages), tools=specs)
         outcome = await wf.step(f"{prefix}.turn.{turn}", _model_step(adapter, request), retry=agent.model_retry)
@@ -246,9 +262,13 @@ async def run_agent(
             return AgentResult(
                 str(outcome.get("text") or ""), str(outcome.get("stop_reason") or "end_turn"), turn, usage, messages
             )
-        results, ops = await _run_tool_calls(wf, agent, prefix, tools, turn, calls)
+        ops_left = agent.operation_budget - operations
+        bytes_left = agent.journal_budget_bytes - _size(messages)
+        results, ops, full = await _run_tool_calls(wf, agent, prefix, tools, turn, calls, ops_left, bytes_left)
         operations += ops
         messages.extend(adapter.tool_results_messages(results))
+        if full:
+            return AgentResult(_last_text(messages, adapter), "journal_limit", turn, usage, messages)
     return AgentResult(_last_text(messages, adapter), "max_turns", turn, usage, messages)
 
 
@@ -276,7 +296,9 @@ async def _run_tool_calls(
     tools: Mapping[str, Tool],
     turn: int,
     calls: Sequence[ToolCall],
-) -> tuple[list[ToolResult], int]:
+    ops_left: int,
+    bytes_left: int,
+) -> tuple[list[ToolResult], int, bool]:
     """Runs one turn's tool calls in phases, each claiming one operation per call.
 
     A branch that chained operations (notify, then wait, then run) would claim
@@ -285,26 +307,39 @@ async def _run_tool_calls(
     would differ between calls. Phases keep it fixed: (1) tools that need no
     approval and the notify steps of those that do, (2) the approval waits,
     (3) the approved tools.
+
+    A turn may ask for any number of calls, so they are admitted in order
+    while their operations and their largest results fit what is left of the
+    agent's budgets; the rest get an error result and do not run, and the loop
+    then stops with ``journal_limit``. Admission depends only on the journal,
+    so every replay admits the same calls.
     """
     results: list[ToolResult | None] = [None] * len(calls)
     plain: list[int] = []
     gated: list[int] = []
+    notify = agent.approval.notify
+    full = False
     for index, call in enumerate(calls):
         tool = tools.get(call.name)
         if tool is None:
             results[index] = ToolResult(call.id, call.name, f'unknown tool "{call.name}"', True)
-        elif isinstance(call.input, Mapping) and "__invalid_arguments__" in call.input:
+            continue
+        if isinstance(call.input, Mapping) and "__invalid_arguments__" in call.input:
             reason = call.input["__invalid_arguments__"]
             results[index] = ToolResult(call.id, call.name, f"invalid tool arguments: {reason}", True)
-        elif tool.requires_approval:
-            gated.append(index)
-        else:
-            plain.append(index)
+            continue
+        cost = (3 if notify is not None else 2) if tool.requires_approval else 1
+        full = full or cost > ops_left or tool.max_result_bytes > bytes_left
+        if full:
+            results[index] = ToolResult(call.id, call.name, _REFUSED_NEAR_LIMIT, True)
+            continue
+        ops_left -= cost
+        bytes_left -= tool.max_result_bytes
+        (gated if tool.requires_approval else plain).append(index)
 
     def event(index: int) -> str:
         return f"{prefix}.approval.{turn}.{index}"
 
-    notify = agent.approval.notify
     phase1: list[Awaitable[Any]] = []
     for index in sorted(plain + (gated if notify is not None else [])):
         call = calls[index]
@@ -312,19 +347,25 @@ async def _run_tool_calls(
             phase1.append(_tool_step(wf, prefix, tools[call.name], turn, index, call))
         else:
             request = ApprovalRequest(run_id=wf.run_id, event=event(index), tool=call.name, input=call.input, turn=turn)
-            phase1.append(wf.step(f"{prefix}.notify.{turn}.{index}", _notify_step(notify, request)))
+            phase1.append(_send_notify(wf, f"{prefix}.notify.{turn}.{index}", _notify_step(notify, request)))
     outcomes = await asyncio.gather(*phase1)
+    unsent: set[int] = set()
     for index, outcome in zip(sorted(plain + (gated if notify is not None else [])), outcomes, strict=True):
         if index in plain:
             results[index] = outcome
+        elif isinstance(outcome, str):
+            unsent.add(index)
+            call = calls[index]
+            results[index] = ToolResult(call.id, call.name, f"not approved: {outcome}; the tool did not run", True)
     ops = len(phase1)
 
+    waiting = [index for index in gated if index not in unsent]
     decisions = await asyncio.gather(
-        *(wf.wait_for_event(event(index), timeout=agent.approval.timeout) for index in gated)
+        *(wf.wait_for_event(event(index), timeout=agent.approval.timeout) for index in waiting)
     )
-    ops += len(gated)
+    ops += len(waiting)
     approved: list[int] = []
-    for index, decision in zip(gated, decisions, strict=True):
+    for index, decision in zip(waiting, decisions, strict=True):
         call = calls[index]
         if isinstance(decision, Mapping) and decision.get("approved") is True:
             approved.append(index)
@@ -337,7 +378,16 @@ async def _run_tool_calls(
     ops += len(approved)
     for index, result in zip(approved, ran, strict=True):
         results[index] = result
-    return [r for r in results if r is not None], ops
+    return [r for r in results if r is not None], ops, full
+
+
+async def _send_notify(wf: WorkflowContext, name: str, run: Callable[[StepContext], Awaitable[Any]]) -> str | None:
+    """Runs a notify step; a notify that keeps failing denies its call, since nobody was asked."""
+    try:
+        await wf.step(name, run)
+    except WorkflowStepError as error:
+        return f"the approval request could not be sent (notify failed after {error.attempts} attempt(s): {error})"
+    return None
 
 
 def _notify_step(
@@ -362,13 +412,16 @@ async def _tool_step(wf: WorkflowContext, prefix: str, tool: Tool, turn: int, in
     return ToolResult(call.id, call.name, str((output or {}).get("content") or ""))
 
 
-def _over_budget(agent: Agent, messages: Sequence[Any], operations: int, tool_count: int) -> bool:
-    # A turn records one model step, and at most three operations per tool
-    # call it asks for; assume one call per tool for the estimate.
-    if operations + 1 + 3 * max(tool_count, 1) > agent.operation_budget:
+def _over_budget(agent: Agent, messages: Sequence[Any], operations: int) -> bool:
+    # A turn needs its model step and room for at least one tool call (at most
+    # three operations); _run_tool_calls admits only the calls that still fit.
+    if operations + 1 + 3 > agent.operation_budget:
         return True
-    size = len(json.dumps(list(messages), default=str))
-    return size > agent.journal_budget_bytes
+    return _size(messages) > agent.journal_budget_bytes
+
+
+def _size(messages: Sequence[Any]) -> int:
+    return len(json.dumps(list(messages), default=str).encode())
 
 
 def _last_text(messages: Sequence[Any], adapter: ModelAdapter) -> str:
@@ -424,9 +477,15 @@ async def _post(
     client: httpx.AsyncClient | None, url: str, headers: Mapping[str, str], body: Any, timeout: float
 ) -> Any:
     owned = client is None
-    http = client or httpx.AsyncClient(timeout=timeout)
+    http = client or httpx.AsyncClient()
     try:
-        response = await http.post(url, headers=dict(headers), json=body)
+        # Per request, so a caller's client keeps this timeout too.
+        response = await http.post(url, headers=dict(headers), json=body, timeout=timeout)
+    except httpx.TimeoutException as error:
+        raise RuntimeError(
+            f"model API did not answer within {timeout:g} s; raise the workflow's code.timeout "
+            "and the adapter's timeout together"
+        ) from error
     finally:
         if owned:
             await http.aclose()
@@ -596,9 +655,14 @@ def anthropic(
     api_key: str | None = None,
     extra: Mapping[str, Any] | None = None,
     http_client: httpx.AsyncClient | None = None,
-    timeout: float = 600.0,
+    timeout: float = DEFAULT_MODEL_TIMEOUT,
 ) -> ModelAdapter:
-    """Anthropic Messages API; reads ``ANTHROPIC_BASE_URL``/``ANTHROPIC_API_KEY`` (set by ``gregale add ai``)."""
+    """Anthropic Messages API; reads ``ANTHROPIC_BASE_URL``/``ANTHROPIC_API_KEY`` (set by ``gregale add ai``).
+
+    ``timeout`` (seconds, default 25) bounds one model call, which must end
+    inside one call of the workflow's entry handler (``code.timeout``, 30 s by
+    default); raise both together for long answers.
+    """
     return _Anthropic(model, max_tokens, base_url, api_key, extra, http_client, timeout)
 
 
@@ -610,7 +674,7 @@ def openai(
     api_key: str | None = None,
     extra: Mapping[str, Any] | None = None,
     http_client: httpx.AsyncClient | None = None,
-    timeout: float = 600.0,
+    timeout: float = DEFAULT_MODEL_TIMEOUT,
 ) -> ModelAdapter:
     """OpenAI Chat Completions; reads ``OPENAI_BASE_URL``/``OPENAI_API_KEY`` (set by ``gregale add ai``)."""
     return _OpenAI(model, max_tokens, base_url, api_key, extra, http_client, timeout)

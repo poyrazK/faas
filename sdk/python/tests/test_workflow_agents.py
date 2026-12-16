@@ -411,3 +411,108 @@ async def test_openai_adapter_maps_tool_calls_and_bad_arguments(monkeypatch):
     assert tool_messages[0] == {"role": "tool", "tool_call_id": "call_1", "content": "order 3"}
     assert tool_messages[1]["tool_call_id"] == "call_2" and "invalid tool arguments" in tool_messages[1]["content"]
     assert second["messages"][2]["tool_calls"][0]["id"] == "call_1"
+
+
+def tool_messages(request):
+    return [m for m in request.messages if m.get("role") == "tool"]
+
+
+async def test_a_turn_runs_only_the_calls_that_fit_the_operation_budget_then_stops():
+    ran = []
+    model, seen = scripted(
+        {"tool_calls": [tool_call(str(n), "t") for n in range(8)], "stop_reason": "tool_use"}, {"text": "never"}
+    )
+    agent = Agent(
+        name="p", model=model, operation_budget=6, tools=[Tool("t", "", SCHEMA, lambda i, c: ran.append(1) or "ok")]
+    )
+    result = await run_workflow_locally(flow(agent), "go")
+
+    assert result.status == "succeeded", result.error
+    assert len(ran) == 5  # 6 operations: the model step and five calls
+    assert result.output["stop"] == "journal_limit"
+    assert len(seen) == 1
+    assert len(result.journal) == 6
+
+
+async def test_a_turn_runs_only_the_calls_whose_results_fit_the_journal_budget():
+    model, _ = scripted({"tool_calls": [tool_call(str(n), "t") for n in range(4)], "stop_reason": "tool_use"})
+    agent = Agent(
+        name="p",
+        model=model,
+        journal_budget_bytes=2500,
+        tools=[Tool("t", "", SCHEMA, lambda i, c: "ok", max_result_bytes=1000)],
+    )
+    result = await run_workflow_locally(flow(agent), "go")
+
+    assert op_names(result) == ["agent.p.turn.1", "agent.p.tool.1.0", "agent.p.tool.1.1"]
+    assert result.output["stop"] == "journal_limit"
+
+
+async def test_a_notify_that_keeps_failing_denies_its_call_and_the_run_goes_on():
+    ran = []
+
+    def notify(request, ctx):
+        raise NonRetryableError("slack is down")
+
+    model, seen = scripted(
+        {"tool_calls": [tool_call("r", "refund"), tool_call("l", "lookup")], "stop_reason": "tool_use"},
+        {"text": "Could not ask."},
+    )
+    agent = Agent(
+        name="support",
+        model=model,
+        tools=[
+            Tool("refund", "", SCHEMA, lambda i, c: ran.append(1), requires_approval=True),
+            Tool("lookup", "", SCHEMA, lambda i, c: "found"),
+        ],
+        approval=ApprovalPolicy(notify=notify),
+    )
+    result = await run_workflow_locally(flow(agent), "refund")
+
+    assert result.status == "succeeded", result.error
+    assert ran == []
+    denied, found = tool_messages(seen[1])
+    assert denied["is_error"] is True and "could not be sent" in denied["content"]
+    assert "slack is down" in denied["content"]
+    assert found["content"] == "found"
+    assert "agent.support.approval.1.0" not in op_names(result)
+
+
+@pytest.mark.parametrize("named, status", [(False, "failed"), (True, "succeeded")])
+async def test_the_same_agent_cannot_run_twice_without_distinct_names(named, status):
+    model, _ = scripted({"text": "a"}, {"text": "b"})
+    agent = Agent(name="support", model=model)
+
+    @workflow("twice")
+    async def twice(input_, wf):
+        await run_agent(wf, agent, "one", name="first" if named else None)
+        return (await run_agent(wf, agent, "two", name="second" if named else None)).text
+
+    result = await run_workflow_locally(twice, {})
+    assert result.status == status
+    if not named:
+        assert "already ran in this workflow" in (result.error or "")
+
+
+async def test_a_model_call_that_outlives_its_timeout_fails_with_a_clear_message():
+    def handler(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    adapter = anthropic("m", api_key="k", timeout=20, http_client=client)
+    from gregale.workflows import ModelRequest, StepContext
+
+    with pytest.raises(RuntimeError, match=r"within 20 s.*code\.timeout") as caught:
+        await adapter.call(
+            ModelRequest(system=None, messages=[], tools=[]), StepContext(attempt=1, idempotency_key="k")
+        )
+    assert not isinstance(caught.value, NonRetryableError)
+
+
+def test_the_agent_module_imports_first():
+    import subprocess
+    import sys
+
+    code = "import gregale.workflow_agents; from gregale.workflows import run_agent; print(run_agent.__name__)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert out.stdout.strip() == "run_agent", out.stderr
