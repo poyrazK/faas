@@ -94,13 +94,13 @@ const bucketBackupUsage = "usage: gregale bucket backup create PLAN.json --endpo
 	" | gregale bucket backup run POLICY APP BUCKET_ID --prefix PREFIX --endpoint URL --region REGION --destination BUCKET [--run-id UUID] [--incremental] [--versioned] [--timeout DURATION] [--json]" +
 	" | gregale bucket backup status POLICY --max-age DURATION --endpoint URL --region REGION --destination BUCKET [--verification-receipt PATH] [--json]" +
 	" | gregale bucket backup verify POLICY --endpoint URL --region REGION --destination BUCKET [--timeout DURATION] [--out PATH] [--json]" +
-	" | gregale bucket backup restore-drill POLICY --endpoint URL --region REGION --destination BUCKET [--max-bytes N] [--scratch DIRECTORY] [--timeout DURATION] [--out PATH] [--json]" +
-	" | gregale bucket backup restore-to-bucket-plan BACKUP_ID --manifest-sha256 SHA256 [--manifest-version-id VERSION] --endpoint URL --region REGION --destination BUCKET --target-app APP --target-bucket BUCKET_ID --out PATH" +
-	" | gregale bucket backup restore-to-bucket-apply PLAN.json --confirm --plan-sha256 SHA256 --state DIRECTORY [--resume]" +
-	" | gregale bucket backup retention-preview POLICY --keep-last N [--keep-days DAYS] [--versioned] --endpoint URL --region REGION --destination BUCKET [--state DIRECTORY] [--batch-runs N] [--timeout DURATION] [--json]" +
-	" | gregale bucket backup retention-plan POLICY --backup-id UUID --keep-last N [--versioned] --out PLAN.json --endpoint URL --region REGION --destination BUCKET [--state DIRECTORY] [--batch-runs N]" +
-	" | gregale bucket backup retention-apply PLAN.json --confirm --plan-sha256 SHA256" +
-	" | gregale bucket backup retention-unlock POLICY --owner UUID --confirm-stopped --endpoint URL --region REGION --destination BUCKET"
+	" | gregale bucket backup drill run POLICY --endpoint URL --region REGION --destination BUCKET [--max-bytes N] [--scratch DIRECTORY] [--timeout DURATION] [--out PATH] [--json]" +
+	" | gregale bucket backup recovery plan BACKUP_ID --manifest-sha256 SHA256 [--manifest-version-id VERSION] --endpoint URL --region REGION --destination BUCKET --target-app APP --target-bucket BUCKET_ID --out PATH" +
+	" | gregale bucket backup recovery apply PLAN.json --confirm --plan-sha256 SHA256 --state DIRECTORY [--resume]" +
+	" | gregale bucket backup retention review POLICY --keep-last N [--keep-days DAYS] [--versioned] --endpoint URL --region REGION --destination BUCKET [--state DIRECTORY] [--batch-runs N] [--timeout DURATION] [--json]" +
+	" | gregale bucket backup retention plan POLICY --backup-id UUID --keep-last N [--versioned] --out PLAN.json --endpoint URL --region REGION --destination BUCKET [--state DIRECTORY] [--batch-runs N]" +
+	" | gregale bucket backup retention apply PLAN.json --confirm --plan-sha256 SHA256" +
+	" | gregale bucket backup guard clear POLICY --owner UUID --confirm-stopped --endpoint URL --region REGION --destination BUCKET"
 
 func cmdBucketBackup(args []string) int {
 	if len(args) == 0 {
