@@ -3,6 +3,7 @@ package managedpostgres
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -274,12 +275,17 @@ func TestSwitchRecoveryProtectsLiveCopy(t *testing.T) {
 	r := switchRecovery{ID: "test", Subject: original.AccountID, SourceID: original.ID, TargetID: copy.ID, Mode: "replacement", Grace: 3600}
 	f.store.switchRecoveries = map[string]switchRecovery{r.ID: r}
 	limits := api.ManagedPostgresPlanLimits{DatabasesMax: 1, DevelopmentAllowed: true}
-	e := CapEnforcer{store: f.store}
 	check := func(at time.Time, want string) {
 		t.Helper()
-		got, err := e.recoveryExcess(t.Context(), r.Subject, []Database{original, copy}, limits, at)
+		*f.clock = at
+		databases := []Database{original, copy}
+		got, err := f.service.PlanExcess(t.Context(), r.Subject, databases, limits)
 		if err != nil || got[original.ID] != want || got[copy.ID] != "" {
 			t.Fatalf("excess at %s: %v, %v", at, got, err)
+		}
+		sweep, err := recoveryPlanExcess(t.Context(), f.store, r.Subject, databases, limits, at)
+		if err != nil || !maps.Equal(got, sweep) {
+			t.Fatalf("quota sweep at %s disagreed with status: %v, %v", at, sweep, err)
 		}
 	}
 	check(now, "")
@@ -288,7 +294,7 @@ func TestSwitchRecoveryProtectsLiveCopy(t *testing.T) {
 	check(now.Add(59*time.Minute), "")
 	check(now.Add(time.Hour), PlanExcessDatabaseLimit)
 	copy.Spec.Class = ClassProduction
-	if got, err := e.recoveryExcess(t.Context(), r.Subject, []Database{original, copy}, limits, now); err != nil || got[copy.ID] == "" {
+	if got, err := f.service.PlanExcess(t.Context(), r.Subject, []Database{original, copy}, limits); err != nil || got[copy.ID] == "" {
 		t.Fatalf("recovery waived service class restrictions: %v, %v", got, err)
 	}
 	copy.Spec.Class = original.Spec.Class
@@ -296,4 +302,85 @@ func TestSwitchRecoveryProtectsLiveCopy(t *testing.T) {
 	check(now.Add(24*time.Hour), "")
 	copy.CreatedAt = original.CreatedAt.Add(-time.Second)
 	check(now.Add(24*time.Hour), "")
+}
+
+func TestLegacySwitchClaimPinsItsFencedCheckpoint(t *testing.T) {
+	s, ps, c, live, node := activationFixture(t)
+	ctx := t.Context()
+	target, err := s.Get(ctx, c.AccountID, c.Target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := s.FenceCutoverAdmission(ctx, c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := fence.FencedAt.Add(2 * time.Second)
+	sw, err := ps.CreateDatabaseSwitch(ctx, state.DatabaseSwitch{
+		ID: c.ID, AppID: c.AppID, AccountID: c.AccountID, Scope: c.Scope,
+		SourceDatabaseID: c.Source.ID, TargetName: target.Name, RestorePoint: target.RestorePointInTime,
+		TargetDeploymentID: live.ID, UndoneDeploymentIDs: []string{live.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.catalog.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	epoch := func(at time.Time) {
+		t.Helper()
+		exec("UPDATE deployments SET promoted_at=$2,rollout_completed_at=$2 WHERE id=$1", live.ID, at)
+	}
+	owns := func(want bool) {
+		t.Helper()
+		got, err := ps.OwnsDatabaseSwitchPromotion(ctx, sw)
+		if err != nil || got != want {
+			t.Fatalf("owns promotion = %v, %v; want %v", got, err, want)
+		}
+	}
+
+	// Start with a checkpoint whose serving release predates the fence.
+	epoch(fence.FencedAt.Add(-time.Second))
+	exec(`UPDATE release_database_switches SET phase='switching',cutover_id=$1,
+		target_database_id=$2,fenced_at=$3,release_switched_at=$4 WHERE id=$1`, sw.ID, c.Target.ID, fence.FencedAt, checkpoint)
+	owns(false)
+
+	// A claim also refuses a serving epoch that started after the checkpoint.
+	epoch(checkpoint.Add(time.Second))
+	exec("UPDATE release_database_switches SET lease_token='old',lease_until=$2 WHERE id=$1", sw.ID, checkpoint)
+	owns(false)
+
+	// Simulate a valid pre-upgrade checkpoint whose epoch was never recorded.
+	promotion := fence.FencedAt.Add(time.Second)
+	epoch(promotion)
+	now := checkpoint.Add(2 * time.Second)
+	claimed, err := ps.ClaimDueDatabaseSwitches(ctx, "new-worker", now, now.Add(time.Minute), 1)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != sw.ID {
+		t.Fatalf("claim legacy switch: %+v %v", claimed, err)
+	}
+	owns(true)
+
+	plan, err := ps.ReserveManagedPostgresDrainPlan(ctx, c.ID, node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range plan.Members {
+		if m.State != "parked" && m.BlockerCode != "parked_instance_unproven" {
+			if err := ps.CompleteManagedPostgresDrain(ctx, m.Drain.Frame, cutoverDrainProof(m.Drain.Frame)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	a := CutoverActivation{AccountID: c.AccountID, CutoverID: c.ID, FencedAt: fence.FencedAt, LiveDeploymentID: live.ID, Now: now}
+	// The provider rechecks the exact epoch while it holds the app lock.
+	epoch(checkpoint.Add(time.Second))
+	_, err = s.ActivateCutover(ctx, a)
+	activationBlockedWith(t, err, ActivationReleaseChanged)
+	epoch(promotion)
+	if _, err := s.ActivateCutover(ctx, a); err != nil {
+		t.Fatal(err)
+	}
 }

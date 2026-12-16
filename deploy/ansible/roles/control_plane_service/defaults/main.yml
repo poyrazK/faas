@@ -4,8 +4,8 @@
 # before removing the tokens to switch Safe Deploy off.
 faas_safe_releases_enabled: true
 faas_dev_bridge_enabled: false
-# Source database grace period for at-limit rollbacks. Set "0" to disable replacements.
-faas_managed_postgres_rollback_grace: "168h"
+# Enable at-limit replacements after all API and quota workers understand their reservations.
+faas_managed_postgres_rollback_grace: "0"
 # ADR 20261029202403: apid's account credential key ring, an operator-local
 # file from `gregalectl credentials keygen`. Empty removes it; apid then
 # writes and looks up plain hashes as before.

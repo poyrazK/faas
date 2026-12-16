@@ -916,7 +916,8 @@ func (e *CapEnforcer) enforceAccount(ctx context.Context, accountID string, data
 	}
 	var excess map[string]string
 	if e.planExcess != CapEnforcementOff {
-		excess, err = e.recoveryExcess(ctx, accountID, databases, limits.Entitlement, now)
+		reader, _ := e.store.(replacementReader)
+		excess, err = recoveryPlanExcess(ctx, reader, accountID, databases, limits.Entitlement, now)
 		if err != nil {
 			return err
 		}

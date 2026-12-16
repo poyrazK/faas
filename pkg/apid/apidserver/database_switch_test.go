@@ -564,7 +564,7 @@ func TestDatabaseSwitchRollbackRechecksCopyAtCapacity(t *testing.T) {
 }
 
 func TestDatabaseSwitchRollbackReservesReplacementAtLimit(t *testing.T) {
-	t.Setenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE", "48h")
+	t.Setenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE", "")
 	f := newSwitchFixture(t)
 	ctx := t.Context()
 	service := *(*f.env.Srv()).ManagedPostgres()
@@ -591,6 +591,11 @@ func TestDatabaseSwitchRollbackReservesReplacementAtLimit(t *testing.T) {
 	if _, err := service.Create(ctx, managedpostgres.CreateRequest{AccountID: account, Name: "invoices", Spec: source.Spec}); err != nil {
 		t.Fatal(err)
 	}
+	w := f.do(t, http.MethodGet, path, nil)
+	if w.Code != http.StatusForbidden || switchProblemCode(t, w) != "managed_postgres_quota_exceeded" {
+		t.Fatalf("replacement without opt-in: %d %s", w.Code, w.Body)
+	}
+	t.Setenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE", "48h")
 	p := preview()
 	if p.DatabasesUsed == nil || *p.DatabasesUsed != 3 || p.DatabaseLimit != 3 || p.CapacityMode != "replacement" || p.SourceGraceSeconds != 172800 || p.RestorePlanHash == first.RestorePlanHash {
 		t.Fatalf("expected replacement: %+v", p)
@@ -608,7 +613,7 @@ func TestDatabaseSwitchRollbackReservesReplacementAtLimit(t *testing.T) {
 	if w := post(first.RestorePlanHash); w.Code != 409 || switchProblemCode(t, w) != api.CodeRestorePlanChanged {
 		t.Fatalf("stale approval: %d %s", w.Code, w.Body)
 	}
-	w := post(p.RestorePlanHash)
+	w = post(p.RestorePlanHash)
 	var d api.DeploymentResponse
 	if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &d) != nil || d.DatabaseSwitch == nil || d.DatabaseSwitch.TargetDatabaseID == "" {
 		t.Fatalf("admission: %d %s", w.Code, w.Body)

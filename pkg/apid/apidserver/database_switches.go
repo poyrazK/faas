@@ -283,11 +283,7 @@ func restorePlanChangedProblem() *api.Problem {
 }
 
 func rollbackSourceGrace() time.Duration {
-	raw := os.Getenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE")
-	if raw == "" {
-		return 7 * 24 * time.Hour
-	}
-	d, err := time.ParseDuration(raw)
+	d, err := time.ParseDuration(os.Getenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE"))
 	if err != nil || d < time.Second || d > 30*24*time.Hour {
 		return 0
 	}

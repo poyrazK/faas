@@ -220,6 +220,18 @@ func checkActivationRelease(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c C
 	if len(rows) != 1 || rows[0].ID != liveID || rows[0].TrafficPercent != 100 {
 		return activationBlocked(ActivationReleaseChanged)
 	}
+	var changed bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM release_database_switches sw
+		WHERE sw.app_id=$1 AND sw.cutover_id=$2 AND cardinality(sw.undone_deployment_ids)>0
+		  AND (sw.target_deployment_id<>$3 OR NOT database_switch_owns_release(sw.id))
+	)`, c.AppID, c.ID, liveID).Scan(&changed)
+	if err != nil {
+		return mapPostgresError(err)
+	}
+	if changed {
+		return activationBlocked(ActivationReleaseChanged)
+	}
 	return nil
 }
 

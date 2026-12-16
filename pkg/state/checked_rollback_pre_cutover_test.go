@@ -5,8 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 func TestCheckedRollbackHealthBeforeCutover(t *testing.T) {
@@ -82,4 +87,56 @@ func TestCheckedRollbackHealthBeforeCutover(t *testing.T) {
 			t.Fatalf("commit %+v %v", final, err)
 		}
 	})
+}
+
+func TestLegacyCheckedRollbackWriterCannotRemoveProtections(t *testing.T) {
+	store, pool, _ := pgStoreWithPool(t)
+	ctx := t.Context()
+	for _, field := range []string{"verification", "pre_cutover_health", "cutover_deadline", "undo_on_health_failure"} {
+		t.Run(field, func(t *testing.T) {
+			a, app, target, current := checkedRollbackFixture(t, store, false)
+			admit := state.WithRollbackVerification(ctx, api.DefaultDatabaseSwitchHealthPolicy(), []string{"/"}, true, true)
+			admit = state.WithRollbackCutoverWithin(admit, 60)
+			op, err := store.CreateCheckedRollback(admit, a.ID, app.ID, target.ID, current.ID, "guarded cutover")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.MarkDeploymentLive(ctx, target.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			// The old worker published the route and rewrote the receipt in one transaction.
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			id := func(v string) pgtype.UUID { return pgtype.UUID{Bytes: uuid.MustParse(v), Valid: true} }
+			q := sqlc.New()
+			if _, err := q.AuthorizeCheckedRollback(ctx, tx, op.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := q.CutoverCheckedRollbackTarget(ctx, tx, id(target.ID)); err != nil {
+				t.Fatal(err)
+			}
+			if err := q.RetireCheckedRollbackSiblings(ctx, tx, sqlc.RetireCheckedRollbackSiblingsParams{
+				AppID: id(app.ID), Scopes: []string{"default", "production"}, TargetID: id(target.ID),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = tx.Exec(ctx, `UPDATE deployment_rollback_operations
+				SET status='complete', receipt=(receipt-$2::text)||'{"status":"complete"}'::jsonb WHERE id=$1`, op.ID, field)
+			var check *pgconn.PgError
+			if !errors.As(err, &check) || check.ConstraintName != "preserve_rollback_request_protections" {
+				t.Fatalf("legacy write stripped %s: %v", field, err)
+			}
+			if err := tx.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			live, err := store.LiveDeploymentForScope(ctx, app.ID, api.DefaultEnvScope)
+			if err != nil || live.ID != current.ID || live.TrafficPercent != 100 {
+				t.Fatalf("legacy write moved traffic: live=%s traffic=%d err=%v", live.ID, live.TrafficPercent, err)
+			}
+		})
+	}
 }

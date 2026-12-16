@@ -20,10 +20,16 @@ type replacementReader interface {
 	replacedSource(context.Context, string) (bool, error)
 }
 
-func (e *CapEnforcer) recoveryExcess(ctx context.Context, subject string, databases []Database, limits api.ManagedPostgresPlanLimits, now time.Time) (map[string]string, error) {
+// PlanExcess applies the same replacement and source grace rules used by the
+// quota enforcer to customer-facing database status.
+func (s *Service) PlanExcess(ctx context.Context, subject string, databases []Database, limits api.ManagedPostgresPlanLimits) (map[string]string, error) {
+	store, _ := s.store.(replacementReader)
+	return recoveryPlanExcess(ctx, store, subject, databases, limits, s.now().UTC())
+}
+
+func recoveryPlanExcess(ctx context.Context, store replacementReader, subject string, databases []Database, limits api.ManagedPostgresPlanLimits, now time.Time) (map[string]string, error) {
 	excess := PlanExcess(databases, limits)
-	store, ok := e.store.(replacementReader)
-	if !ok || len(excess) == 0 || limits.DatabasesMax <= 0 {
+	if store == nil || len(excess) == 0 || limits.DatabasesMax <= 0 {
 		return excess, nil
 	}
 	pairs, err := store.replacements(ctx, subject)
