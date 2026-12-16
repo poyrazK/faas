@@ -184,7 +184,7 @@ func TestRecoveryAlertStaleEvidenceAfterOptIn(t *testing.T) {
 }
 
 func TestPostgresRecoveryAlertsRequireCurrentScheduledChecks(t *testing.T) {
-	store, _, ctx, account := postgresStoreFixture(t)
+	store, pool, ctx, account := postgresStoreFixture(t)
 	const marker = "private-order-marker"
 	provider := &restoreDrillTestProvider{
 		fakeProvider: fakeProvider{capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, deleteDone: true},
