@@ -37,14 +37,19 @@ func TestEnsureWakeOwnerHeldAfterPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := statetest.NewMem(&holdAfterPublicationStore{MemStore: store})
-	engine := sched.XNewEngine(t, held, &sched.FakeVMM{}, &sched.FakeNotifier{}, "1.10.0")
+	vmm := &sched.FakeVMM{}
+	engine := sched.XNewEngine(t, held, vmm, &sched.FakeNotifier{}, "1.10.0")
 	out, err := engine.EnsureWake(ctx, app.ID, sched.TriggerGateway)
 	var problem *api.Problem
 	if out.Instance != nil || !errors.Is(err, sched.ErrPermanentWake) || !errors.As(err, &problem) || problem.Code != api.CodeAccountAbuseHold {
 		t.Fatalf("held wake returned instance %v, error %v", out.Instance, err)
 	}
 	instances, err := store.ListInstancesForApp(ctx, app.ID)
-	if err != nil || len(instances) != 1 || instances[0].State != string(state.StateParked) {
-		t.Fatalf("instances = %+v, err = %v, want one parked instance", instances, err)
+	if err != nil || len(instances) != 1 || instances[0].State != string(state.StateStopped) {
+		t.Fatalf("instances = %+v, err = %v, want one stopped instance", instances, err)
+	}
+	// ADR-361 forbids keeping a restorable snapshot of an abuse-held VM.
+	if destroyed, snapshots := *vmm.Destroys(), *vmm.Snapshots(); destroyed != 1 || snapshots != 0 {
+		t.Fatalf("destroys = %d, snapshots = %d, want 1 and 0", destroyed, snapshots)
 	}
 }
