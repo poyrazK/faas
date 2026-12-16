@@ -151,6 +151,8 @@ type createSandboxArgs struct {
 	Checkout           *sandboxCheckoutArgs            `json:"checkout,omitempty" jsonschema:"Optionally import source from a connected GitHub repository when the sandbox becomes ready"`
 	Credentials        []mcpSandboxCredential          `json:"credentials,omitempty" jsonschema:"Secret group values the session uses without seeing them: each env variable holds a placeholder that the egress gateway swaps for the value only on HTTPS requests to the credential's hosts. Needs network web or registries"`
 	WaitSeconds        *int                            `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
+	// ADR-20261213183141 §6: a retried call returns the first call's session.
+	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"A key of your own, such as a UUID; send the same one when you retry this call after a timeout or error and it returns the session the first call started instead of starting another (kept 24 h)"`
 }
 
 type sandboxCheckoutArgs struct {
@@ -203,6 +205,12 @@ type updateSandboxArgs struct {
 	IdleTimeoutS *int   `json:"idle_timeout_s,omitempty" jsonschema:"New idle timeout in seconds within the plan's limit"`
 	LifetimeS    *int   `json:"lifetime_s,omitempty" jsonschema:"New lifetime in seconds from creation within the plan's limit"`
 	VolumeGB     *int   `json:"volume_gb,omitempty" jsonschema:"Grow a persistent session's volume to this many GB"`
+}
+
+type resumeSandboxArgs struct {
+	SandboxID string `json:"sandbox_id" jsonschema:"Paused persistent session to resume"`
+	// ADR-20261209094558 amendment 1: only the owner accepts losing writes.
+	AcceptOlderVolumeVersions bool `json:"accept_older_volume_versions,omitempty" jsonschema:"Only after a resume was refused with sandbox_volume_version_behind and the user agreed: boot from the named volume's newest stored version without the session's memory, losing what it wrote since"`
 }
 
 type forkSandboxArgs struct {
@@ -629,7 +637,14 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 				Headers: c.Headers, Query: c.Query, Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
 		}
 	}
-	sb, err := m.client.CreateSandbox(ctx, req)
+	if a.IdempotencyKey != "" && !api.ValidSandboxJobKey(a.IdempotencyKey) {
+		return nil, invalid("invalid_argument", "idempotency_key must be printable ASCII without spaces, at most 128 bytes")
+	}
+	createCtx := ctx
+	if a.IdempotencyKey != "" {
+		createCtx = api.ContextWithIdempotencyKey(ctx, a.IdempotencyKey)
+	}
+	sb, err := m.client.CreateSandbox(createCtx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -725,11 +740,11 @@ func (m *management) pauseSandbox(ctx context.Context, a sandboxArgs) (any, erro
 	return projectSandbox(sb), nil
 }
 
-func (m *management) resumeSandbox(ctx context.Context, a sandboxArgs) (any, error) {
+func (m *management) resumeSandbox(ctx context.Context, a resumeSandboxArgs) (any, error) {
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
-	sb, err := m.client.ResumeSandbox(ctx, a.SandboxID)
+	sb, err := m.client.ResumeSandboxWith(ctx, a.SandboxID, api.ResumeSandboxRequest{AcceptOlderVolumeVersions: a.AcceptOlderVolumeVersions})
 	if err != nil {
 		return nil, err
 	}
@@ -1292,5 +1307,8 @@ func init() {
 	for _, name := range sandboxTools {
 		toolsetOf[name] = ToolsetSandbox
 		toolCapability[name] = sandboxCapability
+		if c := sandboxSubCapability[name]; c != "" {
+			toolCapability[name] = c
+		}
 	}
 }

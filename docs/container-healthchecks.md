@@ -106,4 +106,5 @@ you deploy. See [Check that an image boots before deploying](container-boot-chec
 ## Related
 
 - [How a container runs on Gregale](container-runtime.md#readiness)
+- [Health checks and restarts](health-checks.md)
 - [Container compatibility](container-compatibility.md#service-dependencies-and-healthchecks)

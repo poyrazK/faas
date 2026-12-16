@@ -1916,6 +1916,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if deps.pool != nil && managedPostgresService != nil {
 		if store, err := managedpostgres.NewPostgresStore(deps.pool); err == nil {
 			srv.managedPostgresAwakeClaimer = store
+			srv.managedPostgresNoticeLinker = store
 		}
 	}
 	if srv.postgresRehearsalRollout, err = managedpg.ParseRollout("FAAS_MANAGED_POSTGRES_REHEARSAL_ACCOUNTS", deps.getenv("FAAS_MANAGED_POSTGRES_REHEARSAL_ACCOUNTS")); err != nil {

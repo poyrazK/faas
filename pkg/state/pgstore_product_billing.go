@@ -80,6 +80,9 @@ func (s *PgStore) productBillingLockedTx(ctx context.Context, scope ProductBilli
 
 func productBillingPGDocument(row sqlc.ProductControlBillingDocument) (api.ProductBillingDocument, error) {
 	doc := api.ProductBillingDocument{ID: pgUUIDString(row.ID), Kind: row.Kind, TenantID: pgUUIDString(row.TenantID), Period: row.Period, Currency: row.Currency, AmountMillicents: row.AmountMillicents, StatementID: pgUUIDString(row.StatementID), OperationID: pgUUIDString(row.OperationID), Reason: row.Reason, CreatedAt: row.CreatedAt.Time.UTC()}
+	if row.Kind == "credit_note" {
+		doc.CreditTarget = row.CreditTarget
+	}
 	if row.Kind == "statement" {
 		if err := json.Unmarshal(row.Snapshot, &doc.Snapshot); err != nil {
 			return doc, err
@@ -311,7 +314,7 @@ func productBillingPGInsert(ctx context.Context, tx pgx.Tx, scope ProductBilling
 		}
 	}
 	p := productBillingParams(scope)
-	return mapErr(sqlc.New().ProductBillingInsertDocument(ctx, tx, sqlc.ProductBillingInsertDocumentParams{ID: mustPgUUID(doc.ID), AccountID: p.AccountID, AppID: p.AppID, TenantID: p.TenantID, Period: p.Period, Kind: doc.Kind, Currency: doc.Currency, AmountMillicents: doc.AmountMillicents, StatementID: mustPgUUID(doc.StatementID), OperationID: mustPgUUID(doc.OperationID), Reason: doc.Reason, Snapshot: snapshot, CreatedAt: pgtype.Timestamptz{Time: doc.CreatedAt, Valid: true}}))
+	return mapErr(sqlc.New().ProductBillingInsertDocument(ctx, tx, sqlc.ProductBillingInsertDocumentParams{ID: mustPgUUID(doc.ID), AccountID: p.AccountID, AppID: p.AppID, TenantID: p.TenantID, Period: p.Period, Kind: doc.Kind, Currency: doc.Currency, AmountMillicents: doc.AmountMillicents, StatementID: mustPgUUID(doc.StatementID), OperationID: mustPgUUID(doc.OperationID), Reason: doc.Reason, Snapshot: snapshot, CreatedAt: pgtype.Timestamptz{Time: doc.CreatedAt, Valid: true}, CreditTarget: productDocumentCreditTarget(doc)}))
 }
 
 func (s *PgStore) FinalizeProductBilling(ctx context.Context, scope ProductBillingScope, expected string) (api.ProductBillingDocument, error) {
@@ -401,6 +404,9 @@ func (s *PgStore) CreditProductReceipt(ctx context.Context, scope ProductBilling
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return api.ProductBillingDocument{}, err
 	}
+	if req.CreditTarget() == api.ProductCreditTargetFee {
+		return creditProductFeePG(ctx, tx, scope, req)
+	}
 	r, err := productBillingPGReceipt(ctx, tx, scope, req.OperationID, true)
 	if err != nil {
 		return api.ProductBillingDocument{}, err
@@ -420,6 +426,32 @@ func (s *PgStore) CreditProductReceipt(ctx context.Context, scope ProductBilling
 		return api.ProductBillingDocument{}, err
 	}
 	if req.AmountMillicents > r.Receipt.UnitPriceMillicents-credited {
+		return api.ProductBillingDocument{}, ErrConflict
+	}
+	doc := newProductCredit(statement, req, time.Now().UTC())
+	if err := productBillingPGInsert(ctx, tx, scope, doc); err != nil {
+		return doc, err
+	}
+	return doc, tx.Commit(ctx)
+}
+
+// creditProductFeePG credits the month's plan fee inside the billing
+// transaction, which serializes credits for one customer and month: fee
+// credits on a statement add up to at most its fees
+// (ADR-20261215162338 amendment 1).
+func creditProductFeePG(ctx context.Context, tx pgx.Tx, scope ProductBillingScope, req api.ProductCreditRequest) (api.ProductBillingDocument, error) {
+	statement, err := productBillingPGStatement(ctx, tx, scope)
+	if errors.Is(err, ErrNotFound) {
+		return statement, ErrConflict
+	}
+	if err != nil {
+		return statement, err
+	}
+	credited, err := sqlc.New().ProductBillingFeeCredited(ctx, tx, mustPgUUID(statement.ID))
+	if err != nil {
+		return api.ProductBillingDocument{}, err
+	}
+	if req.AmountMillicents > productStatementFeeMillicents(statement)-credited {
 		return api.ProductBillingDocument{}, ErrConflict
 	}
 	doc := newProductCredit(statement, req, time.Now().UTC())

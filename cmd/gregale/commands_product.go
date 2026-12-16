@@ -32,6 +32,8 @@ type productCommand struct {
 	amountMillicents                                                                         int64
 	after                                                                                    int
 	suspended, self                                                                          bool
+	// creditFee credits the month's plan fee (ADR-20261215162338 amendment 1).
+	creditFee bool
 	// trialEndsAt and endTrial move or end a customer's trial
 	// (ADR-20261021195901).
 	trialEndsAt string
@@ -132,7 +134,7 @@ func parseProductCommand(args []string) (productCommand, error) {
 		fs.StringVar(&c.tenant, "tenant", "", "customer platform tenant UUID")
 		fs.StringVar(&c.trialEndsAt, "ends-at", "", "new end of the running trial (RFC 3339, from the next minute)")
 		fs.BoolVar(&c.endTrial, "end", false, "end the running trial at the next UTC minute")
-	case "statements list", "statements review", "statements receipts", "statements finalize", "statements waive", "statements credit", "statements handoff", "statements handoff-status", "statements export", "statements export-status":
+	case "statements list", "statements review", "statements receipts", "statements finalize", "statements waive", "statements credit", "statements handoff", "statements handoff-status", "statements export", "statements export-status", "statements export-credit", "statements export-credit-status":
 		productBillingFlags(fs, &c)
 	case "billing overdue-policy inspect", "billing overdue-policy clear":
 	case "billing overdue-policy set":
@@ -418,7 +420,7 @@ func runProductCommand(ctx context.Context, client *Client, c productCommand) (a
 		return client.SetProductCustomerTrialEnd(ctx, c.app, c.tenant, ends)
 	case "customers onboard", "customers workspaces", "customers onboarding":
 		return runProductOnboardingCommand(ctx, client, c)
-	case "statements list", "statements review", "statements receipts", "statements finalize", "statements waive", "statements credit", "statements handoff", "statements handoff-status", "statements export", "statements export-status":
+	case "statements list", "statements review", "statements receipts", "statements finalize", "statements waive", "statements credit", "statements handoff", "statements handoff-status", "statements export", "statements export-status", "statements export-credit", "statements export-credit-status":
 		return runProductBillingCommand(ctx, client, c)
 	case "billing overdue-policy inspect", "billing overdue-policy set", "billing overdue-policy clear":
 		return runProductOverdueCommand(ctx, client, c)

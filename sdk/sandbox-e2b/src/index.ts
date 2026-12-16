@@ -1,4 +1,6 @@
 export { Sandbox, SandboxPaginator } from './sandbox.js';
+export { Volume } from './volume.js';
+export type { VolumeCreateOpts, VolumeInfo, VolumeVersionInfo } from './volume.js';
 export { Desktop, DesktopStream, DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT } from './desktop.js';
 export type { DesktopOpts, MouseButton, ScreenshotFormat, ScrollDirection, StreamUrlOpts } from './desktop.js';
 export type { CheckpointInfo, ConnectionOpts, SandboxConnectOpts, SandboxCredential, SandboxInfo, SandboxListOpts, SandboxMetrics, SandboxNetworkUpdate, SandboxOpts, SandboxState, VolumeAttach } from './sandbox.js';
@@ -18,6 +20,7 @@ export {
   SandboxNotFoundError,
   TimeoutError,
   UnsupportedError,
+  VolumeVersionBehindError,
 } from './errors.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';
 export { Sandbox as default } from './sandbox.js';

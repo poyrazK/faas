@@ -139,6 +139,10 @@ type Sandbox struct {
 // SandboxAdmission is a session to admit. QueuedMax is the plan's
 // AgentRunQueuedPerAccount, which queued sessions share with queued runs.
 type SandboxAdmission struct {
+	// Caps bounds the creating agent connection's and keyless run's open
+	// sessions (ADR-20261213183141); Caps.RunTokenID is recorded on the
+	// session.
+	Caps CreatorCaps
 	// CreatedByKeyID is the API key creating the session; empty for a
 	// sign-in (ADR-20261209153953 §1).
 	CreatedByKeyID string
@@ -367,6 +371,9 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 	if queued := int(runs + sessions); queued >= a.QueuedMax {
 		return "", &LimitError{Limit: "AgentRunQueuedPerAccount", Max: a.QueuedMax, Observed: queued}
 	}
+	if err := s.checkCreatorCaps(ctx, tx, a.CreatedByKeyID, a.Caps, 1); err != nil {
+		return "", err
+	}
 	if a.Kind == SandboxPersistent {
 		persistent, err := s.q.CountPersistentSandboxSessions(ctx, tx, a.AccountID)
 		if err != nil {
@@ -383,7 +390,8 @@ func (s *Store) insertSandbox(ctx context.Context, tx pgx.Tx, a SandboxAdmission
 		EgressAllow: optRules(a.EgressAllow), EgressDeny: optRules(a.EgressDeny), Vcpu: optInt16(a.VCPU), VolumeGb: optInt(a.VolumeGB), DesktopResolution: optText(a.DesktopResolution),
 		EgressProxyID: optText(a.EgressProxyID), MaxActions: optInt(a.MaxActions), Locale: optText(a.Locale.Locale),
 		Timezone: optText(a.Locale.Timezone), BrowserCaptureBodies: a.CaptureBodies, RequiresAppRead: requiresAppRead, BrowserDialogs: optText(a.Dialogs),
-		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID)}
+		Docker: a.Docker, CreatedByKeyID: optText(a.CreatedByKeyID),
+		CreatedByRunTokenID: optText(a.Caps.RunTokenID)}
 	if !a.RequestRules.Empty() {
 		rules, err := json.Marshal(a.RequestRules)
 		if err != nil {
