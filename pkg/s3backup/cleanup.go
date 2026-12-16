@@ -82,6 +82,40 @@ func (t *Target) OpenNullVersion(ctx context.Context, key string) (io.ReadCloser
 	if err != nil {
 		return nil, "", err
 	}
+	return exactNullVersionBody(out)
+}
+
+// OpenNullVersionRange opens the suffix of an exact null version and proves
+// the provider honored the requested range and any ETag condition.
+func (t *Target) OpenNullVersionRange(ctx context.Context, key, etag string, offset, size int64) (io.ReadCloser, string, error) {
+	if key == "" || offset < 0 || offset >= size || etag != "" && !ValidExactETag(etag) {
+		return nil, "", errors.New("invalid null backup version range")
+	}
+	input := &s3.GetObjectInput{
+		Bucket: &t.bucket, Key: &key, VersionId: aws.String(NullVersionID),
+		Range: aws.String(fmt.Sprintf("bytes=%d-", offset)),
+	}
+	if etag != "" {
+		input.IfMatch = &etag
+	}
+	out, err := t.getObject(ctx, input)
+	if err != nil {
+		return nil, "", conditionalRequestError(err)
+	}
+	body, observedETag, err := exactNullVersionBody(out)
+	if err != nil {
+		return nil, "", err
+	}
+	contentRange := fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size)
+	if aws.ToString(out.ContentRange) != contentRange || aws.ToInt64(out.ContentLength) != size-offset ||
+		etag != "" && etag != observedETag {
+		_ = body.Close()
+		return nil, "", errors.New("destination did not return the requested exact null version range")
+	}
+	return body, observedETag, nil
+}
+
+func exactNullVersionBody(out *s3.GetObjectOutput) (io.ReadCloser, string, error) {
 	etag := aws.ToString(out.ETag)
 	if aws.ToBool(out.DeleteMarker) || aws.ToString(out.VersionId) != NullVersionID || !ValidExactETag(etag) {
 		_ = out.Body.Close()

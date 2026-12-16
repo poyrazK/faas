@@ -20,6 +20,7 @@ type bucketBackupVersionCleanupStore interface {
 	PutVersion(context.Context, string, io.Reader, int64) (string, error)
 	DeleteVersion(context.Context, string, string) error
 	OpenNullVersion(context.Context, string) (io.ReadCloser, string, error)
+	OpenNullVersionRange(context.Context, string, string, int64, int64) (io.ReadCloser, string, error)
 	DeleteNullVersionMatch(context.Context, string, string) error
 	QualifyVersionedCleanup(context.Context, string) error
 }

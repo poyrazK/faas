@@ -110,8 +110,7 @@ func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRet
 			if indexReclaimed && s3backup.ValidVersionID(run.ManifestVersionID) {
 				if run.reclaimed {
 					report.reclaimed = append(report.reclaimed, run.bucketBackupRetentionRun)
-				} else if !scope.includesOwner(run.BackupID) && !full[run.BackupID] &&
-					len(report.archiveIndexCandidates) < bucketBackupRetentionParallelism {
+				} else if !scope.includesOwner(run.BackupID) && !full[run.BackupID] {
 					report.archiveIndexCandidates = append(report.archiveIndexCandidates, run)
 				}
 			}

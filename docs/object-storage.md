@@ -937,8 +937,11 @@ the switch. Use `retention-plan --versioned` and the usual reviewed apply to
 retire pre-versioning runs as they age out. The plan uses the explicit S3
 `null` version for their original manifests and still-current payloads. Apply
 checks the bytes against the recorded checksums and sends an ETag condition
-with each null-version deletion. The destination must support those exact
-conditional deletes. Other versions and keys still needed by live backups are
+with each null-version deletion. For large payloads, apply saves checksum
+progress in its cleanup journal. Rerun the same reviewed plan after an
+interruption to resume with an ETag-conditional range read. The destination
+must support exact conditional deletes and conditional range reads for large
+legacy payloads. Other versions and keys still needed by live backups are
 preserved.
 
 Keep the receipt's `manifest_version_id` with its backup ID and SHA-256.

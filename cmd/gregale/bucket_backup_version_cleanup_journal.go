@@ -43,6 +43,13 @@ func saveExactVersionCleanupRecord[T comparable](ctx context.Context, target buc
 	return nil
 }
 
+func (j bucketBackupVersionCleanupJournal) putRecord(ctx context.Context, key, etag string, raw []byte) error {
+	if etag == "" {
+		return j.store.Put(ctx, key, bytes.NewReader(raw), int64(len(raw)))
+	}
+	return j.store.Replace(ctx, key, etag, bytes.NewReader(raw), int64(len(raw)))
+}
+
 func (j bucketBackupVersionCleanupJournal) checkGuard(ctx context.Context) error {
 	_, err := readBucketBackupRetentionGuardRevision(ctx, j.store, j.policy, j.guardOwner)
 	return err
@@ -178,7 +185,11 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 
 	var etag string
 	if present && deletion.VersionID == s3backup.NullVersionID {
-		etag, err = j.verifyNullVersion(ctx, deletion.Key, digest, size)
+		if size > bucketBackupNullVerifyChunkSize {
+			etag, err = j.verifyLargeNullVersion(ctx, deletion.Key, digest, size, bucketBackupNullVerifyChunkSize)
+		} else {
+			etag, err = j.verifyNullVersion(ctx, deletion.Key, digest, size)
+		}
 		if err != nil {
 			return outcome, fmt.Errorf("verify %q version %q: %w", deletion.Key, deletion.VersionID, err)
 		}

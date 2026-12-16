@@ -1,12 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
@@ -63,17 +65,63 @@ func (j bucketBackupVersionCleanupJournal) warmRetiredIndex(ctx context.Context,
 	warmCtx, cancel := bucketBackupRetiredIndexContext(ctx)
 	defer cancel()
 	reclaimed := report.reclaimed
-	empty := readBucketBackupRetentionBatch(report.archiveIndexCandidates, func(run *observedBucketBackupRun) bool {
-		present, err := listBucketBackupArchivedPayloads(warmCtx, j.store, run, true)
+	candidates := j.nextRetiredIndexCandidates(warmCtx, report.archiveIndexCandidates)
+	// Reserve time for publishing the archives that were verified, even
+	// when some listings consume their entire probe window.
+	deadline, _ := warmCtx.Deadline()
+	probeCtx, stopProbes := context.WithTimeout(warmCtx, time.Until(deadline)/2)
+	empty := readBucketBackupRetentionBatch(candidates, func(run *observedBucketBackupRun) bool {
+		present, err := listBucketBackupArchivedPayloads(probeCtx, j.store, run, true)
 		return err == nil && len(present) == 0
 	})
+	stopProbes()
 	for i, verified := range empty {
 		if verified {
-			reclaimed = append(reclaimed, report.archiveIndexCandidates[i].bucketBackupRetentionRun)
+			reclaimed = append(reclaimed, candidates[i].bucketBackupRetentionRun)
 		}
 	}
 	// A failed cache write leaves the receipts and archives available.
 	_ = j.saveRetiredIndex(warmCtx, report.archiveIndex, reclaimed)
+}
+
+// Advance the cursor before probing. A slow or unreadable archive can consume
+// the probe budget without keeping the next apply on the same candidates.
+func (j bucketBackupVersionCleanupJournal) nextRetiredIndexCandidates(ctx context.Context,
+	candidates []*observedBucketBackupRun,
+) []*observedBucketBackupRun {
+	if len(candidates) <= bucketBackupRetentionParallelism {
+		return candidates
+	}
+	key := bucketBackupPolicyKey(j.policy) + "cleanup/reclaimed-scan-cursor.json"
+	cursor, etag, err := readBucketBackupRecord[string](ctx, j.store, key, bucketBackupPolicyRecordMax)
+	start := 0
+	switch {
+	case err == nil && validBucketUploadID(cursor) && s3backup.ValidExactETag(etag):
+		// The retention scan collects candidates in run ID order.
+		start = sort.Search(len(candidates), func(i int) bool { return candidates[i].RunID > cursor }) % len(candidates)
+	case errors.Is(err, s3backup.ErrMissing):
+		etag = ""
+	default:
+		// The index remains useful on destinations that deny cursor storage.
+		return retiredIndexCandidateWindow(candidates, rand.IntN(len(candidates)))
+	}
+	batch := retiredIndexCandidateWindow(candidates, start)
+	raw, _ := json.Marshal(batch[len(batch)-1].RunID)
+	if err := j.checkGuard(ctx); err != nil {
+		return nil
+	}
+	if err := j.putRecord(ctx, key, etag, raw); err != nil {
+		return retiredIndexCandidateWindow(candidates, rand.IntN(len(candidates)))
+	}
+	return batch
+}
+
+func retiredIndexCandidateWindow(candidates []*observedBucketBackupRun, start int) []*observedBucketBackupRun {
+	end := start + bucketBackupRetentionParallelism
+	if end <= len(candidates) {
+		return candidates[start:end]
+	}
+	return slices.Concat(candidates[start:], candidates[:end-len(candidates)])
 }
 
 // Only exact-version archives qualify. Their original manifest version is
@@ -102,12 +150,7 @@ func (j bucketBackupVersionCleanupJournal) saveRetiredIndex(ctx context.Context,
 		return err
 	}
 	key := bucketBackupRetiredIndexKey(j.policy)
-	var putErr error
-	if index.etag == "" {
-		putErr = j.store.Put(ctx, key, bytes.NewReader(raw), int64(len(raw)))
-	} else {
-		putErr = j.store.Replace(ctx, key, index.etag, bytes.NewReader(raw), int64(len(raw)))
-	}
+	putErr := j.putRecord(ctx, key, index.etag, raw)
 	confirmed, err := readBucketBackupRetiredIndex(ctx, j.store, j.policy)
 	if err != nil || !maps.Equal(confirmed.runs, runs) {
 		return errors.Join(putErr, err, errors.New("could not confirm the reclaimed backup index"))

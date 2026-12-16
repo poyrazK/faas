@@ -128,6 +128,10 @@ func (t *Target) get(ctx context.Context, key, version string) (*s3.GetObjectOut
 	if version != "" {
 		input.VersionId = &version
 	}
+	return t.getObject(ctx, input)
+}
+
+func (t *Target) getObject(ctx context.Context, input *s3.GetObjectInput) (*s3.GetObjectOutput, error) {
 	out, err := t.client.GetObject(ctx, input)
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) {
