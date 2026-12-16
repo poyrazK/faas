@@ -539,8 +539,9 @@ shell-quoting-check-test: ## Exercise the shell-quoting gate against fixture tre
 	python3 scripts/ci/check_shell_quoting_test.py
 
 .PHONY: deploy-action-head-check
-deploy-action-head-check: ## Verify stale branch and invalid release-tag pushes cannot submit Action deployments
+deploy-action-head-check: ## Verify stale branch and invalid release-tag pushes cannot submit Action deployments, and that the Action reads the deployment id
 	@bash scripts/ci/test_deploy_action_head.sh
+	@bash scripts/ci/deploy_action_deployment_id_test.sh
 
 .PHONY: cli-install-check
 cli-install-check: ## Hermetic curl installer tests and the cli-channel pointer job (ADR-20261025092617)
