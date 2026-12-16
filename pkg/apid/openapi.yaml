@@ -171327,6 +171327,7 @@ components:
           items: { $ref: '#/components/schemas/IssueRuntimeLogLine' }
 
     IssueRuntimeLogLine:
+      description: "One archived log line the instance wrote before a runtime failure."
       type: object
       required: [at, stream, line]
       properties:

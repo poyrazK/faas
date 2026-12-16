@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One archived log line the instance wrote before a runtime failure.
+ */
 export type IssueRuntimeLogLine = {
   at: string;
   stream: 'stdout' | 'stderr';

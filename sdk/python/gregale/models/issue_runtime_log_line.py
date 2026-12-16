@@ -14,6 +14,8 @@ T = TypeVar("T", bound="IssueRuntimeLogLine")
 
 @_attrs_define
 class IssueRuntimeLogLine:
+    """One archived log line the instance wrote before a runtime failure."""
+
     at: datetime.datetime
     stream: IssueRuntimeLogLineStream
     line: str
