@@ -4491,145 +4491,6 @@ Run code in disposable sandboxes and inspect past runs
 
 `gregale sandbox [<subcommand>]`
 
-### sandbox checkpoint
-
-Capture a running session&#39;s memory and disk once, then start sessions from it
-
-#### sandbox checkpoint create
-
-Checkpoint a running session and wait until it is ready
-
-`gregale sandbox checkpoint create --name <NAME> [--label <K=V>] [--no-wait] [--wait-timeout <D>] <session-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--name <NAME>` | the checkpoint&#39;s name: lowercase letters, digits and hyphens | required |
-| `--label <K=V>` | label K=V (repeatable) |  |
-| `--no-wait` | ask and return without waiting |  |
-| `--wait-timeout <D>` | maximum time to wait |  |
-
-Examples:
-
-```sh
-gregale sandbox checkpoint create 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name warm
-```
-
-#### sandbox checkpoint list
-
-List checkpoints, newest first
-
-`gregale sandbox checkpoint list`
-
-#### sandbox checkpoint get
-
-Show one checkpoint
-
-`gregale sandbox checkpoint get <name>`
-
-#### sandbox checkpoint start
-
-Start sessions from a ready checkpoint, all or none
-
-`gregale sandbox checkpoint start [--count <N>] [--kind <KIND>] [--label <K=V>] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
-| `--kind <KIND>` | the sessions&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
-| `--label <K=V>` | label K=V (repeatable; default: the checkpoint&#39;s) |  |
-
-Examples:
-
-```sh
-gregale sandbox checkpoint start warm --count 5
-```
-
-#### sandbox checkpoint delete
-
-Delete a checkpoint; sessions started from it keep running
-
-`gregale sandbox checkpoint delete <name>`
-
-### sandbox volume
-
-Named volumes sessions share: one writer, or many readers of a version
-
-#### sandbox volume version
-
-List a volume&#39;s stored versions, newest first
-
-`gregale sandbox volume version <list>`
-
-##### sandbox volume version list
-
-List a volume&#39;s stored versions, newest first
-
-`gregale sandbox volume version list <name>`
-
-#### sandbox volume create
-
-Create an empty named volume
-
-`gregale sandbox volume create --size-gb <N> [--label <K=V>] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--size-gb <N>` | the volume&#39;s size in GB, within the plan | required |
-| `--label <K=V>` | label K=V (repeatable) |  |
-
-Examples:
-
-```sh
-gregale sandbox volume create data --size-gb 10
-gregale sandbox session create --volume data:/data
-gregale sandbox session create --count 4 --volume data:/data:ro
-```
-
-#### sandbox volume list
-
-List named volumes, newest first
-
-`gregale sandbox volume list`
-
-#### sandbox volume get
-
-Show one named volume
-
-`gregale sandbox volume get <name>`
-
-#### sandbox volume publish
-
-Have the volume&#39;s writer store a version now, for readers to start on
-
-`gregale sandbox volume publish [--no-wait] [--wait-timeout <D>] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--no-wait` | ask and return without waiting for the version |  |
-| `--wait-timeout <D>` | maximum time to wait |  |
-
-Examples:
-
-```sh
-gregale sandbox volume publish data
-```
-
-#### sandbox volume resize
-
-Grow a volume no session writes; it never shrinks
-
-`gregale sandbox volume resize --size-gb <N> <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--size-gb <N>` | the new size in GB | required |
-
-#### sandbox volume delete
-
-Delete a volume no live session attaches
-
-`gregale sandbox volume delete <name>`
-
 ### sandbox egress
 
 Read or change the account&#39;s default egress policy for web sessions
@@ -8704,6 +8565,9 @@ gregale ai usage <integration-id> --date 2026-10-11
 gregale ai policy <integration-id> --user-daily-tokens 200000 --user-daily-cost 2
 gregale ai users <integration-id> --limit 20
 gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv
+gregale ai customers <integration-id> --customer ref:acme
+gregale ai policy <integration-id> --customer-daily-tokens 500000 --customer-daily-cost 5
+gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
 gregale ai catalog openai --model gpt-4o-mini
 gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
 gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
@@ -8858,6 +8722,36 @@ Show or change per-tag daily cost limits (unchanged limits are kept)
 | `--remove <TAG>` | remove a tag&#39;s limit (repeat) |  |
 | `--clear` | remove every limit before applying --set |  |
 
+### ai customer-limit
+
+get · set
+
+#### ai customer-limit get
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit get [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
+#### ai customer-limit set
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit set [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
 ### ai app-limit
 
 Set or clear one app&#39;s own daily AI token limit
@@ -8977,7 +8871,7 @@ Flags you omit keep their values. The timeout bounds the wait for a response&#39
 
 Set the AI provider and token or cost limits
 
-`gregale ai policy [--provider <PROVIDER>] [--daily-tokens <N>] [--daily-cost <USD>] [--monthly-cost <USD>] [--request-log <on|off>] [--request-log-content <on|off>] [--user-daily-tokens <N>] [--user-daily-cost <USD>] [--log-export <on|off>] [--allow-unmetered <on|off>] [--prompt-cache <on|off>] [--trace-max-calls <N>] [--trace-max-cost <USD>] [--trace-max-repeated-tool-calls <N>] [--online-eval-percent <N>] [--online-eval-judge <ID>] [--online-eval-model <MODEL>] [--online-eval-rubric <TEXT>] [--quality-alerts <on|off>] [--semantic-cache <on|off>] [--semantic-threshold <N>] [--semantic-embedding-integration <ID>] [--semantic-embedding-model <MODEL>] [--semantic-share-users <on|off>] <integration-id>`
+`gregale ai policy [--provider <PROVIDER>] [--daily-tokens <N>] [--daily-cost <USD>] [--monthly-cost <USD>] [--request-log <on|off>] [--request-log-content <on|off>] [--user-daily-tokens <N>] [--user-daily-cost <USD>] [--customer-daily-tokens <N>] [--customer-daily-cost <USD>] [--log-export <on|off>] [--allow-unmetered <on|off>] [--prompt-cache <on|off>] [--trace-max-calls <N>] [--trace-max-cost <USD>] [--trace-max-repeated-tool-calls <N>] [--online-eval-percent <N>] [--online-eval-judge <ID>] [--online-eval-model <MODEL>] [--online-eval-rubric <TEXT>] [--quality-alerts <on|off>] [--semantic-cache <on|off>] [--semantic-threshold <N>] [--semantic-embedding-integration <ID>] [--semantic-embedding-model <MODEL>] [--semantic-share-users <on|off>] <integration-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8989,6 +8883,8 @@ Set the AI provider and token or cost limits
 | `--request-log-content <on|off>` | also keep the first 32 KiB of each logged call&#39;s bodies for 3 days | one of `on` · `off` |
 | `--user-daily-tokens <N>` | each end user&#39;s UTC-day token limit (X-Gregale-AI-User), or none |  |
 | `--user-daily-cost <USD>` | each end user&#39;s UTC-day cost limit in USD, or none |  |
+| `--customer-daily-tokens <N>` | each customer&#39;s UTC-day token limit, or none |  |
+| `--customer-daily-cost <USD>` | each customer&#39;s UTC-day cost limit in USD, or none |  |
 | `--log-export <on|off>` | send each app call&#39;s metadata to the app&#39;s log drains | one of `on` · `off` |
 | `--allow-unmetered <on|off>` | let through calls the gateway cannot meter (realtime client secrets, vector stores, fine-tuning), outside the caps | one of `on` · `off` |
 | `--prompt-cache <on|off>` | add prompt-cache breakpoints to Claude requests that carry none: after a repeated system prompt or tools, and after a continuing conversation | one of `on` · `off` |
@@ -9127,6 +9023,20 @@ Show one UTC day of usage by end user, or export a day range
 | `--format <csv|ndjson>` | export format | one of `csv` · `ndjson` |
 
 End users come from the X-Gregale-AI-User header, most expensive first.
+
+### ai customers
+
+Show one UTC day of usage by customer (platform tenant)
+
+`gregale ai customers [--date <YYYY-MM-DD>] [--customer <CUSTOMER>] [--limit <N>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--date <YYYY-MM-DD>` | UTC day within the last 90 days |  |
+| `--customer <CUSTOMER>` | show only this customer: tenant UUID or ref:EXTERNAL_REF |  |
+| `--limit <N>` | customers to show, 1 to 1000 |  |
+
+Customers come from the X-Gregale-AI-Customer header, most expensive first.
 
 ### ai routes
 
@@ -11731,7 +11641,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -11761,7 +11671,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
@@ -11957,6 +11867,609 @@ Break down past requests by route, country, referrer or status
 Inspect requests, traces, issues, profiles and regressions
 
 `gregale debug [<subcommand>] [flags] <slug> [<request-id>]`
+
+### debug issue
+
+Group failures into issues and track ownership and resolution
+
+`gregale debug issue [releases|token|impact-alert|ownership-rule|frequency|lifecycle-alert|compound-alert|source-map|list|get|assign|resolve|reopen|ignore|merge|split|tickets|links|teams|codeowners|views|delete|update] [--app <SLUG>] [--release <UUID>] [--state <STATE>] [--env <ENV>] [--cursor <CURSOR>] [--release-cursor <CURSOR>] [--activity-cursor <CURSOR>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--tag <KEY=VALUE>] [--min-customers <N>] [--since <RFC3339>] [--until <RFC3339>] [--name <NAME>] [--expires-in <D>] [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug |  |
+| `--release <UUID>` | fixed or token-bound deployment (also --deployment) |  |
+| `--state <STATE>` | filter issue state |  |
+| `--env <ENV>` | environment filter (also --environment) |  |
+| `--cursor <CURSOR>` | issue-list or occurrence cursor |  |
+| `--release-cursor <CURSOR>` | release history cursor |  |
+| `--activity-cursor <CURSOR>` | activity history cursor |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <OWNER>` | list filter me, unassigned, or account UUID; assignment owner UUID |  |
+| `--sort <ORDER>` | list order: recent or impact by verified customers in 24h |  |
+| `--tag <KEY=VALUE>` | allowed operational tag filter over retained occurrences in 24h |  |
+| `--min-customers <N>` | issue list threshold, or impact-alert policy threshold (0 disables) |  |
+| `--since <RFC3339>` | impact window start |  |
+| `--until <RFC3339>` | ignore until |  |
+| `--name <NAME>` | credential name |  |
+| `--expires-in <D>` | credential lifetime |  |
+| `--rules-file <PATH>` | ownership-rules JSON policy file to replace rules; use - for stdin |  |
+
+Examples:
+
+```sh
+gregale debug issue list --app my-api
+gregale debug issue list --app my-api --assignee me
+gregale debug issue list --app my-api --assignee unassigned
+gregale debug issue list --app my-api --sort impact
+gregale debug issue impact-alert --app my-api --min-customers 5
+gregale debug issue ownership-rules --app my-api
+gregale debug issue ownership-rules --app my-api --rules-file issue-routing.json
+gregale debug issue get ISSUE_ID --app my-api
+gregale debug issue resolve ISSUE_ID --app my-api --release DEPLOYMENT_ID
+```
+
+#### debug issue releases
+
+Compare observed request health and Issues across deployments
+
+`gregale debug issue releases <compare>`
+
+##### debug issue releases compare
+
+Compare observed request health and Issues across deployments
+
+`gregale debug issue releases compare --app <SLUG> --baseline <UUID> --candidate <UUID> [--environment <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--baseline <UUID>` |  | required |
+| `--candidate <UUID>` |  | required |
+| `--environment <NAME>` |  |  |
+
+#### debug issue token
+
+create · revoke · list
+
+`gregale debug issue token <create|revoke|list>`
+
+##### debug issue token create
+
+Create a deployment-bound ingest credential (reporters outside Gregale; code on Gregale needs none)
+
+`gregale debug issue token create --app <SLUG> --release <UUID|vN> [--name <NAME>] [--expires-in <D>] [--env <ENV>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--release <UUID|vN>` | deployment UUID or vN the credential is bound to (also --deployment) | required |
+| `--name <NAME>` | token name (default issues) |  |
+| `--expires-in <D>` | token lifetime, at most 90 days (default 24h) |  |
+| `--env <ENV>` | project release environment (alias --env; default application) (also --environment) |  |
+
+##### debug issue token revoke
+
+Revoke an ingest credential
+
+`gregale debug issue token revoke --app <SLUG> <token-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue token list
+
+List ingest credentials
+
+`gregale debug issue token list --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+#### debug issue impact-alert
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert [get|set] --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue impact-alert get
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert get --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue impact-alert set
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert set --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+#### debug issue ownership-rule
+
+get · set
+
+`gregale debug issue ownership-rule <get|set>`
+
+##### debug issue ownership-rule get
+
+Read or replace automatic assignment rules
+
+`gregale debug issue ownership-rule get --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON policy file to replace rules; use - for stdin |  |
+
+##### debug issue ownership-rule set
+
+Read or replace automatic assignment rules
+
+`gregale debug issue ownership-rule set --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON policy file to replace rules; use - for stdin |  |
+
+#### debug issue frequency
+
+get · set
+
+`gregale debug issue frequency <get|set>`
+
+##### debug issue frequency get
+
+Read or replace event-rate alert rules
+
+`gregale debug issue frequency get --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON {&#34;rules&#34;: [...]} to replace the rules; use - for stdin |  |
+
+##### debug issue frequency set
+
+Read or replace event-rate alert rules
+
+`gregale debug issue frequency set --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON {&#34;rules&#34;: [...]} to replace the rules; use - for stdin |  |
+
+#### debug issue lifecycle-alert
+
+Read, save or preview new-issue/regression alert filters
+
+`gregale debug issue lifecycle-alert [get|set] --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+
+##### debug issue lifecycle-alert get
+
+Read the alert filters
+
+`gregale debug issue lifecycle-alert get --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+
+##### debug issue lifecycle-alert set
+
+Save the alert filters
+
+`gregale debug issue lifecycle-alert set --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+| `--dry-run` | show the alerts the draft filters would send without saving them |  |
+
+#### debug issue compound-alert
+
+Manage and preview shared-window event and customer conditions
+
+`gregale debug issue compound-alert [get|set|delete] --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+##### debug issue compound-alert get
+
+Read the compound rules
+
+`gregale debug issue compound-alert get --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+##### debug issue compound-alert set
+
+Save a compound rule
+
+`gregale debug issue compound-alert set --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+| `--dry-run` | preview the rule against retained events without saving it |  |
+
+##### debug issue compound-alert delete
+
+Remove a compound rule
+
+`gregale debug issue compound-alert delete --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+#### debug issue source-map
+
+Publish, inspect or retire deployment mapping artifacts
+
+`gregale debug issue source-map [get|publish|retire] --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map get
+
+Show a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map get --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map publish
+
+Publish a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map publish --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map retire
+
+Retire a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map retire --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+#### debug issue list
+
+List grouped issues
+
+`gregale debug issue list --app <SLUG> [--all] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--all` | follow every page |  |
+| `--limit <N>` | stop after N issues, following pages as needed |  |
+
+#### debug issue get
+
+Read evidence and release history
+
+`gregale debug issue get --app <SLUG> [--interactive] [--since <TIME|DURATION>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | browse issues by state and order, then inspect one |  |
+| `--since <TIME|DURATION>` | evidence window start, such as 7d (default: last 24h) |  |
+
+Examples:
+
+```sh
+gregale debug issue get --app my-api --interactive
+gregale debug issue get --app <SLUG> <issue-id>
+```
+
+#### debug issue assign
+
+Assign an issue to an account or team
+
+`gregale debug issue assign --app <SLUG> [--interactive] [--team <UUID>] [--assignee <UUID>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue, assign to yourself or unassign, and confirm ownership |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <UUID>` | owner account UUID (empty unassigns) |  |
+
+Examples:
+
+```sh
+gregale debug issue assign --app my-api --interactive
+```
+
+#### debug issue resolve
+
+Resolve in a deployment
+
+`gregale debug issue resolve --app <SLUG> [--interactive] [--release <UUID|vN>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue and fixing release, then confirm resolution |  |
+| `--release <UUID|vN>` | fixing deployment UUID or vN revision (required unless interactive) (also --deployment) |  |
+
+Examples:
+
+```sh
+gregale debug issue resolve --app my-api --interactive
+```
+
+#### debug issue reopen
+
+Reopen an issue
+
+`gregale debug issue reopen --app <SLUG> [--interactive] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose a resolved or ignored issue, review its state, and confirm reopening |  |
+
+Examples:
+
+```sh
+gregale debug issue reopen --app my-api --interactive
+```
+
+#### debug issue ignore
+
+Ignore until a timestamp
+
+`gregale debug issue ignore --app <SLUG> [--interactive] [--until <RFC3339>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue and duration, then confirm expiry |  |
+| `--until <RFC3339>` | ignore until RFC3339 (required unless interactive) |  |
+
+Examples:
+
+```sh
+gregale debug issue ignore --app my-api --interactive
+```
+
+#### debug issue merge
+
+Merge an issue into another issue group
+
+`gregale debug issue merge --app <SLUG> --target <UUID> <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--target <UUID>` | destination issue UUID | required |
+
+#### debug issue split
+
+Split an original group back out of an issue
+
+`gregale debug issue split --app <SLUG> --member <UUID> <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--member <UUID>` | original group UUID to split out | required |
+
+#### debug issue tickets
+
+Create tracker tickets or preview and apply lifecycle sync
+
+`gregale debug issue tickets --app <SLUG> --issue <UUID> [--provider <PROVIDER>] [--target <TARGET>] [--title <TEXT>] [--request-id <UUID>] [--description <TEXT>] [--token-env <NAME>] [--journal-dir <PATH>] [--recover-url <URL>] [--recover] [--link <UUID>] [--direction <push|pull|outbound|inbound|both>] [--apply] [--deployment <UUID>] [--linear-state <UUID>] [--webhook-secret-env <NAME>] [--linear-open-state <UUID>] [--linear-resolved-state <UUID>] [--native] [--enable] [--disable] [--connect] [--disconnect] [--team <UUID>] <create|sync|auto-sync|linear-connection>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--issue <UUID>` |  | required |
+| `--provider <PROVIDER>` |  |  |
+| `--target <TARGET>` |  |  |
+| `--title <TEXT>` |  |  |
+| `--request-id <UUID>` |  |  |
+| `--description <TEXT>` |  |  |
+| `--token-env <NAME>` |  |  |
+| `--journal-dir <PATH>` |  |  |
+| `--recover-url <URL>` |  |  |
+| `--recover` |  |  |
+| `--link <UUID>` |  |  |
+| `--direction <push|pull|outbound|inbound|both>` |  |  |
+| `--apply` |  |  |
+| `--deployment <UUID>` |  |  |
+| `--linear-state <UUID>` |  |  |
+| `--webhook-secret-env <NAME>` |  |  |
+| `--linear-open-state <UUID>` |  |  |
+| `--linear-resolved-state <UUID>` |  |  |
+| `--native` |  |  |
+| `--enable` |  |  |
+| `--disable` |  |  |
+| `--connect` |  |  |
+| `--disconnect` |  |  |
+| `--team <UUID>` |  |  |
+
+#### debug issue links
+
+Manage GitHub and Linear tracker references
+
+`gregale debug issue links --app <SLUG> --issue <UUID> [--url <URL>] [--title <TEXT>] [--link <UUID>] [--cursor <CURSOR>] <list|save|delete>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--issue <UUID>` |  | required |
+| `--url <URL>` |  |  |
+| `--title <TEXT>` |  |  |
+| `--link <UUID>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue teams
+
+Manage team members and shared inboxes
+
+`gregale debug issue teams --app <SLUG> [--key <KEY>] [--name <NAME>] [--members <UUID,UUID>] [--cursor <CURSOR>] <list|get|save|delete|inbox>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` |  |  |
+| `--name <NAME>` |  |  |
+| `--members <UUID,UUID>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue codeowners
+
+Preview or replace ownership rules from a bounded CODEOWNERS subset
+
+`gregale debug issue codeowners --file <PATH> --bindings-file <PATH> --source-root <PATH> [--app <SLUG>] [--replace] <preview|apply>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` |  | required |
+| `--bindings-file <PATH>` |  | required |
+| `--source-root <PATH>` |  | required |
+| `--app <SLUG>` |  |  |
+| `--replace` | explicitly replace the existing policy |  |
+
+#### debug issue views
+
+Manage and apply shared saved issue inbox filters
+
+`gregale debug issue views --app <SLUG> [--key <KEY>] [--name <NAME>] [--state <STATE>] [--environment <NAME>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--min-customers <N>] [--tag <KEY=VALUE>] [--cursor <CURSOR>] <list|get|save|delete|apply>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` |  |  |
+| `--name <NAME>` |  |  |
+| `--state <STATE>` |  |  |
+| `--environment <NAME>` |  |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <OWNER>` |  |  |
+| `--sort <ORDER>` |  |  |
+| `--min-customers <N>` |  |  |
+| `--tag <KEY=VALUE>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue delete
+
+Delete an issue and its retained events
+
+`gregale debug issue delete --app <SLUG> --yes <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--yes` | confirm the delete | required |
+
+#### debug issue update
+
+Atomically triage up to 50 selected issue groups
+
+`gregale debug issue update --issues <ISSUES>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--issues <ISSUES>` | triage up to 50 selected issue groups at once (with --action) (with it: --app, --action, --team, --assignee, --deployment, --until) | required |
 
 ### debug incident
 

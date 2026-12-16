@@ -70,16 +70,54 @@ func TestSandboxStatsKeepsTheNewestHistory(t *testing.T) {
 	}
 }
 
+// A disk reading is due every SandboxStatsDiskSec, and once a session has
+// been quiet for a sample interval after a call, so one lands before the
+// idle freeze; steady calls do not make it due every sample, and a reading
+// that did not happen books nothing.
 func TestSandboxStatsDiskCadence(t *testing.T) {
-	st := newSandboxStats(1, 512, time.Second)
+	st := newSandboxStats(1, 512, api.SandboxStatsSampleSec*time.Second)
 	t0 := time.Unix(1_800_000_000, 0)
-	if !st.wantDisk(t0) || st.wantDisk(t0.Add(time.Second)) || !st.wantDisk(t0.Add(api.SandboxStatsDiskSec*time.Second)) {
-		t.Fatal("disk cadence")
+	every := api.SandboxStatsDiskSec * time.Second
+	sec := func(n int) time.Duration { return time.Duration(n) * time.Second }
+	steps := []struct {
+		name     string
+		at       time.Duration
+		lastCall time.Duration // since t0; negative: no call yet
+		quiet    bool
+		want     bool
+		read     bool
+	}{
+		{"first sample", 0, -1, true, true, false},
+		{"a skipped reading is retried", sec(1), -1, true, true, true},
+		{"not due again within the interval", sec(2), -1, true, false, false},
+		{"a call just ended", sec(6), sec(5), true, false, false},
+		{"a call is in flight", sec(11), sec(5), false, false, false},
+		{"quiet for a sample after the call", sec(11), sec(5), true, true, true},
+		{"that call is covered", sec(16), sec(5), true, false, false},
+		{"steady calls wait for the interval", sec(21), sec(19), true, false, false},
+		{"the interval passed", sec(11) + every, sec(40), false, true, true},
+	}
+	for _, s := range steps {
+		var last time.Time
+		if s.lastCall >= 0 {
+			last = t0.Add(s.lastCall)
+		}
+		now := t0.Add(s.at)
+		if got := st.wantDisk(now, last, s.quiet); got != s.want {
+			t.Fatalf("%s: due = %t, want %t", s.name, got, s.want)
+		}
+		if s.read {
+			st.diskRead(now, last)
+		}
 	}
 	st.setDisk(sandboxproto.FsUsageResult{UsedBytes: 3, TotalBytes: 9}, t0)
 	resp := st.response(true)
 	if !resp.GetFrozen() || resp.GetDiskUsedBytes() != 3 || resp.GetDiskTotalBytes() != 9 || !resp.GetDiskAt().AsTime().Equal(t0) {
 		t.Fatalf("disk %+v", resp)
+	}
+	// The read after a call lands before the session's idle freeze.
+	if 2*api.SandboxStatsSampleSec >= api.SandboxIdleFreezeSec {
+		t.Fatalf("sampling every %d s cannot read before the %d s idle freeze", api.SandboxStatsSampleSec, api.SandboxIdleFreezeSec)
 	}
 }
 

@@ -763,6 +763,34 @@ func (q *Queries) PurgeEnvironmentAppSecretVersions(ctx context.Context, db DBTX
 	return err
 }
 
+const purgeProjectEnvironmentSecretKeyVersions = `-- name: PurgeProjectEnvironmentSecretKeyVersions :execrows
+DELETE FROM project_environment_secret_versions
+ WHERE account_id = $1::uuid AND project_id = $2::uuid
+   AND environment_slug = $3::text AND key = $4::text
+`
+
+type PurgeProjectEnvironmentSecretKeyVersionsParams struct {
+	AccountID   pgtype.UUID
+	ProjectID   pgtype.UUID
+	Environment string
+	Key         string
+}
+
+// One shared key's retained earlier values (ADR-20261128195037 amendment
+// 2026-12-15); the live value in project_environment_secrets stays.
+func (q *Queries) PurgeProjectEnvironmentSecretKeyVersions(ctx context.Context, db DBTX, arg PurgeProjectEnvironmentSecretKeyVersionsParams) (int64, error) {
+	result, err := db.Exec(ctx, purgeProjectEnvironmentSecretKeyVersions,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.Environment,
+		arg.Key,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const purgeProjectEnvironmentSecretVersions = `-- name: PurgeProjectEnvironmentSecretVersions :exec
 DELETE FROM project_environment_secret_versions
  WHERE project_id = $1::uuid AND environment_slug = $2::text

@@ -60,6 +60,10 @@ class CreatePlatformTenantRateCardRequest:
     prorate_monthly_fees: bool | Unset = False
     """Scale the base fee and minimum in the tenant's first month to the share of it left after the tenant was
     created."""
+    ai_markup_basis_points: int | Unset = UNSET
+    """Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000
+    per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be
+    backdated. Omitted, AI use is not billed."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +104,8 @@ class CreatePlatformTenantRateCardRequest:
 
         prorate_monthly_fees = self.prorate_monthly_fees
 
+        ai_markup_basis_points = self.ai_markup_basis_points
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -127,6 +133,8 @@ class CreatePlatformTenantRateCardRequest:
             field_dict["minimum_millicents_per_month"] = minimum_millicents_per_month
         if prorate_monthly_fees is not UNSET:
             field_dict["prorate_monthly_fees"] = prorate_monthly_fees
+        if ai_markup_basis_points is not UNSET:
+            field_dict["ai_markup_basis_points"] = ai_markup_basis_points
 
         return field_dict
 
@@ -192,6 +200,8 @@ class CreatePlatformTenantRateCardRequest:
 
         prorate_monthly_fees = d.pop("prorate_monthly_fees", UNSET)
 
+        ai_markup_basis_points = d.pop("ai_markup_basis_points", UNSET)
+
         create_platform_tenant_rate_card_request = cls(
             price_millicents_per_unit=price_millicents_per_unit,
             currency=currency,
@@ -204,6 +214,7 @@ class CreatePlatformTenantRateCardRequest:
             base_fee_millicents_per_month=base_fee_millicents_per_month,
             minimum_millicents_per_month=minimum_millicents_per_month,
             prorate_monthly_fees=prorate_monthly_fees,
+            ai_markup_basis_points=ai_markup_basis_points,
         )
 
         create_platform_tenant_rate_card_request.additional_properties = d

@@ -27,6 +27,7 @@ import (
 
 // memDispatched lists the methods Mem forwards to its override.
 var memDispatched = map[string]bool{
+	"RelayAppWebhookEventOutboxSource":       true,
 	"AlertDeferredFireRecipients":            true,
 	"CountDeploymentOutcomesSince":           true,
 	"UpdateAlertDeliveryStatus":              true,
@@ -334,6 +335,15 @@ var memDispatched = map[string]bool{
 	"ListConsumerKeysForApp":                        true,
 	"GetSLO":                                        true,
 	"CountOpenAPIDocsByAccount":                     true,
+}
+
+func (s *Mem) RelayAppWebhookEventOutboxSource(ctx context.Context, event state.AppWebhookEvent, sourceID string) (bool, error) {
+	if override, ok := s.over.(interface {
+		RelayAppWebhookEventOutboxSource(context.Context, state.AppWebhookEvent, string) (bool, error)
+	}); ok {
+		return override.RelayAppWebhookEventOutboxSource(ctx, event, sourceID)
+	}
+	return s.MemStore.RelayAppWebhookEventOutboxSource(ctx, event, sourceID)
 }
 
 func (s *Mem) UpdateAlertDeliveryStatus(ctx context.Context, id string, status state.AlertDeliveryStatus, attempts, code int, detail string, deliveredAt *time.Time) error {

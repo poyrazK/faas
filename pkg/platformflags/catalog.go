@@ -58,6 +58,10 @@ const (
 	// AppHealthWorkers assesses worker pools in app health
 	// (ADR-20261102091500) for the accounts it releases.
 	AppHealthWorkers = "app_health_workers"
+	// IssueRuntimeFailures opens Issues from runtime failures (OOM kills,
+	// failed boots, liveness failures, restart-loop parks;
+	// ADR-20261215205834) for the accounts it releases.
+	IssueRuntimeFailures = "issue_runtime_failures"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -188,6 +192,10 @@ const (
 	// a protected project environment for an owner's or admin's approval
 	// (ADR-20261205155648).
 	ProtectedEnvironmentApprovals = "protected_environment_approvals"
+	// ProductControl releases Gregale Product Control (ADR-1701) to the
+	// accounts that own the apps selling through it (ADR-20261215133653). It
+	// replaces the FAAS_PRODUCT_CONTROL_ENABLED startup switch.
+	ProductControl = "product_control"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -450,6 +458,16 @@ var catalog = []Spec{
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:         IssueRuntimeFailures,
+		Label:       "Runtime failure issues",
+		Description: "Open Gregale Issues from an app's runtime failures: OOM kills, failed boots, liveness failures and restart-loop parks, leaving out failures the node rule blames on the platform. Needs the issues and issue-ingest capabilities too. Off, runtime failures open no issues, as before.",
+		ADR:         "ADR-20261215205834",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "issues",
 	},
 	{
 		Key:         PostgresSchemaRuns,
@@ -859,6 +877,19 @@ var catalog = []Spec{
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributeOrg},
 		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:        ProductControl,
+		Capability: "product-control",
+		Label:      "Product Control",
+		Description: "Release Product Control (the owner console and API, the customer portal, product starts, its emails, trial and overdue " +
+			"handling, and its billing runs and invoices) to the accounts that own the apps. Decided by the app owner's account only, " +
+			"because its workers know nothing else, so plan and org rules are refused. While it reaches no account its routes answer 404 " +
+			"before authentication and its workers pause; turned off for one account, that account's apps keep their Product Control " +
+			"data but its routes answer 404, its starts and emails stop and its billing-run items are held.",
+		ADR:       "ADR-20261215133653",
+		Consumers: []string{"apid"},
+		LegacyEnv: []string{"FAAS_PRODUCT_CONTROL_ENABLED"},
 	},
 }
 

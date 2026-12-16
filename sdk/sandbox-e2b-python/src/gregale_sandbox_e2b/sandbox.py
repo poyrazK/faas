@@ -33,6 +33,7 @@ from .errors import (
     UnsupportedException,
 )
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
+from . import volume as volume_module
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -141,10 +142,11 @@ def _is_live(view: Dict[str, Any]) -> bool:
     return view.get("state") in _LIVE and not view.get("close_requested_at")
 
 
-def _resume_if_paused(conn: Connection) -> None:
-    """Asks for a paused persistent session's resume; wait_ready then waits for it."""
+def _resume_if_paused(conn: Connection, accept_older_volume_versions: bool = False) -> None:
+    """Asks for a paused persistent session's resume; wait_ready then waits for it, or raises if it is refused."""
     if conn.read().get("state") in ("paused", "pausing"):
-        conn.control("POST", "/resume")
+        conn.resume_asked = True
+        conn.control("POST", "/resume", json_body={"accept_older_volume_versions": True} if accept_older_volume_versions else {})
 
 
 def _check_id(sandbox_id: str) -> None:
@@ -247,6 +249,8 @@ class Sandbox:
         user_agent: Optional[str] = None,
         capture_bodies: bool = False,
         dialogs: Optional[str] = None,
+        request_rules: Optional[List[Dict[str, Any]]] = None,
+        block_resource_types: Optional[List[str]] = None,
         storage_state: Optional[Union[Dict[str, Any], str, bytes]] = None,
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
@@ -294,6 +298,12 @@ class Sandbox:
         if dialogs and not browser:
             raise InvalidArgumentException("dialogs needs browser=True")
         body["dialogs"] = dialogs or None
+        # Gregale only (ADR-20261214102716): request rules from the
+        # browser's first page, as the API takes them (block, modify, mock).
+        if (request_rules or block_resource_types) and not browser:
+            raise InvalidArgumentException("request_rules and block_resource_types need browser=True")
+        body["request_rules"] = list(request_rules) if request_rules else None
+        body["block_resource_types"] = list(block_resource_types) if block_resource_types else None
         # ADR-20261206194509: logins loaded once the browser runs, on top
         # of a browser_profile's; they are not part of the create request.
         if storage_state is not None and not browser:
@@ -419,14 +429,20 @@ class Sandbox:
         port_visibility: str = "private",
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
+        accept_older_volume_versions: bool = False,
     ) -> "Sandbox":
         """Connects to a live session; its token is re-minted with your API key.
 
         A paused persistent session is resumed first, as E2B's connect does.
+        Gregale only: accept_older_volume_versions resumes a paused session
+        whose named volume's newer copy was lost with its node from the
+        volume's newest stored version, without its memory; without it that
+        resume raises VolumeVersionBehindException (ADR-20261209094558
+        amendment 1).
         """
         _check_id(sandbox_id)
         conn = Connection(_ApiOpts(api_key, api_base, request_timeout, transport).api(), sandbox_id, envs, ready_timeout)
-        _resume_if_paused(conn)
+        _resume_if_paused(conn, accept_older_volume_versions)
         conn.wait_ready()
         sandbox = cls(_conn=conn, port_visibility=port_visibility)
         for p in sandbox._list_ports():
@@ -551,6 +567,34 @@ class Sandbox:
             raise InvalidArgumentException("give allow, deny or credentials")
         # The control plane waits up to 20 s for the session to apply it.
         return self._conn.control("PATCH", "/network", json_body=body, timeout=request_timeout or 30.0)
+
+    def browser_request_rules(self) -> Dict[str, Any]:
+        """Gregale only: the browser's request rules (ADR-20261214102716)
+        and, while it runs, each rule's hits: request_rules,
+        block_resource_types, revision, applied_revision and hits."""
+        return self._conn.control("GET", "/browser/request-rules", timeout=30.0)
+
+    def set_browser_request_rules(
+        self,
+        request_rules: Optional[List[Dict[str, Any]]] = None,
+        block_resource_types: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Gregale only: replaces the running browser's request rules; with
+        neither argument it clears them (ADR-20261214102716).
+
+        Each rule is {id, url (a glob: ** anything, * anything but /),
+        resource_types, methods, action} and, for action "modify",
+        set_headers, remove_headers or redirect_url; for "mock", status,
+        headers and one of body, body_base64 or body_path. A mock answers
+        only hosts the session's network allows. applied_revision below
+        revision means the browser takes them once its queued actions end.
+        """
+        body: Dict[str, Any] = {}
+        if request_rules:
+            body["request_rules"] = list(request_rules)
+        if block_resource_types:
+            body["block_resource_types"] = list(block_resource_types)
+        return self._conn.control("PUT", "/browser/request-rules", json_body=body, timeout=30.0)
 
     def is_running(self) -> bool:
         try:
@@ -992,6 +1036,23 @@ class Sandbox:
                 raise SandboxException(f"checkpoint {name} failed: {e.get('code', 'unknown')}: {e.get('message', '')}")
             time.sleep(poll)
 
+    @staticmethod
+    def list_checkpoints(**opts: Any) -> List["CheckpointInfo"]:
+        """Gregale only: this account's checkpoints, newest first."""
+        res = volume_module.control(opts, "checkpoints", "GET", "/v1/sandbox-checkpoints")
+        return [_checkpoint(k) for k in res.get("items") or []]
+
+    @staticmethod
+    def get_checkpoint(name: str, **opts: Any) -> "CheckpointInfo":
+        """Gregale only: one checkpoint by name or ID."""
+        return _checkpoint(volume_module.control(opts, f"checkpoint {name}", "GET", f"/v1/sandbox-checkpoints/{quote(name, safe='')}"))
+
+    @staticmethod
+    def delete_checkpoint(name: str, **opts: Any) -> bool:
+        """Gregale only: deletes a checkpoint and its stored memory and disk;
+        False when there is none. Sessions started from it keep running."""
+        return volume_module.delete_resource(opts, f"/v1/sandbox-checkpoints/{quote(name, safe='')}", f"checkpoint {name}")
+
     def create_snapshot(self) -> "SnapshotInfo":
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
@@ -1041,6 +1102,20 @@ class CheckpointInfo:
     id: str
     name: str
     state: str
+    source_sandbox_id: Optional[str] = None
+    stored_bytes: Optional[int] = None
+    labels: Optional[Dict[str, str]] = None
+    shape: Optional[Dict[str, Any]] = None
+    created_at: Optional[str] = None
+    ready_at: Optional[str] = None
+
+
+def _checkpoint(k: Dict[str, Any]) -> CheckpointInfo:
+    return CheckpointInfo(
+        id=k["id"], name=k["name"], state=k["state"], source_sandbox_id=k.get("source_sandbox_id"),
+        stored_bytes=k.get("stored_bytes"), labels=k.get("labels"), shape=k.get("shape"),
+        created_at=k.get("created_at"), ready_at=k.get("ready_at"),
+    )
 
 
 @dataclass

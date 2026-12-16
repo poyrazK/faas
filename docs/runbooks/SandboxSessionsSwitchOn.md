@@ -138,8 +138,34 @@ and refuses while one sets anything it does not render
 apid's hand `60-sandbox-web.conf` and `60-sandbox-browser.conf` go the same
 way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `FAAS_SANDBOX_BROWSER*` switches into `zz-faas-environment.conf` from
-`faas_sandbox_web_network` and `faas_sandbox_browser*`
+`faas_sandbox_web_network` and `faas_sandbox_browser*`, and
+`FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
+`faas_sandbox_egress_policy`, which needs web mode on;
+`FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
+policies on) from `faas_sandbox_egress_address_rules`; and
+`FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
+mode) from `faas_sandbox_network_update`
 (`group_vars/control_plane/sandbox_sessions.yml`).
+
+### Previews
+
+`faas_sandbox_previews` (`group_vars/control_plane/sandbox_sessions.yml` for
+apid, `group_vars/compute_nodes/sandbox_previews.yml` for every compute
+node's gatewayd-internal; keep them equal) sets `FAAS_SANDBOX_PREVIEW_DOMAIN`.
+The domain is the deployment's apps domain (`gatewayd_apps_domain`,
+`gregale.app` in production, owner 2026-12-15) unless
+`faas_sandbox_preview_domain` names another. A preview is
+`https://<port>-<sandbox id>.<domain>`: Caddy's `*.gregale.app` site and its
+Cloudflare origin certificate serve it, gatewayd-public hands it to any
+compute node, and gatewayd-internal routes hosts of exactly that form to the
+session's node ahead of app routing. A different domain needs its own
+wildcard DNS record, edge certificate and Caddy site first.
+
+Verify: create a session with `"ports": [3000]`, run
+`python3 -m http.server 3000` in the background, then fetch the port's `url`:
+without its preview token it answers 404; with
+`?gregale_preview_token=<token>` it sets a host-only cookie and redirects
+(303) to the same URL, which then answers the directory listing.
 
 ## 4. Release to an account
 
@@ -178,10 +204,35 @@ to refuse new placements.
 
 - **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
   store sizing and a billing decision.
-- **Previews and public TCP ports:** need a preview domain (DNS and TLS) for
-  gatewayd-internal's `sandboxPreviewDomain`. The preview answers' traffic
-  security stamp shipped in #8468.
-- **Desktops:** after previews.
+- **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
+- **Desktops** (`faas_sandbox_desktop` in
+  `group_vars/control_plane/sandbox_presets.yml`, Pro and Scale): every
+  compute node's imaged stages the desktop base from
+  `imaged_sandbox_desktop_base_ref` (`group_vars/compute_nodes/agent_base.yml`)
+  at its next join. Once `journalctl -u faas-imaged` on each agent-run node
+  logs `imaged: a sandbox base is staged` with `base=desktop`, turn the switch
+  on and converge the control plane: schedd gets
+  `FAAS_SCHEDD_SANDBOX_BASES=desktop` and `FAAS_SCHEDD_SANDBOX_BASE_NODES`
+  (the agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1` (only with
+  previews on, since the live view is a preview). Verify:
+  `{"preset":"desktop"}` on a Pro account (`SandboxDesktopEnabled`) reaches
+  `ready`, an action with `screenshot: true` keeps a JPEG, and
+  `POST /v1/sandboxes/{id}/live` returns a link that opens the noVNC view.
+- **Checkpoints and named volumes:** see
+  [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
+- **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
+  `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
+  each renders its digest-pinned image into apid's `zz-faas-environment.conf`
+  (`FAAS_SANDBOX_CODE_INTERPRETER_IMAGE`, `FAAS_SANDBOX_UBUNTU_IMAGE`). Turn
+  one on, converge the control plane, then create a session with
+  `{"preset":"code-interpreter"}` (run `print(1+1)` with `run_code`) or
+  `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
+  node pulls the image. To move a pin, take the linux/amd64 child digest of
+  the image's `:latest` from GHCR.
+  Hosted repair (GitHub repair proposals and promotion repair patches on
+  paid accounts, in Ubuntu repair sandboxes) has its own switch,
+  `faas_sandbox_repair` (apid `FAAS_SANDBOX_REPAIR`), which needs
+  `faas_sandbox_ubuntu` on.
 
 ## Sandbox CLI
 
