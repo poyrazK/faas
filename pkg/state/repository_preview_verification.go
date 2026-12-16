@@ -90,8 +90,8 @@ func (m *MemStore) enableVerifiedRepositoryPreviewsLocked(set PRPreviewSet, targ
 	_, installed := m.githubInstalls[target.AccountID+"\x00"+strconv.FormatInt(set.InstallationID, 10)]
 	parent := m.apps[target.ParentID]
 	if baseBranch == "" || !proof.Verified || !installed || parent.Status != AppActive ||
-		parent.Visibility != api.AppVisibilityInternal || parent.ProjectID != "" ||
-		m.githubBindings[target.ParentID].BindingID != "" || parent.RootDir != m.apps[target.PreviewID].RootDir {
+		parent.ProjectID != "" || parent.RootDir != m.apps[target.PreviewID].RootDir ||
+		!firstGitPreviewParentCanRoute(parent, m.githubBindings[parent.ID], set.InstallationID, target.RepoID, set.RepoFullName) {
 		return ErrConflict
 	}
 	repo := FirstGitPreviewRepository{

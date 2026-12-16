@@ -33907,8 +33907,13 @@ SELECT sqlc.arg(account_id)::uuid, sqlc.arg(installation_id)::bigint, sqlc.arg(r
        sqlc.arg(check_path)::text
 FROM apps parent
 WHERE parent.id = sqlc.arg(parent_app_id)::uuid AND parent.account_id = sqlc.arg(account_id)
-  AND parent.visibility = 'internal' AND parent.project_id IS NULL AND parent.status = 'active'
-  AND parent.github_install_binding_id IS NULL AND parent.deleted_at IS NULL
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = sqlc.arg(installation_id)::bigint AND parent.github_install_account_id = sqlc.arg(account_id)::uuid
+     AND parent.github_repo_id = sqlc.arg(repository_id)::bigint
+     AND lower(parent.github_repo_full_name) = lower(sqlc.arg(repo_full_name)::text)))
 ON CONFLICT (account_id, installation_id, repository_id) DO UPDATE
 SET repo_full_name = EXCLUDED.repo_full_name
 WHERE first_git_preview_repositories.parent_app_id = EXCLUDED.parent_app_id

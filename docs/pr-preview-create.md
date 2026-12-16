@@ -190,10 +190,12 @@ gregale preview first --resume OPERATION_ID --enable-repository-previews
 
 In hosted MCP, call `gregale_continue_first_git_preview` with the operation ID
 and `enable_repository_previews: true`. Each eligible PR has its own private
-app. Pushes to an existing PR update that app. Production requires a
-separate GitHub binding. An existing app binding takes precedence for PR
-previews. Preview limits and expiration still apply, and removing the GitHub
-App's repository access stops future builds.
+app. Pushes to an existing PR update that app. You can approve repository
+previews before or after production activation. If the production app is
+already connected, this approval requires production-only tracking for the
+same installation and repository. Other GitHub bindings manage their own
+PR previews. Preview limits and expiration still apply, and removing the
+GitHub App's repository access stops future builds.
 
 Open the current preview using its PR URL. To reopen evidence for one commit
 from a fresh MCP connection, use `gregale_open_release` with the GitHub

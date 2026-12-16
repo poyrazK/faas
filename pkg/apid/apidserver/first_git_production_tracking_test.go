@@ -120,28 +120,21 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	expiration := time.Now().Add(-api.FirstGitPreviewReceiptTTL - time.Minute)
 	plan := firstGitPreviewPlan{AccountID: acct.ID, AttemptID: strings.Repeat("b", 32), Repo: firstPreviewTestRepo, RepoID: 91, InstallID: 77,
 		Base: "main", Receipt: api.FirstGitPreview{App: "continuous-fastapi", CommitSHA: shaA, SourceRoot: "api", CheckPath: "/ready", ReviewExpires: &expiration}}
+	plan.Receipt.PreviewApp = api.RepositoryPreviewSlugPrefix + strings.Repeat("a", 20)
 	op := plan.sign(hostHMACKeyBytes())
 	app, err := store.CreateAppIfUnderQuota(ctx, state.App{ID: plan.parentID().String(), AccountID: acct.ID, Slug: plan.Receipt.App,
 		Type: state.AppTypeApp, Status: state.AppActive, RootDir: "api", RAMMB: 128, Visibility: api.AppVisibilityInternal}, api.MustLimitsFor(acct.Plan))
 	must(err)
 
-	// Retain an independently approved preview enrollment across the two
-	// production transitions, including when the binding disables previews.
-	_, err = pool.Exec(ctx, `insert into first_git_preview_repositories
-		(account_id, installation_id, repository_id, repo_full_name, parent_app_id, base_branch, source_root, check_path)
-		values ($1, 77, 91, $2, $3, 'main', 'api', '/ready')`, acct.ID, firstPreviewTestRepo, app.ID)
+	previewApp := previewAppFromParent(app, plan.Receipt.PreviewApp, 0, time.Now().Add(time.Hour))
+	previewApp.ID = plan.previewID().String()
+	previewApp, err = store.CreateAppIfUnderQuota(ctx, previewApp, api.MustLimitsFor(acct.Plan))
 	must(err)
-	checkPreviewEnrollment := func() {
-		t.Helper()
-		enrolled, err := store.FirstGitPreviewRepositories(ctx, 77, firstPreviewTestRepo)
-		if err != nil || len(enrolled) != 1 || enrolled[0].ParentID != app.ID {
-			t.Fatalf("approved private previews became unavailable: %v %+v", err, enrolled)
-		}
-	}
-	checkPreviewEnrollment()
-
-	previewID := uuid.NewString()
-	stage, err := json.Marshal(state.StageState{FirstGitProductionPreviewID: previewID})
+	preview, err := store.CreateDeployment(state.ContextWithDeploymentSubmission(ctx, plan.AttemptID), state.Deployment{
+		AppID: previewApp.ID, Kind: state.DeploymentKindPreview, Scope: api.DefaultEnvScope, CommitSHA: shaA, Status: state.DeployPending,
+	})
+	must(err)
+	stage, err := json.Marshal(state.StageState{FirstGitProductionPreviewID: preview.ID})
 	must(err)
 	a, err := store.CreateDeployment(state.ContextWithDeploymentSubmission(ctx, plan.AttemptID), state.Deployment{
 		AppID: app.ID, Kind: state.DeploymentKindGitHub, Scope: api.DefaultEnvScope, CommitSHA: shaA, Status: state.DeployPending,
@@ -155,6 +148,7 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 		_, err := store.CloseDeploymentStage(ctx, id, state.StageReadiness, time.Now())
 		must(err)
 	}
+	ready(preview.ID)
 	ready(a.ID)
 
 	var guests sync.Map
@@ -163,7 +157,11 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	response, err := http.Get(guestA + "/ready")
 	must(err)
 	_ = response.Body.Close()
-	_, err = store.RecordFirstGitProductionVerification(ctx, acct.ID, app.ID, previewID, api.PreviewVerificationResponse{
+	must(store.RecordRepositoryPreviewVerification(ctx, acct.ID, app.ID, previewApp.ID, api.PreviewVerificationResponse{
+		RootSlug: previewApp.Slug, DeploymentID: preview.ID, CommitSHA: shaA, CheckedPath: "/ready",
+		CheckedAt: time.Now().UTC(), HTTPStatus: response.StatusCode, Verified: response.StatusCode == http.StatusOK,
+	}))
+	_, err = store.RecordFirstGitProductionVerification(ctx, acct.ID, app.ID, preview.ID, api.PreviewVerificationResponse{
 		RootSlug: app.Slug, DeploymentID: a.ID, CommitSHA: shaA, CheckedPath: "/ready",
 		CheckedAt: time.Now().UTC(), HTTPStatus: response.StatusCode, Verified: response.StatusCode == http.StatusOK,
 	})
@@ -228,7 +226,6 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	if !activated.Verified || activated.DeploymentID != a.ID {
 		t.Fatalf("first FastAPI release didn't activate: %+v", activated)
 	}
-	checkPreviewEnrollment()
 	if _, err := api.NewClient(backend.URL, unprivileged).FirstGitProductionTracking(ctx, api.FirstGitTrackingRequest{OperationID: op}); err == nil {
 		t.Fatal("deploy scope alone managed the GitHub binding")
 	}
@@ -282,7 +279,20 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	if enabled.Status != "tracking" || !state.IsFirstGitTrackingBinding(enabled.BindingID) || enabled.EnabledAt == nil {
 		t.Fatalf("tracking didn't return a saved native binding: %+v", enabled)
 	}
-	checkPreviewEnrollment()
+	// The owner can approve private previews after production is public and
+	// tracking the same repository with its production-only binding.
+	previewApproval := plan
+	reviewExpires := time.Now().Add(api.FirstGitPreviewReviewTTL)
+	previewApproval.Receipt.ReviewExpires = &reviewExpires
+	approved, err := client.EnableFirstGitRepositoryPreviews(ctx, previewApproval.sign(hostHMACKeyBytes()))
+	must(err)
+	if !approved.RepositoryPreviews || !approved.Verified || approved.DeploymentID != preview.ID {
+		t.Fatalf("preview approval after production tracking lost the verified private release: %+v", approved)
+	}
+	enrolled, err := store.FirstGitPreviewRepositories(ctx, 77, firstPreviewTestRepo)
+	if err != nil || len(enrolled) != 1 || enrolled[0].ParentID != app.ID {
+		t.Fatalf("approved private previews are unavailable: %v %+v", err, enrolled)
+	}
 	_ = session.Close()
 	remote.Close()
 	fresh, _ := startFirstPreviewMCP(t, backend.URL, token)

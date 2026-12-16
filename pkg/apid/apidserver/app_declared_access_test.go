@@ -73,6 +73,40 @@ func TestSourceDeployAppliesDeclaredAccess(t *testing.T) {
 			t.Fatalf("after rollback = require_authn %v mode %q declared %q; want it unchanged", got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess)
 		}
 	})
+	t.Run("rollback_preserves_newer_access", func(t *testing.T) {
+		e, app := setup(t, api.PlanPro, "da-edited", false, api.AppPublicAuthModeOpen)
+		stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}, production)
+		staged := stage(t, e, app, nil, production)
+		store := *e.Store()
+		if _, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{
+			PublicAuth: &state.AppPublicAuthUpdate{Mode: api.AppPublicAuthModeInternalOnly}, SetPublicAuth: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := (*e.S()).RollbackSourceRefManifest(t.Context(), staged); err != nil {
+			t.Fatal(err)
+		}
+		if got := access(t, e, app); !got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeInternalOnly || got.Manifest.DeclaredAccess != "" {
+			t.Fatalf("rollback overwrote newer access: require auth %v, mode %q, declaration %q", got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess)
+		}
+	})
+	t.Run("rollback_preserves_other_manifest_edits", func(t *testing.T) {
+		e, app := setup(t, api.PlanPro, "da-manifest", true, api.AppPublicAuthModeBearer)
+		staged := stage(t, e, app, &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}, production)
+		manifest := access(t, e, app).Manifest
+		manifest.ReleasePolicy = api.ReleasePolicyFast
+		if _, err := (*e.Store()).UpdateApp(t.Context(), app.ID, state.UpdateAppParams{Manifest: &manifest}); err != nil {
+			t.Fatal(err)
+		}
+		if err := (*e.S()).RollbackSourceRefManifest(t.Context(), staged); err != nil {
+			t.Fatal(err)
+		}
+		if got := access(t, e, app); !got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeBearer ||
+			got.Manifest.DeclaredAccess != "" || got.Manifest.ReleasePolicy != api.ReleasePolicyFast {
+			t.Fatalf("rollback did not preserve the newer release policy: require auth %v, mode %q, declaration %q, release policy %q",
+				got.RequireAuthn, got.PublicAuthMode, got.Manifest.DeclaredAccess, got.Manifest.ReleasePolicy)
+		}
+	})
 	t.Run("dark_and_stage_deploys_leave_access", func(t *testing.T) {
 		e, app := setup(t, api.PlanPro, "da-dark", true, api.AppPublicAuthModeBearer)
 		m := &gregalemanifest.Manifest{Access: api.ServiceAccessPublic}

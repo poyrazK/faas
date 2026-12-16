@@ -4420,14 +4420,16 @@ func (s *PgStore) UpdateApp(ctx context.Context, id string, p UpdateAppParams) (
 		return App{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if p.ExpectedServiceBindingFingerprint != "" {
-		// The mutation already holds the app row; read it inside the same
-		// transaction to check the reviewed service-binding plan.
-		var before App
-		if err := scanAppInto(&before, tx.QueryRow(ctx, `select `+appsSelectColumns+` from apps where id = $1 for update`, id)); err != nil {
-			return App{}, mapErr(err)
+	if p.ExpectedServiceBindingFingerprint != "" || p.ManifestAccessUpdate != nil {
+		before, err := readAppForConfigUpdateTx(ctx, tx, id)
+		if err != nil {
+			return App{}, err
 		}
 		p, err = prepareServiceBindingPlanUpdate(before, p)
+		if err != nil {
+			return App{}, err
+		}
+		p, err = prepareAppManifestAccessUpdate(before, p)
 		if err != nil {
 			return App{}, err
 		}

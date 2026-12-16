@@ -435,7 +435,8 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	}
 	// Reviewed source ignores the incoming manifest. Its access step still
 	// clears an existing declaration, which must roll back before acceptance.
-	if err := s.writeAppAccess(ctx, previewApp, false, api.AppPublicAuthModeOpen, api.ServiceAccessPublic); err != nil {
+	openAccess := state.AppManifestAccess{PublicAuthMode: api.AppPublicAuthModeOpen, DeclaredAccess: api.ServiceAccessPublic}
+	if _, err := s.writeAppAccess(ctx, previewID, previewApp.ManifestAccess(), openAccess); err != nil {
 		t.Fatal(err)
 	}
 	checkAccess := func(t *testing.T, declared, mode string, requireAuthn bool) {

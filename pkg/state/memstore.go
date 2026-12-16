@@ -7980,6 +7980,10 @@ func (m *MemStore) updateAppLocked(ctx context.Context, id string, p UpdateAppPa
 	if guardErr != nil {
 		return App{}, guardErr
 	}
+	p, guardErr = prepareAppManifestAccessUpdate(a, p)
+	if guardErr != nil {
+		return App{}, guardErr
+	}
 	if a.ScalingPolicyRevision <= 0 {
 		a.ScalingPolicyRevision = 1
 	}

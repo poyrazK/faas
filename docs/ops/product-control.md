@@ -1579,8 +1579,10 @@ with `{"tenant_id","provider","customer"}` and the matching `GET` with `tenant_i
 - A retry with the same provider resumes the same invoice; another provider
   conflicts. The export row exists before any provider call, so a lost
   response never creates a second invoice.
-- Credit notes are not exported. Record them with `statements handoff` after
-  issuing the credit in the provider. Paddle and Lago reject negative documents.
+- Credit notes are not part of a statement's export. For a statement exported
+  to Stripe, issue each one with `statements export-credit` (below); otherwise
+  record it with `statements handoff` after issuing the credit in the provider.
+  Paddle and Lago reject negative documents.
 - `export-status` and `GET /v1/account/statement-invoices` show the provider's
   payment status, amount remaining, due date and hosted invoice link, synced by
   the existing payment-status worker
@@ -1592,6 +1594,43 @@ collection mode asks them to. Paddle exports stay drafts unless the Paddle
 connection uses collection `send`
 ([ADR-20261019100333](../adr/20261019100333-paddle-send-collection.md)), which
 bills them once the customer has a billing address.
+
+#### Issue a credit note in Stripe
+
+A credit note whose statement was exported to Stripe can be issued as a Stripe
+credit note on that invoice
+([ADR-20261215162338](../adr/20261215162338-product-control-stripe-credit-notes.md)).
+
+```sh
+gregale product statements export-credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document CREDIT_NOTE_UUID
+gregale product statements export-credit-status --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document CREDIT_NOTE_UUID --json
+```
+
+The owner API is `POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note?period=YYYY-MM`
+with `{"tenant_id"}` and the matching `GET` with `tenant_id`.
+
+- **Stripe invoices only.** The statement must have a completed Stripe export,
+  and its invoice must be sent or finalized (`open` or `paid`). A draft, a void or
+  uncollectible invoice, a Paddle or Lago export, or a statement handed off by
+  hand answers 409; hand those credits off by hand.
+- **It credits the run's invoice line** (the line for the run's feature, plan and
+  price), so the line's tax treatment applies; the amount is the credit rounded
+  half up to the currency's smallest unit, before tax. A credit that rounds to
+  zero answers 422.
+- **Nothing is refunded.** Up to the invoice's amount remaining, the credit lowers
+  what the customer owes. Any part they already paid goes to their Stripe customer
+  balance, which Stripe applies to their next invoice. Refund by hand in Stripe if
+  you need to.
+- **Retries resume it.** The export is recorded before Stripe is called and the
+  Stripe credit note carries the document UUID in its metadata, so a lost
+  response never issues a second one.
+- **It becomes the handoff.** The Stripe credit note ID is the credit note's
+  handoff: a credit note is either handed off by hand or issued in Stripe, never
+  both. `statements list --json` shows it under `credit_note` for owners, with the
+  amount (`amount_minor`, before tax), the credit note's total and the part
+  credited to the customer's balance.
 
 #### Customer billing details
 

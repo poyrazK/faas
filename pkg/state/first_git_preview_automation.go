@@ -70,8 +70,12 @@ func (s *PgStore) EnableFirstGitPreviewAutomation(ctx context.Context, set PRPre
 		 where preview.id=$6 and preview.account_id=$1 and preview.preview_pr_number=$4
 		   and preview.preview_pr_state='open' and preview.preview_expires_at > now()
 		   and preview.visibility='internal' and preview.project_id is null and preview.status='active'
-		   and parent.visibility='internal' and parent.project_id is null and parent.status='active'
-		   and parent.github_install_binding_id is null and preview.deleted_at is null and parent.deleted_at is null
+		   and parent.visibility in ('internal','public') and parent.project_id is null and parent.status='active'
+		   and preview.deleted_at is null and parent.deleted_at is null
+		   and (parent.github_install_binding_id is null or
+		     (parent.github_install_binding_id like 'first-git-production-%' and parent.github_preview_enabled is false
+		      and parent.github_install_id=$2 and parent.github_install_account_id=$1
+		      and parent.github_repo_id=$8 and lower(parent.github_repo_full_name)=lower($3)))
 		on conflict (account_id, installation_id, repo_full_name, pr_number) do update
         set first_preview_repository_id=coalesce(excluded.first_preview_repository_id, pr_preview_sets.first_preview_repository_id),
             first_preview_check_path=coalesce(excluded.first_preview_check_path, pr_preview_sets.first_preview_check_path)
@@ -149,8 +153,7 @@ func (m *MemStore) EnableFirstGitPreviewAutomation(_ context.Context, set PRPrev
 		return m.enableVerifiedRepositoryPreviewsLocked(set, target, baseBranch, proof)
 	}
 	key := target.AccountID + "\x00" + previewSetKey(set.InstallationID, set.RepoFullName, set.PRNumber)
-	if parent := m.apps[target.ParentID]; parent.Visibility != api.AppVisibilityInternal ||
-		m.githubBindings[parent.ID].BindingID != "" || !m.firstGitPreviewTargetLocked(set, target) {
+	if !m.firstGitPreviewTargetLocked(set, target) {
 		return ErrConflict
 	}
 	previous, exists := m.previewSets[key]
