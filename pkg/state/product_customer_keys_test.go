@@ -27,7 +27,7 @@ func productKeyRecord(t *testing.T, f productPlanFixture, now time.Time, mutate 
 	}
 	k := api.ProductCustomerKey{ID: uuid.NewString(), Prefix: prefix, Name: "ci", TenantID: f.scope.TenantID,
 		Permissions: []api.ProductPermission{api.ProductPermissionViewWork, api.ProductPermissionRunWork},
-		CreatedBy: api.ProductCustomerKeyCreator{ActorID: uuid.NewString(), Role: "admin"}, CreatedAt: now, ExpiresAt: now.Add(90 * 24 * time.Hour)}
+		CreatedBy:   api.ProductCustomerKeyCreator{ActorID: uuid.NewString(), Role: "admin"}, CreatedAt: now, ExpiresAt: now.Add(90 * 24 * time.Hour)}
 	if mutate != nil {
 		mutate(&k)
 	}
