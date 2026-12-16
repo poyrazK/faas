@@ -20,6 +20,10 @@ on:
         description: Admission request cap per attempt
         required: true
         type: number
+      artifact-key:
+        description: Stable key to distinguish repeated verification of the same reviewed files
+        required: false
+        type: string
       concurrency:
         description: Maximum concurrent database verifications from 1 to 8
         required: false
@@ -41,16 +45,20 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      artifact-id: ${{ steps.verify.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: poyrazK/faas/.github/actions/postgres-restore-drill-verify@PINNED_RELEASE_COMMIT_SHA
+      - id: verify
+        uses: poyrazK/faas/.github/actions/postgres-restore-drill-verify@PINNED_RELEASE_COMMIT_SHA
         with:
           plan: ${{ inputs.plan }}
           policy: ${{ inputs.policy }}
           organization: ${{ inputs.organization }}
           max-new-drills: ${{ inputs.max-new-drills }}
+          artifact-key: ${{ inputs.artifact-key }}
           concurrency: ${{ inputs.concurrency }}
           api-key: ${{ secrets.postgres-verify-token }}
   gate:
@@ -59,5 +67,6 @@ jobs:
     with:
       organization: ${{ inputs.organization }}
       policy: recovery-gate.json
+      verification-artifact-id: ${{ needs.verify.outputs.artifact-id }}
     secrets:
       postgres-read-token: ${{ secrets.postgres-read-token }}

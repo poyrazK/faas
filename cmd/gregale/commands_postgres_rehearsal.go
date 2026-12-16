@@ -247,11 +247,11 @@ func cmdPostgresRehearsalRun(args []string) int {
 func readPostgresAppRehearsalPlan(path string) (postgresdiagnosis.AppRehearsalPlan, error) {
 	const maxBytes = 128 * 1024
 	var plan postgresdiagnosis.AppRehearsalPlan
-	file, err := os.Open(path)
+	file, err := openCustomerFile(path)
 	if err != nil {
 		return plan, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		return plan, err

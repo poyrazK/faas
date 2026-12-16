@@ -128,7 +128,7 @@ func (s *Service) SetRestoreDrillSchedule(ctx context.Context, accountID, source
 		return out, fmt.Errorf("%w: supply a cadence from one hour to 30 days and an optional schema.table check", ErrInvalid)
 	}
 	if err := api.ValidateManagedPostgresRestoreDrillChecks(req.Checks); err != nil {
-		return out, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return out, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, defaultStoreTimeout)
 	defer cancel()
@@ -169,7 +169,7 @@ func (s *Service) SetRestoreDrillSchedule(ctx context.Context, accountID, source
 // PreviewRestoreDrillScheduleUpdate describes the effect of editing the active revision.
 func (s *Service) PreviewRestoreDrillScheduleUpdate(ctx context.Context, accountID, sourceID string, req api.UpdateManagedPostgresRestoreDrillScheduleRequest) (api.ManagedPostgresRestoreDrillSchedule, error) {
 	if err := req.Validate(); err != nil {
-		return api.ManagedPostgresRestoreDrillSchedule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return api.ManagedPostgresRestoreDrillSchedule{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if req.ScheduleRevision != "" || req.ReviewDigest != "" {
 		return api.ManagedPostgresRestoreDrillSchedule{}, ErrInvalid
@@ -260,7 +260,7 @@ func diffRestoreDrillChecks(before, after []api.ManagedPostgresRestoreDrillRowCh
 func (s *Service) UpdateRestoreDrillSchedule(ctx context.Context, accountID, sourceID string, req api.UpdateManagedPostgresRestoreDrillScheduleRequest) (api.ManagedPostgresRestoreDrillSchedule, error) {
 	var out api.ManagedPostgresRestoreDrillSchedule
 	if err := req.Validate(); err != nil {
-		return out, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return out, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if req.ScheduleRevision == "" {
 		return out, fmt.Errorf("%w: schedule_revision is required for a schedule update", ErrInvalid)

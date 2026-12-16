@@ -84,6 +84,7 @@ function workflowContext() {
   const organization = env.INPUT_ORGANIZATION ?? '';
   const rawLimit = env.INPUT_MAX_NEW_DRILLS ?? '';
   const maxNewDrills = Number(rawLimit);
+  const artifactKey = env.INPUT_ARTIFACT_KEY ?? '';
   const rawConcurrency = env.INPUT_CONCURRENCY ?? '1';
   const concurrency = Number(rawConcurrency);
   const rawDryRun = env.INPUT_DRY_RUN || 'false';
@@ -91,11 +92,12 @@ function workflowContext() {
       !/^[a-f0-9]{40}$/.test(commit) || !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
       (organization && !/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(organization)) ||
       !/^[0-9]+$/.test(rawLimit) || !Number.isSafeInteger(maxNewDrills) || maxNewDrills > 32 ||
+      (artifactKey && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(artifactKey)) ||
       !/^[1-8]$/.test(rawConcurrency) ||
       (rawDryRun !== 'true' && rawDryRun !== 'false')) {
     fail('invalid_restore_drill_inputs');
   }
-  return { run, attempt, commit, repository, organization, maxNewDrills, concurrency, dryRun: rawDryRun === 'true' };
+  return { run, attempt, commit, repository, organization, maxNewDrills, artifactKey, concurrency, dryRun: rawDryRun === 'true' };
 }
 
 function portableReceiptPath(filename) {
@@ -152,9 +154,13 @@ function prepare() {
   const directory = realpathSync(mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), 'gregale-postgres-restore-verify-')));
   writePrivateFile(directory, 'plan.json', review.planBytes);
   writePrivateFile(directory, 'evidence/' + policyFile, review.policyBytes);
+  const artifactSuffix = digest(JSON.stringify([review.identity, context.artifactKey]));
+  const checkpointName = attempt => 'postgres-drill-checkpoint-' + artifactSuffix + '-' + attempt;
   output({
     'work-directory': directory,
-    'previous-checkpoint': context.attempt === 1 || context.dryRun ? '' : 'postgres-drill-checkpoint-' + (context.attempt - 1),
+    'checkpoint-name': context.dryRun ? '' : checkpointName(context.attempt),
+    'previous-checkpoint': context.attempt === 1 || context.dryRun ? '' : checkpointName(context.attempt - 1),
+    'evidence-name': context.dryRun ? '' : 'postgres-drill-verification-' + artifactSuffix + '-' + context.attempt,
   });
 }
 
@@ -176,7 +182,7 @@ function restorePreviousCheckpoints(directory, review, context) {
   if (env.GREG_CHECKPOINT_DOWNLOAD !== 'success') return true;
   try {
     const manifest = jsonObject(readRegularFile(directory, 'previous/' + manifestFile, jsonLimit));
-    if (!manifest || manifest.run_attempt !== context.attempt - 1 ||
+    if (!manifest || manifest.run_attempt !== context.attempt - 1 || manifest.artifact_key !== context.artifactKey ||
         !Object.entries(review.identity).every(([name, value]) => manifest[name] === value) ||
         (manifest.recovery_only !== undefined && typeof manifest.recovery_only !== 'boolean') ||
         !Array.isArray(manifest.receipts) || manifest.receipts.length > review.targets.length) {
@@ -329,7 +335,7 @@ function saveCheckpointManifest(directory, review, context, result) {
     allPassed &&= saved?.passed === true;
   }
   writePrivateFile(directory, 'checkpoint/' + manifestFile, JSON.stringify({
-    ...review.identity, run_attempt: context.attempt, recovery_only: context.recoveryOnly, receipts,
+    ...review.identity, artifact_key: context.artifactKey, run_attempt: context.attempt, recovery_only: context.recoveryOnly, receipts,
   }, null, 2) + '\n');
   if (result.passed && !allPassed) {
     return failure('restore_drill_receipts_incomplete', 'Rerun verification to produce all passing receipts before starting the gate.');

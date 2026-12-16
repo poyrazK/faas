@@ -60,7 +60,7 @@ func (locks *restoreDrillReceiptLocks) acquire(dir string) (func(), string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, unavailable
 	}
-	file, err := os.Open(dir)
+	file, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, unavailable
 	}

@@ -45,7 +45,7 @@ func TestPostgresRestoreSwitchVerifyWait(t *testing.T) {
 			now := time.Now().UTC()
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.RequestURI() {
-				case "GET " + switchPath + "/verification":
+				case "GET " + switchPath + "/restore/verification":
 					call := reads.Add(1)
 					if tc.cancel && call == 2 {
 						cancel()
@@ -68,7 +68,7 @@ func TestPostgresRestoreSwitchVerifyWait(t *testing.T) {
 						}
 					}
 					_ = json.NewEncoder(w).Encode(out)
-				case "POST " + switchPath + "/verify":
+				case "POST " + switchPath + "/restore/verification":
 					probes.Add(1)
 					if r.Header.Get("Idempotency-Key") != "" || r.ContentLength != 0 {
 						t.Error("verification was marked replayable or sent a body")

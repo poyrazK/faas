@@ -30,13 +30,13 @@ type postgresRehearsalProbeEvidence struct {
 }
 
 func cmdPostgresRehearsalVerifyProbe(args []string) int {
-	fs := newFlagSet("postgres rehearsal verify-probe", flag.ContinueOnError)
+	fs := newFlagSet("postgres rehearsal probe verify", flag.ContinueOnError)
 	file := fs.String("plan", "", "reviewed rehearsal plan JSON file")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
 	if fs.NArg() != 0 || *file == "" {
-		return printErr("Invalid probe check", api.ErrValidation("use gregale postgres rehearsal verify-probe --plan FILE"))
+		return printErr("Invalid probe check", api.ErrValidation("use gregale postgres rehearsal probe verify --plan FILE"))
 	}
 	plan, err := readPostgresAppRehearsalPlan(*file)
 	if err != nil {

@@ -131,7 +131,7 @@ func cmdPostgresRestoreDrillScheduleSetup(args []string) int {
 		runRestoreDrillSetup(ctx, client, &r, runRequest, age, *timeout, *interval, &checkpoint)
 	}
 	if !r.ReceiptWriteFailed {
-		if err := saveRestoreDrillReceipt(&checkpoint, r); err != nil {
+		if err := saveRestoreDrillReceipt(ctx, &checkpoint, r); err != nil {
 			r.ReceiptWriteFailed = true
 			_, _ = fmt.Fprintf(osStderr, "Could not save the schedule setup receipt to %s.\n", checkpoint.path)
 		}
@@ -153,7 +153,7 @@ func createRestoreDrillSetupSchedule(ctx context.Context, client *api.Client, r 
 
 	// A process can stop after the server commits but before the revision reaches this client.
 	r.Status, r.Code, r.Detail = "needs_review", "restore_drill_setup_create_unconfirmed", "Inspect the schedule to reconcile creation before starting a drill."
-	if err := saveRestoreDrillReceipt(checkpoint, *r); err != nil {
+	if err := saveRestoreDrillReceipt(ctx, checkpoint, *r); err != nil {
 		r.Status, r.Code, r.Detail = "blocked", "restore_drill_setup_receipt_write_failed", "Could not save the checkpoint before creating the schedule."
 		r.ReceiptWriteFailed = true
 		return false
@@ -181,7 +181,7 @@ func createRestoreDrillSetupSchedule(ctx context.Context, client *api.Client, r 
 
 func runRestoreDrillSetup(ctx context.Context, client *api.Client, r *restoreDrillSetupReceipt, req api.RunManagedPostgresRestoreDrillScheduleRequest, age, timeout, interval time.Duration, checkpoint *envPullFile) {
 	r.Status, r.Code, r.Detail = "interrupted", "restore_drill_setup_run_unconfirmed", "Resume with the same request ID to confirm or start this scheduled drill."
-	if err := saveRestoreDrillReceipt(checkpoint, *r); err != nil {
+	if err := saveRestoreDrillReceipt(ctx, checkpoint, *r); err != nil {
 		r.Status, r.Code, r.Detail = "blocked", "restore_drill_setup_receipt_write_failed", "Could not save the checkpoint with the revision and request ID."
 		r.ReceiptWriteFailed = true
 		return
@@ -259,7 +259,7 @@ func prepareRestoreDrillReceipt(path string) (envPullFile, error) {
 	return envPullFile{path: abs}, nil
 }
 
-func saveRestoreDrillReceipt(checkpoint *envPullFile, receipt any) error {
+func saveRestoreDrillReceipt(ctx context.Context, checkpoint *envPullFile, receipt any) error {
 	if checkpoint.path == "" {
 		return nil
 	}
@@ -277,7 +277,8 @@ func saveRestoreDrillReceipt(checkpoint *envPullFile, receipt any) error {
 	if err != nil {
 		return err
 	}
-	if err := staged.commit(context.Background()); err != nil {
+	// Preserve the receipt when a signal interrupts a run with an unknown outcome.
+	if err := staged.commit(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	checkpoint.info, checkpoint.data = info, data

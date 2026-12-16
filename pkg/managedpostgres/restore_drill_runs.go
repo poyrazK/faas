@@ -95,7 +95,7 @@ func (s *Service) StartRestoreDrill(ctx context.Context, accountID, sourceID str
 		return zero, false, fmt.Errorf("%w: supply a run UUID, an RFC3339 point in time and an optional schema.table name", ErrInvalid)
 	}
 	if err := api.ValidateManagedPostgresRestoreDrillChecks(req.Checks); err != nil {
-		return zero, false, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return zero, false, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	source, err := customerDatabase(ctx, s.store, accountID, sourceID)
 	if err != nil {
@@ -427,7 +427,7 @@ func (s *Service) checkRestoreDrillRows(ctx context.Context, run *restoreDrillRu
 		api.ValidateManagedPostgresRestoreDrillChecks(run.checks.Definitions) != nil ||
 		len(run.checks.Results) >= len(run.checks.Definitions) {
 		run.Status, run.Code, run.Step = "failed", "restore_drill_row_checks_unavailable", "cleanup"
-		return false, nil
+		return false, nil //nolint:nilerr // Record invalid stored checks as a failure and continue to cleanup.
 	}
 	// Save progress between queries so each claim stays within the lease
 	// even when connecting to a cold copy takes most of the query timeout.

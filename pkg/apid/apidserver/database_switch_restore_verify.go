@@ -109,12 +109,13 @@ func (s *server) verifyPostgresRestoreSwitch(w http.ResponseWriter, r *http.Requ
 		DeploymentID: sw.TargetDeploymentID, TargetDatabaseID: sw.TargetDatabaseID, RehearsalRunID: sw.RehearsalRunID,
 		AttemptID: uuid.NewString(), AttemptedAt: &attemptedAt,
 	}
-	outcome := func(status, code, detail, next string) {
+	ctx := r.Context()
+	outcome := func(ctx context.Context, status, code, detail, next string) {
 		out.Verification.Status, out.Verification.Code = status, code
 		out.Verification.Detail, out.Verification.NextAction = detail, next
 		// An operator can recover the completed result if their connection
 		// closes after the decision but before they receive the response.
-		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := store.RecordDatabaseSwitchVerification(persistCtx, sw.AccountID, out); err != nil {
 			api.WriteProblem(w, api.ErrCapacity("could not save the verification receipt; read switch status or retry verification"))
@@ -124,41 +125,40 @@ func (s *server) verifyPostgresRestoreSwitch(w http.ResponseWriter, r *http.Requ
 	}
 	if sw.Phase != state.DatabaseSwitchCompleted {
 		if state.DatabaseSwitchTerminal(sw.Phase) {
-			outcome(api.RestoreSwitchVerificationUnavailable, "restore_switch_incomplete",
+			outcome(ctx, api.RestoreSwitchVerificationUnavailable, "restore_switch_incomplete",
 				"The switch ended before the restored database took over.", "inspect_switch")
 		} else {
-			outcome(api.RestoreSwitchVerificationPending, "restore_switch_pending",
+			outcome(ctx, api.RestoreSwitchVerificationPending, "restore_switch_pending",
 				"Wait for the restore switch to complete before verifying the app.", "wait_for_switch")
 		}
 		return
 	}
-	ctx := r.Context()
 	replay, rehearsalProblem := s.loadRestoreSwitchRehearsal(ctx, app, sw)
 	if rehearsalProblem != nil {
 		switch rehearsalProblem.Status {
 		case http.StatusNotFound:
-			outcome(api.RestoreSwitchVerificationUnavailable, rehearsalProblem.Code, rehearsalProblem.Detail, "inspect_switch")
+			outcome(ctx, api.RestoreSwitchVerificationUnavailable, rehearsalProblem.Code, rehearsalProblem.Detail, "inspect_switch")
 		case http.StatusConflict:
-			outcome(api.RestoreSwitchVerificationStale, rehearsalProblem.Code, rehearsalProblem.Detail, "inspect_switch")
+			outcome(ctx, api.RestoreSwitchVerificationStale, rehearsalProblem.Code, rehearsalProblem.Detail, "inspect_switch")
 		default:
 			api.WriteProblem(w, rehearsalProblem)
 		}
 		return
 	}
 	pin := replay.PostgresRehearsal.Request
-	observe := func() (restoreSwitchVerificationTarget, bool) {
+	observe := func(ctx context.Context) (restoreSwitchVerificationTarget, bool) {
 		target, problem := s.observeRestoreSwitchVerificationTarget(ctx, app, sw, pin, replay.ArtifactPin)
 		if problem == nil {
 			return target, true
 		}
 		if problem.Status == http.StatusConflict {
-			outcome(api.RestoreSwitchVerificationStale, problem.Code, problem.Detail, "inspect_switch_target")
+			outcome(ctx, api.RestoreSwitchVerificationStale, problem.Code, problem.Detail, "inspect_switch_target")
 		} else {
 			api.WriteProblem(w, problem)
 		}
 		return target, false
 	}
-	before, ok := observe()
+	before, ok := observe(ctx)
 	if !ok {
 		return
 	}
@@ -166,21 +166,21 @@ func (s *server) verifyPostgresRestoreSwitch(w http.ResponseWriter, r *http.Requ
 	result, problem := probe.Probe(ctx, app.Slug, before.DeploymentID, api.DeploymentResponseCheckRequest{
 		AppID: app.ID, Scope: sw.Scope, ProjectID: pin.ProjectID, EnvironmentID: pin.EnvironmentID, Path: pin.ProbePath,
 	})
-	after, ok := observe()
+	after, ok := observe(ctx)
 	if !ok {
 		return
 	}
 	if before != after {
-		outcome(api.RestoreSwitchVerificationStale, "restore_switch_target_changed",
+		outcome(ctx, api.RestoreSwitchVerificationStale, "restore_switch_target_changed",
 			"The release configuration or restored binding changed during verification.", "inspect_switch_target")
 		return
 	}
 	if problem != nil {
 		if problem.Status == http.StatusConflict {
-			outcome(api.RestoreSwitchVerificationStale, "restore_switch_release_changed",
+			outcome(ctx, api.RestoreSwitchVerificationStale, "restore_switch_release_changed",
 				"The deployment or environment changed while the probe was running.", "inspect_switch_target")
 		} else {
-			outcome(api.RestoreSwitchVerificationUnavailable, "restore_switch_probe_unavailable",
+			outcome(ctx, api.RestoreSwitchVerificationUnavailable, "restore_switch_probe_unavailable",
 				"The live deployment could not run the verification probe. Retry this switch verification.", "retry_verification")
 		}
 		return
@@ -191,11 +191,11 @@ func (s *server) verifyPostgresRestoreSwitch(w http.ResponseWriter, r *http.Requ
 	out.Verification.EnvironmentKey, out.Verification.ContentCheck = before.Binding.EnvironmentKey, evidence.ContentCheck
 	out.Verification.TargetFingerprint = before.fingerprint()
 	if !evidence.Verified {
-		outcome(api.RestoreSwitchVerificationFailed, "restore_switch_probe_"+evidence.Code,
+		outcome(ctx, api.RestoreSwitchVerificationFailed, "restore_switch_probe_"+evidence.Code,
 			"The serving app did not return the rehearsed response on the restored binding.", "inspect_probe")
 		return
 	}
-	outcome(api.RestoreSwitchVerificationPassed, "restore_switch_probe_matched",
+	outcome(ctx, api.RestoreSwitchVerificationPassed, "restore_switch_probe_matched",
 		"The serving app returned the rehearsed response on the restored binding.", "")
 }
 

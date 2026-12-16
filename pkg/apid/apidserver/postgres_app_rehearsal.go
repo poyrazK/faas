@@ -230,7 +230,13 @@ func (s *server) stagePostgresAppRehearsal(ctx context.Context, app state.App, o
 		return false, nil
 	}
 	parent, err := s.store.AppByID(ctx, replay.ParentAppID)
-	if err != nil || parent.AccountID != app.AccountID || parent.OrgID != app.OrgID {
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		failAPISandboxOperation(op, "rehearsal_target_changed", "The parent app is no longer available in this workspace.")
+		return false, nil
+	case err != nil:
+		return false, err
+	case parent.AccountID != app.AccountID || parent.OrgID != app.OrgID:
 		failAPISandboxOperation(op, "rehearsal_target_changed", "The parent app is no longer available in this workspace.")
 		return false, nil
 	}
@@ -303,7 +309,7 @@ func (s *server) runPostgresAppRehearsalCheck(ctx context.Context, store state.A
 	})
 	if problem != nil {
 		run.Status, run.FailureCode = api.APISandboxRunFailed, "rehearsal_http_check_unavailable"
-		return nil
+		return nil //nolint:nilerr // Persist the terminal probe verdict and let the worker clean up.
 	}
 	now := time.Now().UTC()
 	step := api.APISandboxRunStep{Index: 1, Kind: "postgres_rehearsal", Title: "Postgres rehearsal GET",

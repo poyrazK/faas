@@ -279,7 +279,7 @@ func runRestoreDrillPolicyTarget(ctx context.Context, client *api.Client, target
 	// Keep a passing review receipt if a refresh blocked before saving any
 	// new progress. The release gate still checks live freshness separately.
 	if !options.dryRun && (!saved.Passed || r.Passed || !bytes.Equal(file.data, verifier.checkpoint.data)) {
-		_ = verifier.finishReceipt()
+		_ = verifier.finishReceipt(ctx)
 	}
 	return *r
 }

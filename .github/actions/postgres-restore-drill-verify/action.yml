@@ -15,6 +15,9 @@ inputs:
   max-new-drills:
     description: Maximum drill admission requests for this attempt
     required: true
+  artifact-key:
+    description: Stable key to distinguish repeated verification of the same reviewed files in one workflow run
+    required: false
   concurrency:
     description: Maximum concurrent database verifications from 1 to 8
     required: false
@@ -37,6 +40,9 @@ outputs:
   report-file:
     description: Path to the JSON verification report in runner temporary storage
     value: ${{ steps.verify.outputs.report-file }}
+  artifact-id:
+    description: ID of the uploaded passing evidence artifact
+    value: ${{ steps.evidence.outputs.artifact-id }}
 
 runs:
   using: composite
@@ -53,6 +59,7 @@ runs:
         INPUT_POLICY: ${{ inputs.policy }}
         INPUT_ORGANIZATION: ${{ inputs.organization }}
         INPUT_MAX_NEW_DRILLS: ${{ inputs.max-new-drills }}
+        INPUT_ARTIFACT_KEY: ${{ inputs.artifact-key }}
         INPUT_CONCURRENCY: ${{ inputs.concurrency }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
       run: node "$ACTION_PATH/src/verify.mjs" prepare
@@ -74,6 +81,7 @@ runs:
         GREG_CHECKPOINT_DOWNLOAD: ${{ steps.download.outcome }}
         INPUT_ORGANIZATION: ${{ inputs.organization }}
         INPUT_MAX_NEW_DRILLS: ${{ inputs.max-new-drills }}
+        INPUT_ARTIFACT_KEY: ${{ inputs.artifact-key }}
         INPUT_CONCURRENCY: ${{ inputs.concurrency }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
         INPUT_API_KEY: ${{ inputs.api-key }}
@@ -82,16 +90,16 @@ runs:
       if: ${{ !cancelled() && steps.verify.outputs.checkpoint-directory != '' }}
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
-        name: postgres-drill-checkpoint-${{ github.run_attempt }}
+        name: ${{ steps.prepare.outputs.checkpoint-name }}
         path: ${{ steps.verify.outputs.checkpoint-directory }}
         if-no-files-found: error
         include-hidden-files: true
-    - name: Publish verified restore drill evidence
+    - id: evidence
+      name: Publish verified restore drill evidence
       if: steps.verify.outputs.status == 'passed'
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       with:
-        name: postgres-drill-verification
+        name: ${{ steps.prepare.outputs.evidence-name }}
         path: ${{ steps.verify.outputs.checkpoint-directory }}/evidence
         if-no-files-found: error
         include-hidden-files: true
-        overwrite: true

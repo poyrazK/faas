@@ -37,7 +37,10 @@ For a direct Action step, use a trusted checkout on Linux x64 with
 `actions: read` for checkpoint downloads. Set `plan`, `policy`,
 `max-new-drills`, and `api-key`. Omit `organization` for personal
 databases. Receipt paths must be relative to the policy and stay inside
-the evidence bundle. `max-new-drills` accepts 0 through 32 and counts
+the evidence bundle. The Action derives artifact names from the reviewed files.
+When several jobs verify identical files, give each job a distinct `artifact-key`
+that stays the same across retries. Use the `artifact-id` output to pass the exact
+published evidence to the gate. `max-new-drills` accepts 0 through 32 and counts
 admission attempts, including replays of unresolved starts. A cap of 0
 allows reads and joins with a read key. New starts require
 `postgres:manage` and use the normal branch allowance and billing.
@@ -55,7 +58,7 @@ The CLI reuses the saved request or run IDs. GitHub increments the attempt
 number when a workflow is rerun. [GitHub retry behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
 Each attempt that reaches the upload step saves its report and checkpoints
-as `postgres-drill-checkpoint-<attempt>`. If the download fails or the
+as `postgres-drill-checkpoint-<review-hash>-<attempt>`. If the download fails or the
 runner died before upload, the retry switches to read-only recovery. It
 reconstructs the admission identities from the workflow run, commit, exact
 reviewed files, organization, database, and schedule revision. It looks up
@@ -103,6 +106,7 @@ for the live release gate.
 | --- | --- |
 | `status` | `passed` for verification, `ready` for a successful dry run, or `blocked` or `error`. |
 | `code` | Stable verification, preflight, or checkpoint reason. |
+| `artifact-id` | ID of the uploaded evidence on a passing verification. |
 | `report-file` | Local JSON report with each database's verdict or preflight decision, receipt path, and run identity when available. |
 
 The job summary shows the verdict and run origin for each database.

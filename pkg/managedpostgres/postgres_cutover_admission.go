@@ -120,6 +120,7 @@ func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, 
 	if len(review.ServingDeploymentIds) != 1 || review.ServingDeploymentIds[0] != expected.deployment {
 		return ErrRestoreSwitchPlanChanged
 	}
+	var req api.StartPostgresAppRehearsalRequest
 	if expected.rehearsal != "" {
 		var saved []byte
 		err := tx.QueryRow(ctx, `
@@ -132,7 +133,6 @@ func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, 
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return mapPostgresError(err)
 		}
-		var req api.StartPostgresAppRehearsalRequest
 		if json.Unmarshal(saved, &req) != nil || !req.Valid() || req.AppID != review.AppID ||
 			req.SourceDatabaseID != cutoverUUID(cutover.SourceDatabaseID) || req.DeploymentID != expected.deployment ||
 			req.SourceScope() != cutover.Scope || req.ProjectID != review.ProjectID ||
@@ -156,6 +156,30 @@ func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, 
 	}
 	if restoreSwitchSQLSourceHash(databases[0], bindings) != expected.sourceHash {
 		return ErrRestoreSwitchPlanChanged
+	}
+	if expected.rehearsal != "" {
+		// The rehearsal pins the only runtime binding in the app scope.
+		// The app lock also serializes new bindings to other databases.
+		members, err := q.AppManagedPostgresBindingInventory(ctx, tx, sqlc.AppManagedPostgresBindingInventoryParams{
+			AccountID: cutover.AccountID, AppID: cutover.AppID, ScopeFilter: cutover.Scope,
+		})
+		if err != nil {
+			return mapPostgresError(err)
+		}
+		count := 0
+		for _, member := range members {
+			if member.Access == string(CredentialMigration) {
+				continue
+			}
+			if cutoverUUID(member.BindingID) != req.SourceBindingID || member.EnvironmentKey != req.EnvironmentKey ||
+				member.State != string(BindingStateReady) || member.RotationPending {
+				return ErrRestoreSwitchPlanChanged
+			}
+			count++
+		}
+		if count != 1 {
+			return ErrRestoreSwitchPlanChanged
+		}
 	}
 	return nil
 }

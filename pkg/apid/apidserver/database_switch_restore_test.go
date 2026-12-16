@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -131,7 +132,7 @@ func TestRestoreSwitchPreviewPinsReviewedBindings(t *testing.T) {
 	}
 	checkUntouched := func(expectedLive string) {
 		t.Helper()
-		if _, err := service.FindByName(t.Context(), *f.env.AcctID(), req.Name); err != managedpostgres.ErrNotFound {
+		if _, err := service.FindByName(t.Context(), *f.env.AcctID(), req.Name); !errors.Is(err, managedpostgres.ErrNotFound) {
 			t.Fatalf("preview reserved a copy: %v", err)
 		}
 		res := f.do(t, http.MethodGet, path, nil)

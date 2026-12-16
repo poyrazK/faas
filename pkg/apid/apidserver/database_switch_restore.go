@@ -205,21 +205,6 @@ func (s *server) keepReleaseSwitchFor(r *http.Request, acct state.Account, app s
 	return out, nil
 }
 
-// appBindsDatabase reports whether the app has a live binding to the
-// database in the scope; the switch moves exactly those.
-func (s *server) appBindsDatabase(ctx context.Context, acct state.Account, app state.App, scope, databaseID string) (bool, error) {
-	bindings, err := s.managedPostgresBindings.List(ctx, acct.ID, databaseID)
-	if err != nil {
-		return false, err
-	}
-	for _, b := range bindings {
-		if b.AppID == app.ID && recoveryScope(b.Scope) == recoveryScope(scope) && b.State != managedpostgres.BindingStateDeleted {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // databaseSwitchCreateProblem maps a failed switch insert to its answer.
 func databaseSwitchCreateProblem(app state.App, err error) *api.Problem {
 	switch {

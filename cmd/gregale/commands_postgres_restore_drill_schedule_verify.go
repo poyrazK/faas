@@ -103,7 +103,7 @@ func cmdPostgresRestoreDrillScheduleVerify(args []string) int {
 	}
 	verifier := newRestoreDrillVerifier(client, checkpoint, database.String(), *revision, age, *timeout, *interval)
 	verifier.verify(ctx, *requestID, *runID)
-	if err := verifier.finishReceipt(); err != nil {
+	if err := verifier.finishReceipt(ctx); err != nil {
 		_, _ = fmt.Fprintf(osStderr, "Could not save the schedule verification receipt to %s.\n", checkpoint.path)
 	}
 	return printRestoreDrillVerifyReceipt(verifier.receipt)
@@ -322,7 +322,7 @@ func (v *restoreDrillVerifier) prepareAdmission(ctx context.Context, requestID, 
 	}
 	req := v.setRequest(requestID, origin)
 	r.Status, r.Code, r.Detail = "interrupted", "restore_drill_verify_run_unconfirmed", "Resume with the same request ID to recover this drill."
-	if !v.saveCheckpoint() || ctx.Err() != nil {
+	if !v.saveCheckpoint(ctx) || ctx.Err() != nil {
 		return req, false
 	}
 	if v.admissions != nil {
@@ -348,7 +348,7 @@ func (v *restoreDrillVerifier) waitAndCheck(ctx context.Context, run api.Managed
 		if v.dryRun {
 			return
 		}
-		if r.RequestID == "" && !v.saveCheckpoint() {
+		if r.RequestID == "" && !v.saveCheckpoint(ctx) {
 			return
 		}
 		if v.onWait != nil {
@@ -401,9 +401,9 @@ func (v *restoreDrillVerifier) setResumeCommand() {
 		"--schedule-revision", r.ScheduleRevision, "--max-age", v.age.String(), flag, value, "--json")
 }
 
-func (v *restoreDrillVerifier) saveCheckpoint() bool {
+func (v *restoreDrillVerifier) saveCheckpoint(ctx context.Context) bool {
 	r := &v.receipt
-	if err := saveRestoreDrillReceipt(&v.checkpoint, *r); err != nil {
+	if err := saveRestoreDrillReceipt(ctx, &v.checkpoint, *r); err != nil {
 		r.Status, r.Code, r.Detail = "blocked", "restore_drill_verify_receipt_write_failed", "Could not save the verification checkpoint."
 		r.ReceiptWriteFailed = true
 		return false
@@ -411,11 +411,11 @@ func (v *restoreDrillVerifier) saveCheckpoint() bool {
 	return true
 }
 
-func (v *restoreDrillVerifier) finishReceipt() error {
+func (v *restoreDrillVerifier) finishReceipt(ctx context.Context) error {
 	if v.receipt.ReceiptWriteFailed {
 		return nil
 	}
-	err := saveRestoreDrillReceipt(&v.checkpoint, v.receipt)
+	err := saveRestoreDrillReceipt(ctx, &v.checkpoint, v.receipt)
 	v.receipt.ReceiptWriteFailed = err != nil
 	return err
 }

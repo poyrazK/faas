@@ -11,7 +11,7 @@ import (
 )
 
 func cmdPostgresRehearsalPreviewSwitch(args []string) int {
-	fs := newFlagSet("postgres rehearsal preview-switch", flag.ContinueOnError)
+	fs := newFlagSet("postgres rehearsal switch plan", flag.ContinueOnError)
 	app := fs.String("app", "", "app slug (defaults to the linked app)")
 	environment := fs.String("scope", "", "binding scope (defaults to the linked environment or default)")
 	name := fs.String("name", "", "name for the restored database")
@@ -19,7 +19,7 @@ func cmdPostgresRehearsalPreviewSwitch(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || !api.ValidPostgresAppRehearsalID(fs.Arg(0)) || !api.ValidManagedPostgresDatabaseName(*name) {
-		return printErr("Invalid restore switch preview", api.ErrValidation("use gregale postgres rehearsal preview-switch RUN_ID --name NAME with a rehearsal UUID and valid database name"))
+		return printErr("Invalid restore switch preview", api.ErrValidation("use gregale postgres rehearsal switch plan RUN_ID --name NAME with a rehearsal UUID and valid database name"))
 	}
 	slug, err := resolveAppFlagOrContext(*app)
 	if err != nil {

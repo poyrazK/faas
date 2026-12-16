@@ -524,6 +524,16 @@ func TestPostgresRehearsedRestoreSwitchFencesOnlyTheReviewedConfiguration(t *tes
 	if err != nil || len(bindings) == 0 {
 		t.Fatalf("source bindings: %+v (%v)", bindings, err)
 	}
+	var runtimeBinding Binding
+	for _, binding := range bindings {
+		if binding.Access != CredentialMigration {
+			runtimeBinding = binding
+			break
+		}
+	}
+	if runtimeBinding.ID == "" {
+		t.Fatal("fixture needs a runtime binding")
+	}
 	source, err := s.Get(ctx, c.AccountID, c.Source.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -535,7 +545,7 @@ func TestPostgresRehearsedRestoreSwitchFencesOnlyTheReviewedConfiguration(t *tes
 		Manifest: state.AppManifest{APISandboxReplay: &state.APISandboxReplayBinding{
 			ParentAppID: c.AppID, PostgresRehearsal: &state.PostgresAppRehearsalPin{Request: api.StartPostgresAppRehearsalRequest{
 				Approved: true, AppID: c.AppID, DeploymentID: live.ID, Scope: c.Scope, ConfigurationHash: review.ConfigurationHash,
-				SourceDatabaseID: source.ID, SourceBindingID: bindings[0].ID, EnvironmentKey: bindings[0].EnvironmentKey,
+				SourceDatabaseID: source.ID, SourceBindingID: runtimeBinding.ID, EnvironmentKey: runtimeBinding.EnvironmentKey,
 				PointInTime: point, ProbePath: "/proof", ExpectedSHA256: strings.Repeat("a", 64),
 			}},
 		}},
@@ -577,6 +587,19 @@ func TestPostgresRehearsedRestoreSwitchFencesOnlyTheReviewedConfiguration(t *tes
 		t.Fatalf("the staged zero-traffic release blocked the reviewed switch: %v", err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	otherDatabase := postgresReadyDatabase(t, s, c.AccountID, "reporting", time.Now().UTC().Add(-time.Hour))
+	otherBinding := testBinding(c.AccountID, otherDatabase.ID, c.AppID, uuid.NewString(), time.Now().UTC())
+	otherBinding.Scope, otherBinding.EnvironmentKey, otherBinding.Access = c.Scope, "REPORTING_DATABASE_URL", CredentialReadOnly
+	if _, created, err := s.ReserveBinding(ctx, otherBinding); err != nil || !created {
+		t.Fatalf("reserve second runtime binding: created=%t (%v)", created, err)
+	}
+	if _, err := s.FenceCutoverAdmission(ctx, c.AccountID, c.ID); !errors.Is(err, ErrRestoreSwitchPlanChanged) {
+		t.Fatalf("fence accepted a new runtime binding to another database: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM managed_postgres_bindings WHERE id=$1`, otherBinding.ID); err != nil {
 		t.Fatal(err)
 	}
 

@@ -101,7 +101,7 @@ test('a fresh runner resumes the lost admission and the release gate consumes it
   const retry = runner(2);
   const prepared = retry(verifyScript, ['prepare']);
   assert.equal(prepared.exit, 0, prepared.stderr);
-  assert.equal(prepared.outputs['previous-checkpoint'], 'postgres-drill-checkpoint-1');
+  assert.equal(prepared.outputs['previous-checkpoint'], prepared.outputs['checkpoint-name'].replace(/-2$/, '-1'));
   const directory = prepared.outputs['work-directory'];
   cpSync(checkpoint, join(directory, 'previous'), { recursive: true });
 
@@ -121,6 +121,26 @@ test('a fresh runner resumes the lost admission and the release gate consumes it
   assert.equal(gated.report.code, 'restore_drill_policy_passed');
   assert.deepEqual(readRemote().requests, [request, request]);
   assert.equal(readRemote().admitted, 1);
+});
+
+test('artifact names distinguish reviews, explicit keys and attempts', t => {
+  const { runner } = fixture(t);
+  const defaultReview = runner(1)(verifyScript, ['prepare']);
+  const differentReview = runner(1, policy => {
+    policy.databases[0].max_age = '48h';
+    return policy;
+  })(verifyScript, ['prepare']);
+  const production = { INPUT_ARTIFACT_KEY: 'production' };
+  const first = runner(1)(verifyScript, ['prepare'], production);
+  const second = runner(1)(verifyScript, ['prepare'], { INPUT_ARTIFACT_KEY: 'staging' });
+  const retry = runner(2)(verifyScript, ['prepare'], production);
+  for (const prepared of [defaultReview, differentReview, first, second, retry]) assert.equal(prepared.exit, 0, prepared.stderr);
+  assert.equal(retry.outputs['previous-checkpoint'], first.outputs['checkpoint-name']);
+  assert.notEqual(defaultReview.outputs['checkpoint-name'], differentReview.outputs['checkpoint-name']);
+  assert.notEqual(first.outputs['checkpoint-name'], defaultReview.outputs['checkpoint-name']);
+  assert.notEqual(first.outputs['checkpoint-name'], second.outputs['checkpoint-name']);
+  assert.notEqual(first.outputs['evidence-name'], second.outputs['evidence-name']);
+  assert.notEqual(first.outputs['evidence-name'], retry.outputs['evidence-name']);
 });
 
 test('a retry blocks before admission if the plan, policy, or checkpoint differs', t => {

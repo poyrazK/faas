@@ -20,6 +20,10 @@ on:
         description: Reviewed multi-database policy file relative to the downloaded artifact
         type: string
         required: false
+      verification-artifact-id:
+        description: Exact evidence artifact ID from the verification job
+        type: string
+        required: false
     secrets:
       postgres-read-token:
         description: Gregale key with postgres:read and database access
@@ -34,7 +38,8 @@ jobs:
       - name: Download the reviewed verification receipt
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: postgres-drill-verification
+          artifact-ids: ${{ inputs.verification-artifact-id }}
+          name: ${{ !inputs.verification-artifact-id && 'postgres-drill-verification' || '' }}
           path: recovery-evidence
       - name: Check PostgreSQL restore drill evidence
         id: drill
@@ -50,5 +55,5 @@ jobs:
         if: ${{ !cancelled() && steps.drill.outputs.report-file != '' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: postgres-restore-drill-report-${{ github.run_id }}-${{ github.run_attempt }}
+          name: postgres-restore-drill-report-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.verification-artifact-id && format('-{0}', inputs.verification-artifact-id) || '' }}
           path: ${{ steps.drill.outputs.report-file }}

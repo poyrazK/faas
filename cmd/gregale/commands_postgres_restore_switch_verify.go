@@ -13,9 +13,9 @@ import (
 
 func cmdPostgresRestoreSwitchVerification(args []string) int {
 	if len(args) == 0 || args[0] != "verify" && args[0] != "status" && args[0] != "check" {
-		return printErr("Invalid restore switch command", api.ErrValidation("use gregale postgres restore-switch verify, status, or check with the switch ID"))
+		return printErr("Invalid restore switch command", api.ErrValidation("use gregale postgres switch verify, status, or check with the switch ID"))
 	}
-	fs := newFlagSet("postgres restore-switch "+args[0], flag.ContinueOnError)
+	fs := newFlagSet("postgres switch "+args[0], flag.ContinueOnError)
 	app := fs.String("app", "", "app slug (defaults to the linked app)")
 	var maxAgeArg string
 	var wait, requireCurrent bool

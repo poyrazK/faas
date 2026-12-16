@@ -57,7 +57,9 @@ and the CLI resolves each receipt path relative to the policy file.
 
 The [restore drill verification Action](../postgres-restore-drill-verify/README.md)
 can generate and upload this bundle from a reviewed plan and policy.
-Its example workflow runs verification before this gate.
+Its example workflow passes the exact uploaded artifact ID to this gate.
+If you call the reusable gate directly for an artifact from the verification
+Action, set `verification-artifact-id` to the verifier’s `artifact-id` output.
 
 ```yaml
 jobs:

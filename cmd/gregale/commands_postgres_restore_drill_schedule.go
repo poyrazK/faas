@@ -251,7 +251,7 @@ func cmdPostgresRestoreDrillScheduleUpdate(args []string) int {
 }
 
 func cmdPostgresRestoreDrillScheduleRunNow(args []string) int {
-	fs := newFlagSet("postgres drill schedule run-now", flag.ContinueOnError)
+	fs := newFlagSet("postgres drill schedule run", flag.ContinueOnError)
 	requestID := fs.String("request-id", "", "reuse this UUID after an uncertain request")
 	revision := fs.String("schedule-revision", "", "require this active schedule revision")
 	wait := fs.Bool("wait", false, "wait for the check and cleanup to finish")
@@ -261,7 +261,7 @@ func cmdPostgresRestoreDrillScheduleRunNow(args []string) int {
 		return 1
 	}
 	if fs.NArg() != 1 || *timeout <= 0 || *interval <= 0 {
-		PrintUsage(os.Stderr, "usage: gregale postgres drill schedule run-now DATABASE [--schedule-revision UUID] [--request-id UUID] [--wait]", "postgres")
+		PrintUsage(os.Stderr, "usage: gregale postgres drill schedule run DATABASE [--schedule-revision UUID] [--request-id UUID] [--wait]", "postgres")
 		return 1
 	}
 	if *requestID == "" && !flagSet(fs, "request-id") {
