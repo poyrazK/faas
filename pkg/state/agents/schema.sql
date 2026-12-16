@@ -337,6 +337,7 @@ CREATE TABLE sandbox_sessions (
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
  docker boolean NOT NULL DEFAULT false,
  created_by_key_id uuid,
+ created_by_run_token_id uuid,
  network_revision bigint NOT NULL DEFAULT 0,
  network_applied_revision bigint NOT NULL DEFAULT 0,
  network_live_update boolean NOT NULL DEFAULT false,

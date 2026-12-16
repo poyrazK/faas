@@ -1030,6 +1030,7 @@ type SandboxSession struct {
 	Credentials                 []byte
 	Docker                      bool
 	CreatedByKeyID              pgtype.UUID
+	CreatedByRunTokenID         pgtype.UUID
 	NetworkRevision             int64
 	NetworkAppliedRevision      int64
 	NetworkLiveUpdate           bool

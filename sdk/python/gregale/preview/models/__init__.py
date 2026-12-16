@@ -128,6 +128,10 @@ from .agent_budget_request import AgentBudgetRequest
 from .agent_budget_response import AgentBudgetResponse
 from .agent_budget_response_source import AgentBudgetResponseSource
 from .agent_client_request import AgentClientRequest
+from .agent_connection_limits_request import AgentConnectionLimitsRequest
+from .agent_connection_limits_response import AgentConnectionLimitsResponse
+from .agent_connection_pause_view import AgentConnectionPauseView
+from .agent_connection_paused_webhook_payload import AgentConnectionPausedWebhookPayload
 from .agent_connection_response import AgentConnectionResponse
 from .agent_connection_response_approvals_item import AgentConnectionResponseApprovalsItem
 from .agent_connection_response_kind import AgentConnectionResponseKind
@@ -136,6 +140,7 @@ from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResp
 from .agent_execution_file_grant import AgentExecutionFileGrant
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_limit_value import AgentLimitValue
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -9097,6 +9102,10 @@ __all__ = (
     "AgentBudgetResponse",
     "AgentBudgetResponseSource",
     "AgentClientRequest",
+    "AgentConnectionLimitsRequest",
+    "AgentConnectionLimitsResponse",
+    "AgentConnectionPausedWebhookPayload",
+    "AgentConnectionPauseView",
     "AgentConnectionResponse",
     "AgentConnectionResponseApprovalsItem",
     "AgentConnectionResponseKind",
@@ -9105,6 +9114,7 @@ __all__ = (
     "AgentExecutionFileGrant",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentLimitValue",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
