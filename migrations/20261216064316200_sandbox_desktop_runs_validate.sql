@@ -1,7 +1,7 @@
--- filename: 20261215080928200_sandbox_desktop_runs_validate.sql
+-- filename: 20261216064316200_sandbox_desktop_runs_validate.sql
 -- migration-compat: expand
 -- ADR-20261215080439 §10: validates the kind CHECK added NOT VALID by
--- 20261215080928100, then drops v15, which refuses desktop_help_status. Each
+-- 20261216064316100, then drops v15, which refuses desktop_help_status. Each
 -- step is its own transaction, so the validation scans under a lock that
 -- never blocks writes, and only the drop takes a brief exclusive lock.
 -- +goose NO TRANSACTION
@@ -17,7 +17,7 @@ ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v15_c
 -- +goose Down
 SET lock_timeout = '5s';
 -- v15 comes back NOT VALID: desktop_help_status rows may exist until
--- 20261215080928100's down deletes them.
+-- 20261216064316100's down deletes them.
 -- +goose StatementBegin
 DO $actions$
 BEGIN

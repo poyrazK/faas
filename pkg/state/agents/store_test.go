@@ -170,7 +170,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261214102716: browser request rules (kind CHECK v15).
 		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
-		"20261215080928100_sandbox_desktop_runs.sql", "20261215080928200_sandbox_desktop_runs_validate.sql"} {
+		"20261216064316100_sandbox_desktop_runs.sql", "20261216064316200_sandbox_desktop_runs_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
