@@ -1,0 +1,5 @@
+[Service]
+# ADR-20261210083758 §7: outboundd's sandbox browser extraction worker. On
+# with apid's FAAS_SANDBOX_BROWSER_EXTRACT (faas_sandbox_browser_extract,
+# production browser sessions only).
+Environment=FAAS_OUTBOUNDD_SANDBOX_EXTRACT={{ (faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) and (faas_sandbox_browser_extract | default(false) | bool)) | ternary('1', '0') }}
