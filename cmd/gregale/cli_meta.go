@@ -943,6 +943,7 @@ var cliCommands = []cliCommand{
 					{Name: "plan-sha256", Value: "SHA256", Req: true, Short: "SHA-256 of the reviewed plan file"},
 					{Name: "confirm-legacy-writers-stopped", Bool: true, Short: "confirm older backup writers have drained before migrating an existing policy"},
 					{Name: "timeout", Value: "DURATION", Short: "deadline for cleanup (default 15m)"},
+					{Name: "state", Value: "DIRECTORY", Short: "private directory for reusing verified manifest pages on retry"},
 				}},
 				{Name: "retention-unlock", Short: "Recover a backup policy guard after its owner stops", Positionals: []string{"<policy>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "owner", Value: "UUID", Req: true, Short: "observed guard owner UUID"},

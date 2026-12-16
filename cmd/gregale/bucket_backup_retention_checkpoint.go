@@ -21,6 +21,7 @@ type bucketBackupRetentionScanOptions struct {
 	BatchRuns   int
 	Versioned   bool
 	guardOwner  string
+	applyPages  *bucketBackupApplyPageCache
 }
 
 func (o *bucketBackupRetentionScanOptions) bind(flags *flag.FlagSet) {
@@ -209,7 +210,7 @@ func readBucketBackupRetentionBatch[T, R any](items []T, read func(T) R) []R {
 func scanBucketBackupRetentionRuns(ctx context.Context, target bucketBackupRetentionReader, policy bucketBackupPolicy,
 	runIDs []string, checkpoint *bucketBackupRetentionCheckpoint, batchRuns int,
 	evidence bucketBackupRetentionEvidence, scope *bucketBackupCleanupScope, selected *observedBucketBackupRun,
-	report *bucketBackupRetentionReport,
+	report *bucketBackupRetentionReport, cache *bucketBackupApplyPageCache,
 ) []*observedBucketBackupRun {
 	type observation struct {
 		run   *observedBucketBackupRun
@@ -236,7 +237,7 @@ func scanBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 		if batchRuns > 0 && visited == batchRuns {
 			return observation{err: errors.New("batch finished; resume the scan with the same state directory")}
 		}
-		run, err = observeBucketBackupRun(ctx, target, policy, report.Policy, runID, report.Versioned)
+		run, err = observeBucketBackupRun(ctx, target, policy, report.Policy, runID, report.Versioned, cache)
 		return observation{run: run, err: err, fresh: true}
 	}
 scan:

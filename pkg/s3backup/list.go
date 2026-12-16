@@ -14,6 +14,7 @@ const listPageSize = 250
 type ListedObject struct {
 	Key       string
 	SizeBytes int64
+	ETag      string
 }
 
 type ListPage struct {
@@ -49,7 +50,7 @@ func (t *Target) List(ctx context.Context, prefix, delimiter, cursor string) (Li
 		if !strings.HasPrefix(key, prefix) || object.Size == nil || *object.Size < 0 {
 			return ListPage{}, errors.New("invalid object in backup inventory")
 		}
-		page.Objects = append(page.Objects, ListedObject{Key: key, SizeBytes: *object.Size})
+		page.Objects = append(page.Objects, ListedObject{Key: key, SizeBytes: *object.Size, ETag: aws.ToString(object.ETag)})
 	}
 	for _, common := range out.CommonPrefixes {
 		key := aws.ToString(common.Prefix)

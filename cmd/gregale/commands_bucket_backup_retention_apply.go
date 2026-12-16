@@ -46,6 +46,7 @@ func cmdBucketBackupRetentionApply(args []string) int {
 	digest := flags.String("plan-sha256", "", "SHA-256 of the reviewed plan file")
 	legacy := flags.Bool("confirm-legacy-writers-stopped", false, "confirm older backup writers have drained before migrating an existing policy")
 	timeout := flags.Duration("timeout", 15*time.Minute, "deadline for the cleanup operation")
+	state := flags.String("state", "", "private directory for reusing verified manifest pages on retry")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return printBucketBackupUsage()
 	}
@@ -60,13 +61,17 @@ func cmdBucketBackupRetentionApply(args []string) int {
 	if observed != *digest {
 		return printErr("Backup cleanup plan changed", errors.New("plan file does not match the reviewed SHA-256"))
 	}
+	cache, err := openBucketBackupApplyPageCache(*state)
+	if err != nil {
+		return printErr("Could not open backup cleanup state", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 	var header struct{ Version int }
 	if json.Unmarshal(raw, &header) == nil && header.Version == bucketBackupVersionCleanupPlanVersion {
-		return cmdApplyBucketBackupVersionCleanup(ctx, raw, observed, *legacy)
+		return cmdApplyBucketBackupVersionCleanup(ctx, raw, observed, *legacy, cache)
 	}
 	plan, err := parseBucketBackupCleanupPlan(raw)
 	if err != nil {
@@ -76,7 +81,7 @@ func cmdBucketBackupRetentionApply(args []string) int {
 	if err != nil {
 		return printErr("Invalid backup destination", err)
 	}
-	result, err := applyBucketBackupCleanup(ctx, target, plan, observed, *legacy)
+	result, err := applyBucketBackupCleanup(ctx, target, plan, observed, *legacy, cache)
 	if err != nil {
 		return printErr("Backup cleanup stopped", err)
 	}
@@ -91,7 +96,7 @@ func cmdBucketBackupRetentionApply(args []string) int {
 }
 
 func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupStore, plan bucketBackupCleanupPlan,
-	digest string, legacyWritersStopped bool,
+	digest string, legacyWritersStopped bool, cache *bucketBackupApplyPageCache,
 ) (result bucketBackupCleanupResult, err error) {
 	result = bucketBackupCleanupResult{PlanSHA256: digest, BackupID: plan.BackupID, Outcomes: []bucketBackupDeletionOutcome{}}
 	if err := target.RequireUnversioned(ctx); err != nil {
@@ -127,7 +132,8 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 	case !resume && (time.Since(plan.EvaluatedAt) < 0 || time.Since(plan.EvaluatedAt) > time.Hour):
 		return result, errors.New("review a fresh cleanup plan before starting; unused plans expire after an hour")
 	}
-	if err := recheckBucketBackupCleanup(ctx, target, plan, resume); err != nil {
+	scan := bucketBackupRetentionScanOptions{guardOwner: guard.Owner, applyPages: cache}
+	if err := recheckBucketBackupCleanup(ctx, target, plan, resume, scan); err != nil {
 		return result, err
 	}
 	if err := qualifyBucketBackupCleanup(ctx, target, bucketBackupPolicyKey(plan.Policy)+"cleanup/probes/"+uuid.NewString()); err != nil {
@@ -169,8 +175,8 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 	return result, nil
 }
 
-func recheckBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupPlanner, plan bucketBackupCleanupPlan, resume bool) error {
-	report, err := inspectBucketBackupRetention(ctx, target, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, bucketBackupRetentionScanOptions{}, plan.BackupID)
+func recheckBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupPlanner, plan bucketBackupCleanupPlan, resume bool, scan bucketBackupRetentionScanOptions) error {
+	report, err := inspectBucketBackupRetention(ctx, target, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, scan, plan.BackupID)
 	if err != nil {
 		return err
 	}

@@ -33,7 +33,7 @@ func (s *bucketBackupCleanupScope) filter(manifest *bucketBackupRetentionManifes
 }
 
 func readBucketBackupCleanupScope(ctx context.Context, target bucketBackupRetentionReader, policy bucketBackupPolicy,
-	name string, runIDs []string, checkpoint *bucketBackupRetentionCheckpoint, id string, versioned bool,
+	name string, runIDs []string, checkpoint *bucketBackupRetentionCheckpoint, id string, versioned bool, cache *bucketBackupApplyPageCache,
 ) (*bucketBackupCleanupScope, *observedBucketBackupRun, error) {
 	if id == "" {
 		return nil, nil, nil
@@ -47,13 +47,13 @@ func readBucketBackupCleanupScope(ctx context.Context, target bucketBackupRetent
 			return nil, nil, err
 		}
 		if run == nil {
-			run, err = observeBucketBackupRun(ctx, target, policy, name, runID, versioned)
+			run, err = observeBucketBackupRun(ctx, target, policy, name, runID, versioned, cache)
 			if err != nil {
 				return nil, nil, err
 			}
 		}
 		if run.State == "retired" {
-			if err := loadBucketBackupRetiredRun(ctx, target, policy, name, run, versioned, true); err != nil {
+			if err := loadBucketBackupRetiredRun(ctx, target, policy, name, run, versioned, true, cache); err != nil {
 				return nil, nil, err
 			}
 		}

@@ -234,9 +234,21 @@ func (j bucketBackupVersionCleanupJournal) saveRetiredIndex(ctx context.Context,
 			pageNumber = pages[len(pages)-1]
 		}
 	}
-	page, err := readBucketBackupRetiredIndexPage(ctx, j.store, j.policy, pageNumber)
+	readBudget := bucketBackupRetiredIndexStepTime
+	if deadline, ok := ctx.Deadline(); ok {
+		readBudget = min(readBudget, time.Until(deadline)/2)
+	}
+	tailCtx, stopTail := context.WithTimeout(ctx, readBudget)
+	page, err := readBucketBackupRetiredIndexPage(tailCtx, j.store, j.policy, pageNumber)
+	stopTail()
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// Archive pages are a cache. Preserve the unreadable tail and
+		// append to a new page using the create-only write.
+		pageNumber++
+		page = bucketBackupRetiredIndexPage{}
 	}
 
 	pending := make([]bucketBackupRetentionRun, 0, len(reclaimed))

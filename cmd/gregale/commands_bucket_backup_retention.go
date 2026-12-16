@@ -193,7 +193,7 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		return report, errors.New("retention checkpoints require the guarded backup policy format")
 	}
 	allowMissingGuard := !policy.Guarded && scan.StateDir == "" && scan.guardOwner == ""
-	if scan.StateDir != "" || scan.Versioned {
+	if scan.StateDir != "" || scan.Versioned || scan.guardOwner != "" {
 		guardRevision, err = readBucketBackupRetentionGuardRevision(ctx, target, name, scan.guardOwner)
 		if err != nil && (!allowMissingGuard || !errors.Is(err, s3backup.ErrMissing)) {
 			return report, err
@@ -222,12 +222,12 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		defer closeCheckpoint()
 		checkpoint = opened
 	}
-	scope, selected, err := readBucketBackupCleanupScope(ctx, target, policy, name, runIDs, checkpoint, cleanupID, scan.Versioned)
+	scope, selected, err := readBucketBackupCleanupScope(ctx, target, policy, name, runIDs, checkpoint, cleanupID, scan.Versioned, scan.applyPages)
 	if err != nil {
 		return report, err
 	}
 	evidence := make(bucketBackupRetentionEvidence)
-	runs := scanBucketBackupRetentionRuns(ctx, target, policy, runIDs, checkpoint, scan.BatchRuns, evidence, scope, selected, &report)
+	runs := scanBucketBackupRetentionRuns(ctx, target, policy, runIDs, checkpoint, scan.BatchRuns, evidence, scope, selected, &report, scan.applyPages)
 	if len(runs) != len(runIDs) {
 		for _, run := range runs {
 			report.Runs = append(report.Runs, run.bucketBackupRetentionRun)
@@ -235,7 +235,7 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		return report, nil
 	}
 
-	loadBucketBackupRetiredEvidence(ctx, target, policy, runs, &report, cleanupID, checkpoint != nil, evidence, scope, scan.guardOwner != "")
+	loadBucketBackupRetiredEvidence(ctx, target, policy, runs, &report, cleanupID, checkpoint != nil, evidence, scope, scan.guardOwner != "", scan.applyPages)
 	byID := assignBucketBackupRetention(runs, latest, cutoff, &report)
 	report.selected = byID[cleanupID]
 	for _, run := range runs {
@@ -405,7 +405,7 @@ func walkBucketBackupRetentionPages(ctx context.Context, target bucketBackupRete
 }
 
 func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionReader,
-	policy bucketBackupPolicy, name, id string, versioned bool,
+	policy bucketBackupPolicy, name, id string, versioned bool, cache ...*bucketBackupApplyPageCache,
 ) (*observedBucketBackupRun, error) {
 	run := &observedBucketBackupRun{bucketBackupRetentionRun: bucketBackupRetentionRun{
 		RunID: id, BackupID: bucketBackupPolicyID(name, id), State: "unverified",
@@ -451,7 +451,7 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 	if versioned && run.ManifestVersionID == "" {
 		run.ManifestVersionID = s3backup.NullVersionID
 	}
-	manifest, err := readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, run.ManifestVersionID)
+	manifest, err := readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, run.ManifestVersionID, cache...)
 	if errors.Is(err, s3backup.ErrMissing) {
 		return run, observeBucketBackupRetirement(ctx, target, policy, name, run)
 	}

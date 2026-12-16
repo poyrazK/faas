@@ -1497,7 +1497,13 @@ preserves shared payloads referenced by any backup whose manifest is still live,
 including a backup whose cleanup stopped after archiving its manifest.
 
 Apply journals confirmed deletion outcomes. Retry an interrupted apply with
-the same file and SHA-256 to reconcile results and recheck references.
+the same file and SHA-256 to reconcile results and recheck references. For
+a large policy, pass `--state DIRECTORY` on the first and subsequent applies.
+The private directory caches verified manifest pages. Apply fetches current
+receipts and manifest roots again and reuses a page only when the destination
+still lists its exact version or ETag and its bytes match the root SHA-256.
+If the reviewed plan expires before cleanup starts, use the same directory
+with a freshly reviewed plan.
 If a versioned manifest was removed before its retirement receipt was
 published, apply verifies the journaled archive and finishes the receipt
 during resume. A

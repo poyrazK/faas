@@ -32,7 +32,7 @@ type bucketBackupVersionCleanupResult struct {
 	Outcomes         []bucketBackupVersionDeletionOutcome `json:"outcomes"`
 }
 
-func cmdApplyBucketBackupVersionCleanup(ctx context.Context, raw []byte, digest string, legacyWritersStopped bool) int {
+func cmdApplyBucketBackupVersionCleanup(ctx context.Context, raw []byte, digest string, legacyWritersStopped bool, cache *bucketBackupApplyPageCache) int {
 	var plan bucketBackupVersionCleanupPlan
 	if err := decodeBucketBackupCleanupPlan(raw, &plan); err != nil {
 		return printErr("Could not read versioned cleanup plan", err)
@@ -44,7 +44,7 @@ func cmdApplyBucketBackupVersionCleanup(ctx context.Context, raw []byte, digest 
 	if err != nil {
 		return printErr("Invalid backup destination", err)
 	}
-	result, err := applyBucketBackupVersionCleanup(ctx, target, plan, digest, legacyWritersStopped)
+	result, err := applyBucketBackupVersionCleanup(ctx, target, plan, digest, legacyWritersStopped, cache)
 	if err != nil {
 		return printErr("Versioned backup cleanup stopped", err)
 	}
@@ -59,7 +59,7 @@ func cmdApplyBucketBackupVersionCleanup(ctx context.Context, raw []byte, digest 
 }
 
 func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVersionCleanupStore,
-	plan bucketBackupVersionCleanupPlan, digest string, legacyWritersStopped bool,
+	plan bucketBackupVersionCleanupPlan, digest string, legacyWritersStopped bool, cache *bucketBackupApplyPageCache,
 ) (result bucketBackupVersionCleanupResult, err error) {
 	result = bucketBackupVersionCleanupResult{
 		BackupID: plan.BackupID, PlanSHA256: digest, ArchiveVersionID: plan.ArchiveVersionID,
@@ -129,7 +129,7 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			}
 		}
 	}
-	report, completed, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume)
+	report, completed, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume, cache)
 	if err != nil {
 		return result, err
 	}
@@ -186,10 +186,10 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 }
 
 func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackupVersionCleanupJournal,
-	plan bucketBackupVersionCleanupPlan, retirement bucketBackupVersionRetirement, resume bool,
+	plan bucketBackupVersionCleanupPlan, retirement bucketBackupVersionRetirement, resume bool, cache *bucketBackupApplyPageCache,
 ) (bucketBackupRetentionReport, bucketBackupCleanupProgress, error) {
 	var progress bucketBackupCleanupProgress
-	scan := bucketBackupRetentionScanOptions{Versioned: true, guardOwner: journal.guardOwner}
+	scan := bucketBackupRetentionScanOptions{Versioned: true, guardOwner: journal.guardOwner, applyPages: cache}
 	report, err := inspectBucketBackupRetention(ctx, journal.store, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, scan, plan.BackupID)
 	if err != nil {
 		return report, progress, err

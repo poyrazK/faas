@@ -99,7 +99,7 @@ const bucketBackupUsage = "usage: gregale bucket backup create PLAN.json --endpo
 	" | gregale bucket backup recovery apply PLAN.json --confirm --plan-sha256 SHA256 --state DIRECTORY [--resume]" +
 	" | gregale bucket backup retention review POLICY --keep-last N [--keep-days DAYS] [--versioned] --endpoint URL --region REGION --destination BUCKET [--state DIRECTORY] [--batch-runs N] [--timeout DURATION] [--json]" +
 	" | gregale bucket backup retention plan POLICY --backup-id UUID --keep-last N [--versioned] --out PLAN.json --endpoint URL --region REGION --destination BUCKET [--state DIRECTORY] [--batch-runs N]" +
-	" | gregale bucket backup retention apply PLAN.json --confirm --plan-sha256 SHA256" +
+	" | gregale bucket backup retention apply PLAN.json --confirm --plan-sha256 SHA256 [--state DIRECTORY]" +
 	" | gregale bucket backup abandon POLICY --run-id UUID --confirm --endpoint URL --region REGION --destination BUCKET" +
 	" | gregale bucket backup guard clear POLICY --owner UUID --confirm-stopped --endpoint URL --region REGION --destination BUCKET"
 

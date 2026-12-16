@@ -103,7 +103,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(raw)
-	apply := []string{"bucket", "backup", "retention-apply", path, "--confirm", "--plan-sha256", hex.EncodeToString(digest[:]), "--json"}
+	apply := []string{"bucket", "backup", "retention-apply", path, "--confirm", "--plan-sha256", hex.EncodeToString(digest[:]), "--state", filepath.Join(t.TempDir(), "apply-state"), "--json"}
 
 	// A new frozen base invalidates the plan under the cleanup guard.
 	frozen := policy + "runs/" + uuid.NewString() + "/snapshot.json"

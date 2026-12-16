@@ -103,7 +103,7 @@ func (index bucketBackupManifestWire) validateRoot() error {
 	return nil
 }
 
-func (index bucketBackupManifestWire) expand(ctx context.Context, target bucketBackupReader) (bucketBackupManifest, error) {
+func (index bucketBackupManifestWire) expand(ctx context.Context, target bucketBackupReader, cache *bucketBackupApplyPageCache) (bucketBackupManifest, error) {
 	manifest := index.bucketBackupManifest
 	if err := index.validateRoot(); err != nil {
 		return manifest, err
@@ -113,10 +113,11 @@ func (index bucketBackupManifestWire) expand(ctx context.Context, target bucketB
 	}
 	manifest.Version = index.PayloadFormat
 	manifest.Objects = make([]bucketBackupObject, 0, index.ObjectCount)
+	present := cache.list(ctx, target, index)
 	for n, page := range index.Pages {
 		var raw bytes.Buffer
 		key := bucketBackupManifestPageKey(index.ID, n)
-		err := copyVerifiedBucketBackupBytesAt(ctx, target, key, page.VersionID, page.Size, page.SHA256, &raw)
+		err := cache.read(ctx, target, key, page, present[key], &raw)
 		if errors.Is(err, s3backup.ErrMissing) {
 			// A missing page is corruption, not evidence that the root was retired.
 			return manifest, fmt.Errorf("backup manifest page %d is missing", n+1)

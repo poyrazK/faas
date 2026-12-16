@@ -8353,7 +8353,7 @@ apply · plan · review
 
 Apply a reviewed backup cleanup plan
 
-`gregale bucket backup retention apply <plan.json> --confirm --plan-sha256 <SHA256> [--confirm-legacy-writers-stopped] [--timeout <DURATION>]`
+`gregale bucket backup retention apply <plan.json> --confirm --plan-sha256 <SHA256> [--confirm-legacy-writers-stopped] [--timeout <DURATION>] [--state <DIRECTORY>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8361,6 +8361,7 @@ Apply a reviewed backup cleanup plan
 | `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
 | `--confirm-legacy-writers-stopped` | confirm older backup writers have drained before migrating an existing policy |  |
 | `--timeout <DURATION>` | deadline for cleanup (default 15m) |  |
+| `--state <DIRECTORY>` | private directory for reusing verified manifest pages on retry |  |
 
 ##### bucket backup retention plan
 

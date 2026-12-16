@@ -79,7 +79,7 @@ func TestBucketBackupRetentionResumesLargeScanAndRechecksBeforeCleanup(t *testin
 	data.entries[unreviewed] = []byte("changed")
 	data.mu.Unlock()
 
-	apply := []string{"bucket", "backup", "retention-apply", path, "--confirm", "--plan-sha256", saved.SHA256}
+	apply := []string{"bucket", "backup", "retention-apply", path, "--confirm", "--plan-sha256", saved.SHA256, "--state", state}
 	if code, _, stderr := runCLI(t, apply...); code != 1 || !strings.Contains(stderr, "inventory is incomplete") {
 		t.Fatalf("apply did not detect a changed payload inventory: %d %s", code, stderr)
 	}

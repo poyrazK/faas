@@ -53,7 +53,7 @@ func observeBucketBackupRetirement(ctx context.Context, target bucketBackupReten
 // still present. Deleted payloads must not consume the inventory budget.
 func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRetentionReader, policy bucketBackupPolicy,
 	runs []*observedBucketBackupRun, report *bucketBackupRetentionReport, cleanupID string, recheck bool,
-	evidence bucketBackupRetentionEvidence, scope *bucketBackupCleanupScope, indexReclaimed bool,
+	evidence bucketBackupRetentionEvidence, scope *bucketBackupCleanupScope, indexReclaimed bool, cache *bucketBackupApplyPageCache,
 ) {
 	full := map[string]bool{cleanupID: true}
 	for _, run := range runs {
@@ -70,7 +70,7 @@ func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRet
 	read := func(run *observedBucketBackupRun) error {
 		if run.reclaimed {
 			// A selected run or frozen base still needs its full evidence.
-			observed, err := observeBucketBackupRun(ctx, target, policy, report.Policy, run.RunID, report.Versioned)
+			observed, err := observeBucketBackupRun(ctx, target, policy, report.Policy, run.RunID, report.Versioned, cache)
 			if err != nil {
 				return err
 			}
@@ -94,7 +94,7 @@ func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRet
 		if !fullEvidence && !scope.includesOwner(run.BackupID) {
 			return nil
 		}
-		return loadBucketBackupRetiredRun(ctx, target, policy, report.Policy, run, report.Versioned, fullEvidence)
+		return loadBucketBackupRetiredRun(ctx, target, policy, report.Policy, run, report.Versioned, fullEvidence, cache)
 	}
 	for batch := range slices.Chunk(archived, bucketBackupRetentionParallelism) {
 		if err := ctx.Err(); err != nil {
@@ -124,7 +124,7 @@ func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRet
 }
 
 func loadBucketBackupRetiredRun(ctx context.Context, target bucketBackupRetentionReader, policy bucketBackupPolicy,
-	name string, run *observedBucketBackupRun, versioned, full bool,
+	name string, run *observedBucketBackupRun, versioned, full bool, cache *bucketBackupApplyPageCache,
 ) error {
 	var present map[bucketBackupPayloadVersion]bool
 	if !full {
@@ -136,7 +136,7 @@ func loadBucketBackupRetiredRun(ctx context.Context, target bucketBackupRetentio
 		}
 	}
 	manifest, _, err := readBucketBackupManifestAt(ctx, target, bucketBackupRetiredManifestKey(name, run.RunID),
-		run.BackupID, run.ManifestSHA256, run.ArchiveVersionID)
+		run.BackupID, run.ManifestSHA256, run.ArchiveVersionID, cache)
 	if err != nil {
 		return err
 	}

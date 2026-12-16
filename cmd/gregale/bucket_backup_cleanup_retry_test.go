@@ -18,15 +18,20 @@ import (
 
 type cleanupRetryStore struct {
 	bucketBackupVersionCleanupStore
-	records      map[string][]byte
-	blocked      map[string]bool
-	payload      []byte
-	etag         string
-	rangeOffsets []int64
-	readLimit    int64
+	records       map[string][]byte
+	stalledRecord string
+	blocked       map[string]bool
+	payload       []byte
+	etag          string
+	rangeOffsets  []int64
+	readLimit     int64
 }
 
-func (s *cleanupRetryStore) OpenWithETag(_ context.Context, key string) (io.ReadCloser, string, error) {
+func (s *cleanupRetryStore) OpenWithETag(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	if key == s.stalledRecord {
+		<-ctx.Done()
+		return nil, "", ctx.Err()
+	}
 	raw, found := s.records[key]
 	if !found {
 		return nil, "", s3backup.ErrMissing
@@ -225,5 +230,36 @@ func TestBucketBackupArchiveIndexRollsOverWhileReadingLegacyRecords(t *testing.T
 	}
 	if !bytes.Equal(store.records[key], fullPage) {
 		t.Fatal("appending to the tail rewrote a full index page")
+	}
+}
+
+func TestArchiveIndexCanAppendAfterUnreadableTail(t *testing.T) {
+	for _, stall := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stalled_%t", stall), func(t *testing.T) {
+			store, journal := newCleanupRetryJournal(t)
+			store.records[bucketBackupRetiredPageKey(journal.policy, 1)] = []byte("{")
+			index, readErr := readBucketBackupRetiredIndex(t.Context(), store, journal.policy)
+			if readErr == nil || !index.pagesListed || index.lastPage != 1 {
+				t.Fatalf("failed to set up an invalid tail: %+v %v", index, readErr)
+			}
+			id := uuid.NewString()
+			reclaimed := bucketBackupRetentionRun{
+				RunID: id, BackupID: bucketBackupPolicyID(journal.policy, id), State: "retired",
+				CapturedAt: time.Now().UTC(), ManifestSHA256: bucketBackupDigest(nil),
+				ManifestVersionID: "original", ArchiveVersionID: "archived",
+			}
+			if stall {
+				store.stalledRecord = bucketBackupRetiredPageKey(journal.policy, 1)
+			}
+			journal.warmRetiredIndex(t.Context(), bucketBackupRetentionReport{archiveIndex: index, reclaimed: []bucketBackupRetentionRun{reclaimed}})
+			store.stalledRecord = ""
+			refreshed, _ := readBucketBackupRetiredIndex(t.Context(), store, journal.policy)
+			if refreshed.lastPage != 2 || refreshed.runs[id] != reclaimed {
+				t.Fatalf("bad tail prevented caching a newly reclaimed run: last page %d", refreshed.lastPage)
+			}
+			if string(store.records[bucketBackupRetiredPageKey(journal.policy, 1)]) != "{" {
+				t.Fatal("cleanup overwrote the unreadable archive index page")
+			}
+		})
 	}
 }

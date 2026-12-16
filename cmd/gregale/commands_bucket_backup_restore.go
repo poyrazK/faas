@@ -65,20 +65,24 @@ func restoreBucketBackupInto(ctx context.Context, target bucketBackupReader, man
 	return stats, nil
 }
 
-func readBucketBackupManifest(ctx context.Context, target bucketBackupReader, id, digest, version string) (bucketBackupManifest, error) {
-	manifest, _, err := readBucketBackupManifestAt(ctx, target, bucketBackupManifestKey(id), id, digest, version)
+func readBucketBackupManifest(ctx context.Context, target bucketBackupReader, id, digest, version string, cache ...*bucketBackupApplyPageCache) (bucketBackupManifest, error) {
+	manifest, _, err := readBucketBackupManifestAt(ctx, target, bucketBackupManifestKey(id), id, digest, version, cache...)
 	if err == nil && manifest.Version == bucketBackupPinnedVersion && version == "" {
 		return bucketBackupManifest{}, errors.New("version-pinned backup requires the manifest version ID from its receipt")
 	}
 	return manifest, err
 }
 
-func readBucketBackupManifestAt(ctx context.Context, target bucketBackupReader, key, id, digest, version string) (bucketBackupManifest, []byte, error) {
+func readBucketBackupManifestAt(ctx context.Context, target bucketBackupReader, key, id, digest, version string, caches ...*bucketBackupApplyPageCache) (bucketBackupManifest, []byte, error) {
 	wire, data, err := readBucketBackupManifestRoot(ctx, target, key, id, digest, version)
 	if err != nil {
 		return bucketBackupManifest{}, nil, err
 	}
-	manifest, err := wire.expand(ctx, target)
+	var cache *bucketBackupApplyPageCache
+	if len(caches) > 0 {
+		cache = caches[0]
+	}
+	manifest, err := wire.expand(ctx, target, cache)
 	return manifest, data, err
 }
 
