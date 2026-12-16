@@ -62,21 +62,12 @@ var routeActions = map[string]authz.OrgAction{
 	"DELETE /v1/apps/{slug}/secrets/{key}/versions":       authz.OrgActionManageAppSecrets,
 	// Rotation policies only report (ADR-20261205144951): reading them takes
 	// read access, setting one takes the app's secret permission.
-	"GET /v1/apps/{slug}/secrets/rotation":          authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/secrets/{key}/rotation":    authz.OrgActionManageAppSecrets,
-	"DELETE /v1/apps/{slug}/secrets/{key}/rotation": authz.OrgActionManageAppSecrets,
-	"POST /v1/apps/{slug}/env/exec":                 authz.OrgActionReadAppSecretValues,
-	"POST /v1/apps/{slug}/secret-requests":          authz.OrgActionManageAppSecrets,
-	"POST /v1/apps/{slug}/secret-requests/status":   authz.OrgActionManageAppSecrets,
-
-	// Customer auth links and credential schema changes manage app security.
-	"GET /v1/apps/{slug}/auth-customers":                       authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/auth-customers":                       authz.OrgActionManageAppSecurity,
-	"DELETE /v1/apps/{slug}/auth-customers":                    authz.OrgActionManageAppSecurity,
-	"GET /v1/apps/{slug}/consumer-credential-fields":           authz.OrgActionReadApp,
-	"PUT /v1/apps/{slug}/consumer-credential-fields/{name}":    authz.OrgActionManageAppSecurity,
-	"DELETE /v1/apps/{slug}/consumer-credential-fields/{name}": authz.OrgActionManageAppSecurity,
-
+	"GET /v1/apps/{slug}/secrets/rotation":            authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/secrets/{key}/rotation":      authz.OrgActionManageAppSecrets,
+	"DELETE /v1/apps/{slug}/secrets/{key}/rotation":   authz.OrgActionManageAppSecrets,
+	"POST /v1/apps/{slug}/env/exec":                   authz.OrgActionReadAppSecretValues,
+	"POST /v1/apps/{slug}/secret-requests":            authz.OrgActionManageAppSecrets,
+	"POST /v1/apps/{slug}/secret-requests/status":     authz.OrgActionManageAppSecrets,
 	"GET /v1/apps/{slug}/security":                    authz.OrgActionReadApp,
 	"PATCH /v1/apps/{slug}/security":                  authz.OrgActionManageAppSecurity,
 	"POST /v1/apps/{slug}/security/recover":           authz.OrgActionDeployApp,
@@ -285,10 +276,7 @@ var routeActions = map[string]authz.OrgAction{
 	"DELETE /v1/apps/{slug}/outbound-bindings/{integration}": authz.OrgActionManageAppSecurity,
 
 	// Standalone issue deletion complements the Issues feature route inventory.
-	"DELETE /v1/apps/{slug}/issues/{issue_id}":                      authz.OrgActionDeployApp,
-	"GET /v1/apps/{slug}/issues/{issue_id}/customers":               authz.OrgActionReadAppLogs,
-	"POST /v1/apps/{slug}/issues/{issue_id}/customers":              authz.OrgActionDeployApp,
-	"DELETE /v1/apps/{slug}/issues/{issue_id}/customers/{customer}": authz.OrgActionDeployApp,
+	"DELETE /v1/apps/{slug}/issues/{issue_id}": authz.OrgActionDeployApp,
 
 	// Metrics and request analytics are aggregates the app page already
 	// shows every member who can read the app. Unreviewed, they answered
