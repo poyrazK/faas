@@ -2374,8 +2374,12 @@
       "name": "Environment branches",
       "category": "delivery",
       "description": "Branch a project environment in one step: configuration is copied and each workload reuses the parent's build, activating on its first request.",
-      "maturity": "internal",
-      "plans": [],
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/environment-branches",
       "acceptance_test": "pkg/apid/apidserver/handlers_project_environment_branches_test.go::TestEnvironmentBranchPublishesParentBuilds",
       "parent": "environments",
