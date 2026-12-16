@@ -1110,17 +1110,40 @@ type ApiConsumerCreditPurchase struct {
 	NextCheckAt      pgtype.Timestamptz
 }
 
-// OAuth identities (issuer + subject) of an app's API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).
-type ApiConsumerIdentity struct {
-	ID         pgtype.UUID
-	AccountID  pgtype.UUID
+type ApiConsumerEmailNotice struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	ConsumerID   pgtype.UUID
+	DeploymentID pgtype.UUID
+	Kind         string
+	Tools        []byte
+	Status       string
+	ClaimUntil   pgtype.Timestamptz
+	MessageID    pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	DoneAt       pgtype.Timestamptz
+}
+
+type ApiConsumerEmailOptout struct {
 	AppID      pgtype.UUID
 	ConsumerID pgtype.UUID
-	Issuer     string
-	Subject    string
-	Email      string
+	AccountID  pgtype.UUID
 	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
+}
+
+// OAuth identities (issuer + subject) of an app's API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).
+type ApiConsumerIdentity struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	ConsumerID    pgtype.UUID
+	Issuer        string
+	Subject       string
+	Email         string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	EmailVerified bool
 }
 
 // Units an app reported per consumer, meter and UTC minute for billable requests (ADR-1318).
@@ -1270,7 +1293,9 @@ type ApiConsumerSignupSetting struct {
 	// Offered plan that charges nothing: joining it skips Checkout (ADR-20261124094745).
 	FreePlanID pgtype.UUID
 	// The gateway adds account_usage and account_plans tools to the app's MCP server for OAuth consumers (ADR-20261125194510).
-	AccountTools bool
+	AccountTools       bool
+	ConsumerEmail      bool
+	ConsumerEmailSince pgtype.Timestamptz
 }
 
 // Monthly spend cap per API consumer; apid checks the month to date and the gateway denies capped consumers (ADR-1306).
@@ -1573,6 +1598,19 @@ type ApiSandboxWebhookPartner struct {
 	ReadyAt             pgtype.Timestamptz
 	OutcomeCount        pgtype.Int4
 	OutcomeAt           pgtype.Timestamptz
+}
+
+type ApiStatusHour struct {
+	AppID          pgtype.UUID
+	AccountID      pgtype.UUID
+	HourStart      pgtype.Timestamptz
+	Calls          int64
+	AppErrors      int64
+	PlatformErrors int64
+	Refusals       int64
+	LatencyHist    []int64
+	LatencyMaxMs   int32
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type App struct {
@@ -11783,6 +11821,7 @@ type McpContractCheck struct {
 	Behavior           []byte
 	BehaviorFailed     int32
 	BehaviorOverrideID pgtype.UUID
+	NoticesQueuedAt    pgtype.Timestamptz
 }
 
 type McpContractOverride struct {
@@ -11821,6 +11860,7 @@ type McpListing struct {
 	ToolScanReviewedBy   string
 	BehaviorChecks       []byte
 	BehaviorChecksSha256 string
+	ShowStatus           bool
 }
 
 type McpOauthRetirement struct {
@@ -19594,6 +19634,48 @@ type SandboxCredentialSealAudit struct {
 	CredentialSet pgtype.UUID
 	CreatedBy     string
 	SealedAt      pgtype.Timestamptz
+}
+
+type SandboxDesktopRun struct {
+	ID               pgtype.UUID
+	SessionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	IdempotencyKey   string
+	Goal             string
+	IntegrationID    pgtype.UUID
+	Model            string
+	Schema           []byte
+	MaxSteps         int32
+	TypedCredentials []byte
+	Steps            int32
+	State            string
+	ClaimedAt        pgtype.Timestamptz
+	HelpReason       pgtype.Text
+	HelpAskedAt      pgtype.Timestamptz
+	Answer           pgtype.Text
+	Data             []byte
+	ErrorCode        pgtype.Text
+	ErrorDetail      pgtype.Text
+	Calls            int32
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+}
+
+type SandboxDesktopRunStep struct {
+	RunID        pgtype.UUID
+	N            int32
+	Content      []byte
+	Results      []byte
+	Note         string
+	AiRequestID  pgtype.Text
+	InputTokens  int64
+	OutputTokens int64
+	CreatedAt    pgtype.Timestamptz
+	ActedAt      pgtype.Timestamptz
 }
 
 // ADR-20261117091026 account default web-mode domain policy, written by apid.

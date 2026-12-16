@@ -1807,6 +1807,34 @@ class HelpAndSecrets(unittest.TestCase):
         w.check()
         self.assertFalse(os.path.exists(self.marker))
 
+    def help_status(self, now, connected=False):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gd.cmd_help_status(None, marker=self.marker, connected=lambda: connected, now=lambda: now)
+        return json.loads(out.getvalue())
+
+    def test_help_status_reports_how_the_request_ended(self):
+        # ADR-20261215080439 §5: a computer-use run polls help-status.
+        self.assertEqual(self.help_status(5.0), {"pending": False, "controlled": False, "ended": "expired"})
+        with contextlib.redirect_stdout(io.StringIO()), unittest.mock.patch.object(gd, "atspi", side_effect=RuntimeError("no bus")):
+            gd.cmd_request_help(None, marker=self.marker, connected=lambda: False, now=lambda: 1000.0)
+        self.assertEqual(self.help_status(1001.0, connected=True), {"pending": True, "controlled": True})
+        self.assertEqual(self.help_status(1000.0 + gd.HELP_HOLD_S + 1)["ended"], "expired")
+        states, clock = [True, False], [0.0]
+
+        def now():
+            clock[0] += 2.0
+            return clock[0]
+
+        w = gd.HandbackWatch(connected=lambda: states.pop(0), now=now, marker=os.path.join(self.dir, "handback"),
+                             help_marker=self.marker)
+        w.check()
+        w.check()
+        self.assertEqual(self.help_status(1002.0), {"pending": False, "controlled": False, "ended": "handed_back"})
+        with contextlib.redirect_stdout(io.StringIO()), unittest.mock.patch.object(gd, "atspi", side_effect=RuntimeError("no bus")):
+            gd.cmd_request_help(None, marker=self.marker, connected=lambda: False, now=lambda: 2000.0)
+        self.assertTrue(self.help_status(2001.0)["pending"], "a new request clears the last hand-back")
+
     def test_sites_and_pages(self):
         sites = ["login.acme.com", "*.auth.acme.com"]
         self.assertTrue(gd.site_matches("login.acme.com", sites))

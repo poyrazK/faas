@@ -30,6 +30,8 @@ var ErrAPIConsumerKeyRejected = errors.New("consumer key rejected")
 // APIConsumerIdentityLink points an issuer and subject at ConsumerID.
 type APIConsumerIdentityLink struct {
 	AccountID, AppID, Issuer, Subject, Email, ConsumerID string
+	// EmailVerified is the issuer's email_verified claim.
+	EmailVerified bool
 }
 
 // APIConsumerIdentityLinkStore links, lists and unlinks OAuth identities.
@@ -85,6 +87,10 @@ func (m *MemStore) LinkAPIConsumerIdentity(_ context.Context, in APIConsumerIden
 		if id.AppID != in.AppID || id.Issuer != in.Issuer || id.Subject != in.Subject {
 			continue
 		}
+		if email, changed := apiConsumerIdentityEmailUpdate(id, in.Email, in.EmailVerified); changed {
+			id.Email, id.EmailVerified, id.UpdatedAt = email, true, now
+			m.apiConsumerIdentities[key] = id
+		}
 		if id.ConsumerID == target.ID {
 			return id, "", nil
 		}
@@ -108,6 +114,7 @@ func (m *MemStore) LinkAPIConsumerIdentity(_ context.Context, in APIConsumerIden
 	}
 	id := APIConsumerIdentity{ID: uuid.NewString(), AccountID: in.AccountID, AppID: in.AppID, ConsumerID: target.ID, Issuer: in.Issuer,
 		Subject: in.Subject, Email: apiConsumerIdentityEmail(in.Email), CreatedAt: now, UpdatedAt: now}
+	id.EmailVerified = in.EmailVerified && id.Email != ""
 	m.apiConsumerIdentities[id.ID] = id
 	return id, "", nil
 }
@@ -178,16 +185,22 @@ func (s *PgStore) LinkAPIConsumerIdentity(ctx context.Context, in APIConsumerIde
 	switch {
 	case errors.Is(err, ErrNotFound):
 		id, err = scanAPIConsumerIdentity(tx.QueryRow(ctx, `insert into api_consumer_identities
-			(account_id, app_id, consumer_id, issuer, subject, email) values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6)
-			returning `+apiConsumerIdentityCols, in.AccountID, in.AppID, target.ID, in.Issuer, in.Subject, apiConsumerIdentityEmail(in.Email)))
+			(account_id, app_id, consumer_id, issuer, subject, email, email_verified)
+			values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7 and $6 <> '')
+			returning `+apiConsumerIdentityCols, in.AccountID, in.AppID, target.ID, in.Issuer, in.Subject, apiConsumerIdentityEmail(in.Email),
+			in.EmailVerified))
 		if err != nil {
 			return APIConsumerIdentity{}, "", fmt.Errorf("link consumer identity: insert: %w", err)
 		}
 		return id, "", tx.Commit(ctx)
 	case err != nil:
 		return APIConsumerIdentity{}, "", fmt.Errorf("link consumer identity: identity: %w", err)
-	case id.ConsumerID == target.ID:
-		return id, "", nil
+	}
+	if id, err = refreshAPIConsumerIdentityEmail(ctx, tx, id, in.Email, in.EmailVerified); err != nil {
+		return APIConsumerIdentity{}, "", fmt.Errorf("link consumer identity: %w", err)
+	}
+	if id.ConsumerID == target.ID {
+		return id, "", tx.Commit(ctx)
 	}
 	previous, err := scanAPIConsumerRow(tx.QueryRow(ctx, `select `+apiConsumerSelectCols+` from api_consumers where id = $1::uuid for update`,
 		id.ConsumerID))

@@ -9,8 +9,8 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | What you run today | On Gregale | Status |
 |---|---|---|
 | Coding agents: clone, install, edit, test, open a PR | Agent runs, or sandbox sessions | Available at launch |
-| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` | Available at launch |
-| A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` (a Deep Agents backend) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
+| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` (TypeScript) or `openai-agents-gregale` (Python) | Available at launch |
+| A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
@@ -89,6 +89,19 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
 
+In Python, use `GregaleSandboxClient` from `openai-agents-gregale` in the run's `SandboxRunConfig`:
+
+```python
+from agents.run import RunConfig
+from agents.sandbox import SandboxRunConfig
+from openai_agents_gregale import GregaleSandboxClient, GregaleSandboxClientOptions
+
+run_config = RunConfig(sandbox=SandboxRunConfig(client=GregaleSandboxClient(), options=GregaleSandboxClientOptions(network="registries")))
+result = await Runner.run(agent, input, run_config=run_config)
+```
+
+It takes the place of `E2BSandboxClient` and `E2BSandboxClientOptions`. Mounts and manifest users are not supported yet.
+
 ## Move a Deep Agents or Mastra agent
 
 Deep Agents (LangChain's agent harness on LangGraph) takes a sandbox backend. Pass `GregaleSandbox` from `langchain-gregale`, wrapping a session from the Python client:
@@ -102,6 +115,18 @@ agent = create_deep_agent(backend=GregaleSandbox(sandbox=Sandbox.create("ubuntu"
 ```
 
 The agent's shell commands and file tools (`ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`) run in the session. A command's default timeout is 300 seconds, the Hobby plan's cap; pass `timeout=` for longer on Pro or Scale.
+
+In TypeScript, the `deepagents` package takes the same backend from `@gregale/deepagents-sandbox`:
+
+```ts
+import { createDeepAgent } from 'deepagents';
+import { Sandbox } from '@gregale/sandbox-e2b';
+import { GregaleSandbox } from '@gregale/deepagents-sandbox';
+
+const agent = createDeepAgent({ backend: new GregaleSandbox({ sandbox: await Sandbox.create('ubuntu') }) });
+```
+
+Pass `timeout` (seconds) to the constructor for a longer default on Pro or Scale.
 
 Mastra takes a workspace sandbox. Pass `GregaleSandbox` from `@gregale/mastra-sandbox` in place of `E2BSandbox`:
 
