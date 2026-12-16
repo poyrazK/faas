@@ -161,6 +161,10 @@ type FlagExperimentGuardrailRequest struct {
 type FlagExperimentGuardrailsRequest struct {
 	ServerErrorRate *FlagExperimentGuardrailRequest `json:"server_error_rate,omitempty"`
 	P95Latency      *FlagExperimentGuardrailRequest `json:"p95_latency,omitempty"`
+	// AICost turns the AI cost guardrail on with max_increase, a relative
+	// increase of the mean AI cost per customer (0.2 = 20%); off unless set
+	// (ADR-20261215190241 §5).
+	AICost *FlagExperimentGuardrailRequest `json:"ai_cost,omitempty"`
 }
 
 // FlagExperimentGuardrailSetting is one guardrail as configured.
@@ -173,6 +177,8 @@ type FlagExperimentGuardrailSetting struct {
 type FlagExperimentGuardrailSettings struct {
 	ServerErrorRate FlagExperimentGuardrailSetting `json:"server_error_rate"`
 	P95Latency      FlagExperimentGuardrailSetting `json:"p95_latency"`
+	// AICost is present only when the AI cost guardrail was turned on.
+	AICost *FlagExperimentGuardrailSetting `json:"ai_cost,omitempty"`
 }
 
 // FlagExperimentShipRequest ships one variant to every customer of the
@@ -318,6 +324,48 @@ type FlagExperimentResults struct {
 	FixedHorizon bool                    `json:"fixed_horizon,omitempty"`
 	Bandit       *FlagExperimentBandit   `json:"bandit,omitempty"`
 	Segments     []FlagExperimentSegment `json:"segments,omitempty"`
+	// Spend is each variant's AI gateway use and issue events since its
+	// customers' first exposure, control first; absent for subject units.
+	// SpendThrough is how far it is folded (ADR-20261215190241).
+	Spend        []FlagExperimentSpend `json:"spend,omitempty"`
+	SpendThrough *time.Time            `json:"spend_through,omitempty"`
+}
+
+// FlagExperimentSpend is one variant's AI gateway use and issue events,
+// counted per exposed customer: customers without any count as 0. It is
+// descriptive, with no significance test.
+type FlagExperimentSpend struct {
+	Variant string                    `json:"variant"`
+	Exposed int64                     `json:"exposed"`
+	AI      FlagExperimentAISpend     `json:"ai"`
+	Issues  FlagExperimentIssuesSpend `json:"issues"`
+}
+
+// FlagExperimentAISpend is AI gateway use by the variant's customers after
+// first exposure, from the project's apps. Cost is USD millicents at each
+// integration's price list.
+type FlagExperimentAISpend struct {
+	CustomersWithAI int64 `json:"customers_with_ai"`
+	Requests        int64 `json:"requests"`
+	Tokens          int64 `json:"tokens"`
+	CostMillicents  int64 `json:"cost_millicents"`
+	// MeanCostMillicents is CostMillicents per exposed customer, rounded
+	// half up.
+	MeanCostMillicents int64 `json:"mean_cost_millicents"`
+	// ChangeVsControl is the relative change of the mean against control
+	// (0.42 = 42% more); absent on control and while control's mean is 0.
+	ChangeVsControl *float64 `json:"change_vs_control,omitempty"`
+}
+
+// FlagExperimentIssuesSpend is the variant's customers' issue events after
+// first exposure, from the environment's deployments. IssueDays counts each
+// issue once per customer and UTC day.
+type FlagExperimentIssuesSpend struct {
+	CustomersWithIssues int64    `json:"customers_with_issues"`
+	Events              int64    `json:"events"`
+	IssueDays           int64    `json:"issue_days"`
+	EventsPerCustomer   float64  `json:"events_per_customer"`
+	ChangeVsControl     *float64 `json:"change_vs_control,omitempty"`
 }
 
 // FlagExperimentLayer is an environment's experiment layer and the slices
