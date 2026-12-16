@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -80,4 +81,26 @@ func (s *server) RecordEnvironmentDecisionForTest(ctx context.Context, acct stat
 // SweepExpiredEnvironmentChangesForTest runs one expiry sweep.
 func (s *server) SweepExpiredEnvironmentChangesForTest(ctx context.Context, now time.Time) int {
 	return s.sweepExpiredEnvironmentChanges(ctx, now)
+}
+
+// ProtectedChangeProblemForTest runs the protected-environment change guard
+// (ADR-20261205155648 slices 3–4) for r addressed to pattern on app, as
+// appaccess hands it over for a company app.
+func (s *server) ProtectedChangeProblemForTest(r *http.Request, pattern string, app state.App) *api.Problem {
+	r.Pattern = pattern
+	r = r.WithContext(appaccess.WithBindingGrant(r.Context(), app, state.Account{ID: app.AccountID}))
+	change, ok := protectedChangeRoutes[protectedChangePattern(pattern)]
+	if !ok {
+		return nil
+	}
+	return s.protectedChangeProblem(r, change)
+}
+
+// ProtectedChangeTablesForTest returns the guard's held and exempt routes.
+func ProtectedChangeTablesForTest() (held map[string]string, exempt map[string]string) {
+	held = map[string]string{}
+	for pattern, change := range protectedChangeRoutes {
+		held[pattern] = string(change)
+	}
+	return held, protectedChangeExempt
 }

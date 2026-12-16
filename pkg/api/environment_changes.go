@@ -159,3 +159,14 @@ func ErrHeldDeployChangesSettings(release, environment string, changed []string)
 		WithHint("Deploy without those changes to ask for approval, or ask an owner or admin to deploy them.").
 		WithDocs(docsBase + "/release-controls#protected-environments")
 }
+
+// ErrProtectedChangeNeedsApprover refuses a change a protected environment
+// cannot hold for approval yet (ADR-20261205155648 slices 3 and 4): until it
+// can wait like a deploy, only an owner or admin makes it there. what names
+// the change ("changing environment variables and secrets", say).
+func ErrProtectedChangeNeedsApprover(environment, what string) *Problem {
+	return NewProblem(http.StatusConflict, CodeProjectEnvironmentApprovalRequired, "Protected environment",
+		fmt.Sprintf("The %s environment is protected: %s there needs an owner or admin.", environment, what)).
+		WithHint("Ask an owner or admin to make the change. Deploys to a protected environment wait for approval instead.").
+		WithDocs(docsBase + "/release-controls#protected-environments")
+}

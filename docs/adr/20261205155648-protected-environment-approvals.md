@@ -189,6 +189,29 @@ settings) already admit any key bound to the holder's personal organization
 (`keyActsAsHolder`). This amendment leaves both as they are; narrowing them
 to the login key is a separate decision.
 
+## Amendment 4 (2026-12-16): one guard refuses what cannot be held yet
+
+Decision 5 holds config, secret, flag, scaling and routing changes, and the
+Consequences ask for one guard with a test that fails when a write route
+skips it. Until slices 3–4 hold those changes, apid refuses them in a
+protected environment to anyone who would not act directly (decision 4) with
+`project_environment_approval_required`, as Amendment 1 does for a held
+deploy's settings. The guard (`protectedChangeGuard`) sits in the app and
+project authorization chain and only acts while
+`protected_environment_approvals` is on for the account and the target
+environment is protected.
+
+It covers app env and secret writes, config rollback, app settings, scaling
+and route fixes, and project environment secrets, config, flags, flag
+rollback and rollout promotion, and workload routes. Pausing and maintenance
+mode are never held (decision 5) and pass. Routes decision 5 never holds
+(aborts, auto rollbacks, pause, owner and admin actions) or that slices 1–2
+already gate (deploys, promotions, release sets, rollbacks) are listed as
+exempt with a reason. `TestProtectedChangeRoutesCoverHeldFamilies` fails
+when a new write route in those families is in neither list. Domains,
+traffic splits and secret-group links live outside the app and project
+prefixes and are not covered yet.
+
 ## Rejected alternatives
 
 - **A second setting next to `protected`.** Two overlapping ideas ("protected"
