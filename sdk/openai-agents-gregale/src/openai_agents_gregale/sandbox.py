@@ -86,8 +86,8 @@ _PortVisibility = Literal["private", "public"]
 
 class GregaleSandboxClientOptions(BaseSandboxClientOptions):
     """Options for a Gregale sandbox session. They are part of the session
-    state the SDK serializes, so they carry no secrets: the API key goes to
-    GregaleSandboxClient."""
+    state the SDK serializes, so they hold nothing secret: the API key and
+    the commands' environment go to GregaleSandboxClient."""
 
     type: Literal["gregale"] = "gregale"
     template: str | None = None
@@ -102,8 +102,6 @@ class GregaleSandboxClientOptions(BaseSandboxClientOptions):
     lifetime_s: int | None = None
     metadata: dict[str, str] | None = None
     """Labels on the session."""
-    envs: dict[str, str] | None = None
-    """Environment for every command, under the manifest's."""
     exposed_ports: tuple[int, ...] = ()
     """Ports resolve_exposed_port may answer; exposed when the session starts."""
     port_visibility: _PortVisibility = "private"
@@ -147,6 +145,20 @@ def _check_options(options: GregaleSandboxClientOptions, manifest: Manifest) -> 
         raise ValueError(f"a Gregale session's workspace is {WORKSPACE_ROOT}; the manifest's root is {manifest.root}")
 
 
+def _hydrate_script(archive: str) -> str:
+    """Unpacks archive into /workspace as root, then chowns what it unpacked to /workspace's owner."""
+    root, tar = shlex.quote(WORKSPACE_ROOT), shlex.quote(archive)
+    return "\n".join(
+        [
+            "set -e",
+            f"owner=$(ls -nd {root} | awk '{{print $3\":\"$4}}')",
+            f"tar --no-same-owner -C {root} -xf {tar}",
+            f"cd {root}",
+            f"tar -tf {tar} | sed -e 's#^\\./##' -e 's#/$##' | grep -v '^$' | tr '\\n' '\\0' | xargs -0 -r chown -h \"$owner\"",
+        ]
+    )
+
+
 def _exec_context(err: BaseException) -> dict[str, object]:
     ctx: dict[str, object] = {"backend": "gregale", "provider_error": str(err) or type(err).__name__}
     for attr in ("stdout", "stderr"):
@@ -169,9 +181,11 @@ class GregaleSandboxSession(BaseSandboxSession):
 
     state: GregaleSandboxSessionState
 
-    def __init__(self, *, state: GregaleSandboxSessionState, sandbox: AsyncSandbox) -> None:
+    def __init__(self, *, state: GregaleSandboxSessionState, sandbox: AsyncSandbox, envs: dict[str, str] | None = None) -> None:
         self.state = state
         self._sandbox = sandbox
+        # From the client, never the serialized state: values may be secrets.
+        self._envs = dict(envs or {})
 
     @property
     def sandbox(self) -> AsyncSandbox:
@@ -195,7 +209,7 @@ class GregaleSandboxSession(BaseSandboxSession):
 
     async def _resolved_envs(self) -> dict[str, str]:
         manifest_envs = await self.state.manifest.environment.resolve()
-        return {**(self.state.options.envs or {}), **manifest_envs}
+        return {**self._envs, **manifest_envs}
 
     # ---- commands ------------------------------------------------------
 
@@ -296,10 +310,13 @@ class GregaleSandboxSession(BaseSandboxSession):
         cmd = f"tar {excludes} -C {shlex.quote(WORKSPACE_ROOT)} -cf {shlex.quote(f'{WORKSPACE_ROOT}/{name}')} ."
         try:
             try:
-                res = await self._run(cmd, timeout=WORKSPACE_TAR_TIMEOUT_S)
+                # As root, so files an agent made with user="root" are archived too.
+                res = await self._run(cmd, timeout=WORKSPACE_TAR_TIMEOUT_S, user="root")
             except SandboxException as err:
                 raise WorkspaceArchiveReadError(path=root, context=_exec_context(err), cause=err, retryable=_retryable(err)) from err
-            if res.exit_code != 0:
+            # tar exits 1 when a file changed while it was read (a log being
+            # written): the archive is still complete. 2 and above is fatal.
+            if res.exit_code not in (0, 1):
                 raise WorkspaceArchiveReadError(
                     path=root,
                     context={"reason": "snapshot_nonzero_exit", "exit_code": res.exit_code, "stderr": res.stderr or "", "error": getattr(res, "error", None)},
@@ -331,9 +348,10 @@ class GregaleSandboxSession(BaseSandboxSession):
         try:
             try:
                 await self._sandbox.files.write(f"{WORKSPACE_ROOT}/{name}", bytes(raw))
-                res = await self._run(
-                    f"tar -C {shlex.quote(WORKSPACE_ROOT)} -xf {shlex.quote(f'{WORKSPACE_ROOT}/{name}')}", timeout=WORKSPACE_TAR_TIMEOUT_S
-                )
+                # As root, so directories an agent made with user="root" do not
+                # stop the restore; the restored entries then go to the
+                # workspace's owner, the user commands run as.
+                res = await self._run(_hydrate_script(f"{WORKSPACE_ROOT}/{name}"), timeout=WORKSPACE_TAR_TIMEOUT_S, user="root")
             except SandboxException as err:
                 raise WorkspaceArchiveWriteError(path=root, cause=err, retryable=_retryable(err)) from err
             if res.exit_code != 0:
@@ -347,11 +365,17 @@ class GregaleSandboxSession(BaseSandboxSession):
 
     async def _resolve_exposed_port(self, port: int) -> ExposedPortEndpoint:
         try:
-            try:
-                host = self._sandbox.get_host(port)
-            except UnsupportedException:
-                # Not exposed yet on this connection (a port added after create).
-                host = await self._sandbox.expose_port(port, visibility=self.state.options.port_visibility)
+            if self.state.options.port_visibility == "private":
+                # Exposing again mints a fresh preview token: the one from create
+                # expires (SandboxPreviewTokenTTLSec), and a connect's port list
+                # carries none.
+                host = await self._sandbox.expose_port(port, visibility="private")
+            else:
+                try:
+                    host = self._sandbox.get_host(port)
+                except UnsupportedException:
+                    # Not exposed yet on this connection.
+                    host = await self._sandbox.expose_port(port, visibility="public")
             token = self._sandbox.preview_token(port)
         except Exception as err:
             raise ExposedPortUnavailableError(
@@ -389,8 +413,10 @@ class GregaleSandboxClient(BaseSandboxClient[GregaleSandboxClientOptions]):
     """Creates and resumes Gregale sandbox sessions for the Agents SDK.
 
     api_key defaults to GREGALE_API_KEY and api_base to GREGALE_API_BASE,
-    then https://api.gregale.dev. transport is gregale_sandbox_e2b's HTTP
-    hook, for tests.
+    then https://api.gregale.dev. envs is the environment of every command,
+    under the manifest's; like the key, it is never written to the session
+    state, so pass it again to the client that resumes. transport is
+    gregale_sandbox_e2b's HTTP hook, for tests.
     """
 
     backend_id = "gregale"
@@ -400,11 +426,13 @@ class GregaleSandboxClient(BaseSandboxClient[GregaleSandboxClientOptions]):
         *,
         api_key: str | None = None,
         api_base: str | None = None,
+        envs: dict[str, str] | None = None,
         transport: Callable[..., Any] | None = None,
         instrumentation: Instrumentation | None = None,
         dependencies: Dependencies | None = None,
     ) -> None:
         self._api: dict[str, Any] = {k: v for k, v in {"api_key": api_key, "api_base": api_base, "transport": transport}.items() if v is not None}
+        self._envs = dict(envs or {})
         self._instrumentation = instrumentation if instrumentation is not None else Instrumentation()
         self._dependencies = dependencies
 
@@ -438,7 +466,7 @@ class GregaleSandboxClient(BaseSandboxClient[GregaleSandboxClientOptions]):
             options=options,
             exposed_ports=options.exposed_ports,
         )
-        inner = GregaleSandboxSession(state=state, sandbox=sandbox)
+        inner = GregaleSandboxSession(state=state, sandbox=sandbox, envs=self._envs)
         return self._wrap_session(inner, instrumentation=self._instrumentation)
 
     async def delete(self, session: SandboxSession) -> SandboxSession:
@@ -465,7 +493,7 @@ class GregaleSandboxClient(BaseSandboxClient[GregaleSandboxClientOptions]):
             state.sandbox_id = sandbox.sandbox_id
             state.workspace_root_ready = False
             reconnected = False
-        inner = GregaleSandboxSession(state=state, sandbox=sandbox)
+        inner = GregaleSandboxSession(state=state, sandbox=sandbox, envs=self._envs)
         inner._set_start_state_preserved(reconnected, system=reconnected)
         return self._wrap_session(inner, instrumentation=self._instrumentation)
 

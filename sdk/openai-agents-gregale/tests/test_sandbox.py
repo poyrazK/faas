@@ -24,6 +24,7 @@ from agents.sandbox.entries import File
 from agents.sandbox.errors import (
     ExecTimeoutError,
     ExecTransportError,
+    WorkspaceArchiveReadError,
     WorkspaceArchiveWriteError,
     WorkspaceReadNotFoundError,
 )
@@ -80,6 +81,9 @@ class FakeGregale:
         self.kind = "ephemeral"
         self.state = "ready"
         self.next_id = ID
+        # A command matching this text runs, then reports this exit code.
+        self.force_exit: tuple | None = None
+        self.ports: dict[str, dict[int, dict[str, Any]]] = {}
 
     def view(self, sid: str) -> dict[str, Any]:
         return {
@@ -104,7 +108,10 @@ class FakeGregale:
             return self.answer
         # COPYFILE_DISABLE keeps macOS tar from adding AppleDouble (._*) members.
         p = subprocess.run(["/bin/bash", "-c", self.local(req["cmd"][-1])], capture_output=True, text=True, check=False, env={**os.environ, "COPYFILE_DISABLE": "1", **(req.get("env") or {})})
-        return {"stdout": p.stdout, "stderr": p.stderr, "exit_code": p.returncode, "wall_time_s": 0.01}
+        code = p.returncode
+        if self.force_exit and self.force_exit[0] in req["cmd"][-1]:
+            code = self.force_exit[1]
+        return {"stdout": p.stdout, "stderr": p.stderr, "exit_code": code, "wall_time_s": 0.01}
 
     def __call__(self, method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float | None) -> FakeResponse:
         parts = urlsplit(url)
@@ -152,9 +159,11 @@ class FakeGregale:
         if method == "POST" and sub == "/ports":
             req = json.loads(body or b"{}")
             token = None if req.get("visibility") == "public" else f"tok-{req['port']}"
+            # Like apid, the list view keeps the URL but never a preview token.
+            self.ports.setdefault(sid, {})[req["port"]] = {"port": req["port"], "url": f"https://{req['port']}-{sid}.preview.test"}
             return js(201, {"port": req["port"], "url": f"https://{req['port']}-{sid}.preview.test", "preview_token": token})
         if method == "GET" and sub == "/ports":
-            return js(200, {"items": []})
+            return js(200, {"items": list(self.ports.get(sid, {}).values())})
         return js(404, {"code": "not_found", "detail": f"{method} {parts.path}"})
 
 
@@ -264,6 +273,33 @@ class GregaleClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(slurp(f"{self.root}/sub/b.txt"), b"two")
         self.assertEqual([n for n in os.listdir(self.root) if n.startswith(".gregale-")], [])
 
+    async def test_workspace_archives_run_as_root(self) -> None:
+        session = await self.started(Manifest(entries={"a.txt": File(content=b"one")}))
+        archive = (await session.persist_workspace()).read()
+        await session.hydrate_workspace(io.BytesIO(archive))
+        tars = [e for e in self.fake.execs if "tar " in e["cmd"][-1]]
+        self.assertEqual([e.get("run_as") for e in tars], ["root", "root"])
+        self.assertIn("--no-same-owner", tars[1]["cmd"][-1])
+        self.assertIn("chown", tars[1]["cmd"][-1])
+        self.assertEqual(slurp(f"{self.root}/a.txt"), b"one")
+
+    async def test_a_file_changing_during_persist_is_not_fatal(self) -> None:
+        session = await self.started(Manifest(entries={"a.txt": File(content=b"one")}))
+        self.fake.force_exit = (" -cf ", 1)
+        archive = (await session.persist_workspace()).read()
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            self.assertIn("a.txt", [m.name.removeprefix("./") for m in tar.getmembers()])
+        self.fake.force_exit = (" -cf ", 2)
+        with self.assertRaises(WorkspaceArchiveReadError):
+            await session.persist_workspace()
+
+    async def test_envs_reach_commands_but_not_the_state(self) -> None:
+        self.client = GregaleSandboxClient(api_key="key-1", api_base=API, transport=self.fake, envs={"GITHUB_TOKEN": "ghp_secret"})
+        session = await self.started()
+        res = await session.exec("printf %s \"$GITHUB_TOKEN\"", shell=True)
+        self.assertEqual(res.stdout, b"ghp_secret")
+        self.assertNotIn("ghp_secret", json.dumps(self.client.serialize_session_state(session.state)))
+
     async def test_hydrate_refuses_an_archive_that_escapes(self) -> None:
         session = await self.started()
         buf = io.BytesIO()
@@ -280,6 +316,16 @@ class GregaleClientTest(unittest.IsolatedAsyncioTestCase):
         endpoint = await session.resolve_exposed_port(3000)
         self.assertEqual((endpoint.host, endpoint.port, endpoint.tls), (f"3000-{ID}.preview.test", 443, True))
         self.assertEqual(endpoint.url_for("http"), f"https://3000-{ID}.preview.test/?gregale_preview_token=tok-3000")
+
+    async def test_a_private_port_gets_a_fresh_token_after_resume(self) -> None:
+        session = await self.started(exposed_ports=(3000,))
+        state = self.client.deserialize_session_state(self.client.serialize_session_state(session.state))
+        resumed = await self.client.resume(state)
+        exposes = self.fake.calls.count(f"POST /v1/sandboxes/{ID}/ports")
+        # The connect's port list carries no token; resolving exposes again for one.
+        endpoint = await resumed.resolve_exposed_port(3000)
+        self.assertEqual(endpoint.query, "gregale_preview_token=tok-3000")
+        self.assertEqual(self.fake.calls.count(f"POST /v1/sandboxes/{ID}/ports"), exposes + 1)
 
     async def test_the_state_holds_no_token_and_resume_reattaches(self) -> None:
         session = await self.started()
