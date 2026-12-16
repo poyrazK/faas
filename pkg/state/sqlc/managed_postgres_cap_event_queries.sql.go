@@ -11,6 +11,123 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const linkManagedPostgresCapEventMail = `-- name: LinkManagedPostgresCapEventMail :execrows
+
+UPDATE managed_postgres_cap_events SET mail_intent_id=$1::uuid
+WHERE subject_id=$2::uuid AND period_start=$3::timestamptz
+  AND threshold=$4::text AND mail_intent_id IS NULL
+`
+
+type LinkManagedPostgresCapEventMailParams struct {
+	MailID      pgtype.UUID
+	SubjectID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+	Threshold   string
+}
+
+// Direct platform-mailer sends (ADR-20261025094915 amendment 2026-12-15):
+// apid mails a notice through the platform mailer first and then records
+// the send by storing the send's id in mail_intent_id, which the outbox
+// fills with its intent id. A row already linked is left alone.
+func (q *Queries) LinkManagedPostgresCapEventMail(ctx context.Context, db DBTX, arg LinkManagedPostgresCapEventMailParams) (int64, error) {
+	result, err := db.Exec(ctx, linkManagedPostgresCapEventMail,
+		arg.MailID,
+		arg.SubjectID,
+		arg.PeriodStart,
+		arg.Threshold,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const linkManagedPostgresEgressHoldNoticeMail = `-- name: LinkManagedPostgresEgressHoldNoticeMail :execrows
+UPDATE managed_postgres_egress_hold_notices SET mail_intent_id=$1::uuid
+WHERE database_id=$2::uuid AND period_start=$3::timestamptz
+  AND subject_id=$4::uuid AND mail_intent_id IS NULL
+`
+
+type LinkManagedPostgresEgressHoldNoticeMailParams struct {
+	MailID      pgtype.UUID
+	DatabaseID  pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+	SubjectID   pgtype.UUID
+}
+
+func (q *Queries) LinkManagedPostgresEgressHoldNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresEgressHoldNoticeMailParams) (int64, error) {
+	result, err := db.Exec(ctx, linkManagedPostgresEgressHoldNoticeMail,
+		arg.MailID,
+		arg.DatabaseID,
+		arg.PeriodStart,
+		arg.SubjectID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const linkManagedPostgresPlanExcessNoticeMail = `-- name: LinkManagedPostgresPlanExcessNoticeMail :execrows
+UPDATE managed_postgres_plan_excess_notices SET mail_intent_id=$1::uuid,delete_at=$2::timestamptz
+WHERE database_id=$3::uuid AND mail_intent_id IS NULL
+`
+
+type LinkManagedPostgresPlanExcessNoticeMailParams struct {
+	MailID     pgtype.UUID
+	DeleteAt   pgtype.Timestamptz
+	DatabaseID pgtype.UUID
+}
+
+// delete_at is the deletion date the sent email named (ADR-20261110184700):
+// the database is deleted only on a date its owner was mailed.
+func (q *Queries) LinkManagedPostgresPlanExcessNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresPlanExcessNoticeMailParams) (int64, error) {
+	result, err := db.Exec(ctx, linkManagedPostgresPlanExcessNoticeMail, arg.MailID, arg.DeleteAt, arg.DatabaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const linkManagedPostgresPlanExcessReminderMail = `-- name: LinkManagedPostgresPlanExcessReminderMail :execrows
+UPDATE managed_postgres_plan_excess_notices SET reminder_mail_intent_id=$1::uuid
+WHERE database_id=$2::uuid AND reminder_mail_intent_id IS NULL
+    AND mail_intent_id IS NOT NULL AND delete_at=$3::timestamptz
+`
+
+type LinkManagedPostgresPlanExcessReminderMailParams struct {
+	MailID     pgtype.UUID
+	DatabaseID pgtype.UUID
+	DeleteAt   pgtype.Timestamptz
+}
+
+func (q *Queries) LinkManagedPostgresPlanExcessReminderMail(ctx context.Context, db DBTX, arg LinkManagedPostgresPlanExcessReminderMailParams) (int64, error) {
+	result, err := db.Exec(ctx, linkManagedPostgresPlanExcessReminderMail, arg.MailID, arg.DatabaseID, arg.DeleteAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const linkManagedPostgresRestoreSlotNoticeMail = `-- name: LinkManagedPostgresRestoreSlotNoticeMail :execrows
+UPDATE managed_postgres_restore_slot_notices SET mail_intent_id=$1::uuid
+WHERE database_id=$2::uuid AND kind=$3::text AND mail_intent_id IS NULL
+`
+
+type LinkManagedPostgresRestoreSlotNoticeMailParams struct {
+	MailID     pgtype.UUID
+	DatabaseID pgtype.UUID
+	Kind       string
+}
+
+func (q *Queries) LinkManagedPostgresRestoreSlotNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresRestoreSlotNoticeMailParams) (int64, error) {
+	result, err := db.Exec(ctx, linkManagedPostgresRestoreSlotNoticeMail, arg.MailID, arg.DatabaseID, arg.Kind)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const managedPostgresCapEvent = `-- name: ManagedPostgresCapEvent :one
 SELECT e.reached_at, e.used_unit_seconds, e.allowance_unit_seconds, e.ceiling_unit_seconds,
     e.overage_enabled, (e.mail_intent_id IS NOT NULL)::boolean AS mailed

@@ -22,6 +22,19 @@ func (m *MemStore) SeedProductBillingDocumentForTest(accountID, appID string, do
 	m.productLocked().documents[doc.ID] = productMemoryDocument{account: accountID, app: appID, document: doc}
 }
 
+// DeleteProductBillingHandoffForTest removes a document's handoff, as if
+// recording it had failed.
+func (m *MemStore) DeleteProductBillingHandoffForTest(scope ProductBillingScope, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.productLocked()
+	if row, ok := d.documents[id]; !ok || !productMemoryDocumentInScope(row, scope) {
+		return ErrNotFound
+	}
+	delete(d.handoffs, id)
+	return nil
+}
+
 // SeedProductPlanHistoryForTest appends a backdated assignment to a
 // customer's plan history (ADR-20261021154511), which a MemStore otherwise
 // records at the current time.
