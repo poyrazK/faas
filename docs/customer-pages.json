@@ -41,6 +41,7 @@
     {"path": "api-hosting", "source": "docs/api-hosting-roadmap.md", "unpublished": "internal roadmap, not a customer page"},
     {"path": "api-hosting-openapi", "source": "docs/api-hosting-openapi.md"},
     {"path": "api-monetization", "external": true},
+    {"path": "product-control", "source": "docs/product-control.md", "unpublished": "internal capability (product_control platform flag); publish at beta"},
     {"path": "apps", "source": "docs/apps.md"},
     {"path": "app-restart", "source": "docs/app-restart.md"},
     {"path": "app-instances", "source": "docs/app-instances.md"},

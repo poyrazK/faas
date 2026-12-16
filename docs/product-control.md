@@ -1,0 +1,173 @@
+# Product Control
+
+Sell your app's features to your own customers: price each feature, put your
+customers on plans, let them start the work and see what it costs, and bill
+them each month through your own Stripe, Paddle or Lago. Gregale meters and
+prices the work; it never collects money from your customers or calculates
+tax, which your billing provider does.
+
+Product Control is internal. It is available only to accounts the
+`product_control` platform flag is on for; for any other account its commands
+and pages answer 404. The operator runbook,
+[Gregale Product Control](ops/product-control.md), has every detail behind this
+guide.
+
+## How it fits together
+
+| You have | Product Control makes it |
+| --- | --- |
+| An [Operation](operations.md) in your app, such as `export` | A **feature** your customers can start |
+| Prices and monthly limits | **Plans** in a versioned **catalog** |
+| A [platform tenant](platform-tenants.md) per customer | A **customer** assigned to one plan |
+| A successful run | One priced **receipt**: failed, cancelled and unverified runs cost nothing |
+| A closed month of receipts | A **statement**, which you invoice, and **credit notes** |
+
+Your feature needs Operations first: declare the Operation in your app's
+manifest and deploy it as [Operations](operations.md) describes. Product Control
+follows the named Operation to whichever deployment serves all of the
+environment's traffic, so a normal code deploy needs no catalog change.
+
+## 1. Publish a catalog
+
+```sh
+gregale product init --operation export --scope default --file product.json
+gregale product validate --file product.json
+gregale product apply --app exports --file product.json
+gregale product inspect --app exports
+```
+
+`init` writes a starter catalog: one `export` feature on a `starter` plan with
+100 starts a month at €0.25 (25,000 millicents) per successful run. Edit it
+before you apply it. Prices are integer millicents: 100,000 millicents is one
+unit of the catalog's currency, which can't change once the app has history.
+
+A plan grant can also include free starts before its price applies, and a plan
+can charge a monthly fee and offer a free trial:
+
+```json
+"pro": {
+  "label": "Pro",
+  "monthly_fee_millicents": 2900000,
+  "features": {"export": {"included_starts": 100, "unit_price_millicents": 20000, "monthly_starts": 1000}}
+}
+```
+
+Every `apply` publishes a new catalog revision. Customers stay on the revision
+they were assigned until you assign them again, so a price change never reaches
+an existing customer by surprise.
+
+## 2. Assign customers
+
+```sh
+gregale product customers assign --app exports --tenant TENANT_UUID --plan starter
+gregale product customers list --app exports
+```
+
+Add `--revision HASH` to pin an earlier catalog revision and `--suspended` to
+pause new work while keeping the plan. To let your customers sign in to a
+hosted portal, connect an [Application Auth](application-auth.md) app with
+`init --auth-app` and assign each customer with `--auth-org`.
+
+## 3. Your customers start the work
+
+A customer confirms the price, then starts the feature with a key that stays
+the same for retries of the same work:
+
+```sh
+gregale product quote --app exports --feature export --json
+gregale product start --app exports --feature export --input request.json \
+  --key export-2026-10-15 --quote QUOTE_HASH
+gregale product usage --app exports --self
+```
+
+These run with the customer's platform-tenant token, or from the portal. The
+quote binds the price: if it changed since the customer read it, the start
+answers 409 `product_quote_changed` with the new price. A retry with the same
+key and input returns the same run and is never charged twice; the same key
+with different input is refused. Starts beyond a plan's `monthly_starts` are
+refused.
+
+You see the same usage, and how any single run was priced:
+
+```sh
+gregale product usage --app exports --tenant TENANT_UUID
+gregale product explain OPERATION_UUID --app exports
+```
+
+## 4. Close the month
+
+Usage is provisional until the UTC month ends. Then review it and finalize
+exactly what you reviewed:
+
+```sh
+gregale product statements review --app exports --tenant TENANT_UUID --period 2026-09 --json
+gregale product statements finalize --app exports --tenant TENANT_UUID --period 2026-09 \
+  --review-hash REVIEW_HASH
+```
+
+A month can't be finalized while it is open (409 `product_billing_period_open`)
+or while a run's outcome is unknown. Resolve an unknown outcome through
+Operations, or waive that run's charge with `statements waive`. Customers can
+read their own statements with `statements review --self` and
+`statements list --self`.
+
+To credit a customer, issue a credit note against a successful run of a
+finalized month. Credit notes are their own documents and never change the
+statement:
+
+```sh
+gregale product statements credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --id CREDIT_UUID --operation OPERATION_UUID --amount-millicents 5000 \
+  --reason 'Service credit for the delayed export'
+```
+
+The reason is shown to your customer. Choose the credit's UUID once and reuse
+it on every retry.
+
+## 5. Invoice through your billing provider
+
+Each statement and credit note is invoiced once, in one of two ways.
+
+**Export it.** Connect your Stripe, Paddle or Lago account once, then export a
+finalized statement; Gregale creates the invoice in your provider:
+
+```sh
+gregale product statements export --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document STATEMENT_UUID --provider stripe
+gregale product statements export-status --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document STATEMENT_UUID --json
+```
+
+For a statement exported to Stripe, issue its credit notes in Stripe too:
+
+```sh
+gregale product statements export-credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document CREDIT_NOTE_UUID
+```
+
+The Stripe credit note credits the run's line on that invoice, so its tax is
+handled the same way. Gregale never refunds: what the customer still owes is
+reduced, and anything they already paid goes to their Stripe customer balance
+for their next invoice. The invoice must be sent or finalized in Stripe first.
+
+**Or hand it off by hand.** Invoice it yourself, then record the reference so
+it is never invoiced twice:
+
+```sh
+gregale product statements handoff --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document DOCUMENT_UUID --invoice-id INV-2026-0042
+```
+
+Use the handoff for Paddle and Lago credit notes, which those providers can't
+take as negative documents. To invoice every customer for a month in one step,
+see billing runs in the [runbook](ops/product-control.md#bill-every-customer-in-a-billing-run).
+
+## Retries are safe
+
+Every write above can be retried with the same arguments after a timeout:
+
+- a start with the same key returns the same run;
+- finalizing the same review returns the same statement;
+- a credit with the same UUID returns the same credit note;
+- an export resumes the same invoice or credit note in your provider instead of
+  creating a second one.
