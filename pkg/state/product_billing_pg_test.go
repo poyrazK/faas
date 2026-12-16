@@ -220,3 +220,10 @@ func TestProductControlBillingSurvivesAppPurgePostgres(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261216100339
+func TestProductUsagePricingPostgres(t *testing.T) {
+	s := newPgStore(t)
+	_, settle := productBillingPGWriters(t, s)
+	productUsagePricingContract(t, s, settle)
+}

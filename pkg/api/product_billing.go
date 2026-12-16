@@ -54,6 +54,15 @@ type ProductBillingLine struct {
 	Unresolved          int64     `json:"unresolved"`
 	AmountMillicents    int64     `json:"amount_millicents"`
 	ChangedAt           time.Time `json:"changed_at"`
+	// A usage-priced feature's line (ADR-20261216100339) also groups by
+	// unit and admitted usage price: its successful runs billed Units, of
+	// which IncludedUnits were free, and UsageAmountMillicents of
+	// AmountMillicents is their charge.
+	Unit                  string `json:"unit,omitempty"`
+	UsagePriceMillicents  int64  `json:"usage_price_millicents,omitempty"`
+	Units                 int64  `json:"units,omitempty"`
+	IncludedUnits         int64  `json:"included_units,omitempty"`
+	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
 }
 
 // Documents are immutable. Credit notes reduce a finalized statement without

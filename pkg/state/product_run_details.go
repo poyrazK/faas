@@ -20,7 +20,8 @@ func productRunDetails(s ProductRunDetailsScope, id string, r api.ProductOperati
 		d.Allowance = &api.ProductRunAllowance{MonthlyStarts: a.MonthlyStarts, StartsBefore: a.StartsBefore, StartsAfter: a.StartsBefore + 1}
 	}
 	if p.ViewBilling {
-		c := &api.ProductRunCharge{Currency: r.Currency, UnitPriceMillicents: r.UnitPriceMillicents, State: "unresolved"}
+		c := &api.ProductRunCharge{Currency: r.Currency, UnitPriceMillicents: r.UnitPriceMillicents, State: "unresolved",
+			Unit: r.Unit, MaxUnits: r.MaxUnits, Units: r.Units, UnitsReported: r.UnitsReported, UnitsCapped: r.UnitsCapped, UsageAmountMillicents: r.UsageAmountMillicents}
 		amount := int64(0)
 		switch {
 		case waived:
@@ -28,7 +29,7 @@ func productRunDetails(s ProductRunDetailsScope, id string, r api.ProductOperati
 		case resolved == api.OperationFailed || resolved == api.OperationCancelled:
 			c.State = "not_billable"
 		case resolved == api.OperationSucceeded:
-			c.State, amount = "provisional", r.UnitPriceMillicents
+			c.State, amount = "provisional", r.ChargeMillicents()
 		case live == "requires_reconciliation":
 			c.State = "awaiting_review"
 		case live == "accepted" || live == "running":
