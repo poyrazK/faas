@@ -161,6 +161,14 @@ export class Connection {
     return (await (await this.call(method, sub, args)).json()) as T;
   }
 
+  async controlBytes(method: string, sub: string, args: RequestArgs = {}): Promise<Uint8Array> {
+    try {
+      return await this.api.controlBytes(method, this.path + sub, args);
+    } catch (err) {
+      throw toSandboxError(err, `${method} ${this.path + sub}`);
+    }
+  }
+
   async control<T>(method: string, sub: string, args: RequestArgs = {}): Promise<T> {
     try {
       return await this.api.control<T>(method, this.path + sub, args);
