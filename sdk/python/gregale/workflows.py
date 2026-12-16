@@ -555,3 +555,4 @@ from .workflow_agents import (  # noqa: E402, F401 - re-exported
     openai,
     run_agent,
 )
+from .workflow_desktop import desktop_tool  # noqa: E402, F401 - re-exported

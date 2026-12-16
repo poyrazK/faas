@@ -534,3 +534,4 @@ export async function runWorkflowLocally<I, O>(definition: WorkflowDefinition<I,
 
 // The durable agent loop (ADR-20261211080000) builds on the primitives above.
 export * from './workflow-agents.js';
+export * from './workflow-desktop.js';

@@ -232,6 +232,15 @@ async def support_flow(input, wf):
   turns, and it stops with `stopReason: "journal_limit"` before it would pass
   the run's limits. Keep large data in your database or a bucket and give the
   model an ID.
+- **Desktop.** `desktopTool({ sandboxId, integrationId, model })`
+  (`desktop_tool(sandbox_id, integration_id=..., model=...)` in Python) gives
+  the agent a `use_desktop` tool: the model hands it a goal, the tool starts a
+  hosted computer-use run (`POST /v1/sandboxes/{id}/runs`) on that desktop session
+  and returns the run's answer as text (JSON text with `schema`). It needs an
+  API key with `sandboxes:write` in `GREGALE_API_KEY`. A run can take
+  minutes, or up to 30 more when it asks a person for help, so set the
+  workflow's `code.timeout` high; a retried step waits on the same run, and
+  the tool retries 25 times by default.
 - **Result.** `{ text, stopReason, turns, usage, messages }`. `stopReason` is
   the model's own reason, `max_turns` or `journal_limit`.
 - **Testing.** `runWorkflowLocally` runs an agent with a scripted
