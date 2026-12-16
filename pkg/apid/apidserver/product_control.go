@@ -122,6 +122,8 @@ func (s *server) registerProductControl(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/apps/{slug}/product/billing/documents/{document}/handoff", read(p.BillingGetHandoff))
 	mux.HandleFunc("POST /v1/apps/{slug}/product/billing/documents/{document}/invoice", write(p.BillingExport))
 	mux.HandleFunc("GET /v1/apps/{slug}/product/billing/documents/{document}/invoice", read(p.BillingGetExport))
+	mux.HandleFunc("POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note", write(p.BillingExportCreditNote))
+	mux.HandleFunc("GET /v1/apps/{slug}/product/billing/documents/{document}/credit-note", read(p.BillingGetCreditNoteExport))
 	mux.HandleFunc("GET /v1/apps/{slug}/product/billing/overdue-policy", read(p.GetOverduePolicy))
 	mux.HandleFunc("PUT /v1/apps/{slug}/product/billing/overdue-policy", write(p.PutOverduePolicy))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/product/billing/overdue-policy", write(p.DeleteOverduePolicy))

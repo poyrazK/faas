@@ -499,6 +499,7 @@ sql:
       - "pkg/state/product_activity_queries.sql"
       - "pkg/state/product_billing_queries.sql"
       - "pkg/state/product_control_queries.sql"
+      - "pkg/state/product_credit_note_queries.sql"
       - "pkg/state/product_help_queries.sql"
       - "pkg/state/product_notification_queries.sql"
       - "pkg/state/product_onboarding_queries.sql"

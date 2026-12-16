@@ -150,7 +150,17 @@ export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 're
   metadata?: Record<string, string>;
 };
 
-export type SandboxConnectOpts = ConnectionOpts & Pick<SandboxOpts, 'envs' | 'portVisibility' | 'readyTimeoutMs'>;
+export type SandboxConnectOpts = ConnectionOpts &
+  Pick<SandboxOpts, 'envs' | 'portVisibility' | 'readyTimeoutMs'> & {
+    /**
+     * Gregale only: a paused session whose named volume's newer copy was
+     * lost with its node resumes from the volume's newest stored version,
+     * without its memory, losing what it wrote since. Without it that
+     * resume throws VolumeVersionBehindError (ADR-20261209094558
+     * amendment 1).
+     */
+    acceptOlderVolumeVersions?: boolean;
+  };
 
 export type SandboxState = 'running' | 'paused';
 
@@ -204,11 +214,12 @@ function info(view: SandboxView): SandboxInfo {
   };
 }
 
-/** Asks for a paused persistent session's resume; waitReady then waits for it. */
-async function resumeIfPaused(conn: Connection, signal?: AbortSignal): Promise<void> {
+/** Asks for a paused persistent session's resume; waitReady then waits for it, or throws if it is refused. */
+async function resumeIfPaused(conn: Connection, signal?: AbortSignal, acceptOlderVolumeVersions = false): Promise<void> {
   const view = await conn.read({ signal });
   if (view.state !== 'paused' && view.state !== 'pausing') return;
-  await conn.control('POST', '/resume', { signal });
+  conn.resumeAsked = true;
+  await conn.control('POST', '/resume', { signal, json: acceptOlderVolumeVersions ? { accept_older_volume_versions: true } : {} });
 }
 
 /** Pages of the account's live sessions, newest first. */
@@ -345,7 +356,7 @@ export class Sandbox {
   static async connect<S extends typeof Sandbox>(this: S, sandboxId: string, opts: SandboxConnectOpts = {}): Promise<InstanceType<S>> {
     if (!/^[0-9a-f-]{36}$/.test(sandboxId)) throw new InvalidArgumentError(`"${sandboxId}" is not a Gregale sandbox ID`);
     const conn = new Connection({ api: new Api(opts), sandboxId, envs: opts.envs, readyTimeoutMs: opts.readyTimeoutMs });
-    await resumeIfPaused(conn, opts.signal);
+    await resumeIfPaused(conn, opts.signal, opts.acceptOlderVolumeVersions);
     await conn.waitReady({ signal: opts.signal });
     const sandbox = new this(conn, opts.portVisibility) as InstanceType<S>;
     for (const p of await sandbox.#listPorts()) sandbox.#ports.set(p.port, p);
@@ -380,8 +391,8 @@ export class Sandbox {
   }
 
   /** Waits until the session runs, resuming it first if it is paused. */
-  async connect(): Promise<this> {
-    await resumeIfPaused(this.#conn);
+  async connect(opts: { acceptOlderVolumeVersions?: boolean } = {}): Promise<this> {
+    await resumeIfPaused(this.#conn, undefined, opts.acceptOlderVolumeVersions);
     await this.#conn.waitReady();
     return this;
   }

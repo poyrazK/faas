@@ -30,6 +30,15 @@ Environment=FAAS_SANDBOX_EGRESS_ADDRESS_RULES=1
 # session's network.
 Environment=FAAS_SANDBOX_NETWORK_UPDATE=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_checkpoints | default(false) | bool) %}
+# ADR-20261209094558 §1: reusable sandbox checkpoints
+# (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
+Environment=FAAS_SANDBOX_CHECKPOINTS=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_named_volumes | default(false) | bool) %}
+# ADR-20261209094558 §2: named sandbox volumes.
+Environment=FAAS_SANDBOX_NAMED_VOLUMES=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) %}
 # ADR-20261116182615: browser sandbox sessions; needs web mode. The actions
 # API (ADR-20261128180713 §3), saved profiles and recordings follow it.
