@@ -1452,6 +1452,7 @@ type MemStore struct {
 	cloneConsumerKeySources        map[string]string
 	apiConsumerPlanAdmissions      map[string]planAdmissionCounter
 	apiConsumerPlanRouteAdmissions map[string]planAdmissionCounter // consumerID + "\x00" + route
+	apiConsumerMemberAdmissions    map[string]planAdmissionCounter // by member ID (ADR-20261209184216)
 	// apiConsumerTelemetryHours is seeded by tests; the in-memory store keeps
 	// no request telemetry of its own (ADR-954).
 	apiConsumerTelemetryHours map[string]APIConsumerTelemetryHour
@@ -30095,6 +30096,7 @@ func (m *MemStore) ConsumerKeyByAppAndPrefix(ctx context.Context, accountID, app
 					return ConsumerKey{}, ErrNotFound
 				}
 			}
+			k.MemberID = m.keyMemberLocked(k)
 			return k, nil
 		}
 	}

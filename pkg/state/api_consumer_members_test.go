@@ -288,6 +288,239 @@ func checkAPIConsumerTeamInviteRate(t *testing.T, ctx context.Context, st state.
 	}
 }
 
+// checkAPIConsumerTeamAttribution runs slice 3's contract: a key lookup
+// names the key's member or, for a member-less key, the owner; an OAuth
+// identity names its bound member; member usage refuses another consumer's
+// member; the plan policy lists active members; and a member's own monthly
+// cap denies only that member, consuming nothing.
+func checkAPIConsumerTeamAttribution(t *testing.T, ctx context.Context, st state.Store, accountID, appID string) {
+	t.Helper()
+	teams := st.(state.APIConsumerTeamStore)
+	plans := st.(state.APIConsumerPlanStore)
+	consumer, err := st.CreateAPIConsumer(ctx, accountID, appID, "attrib", "Attrib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateAPIConsumer(ctx, accountID, appID, "attrib-other", "Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	soloKey, err := st.CreateConsumerKeyForConsumer(ctx, accountID, consumer.ID, "solo", "ck_attr_solo", bytes.Repeat([]byte{3}, 32), []string{"write"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, err := st.ConsumerKeyByAppAndPrefix(ctx, accountID, appID, soloKey.Prefix); err != nil || k.MemberID != "" {
+		t.Fatalf("key of a consumer without a team = %+v, %v", k, err)
+	}
+	if m, err := teams.APIConsumerIdentityMemberID(ctx, accountID, consumer.ID, uuid.NewString()); err != nil || m != "" {
+		t.Fatalf("identity member without a team = %q, %v", m, err)
+	}
+	owner, err := teams.EnsureAPIConsumerOwner(ctx, accountID, consumer.ID, "own@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, err := st.ConsumerKeyByAppAndPrefix(ctx, accountID, appID, soloKey.Prefix); err != nil || k.MemberID != owner.ID {
+		t.Fatalf("member-less key = %+v, %v; want the owner %s", k, err, owner.ID)
+	}
+	plan, err := plans.CreateAPIConsumerPlan(ctx, state.APIConsumerPlan{AccountID: accountID, AppID: appID, Name: "attrib"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.SetAPIConsumerPlanMaxMembers(ctx, accountID, plan.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plans.AssignAPIConsumerPlan(ctx, state.APIConsumerPlanAssignment{AccountID: accountID, AppID: appID, ConsumerID: consumer.ID,
+		PlanID: plan.ID, EffectiveFrom: now.Truncate(time.Minute).Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	hash, identityID := []byte(uuid.NewString()), uuid.NewString()
+	if _, err := teams.InviteAPIConsumerMember(ctx, state.APIConsumerMemberInvite{AccountID: accountID, ConsumerID: consumer.ID,
+		Email: "dana@example.com", Role: state.APIConsumerMemberMember, TokenHash: hash, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	dana, err := teams.AcceptAPIConsumerInvite(ctx, hash, identityID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := teams.APIConsumerIdentityMemberID(ctx, accountID, consumer.ID, identityID); err != nil || m != dana.ID {
+		t.Fatalf("bound identity member = %q, %v; want %s", m, err, dana.ID)
+	}
+	if m, err := teams.APIConsumerIdentityMemberID(ctx, accountID, consumer.ID, uuid.NewString()); err != nil || m != owner.ID {
+		t.Fatalf("unbound identity member = %q, %v; want the owner", m, err)
+	}
+	danaKey, err := st.CreateConsumerKeyForConsumer(ctx, accountID, consumer.ID, "dana", "ck_attr_dana", bytes.Repeat([]byte{4}, 32), []string{"write"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.SetConsumerKeyMember(ctx, accountID, danaKey.ID, dana.ID); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := st.ConsumerKeyByAppAndPrefix(ctx, accountID, appID, danaKey.Prefix); err != nil || k.MemberID != dana.ID {
+		t.Fatalf("dana's key = %+v, %v", k, err)
+	}
+	day := now.Truncate(24 * time.Hour)
+	if err := teams.AddAPIConsumerMemberUsage(ctx, accountID, state.APIConsumerMemberUsageDay{ConsumerID: other.ID, MemberID: dana.ID,
+		Day: day, Requests: 1}); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("usage under another consumer: %v", err)
+	}
+	if err := teams.AddAPIConsumerMemberUsage(ctx, accountID, state.APIConsumerMemberUsageDay{ConsumerID: consumer.ID, MemberID: dana.ID,
+		Day: day, Requests: 1, BillableUnits: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	capUnits := int64(2)
+	if _, err := teams.UpdateAPIConsumerMember(ctx, accountID, dana.ID, state.APIConsumerMemberUpdate{MonthlyUnitCap: &capUnits}); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := plans.GetAPIConsumerPlanPolicy(ctx, accountID, appID, consumer.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(policy.Members) != 2 || policy.Members[dana.ID].MonthlyUnitCap != capUnits || policy.Members[dana.ID].Manager ||
+		!policy.Members[owner.ID].Manager {
+		t.Fatalf("policy members = %+v", policy.Members)
+	}
+	if policy.Limited() {
+		t.Fatal("an unlimited plan without a member cap is limited")
+	}
+	admit := func(memberID string, memberCap int64) state.APIConsumerPlanDecision {
+		t.Helper()
+		p := policy
+		p.MemberID, p.MemberMonthlyUnitCap = memberID, memberCap
+		d, err := plans.AdmitAPIConsumerPlanRequest(ctx, accountID, consumer.ID, p, "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for i := range 2 {
+		if d := admit(dana.ID, capUnits); !d.Allowed {
+			t.Fatalf("dana's request %d = %+v", i, d)
+		}
+	}
+	if d := admit(dana.ID, capUnits); d.Allowed || d.Scope != "member_month" || d.Limit != capUnits || d.Observed != capUnits || d.RetryAfterSeconds < 1 {
+		t.Fatalf("dana past her cap = %+v", d)
+	}
+	// A raised cap admits again: the denial consumed nothing.
+	if d := admit(dana.ID, capUnits+1); !d.Allowed {
+		t.Fatalf("dana under a raised cap = %+v", d)
+	}
+	if d := admit(owner.ID, 0); !d.Allowed {
+		t.Fatalf("the owner beside a capped member = %+v", d)
+	}
+	// A member gone since the policy was cached is held only to the team's caps.
+	if d := admit(uuid.NewString(), 1); !d.Allowed {
+		t.Fatalf("an unknown member = %+v", d)
+	}
+}
+
+// checkAPIConsumerTeamOAuthJoin runs the OAuth join contract: a pending
+// invite is found by its case-folded email on the app, and a link that
+// names it moves the caller's identity into the team, closes the consumer
+// their sign-in enrolled, activates the invite bound to the identity, and
+// refuses a used invite without moving anything.
+func checkAPIConsumerTeamOAuthJoin(t *testing.T, ctx context.Context, st state.Store, accountID, appID string) {
+	t.Helper()
+	teams := st.(state.APIConsumerTeamStore)
+	plans := st.(state.APIConsumerPlanStore)
+	links := st.(state.APIConsumerIdentityLinkStore)
+	free, err := plans.CreateAPIConsumerPlan(ctx, state.APIConsumerPlan{AccountID: accountID, AppID: appID, Name: "join-free"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.(state.APIConsumerSignupStore).PutAPIConsumerSignupSettings(ctx, state.APIConsumerSignupSettings{AccountID: accountID,
+		AppID: appID, Enabled: true, Provider: state.APIConsumerSignupProviderStripe, PlanIDs: []string{free.ID}, KeyScopes: []string{"write"},
+		DisplayName: "Tools", DailyLimit: 10, FreePlanID: free.ID, OAuthConsumers: true}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	minute := now.Truncate(time.Minute)
+	const issuer = "https://login.example"
+	_, solo, _, err := st.(state.APIConsumerIdentityStore).EnrollAPIConsumerIdentity(ctx, state.APIConsumerEnrollment{AccountID: accountID,
+		AppID: appID, Issuer: issuer, Subject: "eve", EffectiveFrom: minute, DayStart: minute.Truncate(24 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := st.CreateAPIConsumer(ctx, accountID, appID, "join-team", "Join team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seats, err := plans.CreateAPIConsumerPlan(ctx, state.APIConsumerPlan{AccountID: accountID, AppID: appID, Name: "join-seats"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.SetAPIConsumerPlanMaxMembers(ctx, accountID, seats.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plans.AssignAPIConsumerPlan(ctx, state.APIConsumerPlanAssignment{AccountID: accountID, AppID: appID, ConsumerID: team.ID,
+		PlanID: seats.ID, EffectiveFrom: minute.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	invite, err := teams.InviteAPIConsumerMember(ctx, state.APIConsumerMemberInvite{AccountID: accountID, ConsumerID: team.ID,
+		Email: "Eve@Example.com", Role: state.APIConsumerMemberMember, TokenHash: []byte(uuid.NewString()), Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := teams.APIConsumerInviteByEmail(ctx, accountID, appID, " eve@example.COM ", now); err != nil || got.ID != invite.ID {
+		t.Fatalf("invite by email = %+v, %v", got, err)
+	}
+	for name, lookup := range map[string]func() (state.APIConsumerMember, error){
+		"another app": func() (state.APIConsumerMember, error) {
+			return teams.APIConsumerInviteByEmail(ctx, accountID, uuid.NewString(), "eve@example.com", now)
+		},
+		"expired": func() (state.APIConsumerMember, error) {
+			return teams.APIConsumerInviteByEmail(ctx, accountID, appID, "eve@example.com", now.Add(api.ConsumerTeamInviteTTL+time.Second))
+		},
+		"another address": func() (state.APIConsumerMember, error) {
+			return teams.APIConsumerInviteByEmail(ctx, accountID, appID, "mallory@example.com", now)
+		},
+	} {
+		if _, err := lookup(); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("invite by email, %s: %v", name, err)
+		}
+	}
+	join := func() (state.APIConsumerIdentity, string, error) {
+		return links.LinkAPIConsumerIdentity(ctx, state.APIConsumerIdentityLink{AccountID: accountID, AppID: appID, Issuer: issuer,
+			Subject: "eve", Email: "eve@example.com", EmailVerified: true, ConsumerID: team.ID, InviteMemberID: invite.ID})
+	}
+	identity, closed, err := join()
+	if err != nil || identity.ConsumerID != team.ID || closed != solo.ID {
+		t.Fatalf("join = %+v %q %v", identity, closed, err)
+	}
+	if c, _ := st.GetAPIConsumerByID(ctx, accountID, solo.ID); c.Active() {
+		t.Fatal("the consumer eve's sign-in enrolled is still active")
+	}
+	if got, err := teams.GetAPIConsumerMember(ctx, accountID, invite.ID); err != nil || got.Status != state.APIConsumerMemberActive ||
+		got.IdentityID != identity.ID || got.JoinedAt == nil {
+		t.Fatalf("eve after joining = %+v, %v", got, err)
+	}
+	if m, err := teams.APIConsumerIdentityMemberID(ctx, accountID, team.ID, identity.ID); err != nil || m != invite.ID {
+		t.Fatalf("eve's identity member = %q, %v", m, err)
+	}
+	if _, _, err := join(); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("join with a used invite: %v", err)
+	}
+	// A used invite moves nobody: a new sign-in stays out of the team.
+	if _, _, err := links.LinkAPIConsumerIdentity(ctx, state.APIConsumerIdentityLink{AccountID: accountID, AppID: appID, Issuer: issuer,
+		Subject: "mallory", ConsumerID: team.ID, InviteMemberID: invite.ID}); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("a second caller on the used invite: %v", err)
+	}
+	// Removing eve unlinks her identity, so a sign-in no longer reaches the team.
+	if _, _, err := teams.RemoveAPIConsumerMember(ctx, accountID, invite.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := links.ListAPIConsumerIdentities(ctx, accountID, appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if id.Subject == "mallory" || id.Subject == "eve" {
+			t.Fatalf("identity left behind: %+v", id)
+		}
+	}
+}
+
 // adr: 20261209184216
 func TestMemStoreAPIConsumerTeams(t *testing.T) {
 	ctx := context.Background()
@@ -295,6 +528,8 @@ func TestMemStoreAPIConsumerTeams(t *testing.T) {
 	accountID, appID := seedConsumerKeyAccountApp(t, ctx, store)
 	checkAPIConsumerTeams(t, ctx, store, accountID, appID)
 	checkAPIConsumerTeamInviteRate(t, ctx, store, accountID, appID)
+	checkAPIConsumerTeamAttribution(t, ctx, store, accountID, appID)
+	checkAPIConsumerTeamOAuthJoin(t, ctx, store, accountID, appID)
 }
 
 // adr: 20261209184216
@@ -303,4 +538,6 @@ func TestPgStoreAPIConsumerTeams(t *testing.T) {
 	accountID, appID := seedConsumerKeyAccountApp(t, ctx, store)
 	checkAPIConsumerTeams(t, ctx, store, accountID, appID)
 	checkAPIConsumerTeamInviteRate(t, ctx, store, accountID, appID)
+	checkAPIConsumerTeamAttribution(t, ctx, store, accountID, appID)
+	checkAPIConsumerTeamOAuthJoin(t, ctx, store, accountID, appID)
 }

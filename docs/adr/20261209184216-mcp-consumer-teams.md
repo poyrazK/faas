@@ -167,6 +167,30 @@ Each invite carries a random token (stored hashed, valid
    of their own yet: consumers have no key API today.
 3. Gateway attribution (`MemberID` on lookups and usage events), member
    usage rollup, member caps in admission, OAuth join on verified email.
+   Built: the key lookup returns the key's member, or for a member-less key
+   the consumer's owner member, so solo consumers (no team rows) carry no
+   member and cost no rollup write. OAuth enrollment answers the member
+   bound to the identity, else the owner (`EnrollOAuthConsumerResponse.
+   member_id`). Usage events carry `member_id` (`ConsumerUsageEvent` field
+   23); apid adds an applied event to the member's day after recording it,
+   so a redelivery is not counted twice and a failed rollup never fails the
+   bill. The plan policy carries the team's active members; a capped
+   member is admitted against `api_consumer_member_admissions` (migration
+   `20261216192328010`), locked after the consumer's and route's rows, and
+   a denial consumes nothing and crosses no team alert. The plan refusal's
+   upgrade link goes only to owners and admins; the member-cap 429 carries
+   none. The OAuth join runs inside enrollment: an invite found by the
+   verified address is accepted in the same transaction that links the
+   identity to the team (`APIConsumerIdentityLink.InviteMemberID`), which
+   closes the caller's own free consumer as `linked:<id>`. The OAuth path
+   has no response to put a `409 consumer_team_join_has_subscription` on,
+   so a caller whose own consumer is on a paid plan stays on it, the invite
+   stays pending, and apid audits `api_consumer.member_join_refused`. A
+   caller enrolled before the invite joins at the gateway's next OAuth
+   lookup, after its cached answer expires. Removing a member also deletes
+   the OAuth identity bound to them, in the same transaction as the key
+   revocation, so they lose the team within the gateway's 15 s OAuth cache
+   and their next sign-in enrolls on their own.
 4. Invite email (needs ADR-20261209184217 §5), webhooks, docs, journey
    (`tests/journeys`: invite, join, member key call, member cap 429,
    remove revokes key).

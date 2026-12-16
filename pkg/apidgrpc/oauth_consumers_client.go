@@ -107,6 +107,9 @@ type OAuthConsumer struct {
 	// AccountTools is the app's opt-in to MCP account tools
 	// (ADR-20261125194510); an older apid never sets it.
 	AccountTools bool
+	// MemberID is the caller's team member (ADR-20261209184216 §3); an
+	// older apid never sets it.
+	MemberID string
 }
 
 // EnrollOAuthConsumer returns the consumer issuer and subject are on the
@@ -118,7 +121,8 @@ func (c OAuthConsumers) EnrollOAuthConsumer(ctx context.Context, accountID, appI
 		EmailVerified: email.Verified})
 	switch status.Code(err) {
 	case codes.OK:
-		return OAuthConsumer{ID: resp.GetConsumerId(), Active: resp.GetActive(), AccountTools: resp.GetAccountTools()}, nil
+		return OAuthConsumer{ID: resp.GetConsumerId(), Active: resp.GetActive(), AccountTools: resp.GetAccountTools(),
+			MemberID: resp.GetMemberId()}, nil
 	case codes.FailedPrecondition, codes.Unimplemented:
 		// An apid older than the RPC enrolls nobody (ADR-20261124094745).
 		return OAuthConsumer{}, ErrOAuthConsumersOff

@@ -16,6 +16,7 @@ type fakeConsumerPlanStore struct {
 	policyCalls int
 	admitUnits  []int64
 	admitRoutes []string
+	admitted    []ConsumerPlanPolicy
 }
 
 func (f *fakeConsumerPlanStore) ConsumerPlanPolicy(context.Context, string, string, string) (ConsumerPlanPolicy, error) {
@@ -23,9 +24,10 @@ func (f *fakeConsumerPlanStore) ConsumerPlanPolicy(context.Context, string, stri
 	return f.policy, f.policyErr
 }
 
-func (f *fakeConsumerPlanStore) AdmitConsumerPlanRequest(_ context.Context, _, _ string, _ ConsumerPlanPolicy, route string, units int64) (ConsumerPlanDecision, error) {
+func (f *fakeConsumerPlanStore) AdmitConsumerPlanRequest(_ context.Context, _, _ string, policy ConsumerPlanPolicy, route string, units int64) (ConsumerPlanDecision, error) {
 	f.admitUnits = append(f.admitUnits, units)
 	f.admitRoutes = append(f.admitRoutes, route)
+	f.admitted = append(f.admitted, policy)
 	return f.decision, nil
 }
 
@@ -90,6 +92,56 @@ func TestEnforceConsumerPlan(t *testing.T) {
 			t.Fatal("anonymous or smoke traffic was plan-limited")
 		}
 	})
+}
+
+// adr: 20261209184216 — a member with their own cap is admitted against it
+// on an otherwise unlimited plan; past it they get 429
+// consumer_member_limit_exceeded without the team's upgrade link, which
+// only owners and admins are shown.
+func TestEnforceConsumerMemberCap(t *testing.T) {
+	app := App{ID: "app-1", AccountID: "acct-1"}
+	members := map[string]ConsumerPlanMember{"owner": {Manager: true}, "capped": {MonthlyUnitCap: 5}, "free": {}}
+	memberRequest := func(memberID string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/generate", nil)
+		r = r.WithContext(withAuthenticated(r.Context(), Authenticated{ConsumerID: "consumer-1", ConsumerMemberID: memberID}))
+		return withBillingRoute(r, "GET /items")
+	}
+	t.Run("only a capped member is admitted against a counter", func(t *testing.T) {
+		store := &fakeConsumerPlanStore{policy: ConsumerPlanPolicy{Members: members}, decision: ConsumerPlanDecision{Allowed: true}}
+		h := (&Handler{apiMonetization: monetizationOn}).WithConsumerPlanStore(store)
+		for _, id := range []string{"owner", "free", "capped"} {
+			if !h.enforceConsumerPlan(httptest.NewRecorder(), memberRequest(id), &statusRecorder{}, app, false) {
+				t.Fatalf("%s denied", id)
+			}
+		}
+		if len(store.admitted) != 1 || store.admitted[0].MemberID != "capped" || store.admitted[0].MemberMonthlyUnitCap != 5 {
+			t.Fatalf("admitted policies = %+v", store.admitted)
+		}
+	})
+	t.Run("past the member cap", func(t *testing.T) {
+		store := &fakeConsumerPlanStore{policy: ConsumerPlanPolicy{Members: members},
+			decision: ConsumerPlanDecision{Scope: "member_month", Limit: 5, Observed: 5, RetryAfterSeconds: 3600}}
+		h := (&Handler{apiMonetization: monetizationOn}).WithConsumerPlanStore(store)
+		w := httptest.NewRecorder()
+		if h.enforceConsumerPlan(w, memberRequest("capped"), &statusRecorder{}, app, false) {
+			t.Fatal("capped member admitted")
+		}
+		body := w.Body.String()
+		if w.Code != http.StatusTooManyRequests || !strings.Contains(body, "consumer_member_limit_exceeded") || strings.Contains(body, "upgrade_url") {
+			t.Fatalf("code=%d body=%s", w.Code, body)
+		}
+	})
+	for _, tc := range []struct {
+		member string
+		offers bool
+	}{{"owner", true}, {"free", false}, {"", true}} {
+		if got := (ConsumerPlanPolicy{Members: members}).offersUpgrade(tc.member); got != tc.offers {
+			t.Errorf("offersUpgrade(%q) = %v, want %v", tc.member, got, tc.offers)
+		}
+	}
+	if !(ConsumerPlanPolicy{}).offersUpgrade("anyone") {
+		t.Error("a consumer without a team hides its upgrade link")
+	}
 }
 
 // adr: 1306 — a spend-capped consumer gets a 402 on any plan, before any

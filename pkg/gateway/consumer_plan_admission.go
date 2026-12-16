@@ -36,13 +36,46 @@ type ConsumerPlanPolicy struct {
 	// invoice of the consumer overdue under its app's policy (ADR-1315).
 	OverdueBlocked bool
 	OverdueDueAt   time.Time
+	// Members are the consumer's active team members by ID; nil without a
+	// team (ADR-20261209184216 §5).
+	Members map[string]ConsumerPlanMember
+	// MemberID and MemberMonthlyUnitCap are the request's member and its
+	// own monthly unit cap (0 = none), set per request by forMember.
+	MemberID             string
+	MemberMonthlyUnitCap int64
+}
+
+// ConsumerPlanMember is an active team member as admission sees it.
+type ConsumerPlanMember struct {
+	MonthlyUnitCap int64
+	// Manager is an owner or admin.
+	Manager bool
+}
+
+// forMember returns the policy for one request by memberID: a member with
+// a cap is admitted against it as well as the team's plan.
+func (p ConsumerPlanPolicy) forMember(memberID string) ConsumerPlanPolicy {
+	p.MemberID, p.MemberMonthlyUnitCap = "", 0
+	if m, ok := p.Members[memberID]; ok && m.MonthlyUnitCap > 0 {
+		p.MemberID, p.MemberMonthlyUnitCap = memberID, m.MonthlyUnitCap
+	}
+	return p
+}
+
+// offersUpgrade reports whether a refusal shows the team's upgrade link to
+// memberID: only owners and admins of a team see it (ADR-20261209184216 §5).
+func (p ConsumerPlanPolicy) offersUpgrade(memberID string) bool {
+	if p.Members == nil || memberID == "" {
+		return true
+	}
+	return p.Members[memberID].Manager
 }
 
 // limits reports whether route needs a counter: the plan has a plan-wide
 // limit, or caps this route. A plan that caps only some routes costs other
 // routes one cached lookup and no counter write.
 func (p ConsumerPlanPolicy) limits(route string) bool {
-	if p.MaxRequestsPerMinute > 0 || p.MaxUnitsPerMonth > 0 {
+	if p.MaxRequestsPerMinute > 0 || p.MaxUnitsPerMonth > 0 || p.MemberMonthlyUnitCap > 0 {
 		return true
 	}
 	_, ok := p.RouteLimits[route]
@@ -137,6 +170,9 @@ func (h *Handler) enforceConsumerPlan(w http.ResponseWriter, r *http.Request, re
 		h.denyOverdue(w, r, rec, app, policy)
 		return false
 	}
+	if err == nil {
+		policy = policy.forMember(auth.ConsumerMemberID)
+	}
 	route := planRouteFrom(r)
 	if err == nil && !policy.limits(route) {
 		return true
@@ -161,11 +197,12 @@ func (h *Handler) enforceConsumerPlan(w http.ResponseWriter, r *http.Request, re
 	suppressFinancialUsage(r)
 	w.Header().Set("Retry-After", strconv.FormatInt(max(1, decision.RetryAfterSeconds), 10))
 	w.Header().Set("X-Faas-Rate-Limit-Scope", "consumer-plan-"+strings.ReplaceAll(decision.Scope, "_", "-"))
-	problem := api.NewProblem(http.StatusTooManyRequests, api.CodeConsumerPlanLimitExceeded, "Plan limit exceeded", consumerPlanDenialDetail(decision, route))
-	if strings.HasPrefix(decision.Scope, "route_") {
-		problem = problem.WithLimit(decision.Limit, decision.Observed).WithDocs("https://gregale.dev/docs/api-monetization#route-limits")
+	problem := consumerPlanProblem(decision, route)
+	// A member's own cap is the team's choice, not the plan's: no upgrade
+	// lifts it, and only owners and admins see the team's upgrade link.
+	if decision.Scope != "member_month" && policy.offersUpgrade(auth.ConsumerMemberID) {
+		problem.UpgradeURL = h.consumerUpgradeURL(r.Context(), app, consumerID)
 	}
-	problem.UpgradeURL = h.consumerUpgradeURL(r.Context(), app, consumerID)
 	// ADR-20261125230541: an MCP client reads a JSON-RPC answer, not the 429.
 	if !h.writeMCPPlanRefusal(w, r, mcpPlanRefusal{code: problem.Code, message: mcpPlanRefusalMessage(decision, route),
 		upgradeURL: problem.UpgradeURL, retryAfter: max(1, decision.RetryAfterSeconds),
@@ -176,9 +213,25 @@ func (h *Handler) enforceConsumerPlan(w http.ResponseWriter, r *http.Request, re
 	return false
 }
 
+// consumerPlanProblem is the 429 for a denied admission.
+func consumerPlanProblem(decision ConsumerPlanDecision, route string) *api.Problem {
+	if decision.Scope == "member_month" {
+		return api.NewProblem(http.StatusTooManyRequests, api.CodeConsumerMemberLimitExceeded, "Member limit exceeded",
+			consumerPlanDenialDetail(decision, route)).WithLimit(decision.Limit, decision.Observed).
+			WithDocs("https://gregale.dev/docs/api-monetization#consumer-teams")
+	}
+	problem := api.NewProblem(http.StatusTooManyRequests, api.CodeConsumerPlanLimitExceeded, "Plan limit exceeded", consumerPlanDenialDetail(decision, route))
+	if strings.HasPrefix(decision.Scope, "route_") {
+		problem = problem.WithLimit(decision.Limit, decision.Observed).WithDocs("https://gregale.dev/docs/api-monetization#route-limits")
+	}
+	return problem
+}
+
 func consumerPlanDenialDetail(decision ConsumerPlanDecision, route string) string {
 	limit, observed := strconv.FormatInt(decision.Limit, 10), strconv.FormatInt(decision.Observed, 10)
 	switch decision.Scope {
+	case "member_month":
+		return "your team allows you " + limit + " units per month; " + observed + " are used"
 	case "month":
 		return "the consumer's plan allows " + limit + " units per month; " + observed + " are used"
 	case "route_minute":

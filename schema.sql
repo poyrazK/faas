@@ -39552,6 +39552,27 @@ COMMENT ON TABLE public.api_consumer_identities IS 'OAuth identities (issuer + s
 
 
 --
+-- Name: api_consumer_member_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_member_admissions (
+    member_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    month_start timestamp with time zone NOT NULL,
+    month_used bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT api_consumer_member_admissions_used_chk CHECK ((month_used >= 0))
+);
+
+
+--
+-- Name: TABLE api_consumer_member_admissions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_member_admissions IS 'Cross-replica admission counters for team member monthly unit caps: units admitted this UTC month.';
+
+
+--
 -- Name: api_consumer_member_usage_days; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78421,6 +78442,14 @@ ALTER TABLE ONLY public.api_consumer_identities
 
 
 --
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_pkey PRIMARY KEY (member_id);
+
+
+--
 -- Name: api_consumer_member_usage_days api_consumer_member_usage_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -96183,6 +96212,20 @@ CREATE INDEX api_consumer_identities_consumer_idx ON public.api_consumer_identit
 
 
 --
+-- Name: api_consumer_member_admissions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_admissions_account_idx ON public.api_consumer_member_admissions USING btree (account_id);
+
+
+--
+-- Name: api_consumer_member_admissions_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_admissions_consumer_idx ON public.api_consumer_member_admissions USING btree (consumer_id);
+
+
+--
 -- Name: api_consumer_member_usage_days_day_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -96194,6 +96237,13 @@ CREATE INDEX api_consumer_member_usage_days_day_idx ON public.api_consumer_membe
 --
 
 CREATE INDEX api_consumer_member_usage_days_member_idx ON public.api_consumer_member_usage_days USING btree (member_id, day);
+
+
+--
+-- Name: api_consumer_members_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_members_active_idx ON public.api_consumer_members USING btree (consumer_id) WHERE (status = 'active'::text);
 
 
 --
@@ -120000,6 +120050,30 @@ ALTER TABLE ONLY public.api_consumer_identities
 
 ALTER TABLE ONLY public.api_consumer_identities
     ADD CONSTRAINT api_consumer_identities_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_member_id_fkey FOREIGN KEY (member_id) REFERENCES public.api_consumer_members(id) ON DELETE CASCADE;
 
 
 --

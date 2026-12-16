@@ -899,6 +899,10 @@ type ConsumerKey struct {
 	// EnvironmentID is the key's consumer's environment; empty is
 	// production (ADR-20261104120000 amendment 2026-11-22).
 	EnvironmentID string
+	// MemberID is the team member the key's usage is attributed to: the
+	// key's own member, or for a member-less key the consumer's owner
+	// member. Empty when the consumer has no team (ADR-20261209184216 §3).
+	MemberID string
 }
 
 // APIConsumerUsageEvent is the durable, billing-oriented usage increment

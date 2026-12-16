@@ -34851,7 +34851,7 @@ func (s *PgStore) ListDistinctUpstreamHostHashes(ctx context.Context) ([]DataUps
 func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 	var k ConsumerKey
 	var scopes []string
-	var consumerID *string
+	var consumerID, memberID *string
 	var expiresAt, lastUsedAt, revokedAt *time.Time
 	if err := row.Scan(
 		&k.ID,
@@ -34867,11 +34867,15 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 		&lastUsedAt,
 		&revokedAt,
 		&k.EnvironmentID,
+		&memberID,
 	); err != nil {
 		return ConsumerKey{}, err
 	}
 	if consumerID != nil {
 		k.ConsumerID = *consumerID
+	}
+	if memberID != nil {
+		k.MemberID = *memberID
 	}
 	k.Scopes = scopes
 	k.ExpiresAt = expiresAt
@@ -34883,7 +34887,11 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 // consumerKeySelectCols is the column list every read uses. Keeping
 // the order stable means scanConsumerKeyRow above is the single scan
 // helper, not five copies.
-const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at, coalesce(environment_id::text, '')`
+// The last column is the member the key's usage is attributed to
+// (ADR-20261209184216 §3): its own member, or for a member-less key the
+// consumer's owner member when the consumer has a team row.
+const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at, coalesce(environment_id::text, ''),
+	coalesce(consumer_keys.member_id, (select m.id from api_consumer_members m where m.consumer_id = consumer_keys.consumer_id and m.role = 'owner'))::text`
 
 func (s *PgStore) CreateConsumerKey(ctx context.Context, accountID, appID, name, prefix string, hash []byte, scopes []string, expiresAt *time.Time) (ConsumerKey, error) {
 	if accountID == "" || appID == "" {

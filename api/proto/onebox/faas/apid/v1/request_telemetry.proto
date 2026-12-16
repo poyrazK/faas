@@ -195,6 +195,10 @@ message ConsumerUsageEvent {
   string status_outcome = 21;
   // Latency of a call the guest answered, in milliseconds; 0 otherwise.
   int32 latency_ms = 22;
+  // member_id is the consumer's team member the request is attributed to
+  // (ADR-20261209184216 §5); empty for a consumer without a team and from
+  // older gateways.
+  string member_id = 23;
 }
 
 message ConsumerUsageReceipt {

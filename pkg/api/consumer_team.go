@@ -7,7 +7,10 @@ import "time"
 
 // Consumer team problem codes.
 const (
-	CodeConsumerTeamMemberCap         = "consumer_team_member_cap"
+	CodeConsumerTeamMemberCap = "consumer_team_member_cap"
+	// CodeConsumerMemberLimitExceeded is a team member past their own
+	// monthly unit cap; the rest of the team keeps working.
+	CodeConsumerMemberLimitExceeded   = "consumer_member_limit_exceeded"
 	CodeConsumerTeamOverMemberCap     = "consumer_team_over_member_cap"
 	CodeConsumerTeamInviteRateLimited = "consumer_team_invite_rate_limited"
 	CodeConsumerTeamForbidden         = "consumer_team_forbidden"
