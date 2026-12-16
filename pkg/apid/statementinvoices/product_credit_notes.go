@@ -241,20 +241,27 @@ func (i creditNoteIssue) creditLine(ctx context.Context) (string, int64, *api.Pr
 	if err != nil {
 		return "", 0, productDocumentProblem(err)
 	}
-	receipt, err := i.notes.GetProductBillingReceipt(ctx, i.scope, i.doc.OperationID)
-	if err != nil {
-		return "", 0, api.ErrInternal("could not load the credited run's receipt")
-	}
 	unit, err := billing.StripeMinorUnit(i.statement.Currency)
 	if err != nil {
 		return "", 0, statementInvoiceProblem(err)
 	}
-	key, ok, err := CreditNoteLineKey(statement, receipt.Receipt, unit)
+	var key string
+	var ok bool
+	if i.doc.CreditTarget == api.ProductCreditTargetFee {
+		// A fee credit credits the plan fee's line (amendment 1).
+		key, ok, err = CreditNoteFeeLineKey(statement, unit)
+	} else {
+		receipt, receiptErr := i.notes.GetProductBillingReceipt(ctx, i.scope, i.doc.OperationID)
+		if receiptErr != nil {
+			return "", 0, api.ErrInternal("could not load the credited run's receipt")
+		}
+		key, ok, err = CreditNoteLineKey(statement, receipt.Receipt, unit)
+	}
 	if err != nil {
 		return "", 0, statementInvoiceProblem(err)
 	}
 	if !ok {
-		return "", 0, creditNoteConflict("The credited run has no line on the statement's invoice.")
+		return "", 0, creditNoteConflict("The credited run or fee has no line on the statement's invoice.")
 	}
 	amount := unit.FromMillicents(-i.doc.AmountMillicents)
 	if amount <= 0 {
@@ -275,6 +282,21 @@ func CreditNoteLineKey(statement api.ProductBillingDocument, receipt api.Product
 	label := fmt.Sprintf("successful %s runs on plan %s", receipt.Feature, receipt.Plan)
 	for i, line := range inv.In(unit).Lines {
 		if line.Fee == "" && line.Label == label && line.PriceMillicentsPerUnit == receipt.UnitPriceMillicents {
+			return fmt.Sprint(i), true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// CreditNoteFeeLineKey is the export line key of the statement's plan fee
+// line (ADR-20261215162338 amendment 1).
+func CreditNoteFeeLineKey(statement api.ProductBillingDocument, unit billing.MinorUnit) (string, bool, error) {
+	inv, err := billing.ProductControlStatementInvoice(statement)
+	if err != nil {
+		return "", false, err
+	}
+	for i, line := range inv.In(unit).Lines {
+		if line.Fee == state.StatementFeeBase {
 			return fmt.Sprint(i), true, nil
 		}
 	}
