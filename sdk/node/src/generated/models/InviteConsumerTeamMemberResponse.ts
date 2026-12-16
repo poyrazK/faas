@@ -10,7 +10,7 @@ export type InviteConsumerTeamMemberResponse = {
   member: ConsumerTeamMember;
   join_url: string;
   /**
-   * Whether Gregale emailed the invite.
+   * Whether Gregale emailed the invite; true only when consumer email is on for the server and the send succeeded. Otherwise share join_url yourself.
    */
   emailed: boolean;
 };

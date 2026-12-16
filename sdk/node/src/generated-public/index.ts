@@ -75,6 +75,7 @@ export type { AlertObservedIncidentOpeningEvidence } from './models/AlertObserve
 export type { AlertPresetResponse } from './models/AlertPresetResponse.js';
 export type { AlertRuleResponse } from './models/AlertRuleResponse.js';
 export type { AnalyticsExportEvent } from './models/AnalyticsExportEvent.js';
+export type { APIConsumerMemberWebhookPayload } from './models/APIConsumerMemberWebhookPayload.js';
 export type { APIKeyExportResponse } from './models/APIKeyExportResponse.js';
 export type { APIKeyResponse } from './models/APIKeyResponse.js';
 export type { APISandboxComparisonBaseline } from './models/APISandboxComparisonBaseline.js';

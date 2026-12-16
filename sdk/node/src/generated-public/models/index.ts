@@ -3,6 +3,7 @@
 
 export type { AIDeploymentUsage } from './AIDeploymentUsage.js';
 export type { AIDeploymentUsageList } from './AIDeploymentUsageList.js';
+export type { APIConsumerMemberWebhookPayload } from './APIConsumerMemberWebhookPayload.js';
 export type { APIKeyExportResponse } from './APIKeyExportResponse.js';
 export type { APIKeyResponse } from './APIKeyResponse.js';
 export type { APISandboxComparisonBaseline } from './APISandboxComparisonBaseline.js';

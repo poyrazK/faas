@@ -3,7 +3,9 @@ package state_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +24,11 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	teams := st.(state.APIConsumerTeamStore)
 	plans := st.(state.APIConsumerPlanStore)
 	consumer, err := st.CreateAPIConsumer(ctx, accountID, appID, "team", "Team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := st.CreateAppWebhook(ctx, state.AppWebhook{AppID: appID, AccountID: accountID, TargetURL: "https://owner.example/team",
+		SecretSealed: []byte("sealed"), Enabled: true, EventFilter: []string{api.WebhookEventConsumerMemberJoined, api.WebhookEventConsumerMemberRemoved}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +258,31 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	}
 	if _, err := teams.GetAPIConsumerMember(ctx, uuid.NewString(), bob.ID); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("get on another account: %v", err)
+	}
+
+	// Alice joined and left, Bob joined; pending invites send nothing.
+	outbox := st.(state.AppWebhookEventOutboxStore)
+	want := map[string]bool{
+		api.WebhookEventConsumerMemberJoined + ":" + alice.ID:  true,
+		api.WebhookEventConsumerMemberRemoved + ":" + alice.ID: true,
+		api.WebhookEventConsumerMemberJoined + ":" + bob.ID:    true,
+	}
+	for key := range want {
+		event, source, _ := strings.Cut(key, ":")
+		if _, err := outbox.RelayAppWebhookEventOutboxSource(ctx, state.AppWebhookEvent(event), source); err != nil {
+			t.Fatalf("relay %s: %v", key, err)
+		}
+	}
+	deliveries, _, err := st.ListAppWebhookDeliveries(ctx, appID, hook.ID, 10, "")
+	if err != nil || len(deliveries) != len(want) {
+		t.Fatalf("member deliveries = %+v, %v; want %d", deliveries, err, len(want))
+	}
+	for _, d := range deliveries {
+		var p api.APIConsumerMemberWebhookPayload
+		if err := json.Unmarshal(d.Payload, &p); err != nil || !want[string(d.Event)+":"+p.MemberID] || p.ConsumerID != consumer.ID ||
+			p.ExternalRef != "team" || p.Email == "" || p.OccurredAt.IsZero() {
+			t.Fatalf("%s payload = %s, %v", d.Event, d.Payload, err)
+		}
 	}
 }
 

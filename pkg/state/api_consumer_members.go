@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -379,6 +380,7 @@ func (m *MemStore) AcceptAPIConsumerInvite(_ context.Context, tokenHash []byte, 
 		}
 		mem.Status, mem.JoinedAt, mem.InviteExpiresAt, mem.tokenHash, mem.IdentityID = APIConsumerMemberActive, &now, nil, nil, identityID
 		m.apiConsumerMembers[id] = mem
+		m.enqueueMemberWebhookLocked(AppWebhookEventConsumerMemberJoined, mem.APIConsumerMember, now)
 		return mem.APIConsumerMember, nil
 	}
 	return APIConsumerMember{}, ErrNotFound
@@ -440,6 +442,9 @@ func (m *MemStore) RemoveAPIConsumerMember(_ context.Context, accountID, memberI
 	}
 	if id, ok := m.apiConsumerIdentities[mem.IdentityID]; ok && id.ConsumerID == mem.ConsumerID {
 		delete(m.apiConsumerIdentities, mem.IdentityID)
+	}
+	if mem.JoinedAt != nil {
+		m.enqueueMemberWebhookLocked(AppWebhookEventConsumerMemberRemoved, mem.APIConsumerMember, now)
 	}
 	return mem.APIConsumerMember, revoked, nil
 }
@@ -724,7 +729,12 @@ func (s *PgStore) AcceptAPIConsumerInvite(ctx context.Context, tokenHash []byte,
 	if len(tokenHash) == 0 || (identityID != "" && !validUUIDs(identityID)) {
 		return APIConsumerMember{}, ErrNotFound
 	}
-	out, err := scanAPIConsumerMember(s.pool.QueryRow(ctx, `update api_consumer_members
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return APIConsumerMember{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	out, err := scanAPIConsumerMember(tx.QueryRow(ctx, `update api_consumer_members
 		   set status = 'active', joined_at = $2, invite_token_hash = null, invite_expires_at = null,
 		       identity_id = nullif($3, '')::uuid
 		 where invite_token_hash = $1 and status = 'invited' and invite_expires_at > $2
@@ -732,7 +742,13 @@ func (s *PgStore) AcceptAPIConsumerInvite(ctx context.Context, tokenHash []byte,
 	if isUniqueViolation(err) {
 		return APIConsumerMember{}, ErrConflict
 	}
-	return out, err
+	if err != nil {
+		return APIConsumerMember{}, err
+	}
+	if err := enqueueMemberWebhookTx(ctx, tx, AppWebhookEventConsumerMemberJoined, out, now); err != nil {
+		return APIConsumerMember{}, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func (s *PgStore) UpdateAPIConsumerMember(ctx context.Context, accountID, memberID string, u APIConsumerMemberUpdate) (APIConsumerMember, error) {
@@ -799,6 +815,12 @@ func (s *PgStore) RemoveAPIConsumerMember(ctx context.Context, accountID, member
 		if _, err := tx.Exec(ctx, `delete from api_consumer_identities where id = $1::uuid and consumer_id = $2::uuid`,
 			mem.IdentityID, mem.ConsumerID); err != nil {
 			return APIConsumerMember{}, 0, fmt.Errorf("unlink member identity: %w", err)
+		}
+	}
+	// A withdrawn invite never joined, so no one hears it left.
+	if mem.JoinedAt != nil {
+		if err := enqueueMemberWebhookTx(ctx, tx, AppWebhookEventConsumerMemberRemoved, mem, now); err != nil {
+			return APIConsumerMember{}, 0, err
 		}
 	}
 	return mem, int(tag.RowsAffected()), tx.Commit(ctx)
@@ -1126,4 +1148,35 @@ func (s *PgStore) APIConsumerInviteByToken(ctx context.Context, tokenHash []byte
 	}
 	return scanAPIConsumerMember(s.pool.QueryRow(ctx, `select `+apiConsumerMemberCols+` from api_consumer_members
 		where invite_token_hash = $1 and status = 'invited' and invite_expires_at > $2::timestamptz`, tokenHash, now))
+}
+
+// memberWebhookPayload is the consumer.member_joined and
+// consumer.member_removed payload (ADR-20261209184216 §6).
+func memberWebhookPayload(mem APIConsumerMember, externalRef string, at time.Time) (json.RawMessage, error) {
+	return json.Marshal(api.APIConsumerMemberWebhookPayload{AppID: mem.AppID, ConsumerID: mem.ConsumerID, ExternalRef: externalRef,
+		MemberID: mem.ID, Email: mem.Email, Role: string(mem.Role), OccurredAt: at.UTC()})
+}
+
+// enqueueMemberWebhookLocked queues a member event for the app's webhooks.
+// Callers hold m.mu.
+func (m *MemStore) enqueueMemberWebhookLocked(event AppWebhookEvent, mem APIConsumerMember, at time.Time) {
+	payload, err := memberWebhookPayload(mem, m.apiConsumers[mem.ConsumerID].ExternalRef, at)
+	if err != nil {
+		return
+	}
+	m.enqueueAppWebhookEventLocked(mem.AccountID, mem.AppID, event, mem.ID, payload, at)
+}
+
+// enqueueMemberWebhookTx queues a member event in the transaction that
+// changed the member, keyed by the member so it is sent once.
+func enqueueMemberWebhookTx(ctx context.Context, tx pgx.Tx, event AppWebhookEvent, mem APIConsumerMember, at time.Time) error {
+	var externalRef string
+	if err := tx.QueryRow(ctx, `select external_ref from api_consumers where id = $1::uuid`, mem.ConsumerID).Scan(&externalRef); err != nil {
+		return fmt.Errorf("read consumer for member webhook: %w", err)
+	}
+	payload, err := memberWebhookPayload(mem, externalRef, at)
+	if err != nil {
+		return err
+	}
+	return enqueueAppWebhookEventTx(ctx, tx, mem.AccountID, mem.AppID, event, mem.ID, payload)
 }

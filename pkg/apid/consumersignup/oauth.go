@@ -134,6 +134,9 @@ func (s *Service) joinTeamByEmail(ctx context.Context, app state.App, in state.A
 		fields["closed_consumer_id"] = closed
 	}
 	s.Host.Audit(ctx, "api_consumer.member_joined", app.AccountID, fields)
+	if outbox, ok := s.Host.Store().(state.AppWebhookEventOutboxStore); ok {
+		_, _ = outbox.RelayAppWebhookEventOutboxSource(ctx, state.AppWebhookEventConsumerMemberJoined, invite.ID)
+	}
 	return consumer, identity, true
 }
 

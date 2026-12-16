@@ -194,6 +194,20 @@ Each invite carries a random token (stored hashed, valid
 4. Invite email (needs ADR-20261209184217 §5), webhooks, docs, journey
    (`tests/journeys`: invite, join, member key call, member cap 429,
    remove revokes key).
+   Built: the invite is emailed when the seller turned consumer email on
+   and the server status is released (ADR-20261209184217 §5); the answer's
+   `emailed` says whether it was sent, and `join_url` is always there. The
+   invite email has no unsubscribe link and does not count against the
+   server's daily email limit: a person on the team asked for this one
+   message, and the invite rate (`api.ConsumerTeamInvitesPerHour`) bounds
+   it. A failed send is logged and leaves the invite valid.
+   `consumer.member_joined` is enqueued in the transaction that activates
+   the member (key join and OAuth join), `consumer.member_removed` in the
+   one that removes a joined member; a withdrawn invite sends nothing. The
+   source id is the member id, so each fires once per member. Migrations
+   `20261216213210100`–`120` widen the outbox event CHECK in three steps.
+   `consumer.usage_threshold` carries `member_id` for a team member's call
+   (not stored on the alert row). Journey `TestConsumerTeams`.
 
 ## Compatibility
 

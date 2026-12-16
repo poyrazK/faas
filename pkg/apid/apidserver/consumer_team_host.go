@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -43,6 +44,31 @@ func (h consumerTeamHost) IssueConsumerKey(ctx context.Context, consumer state.A
 
 func (h consumerTeamHost) Audit(ctx context.Context, event, accountID string, fields map[string]any) {
 	h.s.audit.Emit(ctx, event, &accountID, fields)
+}
+
+func (h consumerTeamHost) ConsumerEmailOn(ctx context.Context, app state.App) bool {
+	emails, ok := h.s.store.(state.APIConsumerEmailStore)
+	if !ok {
+		return false
+	}
+	if on, err := emails.APIConsumerEmailEnabled(ctx, app.AccountID, app.ID); err != nil || !on {
+		return false
+	}
+	released, err := consumerSignupHost(h).ServerStatusReleased(ctx, app.AccountID)
+	return err == nil && released
+}
+
+func (h consumerTeamHost) SendEmail(ctx context.Context, to, subject, text, messageID string) error {
+	if h.s.mailer == nil {
+		return errors.New("no mailer configured")
+	}
+	return h.s.mailer.Send(ctx, Message{To: []string{to}, Subject: subject, TextBody: text, MessageID: messageID})
+}
+
+func (h consumerTeamHost) RelayWebhook(ctx context.Context, event state.AppWebhookEvent, sourceID string) {
+	if outbox, ok := h.s.store.(state.AppWebhookEventOutboxStore); ok {
+		_, _ = outbox.RelayAppWebhookEventOutboxSource(ctx, event, sourceID)
+	}
 }
 
 // teamsReleased reports whether the api_consumer_teams flag is on for acct.

@@ -39,8 +39,9 @@ type ConsumerPlanPolicy struct {
 	// Members are the consumer's active team members by ID; nil without a
 	// team (ADR-20261209184216 §5).
 	Members map[string]ConsumerPlanMember
-	// MemberID and MemberMonthlyUnitCap are the request's member and its
-	// own monthly unit cap (0 = none), set per request by forMember.
+	// MemberID and MemberMonthlyUnitCap are the request's member (named in
+	// a usage alert it crosses) and its own monthly unit cap (0 = none),
+	// set per request by forMember.
 	MemberID             string
 	MemberMonthlyUnitCap int64
 }
@@ -56,8 +57,8 @@ type ConsumerPlanMember struct {
 // a cap is admitted against it as well as the team's plan.
 func (p ConsumerPlanPolicy) forMember(memberID string) ConsumerPlanPolicy {
 	p.MemberID, p.MemberMonthlyUnitCap = "", 0
-	if m, ok := p.Members[memberID]; ok && m.MonthlyUnitCap > 0 {
-		p.MemberID, p.MemberMonthlyUnitCap = memberID, m.MonthlyUnitCap
+	if m, ok := p.Members[memberID]; ok {
+		p.MemberID, p.MemberMonthlyUnitCap = memberID, max(m.MonthlyUnitCap, 0)
 	}
 	return p
 }

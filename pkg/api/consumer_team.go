@@ -134,3 +134,22 @@ type JoinConsumerTeamResponse struct {
 func ValidConsumerTeamInviteRole(role string) bool {
 	return role == ConsumerTeamRoleAdmin || role == ConsumerTeamRoleMember
 }
+
+// Webhook events about consumer teams (ADR-20261209184216 §6).
+const (
+	WebhookEventConsumerMemberJoined  = "consumer.member_joined"
+	WebhookEventConsumerMemberRemoved = "consumer.member_removed"
+)
+
+// APIConsumerMemberWebhookPayload is delivered with consumer.member_joined
+// when a person accepts a team invite (by key or by OAuth sign-in) and with
+// consumer.member_removed when an owner or admin removes a member.
+type APIConsumerMemberWebhookPayload struct {
+	AppID       string    `json:"app_id"`
+	ConsumerID  string    `json:"consumer_id"`
+	ExternalRef string    `json:"external_ref"`
+	MemberID    string    `json:"member_id"`
+	Email       string    `json:"email"`
+	Role        string    `json:"role"`
+	OccurredAt  time.Time `json:"occurred_at"`
+}

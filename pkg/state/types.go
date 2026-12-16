@@ -4520,6 +4520,8 @@ const (
 	AppWebhookEventConsumerSignedUp                        AppWebhookEvent = "consumer.signed_up"
 	AppWebhookEventConsumerPlanChanged                     AppWebhookEvent = "consumer.plan_changed"
 	AppWebhookEventConsumerClosed                          AppWebhookEvent = "consumer.closed"
+	AppWebhookEventConsumerMemberJoined                    AppWebhookEvent = api.WebhookEventConsumerMemberJoined
+	AppWebhookEventConsumerMemberRemoved                   AppWebhookEvent = api.WebhookEventConsumerMemberRemoved
 	AppWebhookEventStoredWorkflowPaused                    AppWebhookEvent = "stored_workflow.paused"
 	AppWebhookEventRealtimeConsumerGroupLagExceeded        AppWebhookEvent = "realtime.consumer_group.lag_exceeded"
 	AppWebhookEventRealtimeConsumerGroupLagRecovered       AppWebhookEvent = "realtime.consumer_group.lag_recovered"
@@ -4691,6 +4693,8 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventConsumerSignedUp,
 	AppWebhookEventConsumerPlanChanged,
 	AppWebhookEventConsumerClosed,
+	AppWebhookEventConsumerMemberJoined,
+	AppWebhookEventConsumerMemberRemoved,
 	AppWebhookEventOutboundAIBudgetThreshold,
 	AppWebhookEventOutboundAIQualityDrift,
 	AppWebhookEventPlatformTenantStatementFinalized,

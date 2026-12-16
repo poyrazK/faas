@@ -166097,7 +166097,7 @@ components:
 
     APIConsumerUsageThresholdWebhookPayload:
       type: object
-      description: Data delivered with consumer.usage_threshold when a consumer crosses a plan alert threshold. alert_id is stable across retries.
+      description: Data delivered with consumer.usage_threshold when a consumer crosses a plan alert threshold. alert_id is stable across retries; member_id names the team member whose call crossed it.
       required: [alert_id, app_id, consumer_id, external_ref, plan_id, threshold_percent, limit_units, used_units, month_start, crossed_at]
       properties:
         alert_id: { type: string, format: uuid }
@@ -166110,6 +166110,7 @@ components:
         used_units: { type: integer, format: int64, minimum: 0 }
         month_start: { type: string, format: date-time }
         crossed_at: { type: string, format: date-time }
+        member_id: { type: string, format: uuid, description: "The team member whose call crossed the threshold; absent for a consumer without a team." }
 
     OutboundAIBudgetThresholdWebhookPayload:
       type: object
@@ -166406,7 +166407,7 @@ components:
       properties:
         member: { $ref: '#/components/schemas/ConsumerTeamMember' }
         join_url: { type: string, format: uri }
-        emailed: { type: boolean, description: Whether Gregale emailed the invite. }
+        emailed: { type: boolean, description: "Whether Gregale emailed the invite; true only when consumer email is on for the server and the send succeeded. Otherwise share join_url yourself." }
     UpdateConsumerTeamMemberRequest:
       type: object
       description: Changes a member below owner; omitted fields stay.
@@ -166941,6 +166942,19 @@ components:
         consumer_id: { type: string, format: uuid }
         external_ref: { type: string }
         closed_at: { type: string, format: date-time }
+
+    APIConsumerMemberWebhookPayload:
+      type: object
+      description: Data delivered with consumer.member_joined when an invited person joins a consumer's team, and with consumer.member_removed when a joined member is removed. Withdrawn invites send nothing.
+      required: [app_id, consumer_id, external_ref, member_id, email, role, occurred_at]
+      properties:
+        app_id: { type: string, format: uuid }
+        consumer_id: { type: string, format: uuid }
+        external_ref: { type: string }
+        member_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, member] }
+        occurred_at: { type: string, format: date-time }
 
     CreateBillingRunRequest:
       description: "A month-end billing run. Omitted options bill both sources, finalize, do not export, and hold consumers with completeness gaps."
@@ -167615,6 +167629,8 @@ components:
               - consumer.signed_up
               - consumer.plan_changed
               - consumer.closed
+              - consumer.member_joined
+              - consumer.member_removed
               - mcp.contract.changed
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
@@ -168735,6 +168751,8 @@ components:
               - consumer.signed_up
               - consumer.plan_changed
               - consumer.closed
+              - consumer.member_joined
+              - consumer.member_removed
               - mcp.contract.changed
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift
@@ -168942,6 +168960,8 @@ components:
               - consumer.signed_up
               - consumer.plan_changed
               - consumer.closed
+              - consumer.member_joined
+              - consumer.member_removed
               - mcp.contract.changed
               - outbound.ai_budget.threshold
               - outbound.ai_quality.drift

@@ -145,6 +145,7 @@ func (m *MemStore) acceptLinkedInviteLocked(memberID, identityID string, now tim
 	mem := m.apiConsumerMembers[memberID]
 	mem.Status, mem.JoinedAt, mem.InviteExpiresAt, mem.tokenHash, mem.IdentityID = APIConsumerMemberActive, &now, nil, nil, identityID
 	m.apiConsumerMembers[memberID] = mem
+	m.enqueueMemberWebhookLocked(AppWebhookEventConsumerMemberJoined, mem.APIConsumerMember, now)
 }
 
 // ListAPIConsumerIdentities implements APIConsumerIdentityLinkStore.
@@ -280,14 +281,17 @@ func acceptLinkedInviteTx(ctx context.Context, tx pgx.Tx, memberID, identityID s
 	if memberID == "" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `update api_consumer_members
+	mem, err := scanAPIConsumerMember(tx.QueryRow(ctx, `update api_consumer_members
 		   set status = 'active', joined_at = now(), invite_token_hash = null, invite_expires_at = null, identity_id = $2::uuid
-		 where id = $1::uuid`, memberID, identityID)
+		 where id = $1::uuid returning `+apiConsumerMemberCols, memberID, identityID))
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}
 	if err != nil {
 		return fmt.Errorf("link consumer identity: accept invite: %w", err)
+	}
+	if err := enqueueMemberWebhookTx(ctx, tx, AppWebhookEventConsumerMemberJoined, mem, *mem.JoinedAt); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `update api_consumer_identities set member_id = $2::uuid where id = $1::uuid`, identityID, memberID); err != nil {
 		return fmt.Errorf("link consumer identity: member: %w", err)

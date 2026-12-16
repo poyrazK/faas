@@ -37,6 +37,15 @@ type Host interface {
 	// quotas and returns its plaintext once.
 	IssueConsumerKey(ctx context.Context, consumer state.APIConsumer, name string, scopes []string) (state.ConsumerKey, string, *api.Problem)
 	Audit(ctx context.Context, event, accountID string, fields map[string]any)
+	// ConsumerEmailOn reports whether the seller turned consumer email on
+	// for app and the server status release covers it
+	// (ADR-20261209184217 §5): only then are invites emailed.
+	ConsumerEmailOn(ctx context.Context, app state.App) bool
+	// SendEmail sends one plain-text email from Gregale's transactional
+	// sender; messageID makes a retry idempotent at the provider.
+	SendEmail(ctx context.Context, to, subject, text, messageID string) error
+	// RelayWebhook hurries a queued app webhook event out (best effort).
+	RelayWebhook(ctx context.Context, event state.AppWebhookEvent, sourceID string)
 }
 
 // Service serves the endpoints. LinkKey signs hosted page links. Now is the

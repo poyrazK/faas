@@ -112,8 +112,10 @@ func (s *Service) invite(w http.ResponseWriter, r *http.Request, st state.APICon
 	}
 	s.Host.Audit(ctx, "api_consumer.member_invited", c.app.AccountID, map[string]any{"app_id": c.app.ID, "consumer_id": c.consumer.ID,
 		"member_id": m.ID, "role": role, "invited_by": c.member.ID})
+	joinURL := s.joinURL(c.app.Slug, token)
+	emailed := s.sendInvite(ctx, c, m, joinURL)
 	w.Header().Set("Cache-Control", "no-store")
-	httpkit.WriteJSON(w, http.StatusCreated, api.InviteConsumerTeamMemberResponse{Member: memberResponse(m), JoinURL: s.joinURL(c.app.Slug, token)})
+	httpkit.WriteJSON(w, http.StatusCreated, api.InviteConsumerTeamMemberResponse{Member: memberResponse(m), JoinURL: joinURL, Emailed: emailed})
 }
 
 // writeInviteError answers a failed invite; false when err is nil.
@@ -226,6 +228,7 @@ func (s *Service) remove(w http.ResponseWriter, r *http.Request, st state.APICon
 	}
 	s.Host.Audit(r.Context(), "api_consumer.member_removed", c.app.AccountID, map[string]any{"app_id": c.app.ID,
 		"consumer_id": c.consumer.ID, "member_id": got.ID, "keys_revoked": revoked, "by": c.member.ID})
+	s.Host.RelayWebhook(r.Context(), state.AppWebhookEventConsumerMemberRemoved, got.ID)
 	httpkit.WriteJSON(w, http.StatusOK, api.RemoveConsumerTeamMemberResponse{Member: memberResponse(got), KeysRevoked: revoked})
 }
 

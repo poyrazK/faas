@@ -175,6 +175,7 @@ func (s *Service) joinWithKey(w http.ResponseWriter, r *http.Request, st state.A
 	}
 	s.Host.Audit(ctx, "api_consumer.member_joined", app.AccountID, map[string]any{"app_id": app.ID, "consumer_id": consumer.ID,
 		"member_id": member.ID, "key_id": key.ID})
+	s.Host.RelayWebhook(ctx, state.AppWebhookEventConsumerMemberJoined, member.ID)
 	w.Header().Set("Cache-Control", "no-store")
 	httpkit.WriteJSON(w, http.StatusOK, api.JoinConsumerTeamResponse{Member: memberResponse(member), Key: plaintext, KeyID: key.ID})
 }

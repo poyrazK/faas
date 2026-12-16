@@ -13,6 +13,7 @@ export type { APIConsumerCreditBalance } from './APIConsumerCreditBalance.js';
 export type { APIConsumerCreditListResponse } from './APIConsumerCreditListResponse.js';
 export type { APIConsumerCreditResponse } from './APIConsumerCreditResponse.js';
 export type { APIConsumerListResponse } from './APIConsumerListResponse.js';
+export type { APIConsumerMemberWebhookPayload } from './APIConsumerMemberWebhookPayload.js';
 export type { APIConsumerMeterUsage } from './APIConsumerMeterUsage.js';
 export type { APIConsumerOverdueHoldListResponse } from './APIConsumerOverdueHoldListResponse.js';
 export type { APIConsumerOverdueHoldResponse } from './APIConsumerOverdueHoldResponse.js';

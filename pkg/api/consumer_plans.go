@@ -163,6 +163,9 @@ type APIConsumerUsageThresholdWebhookPayload struct {
 	UsedUnits        int64     `json:"used_units"`
 	MonthStart       time.Time `json:"month_start"`
 	CrossedAt        time.Time `json:"crossed_at"`
+	// MemberID is the team member whose request crossed the threshold
+	// (ADR-20261209184216 §5); empty for a consumer without a team.
+	MemberID string `json:"member_id,omitempty"`
 }
 
 // ListAPIConsumerUsageAlerts returns a consumer's recent usage alerts.

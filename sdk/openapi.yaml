@@ -73797,7 +73797,7 @@ components:
       properties:
         member: {$ref: '#/components/schemas/ConsumerTeamMember'}
         join_url: {type: string, format: uri}
-        emailed: {type: boolean, description: Whether Gregale emailed the invite.}
+        emailed: {type: boolean, description: "Whether Gregale emailed the invite; true only when consumer email is on for the server and the send succeeded. Otherwise share join_url yourself."}
     UpdateConsumerTeamMemberRequest:
       type: object
       description: Changes a member below owner; omitted fields stay.
@@ -73858,6 +73858,18 @@ components:
         identities:
           type: array
           items: {$ref: '#/components/schemas/ConsumerIdentity'}
+    APIConsumerMemberWebhookPayload:
+      type: object
+      description: Data delivered with consumer.member_joined when an invited person joins a consumer's team, and with consumer.member_removed when a joined member is removed. Withdrawn invites send nothing.
+      required: [app_id, consumer_id, external_ref, member_id, email, role, occurred_at]
+      properties:
+        app_id: {type: string, format: uuid}
+        consumer_id: {type: string, format: uuid}
+        external_ref: {type: string}
+        member_id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        role: {type: string, enum: [owner, admin, member]}
+        occurred_at: {type: string, format: date-time}
     PlatformTenantHostnameVerifiedWebhookPayload:
       type: object
       description: DNS ownership verification for a hostname on a surface explicitly linked to this tenant. It does not imply certificate issuance or routing, and never contains the DNS challenge token.

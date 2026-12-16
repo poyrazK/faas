@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,24 @@ type host struct {
 	store    *state.MemStore
 	released bool
 	audits   []string
+	emailOn  bool
+	sendErr  error
+	sent     []sentEmail
+	relayed  []string
+}
+
+type sentEmail struct{ to, subject, text, messageID string }
+
+func (h *host) ConsumerEmailOn(context.Context, state.App) bool { return h.emailOn }
+func (h *host) SendEmail(_ context.Context, to, subject, text, messageID string) error {
+	if h.sendErr != nil {
+		return h.sendErr
+	}
+	h.sent = append(h.sent, sentEmail{to, subject, text, messageID})
+	return nil
+}
+func (h *host) RelayWebhook(_ context.Context, event state.AppWebhookEvent, sourceID string) {
+	h.relayed = append(h.relayed, string(event)+":"+sourceID)
 }
 
 func (h *host) Store() state.Store                    { return h.store }
@@ -196,13 +215,23 @@ func TestConsumerTeamLifecycle(t *testing.T) {
 		t.Fatalf("invite unreleased = %d %s", w.Code, w.Body.String())
 	}
 	f.host.released = true
+	// With consumer email on, the invite is mailed with its join link.
+	f.host.emailOn = true
 	ada := f.invite(t, f.owner, "ada@example.com", "")
-	if ada.Member.Role != api.ConsumerTeamRoleMember || ada.Member.Status != "invited" || ada.Emailed {
+	if ada.Member.Role != api.ConsumerTeamRoleMember || ada.Member.Status != "invited" || !ada.Emailed {
 		t.Fatalf("ada invite = %+v", ada)
 	}
+	if len(f.host.sent) != 1 || f.host.sent[0].to != "ada@example.com" || !strings.Contains(f.host.sent[0].text, ada.JoinURL) ||
+		f.host.sent[0].messageID != "consumer-team-invite-"+ada.Member.ID {
+		t.Fatalf("invite email = %+v", f.host.sent)
+	}
+	f.host.emailOn = false
 	joined := f.join(t, ada.JoinURL)
 	if joined.Key == "" || joined.Member.ID != ada.Member.ID || joined.Member.Status != "active" || joined.OAuth {
 		t.Fatalf("join = %+v", joined)
+	}
+	if !slices.Contains(f.host.relayed, string(state.AppWebhookEventConsumerMemberJoined)+":"+ada.Member.ID) {
+		t.Fatalf("relayed = %v; want ada's member_joined", f.host.relayed)
 	}
 	if w := f.do(t, "POST", "/v1/consumer-signup/team-mcp/join", "", api.JoinConsumerTeamRequest{Token: joinToken(t, ada.JoinURL)}); w.Code != http.StatusNotFound ||
 		code(t, w) != api.CodeConsumerTeamInviteInvalid {
