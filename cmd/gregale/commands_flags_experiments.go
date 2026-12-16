@@ -36,7 +36,7 @@ func cmdFlagsExperiments(args []string) int {
 	rule := fs.String("rule", "", "create: the flag's weighted rule ID")
 	control := fs.String("control", "", "create: the baseline variant")
 	metric := fs.String("metric", "", "create: the metric event name")
-	kind := fs.String("metric-kind", "", "create: conversion (default), mean (mean event value per customer), funnel, retention, ratio or percentile")
+	kind := fs.String("metric-kind", "", "create: conversion (default), mean (mean event value per customer), funnel, retention, ratio, percentile or ai_cost (mean AI gateway cost per customer, lower is better; no --metric)")
 	unit := fs.String("unit", "", "create: customer (default) or subject (end users of a rule with rollout_unit subject)")
 	layer := fs.String("layer", "", "create: exclusive layer the experiment joins")
 	traffic := fs.String("traffic", "", "create: percent of the layer the experiment holds")
@@ -242,6 +242,8 @@ func flagsExperimentMetricText(x api.FlagExperiment) string {
 		return fmt.Sprintf("ratio %s per %s", x.MetricEvent, x.DenominatorEvent)
 	case "percentile":
 		return fmt.Sprintf("p%d of %s", x.Percentile, x.MetricEvent)
+	case "ai_cost":
+		return "AI cost per customer in millicents (lower is better)"
 	}
 	return x.MetricKind + " " + x.MetricEvent
 }
@@ -268,7 +270,7 @@ func printFlagsExperimentResults(res api.FlagExperimentResults) {
 	if res.SampleRatioMismatch {
 		_, _ = fmt.Fprintf(osStdout, "Sample ratio mismatch (p=%.2g): customers were not allocated as configured; results are not trustworthy.\n", res.SampleRatioPValue)
 	}
-	mean := x.MetricKind == "mean"
+	mean := x.MetricKind == "mean" || x.MetricKind == "ai_cost"
 	rate := func(v float64) string {
 		if mean {
 			return fmt.Sprintf("%.4g", v)

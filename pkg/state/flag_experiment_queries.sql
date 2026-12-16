@@ -600,3 +600,74 @@ FROM flag_experiment_units
 WHERE experiment_id = sqlc.arg(experiment_id)::uuid AND NOT crossed AND subject_hash IS NULL
 GROUP BY variant
 ORDER BY variant;
+
+-- name: FlagExperimentAICostArms :many
+-- Per-variant count, count with AI use, sum and sum of squares of the
+-- units' folded AI cost in millicents, clamped to the 1st and 99th
+-- percentile once there are min_units units (ADR-20261215190241 §4).
+WITH v AS (
+    SELECT variant, ai_cost_millicents::float8 AS val
+    FROM flag_experiment_units
+    WHERE experiment_id = sqlc.arg(experiment_id)::uuid AND NOT crossed AND subject_hash IS NULL
+), caps AS (
+    SELECT percentile_cont(0.01) WITHIN GROUP (ORDER BY val) AS lo,
+           percentile_cont(0.99) WITHIN GROUP (ORDER BY val) AS hi, count(*) AS n
+    FROM v
+), w AS (
+    SELECT v.variant, v.val,
+           CASE WHEN caps.n >= sqlc.arg(min_units)::bigint THEN LEAST(GREATEST(v.val, caps.lo), caps.hi) ELSE v.val END AS capped
+    FROM v CROSS JOIN caps
+)
+SELECT variant, count(*)::bigint AS exposed, (count(*) FILTER (WHERE val <> 0))::bigint AS nonzero,
+       COALESCE(sum(capped), 0)::float8 AS total, COALESCE(sum(capped * capped), 0)::float8 AS total_sq
+FROM w
+GROUP BY variant
+ORDER BY variant;
+
+-- name: FlagExperimentAICostCupedArms :many
+-- FlagExperimentAICostArms' winsorized unit costs with each unit's
+-- pre-period cost, summed per variant for CUPED.
+WITH v AS (
+    SELECT variant, ai_cost_millicents::float8 AS val, pre_value
+    FROM flag_experiment_units
+    WHERE experiment_id = sqlc.arg(experiment_id)::uuid AND NOT crossed AND subject_hash IS NULL
+), caps AS (
+    SELECT percentile_cont(0.01) WITHIN GROUP (ORDER BY val) AS lo,
+           percentile_cont(0.99) WITHIN GROUP (ORDER BY val) AS hi, count(*) AS n
+    FROM v
+), w AS (
+    SELECT v.variant, v.pre_value,
+           CASE WHEN caps.n >= sqlc.arg(min_units)::bigint THEN LEAST(GREATEST(v.val, caps.lo), caps.hi) ELSE v.val END AS y
+    FROM v CROSS JOIN caps
+)
+SELECT variant, count(*)::bigint AS n,
+       COALESCE(sum(y), 0)::float8 AS sum_y, COALESCE(sum(y * y), 0)::float8 AS sum_y2,
+       COALESCE(sum(pre_value), 0)::float8 AS sum_x, COALESCE(sum(pre_value * pre_value), 0)::float8 AS sum_x2,
+       COALESCE(sum(pre_value * y), 0)::float8 AS sum_xy,
+       count(*) FILTER (WHERE pre_value IS NULL)::bigint AS pending
+FROM w
+GROUP BY variant
+ORDER BY variant;
+
+-- name: FillFlagExperimentAICostPreValues :execrows
+-- Sets the CUPED covariate of up to max_rows units without one: the
+-- customer's AI cost in millicents from the project's apps in
+-- [pre_from, pre_until), 0 when it had none (ADR-20261215190241 §4).
+WITH pending AS (
+    SELECT customer_id FROM flag_experiment_units
+    WHERE experiment_id = sqlc.arg(experiment_id)::uuid AND pre_value IS NULL AND subject_hash IS NULL
+    ORDER BY customer_id
+    LIMIT sqlc.arg(max_rows)::int
+), cost AS (
+    SELECT p.customer_id, COALESCE(sum(m.cost_millicents), 0)::float8 AS total
+    FROM pending p
+    LEFT JOIN platform_tenant_ai_usage_minutes m
+      ON m.account_id = sqlc.arg(account_id)::uuid AND m.platform_tenant_id = p.customer_id
+     AND m.window_start >= sqlc.arg(pre_from)::timestamptz AND m.window_start < sqlc.arg(pre_until)::timestamptz
+     AND m.app_id IN (SELECT a.id FROM apps a WHERE a.project_id = sqlc.arg(project_id)::uuid)
+    GROUP BY p.customer_id
+)
+UPDATE flag_experiment_units u
+SET pre_value = cost.total
+FROM cost
+WHERE u.experiment_id = sqlc.arg(experiment_id)::uuid AND u.customer_id = cost.customer_id AND u.pre_value IS NULL;

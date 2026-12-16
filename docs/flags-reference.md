@@ -240,10 +240,12 @@ evaluate with their own environment and verified customer.
   conversions. `sample_ratio_mismatch` means the split does not match the
   weights. Customers who saw more than one variant are left out and counted.
 - Metric kinds: `conversion` (default), `mean`, `funnel` (2 to 6 steps, window
-  1h to 720h), `retention` (`day` or `week`, period 1 to 12), `ratio` and
-  `percentile` (50 to 99, fixed horizon).
-- CUPED uses each customer's 14 days before the start; not applied to subject,
-  ratio or percentile experiments.
+  1h to 720h), `retention` (`day` or `week`, period 1 to 12), `ratio`,
+  `percentile` (50 to 99, fixed horizon) and `ai_cost` (mean AI gateway cost
+  per exposed customer in millicents, lower is better, no `metric_event`;
+  customer units only; in preview, released per account).
+- CUPED uses each customer's 14 days before the start (for `ai_cost`, its AI
+  cost then); not applied to subject, ratio or percentile experiments.
 - Guardrails: `server_error_rate` (default +0.5 points) and `p95_latency`
   (default +2 points), on a 99% always-valid interval once each arm has 100
   customers and 1,000 requests. A breach serves control and stops the
@@ -256,7 +258,8 @@ evaluate with their own environment and verified customer.
 - Spend: results of customer experiments list each variant's AI gateway use
   (`ai`: requests, tokens, `cost_millicents`, `mean_cost_millicents`) and issue
   events (`issues`: `events`, `issue_days`, `events_per_customer`) per exposed
-  customer, from the environment's apps, from each customer's first exposure.
+  customer, from each customer's first exposure: AI calls from the project's
+  apps, issue events from the environment's deployments.
   `change_vs_control` is the relative change of the mean. Descriptive, no
   test; counted up to `spend_through`, about 5 minutes behind.
 

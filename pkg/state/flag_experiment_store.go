@@ -336,6 +336,10 @@ func (s *PgStore) FlagExperimentArms(ctx context.Context, x FlagExperiment, minU
 	if err != nil {
 		return nil, 0, flagExperimentErr("arms", err)
 	}
+	if x.MetricKind == flags.ExperimentMetricAICost {
+		arms, err := s.flagExperimentAICostArms(ctx, x, minUnits)
+		return arms, crossed, err
+	}
 	if x.MetricKind == flags.ExperimentMetricMean {
 		rows, err := q.FlagExperimentMeanArms(ctx, s.pool, sqlc.FlagExperimentMeanArmsParams{
 			EnvironmentID: uuidToPgtype(x.EnvironmentID), EventName: x.MetricEvent,
@@ -682,6 +686,9 @@ func (s *PgStore) FlagExperimentCupedArms(ctx context.Context, x FlagExperiment,
 	q := sqlc.New()
 	var arms []flags.CupedArm
 	var pending int64
+	if x.MetricKind == flags.ExperimentMetricAICost {
+		return s.flagExperimentAICostCupedArms(ctx, x, minUnits)
+	}
 	if x.MetricKind == flags.ExperimentMetricMean {
 		rows, err := q.FlagExperimentMeanCupedArms(ctx, s.pool, sqlc.FlagExperimentMeanCupedArmsParams{
 			EnvironmentID: uuidToPgtype(x.EnvironmentID), EventName: x.MetricEvent,

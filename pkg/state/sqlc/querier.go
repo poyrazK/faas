@@ -2574,6 +2574,10 @@ type Querier interface {
 	// Create a row version so repeatable-read writers waiting on admission locks
 	// cannot commit promotion/retirement decisions from an older snapshot.
 	FenceStoredWorkflowLiveBaselineMutation(ctx context.Context, db DBTX, arg FenceStoredWorkflowLiveBaselineMutationParams) error
+	// Sets the CUPED covariate of up to max_rows units without one: the
+	// customer's AI cost in millicents from the project's apps in
+	// [pre_from, pre_until), 0 when it had none (ADR-20261215190241 §4).
+	FillFlagExperimentAICostPreValues(ctx context.Context, db DBTX, arg FillFlagExperimentAICostPreValuesParams) (int64, error)
 	FinalizeRetainedServiceRolloutAbortTarget(ctx context.Context, db DBTX, arg FinalizeRetainedServiceRolloutAbortTargetParams) (string, error)
 	FinancialAdjustmentInsert(ctx context.Context, db DBTX, arg FinancialAdjustmentInsertParams) error
 	// ADR-566. Policy mutations serialize per account and publish an atomic audit.
@@ -2884,6 +2888,13 @@ type Querier interface {
 	// Accounts holding conversion rows older than cutoff, for the retention sweep.
 	FlagConversionAccounts(ctx context.Context, db DBTX, arg FlagConversionAccountsParams) ([]FlagConversionAccountsRow, error)
 	FlagEventNamesKnown(ctx context.Context, db DBTX, arg FlagEventNamesKnownParams) ([]string, error)
+	// Per-variant count, count with AI use, sum and sum of squares of the
+	// units' folded AI cost in millicents, clamped to the 1st and 99th
+	// percentile once there are min_units units (ADR-20261215190241 §4).
+	FlagExperimentAICostArms(ctx context.Context, db DBTX, arg FlagExperimentAICostArmsParams) ([]FlagExperimentAICostArmsRow, error)
+	// FlagExperimentAICostArms' winsorized unit costs with each unit's
+	// pre-period cost, summed per variant for CUPED.
+	FlagExperimentAICostCupedArms(ctx context.Context, db DBTX, arg FlagExperimentAICostCupedArmsParams) ([]FlagExperimentAICostCupedArmsRow, error)
 	FlagExperimentArms(ctx context.Context, db DBTX, experimentID pgtype.UUID) ([]FlagExperimentArmsRow, error)
 	// Per-variant CUPED sums of a binary metric (Y is converted) over counted
 	// units, and how many counted units still lack a pre-period value. A

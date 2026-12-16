@@ -46,7 +46,8 @@ class FlagExperimentCreateRequest:
     """conversion (default) compares the share of exposed customers that sent the event; mean compares the mean
     event value per exposed customer; funnel and retention compare the share that completed the funnel or came back,
     and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile
-    compares a percentile of per-customer values (fixed-horizon bootstrap)."""
+    compares a percentile of per-customer values (fixed-horizon bootstrap); ai_cost compares the mean AI gateway
+    cost per exposed customer in millicents, lower is better, takes no metric_event and is in preview."""
     funnel: FlagExperimentFunnel | Unset = UNSET
     """A funnel metric: a customer converts when it completes the steps in order within the window after its first
     exposure."""

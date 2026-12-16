@@ -262,6 +262,14 @@ func Recommend(in RecommendInput) Recommendation {
 	if in.Results.SampleRatioError {
 		return Recommendation{Action: RecommendFixAllocation, Summary: "customers are not split as configured (sample ratio mismatch); results are not trustworthy until the allocation is fixed"}
 	}
+	// gain is a lift in the metric's better direction: a cost going down
+	// is a gain for ai_cost (ADR-20261215190241 §4).
+	gain := func(c *Comparison) float64 {
+		if LowerIsBetter(in.Kind) {
+			return -c.Lift
+		}
+		return c.Lift
+	}
 	var best *VariantResult
 	worse := 0
 	significant := 0
@@ -271,11 +279,11 @@ func Recommend(in RecommendInput) Recommendation {
 			continue
 		}
 		significant++
-		if v.Comparison.Lift < 0 {
+		if gain(v.Comparison) < 0 {
 			worse++
 			continue
 		}
-		if best == nil || v.Comparison.Lift > best.Comparison.Lift {
+		if best == nil || gain(v.Comparison) > gain(best.Comparison) {
 			best = v
 		}
 	}
@@ -300,6 +308,9 @@ func Recommend(in RecommendInput) Recommendation {
 }
 
 func describeLift(kind string, c Comparison) string {
+	if kind == ExperimentMetricAICost {
+		return fmt.Sprintf("%+.4g millicents of AI cost per customer (%+.1f%%), interval [%+.4g, %+.4g]", c.Lift, 100*c.RelativeLift, c.Low, c.High)
+	}
 	if kind == ExperimentMetricMean {
 		return fmt.Sprintf("%+.4g per customer (%+.1f%%), interval [%+.4g, %+.4g]", c.Lift, 100*c.RelativeLift, c.Low, c.High)
 	}

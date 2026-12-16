@@ -779,8 +779,9 @@ gregale flag experiment create checkout-v2 ... --no-guardrails
 ### AI cost and issues per variant
 
 Results of a customer experiment also show what each variant costs: AI
-gateway use and issue events per exposed customer, from the environment's
-apps, counted from each customer's first exposure. Customers without any
+gateway use (calls from the project's apps) and issue events (from the
+environment's deployments) per exposed customer, counted from each
+customer's first exposure. Customers without any
 count as 0, so the arms compare like for like.
 
 ```text
@@ -793,6 +794,16 @@ new               5000     $0.00142            +42.0%  $7.10000   12000   0.005 
 These figures are descriptive: no p-value. They trail live traffic by about
 five minutes. Subject experiments have none, because AI use and issues name
 a customer, not a subject.
+
+To test whether a variant is cheaper, make AI cost the metric (in preview,
+released per account). Lower is better: the recommendation ships the
+variant that costs significantly less, and keeps control when every
+significant variant costs more.
+
+```bash
+gregale flag experiment create cheaper-prompt --flag prompt --rule weighted \
+  --control v1 --metric-kind ai_cost --start
+```
 
 ### Recommendations and shipping
 

@@ -226,6 +226,11 @@ func TestRecommend(t *testing.T) {
 		{"all worse", RecommendInput{Running: true, Results: Results{Control: ctl, Variants: []VariantResult{sig("b", -0.02)}}}, RecommendKeepControl, ""},
 		{"nothing yet", RecommendInput{Running: true, Results: Results{Control: ctl, Variants: []VariantResult{notSig}}}, RecommendKeepRunning, ""},
 		{"stopped flat", RecommendInput{StopReason: StopManual, Results: Results{Control: ctl, Variants: []VariantResult{notSig}}}, RecommendDecide, ""},
+		// ADR-20261215190241 §4: for ai_cost the cheapest significant variant wins.
+		{"ai cost: cheapest of two cheaper", RecommendInput{Kind: ExperimentMetricAICost, Running: true,
+			Results: Results{Control: ctl, Variants: []VariantResult{sig("b", -20), sig("c", -50)}}}, RecommendShipVariant, "c"},
+		{"ai cost: all dearer", RecommendInput{Kind: ExperimentMetricAICost, Running: true,
+			Results: Results{Control: ctl, Variants: []VariantResult{sig("b", 30)}}}, RecommendKeepControl, ""},
 	} {
 		got := Recommend(tc.in)
 		if got.Action != tc.action || got.Variant != tc.ship || got.Summary == "" {
@@ -235,6 +240,9 @@ func TestRecommend(t *testing.T) {
 	got := Recommend(RecommendInput{Kind: ExperimentMetricMean, Running: true, Results: Results{Control: ctl, Variants: []VariantResult{sig("b", 2.5)}}})
 	if !strings.Contains(got.Summary, "per customer") {
 		t.Errorf("mean summary = %q", got.Summary)
+	}
+	if !NumericMetric(ExperimentMetricAICost) || !LowerIsBetter(ExperimentMetricAICost) || LowerIsBetter(ExperimentMetricMean) || !ValidMetricKind(ExperimentMetricAICost) {
+		t.Error("ai_cost is a valid numeric, lower-is-better kind; mean is higher-is-better")
 	}
 }
 

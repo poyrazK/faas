@@ -130,3 +130,49 @@ func TestFlagExperimentSubjectResultsOmitSpend(t *testing.T) {
 		t.Fatalf("subject results carry spend %+v", res.Spend)
 	}
 }
+
+// ADR-20261215190241 §4, §6: ai_cost is refused while its platform flag is
+// off and with a metric event; on, it compares the mean AI cost per exposed
+// customer, lower is better, and the pass fills each unit's CUPED
+// pre-period from AI usage.
+func TestFlagExperimentAICostMetric(t *testing.T) {
+	f := newFlagExperimentTestEnv(t)
+	req := api.FlagExperimentCreateRequest{Key: "cheaper", Flag: "checkout", RuleID: "weighted", Control: "legacy", MetricKind: flags.ExperimentMetricAICost, Start: true}
+	if code, body := f.do(t, http.MethodPost, f.base, req); code != http.StatusUnprocessableEntity {
+		t.Fatalf("create with the flag off = %d %s; want 422", code, body)
+	}
+	(*f.e.S()).EnablePlatformFlagForAll(platformflags.FlagExperimentAICost)
+	withEvent := req
+	withEvent.MetricEvent = "order_completed"
+	if code, body := f.do(t, http.MethodPost, f.base, withEvent); code != http.StatusUnprocessableEntity {
+		t.Fatalf("create with a metric event = %d %s; want 422", code, body)
+	}
+	x := f.create(t, req)
+	if x.MetricEvent != flags.ExperimentMetricAICostEvent || x.MetricKind != flags.ExperimentMetricAICost {
+		t.Fatalf("experiment = %s %s; want ai_cost on %s", x.MetricKind, x.MetricEvent, flags.ExperimentMetricAICostEvent)
+	}
+	now := time.Now()
+	for i := 0; i < 150; i++ {
+		legacy, fresh := uuid.NewString(), uuid.NewString()
+		f.mem.SeedFlagExperimentUnitForTest(x.ID, legacy, "legacy", now, 20, 0, 0, 0, 100)
+		f.mem.SeedFlagExperimentUnitForTest(x.ID, fresh, "new", now, 20, 0, 0, 0, 100)
+		f.mem.SeedFlagExperimentUnitAICostForTest(x.ID, legacy, int64(1000+10*(i%7)))
+		f.mem.SeedFlagExperimentUnitAICostForTest(x.ID, fresh, int64(500+10*(i%7)))
+	}
+	apidserver.RunFlagExperimentPass(*f.e.S(), now)
+
+	code, body := f.do(t, http.MethodGet, f.base+"/cheaper/results", nil)
+	var res api.FlagExperimentResults
+	if err := json.Unmarshal([]byte(body), &res); code != http.StatusOK || err != nil {
+		t.Fatalf("results = %d %s", code, body)
+	}
+	if res.Control.Rate < 1000 || res.Control.Rate > 1060 || len(res.Variants) != 1 || res.Variants[0].Rate > 560 {
+		t.Fatalf("means = control %v, %+v; want mean millicents per customer", res.Control.Rate, res.Variants)
+	}
+	if res.Recommendation.Action != flags.RecommendShipVariant || res.Recommendation.Variant != "new" {
+		t.Fatalf("recommendation = %+v; want ship the cheaper variant", res.Recommendation)
+	}
+	if res.Cuped.Reason == flags.CupedPending {
+		t.Fatalf("cuped = %+v; want the pass to fill every pre-period", res.Cuped)
+	}
+}

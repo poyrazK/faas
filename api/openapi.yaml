@@ -109971,7 +109971,7 @@ components:
         rule_id: { type: string, description: "The flag's weighted rule." }
         control: { type: string, description: The baseline variant. }
         metric_event: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$', description: "The metric event; required for conversion and mean metrics, refused for funnel and retention." }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap)." }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap); ai_cost compares the mean AI gateway cost per exposed customer in millicents, lower is better, takes no metric_event and is in preview." }
         funnel: { $ref: '#/components/schemas/FlagExperimentFunnel' }
         retention: { $ref: '#/components/schemas/FlagExperimentRetention' }
         cuped: { type: boolean, description: "Adjust results for each customer's 14 days before the start (CUPED); default true." }
@@ -110074,7 +110074,7 @@ components:
         rule_id: { type: string }
         control: { type: string }
         metric_event: { type: string }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile] }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost] }
         unit: { type: string, enum: [customer, subject] }
         allocation: { type: string, enum: [fixed, bandit] }
         layer: { type: string }
@@ -110163,6 +110163,38 @@ components:
         fixed_horizon: { type: boolean, description: "Percentile results: bootstrap p-values without a sequential guarantee; read them once, at the planned end." }
         bandit: { $ref: '#/components/schemas/FlagExperimentBandit' }
         segments: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSegment' }, description: "Results split by ?segment=COHORT: its members, then everyone else." }
+        spend: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSpend' }, description: "Each variant's AI gateway use and issue events per exposed customer since first exposure, control first; customer-unit experiments only." }
+        spend_through: { type: string, format: date-time, description: "How far spend is counted, about five minutes behind live traffic." }
+    FlagExperimentSpend:
+      description: "One variant's AI gateway use and issue events, per exposed customer; descriptive, with no significance test."
+      type: object
+      required: [variant, exposed, ai, issues]
+      properties:
+        variant: { type: string }
+        exposed: { type: integer, format: int64 }
+        ai: { $ref: '#/components/schemas/FlagExperimentAISpend' }
+        issues: { $ref: '#/components/schemas/FlagExperimentIssuesSpend' }
+    FlagExperimentAISpend:
+      description: "AI gateway use by the variant's customers after first exposure, from the project's apps; cost in USD millicents."
+      type: object
+      required: [customers_with_ai, requests, tokens, cost_millicents, mean_cost_millicents]
+      properties:
+        customers_with_ai: { type: integer, format: int64 }
+        requests: { type: integer, format: int64 }
+        tokens: { type: integer, format: int64 }
+        cost_millicents: { type: integer, format: int64 }
+        mean_cost_millicents: { type: integer, format: int64, description: Cost per exposed customer, rounded half up. }
+        change_vs_control: { type: number, description: "Relative change of the mean against control (0.42 = 42% more); absent on control and while control's mean is 0." }
+    FlagExperimentIssuesSpend:
+      description: "Issue events of the variant's customers after first exposure, from the environment's deployments."
+      type: object
+      required: [customers_with_issues, events, issue_days, events_per_customer]
+      properties:
+        customers_with_issues: { type: integer, format: int64 }
+        events: { type: integer, format: int64 }
+        issue_days: { type: integer, format: int64, description: Each issue counted once per customer and UTC day. }
+        events_per_customer: { type: number }
+        change_vs_control: { type: number }
     FlagExperimentBandit:
       description: "A bandit's posterior per arm and when it last re-weighted the rule."
       type: object

@@ -37,6 +37,63 @@ type FlagExperimentSpendStore interface {
 	// exclusive, and advances spend_through to until.
 	FoldFlagExperimentSpend(ctx context.Context, x FlagExperiment, until time.Time) error
 	FlagExperimentSpendArms(ctx context.Context, experimentID string) ([]FlagExperimentSpendArm, error)
+	// FillFlagExperimentAICostPreValues gives up to limit units without a
+	// CUPED covariate their customer's AI cost in the pre days before the
+	// start, from the project's apps, 0 without any (ADR-20261215190241 §4).
+	FillFlagExperimentAICostPreValues(ctx context.Context, x FlagExperiment, preDays, limit int) (int64, error)
+}
+
+// flagExperimentAICostPrePeriod is the CUPED pre-period of an ai_cost
+// experiment: the preDays before its start.
+func flagExperimentAICostPrePeriod(x FlagExperiment, preDays int) (time.Time, time.Time, bool) {
+	if x.StartedAt == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	until := x.StartedAt.UTC()
+	return until.AddDate(0, 0, -preDays), until, true
+}
+
+// FillFlagExperimentAICostPreValues implements FlagExperimentSpendStore.
+func (s *PgStore) FillFlagExperimentAICostPreValues(ctx context.Context, x FlagExperiment, preDays, limit int) (int64, error) {
+	from, until, ok := flagExperimentAICostPrePeriod(x, preDays)
+	if !ok {
+		return 0, nil
+	}
+	n, err := sqlc.New().FillFlagExperimentAICostPreValues(ctx, s.pool, sqlc.FillFlagExperimentAICostPreValuesParams{
+		ExperimentID: uuidToPgtype(x.ID), MaxRows: int32(limit), AccountID: uuidToPgtype(x.AccountID),
+		PreFrom: pgTimestamptzUTC(from), PreUntil: pgTimestamptzUTC(until), ProjectID: uuidToPgtype(x.ProjectID)})
+	if err != nil {
+		return 0, flagExperimentErr("ai cost pre values", err)
+	}
+	return n, nil
+}
+
+// flagExperimentAICostArms reads an ai_cost experiment's winsorized arms.
+func (s *PgStore) flagExperimentAICostArms(ctx context.Context, x FlagExperiment, minUnits int64) ([]flags.Arm, error) {
+	rows, err := sqlc.New().FlagExperimentAICostArms(ctx, s.pool, sqlc.FlagExperimentAICostArmsParams{ExperimentID: uuidToPgtype(x.ID), MinUnits: minUnits})
+	if err != nil {
+		return nil, flagExperimentErr("arms", err)
+	}
+	arms := make([]flags.Arm, 0, len(rows))
+	for _, r := range rows {
+		arms = append(arms, flags.Arm{Variant: r.Variant, Exposed: r.Exposed, Converted: r.Nonzero, Sum: r.Total, SumSq: r.TotalSq})
+	}
+	return arms, nil
+}
+
+// flagExperimentAICostCupedArms reads an ai_cost experiment's CUPED sums.
+func (s *PgStore) flagExperimentAICostCupedArms(ctx context.Context, x FlagExperiment, minUnits int64) ([]flags.CupedArm, int64, error) {
+	rows, err := sqlc.New().FlagExperimentAICostCupedArms(ctx, s.pool, sqlc.FlagExperimentAICostCupedArmsParams{ExperimentID: uuidToPgtype(x.ID), MinUnits: minUnits})
+	if err != nil {
+		return nil, 0, flagExperimentErr("cuped arms", err)
+	}
+	var arms []flags.CupedArm
+	var pending int64
+	for _, r := range rows {
+		arms = append(arms, flags.CupedArm{Variant: r.Variant, N: r.N, SumY: r.SumY, SumY2: r.SumY2, SumX: r.SumX, SumX2: r.SumX2, SumXY: r.SumXy})
+		pending += r.Pending
+	}
+	return arms, pending, nil
 }
 
 // flagExperimentSpendFrom is where a fold starts: the last folded minute,
@@ -185,6 +242,16 @@ func (m *MemStore) FlagExperimentSpendArms(_ context.Context, experimentID strin
 	return out, nil
 }
 
+// SeedFlagExperimentUnitAICostForTest sets a unit's folded AI cost in
+// millicents, for apid tests of the ai_cost metric.
+func (m *MemStore) SeedFlagExperimentUnitAICostForTest(experimentID, customerID string, cost int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if u := m.flagEventsLocked().units[experimentID][customerID]; u != nil {
+		u.aiCost = cost
+	}
+}
+
 // SeedFlagExperimentUnitIssuesForTest sets a unit's folded issue events, for
 // apid tests: MemStore issue events carry no verified customer.
 func (m *MemStore) SeedFlagExperimentUnitIssuesForTest(experimentID, customerID string, events, days int64) {
@@ -193,4 +260,36 @@ func (m *MemStore) SeedFlagExperimentUnitIssuesForTest(experimentID, customerID 
 	if u := m.flagEventsLocked().units[experimentID][customerID]; u != nil {
 		u.issueEvents, u.issueDays = events, days
 	}
+}
+
+// FillFlagExperimentAICostPreValues mirrors the Postgres fill.
+func (m *MemStore) FillFlagExperimentAICostPreValues(_ context.Context, x FlagExperiment, preDays, limit int) (int64, error) {
+	from, until, ok := flagExperimentAICostPrePeriod(x, preDays)
+	if !ok {
+		return 0, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	units := m.flagEventsLocked().units[x.ID]
+	ids := make([]string, 0, len(units))
+	for id, u := range units {
+		if u.preValue == nil && u.subjectHash == nil {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	ids = ids[:min(len(ids), limit)]
+	for _, id := range ids {
+		var total float64
+		for _, row := range m.platformTenantAIUsage {
+			at := row.minute.WindowStart
+			app, known := m.apps[row.minute.AppID]
+			if row.accountID == x.AccountID && row.tenantID == id && known && app.ProjectID == x.ProjectID &&
+				!at.Before(from) && at.Before(until) {
+				total += float64(row.minute.CostMillicents)
+			}
+		}
+		units[id].preValue = &total
+	}
+	return int64(len(ids)), nil
 }

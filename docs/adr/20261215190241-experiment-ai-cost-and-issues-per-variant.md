@@ -44,9 +44,10 @@ For a customer-unit experiment, a unit's **AI use** is the sum of
 `platform_tenant_ai_usage_minutes` rows that
 
 - belong to the unit's customer and the experiment's account,
-- were made by an app of the experiment's environment (`app_id` in the
-  environment's apps; calls from outside Gregale, with no app, are left out
-  because no flag of the environment could have shaped them), and
+- were made by an app of the experiment's project (`app_id` in the
+  project's apps; AI usage minutes carry an app, not a deployment, so the
+  environment cannot be told apart; calls from outside Gregale, with no app,
+  are left out because no flag of the project could have shaped them), and
 - start at or after the minute of the unit's first exposure (the exposure
   minute counts, as the exposure day does for values).
 
@@ -151,9 +152,10 @@ applies when every significant variant costs more.
 
 The results blocks ship with the change: they only describe data the owner
 already has. The `ai_cost` metric kind and guardrail ship dark behind the
-runtime config `flag_experiment_ai_cost_enabled` (hot, default off); while
-off, apid refuses them with 422 `validation_failed` and the CLI hides the
-flags' help. Flags and experiments stay behind `customer_flags`.
+platform flag `flag_experiment_ai_cost` (hot, per account, default off);
+while off, apid refuses them with 422 `validation_failed`. The CLI shows the
+options with "in preview" in the docs rather than hiding them, since the
+flag is per account. Flags and experiments stay behind `customer_flags`.
 
 ## Slices
 

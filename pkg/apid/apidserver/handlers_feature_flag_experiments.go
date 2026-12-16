@@ -65,7 +65,7 @@ func flagExperimentMixing(req api.FlagExperimentCreateRequest) float64 {
 	switch {
 	case req.MixingLift != nil:
 		return *req.MixingLift
-	case req.MetricKind == flags.ExperimentMetricMean || customMetric(req.MetricKind):
+	case flags.NumericMetric(req.MetricKind) || customMetric(req.MetricKind):
 		return api.FlagExperimentMixingEffect
 	}
 	return api.FlagExperimentMixingLift
@@ -78,7 +78,7 @@ func validFlagExperimentRequest(req api.FlagExperimentCreateRequest) *api.Proble
 	}
 	switch {
 	case req.MetricKind != "" && !flags.ValidMetricKind(req.MetricKind):
-		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment", "metric_kind is conversion, mean, funnel, retention, ratio or percentile")
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment", "metric_kind is conversion, mean, funnel, retention, ratio, percentile or ai_cost")
 	case !flags.ValidExperimentKey(req.Key):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment", "key is 1 to 64 lowercase letters, digits and hyphens")
 	case !(lift > 0 && lift <= 1):
@@ -371,7 +371,7 @@ func flagExperimentResultsResponse(x state.FlagExperiment, in flagExperimentRepo
 	switch {
 	case customMetric(x.MetricKind):
 		value = func(a flags.Arm) float64 { return customArmValue(x, in.extras, a.Variant) }
-	case x.MetricKind == flags.ExperimentMetricMean:
+	case flags.NumericMetric(x.MetricKind):
 		value = flags.Arm.Mean
 	}
 	arm := func(a flags.Arm) api.FlagExperimentArm {
