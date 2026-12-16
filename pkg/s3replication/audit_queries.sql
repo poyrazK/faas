@@ -146,9 +146,19 @@ SET lease_token=NULL,lease_until=NULL
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND lease_token=sqlc.arg(token)::text::uuid;
 
 -- name: StartReplicationSourceAudit :one
-INSERT INTO object_replication_source_audits (id,policy_id)
-SELECT sqlc.arg(audit_id)::text::uuid,id FROM object_replication_policies
-WHERE id=sqlc.arg(policy_id)::text::uuid
+INSERT INTO object_replication_source_audits (id,policy_id,key_marker,version_marker,last_reviewed_key,continued)
+SELECT sqlc.arg(audit_id)::text::uuid,p.id,coalesce(previous.key_marker,''),coalesce(previous.version_marker,''),
+       coalesce(previous.last_reviewed_key,''),previous.id IS NOT NULL
+FROM object_replication_policies p
+LEFT JOIN object_replication_backfills b ON b.policy_id=p.id
+LEFT JOIN LATERAL (
+    SELECT a.id,a.key_marker,a.version_marker,a.last_reviewed_key
+    FROM object_replication_source_audits a
+    WHERE a.policy_id=p.id AND a.completed_at IS NOT NULL
+      AND (b.completed_at IS NULL OR a.started_at>=b.completed_at)
+    ORDER BY a.started_at DESC,a.id DESC LIMIT 1
+) previous ON previous.key_marker<>''
+WHERE p.id=sqlc.arg(policy_id)::text::uuid
 ON CONFLICT (policy_id) WHERE completed_at IS NULL
 DO UPDATE SET policy_id=excluded.policy_id
 RETURNING id::text AS id;
@@ -190,15 +200,18 @@ INSERT INTO object_replication_source_audit_findings (audit_id,object_key,source
 SELECT sqlc.arg(audit_id)::text::uuid,(value->>'key')::text,(value->>'source_version_id')::uuid,(value->>'code')::text
 FROM jsonb_array_elements(sqlc.arg(findings)::jsonb);
 
--- name: CheckpointReplicationSourceAudit :exec
+-- name: CheckpointReplicationSourceAudit :one
 UPDATE object_replication_source_audits
 SET key_marker=sqlc.arg(key_marker),version_marker=sqlc.arg(version_marker),last_reviewed_key=sqlc.arg(last_reviewed_key),
     pages=pages+1,versions_scanned=versions_scanned+sqlc.arg(scanned)::bigint,
     current_skipped=current_skipped+sqlc.arg(skipped)::bigint,replicated=replicated+sqlc.arg(replicated)::bigint,
     queued=queued+sqlc.arg(queued)::bigint,blocked=blocked+sqlc.arg(blocked)::bigint,gaps=gaps+sqlc.arg(gaps)::bigint,
     deferred=deferred+sqlc.arg(deferred)::bigint,unverified=unverified+sqlc.arg(unverified)::bigint,
-    completed_at=CASE WHEN sqlc.arg(key_marker)='' THEN now() END
-WHERE id=sqlc.arg(audit_id)::text::uuid;
+    completed_at=CASE WHEN sqlc.arg(key_marker)=''
+        OR started_at<=statement_timestamp()-make_interval(secs=>sqlc.arg(window_seconds)::int)
+        THEN statement_timestamp() END
+WHERE id=sqlc.arg(audit_id)::text::uuid
+RETURNING (completed_at IS NOT NULL)::boolean AS done;
 
 -- name: ListReplicationSourceAuditFindings :many
 SELECT object_key,source_version_id::text AS source_version_id,code

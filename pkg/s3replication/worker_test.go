@@ -83,6 +83,7 @@ func replicationTestDB(t *testing.T) (*pgxpool.Pool, string, string, Policy) {
 		"20261216175120240_object_replication_repair_preview_schedules.sql",
 		"20261216175120250_object_replication_auto_repair_schedules.sql",
 		"20261216175120260_object_replication_integrity_findings.sql",
+		"20261216181700000_object_replication_source_audit_windows.sql",
 	} {
 		migration, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
@@ -483,5 +484,51 @@ func TestReplicationCaptureRollsBackAndRequiresCommittedReceipt(t *testing.T) {
 	work, err := store.Claim(ctx, policy.ID)
 	if err != nil || work == nil || work.SourceVersion != version {
 		t.Fatalf("resume did not recover captured work: %+v %v", work, err)
+	}
+}
+
+func TestReplicationAllowsSmallReplacementOfOversizeSource(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	f := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	const key = "docs/replaced"
+	large, err := seed.put(ctx, key, "", strings.NewReader("large object fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model committed metadata for a >1 GiB object without allocating its body.
+	// The worker checks the size limit before attempting to read any bytes.
+	mustExec(t, pool, "UPDATE object_replication_work SET size_bytes=$1 WHERE policy_id=$2 AND source_version_id=$3",
+		MaxPilotObjectBytes+1, policy.ID, large.ID)
+	worker := Worker{Store: store, Placement: placement}
+	if worked, err := worker.RunOnce(ctx, policy.ID); err != nil || !worked {
+		t.Fatalf("could not process the oversized source work: %t %v", worked, err)
+	}
+	small, err := seed.put(ctx, key, large.ETag, strings.NewReader("small replacement"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worked, err := worker.RunOnce(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldState, oldCode, replacementState string
+	if err := pool.QueryRow(ctx, "SELECT state,error_code FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, large.ID).
+		Scan(&oldState, &oldCode); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT state FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, small.ID).
+		Scan(&replacementState); err != nil {
+		t.Fatal(err)
+	}
+	if !worked || oldState != "superseded" || replacementState != "completed" {
+		t.Fatalf("small current replacement never ran: worker claimed=%t, prior work=%s (%s), replacement=%s",
+			worked, oldState, oldCode, replacementState)
 	}
 }

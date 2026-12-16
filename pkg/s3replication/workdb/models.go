@@ -129,4 +129,5 @@ type ObjectReplicationSourceAudit struct {
 	Gaps            int64
 	Deferred        int64
 	Unverified      int64
+	Continued       bool
 }

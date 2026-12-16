@@ -13,6 +13,7 @@ type SourceAuditSummary struct {
 	ID              string     `json:"id"`
 	StartedAt       time.Time  `json:"started_at"`
 	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+	Partial         bool       `json:"partial,omitempty"`
 	Pages           int64      `json:"pages"`
 	VersionsScanned int64      `json:"versions_scanned"`
 	CurrentSkipped  int64      `json:"current_skipped"`
@@ -47,6 +48,7 @@ func readSourceAudit(ctx context.Context, db workdb.DBTX, policyID, auditID stri
 func summarizeSourceAudit(audit workdb.ObjectReplicationSourceAudit) SourceAuditSummary {
 	s := SourceAuditSummary{
 		ID: audit.ID.String(), StartedAt: audit.StartedAt.Time, Pages: audit.Pages,
+		Partial:         audit.Continued || audit.CompletedAt.Valid && audit.KeyMarker != "",
 		VersionsScanned: audit.VersionsScanned, CurrentSkipped: audit.CurrentSkipped,
 		KeysReviewed: audit.Replicated + audit.Queued + audit.Blocked + audit.Gaps + audit.Deferred + audit.Unverified,
 		Replicated:   audit.Replicated, Queued: audit.Queued, Blocked: audit.Blocked,

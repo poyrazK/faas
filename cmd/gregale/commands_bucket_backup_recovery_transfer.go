@@ -154,10 +154,18 @@ func recoverReviewedBucketObject(ctx context.Context, readPayload reviewedBucket
 		}
 		switch {
 		case status == "completed":
-			checkpoint.ETag = etag
+			// The upload may have settled after the first destination read.
+			observed, err = readBackupRecoveryHeads(ctx, client, target, []bucketBackupRecoveryEntry{
+				{Key: object.Key, bucketBackupMetadata: object.bucketBackupMetadata},
+			})
+			if err != nil {
+				return "", "pending", err
+			}
+			head = observed[0]
 			if head.Status == api.ObjectSyncHeadMissing {
 				return "", "conflict", errBackupRecoveryConflict
 			}
+			checkpoint.ETag = etag
 		case head.Status == api.ObjectSyncHeadObserved:
 			if status == "failed" || status == "unseen" || status == "active" {
 				return "", "conflict", errors.New("replacement object was written by a different attempt")

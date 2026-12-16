@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/s3replication/backfilldb"
 	"github.com/onebox-faas/faas/pkg/s3replication/workdb"
 )
+
+const sourceAuditWindow = 24 * time.Hour
 
 type SourceAuditRunner struct {
 	Store     Store
@@ -187,7 +190,7 @@ func (s Store) checkpointSourceAudit(ctx context.Context, policy Policy, scan wo
 
 	checkpoint := workdb.CheckpointReplicationSourceAuditParams{
 		AuditID: id, KeyMarker: page.next.key, VersionMarker: page.next.version, LastReviewedKey: page.lastReviewedKey,
-		Scanned: page.scanned, Skipped: page.skipped,
+		Scanned: page.scanned, Skipped: page.skipped, WindowSeconds: int32(sourceAuditWindow / time.Second),
 	}
 	if len(page.candidates) > 0 {
 		// Read exact-version evidence again after locking the checkpoint.
@@ -215,10 +218,11 @@ func (s Store) checkpointSourceAudit(ctx context.Context, policy Policy, scan wo
 			}
 		}
 	}
-	if err := q.CheckpointReplicationSourceAudit(ctx, tx, checkpoint); err != nil {
+	done, err := q.CheckpointReplicationSourceAudit(ctx, tx, checkpoint)
+	if err != nil {
 		return false, err
 	}
-	return page.next.key == "", tx.Commit(ctx)
+	return done, tx.Commit(ctx)
 }
 
 func classifySourceAuditPage(checkpoint *workdb.CheckpointReplicationSourceAuditParams,

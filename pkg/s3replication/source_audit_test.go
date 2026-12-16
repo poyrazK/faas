@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -190,5 +191,83 @@ func TestReplicationSourceAuditRechecksSuspectedGaps(t *testing.T) {
 	snapshot := scrapeReplication(t, NewMetricsHandler(store), policy)
 	if snapshot.value(t, "source_audit_keys", "state", "gap") != 1 || snapshot.value(t, "source_audit_after_backfill") != 0 {
 		t.Fatal("pre-backfill report is visible but ineligible for source gap alerts")
+	}
+}
+
+func TestReplicationSourceAuditCompletesWindowAndCarriesCursor(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	f := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	runner := SourceAuditRunner{Store: store, Placement: placement}
+	appendKeys := func(start, count int) {
+		t.Helper()
+		for i := start; i < start+count; i++ {
+			key := fmt.Sprintf("docs/%04d", i)
+			object, err := seed.put(ctx, key, "", strings.NewReader(key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				mustExec(t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, object.ID)
+			}
+		}
+	}
+	appendKeys(0, auditPageSize)
+	id, err := runner.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "UPDATE object_replication_source_audits SET started_at=now()-make_interval(secs=>$2) WHERE id=$1",
+		id, int64((sourceAuditWindow+time.Minute)/time.Second))
+	appendKeys(auditPageSize, auditPageSize)
+	if done, err := runner.RunPage(ctx, policy.ID, id); err != nil || !done {
+		t.Fatalf("window did not finish while new source keys were being appended: %t, %v", done, err)
+	}
+	first, err := store.SourceAuditReport(ctx, policy.ID, id, "")
+	if err != nil || first.CompletedAt == nil || !first.Partial || first.KeysReviewed != auditPageSize ||
+		first.Gaps != 1 || len(first.Findings) != 1 || first.Findings[0].Key != "docs/0000" {
+		t.Fatalf("first segment should publish its confirmed gap and partial coverage: %+v, %v", first, err)
+	}
+	readiness := ReplicaReadinessReceipt{SourceAudit: &first.SourceAuditSummary, SnapshotAt: time.Now().UTC()}
+	readiness.evaluateCoverage(2 * sourceAuditWindow)
+	if readiness.CoverageState != "unknown" || !slices.Contains(readiness.CoverageReasons, "source_audit_partial") {
+		t.Fatalf("partial source audit incorrectly attested full coverage: %+v", readiness)
+	}
+	replay, err := (SourceReplayRunner{Store: store, Placement: placement}).PlanBatch(ctx,
+		SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}, false)
+	if err != nil || len(replay.Items) != 1 || replay.Items[0].Disposition != "eligible" {
+		t.Fatalf("completed partial audit should make confirmed gaps available for replay: %+v, %v", replay, err)
+	}
+
+	next, err := runner.Start(ctx, policy.ID)
+	if err != nil || next == id {
+		t.Fatalf("start continuation with a new audit ID: %q, %v", next, err)
+	}
+	if done, err := runner.RunPage(ctx, policy.ID, next); err != nil || !done {
+		t.Fatalf("continuation did not reach the end: %t, %v", done, err)
+	}
+	second, err := store.SourceAuditReport(ctx, policy.ID, next, "")
+	if err != nil || !second.Partial || second.KeysReviewed != auditPageSize || len(second.Findings) != 0 {
+		t.Fatalf("continuation should cover the remaining keys once: %+v, %v", second, err)
+	}
+
+	wrapped, err := runner.Start(ctx, policy.ID)
+	if err != nil || wrapped == next {
+		t.Fatalf("start new full audit after the continuation: %q, %v", wrapped, err)
+	}
+	for i := range 2 {
+		if done, err := runner.RunPage(ctx, policy.ID, wrapped); err != nil || done != (i == 1) {
+			t.Fatalf("full scan page %d: %t, %v", i, done, err)
+		}
+	}
+	full, err := store.SourceAuditReport(ctx, policy.ID, wrapped, "")
+	if err != nil || full.Partial || full.KeysReviewed != 2*auditPageSize {
+		t.Fatalf("a fresh full scan should start from the beginning: %+v, %v", full, err)
 	}
 }

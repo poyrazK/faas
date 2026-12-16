@@ -108,15 +108,18 @@ func (q *Queries) CheckpointReplicationScrub(ctx context.Context, db DBTX, arg C
 	return outcome, err
 }
 
-const checkpointReplicationSourceAudit = `-- name: CheckpointReplicationSourceAudit :exec
+const checkpointReplicationSourceAudit = `-- name: CheckpointReplicationSourceAudit :one
 UPDATE object_replication_source_audits
 SET key_marker=$1,version_marker=$2,last_reviewed_key=$3,
     pages=pages+1,versions_scanned=versions_scanned+$4::bigint,
     current_skipped=current_skipped+$5::bigint,replicated=replicated+$6::bigint,
     queued=queued+$7::bigint,blocked=blocked+$8::bigint,gaps=gaps+$9::bigint,
     deferred=deferred+$10::bigint,unverified=unverified+$11::bigint,
-    completed_at=CASE WHEN $1='' THEN now() END
-WHERE id=$12::text::uuid
+    completed_at=CASE WHEN $1=''
+        OR started_at<=statement_timestamp()-make_interval(secs=>$12::int)
+        THEN statement_timestamp() END
+WHERE id=$13::text::uuid
+RETURNING (completed_at IS NOT NULL)::boolean AS done
 `
 
 type CheckpointReplicationSourceAuditParams struct {
@@ -131,11 +134,12 @@ type CheckpointReplicationSourceAuditParams struct {
 	Gaps            int64
 	Deferred        int64
 	Unverified      int64
+	WindowSeconds   int32
 	AuditID         string
 }
 
-func (q *Queries) CheckpointReplicationSourceAudit(ctx context.Context, db DBTX, arg CheckpointReplicationSourceAuditParams) error {
-	_, err := db.Exec(ctx, checkpointReplicationSourceAudit,
+func (q *Queries) CheckpointReplicationSourceAudit(ctx context.Context, db DBTX, arg CheckpointReplicationSourceAuditParams) (bool, error) {
+	row := db.QueryRow(ctx, checkpointReplicationSourceAudit,
 		arg.KeyMarker,
 		arg.VersionMarker,
 		arg.LastReviewedKey,
@@ -147,9 +151,12 @@ func (q *Queries) CheckpointReplicationSourceAudit(ctx context.Context, db DBTX,
 		arg.Gaps,
 		arg.Deferred,
 		arg.Unverified,
+		arg.WindowSeconds,
 		arg.AuditID,
 	)
-	return err
+	var done bool
+	err := row.Scan(&done)
+	return done, err
 }
 
 const claimReplicationScrub = `-- name: ClaimReplicationScrub :execrows
@@ -893,7 +900,7 @@ func (q *Queries) MarkReplicationScrubBudgetWait(ctx context.Context, db DBTX, a
 }
 
 const readCompletedReplicationSourceAudit = `-- name: ReadCompletedReplicationSourceAudit :one
-SELECT id, policy_id, started_at, completed_at, key_marker, version_marker, last_reviewed_key, pages, versions_scanned, current_skipped, replicated, queued, blocked, gaps, deferred, unverified FROM object_replication_source_audits
+SELECT id, policy_id, started_at, completed_at, key_marker, version_marker, last_reviewed_key, pages, versions_scanned, current_skipped, replicated, queued, blocked, gaps, deferred, unverified, continued FROM object_replication_source_audits
 WHERE policy_id=$1::text::uuid AND completed_at IS NOT NULL
 ORDER BY started_at DESC,id DESC LIMIT 1
 `
@@ -918,6 +925,7 @@ func (q *Queries) ReadCompletedReplicationSourceAudit(ctx context.Context, db DB
 		&i.Gaps,
 		&i.Deferred,
 		&i.Unverified,
+		&i.Continued,
 	)
 	return i, err
 }
@@ -1070,7 +1078,7 @@ func (q *Queries) ReadReplicationScrub(ctx context.Context, db DBTX, arg ReadRep
 }
 
 const readReplicationSourceAudit = `-- name: ReadReplicationSourceAudit :one
-SELECT a.id, a.policy_id, a.started_at, a.completed_at, a.key_marker, a.version_marker, a.last_reviewed_key, a.pages, a.versions_scanned, a.current_skipped, a.replicated, a.queued, a.blocked, a.gaps, a.deferred, a.unverified
+SELECT a.id, a.policy_id, a.started_at, a.completed_at, a.key_marker, a.version_marker, a.last_reviewed_key, a.pages, a.versions_scanned, a.current_skipped, a.replicated, a.queued, a.blocked, a.gaps, a.deferred, a.unverified, a.continued
 FROM object_replication_source_audits a
 WHERE a.policy_id=$1::text::uuid
   AND ($2::text='' OR a.id=NULLIF($2::text,'')::uuid)
@@ -1102,6 +1110,7 @@ func (q *Queries) ReadReplicationSourceAudit(ctx context.Context, db DBTX, arg R
 		&i.Gaps,
 		&i.Deferred,
 		&i.Unverified,
+		&i.Continued,
 	)
 	return i, err
 }
@@ -1452,9 +1461,19 @@ func (q *Queries) StartReplicationScrub(ctx context.Context, db DBTX, arg StartR
 }
 
 const startReplicationSourceAudit = `-- name: StartReplicationSourceAudit :one
-INSERT INTO object_replication_source_audits (id,policy_id)
-SELECT $1::text::uuid,id FROM object_replication_policies
-WHERE id=$2::text::uuid
+INSERT INTO object_replication_source_audits (id,policy_id,key_marker,version_marker,last_reviewed_key,continued)
+SELECT $1::text::uuid,p.id,coalesce(previous.key_marker,''),coalesce(previous.version_marker,''),
+       coalesce(previous.last_reviewed_key,''),previous.id IS NOT NULL
+FROM object_replication_policies p
+LEFT JOIN object_replication_backfills b ON b.policy_id=p.id
+LEFT JOIN LATERAL (
+    SELECT a.id,a.key_marker,a.version_marker,a.last_reviewed_key
+    FROM object_replication_source_audits a
+    WHERE a.policy_id=p.id AND a.completed_at IS NOT NULL
+      AND (b.completed_at IS NULL OR a.started_at>=b.completed_at)
+    ORDER BY a.started_at DESC,a.id DESC LIMIT 1
+) previous ON previous.key_marker<>''
+WHERE p.id=$2::text::uuid
 ON CONFLICT (policy_id) WHERE completed_at IS NULL
 DO UPDATE SET policy_id=excluded.policy_id
 RETURNING id::text AS id

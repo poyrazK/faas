@@ -228,6 +228,9 @@ func (r *ReplicaReadinessReceipt) evaluateCoverage(maxAge time.Duration) {
 		if audit.StartedAt.After(r.SnapshotAt) || r.SnapshotAt.Sub(audit.StartedAt) > maxAge {
 			unknown = append(unknown, "source_audit_stale")
 		}
+		if audit.Partial {
+			unknown = append(unknown, "source_audit_partial")
+		}
 		if audit.Unverified > 0 || audit.Deferred > 0 || audit.CurrentSkipped > 0 {
 			unknown = append(unknown, "source_audit_inconclusive")
 		}

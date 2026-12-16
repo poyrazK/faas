@@ -264,7 +264,9 @@ WITH queue AS (
              WHEN EXISTS (
                 SELECT 1 FROM object_replication_work x
                 WHERE x.policy_id=w.policy_id AND x.object_key=w.object_key AND x.id<>w.id
-                  AND (x.state='blocked' OR x.state='pending'
+                  AND (x.state='blocked' AND (x.error_code<>'pilot_size_limit' OR x.upload_id IS NOT NULL
+                         OR x.multipart_checkpoint IS NOT NULL OR x.delete_receipt_id IS NOT NULL)
+                      OR x.state='pending'
                        AND (x.upload_id IS NOT NULL OR x.multipart_checkpoint IS NOT NULL
                             OR x.delete_receipt_id IS NOT NULL
                             OR w.upload_id IS NULL AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL AND x.id<w.id))

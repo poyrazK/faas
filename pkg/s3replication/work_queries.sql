@@ -11,7 +11,9 @@ WITH next AS (
       AND NOT EXISTS (
           SELECT 1 FROM object_replication_work x
           WHERE x.policy_id=w.policy_id AND x.object_key=w.object_key AND x.id<>w.id
-            AND (x.state='blocked' OR x.state='pending'
+            AND (x.state='blocked' AND (x.error_code<>'pilot_size_limit' OR x.upload_id IS NOT NULL
+                    OR x.multipart_checkpoint IS NOT NULL OR x.delete_receipt_id IS NOT NULL)
+                 OR x.state='pending'
                  AND (x.upload_id IS NOT NULL OR x.multipart_checkpoint IS NOT NULL
                       OR x.delete_receipt_id IS NOT NULL
                       OR w.upload_id IS NULL AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL AND x.id<w.id))
@@ -41,6 +43,13 @@ SET state=sqlc.arg(state), error_code=sqlc.arg(error_code),
     confirmed_failures=confirmed_failures+sqlc.arg(confirmed_failure)::boolean::int,
     retry_streak=sqlc.arg(retry_streak)
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND id=sqlc.arg(id) AND state='pending';
+
+-- name: SupersedeOversizedReplicationWork :exec
+UPDATE object_replication_work
+SET state='superseded',error_code='',finished_at=now()
+WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND object_key=sqlc.arg(object_key)::text
+  AND id<sqlc.arg(replacement_id) AND state='blocked' AND error_code='pilot_size_limit'
+  AND upload_id IS NULL AND multipart_checkpoint IS NULL AND delete_receipt_id IS NULL;
 
 -- name: LockReplicationDeleteAttempt :one
 SELECT id FROM object_replication_work

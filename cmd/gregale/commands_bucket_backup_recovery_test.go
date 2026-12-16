@@ -561,3 +561,49 @@ func TestBucketBackupLoadsLegacyObjectCheckpoint(t *testing.T) {
 		t.Fatalf("read legacy backup checkpoint: %+v (%v)", got, err)
 	}
 }
+
+type delayedBackupRecoveryReceipt struct {
+	*backupRecoveryTestClient
+	key     string
+	payload []byte
+}
+
+func (c delayedBackupRecoveryReceipt) GetObjectWriteReceipt(ctx context.Context, app, bucket, id string) (api.ObjectWriteReceipt, error) {
+	receipt, err := c.backupRecoveryTestClient.GetObjectWriteReceipt(ctx, app, bucket, id)
+	if err != nil || receipt.Key != c.key {
+		return receipt, err
+	}
+	c.mu.Lock()
+	c.objects[c.key] = c.payload
+	c.mu.Unlock()
+	return receipt, nil
+}
+func TestBucketBackupRecoveryCompletionBetweenHeadAndReceipt(t *testing.T) {
+	source, client, plan := newBackupRecoveryFixture(t)
+	client.loseResponseFor = "docs/shared"
+	plan, err := planBackupRecovery(t.Context(), source, client, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := bucketBackupRecoveryOptions{
+		State: filepath.Join(t.TempDir(), "state"), Scratch: t.TempDir(),
+		MaxStagingBytes: 1024, Timeout: time.Minute,
+	}
+	digest := strings.Repeat("a", 64)
+	first, err := applyBackupRecovery(t.Context(), source, client, plan, digest, opts)
+	if err != nil || first.Results[0].Status != "pending" {
+		t.Fatalf("setup did not save the interrupted attempt: %+v %v", first, err)
+	}
+	// The previously admitted PUT becomes visible after the first head check.
+	client.mu.Lock()
+	payload := client.objects["docs/shared"]
+	delete(client.objects, "docs/shared")
+	client.mu.Unlock()
+	opts.Resume = true
+	resumed := delayedBackupRecoveryReceipt{backupRecoveryTestClient: client, key: "docs/shared", payload: payload}
+	second, err := applyBackupRecovery(t.Context(), source, resumed, plan, digest, opts)
+	if err != nil || second.Results[0].Status != "verified" {
+		t.Fatalf("a completed, currently visible upload was reported as %q: %s (%v)",
+			second.Results[0].Status, second.Results[0].Detail, err)
+	}
+}

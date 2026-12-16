@@ -306,8 +306,13 @@ and findings. Grafana uses the last completed scan while a new one is running.
 - **Skipped** includes current delete markers, mutable null versions, and
   objects outside the replication pilot's supported size or key limits.
 
-A scan records observations over its scan window. A later scan can pick up
-versions created behind the cursor. The report includes paginated key and
+A scan records observations over its scan window. Each run stops at the
+first page checkpoint after 24 hours or when it reaches the end of the
+listing. If more pages remain, the next run continues from the saved cursor.
+A report marked `partial` covers a segment of the listing. Its confirmed gaps
+are available for replay, and readiness reports incomplete coverage. Once the
+scan reaches the end, the next run starts at the beginning to pick up versions
+created behind the cursor. The report includes paginated key and
 version details for gaps, deferred checks, and unverified checks. Use the
 returned `id` and `next_after` with `--report --audit-id ID --after KEY` to
 read more findings. Policy `status` includes the latest source audit summary.
@@ -670,7 +675,7 @@ when the source placement cannot be reached.
 The command reports backfill progress, pending and blocked copies, outstanding
 repairs, open integrity findings, and the last completed source coverage audit
 from one read-only database snapshot. Coverage is `unknown` if the audit is
-missing, stale, inconclusive, or predates completed backfill. A
+missing, stale, partial, inconclusive, or predates completed backfill. A
 `covered_at_audit` result describes the observed coverage, with the audit start
 and completion times in the receipt. Set `--max-audit-age` if your rehearsal
 uses a threshold other than the default of 24 hours. Age is measured from
@@ -779,6 +784,9 @@ The latest verified repair timestamp also includes older retained repairs.
   Check the source and destination before raising copy concurrency.
 - **Blocked work for five minutes.** Open policy status, resolve the
   underlying conflict or provider error, then retry the reported work ID.
+  If an oversized source version blocked before any destination attempt,
+  a later supported version of the same key can proceed. Verified replacement
+  supersedes the earlier oversized work.
 - **Stalled runnable work.** Check the worker process and placement readiness
   when ready work is over five minutes old, progress has stopped, and the
   policy has no active lease. Grafana shows the policy state and whether the

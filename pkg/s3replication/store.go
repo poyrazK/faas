@@ -304,6 +304,13 @@ SET source_version_id=excluded.source_version_id,target_version_id=excluded.targ
 		if err != nil {
 			return err
 		}
+		// The new replica is verified. Previous oversized work without a
+		// destination attempt no longer describes the current replica.
+		if err := q.SupersedeOversizedReplicationWork(ctx, tx, workdb.SupersedeOversizedReplicationWorkParams{
+			PolicyID: w.ID, ObjectKey: w.Key, ReplacementID: w.Sequence,
+		}); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

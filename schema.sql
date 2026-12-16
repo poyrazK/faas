@@ -61821,6 +61821,7 @@ CREATE TABLE public.object_replication_source_audits (
     gaps bigint DEFAULT 0 NOT NULL,
     deferred bigint DEFAULT 0 NOT NULL,
     unverified bigint DEFAULT 0 NOT NULL,
+    continued boolean DEFAULT false NOT NULL,
     CONSTRAINT object_replication_source_audits_blocked_check CHECK ((blocked >= 0)),
     CONSTRAINT object_replication_source_audits_check CHECK (((key_marker <> ''::text) OR (version_marker = ''::text))),
     CONSTRAINT object_replication_source_audits_current_skipped_check CHECK ((current_skipped >= 0)),
