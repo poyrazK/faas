@@ -55023,6 +55023,36 @@ CREATE TABLE public.issue_resolutions (
 
 
 --
+-- Name: issue_runtime_log_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_runtime_log_evidence (
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    instance_id uuid NOT NULL,
+    failed_at timestamp with time zone NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    lines jsonb DEFAULT '[]'::jsonb NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_runtime_log_evidence_attempts_chk CHECK ((attempts >= 0)),
+    CONSTRAINT issue_runtime_log_evidence_lines_chk CHECK (((jsonb_typeof(lines) = 'array'::text) AND (jsonb_array_length(lines) <= 20) AND (octet_length((lines)::text) <= 65536))),
+    CONSTRAINT issue_runtime_log_evidence_status_chk CHECK ((status = ANY (ARRAY['pending'::text, 'attached'::text, 'none'::text])))
+);
+
+
+--
+-- Name: TABLE issue_runtime_log_evidence; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.issue_runtime_log_evidence IS 'Redacted last log lines of the instance behind a runtime failure occurrence (ADR-20261215205834).';
+
+
+--
 -- Name: issue_slack_action_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -85585,6 +85615,14 @@ ALTER TABLE ONLY public.issue_resolutions
 
 
 --
+-- Name: issue_runtime_log_evidence issue_runtime_log_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_runtime_log_evidence
+    ADD CONSTRAINT issue_runtime_log_evidence_pkey PRIMARY KEY (app_id, deployment_id, event_id);
+
+
+--
 -- Name: issue_slack_action_messages issue_slack_action_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -101956,6 +101994,13 @@ CREATE INDEX issue_ingest_tokens_app_idx ON public.issue_ingest_tokens USING btr
 --
 
 CREATE INDEX issue_ingest_tokens_expiry_idx ON public.issue_ingest_tokens USING btree (expires_at, id);
+
+
+--
+-- Name: issue_runtime_log_evidence_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_runtime_log_evidence_due_idx ON public.issue_runtime_log_evidence USING btree (next_attempt_at) WHERE (status = 'pending'::text);
 
 
 --
@@ -128332,6 +128377,14 @@ ALTER TABLE ONLY public.issue_releases
 
 ALTER TABLE ONLY public.issue_resolutions
     ADD CONSTRAINT issue_resolutions_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.app_issues(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_runtime_log_evidence issue_runtime_log_evidence_app_id_deployment_id_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_runtime_log_evidence
+    ADD CONSTRAINT issue_runtime_log_evidence_app_id_deployment_id_event_id_fkey FOREIGN KEY (app_id, deployment_id, event_id) REFERENCES public.issue_events(app_id, deployment_id, event_id) ON DELETE CASCADE;
 
 
 --

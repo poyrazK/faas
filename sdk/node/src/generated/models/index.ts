@@ -1704,6 +1704,8 @@ export type { IssueRelease } from './IssueRelease.js';
 export type { IssueReleaseComparison } from './IssueReleaseComparison.js';
 export type { IssueReleaseHealth } from './IssueReleaseHealth.js';
 export type { IssueRouteCount } from './IssueRouteCount.js';
+export type { IssueRuntimeLogLine } from './IssueRuntimeLogLine.js';
+export type { IssueRuntimeLogs } from './IssueRuntimeLogs.js';
 export type { IssueSavedView } from './IssueSavedView.js';
 export type { IssueSavedViewFilters } from './IssueSavedViewFilters.js';
 export type { IssueSourceMapArtifact } from './IssueSourceMapArtifact.js';

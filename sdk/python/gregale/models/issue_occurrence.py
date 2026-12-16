@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from ..models.issue_event_tags import IssueEventTags
     from ..models.issue_frame import IssueFrame
     from ..models.issue_grouping_explanation import IssueGroupingExplanation
+    from ..models.issue_runtime_logs import IssueRuntimeLogs
     from ..models.issue_symbolication_result import IssueSymbolicationResult
 
 
@@ -90,6 +91,11 @@ class IssueOccurrence:
     """Read-only evidence reconstructed from a retained sanitized occurrence using the saved group version. Present
     only when its identity reproduces the saved fingerprint. Unsupported versions or mismatches omit the
     explanation."""
+    runtime_logs: IssueRuntimeLogs | Unset = UNSET
+    """A runtime failure occurrence's last log lines: pending until the instance's log archive is read, attached
+    with up to 20 redacted lines from the five minutes before the failure (oldest first), or none when nothing was
+    archived within 15 minutes. Present only in issue detail; never sent in webhooks, Slack, email or tracker
+    tickets."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -206,6 +212,10 @@ class IssueOccurrence:
         if not isinstance(self.grouping_explanation, Unset):
             grouping_explanation = self.grouping_explanation.to_dict()
 
+        runtime_logs: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.runtime_logs, Unset):
+            runtime_logs = self.runtime_logs.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -277,6 +287,8 @@ class IssueOccurrence:
             field_dict["debug_request_id"] = debug_request_id
         if grouping_explanation is not UNSET:
             field_dict["grouping_explanation"] = grouping_explanation
+        if runtime_logs is not UNSET:
+            field_dict["runtime_logs"] = runtime_logs
 
         return field_dict
 
@@ -287,6 +299,7 @@ class IssueOccurrence:
         from ..models.issue_event_tags import IssueEventTags
         from ..models.issue_frame import IssueFrame
         from ..models.issue_grouping_explanation import IssueGroupingExplanation
+        from ..models.issue_runtime_logs import IssueRuntimeLogs
         from ..models.issue_symbolication_result import IssueSymbolicationResult
 
         d = dict(src_dict)
@@ -443,6 +456,13 @@ class IssueOccurrence:
         else:
             grouping_explanation = IssueGroupingExplanation.from_dict(_grouping_explanation)
 
+        _runtime_logs = d.pop("runtime_logs", UNSET)
+        runtime_logs: IssueRuntimeLogs | Unset
+        if isinstance(_runtime_logs, Unset):
+            runtime_logs = UNSET
+        else:
+            runtime_logs = IssueRuntimeLogs.from_dict(_runtime_logs)
+
         issue_occurrence = cls(
             event_id=event_id,
             occurred_at=occurred_at,
@@ -480,6 +500,7 @@ class IssueOccurrence:
             verified_platform_tenant_id=verified_platform_tenant_id,
             debug_request_id=debug_request_id,
             grouping_explanation=grouping_explanation,
+            runtime_logs=runtime_logs,
         )
 
         issue_occurrence.additional_properties = d
