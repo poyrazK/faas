@@ -145,12 +145,6 @@ Each invite carries a random token (stored hashed, valid
 
 1. Schema (members, plan `max_members`, key and identity `member_id`,
    member usage days), limits, state store with Mem/Pg contract tests.
-   Built: migrations `20261216152912010`–`050`, `api.ConsumerTeam*` in
-   `pkg/api/limits.go`, `state.APIConsumerTeamStore`
-   (`pkg/state/api_consumer_members.go`). The store creates the owner row
-   lazily inside the first invite, retires expired invites before counting
-   seats, and stores only the invite token's hash. Clone copies of keys do
-   not carry `member_id`, because members are not cloned.
 2. apid: plan `--members`, consumer team API, invites, join page for key
    apps, hosted team page, CLI.
 3. Gateway attribution (`MemberID` on lookups and usage events), member

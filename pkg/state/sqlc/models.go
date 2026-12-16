@@ -1143,39 +1143,7 @@ type ApiConsumerIdentity struct {
 	Email         string
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
-	MemberID      pgtype.UUID
 	EmailVerified bool
-}
-
-// People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.
-type ApiConsumerMember struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	AppID           pgtype.UUID
-	ConsumerID      pgtype.UUID
-	Role            string
-	Status          string
-	Email           string
-	IdentityID      pgtype.UUID
-	MonthlyUnitCap  int64
-	InviteTokenHash []byte
-	InviteExpiresAt pgtype.Timestamptz
-	InvitedBy       pgtype.UUID
-	CreatedAt       pgtype.Timestamptz
-	JoinedAt        pgtype.Timestamptz
-	RemovedAt       pgtype.Timestamptz
-}
-
-type ApiConsumerMemberUsageDay struct {
-	ConsumerID    pgtype.UUID
-	MemberID      pgtype.UUID
-	Day           pgtype.Date
-	AccountID     pgtype.UUID
-	AppID         pgtype.UUID
-	Requests      int64
-	Errors        int64
-	BillableUnits int64
-	UpdatedAt     pgtype.Timestamptz
 }
 
 // Units an app reported per consumer, meter and UTC minute for billable requests (ADR-1318).
@@ -1213,7 +1181,6 @@ type ApiConsumerPlan struct {
 	AlertThresholdsPercent []int32
 	// Per-route caps keyed by billing route label: {"MCP /tools/search": {"max_requests_per_minute": n, "max_requests_per_month": n}}.
 	RouteLimits []byte
-	MaxMembers  int32
 }
 
 // Cross-replica admission counters for plan limits: requests this minute and weighted units this UTC month.
@@ -4193,7 +4160,6 @@ type ConsumerKey struct {
 	ConsumerID    pgtype.UUID
 	EnvironmentID pgtype.UUID
 	SourceKeyID   pgtype.UUID
-	MemberID      pgtype.UUID
 }
 
 type ContainerHostPortLease struct {

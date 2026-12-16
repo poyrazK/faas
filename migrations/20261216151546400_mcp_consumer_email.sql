@@ -1,4 +1,4 @@
--- filename: 20261216152912090_mcp_consumer_email.sql
+-- filename: 20261216151546400_mcp_consumer_email.sql
 -- migration-compat: expand
 -- ADR-20261209184217 §5: Gregale emails a server's consumers about breaking
 -- tool changes when the seller turns it on, and only at addresses the OAuth

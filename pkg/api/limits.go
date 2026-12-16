@@ -2346,18 +2346,6 @@ const (
 	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
 
-// Consumer teams (ADR-20261209184216). A consumer plan allows 1 to
-// ConsumerTeamMembersMax seats (api_consumer_plans.max_members); active and
-// invited members count against them. An invite is valid for
-// ConsumerTeamInviteTTL; a team sends at most ConsumerTeamInvitesPerHour.
-// Member usage rows are kept ConsumerTeamUsageRetention.
-const (
-	ConsumerTeamMembersMax     = 100
-	ConsumerTeamInviteTTL      = 7 * 24 * time.Hour
-	ConsumerTeamInvitesPerHour = 20
-	ConsumerTeamUsageRetention = 400 * 24 * time.Hour
-)
-
 // Call outcomes a consumer usage event reports for the app's status
 // (ADR-20261209184217 §1).
 const (

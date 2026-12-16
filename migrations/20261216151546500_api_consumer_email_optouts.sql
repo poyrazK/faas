@@ -1,4 +1,4 @@
--- filename: 20261216152912100_api_consumer_email_optouts.sql
+-- filename: 20261216151546500_api_consumer_email_optouts.sql
 -- migration-compat: expand
 -- ADR-20261209184217 §5: a consumer's one-click unsubscribe from one app's
 -- email.
