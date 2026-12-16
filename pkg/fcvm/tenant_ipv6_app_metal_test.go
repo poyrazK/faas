@@ -137,7 +137,9 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 		// The resume hook told the guest to keep IPv6 and it answered, so
 		// the resolver gives this VM AAAA records (§8).
 		grantIPv6AppEgress(t, ctx, m, inst)
-		sources.waitFor(t, src, 30*time.Second)
+		// Well inside neighbour unreachability detection (~30 s): the guest's
+		// cached gateway entry must still be right (netns.TapIPv6MAC).
+		sources.waitFor(t, src, 10*time.Second)
 		t.Logf("restore %s reached %s from %s", inst.Lease.Instance, ipv6MetalHost, src)
 	}
 }
