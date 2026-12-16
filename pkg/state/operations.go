@@ -103,14 +103,17 @@ type OperationAdmission struct {
 	RequireProductQuote       bool
 	ProductFeature            string
 	ProductControlEnabled     bool
-	AccountID                 string
-	DefinitionID              string
-	PlatformTenantID          string
-	IdempotencyKey            string
-	ReleaseID                 string
-	Input                     json.RawMessage
-	ExpectedScope             *api.OperationSubmissionScope
-	ExpectedIdentity          *api.OperationTenantIdentity
+	// ProductMaxUnits is a usage-priced start's max_units
+	// (ADR-20261216100339).
+	ProductMaxUnits  int64
+	AccountID        string
+	DefinitionID     string
+	PlatformTenantID string
+	IdempotencyKey   string
+	ReleaseID        string
+	Input            json.RawMessage
+	ExpectedScope    *api.OperationSubmissionScope
+	ExpectedIdentity *api.OperationTenantIdentity
 }
 
 type operationIdentityReceipt struct {
