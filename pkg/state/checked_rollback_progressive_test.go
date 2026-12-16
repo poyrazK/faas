@@ -1,0 +1,820 @@
+package state_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/routehealth"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
+)
+
+func TestCheckedRollbackProgressive(t *testing.T) {
+	s, pool, _ := pgStoreWithPool(t)
+	ctx := t.Context()
+	for _, node := range []string{"rollback-ack-a", "rollback-ack-b"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,role,lifecycle,gateway_target_url)
+			VALUES($1,'unix:///run/test.sock',2,1024,10,512,'compute-only','active','tcp://127.0.0.1:8080')`, node); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50",
+		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
+		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired",
+		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			a, app, target, current := checkedRollbackFixture(t, s, false)
+			exec := func(query string, args ...any) {
+				t.Helper()
+				if _, err := pool.Exec(ctx, query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			policy := api.DefaultDatabaseSwitchHealthPolicy()
+			latencyUndo := strings.HasPrefix(scenario, "guard_latency_undo")
+			if latencyUndo {
+				policy.TimeoutSeconds = 600
+			}
+			admit := state.WithProgressiveRollback(state.WithRollbackHealth(ctx, policy, []string{"/"}))
+			rev, budget := int64(0), int64(500)
+			guarded := strings.HasPrefix(scenario, "guard_")
+			long := strings.HasPrefix(scenario, "guard_long_")
+			if guarded {
+				admit = state.WithRollbackRegressionGuard(admit)
+				budget = 1000
+			}
+			if long {
+				admit = state.WithRollbackTrafficWindow(admit, api.RollbackExtendedTrafficWindowSeconds)
+			}
+			if latencyUndo {
+				admit = state.WithRollbackLatencyUndo(admit)
+			}
+			cfg := api.SetRouteMonitorRequest{Enabled: true, ExpectedRevision: &rev, Routes: []api.RouteMonitorRoute{{Method: "POST", Path: "/checkout", MaxP95MS: 500}}}
+			set := func() {
+				t.Helper()
+				c, err := s.SetRouteMonitor(ctx, a.ID, app.ID, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rev = c.Revision
+			}
+			set()
+			create := func() (api.RollbackOperation, error) {
+				return s.CreateCheckedRollback(admit, a.ID, app.ID, target.ID, current.ID, "progressive")
+			}
+			if _, err := create(); !errors.Is(err, state.ErrRollbackMonitorChanged) {
+				t.Fatalf("missing 5xx budget: %v", err)
+			}
+			cfg.Routes[0].Max5xxRateBPS = &budget
+			set()
+			op, err := create()
+			if err != nil || !op.CheckedRequest().Progressive || !op.CheckedRequest().VerifyLatency || !op.CheckedRequest().VerifyBeforeCutover ||
+				op.CheckedRequest().GuardRegressions != guarded || op.CheckedRequest().UndoOnLatencyFailure != latencyUndo {
+				t.Fatalf("admit %+v %v", op, err)
+			}
+			if latencyUndo {
+				_, err := pool.Exec(ctx, "UPDATE deployment_rollback_operations SET receipt=receipt-'undo_on_latency_failure' WHERE id=$1", op.ID)
+				var check *pgconn.PgError
+				if !errors.As(err, &check) || check.ConstraintName != "preserve_rollback_latency_undo" {
+					t.Fatalf("old writer could drop latency recovery consent: %v", err)
+				}
+			}
+			if long && op.CheckedRequest().TrafficWindowSeconds != api.RollbackExtendedTrafficWindowSeconds {
+				t.Fatal("the traffic window was not pinned to the request")
+			}
+			if scenario == "guard_long_pass" {
+				_, err := pool.Exec(ctx, "UPDATE deployment_rollback_operations SET receipt=receipt-'traffic_window_seconds' WHERE id=$1", op.ID)
+				var check *pgconn.PgError
+				if !errors.As(err, &check) || check.ConstraintName != "preserve_rollback_traffic_window" {
+					t.Fatalf("old writer could remove the window: %v", err)
+				}
+			}
+			if scenario == "guard_pass" {
+				_, err := pool.Exec(ctx, "UPDATE deployment_rollback_operations SET receipt=receipt-'guard_regressions' WHERE id=$1", op.ID)
+				var check *pgconn.PgError
+				if !errors.As(err, &check) || check.ConstraintName != "preserve_rollback_regression_guard" {
+					t.Fatalf("old writer could remove the guard: %v", err)
+				}
+			}
+			read := func() api.RollbackOperation {
+				t.Helper()
+				r, err := s.GetCheckedRollback(ctx, a.ID, app.ID, op.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+			weights := func(percent int) {
+				t.Helper()
+				for id, want := range map[string]int{target.ID: percent, current.ID: 100 - percent} {
+					d, err := s.DeploymentByID(ctx, id)
+					if err != nil || d.TrafficPercent != want || want > 0 && d.Status != state.DeployLive {
+						t.Fatalf("weight %s = %d (%s), want %d: %v", id, d.TrafficPercent, d.Status, want, err)
+					}
+				}
+			}
+			probes := func() []api.DatabaseSwitchProbe {
+				return []api.DatabaseSwitchProbe{{Path: "/", HTTPStatus: 204, Status: api.PromotionServingVerified, ObservedDeploymentID: target.ID, CheckedAt: time.Now().UTC()}}
+			}
+			if err = s.MarkDeploymentLive(ctx, target.ID); err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := state.StartRollbackPreCutover(ctx, s, a.ID, read())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = state.FinishRollbackPreCutover(ctx, s, claimed, probes(), ""); err != nil {
+				t.Fatal(err)
+			}
+			ready := read()
+			ten, err := s.CommitCheckedRollback(ctx, ready)
+			if err != nil || ten.ActiveRollbackStage() == nil || ten.AuditID != "" || ten.Verification.Current != nil {
+				t.Fatalf("10 percent: %+v %v", ten, err)
+			}
+			weights(10)
+			if long {
+				stage := ten.Stages[0]
+				if stage.Traffic.Deadline == nil || stage.Traffic.Deadline.Sub(stage.StartedAt) != api.RollbackExtendedTrafficStageTimeout {
+					t.Fatalf("stage deadline leaves no time for extended windows: %+v", stage.Traffic.Deadline)
+				}
+			}
+			payload := func(route *api.RollbackRouting, percent int) db.DeploymentRouteChangedPayload {
+				t.Helper()
+				if route == nil || route.Generation <= 0 {
+					t.Fatal("missing routing generation")
+				}
+				return db.DeploymentRouteChangedPayload{AppID: app.ID, DeploymentID: target.ID,
+					PredecessorID: current.ID, TargetPercent: &percent, Generation: route.Generation}
+			}
+			ack := func(route db.DeploymentRouteChangedPayload, node string) error {
+				_, err := s.AcknowledgeProjectRollbackHTTPRoute(ctx, route, node)
+				return err
+			}
+			confirm := func(route db.DeploymentRouteChangedPayload) {
+				t.Helper()
+				for _, node := range []string{"rollback-ack-a", "rollback-ack-b"} {
+					if err := ack(route, node); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			firstRoute := payload(ten.Stages[0].Routing, 10)
+			if guarded && (ten.Stages[0].RegressionGuard == nil || ten.Stages[0].RegressionGuard.Reason != "awaiting_gateways") {
+				t.Fatal("regression guard did not wait for gateway acknowledgement")
+			}
+			if scenario == "pass" {
+				listener, err := pool.Acquire(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer listener.Release()
+				if _, err := listener.Exec(ctx, "LISTEN "+db.NotifyProjectRollbackRouteChanged); err != nil {
+					t.Fatal(err)
+				}
+				exec("UPDATE project_rollback_http_recovery SET next_notify_at=clock_timestamp() WHERE rollback_id=$1", op.ID)
+				if err := s.ReplayProjectRollbackRoutes(ctx); err != nil {
+					t.Fatal(err)
+				}
+				wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				for {
+					n, err := listener.Conn().WaitForNotification(wait)
+					if err != nil {
+						t.Fatal(err)
+					}
+					replayed, err := db.ParseDeploymentRouteChangedPayload(n.Payload)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if replayed.AppID == app.ID {
+						if replayed.Generation != firstRoute.Generation || replayed.TargetPercent == nil || *replayed.TargetPercent != 10 || replayed.PredecessorID != current.ID {
+							t.Fatalf("replayed the wrong split %+v", replayed)
+						}
+						break
+					}
+				}
+			}
+			if _, err = s.CommitCheckedRollback(ctx, ready); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+				t.Fatalf("stale worker: %v", err)
+			}
+			if _, err = s.CommitCheckedRollback(ctx, read()); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+				t.Fatalf("missing stage probe: %v", err)
+			}
+			check := func() api.RollbackOperation {
+				t.Helper()
+				r, err := s.CommitRollbackStage(ctx, read(), probes())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r
+			}
+			if r := check(); r.ActiveRollbackStage() == nil || r.Stages[0].Traffic.Status != "checking" {
+				t.Fatalf("missing telemetry %+v", r)
+			}
+			if _, err = s.CommitRollbackStage(ctx, ten, probes()); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+				t.Fatalf("stale stage %v", err)
+			}
+			if stage := read().ActiveRollbackStage(); stage.Successes != 0 || stage.Routing.Confirmed() {
+				t.Fatalf("counted probes before acknowledgement: %+v", stage)
+			}
+			if err := ack(payload(ten.Stages[0].Routing, 50), "rollback-ack-a"); !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("accepted a mismatched split: %v", err)
+			}
+			if err := ack(firstRoute, "rollback-ack-a"); err != nil {
+				t.Fatal(err)
+			}
+			if stage := read().ActiveRollbackStage(); stage.Routing.Confirmed() || stage.Routing.AcknowledgedGateways != 1 {
+				t.Fatalf("acknowledged with an incomplete roster: %+v", stage.Routing)
+			}
+			if scenario != "gateway_timeout" {
+				confirm(firstRoute)
+			}
+			if scenario == "pass" {
+				exec(`INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,role,lifecycle,gateway_target_url)
+					VALUES('rollback-ack-new','unix:///run/test.sock',2,1024,10,512,'compute-only','active','tcp://127.0.0.1:8080')`)
+				if stage := read().ActiveRollbackStage(); stage.Routing.Confirmed() || stage.Routing.ExpectedGateways != 3 {
+					t.Fatalf("gateway joined without acknowledgement %+v", stage.Routing)
+				}
+				if err := ack(firstRoute, "rollback-ack-new"); err != nil {
+					t.Fatal(err)
+				}
+				if stage := read().ActiveRollbackStage(); !stage.Routing.Confirmed() || stage.Routing.AcknowledgedGateways != 3 {
+					t.Fatalf("new gateway did not join the barrier %+v", stage.Routing)
+				}
+				exec("UPDATE compute_nodes SET lifecycle='retired' WHERE name='rollback-ack-new'")
+			}
+			weights(10)
+			stop := func(code string) {
+				t.Helper()
+				r := read()
+				if r.Status != "failed" || r.Code != code || r.AuditID != "" || r.Stages[len(r.Stages)-1].RestoredAt != nil ||
+					r.Restoration == nil || r.Restoration.Status != "awaiting_gateways" {
+					t.Fatalf("expected restoration for %s: %+v", code, r)
+				}
+				weights(0)
+				if err := ack(firstRoute, "rollback-ack-b"); !errors.Is(err, state.ErrNotFound) {
+					t.Fatalf("old split acknowledged after restoration: %v", err)
+				}
+				confirm(payload(r.Restoration, 0))
+				if restored := read(); !restored.Restoration.Confirmed() || restored.Stages[len(restored.Stages)-1].RestoredAt == nil {
+					t.Fatalf("unconfirmed restoration %+v", restored)
+				}
+			}
+			switch scenario {
+			case "defer":
+				before := read()
+				if err = state.DeferRollbackStageRestore(ctx, s, before, "rollback_stage_health_failed", nil); err != nil {
+					t.Fatal(err)
+				}
+				held := read()
+				if held.Status != "blocked" || held.Stages[0].RestoredAt != nil {
+					t.Fatalf("unconfirmed withdrawal %+v", held)
+				}
+				weights(10)
+				for _, snapshot := range []api.RollbackOperation{before, held} {
+					if _, err := s.CommitRollbackStage(ctx, snapshot, probes()); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+						t.Fatalf("failed stage reopened %v", err)
+					}
+				}
+				if err = s.UpdateCheckedRollback(ctx, held, "failed", held.Code, nil); err != nil {
+					t.Fatal(err)
+				}
+				stop("rollback_stage_health_failed")
+				return
+			case "cancel":
+				if _, changed, err := state.CancelCheckedRollback(ctx, s, a.ID, app.ID, op.ID, a.ID); err != nil || !changed {
+					t.Fatalf("cancel: %v", err)
+				}
+				stop(api.CodeRollbackCancelled)
+				return
+			case "health":
+				bad := probes()
+				bad[0].ObservedDeploymentID = current.ID
+				if _, err = s.CommitRollbackStage(ctx, read(), bad); err != nil {
+					t.Fatal(err)
+				}
+				stop("rollback_stage_health_failed")
+				return
+			case "timeout", "gateway_timeout", "expire":
+				if scenario == "timeout" {
+					check() // Persist the acknowledged routing state before timing out the samples.
+				}
+				r := read()
+				past := time.Now().Add(-time.Minute)
+				if scenario == "expire" {
+					r.CutoverDeadline = &past
+				} else {
+					r.Stages[0].Traffic.Deadline = &past
+				}
+				exec("UPDATE deployment_rollback_operations SET receipt=$2 WHERE id=$1", op.ID, r)
+				if scenario == "expire" {
+					if err = s.UpdateCheckedRollback(ctx, read(), "failed", api.CodeRollbackCutoverExpired, nil); err != nil {
+						t.Fatal(err)
+					}
+					stop(api.CodeRollbackCutoverExpired)
+				} else if scenario == "gateway_timeout" {
+					check()
+					stop("rollback_stage_gateway_timeout")
+				} else {
+					check()
+					stop("rollback_stage_timeout")
+				}
+				return
+			case "drift":
+				exec("UPDATE deployments SET canary_step_started_at=clock_timestamp() WHERE id=$1", target.ID)
+				if _, err = s.CommitRollbackStage(ctx, read(), probes()); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+					t.Fatalf("lost ownership: %v", err)
+				}
+				if err = s.UpdateCheckedRollback(ctx, read(), "failed", "rollback_deployment_changed", nil); err != nil {
+					t.Fatal(err)
+				}
+				if r := read(); r.Status != "failed" || r.Stages[0].RestoredAt != nil {
+					t.Fatalf("false restoration %+v", r)
+				}
+				weights(10)
+				return
+			case "blocked", "monitor":
+				code := "account_deploy_blocked"
+				if scenario == "monitor" {
+					cfg.Routes[0].MaxP95MS++
+					set()
+					// A monitor revision change must invalidate even a waiting stage.
+					code = "rollback_monitor_changed"
+					if _, err = s.CommitRollbackStage(ctx, read(), probes()); !errors.Is(err, state.ErrRollbackMonitorChanged) {
+						t.Fatalf("changed budget: %v", err)
+					}
+				}
+				if err = s.UpdateCheckedRollback(ctx, read(), "blocked", code, nil); err != nil {
+					t.Fatal(err)
+				}
+				stop(code)
+				return
+			}
+			windows := routehealth.Windows(time.Now())
+			anchor := windows[0].Start.Add(-time.Second)
+			// Simulate the elapsed probe rounds without sleeping through two
+			// successive pairs of complete telemetry windows.
+			ageStage := func() {
+				r := read()
+				r.CreatedAt = anchor.Add(-15 * time.Minute)
+				h := r.PreCutoverHealth
+				pre := r.CreatedAt.Add(time.Second)
+				h.StartedAt, h.CheckedAt, h.Probes[0].CheckedAt = &pre, &pre, pre
+				if len(r.Stages) == 2 {
+					first := &r.Stages[0]
+					length := first.TrafficWindowDuration()
+					finish := anchor.Add(-time.Minute)
+					end := finish.Add(-30 * time.Second)
+					start := end.Add(-api.RouteHealthWindows * length)
+					first.StartedAt = start.Add(-time.Minute)
+					first.HealthySince, first.LastHealthyAt = &first.StartedAt, &finish
+					first.Routing.AppliedAt = &first.StartedAt
+					if first.RegressionGuard != nil {
+						first.RegressionGuard.ObserveAfter = &first.StartedAt
+						if first.RegressionGuard.WindowStart != nil {
+							first.RegressionGuard.WindowStart, first.RegressionGuard.WindowEnd = &start, &end
+						}
+					}
+					first.Traffic.ObserveAfter, first.Traffic.CheckedAt = &first.StartedAt, &finish
+					first.Traffic.WindowStart, first.Traffic.WindowEnd = &start, &end
+					if first.Comparison != nil {
+						// Move the saved diagnostic together with the synthetic stage.
+						first.Comparison.ObserveAfter = first.StartedAt
+						for i := range first.Comparison.Routes {
+							for j := range first.Comparison.Routes[i].Windows {
+								window := &first.Comparison.Routes[i].Windows[j]
+								window.Start = start.Add(time.Duration(j) * length)
+								window.End = window.Start.Add(length)
+							}
+						}
+						exec(`UPDATE deployment_rollback_operations
+							SET progressive_route_comparisons=jsonb_set(progressive_route_comparisons,'{10}',$2::jsonb)
+							WHERE id=$1`, op.ID, first.Comparison)
+						first.Comparison = nil
+					}
+				}
+				stage := r.ActiveRollbackStage()
+				last := time.Now().UTC().Add(-10 * time.Second)
+				stage.StartedAt, stage.HealthySince, stage.LastHealthyAt, stage.Successes = anchor, &anchor, &last, 5
+				exec("UPDATE deployments SET promoted_at=$2,rollout_completed_at=$2 WHERE id=$1", current.ID, r.CreatedAt)
+				exec("UPDATE deployments SET canary_step_started_at=$2 WHERE id=$1", target.ID, anchor)
+				exec("UPDATE project_rollback_http_recovery SET routing_committed_at=$2,gateways_applied_at=$2 WHERE rollback_id=$1", op.ID, anchor)
+				exec("UPDATE deployment_rollback_operations SET receipt=$2 WHERE id=$1", op.ID, r)
+			}
+			id := func(s string) pgtype.UUID { return pgtype.UUID{Bytes: uuid.MustParse(s), Valid: true} }
+			status, ms := int32(200), int32(50)
+			telemetry := func(deployment string, at time.Time, status, count, latency int32, pinned bool) {
+				t.Helper()
+				if err := sqlc.New().InsertRequestTelemetry(ctx, pool, sqlc.InsertRequestTelemetryParams{AccountID: id(a.ID), AppID: id(app.ID), DeploymentID: id(deployment), Method: "POST", Route: "POST /checkout", Status: status, Count: count, LatencyMs: latency, DeploymentPinned: pinned, ReceivedAt: state.NewPgtypeTime(at), UaFamily: "__unknown__", ReferrerHost: "__none__", Country: "__unknown__", FlagEvidenceJson: "[]"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "pass" {
+				ms = 450 // Above the predecessor, below the configured 500 ms budget.
+				telemetry(current.ID, anchor.Add(-time.Second), 503, 500, 900, false)
+			}
+			if scenario == "latency" {
+				ms = 850
+			}
+			if scenario == "5xx" {
+				status = 503
+			}
+			predecessorMS := int32(180)
+			if scenario == "guard_latency_undo_slow" {
+				predecessorMS = 750
+			}
+			for i, w := range windows {
+				at := w.Start.Add(time.Second)
+				switch {
+				case scenario == "guard_long_short_breach" || scenario == "guard_long_spike" && i == 0:
+					telemetry(target.ID, at, 200, 120, 850, false)
+				case scenario == "guard_long_latency":
+					telemetry(target.ID, at, 200, 40, 450, false)
+				case long:
+					telemetry(target.ID, at, 200, 40, ms, false)
+				case scenario == "guard_5xx":
+					telemetry(target.ID, at, 200, 114, ms, false)
+					telemetry(target.ID, at, 503, 6, ms, false)
+				case scenario == "guard_latency" || scenario == "guard_spike" && i == 0:
+					telemetry(target.ID, at, 200, 120, 450, false)
+				default:
+					telemetry(target.ID, at, status, 120, ms, false)
+				}
+				if scenario == "pass" {
+					telemetry(current.ID, at, 200, 195, 180, false)
+					telemetry(current.ID, at, 503, 5, 180, false)
+					telemetry(current.ID, at, 503, 200, 900, true)
+				} else if guarded && scenario != "guard_sparse" {
+					telemetry(current.ID, at, 200, 200, predecessorMS, false)
+				}
+			}
+			if latencyUndo {
+				// The next minute can settle between the 10% and 50% reads.
+				at := windows[len(windows)-1].End.Add(time.Second)
+				telemetry(target.ID, at, 200, 120, ms, false)
+				telemetry(current.ID, at, 200, 200, predecessorMS, false)
+			}
+			if long {
+				longWindows := routehealth.WindowsOfLength(time.Now(), time.Duration(api.RollbackExtendedTrafficWindowSeconds)*time.Second)
+				sampleLatency := ms
+				if scenario == "guard_long_latency" {
+					sampleLatency = 450
+				}
+				for at := longWindows[0].Start; at.Before(windows[0].Start); at = at.Add(time.Minute) {
+					telemetry(target.ID, at.Add(time.Second), 200, 40, sampleLatency, false)
+					telemetry(current.ID, at.Add(time.Second), 200, 200, 180, false)
+				}
+				if scenario == "guard_long_pass" {
+					ageStage()
+					waiting := check().ActiveRollbackStage()
+					if waiting == nil || waiting.RegressionGuard.Reason != "awaiting_longer_windows" {
+						t.Fatalf("used evidence from before the gateway acknowledgement: %+v", waiting)
+					}
+					weights(10)
+				}
+				anchor = longWindows[0].Start.Add(-time.Second)
+			}
+			ageStage()
+			r := check()
+			if scenario == "latency" || scenario == "5xx" {
+				stop("rollback_stage_" + scenario + "_budget_exceeded")
+				return
+			}
+			switch scenario {
+			case "guard_long_short_breach":
+				stop("rollback_stage_latency_budget_exceeded")
+				if got := read().Stages[0].TrafficWindowDuration(); got != time.Minute {
+					t.Fatalf("short breach used %s windows", got)
+				}
+				return
+			case "guard_long_latency":
+				stop("rollback_stage_latency_regression")
+				failed := read().Stages[0]
+				if failed.Traffic.Status != "passed" || failed.TrafficWindowDuration() != 3*time.Minute ||
+					failed.RegressionGuard == nil || failed.RegressionGuard.Status != "failed" || failed.RegressionGuard.WindowStart == nil {
+					t.Fatalf("expected extended relative breach: %+v", failed)
+				}
+				return
+			case "guard_long_spike":
+				if stage := r.ActiveRollbackStage(); stage == nil || stage.TrafficWindowDuration() != time.Minute || stage.PassedRegressionGuard() {
+					t.Fatalf("long windows covered up an adverse minute: %+v", r)
+				}
+				weights(10)
+				return
+			case "guard_latency", "guard_5xx":
+				code, metric := "rollback_stage_latency_regression", "p95"
+				if scenario == "guard_5xx" {
+					code, metric = "rollback_stage_5xx_regression", "5xx"
+				}
+				stop(code)
+				failed := read().Stages[0]
+				if guard := failed.RegressionGuard; failed.Traffic.Status != "passed" || guard == nil || guard.Status != "failed" ||
+					guard.Metric != metric || guard.Method != "POST" || guard.Path != "/checkout" || !guard.MatchesRouting(failed.Routing) {
+					t.Fatalf("missing relative failure despite passing absolute budgets: %+v", guard)
+				}
+				return
+			case "guard_sparse", "guard_spike":
+				stage := r.ActiveRollbackStage()
+				reason := "insufficient_requests"
+				if scenario == "guard_spike" {
+					reason = "comparisons_incomplete_or_unsettled"
+				}
+				if stage == nil || stage.Traffic.Status != "passed" || stage.RegressionGuard == nil ||
+					stage.RegressionGuard.Status != "checking" || stage.RegressionGuard.Reason != reason {
+					t.Fatalf("expected the stage to wait for comparisons: %+v", r)
+				}
+				weights(10)
+				stage.Traffic.Deadline = new(time.Now().Add(-time.Second))
+				exec("UPDATE deployment_rollback_operations SET receipt=$2 WHERE id=$1", op.ID, r)
+				check()
+				stop("rollback_stage_regression_timeout")
+				return
+			}
+			if len(r.Stages) != 2 || !r.PassedRollbackStage(r.Stages[0]) || r.AuditID != "" {
+				t.Fatalf("50 percent %+v", r)
+			}
+			weights(50)
+			diagnostics := read()
+			comparison := diagnostics.Stages[0].Comparison
+			if comparison == nil || comparison.RouteGeneration != firstRoute.Generation || !comparison.ObserveAfter.Equal(anchor) ||
+				len(comparison.Routes) != 1 || len(comparison.Routes[0].Windows) != api.RouteHealthWindows ||
+				diagnostics.Stages[1].Comparison != nil {
+				t.Fatalf("invalid 10%% comparison %+v", comparison)
+			}
+			if scenario == "pass" {
+				for i, window := range comparison.Routes[0].Windows {
+					target, prior := window.Target, window.Predecessor
+					if comparison.Status != "observed" || !window.Start.Equal(windows[i].Start) || !window.End.Equal(windows[i].End) ||
+						target.Requests != 120 || target.P95LatencyMS == nil || *target.P95LatencyMS != 450 ||
+						prior.Requests != 200 || prior.ServerErrors != 5 || prior.HTTP5xxRatePct == nil || *prior.HTTP5xxRatePct != 2.5 ||
+						prior.P95LatencyMS == nil || *prior.P95LatencyMS != 180 {
+						t.Fatalf("incorrect deployment pair or windows %+v", window)
+					}
+				}
+			} else if !guarded && (comparison.Status != "insufficient_evidence" || comparison.Routes[0].Windows[0].Predecessor.HTTP5xxRatePct != nil) {
+				t.Fatalf("sparse predecessor reported a rate %+v", comparison)
+			}
+			if long && (comparison.Routes[0].Windows[0].Target.LatencyRequests != 120 || r.Stages[0].TrafficWindowDuration() != 3*time.Minute) {
+				t.Fatalf("missing extended observed counts: %+v", comparison)
+			}
+			secondRoute := payload(r.Stages[1].Routing, 50)
+			if secondRoute.Generation <= firstRoute.Generation {
+				t.Fatal("generation did not advance")
+			}
+			if err := ack(firstRoute, "rollback-ack-a"); !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("accepted a stale acknowledgement: %v", err)
+			}
+			if scenario == "cancel50" {
+				if _, changed, err := state.CancelCheckedRollback(ctx, s, a.ID, app.ID, op.ID, a.ID); err != nil || !changed {
+					t.Fatalf("cancel at 50 percent: %v", err)
+				}
+				stop(api.CodeRollbackCancelled)
+				return
+			}
+			if r = check(); r.Stages[1].Traffic.Status != "checking" {
+				t.Fatalf("reused 10 percent evidence %+v", r)
+			}
+			confirm(secondRoute)
+			if r = check(); r.Stages[1].Traffic.Status != "checking" || r.Stages[1].Traffic.WindowStart != nil {
+				t.Fatalf("accepted traffic before the last acknowledgement: %+v", r)
+			}
+			if staged := read(); staged.Stages[1].Comparison != nil {
+				t.Fatalf("reported comparison before the stage's windows settled: %+v", staged.Stages[1].Comparison)
+			}
+			weights(50)
+			ageStage()
+			r = check()
+			if r.Status != "complete" || !r.PassedRollbackStages() || r.AuditID == "" || r.Verification.Current == nil || r.LiveTraffic.Status != "pending" || r.VerifiedProduction() {
+				t.Fatalf("100 percent %+v", r)
+			}
+			weights(100)
+			completed := read()
+			for i, generation := range []int64{firstRoute.Generation, secondRoute.Generation} {
+				if comparison := completed.Stages[i].Comparison; comparison == nil || comparison.RouteGeneration != generation {
+					t.Fatalf("missing comparison on completed stage %d: %+v", i, comparison)
+				}
+				if guarded && !completed.Stages[i].PassedRegressionGuard() {
+					t.Fatalf("missing regression proof on completed stage %d", i)
+				}
+			}
+			final := completed.Routing
+			if final == nil || final.Generation <= secondRoute.Generation || final.Confirmed() {
+				t.Fatalf("final cutover missing a fresh gateway barrier: %+v", final)
+			}
+			if claims, err := s.ClaimRollbackHealth(ctx, 1); err != nil || len(claims) != 0 {
+				t.Fatalf("final probes started before gateways acknowledged: %+v %v", claims, err)
+			}
+			confirm(db.DeploymentRouteChangedPayload{AppID: app.ID, DeploymentID: target.ID, Generation: final.Generation})
+			if final = read().Routing; !final.Confirmed() {
+				t.Fatalf("final cutover not acknowledged: %+v", final)
+			}
+			if latencyUndo {
+				testProgressiveLatencyUndo(t, s, pool, read(), a.ID, scenario, exec, telemetry)
+				return
+			}
+			if claims, err := s.ClaimRollbackHealth(ctx, 1); err != nil || len(claims) != 1 ||
+				claims[0].GatewayTimeout || !claims[0].Operation.Verification.Current.StartedAt.Equal(*final.AppliedAt) {
+				t.Fatalf("final probes were not anchored to gateway confirmation: %+v %v", claims, err)
+			}
+			r.Stages[0].TrafficPercent = 50
+			if r.PassedRollbackStages() {
+				t.Fatal("misordered stages")
+			}
+		})
+	}
+}
+
+func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Pool, source api.RollbackOperation, account, scenario string,
+	exec func(string, ...any), telemetry func(string, time.Time, int32, int32, int32, bool)) {
+	t.Helper()
+	ctx := t.Context()
+	claim := func() state.RollbackHealthClaim {
+		t.Helper()
+		got, err := s.ClaimRollbackHealth(ctx, 1)
+		if err != nil || len(got) != 1 || got[0].Operation.ID != source.ID {
+			t.Fatalf("claim: %+v %v", got, err)
+		}
+		return got[0]
+	}
+	// Age both completed splits and the final gateway barrier together.
+	earlier := func(at time.Time) time.Time { return at.Add(-6 * time.Minute) }
+	earlierPtr := func(at *time.Time) *time.Time { return new(earlier(*at)) }
+	source.CreatedAt = earlier(source.CreatedAt)
+	h := source.PreCutoverHealth
+	h.StartedAt, h.CheckedAt, h.Probes[0].CheckedAt = earlierPtr(h.StartedAt), earlierPtr(h.CheckedAt), earlier(h.Probes[0].CheckedAt)
+	for i := range source.Stages {
+		stage := &source.Stages[i]
+		stage.StartedAt, stage.HealthySince, stage.LastHealthyAt = earlier(stage.StartedAt), earlierPtr(stage.HealthySince), earlierPtr(stage.LastHealthyAt)
+		stage.Routing.AppliedAt, stage.RegressionGuard.ObserveAfter = earlierPtr(stage.Routing.AppliedAt), earlierPtr(stage.RegressionGuard.ObserveAfter)
+		g, guard := &stage.Traffic, stage.RegressionGuard
+		g.CheckedAt, g.ObserveAfter, g.WindowStart, g.WindowEnd = earlierPtr(g.CheckedAt), earlierPtr(g.ObserveAfter), earlierPtr(g.WindowStart), earlierPtr(g.WindowEnd)
+		if guard.WindowStart != nil {
+			guard.WindowStart, guard.WindowEnd = earlierPtr(guard.WindowStart), earlierPtr(guard.WindowEnd)
+		}
+		c := stage.Comparison
+		c.ObserveAfter = earlier(c.ObserveAfter)
+		for j := range c.Routes[0].Windows {
+			w := &c.Routes[0].Windows[j]
+			w.Start, w.End = earlier(w.Start), earlier(w.End)
+		}
+		exec(`update deployment_rollback_operations set
+			progressive_route_comparisons=jsonb_set(progressive_route_comparisons,array[$2::text],$3::jsonb)
+			where id=$1`, source.ID, fmt.Sprint(stage.TrafficPercent), c)
+		stage.Comparison = nil
+	}
+	windows := routehealth.Windows(time.Now())
+	applied := windows[0].Start.Add(-time.Minute - time.Second)
+	source.CompletedAt, source.Verification.Current.StartedAt, source.Routing = &applied, applied, nil
+	exec("update deployments set promoted_at=$2,rollout_completed_at=$2 where id=$1", source.TargetDeploymentID, applied)
+	exec("update project_rollback_http_recovery set routing_committed_at=$2,gateways_applied_at=$2 where rollback_id=$1", source.ID, applied)
+	exec("update deployment_rollback_operations set receipt=$2 where id=$1", source.ID, source)
+	probeClaim := claim()
+	run := *probeClaim.Operation.Verification.Current
+	now := time.Now().UTC()
+	run.Status, run.Rounds, run.Successes, run.StableSince, run.FinishedAt = "passed", 3, 3, &run.StartedAt, &now
+	run.Probes = []api.DatabaseSwitchProbe{{Path: "/", HTTPStatus: 204, Status: api.PromotionServingVerified, CheckedAt: now, ObservedDeploymentID: source.TargetDeploymentID}}
+	if _, err := s.FinishRollbackHealth(ctx, probeClaim, run); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range windows {
+		telemetry(source.TargetDeploymentID, w.Start.Add(2*time.Second), 200, 350, 900, false)
+	}
+	telemetry(source.TargetDeploymentID, windows[len(windows)-1].End.Add(2*time.Second), 200, 350, 900, false)
+	trafficClaim := claim()
+	o, err := s.ObserveRollbackTraffic(ctx, trafficClaim.Operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.FinishRollbackTraffic(ctx, trafficClaim, o)
+	if err != nil || got.Verification.Current.Code != "live_latency_violated" || !got.PassedRollbackStages() {
+		t.Fatalf("latency measurement: %+v %v", got, err)
+	}
+	if scenario == "guard_latency_undo_slow" {
+		if got.AutoUndoStatus != "skipped" || got.AutoUndoCode != "auto_undo_latency_predecessor_slow" {
+			t.Fatalf("unsafe recovery decision: %s %s", got.AutoUndoStatus, got.AutoUndoCode)
+		}
+		return
+	}
+	if got.AutoUndoStatus != "pending" || got.AutoUndoCode != "awaiting_new_latency_window" {
+		t.Fatalf("missing recovery decision: %s %s", got.AutoUndoStatus, got.AutoUndoCode)
+	}
+	g := got.LiveTraffic
+	var due time.Time
+	deadline := state.RollbackAutoUndoDeadline(got)
+	if err := pool.QueryRow(ctx, "select production_verify_after from deployment_rollback_operations where id=$1", got.ID).Scan(&due); err != nil ||
+		due.Before(g.WindowEnd.Add(api.RouteHealthWindow+api.RouteHealthIngestionLag)) || got.AutoUndoNextCheckAt == nil ||
+		!got.AutoUndoNextCheckAt.Equal(due) || got.AutoUndoDeadline == nil || !got.AutoUndoDeadline.Equal(deadline) {
+		t.Fatalf("confirmation scheduled before another window settles: %v %v", due, err)
+	}
+	_, err = pool.Exec(ctx, `update deployment_rollback_operations set receipt = receipt ||
+		'{"auto_undo_status":"blocked","auto_undo_code":"auto_undo_latency_not_confirmed"}'::jsonb where id=$1`, got.ID)
+	var check *pgconn.PgError
+	if !errors.As(err, &check) || check.ConstraintName != "preserve_rollback_latency_confirmation" {
+		t.Fatalf("legacy worker could close an inconclusive decision: %v", err)
+	}
+	repeated := o
+	repeated.Report.CheckedAt = o.Report.CheckedAt.Add(time.Nanosecond)
+	if state.ConfirmRollbackTrafficFailure(got, repeated, time.Now()) {
+		t.Fatalf("confirmed latency with the same windows: %+v", repeated)
+	}
+	// Make the saved measurement one window older to exercise confirmation.
+	g.WindowStart, g.WindowEnd, g.CheckedAt = new(g.WindowStart.Add(-time.Minute)), new(g.WindowEnd.Add(-time.Minute)), new(g.CheckedAt.Add(-time.Minute))
+	if scenario == "guard_latency_undo_expired" {
+		got.UndoUntil = new(time.Now().Add(-time.Second))
+	}
+	exec("update deployment_rollback_operations set receipt=$2,production_verify_after=clock_timestamp() where id=$1", got.ID, got)
+	undoClaim := claim()
+	read := func() api.RollbackOperation {
+		t.Helper()
+		r, err := s.GetCheckedRollback(ctx, account, source.AppID, source.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	var wantCode, wantStatus string
+	switch scenario {
+	case "guard_latency_undo_monitor":
+		repeated.Report.Revision++
+		wantCode, wantStatus = "rollback_monitor_changed", "blocked"
+	case "guard_latency_undo_recovered":
+		windows := repeated.Report.Routes[0].Windows
+		for i := range windows {
+			windows[i].Observed.P95LatencyMS = new(500.0)
+		}
+		wantCode, wantStatus = "auto_undo_latency_recovered", "skipped"
+	case "guard_latency_undo_expired":
+		wantCode, wantStatus = "auto_undo_expired", "blocked"
+	}
+	if wantCode != "" {
+		_, confirmed, err := s.FinishRollbackLatencyConfirmation(ctx, undoClaim, repeated, nil)
+		result := read()
+		if err != nil || confirmed || result.AutoUndoStatus != wantStatus || result.AutoUndoCode != wantCode ||
+			result.AutoUndoNextCheckAt != nil || result.UndoOperationID != "" {
+			t.Fatalf("terminal confirmation: %t %s %s %v", confirmed, result.AutoUndoStatus, result.AutoUndoCode, err)
+		}
+		return
+	}
+
+	retry := func(c state.RollbackHealthClaim, observation state.RollbackTrafficObservation, readErr error, want string, earliest time.Time) state.RollbackHealthClaim {
+		t.Helper()
+		_, confirmed, err := s.FinishRollbackLatencyConfirmation(ctx, c, observation, readErr)
+		pending := read()
+		if err != nil || confirmed || pending.AutoUndoStatus != "pending" || pending.AutoUndoCode != want || pending.UndoOperationID != "" ||
+			pending.AutoUndoDeadline == nil || !pending.AutoUndoDeadline.Equal(deadline) || pending.AutoUndoNextCheckAt == nil ||
+			pending.AutoUndoNextCheckAt.Before(earliest) || pending.AutoUndoNextCheckAt.After(deadline) || !pending.LiveTraffic.WindowEnd.Equal(*g.WindowEnd) {
+			t.Fatalf("retry: confirmed=%t status=%s reason=%s next=%v deadline=%v: %v",
+				confirmed, pending.AutoUndoStatus, pending.AutoUndoCode, pending.AutoUndoNextCheckAt, pending.AutoUndoDeadline, err)
+		}
+		if _, _, err := s.FinishRollbackLatencyConfirmation(ctx, c, observation, readErr); !errors.Is(err, state.ErrConflict) {
+			t.Fatalf("retry left the previous lease usable: %v", err)
+		}
+		exec("update deployment_rollback_operations set production_verify_after=clock_timestamp() where id=$1", got.ID)
+		return claim()
+	}
+	undoClaim = retry(undoClaim, state.RollbackTrafficObservation{}, errors.New("telemetry read unavailable"), "auto_undo_latency_read_failed", time.Now().Add(14*time.Second))
+	sparse := repeated
+	sparse.Report.Routes = slices.Clone(repeated.Report.Routes)
+	finding := &sparse.Report.Routes[0]
+	finding.Windows = slices.Clone(finding.Windows)
+	last := &finding.Windows[len(finding.Windows)-1]
+	last.Observed.LatencyRequests, last.Observed.P95LatencyMS = new(int64(50)), nil
+	undoClaim = retry(undoClaim, sparse, nil, "insufficient_latency_requests", last.End.Add(api.RouteHealthWindow+api.RouteHealthIngestionLag))
+	if !state.ConfirmRollbackTrafficFailure(undoClaim.Operation, repeated, time.Now()) {
+		t.Fatalf("the newer settled breach did not confirm: %+v", undoClaim.Operation.LiveTraffic)
+	}
+	if _, confirmed, err := s.FinishRollbackLatencyConfirmation(ctx, undoClaim, repeated, nil); err != nil || !confirmed {
+		t.Fatalf("sparse evidence followed by a settled breach: %v %v", confirmed, err)
+	}
+	inventory, err := s.AppRollbackArtifacts(ctx, account, source.AppID, source.CurrentDeploymentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admit := state.WithAutomaticRollbackUndo(ctx, undoClaim, inventory)
+	admit = state.WithVerifiedRollback(admit, got.Verification.Policy, got.VerificationPaths, true)
+	admit = state.WithRollbackTrafficChecks(admit, true, false)
+	admit = state.WithRollbackTrafficConfirmation(admit, repeated)
+	child, err := s.CreateCheckedRollback(admit, account, source.AppID, source.CurrentDeploymentID, source.TargetDeploymentID, "p95 undo")
+	if err != nil || child.UndoOf != source.ID || child.UndoOnLatencyFailure || child.LiveTraffic == nil || !child.LiveTraffic.VerifyLatency {
+		t.Fatalf("protected undo: %+v %v", child, err)
+	}
+	if _, err = s.CreateCheckedRollback(admit, account, source.AppID, source.CurrentDeploymentID, source.TargetDeploymentID, "p95 undo again"); err == nil {
+		t.Fatal("reused the automatic undo lease")
+	}
+	linked, err := s.GetCheckedRollback(ctx, account, source.AppID, source.ID)
+	if err != nil || linked.AutoUndoStatus != "started" || linked.UndoOperationID != child.ID || linked.AutoUndoNextCheckAt != nil {
+		t.Fatalf("missing undo link: %s %s %v", linked.AutoUndoStatus, linked.UndoOperationID, err)
+	}
+}

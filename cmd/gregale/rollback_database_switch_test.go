@@ -18,6 +18,7 @@ import (
 // acknowledged ones a switch that then reports each phase in turn.
 type switchServer struct {
 	mu        sync.Mutex
+	planHash  string
 	rollbacks []api.RollbackRequest
 	cancels   int
 	phases    []string
@@ -31,6 +32,15 @@ func (s *switchServer) switchAt(phase string) api.DatabaseSwitch {
 		Drain: api.DatabaseSwitchDrain{Retired: 3, Parked: 1}}
 	if phase == "failed" {
 		sw.FailureCode, sw.FailureDetail, sw.TargetDatabaseID = "drain_blocked", "1 instances could not be drained.", "db-2"
+	}
+	switch phase {
+	case "checking_health":
+		sw.HealthStatus = "checking"
+	case "completed":
+		sw.HealthStatus = "passed"
+	case "health_failed":
+		sw.HealthStatus, sw.FailureCode, sw.TargetDatabaseID = "failed", "health_http_error", "db-2"
+		sw.ActivatedAt = "2026-10-23T12:05:10Z"
 	}
 	return sw
 }
@@ -48,6 +58,7 @@ func (s *switchServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(api.Problem{Status: 409, Code: api.CodeRollbackCrossesRelease, Title: "Rollback crosses release commands",
+				RestorePlanHash: s.planHash,
 				CrossedReleases: []api.RollbackCrossedRelease{{DeploymentID: "d42", Revision: 42, Status: "succeeded", StartedAt: "2026-10-23T12:03:10Z"}},
 				RestorePoints:   []api.ReleaseRestorePoint{{DatabaseID: "db-1", DatabaseName: "orders", PointInTime: "2026-10-23T12:03:10Z"}}})
 			return
@@ -85,7 +96,7 @@ func runSwitchCLI(t *testing.T, s http.Handler, args ...string) (int, string, st
 }
 
 func TestRollbackRestoreDatabasesFollowsTheSwitchToTheEnd(t *testing.T) {
-	s := &switchServer{phases: []string{"draining", "switching", "completed"}}
+	s := &switchServer{phases: []string{"draining", "switching", "checking_health", "completed"}}
 	code, out, errOut := runSwitchCLI(t, s, "rollback", "shop", "--to", "v41", "--restore-databases", "--acknowledge-releases", "--poll-interval", "1ms")
 	if code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
@@ -95,7 +106,7 @@ func TestRollbackRestoreDatabasesFollowsTheSwitchToTheEnd(t *testing.T) {
 		t.Fatalf("rollback requests %+v", s.rollbacks)
 	}
 	for _, want := range []string{"restoring orders to 2026-10-23T12:03:10Z as orders-before-v42", "draining shop: 3 retired, 1 parked, 0 pending",
-		"switching shop to v41 and orders-before-v42", "Rolled back to v41 on orders-before-v42"} {
+		"switching shop to v41 and orders-before-v42", "checking production HTTP health", "Verified production HTTP health on v41", "Rolled back to v41 on orders-before-v42"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}
@@ -103,15 +114,77 @@ func TestRollbackRestoreDatabasesFollowsTheSwitchToTheEnd(t *testing.T) {
 }
 
 func TestRollbackRestoreDatabasesExplainsAndStopsWithoutConfirmation(t *testing.T) {
-	s := &switchServer{phases: []string{"completed"}}
+	setStdinTTY(t, false)
+	s := &switchServer{phases: []string{"completed"}, planHash: strings.Repeat("c", 64)}
 	code, _, errOut := runSwitchCLI(t, s, "rollback", "shop", "--to", "v41", "--restore-databases")
 	if code == 0 || len(s.rollbacks) != 1 {
 		t.Fatalf("exit %d after %d requests; a script without --acknowledge-releases must stop", code, len(s.rollbacks))
 	}
-	for _, want := range []string{"v42  succeeded", "orders is restored to 2026-10-23T12:03:10Z as a new database",
-		"stay only in orders", "shop stops serving while it switches", "--acknowledge-releases"} {
+	for _, want := range []string{"v42  succeeded", "The restore point for orders is 2026-10-23T12:03:10Z",
+		"stay only in orders", "shop stops serving while it switches", "--acknowledge-releases --restore-plan-hash " + s.planHash} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+}
+
+func TestRollbackRestoreDatabasesPinsTypedConfirmation(t *testing.T) {
+	for _, hash := range []string{strings.Repeat("a", 64), "", "malformed"} {
+		t.Run("hash-"+hash, func(t *testing.T) {
+			s := &switchServer{phases: []string{"completed"}, planHash: hash}
+			setStdinTTY(t, true)
+			main.PipeStdin(t, "shop\n")
+			code, _, stderr := runSwitchCLI(t, s, "rollback", "shop", "--restore-databases", "--no-wait")
+			if !api.ValidRollbackPlanHash(hash) {
+				if code == 0 || len(s.rollbacks) != 1 || !strings.Contains(stderr, "verifiable restore plan") {
+					t.Fatalf("unverifiable review: exit %d requests %+v stderr %s", code, s.rollbacks, stderr)
+				}
+				return
+			}
+			if code != 0 || len(s.rollbacks) != 2 || s.rollbacks[0].RestorePlanHash != nil ||
+				!s.rollbacks[1].AcknowledgeReleases || s.rollbacks[1].RestorePlanHash == nil || *s.rollbacks[1].RestorePlanHash != hash {
+				t.Fatalf("typed confirmation: exit %d requests %+v stderr %s", code, s.rollbacks, stderr)
+			}
+		})
+	}
+}
+
+func TestRollbackRestoreDatabasesDeclinedReviewStops(t *testing.T) {
+	s := &switchServer{phases: []string{"completed"}, planHash: strings.Repeat("d", 64)}
+	setStdinTTY(t, true)
+	main.PipeStdin(t, "different-app\n")
+	code, _, stderr := runSwitchCLI(t, s, "rollback", "shop", "--restore-databases", "--no-wait")
+	if code == 0 || len(s.rollbacks) != 1 || s.rollbacks[0].AcknowledgeReleases || !strings.Contains(stderr, "cancelled") {
+		t.Fatalf("declined review: exit %d requests %+v stderr %s", code, s.rollbacks, stderr)
+	}
+}
+
+func TestRollbackRestoreDatabasesReviewedScript(t *testing.T) {
+	hash := strings.Repeat("b", 64)
+	for _, flags := range [][]string{{"--restore-plan-hash", hash}, {"--restore-plan-hash=" + hash}} {
+		s := &switchServer{phases: []string{"completed"}}
+		args := append([]string{"rollback"}, flags...)
+		args = append(args, "shop", "--to", "v41", "--restore-databases", "--acknowledge-releases", "--no-wait")
+		code, _, stderr := runSwitchCLI(t, s, args...)
+		if code != 0 || len(s.rollbacks) != 1 || s.rollbacks[0].RestorePlanHash == nil || *s.rollbacks[0].RestorePlanHash != hash {
+			t.Fatalf("reviewed request: exit %d requests %+v stderr %s", code, s.rollbacks, stderr)
+		}
+	}
+}
+
+func TestRollbackRestoreDatabasesRejectsInvalidReviewFlags(t *testing.T) {
+	hash := strings.Repeat("b", 64)
+	for _, flags := range [][]string{
+		{"--restore-plan-hash", hash, "--acknowledge-releases"},
+		{"--restore-plan-hash", hash, "--restore-databases"},
+		{"--restore-databases", "--acknowledge-releases", "--restore-plan-hash="},
+		{"--restore-databases", "--acknowledge-releases", "--restore-plan-hash", strings.ToUpper(hash)},
+		{"--restore-databases", "--acknowledge-releases", "--restore-plan-hash", hash, "--restore-plan-hash", hash},
+	} {
+		s := &switchServer{phases: []string{"completed"}}
+		code, _, stderr := runSwitchCLI(t, s, append([]string{"rollback", "shop"}, flags...)...)
+		if code == 0 || len(s.rollbacks) != 0 || !strings.Contains(stderr, "--restore-plan-hash") {
+			t.Fatalf("flags %v: exit %d requests %+v stderr %s", flags, code, s.rollbacks, stderr)
 		}
 	}
 }
@@ -122,6 +195,28 @@ func TestRollbackRestoreDatabasesReportsAFailedSwitch(t *testing.T) {
 	if code == 0 || !strings.Contains(errOut, "drain_blocked") || !strings.Contains(errOut, "still serves v42 on orders") ||
 		!strings.Contains(errOut, "gregale postgres delete db-2") {
 		t.Fatalf("exit %d\nstderr:\n%s", code, errOut)
+	}
+}
+
+func TestRollbackRestoreDatabasesHealthFailed(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		s := &switchServer{phases: []string{"checking_health", "health_failed"}}
+		args := []string{"rollback", "switch", "shop", "sw-1", "--wait", "--poll-interval", "1ms"}
+		if asJSON {
+			args = append(args, "--json")
+		}
+		code, out, errOut := runSwitchCLI(t, s, args...)
+		if code == 0 || s.reads != 2 || strings.Contains(out+errOut, "still serves") || strings.Contains(out+errOut, "postgres delete") {
+			t.Fatalf("wrong post-activation outcome: exit %d %s %s", code, out, errOut)
+		}
+		if asJSON {
+			var sw api.DatabaseSwitch
+			if json.Unmarshal([]byte(out), &sw) != nil || sw.Phase != "health_failed" || sw.HealthStatus != "failed" {
+				t.Fatalf("unexpected health result: %s %s", out, errOut)
+			}
+		} else if !strings.Contains(errOut, "Keep both") || !strings.Contains(errOut, "health_http_error") {
+			t.Fatalf("no recovery guidance: %s", errOut)
+		}
 	}
 }
 

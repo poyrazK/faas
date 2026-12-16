@@ -12624,6 +12624,14 @@ func (s *PgStore) ClearDeployment(ctx context.Context, id, principal string) err
 	if status.IsCancelEligible() {
 		return ErrClearInFlightForbidden
 	}
+	var protected bool
+	if err := tx.QueryRow(ctx, `select exists (select 1 from app_rollback_protections
+		where deployment_id=$1 and greatest(automatic_until,manual_until,undo_until)>clock_timestamp())`, id).Scan(&protected); err != nil {
+		return err
+	}
+	if protected {
+		return ErrConflict
+	}
 	now := time.Now().UTC()
 	if _, err := tx.Exec(ctx, `
 		UPDATE deployments
@@ -12656,6 +12664,10 @@ func (s *PgStore) ClearObsoleteDeployments(ctx context.Context, appID string, ol
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now().UTC()
+	// Take a fresh statement snapshot after any concurrent protection writer.
+	if _, err := tx.Exec(ctx, "SELECT id FROM apps WHERE id=$1 FOR NO KEY UPDATE", appID); err != nil {
+		return 0, err
+	}
 	// Subquery "retention_id" returns the most-recent 2
 	// deployment_ids per app_id (the current + immediate previous
 	// snapshot retention). We explicitly do NOT touch them.

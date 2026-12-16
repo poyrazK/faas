@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -16,7 +17,7 @@ import (
 
 var _ DatabaseSwitchStore = (*PgStore)(nil)
 
-func databaseSwitchFromRow(r sqlc.ReleaseDatabaseSwitch) DatabaseSwitch {
+func databaseSwitchFromRow(r sqlc.ReleaseDatabaseSwitch) (DatabaseSwitch, error) {
 	sw := DatabaseSwitch{
 		ID: pgUUIDString(r.ID), AccountID: pgUUIDString(r.AccountID), AppID: pgUUIDString(r.AppID), Scope: r.Scope,
 		FromDeploymentID: dbSwitchUUID(r.FromDeploymentID), TargetDeploymentID: pgUUIDString(r.TargetDeploymentID),
@@ -27,7 +28,7 @@ func databaseSwitchFromRow(r sqlc.ReleaseDatabaseSwitch) DatabaseSwitch {
 		DrainRequestedAt: dbSwitchTime(r.DrainRequestedAt), ReleaseSwitchedAt: dbSwitchTime(r.ReleaseSwitchedAt),
 		ActivatedAt: dbSwitchTime(r.ActivatedAt), FinishedAt: dbSwitchTime(r.FinishedAt), PhaseStartedAt: r.PhaseStartedAt.Time.UTC(),
 		Drain:        DatabaseSwitchDrain{Retired: int(r.DrainRetired), Parked: int(r.DrainParked), Pending: int(r.DrainPending), Blocked: int(r.DrainBlocked)},
-		AttemptCount: int(r.AttemptCount), LastErrorCode: r.LastErrorCode,
+		AttemptCount: int(r.AttemptCount), LastErrorCode: r.LastErrorCode, HealthStatus: r.HealthStatus,
 		RetryAt: r.RetryAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
 	}
 	token, until := r.LeaseToken, r.LeaseUntil
@@ -35,7 +36,12 @@ func databaseSwitchFromRow(r sqlc.ReleaseDatabaseSwitch) DatabaseSwitch {
 		token, until = r.MigrationLeaseToken, r.MigrationLeaseUntil
 	}
 	sw.LeaseToken, sw.LeaseUntil = token.String, dbSwitchTime(until)
-	return sw
+	if len(r.Verification) > 0 {
+		if err := json.Unmarshal(r.Verification, &sw.Verification); err != nil {
+			return DatabaseSwitch{}, fmt.Errorf("decode switch verification: %w", err)
+		}
+	}
+	return sw, nil
 }
 
 func dbSwitchUUID(id pgtype.UUID) string {
@@ -72,6 +78,47 @@ func dbSwitchNullTime(t *time.Time) pgtype.Timestamptz {
 }
 
 func (s *PgStore) CreateDatabaseSwitch(ctx context.Context, sw DatabaseSwitch) (DatabaseSwitch, error) {
+	return insertDatabaseSwitch(ctx, s.pool, sw, false)
+}
+
+// ReservedDatabaseSwitchStore admits the switch and its exact target together.
+// The callback must only write catalog state, never call the provider. Memory
+// stores invoke it under the switch lock with a nil transaction.
+type ReservedDatabaseSwitchStore interface {
+	CreateReservedDatabaseSwitch(context.Context, DatabaseSwitch, func(pgx.Tx) error) (DatabaseSwitch, error)
+}
+
+func validReservedSwitch(sw DatabaseSwitch) bool {
+	return !sw.KeepsRelease() && sw.MigrationOperationID == "" && dbSwitchNullUUID(sw.ID).Valid &&
+		dbSwitchNullUUID(sw.TargetDatabaseID).Valid && sw.SourceDatabaseID != sw.TargetDatabaseID
+}
+
+func (s *PgStore) CreateReservedDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, reserve func(pgx.Tx) error) (DatabaseSwitch, error) {
+	if reserve == nil || !validReservedSwitch(sw) {
+		return DatabaseSwitch{}, ErrInvalidArgument
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// Take the regular quota owner locks before the switch's account FK
+	// takes a key-share lock. Concurrent approvals must not both try to
+	// upgrade that lock. The recovery's switch FK is checked at commit.
+	if err := reserve(tx); err != nil {
+		return DatabaseSwitch{}, err
+	}
+	created, err := insertDatabaseSwitch(ctx, tx, sw, true)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return DatabaseSwitch{}, err
+	}
+	return created, nil
+}
+
+func insertDatabaseSwitch(ctx context.Context, conn sqlc.DBTX, sw DatabaseSwitch, reserved bool) (DatabaseSwitch, error) {
 	if !validNewDatabaseSwitch(sw) {
 		return DatabaseSwitch{}, ErrInvalidArgument
 	}
@@ -86,11 +133,17 @@ func (s *PgStore) CreateDatabaseSwitch(ctx context.Context, sw DatabaseSwitch) (
 	var target pgtype.UUID
 	if sw.MigrationOperationID == "" {
 		restorePoint = pgTimestamptzUTC(sw.RestorePoint)
-	} else {
+	}
+	if reserved || sw.MigrationOperationID != "" {
 		target = dbSwitchNullUUID(sw.TargetDatabaseID)
 	}
-	row, err := sqlc.New().InsertReleaseDatabaseSwitch(ctx, s.pool, sqlc.InsertReleaseDatabaseSwitchParams{
-		ID: mustPgUUID(sw.ID), AccountID: mustPgUUID(sw.AccountID), AppID: mustPgUUID(sw.AppID),
+	verification, err := marshalVerification(sw.Verification)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	row, err := sqlc.New().InsertReleaseDatabaseSwitch(ctx, conn, sqlc.InsertReleaseDatabaseSwitchParams{
+		Verification: verification,
+		ID:           mustPgUUID(sw.ID), AccountID: mustPgUUID(sw.AccountID), AppID: mustPgUUID(sw.AppID),
 		Scope: normalizedDeploymentScope(sw.Scope), FromDeploymentID: dbSwitchNullUUID(sw.FromDeploymentID),
 		TargetDeploymentID: mustPgUUID(sw.TargetDeploymentID), UndoneDeploymentIds: pgUUIDList(sw.UndoneDeploymentIDs),
 		SourceDatabaseID: mustPgUUID(sw.SourceDatabaseID), TargetName: sw.TargetName,
@@ -107,7 +160,7 @@ func (s *PgStore) CreateDatabaseSwitch(ctx context.Context, sw DatabaseSwitch) (
 		}
 		return DatabaseSwitch{}, fmt.Errorf("state: insert database switch: %w", mapErr(err))
 	}
-	return databaseSwitchFromRow(row), nil
+	return databaseSwitchFromRow(row)
 }
 
 func (s *PgStore) DatabaseSwitch(ctx context.Context, accountID, id string) (DatabaseSwitch, error) {
@@ -121,7 +174,7 @@ func (s *PgStore) DatabaseSwitch(ctx context.Context, accountID, id string) (Dat
 	if err != nil {
 		return DatabaseSwitch{}, mapErr(err)
 	}
-	return databaseSwitchFromRow(row), nil
+	return databaseSwitchFromRow(row)
 }
 
 func (s *PgStore) ListDatabaseSwitches(ctx context.Context, accountID, appID string, migration bool, limit int) ([]DatabaseSwitch, error) {
@@ -135,7 +188,11 @@ func (s *PgStore) ListDatabaseSwitches(ctx context.Context, accountID, appID str
 	}
 	out := make([]DatabaseSwitch, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, databaseSwitchFromRow(r))
+		sw, err := databaseSwitchFromRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sw)
 	}
 	return out, nil
 }
@@ -151,7 +208,11 @@ func (s *PgStore) ClaimDueDatabaseSwitches(ctx context.Context, token string, no
 	}
 	out := make([]DatabaseSwitch, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, databaseSwitchFromRow(r))
+		sw, err := databaseSwitchFromRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sw)
 	}
 	return out, nil
 }
@@ -163,9 +224,30 @@ func (s *PgStore) SaveDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, now
 	if sw.LeaseToken == "" {
 		return DatabaseSwitch{}, ErrConflict
 	}
+	verification, err := marshalVerification(sw.Verification)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	if sw.Phase == DatabaseSwitchCompleted && sw.HealthStatus == "failed" && sw.Verification != nil && len(sw.Verification.History) > 0 {
+		if sw.Verification.Current == nil {
+			return DatabaseSwitch{}, ErrInvalidArgument
+		}
+		row, err := sqlc.New().SaveReleaseDatabaseSwitchVerification(ctx, s.pool, sqlc.SaveReleaseDatabaseSwitchVerificationParams{
+			ID: mustPgUUID(sw.ID), Token: sw.LeaseToken, RunID: sw.Verification.Current.ID, Verification: verification,
+			Now: pgTimestamptzUTC(now), RetryAt: pgTimestamptzUTC(sw.RetryAt),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return DatabaseSwitch{}, ErrConflict
+		}
+		if err != nil {
+			return DatabaseSwitch{}, mapErr(err)
+		}
+		return databaseSwitchFromRow(row)
+	}
 	row, err := sqlc.New().SaveReleaseDatabaseSwitch(ctx, s.pool, sqlc.SaveReleaseDatabaseSwitchParams{
+		Verification:     verification,
 		TargetDatabaseID: dbSwitchNullUUID(sw.TargetDatabaseID), CutoverID: dbSwitchNullUUID(sw.CutoverID), Phase: sw.Phase,
-		FailureCode: sw.FailureCode, FailureDetail: sw.FailureDetail, LastErrorCode: sw.LastErrorCode,
+		FailureCode: sw.FailureCode, FailureDetail: sw.FailureDetail, LastErrorCode: sw.LastErrorCode, HealthStatus: sw.HealthStatus,
 		FencedAt: dbSwitchNullTime(sw.FencedAt), DrainRequestedAt: dbSwitchNullTime(sw.DrainRequestedAt),
 		ReleaseSwitchedAt: dbSwitchNullTime(sw.ReleaseSwitchedAt), ActivatedAt: dbSwitchNullTime(sw.ActivatedAt),
 		FinishedAt: dbSwitchNullTime(sw.FinishedAt), PhaseStartedAt: pgTimestamptzUTC(sw.PhaseStartedAt),
@@ -180,7 +262,7 @@ func (s *PgStore) SaveDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, now
 	if err != nil {
 		return DatabaseSwitch{}, fmt.Errorf("state: save database switch: %w", mapErr(err))
 	}
-	return databaseSwitchFromRow(row), nil
+	return databaseSwitchFromRow(row)
 }
 
 func (s *PgStore) RequestDatabaseSwitchCancel(ctx context.Context, accountID, appID, id string, now time.Time) (DatabaseSwitch, error) {
@@ -191,7 +273,7 @@ func (s *PgStore) RequestDatabaseSwitchCancel(ctx context.Context, accountID, ap
 	row, err := q.RequestReleaseDatabaseSwitchCancel(ctx, s.pool, sqlc.RequestReleaseDatabaseSwitchCancelParams{
 		Now: pgTimestamptzUTC(now), ID: mustPgUUID(id), AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID)})
 	if err == nil {
-		return databaseSwitchFromRow(row), nil
+		return databaseSwitchFromRow(row)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return DatabaseSwitch{}, mapErr(err)
@@ -201,7 +283,11 @@ func (s *PgStore) RequestDatabaseSwitchCancel(ctx context.Context, accountID, ap
 	if err != nil {
 		return DatabaseSwitch{}, mapErr(err)
 	}
-	return databaseSwitchFromRow(current), ErrConflict
+	sw, err := databaseSwitchFromRow(current)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	return sw, ErrConflict
 }
 
 func (s *PgStore) DrainingDatabaseSwitches(ctx context.Context, limit int) ([]DatabaseSwitch, error) {
@@ -214,7 +300,11 @@ func (s *PgStore) DrainingDatabaseSwitches(ctx context.Context, limit int) ([]Da
 	}
 	out := make([]DatabaseSwitch, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, databaseSwitchFromRow(r))
+		sw, err := databaseSwitchFromRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sw)
 	}
 	return out, nil
 }

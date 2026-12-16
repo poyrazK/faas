@@ -76,6 +76,7 @@ func (s *server) verifyDeploymentPromotion(w http.ResponseWriter, r *http.Reques
 			api.WriteProblem(w, api.ErrCapacity("could not record serving proof; resume verification with the same attempt"))
 			return
 		}
+		s.recordRollbackServingProof(ctx, app, result)
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -174,6 +175,7 @@ func (s *server) verifyPromotedRepair(ctx context.Context, w http.ResponseWriter
 			api.WriteProblem(w, api.ErrCapacity("could not record the production repair proof"))
 			return
 		}
+		s.recordRollbackServingProof(ctx, app, result)
 	}
 	writeJSON(w, http.StatusOK, result)
 }

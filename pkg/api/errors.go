@@ -111,6 +111,7 @@ type Problem struct {
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
 	RestorePoints   []ReleaseRestorePoint    `json:"restore_points,omitempty"`
+	RestorePlanHash string                   `json:"restore_plan_hash,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
@@ -1120,11 +1121,12 @@ const (
 	// state, but its immutable cold-boot artifact or attestation cannot be
 	// verified. The current serving deployment is left untouched.
 	CodeRollbackTargetUnavailable = "rollback_target_unavailable"
-	// CodeRollbackCrossesRelease means release commands ran after the
-	// rollback target last served (ADR-1448). Rollback does not undo them,
-	// so the caller must acknowledge them; the problem lists them with
-	// restore points for managed PostgreSQL databases.
+	// CodeRollbackCrossesRelease lists release commands requiring approval.
+	// A code rollback leaves their changes in place. A database switch
+	// restores a copy from before them, including the replacing release.
 	CodeRollbackCrossesRelease = "rollback_crosses_release"
+	// CodeRestorePlanChanged means the reviewed database restore is stale.
+	CodeRestorePlanChanged = "restore_plan_changed"
 	// CodeProjectReleaseRollbackRequired means a graph still selects another
 	// deployment, so changing app weights cannot recover the environment.
 	CodeProjectReleaseRollbackRequired = "project_release_rollback_required"

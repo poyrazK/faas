@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -14,6 +15,23 @@ import (
 )
 
 func (s *server) checkedRollbackCheck(ctx context.Context, operation api.RollbackOperation) (string, string, []api.BindingCheckFinding, error) {
+	if operation.CutoverExpired(time.Now()) {
+		return "failed", api.CodeRollbackCutoverExpired, nil, nil
+	}
+	stage := operation.ActiveRollbackStage()
+	expectedCurrent := 100
+	if stage != nil {
+		if operation.Status == "blocked" {
+			return "failed", operation.Code, operation.Blockers, nil
+		}
+		if stage.Traffic.Deadline == nil || !time.Now().Before(*stage.Traffic.Deadline) {
+			return "failed", stage.TimeoutCode(), nil, nil
+		}
+		if stage.LastHealthyAt != nil && time.Since(*stage.LastHealthyAt) < api.DatabaseSwitchCheckInterval {
+			return "", "", nil, nil
+		}
+		expectedCurrent -= stage.TrafficPercent
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	store := s.store.(state.CheckedRollbackStore)
@@ -35,7 +53,10 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 		if readErr != nil {
 			return "", "", nil, readErr
 		}
-		if current.AppID != operation.AppID || current.Status != state.DeployLive || current.TrafficPercent != 100 || current.CanaryTotalSteps > 0 && current.CanaryStep < current.CanaryTotalSteps || state.IsServiceRollout(current) {
+		if current.AppID != operation.AppID || current.Status != state.DeployLive || current.TrafficPercent != expectedCurrent || current.CanaryTotalSteps > 0 && current.CanaryStep < current.CanaryTotalSteps || state.IsServiceRollout(current) {
+			return "failed", "rollback_deployment_changed", nil, nil
+		}
+		if stage != nil && (target.Status != state.DeployLive || target.TrafficPercent != stage.TrafficPercent) {
 			return "failed", "rollback_deployment_changed", nil, nil
 		}
 	}
@@ -66,8 +87,20 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 	if operation.Status == "preparing" {
 		return "preparing", "", nil, nil
 	}
-	if operation.Service != (app.Manifest.ExecutionMode == api.ExecutionModeService) {
+	if operation.Service != (app.Manifest.ExecutionMode == api.ExecutionModeService) ||
+		operation.Progressive && app.Manifest.ExecutionMode != "" && app.Manifest.ExecutionMode != api.ExecutionModeRequest {
 		return "failed", "rollback_execution_mode_changed", nil, nil
+	}
+	if h := operation.PreCutoverHealth; h != nil && h.Status != "pending" {
+		if h.StartedAt == nil || stage == nil && !time.Now().Before(h.StartedAt.Add(state.RollbackPreCutoverWindow)) {
+			return "failed", "rollback_pre_cutover_timeout", nil, nil
+		}
+		if h.Status == "checking" {
+			return "", "", nil, nil
+		}
+		if !operation.PassedPreCutover() {
+			return "failed", "rollback_pre_cutover_invalid", nil, nil
+		}
 	}
 	if problem := s.verifyRollbackTargetArtifact(ctx, target); problem != nil {
 		if problem.Status >= 500 {
@@ -76,6 +109,26 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 		return "failed", problem.Code, nil, nil
 	}
 
+	if operation.UndoOf != "" {
+		inventory, ok := s.store.(state.AppRollbackTargetStore)
+		if !ok {
+			return "failed", "rollback_undo_unavailable", nil, nil
+		}
+		layers, readErr := inventory.AppRollbackArtifacts(ctx, app.AccountID, app.ID, target.ID)
+		if readErr != nil {
+			p := appRollbackArtifactProblem(readErr)
+			if p.Status >= 500 {
+				return rollbackProblemStatus(p)
+			}
+			return "failed", p.Code, nil, nil
+		}
+		if p := s.verifyAppRollbackLayers(ctx, layers, target.RootfsKey); p != nil {
+			if p.Status >= 500 {
+				return rollbackProblemStatus(p)
+			}
+			return "failed", p.Code, nil, nil
+		}
+	}
 	acct, err := state.AppResourceAccount(ctx, s.store, app)
 	if err != nil {
 		return "", "", nil, err
@@ -107,17 +160,56 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 			return "failed", contractGateProblem(check.Diff).Code, nil, nil
 		}
 	}
+	if h := operation.PreCutoverHealth; h != nil && h.Status == "pending" {
+		return "", "", nil, s.checkPreparedRollback(ctx, store, app, target, operation)
+	}
+	var probes []api.DatabaseSwitchProbe
+	progressive, supported := store.(state.ProgressiveRollbackStore)
+	if operation.Progressive {
+		if !supported || operation.PreCutoverHealth == nil || !operation.PassedPreCutover() {
+			return "failed", "rollback_stage_unavailable", nil, nil
+		}
+		// Verify that the predecessor can receive traffic back as well.
+		back, problem, err := s.rollbackRestoreObservations(r, acct, app, operation)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if problem != nil {
+			return rollbackProblemStatus(problem)
+		}
+		observations = append(observations, back...)
+		if stage != nil && stage.Routing.Confirmed() {
+			var code string
+			probes, code = s.probePreparedRollback(ctx, app, operation)
+			if code != "" {
+				return "failed", "rollback_stage_health_failed", nil, nil
+			}
+		}
+	}
 	var updated api.RollbackOperation
 	problem, err = s.withBindingReleaseObservations(r, acct, app, observations, func(writeCtx context.Context) error {
 		var writeErr error
-		updated, writeErr = store.CommitCheckedRollback(writeCtx, operation)
+		if stage != nil {
+			updated, writeErr = progressive.CommitRollbackStage(writeCtx, operation, probes)
+		} else {
+			updated, writeErr = store.CommitCheckedRollback(writeCtx, operation)
+		}
 		return writeErr
 	})
 	if problem != nil {
 		return rollbackProblemStatus(problem)
 	}
+	if errors.Is(err, state.ErrRollbackCutoverExpired) {
+		return "failed", api.CodeRollbackCutoverExpired, nil, nil
+	}
+	if errors.Is(err, state.ErrRollbackMonitorChanged) {
+		return "failed", "rollback_monitor_changed", nil, nil
+	}
 	if errors.Is(err, state.ErrProjectRollbackHeld) {
 		return "ready", api.CodeProjectRollbackPrepared, nil, nil
+	}
+	if errors.Is(err, state.ErrRollbackPreCutoverRequired) {
+		return "failed", "rollback_pre_cutover_changed", nil, nil
 	}
 	if errors.Is(err, state.ErrProjectRollbackPaused) {
 		return "failed", api.CodeProjectRollbackPaused, operation.Blockers, nil
@@ -136,6 +228,9 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 	}
 	if errors.Is(err, state.ErrRollbackTargetDatabaseRestored) {
 		return "failed", api.CodeRollbackTargetDatabaseRestored, nil, nil
+	}
+	if errors.Is(err, state.ErrAppRollbackUndoChanged) || operation.UndoOf != "" && errors.Is(err, state.ErrLayerArtifactRetired) {
+		return "failed", "rollback_undo_changed", nil, nil
 	}
 	if errors.Is(err, state.ErrCheckedRollbackChanged) {
 		return "failed", "rollback_deployment_changed", nil, nil
@@ -160,7 +255,11 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 	if err != nil {
 		return "", "", nil, err
 	}
-	s.notifyCheckedRollback(ctx, updated)
+	// Partial shifts and withdrawals already notified both routes in the
+	// transaction. A waiting round must not trigger a routing refresh.
+	if !updated.Progressive || updated.Status == "complete" {
+		s.notifyCheckedRollback(ctx, updated)
+	}
 	return "", "", nil, nil // Routing and its receipt committed together; avoid a stale follow-up write.
 }
 func rollbackProblemStatus(problem *api.Problem) (string, string, []api.BindingCheckFinding, error) {
@@ -197,21 +296,53 @@ func (s *server) checkedRollbackSweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, operation := range operations {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	check := func(operation api.RollbackOperation) {
 		status, code, blockers, err := s.checkedRollbackCheck(ctx, operation)
 		if err != nil {
 			status = operation.Status
 			code = "rollback_check_unavailable"
+			if operation.ActiveRollbackStage() != nil {
+				status = "failed"
+			}
 		}
 		if status == "" {
-			continue
+			return
 		}
-		if err := store.UpdateCheckedRollback(ctx, operation, status, code, blockers); err != nil && !errors.Is(err, state.ErrCheckedRollbackChanged) && ctx.Err() == nil {
+		update := func(writeCtx context.Context) error {
+			return store.UpdateCheckedRollback(writeCtx, operation, status, code, blockers)
+		}
+		if operation.ActiveRollbackStage() != nil {
+			err = s.withRollbackRestore(ctx, operation, update)
+			if err != nil && !errors.Is(err, state.ErrCheckedRollbackChanged) && ctx.Err() == nil {
+				holdErr := state.DeferRollbackStageRestore(ctx, store, operation, code, blockers)
+				if holdErr != nil && !errors.Is(holdErr, state.ErrCheckedRollbackChanged) {
+					s.log.Warn("block progressive rollback while awaiting recovery", "request_id", operation.ID, "err", holdErr)
+				}
+			}
+		} else {
+			err = update(ctx)
+		}
+		if err != nil && !errors.Is(err, state.ErrCheckedRollbackChanged) && ctx.Err() == nil {
 			s.log.Warn("persist checked rollback progress", "request_id", operation.ID, "err", err)
 		}
+	}
+	// Keep slow prepared probes out of the ordinary routing loop. The
+	// receipt claim also prevents overlapping workers probing the same app.
+	var probes sync.WaitGroup
+	defer probes.Wait()
+	started := 0
+	for _, operation := range operations {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if h := operation.PreCutoverHealth; h != nil && (h.Status == "pending" || operation.ActiveRollbackStage() != nil) && (operation.Status == "ready" || operation.Status == "blocked") && !operation.CutoverExpired(time.Now()) {
+			if started < promotionCheckBatch {
+				started++
+				probes.Go(func() { check(operation) })
+			}
+			continue
+		}
+		check(operation)
 	}
 	return ctx.Err()
 }

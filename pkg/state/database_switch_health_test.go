@@ -1,0 +1,110 @@
+package state_test
+
+import (
+	"errors"
+	"github.com/onebox-faas/faas/pkg/api"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
+	rollbackRegressionStores(t, func(t *testing.T, store state.Store) {
+		ctx := t.Context()
+		a, app, target, current := checkedRollbackFixture(t, store, false)
+		switches := store.(state.DatabaseSwitchStore)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		sw, err := switches.CreateDatabaseSwitch(ctx, state.DatabaseSwitch{
+			AccountID: a.ID, AppID: app.ID, Scope: "default", FromDeploymentID: current.ID, TargetDeploymentID: target.ID,
+			UndoneDeploymentIDs: []string{current.ID}, SourceDatabaseID: uuid.NewString(), TargetName: "orders-before", RestorePoint: now.Add(-time.Hour), CreatedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim := func() state.DatabaseSwitch {
+			t.Helper()
+			rows, err := switches.ClaimDueDatabaseSwitches(ctx, uuid.NewString(), now, now.Add(time.Minute), 1)
+			if err != nil || len(rows) != 1 || rows[0].ID != sw.ID {
+				t.Fatalf("claim: %+v %v", rows, err)
+			}
+			return rows[0]
+		}
+		claimed := claim()
+		claimed.Phase, claimed.HealthStatus = state.DatabaseSwitchResuming, "checking"
+		claimed.ReleaseSwitchedAt, claimed.ActivatedAt = &now, &now
+		claimed.CutoverID, claimed.TargetDatabaseID = sw.ID, uuid.NewString()
+		claimed.PhaseStartedAt = now
+		if _, err := switches.SaveDatabaseSwitch(ctx, claimed, now); err != nil {
+			t.Fatal(err)
+		}
+		checkGuard := func() {
+			t.Helper()
+			ids, err := switches.ReleasesUndoneByDatabaseSwitches(ctx, app.ID, "default")
+			if err != nil || !slices.Equal(ids, []string{current.ID}) {
+				t.Fatalf("guard: %v %v", ids, err)
+			}
+		}
+		checkGuard()
+		next := claim()
+		if next.HealthStatus != "checking" || !next.PhaseStartedAt.Equal(now) {
+			t.Fatalf("lost check: %+v", next)
+		}
+		next.Phase, next.HealthStatus, next.FinishedAt = state.DatabaseSwitchCompleted, "failed", &now
+		next.FailureCode = "health_timeout"
+		if _, err := switches.SaveDatabaseSwitch(ctx, next, now); err != nil {
+			t.Fatal(err)
+		}
+		got, err := switches.DatabaseSwitch(ctx, a.ID, sw.ID)
+		if err != nil || got.HealthStatus != "failed" || got.FailureCode != "health_timeout" || got.ActivatedAt == nil || got.FinishedAt == nil {
+			t.Fatalf("health failure lost: %+v, %v", got, err)
+		}
+		checkGuard()
+		rows, err := switches.ClaimDueDatabaseSwitches(ctx, "retry", now, now.Add(time.Minute), 1)
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("terminal failure was reclaimable: %+v %v", rows, err)
+		}
+		verifier := store.(state.DatabaseSwitchVerificationStore)
+		queued, err := verifier.QueueDatabaseSwitchVerification(ctx, got, now)
+		if err != nil || !queued.RecheckingHealth() {
+			t.Fatalf("queue: %+v %v", queued, err)
+		}
+		if _, err := verifier.QueueDatabaseSwitchVerification(ctx, got, now); !errors.Is(err, state.ErrConflict) {
+			t.Fatalf("stale queue: %v", err)
+		}
+		retry := claim()
+		run := retry.Verification.Current
+		run.Rounds = 1
+		run.Probes = []api.DatabaseSwitchProbe{{Path: "/ready", HTTPStatus: 503, Status: "failed", CheckedAt: now}}
+		run.LastFailure = &run.Probes[0]
+		retry.RetryAt = now
+		if _, err := switches.SaveDatabaseSwitch(ctx, retry, now); err != nil {
+			t.Fatal(err)
+		}
+		run.Probes[0].Path = "/edited"
+		retry = claim()
+		run = retry.Verification.Current
+		if run.Rounds != 1 || run.Probes[0].Path != "/ready" || run.LastFailure.HTTPStatus != 503 {
+			t.Fatalf("persisted evidence: %+v", run)
+		}
+		run.Status, run.FinishedAt = "failed", &now
+		run.Code = "health_http_error"
+		saved, err := switches.SaveDatabaseSwitch(ctx, retry, now)
+		if err != nil || saved.FailureCode != "health_timeout" || saved.WorkPending() {
+			t.Fatalf("save retry: %+v %v", saved, err)
+		}
+		again, err := verifier.QueueDatabaseSwitchVerification(ctx, saved, now)
+		if err != nil || !again.RecheckingHealth() || len(again.Verification.History) != 2 {
+			t.Fatalf("new recheck: %+v %v", again, err)
+		}
+		last := claim()
+		last.Verification.Current.Status, last.Verification.Current.FinishedAt = "passed", &now
+		saved, err = switches.SaveDatabaseSwitch(ctx, last, now)
+		if err != nil || saved.WorkPending() || saved.HealthStatus != "failed" || saved.Verification.Current.Status != "passed" || !saved.FinishedAt.Equal(*got.FinishedAt) {
+			t.Fatalf("receipt changed: %+v %v", saved, err)
+		}
+		checkGuard()
+	})
+}

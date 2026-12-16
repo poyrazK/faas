@@ -4472,6 +4472,18 @@ var MirrorAlwaysStrippedHeaders = []string{
 // (per-deployment URL): the response carries the same deployment_id so
 // -C can build a hostname off it without a wire-shape change.
 type RollbackRequest struct {
+	VerifyLiveTraffic           bool    `json:"verify_live_traffic,omitempty"`
+	VerifyLatency               bool    `json:"verify_latency,omitempty"`
+	Progressive                 bool    `json:"progressive,omitempty"`
+	GuardRegressions            bool    `json:"guard_regressions,omitempty"`
+	TrafficWindowSeconds        int32   `json:"traffic_window_seconds,omitempty"`
+	UndoOnLiveTrafficFailure    bool    `json:"undo_on_live_traffic_failure,omitempty"`
+	UndoOnLatencyFailure        bool    `json:"undo_on_latency_failure,omitempty"`
+	UndoOnHealthFailure         bool    `json:"undo_on_health_failure,omitempty"`
+	CutoverWithinSeconds        *int32  `json:"cutover_within_seconds,omitempty"`
+	VerifyBeforeCutover         bool    `json:"verify_before_cutover,omitempty"`
+	Verify                      bool    `json:"verify,omitempty"`
+	LastHealthy                 bool    `json:"last_healthy,omitempty"`
 	ExpectedCurrentDeploymentID *string `json:"expected_current_deployment_id,omitempty"`
 	Reason                      string  `json:"reason,omitempty"`
 	// TargetDeploymentID is the UUID of the deployment to promote back
@@ -4493,17 +4505,19 @@ type RollbackRequest struct {
 	// underlying endpoint already requires MFA + ScopesDeployWrite.
 	AlertRuleID *string `json:"alert_rule_id,omitempty"`
 
-	// AcknowledgeReleases lets the rollback proceed although release
-	// commands ran after its target last served (ADR-1448). Without it such a
-	// rollback is refused with rollback_crosses_release. Automated rollbacks
-	// never set it.
+	// AcknowledgeReleases confirms the release commands a code rollback
+	// crosses (ADR-1448) or a database switch would undo.
 	AcknowledgeReleases bool `json:"acknowledge_releases,omitempty"`
 
 	// RestoreDatabases also restores the app's managed PostgreSQL database
-	// to just before the earliest crossed release and switches the app to
+	// to before the earliest affected release and switches the app to
 	// that copy (ADR-20261023181931). It requires AcknowledgeReleases; the
 	// response carries the switch, and the code rollback happens inside it.
 	RestoreDatabases bool `json:"restore_databases,omitempty"`
+	// RestorePlanHash pins an acknowledged database switch to the reviewed
+	// restore. Omit it for a single, explicitly acknowledged request.
+	RestorePlanHash *string                     `json:"restore_plan_hash,omitempty"`
+	HealthPolicy    *DatabaseSwitchHealthPolicy `json:"health_policy,omitempty"`
 	// PromotionAttemptID binds the rollback's post-cutover GET to a retained
 	// production failure for the exact guarded deployment pair.
 	PromotionAttemptID string `json:"promotion_attempt_id,omitempty"`

@@ -3938,8 +3938,14 @@ func (s *server) handler() http.Handler {
 	// the imaged syft populator hasn't run for this build.
 	mux.HandleFunc("GET /v1/builds/{id}/sbom", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getBuildSbom)))
 	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/preflight", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.preflightCheckedRollback)))
+	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/targets", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.appRollbackTargets)))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/protect", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.protectAppRollback))))
 	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/{operation}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getCheckedRollback)))
 	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.verifyRegressionRollback))))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.cancelCheckedRollback))))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/recheck", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.recheckRollbackHealth))))
+	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/{operation}/undo/preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.appRollbackUndo)))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/undo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.appRollbackUndo))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/regression-incidents/{id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.registerRegressionIncidentRepair))))
 	mux.HandleFunc("POST /v1/apps/{slug}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.rollbackApp)))))
 	// ADR-20261023181931: rollbacks that restore the database.
@@ -3959,6 +3965,7 @@ func (s *server) handler() http.Handler {
 	// Amendment 3: a restore that switches the app and keeps its code.
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createDatabaseSwitch)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/migration", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.activateManagedPostgresMigration))))
+	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.verifyDatabaseSwitch)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		s.cancelDatabaseSwitch(w, r, acct, false)
 	}))))

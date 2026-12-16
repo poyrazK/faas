@@ -118,6 +118,30 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 	if !ok {
 		return api.RollbackOperation{}, target, api.ErrCapacity("checked rollback store is unavailable")
 	}
+	if req.Verify {
+		if target.Scope != api.DefaultEnvScope || req.HealthPolicy == nil {
+			return api.RollbackOperation{}, target, api.ErrValidation("production verification requires a checked rollback in the default scope")
+		}
+		ctx = state.WithRollbackVerification(ctx, *req.HealthPolicy, state.RollbackHealthPaths(app), req.VerifyBeforeCutover, req.UndoOnHealthFailure)
+		if req.VerifyLiveTraffic {
+			ctx = state.WithRollbackTrafficChecks(ctx, req.VerifyLatency, req.UndoOnLiveTrafficFailure)
+		}
+		if req.Progressive {
+			ctx = state.WithProgressiveRollback(ctx)
+		}
+		if req.GuardRegressions {
+			ctx = state.WithRollbackRegressionGuard(ctx)
+		}
+		if req.UndoOnLatencyFailure {
+			ctx = state.WithRollbackLatencyUndo(ctx)
+		}
+		if req.TrafficWindowSeconds != 0 {
+			ctx = state.WithRollbackTrafficWindow(ctx, req.TrafficWindowSeconds)
+		}
+	}
+	if req.CutoverWithinSeconds != nil {
+		ctx = state.WithRollbackCutoverWithin(ctx, *req.CutoverWithinSeconds)
+	}
 	operation, err := store.CreateCheckedRollback(ctx, acct.ID, app.ID, target.ID, currentID, req.Reason)
 	if err != nil {
 		var refused *state.ReleaseEventLossRollbackRefusal
@@ -137,6 +161,18 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 			return operation, target, api.NewProblem(http.StatusConflict, api.CodeReleaseReviewChanged,
 				"Rollback verification unavailable", "The retained production checks must support the selected rollback pair and GET path.")
 		}
+		if errors.Is(err, state.ErrAppRollbackUndoChanged) {
+			return operation, target, rollbackUndoConflict("The original rollback, production traffic or protected artifacts changed. Review the undo again.")
+		}
+		if errors.Is(err, state.ErrRollbackMonitorChanged) {
+			if req.Progressive {
+				return operation, target, api.NewProblem(http.StatusConflict, "rollback_monitor_required", "Progressive rollback requires route budgets", "Enable a production route monitor with both 5xx and p95 latency budgets.")
+			}
+			if req.VerifyLatency {
+				return operation, target, api.NewProblem(http.StatusConflict, "rollback_monitor_required", "Production latency budget required", "Enable a production route monitor with a p95 budget. Automatic undo on live traffic failure also requires a 5xx budget.")
+			}
+			return operation, target, api.NewProblem(http.StatusConflict, "rollback_monitor_required", "Production 5xx budget required", "Enable a production route monitor with a 5xx budget and retry with the current configuration.")
+		}
 		if errors.Is(err, state.ErrCheckedRollbackChanged) || errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNoRollbackTarget) {
 			return operation, target, api.NewProblem(http.StatusConflict, "rollback_deployment_changed", "Rollback selection changed", "The expected deployment must still serve all traffic, with no active rollout or other rollback in this scope.")
 		}
@@ -155,6 +191,7 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 	return operation, prepared, nil
 }
 func (s *server) getCheckedRollback(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	w.Header().Set("Cache-Control", "no-store")
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
 		return

@@ -41,7 +41,7 @@ func (s *PostgresStore) ActivateCutover(ctx context.Context, a CutoverActivation
 	if err != nil {
 		return ActivatedCutover{}, err
 	}
-	if err := checkActivationDatabases(ctx, tx, q, c); err != nil {
+	if err := checkActivationDatabases(ctx, tx, q, c, a.Now); err != nil {
 		return ActivatedCutover{}, err
 	}
 	sources, err := lockActivationSourceBindings(ctx, tx, q, c)
@@ -104,7 +104,7 @@ func lockCutoverForActivation(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, a
 	return c, nil
 }
 
-func checkActivationDatabases(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c Cutover) error {
+func checkActivationDatabases(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c Cutover, now time.Time) error {
 	rows, err := q.LockManagedPostgresCutoverDatabases(ctx, tx, []string{c.Source.ID, c.Target.ID})
 	if err != nil {
 		return mapPostgresError(err)
@@ -126,7 +126,7 @@ func checkActivationDatabases(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c
 			return activationBlocked(ActivationDatabasesChanged)
 		}
 	}
-	return nil
+	return activateRecovery(ctx, tx, c, rows, now)
 }
 
 // Check that the live switch owns all source bindings and has exclusive

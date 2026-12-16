@@ -1,0 +1,253 @@
+package apidserver
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/databaseswitch"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func (s *server) requireRollbackHealth(app state.App, req *api.RollbackRequest) *api.Problem {
+	if !api.ValidRollbackTrafficWindow(req.TrafficWindowSeconds, req.Progressive, req.GuardRegressions) {
+		return api.ErrValidation("traffic_window_seconds must be 180 and requires progressive rollback with guard_regressions")
+	}
+	if req.GuardRegressions && !req.Progressive {
+		return api.ErrValidation("guard_regressions requires progressive rollback")
+	}
+	if req.UndoOnLatencyFailure && (!req.Progressive || !req.GuardRegressions) {
+		return api.ErrValidation("undo_on_latency_failure requires progressive rollback with guard_regressions")
+	}
+	if req.Progressive {
+		if mode := app.Manifest.ExecutionMode; mode != "" && mode != api.ExecutionModeRequest {
+			return api.ErrValidation("progressive rollback requires a request-mode app")
+		}
+		req.Verify, req.VerifyBeforeCutover, req.VerifyLiveTraffic, req.VerifyLatency = true, true, true, true
+	}
+	if req.VerifyLatency && !req.VerifyLiveTraffic {
+		return api.ErrValidation("verify_latency requires verify_live_traffic")
+	}
+	if req.UndoOnLiveTrafficFailure && !req.VerifyLiveTraffic {
+		return api.ErrValidation("undo_on_live_traffic_failure requires verify_live_traffic")
+	}
+	if req.VerifyLiveTraffic && !req.Verify {
+		return api.ErrValidation("verify_live_traffic requires verify")
+	}
+	if req.UndoOnHealthFailure && !req.Verify {
+		return api.ErrValidation("undo_on_health_failure requires verify")
+	}
+	if !req.Verify {
+		return api.ErrValidation("verify_before_cutover requires verify")
+	}
+	if req.TargetDeploymentID == nil || req.ExpectedCurrentDeploymentID == nil || req.RestoreDatabases || req.PromotionAttemptID != "" || req.ComparisonID != "" || req.RestoreLastPassing || req.AlertRuleID != nil {
+		return api.ErrValidation("verify requires an exact checked code rollback without a database restore or promotion selector")
+	}
+	if len(state.RollbackHealthPaths(app)) == 0 {
+		return api.ErrValidation("verification requires a public production HTTP app with valid release probe paths")
+	}
+	if _, ok := s.store.(state.RollbackTrafficReader); req.VerifyLiveTraffic && !ok {
+		return api.ErrCapacity("production route monitoring is unavailable")
+	}
+	if _, ok := s.store.(state.ProgressiveRollbackStore); req.Progressive && !ok {
+		return api.ErrCapacity("progressive rollback routing is unavailable")
+	}
+	autoUndo := req.UndoOnHealthFailure || req.UndoOnLiveTrafficFailure || req.UndoOnLatencyFailure
+	if (req.VerifyBeforeCutover || autoUndo) && !s.preparedRollbackProbesAvailable() {
+		return api.ErrCapacity("prepared deployment probes are unavailable")
+	}
+	if _, ok := s.store.(state.AppRollbackTargetStore); autoUndo && !ok {
+		return api.ErrCapacity("rollback undo is unavailable")
+	}
+	if _, ok := s.store.(state.RollbackHealthStore); !ok || s.notif == nil {
+		return api.ErrCapacity("production rollback checks are unavailable")
+	}
+	if req.HealthPolicy == nil {
+		p := api.DefaultDatabaseSwitchHealthPolicy()
+		req.HealthPolicy = &p
+	}
+	return nil
+}
+
+// A separate work loop prevents slow production requests from holding up
+// readiness and routing. Each worker holds a lease for just one observation.
+func (s *server) runRollbackHealthWorker(ctx context.Context) {
+	store, ok := s.store.(state.RollbackHealthStore)
+	if !ok {
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		pass, cancel := context.WithTimeout(ctx, 40*time.Second)
+		s.runRollbackHealthPass(pass, store)
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *server) runRollbackHealthPass(ctx context.Context, store state.RollbackHealthStore) {
+	claims, err := store.ClaimRollbackHealth(ctx, promotionCheckBatch)
+	if err != nil {
+		logCustomerFailure(s.log, "claim production rollback health checks", err)
+		return
+	}
+	var wg sync.WaitGroup
+	for _, claim := range claims {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.runRollbackHealthRound(ctx, store, claim)
+		}()
+	}
+	wg.Wait()
+}
+
+func (s *server) runRollbackHealthRound(ctx context.Context, store state.RollbackHealthStore, claim state.RollbackHealthClaim) {
+	op := claim.Operation
+	if op.AutoUndoStatus == "pending" {
+		s.runRollbackAutoUndo(ctx, store, claim)
+		return
+	}
+	if op.LiveTraffic != nil && op.LiveTraffic.Status == "checking" {
+		var observation state.RollbackTrafficObservation
+		if reader, ok := s.store.(state.RollbackTrafficReader); ok {
+			got, err := reader.ObserveRollbackTraffic(ctx, op)
+			if err == nil {
+				observation = got
+			} else if !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrRollbackMonitorChanged) {
+				logCustomerFailure(s.log, "observe production rollback traffic", err)
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		saved, err := store.FinishRollbackTraffic(ctx, claim, observation)
+		s.recordRollbackHealthResult(ctx, claim, saved, err)
+		return
+	}
+	v := op.Verification
+	if v == nil || v.Current == nil || v.Current.Status != "checking" || v.Policy.Validate() != nil {
+		return
+	}
+	if claim.GatewayTimeout {
+		run := *v.Current
+		now := time.Now().UTC()
+		run.Status, run.Code, run.FinishedAt = "failed", "rollback_gateway_timeout", &now
+		saved, err := store.FinishRollbackHealth(ctx, claim, run)
+		s.recordRollbackHealthResult(ctx, claim, saved, err)
+		return
+	}
+	deadline := v.Current.StartedAt.Add(time.Duration(v.Policy.TimeoutSeconds) * time.Second)
+	report := databaseswitch.HealthReport{Result: databaseswitch.HealthUnavailable}
+	if time.Now().Before(deadline) {
+		probeCtx, cancel := context.WithDeadline(ctx, deadline)
+		app, err := s.store.AppByID(probeCtx, op.AppID)
+		if err == nil && app.ID == op.AppID && app.AccountID == claim.AccountID {
+			if len(op.VerificationPaths) == 0 || !slices.Equal(state.RollbackHealthPaths(app), op.VerificationPaths) {
+				report.Result = databaseswitch.HealthSkipped
+			} else {
+				report = s.observeRollbackPaths(probeCtx, app, op.TargetDeploymentID, op.VerificationPaths, nil)
+			}
+		}
+		cancel()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	run := databaseswitch.AdvanceRollbackHealth(*v.Current, v.Policy, report, time.Now().UTC())
+	saved, err := store.FinishRollbackHealth(ctx, claim, run)
+	s.recordRollbackHealthResult(ctx, claim, saved, err)
+}
+
+func (s *server) recordRollbackHealthResult(ctx context.Context, claim state.RollbackHealthClaim, saved api.RollbackOperation, err error) {
+	op := claim.Operation
+	if err != nil {
+		if !errors.Is(err, state.ErrConflict) {
+			logCustomerFailure(s.log, "save production rollback health check", err)
+		}
+		return
+	}
+	result := saved.Verification.Current
+	if result.Status == "checking" || saved.LiveTraffic != nil && saved.LiveTraffic.Status == "checking" {
+		return
+	}
+	if result.Status == "passed" || result.Code == "health_http_error" || result.Code == "health_wrong_revision" || result.Code == "health_unstable" || result.Code == "health_timeout" || result.Code == "live_traffic_violated" || result.Code == "live_latency_violated" {
+		observed := *result.FinishedAt
+		if g := saved.LiveTraffic; g != nil && g.Status == "passed" {
+			observed = *g.CheckedAt
+		}
+		s.recordAppRollbackHealth(ctx, claim.AccountID, op.AppID, op.TargetDeploymentID, "rollback", saved.VerifiedProduction(), observed)
+	}
+	if s.audit != nil {
+		s.audit.Emit(ctx, "app.rollback.health_"+result.Status, &claim.AccountID, map[string]any{
+			"app_id": op.AppID, "operation_id": op.ID, "deployment_id": op.TargetDeploymentID, "verification_id": result.ID, "code": result.Code, "rounds": result.Rounds,
+			"auto_undo_status": saved.AutoUndoStatus, "auto_undo_code": saved.AutoUndoCode,
+			"live_traffic": saved.LiveTraffic,
+		})
+	}
+}
+
+func (s *server) recheckRollbackHealth(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	w.Header().Set("Cache-Control", "no-store")
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("operation"))
+	var req api.RollbackHealthRecheckRequest
+	if err != nil || id == uuid.Nil || decodeJSON(r, &req) != nil {
+		api.WriteProblem(w, api.ErrValidation("provide a rollback operation and expected_run_id"))
+		return
+	}
+	run, err := uuid.Parse(req.ExpectedRunID)
+	if err != nil || run == uuid.Nil {
+		api.WriteProblem(w, api.ErrValidation("expected_run_id must identify the failed verification"))
+		return
+	}
+	store, ok := s.store.(state.RollbackHealthStore)
+	reader, canRead := s.store.(state.CheckedRollbackStore)
+	if !ok || !canRead || s.notif == nil {
+		api.WriteProblem(w, api.ErrCapacity("production rollback checks are unavailable"))
+		return
+	}
+	ctx := r.Context()
+	op, err := reader.GetCheckedRollback(ctx, app.AccountID, app.ID, id.String())
+	if errors.Is(err, state.ErrNotFound) {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Rollback not found", "No such checked rollback for this app."))
+		return
+	}
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not read rollback operation"))
+		return
+	}
+	conflict := func() {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "rollback_verification_conflict", "Cannot recheck rollback", "The latest verification must have failed with no pending or accepted undo. The same release must still serve all production traffic with the original probe paths."))
+	}
+	if op.Verification == nil || op.Verification.Current == nil || len(op.VerificationPaths) == 0 || !slices.Equal(state.RollbackHealthPaths(app), op.VerificationPaths) {
+		conflict()
+		return
+	}
+	next, err := store.RecheckRollbackHealth(ctx, app.AccountID, app.ID, op.ID, run.String())
+	if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrNotFound) {
+		conflict()
+		return
+	}
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not queue rollback verification"))
+		return
+	}
+	if s.audit != nil {
+		s.audit.Emit(ctx, "app.rollback.recheck_requested", &acct.ID, map[string]any{"app_id": app.ID, "operation_id": op.ID, "verification_id": next.Verification.Current.ID, "requested_by": releaseApprovalActorLabel(r, acct)})
+	}
+	writeJSON(w, http.StatusAccepted, next)
+}

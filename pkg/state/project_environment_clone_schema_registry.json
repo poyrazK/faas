@@ -2770,6 +2770,22 @@
     }
   },
   {
+    "table": "app_rollback_protections",
+    "columns": [
+      "app_id",
+      "automatic_until",
+      "deployment_id",
+      "health",
+      "layer_bytes",
+      "manual_until",
+      "observed_at",
+      "source",
+      "storage_keys",
+      "undo_until"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_route_priorities",
     "columns": [
       "account_id",
@@ -24253,6 +24269,25 @@
     "kind": "operational"
   },
   {
+    "table": "release_database_switch_recoveries",
+    "columns": [
+      "activated_at",
+      "capacity_mode",
+      "grace_seconds",
+      "plan_hash",
+      "released_at",
+      "restore_point",
+      "source_id",
+      "source_provider_id",
+      "source_resource_id",
+      "subject_id",
+      "switch_id",
+      "target_id",
+      "target_resource_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_database_switches",
     "columns": [
       "account_id",
@@ -24272,6 +24307,7 @@
       "fenced_at",
       "finished_at",
       "from_deployment_id",
+      "health_status",
       "id",
       "last_error_code",
       "lease_token",
@@ -24291,7 +24327,8 @@
       "target_deployment_id",
       "target_name",
       "undone_deployment_ids",
-      "updated_at"
+      "updated_at",
+      "verification"
     ],
     "kind": "operational"
   },

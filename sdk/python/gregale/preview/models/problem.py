@@ -94,9 +94,11 @@ class Problem:
     passed report does not independently establish application readiness or credential use. Optional application
     acknowledgements are version-bound self-attestations."""
     crossed_releases: list[RollbackCrossedRelease] | Unset = UNSET
-    """rollback_crosses_release: release commands the rollback would not undo."""
+    """Release commands crossed by a code rollback or undone by a database restore."""
     restore_points: list[ReleaseRestorePoint] | Unset = UNSET
     """rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."""
+    restore_plan_hash: str | Unset = UNSET
+    """Review hash for a database restore awaiting confirmation."""
     freezes: list[ReleaseFreeze] | Unset = UNSET
     """release_frozen: the freezes refusing the release."""
     release_approval: ReleaseApprovalStatus | Unset = UNSET
@@ -293,6 +295,8 @@ class Problem:
                 restore_points_item = restore_points_item_data.to_dict()
                 restore_points.append(restore_points_item)
 
+        restore_plan_hash = self.restore_plan_hash
+
         freezes: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.freezes, Unset):
             freezes = []
@@ -445,6 +449,8 @@ class Problem:
             field_dict["crossed_releases"] = crossed_releases
         if restore_points is not UNSET:
             field_dict["restore_points"] = restore_points
+        if restore_plan_hash is not UNSET:
+            field_dict["restore_plan_hash"] = restore_plan_hash
         if freezes is not UNSET:
             field_dict["freezes"] = freezes
         if release_approval is not UNSET:
@@ -625,6 +631,8 @@ class Problem:
 
                 restore_points.append(restore_points_item)
 
+        restore_plan_hash = d.pop("restore_plan_hash", UNSET)
+
         _freezes = d.pop("freezes", UNSET)
         freezes: list[ReleaseFreeze] | Unset = UNSET
         if _freezes is not UNSET:
@@ -775,6 +783,7 @@ class Problem:
             bindings_check=bindings_check,
             crossed_releases=crossed_releases,
             restore_points=restore_points,
+            restore_plan_hash=restore_plan_hash,
             freezes=freezes,
             release_approval=release_approval,
             type_=type_,

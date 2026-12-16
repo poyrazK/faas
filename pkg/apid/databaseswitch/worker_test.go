@@ -330,6 +330,44 @@ func (h *harness) completeDrain() {
 		{State: "retired"}, {State: "retired"}, {State: "blocked", BlockerCode: "parked_instance_unproven"}}}
 }
 
+type recoveryDatabases struct {
+	*fakeDatabases
+	cutovers *fakeCutovers
+}
+
+func (*recoveryDatabases) CheckSwitchRecovery(context.Context, state.DatabaseSwitch) error {
+	return nil
+}
+
+func (d *recoveryDatabases) ReleaseSwitchRecovery(_ context.Context, sw state.DatabaseSwitch) error {
+	d.cutovers.calls = append(d.cutovers.calls, "release")
+	if sw.CutoverID != sw.ID || d.cutovers.cutover.State != managedpostgres.CutoverCancelled {
+		return managedpostgres.ErrConflict
+	}
+	return nil
+}
+
+func TestDatabaseSwitchCancelsAfterLosingCutoverCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.databases.target.State = managedpostgres.StateReady
+	h.runUntil(state.DatabaseSwitchStaging, 2)
+	h.worker.Databases = &recoveryDatabases{h.databases, h.cutovers}
+	h.worker.Store = missingCutoverCheckpoint{h.store}
+	sw := h.tick()
+	if sw.CutoverID != "" || h.cutovers.cutover.ID != sw.ID {
+		t.Fatalf("expected prepared cutover with lost checkpoint: %+v", sw)
+	}
+	h.worker.Store = h.store
+	h.clock = h.clock.Add(time.Hour)
+	if _, err := h.store.RequestDatabaseSwitchCancel(t.Context(), sw.AccountID, sw.AppID, sw.ID, h.clock); err != nil {
+		t.Fatal(err)
+	}
+	h.runUntil(state.DatabaseSwitchCancelled, 5)
+	if !slices.Equal(h.cutovers.calls, []string{"prepare", "verify", "cancel", "release"}) {
+		t.Fatalf("compensation order: %v", h.cutovers.calls)
+	}
+}
+
 func TestDatabaseSwitchRestoresFencesDrainsSwitchesAndResumes(t *testing.T) {
 	h := newHarness(t)
 	if sw := h.tick(); sw.Phase != state.DatabaseSwitchRestoring || sw.TargetDatabaseID != h.databases.target.ID {

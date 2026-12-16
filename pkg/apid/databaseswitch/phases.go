@@ -402,13 +402,22 @@ func (w *Worker) resume(ctx context.Context, sw state.DatabaseSwitch) state.Data
 		return sw
 	}
 	sw.LastErrorCode = ""
+	if !sw.KeepsRelease() && w.CheckHealth != nil {
+		// Save the start of the observation window before making any
+		// requests. A new worker must not repeat resume or restart the clock.
+		sw.HealthStatus = "checking"
+		sw = w.advanceTo(sw, state.DatabaseSwitchResuming)
+		startVerification(&sw)
+		return sw
+	}
 	return w.finish(sw, state.DatabaseSwitchCompleted)
 }
 
 // abort undoes everything done before the activation transaction: it makes
 // the previous release live again if the target was switched in, then
 // cancels the cutover, whose cancellation revokes the staged credentials and
-// lifts the fence and the pins. The restored database is kept.
+// lifts the fence and the pins. Only a new copy owned by this rollback
+// is eligible for cleanup after compensation.
 //
 // An activation that committed first wins: the bindings already point at the
 // copy, so the switch finishes with the target live. The cutover is read
@@ -419,9 +428,10 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 	var c managedpostgres.Cutover
 	var cutoverErr error
 	cutoverID := sw.CutoverID
-	recoveringCutover := cutoverID == "" && sw.MigrationOperationID != ""
+	recoveringCutover := cutoverID == "" && sw.TargetDatabaseID != "" && (sw.MigrationOperationID != "" || !sw.KeepsRelease())
 	if recoveringCutover {
-		// Preparation and the guest seal may commit before the switch save.
+		// Preparation may commit before the switch saves its cutover ID.
+		// Recover the exact match before trying to remove a pinned target.
 		cutoverID = sw.ID
 	}
 	if cutoverID != "" {
@@ -478,6 +488,14 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 		if err := w.MigrationTargets.AbortMigrationTarget(ctx, sw.AccountID, sw.CutoverID, sw.TargetDatabaseID, sw.MigrationOperationID); err != nil &&
 			!errors.Is(err, managedpostgres.ErrNotFound) && !errors.Is(err, managedpostgres.ErrUnsupported) {
 			return w.retry(sw, "migration_abort_"+errorCode(err))
+		}
+	}
+	if recovery, ok := w.Databases.(reservedRecovery); ok && !sw.KeepsRelease() && sw.TargetDatabaseID != "" {
+		if _, err := w.currentLease(ctx, sw); err != nil {
+			return sw
+		}
+		if err := recovery.ReleaseSwitchRecovery(ctx, sw); err != nil {
+			return w.retry(sw, errorCode(err))
 		}
 	}
 	if sw.FailureCode == codeCancelled {

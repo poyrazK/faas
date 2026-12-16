@@ -17,7 +17,21 @@ import (
 var _ CheckedRollbackStore = (*PgStore)(nil)
 
 func (s *PgStore) GetCheckedRollback(ctx context.Context, acct, app, id string) (api.RollbackOperation, error) {
-	return decodeCheckedRollback(sqlc.New().ReadCheckedRollback(ctx, s.pool, sqlc.ReadCheckedRollbackParams{ID: mustPgUUID(id), AppID: mustPgUUID(app), AccountID: mustPgUUID(acct)}))
+	var raw []byte
+	var comparisons map[string]api.RollbackStageComparison
+	err := s.pool.QueryRow(ctx, `SELECT r.receipt, r.progressive_route_comparisons
+		FROM deployment_rollback_operations r JOIN apps a ON a.id=r.app_id
+		WHERE r.id=$1 AND r.app_id=$2 AND a.account_id=$3 AND a.status<>'deleted'`,
+		mustPgUUID(id), mustPgUUID(app), mustPgUUID(acct)).Scan(&raw, &comparisons)
+	r, err := decodeCheckedRollback(raw, err)
+	if err != nil {
+		return r, err
+	}
+	if err := s.refreshRollbackRouting(ctx, &r); err != nil {
+		return r, err
+	}
+	attachRollbackStageComparisons(&r, comparisons)
+	return r, nil
 }
 func (s *PgStore) CheckedRollbackForTarget(ctx context.Context, id string) (api.RollbackOperation, error) {
 	return decodeCheckedRollback(sqlc.New().CheckedRollbackForTarget(ctx, s.pool, mustPgUUID(id)))
@@ -33,11 +47,19 @@ func (s *PgStore) ListPendingCheckedRollbacks(ctx context.Context) ([]api.Rollba
 		if err != nil {
 			return nil, err
 		}
+		if err := s.refreshRollbackRouting(ctx, &r); err != nil {
+			return nil, err
+		}
 		out = append(out, r)
 	}
 	return out, nil
 }
 func saveCheckedRollback(ctx context.Context, tx pgx.Tx, r api.RollbackOperation) error {
+	if startRollbackHealth(&r) {
+		if err := scheduleRollbackCheck(ctx, tx, r.ID); err != nil {
+			return err
+		}
+	}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -157,6 +179,9 @@ func (s *PgStore) createCheckedRollbackTx(ctx context.Context, tx pgx.Tx, acct, 
 	if _, err := q.LockCheckedRollbackApp(ctx, tx, sqlc.LockCheckedRollbackAppParams{AppID: mustPgUUID(app), AccountID: mustPgUUID(acct)}); err != nil {
 		return api.RollbackOperation{}, mapErr(err)
 	}
+	if err := checkLastHealthy(ctx, tx, acct, app, target, current); err != nil {
+		return api.RollbackOperation{}, err
+	}
 	d, err := rollbackFacts(ctx, tx, app, target)
 	if err != nil {
 		return api.RollbackOperation{}, err
@@ -173,6 +198,20 @@ func (s *PgStore) createCheckedRollbackTx(ctx context.Context, tx pgx.Tx, acct, 
 		return api.RollbackOperation{}, mapErr(err)
 	}
 	r := newCheckedRollback(app, d.Scope, target, current, reason, facts.ExecutionMode == api.ExecutionModeService)
+	if err := bindRollbackCutover(ctx, &r); err != nil {
+		return r, err
+	}
+	if err := bindRollbackHealth(ctx, &r); err != nil {
+		return r, err
+	}
+	if r.Progressive && facts.ExecutionMode != "" && facts.ExecutionMode != api.ExecutionModeRequest {
+		return r, ErrInvalidArgument
+	}
+	if r.LiveTraffic != nil {
+		if err := checkRollbackMonitorTx(ctx, tx, &r, nil); err != nil {
+			return r, err
+		}
+	}
 	if id != "" {
 		r.ID = id
 	}
@@ -231,16 +270,23 @@ func (s *PgStore) createCheckedRollbackTx(ctx context.Context, tx pgx.Tx, acct, 
 		r.Status = "ready"
 	}
 
+	if err = checkAppRollbackUndoTx(ctx, tx, &r, true); err != nil {
+		return r, err
+	}
 	raw, _ := marshalCheckedRollback(ctx, r)
 	err = q.InsertCheckedRollback(ctx, tx, sqlc.InsertCheckedRollbackParams{ID: mustPgUUID(r.ID), AppID: mustPgUUID(app), Scope: r.Scope, TargetID: mustPgUUID(target), CurrentID: mustPgUUID(current), Status: r.Status, Receipt: raw})
 	if err != nil {
 		return r, mapErr(err)
 	}
-	if project, ok := projectRollbackAdmissionFrom(ctx); ok &&
-		(facts.ExecutionMode == "" || facts.ExecutionMode == api.ExecutionModeRequest || r.Service) {
+	project, isProject := projectRollbackAdmissionFrom(ctx)
+	if r.LiveTraffic != nil || isProject && (facts.ExecutionMode == "" || facts.ExecutionMode == api.ExecutionModeRequest || r.Service) {
+		var parent any
+		if isProject {
+			parent = project.operation
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO project_rollback_http_recovery (rollback_id, operation_id, app_id, target_id, service)
-			VALUES ($1, $2, $3, $4, $5)`, r.ID, project.operation, app, target, r.Service); err != nil {
+			VALUES ($1, $2, $3, $4, $5)`, r.ID, parent, app, target, r.Service); err != nil {
 			return r, err
 		}
 	}
@@ -300,6 +346,13 @@ func (s *PgStore) markCheckedRollbackReadyTx(ctx context.Context, tx pgx.Tx, d D
 	return saveCheckedRollback(ctx, tx, r)
 }
 func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.RollbackOperation) (api.RollbackOperation, error) {
+	if snapshot.ActiveRollbackStage() != nil {
+		return snapshot, ErrCheckedRollbackChanged
+	}
+	return s.commitCheckedRollback(ctx, snapshot, nil)
+}
+
+func (s *PgStore) commitCheckedRollback(ctx context.Context, snapshot api.RollbackOperation, probes []api.DatabaseSwitchProbe) (api.RollbackOperation, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return snapshot, err
@@ -320,11 +373,27 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 	if r.TargetDeploymentID != snapshot.TargetDeploymentID || r.CurrentDeploymentID != snapshot.CurrentDeploymentID || r.Status != "ready" && r.Status != "blocked" {
 		return r, ErrCheckedRollbackChanged
 	}
+	if r.CutoverExpired(time.Now()) {
+		return r, ErrRollbackCutoverExpired
+	}
+	stage := r.ActiveRollbackStage()
+	if r.Progressive != snapshot.Progressive || r.GuardRegressions != snapshot.GuardRegressions || r.TrafficWindowSeconds != snapshot.TrafficWindowSeconds ||
+		r.UndoOnLatencyFailure != snapshot.UndoOnLatencyFailure ||
+		r.Progressive && (!r.UpdatedAt.Equal(snapshot.UpdatedAt) || r.PreCutoverHealth == nil ||
+			r.Verification == nil || r.LiveTraffic == nil || !r.LiveTraffic.VerifyLatency || r.Service || r.ProjectRollbackID != "" ||
+			r.UndoOf != "" || stage != nil && r.Status == "blocked") {
+		return r, ErrCheckedRollbackChanged
+	}
+	if r.LiveTraffic != nil && stage == nil {
+		if err := checkRollbackMonitorTx(ctx, tx, &r, nil); err != nil {
+			return r, err
+		}
+	}
 	d, err := rollbackFacts(ctx, tx, r.AppID, r.TargetDeploymentID)
 	if err != nil {
 		return r, err
 	}
-	if d.Status != DeployLive || d.TrafficPercent != 0 {
+	if d.Status != DeployLive || stage == nil && d.TrafficPercent != 0 {
 		return r, ErrCheckedRollbackChanged
 	}
 	if err = checkAppRollbackGraphTx(ctx, tx, r.AppID, r.Scope, d.ID); err != nil {
@@ -333,14 +402,54 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 	if _, err = q.LockCheckedRollbackScope(ctx, tx, sqlc.LockCheckedRollbackScopeParams{AppID: mustPgUUID(r.AppID), Scopes: servingLaneScopes(r.Scope)}); err != nil {
 		return r, err
 	}
-	if err = rollbackCurrentMatches(ctx, tx, r); err != nil {
+	if stage != nil {
+		err = matchRollbackSplit(ctx, tx, r)
+	} else {
+		err = rollbackCurrentMatches(ctx, tx, r)
+	}
+	if err != nil {
 		return r, err
+	}
+	if r.PreCutoverHealth != nil {
+		app, appErr := appByIDDB(ctx, tx, r.AppID)
+		if appErr != nil {
+			return r, appErr
+		}
+		if err = authorizePreCutover(r, snapshot, app, time.Now().UTC()); err != nil {
+			return r, err
+		}
+		var changed bool
+		err = tx.QueryRow(ctx, `select exists(select 1 from deployments where app_id=$1 and id in ($2,$3)
+			and greatest(promoted_at,rollout_completed_at)>$4)`, r.AppID, r.CurrentDeploymentID, r.TargetDeploymentID, *r.PreCutoverHealth.StartedAt).Scan(&changed)
+		if err != nil {
+			return r, err
+		}
+		if changed {
+			return r, ErrCheckedRollbackChanged
+		}
+		if stage != nil {
+			passed, failure, err := checkRollbackStage(ctx, tx, &r, app.AccountID, probes)
+			if err != nil {
+				return r, err
+			}
+			if failure != "" {
+				err = s.failRollbackStage(ctx, tx, &r, failure, nil)
+				return r, err
+			}
+			if !passed {
+				r.UpdatedAt = time.Now().UTC()
+				if err = saveCheckedRollback(ctx, tx, r); err != nil {
+					return r, err
+				}
+				return r, tx.Commit(ctx)
+			}
+		}
 	}
 	facts, err := q.ServiceRolloutRecipientReadinessConfig(ctx, tx, mustPgUUID(d.ID))
 	if err != nil {
 		return r, mapErr(err)
 	}
-	if r.Service != (facts.ExecutionMode == api.ExecutionModeService) {
+	if r.Service != (facts.ExecutionMode == api.ExecutionModeService) || r.Progressive && facts.ExecutionMode != "" && facts.ExecutionMode != api.ExecutionModeRequest {
 		return r, ErrCheckedRollbackChanged
 	}
 	if facts.ExecutionMode == api.ExecutionModeWorker {
@@ -405,6 +514,25 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 			return r, err
 		}
 	}
+	if err = checkAppRollbackUndoTx(ctx, tx, &r, false); err != nil {
+		return r, err
+	}
+	if r.Progressive && len(r.Stages) < 2 {
+		if err = checkMCPTaskCompatibilityCutoverTx(ctx, tx, r.AppID, r.Scope, d.ID); err != nil {
+			return r, err
+		}
+		percent := 10
+		if stage != nil {
+			percent = 50
+		}
+		err = startRollbackStage(ctx, tx, &r, percent)
+		return r, err
+	}
+	if !r.Progressive {
+		if err = holdAppRollbackUndoTx(ctx, tx, &r); err != nil {
+			return r, err
+		}
+	}
 	if r.Service {
 		d, err = s.beginServiceRolloutCutoverTx(WithServiceRolloutBindingRequest(ctx, r.ID), tx, d.ID)
 		if err != nil {
@@ -428,6 +556,13 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 		if err = q.RetireCheckedRollbackSiblings(ctx, tx, sqlc.RetireCheckedRollbackSiblingsParams{AppID: mustPgUUID(r.AppID), Scopes: servingLaneScopes(r.Scope), TargetID: mustPgUUID(d.ID)}); err != nil {
 			return r, err
 		}
+		if r.Progressive {
+			// The predecessor becomes eligible for an undo hold when the
+			// final cutover ends its partial serving period.
+			if err = holdAppRollbackUndoTx(ctx, tx, &r); err != nil {
+				return r, err
+			}
+		}
 		data, _ := json.Marshal(map[string]any{"request_id": r.ID, "target_deployment_id": r.TargetDeploymentID, "current_deployment_id": r.CurrentDeploymentID, "phase": "complete", "reason": r.Reason, "binding_fences": bindingReleaseFences(ctx), "crossed_releases": checkedRollbackCrossedReleaseIDs(ctx)})
 		audit, err := q.AppendServiceRolloutBindingAudit(ctx, tx, sqlc.AppendServiceRolloutBindingAuditParams{DeploymentID: mustPgUUID(d.ID), AppID: mustPgUUID(r.AppID), Kind: string(DeployRolledBack), Actor: "apid:checked_rollback", Data: data})
 		if err != nil {
@@ -436,6 +571,9 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 		r.Status = "complete"
 		now := time.Now().UTC()
 		r.CompletedAt = &now
+		if r.Progressive && !r.PassedRollbackStages() {
+			return r, ErrCheckedRollbackChanged
+		}
 		r.AuditID = strconv.FormatInt(audit, 10)
 		if r.VerificationPath != "" {
 			r.ServingVerification = &api.PromotionServingVerification{Status: api.PromotionServingPending,
@@ -454,10 +592,15 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 	if err = startProjectRollbackHTTPRecovery(ctx, tx, r.ID); err != nil {
 		return r, err
 	}
-	if err = q.NotifyCheckedRollbackCutover(ctx, tx, sqlc.NotifyCheckedRollbackCutoverParams{AppID: r.AppID, TargetID: r.TargetDeploymentID, CurrentID: r.CurrentDeploymentID}); err != nil {
+	if err = notifyRollbackWeights(ctx, tx, r); err != nil {
 		return r, err
 	}
 
+	// A lock wait, service handoff or artifact check may have used up the
+	// remaining budget. Roll back every staged write, including notifications.
+	if r.CutoverDeadline != nil && !time.Now().Before(*r.CutoverDeadline) {
+		return snapshot, ErrRollbackCutoverExpired
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return r, fmt.Errorf("commit checked rollback: %w", err)
 	}
@@ -469,21 +612,53 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err = s.lockRollbackApp(ctx, tx, snapshot.AppID); err != nil {
-		return err
+	if snapshot.Progressive {
+		if err = pgLockProductionLifecycleApp(ctx, tx, snapshot.AppID); err != nil {
+			return err
+		}
 	}
 	q := sqlc.New()
+	if c, ok := ctx.Value(cancelRollbackKey{}).(rollbackCancellation); ok {
+		if _, err = q.LockCheckedRollbackApp(ctx, tx, sqlc.LockCheckedRollbackAppParams{AppID: mustPgUUID(snapshot.AppID), AccountID: mustPgUUID(c.account)}); err != nil {
+			return mapErr(err)
+		}
+	} else if err = s.lockRollbackApp(ctx, tx, snapshot.AppID); err != nil {
+		return err
+	}
 	r, err := decodeCheckedRollback(q.LockCheckedRollback(ctx, tx, sqlc.LockCheckedRollbackParams{ID: mustPgUUID(snapshot.ID), AppID: mustPgUUID(snapshot.AppID)}))
 	if err != nil {
 		return err
 	}
-	if r.Status != snapshot.Status || rollbackTerminal(r) || !validRollbackStatusUpdate(r, status) ||
-		r.ProjectRollbackID != "" && !r.UpdatedAt.Equal(snapshot.UpdatedAt) {
-		return ErrCheckedRollbackChanged
+	status, code, blockers, err = checkedRollbackTransition(ctx, &r, snapshot, status, code, blockers)
+	if err != nil {
+		return err
+	}
+	if r.ActiveRollbackStage() != nil {
+		if ctx.Value(deferStageRestoreKey{}) == true {
+			if !r.UpdatedAt.Equal(snapshot.UpdatedAt) {
+				return ErrCheckedRollbackChanged
+			}
+			r.StoppedAt = nil
+			r = blockedRollback(r, "blocked", code, blockers)
+			if err = saveCheckedRollback(ctx, tx, r); err != nil {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
+		if status != "failed" && status != "blocked" {
+			return ErrCheckedRollbackChanged
+		}
+		if _, err = q.LockCheckedRollbackScope(ctx, tx, sqlc.LockCheckedRollbackScopeParams{AppID: mustPgUUID(r.AppID), Scopes: servingLaneScopes(r.Scope)}); err != nil {
+			return err
+		}
+		return s.failRollbackStage(ctx, tx, &r, code, blockers)
 	}
 	d, err := rollbackFacts(ctx, tx, r.AppID, r.TargetDeploymentID)
 	if err != nil {
 		return err
+	}
+	if r.StoppedAt != nil && d.TrafficPercent != 0 {
+		return ErrCheckedRollbackChanged
 	}
 	done := CheckedRollbackCompleted(r, d)
 	if status == "complete" && !done {
@@ -500,7 +675,7 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 		return err
 	}
 	if status == "failed" && d.TrafficPercent == 0 {
-		releasePreparation := r.ProjectRollbackID != "" || code == api.CodeProjectRollbackPaused
+		releasePreparation := r.StoppedAt != nil || r.ProjectRollbackID != "" || code == api.CodeProjectRollbackPaused
 		if releasePreparation {
 			if _, err = tx.Exec(ctx, `UPDATE deployments SET service_rollout_handoff = '{}'::jsonb WHERE id = $1`, d.ID); err != nil {
 				return err

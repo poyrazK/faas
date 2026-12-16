@@ -914,7 +914,14 @@ func (e *CapEnforcer) enforceAccount(ctx context.Context, accountID string, data
 	if plan.suspended() {
 		summary.SuspendedAccounts++
 	}
-	suspended := e.suspendPlanExcess(accountID, databases, limits, &plan, summary)
+	var excess map[string]string
+	if e.planExcess != CapEnforcementOff {
+		excess, err = e.recoveryExcess(ctx, accountID, databases, limits.Entitlement, now)
+		if err != nil {
+			return err
+		}
+	}
+	suspended := e.suspendPlanExcess(accountID, excess, &plan, summary)
 	var failures []error
 	if e.mode == CapEnforcementOn && !limits.Inactive && !limits.SpendCapReached {
 		if err := e.recordCapEvents(ctx, accountID, now, plan, limits, summary); err != nil {

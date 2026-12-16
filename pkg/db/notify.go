@@ -207,9 +207,11 @@ type EdgeRuleAckPayload struct {
 // deployment weights and live target set reflect the authoritative database
 // state for AppID.
 type DeploymentRouteChangedPayload struct {
-	AppID        string `json:"app_id"`
-	DeploymentID string `json:"deployment_id"`
-	Generation   int64  `json:"generation"`
+	AppID         string `json:"app_id"`
+	DeploymentID  string `json:"deployment_id"`
+	Generation    int64  `json:"generation"`
+	PredecessorID string `json:"predecessor_id,omitempty"`
+	TargetPercent *int   `json:"target_percent,omitempty"`
 }
 
 // DeploymentRouteAckPayload is emitted by each serving gateway after it has
@@ -248,8 +250,17 @@ func ParseDeploymentRouteChangedPayload(raw string) (DeploymentRouteChangedPaylo
 	}
 	payload.AppID = strings.TrimSpace(payload.AppID)
 	payload.DeploymentID = strings.TrimSpace(payload.DeploymentID)
+	payload.PredecessorID = strings.TrimSpace(payload.PredecessorID)
 	if payload.AppID == "" || payload.DeploymentID == "" || payload.Generation <= 0 {
 		return DeploymentRouteChangedPayload{}, errors.New("db: incomplete deployment_route_changed payload")
+	}
+	if payload.TargetPercent != nil {
+		p := *payload.TargetPercent
+		if (p != 0 && p != 10 && p != 50) || payload.PredecessorID == "" || payload.PredecessorID == payload.DeploymentID {
+			return DeploymentRouteChangedPayload{}, errors.New("db: invalid rollback traffic split")
+		}
+	} else if payload.PredecessorID != "" {
+		return DeploymentRouteChangedPayload{}, errors.New("db: rollback traffic split missing target_percent")
 	}
 	return payload, nil
 }
