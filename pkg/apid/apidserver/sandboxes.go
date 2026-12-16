@@ -199,6 +199,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	// ADR-20261209153953 §4: an agent key at its budget starts no sandbox.
 	h.BudgetExhausted = s.sandboxBudgetExhausted
+	// ADR-20261213183141 §1–§2: an agent connection, and a keyless run,
+	// hold a capped number of open sessions.
+	h.CreatorCaps = s.sandboxCreatorCaps
 	s.sandboxKeys, _ = h.Store.(sandboxKeyGuardStore)
 	s.sandboxAPI = h
 	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser

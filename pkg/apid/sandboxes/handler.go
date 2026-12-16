@@ -83,8 +83,11 @@ type Handler struct {
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
-	Log             *slog.Logger
-	Now             func() time.Time
+	// CreatorCaps returns the open-session caps a session the calling key
+	// starts counts against (ADR-20261213183141 §1–§2); nil caps nothing.
+	CreatorCaps func(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem)
+	Log         *slog.Logger
+	Now         func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
@@ -806,6 +809,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return problem
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
+	case errors.As(err, &limit) && (limit.Limit == agentstore.LimitAgentConnectionSandboxes || limit.Limit == agentstore.LimitKeylessRunSandboxes):
+		return api.ErrAgentSandboxCap(limit.Limit, limit.Max, limit.Observed)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrNotFound):

@@ -225,6 +225,9 @@ func (h *Handler) startCheckpoint(r *http.Request, acct state.Account, store Che
 		// (ADR-20261209153953 §4), and each records the key starting it.
 		prob = h.budgetGate(ctx, acct)
 	}
+	if prob == nil {
+		a.Caps, prob = h.creatorCaps(ctx, acct)
+	}
 	if prob != nil {
 		return nil, prob
 	}

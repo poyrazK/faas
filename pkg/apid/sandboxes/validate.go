@@ -119,6 +119,11 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 		if prob := h.budgetGate(ctx, acct); prob != nil {
 			return a, prob
 		}
+		caps, prob := h.creatorCaps(ctx, acct)
+		if prob != nil {
+			return a, prob
+		}
+		a.Caps = caps
 	}
 	if a.Kind == api.SandboxKindPersistent {
 		// A persistent session has no lifetime (ADR-20261122132055 §1): its

@@ -151,6 +151,8 @@ type createSandboxArgs struct {
 	Checkout           *sandboxCheckoutArgs            `json:"checkout,omitempty" jsonschema:"Optionally import source from a connected GitHub repository when the sandbox becomes ready"`
 	Credentials        []mcpSandboxCredential          `json:"credentials,omitempty" jsonschema:"Secret group values the session uses without seeing them: each env variable holds a placeholder that the egress gateway swaps for the value only on HTTPS requests to the credential's hosts. Needs network web or registries"`
 	WaitSeconds        *int                            `json:"wait_seconds,omitempty" jsonschema:"Wait up to this many seconds (0 to 45) for the session to be ready; default 20"`
+	// ADR-20261213183141 §6: a retried call returns the first call's session.
+	IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"A key of your own, such as a UUID; send the same one when you retry this call after a timeout or error and it returns the session the first call started instead of starting another (kept 24 h)"`
 }
 
 type sandboxCheckoutArgs struct {
@@ -635,7 +637,14 @@ func (m *management) createSandbox(ctx context.Context, a createSandboxArgs) (an
 				Headers: c.Headers, Query: c.Query, Secret: &api.SandboxCredentialSecret{Group: c.Group, Key: c.Key}})
 		}
 	}
-	sb, err := m.client.CreateSandbox(ctx, req)
+	if a.IdempotencyKey != "" && !api.ValidSandboxJobKey(a.IdempotencyKey) {
+		return nil, invalid("invalid_argument", "idempotency_key must be printable ASCII without spaces, at most 128 bytes")
+	}
+	createCtx := ctx
+	if a.IdempotencyKey != "" {
+		createCtx = api.ContextWithIdempotencyKey(ctx, a.IdempotencyKey)
+	}
+	sb, err := m.client.CreateSandbox(createCtx, req)
 	if err != nil {
 		return nil, err
 	}
