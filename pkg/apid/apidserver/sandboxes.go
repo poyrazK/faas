@@ -61,6 +61,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
+		// ADR-20261209094558: each also has an account flag of its own
+		// (pkg/productcap sandbox-checkpoints, sandbox-named-volumes).
+		CapabilityOn: func(acct state.Account, capability string) bool {
+			return s.capabilityEnabledFor(capability, acct, state.App{})
+		},
 		// ADR-20261116182615 rollout: browser sessions are on once vmmd,
 		// schedd and agentd carry them.
 		Browser: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1",

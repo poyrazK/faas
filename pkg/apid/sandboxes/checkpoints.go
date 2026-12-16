@@ -176,6 +176,10 @@ func (h *Handler) StartCheckpoint(w http.ResponseWriter, r *http.Request, acct s
 // createFromCheckpoint is POST /v1/sandboxes {checkpoint}: one session from
 // the checkpoint. The request names no shape of its own.
 func (h *Handler) createFromCheckpoint(w http.ResponseWriter, r *http.Request, acct state.Account, body createBody) {
+	if !h.capabilityOn(acct, checkpointsCapability) {
+		api.WriteProblem(w, api.ErrSandboxUnsupported("checkpoint", "sandbox checkpoints are not available to this account yet"))
+		return
+	}
 	store, ok := h.checkpoints(w)
 	if !ok {
 		return

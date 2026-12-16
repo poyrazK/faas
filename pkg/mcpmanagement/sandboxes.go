@@ -1298,5 +1298,8 @@ func init() {
 	for _, name := range sandboxTools {
 		toolsetOf[name] = ToolsetSandbox
 		toolCapability[name] = sandboxCapability
+		if c := sandboxSubCapability[name]; c != "" {
+			toolCapability[name] = c
+		}
 	}
 }
