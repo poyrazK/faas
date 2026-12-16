@@ -49,12 +49,13 @@ Environment=FAAS_SANDBOX_BROWSER_RECORDING={{ '1' if (faas_sandbox_browser_recor
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image
-# (group_vars/control_plane/sandbox_presets.yml).
-Environment=FAAS_SANDBOX_CODE_INTERPRETER_IMAGE={{ faas_sandbox_code_interpreter_image }}
+# (faas_sandbox_code_interpreter_image_effective, the role defaults: an
+# operator override, else the release manifest's pin, else group_vars').
+Environment=FAAS_SANDBOX_CODE_INTERPRETER_IMAGE={{ faas_sandbox_code_interpreter_image_effective }}
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_ubuntu | default(false) | bool) %}
 # ADR-20261128180407: preset ubuntu boots this image.
-Environment=FAAS_SANDBOX_UBUNTU_IMAGE={{ faas_sandbox_ubuntu_image }}
+Environment=FAAS_SANDBOX_UBUNTU_IMAGE={{ faas_sandbox_ubuntu_image_effective }}
 {% if faas_sandbox_repair | default(false) | bool %}
 # Hosted repair runs in Ubuntu repair sandboxes.
 Environment=FAAS_SANDBOX_REPAIR=1
