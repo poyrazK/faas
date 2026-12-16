@@ -76,34 +76,6 @@ DO $$ BEGIN
 END $$;
 -- +goose StatementEnd
 
--- What each session's measured use has already been metered: the cursor the
--- billing sweep advances under every mode, so use measured while the mode
--- was off or shadow is never billed later. shadow_mb_ms and billed_mb_ms
--- split what it metered by the mode in effect.
-CREATE TABLE IF NOT EXISTS sandbox_session_billing (
-    sandbox_id    uuid PRIMARY KEY REFERENCES sandbox_sessions(id) ON DELETE CASCADE,
-    account_id    uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    metered_mb_ms bigint NOT NULL DEFAULT 0 CHECK (metered_mb_ms >= 0),
-    shadow_mb_ms  bigint NOT NULL DEFAULT 0 CHECK (shadow_mb_ms >= 0),
-    billed_mb_ms  bigint NOT NULL DEFAULT 0 CHECK (billed_mb_ms >= 0),
-    updated_at    timestamptz NOT NULL DEFAULT now(),
-    CHECK (shadow_mb_ms + billed_mb_ms <= metered_mb_ms)
-);
-COMMENT ON TABLE sandbox_session_billing IS
-    'ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.';
-
--- What shadow mode would have billed, per account and UTC month, for
--- statements' "would have been billed" line.
-CREATE TABLE IF NOT EXISTS sandbox_running_shadow_usage (
-    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    month      date NOT NULL CHECK (month = date_trunc('month', month)::date),
-    mb_seconds bigint NOT NULL DEFAULT 0 CHECK (mb_seconds >= 0),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (account_id, month)
-);
-COMMENT ON TABLE sandbox_running_shadow_usage IS
-    'ADR-20261214155209 amendment 1: billable sandbox MB-seconds metered while sandbox_running_billing_mode was shadow; never billed. apid is the only writer.';
-
 -- A session's minutes have no app or job: its month total is kept under the
 -- session itself, like a code run's under its account.
 -- +goose StatementBegin
@@ -197,8 +169,6 @@ $$;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-DROP TABLE IF EXISTS sandbox_running_shadow_usage;
-DROP TABLE IF EXISTS sandbox_session_billing;
 ALTER TABLE usage_daily DROP CONSTRAINT IF EXISTS usage_daily_job_identity_check_v3;
 ALTER TABLE usage_daily DROP CONSTRAINT IF EXISTS usage_daily_meter_kind_check_v3;
 ALTER TABLE usage_minutes DROP CONSTRAINT IF EXISTS usage_minutes_job_execution_class_check_v3;
