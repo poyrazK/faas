@@ -20,6 +20,7 @@ type bucketBackupVersionCleanupPlan struct {
 	Source            bucketBackupPolicy             `json:"source"`
 	Destination       bucketBackupDestination        `json:"destination"`
 	EvaluatedAt       time.Time                      `json:"evaluated_at"`
+	IssuedAt          time.Time                      `json:"issued_at,omitzero"`
 	KeepLast          int                            `json:"keep_last"`
 	KeepDays          int                            `json:"keep_days"`
 	InventorySHA      string                         `json:"inventory_sha256"`
@@ -47,6 +48,7 @@ func saveBucketBackupVersionCleanupPlan(ctx context.Context, target bucketBackup
 	if err != nil {
 		return printErr("Could not plan versioned backup cleanup", err)
 	}
+	plan.IssuedAt = time.Now().UTC()
 	if err := writeNewPrivateJSONFile(out, plan); err != nil {
 		return printErr("Could not save versioned cleanup plan", err)
 	}
@@ -156,7 +158,8 @@ func bucketBackupVersionCleanupCandidates(report bucketBackupRetentionReport, in
 
 func validateBucketBackupVersionCleanupPlan(plan bucketBackupVersionCleanupPlan) error {
 	if plan.Version != bucketBackupVersionCleanupPlanVersion || !api.ValidAppSlug(plan.Policy) || !validBucketUploadID(plan.RunID) ||
-		plan.BackupID != bucketBackupPolicyID(plan.Policy, plan.RunID) || plan.EvaluatedAt.IsZero() ||
+		plan.BackupID != bucketBackupPolicyID(plan.Policy, plan.RunID) ||
+		!validBucketBackupCleanupPlanTimes(plan.EvaluatedAt, plan.IssuedAt) ||
 		plan.ManifestKey != bucketBackupManifestKey(plan.BackupID) || !validBucketFileHash(plan.InventorySHA) ||
 		!validBucketFileHash(plan.ManifestSHA256) || !validBucketBackupCleanupVersion(plan.ManifestVersionID) ||
 		plan.ArchiveVersionID != "" && !validBucketBackupCleanupVersion(plan.ArchiveVersionID) ||

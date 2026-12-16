@@ -195,7 +195,7 @@ func TestBucketBackupVersionedCleanupPlanProtectsEveryOtherLiveRun(t *testing.T)
 	archiveKey := policy + "runs/" + old.RunID + "/retired-manifest.json"
 	history := versions[archiveKey]
 	versions[archiveKey] = history[:1]
-	if code, stderr := runVersionedRetentionError(t, planArgs(middle, planPath("middle-with-missing-archive"))...); code == 0 ||
+	if code, _, stderr := runVersionedRetentionCLI(t, planArgs(middle, planPath("middle-with-missing-archive"))...); code == 0 ||
 		!strings.Contains(stderr, "backup inventory is incomplete") {
 		t.Fatalf("plan accepted missing archived ownership evidence: %d %s", code, stderr)
 	}
@@ -211,7 +211,7 @@ func TestBucketBackupVersionedCleanupPlanProtectsEveryOtherLiveRun(t *testing.T)
 	})
 	bumpGuard()
 	frozenPath := planPath("middle-while-frozen")
-	if code, stderr := runVersionedRetentionError(t, planArgs(middle, frozenPath)...); code == 0 ||
+	if code, _, stderr := runVersionedRetentionCLI(t, planArgs(middle, frozenPath)...); code == 0 ||
 		!strings.Contains(stderr, "frozen base of a resumable run") {
 		t.Fatalf("cleanup plan retired a frozen incremental base: %d %s", code, stderr)
 	}

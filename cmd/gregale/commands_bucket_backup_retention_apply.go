@@ -138,7 +138,7 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 		return result, errors.New("cleanup journal belongs to a different plan")
 	case !resume && !errors.Is(err, s3backup.ErrMissing):
 		return result, err
-	case !resume && (time.Since(plan.EvaluatedAt) < 0 || time.Since(plan.EvaluatedAt) > time.Hour):
+	case !resume && bucketBackupCleanupPlanExpired(plan.EvaluatedAt, plan.IssuedAt, time.Now()):
 		return result, errors.New("review a fresh cleanup plan before starting; unused plans expire after an hour")
 	}
 	scan := bucketBackupRetentionScanOptions{guardOwner: guard.Owner, applyPages: cache}

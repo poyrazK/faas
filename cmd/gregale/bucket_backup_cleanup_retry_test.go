@@ -103,6 +103,55 @@ func newCleanupRetryJournal(t *testing.T) (*cleanupRetryStore, bucketBackupVersi
 	return store, bucketBackupVersionCleanupJournal{store: store, base: "test-cleanup/", policy: "reports", guardOwner: owner}
 }
 
+func TestBucketBackupVersionedProgressAcceptsEscapedVersionIDs(t *testing.T) {
+	_, journal := newCleanupRetryJournal(t)
+	versionID := strings.Repeat("&", 1024)
+	if !s3backup.ValidVersionID(versionID) {
+		t.Fatal("test needs a valid provider version ID")
+	}
+	payloads := make([]bucketBackupVersionCandidate, bucketBackupCleanupBatchSize)
+	outcomes := make([]bucketBackupVersionDeletionOutcome, len(payloads))
+	for i := range payloads {
+		payloads[i] = bucketBackupVersionCandidate{
+			Key: fmt.Sprintf("%s%s/objects/%064x", bucketBackupNamespace, uuid.Nil, i), VersionID: versionID,
+		}
+		outcomes[i] = bucketBackupVersionDeletionOutcome{
+			bucketBackupVersionDeletion: payloads[i].deletion(), State: "deleted", VerifiedAt: time.Now().UTC(),
+		}
+	}
+	if err := journal.savePayloadBatch(t.Context(), 0, outcomes); err != nil {
+		t.Fatalf("save a full batch of valid version IDs: %v", err)
+	}
+	progress := bucketBackupCleanupProgress{outcomes: make([]bucketBackupVersionDeletionOutcome, len(payloads))}
+	if err := journal.loadPayloadBatches(t.Context(), payloads, nil, &progress); err != nil {
+		t.Fatalf("reload the full batch for retry: %v", err)
+	}
+	if progress.checkpointed != len(payloads) || !slices.Equal(progress.outcomes, outcomes) {
+		t.Fatalf("checkpoint restored %d of %d outcomes", progress.checkpointed, len(outcomes))
+	}
+}
+
+func TestBucketBackupRetentionPlanExpiry(t *testing.T) {
+	evaluated := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	issued := evaluated.Add(2 * time.Hour)
+	if bucketBackupCleanupPlanExpired(evaluated, issued, issued.Add(time.Hour)) {
+		t.Fatal("long inventory shortened the review window")
+	}
+	if !bucketBackupCleanupPlanExpired(evaluated, issued, issued.Add(time.Hour+time.Nanosecond)) {
+		t.Fatal("plan accepted after its review window expired")
+	}
+	if !bucketBackupCleanupPlanExpired(evaluated, time.Time{}, issued) ||
+		bucketBackupCleanupPlanExpired(evaluated, time.Time{}, evaluated.Add(time.Minute)) {
+		t.Fatal("legacy plan did not use the evaluation time for expiry")
+	}
+	if !bucketBackupCleanupPlanExpired(evaluated, issued, issued.Add(-time.Minute)) {
+		t.Fatal("plan accepted before its issuance")
+	}
+	if validBucketBackupCleanupPlanTimes(evaluated, evaluated.Add(-time.Minute)) {
+		t.Fatal("plan accepted with an issuance time before its evaluation")
+	}
+}
+
 func TestBucketBackupNullVerificationResumesWithMatchingETag(t *testing.T) {
 	const chunkSize = 64
 	for _, changed := range []bool{false, true} {

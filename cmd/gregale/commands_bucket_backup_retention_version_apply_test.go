@@ -27,13 +27,14 @@ type retentionVersionApplyFixture struct {
 	data     *retentionTestObjects
 	versions map[string][]retentionTestVersion
 
-	mu             sync.Mutex
-	backupDeletes  map[retentionVersionDelete]int
-	reads          map[string]int
-	interrupt      retentionVersionDelete
-	failListForKey string
-	failArchivePut string
-	blocked        retentionVersionDelete
+	mu              sync.Mutex
+	backupDeletes   map[retentionVersionDelete]int
+	reads           map[string]int
+	interrupt       retentionVersionDelete
+	failListForKey  string
+	failArchivePut  string
+	failProgressPut string
+	blocked         retentionVersionDelete
 }
 
 func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
@@ -114,7 +115,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 			"manifest_version_id": old.ManifestVersionID},
 	})
 	bumpGuard()
-	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "frozen base of a resumable run") ||
+	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "frozen base of a resumable run") ||
 		len(fixture.backupDeletes) != 0 {
 		t.Fatalf("stale plan reached a backup deletion: %d %s %+v", code, stderr, fixture.backupDeletes)
 	}
@@ -127,7 +128,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	fixture.failArchivePut = archiveKey
 	fixture.failListForKey = "gregale-backups/" + cold.ID + "/"
 	fixture.interrupt = manifest
-	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "could not confirm deletion") {
+	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "could not confirm deletion") {
 		t.Fatalf("expected the first apply to stop after the manifest delete: %d %s", code, stderr)
 	}
 	retirementKey := policy + "runs/" + old.RunID + "/version-retirement.json"
@@ -141,10 +142,18 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	if data.entries[policy+"cleanup/reclaimed-pages/000000000001/runs.json"] != nil {
 		t.Fatal("cleanup indexed an archive whose optional version listing failed")
 	}
+	var partial struct {
+		Outcomes []struct {
+			VersionID string `json:"version_id"`
+		} `json:"outcomes"`
+	}
 	fixture.blocked = payload
-	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "AccessDenied") ||
+	code, stdout, stderr := runVersionedRetentionCLI(t, apply...)
+	if err := json.Unmarshal([]byte(stdout), &partial); err != nil || code == 0 || !strings.Contains(stderr, "AccessDenied") ||
+		len(partial.Outcomes) != 1 || partial.Outcomes[0].VersionID != manifest.id ||
 		fixture.backupDeletes[manifest] != 1 || fixture.backupDeletes[payload] != 1 || len(data.entries[retirementKey]) == 0 {
-		t.Fatalf("resume should finish retirement and stop at the denied payload delete: %d %s %+v", code, stderr, fixture.backupDeletes)
+		t.Fatalf("resume should report the verified manifest deletion and the denied payload delete: %d %s %s (%v) %+v",
+			code, stdout, stderr, err, fixture.backupDeletes)
 	}
 	var index map[string]json.RawMessage
 	if err := json.Unmarshal(data.entries[policy+"cleanup/reclaimed-pages/000000000001/runs.json"], &index); err != nil || index[cold.RunID] == nil {
@@ -155,8 +164,14 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 		t.Fatal("first apply indexed retirement without reading the run receipt")
 	}
 	fixture.blocked = retentionVersionDelete{}
+	fixture.failProgressPut = journal + "progress/0000.json"
+	code, stdout, stderr = runVersionedRetentionCLI(t, apply...)
+	if err := json.Unmarshal([]byte(stdout), &partial); err != nil || code == 0 || !strings.Contains(stderr, "AccessDenied") ||
+		len(partial.Outcomes) != 2 || partial.Outcomes[0].VersionID != manifest.id || partial.Outcomes[1].VersionID != payload.id {
+		t.Fatalf("failed batch checkpoint hid confirmed deletions: %d %s %s (%v)", code, stdout, stderr, err)
+	}
 
-	code, stdout, stderr := runCLI(t, apply...)
+	code, stdout, stderr = runCLI(t, apply...)
 	var result struct {
 		ArchiveVersionID string `json:"archive_version_id"`
 		Outcomes         []struct {
@@ -255,7 +270,7 @@ func TestBucketBackupVersionedApplyRetiresLegacyNullVersions(t *testing.T) {
 
 	data.entries[expired] = bytes.Repeat([]byte("!"), len(payload))
 	versions[expired][0].body = data.entries[expired]
-	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "reviewed checksum or size") ||
+	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "reviewed checksum or size") ||
 		fixture.backupDeletes[retentionVersionDelete{expired, "null"}] != 0 {
 		t.Fatalf("legacy cleanup accepted bytes that differ from the manifest: %d %s", code, stderr)
 	}
@@ -334,6 +349,11 @@ func (f *retentionVersionApplyFixture) put(t *testing.T, w http.ResponseWriter, 
 	if err != nil {
 		t.Error(err)
 		retentionVersionApplyError(w, 400, "InvalidRequest")
+		return
+	}
+	if f.failProgressPut == key {
+		f.failProgressPut = ""
+		retentionVersionApplyError(w, 403, "AccessDenied")
 		return
 	}
 	id := uuid.NewString()
@@ -417,7 +437,7 @@ func retentionVersionApplyError(w http.ResponseWriter, status int, code string) 
 }
 
 // JSON problems are written directly to os.Stderr by the CLI.
-func runVersionedRetentionError(t *testing.T, args ...string) (int, string) {
+func runVersionedRetentionCLI(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	output, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
@@ -428,10 +448,10 @@ func runVersionedRetentionError(t *testing.T, args ...string) (int, string) {
 	os.Stderr = output
 	defer func() { os.Stderr = previous }()
 
-	code, _, stderr := runCLI(t, args...)
+	code, stdout, stderr := runCLI(t, args...)
 	raw, err := os.ReadFile(output.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return code, stderr + string(raw)
+	return code, stdout, stderr + string(raw)
 }

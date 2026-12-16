@@ -27,6 +27,7 @@ type bucketBackupCleanupPlan struct {
 	Source         bucketBackupPolicy       `json:"source"`
 	Destination    bucketBackupDestination  `json:"destination"`
 	EvaluatedAt    time.Time                `json:"evaluated_at"`
+	IssuedAt       time.Time                `json:"issued_at,omitzero"`
 	KeepLast       int                      `json:"keep_last"`
 	KeepDays       int                      `json:"keep_days"`
 	InventorySHA   string                   `json:"inventory_sha256"`
@@ -88,6 +89,7 @@ func cmdBucketBackupRetentionPlan(args []string) int {
 	if err != nil {
 		return printErr("Could not plan backup cleanup", err)
 	}
+	plan.IssuedAt = time.Now().UTC()
 	if err := writeNewPrivateJSONFile(*out, plan); err != nil {
 		return printErr("Could not save backup cleanup plan", err)
 	}
@@ -186,6 +188,18 @@ func bucketBackupCleanupRun(report bucketBackupRetentionReport, id string) (buck
 	return bucketBackupRetentionRun{}, errors.New("selected backup is protected or absent from the policy inventory")
 }
 
+func validBucketBackupCleanupPlanTimes(evaluatedAt, issuedAt time.Time) bool {
+	return !evaluatedAt.IsZero() && (issuedAt.IsZero() || !issuedAt.Before(evaluatedAt))
+}
+
+func bucketBackupCleanupPlanExpired(evaluatedAt, issuedAt, now time.Time) bool {
+	if issuedAt.IsZero() {
+		issuedAt = evaluatedAt
+	}
+	age := now.Sub(issuedAt)
+	return age < 0 || age > time.Hour
+}
+
 func validBucketBackupCleanupRules(keepLast, keepDays int) bool {
 	return keepLast >= 1 && keepLast <= bucketBackupRetentionMaxRuns &&
 		keepDays >= 0 && keepDays <= bucketBackupRetentionMaxDays
@@ -210,7 +224,8 @@ func parseBucketBackupCleanupPlan(raw []byte) (bucketBackupCleanupPlan, error) {
 		return plan, err
 	}
 	if plan.Version != 1 || !api.ValidAppSlug(plan.Policy) || !validBucketUploadID(plan.RunID) ||
-		plan.BackupID != bucketBackupPolicyID(plan.Policy, plan.RunID) || plan.EvaluatedAt.IsZero() ||
+		plan.BackupID != bucketBackupPolicyID(plan.Policy, plan.RunID) ||
+		!validBucketBackupCleanupPlanTimes(plan.EvaluatedAt, plan.IssuedAt) ||
 		!validBucketFileHash(plan.InventorySHA) || !validBucketFileHash(plan.ManifestSHA256) ||
 		!validBucketBackupCleanupRules(plan.KeepLast, plan.KeepDays) ||
 		len(plan.Payloads) > bucketBackupPolicyMaxObjects || (plan.Manifest == nil && len(plan.Payloads) == 0) {

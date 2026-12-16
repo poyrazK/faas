@@ -22,7 +22,7 @@ const (
 )
 
 func TestBackupVersionDeleteQualification(t *testing.T) {
-	for _, mode := range []string{"acknowledged", "lost response", "ignored deletion", "wrong version", "suspended versioning"} {
+	for _, mode := range []string{"acknowledged", "lost response", "ignored deletion", "wrong version", "suspended versioning", "lost first put", "lost second put", "lost marker"} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := &backupVersionFixture{
 				t: t, mode: mode, deletes: make(map[string]int),
@@ -59,6 +59,17 @@ func TestBackupVersionDeleteQualification(t *testing.T) {
 			if mode == "suspended versioning" {
 				if err == nil || !strings.Contains(err.Error(), "must have bucket versioning enabled") {
 					t.Fatalf("probe did not reject suspended bucket versioning: %v", err)
+				}
+				return
+			}
+			switch mode {
+			case "lost first put", "lost second put", "lost marker":
+				want := map[string]string{
+					"lost first put": "write first probe version", "lost second put": "write identical second probe version",
+					"lost marker": "create probe delete marker",
+				}[mode]
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("seed should report %q after the committed write: %v", want, err)
 				}
 				return
 			}
@@ -194,6 +205,10 @@ func (f *backupVersionFixture) put(w http.ResponseWriter, r *http.Request) {
 	}
 	f.writes++
 	f.versions = append([]backupVersionFixtureObject{{Key: f.key, ID: id, Size: len(data), body: data}}, f.versions...)
+	if f.mode == "lost first put" && f.writes == 1 || f.mode == "lost second put" && f.writes == 2 {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("X-Amz-Version-Id", id)
 	w.Header().Set("ETag", `"identical-etag"`)
 }
@@ -205,6 +220,10 @@ func (f *backupVersionFixture) markDeleted(w http.ResponseWriter) {
 		return
 	}
 	f.versions = append([]backupVersionFixtureObject{{Key: f.key, ID: probeFixtureMarker, marker: true}}, f.versions...)
+	if f.mode == "lost marker" {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("X-Amz-Delete-Marker", "true")
 	w.Header().Set("X-Amz-Version-Id", probeFixtureMarker)
 	w.WriteHeader(http.StatusNoContent)

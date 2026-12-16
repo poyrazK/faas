@@ -38,17 +38,19 @@ func (t *Target) QualifyVersionedCleanup(ctx context.Context, prefix string) (er
 }
 
 type backupVersionProbe struct {
-	target *Target
-	key    string
-	body   []byte
-	older  string
-	newer  string
-	marker string
+	target          *Target
+	key             string
+	body            []byte
+	older           string
+	newer           string
+	marker          string
+	writeStarted    bool
+	markerRequested bool
 }
 
 func makeBackupVersionProbe(target *Target, prefix string) *backupVersionProbe {
 	key := prefix + rand.Text() + "/probe"
-	return &backupVersionProbe{target: target, key: key, body: []byte("Gregale backup version probe " + key)}
+	return &backupVersionProbe{target: target, key: key, body: []byte("Gregale backup version probe " + rand.Text())}
 }
 
 func (p *backupVersionProbe) seed(ctx context.Context) error {
@@ -58,6 +60,7 @@ func (p *backupVersionProbe) seed(ctx context.Context) error {
 	if err := p.checkInventory(ctx); err != nil {
 		return fmt.Errorf("check unused probe key: %w", err)
 	}
+	p.writeStarted = true
 	size := int64(len(p.body))
 	older, err := p.target.PutVersion(ctx, p.key, bytes.NewReader(p.body), size)
 	if err != nil {
@@ -85,6 +88,7 @@ func (p *backupVersionProbe) seed(ctx context.Context) error {
 
 	// An unqualified delete here deliberately creates the marker. Only the
 	// probe setup uses this form, for the newly seeded fixture key.
+	p.markerRequested = true
 	out, err := p.target.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &p.target.bucket, Key: &p.key})
 	if err != nil {
 		return fmt.Errorf("create probe delete marker: %w", err)
@@ -220,24 +224,40 @@ func (p *backupVersionProbe) inventory(ctx context.Context) (map[string]ListedOb
 }
 
 func (p *backupVersionProbe) cleanup(ctx context.Context) error {
-	if p.older == "" && p.newer == "" && p.marker == "" {
+	if !p.writeStarted {
 		return nil
 	}
 	listed, err := p.inventory(ctx)
 	if err != nil {
 		return err
 	}
-	for id := range listed {
-		if id != p.older && id != p.newer && id != p.marker {
-			return fmt.Errorf("probe key contains unrecognized version %q", id)
-		}
-	}
-	// Keep the marker in place until the data versions have been removed.
-	for _, id := range []string{p.older, p.newer} {
-		if _, exists := listed[id]; exists {
-			if err := p.deleteVersion(ctx, id); err != nil {
-				return fmt.Errorf("delete probe version %q: %w", id, err)
+	var dataVersions []string
+	marker := p.marker
+	for id, version := range listed {
+		if version.DeleteMarker {
+			if !p.markerRequested || id == p.older || id == p.newer || marker != "" && marker != id {
+				return fmt.Errorf("probe key contains an unexpected delete marker %q", id)
 			}
+			marker = id
+			continue
+		}
+		if id == p.marker {
+			return fmt.Errorf("probe marker %q was listed as a data version", id)
+		}
+		if id != p.older && id != p.newer {
+			// A committed write may have lost its response. Verify the
+			// exact version's probe token before including it in cleanup.
+			if err := p.checkPayload(ctx, id); err != nil {
+				return err
+			}
+		}
+		dataVersions = append(dataVersions, id)
+	}
+	p.marker = marker
+	// Keep the marker in place until the data versions have been removed.
+	for _, id := range dataVersions {
+		if err := p.target.DeleteVersion(ctx, p.key, id); err != nil {
+			return fmt.Errorf("delete probe version %q: %w", id, err)
 		}
 	}
 	remaining, err := p.inventory(ctx)

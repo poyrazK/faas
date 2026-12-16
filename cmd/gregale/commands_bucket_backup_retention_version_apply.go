@@ -44,16 +44,24 @@ func cmdApplyBucketBackupVersionCleanup(ctx context.Context, raw []byte, digest 
 	if err != nil {
 		return printErr("Invalid backup destination", err)
 	}
-	result, err := applyBucketBackupVersionCleanup(ctx, target, plan, digest, legacyWritersStopped, cache)
-	if err != nil {
-		return printErr("Versioned backup cleanup stopped", err)
+	result, applyErr := applyBucketBackupVersionCleanup(ctx, target, plan, digest, legacyWritersStopped, cache)
+	if applyErr == nil || len(result.Outcomes) > 0 {
+		var outputErr error
+		if jsonOutput {
+			outputErr = writeJSON(result)
+		} else if applyErr != nil {
+			_, outputErr = fmt.Fprintf(osStdout, "Verified %d completed deletion records for backup %s before cleanup stopped\n",
+				len(result.Outcomes), result.BackupID)
+		} else {
+			_, outputErr = fmt.Fprintf(osStdout, "Verified versioned cleanup of backup %s with %d completed deletion records\n",
+				result.BackupID, len(result.Outcomes))
+		}
+		if outputErr != nil {
+			return printErr("Could not write versioned cleanup result", errors.Join(applyErr, outputErr))
+		}
 	}
-	if jsonOutput {
-		return jsonOut(writeJSON(result))
-	}
-	if _, err := fmt.Fprintf(osStdout, "Verified versioned cleanup of backup %s with %d completed deletion records\n",
-		result.BackupID, len(result.Outcomes)); err != nil {
-		return printErr("Could not write versioned cleanup result", err)
+	if applyErr != nil {
+		return printErr("Versioned backup cleanup stopped", applyErr)
 	}
 	return 0
 }
@@ -100,7 +108,7 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 		return result, errors.New("cleanup journal belongs to a different plan")
 	case !resume && !errors.Is(err, s3backup.ErrMissing):
 		return result, err
-	case !resume && (time.Since(plan.EvaluatedAt) < 0 || time.Since(plan.EvaluatedAt) > time.Hour):
+	case !resume && bucketBackupCleanupPlanExpired(plan.EvaluatedAt, plan.IssuedAt, time.Now()):
 		return result, errors.New("review a fresh cleanup plan before starting; unused plans expire after an hour")
 	}
 
@@ -136,6 +144,15 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 	if err != nil {
 		return result, err
 	}
+	// Report the confirmed payload outcomes in plan order, even if a later
+	// deletion or checkpoint fails.
+	defer func() {
+		for _, outcome := range completed.outcomes {
+			if outcome.State != "" {
+				result.Outcomes = append(result.Outcomes, outcome)
+			}
+		}
+	}()
 	if !policy.Guarded {
 		if err := enableBucketBackupGuardProtocol(ctx, target, plan.Policy, policy, etag); err != nil {
 			return result, err
@@ -158,11 +175,11 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 		if err != nil {
 			return result, err
 		}
+		result.ArchiveVersionID = retirement.ArchiveVersionID
+		result.Outcomes = append(result.Outcomes, outcome)
 		if err := journal.recordRetirement(ctx, plan, retirement); err != nil {
 			return result, err
 		}
-		result.ArchiveVersionID = retirement.ArchiveVersionID
-		result.Outcomes = append(result.Outcomes, outcome)
 	}
 	for offset := 0; offset < len(plan.Payloads); offset += bucketBackupCleanupBatchSize {
 		end := min(offset+bucketBackupCleanupBatchSize, len(plan.Payloads))
@@ -183,7 +200,6 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 				return result, err
 			}
 		}
-		result.Outcomes = append(result.Outcomes, outcomes...)
 	}
 	return result, nil
 }

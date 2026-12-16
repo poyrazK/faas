@@ -1470,7 +1470,7 @@ gregale bucket backup retention apply cleanup.json --confirm --plan-sha256 PLAN_
 
 Apply needs permission to read bucket versioning and to read, list, write,
 and delete the policy's backup records and payloads. It checks conditional
-behavior on a temporary object. An unused plan expires after an hour.
+behavior on a temporary object. An unused plan expires an hour after it is issued.
 
 For a versioned plan, apply probes exact-version deletion on a unique
 temporary key before acquiring the policy guard. It rebuilds the inventory
@@ -1496,9 +1496,9 @@ evidence used by future previews and by resumable backup runs. Cleanup
 preserves shared payloads referenced by any backup whose manifest is still live,
 including a backup whose cleanup stopped after archiving its manifest.
 
-Apply journals confirmed deletion outcomes. If an unversioned cleanup fails
-partway through a batch, the result includes the confirmed deletions from that
-batch. With `--json`, cleanup writes the result to stdout and the error to stderr.
+Apply journals confirmed deletion outcomes. If cleanup stops partway through a
+batch, the result includes the confirmed deletions from that batch. With
+`--json`, cleanup writes the result to stdout and the error to stderr.
 Retry an interrupted apply with the same file and SHA-256 to reconcile results
 and recheck references.
 

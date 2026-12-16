@@ -11,7 +11,9 @@ import (
 
 const (
 	bucketBackupCleanupBatchSize = 64
-	bucketBackupCleanupBatchMax  = 256 << 10
+	// JSON can encode each byte of a 1024-byte version ID as six bytes.
+	// Leave room for all 64 escaped IDs, keys, timestamps, and outcome fields.
+	bucketBackupCleanupBatchMax = 512 << 10
 )
 
 type bucketBackupCleanupProgress struct {
