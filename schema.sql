@@ -65143,6 +65143,53 @@ CREATE TABLE public.product_control_customer_changes (
 
 
 --
+-- Name: product_control_customer_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_control_customer_keys (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    auth_app_id uuid NOT NULL,
+    auth_organization_id uuid NOT NULL,
+    prefix text NOT NULL,
+    secret_hash text NOT NULL,
+    name text NOT NULL,
+    permissions text[] NOT NULL,
+    features text[] DEFAULT '{}'::text[] NOT NULL,
+    monthly_starts bigint,
+    monthly_units bigint,
+    creator_actor_id text NOT NULL,
+    creator_role text NOT NULL,
+    replaces_key_id uuid,
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    revoked_by text,
+    CONSTRAINT product_control_customer_keys_auth_app_id_check CHECK ((auth_app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
+    CONSTRAINT product_control_customer_keys_auth_organization_id_check CHECK ((auth_organization_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
+    CONSTRAINT product_control_customer_keys_check CHECK ((isfinite(expires_at) AND (expires_at > created_at) AND (expires_at <= (created_at + '366 days'::interval)))),
+    CONSTRAINT product_control_customer_keys_check1 CHECK (((revoked_at IS NULL) = (revoked_by IS NULL))),
+    CONSTRAINT product_control_customer_keys_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT product_control_customer_keys_creator_actor_id_check CHECK (((octet_length(creator_actor_id) >= 1) AND (octet_length(creator_actor_id) <= 128))),
+    CONSTRAINT product_control_customer_keys_creator_role_check CHECK (((creator_role ~ '^[a-z][a-z0-9_-]*$'::text) AND (octet_length(creator_role) <= 64))),
+    CONSTRAINT product_control_customer_keys_features_check CHECK ((cardinality(features) <= 32)),
+    CONSTRAINT product_control_customer_keys_id_check CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid)),
+    CONSTRAINT product_control_customer_keys_last_used_at_check CHECK (((last_used_at IS NULL) OR isfinite(last_used_at))),
+    CONSTRAINT product_control_customer_keys_monthly_starts_check CHECK (((monthly_starts >= 1) AND (monthly_starts <= 1000000))),
+    CONSTRAINT product_control_customer_keys_monthly_units_check CHECK (((monthly_units >= 1) AND (monthly_units <= 1000000000))),
+    CONSTRAINT product_control_customer_keys_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 64))),
+    CONSTRAINT product_control_customer_keys_permissions_check CHECK ((((cardinality(permissions) >= 1) AND (cardinality(permissions) <= 3)) AND (permissions <@ ARRAY['work:read'::text, 'work:run'::text, 'billing:read'::text]))),
+    CONSTRAINT product_control_customer_keys_prefix_check CHECK ((prefix ~ '^gpk_[0-9a-f]{8}$'::text)),
+    CONSTRAINT product_control_customer_keys_revoked_at_check CHECK (((revoked_at IS NULL) OR isfinite(revoked_at))),
+    CONSTRAINT product_control_customer_keys_revoked_by_check CHECK ((revoked_by = ANY (ARRAY['customer'::text, 'owner'::text]))),
+    CONSTRAINT product_control_customer_keys_secret_hash_check CHECK ((secret_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
 -- Name: product_control_customers; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -65355,31 +65402,6 @@ CREATE TABLE public.product_control_heads (
 -- Name: product_control_help_requests; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.product_control_customer_keys (
-    id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    app_id uuid NOT NULL,
-    tenant_id uuid NOT NULL,
-    auth_app_id uuid NOT NULL,
-    auth_organization_id uuid NOT NULL,
-    prefix text NOT NULL,
-    secret_hash text NOT NULL,
-    name text NOT NULL,
-    permissions text[] NOT NULL,
-    features text[] DEFAULT '{}'::text[] NOT NULL,
-    monthly_starts bigint,
-    monthly_units bigint,
-    creator_actor_id text NOT NULL,
-    creator_role text NOT NULL,
-    replaces_key_id uuid,
-    created_at timestamp with time zone NOT NULL,
-    expires_at timestamp with time zone NOT NULL,
-    last_used_at timestamp with time zone,
-    revoked_at timestamp with time zone,
-    revoked_by text
-);
-
-
 CREATE TABLE public.product_control_help_requests (
     id uuid NOT NULL,
     account_id uuid NOT NULL,
@@ -65452,7 +65474,7 @@ CREATE TABLE public.product_control_notification_reads (
     CONSTRAINT product_control_notification_reads_auth_organization_id_check CHECK ((auth_organization_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT product_control_notification_reads_check CHECK ((isfinite(expires_at) AND (expires_at > updated_at))),
     CONSTRAINT product_control_notification_reads_source_id_check CHECK ((source_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
-    CONSTRAINT product_control_notification_reads_source_kind_v2 CHECK ((source_kind = ANY (ARRAY['help'::text, 'work'::text, 'trial'::text]))),
+    CONSTRAINT product_control_notification_reads_source_kind_v3 CHECK ((source_kind = ANY (ARRAY['help'::text, 'work'::text, 'trial'::text, 'key'::text]))),
     CONSTRAINT product_control_notification_reads_source_version_check CHECK (((octet_length(source_version) >= 1) AND (octet_length(source_version) <= 128))),
     CONSTRAINT product_control_notification_reads_updated_at_check CHECK (isfinite(updated_at)),
     CONSTRAINT product_control_notification_reads_version_check CHECK (((version >= 1) AND (version <= 1000000)))
@@ -89928,6 +89950,22 @@ ALTER TABLE ONLY public.product_control_customer_changes
 
 
 --
+-- Name: product_control_customer_keys product_control_customer_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_customer_keys
+    ADD CONSTRAINT product_control_customer_keys_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_control_customer_keys product_control_customer_keys_prefix_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_customer_keys
+    ADD CONSTRAINT product_control_customer_keys_prefix_key UNIQUE (prefix);
+
+
+--
 -- Name: product_control_customers product_control_customers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105531,6 +105569,13 @@ CREATE UNIQUE INDEX product_control_customer_auth_organization ON public.product
 
 
 --
+-- Name: product_control_customer_keys_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_control_customer_keys_workspace ON public.product_control_customer_keys USING btree (account_id, app_id, tenant_id, created_at DESC, id DESC);
+
+
+--
 -- Name: product_control_customers_unresolved_trials_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105675,6 +105720,13 @@ CREATE INDEX product_control_plan_history_customer_idx ON public.product_control
 --
 
 CREATE INDEX product_control_quota ON public.product_control_receipts USING btree (app_id, tenant_id, feature, period);
+
+
+--
+-- Name: product_control_receipts_customer_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_control_receipts_customer_key ON public.product_control_receipts USING btree (customer_key_id, period) WHERE (customer_key_id IS NOT NULL);
 
 
 --
@@ -132910,6 +132962,38 @@ ALTER TABLE ONLY public.product_control_customer_changes
 
 ALTER TABLE ONLY public.product_control_customer_changes
     ADD CONSTRAINT product_control_customer_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_customer_keys product_control_customer_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_customer_keys
+    ADD CONSTRAINT product_control_customer_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_customer_keys product_control_customer_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_customer_keys
+    ADD CONSTRAINT product_control_customer_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_customer_keys product_control_customer_keys_replaces_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_customer_keys
+    ADD CONSTRAINT product_control_customer_keys_replaces_key_id_fkey FOREIGN KEY (replaces_key_id) REFERENCES public.product_control_customer_keys(id) ON DELETE SET NULL;
+
+
+--
+-- Name: product_control_customer_keys product_control_customer_keys_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_customer_keys
+    ADD CONSTRAINT product_control_customer_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

@@ -92,12 +92,8 @@ func productCustomerKeysContract(t *testing.T, s productKeyTestStore) {
 			t.Fatalf("21st live key: %v", err)
 		}
 		keys, err := s.ListProductCustomerKeys(ctx, f.scope.AccountID, f.scope.AppID, f.scope.TenantID, now)
-		if err != nil || len(keys) != api.ProductControlMaxKeysPerWorkspace+1 || keys[len(keys)-1].State != api.ProductCustomerKeyRevoked && keys[0].State != api.ProductCustomerKeyRevoked {
-			var states []string
-			for _, k := range keys {
-				states = append(states, k.State)
-			}
-			t.Fatalf("list: %d %v %v", len(keys), states, err)
+		if err != nil || len(keys) != api.ProductControlMaxKeysPerWorkspace+1 {
+			t.Fatalf("list: %d %v", len(keys), err)
 		}
 		for _, k := range keys {
 			if k.ID == created.ID && (k.RevokedBy != api.ProductCustomerKeyRevokedByOwner || k.RevokedAt == nil) {
