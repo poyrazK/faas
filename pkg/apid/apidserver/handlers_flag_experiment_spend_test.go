@@ -103,6 +103,10 @@ func TestFlagExperimentSubjectResultsOmitSpend(t *testing.T) {
 	f := newFlagExperimentTestEnv(t)
 	(*f.e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
 	everyone := 10000
+	customer, _, err := f.mem.CreatePlatformTenant(context.Background(), f.scope.AccountID, "subject-customer", "Subject Customer", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cur, err := f.mem.GetFeatureFlags(context.Background(), f.scope, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +114,7 @@ func TestFlagExperimentSubjectResultsOmitSpend(t *testing.T) {
 	if _, err := f.mem.UpdateFeatureFlags(context.Background(), state.FeatureFlagUpdate{Scope: f.scope, Actor: f.scope.AccountID, ExpectedVersion: cur.Version,
 		Config: flags.Config{Groups: map[string][]string{}, Flags: []flags.Flag{
 			{Key: "checkout", Type: "variant", Enabled: true, Default: "legacy", Variants: []flags.FlagVariant{{Key: "legacy", Weight: 5000}, {Key: "new", Weight: 5000}},
-				Rules: []flags.Rule{{ID: "weighted", Customers: []string{uuid.NewString()}, RolloutUnit: "subject", Rollout: &everyone}}},
+				Rules: []flags.Rule{{ID: "weighted", Customers: []string{customer.ID}, RolloutUnit: "subject", Rollout: &everyone}}},
 		}},
 	}); err != nil {
 		t.Fatal(err)
