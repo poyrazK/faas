@@ -189,7 +189,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
           -o /out/runc . && \
       go version -m /out/runc | tee /tmp/runc-build-info && \
       grep -q 'golang.org/x/net.*v0.64.0' /tmp/runc-build-info && \
-      ! grep -Eq 'v0.50.0|go1.25.12|go1.26.6' /tmp/runc-build-info
+      ! grep -Eq 'golang\.org/x/net[[:space:]]+v0\.50\.0|go1\.25\.12|go1\.26\.6' /tmp/runc-build-info
 
 # BuildKit's server has a deliberately strict session liveness check. The
 # stock buildctl release has no flag for its per-session timeout header, while
