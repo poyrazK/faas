@@ -8366,6 +8366,72 @@ func (q *Queries) MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, db DBTX,
 	return err
 }
 
+const meterSandboxRunningUse = `-- name: MeterSandboxRunningUse :one
+WITH due AS (
+  SELECT u.sandbox_id, u.account_id,
+         ((u.billable_mb_ms - coalesce(b.metered_mb_ms, 0)) / 1000) * 1000 AS delta_mb_ms
+    FROM sandbox_session_usage u
+    LEFT JOIN sandbox_session_billing b ON b.sandbox_id = u.sandbox_id
+   WHERE u.updated_at > now() - interval '7 days'
+     AND u.billable_mb_ms - coalesce(b.metered_mb_ms, 0) >= 1000
+   ORDER BY u.updated_at
+   LIMIT $1::integer
+), cursor AS (
+  INSERT INTO sandbox_session_billing AS c (sandbox_id, account_id, metered_mb_ms, shadow_mb_ms, billed_mb_ms, updated_at)
+  SELECT sandbox_id, account_id, delta_mb_ms,
+         CASE WHEN $2::text = 'shadow' THEN delta_mb_ms ELSE 0 END,
+         CASE WHEN $2::text = 'live' THEN delta_mb_ms ELSE 0 END,
+         now()
+    FROM due
+  ON CONFLICT (sandbox_id) DO UPDATE SET metered_mb_ms = c.metered_mb_ms + EXCLUDED.metered_mb_ms,
+         shadow_mb_ms = c.shadow_mb_ms + EXCLUDED.shadow_mb_ms,
+         billed_mb_ms = c.billed_mb_ms + EXCLUDED.billed_mb_ms, updated_at = now()
+  RETURNING sandbox_id
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT account_id, date_trunc('month', now() AT TIME ZONE 'UTC')::date,
+         sum(delta_mb_ms / 1000 * $3::bigint)::bigint, now()
+    FROM due WHERE $2::text = 'shadow'
+   GROUP BY account_id
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT account_id, sandbox_id, date_trunc('minute', now()),
+         delta_mb_ms / 1000 * $3::bigint, 'sandbox', sandbox_id
+    FROM due WHERE $2::text = 'live'
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
+       coalesce((SELECT sum(delta_mb_ms) FROM due), 0)::bigint AS metered_mb_ms
+`
+
+type MeterSandboxRunningUseParams struct {
+	Batch      int32
+	Mode       string
+	Conversion int64
+}
+
+type MeterSandboxRunningUseRow struct {
+	Sessions    int64
+	MeteredMbMs int64
+}
+
+// ADR-20261214155209 amendment 1: meters each session's billable use not yet
+// metered, in whole MB-seconds (the remainder waits for the next pass), under
+// the billing mode in effect: off advances the cursor only, shadow adds it to
+// the account's shadow month, live writes it into the current minute's
+// usage_minutes row of meter_kind 'sandbox', scaled by the conversion
+// factor. Use measured under one mode is never metered again under another.
+// Sessions with no frame in the last week were metered before.
+func (q *Queries) MeterSandboxRunningUse(ctx context.Context, db DBTX, arg MeterSandboxRunningUseParams) (MeterSandboxRunningUseRow, error) {
+	row := db.QueryRow(ctx, meterSandboxRunningUse, arg.Batch, arg.Mode, arg.Conversion)
+	var i MeterSandboxRunningUseRow
+	err := row.Scan(&i.Sessions, &i.MeteredMbMs)
+	return i, err
+}
+
 const meteredSandboxVolumeManifests = `-- name: MeteredSandboxVolumeManifests :many
 SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
 SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
@@ -11659,6 +11725,19 @@ SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_budget_charges'))::bo
 // ADR-20261209153953 §3: one apid charges at a time, for the transaction.
 func (q *Queries) TryLockSandboxBudgetCharging(ctx context.Context, db DBTX) (bool, error) {
 	row := db.QueryRow(ctx, tryLockSandboxBudgetCharging)
+	var locked bool
+	err := row.Scan(&locked)
+	return locked, err
+}
+
+const tryLockSandboxRunningBilling = `-- name: TryLockSandboxRunningBilling :one
+SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_billing'))::boolean AS locked
+`
+
+// ADR-20261214155209 amendment 1: one apid meters at a time, for the
+// transaction.
+func (q *Queries) TryLockSandboxRunningBilling(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, tryLockSandboxRunningBilling)
 	var locked bool
 	err := row.Scan(&locked)
 	return locked, err

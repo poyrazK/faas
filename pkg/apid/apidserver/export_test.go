@@ -3143,3 +3143,9 @@ func (s *server) NoticeManagedPostgresRestoreSlot(ctx context.Context, notice ma
 func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
 	return s.noticeManagedPostgresPlanExcess(ctx, notice)
 }
+
+// ValidateSandboxRunningBillingModeForTest checks a sandbox_running_billing_mode
+// value (ADR-20261214155209 amendment 1).
+func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingMode(value)
+}

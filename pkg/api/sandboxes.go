@@ -1693,3 +1693,25 @@ type SandboxTaskResult struct {
 	Output    string          `json:"output,omitempty"`
 	Outcome   *SandboxOutcome `json:"outcome,omitempty"`
 }
+
+// SandboxRunningBillingMode is apid's sandbox_running_billing_mode runtime
+// setting (ADR-20261214155209 amendment 1): what metering a running session's
+// use does. Off only records how far it has metered; shadow records what
+// would have been billed; live bills it through usage_minutes.
+type SandboxRunningBillingMode string
+
+// Sandbox running billing modes.
+const (
+	SandboxRunningBillingOff    SandboxRunningBillingMode = "off"
+	SandboxRunningBillingShadow SandboxRunningBillingMode = "shadow"
+	SandboxRunningBillingLive   SandboxRunningBillingMode = "live"
+)
+
+// Valid reports whether m is one of the modes.
+func (m SandboxRunningBillingMode) Valid() bool {
+	switch m {
+	case SandboxRunningBillingOff, SandboxRunningBillingShadow, SandboxRunningBillingLive:
+		return true
+	}
+	return false
+}
