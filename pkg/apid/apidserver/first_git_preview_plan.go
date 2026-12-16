@@ -36,6 +36,8 @@ type firstGitPreviewPlan struct {
 	PR                 int                 `json:"pr_number"`
 	Base               string              `json:"base_branch"`
 	RequiredKeys       []string            `json:"required_keys,omitempty"`
+	PRPreviewID        *uuid.UUID          `json:"pr_preview_id,omitempty"`
+	ReopenPRPreview    bool                `json:"reopen_pr_preview,omitempty"`
 	Receipt            api.FirstGitPreview `json:"review"`
 }
 
@@ -46,6 +48,9 @@ func (p firstGitPreviewPlan) parentID() uuid.UUID {
 func (p firstGitPreviewPlan) previewID() uuid.UUID {
 	if p.PR == 0 {
 		return uuid.NewSHA1(p.parentID(), []byte("repository/"+p.AttemptID))
+	}
+	if p.PRPreviewID != nil {
+		return *p.PRPreviewID
 	}
 	return uuid.NewSHA1(p.parentID(), fmt.Appendf(nil, "pull/%d", p.PR))
 }
@@ -248,6 +253,9 @@ func (s *server) describeFirstGitPreviewSource(r *http.Request, p *firstGitPrevi
 		out.PreviewApp = api.RepositoryPreviewSlugPrefix + strings.ReplaceAll(p.previewID().String(), "-", "")[:20]
 	} else {
 		out.PreviewApp = fmt.Sprintf("pr-%d-%s", p.PR, out.App)
+		if problem := s.pinFirstGitPRPreview(r.Context(), p); problem != nil {
+			return problem
+		}
 	}
 	out.Framework, out.StartCommand = profile.Framework, profile.StartCommand
 	if out.CheckPath == "" {

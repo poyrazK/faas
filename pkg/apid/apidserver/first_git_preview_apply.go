@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -164,8 +166,8 @@ func (s *server) prepareFirstGitPreview(r *http.Request, acct state.Account, p f
 	}
 	preview := previewAppFromParent(parent, p.Receipt.PreviewApp, p.PR, time.Now().UTC().Add(ttl))
 	preview.ID = p.previewID().String()
-	preview.PreviewPrivate = true
-	preview, problem = s.firstGitPreviewApp(r, acct, preview, limits)
+	preview.Visibility, preview.PreviewPrivate = api.AppVisibilityInternal, true
+	preview, problem = s.firstGitPreviewApp(r, acct, preview, limits, p.ReopenPRPreview)
 	if problem != nil {
 		return problem
 	}
@@ -196,7 +198,7 @@ func (s *server) firstGitPreviewParent(r *http.Request, acct state.Account, p fi
 		return state.App{}, problem
 	}
 	parent.ID, parent.RootDir, parent.OrgID = p.parentID().String(), p.Receipt.SourceRoot, org.ID
-	return s.firstGitPreviewApp(r, acct, parent, limits)
+	return s.firstGitPreviewApp(r, acct, parent, limits, false)
 }
 
 func (s *server) checkFirstGitPreviewRuntimeSecrets(ctx context.Context, p firstGitPreviewPlan, app state.App) *api.Problem {
@@ -210,14 +212,26 @@ func (s *server) checkFirstGitPreviewRuntimeSecrets(ctx context.Context, p first
 	return nil
 }
 
-func (s *server) firstGitPreviewApp(r *http.Request, acct state.Account, desired state.App, limits api.Limits) (state.App, *api.Problem) {
-	app, err := s.store.AppBySlug(r.Context(), desired.Slug)
+func (s *server) firstGitPreviewApp(r *http.Request, acct state.Account, desired state.App, limits api.Limits, reopen bool) (state.App, *api.Problem) {
+	ctx := r.Context()
+	app, err := s.store.AppBySlug(ctx, desired.Slug)
 	if errors.Is(err, state.ErrNotFound) {
-		app, err = s.createAppIfUnderQuotaWithActivity(r.Context(), r, acct, desired, limits)
+		app, err = s.createAppIfUnderQuotaWithActivity(ctx, r, acct, desired, limits)
+		if errors.Is(err, state.ErrConflict) && desired.PreviewPrNumber > 0 {
+			if store, ok := s.store.(state.PreviewTombstoneStore); ok {
+				released, releaseErr := store.ReleaseDeletedPreviewSlug(ctx, desired)
+				if releaseErr != nil {
+					return state.App{}, api.ErrCapacity("could not release the expired preview's hostname")
+				}
+				if released {
+					app, err = s.createAppIfUnderQuotaWithActivity(ctx, r, acct, desired, limits)
+				}
+			}
+		}
 		if err == nil {
-			s.emitAppCreated(r.Context(), app)
+			s.emitAppCreated(ctx, app)
 		} else if errors.Is(err, state.ErrConflict) {
-			app, err = s.store.AppBySlug(r.Context(), desired.Slug)
+			app, err = s.store.AppBySlug(ctx, desired.Slug)
 		}
 	}
 	var quota *state.QuotaError
@@ -227,20 +241,35 @@ func (s *server) firstGitPreviewApp(r *http.Request, acct state.Account, desired
 	if err != nil {
 		return app, api.ErrCapacity("could not provision the first preview app")
 	}
+	visible := app.Visibility == api.AppVisibilityInternal || desired.PreviewOfSlug == "" && app.Visibility == api.AppVisibilityPublic
 	if app.ID != desired.ID || app.AccountID != acct.ID || app.OrgID != desired.OrgID ||
 		app.Type != state.AppTypeApp || app.RootDir != desired.RootDir || app.ProjectID != "" ||
-		app.Visibility != api.AppVisibilityInternal || app.PreviewOfSlug != desired.PreviewOfSlug ||
+		!visible || app.PreviewOfSlug != desired.PreviewOfSlug ||
 		app.PreviewPrNumber != desired.PreviewPrNumber || app.Status != state.AppActive ||
 		!app.AcceptsRequestInvocations() || app.Manifest.ExecutionMode != desired.Manifest.ExecutionMode {
 		return app, api.ErrSourceRefStale("the private first preview app or its settings changed after review")
 	}
-	if app.PreviewOfSlug != "" && !firstGitPreviewOpen(app, time.Now()) {
-		return app, api.ErrSourceRefStale("the first preview has closed or expired")
-	}
 	if _, problem := appaccess.AuthorizeRoute(r, s.store, nil, acct, app, "POST /v1/apps/{slug}/deployments/source-ref"); problem != nil {
 		return app, problem
 	}
-	return app, nil
+	if app.PreviewOfSlug == "" || firstGitPreviewOpen(app, time.Now()) {
+		return app, nil
+	}
+	if store, ok := s.store.(state.PRPreviewReopenStore); ok && reopen && canReopenFirstGitPRPreview(app) {
+		refreshed, err := store.ReopenPRPreview(ctx, app.ID, *desired.PreviewExpiresAt, limits)
+		var quota *state.QuotaError
+		switch {
+		case err == nil:
+			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
+				fmt.Sprintf(`{"kind":"updated","slug":"%s","app_id":"%s","lifecycle_changed":false}`, refreshed.Slug, refreshed.ID))
+			return refreshed, nil
+		case errors.As(err, &quota):
+			return app, previewQuotaProblem(quota, acct.Plan)
+		case !errors.Is(err, state.ErrNotFound):
+			return app, api.ErrCapacity("could not reopen the private pull request preview")
+		}
+	}
+	return app, api.ErrSourceRefStale("the first preview has closed or expired; review the pull request again")
 }
 
 func firstGitPreviewOpen(app state.App, now time.Time) bool {
@@ -261,15 +290,19 @@ func (s *server) acceptedFirstGitPreview(r *http.Request, acct state.Account, p 
 	if err != nil {
 		return app, d, api.ErrCapacity("could not read the first preview app")
 	}
-	if !p.matchesPreview(app) {
+	if !p.matchesPreviewIdentity(app) {
 		return app, d, api.ErrSourceRefStale("the first preview changed, closed or expired")
 	}
 	if _, problem := appaccess.AuthorizeRoute(r, s.store, nil, acct, app, "POST /v1/apps/{slug}/deployments/source-ref"); problem != nil {
 		return app, d, problem
 	}
 	receipt, err := store.DeploymentSubmission(ctx, app.ID, p.AttemptID)
-	if errors.Is(err, state.ErrNotFound) {
+	open := firstGitPreviewOpen(app, time.Now())
+	if errors.Is(err, state.ErrNotFound) && (open || p.ReopenPRPreview && canReopenFirstGitPRPreview(app)) {
 		return app, d, nil
+	}
+	if !open {
+		return app, d, api.ErrSourceRefStale("the first preview has closed or expired; review the pull request again")
 	}
 	if err != nil {
 		return app, d, api.ErrCapacity("could not read the accepted first preview")
@@ -282,13 +315,15 @@ func (s *server) acceptedFirstGitPreview(r *http.Request, acct state.Account, p 
 	return app, d, nil
 }
 
-func (p firstGitPreviewPlan) matchesPreview(app state.App) bool {
+func (p firstGitPreviewPlan) matchesPreviewIdentity(app state.App) bool {
 	id, err := uuid.Parse(app.ID)
-	return err == nil && id == p.previewID() && app.AccountID == p.AccountID &&
-		app.Slug == p.Receipt.PreviewApp && app.PreviewOfSlug == p.Receipt.App &&
-		app.PreviewPrNumber == p.PR && app.RootDir == p.Receipt.SourceRoot &&
-		app.Status == state.AppActive && app.Visibility == api.AppVisibilityInternal && app.ProjectID == "" &&
-		app.AcceptsRequestInvocations() && firstGitPreviewOpen(app, time.Now())
+	return err == nil && id == p.previewID() && p.ownsPreviewApp(app) &&
+		app.Status == state.AppActive && app.Visibility == api.AppVisibilityInternal && app.AcceptsRequestInvocations()
+}
+
+func (p firstGitPreviewPlan) ownsPreviewApp(app state.App) bool {
+	return app.AccountID == p.AccountID && app.Slug == p.Receipt.PreviewApp && app.PreviewOfSlug == p.Receipt.App &&
+		app.PreviewPrNumber == p.PR && app.RootDir == p.Receipt.SourceRoot && app.ProjectID == ""
 }
 
 func (s *server) statusFirstGitPreview(w http.ResponseWriter, r *http.Request, acct state.Account) {

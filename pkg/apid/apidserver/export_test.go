@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
@@ -2967,14 +2968,17 @@ const StatusAPIAvailabilityQuery = statusAPIAvailabilityQuery
 // Claim exposes the claimable-deploys service (ADR-20261124080000).
 func (r *server) Claim() *claim.Service { return &r.claim }
 
-// StageSourceDeploymentManifest exposes the source deploy manifest staging
-// (ADR-20261124090000 amendment 1 applies access there).
+// StageSourceDeploymentManifest exposes source deploy manifest staging.
 func (r *server) StageSourceDeploymentManifest(p0 *http.Request, p1 state.Account, p2 state.App, p3 *gregalemanifest.Manifest, p4 state.Deployment, p5 bool) (sourceRefManifestStaged, *api.Problem) {
 	return r.stageSourceDeploymentManifest(p0, p1, p2, p3, p4, p5)
 }
 
 // SourceRefManifestStaged is the staged manifest a rollback undoes.
 type SourceRefManifestStaged = sourceRefManifestStaged
+
+func (staged sourceRefManifestStaged) BuildContext(ctx context.Context) context.Context {
+	return staged.buildContext(ctx)
+}
 
 // PlanWorkloadReleaseCommand exposes the dry-run's release command for a
 // project workload, read from the scan directory.
@@ -3142,4 +3146,14 @@ func (s *server) NoticeManagedPostgresRestoreSlot(ctx context.Context, notice ma
 // NoticeManagedPostgresPlanExcess runs the plan excess sweep's notify hook.
 func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
 	return s.noticeManagedPostgresPlanExcess(ctx, notice)
+}
+
+// CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
+// account with apid's persistent-session, checkpoint and named-volume
+// switches set (ADR-20261209094558).
+func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
 }

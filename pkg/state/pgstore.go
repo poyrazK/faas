@@ -4420,16 +4420,12 @@ func (s *PgStore) UpdateApp(ctx context.Context, id string, p UpdateAppParams) (
 		return App{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if p.ExpectedServiceBindingFingerprint != "" || p.ManifestAccessUpdate != nil {
+	if p.ExpectedServiceBindingFingerprint != "" {
 		before, err := readAppForConfigUpdateTx(ctx, tx, id)
 		if err != nil {
 			return App{}, err
 		}
 		p, err = prepareServiceBindingPlanUpdate(before, p)
-		if err != nil {
-			return App{}, err
-		}
-		p, err = prepareAppManifestAccessUpdate(before, p)
 		if err != nil {
 			return App{}, err
 		}
@@ -14760,6 +14756,10 @@ func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID st
 	if _, err := tx.Exec(ctx, `select 1 from accounts where id=(select a.account_id from deployments d join apps a on a.id=d.app_id where d.id=$1) for no key update`, deploymentID); err != nil {
 		return Build{}, 0, err
 	}
+	access, err := applyBuildManifestAccessTx(ctx, tx, deploymentID)
+	if err != nil {
+		return Build{}, 0, err
+	}
 	tag, err := tx.Exec(ctx, `update deployments set status='building' where id=$1 and status in ('pending','building')`, deploymentID)
 	if err != nil {
 		return Build{}, 0, err
@@ -14790,6 +14790,7 @@ func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID st
 	if err := tx.Commit(ctx); err != nil {
 		return Build{}, 0, err
 	}
+	access.report(ctx)
 	return build, outboxID, nil
 }
 

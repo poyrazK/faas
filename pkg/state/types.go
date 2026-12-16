@@ -7245,7 +7245,6 @@ type UpdateAppParams struct {
 	TouchDeploymentPolicies           bool
 	DeploySettingsGuard               *DeploySettingsGuard
 	ExpectedServiceBindingFingerprint string
-	ManifestAccessUpdate              *AppManifestAccessUpdate
 	// Visibility is the app edge exposure policy. SetVisibility distinguishes
 	// an explicit public reset from an omitted field.
 	Visibility     *api.AppVisibility

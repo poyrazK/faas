@@ -59,6 +59,9 @@ func (s *server) resumeFirstGitBuild(r *http.Request, acct state.Account, p firs
 		return problem
 	}
 	operations := sourceOperationSpecs(manifest)
+	if access := s.sourceBuildAccess(acct, app, manifest, dep); access != nil {
+		ctx = access(ctx)
+	}
 	_, err = apidsource.ResumeOperationBuild(ctx, s.store, s.notif, apidsource.EnqueueParams{
 		OperationID: operation, AppID: app.ID, LogSpool: spoolRoot(), Log: s.log,
 		Activity:                  s.newDeploymentActivity(ctx, r, acct, app, map[string]any{"source": "source_ref", "scope": dep.Scope}),

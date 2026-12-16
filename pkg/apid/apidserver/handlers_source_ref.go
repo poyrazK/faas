@@ -85,7 +85,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		}
 	}
 	firstPreview, _ := r.Context().Value(firstGitPreviewContextKey{}).(*firstGitPreviewPlan)
-	if firstPreview != nil && !firstPreview.matchesPreview(app) {
+	if firstPreview != nil && (!firstPreview.matchesPreviewIdentity(app) || !firstGitPreviewOpen(app, time.Now())) {
 		api.WriteProblem(w, api.ErrSourceRefStale("the private first preview changed before submission"))
 		return
 	}
@@ -468,7 +468,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if firstPreview != nil {
 		deploymentKind = state.DeploymentKindPreview
 	}
-	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
 		OperationID:                 operationID,
 		Rebuild:                     rebuildSource,
 		PrepareBuild:                s.stagePostgresChangesForBuild(acct, app, stagedManifest),

@@ -133,9 +133,9 @@ func (s *server) firstGitPreviewSecretTarget(r *http.Request, app state.App, tic
 	if source.Production {
 		scope = api.DefaultEnvScope
 	}
+	visible := app.Visibility == api.AppVisibilityInternal || !source.Production && app.Visibility == api.AppVisibilityPublic
 	if ticket.Scope != scope || app.ProjectID != "" || app.PreviewOfSlug != "" || app.RootDir != source.Root ||
-		app.AccountID != p.AccountID || app.ID != p.parentID().String() || app.Status != state.AppActive ||
-		app.Visibility != api.AppVisibilityInternal {
+		app.AccountID != p.AccountID || app.ID != p.parentID().String() || app.Status != state.AppActive || !visible {
 		return false
 	}
 	// A value supplied elsewhere can already unblock the run. An earlier

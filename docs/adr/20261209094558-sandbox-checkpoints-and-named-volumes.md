@@ -325,6 +325,16 @@ Owner decision, 2026-12-14. Before this amendment, a paused writer whose pause s
 - **Pins clear on every resume of a pinned session,** whether the node came back or the owner accepted: once the session runs, its copies are current. A later pause without a version pins it afresh and needs a new acceptance, so an old acceptance never covers a later loss.
 - **No new event.** The refusal is the session's outcome. The bus stays as it was: a resuming → paused move emits nothing.
 
+## Amendment 2 (2026-12-16): an account flag for each, on top of apid's switches
+
+Owner decision, 2026-12-16: everything behind feature flags. Checkpoints and named volumes are now product capabilities of their own in `pkg/productcap`: `sandbox-checkpoints` and `sandbox-named-volumes`, internal, children of `agents`. Each has a platform flag (`sandbox_checkpoints`, `sandbox_named_volumes`), off by default, so an operator releases them account by account, as with every capability flag.
+
+- **Both gates decide.** apid's `FAAS_SANDBOX_CHECKPOINTS` / `FAAS_SANDBOX_NAMED_VOLUMES` (and `FAAS_SANDBOX_PERSISTENT`) still say whether the platform can serve them. The account flag says who may use them.
+- **Routes:** the capability gate hides `/v1/sandbox-checkpoints`, `/v1/sandboxes/{id}/checkpoints` and `/v1/sandbox-volumes` for an account whose flag is off (404 `no such API route`).
+- **Session create:** `POST /v1/sandboxes` belongs to `agents`, so a create with `checkpoint` or `volumes` asks the account flag itself and answers `422 sandbox_unsupported` when it is off, as it does with the switch off.
+- **Capability view:** `GET /v1/capabilities` lists both in `hidden_capabilities` while the account's flag or apid's switch is off. The CLI hides `sandbox-checkpoints` / `sandbox-volumes`, and the MCP server leaves out the checkpoint and volume tools (each set on its own capability, and with `agents` when that is hidden).
+- **SDKs:** the E2B-style shims (TypeScript and Python) gain checkpoint list, get and delete and a `Volume` class (create, get, list, versions, publish, grow, delete). Off for an account, they raise `UnsupportedError` / `NotFoundError`; a delete reads only `sandbox_checkpoint_not_found` / `sandbox_volume_not_found` as "none".
+
 ## Consequences
 
 - An E2B- or Daytona-style "snapshot a prepared sandbox and start from it" works with memory, workspace and root filesystem kept, and fans out to N sessions per call.

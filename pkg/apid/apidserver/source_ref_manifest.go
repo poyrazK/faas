@@ -70,9 +70,8 @@ type sourceRefManifestStaged struct {
 	// stored with the deployment and reconciled when it serves production.
 	postgresChanges          *deploymentPostgresChanges
 	reconcilePostgresChanges bool
-	// accessRestore is the app's access before the deploy applied its
-	// gregale.yaml access key (ADR-20261124090000 amendment 1).
-	accessRestore *sourceAccessRestore
+	// buildAccess applies the access declaration with build acceptance.
+	buildAccess func(context.Context) context.Context
 
 	// ADR-20261031130000: subscriptions this deploy disabled or re-enabled,
 	// restored if the deploy rolls back.
@@ -105,7 +104,7 @@ type sourceRefWorkPolicyChange struct {
 }
 
 func sourceRefManifestNeedsRollback(staged sourceRefManifestStaged) bool {
-	return staged.cronIntent != nil || staged.accessRestore != nil || staged.scalingChanged || staged.retryPolicyChanged || staged.lifecycleChanged || len(staged.edgeRuleChanges) > 0 ||
+	return staged.cronIntent != nil || staged.scalingChanged || staged.retryPolicyChanged || staged.lifecycleChanged || len(staged.edgeRuleChanges) > 0 ||
 		len(staged.cronIDs) > 0 || len(staged.triggerIDs) > 0 || len(staged.triggerWorkChanges) > 0 ||
 		len(staged.eventSubscriptionIDs) > 0 || len(staged.eventWorkChanges) > 0 || len(staged.eventRetryChanges) > 0 || len(staged.eventVersionChanges) > 0 ||
 		len(staged.workPolicyChanges) > 0 || len(staged.bindingIDs) > 0 || len(staged.queueBindingChanges) > 0 ||
@@ -1269,9 +1268,6 @@ func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Pro
 
 func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRefManifestStaged) error {
 	var errs []error
-	if err := s.restoreManifestAccess(ctx, staged.appID, staged.accessRestore); err != nil {
-		errs = append(errs, err)
-	}
 	if err := s.cancelSourceManifestCrons(ctx, staged); err != nil {
 		errs = append(errs, err)
 	}

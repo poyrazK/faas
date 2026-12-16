@@ -204,6 +204,84 @@ func callFirstPreviewTool(t *testing.T, session *mcp.ClientSession, name string,
 func TestFirstGitPreviewReconnectsToExactPrivateFastAPI(t *testing.T) {
 	t.Run("configured", func(t *testing.T) { testFirstGitPreviewReconnect(t, false) })
 	t.Run("missing_preview_secret", func(t *testing.T) { testFirstGitPreviewReconnect(t, true) })
+	t.Run("expired_pull_request", testFirstGitPreviewAfterExpiry)
+}
+
+func testFirstGitPreviewAfterExpiry(t *testing.T) {
+	ctx := t.Context()
+	head, archive, _ := firstPreviewFixtureArchive(t, false)
+	g := &firstPreviewGitHubFixture{archive: archive}
+	g.head.Store(&head)
+	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
+	var target atomic.Pointer[firstPreviewGatewayTarget]
+	var probes atomic.Int32
+	var wrong atomic.Bool
+	s.WithGatewaydControlURL(firstPreviewTestGateway(t, &target, &probes, &wrong).URL)
+	backend := httptest.NewServer(s.handler())
+	t.Cleanup(backend.Close)
+	client := api.NewClient(backend.URL, token)
+	review := func() api.FirstGitPreview {
+		t.Helper()
+		plan, err := client.PlanFirstGitPreview(ctx, api.FirstGitPreviewPlanRequest{PullRequest: firstPreviewTestPR, SourceRoot: "api", CheckPath: "/ready"})
+		if err != nil || plan.Status != "review_required" {
+			t.Fatalf("review preview: %s, %v", plan.Status, err)
+		}
+		return plan
+	}
+	apply := func(plan api.FirstGitPreview) state.Deployment {
+		t.Helper()
+		out, err := client.ApplyFirstGitPreview(ctx, plan.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep, err := store.DeploymentByID(ctx, out.DeploymentID)
+		if err != nil || dep.AppID == "" || dep.CommitSHA != head {
+			t.Fatalf("queued the wrong preview deployment: %s, %v", out.DeploymentID, err)
+		}
+		return dep
+	}
+	assertStale := func(plan api.FirstGitPreview) {
+		t.Helper()
+		_, err := client.ApplyFirstGitPreview(ctx, plan.OperationID)
+		var response *api.APIError
+		if !errors.As(err, &response) || response.Problem.Code != api.CodeSourceRefStale {
+			t.Fatalf("old review applied after its preview expired or was replaced: %v", err)
+		}
+	}
+
+	original := review()
+	first := apply(original)
+	if _, err := store.RefreshPRPreview(ctx, first.AppID, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	assertStale(original)
+	renewal := review()
+	expired, err := store.AppByID(ctx, first.AppID)
+	if err != nil || firstGitPreviewOpen(expired, time.Now()) {
+		t.Fatalf("review renewed the expired lease before approval: %v", err)
+	}
+	renewed := apply(renewal)
+	if renewed.AppID != first.AppID || renewed.ID == first.ID {
+		t.Fatal("approval did not renew the existing app with a new deployment")
+	}
+	if err := store.DeleteApp(ctx, renewed.AppID); err != nil {
+		t.Fatal(err)
+	}
+	assertStale(renewal)
+	replacementReview := review()
+	decoded, problem := decodeFirstGitPreview(replacementReview.OperationID, hostHMACKeyBytes(), acct)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	replacement := apply(replacementReview)
+	if replacement.AppID == first.AppID || replacement.AppID != decoded.previewID().String() ||
+		replacementReview.PreviewApp != original.PreviewApp {
+		t.Fatal("approval did not replace the deleted app at the reviewed hostname")
+	}
+	if retry := apply(replacementReview); retry.ID != replacement.ID {
+		t.Fatal("replacement apply did not recover the exact accepted deployment")
+	}
+	assertStale(renewal)
 }
 
 func testFirstGitPreviewReconnect(t *testing.T, needsSecret bool) {
@@ -433,10 +511,15 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Reviewed source ignores the incoming manifest. Its access step still
-	// clears an existing declaration, which must roll back before acceptance.
-	openAccess := state.AppManifestAccess{PublicAuthMode: api.AppPublicAuthModeOpen, DeclaredAccess: api.ServiceAccessPublic}
-	if _, err := s.writeAppAccess(ctx, previewID, previewApp.ManifestAccess(), openAccess); err != nil {
+	// Reviewed source ignores the incoming manifest. Successful queueing
+	// clears an existing declaration, but failures before queueing leave it.
+	manifest := previewApp.Manifest
+	manifest.DeclaredAccess = api.ServiceAccessPublic
+	requireAuthn := false
+	if _, err := store.UpdateApp(ctx, previewID, state.UpdateAppParams{
+		Manifest: &manifest, RequireAuthn: &requireAuthn, SetRequireAuthn: true,
+		PublicAuth: &state.AppPublicAuthUpdate{Mode: api.AppPublicAuthModeOpen}, SetPublicAuth: true,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	checkAccess := func(t *testing.T, declared, mode string, requireAuthn bool) {
@@ -446,7 +529,7 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 			t.Fatalf("preview access declaration %q, mode %q, require auth %v: %v", app.Manifest.DeclaredAccess, app.PublicAuthMode, app.RequireAuthn, err)
 		}
 	}
-	t.Run("failed source storage rolls back manifest access", func(t *testing.T) {
+	t.Run("failed source storage preserves manifest access", func(t *testing.T) {
 		t.Setenv("FAAS_STORAGE_BACKEND", "oci")
 		t.Setenv("FAAS_OCI_REGISTRY", "")
 		interrupted.loseRead.Store(true)
@@ -467,8 +550,9 @@ func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {
 		t.Fatal("the test did not interrupt first preview apply")
 	}
 	preview := accepted(plan.PreviewApp, plan.OperationID)
-	checkAccess(t, "", api.AppPublicAuthModeBearer, true)
+	checkAccess(t, api.ServiceAccessPublic, api.AppPublicAuthModeOpen, false)
 	reopen(plan, false, plan.PreviewApp, preview)
+	checkAccess(t, "", api.AppPublicAuthModeBearer, true)
 	verify(plan, preview, false)
 
 	expired := expiredFirstGitFixtureOperation(t, acct, plan.OperationID)
