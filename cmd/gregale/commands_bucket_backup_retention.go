@@ -23,7 +23,6 @@ const (
 	bucketBackupRetentionMaxRuns    = 4096
 	bucketBackupRetentionMaxObjects = 512 * bucketBackupLegacyPolicyMaxObjects
 	bucketBackupRetentionMaxDays    = 36500
-	bucketBackupRetentionMaxPages   = 32
 )
 
 type bucketBackupRetentionReader interface {
@@ -49,6 +48,8 @@ type bucketBackupRetentionReport struct {
 	Issues            []string                       `json:"issues,omitempty"`
 	selected          *observedBucketBackupRun
 	selectedBaseInUse bool
+	archiveIndex      bucketBackupRetiredIndex
+	reclaimed         []bucketBackupRetentionRun
 }
 
 type bucketBackupRetentionProgress struct {
@@ -83,9 +84,10 @@ type bucketBackupRetentionTotals struct {
 
 type observedBucketBackupRun struct {
 	bucketBackupRetentionRun
-	receipt  *bucketBackupVerifiedRun
-	manifest *bucketBackupManifest
-	snapshot *bucketBackupSnapshot
+	receipt   *bucketBackupVerifiedRun
+	manifest  *bucketBackupRetentionManifest
+	snapshot  *bucketBackupSnapshot
+	reclaimed bool
 }
 
 func cmdBucketBackupRetentionPreview(args []string) int {
@@ -201,6 +203,12 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 	if latest != nil {
 		report.Latest = latest.ID
 	}
+	if scan.Versioned && policy.Guarded {
+		report.archiveIndex, err = readBucketBackupRetiredIndex(ctx, target, name)
+		if err != nil {
+			return report, err
+		}
+	}
 	runIDs, inventoryErr := listBucketBackupRetentionRuns(ctx, target, base, scan.Versioned)
 	report.observe("run inventory", inventoryErr)
 	var checkpoint *bucketBackupRetentionCheckpoint
@@ -215,7 +223,12 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		defer closeCheckpoint()
 		checkpoint = opened
 	}
-	runs := scanBucketBackupRetentionRuns(ctx, target, policy, runIDs, checkpoint, scan.BatchRuns, &report)
+	scope, selected, err := readBucketBackupCleanupScope(ctx, target, policy, name, runIDs, checkpoint, cleanupID, scan.Versioned)
+	if err != nil {
+		return report, err
+	}
+	evidence := make(bucketBackupRetentionEvidence)
+	runs := scanBucketBackupRetentionRuns(ctx, target, policy, runIDs, checkpoint, scan.BatchRuns, evidence, scope, selected, &report)
 	if len(runs) != len(runIDs) {
 		for _, run := range runs {
 			report.Runs = append(report.Runs, run.bucketBackupRetentionRun)
@@ -223,9 +236,9 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		return report, nil
 	}
 
+	loadBucketBackupRetiredEvidence(ctx, target, policy, runs, &report, cleanupID, checkpoint != nil, evidence, scope, scan.guardOwner != "")
 	byID := assignBucketBackupRetention(runs, latest, cutoff, &report)
 	report.selected = byID[cleanupID]
-	loadBucketBackupRetiredEvidence(ctx, target, policy, runs, &report, cleanupID, checkpoint != nil)
 	for _, run := range runs {
 		report.Runs = append(report.Runs, run.bucketBackupRetentionRun)
 	}
@@ -233,12 +246,13 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		if guardRevision == "" && slices.ContainsFunc(runs, hasVersionedBucketBackupRun) {
 			report.observe("backup guard", errors.New("versioned backup records exist without a policy guard"))
 		}
-		collectBucketBackupRetentionVersions(ctx, target, runs, byID, &report, cleanupID)
+		collectBucketBackupRetentionVersions(ctx, target, runs, byID, &report, cleanupID, scope)
 	} else {
 		owned, protected := markBucketBackupRetentionPayloads(runs, byID, &report, cleanupID)
 		for _, run := range runs {
-			if run.manifest != nil && (run.State == "outside_retention" || run.State == "retired") && ctx.Err() == nil {
-				collectBucketBackupRetentionPayloads(ctx, target, run, owned, protected, &report)
+			if scope.includesOwner(run.BackupID) && run.manifest != nil &&
+				(run.State == "outside_retention" || run.State == "retired") && ctx.Err() == nil {
+				collectBucketBackupRetentionPayloads(ctx, target, run, owned, protected, &report, scope)
 			}
 		}
 	}
@@ -352,11 +366,11 @@ func listBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 	}
 	var err error
 	if versioned {
-		err = walkBucketBackupRetentionVersionPages(ctx, target, prefix, "/", 0, func(page s3backup.VersionPage) error {
+		err = walkBucketBackupRetentionVersionPages(ctx, target, prefix, "/", func(page s3backup.VersionPage) error {
 			return visit(page.Prefixes, len(page.Objects))
 		})
 	} else {
-		err = walkBucketBackupRetentionPages(ctx, target, prefix, "/", 0, func(page s3backup.ListPage) error {
+		err = walkBucketBackupRetentionPages(ctx, target, prefix, "/", func(page s3backup.ListPage) error {
 			return visit(page.Prefixes, len(page.Objects))
 		})
 	}
@@ -364,12 +378,12 @@ func listBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 	return ids, err
 }
 
-func walkBucketBackupRetentionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string, maxPages int,
+func walkBucketBackupRetentionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string,
 	visit func(s3backup.ListPage) error,
 ) error {
 	cursor := ""
 	seen := make(map[string]bool)
-	for n := 0; maxPages == 0 || n < maxPages; n++ {
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -389,7 +403,6 @@ func walkBucketBackupRetentionPages(ctx context.Context, target bucketBackupRete
 		cursor = page.NextCursor
 		seen[cursor] = true
 	}
-	return errors.New("backup inventory exceeded its page limit")
 }
 
 func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionReader,
@@ -420,6 +433,8 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 		if !versioned && (snapshot.Versioned || snapshot.Base.ManifestVersionID != "") {
 			return run, errors.New("version-pinned backups require version-aware retention")
 		}
+		// The sealed snapshot digest and frozen base are sufficient for retention.
+		snapshot.Objects = nil
 		run.snapshot, run.State = &snapshot, "resumable"
 		return run, nil
 	}
@@ -444,7 +459,7 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 	if err := validateBucketBackupRetentionManifest(policy, run, manifest); err != nil {
 		return run, err
 	}
-	run.manifest = &manifest
+	run.manifest = backupRetentionManifest(manifest, nil)
 	return run, nil
 }
 

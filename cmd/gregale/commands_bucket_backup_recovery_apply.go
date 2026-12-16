@@ -140,7 +140,7 @@ func applyBackupRecovery(ctx context.Context, source bucketBackupReader, client 
 	for i, entry := range plan.Entries {
 		object := manifest.Objects[i]
 		if object.Key != entry.Key || object.Source.SizeBytes != entry.SizeBytes || object.SHA256 != entry.SHA256 ||
-			!object.bucketBackupMetadata.equal(entry.bucketBackupMetadata) {
+			!object.equal(entry.bucketBackupMetadata) {
 			return report, fmt.Errorf("recovery plan differs from the pinned manifest at object %q", entry.Key)
 		}
 	}

@@ -128,11 +128,10 @@ func bucketBackupVersionCleanupCandidates(report bucketBackupRetentionReport, in
 	}
 	// A selected live run may be the last reference to a version owned
 	// by an already retired backup. The archive proves its ownership.
-	selected := make(map[bucketBackupPayloadVersion]bucketBackupObject, len(report.selected.manifest.Objects))
+	selected := make(map[bucketBackupPayloadVersion]*bucketBackupRetentionReference, len(report.selected.manifest.Objects))
 	for _, object := range report.selected.manifest.Objects {
-		if object.PayloadBackupID == "" || includeArchivedReferences && archived[object.PayloadBackupID] {
-			key := bucketBackupPayloadKey(report.selected.BackupID, object)
-			selected[bucketBackupPayloadVersion{key, object.PayloadVersionID}] = object
+		if object.OwnerID == report.selected.BackupID || includeArchivedReferences && archived[object.OwnerID] {
+			selected[object.version()] = object
 		}
 	}
 	versions := make([]bucketBackupVersionCandidate, 0)
@@ -141,7 +140,7 @@ func bucketBackupVersionCleanupCandidates(report bucketBackupRetentionReport, in
 		if !ok || payload.State != "reclaim_candidate" {
 			continue
 		}
-		if payload.SizeBytes != object.Source.SizeBytes || payload.sha256 != object.SHA256 {
+		if payload.SizeBytes != object.SizeBytes || payload.sha256 != object.SHA256 {
 			return nil, fmt.Errorf("version %q of payload %q differs from its ownership evidence", payload.VersionID, payload.Key)
 		}
 		versions = append(versions, bucketBackupVersionCandidate{

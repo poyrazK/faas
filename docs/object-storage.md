@@ -1243,13 +1243,15 @@ from the frozen base of a resumable incremental run.
 A missing manifest, incomplete listing, changing run inventory, or
 unverifiable ownership suppresses reclaim candidates. The report shows
 observed unverified bytes separately and exits nonzero when the inventory is
-incomplete. A preview is bounded to 4,096 active runs and 512,000 records
-of current ownership evidence. Retired runs with no remaining payloads
-or references from a resumable run preserve their archived indexes
-without consuming the object evidence limit. The preview uses destination
+incomplete. A full preview is bounded to 4,096 active runs and 512,000
+distinct payload proofs. A payload reused by several manifests counts once
+when its key, version, size, and checksum agree. Cleanup planning checks all
+live references to the selected backup's payload keys and inventories those
+keys. A policy with too much distinct evidence for a full preview can still
+plan cleanup for an individual eligible run. The preview uses destination
 reads only and estimates payloads visible in the inventory. Versions,
-delete markers, and provider retention policies can affect the bytes that
-a future cleanup can reclaim.
+delete markers, and provider retention policies affect the bytes that a
+cleanup can reclaim.
 
 #### Resume a large retention scan
 
@@ -1277,7 +1279,11 @@ cleanup can invalidate earlier observations. Existing policies can still run
 a full scan without `--state`. After migrating a legacy policy through its first
 reviewed cleanup, it can use checkpoints too. Pass the same `--state` to
 `retention-plan` to reuse a completed scan. Apply rebuilds the inventory from
-the destination under its guard before deleting reviewed objects.
+the destination under its guard before deleting reviewed objects. Versioned
+apply records fully reclaimed runs in the policy's cleanup index after
+confirming the original manifest version and all payload versions are gone.
+Later scans reuse those records. A selected archive or a frozen base still
+uses the archived manifest and its retirement receipt.
 
 #### Preview retention in a versioned backup bucket
 

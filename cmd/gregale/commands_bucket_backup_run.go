@@ -325,7 +325,7 @@ func (c remoteBucketBackupCheckpoints) save(ctx context.Context, name string, re
 	if err != nil {
 		return err
 	}
-	if saved.SHA256 != record.SHA256 || !saved.bucketBackupMetadata.equal(record.bucketBackupMetadata) {
+	if saved.SHA256 != record.SHA256 || !saved.equal(record.bucketBackupMetadata) {
 		return errors.New("source bytes or metadata differ from the durable backup checkpoint")
 	}
 	return nil

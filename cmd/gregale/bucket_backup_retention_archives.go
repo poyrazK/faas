@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
@@ -38,17 +39,8 @@ func observeBucketBackupRetirement(ctx context.Context, target bucketBackupReten
 		return errors.New("archived manifest differs from the backup policy or receipt")
 	}
 	run.State, run.ArchiveVersionID = "retired", version
+	run.CapturedAt = run.CapturedAt.UTC()
 	return nil
-}
-
-func bucketBackupRetentionObjectCount(run *observedBucketBackupRun) int {
-	if run.manifest != nil {
-		return len(run.manifest.Objects)
-	}
-	if run.snapshot != nil {
-		return len(run.snapshot.Objects)
-	}
-	return 0
 }
 
 // A selected cleanup and a frozen base still need every reference from their
@@ -56,42 +48,75 @@ func bucketBackupRetentionObjectCount(run *observedBucketBackupRun) int {
 // still present. Deleted payloads must not consume the inventory budget.
 func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRetentionReader, policy bucketBackupPolicy,
 	runs []*observedBucketBackupRun, report *bucketBackupRetentionReport, cleanupID string, recheck bool,
+	evidence bucketBackupRetentionEvidence, scope *bucketBackupCleanupScope, indexReclaimed bool,
 ) {
 	full := map[string]bool{cleanupID: true}
-	count := 0
 	for _, run := range runs {
 		if run.snapshot != nil {
 			full[run.snapshot.Base.ID] = true
 		}
-		count += bucketBackupRetentionObjectCount(run)
 	}
+	var archived []*observedBucketBackupRun
 	for _, run := range runs {
-		if run.State != "retired" {
-			continue
+		if run.State == "retired" && (!run.reclaimed || full[run.BackupID]) {
+			archived = append(archived, run)
 		}
+	}
+	read := func(run *observedBucketBackupRun) error {
+		if run.reclaimed {
+			// A selected run or frozen base still needs its full evidence.
+			observed, err := observeBucketBackupRun(ctx, target, policy, report.Policy, run.RunID, report.Versioned)
+			if err != nil {
+				return err
+			}
+			if observed.bucketBackupRetentionRun != run.bucketBackupRetentionRun {
+				return errors.New("reclaimed archive differs from the observed retirement")
+			}
+			*run = *observed
+		} else if recheck {
+			current := *run
+			if err := observeBucketBackupRetirement(ctx, target, policy, report.Policy, &current); err != nil {
+				return err
+			}
+			if current.ArchiveVersionID != run.ArchiveVersionID {
+				return errors.New("archived manifest version changed since the checkpoint")
+			}
+		}
+		fullEvidence := full[run.BackupID]
+		if fullEvidence && run.manifest != nil {
+			return nil
+		}
+		if !fullEvidence && !scope.includesOwner(run.BackupID) {
+			// Check legacy out-of-scope archives during guarded apply so
+			// empty namespaces can be recorded for future scans.
+			if indexReclaimed && report.Versioned && run.ManifestVersionID != "" {
+				present, err := listBucketBackupArchivedPayloads(ctx, target, run, true)
+				run.reclaimed = err == nil && len(present) == 0
+				return err
+			}
+			return nil
+		}
+		return loadBucketBackupRetiredRun(ctx, target, policy, report.Policy, run, report.Versioned, fullEvidence)
+	}
+	for batch := range slices.Chunk(archived, bucketBackupRetentionParallelism) {
 		if err := ctx.Err(); err != nil {
 			report.observe("archived backup inventory deadline", err)
 			return
 		}
-		if recheck {
-			current := *run
-			err := observeBucketBackupRetirement(ctx, target, policy, report.Policy, &current)
-			if err == nil && current.ArchiveVersionID != run.ArchiveVersionID {
-				err = errors.New("archived manifest version changed since the checkpoint")
-			}
+		for i, err := range readBucketBackupRetentionBatch(batch, read) {
+			run := batch[i]
 			if err != nil {
-				report.observe("recheck archived manifest for "+run.BackupID, err)
+				report.observe("archived manifest for "+run.BackupID, err)
 				continue
 			}
-		}
-		if err := loadBucketBackupRetiredRun(ctx, target, policy, report.Policy, run, report.Versioned, full[run.BackupID]); err != nil {
-			report.observe("archived manifest for "+run.BackupID, err)
-			continue
-		}
-		count += bucketBackupRetentionObjectCount(run)
-		if count > bucketBackupRetentionMaxObjects {
-			report.observe("archive inventory", errors.New("backup inventory exceeds its object evidence limit"))
-			return
+			if run.reclaimed {
+				report.reclaimed = append(report.reclaimed, run.bucketBackupRetentionRun)
+			}
+			scope.filter(run.manifest)
+			if err := evidence.intern(run.manifest); err != nil {
+				report.observe("archive inventory", err)
+				return
+			}
 		}
 	}
 }
@@ -104,6 +129,7 @@ func loadBucketBackupRetiredRun(ctx context.Context, target bucketBackupRetentio
 		var err error
 		present, err = listBucketBackupArchivedPayloads(ctx, target, run, versioned)
 		if err != nil || len(present) == 0 {
+			run.reclaimed = err == nil && versioned && run.ManifestVersionID != ""
 			return err
 		}
 	}
@@ -115,17 +141,7 @@ func loadBucketBackupRetiredRun(ctx context.Context, target bucketBackupRetentio
 	if err := validateBucketBackupRetentionManifest(policy, run, manifest); err != nil {
 		return err
 	}
-	if !full {
-		var owned []bucketBackupObject
-		for _, object := range manifest.Objects {
-			id := bucketBackupPayloadVersion{bucketBackupPayloadKey(run.BackupID, object), object.PayloadVersionID}
-			if object.PayloadBackupID == "" && present[id] {
-				owned = append(owned, object)
-			}
-		}
-		manifest.Objects = owned
-	}
-	run.manifest = &manifest
+	run.manifest = backupRetentionManifest(manifest, present)
 	return nil
 }
 
@@ -143,6 +159,9 @@ func listBucketBackupArchivedPayloads(ctx context.Context, target bucketBackupRe
 		if present[id] {
 			return errors.New("repeated row in archived payload inventory")
 		}
+		if len(present) >= 2*bucketBackupRetentionMaxObjects {
+			return errBucketBackupVersionInventoryLimit
+		}
 		present[id] = true
 		// A legacy manifest owns the key without specifying a version.
 		present[bucketBackupPayloadVersion{key: key}] = true
@@ -152,7 +171,7 @@ func listBucketBackupArchivedPayloads(ctx context.Context, target bucketBackupRe
 		// Confirm the original is absent from the version inventory as
 		// well as unreadable, including for archives with no payloads left.
 		manifest := bucketBackupManifestKey(run.BackupID)
-		err := walkBucketBackupRetentionVersionPages(ctx, target, namespace, "", bucketBackupRetentionMaxPages, func(page s3backup.VersionPage) error {
+		err := walkBucketBackupRetentionVersionPages(ctx, target, namespace, "", func(page s3backup.VersionPage) error {
 			if len(page.Prefixes) != 0 {
 				return errors.New("unexpected grouped prefix in archived payload inventory")
 			}
@@ -176,7 +195,7 @@ func listBucketBackupArchivedPayloads(ctx context.Context, target bucketBackupRe
 		})
 		return present, err
 	}
-	err := walkBucketBackupRetentionPages(ctx, target, prefix, "", bucketBackupRetentionMaxPages, func(page s3backup.ListPage) error {
+	err := walkBucketBackupRetentionPages(ctx, target, prefix, "", func(page s3backup.ListPage) error {
 		if len(page.Prefixes) != 0 {
 			return errors.New("unexpected grouped prefix in archived payload inventory")
 		}

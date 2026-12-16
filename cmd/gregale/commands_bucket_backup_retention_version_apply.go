@@ -125,13 +125,17 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			}
 		}
 	}
-	if err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume); err != nil {
+	report, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume)
+	if err != nil {
 		return result, err
 	}
 	if !policy.Guarded {
 		if err := enableBucketBackupGuardProtocol(ctx, target, plan.Policy, policy, etag); err != nil {
 			return result, err
 		}
+	}
+	if err := journal.saveRetiredIndex(ctx, report.archiveIndex, report.reclaimed); err != nil {
+		return result, err
 	}
 	if !resume {
 		if err := saveExactVersionCleanupRecord(ctx, target, journal.base+"intent.json", digest); err != nil {
@@ -167,43 +171,43 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 
 func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackupVersionCleanupJournal,
 	plan bucketBackupVersionCleanupPlan, retirement bucketBackupVersionRetirement, resume bool,
-) error {
+) (bucketBackupRetentionReport, error) {
 	scan := bucketBackupRetentionScanOptions{Versioned: true, guardOwner: journal.guardOwner}
 	report, err := inspectBucketBackupRetention(ctx, journal.store, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, scan, plan.BackupID)
 	if err != nil {
-		return err
+		return report, err
 	}
 	run, err := bucketBackupCleanupRun(report, plan.BackupID)
 	if err != nil {
-		return err
+		return report, err
 	}
 	if report.selectedBaseInUse {
-		return errors.New("selected backup is the frozen base of a resumable run")
+		return report, errors.New("selected backup is the frozen base of a resumable run")
 	}
 	if run.RunID != plan.RunID || run.ManifestSHA256 != plan.ManifestSHA256 ||
 		run.ManifestVersionID != plan.ManifestVersionID || report.Source != plan.Source {
-		return errors.New("selected run or manifest changed after the plan was saved")
+		return report, errors.New("selected run or manifest changed after the plan was saved")
 	}
 	switch {
 	case plan.ArchiveVersionID != "" && run.ArchiveVersionID != plan.ArchiveVersionID:
-		return errors.New("archived manifest version changed after the plan was saved")
+		return report, errors.New("archived manifest version changed after the plan was saved")
 	case plan.ArchiveVersionID == "" && run.ArchiveVersionID != "" &&
 		(!resume || run.ArchiveVersionID != retirement.ArchiveVersionID):
-		return errors.New("retired manifest does not match the cleanup journal")
+		return report, errors.New("retired manifest does not match the cleanup journal")
 	}
 	if !resume {
 		raw, err := json.Marshal(report)
 		if err != nil {
-			return err
+			return report, err
 		}
 		if bucketBackupDigest(raw) != plan.InventorySHA {
-			return errors.New("versioned retention inventory changed; review a fresh plan")
+			return report, errors.New("versioned retention inventory changed; review a fresh plan")
 		}
 	}
 
 	candidates, err := bucketBackupVersionCleanupCandidates(report, plan.ArchiveVersionID == "")
 	if err != nil {
-		return err
+		return report, err
 	}
 	eligible := make(map[bucketBackupPayloadVersion]bucketBackupVersionCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -221,13 +225,13 @@ func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackup
 		if resume && !listed[id] {
 			requested, err := journal.requested(ctx, bucketBackupVersionDeletion{Key: payload.Key, VersionID: payload.VersionID})
 			if err != nil {
-				return err
+				return report, err
 			}
 			if requested {
 				continue
 			}
 		}
-		return fmt.Errorf("payload %q version %q is no longer a reviewed reclaim candidate", id.key, id.versionID)
+		return report, fmt.Errorf("payload %q version %q is no longer a reviewed reclaim candidate", id.key, id.versionID)
 	}
-	return nil
+	return report, nil
 }

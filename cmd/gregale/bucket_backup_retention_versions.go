@@ -14,7 +14,7 @@ type bucketBackupVersionInventoryReader interface {
 	ListVersions(context.Context, string, string, s3backup.VersionCursor) (s3backup.VersionPage, error)
 }
 
-func walkBucketBackupRetentionVersionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string, maxPages int,
+func walkBucketBackupRetentionVersionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string,
 	visit func(s3backup.VersionPage) error,
 ) error {
 	reader, ok := target.(bucketBackupVersionInventoryReader)
@@ -23,7 +23,7 @@ func walkBucketBackupRetentionVersionPages(ctx context.Context, target bucketBac
 	}
 	var cursor s3backup.VersionCursor
 	seen := make(map[s3backup.VersionCursor]bool)
-	for n := 0; maxPages == 0 || n < maxPages; n++ {
+	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -43,7 +43,6 @@ func walkBucketBackupRetentionVersionPages(ctx context.Context, target bucketBac
 		cursor = page.Next
 		seen[cursor] = true
 	}
-	return errors.New("backup version inventory exceeded its page limit")
 }
 
 type bucketBackupPayloadVersion struct {
@@ -65,7 +64,7 @@ func hasVersionedBucketBackupRun(run *observedBucketBackupRun) bool {
 }
 
 func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBackupRetentionReader, runs []*observedBucketBackupRun,
-	byID map[string]*observedBucketBackupRun, report *bucketBackupRetentionReport, cleanupID string,
+	byID map[string]*observedBucketBackupRun, report *bucketBackupRetentionReport, cleanupID string, scope *bucketBackupCleanupScope,
 ) {
 	evidence := bucketBackupVersionEvidence{
 		owned:    make(map[bucketBackupPayloadVersion]bucketBackupPayloadProof),
@@ -77,12 +76,11 @@ func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBack
 			continue
 		}
 		for _, object := range run.manifest.Objects {
-			id := bucketBackupPayloadVersion{bucketBackupPayloadKey(run.BackupID, object), object.PayloadVersionID}
-			if id.versionID == "" {
-				evidence.legacy[id.key] = true
+			if object.VersionID == "" {
+				evidence.legacy[object.Key] = true
 			}
-			if object.PayloadBackupID == "" {
-				evidence.owned[id] = bucketBackupPayloadProof{object.Source.SizeBytes, object.SHA256}
+			if object.OwnerID == run.BackupID {
+				evidence.owned[object.version()] = object.proof()
 			}
 		}
 	}
@@ -110,10 +108,10 @@ func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBack
 		if ctx.Err() != nil {
 			break
 		}
-		if run.State == "abandoned" || (run.State == "retired" && run.manifest == nil) {
+		if !scope.includesOwner(run.BackupID) || run.State == "abandoned" || (run.State == "retired" && run.manifest == nil) {
 			continue
 		}
-		err := evidence.collectRun(ctx, target, run, report)
+		err := evidence.collectRun(ctx, target, run, report, scope)
 		report.observe("version inventory for "+run.BackupID, err)
 		if errors.Is(err, errBucketBackupVersionInventoryLimit) {
 			break
@@ -124,11 +122,10 @@ func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBack
 	}
 }
 
-func (e *bucketBackupVersionEvidence) protect(manifest *bucketBackupManifest, report *bucketBackupRetentionReport) {
+func (e *bucketBackupVersionEvidence) protect(manifest *bucketBackupRetentionManifest, report *bucketBackupRetentionReport) {
 	unknown := false
 	for _, object := range manifest.Objects {
-		id := bucketBackupPayloadVersion{bucketBackupPayloadKey(manifest.ID, object), object.PayloadVersionID}
-		proof := bucketBackupPayloadProof{object.Source.SizeBytes, object.SHA256}
+		id, proof := object.version(), object.proof()
 		owned, ok := e.owned[id]
 		if !ok || owned != proof {
 			unknown = true
@@ -141,7 +138,7 @@ func (e *bucketBackupVersionEvidence) protect(manifest *bucketBackupManifest, re
 }
 
 func (e *bucketBackupVersionEvidence) collectRun(ctx context.Context, target bucketBackupRetentionReader,
-	run *observedBucketBackupRun, report *bucketBackupRetentionReport,
+	run *observedBucketBackupRun, report *bucketBackupRetentionReport, scope *bucketBackupCleanupScope,
 ) error {
 	prefix := bucketBackupNamespace + run.BackupID + "/"
 	manifestKey := bucketBackupManifestKey(run.BackupID)
@@ -149,13 +146,13 @@ func (e *bucketBackupVersionEvidence) collectRun(ctx context.Context, target buc
 	seen := make(map[bucketBackupPayloadVersion]bool)
 	latest := make(map[string]bool)
 	reclaimable := run.State == "outside_retention" || run.State == "retired"
-	err := walkBucketBackupRetentionVersionPages(ctx, target, prefix, "", bucketBackupRetentionMaxPages, func(page s3backup.VersionPage) error {
+	err := walkBucketBackupRetentionVersionPages(ctx, target, prefix, "", func(page s3backup.VersionPage) error {
 		if len(page.Prefixes) != 0 {
 			return errors.New("unexpected grouped prefix in payload version inventory")
 		}
 		for _, version := range page.Objects {
 			id := bucketBackupPayloadVersion{version.Key, version.VersionID}
-			if seen[id] || version.Latest && latest[id.key] ||
+			if len(seen) >= bucketBackupRetentionMaxObjects || seen[id] || version.Latest && latest[id.key] ||
 				version.SizeBytes < 0 || version.SizeBytes > api.MaxObjectUploadBytes {
 				return errors.New("invalid, repeated or oversized backup version inventory")
 			}
@@ -163,7 +160,7 @@ func (e *bucketBackupVersionEvidence) collectRun(ctx context.Context, target buc
 			if version.Latest {
 				latest[id.key] = true
 			}
-			isPayload := strings.HasPrefix(id.key, prefix+"objects/")
+			isPayload := strings.HasPrefix(id.key, prefix+"objects/") && scope.includesInventoryKey(run.BackupID, id.key)
 			if isPayload {
 				if e.observed == bucketBackupRetentionMaxObjects {
 					return errBucketBackupVersionInventoryLimit

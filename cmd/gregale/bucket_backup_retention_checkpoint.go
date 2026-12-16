@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sync"
 )
 
 type bucketBackupRetentionScanOptions struct {
@@ -51,10 +53,10 @@ type bucketBackupRetentionCheckpointEntry struct {
 }
 
 type bucketBackupRetentionObservation struct {
-	Run      bucketBackupRetentionRun `json:"run"`
-	Receipt  *bucketBackupVerifiedRun `json:"receipt,omitempty"`
-	Manifest *bucketBackupManifest    `json:"manifest,omitempty"`
-	Snapshot *bucketBackupSnapshot    `json:"snapshot,omitempty"`
+	Run      bucketBackupRetentionRun       `json:"run"`
+	Receipt  *bucketBackupVerifiedRun       `json:"receipt,omitempty"`
+	Manifest *bucketBackupRetentionManifest `json:"manifest,omitempty"`
+	Snapshot *bucketBackupSnapshot          `json:"snapshot,omitempty"`
 }
 
 const bucketBackupRetentionCheckpointMax = 2*bucketBackupManifestMax + bucketBackupPolicyRecordMax
@@ -110,7 +112,7 @@ func openBucketBackupRetentionCheckpoint(options bucketBackupRetentionScanOption
 		Latest             *bucketBackupVerifiedRun
 		RunIDs             []string
 		ObservationVersion int
-	}{scope, policy, guardRevision, latest, runIDs, 3})
+	}{scope, policy, guardRevision, latest, runIDs, 4})
 	if err != nil {
 		closeLock()
 		return nil, nil, err
@@ -163,7 +165,10 @@ func (c *bucketBackupRetentionCheckpoint) load(name, runID string) (*observedBuc
 	if observation.Run.RunID != runID || observation.Run.BackupID != bucketBackupPolicyID(name, runID) {
 		return nil, errors.New("retention checkpoint observation belongs to a different run")
 	}
-	return &observedBucketBackupRun{observation.Run, observation.Receipt, observation.Manifest, observation.Snapshot}, nil
+	return &observedBucketBackupRun{
+		bucketBackupRetentionRun: observation.Run, receipt: observation.Receipt,
+		manifest: observation.Manifest, snapshot: observation.Snapshot,
+	}, nil
 }
 
 func (c *bucketBackupRetentionCheckpoint) save(run *observedBucketBackupRun) error {
@@ -186,49 +191,88 @@ func (c *bucketBackupRetentionCheckpoint) save(run *observedBucketBackupRun) err
 	return persistBucketCheckpoint(c.entryPath(run.RunID), "backup retention", contents.Bytes())
 }
 
+const bucketBackupRetentionParallelism = 12
+
+func readBucketBackupRetentionBatch[T, R any](items []T, read func(T) R) []R {
+	if len(items) == 1 {
+		return []R{read(items[0])}
+	}
+	results := make([]R, len(items))
+	var group sync.WaitGroup
+	for i, item := range items {
+		group.Go(func() { results[i] = read(item) })
+	}
+	group.Wait()
+	return results
+}
+
 func scanBucketBackupRetentionRuns(ctx context.Context, target bucketBackupRetentionReader, policy bucketBackupPolicy,
-	runIDs []string, checkpoint *bucketBackupRetentionCheckpoint, batchRuns int, report *bucketBackupRetentionReport,
+	runIDs []string, checkpoint *bucketBackupRetentionCheckpoint, batchRuns int,
+	evidence bucketBackupRetentionEvidence, scope *bucketBackupCleanupScope, selected *observedBucketBackupRun,
+	report *bucketBackupRetentionReport,
 ) []*observedBucketBackupRun {
+	type observation struct {
+		run   *observedBucketBackupRun
+		err   error
+		fresh bool
+	}
 	runs := make([]*observedBucketBackupRun, 0, len(runIDs))
-	visited, activeRuns, objectCount := 0, 0, 0
-	for _, runID := range runIDs {
+	visited, activeRuns := 0, 0
+	parallelism := bucketBackupRetentionParallelism
+	if checkpoint != nil {
+		parallelism = 1
+	}
+	read := func(runID string) observation {
+		if selected != nil && runID == selected.RunID {
+			return observation{run: selected}
+		}
+		if saved, ok := report.archiveIndex.runs[runID]; ok {
+			return observation{run: &observedBucketBackupRun{bucketBackupRetentionRun: saved, reclaimed: true}}
+		}
+		run, err := checkpoint.load(report.Policy, runID)
+		if run != nil || err != nil {
+			return observation{run: run, err: err}
+		}
+		if batchRuns > 0 && visited == batchRuns {
+			return observation{err: errors.New("batch finished; resume the scan with the same state directory")}
+		}
+		run, err = observeBucketBackupRun(ctx, target, policy, report.Policy, runID, report.Versioned)
+		return observation{run: run, err: err, fresh: true}
+	}
+scan:
+	for batch := range slices.Chunk(runIDs, parallelism) {
 		if ctx.Err() != nil {
 			break
 		}
-		run, err := checkpoint.load(report.Policy, runID)
-		if err != nil {
-			report.observe("checkpoint for run "+runID, err)
-			break
-		}
-		fresh := run == nil
-		if fresh {
-			if batchRuns > 0 && visited == batchRuns {
-				report.observe("backup run scan", errors.New("batch finished; resume the scan with the same state directory"))
-				break
+		for i, item := range readBucketBackupRetentionBatch(batch, read) {
+			run := item.run
+			report.observe("run "+batch[i], item.err)
+			if run == nil {
+				break scan
 			}
-			visited++
-			run, err = observeBucketBackupRun(ctx, target, policy, report.Policy, runID, report.Versioned)
-			report.observe("run "+runID, err)
-		}
-		if run.State != "retired" && run.State != "abandoned" {
-			activeRuns++
-			if activeRuns > bucketBackupRetentionMaxRuns {
-				report.observe("backup run inventory", fmt.Errorf("inventory exceeds the limit of %d active runs", bucketBackupRetentionMaxRuns))
-				break
+			if run.State != "retired" && run.State != "abandoned" {
+				activeRuns++
+				if activeRuns > bucketBackupRetentionMaxRuns {
+					report.observe("backup run inventory", fmt.Errorf("inventory exceeds the limit of %d active runs", bucketBackupRetentionMaxRuns))
+					break scan
+				}
 			}
-		}
-		objectCount += bucketBackupRetentionObjectCount(run)
-		if objectCount > bucketBackupRetentionMaxObjects {
-			report.observe("backup run scan", errors.New("backup inventory exceeds its object evidence limit"))
-			break
-		}
-		if fresh && err == nil {
-			if err := checkpoint.save(run); err != nil {
-				report.observe("checkpoint for run "+runID, err)
-				break
+			if item.fresh {
+				visited++
+				if item.err == nil {
+					if err := checkpoint.save(run); err != nil {
+						report.observe("checkpoint for run "+run.RunID, err)
+						break scan
+					}
+				}
 			}
+			scope.filter(run.manifest)
+			if err := evidence.intern(run.manifest); err != nil {
+				report.observe("backup run scan", err)
+				break scan
+			}
+			runs = append(runs, run)
 		}
-		runs = append(runs, run)
 	}
 	report.observe("backup run scan deadline", ctx.Err())
 	if checkpoint != nil && len(runs) != len(runIDs) {

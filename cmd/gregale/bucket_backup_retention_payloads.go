@@ -65,19 +65,16 @@ func markBucketBackupRetentionPayloads(runs []*observedBucketBackupRun, byID map
 			continue
 		}
 		for _, object := range run.manifest.Objects {
-			if object.PayloadBackupID == "" {
-				key := bucketBackupPayloadKey(run.BackupID, object)
-				owned[key] = bucketBackupPayloadProof{size: object.Source.SizeBytes, digest: object.SHA256}
+			if object.OwnerID == run.BackupID {
+				owned[object.Key] = object.proof()
 			}
 		}
 	}
-	mark := func(manifest *bucketBackupManifest) {
+	mark := func(manifest *bucketBackupRetentionManifest) {
 		unknown := false
 		for _, object := range manifest.Objects {
-			key := bucketBackupPayloadKey(manifest.ID, object)
-			protected[key] = true
-			proof, ok := owned[key]
-			if !ok || proof.size != object.Source.SizeBytes || proof.digest != object.SHA256 {
+			protected[object.Key] = true
+			if proof, ok := owned[object.Key]; !ok || proof != object.proof() {
 				unknown = true
 			}
 		}
@@ -116,16 +113,19 @@ func matchBucketBackupRetentionBase(snapshot *bucketBackupSnapshot, byID map[str
 }
 
 func collectBucketBackupRetentionPayloads(ctx context.Context, target bucketBackupRetentionReader, run *observedBucketBackupRun,
-	owned map[string]bucketBackupPayloadProof, protected map[string]bool, report *bucketBackupRetentionReport,
+	owned map[string]bucketBackupPayloadProof, protected map[string]bool, report *bucketBackupRetentionReport, scope *bucketBackupCleanupScope,
 ) {
 	prefix := bucketBackupNamespace + run.BackupID + "/objects/"
 	seen := make(map[string]bool)
 	unknown := false
-	err := walkBucketBackupRetentionPages(ctx, target, prefix, "", bucketBackupRetentionMaxPages, func(page s3backup.ListPage) error {
+	err := walkBucketBackupRetentionPages(ctx, target, prefix, "", func(page s3backup.ListPage) error {
 		if len(page.Prefixes) != 0 {
 			return errors.New("unexpected grouped prefix in payload inventory")
 		}
 		for _, object := range page.Objects {
+			if !scope.includesInventoryKey(run.BackupID, object.Key) {
+				continue
+			}
 			if !strings.HasPrefix(object.Key, prefix) || seen[object.Key] ||
 				object.SizeBytes < 0 || object.SizeBytes > api.MaxObjectUploadBytes ||
 				len(seen) == bucketBackupPolicyMaxObjects || len(report.Payloads) == bucketBackupRetentionMaxObjects {
@@ -154,8 +154,7 @@ func collectBucketBackupRetentionPayloads(ctx context.Context, target bucketBack
 	}
 	if err == nil && run.manifest != nil {
 		for _, object := range run.manifest.Objects {
-			key := bucketBackupPayloadKey(run.BackupID, object)
-			if object.PayloadBackupID == "" && protected[key] && !seen[key] {
+			if object.OwnerID == run.BackupID && protected[object.Key] && !seen[object.Key] {
 				report.observe("payload inventory for "+run.BackupID, errors.New("a protected payload is missing from the destination"))
 				break
 			}

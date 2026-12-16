@@ -202,8 +202,7 @@ func TestLargeScheduledBackupVerifiesPinnedPagesAndSharedPayloads(t *testing.T) 
 	report := bucketBackupRetentionReport{Complete: true}
 	evidence := bucketBackupVersionEvidence{owned: map[bucketBackupPayloadVersion]bucketBackupPayloadProof{}, required: map[bucketBackupPayloadVersion]bucketBackupPayloadProof{}}
 	for _, object := range oldEvidence.manifest.Objects {
-		id := bucketBackupPayloadVersion{bucketBackupPayloadKey(old.ID, object), object.PayloadVersionID}
-		evidence.owned[id] = bucketBackupPayloadProof{object.Source.SizeBytes, object.SHA256}
+		evidence.owned[object.version()] = object.proof()
 	}
 	evidence.protect(newEvidence.manifest, &report)
 	if !report.Complete || len(evidence.required) != 10000 {
@@ -215,7 +214,11 @@ func TestLargeScheduledBackupVerifiesPinnedPagesAndSharedPayloads(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer root.Close()
-	last := newEvidence.manifest.Objects[9999]
+	restorable, err := readBucketBackupManifest(ctx, store, latest.ID, latest.ManifestSHA256, latest.ManifestVersionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := restorable.Objects[9999]
 	if err := restoreBucketBackupObject(ctx, store, root, latest.ID, "09999", last); err != nil {
 		t.Fatal(err)
 	}

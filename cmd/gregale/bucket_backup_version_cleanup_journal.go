@@ -194,7 +194,7 @@ func observeExactBackupVersion(ctx context.Context, target bucketBackupRetention
 	deletion bucketBackupVersionDeletion,
 ) (bool, error) {
 	listed := false
-	err := walkBucketBackupRetentionVersionPages(ctx, target, deletion.Key, "", bucketBackupRetentionMaxPages, func(page s3backup.VersionPage) error {
+	err := walkBucketBackupRetentionVersionPages(ctx, target, deletion.Key, "", func(page s3backup.VersionPage) error {
 		for _, item := range page.Objects {
 			if item.Key == deletion.Key && item.VersionID == deletion.VersionID {
 				if item.DeleteMarker || listed {

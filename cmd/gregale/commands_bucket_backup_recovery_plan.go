@@ -307,7 +307,7 @@ func readBucketBackupRecoveryPlan(path string) (bucketBackupRecoveryPlan, string
 	var bytes int64
 	for _, entry := range plan.Entries {
 		if !objectstorage.ValidRequestKey(entry.Key) || seen[entry.Key] || !validBucketFileHash(entry.SHA256) ||
-			!entry.bucketBackupMetadata.valid() ||
+			!entry.valid() ||
 			entry.SizeBytes < 0 || entry.SizeBytes > api.MaxObjectUploadBytes || entry.SizeBytes > math.MaxInt64-bytes ||
 			entry.Action != "create" && entry.Action != "conflict" {
 			return plan, "", errors.New("invalid or repeated backup recovery entry")

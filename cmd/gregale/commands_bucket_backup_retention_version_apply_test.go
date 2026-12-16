@@ -29,6 +29,7 @@ type retentionVersionApplyFixture struct {
 
 	mu             sync.Mutex
 	backupDeletes  map[retentionVersionDelete]int
+	reads          map[string]int
 	interrupt      retentionVersionDelete
 	failListForKey string
 	failArchivePut string
@@ -65,7 +66,30 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	putRetentionTestVersion(data, versions, shared, "keep-shared-sibling", []byte("over"), false)
 	putRetentionTestVersion(data, versions, old.ManifestKey, "keep-manifest-sibling", []byte("unreviewed"), false)
 
-	fixture := &retentionVersionApplyFixture{data: data, versions: versions, backupDeletes: make(map[retentionVersionDelete]int)}
+	cold := latest
+	cold.RunID = uuid.NewString()
+	cold.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(policy+"runs/"+cold.RunID)).String()
+	cold.ManifestKey = "gregale-backups/" + cold.ID + "/manifest.json"
+	cold.ObjectCount, cold.Transfer = 0, nil
+	var empty retentionTestPinnedManifest
+	if err := json.Unmarshal(data.entries[latest.ManifestKey], &empty); err != nil {
+		t.Fatal(err)
+	}
+	empty.ID, empty.Incremental, empty.Objects = cold.ID, false, []map[string]any{}
+	data.entries[cold.ManifestKey] = marshalRetentionVersionTest(t, empty)
+	pinRetentionTestManifest(t, data, versions, &cold, "cold-original-manifest")
+	coldRun := policy + "runs/" + cold.RunID + "/"
+	coldReceiptKey := coldRun + "verified.json"
+	putRetentionTestVersion(data, versions, coldRun+"retired-manifest.json", "cold-archived-manifest", data.entries[cold.ManifestKey], false)
+	data.entries[coldRun+"version-retirement.json"] = marshalRetentionVersionTest(t, map[string]string{
+		"manifest_version_id": cold.ManifestVersionID, "archive_version_id": "cold-archived-manifest",
+	})
+	delete(versions, cold.ManifestKey)
+	delete(data.entries, cold.ManifestKey)
+	fixture := &retentionVersionApplyFixture{
+		data: data, versions: versions,
+		backupDeletes: make(map[retentionVersionDelete]int), reads: make(map[string]int),
+	}
 	target := fixture.serve(t)
 	options := []string{"--endpoint", target.URL, "--region", "test", "--destination", "backups", "--json"}
 	path := filepath.Join(t.TempDir(), "reviewed.json")
@@ -113,6 +137,14 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 			fixture.backupDeletes, versions[archiveKey], data.entries[retirementKey])
 	}
 
+	var index map[string]json.RawMessage
+	if err := json.Unmarshal(data.entries[policy+"cleanup/reclaimed-runs.json"], &index); err != nil || index[cold.RunID] == nil {
+		t.Fatalf("guarded apply did not index the empty historical archive: %v", err)
+	}
+	coldReads := fixture.reads[coldReceiptKey]
+	if coldReads == 0 {
+		t.Fatal("first apply indexed retirement without reading the run receipt")
+	}
 	fixture.blocked = payload
 	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "AccessDenied") ||
 		fixture.backupDeletes[manifest] != 1 || fixture.backupDeletes[payload] != 1 || len(data.entries[retirementKey]) == 0 {
@@ -138,6 +170,9 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	if code, replay, stderr := runCLI(t, apply...); code != 0 || replay != stdout ||
 		fixture.backupDeletes[manifest] != 1 || fixture.backupDeletes[payload] != 2 || len(fixture.backupDeletes) != 2 {
 		t.Fatalf("completed replay repeated a deletion or changed the receipt: %d %s %s %+v", code, replay, stderr, fixture.backupDeletes)
+	}
+	if fixture.reads[coldReceiptKey] != coldReads {
+		t.Fatal("cleanup retries fetched the previously indexed archive")
 	}
 	if len(versions[expired]) != 1 || versions[expired][0].ID != "keep-expired-marker" ||
 		len(versions[old.ManifestKey]) != 1 || versions[old.ManifestKey][0].ID != "keep-manifest-sibling" ||
@@ -178,6 +213,9 @@ func (f *retentionVersionApplyFixture) serve(t *testing.T) *httptest.Server {
 		defer f.mu.Unlock()
 		key, object := strings.CutPrefix(r.URL.Path, "/backups/")
 		q := r.URL.Query()
+		if r.Method == http.MethodGet && object && f.reads != nil {
+			f.reads[key]++
+		}
 		switch {
 		case r.Method == http.MethodGet && strings.TrimSuffix(r.URL.Path, "/") == "/backups" && q.Has("versioning"):
 			_, _ = io.WriteString(w, "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
