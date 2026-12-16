@@ -259,11 +259,21 @@ rollback that restores databases (`--restore-databases`), a project rollback
 and its undo can't be held yet: in a protected environment they need an
 owner or admin.
 
-Until configuration, scaling and routing changes can wait for approval, a
-developer gets `project_environment_approval_required` for them in a
-protected environment: setting or rotating variables and secrets, the
-project environment's configuration and feature flags, scaling, app settings
-such as RAM, and route changes. Pausing an app and maintenance mode stay open.
+**Configuration, scaling and routing changes wait too.** In a protected
+production environment, a developer's change to variables or secrets, the
+project environment's configuration or feature flags, scaling, app settings
+such as RAM, or routes answers `428 environment_change_approval_required`
+with the change's id and approve command. Nothing changes yet. The change
+shows the approver the request and the names it touches, never a value.
+Once it is approved, repeat the same command and it applies, once. With
+`--wait-for-approval` the CLI waits for the decision and repeats it for you:
+
+```sh
+gregale --wait-for-approval env set --app shop-api LOG_LEVEL=info
+```
+
+Pausing an app and maintenance mode stay open. Other protected environments
+keep changing only through an approved plan or promotion.
 
 Not held, so incident response stays fast: lowering traffic, aborting a
 rollout, automatic rollbacks and pausing an app. Releasing a release set into

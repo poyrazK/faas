@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -135,6 +136,19 @@ func printEnvironmentChange(c api.EnvironmentChange) {
 	if c.RollbackTo != "" {
 		_, _ = fmt.Fprintf(osStdout, "  rollback to: %s\n", c.RollbackTo)
 	}
+	if heldRequestKind(c.Kind) {
+		var req struct {
+			Method string   `json:"method"`
+			Path   string   `json:"path"`
+			Keys   []string `json:"keys"`
+		}
+		if json.Unmarshal(c.Summary, &req) == nil && req.Method != "" {
+			_, _ = fmt.Fprintf(osStdout, "  request: %s %s\n", req.Method, req.Path)
+			if len(req.Keys) > 0 {
+				_, _ = fmt.Fprintf(osStdout, "  names: %s\n", strings.Join(req.Keys, ", "))
+			}
+		}
+	}
 	if c.Deployment != "" {
 		_, _ = fmt.Fprintf(osStdout, "  release: %s\n", c.Deployment)
 	}
@@ -212,6 +226,12 @@ func cmdEnvironmentChangeDecide(args []string, approve bool) int {
 	return renderEnvironmentChangeDecision(out, startErr)
 }
 
+// heldRequestKind reports whether kind is a held request, which applies
+// when its requester repeats it (ADR-20261205155648 amendment 6).
+func heldRequestKind(kind string) bool {
+	return kind == "config" || kind == "scaling" || kind == "routing"
+}
+
 // startApprovedChange starts what an approved change unlocks: a held
 // deploy's release through the ordinary promote, a held rollback through
 // the ordinary rollback. started is false when there is nothing to start.
@@ -236,6 +256,10 @@ func renderEnvironmentChangeDecision(out environmentChangeDecision, startErr err
 	PrintOK(osStdout, "Approved change %s.", c.ID)
 	if c.Kind == "rollback" {
 		return renderApprovedRollback(out, startErr)
+	}
+	if heldRequestKind(c.Kind) {
+		PrintProgress(osStdout, "It applies when %s repeats the same command (with --wait-for-approval it repeats on its own).", c.RequestedBy)
+		return 0
 	}
 	switch {
 	case out.Started:

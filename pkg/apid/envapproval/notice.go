@@ -52,6 +52,9 @@ func OutcomeMail(v api.EnvironmentChange, event, actor, comment string) (subject
 	if v.Kind == string(state.EnvironmentChangeRollback) {
 		return rollbackOutcomeMail(v, where, event, actor, comment)
 	}
+	if state.EnvironmentChangeKind(v.Kind).IsRequest() {
+		return requestOutcomeMail(v, event, actor, comment)
+	}
 	var outcome string
 	switch event {
 	case state.ReleaseApprovalEventEnvironmentChangeApproved:
@@ -87,6 +90,25 @@ func rollbackOutcomeMail(v api.EnvironmentChange, where, event, actor, comment s
 		return "", "", false
 	}
 	return "[Gregale] " + subject, outcomeBody(v, outcome, comment, "this rollback"), true
+}
+
+func requestOutcomeMail(v api.EnvironmentChange, event, actor, comment string) (subject, body string, ok bool) {
+	where := fmt.Sprintf("the %s environment of project %s", v.Environment, v.Project)
+	var outcome string
+	switch event {
+	case state.ReleaseApprovalEventEnvironmentChangeApproved:
+		subject = "Change approved in " + v.Environment
+		outcome = fmt.Sprintf("%s approved your %s change in %s. Repeat the same command to apply it; with --wait-for-approval the CLI already repeats it.", actor, v.Kind, where)
+	case state.ReleaseApprovalEventEnvironmentChangeRejected:
+		subject = "Change rejected in " + v.Environment
+		outcome = fmt.Sprintf("%s rejected your %s change in %s. Nothing changed.", actor, v.Kind, where)
+	case state.ReleaseApprovalEventEnvironmentChangeExpired:
+		subject = "Change approval timed out in " + v.Environment
+		outcome = fmt.Sprintf("Nobody decided your %s change in %s in time. Nothing changed; run the command again to ask anew.", v.Kind, where)
+	default:
+		return "", "", false
+	}
+	return "[Gregale] " + subject, outcomeBody(v, outcome, comment, "this change"), true
 }
 
 func outcomeBody(v api.EnvironmentChange, outcome, comment, what string) string {

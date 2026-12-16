@@ -14,6 +14,8 @@ ALTER TABLE environment_changes VALIDATE CONSTRAINT environment_changes_kind_v2_
 
 ALTER TABLE environment_changes VALIDATE CONSTRAINT environment_changes_rollback_check;
 
+ALTER TABLE environment_changes VALIDATE CONSTRAINT environment_changes_request_check;
+
 ALTER TABLE environment_changes DROP CONSTRAINT IF EXISTS environment_changes_kind_check;
 
 -- One pending rollback per app and environment: a newer one supersedes it.
@@ -31,8 +33,23 @@ END $$;
 CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS environment_changes_pending_rollback_uniq
     ON environment_changes (app_id, environment_id) WHERE kind = 'rollback' AND state = 'pending';
 
+-- A held request is found by its environment, requester and fingerprint.
+-- +goose StatementBegin
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = 'environment_changes_request_idx' AND NOT i.indisvalid) THEN
+  EXECUTE 'DROP INDEX environment_changes_request_idx';
+ END IF;
+END $$;
+-- +goose StatementEnd
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS environment_changes_request_idx
+    ON environment_changes (environment_id, requested_by_account_id, request_fingerprint, created_at DESC)
+    WHERE request_fingerprint <> '';
+
 -- +goose Down
 SET lock_timeout = '5s';
+DROP INDEX CONCURRENTLY IF EXISTS environment_changes_request_idx;
 DROP INDEX CONCURRENTLY IF EXISTS environment_changes_pending_rollback_uniq;
 -- The original comes back NOT VALID: held rollbacks may exist until
 -- 20261216150000100's down deletes them.

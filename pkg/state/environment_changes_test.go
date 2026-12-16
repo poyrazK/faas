@@ -143,6 +143,48 @@ func testEnvironmentChanges(t *testing.T, store state.Store) {
 	testEnvironmentChangePolicy(t, changes, acct.ID, project.ID, env)
 	testEnvironmentChangeRollbacks(t, changes, state.EnvironmentChange{AccountID: acct.ID, ProjectID: project.ID,
 		EnvironmentID: env.ID, AppID: app.ID, RequestedByAccountID: acct.ID, RequestedByPrincipal: "dev@example.test"}, second.ID)
+	testEnvironmentChangeRequests(t, changes, state.EnvironmentChange{AccountID: acct.ID, ProjectID: project.ID,
+		EnvironmentID: env.ID, RequestedByAccountID: acct.ID, RequestedByPrincipal: "dev@example.test"})
+}
+
+// testEnvironmentChangeRequests pins held requests (amendment 6): found by
+// requester and fingerprint, used once after approval, never before.
+func testEnvironmentChangeRequests(t *testing.T, changes state.EnvironmentChangeStore, base state.EnvironmentChange) {
+	t.Helper()
+	ctx := context.Background()
+	c := base
+	c.Kind, c.RequestFingerprint, c.Summary, c.ExpiresAt = state.EnvironmentChangeConfig, "fp-1", []byte(`{"keys":["API_KEY"]}`), time.Now().Add(time.Hour)
+	if _, err := changes.HoldRequest(ctx, state.EnvironmentChange{Kind: state.EnvironmentChangeConfig}); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("holding an empty request = %v, want ErrInvalidArgument", err)
+	}
+	noFingerprint := c
+	noFingerprint.RequestFingerprint = ""
+	if _, err := changes.HoldRequest(ctx, noFingerprint); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("holding a request with no fingerprint = %v, want ErrInvalidArgument", err)
+	}
+	held, err := changes.HoldRequest(ctx, c)
+	if err != nil || held.Kind != state.EnvironmentChangeConfig || held.AppID != "" || held.State != state.EnvironmentChangePending {
+		t.Fatalf("held request = %+v %v", held, err)
+	}
+	if got, err := changes.LatestRequestChange(ctx, base.EnvironmentID, base.RequestedByAccountID, "fp-1"); err != nil || got.ID != held.ID {
+		t.Fatalf("latest request = %+v %v", got, err)
+	}
+	if _, err := changes.LatestRequestChange(ctx, base.EnvironmentID, base.RequestedByAccountID, "fp-2"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("another fingerprint = %v, want ErrNotFound", err)
+	}
+	if _, err := changes.ConsumeRequestChange(ctx, held.ID, time.Now()); !errors.Is(err, state.ErrEnvironmentChangeNotPending) {
+		t.Fatalf("using a pending request = %v, want ErrEnvironmentChangeNotPending", err)
+	}
+	if _, err := changes.DecideEnvironmentChange(ctx, state.EnvironmentChangeDecision{ID: held.ID, Approve: true, DecidedByPrincipal: "admin", Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	used, err := changes.ConsumeRequestChange(ctx, held.ID, time.Now())
+	if err != nil || used.AppliedAt == nil {
+		t.Fatalf("using an approved request = %+v %v", used, err)
+	}
+	if _, err := changes.ConsumeRequestChange(ctx, held.ID, time.Now()); !errors.Is(err, state.ErrEnvironmentChangeNotPending) {
+		t.Fatalf("using a request twice = %v, want ErrEnvironmentChangeNotPending", err)
+	}
 }
 
 // testEnvironmentChangeRollbacks pins held rollbacks (slice 2): a newer one

@@ -26,8 +26,9 @@ type EnvironmentChange struct {
 	Project     string `json:"project"`
 	Environment string `json:"environment"`
 	// Kind is "deploy", a release staged without traffic that starts once
-	// approved, or "rollback", a rollback to an earlier release that runs
-	// once approved.
+	// approved; "rollback", a rollback to an earlier release that runs once
+	// approved; or "config", "scaling" or "routing", a request that applies
+	// when its requester repeats it once approved.
 	Kind  string `json:"kind"`
 	State string `json:"state"`
 	App   string `json:"app,omitempty"`
@@ -75,6 +76,10 @@ const (
 	// admin to approve its held change in a protected environment, so it
 	// takes no traffic until then.
 	CodeEnvironmentChangeHeld = "environment_change_held"
+	// CodeEnvironmentChangeApprovalRequired means a configuration, scaling
+	// or routing request in a protected environment waits for an owner or
+	// admin; repeating the same request once it is approved applies it.
+	CodeEnvironmentChangeApprovalRequired = "environment_change_approval_required"
 	// CodeEnvironmentChangeNotPending means the held change was already
 	// decided, superseded by a newer one, or expired.
 	CodeEnvironmentChangeNotPending = "environment_change_not_pending"
@@ -95,6 +100,17 @@ func ErrEnvironmentChangeHeld(release, project, environment, changeID string) *P
 		return p.WithHint("Ask an owner or admin to run `" + EnvironmentChangeApproveCommand(project, environment, changeID) + "`.")
 	}
 	return p.WithHint("Deploy it again to ask for approval, or ask an owner or admin to deploy it.")
+}
+
+// ErrEnvironmentChangeApprovalRequired answers a held request: 428 with the
+// change, the path its status is read from, and how it is decided.
+func ErrEnvironmentChangeApprovalRequired(change EnvironmentChange, statusPath string) *Problem {
+	p := NewProblem(http.StatusPreconditionRequired, CodeEnvironmentChangeApprovalRequired, "Change waits for approval",
+		fmt.Sprintf("The %s environment is protected: this %s change waits for an owner or admin to approve it. Nothing changed yet.", change.Environment, change.Kind)).
+		WithHint("Ask an owner or admin to run `" + EnvironmentChangeApproveCommand(change.Project, change.Environment, change.ID) +
+			"`, then repeat the same command; with --wait-for-approval the CLI waits and repeats it for you.")
+	p.EnvironmentChange, p.EnvironmentChangePath = &change, statusPath
+	return p
 }
 
 // ErrEnvironmentChangeClosed refuses traffic for a release whose held change

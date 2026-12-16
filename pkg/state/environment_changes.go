@@ -29,6 +29,19 @@ const EnvironmentChangeDeploy EnvironmentChangeKind = "deploy"
 // once approved, while the release it replaces still serves.
 const EnvironmentChangeRollback EnvironmentChangeKind = "rollback"
 
+// Held requests (amendment 6): a configuration, scaling or routing request
+// that applies when its requester repeats it once approved.
+const (
+	EnvironmentChangeConfig  EnvironmentChangeKind = "config"
+	EnvironmentChangeScaling EnvironmentChangeKind = "scaling"
+	EnvironmentChangeRouting EnvironmentChangeKind = "routing"
+)
+
+// IsRequest reports whether k is a held request's kind.
+func (k EnvironmentChangeKind) IsRequest() bool {
+	return k == EnvironmentChangeConfig || k == EnvironmentChangeScaling || k == EnvironmentChangeRouting
+}
+
 // EnvironmentChangeState is a held change's stored state. A pending change
 // past its expiry is expired; nothing rewrites the row.
 type EnvironmentChangeState string
@@ -55,6 +68,11 @@ type EnvironmentChange struct {
 	// RollbackDeploymentID is a held rollback's target release. It is not
 	// DeploymentID, so a held deploy's lookup never finds a rollback.
 	RollbackDeploymentID string
+	// RequestFingerprint identifies a held request: its method, path, query
+	// and body digest. The body itself is never kept.
+	RequestFingerprint string
+	// AppliedAt is when the requester repeated an approved request.
+	AppliedAt *time.Time
 	// Summary is what the approver is shown: for a deploy, the release's
 	// source and commit. It never holds a secret value.
 	Summary              json.RawMessage
@@ -125,6 +143,16 @@ type EnvironmentChangeStore interface {
 	// ApprovedRollback returns the latest approved rollback of an app in an
 	// environment to one release, or ErrNotFound.
 	ApprovedRollback(ctx context.Context, appID, environmentID, targetDeploymentID string) (EnvironmentChange, error)
+	// HoldRequest records a pending held request. The caller fills every
+	// field but ID, DeploymentID, RollbackDeploymentID, State and the
+	// decision; Kind must be a request kind.
+	HoldRequest(ctx context.Context, change EnvironmentChange) (EnvironmentChange, error)
+	// LatestRequestChange returns the latest held request a requester made
+	// with fingerprint in an environment, or ErrNotFound.
+	LatestRequestChange(ctx context.Context, environmentID, requesterAccountID, fingerprint string) (EnvironmentChange, error)
+	// ConsumeRequestChange marks an approved held request used; it returns
+	// ErrEnvironmentChangeNotPending when it was not approved or was used.
+	ConsumeRequestChange(ctx context.Context, id string, now time.Time) (EnvironmentChange, error)
 	// EnvironmentChangePolicy returns an environment's own expiry and
 	// channels for held changes; the zero policy when it set none.
 	EnvironmentChangePolicy(ctx context.Context, environmentID string) (EnvironmentChangePolicy, error)
@@ -281,7 +309,11 @@ func deploymentHoldForCreate(ctx context.Context, d Deployment) (deploymentHoldI
 }
 
 func validateEnvironmentChange(c EnvironmentChange) error {
-	for _, id := range []string{c.AccountID, c.ProjectID, c.EnvironmentID, c.AppID} {
+	ids := []string{c.AccountID, c.ProjectID, c.EnvironmentID}
+	if c.AppID != "" || !c.Kind.IsRequest() {
+		ids = append(ids, c.AppID)
+	}
+	for _, id := range ids {
 		if _, err := uuid.Parse(id); err != nil {
 			return ErrInvalidArgument
 		}
@@ -363,7 +395,8 @@ func environmentChangeFromRow(r envsql.EnvironmentChange) EnvironmentChange {
 		ID: pgUUIDString(r.ID), AccountID: pgUUIDString(r.AccountID), ProjectID: pgUUIDString(r.ProjectID),
 		EnvironmentID: pgUUIDString(r.EnvironmentID), Kind: EnvironmentChangeKind(r.Kind),
 		AppID: pgUUIDString(r.AppID), DeploymentID: pgUUIDString(r.DeploymentID),
-		RollbackDeploymentID: pgUUIDString(r.RollbackDeploymentID), Summary: json.RawMessage(r.Summary),
+		RollbackDeploymentID: pgUUIDString(r.RollbackDeploymentID), RequestFingerprint: r.RequestFingerprint,
+		AppliedAt: pgTimeUTCPtr(r.AppliedAt), Summary: json.RawMessage(r.Summary),
 		RequestedByAccountID: pgUUIDString(r.RequestedByAccountID), RequestedByPrincipal: r.RequestedByPrincipal,
 		State: EnvironmentChangeState(r.State), DecidedByAccountID: pgUUIDString(r.DecidedByAccountID),
 		DecidedByPrincipal: r.DecidedByPrincipal, DecisionComment: r.DecisionComment,

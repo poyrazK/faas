@@ -14,16 +14,29 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// protectedChange names a change ADR-20261205155648 decision 5 holds in a
-// protected environment but that cannot wait for approval yet (slices 3 and
-// 4). Until it can, the guard lets only callers who act directly make it.
-type protectedChange string
+// protectedChange names the kind of a request ADR-20261205155648 decision 5
+// holds in a protected production environment (slices 3 and 4). A caller who
+// does not act directly gets a held change; repeating the same request once
+// it is approved applies it (amendment 6).
+type protectedChange state.EnvironmentChangeKind
 
 const (
-	protectedChangeConfig  protectedChange = "changing environment variables, secrets, configuration or feature flags"
-	protectedChangeScaling protectedChange = "changing the app's settings, scaling or routing"
-	protectedChangeRouting protectedChange = "changing routes"
+	protectedChangeConfig  = protectedChange(state.EnvironmentChangeConfig)
+	protectedChangeScaling = protectedChange(state.EnvironmentChangeScaling)
+	protectedChangeRouting = protectedChange(state.EnvironmentChangeRouting)
 )
+
+// what describes the change for a refusal when it cannot be held.
+func (c protectedChange) what() string {
+	switch c {
+	case protectedChangeConfig:
+		return "changing environment variables, secrets, configuration or feature flags"
+	case protectedChangeScaling:
+		return "changing the app's settings or scaling"
+	default:
+		return "changing routes"
+	}
+}
 
 // protectedChangeRoutes are the write routes whose change decision 5 holds
 // and which the guard refuses to a developer or key in a protected
@@ -95,11 +108,14 @@ func protectedChangePattern(pattern string) string {
 	return strings.Replace(pattern, "/v1/orgs/{organization}/apps/", "/v1/apps/", 1)
 }
 
-// protectedChangeGuard refuses a change decision 5 holds, in a protected
-// environment of a company project, to a caller who does not act there
-// directly, while protected_environment_approvals is on. With the flag off
-// the handlers' own protection rules stand. Personal apps and projects carry
-// no access grant, and their one person acts directly, so they pass.
+// protectedChangeGuard holds a request decision 5 holds, in the protected
+// production environment of a company project, for a caller who does not
+// act there directly, while protected_environment_approvals is on: it
+// answers 428 with the held change, and lets the same request through once
+// after it is approved (amendment 6). Other environments keep the handlers'
+// own rules (promotion or plan only), as does everything with the flag off.
+// Personal apps and projects carry no access grant, and their one person
+// acts directly, so they pass.
 func (s *server) protectedChangeGuard(next accountHandler) accountHandler {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		change, ok := protectedChangeRoutes[protectedChangePattern(r.Pattern)]
@@ -117,7 +133,7 @@ func (s *server) protectedChangeGuard(next accountHandler) accountHandler {
 
 func (s *server) protectedChangeProblem(r *http.Request, change protectedChange) *api.Problem {
 	app, environment, ok := protectedChangeTarget(r)
-	if !ok || !s.environmentApprovalsOn(app) {
+	if !ok || environmentSlugForScope(environment) != "production" || !s.environmentApprovalsOn(app) {
 		return nil
 	}
 	if change == protectedChangeScaling && r.Method == http.MethodPatch && onlyNeverHeldSettings(r) {
@@ -127,7 +143,7 @@ func (s *server) protectedChangeProblem(r *http.Request, change protectedChange)
 	if p != nil || direct {
 		return p
 	}
-	return api.ErrProtectedChangeNeedsApprover(env.Slug, string(change))
+	return s.heldRequestProblem(r, app, env, change)
 }
 
 // protectedChangeTarget names the company app (or, for a project route, a
@@ -146,11 +162,14 @@ func protectedChangeTarget(r *http.Request) (state.App, string, bool) {
 	if !ok || grant.App.ProjectID == "" {
 		return state.App{}, "", false
 	}
-	environment := strings.TrimSpace(r.URL.Query().Get("environment"))
+	query := r.URL.Query()
+	environment := strings.TrimSpace(query.Get("environment"))
 	if environment == "" {
-		environment = "production"
+		// Variables and secrets name their environment by scope; the default
+		// scope overlays production.
+		environment = strings.TrimSpace(query.Get(scopeQueryParam))
 	}
-	return grant.App, environment, true
+	return grant.App, environmentSlugForScope(environment), true
 }
 
 // onlyNeverHeldSettings reports whether a PATCH body sets only fields

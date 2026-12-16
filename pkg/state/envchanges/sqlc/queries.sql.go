@@ -12,7 +12,7 @@ import (
 )
 
 const approvedRollback = `-- name: ApprovedRollback :one
-SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id FROM environment_changes
+SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at FROM environment_changes
 WHERE app_id = $1::uuid AND environment_id = $2::uuid
   AND rollback_deployment_id = $3::uuid
   AND kind = 'rollback' AND state = 'approved'
@@ -50,12 +50,14 @@ func (q *Queries) ApprovedRollback(ctx context.Context, db DBTX, arg ApprovedRol
 		&i.DecidedAt,
 		&i.ExpiryNotifiedAt,
 		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
 	)
 	return i, err
 }
 
 const changeByID = `-- name: ChangeByID :one
-SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id FROM environment_changes WHERE id = $1
+SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at FROM environment_changes WHERE id = $1
 `
 
 func (q *Queries) ChangeByID(ctx context.Context, db DBTX, id pgtype.UUID) (EnvironmentChange, error) {
@@ -81,12 +83,14 @@ func (q *Queries) ChangeByID(ctx context.Context, db DBTX, id pgtype.UUID) (Envi
 		&i.DecidedAt,
 		&i.ExpiryNotifiedAt,
 		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
 	)
 	return i, err
 }
 
 const changeForDeployment = `-- name: ChangeForDeployment :one
-SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id FROM environment_changes
+SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at FROM environment_changes
 WHERE deployment_id = $1
 ORDER BY created_at DESC
 LIMIT 1
@@ -116,6 +120,8 @@ func (q *Queries) ChangeForDeployment(ctx context.Context, db DBTX, deploymentID
 		&i.DecidedAt,
 		&i.ExpiryNotifiedAt,
 		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
 	)
 	return i, err
 }
@@ -148,7 +154,7 @@ WHERE id IN (
     LIMIT $3::integer
     FOR UPDATE SKIP LOCKED
 )
-RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id
+RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at
 `
 
 type ClaimExpiredChangesParams struct {
@@ -189,6 +195,8 @@ func (q *Queries) ClaimExpiredChanges(ctx context.Context, db DBTX, arg ClaimExp
 			&i.DecidedAt,
 			&i.ExpiryNotifiedAt,
 			&i.RollbackDeploymentID,
+			&i.RequestFingerprint,
+			&i.AppliedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -200,13 +208,54 @@ func (q *Queries) ClaimExpiredChanges(ctx context.Context, db DBTX, arg ClaimExp
 	return items, nil
 }
 
+const consumeRequestChange = `-- name: ConsumeRequestChange :one
+UPDATE environment_changes SET applied_at = $1::timestamptz
+WHERE id = $2::uuid AND state = 'approved' AND request_fingerprint <> '' AND applied_at IS NULL
+RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at
+`
+
+type ConsumeRequestChangeParams struct {
+	Now pgtype.Timestamptz
+	ID  pgtype.UUID
+}
+
+// An approved held request is used once.
+func (q *Queries) ConsumeRequestChange(ctx context.Context, db DBTX, arg ConsumeRequestChangeParams) (EnvironmentChange, error) {
+	row := db.QueryRow(ctx, consumeRequestChange, arg.Now, arg.ID)
+	var i EnvironmentChange
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ProjectID,
+		&i.EnvironmentID,
+		&i.Kind,
+		&i.AppID,
+		&i.DeploymentID,
+		&i.Summary,
+		&i.RequestedByAccountID,
+		&i.RequestedByPrincipal,
+		&i.State,
+		&i.DecidedByAccountID,
+		&i.DecidedByPrincipal,
+		&i.DecisionComment,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.ExpiryNotifiedAt,
+		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
+	)
+	return i, err
+}
+
 const decideChange = `-- name: DecideChange :one
 UPDATE environment_changes
 SET state = $1::text, decided_by_account_id = $2,
     decided_by_principal = $3::text,
     decision_comment = $4::text, decided_at = $5::timestamptz
 WHERE id = $6::uuid AND state = 'pending' AND expires_at > $5::timestamptz
-RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id
+RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at
 `
 
 type DecideChangeParams struct {
@@ -249,6 +298,8 @@ func (q *Queries) DecideChange(ctx context.Context, db DBTX, arg DecideChangePar
 		&i.DecidedAt,
 		&i.ExpiryNotifiedAt,
 		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
 	)
 	return i, err
 }
@@ -256,13 +307,15 @@ func (q *Queries) DecideChange(ctx context.Context, db DBTX, arg DecideChangePar
 const insertChange = `-- name: InsertChange :one
 INSERT INTO environment_changes (
     id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary,
-    requested_by_account_id, requested_by_principal, expires_at, created_at, rollback_deployment_id
+    requested_by_account_id, requested_by_principal, expires_at, created_at, rollback_deployment_id,
+    request_fingerprint
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    $10, $11, $12, $13
+    $10, $11, $12, $13,
+    $14
 )
-RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id
+RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at
 `
 
 type InsertChangeParams struct {
@@ -279,6 +332,7 @@ type InsertChangeParams struct {
 	ExpiresAt            pgtype.Timestamptz
 	CreatedAt            pgtype.Timestamptz
 	RollbackDeploymentID pgtype.UUID
+	RequestFingerprint   string
 }
 
 func (q *Queries) InsertChange(ctx context.Context, db DBTX, arg InsertChangeParams) (EnvironmentChange, error) {
@@ -296,6 +350,7 @@ func (q *Queries) InsertChange(ctx context.Context, db DBTX, arg InsertChangePar
 		arg.ExpiresAt,
 		arg.CreatedAt,
 		arg.RollbackDeploymentID,
+		arg.RequestFingerprint,
 	)
 	var i EnvironmentChange
 	err := row.Scan(
@@ -318,12 +373,60 @@ func (q *Queries) InsertChange(ctx context.Context, db DBTX, arg InsertChangePar
 		&i.DecidedAt,
 		&i.ExpiryNotifiedAt,
 		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
+	)
+	return i, err
+}
+
+const latestRequestChange = `-- name: LatestRequestChange :one
+SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at FROM environment_changes
+WHERE environment_id = $1::uuid
+  AND requested_by_account_id = $2::uuid
+  AND request_fingerprint = $3::text AND request_fingerprint <> ''
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type LatestRequestChangeParams struct {
+	EnvironmentID        pgtype.UUID
+	RequestedByAccountID pgtype.UUID
+	RequestFingerprint   string
+}
+
+// The latest held request one requester made with one fingerprint in an
+// environment.
+func (q *Queries) LatestRequestChange(ctx context.Context, db DBTX, arg LatestRequestChangeParams) (EnvironmentChange, error) {
+	row := db.QueryRow(ctx, latestRequestChange, arg.EnvironmentID, arg.RequestedByAccountID, arg.RequestFingerprint)
+	var i EnvironmentChange
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ProjectID,
+		&i.EnvironmentID,
+		&i.Kind,
+		&i.AppID,
+		&i.DeploymentID,
+		&i.Summary,
+		&i.RequestedByAccountID,
+		&i.RequestedByPrincipal,
+		&i.State,
+		&i.DecidedByAccountID,
+		&i.DecidedByPrincipal,
+		&i.DecisionComment,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.ExpiryNotifiedAt,
+		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
 	)
 	return i, err
 }
 
 const listChanges = `-- name: ListChanges :many
-SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id FROM environment_changes
+SELECT id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at FROM environment_changes
 WHERE environment_id = $1::uuid
 ORDER BY created_at DESC, id DESC
 LIMIT $2::integer
@@ -364,6 +467,8 @@ func (q *Queries) ListChanges(ctx context.Context, db DBTX, arg ListChangesParam
 			&i.DecidedAt,
 			&i.ExpiryNotifiedAt,
 			&i.RollbackDeploymentID,
+			&i.RequestFingerprint,
+			&i.AppliedAt,
 		); err != nil {
 			return nil, err
 		}

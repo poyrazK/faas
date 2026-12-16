@@ -28,4 +28,6 @@ type EnvironmentChange struct {
 	DecidedAt            pgtype.Timestamptz
 	ExpiryNotifiedAt     pgtype.Timestamptz
 	RollbackDeploymentID pgtype.UUID
+	RequestFingerprint   string
+	AppliedAt            pgtype.Timestamptz
 }

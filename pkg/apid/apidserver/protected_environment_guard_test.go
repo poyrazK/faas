@@ -1,6 +1,7 @@
 package apidserver_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -20,11 +22,12 @@ type protectedChangeServer interface {
 	ProtectedChangeProblemForTest(*http.Request, string, state.App) *api.Problem
 }
 
-// Until configuration, scaling and routing changes can wait for approval
-// (ADR-20261205155648 slices 3–4), a protected environment refuses them to a
-// developer or plain key; owners, admins and their login keys make them,
-// pausing stays open, and with the flag off nothing changes.
-func TestProtectedEnvironmentRefusesUnheldChangesToDevelopers(t *testing.T) {
+// A developer's or plain key's configuration, scaling or routing change in
+// a protected production waits for approval (ADR-20261205155648 slices 3–4,
+// amendment 6); owners, admins and their login keys make it, pausing stays
+// open, other environments keep their own rules, and with the flag off
+// nothing changes.
+func TestProtectedEnvironmentHoldsDevelopersRequests(t *testing.T) {
 	f, _ := newHeldEnvironmentFixture(t, true)
 	srv := f.srv.(protectedChangeServer)
 	adminKey := &state.APIKey{ID: "k-admin", AccountID: f.admin.ID, OrgID: f.org.ID, OrgRole: state.OrgRoleAdmin, Scopes: []string{api.ScopeDeployWrite}}
@@ -56,10 +59,16 @@ func TestProtectedEnvironmentRefusesUnheldChangesToDevelopers(t *testing.T) {
 			if (p != nil) != tc.refused {
 				t.Fatalf("problem = %+v, want refused=%v", p, tc.refused)
 			}
-			if p != nil && p.Code != api.CodeProjectEnvironmentApprovalRequired {
-				t.Fatalf("code = %s, want %s", p.Code, api.CodeProjectEnvironmentApprovalRequired)
+			if p != nil && (p.Code != api.CodeEnvironmentChangeApprovalRequired || p.EnvironmentChange == nil ||
+				p.EnvironmentChange.State != api.EnvironmentChangePending || p.EnvironmentChangePath == "") {
+				t.Fatalf("problem = %+v, want a held change", p)
 			}
 		})
+	}
+	staging := req(http.MethodPut, `{"value":"1"}`, f.developer, nil, f.asDevMem)
+	staging.URL.RawQuery = "scope=staging"
+	if p := srv.ProtectedChangeProblemForTest(staging, "PUT /v1/apps/{slug}/env/{key}", f.app); p != nil {
+		t.Fatalf("staging write: %+v, want the handler's own rules", p)
 	}
 	off, _ := newHeldEnvironmentFixture(t, false)
 	offSrv := off.srv.(protectedChangeServer)
@@ -115,5 +124,50 @@ func TestProtectedChangeRoutesCoverHeldFamilies(t *testing.T) {
 		if !registered[pattern] {
 			t.Errorf("protectedChangeExempt lists %s, which no handler registers", pattern)
 		}
+	}
+}
+
+// A held request applies when its requester repeats it once approved, once:
+// a pending one is shown again rather than asked twice, a different body is
+// a different request, and a used approval does not apply again.
+func TestHeldRequestAppliesWhenRepeatedOnceApproved(t *testing.T) {
+	f, _ := newHeldEnvironmentFixture(t, true)
+	srv := f.srv.(protectedChangeServer)
+	put := func(body string) *api.Problem {
+		r := httptest.NewRequest(http.MethodPut, "/v1/apps/held-shop-api/env/API_URL", strings.NewReader(body))
+		r.SetPathValue("key", "API_URL")
+		ctx := authmw.WithPrincipal(r.Context(), f.developer, nil, &f.asDevMem)
+		r = r.WithContext(ctx)
+		r = r.WithContext(authz.WithRequestOnContext(ctx, r))
+		return srv.ProtectedChangeProblemForTest(r, "PUT /v1/apps/{slug}/env/{key}", f.app)
+	}
+	first := put(`{"value":"https://a.example"}`)
+	if first == nil || first.EnvironmentChange == nil {
+		t.Fatalf("first request = %+v, want held", first)
+	}
+	change := first.EnvironmentChange
+	var summary struct {
+		Keys   []string `json:"keys"`
+		Fields []string `json:"fields"`
+	}
+	if err := json.Unmarshal(change.Summary, &summary); err != nil || len(summary.Keys) != 1 || summary.Keys[0] != "API_URL" ||
+		strings.Contains(string(change.Summary), "a.example") {
+		t.Fatalf("summary = %s (%v): want the key and never the value", change.Summary, err)
+	}
+	if again := put(`{"value":"https://a.example"}`); again == nil || again.EnvironmentChange.ID != change.ID {
+		t.Fatalf("repeat while pending = %+v, want the same change", again)
+	}
+	if other := put(`{"value":"https://b.example"}`); other == nil || other.EnvironmentChange.ID == change.ID {
+		t.Fatalf("a different value = %+v, want a new change", other)
+	}
+	if _, err := f.store.DecideEnvironmentChange(t.Context(), state.EnvironmentChangeDecision{ID: change.ID, Approve: true,
+		DecidedByAccountID: f.admin.ID, DecidedByPrincipal: "admin", Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if p := put(`{"value":"https://a.example"}`); p != nil {
+		t.Fatalf("approved repeat = %+v, want it to apply", p)
+	}
+	if p := put(`{"value":"https://a.example"}`); p == nil || p.EnvironmentChange.ID == change.ID {
+		t.Fatalf("second repeat = %+v, want a new held change", p)
 	}
 }

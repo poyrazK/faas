@@ -132,9 +132,9 @@ The owner decided these on 2026-12-05.
 2. Rollbacks. Built (amendment 5): app rollbacks, plain and checked, are
    held; database-restoring and project rollbacks are refused until they can
    be held.
-3. Configuration, secret and feature-flag changes (7). Refused to callers
-   who do not act directly until built (amendment 4).
-4. Scaling and routing. Refused the same way until built (amendment 4).
+3. Configuration, secret and feature-flag changes (7). Built (amendment 6):
+   held, applied when the requester repeats the request once approved.
+4. Scaling and routing. Built the same way (amendment 6).
 
 ## Amendment 1 (2026-12-08): held deploys refuse setting changes
 
@@ -249,6 +249,57 @@ Channel notices go through the release-approval event outbox, which keeps
 one event per release and event name, so a second held rollback to the same
 target in the same state is announced to channels only once; the requester
 is still mailed each decision.
+
+## Amendment 6 (2026-12-16): held requests apply when repeated (slices 3–4)
+
+Decision 7 had a held configuration change record its values, sealed, and
+apply them on approval. Applying a stored request inside apid means
+replaying it as the developer past checks the original request already met
+(MFA, scopes, verification) with no session behind it. The owner chose the
+model agent approvals use instead (ADR-20261104140058): nothing is stored
+but the request's fingerprint, and the requester repeats the request once it
+is approved.
+
+In a protected production environment, while the flag is on, every write
+route the guard lists (Amendment 4) holds for a caller who does not act
+directly: app variables and secrets (set, delete, batch, rotate, undo,
+rotation), config rollback, app settings other than pause and maintenance
+mode, scaling and route fixes, and the project environment's secrets,
+configuration, feature flags, flag rollback and rollout promotion, and
+workload routes. Kinds are `config`, `scaling` and `routing`. This replaces
+Amendment 4's refusal; the guard and its coverage test stay.
+
+- The request answers `428 environment_change_approval_required` with the
+  held change and `environment_change_path`, where its status is read.
+  Nothing changes.
+- The change keeps the request's fingerprint (method, path, query and a
+  SHA-256 of the body) and a summary the approver sees: the route, the path,
+  the names it touches (variable, secret, flag or workload names) and the
+  body's top-level field names. It never keeps a value, so decision 7's
+  "whether each value changes" is not shown.
+- Asking again with the same request while it is pending returns the same
+  change. A different body is a different request.
+- Once approved, the same requester (the person, or the account that
+  minted the key) sending the same request applies it, once, within the
+  environment's change expiry from the approval; the change records
+  `applied_at` and the audit log `environment.change_applied`. Any later
+  repeat asks anew.
+- With `--wait-for-approval` the CLI waits for the decision and repeats the
+  request itself, as it does for agent approvals. Without it, the developer
+  runs the same command again after approval. A command whose body changes
+  on every run (the batch variable endpoint carries a fresh `request_id`)
+  must use `--wait-for-approval`.
+- Decision 7's refusal when a key changed after the request is dropped: the
+  repeat applies the request as any direct write would, after an owner or
+  admin saw it.
+- Channel notices need a release (the release-approval event outbox is
+  keyed by release), so held requests are announced to the requester by mail
+  only; channels list them through `environment change list`.
+
+Protected environments other than production keep their own rule: their
+configuration changes only through an approved plan or promotion, for
+everyone. A request too large to fingerprint (over the JSON body limit), or
+with no requester account, is still refused to non-direct callers.
 
 ## Rejected alternatives
 

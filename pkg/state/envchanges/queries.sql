@@ -1,11 +1,13 @@
 -- name: InsertChange :one
 INSERT INTO environment_changes (
     id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary,
-    requested_by_account_id, requested_by_principal, expires_at, created_at, rollback_deployment_id
+    requested_by_account_id, requested_by_principal, expires_at, created_at, rollback_deployment_id,
+    request_fingerprint
 ) VALUES (
     sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(project_id), sqlc.arg(environment_id), sqlc.arg(kind),
     sqlc.narg(app_id), sqlc.narg(deployment_id), sqlc.arg(summary), sqlc.narg(requested_by_account_id),
-    sqlc.arg(requested_by_principal), sqlc.arg(expires_at), sqlc.arg(created_at), sqlc.narg(rollback_deployment_id)
+    sqlc.arg(requested_by_principal), sqlc.arg(expires_at), sqlc.arg(created_at), sqlc.narg(rollback_deployment_id),
+    sqlc.arg(request_fingerprint)
 )
 RETURNING *;
 
@@ -35,6 +37,22 @@ WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_
   AND kind = 'rollback' AND state = 'approved'
 ORDER BY decided_at DESC, id DESC
 LIMIT 1;
+
+-- name: LatestRequestChange :one
+-- The latest held request one requester made with one fingerprint in an
+-- environment.
+SELECT * FROM environment_changes
+WHERE environment_id = sqlc.arg(environment_id)::uuid
+  AND requested_by_account_id = sqlc.arg(requested_by_account_id)::uuid
+  AND request_fingerprint = sqlc.arg(request_fingerprint)::text AND request_fingerprint <> ''
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: ConsumeRequestChange :one
+-- An approved held request is used once.
+UPDATE environment_changes SET applied_at = sqlc.arg(now)::timestamptz
+WHERE id = sqlc.arg(id)::uuid AND state = 'approved' AND request_fingerprint <> '' AND applied_at IS NULL
+RETURNING *;
 
 -- name: ChangeByID :one
 SELECT * FROM environment_changes WHERE id = $1;
