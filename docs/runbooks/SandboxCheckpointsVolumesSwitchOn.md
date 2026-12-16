@@ -61,9 +61,13 @@ after section 3 passes.
 
 ## 3. Verify
 
-1. On the owner account, run the sandbox journey's two steps against
-   production (`scripts/e2e-journeys.sh`, `TestSandboxes`): `named_volumes`
-   and `checkpoints_and_volumes_cli` pass.
+1. On the owner account, run the sandbox journey against production
+   (`scripts/e2e-journeys.sh`, `TestSandboxes`): `checkpoint_volume_gating`,
+   `checkpoint_and_start`, `named_volumes` and `checkpoints_and_volumes_cli`
+   pass. The gating step logs whether each capability is hidden; on the owner
+   account both must read `false`. Before section 2 (or on an account without
+   the flags) the same step passes with both hidden, and the other three
+   skip.
 2. By hand once: create a session with a volume, write a file, pause it,
    checkpoint it, create a second session from the checkpoint, read the file
    back, then delete both sessions, the checkpoint and the volume.

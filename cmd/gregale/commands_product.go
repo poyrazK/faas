@@ -32,6 +32,8 @@ type productCommand struct {
 	amountMillicents                                                                         int64
 	after                                                                                    int
 	suspended, self                                                                          bool
+	// creditFee credits the month's plan fee (ADR-20261215162338 amendment 1).
+	creditFee bool
 	// trialEndsAt and endTrial move or end a customer's trial
 	// (ADR-20261021195901).
 	trialEndsAt string

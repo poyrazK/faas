@@ -206,3 +206,46 @@ func TestPGDatabaseFullCloneCompensationDeletesRestoredDatabase(t *testing.T) {
 		t.Fatalf("the failed stage remains: %v", err)
 	}
 }
+
+// A data clone that cannot finish is not left holding its restored database:
+// past the database deadline the coordinator ends it and deletes the copy
+// (ADR-20261024224230). The stage's activation is refused, so the clone stays
+// in copying, as one stuck on a provider would.
+func TestPGDatabaseFullCloneCompensatesAtDeadline(t *testing.T) {
+	d := newDatabaseCloneFixture(t)
+	ctx := t.Context()
+	d.refuseStageActivation()
+	op := d.admitted("stage", "stuck")
+	d.step(op.OperationID)
+	copying := d.step(op.OperationID)
+	resources := databaseResources(copying)
+	if copying.Status != state.CloneOperationCopying || len(resources) != 1 || resources[0].TargetID == "" {
+		t.Fatalf("the clone must restore its database and wait: %+v", copying)
+	}
+	target := resources[0].TargetID
+	if _, err := (*d.f.Pool()).Exec(ctx, `UPDATE project_environment_clone_operations SET created_at = created_at - interval '3 hours' WHERE id = $1`, op.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	current := d.step(op.OperationID)
+	if current.Status != state.CloneOperationCompensating || current.ErrorCode != state.CloneFailureDeadline {
+		t.Fatalf("a clone past its deadline must end: %+v", current)
+	}
+	for range 3 {
+		if current = d.step(op.OperationID); current.Status == state.CloneOperationCompensated {
+			break
+		}
+	}
+	if current.Status != state.CloneOperationCompensated {
+		t.Fatalf("compensation did not finish: %+v", current)
+	}
+	var databaseState string
+	if err := (*d.f.Pool()).QueryRow(ctx, `SELECT state FROM managed_postgres_databases WHERE id = $1`, target).Scan(&databaseState); err != nil {
+		t.Fatal(err)
+	}
+	if databaseState != "deleted" {
+		t.Fatalf("restored copy is %s after the deadline, want deleted", databaseState)
+	}
+	if _, err := (*d.f.Store()).ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("the stuck stage remains: %v", err)
+	}
+}

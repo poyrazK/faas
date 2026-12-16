@@ -236,6 +236,13 @@ func TestConvergeControlPlaneRunsLimitedVerifiedPlaybook(t *testing.T) {
 	if convergeVars["faas_join_defer_service_handlers"] != true {
 		t.Errorf("converge must defer FaaS daemon restarts to release activation; vars = %v", convergeVars)
 	}
+	// The test manifest pins no sandbox preset images, so group_vars' pins
+	// stay in force.
+	for _, key := range []string{"faas_release_sandbox_code_interpreter_image", "faas_release_sandbox_ubuntu_image"} {
+		if v, ok := convergeVars[key]; !ok || v != "" {
+			t.Errorf("converge vars %s = %v (present %v), want empty", key, v, ok)
+		}
+	}
 	if !strings.Contains(computeHostVars, `faas_private_address: "10.42.0.2"`) {
 		t.Errorf("compute peer private address was not seeded from DNS:\n%s", computeHostVars)
 	}
