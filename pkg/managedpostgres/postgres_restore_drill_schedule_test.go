@@ -683,7 +683,10 @@ func TestPostgresRestoreDrillScheduleUpdateAfterBillingAdoption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE orgs SET resource_ownership_enabled=true WHERE id=$1", org.ID); err != nil {
+	if err := owners.UpdateAccountProviderCustomerID(ctx, org.ID, "cus_"+org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := owners.UpdateAccountStripeSubscriptionItem(ctx, org.ID, "si_"+org.ID); err != nil {
 		t.Fatal(err)
 	}
 	adoptedCtx := WithOwnership(ctx, org.ID, org.ID)
