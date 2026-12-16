@@ -1162,6 +1162,19 @@ const (
 	// ProductControlMaxMonthlyFeeMillicents bounds a plan's monthly fee
 	// (ADR-20261021154511): 100,000 in the catalog currency's major unit.
 	ProductControlMaxMonthlyFeeMillicents int64 = 10000000000
+	// ProductControlMaxUnitsPerStart bounds the max_units one start of a
+	// usage-priced feature declares, ProductControlMaxMonthlyUnits a grant's
+	// monthly_units and ProductControlMaxUsagePriceMillicents its
+	// usage_price_millicents (ADR-20261216100339). Their products stay well
+	// inside int64.
+	ProductControlMaxUnitsPerStart        int64 = 1000000000
+	ProductControlMaxMonthlyUnits         int64 = 10000000000
+	ProductControlMaxUsagePriceMillicents int64 = 100000000
+	// ProductControlMaxRunChargeMillicents bounds one run's charge, its
+	// per-run price and its units together, and so a run credit.
+	ProductControlMaxRunChargeMillicents = ProductControlMaxUnitPriceMillicents + ProductControlMaxUnitsPerStart*ProductControlMaxUsagePriceMillicents
+	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
+	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner
 	// can extend one from its start (ADR-20261021195901).
 	ProductControlMaxTrialDays = 90

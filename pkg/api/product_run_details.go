@@ -47,6 +47,15 @@ type ProductRunCharge struct {
 	CreditCount         int64                `json:"credit_count"`
 	NetAmountMillicents *int64               `json:"net_amount_millicents,omitempty"`
 	Statement           *ProductRunStatement `json:"statement,omitempty"`
+	// A usage-priced run's units (ADR-20261216100339): the most it may
+	// bill, what it billed once it succeeded, whether its result reported
+	// them or was capped at MaxUnits, and their part of AmountMillicents.
+	Unit                  string `json:"unit,omitempty"`
+	MaxUnits              int64  `json:"max_units,omitempty"`
+	Units                 int64  `json:"units,omitempty"`
+	UnitsReported         bool   `json:"units_reported,omitempty"`
+	UnitsCapped           bool   `json:"units_capped,omitempty"`
+	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
 }
 
 type ProductRunStatement struct {

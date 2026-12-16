@@ -727,6 +727,52 @@ A plan can charge a monthly fee besides its run prices
 - **Release gate.** Plan fees need the same `product_control_plan_pricing_enabled`
   setting as included starts, because an earlier apid would finalize statements
   without them.
+### Usage-based pricing
+
+A feature can charge for the quantity of work a run did, such as rows exported,
+on top of its per-run price
+([ADR-20261216100339](../adr/20261216100339-product-control-usage-pricing.md)):
+
+```json
+"features": {"export": {"label": "Export", "operation": {"name": "export", "scope": "default"}, "usage": {"unit": "row", "result_field": "rows"}}},
+"plans": {"pro": {"label": "Pro", "features": {"export": {"monthly_starts": 1000, "unit_price_millicents": 1000, "usage_price_millicents": 10, "included_units": 10000, "monthly_units": 1000000}}}}
+```
+
+- **Reporting.** `result_field` names a top-level integer field of the
+  Operation's typed result. A run that succeeds bills the units it reports
+  there, at most the `max_units` its start declared. A result without the
+  field, or with a value that is not a non-negative integer, bills 0 units and
+  the receipt records `units_reported: false`. A larger value bills `max_units`
+  and records `units_capped: true`. Both show in receipts and run details, so a
+  reporting bug never overcharges and is visible before the month closes.
+- **Starting.** Every start of a usage feature needs `max_units` (1 to
+  1,000,000,000; `gregale product start --max-units`), and any other feature
+  refuses it (400). The start reserves `max_units` of `monthly_units`: one that
+  would take the month's settled units plus unsettled maxima beyond it is
+  refused with the `product_usage_limit` quota error. Unused reserved units
+  return to the month when the run settles; failed, cancelled and waived runs
+  return all of theirs.
+- **Pricing.** A successful run costs `unit_price_millicents` plus
+  `usage_price_millicents` for each unit beyond its included ones. Included
+  units are allocated at admission, in start order, from what the month has
+  left. During a free trial the run and its units are free and use no included
+  units. `monthly_units` ranges from 1 to 10,000,000,000 and
+  `usage_price_millicents` from 0 to 100,000,000.
+- **Confirmation.** When the grant includes units, the quote binds the included
+  units left, so a start that another start beat to them is refused with 409
+  `product_quote_changed`. `gregale product quote --max-units N` shows the unit
+  terms, the units left and `max_charge_millicents`, the most such a start can
+  cost. The portal's `remaining_units` and `included_units_remaining` show the
+  same.
+- **Statements.** Usage and review lines add `units`, `included_units` and
+  `usage_amount_millicents` (part of `amount_millicents`), grouped also by unit
+  and admitted usage price. Exported invoices get "row units of export on plan
+  pro" at the usage price and "included row units of export on plan pro" at 0.
+  A run credit can credit the run's whole charge, units included.
+- **Release gate.** Usage features need the same
+  `product_control_plan_pricing_enabled` setting as included starts, because an
+  earlier apid would neither reserve nor bill units.
+
 ### Free trials
 
 A plan can offer a free trial
