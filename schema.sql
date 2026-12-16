@@ -69433,6 +69433,7 @@ CREATE TABLE public.release_database_switch_recoveries (
     grace_seconds bigint NOT NULL,
     activated_at timestamp with time zone,
     released_at timestamp with time zone,
+    release_review_hash text,
     CONSTRAINT release_database_switch_recoveries_capacity_mode_check CHECK ((capacity_mode = ANY (ARRAY['plan'::text, 'replacement'::text, 'reuse'::text]))),
     CONSTRAINT release_database_switch_recoveries_check CHECK ((target_id <> source_id)),
     CONSTRAINT release_database_switch_recoveries_check1 CHECK (((capacity_mode = 'reuse'::text) = (target_resource_id <> ''::text))),

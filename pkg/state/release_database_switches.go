@@ -68,6 +68,7 @@ type DatabaseSwitch struct {
 	FromDeploymentID     string
 	TargetDeploymentID   string
 	UndoneDeploymentIDs  []string
+	releaseReviewHash    string
 	SourceDatabaseID     string
 	TargetDatabaseID     string
 	TargetName           string
@@ -179,13 +180,14 @@ func (m *MemStore) CreateDatabaseSwitch(_ context.Context, sw DatabaseSwitch) (D
 	return m.createDatabaseSwitch(sw, nil)
 }
 
-func (m *MemStore) CreateReservedDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, reserve func(pgx.Tx) error) (DatabaseSwitch, error) {
-	if reserve == nil || !validReservedSwitch(sw) {
+func (m *MemStore) CreateReservedDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, reviewHash string, reserve func(pgx.Tx) error) (DatabaseSwitch, error) {
+	if reserve == nil || !validReservedSwitch(sw) || !api.ValidRollbackPlanHash(reviewHash) {
 		return DatabaseSwitch{}, ErrInvalidArgument
 	}
 	if err := ctx.Err(); err != nil {
 		return DatabaseSwitch{}, err
 	}
+	sw.releaseReviewHash = reviewHash
 	return m.createDatabaseSwitch(sw, reserve)
 }
 
@@ -231,6 +233,9 @@ func (m *MemStore) createDatabaseSwitch(sw DatabaseSwitch, reserve func(pgx.Tx) 
 		sw.Phase = DatabaseSwitchStaging
 	} else if reserve != nil {
 		sw.Phase = DatabaseSwitchRestoring
+		if err := m.checkDatabaseSwitchReleaseReviewLocked(sw); err != nil {
+			return DatabaseSwitch{}, err
+		}
 		if err := reserve(nil); err != nil {
 			return DatabaseSwitch{}, err
 		}

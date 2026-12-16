@@ -350,6 +350,9 @@ func (w *Worker) switchRelease(ctx context.Context, sw state.DatabaseSwitch) sta
 			}
 		}
 		if err := w.promoteRelease(ctx, sw, sw.TargetDeploymentID); err != nil {
+			if errors.Is(err, state.ErrDatabaseSwitchReviewChanged) {
+				return w.beginAbort(sw, api.CodeRestorePlanChanged, "The migration history changed after approval. Review a new restore plan.")
+			}
 			return w.beginAbort(sw, codeReleaseSwitchFailed, "The rollback target could not be made live: "+errorCode(err)+".")
 		}
 	}

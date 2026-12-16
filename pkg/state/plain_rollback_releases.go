@@ -16,7 +16,7 @@ func WithRollbackReleaseReview(ctx context.Context, runs []ReleaseRun) context.C
 func (m *MemStore) checkPlainRollbackReleasesLocked(ctx context.Context, d Deployment) error {
 	_, prepared := m.rollbackPrepared[d.ID]
 	_, synchronous := ctx.Value(rollbackTrafficKey{}).(rollbackTrafficSelection)
-	_, switching := databaseSwitchLease(ctx)
+	switchLease, switching := databaseSwitchLease(ctx)
 	if !prepared && !synchronous && !switching {
 		return nil
 	}
@@ -24,6 +24,9 @@ func (m *MemStore) checkPlainRollbackReleasesLocked(ctx context.Context, d Deplo
 		return err
 	}
 	if switching {
+		if switchLease.Phase == DatabaseSwitchSwitching && d.ID == switchLease.TargetDeploymentID {
+			return m.checkDatabaseSwitchReleaseReviewLocked(m.databaseSwitches[switchLease.ID])
+		}
 		return nil
 	}
 	review := m.plainRollbackReleaseReviews[d.ID]
@@ -33,7 +36,7 @@ func (m *MemStore) checkPlainRollbackReleasesLocked(ctx context.Context, d Deplo
 	return checkRollbackReleaseReview(d.ID, m.releaseRunsCrossedByLocked(d.AppID, d.ID), m.releasesUndoneByDatabaseSwitchesLocked(d.AppID, d.Scope), review)
 }
 func checkPlainRollbackReleasesTx(ctx context.Context, tx pgx.Tx, d Deployment) error {
-	_, switching := databaseSwitchLease(ctx)
+	switchLease, switching := databaseSwitchLease(ctx)
 	q := sqlc.New()
 	raw, err := q.ReadPreparedRollbackReleaseReview(ctx, tx, mustPgUUID(d.ID))
 	if err != nil {
@@ -47,7 +50,11 @@ func checkPlainRollbackReleasesTx(ctx context.Context, tx pgx.Tx, d Deployment) 
 		return err
 	}
 	if switching {
-		return nil // The database restore's lease was validated before this guard.
+		// Compensation restores the original release even if the review drifted.
+		if switchLease.Phase != DatabaseSwitchSwitching || d.ID != switchLease.TargetDeploymentID {
+			return nil
+		}
+		return checkReservedDatabaseSwitchCutover(ctx, tx, switchLease)
 	}
 	var review []ReleaseRun
 	if !synchronous && len(raw) > 0 {

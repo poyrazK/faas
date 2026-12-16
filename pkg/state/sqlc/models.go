@@ -17598,19 +17598,20 @@ type ReleaseDatabaseSwitch struct {
 }
 
 type ReleaseDatabaseSwitchRecovery struct {
-	SwitchID         pgtype.UUID
-	SubjectID        pgtype.UUID
-	SourceID         pgtype.UUID
-	SourceProviderID string
-	SourceResourceID string
-	TargetID         pgtype.UUID
-	TargetResourceID string
-	RestorePoint     pgtype.Timestamptz
-	PlanHash         string
-	CapacityMode     string
-	GraceSeconds     int64
-	ActivatedAt      pgtype.Timestamptz
-	ReleasedAt       pgtype.Timestamptz
+	SwitchID          pgtype.UUID
+	SubjectID         pgtype.UUID
+	SourceID          pgtype.UUID
+	SourceProviderID  string
+	SourceResourceID  string
+	TargetID          pgtype.UUID
+	TargetResourceID  string
+	RestorePoint      pgtype.Timestamptz
+	PlanHash          string
+	CapacityMode      string
+	GraceSeconds      int64
+	ActivatedAt       pgtype.Timestamptz
+	ReleasedAt        pgtype.Timestamptz
+	ReleaseReviewHash pgtype.Text
 }
 
 type ReleaseEventExecutionReplayGuard struct {

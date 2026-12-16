@@ -184,9 +184,6 @@ func databaseSwitchOutcome(slug string, sw api.MigrationDatabaseSwitch) int {
 		PrintWarn(osStderr, "Database switch failed (%s): %s %s still serves %s on %s.", sw.FailureCode, sw.FailureDetail, slug,
 			revisionRef(sw.FromRevision, sw.FromDeploymentID), databaseName(sw.DatabaseSwitch))
 	}
-	if sw.TargetDatabaseID != "" && sw.MigrationOperationID == "" {
-		PrintWarn(osStderr, "The restored copy %s was kept; delete it with gregale postgres delete %s if you do not need it.", sw.TargetName, sw.TargetDatabaseID)
-	}
 	return 1
 }
 

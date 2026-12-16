@@ -91,14 +91,14 @@ func (s *Service) CheckSwitchCapacity(ctx context.Context, p *SwitchRestorePlan,
 
 // ReserveSwitch persists the reviewed intent, including a specific target ID,
 // and reserves the database row atomically. Provider work runs after commit.
-func (s *Service) ReserveSwitch(ctx context.Context, switches state.DatabaseSwitchStore, sw state.DatabaseSwitch, p SwitchRestorePlan, hash string) (state.DatabaseSwitch, error) {
+func (s *Service) ReserveSwitch(ctx context.Context, switches state.DatabaseSwitchStore, sw state.DatabaseSwitch, p SwitchRestorePlan, hash, reviewHash string) (state.DatabaseSwitch, error) {
 	store, ok := s.store.(switchRecoveryStore)
 	writer, canReserve := switches.(state.ReservedDatabaseSwitchStore)
 	if !ok || !canReserve {
 		return state.DatabaseSwitch{}, ErrUnsupported
 	}
 	source, request := p.plan.source, p.plan.request
-	if !api.ValidRollbackPlanHash(hash) || source.ID != sw.SourceDatabaseID || source.AccountID != sw.AccountID || request.Name != sw.TargetName ||
+	if !api.ValidRollbackPlanHash(hash) || !api.ValidRollbackPlanHash(reviewHash) || source.ID != sw.SourceDatabaseID || source.AccountID != sw.AccountID || request.Name != sw.TargetName ||
 		!request.PointInTime.Equal(sw.RestorePoint) || !request.WithinLimit || !inOwnershipScope(ctx, source, sw.AccountID) || source.State != StateReady ||
 		source.ProviderResourceID == "" || sw.TargetDatabaseID != "" || sw.ID != "" {
 		return state.DatabaseSwitch{}, ErrInvalid
@@ -126,7 +126,7 @@ func (s *Service) ReserveSwitch(ctx context.Context, switches state.DatabaseSwit
 		}
 	}
 	sw.TargetDatabaseID, r.TargetID = target.ID, target.ID
-	return writer.CreateReservedDatabaseSwitch(ctx, sw, func(tx pgx.Tx) error {
+	return writer.CreateReservedDatabaseSwitch(ctx, sw, reviewHash, func(tx pgx.Tx) error {
 		return store.reserveRecovery(ctx, tx, r, source, target, p.Limit)
 	})
 }

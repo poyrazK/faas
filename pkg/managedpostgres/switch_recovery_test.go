@@ -83,7 +83,7 @@ func exerciseSwitchReservation(t *testing.T, store Store, catalog state.Store, a
 			defer wg.Done()
 			<-start
 			a := &attempts[i]
-			created, err := svc.ReserveSwitch(ctx, switches, a.sw, a.plan, hash)
+			created, err := svc.ReserveSwitch(ctx, switches, a.sw, a.plan, hash, state.DatabaseSwitchReleaseReviewHash(nil))
 			a.err = err
 			if err == nil {
 				a.sw = created
@@ -178,7 +178,7 @@ func exerciseSwitchReservation(t *testing.T, store Store, catalog state.Store, a
 	if err != nil || reuse.CapacityMode != "reuse" || reuse.ReusedDatabaseID != existing.ID {
 		t.Fatalf("reuse preview: %v %v", reuse.CapacityMode, err)
 	}
-	adopted, err := svc.ReserveSwitch(ctx, switches, loser.sw, reuse, hash)
+	adopted, err := svc.ReserveSwitch(ctx, switches, loser.sw, reuse, hash, state.DatabaseSwitchReleaseReviewHash(nil))
 	if err != nil || adopted.TargetDatabaseID != existing.ID {
 		t.Fatalf("adopt: %v %v", adopted.TargetDatabaseID, err)
 	}
@@ -208,7 +208,7 @@ func TestSwitchRecoveryActivationIsAtomic(t *testing.T) {
 	sw := state.DatabaseSwitch{ID: c.ID, AppID: c.AppID, AccountID: c.AccountID, Scope: c.Scope,
 		SourceDatabaseID: c.Source.ID, TargetDatabaseID: c.Target.ID, TargetName: target.Name,
 		RestorePoint: target.RestorePointInTime, TargetDeploymentID: live.ID, UndoneDeploymentIDs: []string{live.ID}}
-	_, err = ps.CreateReservedDatabaseSwitch(ctx, sw, func(tx pgx.Tx) error {
+	_, err = ps.CreateReservedDatabaseSwitch(ctx, sw, state.DatabaseSwitchReleaseReviewHash(nil), func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO release_database_switch_recoveries
  (switch_id,subject_id,source_id,source_provider_id,source_resource_id,target_id,target_resource_id,restore_point,plan_hash,capacity_mode,grace_seconds)
  VALUES($1,$2,$3,$4,$5,$6,'',$7,$8,'replacement',3600)`, c.ID, c.AccountID, c.Source.ID, c.Source.ProviderResourceID,

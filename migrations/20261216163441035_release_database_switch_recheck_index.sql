@@ -9,9 +9,9 @@ SET statement_timeout = 0;
 -- +goose StatementBegin
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM pg_index
-               WHERE indexrelid = to_regclass('public.release_database_switches_recheck_due')
+               WHERE indexrelid = to_regclass(format('%I.release_database_switches_recheck_due', current_schema()))
                  AND NOT indisvalid) THEN
-        DROP INDEX public.release_database_switches_recheck_due;
+        DROP INDEX release_database_switches_recheck_due;
     END IF;
 END $$;
 -- +goose StatementEnd

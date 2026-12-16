@@ -85,7 +85,8 @@ func (s *PgStore) CreateDatabaseSwitch(ctx context.Context, sw DatabaseSwitch) (
 // The callback must only write catalog state, never call the provider. Memory
 // stores invoke it under the switch lock with a nil transaction.
 type ReservedDatabaseSwitchStore interface {
-	CreateReservedDatabaseSwitch(context.Context, DatabaseSwitch, func(pgx.Tx) error) (DatabaseSwitch, error)
+	DatabaseSwitchReleaseRuns(context.Context, string, string, string) ([]ReleaseRun, error)
+	CreateReservedDatabaseSwitch(context.Context, DatabaseSwitch, string, func(pgx.Tx) error) (DatabaseSwitch, error)
 }
 
 func validReservedSwitch(sw DatabaseSwitch) bool {
@@ -93,8 +94,8 @@ func validReservedSwitch(sw DatabaseSwitch) bool {
 		dbSwitchNullUUID(sw.TargetDatabaseID).Valid && sw.SourceDatabaseID != sw.TargetDatabaseID
 }
 
-func (s *PgStore) CreateReservedDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, reserve func(pgx.Tx) error) (DatabaseSwitch, error) {
-	if reserve == nil || !validReservedSwitch(sw) {
+func (s *PgStore) CreateReservedDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, reviewHash string, reserve func(pgx.Tx) error) (DatabaseSwitch, error) {
+	if reserve == nil || !validReservedSwitch(sw) || !api.ValidRollbackPlanHash(reviewHash) {
 		return DatabaseSwitch{}, ErrInvalidArgument
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -102,11 +103,28 @@ func (s *PgStore) CreateReservedDatabaseSwitch(ctx context.Context, sw DatabaseS
 		return DatabaseSwitch{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// Release and schema task starts take this namespace lock before changing
+	// their task rows. Take it before the quota owner locks to preserve their
+	// namespace-before-org lock order.
+	var namespace string
+	if err := tx.QueryRow(ctx, lockDatabaseSwitchReleaseNamespace, sw.AppID).Scan(&namespace); err != nil {
+		return DatabaseSwitch{}, mapErr(err)
+	}
+	if err := checkDatabaseSwitchReleaseReview(ctx, tx, sw, reviewHash); err != nil {
+		return DatabaseSwitch{}, err
+	}
 	// Take the regular quota owner locks before the switch's account FK
 	// takes a key-share lock. Concurrent approvals must not both try to
 	// upgrade that lock. The recovery's switch FK is checked at commit.
 	if err := reserve(tx); err != nil {
 		return DatabaseSwitch{}, err
+	}
+	tag, err := tx.Exec(ctx, "UPDATE release_database_switch_recoveries SET release_review_hash=$2 WHERE switch_id=$1", sw.ID, reviewHash)
+	if err != nil {
+		return DatabaseSwitch{}, mapErr(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return DatabaseSwitch{}, ErrNotFound
 	}
 	created, err := insertDatabaseSwitch(ctx, tx, sw, true)
 	if err != nil {

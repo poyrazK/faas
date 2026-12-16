@@ -193,7 +193,7 @@ func TestRollbackRestoreDatabasesReportsAFailedSwitch(t *testing.T) {
 	s := &switchServer{phases: []string{"aborting", "failed"}}
 	code, _, errOut := runSwitchCLI(t, s, "rollback", "shop", "--restore-databases", "--acknowledge-releases", "--poll-interval", "1ms")
 	if code == 0 || !strings.Contains(errOut, "drain_blocked") || !strings.Contains(errOut, "still serves v42 on orders") ||
-		!strings.Contains(errOut, "gregale postgres delete db-2") {
+		strings.Contains(errOut, "was kept") || strings.Contains(errOut, "gregale postgres delete") {
 		t.Fatalf("exit %d\nstderr:\n%s", code, errOut)
 	}
 }

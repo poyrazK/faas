@@ -225,9 +225,7 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	if req.RestorePlanHash != nil && *req.RestorePlanHash != restore.preview.RestorePlanHash {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeRestorePlanChanged, "Database restore plan changed",
-			"The releases, migration history, database or verified recovery status changed after review. No switch was started.").
-			WithHint("Review the current restore plan and confirm it again."))
+		api.WriteProblem(w, restorePlanChangedProblem())
 		return
 	}
 	sw := restore.intent
@@ -238,7 +236,11 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 	sw.Verification = &api.DatabaseSwitchVerification{Policy: policy}
 	sw.RequestedBy = releaseApprovalActorLabel(r, acct)
 	sw.CreatedAt = time.Now().UTC()
-	created, err := s.managedPostgres.ReserveSwitch(ctx, switches, sw, restore.check, restore.preview.RestorePlanHash)
+	created, err := s.managedPostgres.ReserveSwitch(ctx, switches, sw, restore.check, restore.preview.RestorePlanHash, restore.reviewHash)
+	if errors.Is(err, state.ErrDatabaseSwitchReviewChanged) {
+		api.WriteProblem(w, restorePlanChangedProblem())
+		return
+	}
 	if errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrNotFound) || errors.Is(err, managedpostgres.ErrQuotaExceeded) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeRestorePlanChanged, "Database restore plan changed",
 			"The source, target or recovery capacity changed during approval. Review a new preview."))
@@ -267,9 +269,16 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 }
 
 type rollbackDatabaseRestore struct {
-	intent  state.DatabaseSwitch
-	preview api.RollbackDatabaseRestorePreview
-	check   managedpostgres.SwitchRestorePlan
+	intent     state.DatabaseSwitch
+	preview    api.RollbackDatabaseRestorePreview
+	check      managedpostgres.SwitchRestorePlan
+	reviewHash string
+}
+
+func restorePlanChangedProblem() *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeRestorePlanChanged, "Database restore plan changed",
+		"The releases, migration history, database or verified recovery status changed after review. No switch was started.").
+		WithHint("Review the current restore plan and confirm it again.")
 }
 
 func rollbackSourceGrace() time.Duration {
@@ -287,7 +296,14 @@ func rollbackSourceGrace() time.Duration {
 // planRollbackDatabaseRestore checks and describes the copy a rollback needs.
 // The caller records the switch if it is starting a rollback.
 func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Account, app state.App, plan rollbackPlan) (rollbackDatabaseRestore, *api.Problem) {
-	runs, err := release.SwitchRuns(ctx, s.store, app.ID, plan.target, plan.crossed)
+	reviewStore, ok := s.store.(state.ReservedDatabaseSwitchStore)
+	if !ok {
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("This platform cannot reserve recovery capacity.", "")
+	}
+	runs, err := reviewStore.DatabaseSwitchReleaseRuns(ctx, app.ID, plan.target.ID, plan.target.Scope)
+	if errors.Is(err, state.ErrRollbackTargetDatabaseRestored) {
+		return rollbackDatabaseRestore{}, restorePlanChangedProblem()
+	}
 	if err != nil {
 		return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "list releases a database switch undoes", "Rollback temporarily unavailable",
 			"Gregale could not list the release commands this rollback would undo.", "Retry the request in a moment.", err)
@@ -342,9 +358,6 @@ func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Acc
 	if !ok || limits.DatabasesMax == 0 || !managedPostgresPlanAllows(limits, source.Spec) {
 		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("The account's plan does not allow restoring this database.", "Upgrade the plan, or restore it another way.")
 	}
-	if _, ok := s.store.(state.ReservedDatabaseSwitchStore); !ok {
-		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("This platform cannot reserve recovery capacity.", "")
-	}
 	if err := s.managedPostgres.CheckSwitchCapacity(ctx, &check, rollbackSourceGrace()); err != nil {
 		if errors.Is(err, managedpostgres.ErrQuotaExceeded) {
 			return rollbackDatabaseRestore{}, api.NewProblem(http.StatusForbidden, "managed_postgres_quota_exceeded", "Managed PostgreSQL quota exceeded",
@@ -368,7 +381,7 @@ func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Acc
 		return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "prepare database restore review", "Rollback temporarily unavailable",
 			"Gregale could not prepare the database restore plan.", "Retry the request in a moment.", err)
 	}
-	return rollbackDatabaseRestore{intent: intent, preview: preview, check: check}, nil
+	return rollbackDatabaseRestore{intent: intent, preview: preview, check: check, reviewHash: state.DatabaseSwitchReleaseReviewHash(runs)}, nil
 }
 
 // Only inputs recorded for the individual task can prove which database it
