@@ -4,6 +4,8 @@
 // paths in a temporary directory.
 
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { GregaleSandbox, type GregaleSandboxOptions } from '../src/index.js';
 
 export const API = 'https://api.gregale.test';
@@ -12,7 +14,7 @@ export const ID = '6c1f0a3e-8a52-4a6f-9d0e-2b7c5e4d1a90';
 export type Exec = { cmd: string[]; workdir?: string; env?: Record<string, string>; timeout_ms?: number; background?: boolean };
 
 /** A background command: what it prints, then its exit, over two polls. */
-export type Background = { argv: string[]; stdout: string; exitCode: number; polls: number; killed: boolean; inputs: Record<string, unknown>[] };
+export type Background = { argv: string[]; stdout: string; exitCode: number; signal?: number; polls: number; running: number; killed: boolean; inputs: Record<string, unknown>[] };
 
 const b64 = (s: string) => Buffer.from(s).toString('base64');
 
@@ -31,6 +33,15 @@ export class FakeGregale {
   failDeletes = 0;
   /** Run foreground commands on this machine instead of answering `answer`. */
   local = false;
+  /** In local mode, where /workspace is on this machine (file API and commands). */
+  workspace?: string;
+  /** Local commands whose text matches fail as if python3 were missing. */
+  failCommands?: RegExp;
+  /** Local command answers are marked output_truncated. */
+  truncate = false;
+  /** How many polls a background command runs for, and how it ends. */
+  backgroundPolls = 1;
+  backgroundEnd: { exitCode: number; signal?: number } = { exitCode: 0 };
   background = new Map<string, Background>();
   /** What a background command prints. */
   backgroundOutput = 'ready\n';
@@ -72,6 +83,10 @@ export class FakeGregale {
       this.deleted++;
       return new Response(null, { status: 204 });
     }
+    if (method === 'POST' && sub === '/resume') {
+      this.state = 'ready';
+      return json(202, view());
+    }
     if (method === 'POST' && sub === '/pause') {
       this.paused++;
       this.state = 'paused';
@@ -82,7 +97,7 @@ export class FakeGregale {
       this.execs.push(req);
       if (req.background) {
         const handle = `h${this.background.size + 1}`;
-        this.background.set(handle, { argv: req.cmd, stdout: this.backgroundOutput, exitCode: 0, polls: 0, killed: false, inputs: [] });
+        this.background.set(handle, { argv: req.cmd, stdout: this.backgroundOutput, ...this.backgroundEnd, polls: 0, running: this.backgroundPolls, killed: false, inputs: [] });
         return json(201, { handle });
       }
       if (req.cmd[0] === '/usr/local/bin/gregale-desktop') {
@@ -92,10 +107,14 @@ export class FakeGregale {
         return json(200, { stdout: out, stderr: '', exit_code: 0, wall_time_s: 0.01 });
       }
       if (this.local && !headers.get('Accept')?.includes('event-stream')) {
-        const [bin, ...rest] = req.cmd[0] === '/bin/bash' ? ['/bin/bash', '-c', req.cmd.at(-1)!] : req.cmd;
+        const ws = (t: string) => (this.workspace ? t.replaceAll('/workspace/', `${this.workspace}/`) : t);
+        const [bin, ...rest] = (req.cmd[0] === '/bin/bash' ? ['/bin/bash', '-c', req.cmd.at(-1)!] : req.cmd).map(ws);
+        if (this.failCommands?.test(rest.join(' '))) {
+          return json(200, { stdout: '', stderr: 'bash: python3: command not found\n', exit_code: 127, wall_time_s: 0.01 });
+        }
         try {
           const stdout = execFileSync(bin!, rest, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-          return json(200, { stdout, stderr: '', exit_code: 0, wall_time_s: 0.01 });
+          return json(200, { stdout, stderr: '', exit_code: 0, wall_time_s: 0.01, ...(this.truncate ? { output_truncated: true } : {}) });
         } catch (err) {
           const e = err as { stdout?: string; stderr?: string; status?: number };
           return json(200, { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exit_code: e.status ?? 1, wall_time_s: 0.01 });
@@ -123,20 +142,34 @@ export class FakeGregale {
       if (method === 'DELETE') {
         c.killed = true;
         c.exitCode = 137;
+        c.signal = 9;
         return new Response(null, { status: 204 });
       }
-      // First poll: the output, still running; then it has ended.
+      // The output on the first poll; running for `running` polls, then ended.
       const first = c.polls++ === 0;
-      const done = c.killed || !first;
+      const done = c.killed || c.polls > c.running;
       const off = Number(url.searchParams.get('stdout_offset') ?? 0);
       const out = first ? c.stdout : '';
       return json(200, {
-        handle: bg[1], argv: c.argv, running: !done, ...(done ? { exit_code: c.exitCode } : {}),
+        handle: bg[1], argv: c.argv, running: !done, ...(done ? { exit_code: c.exitCode, ...(c.signal ? { signal: c.signal } : {}) } : {}),
         stdout: out ? b64(out) : null, stderr: null, stdout_offset: off + Buffer.byteLength(out), stderr_offset: 0,
       });
     }
     if (method === 'GET' && sub === '/exec') {
-      return json(200, { commands: [...this.background].map(([handle, c]) => ({ handle, argv: c.argv, running: !c.killed && c.polls < 2 })) });
+      return json(200, { commands: [...this.background].map(([handle, c]) => ({ handle, argv: c.argv, running: !c.killed && c.polls <= c.running })) });
+    }
+    if (sub === '/files' && this.workspace) {
+      const file = `${this.workspace}/${url.searchParams.get('path')}`;
+      if (method === 'PUT') {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, Buffer.from(await new Response(init.body).arrayBuffer()));
+        return new Response(null, { status: 204 });
+      }
+      try {
+        return new Response(readFileSync(file), { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+      } catch {
+        return json(404, { code: 'sandbox_entry_not_found', detail: 'no such file' });
+      }
     }
     if (sub === '/files' && method === 'PUT') {
       this.files.set(url.searchParams.get('path')!, await new Response(init.body).text());

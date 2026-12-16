@@ -27,7 +27,8 @@ import {
   type RemoveOptions,
   type WriteOptions,
 } from '@mastra/core/workspace';
-import { WORKSPACE } from '@gregale/sandbox-e2b';
+import { CommandExitError, WORKSPACE } from '@gregale/sandbox-e2b';
+import { randomBytes } from 'node:crypto';
 import { posix } from 'node:path';
 import type { GregaleSandbox } from './sandbox.js';
 import { shellQuote } from './quote.js';
@@ -54,6 +55,8 @@ def entry(full, name):
 
 def walk(root, prefix, depth, exts, out):
     for name in sorted(os.listdir(root)):
+        if len(out) >= a["limit"]:
+            fail("E2BIG", p)
         full = os.path.join(root, name)
         e = entry(full, prefix + name)
         if not e["dir"] and exts and os.path.splitext(name)[1].lstrip(".") not in exts:
@@ -106,21 +109,49 @@ try:
         src, dst = p, a["dest"]
         if not os.path.lexists(src):
             fail("ENOENT", src)
+        src_dir = os.path.isdir(src) and not os.path.islink(src)
+        if op == "cp" and src_dir and not a.get("recursive"):
+            fail("EISDIR", src)
+        # Every check before anything at dst is removed.
+        if src_dir and os.path.realpath(dst).startswith(os.path.realpath(src) + os.sep):
+            fail("EINVAL", dst)
         if os.path.lexists(dst):
+            if os.path.exists(dst) and os.path.samefile(src, dst):
+                if op == "cp":
+                    fail("EINVAL", dst)
+                print(json.dumps({"ok": True}))
+                sys.exit(0)
             if not a.get("overwrite"):
                 fail("EEXIST", dst)
+            dst_dir = os.path.isdir(dst) and not os.path.islink(dst)
+            if dst_dir and not src_dir:
+                fail("EISDIR", dst)
+            if src_dir and not dst_dir:
+                fail("ENOTDIR", dst)
             remove(dst)
         parent = os.path.dirname(dst)
         if parent:
             os.makedirs(parent, exist_ok=True)
         if op == "mv":
             shutil.move(src, dst)
-        elif os.path.isdir(src) and not os.path.islink(src):
-            if not a.get("recursive"):
-                fail("EISDIR", src)
+        elif src_dir:
             shutil.copytree(src, dst, symlinks=True)
         else:
             shutil.copy2(src, dst, follow_symlinks=False)
+        res = True
+    elif op == "append":
+        # The new bytes arrive in a temporary file (written through the file
+        # API, so any size) and are added in O_APPEND mode, so concurrent
+        # appends never overwrite each other.
+        tmp = a["from"]
+        try:
+            parent = os.path.dirname(p)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(tmp, "rb") as f, open(p, "ab") as out:
+                shutil.copyfileobj(f, out, 1 << 20)
+        finally:
+            os.unlink(tmp)
         res = True
     else:
         raise ValueError("unknown op " + op)
@@ -128,6 +159,17 @@ try:
 except OSError as e:
     print(json.dumps({"err": errno.errorcode.get(e.errno, "EIO"), "path": e.filename or p, "msg": e.strerror or str(e)}))
 `;
+
+/** The most entries one readdir answers; a larger tree is refused with E2BIG. */
+export const READDIR_MAX_ENTRIES = 10_000;
+
+/**
+ * How long a copy, move, delete or listing may run in the guest, in ms:
+ * the Hobby plan's command cap, so it holds on every plan with sandboxes.
+ */
+export const HEAVY_OP_TIMEOUT_MS = 300_000;
+
+const HEAVY_OPS = new Set(['cp', 'mv', 'rm', 'readdir', 'append']);
 
 type HelperEntry = { name: string; dir: boolean; size?: number; link?: string };
 type HelperStat = { dir: boolean; size: number; mtime: number; btime: number };
@@ -152,6 +194,8 @@ export function fsError(code: string, path: string, message: string): Error {
     case 'EACCES':
     case 'EPERM':
       return new PermissionError(path, 'access');
+    case 'E2BIG':
+      return new FilesystemError(`${path}: more than ${READDIR_MAX_ENTRIES} entries; list a narrower path or set maxDepth`, code, path);
     default:
       return new FilesystemError(`${path}: ${message}`, code, path);
   }
@@ -184,18 +228,42 @@ export class GregaleSandboxFilesystem extends MastraFilesystem {
     return posix.resolve(WORKSPACE, path);
   }
 
-  async #helper<T>(args: Record<string, unknown>): Promise<T> {
+  /**
+   * Starts the sandbox if it is not running, on every call: the sandbox may
+   * have been stopped or replaced since the filesystem was first used.
+   */
+  async #ready(): Promise<void> {
     await this.ensureReady();
-    const cmd = `python3 -c ${shellQuote(HELPER)} ${shellQuote(JSON.stringify(args))}`;
-    const res = await this.#sandbox.instance.commands.run(cmd);
-    const line = res.stdout.trim().split('\n').at(-1) ?? '';
-    const out = JSON.parse(line) as { ok?: T; err?: string; path?: string; msg?: string };
-    if (out.err) throw fsError(out.err, out.path ?? String(args.path), out.msg ?? out.err);
+    await this.#sandbox.ensureRunning();
+  }
+
+  async #helper<T>(args: Record<string, unknown> & { op: string; path: string }): Promise<T> {
+    await this.#ready();
+    const cmd = `python3 -c ${shellQuote(HELPER)} ${shellQuote(JSON.stringify({ limit: READDIR_MAX_ENTRIES, ...args }))}`;
+    const timeoutMs = HEAVY_OPS.has(args.op) ? HEAVY_OP_TIMEOUT_MS : undefined;
+    let stdout: string;
+    try {
+      const res = await this.#sandbox.instance.commands.run(cmd, timeoutMs ? { timeoutMs } : {});
+      if (res.truncated) throw new FilesystemError(`${args.path}: the ${args.op} answer was larger than the plan's command output cap`, 'EFBIG', args.path);
+      stdout = res.stdout;
+    } catch (err) {
+      if (!(err instanceof CommandExitError)) throw err;
+      // python3 missing, a crash, or the time limit: say so in Mastra's terms.
+      const why = err.error ?? (err.stderr.trim().split('\n').at(-1) || `exit ${err.exitCode}`);
+      throw new FilesystemError(`${args.path}: ${args.op} failed in the sandbox: ${why}`, err.error === 'the command timed out' ? 'ETIMEDOUT' : 'EIO', args.path);
+    }
+    let out: { ok?: T; err?: string; path?: string; msg?: string };
+    try {
+      out = JSON.parse(stdout.trim().split('\n').at(-1) ?? '');
+    } catch {
+      throw new FilesystemError(`${args.path}: ${args.op} gave no answer the provider could read`, 'EIO', args.path);
+    }
+    if (out.err) throw fsError(out.err, out.path ?? args.path, out.msg ?? out.err);
     return out.ok as T;
   }
 
   async readFile(path: string, options: ReadOptions = {}): Promise<string | Buffer> {
-    await this.ensureReady();
+    await this.#ready();
     const abs = this.resolveAbsolutePath(path);
     let bytes: Uint8Array;
     try {
@@ -213,7 +281,7 @@ export class GregaleSandboxFilesystem extends MastraFilesystem {
   }
 
   async writeFile(path: string, content: FileContent, options: WriteOptions = {}): Promise<void> {
-    await this.ensureReady();
+    await this.#ready();
     const abs = this.resolveAbsolutePath(path);
     if (options.overwrite === false || options.expectedMtime) {
       const st = await this.#helper<HelperStat>({ op: 'stat', path: abs }).catch((err: unknown) => {
@@ -233,10 +301,22 @@ export class GregaleSandboxFilesystem extends MastraFilesystem {
     await this.#sandbox.instance.files.write(abs, bytesOf(content));
   }
 
+  /**
+   * Appends in the guest: the bytes go to a temporary file in /workspace
+   * through the file API, then the helper adds them in O_APPEND mode and
+   * removes it. Any size, any path, and concurrent appends both land.
+   */
   async appendFile(path: string, content: FileContent): Promise<void> {
-    const before = (await this.exists(path)) ? ((await this.readFile(path)) as Buffer) : Buffer.alloc(0);
-    const add = typeof content === 'string' ? Buffer.from(content) : Buffer.from(content);
-    await this.writeFile(path, Buffer.concat([before, add]));
+    await this.#ready();
+    const tmp = `${WORKSPACE}/.gregale-append-${randomBytes(8).toString('hex')}`;
+    await this.#sandbox.instance.files.write(tmp, bytesOf(content));
+    try {
+      await this.#helper({ op: 'append', path: this.resolveAbsolutePath(path), from: tmp });
+    } catch (err) {
+      // The helper removes it itself; this covers a helper that never ran.
+      await this.#sandbox.instance.files.remove(tmp).catch(() => undefined);
+      throw err;
+    }
   }
 
   async deleteFile(path: string, options: RemoveOptions = {}): Promise<void> {
@@ -277,7 +357,7 @@ export class GregaleSandboxFilesystem extends MastraFilesystem {
   }
 
   async exists(path: string): Promise<boolean> {
-    await this.ensureReady();
+    await this.#ready();
     return await this.#sandbox.instance.files.exists(this.resolveAbsolutePath(path));
   }
 
