@@ -151,8 +151,10 @@ mode) from `faas_sandbox_network_update`
 `faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
 last also turns on outboundd's extraction worker
 (`98-faas-outboundd-sandbox-extract.conf`, `FAAS_OUTBOUNDD_SANDBOX_EXTRACT`).
-Turn these on only once the compute nodes' vmmd and the agent base image run
-a release that carries them. `TestSandboxBrowserFeatures` (tests/journeys)
+Turn each on only once every compute node runs a release that carries it
+(its vmmd and the agent base image that release pins): the converge does not
+check, and control-plane roles converge before the nodes. Form actions and
+extract are in rc.406; request rules first ship in rc.407. `TestSandboxBrowserFeatures` (tests/journeys)
 checks form actions and request rules on the deployment.
 
 ### Previews
