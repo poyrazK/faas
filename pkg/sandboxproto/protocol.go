@@ -82,6 +82,11 @@ const (
 	// (ADR-20261027090013 step 14). Its stdout and stderr stream as frames;
 	// the result carries rich outputs, the error and the execution count.
 	OpCodeRun = "code_run"
+	// OpCodeRunStream is OpCodeRun whose rich outputs also stream, each as
+	// an event frame carrying one CodeOutput as it comes; the result still
+	// lists them all. A guest from before it answers "unknown op", so a host
+	// falls back to OpCodeRun.
+	OpCodeRunStream = "code_run_stream"
 	// OpCodeContext creates, lists, restarts or removes code contexts.
 	OpCodeContext    = "code_context"
 	OpFileRead       = "file_read"
@@ -381,7 +386,7 @@ func (r Request) Validate() error {
 		err = firstError(validHandle(r.Handle), r.validateInput())
 	case OpSessionEnv:
 		err = validEnv(r.Env)
-	case OpCodeRun:
+	case OpCodeRun, OpCodeRunStream:
 		err = r.validateCodeRun()
 	case OpCodeContext:
 		err = r.validateCodeContext()
