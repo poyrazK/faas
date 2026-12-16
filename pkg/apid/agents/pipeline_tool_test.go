@@ -82,11 +82,11 @@ func TestPipelineContinuationSurvivesLostAckRestartAndCapabilityDisable(t *testi
 	f, _ := newToolFixture(t)
 	feed := &pipelineFeed{link: state.ExecutionPipelineDelivery{JobID: "pipeline", AccountID: callbackAccount, Callback: &state.ExecutionTaskCallback{EndpointID: "ep-1", ThreadID: "thread", ToolCallID: "call", ProviderCallID: "provider-call", IssuedAt: f.h.Now()}, Completion: &api.ExecutionPipelineCompletion{CompletionID: "pipeline", WorkflowID: "workflow", Outcome: "succeeded"}}, markErr: errors.New("lost ack")}
 	f.h.PipelineCallbacks = feed
-	f.h.AgentsEnabled = func(context.Context, string) bool { return false }
+	f.h.AgentsEnabled = func(context.Context, string) (bool, error) { return false, nil }
 	if n, err := f.h.DeliverPipelineCallbacks(t.Context()); n != 0 || err != nil || feed.done {
 		t.Fatal(n, err)
 	}
-	f.h.AgentsEnabled = func(context.Context, string) bool { return true }
+	f.h.AgentsEnabled = func(context.Context, string) (bool, error) { return true, nil }
 	if _, err := f.h.DeliverPipelineCallbacks(t.Context()); err == nil || len(f.inbox.messages) != 1 {
 		t.Fatal(err, len(f.inbox.messages))
 	}

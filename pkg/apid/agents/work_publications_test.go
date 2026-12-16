@@ -17,7 +17,7 @@ func publicationClaim(t *testing.T, f *eventFixture, thread, key string) state.A
 	return queueResult(t, f.call(t, thread, "claim_work", key, map[string]any{"queue": "jobs", "visibility_seconds": 120}), "claimed")
 }
 
-func publicationConflict(t *testing.T, f *eventFixture, thread, op, key string, args any) {
+func expectToolCallConflict(t *testing.T, f *eventFixture, thread, op, key string, args any) {
 	t.Helper()
 	token, code := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
 	if code != http.StatusCreated {
@@ -101,7 +101,7 @@ func TestAgentPublicationsPipeline(t *testing.T) {
 		queueFileAction(t, f, "reader", "import_dependency_artifact", "import", transfer)
 	}
 	transfer["path"] = "other.csv"
-	publicationConflict(t, f, "reader", "import_dependency_artifact", "import", transfer)
+	expectToolCallConflict(t, f, "reader", "import_dependency_artifact", "import", transfer)
 	a := nextExec(t, f, dst, api.SandboxExecActionArtifactImport)
 	if ok, err := f.store.CanTransferAgentArtifact(t.Context(), a.ID); err != nil || !ok || a.Args.Key != file || a.Args.Text != agentartifacts.Digest(data) || a.Args.Exec.Path != "in/input.csv" {
 		t.Fatal(ok, err, a)
@@ -205,7 +205,7 @@ func TestAgentPublicationsReplay(t *testing.T) {
 		t.Fatal(m)
 	}
 	transfer["claim_id"] = fresh.ClaimID
-	publicationConflict(t, f, "reader", "import_dependency_artifact", "transfer", transfer)
+	expectToolCallConflict(t, f, "reader", "import_dependency_artifact", "transfer", transfer)
 	if got := queueResult(t, f.call(t, "reader", "list_dependency_artifacts", "new-list", publicationArgs(fresh.ClaimID)), "ready"); len(got.Artifacts) != 1 {
 		t.Fatal(got)
 	}
@@ -244,7 +244,7 @@ func TestAgentPublicationsLimitsAndPages(t *testing.T) {
 		if got := f.call(t, "worker", "publish_work_artifact", fmt.Sprint("conflict", i), args); !strings.Contains(got, "another artifact") {
 			t.Fatal(got)
 		}
-		publicationConflict(t, f, "worker", "publish_work_artifact", fmt.Sprint("same", i), args)
+		expectToolCallConflict(t, f, "worker", "publish_work_artifact", fmt.Sprint("same", i), args)
 		queueResult(t, f.call(t, "worker", "complete_work", fmt.Sprint("done", i), publicationArgs(c.ClaimID)), "completed")
 	}
 	c := publicationClaim(t, f, "worker", "consume")

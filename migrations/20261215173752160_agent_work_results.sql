@@ -2,13 +2,14 @@
 -- migration-compat: expand
 -- ADR-20261214201500. Producer-scoped results and durable waits.
 -- +goose Up
+-- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 CREATE TABLE agent_work_items (
     message_id uuid PRIMARY KEY,
     producer_id uuid NOT NULL REFERENCES agent_queue_calls(id) ON DELETE CASCADE,
     position_index integer NOT NULL CHECK (position_index BETWEEN 1 AND 16),
-    result_data bytea CHECK (octet_length(result_data) BETWEEN 1 AND 1024),
+    result_data bytea CHECK (octet_length(result_data) BETWEEN 1 AND 2048),
     artifact_ids uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(artifact_ids)<=4),
     finished_at timestamptz,
     UNIQUE(producer_id,position_index)

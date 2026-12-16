@@ -109,6 +109,7 @@ func readClaimDependencies(ctx context.Context, tx pgx.Tx, in AgentQueueRequest,
 	if owner.AccountID != in.AccountID || owner.Queue != in.Queue || owner.Operation != AgentEnqueue {
 		return out, ErrAgentWorkMissing
 	}
+	owner.payloads = in.payloads
 	owner.Operation, owner.MessageIDs, owner.After = AgentGetDependencyResults, []string{inv.ID}, in.After
 	result, err := readWorkDependencies(ctx, tx, owner, r)
 	if err != nil {
@@ -158,7 +159,10 @@ func readWorkDependencies(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 			if item.Status != "completed" {
 				return AgentQueueResult{}, ErrAgentDependency
 			}
-			item.Result = parent.ResultData
+			item.Result, err = in.payloads.Open(ctx, "work-result", parent.ResultData, in.AccountID, item.MessageID)
+			if err != nil {
+				return AgentQueueResult{}, err
+			}
 		}
 		out.Dependencies = append(out.Dependencies, item)
 	}

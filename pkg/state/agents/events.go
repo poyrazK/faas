@@ -241,6 +241,13 @@ func (s *Store) EventHistory(ctx context.Context, o EventOwner, id string, now t
 	rows, err := s.q.AgentEventHistory(ctx, s.pool, sqlc.AgentEventHistoryParams{SubscriptionID: eventID(id), Since: eventTime(now.Add(-eventRetention)), MaxRows: int32(limit)})
 	out := make([]EventReceipt, 0, len(rows))
 	for _, row := range rows {
+		if row.Webhook {
+			body, e := s.payloads.Open(ctx, "webhook", row.EventBody, o.AccountID, id, row.EventID)
+			if e != nil {
+				return nil, e
+			}
+			row.EventBody = body
+		}
 		out = append(out, EventReceipt{Event: row.EventBody, ReceivedAt: row.ReceivedAt.Time.UTC(), Delivered: row.DeliveredAt.Valid})
 	}
 	return out, err
@@ -254,7 +261,11 @@ func (s *Store) ReserveWebhookEvent(ctx context.Context, hook EventWebhook, even
 		id := eventID(hook.ID)
 		prior, e := s.q.FindAgentWebhookReceipt(ctx, tx, sqlc.FindAgentWebhookReceiptParams{WebhookID: id, EventID: event.ID})
 		if e == nil {
-			if !bytes.Equal(prior.EventBody, body) {
+			original, err := s.payloads.Open(ctx, "webhook", prior.EventBody, hook.Owner.AccountID, prior.SubscriptionID.String(), event.ID)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(original, body) {
 				return ErrEventConflict
 			}
 			if prior.DeliveredAt.Valid {
@@ -286,8 +297,12 @@ func (s *Store) ReserveWebhookEvent(ctx context.Context, hook EventWebhook, even
 				return &LimitError{Limit: "AgentEventReceiptsPerWebhook", Observed: int(n), Max: api.AgentEventReceiptsPerWebhook}
 			}
 			out = eventSub(row)
+			sealed, err := s.payloads.Seal("webhook", body, 2048, hook.Owner.AccountID, row.ID.String(), event.ID)
+			if err != nil {
+				return err
+			}
 			return s.q.InsertAgentWebhookReceipt(ctx, tx, sqlc.InsertAgentWebhookReceiptParams{WebhookID: id, EventID: event.ID, SubscriptionID: row.ID,
-				EventBody: body, ReceivedAt: eventTime(now)})
+				EventBody: sealed, ReceivedAt: eventTime(now)})
 		}
 		return nil
 	})

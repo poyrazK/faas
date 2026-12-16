@@ -152,7 +152,7 @@ func assignedPoolWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sq
 	if _, err = ownedAgentClaim(ctx, tx, in, r); err != nil {
 		return out, err
 	}
-	return replayAgentQueueCall(ctx, tx, c)
+	return replayAgentQueueCall(ctx, tx, in, c)
 }
 
 func finishPoolWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, status string) error {

@@ -406,10 +406,10 @@ func (q *Queries) AgentCallbacksRevokedAt(ctx context.Context, db DBTX, arg Agen
 }
 
 const agentEventHistory = `-- name: AgentEventHistory :many
-SELECT event_body, received_at, delivered_at, event_id FROM agent_webhook_receipts
+SELECT event_body, received_at, delivered_at, event_id, true AS webhook FROM agent_webhook_receipts
  WHERE subscription_id = $2::uuid AND received_at >= $3::timestamptz
 UNION ALL
-SELECT event_body, received_at, delivered_at, event_id FROM agent_platform_receipts
+SELECT event_body, received_at, delivered_at, event_id, false AS webhook FROM agent_platform_receipts
  WHERE subscription_id = $2::uuid AND received_at >= $3::timestamptz
  ORDER BY received_at DESC, event_id DESC LIMIT $1::integer
 `
@@ -425,6 +425,7 @@ type AgentEventHistoryRow struct {
 	ReceivedAt  pgtype.Timestamptz
 	DeliveredAt pgtype.Timestamptz
 	EventID     string
+	Webhook     bool
 }
 
 func (q *Queries) AgentEventHistory(ctx context.Context, db DBTX, arg AgentEventHistoryParams) ([]AgentEventHistoryRow, error) {
@@ -441,6 +442,7 @@ func (q *Queries) AgentEventHistory(ctx context.Context, db DBTX, arg AgentEvent
 			&i.ReceivedAt,
 			&i.DeliveredAt,
 			&i.EventID,
+			&i.Webhook,
 		); err != nil {
 			return nil, err
 		}

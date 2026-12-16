@@ -84,8 +84,8 @@ func (h *Handler) eventTool(ctx context.Context, grant CallbackToken, inv rapInv
 	if h.EventSubscriptions == nil {
 		return api.ErrCapacity("event subscriptions unavailable")
 	}
-	if len(inv.ID) > 512 {
-		return api.ErrValidation("tool call ID exceeds 512 bytes")
+	if !inv.validToolCallIDs() {
+		return api.ErrValidation("invalid event tool call IDs")
 	}
 	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, grant.EndpointID, grant.ThreadID)
 	if err != nil {

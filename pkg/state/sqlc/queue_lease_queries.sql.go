@@ -32,7 +32,7 @@ func (q *Queries) AckAgentQueueWaiter(ctx context.Context, db DBTX, id pgtype.UU
 
 const agentFailedWork = `-- name: AgentFailedWork :many
 SELECT w.message_id,w.position_index,i.state,i.attempts,i.replay_generation,i.completed_at,
- coalesce(convert_from(c.receipt,'UTF8')::jsonb->>'batch_id','')::text AS batch_id,
+ (CASE WHEN convert_from(c.routing,'UTF8')::jsonb ? 'batch' THEN c.id::text ELSE '' END)::text AS batch_id,
  agent_work_failure_reason(left(i.last_error,1024),i.outcome_code,i.state)::text AS reason,
  CASE WHEN i.replay_generation>=$1::bigint THEN 'replay_limit'
       WHEN i.deadline_at<=statement_timestamp() OR i.start_deadline_at<=statement_timestamp() THEN 'deadline_expired'

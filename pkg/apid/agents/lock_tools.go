@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -134,8 +133,7 @@ func (h *Handler) lockTool(ctx context.Context, g CallbackToken, inv rapInvocati
 	if s == nil {
 		return api.ErrCapacity("agent resource locks unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid lock tool call IDs")
 	}
 	in, err := parseLock(inv)

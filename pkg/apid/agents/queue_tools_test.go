@@ -27,7 +27,7 @@ func bindAgentTestQueue(t *testing.T, f *eventFixture) *state.PgStore {
 	 VALUES ('queue-owner','Queue Owner',true,$1) ON CONFLICT DO NOTHING`, callbackAccount)
 	f.sql(t, `UPDATE apps SET org_id=(SELECT id FROM orgs WHERE personal_owner_account_id=$1 AND personal_org)
 	 WHERE account_id=$1`, callbackAccount)
-	s := state.NewPgStore(f.pool)
+	s := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
 	f.h.WorkQueues = s
 	_, err := s.CreateQueueBinding(context.Background(), state.QueueBinding{
 		AccountID: callbackAccount, AppID: eventApp, Name: "jobs", QueueName: "jobs", Mode: "pull",
@@ -181,6 +181,24 @@ func (f *eventFixture) wakeQueue(t *testing.T, want int) {
 	if n, err := f.h.DeliverQueueWork(context.Background()); err != nil || n != want {
 		t.Fatalf("wake got %d want %d: %v", n, want, err)
 	}
+}
+
+func TestAgentQueueWakeRetriesCapabilityLookup(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	f.parkQueue(t, "worker", "wait")
+	expectToolCallConflict(t, f, "worker", "claim_work", "wait", map[string]any{"queue": "jobs", "wait_seconds": 30})
+	queueResult(t, f.call(t, "sender", "enqueue", "put", map[string]any{"queue": "jobs", "payload": "job"}), "queued")
+	enabled := f.h.AgentsEnabled
+	outage := errors.New("account lookup unavailable")
+	f.h.AgentsEnabled = func(context.Context, string) (bool, error) { return false, outage }
+	f.sql(t, "UPDATE agent_queue_calls SET next_attempt_at=clock_timestamp() WHERE tool_call_id='wait'")
+	if n, err := f.h.DeliverQueueWork(t.Context()); n != 0 || !errors.Is(err, outage) || len(f.inbox.messages) != 1 {
+		t.Fatalf("outage delivered %d, messages %d, err %v", n, len(f.inbox.messages), err)
+	}
+	f.h.AgentsEnabled = enabled
+	f.wakeQueue(t, 1)
+	queueResult(t, resultText(t, f.inbox.messages[1]), "claimed")
+	f.wakeQueue(t, 0)
 }
 
 func TestAgentQueueWakeAndRevocation(t *testing.T) {

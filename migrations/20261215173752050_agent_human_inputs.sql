@@ -2,6 +2,7 @@
 -- migration-compat: expand
 -- ADR-20261214104700. One request owns its terminal result and delivery lease.
 -- +goose Up
+-- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 CREATE TABLE agent_human_inputs (
@@ -17,12 +18,12 @@ CREATE TABLE agent_human_inputs (
     issuer_org text NOT NULL,
     issuer_account text NOT NULL,
     issuer_revision bigint NOT NULL,
-    definition bytea NOT NULL CHECK (octet_length(definition) BETWEEN 1 AND 1600),
+    definition bytea NOT NULL CHECK (octet_length(definition) BETWEEN 1 AND 2624),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
     registered boolean NOT NULL DEFAULT false,
     state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','answered','cancelled','expired')),
-    answer bytea CHECK (octet_length(answer) BETWEEN 1 AND 1120),
+    answer bytea CHECK (octet_length(answer) BETWEEN 1 AND 2144),
     answered_by text,
     closed_at timestamptz,
     next_attempt_at timestamptz,

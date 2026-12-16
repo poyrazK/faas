@@ -64,7 +64,12 @@ func (h *Handler) DeliverPipelineCallbacks(ctx context.Context) (int, error) {
 	var errs []error
 	for _, link := range rows {
 		h.pipelineCallbackCursor = link.JobID
-		if h.AgentsEnabled == nil || !h.AgentsEnabled(ctx, link.AccountID) {
+		enabled, err := h.checkAgentsEnabled(ctx, link.AccountID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !enabled {
 			continue
 		}
 		if err := h.deliverPipelineCallback(ctx, link); err != nil {

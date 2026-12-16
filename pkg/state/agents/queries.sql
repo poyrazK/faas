@@ -3464,10 +3464,10 @@ UPDATE agent_webhook_receipts SET delivered_at = coalesce(delivered_at,sqlc.arg(
  WHERE webhook_id = sqlc.arg(webhook_id) AND event_id = sqlc.arg(event_id);
 
 -- name: AgentEventHistory :many
-SELECT event_body, received_at, delivered_at, event_id FROM agent_webhook_receipts
+SELECT event_body, received_at, delivered_at, event_id, true AS webhook FROM agent_webhook_receipts
  WHERE subscription_id = sqlc.arg(subscription_id)::uuid AND received_at >= sqlc.arg(since)::timestamptz
 UNION ALL
-SELECT event_body, received_at, delivered_at, event_id FROM agent_platform_receipts
+SELECT event_body, received_at, delivered_at, event_id, false AS webhook FROM agent_platform_receipts
  WHERE subscription_id = sqlc.arg(subscription_id)::uuid AND received_at >= sqlc.arg(since)::timestamptz
  ORDER BY received_at DESC, event_id DESC LIMIT sqlc.arg(max_rows)::integer;
 

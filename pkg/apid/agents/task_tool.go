@@ -94,7 +94,12 @@ func (h *Handler) DeliverTaskCallbacks(ctx context.Context) (int, error) {
 	var errs []error
 	for _, inv := range rows {
 		h.taskCallbackCursor = inv.ExecutionID
-		if h.AgentsEnabled == nil || !h.AgentsEnabled(ctx, inv.AccountID) {
+		enabled, err := h.checkAgentsEnabled(ctx, inv.AccountID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !enabled {
 			continue
 		}
 		if err := h.deliverTaskCallback(ctx, inv); err != nil {

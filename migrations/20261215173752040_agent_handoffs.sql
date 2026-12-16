@@ -2,6 +2,7 @@
 -- migration-compat: expand
 -- ADR-20261214085700. One row owns both the state transition and its pending delivery.
 -- +goose Up
+-- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 CREATE TABLE agent_handoffs (
@@ -25,8 +26,8 @@ CREATE TABLE agent_handoffs (
     recipient_org text NOT NULL DEFAULT '',
     recipient_account text NOT NULL DEFAULT '',
     recipient_revision bigint NOT NULL DEFAULT 0,
-    request_body bytea NOT NULL CHECK (octet_length(request_body) BETWEEN 1 AND 1280),
-    result_body bytea CHECK (octet_length(result_body) BETWEEN 1 AND 1280),
+    request_body bytea NOT NULL CHECK (octet_length(request_body) BETWEEN 1 AND 2304),
+    result_body bytea CHECK (octet_length(result_body) BETWEEN 1 AND 2304),
     state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','completed','cancelled','expired')),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),

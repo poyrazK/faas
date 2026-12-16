@@ -3,6 +3,7 @@
 -- ADR-20261213215500. New tables only. Earlier apid releases ignore them.
 
 -- +goose Up
+-- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 CREATE TABLE IF NOT EXISTS agent_event_webhooks (
@@ -40,7 +41,7 @@ CREATE TABLE IF NOT EXISTS agent_webhook_receipts (
     event_id text NOT NULL CHECK (char_length(event_id) BETWEEN 1 AND 128),
     subscription_id uuid NOT NULL REFERENCES agent_event_subscriptions(id) ON DELETE CASCADE,
     received_at timestamptz NOT NULL,
-    event_body bytea NOT NULL CHECK (octet_length(event_body) BETWEEN 1 AND 2048),
+    event_body bytea NOT NULL CHECK (octet_length(event_body) BETWEEN 1 AND 3072),
     delivered_at timestamptz,
     PRIMARY KEY(webhook_id, event_id)
 );

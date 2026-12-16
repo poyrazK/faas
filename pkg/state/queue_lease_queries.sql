@@ -573,7 +573,7 @@ DELETE FROM agent_worker_pools WHERE id IN (
 -- ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
 -- name: AgentFailedWork :many
 SELECT w.message_id,w.position_index,i.state,i.attempts,i.replay_generation,i.completed_at,
- coalesce(convert_from(c.receipt,'UTF8')::jsonb->>'batch_id','')::text AS batch_id,
+ (CASE WHEN convert_from(c.routing,'UTF8')::jsonb ? 'batch' THEN c.id::text ELSE '' END)::text AS batch_id,
  agent_work_failure_reason(left(i.last_error,1024),i.outcome_code,i.state)::text AS reason,
  CASE WHEN i.replay_generation>=sqlc.arg(max_replays)::bigint THEN 'replay_limit'
       WHEN i.deadline_at<=statement_timestamp() OR i.start_deadline_at<=statement_timestamp() THEN 'deadline_expired'

@@ -124,8 +124,7 @@ func (h *Handler) queueTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	if h.WorkQueues == nil {
 		return api.ErrCapacity("agent queues unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid queue tool call IDs")
 	}
 	in, err := parseQueueTool(inv)
@@ -148,6 +147,9 @@ func (h *Handler) queueTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	in.IssuerOrg, in.IssuerAccount, in.IssuerRevision = g.IssuerOrgID, g.IssuerAccountID, g.IssuerOrgVersion
 	in.IssuedAt, in.RevokedBefore = g.IssuedAt, revoked
 	out, err := h.WorkQueues.AgentQueue(ctx, in)
+	if errors.Is(err, state.ErrAgentQueueCall) {
+		return toolCallConflict()
+	}
 	if err != nil {
 		if msg := queueToolError(err); msg != "" {
 			noteQueueResult(ctx, queueRefusal(err))
@@ -168,7 +170,7 @@ func queueToolError(err error) string {
 		return "No enabled production pull queue with this name on this app."
 	case errors.Is(err, state.ErrAgentWorkContract), errors.Is(err, state.ErrAgentWorkMissing), errors.Is(err, state.ErrAgentWorkArtifact), errors.Is(err, state.ErrAgentReplayUnavailable), errors.Is(err, state.ErrAgentDependency),
 		errors.Is(err, state.ErrAgentCheckpointConflict), errors.Is(err, state.ErrAgentPublicationConflict), errors.Is(err, state.ErrAgentPublicationMissing),
-		errors.Is(err, state.ErrAgentQueueStale), errors.Is(err, state.ErrAgentQueueCall), errors.Is(err, state.ErrAgentQueuePayload):
+		errors.Is(err, state.ErrAgentQueueStale), errors.Is(err, state.ErrAgentQueuePayload):
 		return err.Error()
 	case errors.Is(err, state.ErrInvalidArgument):
 		return "Invalid queue arguments or visibility exceeds the plan limit."

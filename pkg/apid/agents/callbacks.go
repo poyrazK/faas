@@ -154,8 +154,11 @@ func (h *Handler) ReceiveCallback(w http.ResponseWriter, r *http.Request) {
 // that the thread is under its rate limit.
 func (h *Handler) admit(ctx context.Context, grant CallbackToken) *api.Problem {
 	endpoint, err := h.Inbox.ManagedRealtimeEndpointByID(ctx, grant.EndpointID)
-	if err != nil || endpoint.AccountID != grant.AccountID {
+	if errors.Is(err, state.ErrNotFound) || err == nil && endpoint.AccountID != grant.AccountID {
 		return errCallbackGone
+	}
+	if err != nil {
+		return api.ErrCapacity("could not check callback endpoint")
 	}
 	if problem := h.admitIssuer(ctx, grant, endpoint); problem != nil {
 		return problem
@@ -241,14 +244,38 @@ func (h *Handler) callbacksConfigured() bool {
 	return h.Callbacks != nil && h.Inbox != nil && h.Revocations != nil
 }
 
+// A disabled account is a definite refusal. A failed lookup must never
+// cancel a schedule or acknowledge a pending inbox delivery.
+func (h *Handler) checkAgentsEnabled(ctx context.Context, accountID string) (bool, error) {
+	if h.AgentsEnabled == nil {
+		return false, nil
+	}
+	return h.AgentsEnabled(ctx, accountID)
+}
+
+func (h *Handler) requireAgentsEnabled(w http.ResponseWriter, r *http.Request, accountID string) bool {
+	enabled, err := h.checkAgentsEnabled(r.Context(), accountID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not check agents capability"))
+		return false
+	}
+	if !enabled {
+		http.NotFound(w, r)
+	}
+	return enabled
+}
+
 // grantFor verifies a callback token at the moment it is used: its
 // signature and expiry, the account's agents capability, and that its
-// thread was not revoked after the token was issued. Each failure answers
-// like an unknown route.
+// thread was not revoked after the token was issued. A confirmed refusal
+// answers like an unknown route.
 func (h *Handler) grantFor(w http.ResponseWriter, r *http.Request, token string) (CallbackToken, bool) {
 	grant, err := h.Callbacks.Verify(token, h.now())
-	if err != nil || h.AgentsEnabled == nil || !h.AgentsEnabled(r.Context(), grant.AccountID) {
+	if err != nil {
 		http.NotFound(w, r)
+		return CallbackToken{}, false
+	}
+	if !h.requireAgentsEnabled(w, r, grant.AccountID) {
 		return CallbackToken{}, false
 	}
 	revokedAt, revoked, err := h.Revocations.CallbacksRevokedAt(r.Context(), grant.EndpointID, grant.ThreadID)

@@ -71,6 +71,19 @@ type rapInvocation struct {
 	GroupID     string          `json:"group_id"`
 }
 
+// Reserve room for both identifiers as encoded on the wire before a
+// durable tool commits a change. PostgreSQL text cannot contain NUL.
+func (inv rapInvocation) validToolCallIDs() bool {
+	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
+	return len(ids) <= 512 && !strings.ContainsRune(inv.ID, 0)
+}
+
+// The original call owns its inbox key, even while its result is pending.
+// A competing retry must fail on the HTTP request without posting a reply.
+func toolCallConflict() *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Tool call ID reused", "Retry with the original arguments and authority or use a fresh call ID.")
+}
+
 // rapToolResultMessage is a RAP tool result (RAP spec, "Tool Result").
 type rapToolResultMessage struct {
 	Type    string  `json:"type"`

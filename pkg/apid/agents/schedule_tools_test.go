@@ -4,6 +4,7 @@ package agents_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,6 +152,16 @@ func TestAgentScheduleOwnershipAndRevocation(t *testing.T) {
 		t.Fatalf("canceled candidate: %v", err)
 	}
 	row = makeScheduleDue(t, f, pg, other)
+	enabled := f.h.AgentsEnabled
+	outage := errors.New("account lookup unavailable")
+	f.h.AgentsEnabled = func(context.Context, string) (bool, error) { return false, outage }
+	if live, err := f.h.CheckAgentSchedule(ctx, row); live || !errors.Is(err, outage) {
+		t.Fatalf("lookup failure must be retryable: live %v, err %v", live, err)
+	}
+	f.h.AgentsEnabled = enabled
+	if live, err := f.h.CheckAgentSchedule(ctx, row); !live || err != nil {
+		t.Fatalf("schedule no longer live after recovery: %v", err)
+	}
 	f.enabled[callbackAccount] = false
 	if live, err := f.h.CheckAgentSchedule(ctx, row); live || err != nil {
 		t.Fatal("disabled agent can receive")

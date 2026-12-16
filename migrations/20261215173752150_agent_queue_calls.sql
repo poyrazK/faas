@@ -2,6 +2,7 @@
 -- migration-compat: expand
 -- ADR-20261214193800. RAP idempotency and suspended claims on production pull queues.
 -- +goose Up
+-- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 CREATE TABLE agent_queue_calls (
@@ -20,7 +21,7 @@ CREATE TABLE agent_queue_calls (
     routing bytea NOT NULL CHECK (octet_length(routing) BETWEEN 1 AND 2048),
     wait_until timestamptz,
     next_attempt_at timestamptz,
-    receipt bytea CHECK (octet_length(receipt) BETWEEN 1 AND 1024),
+    receipt bytea CHECK (octet_length(receipt) BETWEEN 1 AND 2048),
     lease_fingerprint bytea CHECK (octet_length(lease_fingerprint)=32),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (endpoint_id,thread_id,tool_call_id),

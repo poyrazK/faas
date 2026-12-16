@@ -38320,8 +38320,8 @@ CREATE TABLE public.agent_handoffs (
     CONSTRAINT agent_handoffs_check3 CHECK (((state = 'completed'::text) = (result_body IS NOT NULL))),
     CONSTRAINT agent_handoffs_check4 CHECK (((accepted_at IS NOT NULL) = ((recipient_issued_at IS NOT NULL) AND (recipient_call <> ''::text)))),
     CONSTRAINT agent_handoffs_check5 CHECK (((state <> ALL (ARRAY['accepted'::text, 'completed'::text])) OR (accepted_at IS NOT NULL))),
-    CONSTRAINT agent_handoffs_request_body_check CHECK (((octet_length(request_body) >= 1) AND (octet_length(request_body) <= 1280))),
-    CONSTRAINT agent_handoffs_result_body_check CHECK (((octet_length(result_body) >= 1) AND (octet_length(result_body) <= 1280))),
+    CONSTRAINT agent_handoffs_request_body_check CHECK (((octet_length(request_body) >= 1) AND (octet_length(request_body) <= 2304))),
+    CONSTRAINT agent_handoffs_result_body_check CHECK (((octet_length(result_body) >= 1) AND (octet_length(result_body) <= 2304))),
     CONSTRAINT agent_handoffs_sender_call_check CHECK (((char_length(sender_call) >= 1) AND (char_length(sender_call) <= 512))),
     CONSTRAINT agent_handoffs_sender_thread_check CHECK (((char_length(sender_thread) >= 1) AND (char_length(sender_thread) <= 64))),
     CONSTRAINT agent_handoffs_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'accepted'::text, 'completed'::text, 'cancelled'::text, 'expired'::text])))
@@ -38586,7 +38586,7 @@ CREATE TABLE public.agent_queue_calls (
     CONSTRAINT agent_queue_calls_check CHECK (((operation = 'claim_work'::text) OR ((wait_until IS NULL) AND (next_attempt_at IS NULL) AND (lease_fingerprint IS NULL)))),
     CONSTRAINT agent_queue_calls_lease_fingerprint_check CHECK ((octet_length(lease_fingerprint) = 32)),
     CONSTRAINT agent_queue_calls_operation_check CHECK ((operation = ANY (ARRAY['enqueue'::text, 'claim_work'::text, 'extend_work'::text, 'complete_work'::text, 'retry_work'::text, 'checkpoint_work'::text, 'clear_work_checkpoint'::text, 'publish_work_artifact'::text, 'validate_work_output'::text]))),
-    CONSTRAINT agent_queue_calls_receipt_check CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 1024))),
+    CONSTRAINT agent_queue_calls_receipt_check CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 2048))),
     CONSTRAINT agent_queue_calls_request_hash_check CHECK ((octet_length(request_hash) = 32)),
     CONSTRAINT agent_queue_calls_routing_check CHECK (((octet_length(routing) >= 1) AND (octet_length(routing) <= 2048))),
     CONSTRAINT agent_queue_calls_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
@@ -38707,7 +38707,7 @@ CREATE TABLE public.agent_work_items (
     finished_at timestamp with time zone,
     CONSTRAINT agent_work_items_artifact_ids_check CHECK ((cardinality(artifact_ids) <= 4)),
     CONSTRAINT agent_work_items_position_index_check CHECK (((position_index >= 1) AND (position_index <= 16))),
-    CONSTRAINT agent_work_items_result_data_check CHECK (((octet_length(result_data) >= 1) AND (octet_length(result_data) <= 1024)))
+    CONSTRAINT agent_work_items_result_data_check CHECK (((octet_length(result_data) >= 1) AND (octet_length(result_data) <= 2048)))
 );
 
 
@@ -39213,13 +39213,13 @@ CREATE TABLE public.agent_human_inputs (
     answered_by text,
     closed_at timestamp with time zone,
     next_attempt_at timestamp with time zone,
-    CONSTRAINT agent_human_inputs_answer_check CHECK (((octet_length(answer) >= 1) AND (octet_length(answer) <= 1120))),
+    CONSTRAINT agent_human_inputs_answer_check CHECK (((octet_length(answer) >= 1) AND (octet_length(answer) <= 2144))),
     CONSTRAINT agent_human_inputs_check CHECK (((expires_at > created_at) AND (expires_at <= (created_at + '24:00:00'::interval)))),
     CONSTRAINT agent_human_inputs_check1 CHECK (((state = 'pending'::text) = (closed_at IS NULL))),
     CONSTRAINT agent_human_inputs_check2 CHECK (((state = 'answered'::text) = (answer IS NOT NULL))),
     CONSTRAINT agent_human_inputs_check3 CHECK (((state = 'answered'::text) = (answered_by IS NOT NULL))),
     CONSTRAINT agent_human_inputs_check4 CHECK (((state <> 'answered'::text) OR registered)),
-    CONSTRAINT agent_human_inputs_definition_check CHECK (((octet_length(definition) >= 1) AND (octet_length(definition) <= 1600))),
+    CONSTRAINT agent_human_inputs_definition_check CHECK (((octet_length(definition) >= 1) AND (octet_length(definition) <= 2624))),
     CONSTRAINT agent_human_inputs_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'answered'::text, 'cancelled'::text, 'expired'::text]))),
     CONSTRAINT agent_human_inputs_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
     CONSTRAINT agent_human_inputs_tool_call_id_check CHECK (((octet_length(tool_call_id) >= 1) AND (octet_length(tool_call_id) <= 512)))
@@ -39992,7 +39992,7 @@ CREATE TABLE public.agent_webhook_receipts (
     received_at timestamp with time zone NOT NULL,
     event_body bytea NOT NULL,
     delivered_at timestamp with time zone,
-    CONSTRAINT agent_webhook_receipts_event_body_check CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 2048))),
+    CONSTRAINT agent_webhook_receipts_event_body_check CHECK (((octet_length(event_body) >= 1) AND (octet_length(event_body) <= 3072))),
     CONSTRAINT agent_webhook_receipts_event_id_check CHECK (((char_length(event_id) >= 1) AND (char_length(event_id) <= 128)))
 );
 
@@ -40019,7 +40019,7 @@ CREATE TABLE public.agent_work_checkpoints (
     completed integer NOT NULL,
     total integer NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT agent_work_checkpoints_check CHECK ((((state_data IS NULL) AND (completed = 0) AND (total = 0)) OR ((state_data IS NOT NULL) AND ((octet_length(state_data) >= 2) AND (octet_length(state_data) <= 1024)) AND (total > 0) AND ((completed >= 0) AND (completed <= total))))),
+    CONSTRAINT agent_work_checkpoints_check CHECK ((((state_data IS NULL) AND (completed = 0) AND (total = 0)) OR ((state_data IS NOT NULL) AND ((octet_length(state_data) >= 1) AND (octet_length(state_data) <= 2048)) AND (total > 0) AND ((completed >= 0) AND (completed <= total))))),
     CONSTRAINT agent_work_checkpoints_version_check CHECK ((version > 0))
 );
 
@@ -40037,8 +40037,8 @@ CREATE TABLE public.agent_work_contracts (
     CONSTRAINT agent_work_contracts_check CHECK (((result_schema IS NOT NULL) OR (cardinality(required_artifacts) > 0))),
     CONSTRAINT agent_work_contracts_check1 CHECK (((validation_errors IS NULL) OR (checked_claim_id IS NOT NULL))),
     CONSTRAINT agent_work_contracts_required_artifacts_check CHECK ((cardinality(required_artifacts) <= 4)),
-    CONSTRAINT agent_work_contracts_result_schema_check CHECK (((octet_length(result_schema) >= 1) AND (octet_length(result_schema) <= 1024))),
-    CONSTRAINT agent_work_contracts_validation_errors_check CHECK (((octet_length(validation_errors) >= 1) AND (octet_length(validation_errors) <= 768)))
+    CONSTRAINT agent_work_contracts_result_schema_check CHECK (((octet_length(result_schema) >= 1) AND (octet_length(result_schema) <= 2048))),
+    CONSTRAINT agent_work_contracts_validation_errors_check CHECK (((octet_length(validation_errors) >= 1) AND (octet_length(validation_errors) <= 1792)))
 );
 
 

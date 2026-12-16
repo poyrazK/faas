@@ -107,9 +107,17 @@ func currentAgentLease(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall, ou
 	return inv, r, nil
 }
 
-func replayAgentQueueCall(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall) (AgentQueueResult, error) {
+func (in AgentQueueRequest) decodeReceipt(ctx context.Context, c sqlc.AgentQueueCall, out *AgentQueueResult) error {
+	raw, err := in.payloads.Open(ctx, "queue-receipt", c.Receipt, c.AccountID.String(), c.ID.String())
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func replayAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, c sqlc.AgentQueueCall) (AgentQueueResult, error) {
 	var out AgentQueueResult
-	if err := json.Unmarshal(c.Receipt, &out); err != nil {
+	if err := in.decodeReceipt(ctx, c, &out); err != nil {
 		return out, err
 	}
 	if out.Status == "claimed" {
@@ -149,7 +157,7 @@ func (s *PgStore) settleAgentMessage(ctx context.Context, tx pgx.Tx, in AgentQue
 	if err != nil {
 		return out, err
 	}
-	if err = json.Unmarshal(c.Receipt, &out); err != nil {
+	if err = in.decodeReceipt(ctx, c, &out); err != nil {
 		return out, err
 	}
 	inv, r, err := currentAgentLease(ctx, tx, c, out)

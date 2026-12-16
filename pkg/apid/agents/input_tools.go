@@ -160,8 +160,7 @@ func (h *Handler) inputTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	if h.inputStore() == nil {
 		return api.ErrCapacity("human inputs unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid input tool call IDs")
 	}
 	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)

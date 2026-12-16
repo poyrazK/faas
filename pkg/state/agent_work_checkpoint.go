@@ -78,7 +78,7 @@ func agentWorkCheckpoint(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r
 		return out, err
 	}
 	var receipt AgentQueueResult
-	if err = json.Unmarshal(claim.Receipt, &receipt); err != nil {
+	if err = in.decodeReceipt(ctx, claim, &receipt); err != nil {
 		return out, err
 	}
 	inv, _, err := currentAgentLease(ctx, tx, claim, receipt)
@@ -108,15 +108,23 @@ func agentWorkCheckpoint(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r
 		out.Progress = checkpointProgress(cur.Version, cur.Completed, cur.Total, cur.UpdatedAt)
 		out.Status = "empty"
 		if len(cur.StateData) > 0 {
-			out.Status, out.Checkpoint = "restored", cur.StateData
+			out.Status = "restored"
+			out.Checkpoint, err = in.payloads.Open(ctx, "checkpoint", cur.StateData, in.AccountID, inv.ID)
+			if err != nil {
+				return AgentQueueResult{}, err
+			}
 		}
 		return out, nil
 	}
 	if *in.IfVersion != cur.Version || in.Operation == AgentClearWorkCheckpoint && len(cur.StateData) == 0 {
 		return AgentQueueResult{}, ErrAgentCheckpointConflict
 	}
+	checkpoint, err := in.payloads.Seal("checkpoint", in.Checkpoint, 1024, in.AccountID, inv.ID)
+	if err != nil {
+		return out, err
+	}
 	saved, err := q.PutAgentWorkCheckpoint(ctx, tx, sqlc.PutAgentWorkCheckpointParams{
-		MessageID: id, IfVersion: cur.Version, StateData: in.Checkpoint, Completed: in.Completed, Total: in.Total})
+		MessageID: id, IfVersion: cur.Version, StateData: checkpoint, Completed: in.Completed, Total: in.Total})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AgentQueueResult{}, ErrAgentQueueStale
 	}

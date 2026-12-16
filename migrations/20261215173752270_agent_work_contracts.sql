@@ -2,6 +2,7 @@
 -- migration-compat: expand
 -- ADR-20261215160800. An output contract is immutable for the life of a job.
 -- +goose Up
+-- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 ALTER TABLE agent_queue_calls
@@ -12,10 +13,10 @@ ALTER TABLE agent_queue_calls
 
 CREATE TABLE agent_work_contracts (
     message_id uuid PRIMARY KEY REFERENCES agent_work_items(message_id) ON DELETE CASCADE,
-    result_schema bytea CHECK (octet_length(result_schema) BETWEEN 1 AND 1024),
+    result_schema bytea CHECK (octet_length(result_schema) BETWEEN 1 AND 2048),
     required_artifacts text[] NOT NULL CHECK (cardinality(required_artifacts)<=4),
     checked_claim_id uuid,
-    validation_errors bytea CHECK (octet_length(validation_errors) BETWEEN 1 AND 768),
+    validation_errors bytea CHECK (octet_length(validation_errors) BETWEEN 1 AND 1792),
     CHECK (result_schema IS NOT NULL OR cardinality(required_artifacts)>0),
     CHECK (validation_errors IS NULL OR checked_claim_id IS NOT NULL)
 );

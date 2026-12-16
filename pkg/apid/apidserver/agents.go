@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
@@ -33,8 +35,17 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log: s.log,
 	}
 	if pool != nil {
-		h.Store = agentstore.New(pool)
+		keys := agentpayload.Keys{
+			Recipients: func() ([]*age.X25519Recipient, error) { return accountRecipients(hostSecretRecipient()) },
+			Identities: func(ctx context.Context) []*age.X25519Identity {
+				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
+			},
+		}
+		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys)
 		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
+		if pg, ok := s.store.(*state.PgStore); ok {
+			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
+		}
 	}
 	s.configureAgentCallbacks(h)
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
@@ -101,9 +112,15 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		}
 	}
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
-	h.AgentsEnabled = func(ctx context.Context, accountID string) bool {
+	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
-		return err == nil && s.agentStepsAllowed(acct)
+		if errors.Is(err, state.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return s.agentStepsAllowed(acct), nil
 	}
 }
 

@@ -152,6 +152,7 @@ func TestHandoffRAPLifecycle(t *testing.T) {
 	}
 	result := f.receiveHandoff(t, thread, "complete_handoff", "finish", done)
 	handoffID(t, result, "completed")
+	f.checkSealed(t, "SELECT request_body,result_body FROM agent_handoffs WHERE result_body IS NOT NULL", "handoff-request", "handoff-result")
 	if f.receiveHandoff(t, thread, "complete_handoff", "finish", done) != result {
 		t.Fatal("complete replay")
 	}

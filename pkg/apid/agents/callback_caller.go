@@ -49,6 +49,9 @@ func (c CallbackCaller) owns(endpoint state.ManagedRealtimeEndpoint) bool {
 // endpoint.
 func (c CallbackCaller) endpoint(ctx context.Context, inbox CallbackInbox, id string) (state.ManagedRealtimeEndpoint, *api.Problem) {
 	endpoint, err := inbox.ManagedRealtimeEndpointByID(ctx, id)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return state.ManagedRealtimeEndpoint{}, api.ErrCapacity("could not check callback endpoint")
+	}
 	if err != nil || !c.owns(endpoint) {
 		return state.ManagedRealtimeEndpoint{}, errRealtimeEndpointNotFound()
 	}

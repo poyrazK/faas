@@ -2,6 +2,7 @@
 -- migration-compat: expand
 -- ADR-20261215113800. One versioned resume point per agent submission.
 -- +goose Up
+-- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 ALTER TABLE agent_queue_calls
@@ -18,7 +19,7 @@ CREATE TABLE agent_work_checkpoints (
     total integer NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CHECK ((state_data IS NULL AND completed=0 AND total=0) OR
-           (state_data IS NOT NULL AND octet_length(state_data) BETWEEN 2 AND 1024
+           (state_data IS NOT NULL AND octet_length(state_data) BETWEEN 1 AND 2048
             AND total>0 AND completed BETWEEN 0 AND total))
 );
 

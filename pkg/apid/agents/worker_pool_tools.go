@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -93,8 +92,7 @@ func (h *Handler) workerPoolTool(ctx context.Context, g CallbackToken, inv rapIn
 	if s == nil {
 		return api.ErrCapacity("agent worker pools unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid worker pool call IDs")
 	}
 	in, ok := parseWorkerPool(inv)
@@ -115,7 +113,9 @@ func (h *Handler) workerPoolTool(ctx context.Context, g CallbackToken, inv rapIn
 	out, err := s.ManageAgentPool(ctx, in)
 	if err != nil {
 		switch {
-		case errors.Is(err, state.ErrAgentWorkerPool), errors.Is(err, state.ErrAgentQueueCall):
+		case errors.Is(err, state.ErrAgentQueueCall):
+			return toolCallConflict()
+		case errors.Is(err, state.ErrAgentWorkerPool):
 			return h.answerTool(ctx, g, inv, err.Error())
 		case errors.Is(err, state.ErrInvalidArgument):
 			return h.answerTool(ctx, g, inv, "Invalid pool request. Check the worker inbox, attempt budget, concurrency and lease limits. Worker threads cannot manage pools.")

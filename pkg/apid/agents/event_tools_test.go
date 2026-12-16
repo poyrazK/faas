@@ -18,12 +18,15 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -35,11 +38,31 @@ const watchID = "11111111-aaaa-4bbb-9ccc-111111111111"
 const changeID = "22222222-aaaa-4bbb-9ccc-222222222222"
 
 type eventFixture struct {
+	keys agentpayload.Keys
 	*callbackFixture
 	pool              *pgxpool.Pool
 	store             *agentstore.Store
 	caller            agents.CallbackCaller
 	hook, key, source string
+}
+
+// Inspect the stored bytes independently of the store's read path.
+func (f *eventFixture) checkSealed(t *testing.T, query string, fields ...string) {
+	t.Helper()
+	data := make([][]byte, len(fields))
+	dst := make([]any, len(fields))
+	for i := range data {
+		dst[i] = &data[i]
+	}
+	if err := f.pool.QueryRow(t.Context(), query).Scan(dst...); err != nil {
+		t.Fatal(err)
+	}
+	for i, field := range fields {
+		ns, raw, err := secretbox.OpenBytesMulti(f.keys.Identities(t.Context()), data[i])
+		if err != nil || !strings.HasPrefix(ns, "agent-"+field+"-") || !json.Valid(raw) {
+			t.Fatalf("expected sealed %s: %v", field, err)
+		}
+	}
 }
 
 func eventDB(t *testing.T) *pgxpool.Pool {
@@ -84,11 +107,42 @@ func (f *eventFixture) signingKey(caller agents.CallbackCaller) *httptest.Respon
 	return w
 }
 
+func TestEventCallIDsCheckedBeforeRegistration(t *testing.T) {
+	f := newEventFixture(t, "")
+	token, code := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: "worker"})
+	if code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	for _, tc := range []struct{ id, provider string }{
+		{"hook", strings.Repeat("p", api.AgentCallbackPayloadMaxBytes)},
+		{strings.Repeat("&", 100), "provider"},
+		{"nul\x00id", "ok"},
+	} {
+		inv := invocation(token, "worker", tc.id, map[string]string{"source": "external"})
+		inv["operation"], inv["call_id"] = "gregale_create_webhook", tc.provider
+		if code := f.invokeAs(t, inv, &f.caller); code != http.StatusBadRequest {
+			t.Fatalf("invalid IDs returned %d", code)
+		}
+	}
+	var count int
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM agent_event_webhooks").Scan(&count); err != nil || count != 0 || len(f.inbox.messages) != 0 {
+		t.Fatalf("webhooks %d, replies %d, err %v", count, len(f.inbox.messages), err)
+	}
+}
+
 func newEventFixture(t *testing.T, source string) *eventFixture {
 	t.Helper()
 	base, _ := newToolFixture(t)
 	f := &eventFixture{callbackFixture: base, caller: keyCaller(callbackAccount), source: source, pool: eventDB(t)}
-	f.store = agentstore.New(f.pool)
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.keys = agentpayload.Keys{
+		Recipients: func() ([]*age.X25519Recipient, error) { return []*age.X25519Recipient{identity.Recipient()}, nil },
+		Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} },
+	}
+	f.store = agentstore.New(f.pool).WithAgentPayloadKeys(f.keys)
 	f.h.EventSubscriptions = f.store
 	f.inbox.endpoints[eventEndpoint] = state.ManagedRealtimeEndpoint{ID: eventEndpoint, AccountID: callbackAccount, AppID: eventApp}
 	if source == "" {
@@ -180,6 +234,7 @@ func TestEventSubscriptionWebWatch(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	f.checkSealed(t, "SELECT event_body FROM agent_webhook_receipts", "webhook")
 	if len(f.inbox.messages) != 3 {
 		t.Fatalf("want one wake, messages=%d", len(f.inbox.messages))
 	}
