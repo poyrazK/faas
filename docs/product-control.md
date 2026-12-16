@@ -52,6 +52,20 @@ can charge a monthly fee and offer a free trial:
 }
 ```
 
+A feature can also charge for the work each run did, such as rows exported.
+Name the unit and the field of your Operation's result that reports it, and
+give each plan a price per unit, the units it includes and a monthly ceiling:
+
+```json
+"features": {"export": {"label": "Export", "operation": {"name": "export", "scope": "default"}, "usage": {"unit": "row", "result_field": "rows"}}},
+"plans": {"pro": {"label": "Pro", "features": {"export": {"monthly_starts": 1000, "unit_price_millicents": 1000, "usage_price_millicents": 10, "included_units": 10000, "monthly_units": 1000000}}}}
+```
+
+Your customer then starts each run with `--max-units`, the most they will pay
+for, and is billed what the run's result reports, never more than that. A
+result that doesn't report the field bills no units, and the run's receipt says
+so. Each start reserves its maximum against `monthly_units` until it settles.
+
 Every `apply` publishes a new catalog revision. Customers stay on the revision
 they were assigned until you assign them again, so a price change never reaches
 an existing customer by surprise.
