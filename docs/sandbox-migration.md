@@ -138,16 +138,18 @@ POST /v1/sandboxes
 
 ## See what a session uses
 
-`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes. It also shows what that would cost at the overage rate:
+`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes, and what it costs:
 
 ```json
 {"sandbox_id": "…", "running_seconds": 5400, "paused_seconds": 3600, "frozen_seconds": 2400,
  "gb_hours": 3, "peak_memory_mb": 2100, "final": true, "updated_at": "2026-12-14T16:00:00Z",
+ "charge": {"amount_millicents": 0, "rate_millicents_per_gb_hour": 5000, "basis": "included", "billed": false},
  "estimate": {"amount_millicents": 15000, "rate_millicents_per_gb_hour": 5000, "basis": "overage_rate", "billed": false}}
 ```
 
 - **What a GB-hour measures.** `gb_hours` counts the session's private memory (GiB held for an hour) while it runs. Paused and frozen time count nothing.
-- **The estimate is not a charge.** It prices `gb_hours` at $0.05 per GB-hour (`OverageMillicentsPerGBHour`), in integer millicents (100,000 per dollar). Sandbox sessions are not billed yet, so `billed` is `false`. An agent key's monthly budget is charged the same amount for the sessions the key starts.
+- **The charge.** Running time draws on your plan's included GB-hours first ([plans](plans.md#sandbox-running-time)). `basis` is `included` while the month's allowance covers the session, with `amount_millicents` 0, and `overage` once part of it is past the allowance; that part costs $0.05 per GB-hour, in integer millicents (100,000 per dollar). The session is priced as the month's newest use. `billed` is `false` until sandbox billing goes live: until then the charge is what the session would cost.
+- **The estimate is deprecated.** `estimate` prices all of `gb_hours` at the overage rate and is never billed; it goes away after one release. An agent key's monthly budget is charged that amount for the sessions the key starts.
 - **How current it is.** The figures lag a running session by up to a minute. A session that has not reported yet reads as zeros, with no `updated_at`. `final` is `true` once the session has ended and its last report is in.
 - **CLI.** `gregale sandbox session usage <id>` prints the same figures.
 

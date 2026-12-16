@@ -5346,7 +5346,11 @@ type UsageResponse struct {
 	// AppSlug names the app, including one deleted since (prod hunt r115:
 	// deleted apps printed as bare UUIDs, so their GB-h could not be
 	// reconciled). Empty when the app row is gone.
-	AppSlug   string `json:"app_slug,omitempty"`
+	AppSlug string `json:"app_slug,omitempty"`
+	// Kind is sandbox when the row is a sandbox session's running time
+	// (ADR-20261214155209 amendment 1) and AppID is the session's id;
+	// empty for apps and every other row.
+	Kind      string `json:"kind,omitempty"`
 	MBSeconds int64  `json:"mb_seconds"`
 	Requests  int64  `json:"requests"`
 	// IncludedGBHours is the included quota for the account's plan at the
@@ -5742,6 +5746,23 @@ type ExecutionUsageSummaryResponse struct {
 	Cancelled    int64 `json:"cancelled"`
 }
 
+// UsageKindSandbox is UsageResponse.Kind for a sandbox session's row.
+const UsageKindSandbox = "sandbox"
+
+// SandboxUsageSummaryResponse is one month of sandbox session running time
+// (ADR-20261214155209 amendment 1). GBHours is what was billed: those
+// usage rows are already part of UsedGBHours and draw on the same
+// allowance. ShadowGBHours is what the sweep measured while billing was in
+// shadow mode: it is not billed and not part of UsedGBHours, and shows
+// what would have been. BillingMode is the platform's mode now (off,
+// shadow or live).
+type SandboxUsageSummaryResponse struct {
+	BillingMode   string  `json:"billing_mode"`
+	Sessions      int64   `json:"sessions"`
+	GBHours       float64 `json:"gb_hours"`
+	ShadowGBHours float64 `json:"shadow_gb_hours"`
+}
+
 // UsageSummaryResponse is the roll-up for the current month (or any
 // month passed as a query param). Used by the dashboard usage page so
 // the customer sees the account summary and its trailing daily trend
@@ -5806,6 +5827,9 @@ type UsageSummaryResponse struct {
 	// Executions is omitted only when the backing store does not implement the
 	// execution usage read seam (for example, a legacy test double).
 	Executions *ExecutionUsageSummaryResponse `json:"executions,omitempty"`
+	// Sandboxes is the month's sandbox session running time
+	// (ADR-20261214155209 amendment 1); omitted while there is none.
+	Sandboxes *SandboxUsageSummaryResponse `json:"sandboxes,omitempty"`
 	// Daily is the trailing 30 UTC calendar days of account usage,
 	// grouped by day. It is additive so existing clients can ignore it.
 	Daily []DailyUsagePoint `json:"daily"`

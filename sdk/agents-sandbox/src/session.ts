@@ -542,10 +542,22 @@ export function shellQuote(word: string): string {
 }
 
 /**
- * A session's measured use so far and its estimated cost
- * (GregaleSandboxSession.usage, ADR-20261214155209 §1). Sandbox sessions are
- * not billed yet: the estimate prices gbHours at the overage rate, and
- * estimate.billed is false. Figures lag the session by up to a minute.
+ * A session's charge (ADR-20261214155209 amendment 1): basis is "included"
+ * while the plan's monthly allowance covers it (amountMillicents 0) and
+ * "overage" once part of it is past the allowance. billed is false until
+ * sandbox billing is live; until then it is what the session would cost.
+ */
+export interface GregaleSessionCharge {
+  amountMillicents: number;
+  rateMillicentsPerGbHour: number;
+  basis: string;
+  billed: boolean;
+}
+
+/**
+ * A session's measured use so far and its charge
+ * (GregaleSandboxSession.usage, ADR-20261214155209 §1 and amendment 1).
+ * Figures lag the session by up to a minute.
  */
 export interface GregaleSessionUsage {
   measuredSeconds: number;
@@ -560,6 +572,9 @@ export interface GregaleSessionUsage {
   final: boolean;
   /** RFC 3339; absent before the first report. */
   updatedAt?: string;
+  /** Absent from an apid older than amendment 1. */
+  charge?: GregaleSessionCharge;
+  /** @deprecated Read charge: the session's GB-hours at the overage rate, never billed. */
   estimate: { amountMillicents: number; rateMillicentsPerGbHour: number; basis: string; billed: boolean };
 }
 
@@ -829,8 +844,8 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
   }
 
   /**
-   * Gregale only: the session's measured use so far and its estimated cost
-   * (ADR-20261214155209 §1). Works for any session the key can still read,
+   * Gregale only: the session's measured use so far and its charge
+   * (ADR-20261214155209 §1, amendment 1). Works for any session the key can still read,
    * ended ones included.
    */
   async usage(): Promise<GregaleSessionUsage> {
@@ -843,6 +858,7 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       peak_memory_mb: number;
       final: boolean;
       updated_at?: string;
+      charge?: { amount_millicents: number; rate_millicents_per_gb_hour: number; basis: string; billed: boolean };
       estimate: { amount_millicents: number; rate_millicents_per_gb_hour: number; basis: string; billed: boolean };
     }>('GET', `/v1/sandboxes/${this.sandboxId}/usage`);
     return {
@@ -854,6 +870,16 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
       peakMemoryMb: u.peak_memory_mb,
       final: u.final,
       ...(u.updated_at ? { updatedAt: u.updated_at } : {}),
+      ...(u.charge
+        ? {
+            charge: {
+              amountMillicents: u.charge.amount_millicents,
+              rateMillicentsPerGbHour: u.charge.rate_millicents_per_gb_hour,
+              basis: u.charge.basis,
+              billed: u.charge.billed,
+            },
+          }
+        : {}),
       estimate: {
         amountMillicents: u.estimate.amount_millicents,
         rateMillicentsPerGbHour: u.estimate.rate_millicents_per_gb_hour,

@@ -1622,6 +1622,42 @@ func (q *Queries) DeletedSandboxNamedVolumeCopies(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const dueSandboxRunningBillingNotices = `-- name: DueSandboxRunningBillingNotices :many
+SELECT DISTINCT u.account_id FROM sandbox_session_usage u
+WHERE u.updated_at > now() - make_interval(days => $1::int)
+  AND NOT EXISTS (SELECT 1 FROM sandbox_running_billing_notices n
+                  WHERE n.account_id = u.account_id AND n.live_date = $2::date)
+LIMIT $3::int
+`
+
+type DueSandboxRunningBillingNoticesParams struct {
+	RecentDays int32
+	LiveDate   pgtype.Date
+	Batch      int32
+}
+
+// adr: 20261214155209 amendment 1 rollout — accounts with sandbox use in
+// the last recent_days days not yet told about live_date.
+func (q *Queries) DueSandboxRunningBillingNotices(ctx context.Context, db DBTX, arg DueSandboxRunningBillingNoticesParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, dueSandboxRunningBillingNotices, arg.RecentDays, arg.LiveDate, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var account_id pgtype.UUID
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const endAgentDeliveryAttempt = `-- name: EndAgentDeliveryAttempt :one
 UPDATE agent_deliveries SET state=$1::text,
   next_attempt_at=now()+make_interval(secs => $2::float8),
@@ -9295,6 +9331,26 @@ func (q *Queries) RecordSandboxNamedVolumeVersion(ctx context.Context, db DBTX, 
 	return i, err
 }
 
+const recordSandboxRunningBillingNotice = `-- name: RecordSandboxRunningBillingNotice :execrows
+INSERT INTO sandbox_running_billing_notices (account_id, live_date, mail_id)
+VALUES ($1::uuid, $2::date, $3::uuid)
+ON CONFLICT (account_id, live_date) DO NOTHING
+`
+
+type RecordSandboxRunningBillingNoticeParams struct {
+	AccountID pgtype.UUID
+	LiveDate  pgtype.Date
+	MailID    pgtype.UUID
+}
+
+func (q *Queries) RecordSandboxRunningBillingNotice(ctx context.Context, db DBTX, arg RecordSandboxRunningBillingNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, recordSandboxRunningBillingNotice, arg.AccountID, arg.LiveDate, arg.MailID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordSandboxSessionDomains = `-- name: RecordSandboxSessionDomains :execrows
 INSERT INTO sandbox_session_domains (sandbox_id, domain, refused, first_seen)
 SELECT s.id, x.domain, x.refused, x.first_seen
@@ -10969,6 +11025,42 @@ func (q *Queries) SandboxResumeVolumeBehind(ctx context.Context, db DBTX, arg Sa
 	return behind, err
 }
 
+const sandboxRunningMonth = `-- name: SandboxRunningMonth :one
+SELECT
+    coalesce((SELECT sum(um.mb_seconds) FROM usage_minutes um
+              WHERE um.account_id = $1::uuid AND um.meter_kind = 'sandbox'
+                AND um.minute >= $2::timestamptz
+                AND um.minute < $2::timestamptz + interval '1 month'), 0)::bigint AS billed_mb_seconds,
+    (SELECT count(DISTINCT um.sandbox_id) FROM usage_minutes um
+     WHERE um.account_id = $1::uuid AND um.meter_kind = 'sandbox'
+       AND um.minute >= $2::timestamptz
+       AND um.minute < $2::timestamptz + interval '1 month')::bigint AS sessions,
+    coalesce((SELECT su.mb_seconds FROM sandbox_running_shadow_usage su
+              WHERE su.account_id = $1::uuid
+                AND su.month = ($2::timestamptz AT TIME ZONE 'UTC')::date), 0)::bigint AS shadow_mb_seconds
+`
+
+type SandboxRunningMonthParams struct {
+	AccountID  pgtype.UUID
+	MonthStart pgtype.Timestamptz
+}
+
+type SandboxRunningMonthRow struct {
+	BilledMbSeconds int64
+	Sessions        int64
+	ShadowMbSeconds int64
+}
+
+// adr: 20261214155209 amendment 1 — one account's month of sandbox running
+// time: billed usage rows (meter_kind 'sandbox'), the sessions they came
+// from, and what shadow mode recorded.
+func (q *Queries) SandboxRunningMonth(ctx context.Context, db DBTX, arg SandboxRunningMonthParams) (SandboxRunningMonthRow, error) {
+	row := db.QueryRow(ctx, sandboxRunningMonth, arg.AccountID, arg.MonthStart)
+	var i SandboxRunningMonthRow
+	err := row.Scan(&i.BilledMbSeconds, &i.Sessions, &i.ShadowMbSeconds)
+	return i, err
+}
+
 const sandboxSessionBrowserProfile = `-- name: SandboxSessionBrowserProfile :one
 SELECT p.id::text AS profile_id, coalesce(sb.browser_profile_mode, '')::text AS mode, p.kind, p.generation,
   coalesce(CASE WHEN NOT access.denied THEN p.storage_key END, '')::text AS storage_key,
@@ -11034,6 +11126,38 @@ func (q *Queries) SandboxSessionVolumeCarry(ctx context.Context, db DBTX, sessio
 	var i SandboxSessionVolumeCarryRow
 	err := row.Scan(&i.Attached, &i.Uncarried)
 	return i, err
+}
+
+const sandboxSessionsAmong = `-- name: SandboxSessionsAmong :many
+SELECT id FROM sandbox_sessions
+WHERE account_id = $1::uuid AND id = ANY($2::uuid[])
+`
+
+type SandboxSessionsAmongParams struct {
+	AccountID pgtype.UUID
+	Ids       []pgtype.UUID
+}
+
+// The ids among sqlc.arg(ids) that are the account's sandbox sessions, so
+// usage rows can name them (ADR-20261214155209 amendment 1).
+func (q *Queries) SandboxSessionsAmong(ctx context.Context, db DBTX, arg SandboxSessionsAmongParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, sandboxSessionsAmong, arg.AccountID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sandboxSnapshotBytesUsed = `-- name: SandboxSnapshotBytesUsed :one

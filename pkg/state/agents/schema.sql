@@ -866,6 +866,13 @@ CREATE TABLE sandbox_session_billing (
  billed_mb_ms bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE sandbox_running_billing_notices (
+ account_id uuid NOT NULL,
+ live_date date NOT NULL,
+ mail_id uuid NOT NULL,
+ sent_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, live_date)
+);
 CREATE TABLE sandbox_running_shadow_usage (
  account_id uuid NOT NULL,
  month date NOT NULL,

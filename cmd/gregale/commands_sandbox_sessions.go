@@ -438,8 +438,7 @@ func printSandboxUsage(u api.SandboxUsage) {
 	row("running", secs(u.RunningSeconds))
 	row("paused", fmt.Sprintf("%s (%s frozen)", secs(u.PausedSeconds), secs(u.FrozenSeconds)))
 	row("memory", fmt.Sprintf("%.4f GB-hours, peak %d MB", u.GBHours, u.PeakMemoryMB))
-	e := u.Estimate
-	row("estimate", fmt.Sprintf("%s at %s/GB-hour, not billed", formatOverageUSD(e.AmountMillicents), formatOverageUSD(e.RateMillicentsPerGBHour)))
+	row("charge", sandboxChargeText(u))
 	switch {
 	case u.UpdatedAt == nil:
 		row("measured", "not yet (vmmd reports every minute)")
@@ -448,6 +447,27 @@ func printSandboxUsage(u api.SandboxUsage) {
 	default:
 		row("measured", "as of "+u.UpdatedAt.UTC().Format(time.RFC3339))
 	}
+}
+
+// sandboxChargeText describes the session's charge (ADR-20261214155209
+// amendment 1); an older apid sends only the estimate.
+func sandboxChargeText(u api.SandboxUsage) string {
+	c := u.Charge
+	if c.Basis == "" {
+		e := u.Estimate
+		return fmt.Sprintf("%s at %s/GB-hour, not billed", formatOverageUSD(e.AmountMillicents), formatOverageUSD(e.RateMillicentsPerGBHour))
+	}
+	var text string
+	if c.Basis == api.SandboxUsageChargeIncluded {
+		text = "$0, within your plan's included GB-hours"
+	} else {
+		text = fmt.Sprintf("%s past your plan's included GB-hours, at %s/GB-hour", formatOverageUSD(c.AmountMillicents),
+			formatOverageUSD(c.RateMillicentsPerGBHour))
+	}
+	if !c.Billed {
+		text += " (not billed yet)"
+	}
+	return text
 }
 
 func printSandboxSession(s api.Sandbox) {

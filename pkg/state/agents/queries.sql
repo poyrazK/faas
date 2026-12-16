@@ -3441,3 +3441,40 @@ WITH due AS (
 )
 SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
        coalesce((SELECT sum(delta_mb_ms) FROM due), 0)::bigint AS metered_mb_ms;
+
+-- name: SandboxRunningMonth :one
+-- adr: 20261214155209 amendment 1 — one account's month of sandbox running
+-- time: billed usage rows (meter_kind 'sandbox'), the sessions they came
+-- from, and what shadow mode recorded.
+SELECT
+    coalesce((SELECT sum(um.mb_seconds) FROM usage_minutes um
+              WHERE um.account_id = sqlc.arg(account_id)::uuid AND um.meter_kind = 'sandbox'
+                AND um.minute >= sqlc.arg(month_start)::timestamptz
+                AND um.minute < sqlc.arg(month_start)::timestamptz + interval '1 month'), 0)::bigint AS billed_mb_seconds,
+    (SELECT count(DISTINCT um.sandbox_id) FROM usage_minutes um
+     WHERE um.account_id = sqlc.arg(account_id)::uuid AND um.meter_kind = 'sandbox'
+       AND um.minute >= sqlc.arg(month_start)::timestamptz
+       AND um.minute < sqlc.arg(month_start)::timestamptz + interval '1 month')::bigint AS sessions,
+    coalesce((SELECT su.mb_seconds FROM sandbox_running_shadow_usage su
+              WHERE su.account_id = sqlc.arg(account_id)::uuid
+                AND su.month = (sqlc.arg(month_start)::timestamptz AT TIME ZONE 'UTC')::date), 0)::bigint AS shadow_mb_seconds;
+
+-- name: SandboxSessionsAmong :many
+-- The ids among sqlc.arg(ids) that are the account's sandbox sessions, so
+-- usage rows can name them (ADR-20261214155209 amendment 1).
+SELECT id FROM sandbox_sessions
+WHERE account_id = sqlc.arg(account_id)::uuid AND id = ANY(sqlc.arg(ids)::uuid[]);
+
+-- name: DueSandboxRunningBillingNotices :many
+-- adr: 20261214155209 amendment 1 rollout — accounts with sandbox use in
+-- the last recent_days days not yet told about live_date.
+SELECT DISTINCT u.account_id FROM sandbox_session_usage u
+WHERE u.updated_at > now() - make_interval(days => sqlc.arg(recent_days)::int)
+  AND NOT EXISTS (SELECT 1 FROM sandbox_running_billing_notices n
+                  WHERE n.account_id = u.account_id AND n.live_date = sqlc.arg(live_date)::date)
+LIMIT sqlc.arg(batch)::int;
+
+-- name: RecordSandboxRunningBillingNotice :execrows
+INSERT INTO sandbox_running_billing_notices (account_id, live_date, mail_id)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(live_date)::date, sqlc.arg(mail_id)::uuid)
+ON CONFLICT (account_id, live_date) DO NOTHING;

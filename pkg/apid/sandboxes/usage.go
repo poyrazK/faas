@@ -2,7 +2,8 @@ package sandboxes
 
 // adr: 20261214155209 §1 — GET /v1/sandboxes/{id}/usage shows a session
 // VM's measured use (sandbox_session_usage, ADR-20261027090013 step 11)
-// and an unbilled estimate at the overage rate.
+// and, since amendment 1, its charge; the overage-rate estimate stays one
+// release, deprecated.
 
 import (
 	"context"
@@ -39,14 +40,34 @@ func (h *Handler) Usage(w http.ResponseWriter, r *http.Request, acct state.Accou
 		api.WriteProblem(w, h.problem(acct, "sandbox.usage", err))
 		return
 	}
-	httpkit.WriteJSON(w, http.StatusOK, sandboxUsageView(sb.ID, u, found))
+	out := sandboxUsageView(sb.ID, u, found)
+	if h.UsageCharge != nil {
+		charge, err := h.UsageCharge(r.Context(), acct, SandboxUsageBilledMBSeconds(u.BillableMBMillis))
+		if err != nil {
+			api.WriteProblem(w, h.problem(acct, "sandbox.usage", err))
+			return
+		}
+		out.Charge = charge
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// SandboxUsageBilledMBSeconds is the plan MB-seconds a session's billable
+// MiB·ms bill as: whole MB-seconds times api.AgentUsedRAMConversion, as
+// the billing sweep meters them.
+func SandboxUsageBilledMBSeconds(billableMBMillis int64) int64 {
+	if billableMBMillis <= 0 {
+		return 0
+	}
+	return billableMBMillis / 1000 * api.AgentUsedRAMConversion
 }
 
 // sandboxUsageView renders a usage record; with none, every figure is zero.
 func sandboxUsageView(id string, u agentstore.SandboxUsage, found bool) api.SandboxUsage {
 	rate := int64(api.OverageMillicentsPerGBHour)
 	out := api.SandboxUsage{SandboxID: id, Estimate: api.SandboxUsageEstimate{RateMillicentsPerGBHour: rate,
-		Basis: api.SandboxUsageEstimateBasisOverage}}
+		Basis: api.SandboxUsageEstimateBasisOverage},
+		Charge: api.SandboxUsageCharge{RateMillicentsPerGBHour: rate, Basis: api.SandboxUsageChargeOverage}}
 	if !found {
 		return out
 	}
@@ -63,5 +84,6 @@ func sandboxUsageView(id string, u agentstore.SandboxUsage, found bool) api.Sand
 		out.UpdatedAt = &at
 	}
 	out.Estimate.AmountMillicents = api.SandboxUsageEstimateMillicents(u.BillableMBMillis, rate)
+	out.Charge.AmountMillicents = api.OverageMillicentsForBillableMBSeconds(SandboxUsageBilledMBSeconds(u.BillableMBMillis))
 	return out
 }
