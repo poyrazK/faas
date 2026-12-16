@@ -30,7 +30,7 @@ environment's traffic, so a normal code deploy needs no catalog change.
 ## 1. Publish a catalog
 
 ```sh
-gregale product init --operation export --scope default --file product.json
+gregale product init --operation export --env default --file product.json
 gregale product validate --file product.json
 gregale product apply --app exports --file product.json
 gregale product inspect --app exports

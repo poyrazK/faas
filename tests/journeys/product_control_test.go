@@ -65,7 +65,7 @@ func (r *productControlRun) publishCatalog(t *testing.T) {
 	tg := r.ops.tg
 	r.dir = t.TempDir()
 	file := filepath.Join(r.dir, "product.json")
-	tg.ok(t, time.Minute, "product", "init", "--operation", "customer-export", "--scope", "default", "--file", file)
+	tg.ok(t, time.Minute, "product", "init", "--operation", "customer-export", "--env", "default", "--file", file)
 	tg.ok(t, time.Minute, "product", "validate", "--file", file)
 	res := tg.run(t, time.Minute, "product", "apply", "--app", r.ops.slug, "--file", file, "--json")
 	if res.exit != 0 && strings.Contains(res.problem(), "not_found") && os.Getenv("GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL") != "1" {
