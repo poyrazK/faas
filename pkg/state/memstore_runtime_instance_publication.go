@@ -63,6 +63,7 @@ func (m *MemStore) PublishOwnedInstanceRuntime(ctx context.Context, p RuntimeIns
 		return instance, nil
 	}
 	prior := instance
+	instance.applyStartupCPUBoostUntil(p.StartupCPUBoostUntil)
 	instance.Netns, instance.HostIP, instance.GuestUID = p.Netns, p.HostIP, p.GuestUID
 	instance.StartedAt, instance.State = time.Now().UTC(), p.targetState()
 	if p.ExpectedState == string(StateWarm) || p.ExpectedState == string(StateFrozen) {

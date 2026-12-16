@@ -22,6 +22,19 @@ func (m *MemStore) SeedProductBillingDocumentForTest(accountID, appID string, do
 	m.productLocked().documents[doc.ID] = productMemoryDocument{account: accountID, app: appID, document: doc}
 }
 
+// DeleteProductBillingHandoffForTest removes a document's handoff, as if
+// recording it had failed.
+func (m *MemStore) DeleteProductBillingHandoffForTest(scope ProductBillingScope, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.productLocked()
+	if row, ok := d.documents[id]; !ok || !productMemoryDocumentInScope(row, scope) {
+		return ErrNotFound
+	}
+	delete(d.handoffs, id)
+	return nil
+}
+
 // SeedProductPlanHistoryForTest appends a backdated assignment to a
 // customer's plan history (ADR-20261021154511), which a MemStore otherwise
 // records at the current time.
@@ -114,16 +127,20 @@ func (m *MemStore) reviewProductBillingLocked(scope ProductBillingScope) (api.Pr
 			continue
 		}
 		r := row.receipt
-		key := r.Feature + "/" + r.Revision + "/" + r.Plan + "/" + strconv.FormatInt(r.UnitPriceMillicents, 10)
+		key := r.Feature + "/" + r.Revision + "/" + r.Plan + "/" + strconv.FormatInt(r.UnitPriceMillicents, 10) + "/" + r.Unit + "/" + strconv.FormatInt(r.UsagePriceMillicents, 10)
 		line := lines[key]
 		line.Feature, line.Revision, line.Plan, line.UnitPriceMillicents = r.Feature, r.Revision, r.Plan, r.UnitPriceMillicents
+		line.Unit, line.UsagePriceMillicents = r.Unit, r.UsagePriceMillicents
 		line.Starts++
 		switch {
 		case row.waivedAt != nil:
 			line.Waived++
 		case row.resolvedState == api.OperationSucceeded:
 			line.Succeeded++
-			line.AmountMillicents += r.UnitPriceMillicents
+			line.AmountMillicents += r.UnitPriceMillicents + r.UsageAmountMillicents
+			line.Units += r.Units
+			line.IncludedUnits += min(r.Units, r.IncludedUnits)
+			line.UsageAmountMillicents += r.UsageAmountMillicents
 		case row.resolvedState == api.OperationFailed:
 			line.Failed++
 		case row.resolvedState == api.OperationCancelled:
@@ -153,7 +170,13 @@ func (m *MemStore) reviewProductBillingLocked(scope ProductBillingScope) (api.Pr
 		if a.Plan != b.Plan {
 			return a.Plan < b.Plan
 		}
-		return a.UnitPriceMillicents < b.UnitPriceMillicents
+		if a.UnitPriceMillicents != b.UnitPriceMillicents {
+			return a.UnitPriceMillicents < b.UnitPriceMillicents
+		}
+		if a.Unit != b.Unit {
+			return a.Unit < b.Unit
+		}
+		return a.UsagePriceMillicents < b.UsagePriceMillicents
 	})
 	fee := productMonthFee(m.productMonthPlansLocked(scope), scope.Period, m.productTrialLocked(scope.AppID, scope.TenantID), func(revision string) (api.ProductCatalog, bool) {
 		c, ok := m.productLocked().revisions[scope.AppID+"/"+revision]
@@ -296,6 +319,9 @@ func (m *MemStore) CreditProductReceipt(_ context.Context, scope ProductBillingS
 		}
 		return cloneProductBilling(row.document), nil
 	}
+	if req.CreditTarget() == api.ProductCreditTargetFee {
+		return m.creditProductFeeLocked(scope, req)
+	}
 	r, ok := d.receipts[req.OperationID]
 	if !ok || !productMemoryReceiptInScope(r, scope) {
 		return api.ProductBillingDocument{}, ErrNotFound
@@ -306,11 +332,33 @@ func (m *MemStore) CreditProductReceipt(_ context.Context, scope ProductBillingS
 	}
 	var credited int64
 	for _, row := range d.documents {
-		if row.document.Kind == "credit_note" && row.document.OperationID == req.OperationID {
+		if row.document.Kind == "credit_note" && row.document.OperationID == req.OperationID && productDocumentCreditTarget(row.document) == api.ProductCreditTargetRun {
 			credited -= row.document.AmountMillicents
 		}
 	}
-	if req.AmountMillicents > r.receipt.UnitPriceMillicents-credited {
+	if req.AmountMillicents > r.receipt.ChargeMillicents()-credited {
+		return api.ProductBillingDocument{}, ErrConflict
+	}
+	doc := newProductCredit(statement, req, time.Now().UTC())
+	d.documents[doc.ID] = productMemoryDocument{scope.AccountID, scope.AppID, doc}
+	return doc, nil
+}
+
+// creditProductFeeLocked credits the month's plan fee: fee credits on a
+// statement add up to at most its fees (ADR-20261215162338 amendment 1).
+func (m *MemStore) creditProductFeeLocked(scope ProductBillingScope, req api.ProductCreditRequest) (api.ProductBillingDocument, error) {
+	d := m.productLocked()
+	statement, ok := m.productStatementLocked(scope)
+	if !ok {
+		return api.ProductBillingDocument{}, ErrConflict
+	}
+	var credited int64
+	for _, row := range d.documents {
+		if row.document.Kind == "credit_note" && row.document.StatementID == statement.ID && productDocumentCreditTarget(row.document) == api.ProductCreditTargetFee {
+			credited -= row.document.AmountMillicents
+		}
+	}
+	if req.AmountMillicents > productStatementFeeMillicents(statement)-credited {
 		return api.ProductBillingDocument{}, ErrConflict
 	}
 	doc := newProductCredit(statement, req, time.Now().UTC())

@@ -8,6 +8,8 @@
   workload credential table of ADR-20261122191423 slice 2 (a credential may
   belong to a job task instead of an app instance), the key scope gate of
   ADR-20261106114500 (a separate write prefix).
+- **Beta:** ADR-20261215090000 sets the gate (production journey, load run,
+  listing and task-request metrics) for moving the capability to beta.
 
 ## Context
 

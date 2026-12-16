@@ -117,6 +117,26 @@ configuration version. Owner and expiry never change evaluation.
 
 ## Publish a customer release
 
+### Register your customers
+
+Customer rules, rollouts and experiments decide for a verified customer: a
+request that carries a consumer key whose consumer is linked to a platform
+tenant. Register each customer once, then give their client the key:
+
+```bash
+gregale api tenant create --external-ref acme --name "Acme"            # prints the tenant id
+gregale api consumer create my-app --external-ref acme --name "Acme"   # prints the consumer id
+gregale api tenant consumer link --id TENANT_ID --consumer-id CONSUMER_ID
+gregale api consumer key create my-app CONSUMER_ID --name production --scopes read
+```
+
+The client sends the key as `Authorization: Bearer ck_...`. To refuse
+requests without one, run `gregale app my-app --consumer-auth-mode required
+--platform-tenant-required`. Use the tenant id in rules and in `gregale flag
+inspect --customer-id`. Free accounts cannot create consumer keys, so they
+have no verified customers, and their customer rules and rollouts match no
+request.
+
 Flags are scoped to a project and named environment. A project app's `default`
 deployment scope reads `production`; other scopes must match the environment
 registry. Standalone apps and PR preview apps do not currently read runtime flags.

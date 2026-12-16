@@ -48,7 +48,9 @@
     }
     feature(f, currency) {
       const price = `${this.host.amount(f.unit_price_millicents, currency)} per successful run`;
-      return `${f.label}: ${f.included_starts > 0 ? `${f.included_starts} included runs, then ${price}` : price}, up to ${f.monthly_starts} starts a month`;
+      // Usage-priced features also price units (ADR-20261216100339).
+      const units = f.unit ? `, plus ${this.host.amount(f.usage_price_millicents || 0, currency)} per ${f.unit} beyond ${f.included_units || 0} included, up to ${f.monthly_units} a month` : '';
+      return `${f.label}: ${f.included_starts > 0 ? `${f.included_starts} included runs, then ${price}` : price}, up to ${f.monthly_starts} starts a month${units}`;
     }
     render(offer) {
       const $ = this.host.$; this.plans = new Map(); $('signup-plans').replaceChildren(); $('signup-plan').replaceChildren();

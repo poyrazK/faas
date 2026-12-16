@@ -274,7 +274,7 @@ func environmentBranchLifetimeProblem(branch state.ProjectEnvironmentBranch, has
 			branch.Slug, branch.CreatedAt.Format(time.RFC3339), limit.Format(time.RFC3339), expiresAt.Format(time.RFC3339), why)).
 		WithLimit(int64(lifetime/time.Second), int64(expiresAt.Sub(branch.CreatedAt)/time.Second)).
 		WithHint("Reset the branch (`gregale environment branch <project> <branch> --reset`) to start a new lifetime.").
-		WithDocs("https://gregale.dev/docs/environment-branches#extend-and-reset")
+		WithDocs("https://gregale.dev/docs/environment-branches#status-extend-and-reset")
 }
 
 // moveEnvironmentBranchCopyExpiry ends a copy with its extended branch. A

@@ -75,6 +75,10 @@ from .agent_budget_request import AgentBudgetRequest
 from .agent_budget_response import AgentBudgetResponse
 from .agent_budget_response_source import AgentBudgetResponseSource
 from .agent_client_request import AgentClientRequest
+from .agent_connection_limits_request import AgentConnectionLimitsRequest
+from .agent_connection_limits_response import AgentConnectionLimitsResponse
+from .agent_connection_pause_view import AgentConnectionPauseView
+from .agent_connection_paused_webhook_payload import AgentConnectionPausedWebhookPayload
 from .agent_connection_response import AgentConnectionResponse
 from .agent_connection_response_approvals_item import AgentConnectionResponseApprovalsItem
 from .agent_connection_response_kind import AgentConnectionResponseKind
@@ -82,6 +86,7 @@ from .agent_connections_response import AgentConnectionsResponse
 from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResponse
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_limit_value import AgentLimitValue
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -133,6 +138,9 @@ from .analytics_ingest_key import AnalyticsIngestKey
 from .analytics_ingest_key_kind import AnalyticsIngestKeyKind
 from .analytics_ingest_key_list import AnalyticsIngestKeyList
 from .analytics_settings import AnalyticsSettings
+from .api_consumer_list_response import APIConsumerListResponse
+from .api_consumer_response import APIConsumerResponse
+from .api_consumer_response_status import APIConsumerResponseStatus
 from .api_key_export_response import APIKeyExportResponse
 from .api_key_export_response_scopes_item import APIKeyExportResponseScopesItem
 from .api_key_response import APIKeyResponse
@@ -215,6 +223,13 @@ from .app_effective_limits_pause import AppEffectiveLimitsPause
 from .app_env_list_response import AppEnvListResponse
 from .app_env_list_response_env_by_scope import AppEnvListResponseEnvByScope
 from .app_env_response import AppEnvResponse
+from .app_error_request_item import AppErrorRequestItem
+from .app_error_requests_response import AppErrorRequestsResponse
+from .app_error_sample_response import AppErrorSampleResponse
+from .app_error_sample_response_headers_sample import AppErrorSampleResponseHeadersSample
+from .app_error_summary_item import AppErrorSummaryItem
+from .app_error_summary_item_error_class import AppErrorSummaryItemErrorClass
+from .app_errors_summary_response import AppErrorsSummaryResponse
 from .app_health_capacity import AppHealthCapacity
 from .app_health_changed_webhook_payload import AppHealthChangedWebhookPayload
 from .app_health_changed_webhook_payload_change import AppHealthChangedWebhookPayloadChange
@@ -468,6 +483,10 @@ from .build_response_cache_status import BuildResponseCacheStatus
 from .build_response_failure_class import BuildResponseFailureClass
 from .build_response_kind import BuildResponseKind
 from .build_response_status import BuildResponseStatus
+from .bulk_issue_action_request import BulkIssueActionRequest
+from .bulk_issue_action_response import BulkIssueActionResponse
+from .bulk_issue_lifecycle_action import BulkIssueLifecycleAction
+from .bulk_issue_lifecycle_action_action import BulkIssueLifecycleActionAction
 from .cache_check_request import CacheCheckRequest
 from .cache_check_request_method import CacheCheckRequestMethod
 from .cache_check_result import CacheCheckResult
@@ -597,6 +616,9 @@ from .consumer_credential_status import ConsumerCredentialStatus
 from .consumer_credentials_response import ConsumerCredentialsResponse
 from .consumer_identity import ConsumerIdentity
 from .consumer_identity_list_response import ConsumerIdentityListResponse
+from .consumer_key_list_response import ConsumerKeyListResponse
+from .consumer_key_response import ConsumerKeyResponse
+from .consumer_key_response_scopes_item import ConsumerKeyResponseScopesItem
 from .container_options import ContainerOptions
 from .control_project_release_action import ControlProjectReleaseAction
 from .control_workflow_recovery_policy_request import ControlWorkflowRecoveryPolicyRequest
@@ -618,6 +640,7 @@ from .create_analytics_export_destination_request import CreateAnalyticsExportDe
 from .create_analytics_export_destination_request_kind import CreateAnalyticsExportDestinationRequestKind
 from .create_analytics_ingest_key_request import CreateAnalyticsIngestKeyRequest
 from .create_analytics_ingest_key_request_kind import CreateAnalyticsIngestKeyRequestKind
+from .create_api_consumer_request import CreateAPIConsumerRequest
 from .create_app_log_drain_request import CreateAppLogDrainRequest
 from .create_app_log_drain_request_kind import CreateAppLogDrainRequestKind
 from .create_app_request import CreateAppRequest
@@ -643,6 +666,8 @@ from .create_binding_verification_run_request_object_storage_probes import (
     CreateBindingVerificationRunRequestObjectStorageProbes,
 )
 from .create_binding_verification_run_request_service_targets import CreateBindingVerificationRunRequestServiceTargets
+from .create_consumer_key_request import CreateConsumerKeyRequest
+from .create_consumer_key_request_scopes_item import CreateConsumerKeyRequestScopesItem
 from .create_cors_preset_request import CreateCorsPresetRequest
 from .create_cron_request import CreateCronRequest
 from .create_custom_domain_request import CreateCustomDomainRequest
@@ -672,6 +697,7 @@ from .create_edge_rule_request_validate_mode import CreateEdgeRuleRequestValidat
 from .create_financial_budget_request import CreateFinancialBudgetRequest
 from .create_inbound_webhook_endpoint_request import CreateInboundWebhookEndpointRequest
 from .create_inbound_webhook_endpoint_request_provider import CreateInboundWebhookEndpointRequestProvider
+from .create_issue_ingest_token_request import CreateIssueIngestTokenRequest
 from .create_job_request import CreateJobRequest
 from .create_job_request_env_overrides import CreateJobRequestEnvOverrides
 from .create_job_request_kind import CreateJobRequestKind
@@ -733,6 +759,7 @@ from .create_outbound_credential_key_request import CreateOutboundCredentialKeyR
 from .create_outbound_integration_request import CreateOutboundIntegrationRequest
 from .create_outbound_integration_request_ai_provider import CreateOutboundIntegrationRequestAiProvider
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
+from .create_platform_tenant_request import CreatePlatformTenantRequest
 from .create_preview_request import CreatePreviewRequest
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
@@ -1333,6 +1360,52 @@ from .flag_events_response_dropped import FlagEventsResponseDropped
 from .flag_events_response_month import FlagEventsResponseMonth
 from .flag_evidence import FlagEvidence
 from .flag_evidence_page import FlagEvidencePage
+from .flag_experiment import FlagExperiment
+from .flag_experiment_allocation import FlagExperimentAllocation
+from .flag_experiment_arm import FlagExperimentArm
+from .flag_experiment_bandit import FlagExperimentBandit
+from .flag_experiment_bandit_arm import FlagExperimentBanditArm
+from .flag_experiment_breach import FlagExperimentBreach
+from .flag_experiment_comparison import FlagExperimentComparison
+from .flag_experiment_create_request import FlagExperimentCreateRequest
+from .flag_experiment_create_request_allocation import FlagExperimentCreateRequestAllocation
+from .flag_experiment_create_request_metric_kind import FlagExperimentCreateRequestMetricKind
+from .flag_experiment_create_request_unit import FlagExperimentCreateRequestUnit
+from .flag_experiment_cuped import FlagExperimentCuped
+from .flag_experiment_cuped_reason import FlagExperimentCupedReason
+from .flag_experiment_funnel import FlagExperimentFunnel
+from .flag_experiment_guardrail import FlagExperimentGuardrail
+from .flag_experiment_guardrail_name import FlagExperimentGuardrailName
+from .flag_experiment_guardrail_request import FlagExperimentGuardrailRequest
+from .flag_experiment_guardrail_setting import FlagExperimentGuardrailSetting
+from .flag_experiment_guardrail_settings import FlagExperimentGuardrailSettings
+from .flag_experiment_guardrail_status import FlagExperimentGuardrailStatus
+from .flag_experiment_guardrail_variant import FlagExperimentGuardrailVariant
+from .flag_experiment_guardrail_variant_status import FlagExperimentGuardrailVariantStatus
+from .flag_experiment_guardrails_request import FlagExperimentGuardrailsRequest
+from .flag_experiment_holdout import FlagExperimentHoldout
+from .flag_experiment_holdout_report import FlagExperimentHoldoutReport
+from .flag_experiment_latency import FlagExperimentLatency
+from .flag_experiment_layer import FlagExperimentLayer
+from .flag_experiment_layer_list import FlagExperimentLayerList
+from .flag_experiment_layer_request import FlagExperimentLayerRequest
+from .flag_experiment_layer_slice import FlagExperimentLayerSlice
+from .flag_experiment_list import FlagExperimentList
+from .flag_experiment_metric_kind import FlagExperimentMetricKind
+from .flag_experiment_recommendation import FlagExperimentRecommendation
+from .flag_experiment_recommendation_action import FlagExperimentRecommendationAction
+from .flag_experiment_results import FlagExperimentResults
+from .flag_experiment_retention import FlagExperimentRetention
+from .flag_experiment_retention_period import FlagExperimentRetentionPeriod
+from .flag_experiment_segment import FlagExperimentSegment
+from .flag_experiment_ship_request import FlagExperimentShipRequest
+from .flag_experiment_ship_response import FlagExperimentShipResponse
+from .flag_experiment_status import FlagExperimentStatus
+from .flag_experiment_stop_reason import FlagExperimentStopReason
+from .flag_experiment_unit import FlagExperimentUnit
+from .flag_experiment_variant_result import FlagExperimentVariantResult
+from .flag_experiment_variant_result_status import FlagExperimentVariantResultStatus
+from .flag_experiment_weights import FlagExperimentWeights
 from .flag_exposure import FlagExposure
 from .flag_holdout import FlagHoldout
 from .flag_layer import FlagLayer
@@ -1453,6 +1526,10 @@ from .ingest_event import IngestEvent
 from .ingest_event_flags import IngestEventFlags
 from .ingest_event_properties import IngestEventProperties
 from .ingest_events_request import IngestEventsRequest
+from .ingest_issue_otlp_body import IngestIssueOTLPBody
+from .ingest_issue_otlp_response_200 import IngestIssueOTLPResponse200
+from .ingest_issue_otlp_response_200_partial_success import IngestIssueOTLPResponse200PartialSuccess
+from .ingest_issue_otlp_signal import IngestIssueOTLPSignal
 from .inject_scenario_test_chaos_request import InjectScenarioTestChaosRequest
 from .inject_scenario_test_chaos_response import InjectScenarioTestChaosResponse
 from .inject_workflow_event_request import InjectWorkflowEventRequest
@@ -1533,7 +1610,75 @@ from .invoke_response import InvokeResponse
 from .invoke_response_result import InvokeResponseResult
 from .invoke_response_status import InvokeResponseStatus
 from .invoke_work import InvokeWork
+from .issue import Issue
+from .issue_action_request import IssueActionRequest
+from .issue_action_request_action import IssueActionRequestAction
+from .issue_activity import IssueActivity
+from .issue_activity_details import IssueActivityDetails
+from .issue_breadcrumb import IssueBreadcrumb
+from .issue_breadcrumb_category import IssueBreadcrumbCategory
+from .issue_breadcrumb_level import IssueBreadcrumbLevel
 from .issue_browser_csrf_token_action import IssueBrowserCSRFTokenAction
+from .issue_cause import IssueCause
+from .issue_cause_frame_order import IssueCauseFrameOrder
+from .issue_compound_alert_policy import IssueCompoundAlertPolicy
+from .issue_compound_alert_preview import IssueCompoundAlertPreview
+from .issue_compound_alert_preview_reason import IssueCompoundAlertPreviewReason
+from .issue_compound_alert_rule import IssueCompoundAlertRule
+from .issue_detail import IssueDetail
+from .issue_event import IssueEvent
+from .issue_event_frame_order import IssueEventFrameOrder
+from .issue_event_grouping_strategy import IssueEventGroupingStrategy
+from .issue_event_response import IssueEventResponse
+from .issue_event_symbolication_strategy import IssueEventSymbolicationStrategy
+from .issue_event_tags import IssueEventTags
+from .issue_frame import IssueFrame
+from .issue_frequency_alert_policy import IssueFrequencyAlertPolicy
+from .issue_frequency_alert_rule import IssueFrequencyAlertRule
+from .issue_grouping_explanation import IssueGroupingExplanation
+from .issue_grouping_explanation_basis import IssueGroupingExplanationBasis
+from .issue_grouping_explanation_discriminator_kind import IssueGroupingExplanationDiscriminatorKind
+from .issue_grouping_explanation_strategy import IssueGroupingExplanationStrategy
+from .issue_grouping_frame import IssueGroupingFrame
+from .issue_impact import IssueImpact
+from .issue_impact_alert_policy import IssueImpactAlertPolicy
+from .issue_impact_summary import IssueImpactSummary
+from .issue_ingest_token import IssueIngestToken
+from .issue_lifecycle_alert_policy import IssueLifecycleAlertPolicy
+from .issue_lifecycle_alert_preview import IssueLifecycleAlertPreview
+from .issue_lifecycle_alert_preview_event import IssueLifecycleAlertPreviewEvent
+from .issue_lifecycle_alert_preview_reason import IssueLifecycleAlertPreviewReason
+from .issue_occurrence import IssueOccurrence
+from .issue_ownership_rule import IssueOwnershipRule
+from .issue_ownership_rule_source_kind import IssueOwnershipRuleSourceKind
+from .issue_ownership_rules import IssueOwnershipRules
+from .issue_release import IssueRelease
+from .issue_release_comparison import IssueReleaseComparison
+from .issue_release_health import IssueReleaseHealth
+from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
+from .issue_route_count import IssueRouteCount
+from .issue_runtime_log_line import IssueRuntimeLogLine
+from .issue_runtime_log_line_stream import IssueRuntimeLogLineStream
+from .issue_runtime_logs import IssueRuntimeLogs
+from .issue_runtime_logs_status import IssueRuntimeLogsStatus
+from .issue_saved_view import IssueSavedView
+from .issue_saved_view_filters import IssueSavedViewFilters
+from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
+from .issue_saved_view_filters_state import IssueSavedViewFiltersState
+from .issue_source_map_artifact import IssueSourceMapArtifact
+from .issue_source_map_manifest import IssueSourceMapManifest
+from .issue_source_map_manifest_version import IssueSourceMapManifestVersion
+from .issue_source_maps_metadata import IssueSourceMapsMetadata
+from .issue_split_matcher import IssueSplitMatcher
+from .issue_split_matcher_source_kind import IssueSplitMatcherSourceKind
+from .issue_split_preview import IssueSplitPreview
+from .issue_split_preview_application_status import IssueSplitPreviewApplicationStatus
+from .issue_split_rule import IssueSplitRule
+from .issue_split_rule_undo_request import IssueSplitRuleUndoRequest
+from .issue_split_rule_update import IssueSplitRuleUpdate
+from .issue_state import IssueState
+from .issue_symbolication_result import IssueSymbolicationResult
+from .issue_team import IssueTeam
 from .job_artifact_download_response import JobArtifactDownloadResponse
 from .job_deleted_response import JobDeletedResponse
 from .job_finished_webhook_payload import JobFinishedWebhookPayload
@@ -1575,6 +1720,7 @@ from .kafka_tls_config import KafkaTLSConfig
 from .kafka_trigger_config import KafkaTriggerConfig
 from .key_org import KeyOrg
 from .latest_deployments_by_app_response import LatestDeploymentsByAppResponse
+from .link_platform_tenant_consumer_request import LinkPlatformTenantConsumerRequest
 from .linked_sign_in import LinkedSignIn
 from .linked_sign_in_provider import LinkedSignInProvider
 from .list_account_workflow_attention_dependency_status import ListAccountWorkflowAttentionDependencyStatus
@@ -1620,6 +1766,11 @@ from .list_env_values import ListEnvValues
 from .list_environment_git_releases_request import ListEnvironmentGitReleasesRequest
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
+from .list_issue_ingest_tokens_response import ListIssueIngestTokensResponse
+from .list_issue_saved_views_response import ListIssueSavedViewsResponse
+from .list_issue_teams_response import ListIssueTeamsResponse
+from .list_issues_response import ListIssuesResponse
+from .list_issues_sort import ListIssuesSort
 from .list_job_runs_response import ListJobRunsResponse
 from .list_job_task_attempts_response import ListJobTaskAttemptsResponse
 from .list_job_tasks_response import ListJobTasksResponse
@@ -2627,6 +2778,10 @@ from .outbound_ai_content_policy_email import OutboundAIContentPolicyEmail
 from .outbound_ai_content_policy_iban import OutboundAIContentPolicyIban
 from .outbound_ai_content_policy_payment_card import OutboundAIContentPolicyPaymentCard
 from .outbound_ai_content_policy_secret import OutboundAIContentPolicySecret
+from .outbound_ai_customer_limit import OutboundAICustomerLimit
+from .outbound_ai_customer_limits import OutboundAICustomerLimits
+from .outbound_ai_customer_usage_item import OutboundAICustomerUsageItem
+from .outbound_ai_customer_usage_response import OutboundAICustomerUsageResponse
 from .outbound_ai_evaluation import OutboundAIEvaluation
 from .outbound_ai_evaluation_item import OutboundAIEvaluationItem
 from .outbound_ai_evaluation_item_verdict import OutboundAIEvaluationItemVerdict
@@ -2782,8 +2937,13 @@ from .platform_tenant_customer_lifecycle_webhook_payload import PlatformTenantCu
 from .platform_tenant_customer_lifecycle_webhook_payload_customer_status import (
     PlatformTenantCustomerLifecycleWebhookPayloadCustomerStatus,
 )
+from .platform_tenant_detail_response import PlatformTenantDetailResponse
+from .platform_tenant_detail_response_status import PlatformTenantDetailResponseStatus
 from .platform_tenant_hostname_verified_webhook_payload import PlatformTenantHostnameVerifiedWebhookPayload
+from .platform_tenant_list_response import PlatformTenantListResponse
 from .platform_tenant_reconciliation_applied_webhook_payload import PlatformTenantReconciliationAppliedWebhookPayload
+from .platform_tenant_response import PlatformTenantResponse
+from .platform_tenant_response_status import PlatformTenantResponseStatus
 from .platform_tenant_surface_certificate_changed_webhook_payload import (
     PlatformTenantSurfaceCertificateChangedWebhookPayload,
 )
@@ -2796,6 +2956,7 @@ from .platform_tenant_surface_deployment_changed_webhook_payload import (
 from .platform_tenant_surface_deployment_changed_webhook_payload_deployment_status import (
     PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus,
 )
+from .platform_tenant_surface_response import PlatformTenantSurfaceResponse
 from .post_account_sessions_revoke_all_body import PostAccountSessionsRevokeAllBody
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
@@ -2862,6 +3023,9 @@ from .preview_inspection_replay import PreviewInspectionReplay
 from .preview_inspection_replay_method import PreviewInspectionReplayMethod
 from .preview_inspection_result import PreviewInspectionResult
 from .preview_inspection_result_method import PreviewInspectionResultMethod
+from .preview_issue_compound_alert_request import PreviewIssueCompoundAlertRequest
+from .preview_issue_lifecycle_alert_request import PreviewIssueLifecycleAlertRequest
+from .preview_issue_lifecycle_alert_request_event import PreviewIssueLifecycleAlertRequestEvent
 from .preview_list import PreviewList
 from .preview_production_candidate import PreviewProductionCandidate
 from .preview_production_changes_response import PreviewProductionChangesResponse
@@ -3125,6 +3289,7 @@ from .public_status_update import PublicStatusUpdate
 from .public_status_update_components_item import PublicStatusUpdateComponentsItem
 from .public_status_update_impact import PublicStatusUpdateImpact
 from .public_status_update_state import PublicStatusUpdateState
+from .publish_issue_source_maps_request import PublishIssueSourceMapsRequest
 from .publish_managed_realtime_channel_delivery import PublishManagedRealtimeChannelDelivery
 from .publish_stored_workflow_request import PublishStoredWorkflowRequest
 from .purge_deleted_app_body import PurgeDeletedAppBody
@@ -3139,10 +3304,13 @@ from .put_app_secret_request_secret_class import PutAppSecretRequestSecretClass
 from .put_consumer_credential_field_request import PutConsumerCredentialFieldRequest
 from .put_consumer_credential_field_request_delivery import PutConsumerCredentialFieldRequestDelivery
 from .put_consumer_credential_request import PutConsumerCredentialRequest
+from .put_issue_saved_view_request import PutIssueSavedViewRequest
+from .put_issue_team_request import PutIssueTeamRequest
 from .put_job_registry_credential_request import PutJobRegistryCredentialRequest
 from .put_managed_postgres_custom_role_request import PutManagedPostgresCustomRoleRequest
 from .put_managed_postgres_custom_role_request_default_for_item import PutManagedPostgresCustomRoleRequestDefaultForItem
 from .put_managed_postgres_custom_role_request_granted_to_item import PutManagedPostgresCustomRoleRequestGrantedToItem
+from .put_outbound_ai_customer_limit_request import PutOutboundAICustomerLimitRequest
 from .put_outbound_ai_feedback_request import PutOutboundAIFeedbackRequest
 from .put_outbound_ai_feedback_request_rating import PutOutboundAIFeedbackRequestRating
 from .put_outbound_ai_policy_request import PutOutboundAIPolicyRequest
@@ -3858,6 +4026,8 @@ from .set_mcp_readiness_reminder_defaults_request import SetMCPReadinessReminder
 from .set_object_s3_copy_source_request import SetObjectS3CopySourceRequest
 from .set_object_storage_binding_release_policy_request import SetObjectStorageBindingReleasePolicyRequest
 from .set_password_request import SetPasswordRequest
+from .set_platform_tenant_status_request import SetPlatformTenantStatusRequest
+from .set_platform_tenant_status_request_status import SetPlatformTenantStatusRequestStatus
 from .set_project_environment_shared_secret_request import SetProjectEnvironmentSharedSecretRequest
 from .set_release_automation_request import SetReleaseAutomationRequest
 from .set_release_automation_request_rollout import SetReleaseAutomationRequestRollout
@@ -4110,6 +4280,10 @@ from .update_edge_rule_request_validate_mode import UpdateEdgeRuleRequestValidat
 from .update_feature_flags_request import UpdateFeatureFlagsRequest
 from .update_financial_budget_request import UpdateFinancialBudgetRequest
 from .update_inbound_webhook_endpoint_request import UpdateInboundWebhookEndpointRequest
+from .update_issue_compound_alert_policy_request import UpdateIssueCompoundAlertPolicyRequest
+from .update_issue_frequency_alert_policy_request import UpdateIssueFrequencyAlertPolicyRequest
+from .update_issue_impact_alert_policy_request import UpdateIssueImpactAlertPolicyRequest
+from .update_issue_lifecycle_alert_policy_request import UpdateIssueLifecycleAlertPolicyRequest
 from .update_job_request import UpdateJobRequest
 from .update_job_request_env_overrides import UpdateJobRequestEnvOverrides
 from .update_job_request_status import UpdateJobRequestStatus
@@ -4471,6 +4645,10 @@ __all__ = (
     "AgentBudgetResponse",
     "AgentBudgetResponseSource",
     "AgentClientRequest",
+    "AgentConnectionLimitsRequest",
+    "AgentConnectionLimitsResponse",
+    "AgentConnectionPausedWebhookPayload",
+    "AgentConnectionPauseView",
     "AgentConnectionResponse",
     "AgentConnectionResponseApprovalsItem",
     "AgentConnectionResponseKind",
@@ -4478,6 +4656,7 @@ __all__ = (
     "AgentConnectionsRevokeAllResponse",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentLimitValue",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -4529,6 +4708,9 @@ __all__ = (
     "AnalyticsIngestKeyKind",
     "AnalyticsIngestKeyList",
     "AnalyticsSettings",
+    "APIConsumerListResponse",
+    "APIConsumerResponse",
+    "APIConsumerResponseStatus",
     "APIKeyExportResponse",
     "APIKeyExportResponseScopesItem",
     "APIKeyResponse",
@@ -4611,6 +4793,13 @@ __all__ = (
     "AppEnvListResponse",
     "AppEnvListResponseEnvByScope",
     "AppEnvResponse",
+    "AppErrorRequestItem",
+    "AppErrorRequestsResponse",
+    "AppErrorSampleResponse",
+    "AppErrorSampleResponseHeadersSample",
+    "AppErrorsSummaryResponse",
+    "AppErrorSummaryItem",
+    "AppErrorSummaryItemErrorClass",
     "AppHealthCapacity",
     "AppHealthChangedWebhookPayload",
     "AppHealthChangedWebhookPayloadChange",
@@ -4862,6 +5051,10 @@ __all__ = (
     "BuildResponseFailureClass",
     "BuildResponseKind",
     "BuildResponseStatus",
+    "BulkIssueActionRequest",
+    "BulkIssueActionResponse",
+    "BulkIssueLifecycleAction",
+    "BulkIssueLifecycleActionAction",
     "CacheCheckRequest",
     "CacheCheckRequestMethod",
     "CacheCheckResult",
@@ -4991,6 +5184,9 @@ __all__ = (
     "ConsumerCredentialStatus",
     "ConsumerIdentity",
     "ConsumerIdentityListResponse",
+    "ConsumerKeyListResponse",
+    "ConsumerKeyResponse",
+    "ConsumerKeyResponseScopesItem",
     "ContainerOptions",
     "ControlProjectReleaseAction",
     "ControlWorkflowRecoveryPolicyRequest",
@@ -5012,6 +5208,7 @@ __all__ = (
     "CreateAnalyticsExportDestinationRequestKind",
     "CreateAnalyticsIngestKeyRequest",
     "CreateAnalyticsIngestKeyRequestKind",
+    "CreateAPIConsumerRequest",
     "CreateAppLogDrainRequest",
     "CreateAppLogDrainRequestKind",
     "CreateAppRequest",
@@ -5035,6 +5232,8 @@ __all__ = (
     "CreateBindingVerificationRunRequest",
     "CreateBindingVerificationRunRequestObjectStorageProbes",
     "CreateBindingVerificationRunRequestServiceTargets",
+    "CreateConsumerKeyRequest",
+    "CreateConsumerKeyRequestScopesItem",
     "CreateCorsPresetRequest",
     "CreateCronRequest",
     "CreateCustomDomainRequest",
@@ -5064,6 +5263,7 @@ __all__ = (
     "CreateFinancialBudgetRequest",
     "CreateInboundWebhookEndpointRequest",
     "CreateInboundWebhookEndpointRequestProvider",
+    "CreateIssueIngestTokenRequest",
     "CreateJobRequest",
     "CreateJobRequestEnvOverrides",
     "CreateJobRequestKind",
@@ -5117,6 +5317,7 @@ __all__ = (
     "CreateOutboundIntegrationRequest",
     "CreateOutboundIntegrationRequestAiProvider",
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
+    "CreatePlatformTenantRequest",
     "CreatePreviewRequest",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
@@ -5701,6 +5902,52 @@ __all__ = (
     "FlagEventsResponseMonth",
     "FlagEvidence",
     "FlagEvidencePage",
+    "FlagExperiment",
+    "FlagExperimentAllocation",
+    "FlagExperimentArm",
+    "FlagExperimentBandit",
+    "FlagExperimentBanditArm",
+    "FlagExperimentBreach",
+    "FlagExperimentComparison",
+    "FlagExperimentCreateRequest",
+    "FlagExperimentCreateRequestAllocation",
+    "FlagExperimentCreateRequestMetricKind",
+    "FlagExperimentCreateRequestUnit",
+    "FlagExperimentCuped",
+    "FlagExperimentCupedReason",
+    "FlagExperimentFunnel",
+    "FlagExperimentGuardrail",
+    "FlagExperimentGuardrailName",
+    "FlagExperimentGuardrailRequest",
+    "FlagExperimentGuardrailSetting",
+    "FlagExperimentGuardrailSettings",
+    "FlagExperimentGuardrailsRequest",
+    "FlagExperimentGuardrailStatus",
+    "FlagExperimentGuardrailVariant",
+    "FlagExperimentGuardrailVariantStatus",
+    "FlagExperimentHoldout",
+    "FlagExperimentHoldoutReport",
+    "FlagExperimentLatency",
+    "FlagExperimentLayer",
+    "FlagExperimentLayerList",
+    "FlagExperimentLayerRequest",
+    "FlagExperimentLayerSlice",
+    "FlagExperimentList",
+    "FlagExperimentMetricKind",
+    "FlagExperimentRecommendation",
+    "FlagExperimentRecommendationAction",
+    "FlagExperimentResults",
+    "FlagExperimentRetention",
+    "FlagExperimentRetentionPeriod",
+    "FlagExperimentSegment",
+    "FlagExperimentShipRequest",
+    "FlagExperimentShipResponse",
+    "FlagExperimentStatus",
+    "FlagExperimentStopReason",
+    "FlagExperimentUnit",
+    "FlagExperimentVariantResult",
+    "FlagExperimentVariantResultStatus",
+    "FlagExperimentWeights",
     "FlagExposure",
     "FlagHoldout",
     "FlagLayer",
@@ -5819,6 +6066,10 @@ __all__ = (
     "IngestEventFlags",
     "IngestEventProperties",
     "IngestEventsRequest",
+    "IngestIssueOTLPBody",
+    "IngestIssueOTLPResponse200",
+    "IngestIssueOTLPResponse200PartialSuccess",
+    "IngestIssueOTLPSignal",
     "InjectScenarioTestChaosRequest",
     "InjectScenarioTestChaosResponse",
     "InjectWorkflowEventRequest",
@@ -5899,7 +6150,75 @@ __all__ = (
     "InvokeResponseResult",
     "InvokeResponseStatus",
     "InvokeWork",
+    "Issue",
+    "IssueActionRequest",
+    "IssueActionRequestAction",
+    "IssueActivity",
+    "IssueActivityDetails",
+    "IssueBreadcrumb",
+    "IssueBreadcrumbCategory",
+    "IssueBreadcrumbLevel",
     "IssueBrowserCSRFTokenAction",
+    "IssueCause",
+    "IssueCauseFrameOrder",
+    "IssueCompoundAlertPolicy",
+    "IssueCompoundAlertPreview",
+    "IssueCompoundAlertPreviewReason",
+    "IssueCompoundAlertRule",
+    "IssueDetail",
+    "IssueEvent",
+    "IssueEventFrameOrder",
+    "IssueEventGroupingStrategy",
+    "IssueEventResponse",
+    "IssueEventSymbolicationStrategy",
+    "IssueEventTags",
+    "IssueFrame",
+    "IssueFrequencyAlertPolicy",
+    "IssueFrequencyAlertRule",
+    "IssueGroupingExplanation",
+    "IssueGroupingExplanationBasis",
+    "IssueGroupingExplanationDiscriminatorKind",
+    "IssueGroupingExplanationStrategy",
+    "IssueGroupingFrame",
+    "IssueImpact",
+    "IssueImpactAlertPolicy",
+    "IssueImpactSummary",
+    "IssueIngestToken",
+    "IssueLifecycleAlertPolicy",
+    "IssueLifecycleAlertPreview",
+    "IssueLifecycleAlertPreviewEvent",
+    "IssueLifecycleAlertPreviewReason",
+    "IssueOccurrence",
+    "IssueOwnershipRule",
+    "IssueOwnershipRules",
+    "IssueOwnershipRuleSourceKind",
+    "IssueRelease",
+    "IssueReleaseComparison",
+    "IssueReleaseHealth",
+    "IssueReleaseHealthRequestCoverage",
+    "IssueRouteCount",
+    "IssueRuntimeLogLine",
+    "IssueRuntimeLogLineStream",
+    "IssueRuntimeLogs",
+    "IssueRuntimeLogsStatus",
+    "IssueSavedView",
+    "IssueSavedViewFilters",
+    "IssueSavedViewFiltersSort",
+    "IssueSavedViewFiltersState",
+    "IssueSourceMapArtifact",
+    "IssueSourceMapManifest",
+    "IssueSourceMapManifestVersion",
+    "IssueSourceMapsMetadata",
+    "IssueSplitMatcher",
+    "IssueSplitMatcherSourceKind",
+    "IssueSplitPreview",
+    "IssueSplitPreviewApplicationStatus",
+    "IssueSplitRule",
+    "IssueSplitRuleUndoRequest",
+    "IssueSplitRuleUpdate",
+    "IssueState",
+    "IssueSymbolicationResult",
+    "IssueTeam",
     "JobArtifactDownloadResponse",
     "JobDeletedResponse",
     "JobFinishedWebhookPayload",
@@ -5943,6 +6262,7 @@ __all__ = (
     "LatestDeploymentsByAppResponse",
     "LinkedSignIn",
     "LinkedSignInProvider",
+    "LinkPlatformTenantConsumerRequest",
     "ListAccountWorkflowAttentionDependencyStatus",
     "ListAccountWorkflowAttentionPriority",
     "ListAccountWorkflowAttentionReason",
@@ -5978,6 +6298,11 @@ __all__ = (
     "ListEnvValues",
     "ListInstancesResponse",
     "ListInvocationsResponse",
+    "ListIssueIngestTokensResponse",
+    "ListIssueSavedViewsResponse",
+    "ListIssuesResponse",
+    "ListIssuesSort",
+    "ListIssueTeamsResponse",
     "ListJobRunsResponse",
     "ListJobsResponse",
     "ListJobTaskAttemptsResponse",
@@ -6863,6 +7188,10 @@ __all__ = (
     "OutboundAIContentPolicyIban",
     "OutboundAIContentPolicyPaymentCard",
     "OutboundAIContentPolicySecret",
+    "OutboundAICustomerLimit",
+    "OutboundAICustomerLimits",
+    "OutboundAICustomerUsageItem",
+    "OutboundAICustomerUsageResponse",
     "OutboundAIEvaluation",
     "OutboundAIEvaluationItem",
     "OutboundAIEvaluationItemVerdict",
@@ -7016,12 +7345,18 @@ __all__ = (
     "PlatformFlagOptIns",
     "PlatformTenantCustomerLifecycleWebhookPayload",
     "PlatformTenantCustomerLifecycleWebhookPayloadCustomerStatus",
+    "PlatformTenantDetailResponse",
+    "PlatformTenantDetailResponseStatus",
     "PlatformTenantHostnameVerifiedWebhookPayload",
+    "PlatformTenantListResponse",
     "PlatformTenantReconciliationAppliedWebhookPayload",
+    "PlatformTenantResponse",
+    "PlatformTenantResponseStatus",
     "PlatformTenantSurfaceCertificateChangedWebhookPayload",
     "PlatformTenantSurfaceCertificateChangedWebhookPayloadCertState",
     "PlatformTenantSurfaceDeploymentChangedWebhookPayload",
     "PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus",
+    "PlatformTenantSurfaceResponse",
     "PostAccountSessionsRevokeAllBody",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
@@ -7088,6 +7423,9 @@ __all__ = (
     "PreviewInspectionReplayMethod",
     "PreviewInspectionResult",
     "PreviewInspectionResultMethod",
+    "PreviewIssueCompoundAlertRequest",
+    "PreviewIssueLifecycleAlertRequest",
+    "PreviewIssueLifecycleAlertRequestEvent",
     "PreviewList",
     "PreviewProductionCandidate",
     "PreviewProductionChangesResponse",
@@ -7347,6 +7685,7 @@ __all__ = (
     "PublicStatusUpdateComponentsItem",
     "PublicStatusUpdateImpact",
     "PublicStatusUpdateState",
+    "PublishIssueSourceMapsRequest",
     "PublishManagedRealtimeChannelDelivery",
     "PublishStoredWorkflowRequest",
     "PurgeDeletedAppBody",
@@ -7361,10 +7700,13 @@ __all__ = (
     "PutConsumerCredentialFieldRequest",
     "PutConsumerCredentialFieldRequestDelivery",
     "PutConsumerCredentialRequest",
+    "PutIssueSavedViewRequest",
+    "PutIssueTeamRequest",
     "PutJobRegistryCredentialRequest",
     "PutManagedPostgresCustomRoleRequest",
     "PutManagedPostgresCustomRoleRequestDefaultForItem",
     "PutManagedPostgresCustomRoleRequestGrantedToItem",
+    "PutOutboundAICustomerLimitRequest",
     "PutOutboundAIFeedbackRequest",
     "PutOutboundAIFeedbackRequestRating",
     "PutOutboundAIPolicyRequest",
@@ -8034,6 +8376,8 @@ __all__ = (
     "SetObjectS3CopySourceRequest",
     "SetObjectStorageBindingReleasePolicyRequest",
     "SetPasswordRequest",
+    "SetPlatformTenantStatusRequest",
+    "SetPlatformTenantStatusRequestStatus",
     "SetProjectEnvironmentSharedSecretRequest",
     "SetReleaseAutomationRequest",
     "SetReleaseAutomationRequestRollout",
@@ -8276,6 +8620,10 @@ __all__ = (
     "UpdateFeatureFlagsRequest",
     "UpdateFinancialBudgetRequest",
     "UpdateInboundWebhookEndpointRequest",
+    "UpdateIssueCompoundAlertPolicyRequest",
+    "UpdateIssueFrequencyAlertPolicyRequest",
+    "UpdateIssueImpactAlertPolicyRequest",
+    "UpdateIssueLifecycleAlertPolicyRequest",
     "UpdateJobRequest",
     "UpdateJobRequestEnvOverrides",
     "UpdateJobRequestStatus",

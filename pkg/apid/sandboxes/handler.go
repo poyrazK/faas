@@ -83,8 +83,11 @@ type Handler struct {
 	// BudgetExhausted refuses a new session for a calling agent key already
 	// at its monthly budget (ADR-20261209153953 §4); nil checks nothing.
 	BudgetExhausted func(ctx context.Context, acct state.Account) *api.Problem
-	Log             *slog.Logger
-	Now             func() time.Time
+	// CreatorCaps returns the open-session caps a session the calling key
+	// starts counts against (ADR-20261213183141 §1–§2); nil caps nothing.
+	CreatorCaps func(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem)
+	Log         *slog.Logger
+	Now         func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
 	// <port>-<sandbox id>.<domain>. Without it the port routes answer
 	// sandbox_previews_off.
@@ -127,6 +130,11 @@ type Handler struct {
 	// base image carry them. Off, they are
 	// sandbox_browser_form_actions_unavailable.
 	BrowserFormActions bool
+	// BrowserRequestRules is FAAS_SANDBOX_BROWSER_REQUEST_RULES: request
+	// rules on create and the request-rules route (ADR-20261214102716 §8),
+	// once vmmd and the agent base image carry them. Off, they are
+	// sandbox_browser_request_rules_unavailable.
+	BrowserRequestRules bool
 	// BrowserLive is FAAS_SANDBOX_BROWSER_LIVE: the live view route
 	// (ADR-20261128180713 §1), once vmmd starts the browser with its live
 	// server and gateways name the preview mode. Off, it is
@@ -154,6 +162,9 @@ type Handler struct {
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
 	Persistent bool
+	// StorageBilling reports whether paused storage is billed now; nil is
+	// not billed (ADR-20261122132055 §8 amendment 2).
+	StorageBilling interface{ Billable() bool }
 	// Checkpoints is FAAS_SANDBOX_CHECKPOINTS: the checkpoint routes and
 	// create {checkpoint} (ADR-20261209094558 §1), once agentd and vmmd
 	// serve them. They need Persistent too. Off, they are
@@ -163,6 +174,11 @@ type Handler struct {
 	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
 	// them. They need Persistent too. Off, they are sandbox_unsupported.
 	NamedVolumes bool
+	// CapabilityOn decides a product capability's flag for an account
+	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
+	// the agents capability, so a create from a checkpoint or with named
+	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes.
+	CapabilityOn func(acct state.Account, capability string) bool
 	// CodeInterpreterImage is FAAS_SANDBOX_CODE_INTERPRETER_IMAGE: the
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.
@@ -175,6 +191,11 @@ type Handler struct {
 	// session booting the platform Ubuntu base that agent-pool imaged
 	// stages, ahead of UbuntuImage (ADR-20261128180407 amendment 2).
 	UbuntuBase bool
+	// Repair is FAAS_SANDBOX_REPAIR=1: hosted repair (GitHub repair
+	// proposals and promotion repair patches) runs in Ubuntu repair
+	// sandboxes. It needs the Ubuntu preset (UbuntuImage or UbuntuBase), so
+	// the operator turns the preset on without launching repair.
+	Repair bool
 	// EphemeralShape returns the operator's sandbox_ephemeral_shape for a
 	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
 	// caps.
@@ -744,6 +765,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.Device, out.Viewport, out.UserAgent = deviceView(sb.Device)
 	out.CaptureBodies = sb.CaptureBodies
 	out.Dialogs = sb.Dialogs
+	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials
 	out.Docker = sb.Docker
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
@@ -792,6 +814,8 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 		return problem
 	case namedVolumeStoreProblem(err) != nil:
 		return namedVolumeStoreProblem(err)
+	case errors.As(err, &limit) && (limit.Limit == agentstore.LimitAgentConnectionSandboxes || limit.Limit == agentstore.LimitKeylessRunSandboxes):
+		return api.ErrAgentSandboxCap(limit.Limit, limit.Max, limit.Observed)
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
 	case errors.Is(err, agentstore.ErrNotFound):

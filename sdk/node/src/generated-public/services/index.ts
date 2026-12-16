@@ -35,6 +35,7 @@ export { ObservabilityService } from './ObservabilityService.js';
 export { OperationsService } from './OperationsService.js';
 export { OrgsService } from './OrgsService.js';
 export { OutboundService } from './OutboundService.js';
+export { PlatformTenantsService } from './PlatformTenantsService.js';
 export { PreviewsService } from './PreviewsService.js';
 export { ProjectsService } from './ProjectsService.js';
 export { RealtimeService } from './RealtimeService.js';

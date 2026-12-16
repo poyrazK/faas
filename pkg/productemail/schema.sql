@@ -119,3 +119,17 @@ CREATE TABLE product_control_email_opt_outs (
  UNIQUE(subscription_id,expected_version)
 );
 CREATE INDEX product_email_opt_out_recent ON product_control_email_opt_outs(subscription_id,unsubscribed_at DESC,id DESC);
+-- Projection of migration 20261215085643100 (ADR-20261022180921 amendment 1):
+-- the billing notices category. The consent checks above are superseded by
+-- the _v2 checks below, which also count billing_notices.
+ALTER TABLE product_control_email_subscriptions
+ ADD COLUMN billing_notices boolean NOT NULL DEFAULT false,
+ ADD COLUMN billing_since timestamptz,
+ DROP CONSTRAINT product_control_email_subscriptions_check,
+ ADD CONSTRAINT product_control_email_subscriptions_consent_v2 CHECK((work_outcomes OR help_replies OR billing_notices) = (expires_at IS NOT NULL)),
+ ADD CONSTRAINT product_control_email_subscriptions_billing_since_chk CHECK((billing_since IS NULL OR isfinite(billing_since)) AND (NOT billing_notices OR billing_since IS NOT NULL));
+ALTER TABLE product_control_email_recoveries
+ ADD COLUMN billing_notices boolean NOT NULL DEFAULT false,
+ DROP CONSTRAINT product_email_recovery_consent,
+ ADD CONSTRAINT product_email_recovery_consent_v2 CHECK(work_outcomes OR help_replies OR billing_notices);
+CREATE INDEX product_control_email_subscribers_v2 ON product_control_email_subscriptions(id) WHERE work_outcomes OR help_replies OR billing_notices;

@@ -35,7 +35,7 @@ Versions are tags on the public SDK repository, listed on
 builds resolve the same version.
 
 The SDK targets `go 1.23` (the floor of the daemon's own toolchain
-at the moment of extraction). The daemon's `go.mod` is `go 1.26.11`,
+at the moment of extraction). The daemon's `go.mod` is `go 1.26.12`,
 but the SDK stays on 1.23 so a customer pinned to an older Go
 toolchain can still consume it.
 
@@ -461,6 +461,13 @@ The transport removes the token from external calls, including each external
 redirect hop, since `http.Client` calls the transport again for every hop.
 `faas.GregaleRequestDeadlineFromContext(ctx)` returns it; never edit its bytes.
 See [the deadline contract](../../docs/ops/traffic-total-deadline.md).
+
+The middleware also keeps the request's verified customer
+(`X-Faas-Platform-Tenant-Id`, which only Gregale can set). The transport then
+names that customer in `X-Gregale-AI-Customer` on AI gateway calls
+(`$GREGALE_OUTBOUND_URL/i/`, `/r/` and `/p/`), so their tokens and cost count
+toward the customer; a header you set wins. `faas.GregaleCustomerFromContext(ctx)`
+returns it.
 
 The middleware also captures `X-Faas-Deadline-Ms`, the time Gregale gives the
 request to run, and the transport sends the time still left on each managed

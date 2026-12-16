@@ -10,6 +10,7 @@ type ProductEmailRecoveryRequest struct {
 	ExpectedGeneration int64  `json:"expected_generation"`
 	WorkOutcomes       *bool  `json:"work_outcomes"`
 	HelpReplies        *bool  `json:"help_replies"`
+	BillingNotices     *bool  `json:"billing_notices,omitempty"`
 }
 type ProductEmailRecoveryReceipt struct {
 	ID                 string    `json:"id"`
@@ -21,6 +22,7 @@ type ProductEmailRecoveryReceipt struct {
 	Generation         int64     `json:"generation"`
 	WorkOutcomes       bool      `json:"work_outcomes"`
 	HelpReplies        bool      `json:"help_replies"`
+	BillingNotices     bool      `json:"billing_notices"`
 	RecoveredAt        time.Time `json:"recovered_at"`
 }
 type ProductEmailRecoveryPage struct {

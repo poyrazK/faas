@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -130,3 +130,68 @@ tree. A second node could neither verify nor restore such a row.
 Disk cost per node is the configured shapes' captures (memory file, vm state,
 frozen drive) for the current release plus at most one superseded set for an
 hour. Cold boot remains the fallback for every miss.
+
+## Amendment 3 (2026-12-14): release evidence split across two vmmd builds
+
+`vmmd run-release preflight` requires the summary to pin the exact release
+vmmd and to show every required scenario. Six of them (the five capture
+crashes and `schedd_crash_during_capture`) stop a capture at a checkpoint that
+exists only in a `metal`-tagged vmmd
+(`pkg/fcvm/execution_template_checkpoint_metal.go`). The released vmmd is
+built without it and must stay that way, so no single run can satisfy both
+rules.
+
+**Decision (owner, 2026-12-14): split evidence.**
+
+1. With `FAAS_RUN_LIFECYCLE_RELEASE_DIR` the Run lifecycle cohort runs on the
+   release's own vmmd, jail helper, guest init, kernel and runner base (bytes
+   compared, never rebuilt). The checkpoint scenarios skip there, and only
+   they may skip.
+2. The same cohort then runs `TestSourceNativeRecoveryMetal` in full on a
+   `metal`-tagged vmmd built from the same source commit
+   (`fault-injection.jsonl`, exit `fault_injection`). Its vmmd hash is recorded.
+3. The summary carries a `fault_injection` section: that vmmd hash, its
+   passed tests and its own ledger, device receipts and leakchecks. The
+   release section counts only the release-binary runs.
+4. preflight accepts a checkpoint scenario only from the fault-injection
+   section, and every other scenario only from the release section. The
+   fault-injection vmmd must differ from the candidate, and both passes need
+   one usage entry per run, no retained payload and no template-account runs.
+
+The crash-recovery code under test is the same in both builds; only the
+checkpoint hooks differ. Evidence still does not set
+`runtime_release_eligibility`.
+
+## Amendment 4 (2026-12-15): the preview gate follows the profile production runs
+
+A read-only rehearsal of `vmmd run-release prepare` and `preflight` on a
+production compute node (bhs-2, rc.406) passed the host, reader, artifact
+and evidence-policy checks but could not pass the configuration checks.
+`run-release` accepts only the native process-recovery profile: native
+recovery, launch-owner records and runtime capture on, running-VM adoption
+off, `prepared_networks = 0`. Production compute runs native recovery off,
+adopts running VMs across vmmd restarts and keeps four prepared networks.
+vmmd refuses adoption together with native recovery, and the native template
+producer refuses a remote artifact backend, which production uses (S3). Code
+runs on production therefore use the legacy template producer of
+amendment 2, which `run-release` does not describe.
+
+**Decision (owner, 2026-12-15).** The code-runs preview is gated on the
+profile production runs:
+
+1. **Evidence.** The `template-clones` Run lifecycle cohort, which also runs
+   the warm-restore/OOM matrix, in release mode (amendment 3) from the
+   release's source commit and against that release's vmmd, jail helper,
+   guest init, kernel, runner base, Firecracker and jailer. It must exit 0
+   with every scenario passing and clean leakchecks, and its
+   `artifacts.sha256` must contain the hash of every one of those release
+   files as installed on the target nodes. That cohort runs vmmd with native
+   recovery off, the producer production uses.
+2. **Production.** `faas_code_runs_enabled` with the template account and
+   shapes, then `TestDisposableCodeRuns` on production.
+
+`vmmd run-release preflight` and the native-recovery summary (amendments 1
+and 3) remain the gate for turning on native process recovery on compute
+nodes, which needs its own change: dropping running-VM adoption, zero
+prepared networks, the native roots, and remote-backend support in the native
+template producer. Amendment 1's step (4) applies to that profile only.

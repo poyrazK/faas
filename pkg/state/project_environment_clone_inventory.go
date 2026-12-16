@@ -109,6 +109,9 @@ const (
 	// A bound managed database without a restore window cannot be copied at
 	// the clone's point in time (ADR-20261024224230).
 	CloneBlockerPointInTimeRestoreUnavailable = "point_in_time_restore_unavailable"
+	// A bound managed database login whose access a stage cannot copy, such
+	// as Data API or Auth (ADR-590 amendment 2026-12-15).
+	CloneBlockerPostgresAccessUnsupported = "postgres_access_unsupported"
 	// A bucket setting the clone does not copy yet: CORS, lifecycle,
 	// notifications, encryption, Object Lock, upload routes or per-version
 	// protection (ADR-20261103160000).

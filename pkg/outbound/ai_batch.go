@@ -36,7 +36,11 @@ type AIBatch struct {
 	Requests               int
 	ReservedTokens         int64
 	ReservedCostMillicents int64
-	CreatedAt              time.Time
+	// PlatformTenantID is the customer the creating call named
+	// (ADR-20261212122309): its reservation counts against the customer's
+	// limits until it settles, and its usage is the customer's.
+	PlatformTenantID string
+	CreatedAt        time.Time
 }
 
 // AIBatchBackend keeps a batch's reservation in admission until it settles.
@@ -565,7 +569,7 @@ func (w *AIBatchWorker) settle(ctx context.Context, integration Integration, bat
 		usage.WebSearches, usage.FileSearches = min(usage.WebSearches, bound), min(usage.FileSearches, bound)
 		usageCost := min(batchCost(aiCallCostMillicents(integration, usage)), api.MaxOutboundAICostMillicents)
 		record := AIUsageRecord{IntegrationID: batch.IntegrationID, Caller: batch.Caller, Outcome: AIUsageOutcomeKnown,
-			Usage: usage, CostMillicents: usageCost, LeaseID: batchSettlementKey(batch.ID, model)}
+			Usage: usage, CostMillicents: usageCost, LeaseID: batchSettlementKey(batch.ID, model), PlatformTenantID: batch.PlatformTenantID}
 		if _, err := w.Usage.RecordAIUsageAlerts(ctx, record); err != nil {
 			return err
 		}
@@ -600,7 +604,7 @@ func (w *AIBatchWorker) settleAtReservation(ctx context.Context, batch AIBatch) 
 func settleAIBatchAtReservation(ctx context.Context, usage AIBudgetAlertRecorder, batch AIBatch) error {
 	record := AIUsageRecord{IntegrationID: batch.IntegrationID, Caller: batch.Caller, Outcome: AIUsageOutcomeUnknown,
 		Usage:          AIUsage{Model: batch.Model, InputTokens: batch.ReservedTokens},
-		CostMillicents: batch.ReservedCostMillicents, LeaseID: batchSettlementKey(batch.ID, "")}
+		CostMillicents: batch.ReservedCostMillicents, LeaseID: batchSettlementKey(batch.ID, ""), PlatformTenantID: batch.PlatformTenantID}
 	_, err := usage.RecordAIUsageAlerts(ctx, record)
 	return err
 }

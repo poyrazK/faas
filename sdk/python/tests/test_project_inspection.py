@@ -206,7 +206,7 @@ async def test_project_workflow_virtual_files_binding_and_resume(tmp_path, langu
                 "function": {"runtime": "node22" if language == "js" else "go124", "handler": "handler.handler"}
             }
             if language == "go":
-                assert tar.extractfile("go.mod").read() == b"module gregale-function\n\ngo 1.26.11\n"
+                assert tar.extractfile("go.mod").read() == b"module gregale-function\n\ngo 1.26.12\n"
         assert not (source / "gregale.yaml").exists() and not (source / "go.mod").exists()
         changed = await inspect_project(
             root,
