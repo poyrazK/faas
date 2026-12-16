@@ -25,10 +25,13 @@ type RankInputs struct {
 	AppTraffic        map[string]state.Customer360AppTraffic
 	AppCostMillicents map[string]int64
 	CostCurrency      string
-	Revenue           []state.Customer360TenantRevenue
-	Issues            map[string]state.Customer360IssueCount
-	Sort              string
-	Limit             int
+	// AI is each tenant's AI gateway tokens and USD cost
+	// (ADR-20261212122309).
+	AI      map[string]state.Customer360AITotals
+	Revenue []state.Customer360TenantRevenue
+	Issues  map[string]state.Customer360IssueCount
+	Sort    string
+	Limit   int
 }
 
 // Rank orders the customers by Sort, most first, and keeps Limit of them.
@@ -55,6 +58,16 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		e.Errors += u.Errors
 		e.ComputeMS += u.ComputeMS
 		e.CostMillicents += CostShare(in.AppCostMillicents[u.AppID], u.ComputeMS, in.AppTraffic[u.AppID].RequestTimeMS)
+	}
+	for id, totals := range in.AI {
+		e := byTenant[id]
+		if e == nil {
+			continue
+		}
+		e.AITokens, e.AICostMillicents = totals.Tokens, totals.CostMillicents
+		if e.CostCurrency == api.BillingCurrency {
+			e.CostMillicents += totals.CostMillicents
+		}
 	}
 	for _, r := range in.Revenue {
 		e := byTenant[r.TenantID]
@@ -132,6 +145,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		return
 	}
 	l.usage()
+	l.ai()
 	l.revenue()
 	l.issues()
 	out.Customers = Rank(in)
@@ -220,6 +234,21 @@ func (l *lister) usage() {
 	if l.in.AppCostMillicents, l.in.CostCurrency, err = l.s.Host.AppCosts(l.ctx, l.acct, l.start, l.end); err != nil {
 		l.missing(PartCost, err)
 	}
+}
+
+// ai reads every tenant's AI gateway spend; a store without AI reads
+// leaves it out.
+func (l *lister) ai() {
+	store, ok := l.s.Host.Store().(state.Customer360AIStore)
+	if !ok {
+		return
+	}
+	totals, err := store.Customer360AccountAIUsage(l.ctx, l.acct.ID, l.start, l.end)
+	if err != nil {
+		l.missing(PartAI, err)
+		return
+	}
+	l.in.AI = totals
 }
 
 func (l *lister) revenue() {

@@ -11,17 +11,17 @@
 -- person (waiting_for_person). desktop_help_status is the read-only action
 -- agentd polls while a run waits. The kind CHECK is NOT VALID, so the brief
 -- lock never scans sandbox_actions; the next migration validates it and
--- drops v14.
+-- drops v15.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DO $actions$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_actions'::regclass AND conname = 'sandbox_actions_kind_v15_check') THEN
-    ALTER TABLE sandbox_actions ADD CONSTRAINT sandbox_actions_kind_v15_check
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'sandbox_actions'::regclass AND conname = 'sandbox_actions_kind_v16_check') THEN
+    ALTER TABLE sandbox_actions ADD CONSTRAINT sandbox_actions_kind_v16_check
       CHECK (kind IN ('navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
                       'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp',
                       'network', 'console', 'network_body', 'har',
-                      'storage_state_import', 'storage_state_export', 'pdf', 'extract', 'drag', 'check',
+                      'storage_state_import', 'storage_state_export', 'pdf', 'extract', 'drag', 'check', 'request_rules',
                       'desktop_screenshot', 'desktop_click', 'desktop_move', 'desktop_drag', 'desktop_mouse_down',
                       'desktop_mouse_up', 'desktop_scroll', 'desktop_type', 'desktop_key', 'desktop_launch',
                       'desktop_open', 'desktop_windows', 'desktop_tree', 'desktop_element', 'desktop_steps', 'desktop_find_text',
@@ -108,5 +108,5 @@ SET LOCAL lock_timeout = '5s';
 DROP TABLE IF EXISTS sandbox_desktop_run_steps;
 DROP TABLE IF EXISTS sandbox_desktop_runs;
 DELETE FROM sandbox_actions WHERE kind = 'desktop_help_status';
-ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v15_check;
+ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v16_check;
 -- +goose StatementEnd

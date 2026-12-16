@@ -99,6 +99,9 @@ type AIUsageRecord struct {
 	Log *AIRequestLog
 	// EndUser is the call's X-Gregale-AI-User value, or empty (ADR-994).
 	EndUser string
+	// PlatformTenantID is the platform tenant the call's
+	// X-Gregale-AI-Customer resolved to, or empty (ADR-20261212122309).
+	PlatformTenantID string
 	// Tags are the call's usage tags, sorted by key (ADR-1436).
 	Tags []string
 	// TraceID is the call's AI trace, set when its integration records
@@ -346,6 +349,9 @@ func validateAIUsageRecord(record AIUsageRecord) error {
 	}
 	if record.EndUser != "" && !api.ValidOutboundAIUserID(record.EndUser) {
 		return fmt.Errorf("%w: AI usage end user is invalid", ErrInvalidIntegration)
+	}
+	if record.PlatformTenantID != "" && !validUUID(record.PlatformTenantID) {
+		return fmt.Errorf("%w: AI usage platform tenant must be a UUID", ErrInvalidIntegration)
 	}
 	if err := validateAITraceRecord(record); err != nil {
 		return err

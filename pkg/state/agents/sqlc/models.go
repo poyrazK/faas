@@ -729,6 +729,9 @@ type SandboxSession struct {
 	UserAgent                   pgtype.Text
 	BrowserCaptureBodies        bool
 	BrowserDialogs              pgtype.Text
+	BrowserRequestRules         []byte
+	BrowserRequestRulesRevision int64
+	BrowserRequestRulesApplied  int64
 	CredentialsSealed           []byte
 	CredentialsSet              pgtype.UUID
 	Credentials                 []byte
@@ -806,15 +809,16 @@ type SandboxSessionUsage struct {
 }
 
 type SandboxSessionVolumeAttachment struct {
-	SessionID             pgtype.UUID
-	VolumeID              pgtype.UUID
-	AccountID             pgtype.UUID
-	Mode                  string
-	VersionID             pgtype.UUID
-	MountPath             string
-	Position              int16
-	PauseVersionMissingAt pgtype.Timestamptz
-	CreatedAt             pgtype.Timestamptz
+	SessionID              pgtype.UUID
+	VolumeID               pgtype.UUID
+	AccountID              pgtype.UUID
+	Mode                   string
+	VersionID              pgtype.UUID
+	MountPath              string
+	Position               int16
+	PauseVersionMissingAt  pgtype.Timestamptz
+	OlderVersionAcceptedAt pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
 }
 
 type SandboxStorageBillingPeriod struct {
@@ -827,6 +831,19 @@ type SandboxStorageBillingPeriod struct {
 	MillicentsPerGibMonth int64
 	StorageMillicents     int64
 	FinalizedAt           pgtype.Timestamptz
+}
+
+type SandboxStorageBillingProgress struct {
+	Provider            string
+	AccountID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	Mode                string
+	DeliveredMillicents int64
+	PendingMillicents   int64
+	PendingFixed        bool
+	ClosedAt            pgtype.Timestamptz
+	Version             int64
+	UpdatedAt           pgtype.Timestamptz
 }
 
 type SandboxStorageHour struct {

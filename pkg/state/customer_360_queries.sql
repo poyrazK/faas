@@ -123,3 +123,28 @@ WHERE e.account_id = sqlc.arg(account_id) AND e.app_id = ANY(sqlc.arg(app_ids)::
        OR (e.resolved_at >= sqlc.arg(since) AND e.resolved_at < sqlc.arg(until)))
 ORDER BY GREATEST(e.opened_at, COALESCE(e.resolved_at, e.opened_at)) DESC, e.id
 LIMIT sqlc.arg(row_limit);
+
+-- name: Customer360TenantAIUsage :many
+-- The tenant's AI gateway usage per integration and calling app over the
+-- window (ADR-20261212122309); an external caller has no app.
+SELECT u.integration_id, COALESCE(i.name, '')::text AS integration_name, u.app_id,
+       sum(u.requests)::bigint AS requests, sum(u.error_requests)::bigint AS error_requests,
+       sum(u.input_tokens)::bigint AS input_tokens, sum(u.output_tokens)::bigint AS output_tokens,
+       sum(u.cached_input_tokens)::bigint AS cached_input_tokens, sum(u.cache_write_tokens)::bigint AS cache_write_tokens,
+       sum(u.cost_millicents)::bigint AS cost_millicents
+FROM platform_tenant_ai_usage_minutes u
+LEFT JOIN outbound_integrations i ON i.id = u.integration_id AND i.account_id = u.account_id
+WHERE u.account_id = sqlc.arg(account_id) AND u.platform_tenant_id = sqlc.arg(tenant_id)
+  AND u.window_start >= sqlc.arg(since) AND u.window_start < sqlc.arg(until)
+GROUP BY u.integration_id, i.name, u.app_id
+ORDER BY sum(u.cost_millicents) DESC, u.integration_id, u.app_id NULLS FIRST;
+
+-- name: Customer360AccountAIUsage :many
+-- Every tenant's AI gateway tokens and cost over the window, for the
+-- ranked list.
+SELECT platform_tenant_id, sum(input_tokens + output_tokens)::bigint AS tokens,
+       sum(cost_millicents)::bigint AS cost_millicents
+FROM platform_tenant_ai_usage_minutes
+WHERE account_id = sqlc.arg(account_id)
+  AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
+GROUP BY platform_tenant_id;

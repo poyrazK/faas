@@ -329,6 +329,9 @@ CREATE TABLE sandbox_sessions (
  user_agent text,
  browser_capture_bodies boolean NOT NULL DEFAULT false,
  browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
+ browser_request_rules jsonb,
+ browser_request_rules_revision bigint NOT NULL DEFAULT 0,
+ browser_request_rules_applied bigint NOT NULL DEFAULT 0,
  credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
  credentials_set uuid,
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
@@ -477,6 +480,7 @@ CREATE TABLE sandbox_session_volume_attachments (
  mount_path text NOT NULL,
  position smallint NOT NULL,
  pause_version_missing_at timestamptz,
+ older_version_accepted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (session_id, volume_id)
 );
@@ -494,6 +498,19 @@ CREATE TABLE sandbox_storage_hours (
 CREATE TABLE sandbox_storage_sweeps (
  hour timestamptz PRIMARY KEY,
  swept_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_storage_billing_progress (
+ provider text NOT NULL,
+ account_id uuid NOT NULL,
+ period_start timestamptz NOT NULL,
+ mode text NOT NULL,
+ delivered_millicents bigint NOT NULL,
+ pending_millicents bigint NOT NULL,
+ pending_fixed boolean NOT NULL,
+ closed_at timestamptz,
+ version bigint NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (provider, account_id, period_start, mode)
 );
 CREATE TABLE sandbox_storage_billing_periods (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

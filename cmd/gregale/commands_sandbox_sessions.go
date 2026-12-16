@@ -21,10 +21,10 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|usage|stats|pause|resume|fork|network|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
-	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
+	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
 	sandboxSessionForkUsage   = "usage: gregale sandbox session fork <id> [--count N] [--kind ephemeral|persistent]"
 	sandboxSessionPollDefault = 2 * time.Second
 )
@@ -113,6 +113,8 @@ func cmdSandboxSessionCreate(args []string) int {
 	userAgent := fs.String("user-agent", "", "the browser's user agent, over the device's; {chrome} is its version")
 	captureBodies := fs.Bool("capture-bodies", false, "the browser also keeps response and request bodies in its network capture")
 	dialogs := fs.String("dialogs", "", "how the browser answers pages' JavaScript dialogs: accept, dismiss or leave (default: OK alerts, cancel questions)")
+	requestRules := fs.String("request-rules", "", "the browser's request rules from its first page: a JSON file (see sandbox browser rules)")
+	blockTypes := fs.String("block", "", "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)")
 	docker := fs.Bool("docker", false, "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)")
 	storageState := fs.String("storage-state", "", "load these logins (a Playwright storageState file) into the browser once it runs")
 	checkpoint := fs.String("checkpoint", "", "start from this checkpoint's memory and disk; it fixes the session's shape")
@@ -176,10 +178,16 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
+	rules, err := sandboxRequestRulesInput(*requestRules, *blockTypes, os.Stdin)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
 	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, CLIApp: *cliApp, RAMMB: *ramMB, Labels: labels,
 		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second),
 		Locale: *locale, Timezone: *timezone, Geolocation: geo, Device: *device, Viewport: vp, UserAgent: *userAgent,
-		CaptureBodies: *captureBodies, Dialogs: *dialogs, Credentials: creds, Docker: *docker}
+		CaptureBodies: *captureBodies, Dialogs: *dialogs, Credentials: creds, Docker: *docker,
+		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes}
 	if *profile != "" {
 		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}
 	}
@@ -471,9 +479,14 @@ func cmdSandboxSessionPauseResume(args []string, pause bool) int {
 	if pause {
 		usage, verb, want = sandboxSessionPauseUsage, "pause", "paused"
 	}
-	flags, positional := splitArgsForFlags(args, "no-wait")
+	flags, positional := splitArgsForFlags(args, "no-wait", "accept-older-volume-versions")
 	fs := newFlagSet("sandbox session "+verb, flag.ContinueOnError)
 	noWait := fs.Bool("no-wait", false, "ask and return without waiting")
+	acceptOlder := false
+	if !pause {
+		fs.BoolVar(&acceptOlder, "accept-older-volume-versions", false,
+			"resume from the newest reachable version of a named volume whose newer copy was lost with its node")
+	}
 	waitTimeout := fs.Duration("wait-timeout", 5*time.Minute, "maximum time to wait")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -488,7 +501,9 @@ func cmdSandboxSessionPauseResume(args []string, pause bool) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
-	call := client.ResumeSandbox
+	call := func(ctx context.Context, id string) (api.Sandbox, error) {
+		return client.ResumeSandboxWith(ctx, id, api.ResumeSandboxRequest{AcceptOlderVolumeVersions: acceptOlder})
+	}
 	if pause {
 		call = client.PauseSandbox
 	}
@@ -531,6 +546,12 @@ func waitSandboxSession(ctx context.Context, client *api.Client, id, want string
 				outcome = ": " + strings.TrimSpace(s.Outcome.Code+" "+s.Outcome.Message)
 			}
 			return s, fmt.Errorf("the session %s%s", s.State, outcome)
+		case "paused":
+			// agentd refused the resume: the session is back to paused with
+			// no request pending and says why in its outcome.
+			if want == "ready" && s.ResumeRequestedAt == nil && s.Outcome != nil {
+				return s, fmt.Errorf("the resume was refused: %s", strings.TrimSpace(s.Outcome.Code+" "+s.Outcome.Message))
+			}
 		}
 		select {
 		case <-ctx.Done():
