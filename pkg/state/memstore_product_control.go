@@ -33,6 +33,9 @@ type productMemory struct {
 	// planHistory is each customer's assignments by app/tenant, oldest
 	// first (ADR-20261021154511).
 	planHistory map[string][]productMemoryPlanEntry
+	// creditNoteExports are credit notes issued in Stripe by document
+	// (ADR-20261215162338).
+	creditNoteExports map[string]ProductCreditNoteExport
 }
 
 type productMemoryPlanEntry struct {
