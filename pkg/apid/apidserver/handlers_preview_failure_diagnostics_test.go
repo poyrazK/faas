@@ -422,6 +422,7 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 	}
 	request := apihostingreceipt.PreviewFixRequest{FailedDeploymentID: first.ID, FixCommitSHA: next}
 	failureLink := proof.Diagnostics.URL
+	t.Logf("DEBUGLINK failure=%q api=%q", failureLink, customer.URL)
 	_, err = client.PutAppsSlugPreviewFixTracksPreviewIDCommit(ctx, parent.Slug, app.Slug, first.ID, next)
 	var denied *api.APIError
 	if !errors.As(err, &denied) || denied.Problem.Status != http.StatusForbidden {
@@ -438,6 +439,7 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 		t.Fatalf("unexpected tracked HTTP fix before deployment: %+v", track)
 	}
 	trackingURL := previewrepro.FixTrackingURL(customer.URL, track)
+	t.Logf("DEBUGLINK tracking=%q", trackingURL)
 	followConn := connect()
 	pending := readComparisonLink(followConn, failureLink, next)
 	if !pending.AwaitingFix || pending.Recheck != request || pending.After.DeploymentID != "" || comparisonShareURL != "" {
