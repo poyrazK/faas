@@ -5902,6 +5902,7 @@ var cliCommands = []cliCommand{
 					Value: "NAME=GROUP/KEY@SITES[:totp]", Repeatable: true},
 				{Name: "type-credential-value", Short: "a desktop's typed credential from the local variable ENV, the same way",
 					Value: "NAME=ENV@SITES[:totp]", Repeatable: true},
+				{Name: "idempotency-key", Short: "a key of your own; run again with the same key after a timeout and it returns the first run's sessions instead of starting more (24 h)", Value: "KEY"},
 			}, Examples: []string{"gregale sandbox session create --count 20 --label eval=run-7",
 				"gregale sandbox session create --network web --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com",
 				"OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com",
@@ -5977,6 +5978,7 @@ var cliCommands = []cliCommand{
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},
 			{Name: "resume", Short: "Resume a paused session", Positionals: []string{"<id>"}, Flags: []cliFlag{
+				{Name: "accept-older-volume-versions", Short: "boot from a named volume's newest stored version when its newer copy was lost with its node", Bool: true},
 				{Name: "no-wait", Short: "ask and return without waiting", Bool: true},
 				{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 			}},

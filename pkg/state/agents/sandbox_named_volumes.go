@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -449,6 +450,17 @@ func (s *Store) SandboxVolumeAttachments(ctx context.Context, sessionID string) 
 			PauseVersionMissingAt: r.PauseVersionMissingAt.Time.UTC(), OlderVersionAcceptedAt: r.OlderVersionAcceptedAt.Time.UTC()})
 	}
 	return out, nil
+}
+
+// CountSandboxSessionsVolumeBehind counts the paused writers whose resume
+// is refused until their owner accepts an older named volume version
+// (ADR-20261209094558 amendment 1).
+func (s *Store) CountSandboxSessionsVolumeBehind(ctx context.Context) (int64, error) {
+	n, err := s.q.CountSandboxSessionsVolumeBehind(ctx, s.pool, float64(api.SandboxPinnedResumeWaitSec))
+	if err != nil {
+		return 0, fmt.Errorf("count sandbox sessions behind a named volume: %w", err)
+	}
+	return n, nil
 }
 
 // ClearSandboxVolumePins forgets a session's writer pins and acceptances

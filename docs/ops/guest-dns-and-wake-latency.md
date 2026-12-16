@@ -76,6 +76,30 @@ overlap and cannot predict customer latency.
 go test ./pkg/sched -run '^$' -bench '^BenchmarkWakePolicySelection$' -benchmem -benchtime=80x -count=5
 ```
 
+## Explicitly parked apps
+
+Compare `schedd_wake_rpc_duration_seconds` by phase for requests that
+reactivate an explicitly parked app. Match exemplars by wake ID. Keep
+natural idle restores separate because they can skip the lifecycle change.
+
+- `pre_wake_transition` includes the claim and the handoff to the wake path.
+  The scheduler locks the app before sending the three claim writes in a
+  single PostgreSQL batch. This phase includes more than the writes.
+- `post_wake_verify` covers the app and resource account rechecks after
+  the wake returns, including assembly of the coordinator result. PostgreSQL
+  reads the current app and resource owner in one statement. Personal and
+  shared apps can follow different ownership rules. Compare each group on
+  its own and check that a park or hold during boot still prevents routing.
+- `post_wake_complete` covers the completion attempt through any immediate
+  webhook relay and audit, before the leader releases its followers.
+
+Only leaders that claimed the park and return a usable result record the
+two post-wake phases. A completion error can still leave a pending event
+for recovery. Check transition errors and pending events alongside latency.
+Compare requests with and without matching webhooks separately. Use the
+change in histogram sum divided by the change in count for sub-10 ms means.
+The first bucket ends at 10 ms. Measure client time to first byte directly.
+
 ## Startup CPU reservation
 
 For a boosted wake, the scheduler reserves the peak CPU quota before boot.

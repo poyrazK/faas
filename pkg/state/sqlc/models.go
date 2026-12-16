@@ -372,6 +372,29 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+// ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.
+type AgentConnectionLimit struct {
+	KeyID           pgtype.UUID
+	AccountID       pgtype.UUID
+	Sandboxes       pgtype.Int4
+	RunSandboxes    pgtype.Int4
+	WritesPerMinute pgtype.Int4
+	UpdatedAt       pgtype.Timestamptz
+}
+
+// ADR-20261213183141 §4: the failure breaker's pause of one agent connection; apid is the only writer.
+type AgentConnectionPause struct {
+	KeyID       pgtype.UUID
+	AccountID   pgtype.UUID
+	PausedAt    pgtype.Timestamptz
+	PausedUntil pgtype.Timestamptz
+	Failures    int32
+	LastMethod  string
+	LastPath    string
+	LastStatus  int32
+	NotifiedAt  pgtype.Timestamptz
+}
+
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
 type AgentDelivery struct {
 	ID             pgtype.UUID
@@ -456,6 +479,24 @@ type AgentKeyBudget struct {
 	MonthlyCents pgtype.Int8
 	UpdatedAt    pgtype.Timestamptz
 	UpdatedBy    pgtype.UUID
+}
+
+// ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
+type AgentPauseNotification struct {
+	ID          pgtype.UUID
+	KeyID       pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentName   string
+	PausedUntil pgtype.Timestamptz
+	Failures    int32
+	LastMethod  string
+	LastPath    string
+	LastStatus  int32
+	State       string
+	Attempts    int32
+	AvailableAt pgtype.Timestamptz
+	LeaseUntil  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
@@ -9442,6 +9483,22 @@ type IssueResolution struct {
 	ActorAccountID    pgtype.UUID
 }
 
+// Redacted last log lines of the instance behind a runtime failure occurrence (ADR-20261215205834).
+type IssueRuntimeLogEvidence struct {
+	AppID         pgtype.UUID
+	DeploymentID  pgtype.UUID
+	EventID       pgtype.UUID
+	AccountID     pgtype.UUID
+	InstanceID    pgtype.UUID
+	FailedAt      pgtype.Timestamptz
+	Status        string
+	Lines         []byte
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type IssueSlackActionMessage struct {
 	DeliveryID       pgtype.UUID
 	PolicyRevision   int64
@@ -15148,6 +15205,28 @@ type ProductControlBillingDocument struct {
 	Reason           string
 	Snapshot         []byte
 	CreatedAt        pgtype.Timestamptz
+	CreditTarget     string
+}
+
+type ProductControlCreditNoteExport struct {
+	DocumentID           pgtype.UUID
+	AccountID            pgtype.UUID
+	AppID                pgtype.UUID
+	TenantID             pgtype.UUID
+	Period               string
+	StatementID          pgtype.UUID
+	Provider             string
+	ProviderInvoiceID    string
+	Livemode             bool
+	Currency             string
+	Status               string
+	ProviderCreditNoteID string
+	InvoiceLineID        string
+	AmountMinor          int64
+	TotalMinor           int64
+	CustomerBalanceMinor int64
+	CreatedAt            pgtype.Timestamptz
+	CompletedAt          pgtype.Timestamptz
 }
 
 type ProductControlCustomer struct {
@@ -19743,6 +19822,8 @@ type SandboxSession struct {
 	BrowserRequestRules         []byte
 	BrowserRequestRulesRevision int64
 	BrowserRequestRulesApplied  int64
+	// ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.
+	CreatedByRunTokenID pgtype.UUID
 }
 
 // ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.

@@ -40,22 +40,24 @@ type dataAPIMoveOptions struct {
 }
 
 type dataAPIMoveReceipt struct {
-	App       string                     `json:"app"`
-	Source    datamove.Kind              `json:"source"`
-	Mode      string                     `json:"mode"`
-	StateFile string                     `json:"state_file"`
-	Tables    int                        `json:"tables,omitempty"`
-	Rows      int64                      `json:"rows,omitempty"`
-	Policies  int                        `json:"policies,omitempty"`
-	Users     int                        `json:"users,omitempty"`
-	UsersFile string                     `json:"users_file,omitempty"`
-	Grants    int                        `json:"grants_not_copied,omitempty"`
-	Checks    []datamove.TableCheck      `json:"checks,omitempty"`
-	Merged    []string                   `json:"merged,omitempty"`
-	Storage   *dataAPIMoveStorageReceipt `json:"storage,omitempty"`
-	Reads     []datamove.ReadCheck       `json:"reads,omitempty"`
-	Problems  []datamove.Problem         `json:"problems"`
-	Match     *bool                      `json:"match,omitempty"`
+	App       string        `json:"app"`
+	Source    datamove.Kind `json:"source"`
+	Mode      string        `json:"mode"`
+	StateFile string        `json:"state_file"`
+	Tables    int           `json:"tables,omitempty"`
+	Rows      int64         `json:"rows,omitempty"`
+	Policies  int           `json:"policies,omitempty"`
+	// PublicRead: tables the move put on the public-read allowlist.
+	PublicRead []string                   `json:"public_read,omitempty"`
+	Users      int                        `json:"users,omitempty"`
+	UsersFile  string                     `json:"users_file,omitempty"`
+	Grants     int                        `json:"grants_not_copied,omitempty"`
+	Checks     []datamove.TableCheck      `json:"checks,omitempty"`
+	Merged     []string                   `json:"merged,omitempty"`
+	Storage    *dataAPIMoveStorageReceipt `json:"storage,omitempty"`
+	Reads      []datamove.ReadCheck       `json:"reads,omitempty"`
+	Problems   []datamove.Problem         `json:"problems"`
+	Match      *bool                      `json:"match,omitempty"`
 	// again holds the flags a printed next command repeats (a non-default
 	// --env, --db-url-env or --migration-app); state, a non-default --state.
 	again, state string
@@ -171,32 +173,77 @@ func (o dataAPIMoveOptions) target() dataAPIImportOptions {
 }
 
 func runDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, source *pgx.Conn, sourceURL string, r *dataAPIMoveReceipt) error {
-	tools, err := datamove.FindTools(opts.pgBin)
+	anonymous, err := copyDataAPIMove(ctx, client, opts, source, sourceURL, r)
+	if err != nil || len(anonymous) == 0 {
+		return err
+	}
+	// After the tunnel task ends: the restart below replaces the instance.
+	if err := allowDataAPIMoveAnonymousReads(ctx, client, opts, anonymous, r); err != nil {
+		return fmt.Errorf("the move committed, but anonymous reads of %s were not allowed: %w", strings.Join(anonymous, ", "), err)
+	}
+	return nil
+}
+
+// allowDataAPIMoveAnonymousReads puts the tables the source let anonymous
+// clients read on the public-read allowlist and restarts the API with it, so
+// a publishable-key read keeps working after the move; their policies still
+// decide the rows. A stored allowlist cannot be read back (settings are
+// sealed), so then the move lists the tables to add instead of replacing it.
+func allowDataAPIMoveAnonymousReads(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, tables []string, r *dataAPIMoveReceipt) error {
+	list := strings.Join(tables, ",")
+	if len(tables) > api.DataAPIPublicReadMaxRelations {
+		r.Problems = append(r.Problems, datamove.Problem{Object: "public-read allowlist", Reason: fmt.Sprintf("%d tables are readable anonymously on the source, more than the %d the allowlist holds; pick the ones clients read without a token and run gregale data-api configure %s --public-read SCHEMA.TABLE,...", len(tables), api.DataAPIPublicReadMaxRelations, opts.app)})
+		return nil
+	}
+	secrets, err := client.ListSecretsWithScope(ctx, opts.app, opts.scope)
 	if err != nil {
 		return err
 	}
+	for _, secret := range secrets.Secrets {
+		if secret.Key == "DATA_API_PUBLIC_READ" && (secret.Scope == "" || secret.Scope == opts.scope) {
+			r.Problems = append(r.Problems, datamove.Problem{Object: "public-read allowlist", Reason: "is already set, so the move kept it; anonymous clients read " + list + " on the source: add them with gregale data-api configure " + opts.app + " --public-read (your current list)," + list})
+			return nil
+		}
+	}
+	if err := client.SetSecretWithScope(ctx, opts.app, "DATA_API_PUBLIC_READ", list, opts.scope); err != nil {
+		return err
+	}
+	if _, _, err := restartDataAPISettings(ctx, client, opts.app); err != nil {
+		return err
+	}
+	r.PublicRead = tables
+	return nil
+}
+
+// copyDataAPIMove copies the source through the migration tunnel and returns
+// the tables anonymous clients could read there.
+func copyDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, source *pgx.Conn, sourceURL string, r *dataAPIMoveReceipt) ([]string, error) {
+	tools, err := datamove.FindTools(opts.pgBin)
+	if err != nil {
+		return nil, err
+	}
 	target, closeTunnel, err := openDataAPIMigrationConn(ctx, client, opts.target())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer closeTunnel()
 	res, err := datamove.Move(ctx, source, target, datamove.Options{Kind: opts.kind, SourceURL: sourceURL, Tools: tools, UsersFile: opts.usersFile,
 		Progress: func(format string, args ...any) { PrintProgress(osStderr, format, args...) }})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The Data API serves the new tables once PostgREST reloads its schema.
 	_, _ = target.Exec(ctx, "NOTIFY pgrst, 'reload schema'")
 	res.State.App, res.State.Scope = opts.app, opts.scope
 	if err := res.State.Save(opts.state); err != nil {
-		return fmt.Errorf("the move committed, but its state file could not be written: %w", err)
+		return nil, fmt.Errorf("the move committed, but its state file could not be written: %w", err)
 	}
 	r.Tables, r.Rows, r.Policies, r.Grants = len(res.State.Tables), res.Rows, res.Policies, res.Grants
 	if res.Users > 0 {
 		r.Users, r.UsersFile = res.Users, opts.usersFile
 	}
 	r.Problems = append(r.Problems, res.State.Problems...)
-	return nil
+	return res.AnonymousReads, nil
 }
 
 func verifyDataAPIMove(ctx context.Context, client *api.Client, opts dataAPIMoveOptions, source *pgx.Conn, r *dataAPIMoveReceipt) error {
@@ -322,6 +369,9 @@ func printDataAPIMove(r dataAPIMoveReceipt) int {
 		PrintOK(osStdout, "Moved %d tables (%d rows) and %d policies into %s; state in %s", r.Tables, r.Rows, r.Policies, r.App, r.StateFile)
 		if r.Users > 0 {
 			_, _ = fmt.Fprintf(osStdout, "Wrote %d Auth users with their password hashes to %s (keep it private). Import them, keeping their IDs: gregale auth import AUTH_APP --from supabase --file %s --dry-run\n", r.Users, r.UsersFile, r.UsersFile)
+		}
+		if len(r.PublicRead) > 0 {
+			_, _ = fmt.Fprintf(osStdout, "Anonymous clients read %s on the source, so they are on the public-read allowlist now; their policies still decide the rows.\n", strings.Join(r.PublicRead, ", "))
 		}
 		_, _ = fmt.Fprintf(osStdout, "Next: gregale data-api move %s %s --verify%s%s\n", r.Source, r.App, r.state, r.again)
 		if r.Grants > 0 {

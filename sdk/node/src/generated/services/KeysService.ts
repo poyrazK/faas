@@ -12,6 +12,8 @@ import type { AgentApprovalsResponse } from '../models/AgentApprovalsResponse.js
 import type { AgentBudgetRequest } from '../models/AgentBudgetRequest.js';
 import type { AgentBudgetResponse } from '../models/AgentBudgetResponse.js';
 import type { AgentClientRequest } from '../models/AgentClientRequest.js';
+import type { AgentConnectionLimitsRequest } from '../models/AgentConnectionLimitsRequest.js';
+import type { AgentConnectionLimitsResponse } from '../models/AgentConnectionLimitsResponse.js';
 import type { AgentConnectionsResponse } from '../models/AgentConnectionsResponse.js';
 import type { AgentConnectionsRevokeAllResponse } from '../models/AgentConnectionsRevokeAllResponse.js';
 import type { AgentGitHubActionsTrustRequest } from '../models/AgentGitHubActionsTrustRequest.js';
@@ -492,6 +494,114 @@ export class KeysService {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/agent-connections/{id}/budget',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the calling agent's own limits.
+   * The runaway guardrails that apply to the calling agent key: open
+   * sandboxes, open sandboxes per keyless CI run, writes a minute, the
+   * failure breaker and any pause. Only an agent key can call it.
+   *
+   * @returns AgentConnectionLimitsResponse The calling agent's limits.
+   * @throws ApiError
+   */
+  public static agentConnectionSelfLimits(): CancelablePromise<AgentConnectionLimitsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-connections/self/limits',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a connected agent's limits.
+   * The runaway guardrails that apply to one of the account's agents:
+   * the values in force, the plan's defaults and ceilings, the agent's
+   * own settings and any pause. Past a limit, the agent's request answers
+   * 429. An agent key may read only its own.
+   *
+   * @returns AgentConnectionLimitsResponse The agent's limits.
+   * @throws ApiError
+   */
+  public static agentConnectionLimits({
+    id,
+  }: {
+    /**
+     * API key id of the connected agent whose limits to read or set.
+     */
+    id: string,
+  }): CancelablePromise<AgentConnectionLimitsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-connections/{id}/limits',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Set a connected agent's limits or resume it.
+   * Changes the agent's limits within the plan's ceilings. A field left
+   * out keeps its setting; null returns it to the plan's default; default
+   * returns every limit to the defaults; resume ends a pause the failure
+   * breaker started. Needs an admin credential; an agent cannot change its
+   * own limits.
+   *
+   * @returns AgentConnectionLimitsResponse The agent's limits after the change.
+   * @throws ApiError
+   */
+  public static setAgentConnectionLimits({
+    id,
+    requestBody,
+  }: {
+    /**
+     * API key id of the connected agent whose limits to read or set.
+     */
+    id: string,
+    requestBody: AgentConnectionLimitsRequest,
+  }): CancelablePromise<AgentConnectionLimitsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/agent-connections/{id}/limits',
       path: {
         'id': id,
       },

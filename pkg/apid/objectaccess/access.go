@@ -61,7 +61,7 @@ func personalCredential(r *http.Request, store Store, actor state.Account) bool 
 
 func serve(store Store, audit authz.AuditEmitter, next authmw.AccountHandler, w http.ResponseWriter, r *http.Request, actor state.Account, org state.Org) {
 	_, key, _ := authmw.AccountFromContext(r)
-	if key != nil && (key.AppID != "" || key.OrgID != org.ID) {
+	if key != nil && (key.AppID != "" || key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)) {
 		api.WriteProblem(w, problem(state.ErrNotFound))
 		return
 	}

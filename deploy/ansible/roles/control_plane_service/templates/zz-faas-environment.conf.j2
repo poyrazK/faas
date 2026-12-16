@@ -16,6 +16,29 @@ Environment=FAAS_SANDBOX_DOCKER=1
 # from the agent-pool node's address.
 Environment=FAAS_SANDBOX_WEB_NETWORK=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_egress_policy | default(false) | bool) %}
+# ADR-20261117091026 §3: web-mode domain allow/deny policies (account default
+# and per session). Nodes that cannot enforce one fail the session closed.
+Environment=FAAS_SANDBOX_EGRESS_POLICY=1
+{% if faas_sandbox_egress_address_rules | default(false) | bool %}
+# ADR-20261211105334 §4: rules with a port or a public IPv4 range.
+Environment=FAAS_SANDBOX_EGRESS_ADDRESS_RULES=1
+{% endif %}
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_network_update | default(false) | bool) %}
+# ADR-20261210094342 §7: PATCH /v1/sandboxes/{id}/network changes a live
+# session's network.
+Environment=FAAS_SANDBOX_NETWORK_UPDATE=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_checkpoints | default(false) | bool) %}
+# ADR-20261209094558 §1: reusable sandbox checkpoints
+# (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
+Environment=FAAS_SANDBOX_CHECKPOINTS=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_named_volumes | default(false) | bool) %}
+# ADR-20261209094558 §2: named sandbox volumes.
+Environment=FAAS_SANDBOX_NAMED_VOLUMES=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) %}
 # ADR-20261116182615: browser sandbox sessions; needs web mode. The actions
 # API (ADR-20261128180713 §3), saved profiles and recordings follow it.
@@ -26,10 +49,25 @@ Environment=FAAS_SANDBOX_BROWSER_RECORDING={{ '1' if (faas_sandbox_browser_recor
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image
-# (group_vars/control_plane/sandbox_presets.yml).
-Environment=FAAS_SANDBOX_CODE_INTERPRETER_IMAGE={{ faas_sandbox_code_interpreter_image }}
+# (faas_sandbox_code_interpreter_image_effective, the role defaults: an
+# operator override, else the release manifest's pin, else group_vars').
+Environment=FAAS_SANDBOX_CODE_INTERPRETER_IMAGE={{ faas_sandbox_code_interpreter_image_effective }}
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_ubuntu | default(false) | bool) %}
 # ADR-20261128180407: preset ubuntu boots this image.
-Environment=FAAS_SANDBOX_UBUNTU_IMAGE={{ faas_sandbox_ubuntu_image }}
+Environment=FAAS_SANDBOX_UBUNTU_IMAGE={{ faas_sandbox_ubuntu_image_effective }}
+{% if faas_sandbox_repair | default(false) | bool %}
+# Hosted repair runs in Ubuntu repair sandboxes.
+Environment=FAAS_SANDBOX_REPAIR=1
+{% endif %}
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_previews | default(false) | bool) %}
+# ADR-20261027090013 step 8: preview URLs under this domain
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain }}
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) %}
+# ADR-20261124075005 amendment 2: admit preset desktop on the shared desktop
+# base; its live view needs the preview domain.
+Environment=FAAS_SANDBOX_DESKTOP_BASE=1
 {% endif %}

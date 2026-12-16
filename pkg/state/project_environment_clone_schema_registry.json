@@ -188,6 +188,53 @@
     "kind": "operational"
   },
   {
+    "table": "agent_connection_limits",
+    "columns": [
+      "account_id",
+      "key_id",
+      "run_sandboxes",
+      "sandboxes",
+      "updated_at",
+      "writes_per_minute"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_connection_pauses",
+    "columns": [
+      "account_id",
+      "failures",
+      "key_id",
+      "last_method",
+      "last_path",
+      "last_status",
+      "notified_at",
+      "paused_at",
+      "paused_until"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_pause_notifications",
+    "columns": [
+      "account_id",
+      "agent_name",
+      "attempts",
+      "available_at",
+      "created_at",
+      "failures",
+      "id",
+      "key_id",
+      "last_method",
+      "last_path",
+      "last_status",
+      "lease_until",
+      "paused_until",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_approval_notifications",
     "columns": [
       "account_id",
@@ -10728,6 +10775,24 @@
     "kind": "operational"
   },
   {
+    "table": "issue_runtime_log_evidence",
+    "columns": [
+      "account_id",
+      "app_id",
+      "attempts",
+      "created_at",
+      "deployment_id",
+      "event_id",
+      "failed_at",
+      "instance_id",
+      "lines",
+      "next_attempt_at",
+      "status",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "issue_slack_action_messages",
     "columns": [
       "consumed_at",
@@ -17464,6 +17529,7 @@
       "amount_millicents",
       "app_id",
       "created_at",
+      "credit_target",
       "currency",
       "id",
       "kind",
@@ -17488,6 +17554,30 @@
       "schedule_status",
       "scheduled_for",
       "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "product_control_credit_note_exports",
+    "columns": [
+      "account_id",
+      "amount_minor",
+      "app_id",
+      "completed_at",
+      "created_at",
+      "currency",
+      "customer_balance_minor",
+      "document_id",
+      "invoice_line_id",
+      "livemode",
+      "period",
+      "provider",
+      "provider_credit_note_id",
+      "provider_invoice_id",
+      "statement_id",
+      "status",
+      "tenant_id",
+      "total_minor"
     ],
     "kind": "operational"
   },
@@ -20117,6 +20207,7 @@
       "closed_at",
       "created_at",
       "created_by_key_id",
+      "created_by_run_token_id",
       "credentials",
       "credentials_sealed",
       "credentials_set",

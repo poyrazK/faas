@@ -99,5 +99,11 @@ func productBillingCLIManifest(app cliFlag) []cliSub {
 			{Name: "provider", Value: "NAME", Req: true, Short: "connected billing provider: stripe, paddle or lago"},
 			{Name: "customer", Value: "ID", Short: "provider customer ID (default the tenant's external reference)"}}},
 		{Name: "export-status", Short: "Read a statement's exported invoice and its payment status", Flags: []cliFlag{app, tenant, period, document}},
+		{Name: "export-credit", Short: "Issue a credit note in Stripe on its statement's exported invoice", Notes: []string{
+			"The statement must be exported to Stripe and its invoice sent or finalized.",
+			"Any part the customer already paid goes to their Stripe balance; nothing is refunded.",
+			"The Stripe credit note becomes the credit note's handoff."}, Flags: []cliFlag{app, tenant, period,
+			{Name: "document", Value: "UUID", Req: true, Short: "credit note"}}},
+		{Name: "export-credit-status", Short: "Read a credit note's Stripe credit note", Flags: []cliFlag{app, tenant, period, document}},
 	}
 }

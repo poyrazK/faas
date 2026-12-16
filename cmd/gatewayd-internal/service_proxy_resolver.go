@@ -44,6 +44,9 @@ func newServiceProxyResolver(store servicePolicyApps) gateway.ServiceProxyResolv
 						if targetErr != nil {
 							return gateway.ServiceTarget{}, false, fmt.Errorf("resolve test service %q: %w", service, targetErr)
 						}
+						if routeOnlyApp(target) {
+							return gateway.ServiceTarget{}, false, nil
+						}
 						resolved := serviceTargetFromApp(target, true)
 						resolved.ScenarioTestRunID = member.RunID
 						return resolved, target.ID != "", nil
@@ -62,6 +65,9 @@ func newServiceProxyResolver(store servicePolicyApps) gateway.ServiceProxyResolv
 					if lookupErr == nil && preview.PreviewPrState != state.PreviewPrStateStale &&
 						preview.PreviewPrState != state.PreviewPrStateTearingDown &&
 						preview.PreviewPrState != state.PreviewPrStateTornDown {
+						if routeOnlyApp(preview) {
+							return gateway.ServiceTarget{}, false, nil
+						}
 						return serviceTargetFromApp(preview, true), preview.ID != "", nil
 					}
 					if lookupErr != nil && !errors.Is(lookupErr, state.ErrNotFound) {
@@ -80,6 +86,9 @@ func newServiceProxyResolver(store servicePolicyApps) gateway.ServiceProxyResolv
 							return gateway.ServiceTarget{}, false, peerErr
 						}
 						if found {
+							if routeOnlyApp(peer) {
+								return gateway.ServiceTarget{}, false, nil
+							}
 							return serviceTargetFromApp(peer, true), true, nil
 						}
 					}
@@ -111,8 +120,19 @@ func newServiceProxyResolver(store servicePolicyApps) gateway.ServiceProxyResolv
 			// select a preview target for a project PR caller.
 			return gateway.ServiceTarget{}, false, nil
 		}
+		if routeOnlyApp(app) {
+			return gateway.ServiceTarget{}, false, nil
+		}
 		return serviceTargetFromApp(app, false), app.ID != "", nil
 	}
+}
+
+// routeOnlyApp reports a route split's route app (ADR-20261121170000
+// amendment 6). It serves one route of its source app and answers only
+// through that app's hostnames, so no service name, service address or
+// binding reaches it: to every caller it is not a service.
+func routeOnlyApp(app state.App) bool {
+	return app.RouteOfAppID != ""
 }
 
 func serviceTargetFromApp(app state.App, isPreview bool) gateway.ServiceTarget {
@@ -147,7 +167,7 @@ func newServiceProxyEnvironmentBindingResolver(store state.Store) gateway.Servic
 		if err != nil {
 			return gateway.ServiceProxyEnvironmentBinding{}, true, false, fmt.Errorf("load GitOps service target: %w", err)
 		}
-		if target.ID != route.TargetAppID || target.Status == state.AppDeleted || target.AccountID != route.AccountID {
+		if target.ID != route.TargetAppID || target.Status == state.AppDeleted || target.AccountID != route.AccountID || routeOnlyApp(target) {
 			return gateway.ServiceProxyEnvironmentBinding{}, true, false, gateway.ErrServiceProxyBindingDenied
 		}
 		resolvedTarget := serviceTargetFromApp(target, false)

@@ -1,4 +1,4 @@
--- filename: 20261216150619100_flag_experiment_ai_cost_metric.sql
+-- filename: 20261216163744300_flag_experiment_ai_cost_metric.sql
 -- migration-compat: expand
 -- ADR-20261215190241 §4, slice 2: experiments gain the ai_cost metric kind.
 -- The experiment CHECK is widened under a new name NOT VALID, validated,

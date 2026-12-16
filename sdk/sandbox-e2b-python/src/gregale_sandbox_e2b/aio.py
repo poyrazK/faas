@@ -25,7 +25,8 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from .commands import CommandHandle, Commands, Pty
 from .filesystem import WatchHandle
-from .sandbox import Sandbox, SandboxPaginator, _kill_quietly
+from .sandbox import CheckpointInfo, Sandbox, SandboxPaginator, _kill_quietly
+from .volume import Volume
 
 # Commands followed with wait() hold a thread each until they end, so the
 # pool is wider than asyncio's default executor.
@@ -241,6 +242,21 @@ class AsyncSandbox(_AsyncProxy):
         """Gregale only: count new sessions from this one's memory and /workspace."""
         return [AsyncSandbox._of(s) for s in await _call(self._sync.fork, count, on_cancel=_close_started, **opts)]
 
+    @staticmethod
+    async def list_checkpoints(**opts: Any) -> List[CheckpointInfo]:
+        """Gregale only: this account's checkpoints, newest first."""
+        return await _call(Sandbox.list_checkpoints, **opts)
+
+    @staticmethod
+    async def get_checkpoint(name: str, **opts: Any) -> CheckpointInfo:
+        """Gregale only: one checkpoint by name or ID."""
+        return await _call(Sandbox.get_checkpoint, name, **opts)
+
+    @staticmethod
+    async def delete_checkpoint(name: str, **opts: Any) -> bool:
+        """Gregale only: deletes a checkpoint; False when there is none."""
+        return await _call(Sandbox.delete_checkpoint, name, **opts)
+
     def get_host(self, port: int) -> str:
         return self._sync.get_host(port)
 
@@ -275,3 +291,35 @@ class AsyncFilesystem(_AsyncProxy):
 
 class AsyncWatchHandle(_AsyncProxy):
     """files.watch_dir's handle: await get_new_events() and stop()."""
+
+
+class AsyncVolume:
+    """Gregale only: Volume's methods as coroutines (ADR-20261209094558)."""
+
+    @staticmethod
+    async def create(name: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.create, name, **opts)
+
+    @staticmethod
+    async def get(name: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.get, name, **opts)
+
+    @staticmethod
+    async def list(**opts: Any) -> List[Dict[str, Any]]:
+        return await _call(Volume.list, **opts)
+
+    @staticmethod
+    async def list_versions(name: str, **opts: Any) -> List[Dict[str, Any]]:
+        return await _call(Volume.list_versions, name, **opts)
+
+    @staticmethod
+    async def publish(name: str, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.publish, name, **opts)
+
+    @staticmethod
+    async def grow(name: str, size_gb: int, **opts: Any) -> Dict[str, Any]:
+        return await _call(Volume.grow, name, size_gb, **opts)
+
+    @staticmethod
+    async def delete(name: str, **opts: Any) -> bool:
+        return await _call(Volume.delete, name, **opts)

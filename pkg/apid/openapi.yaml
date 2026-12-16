@@ -71016,6 +71016,78 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-connections/self/limits:
+    get:
+      tags: [keys]
+      operationId: agentConnectionSelfLimits
+      summary: Read the calling agent's own limits.
+      description: |
+        The runaway guardrails that apply to the calling agent key: open
+        sandboxes, open sandboxes per keyless CI run, writes a minute, the
+        failure breaker and any pause. Only an agent key can call it.
+      responses:
+        '200':
+          description: The calling agent's limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-connections/{id}/limits:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent whose limits to read or set.
+        schema: { type: string }
+    get:
+      tags: [keys]
+      operationId: agentConnectionLimits
+      summary: Read a connected agent's limits.
+      description: |
+        The runaway guardrails that apply to one of the account's agents:
+        the values in force, the plan's defaults and ceilings, the agent's
+        own settings and any pause. Past a limit, the agent's request answers
+        429. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionLimits
+      summary: Set a connected agent's limits or resume it.
+      description: |
+        Changes the agent's limits within the plan's ceilings. A field left
+        out keeps its setting; null returns it to the plan's default; default
+        returns every limit to the defaults; resume ends a pause the failure
+        breaker started. Needs an admin credential; an agent cannot change its
+        own limits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentConnectionLimitsRequest' }
+      responses:
+        '200':
+          description: The agent's limits after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-connections/{id}/github-actions:
     parameters:
       - name: id
@@ -109971,7 +110043,7 @@ components:
         rule_id: { type: string, description: "The flag's weighted rule." }
         control: { type: string, description: The baseline variant. }
         metric_event: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$', description: "The metric event; required for conversion and mean metrics, refused for funnel and retention." }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap)." }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap); ai_cost compares the mean AI gateway cost per exposed customer in millicents, lower is better, takes no metric_event and is in preview." }
         funnel: { $ref: '#/components/schemas/FlagExperimentFunnel' }
         retention: { $ref: '#/components/schemas/FlagExperimentRetention' }
         cuped: { type: boolean, description: "Adjust results for each customer's 14 days before the start (CUPED); default true." }
@@ -110030,12 +110102,13 @@ components:
         disabled: { type: boolean, description: Turn the guardrail off. }
         max_increase: { type: number, exclusiveMinimum: 0, maximum: 1, description: Absolute increase over control that breaches the guardrail. }
     FlagExperimentGuardrailsRequest:
-      description: "Changes the default guardrails; both are on unless turned off."
+      description: "Changes the default guardrails; server error rate and p95 latency are on unless turned off, AI cost is off unless set."
       type: object
       additionalProperties: false
       properties:
         server_error_rate: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest' }
         p95_latency: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest' }
+        ai_cost: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest', description: "Turns the AI cost guardrail on (preview): max_increase is the largest relative increase of the mean AI cost per customer, 0.05 to 10 (0.2 = 20%)." }
     FlagExperimentGuardrailSetting:
       description: One guardrail as configured.
       type: object
@@ -110050,6 +110123,7 @@ components:
       properties:
         server_error_rate: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting' }
         p95_latency: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting' }
+        ai_cost: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting', description: "Present only when the AI cost guardrail is on; max_increase is relative." }
     FlagExperimentShipRequest:
       description: The variant to ship.
       type: object
@@ -110074,7 +110148,7 @@ components:
         rule_id: { type: string }
         control: { type: string }
         metric_event: { type: string }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile] }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost] }
         unit: { type: string, enum: [customer, subject] }
         allocation: { type: string, enum: [fixed, bandit] }
         layer: { type: string }
@@ -110163,6 +110237,38 @@ components:
         fixed_horizon: { type: boolean, description: "Percentile results: bootstrap p-values without a sequential guarantee; read them once, at the planned end." }
         bandit: { $ref: '#/components/schemas/FlagExperimentBandit' }
         segments: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSegment' }, description: "Results split by ?segment=COHORT: its members, then everyone else." }
+        spend: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSpend' }, description: "Each variant's AI gateway use and issue events per exposed customer since first exposure, control first; customer-unit experiments only." }
+        spend_through: { type: string, format: date-time, description: "How far spend is counted, about five minutes behind live traffic." }
+    FlagExperimentSpend:
+      description: "One variant's AI gateway use and issue events, per exposed customer; descriptive, with no significance test."
+      type: object
+      required: [variant, exposed, ai, issues]
+      properties:
+        variant: { type: string }
+        exposed: { type: integer, format: int64 }
+        ai: { $ref: '#/components/schemas/FlagExperimentAISpend' }
+        issues: { $ref: '#/components/schemas/FlagExperimentIssuesSpend' }
+    FlagExperimentAISpend:
+      description: "AI gateway use by the variant's customers after first exposure, from the project's apps; cost in USD millicents."
+      type: object
+      required: [customers_with_ai, requests, tokens, cost_millicents, mean_cost_millicents]
+      properties:
+        customers_with_ai: { type: integer, format: int64 }
+        requests: { type: integer, format: int64 }
+        tokens: { type: integer, format: int64 }
+        cost_millicents: { type: integer, format: int64 }
+        mean_cost_millicents: { type: integer, format: int64, description: Cost per exposed customer, rounded half up. }
+        change_vs_control: { type: number, description: "Relative change of the mean against control (0.42 = 42% more); absent on control and while control's mean is 0." }
+    FlagExperimentIssuesSpend:
+      description: "Issue events of the variant's customers after first exposure, from the environment's deployments."
+      type: object
+      required: [customers_with_issues, events, issue_days, events_per_customer]
+      properties:
+        customers_with_issues: { type: integer, format: int64 }
+        events: { type: integer, format: int64 }
+        issue_days: { type: integer, format: int64, description: Each issue counted once per customer and UTC day. }
+        events_per_customer: { type: number }
+        change_vs_control: { type: number }
     FlagExperimentBandit:
       description: "A bandit's posterior per arm and when it last re-weighted the rule."
       type: object
@@ -153199,6 +153305,52 @@ components:
         unlimited: { type: boolean, description: "No budget of its own; the organization's ceiling still applies." }
         default: { type: boolean, description: "Return to the plan's default budget." }
 
+    AgentLimitValue:
+      description: One of an agent connection's limits.
+      type: object
+      required: [value, default, max]
+      properties:
+        value: { type: integer, description: "The limit in force." }
+        default: { type: integer, description: "The plan's default." }
+        max: { type: integer, description: "The most a person may set on this plan." }
+        own: { type: integer, description: "The connection's own setting; absent when it uses the default." }
+
+    AgentConnectionPauseView:
+      description: A pause the failure breaker started. It names the last failed write, never its body.
+      type: object
+      required: [paused_at, paused_until, failures, last_method, last_path, last_status]
+      properties:
+        paused_at: { type: string, format: date-time }
+        paused_until: { type: string, format: date-time }
+        failures: { type: integer, description: "Failed writes in a row that started the pause." }
+        last_method: { type: string }
+        last_path: { type: string }
+        last_status: { type: integer }
+
+    AgentConnectionLimitsResponse:
+      description: "An agent connection's limits: open sandboxes, writes a minute, the failure breaker and any pause."
+      type: object
+      required: [key_id, sandboxes, run_sandboxes, writes_per_minute, failure_threshold, pause_seconds]
+      properties:
+        key_id: { type: string }
+        sandboxes: { $ref: '#/components/schemas/AgentLimitValue' }
+        run_sandboxes: { $ref: '#/components/schemas/AgentLimitValue' }
+        writes_per_minute: { $ref: '#/components/schemas/AgentLimitValue' }
+        failure_threshold: { type: integer, description: "Failed writes in a row that pause the connection's writes." }
+        pause_seconds: { type: integer, description: "How long such a pause lasts." }
+        pause: { $ref: '#/components/schemas/AgentConnectionPauseView' }
+
+    AgentConnectionLimitsRequest:
+      description: "Changes an agent connection's limits: a field left out keeps its setting, null returns it to the plan's default."
+      type: object
+      additionalProperties: false
+      properties:
+        sandboxes: { type: [integer, "null"], minimum: 0, description: "Open sandbox sessions the agent may hold." }
+        run_sandboxes: { type: [integer, "null"], minimum: 0, description: "Open sandbox sessions one keyless CI run may hold; at most sandboxes." }
+        writes_per_minute: { type: [integer, "null"], minimum: 1, description: "Writes (POST, PUT, PATCH, DELETE) a minute." }
+        default: { type: boolean, description: "Return every limit to the plan's default; send no limit with it." }
+        resume: { type: boolean, description: "End a pause the failure breaker started." }
+
     OrgAgentPolicyRequest:
       description: Whether agents may act in the organization, and the capabilities they may get.
       type: object
@@ -165351,6 +165503,21 @@ components:
         relevant_logs: { type: array, items: { type: string } }
       additionalProperties: true
 
+    AgentConnectionPausedWebhookPayload:
+      type: object
+      description: "Delivered with agent.connection.paused: an agent connection's failure breaker paused its writes, at most once per connection an hour. It never carries a request or response body."
+      required: [key_id, agent_name, failures, last_method, last_path, last_status, paused_until]
+      properties:
+        key_id: { type: string, format: uuid, description: The paused agent key. }
+        org_id: { type: string, format: uuid, description: "The paused key's organization, if it acts in one." }
+        agent_name: { type: string, description: The connection's label. }
+        failures: { type: integer, description: Failed writes in a row that paused it. }
+        last_method: { type: string, description: HTTP method of the last failed write. }
+        last_path: { type: string, description: Path of the last failed write. }
+        last_status: { type: integer, description: Status the last failed write answered. }
+        paused_until: { type: string, format: date-time, description: When its writes resume by themselves. }
+      additionalProperties: true
+
     AgentApprovalWebhookPayload:
       type: object
       description: "Delivered with agent.approval.requested, agent.approval.approved and agent.approval.denied: an agent key's request waits for a person, or a person decided it. It never carries the request body."
@@ -168216,7 +168383,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
         retry_policy: { type: string, enum: [default, aggressive, none], default: default }
         delivery_format: { type: string, enum: [json, cloudevents], default: json }
         enabled: { type: boolean, default: true }
@@ -168414,7 +168581,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
         retry_policy: { type: string, enum: [default, aggressive, none] }
         delivery_format: { type: string, enum: [json, cloudevents] }
         enabled: { type: boolean }
@@ -171151,8 +171318,8 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
@@ -171179,6 +171346,28 @@ components:
             debug_request_id: { type: string, format: uuid }
             attribution: { type: string }
             grouping_explanation: { $ref: '#/components/schemas/IssueGroupingExplanation' }
+            runtime_logs: { $ref: '#/components/schemas/IssueRuntimeLogs' }
+
+    IssueRuntimeLogs:
+      description: "A runtime failure occurrence's last log lines: pending until the instance's log archive is read, attached with up to 20 redacted lines from the five minutes before the failure (oldest first), or none when nothing was archived within 15 minutes. Present only in issue detail; never sent in webhooks, Slack, email or tracker tickets."
+      type: object
+      readOnly: true
+      required: [status, lines]
+      properties:
+        status: { type: string, enum: [pending, attached, none] }
+        lines:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/IssueRuntimeLogLine' }
+
+    IssueRuntimeLogLine:
+      description: "One archived log line the instance wrote before a runtime failure."
+      type: object
+      required: [at, stream, line]
+      properties:
+        at: { type: string, format: date-time }
+        stream: { type: string, enum: [stdout, stderr] }
+        line: { type: string, maxLength: 1024, description: "Redacted and capped at 1 KiB, like an exception message." }
 
     IssueRelease:
       description: "Immutable deployment metadata and aggregate observations for one issue."

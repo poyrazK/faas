@@ -3796,3 +3796,6 @@ var (
 	ReportDataAPIScaleOut         = reportDataAPIScaleOut
 	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
 )
+
+// RenderIssueDetail is `debug issue get` without --json.
+var RenderIssueDetail = renderIssueDetail
