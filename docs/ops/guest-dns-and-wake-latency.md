@@ -86,7 +86,10 @@ natural idle restores separate because they can skip the lifecycle change.
   The scheduler locks the app before sending the three claim writes in a
   single PostgreSQL batch. This phase includes more than the writes.
 - `post_wake_verify` covers the app and resource account rechecks after
-  the wake returns, including assembly of the coordinator result.
+  the wake returns, including assembly of the coordinator result. PostgreSQL
+  reads the current app and resource owner in one statement. Personal and
+  shared apps can follow different ownership rules. Compare each group on
+  its own and check that a park or hold during boot still prevents routing.
 - `post_wake_complete` covers the completion attempt through any immediate
   webhook relay and audit, before the leader releases its followers.
 

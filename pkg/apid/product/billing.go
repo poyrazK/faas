@@ -178,7 +178,7 @@ func (s *Service) BillingCredit(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	value, err := store.CreditProductReceipt(r.Context(), scope, req)
 	if err == nil {
-		s.Host.EmitAudit(r.Context(), "product.billing.credited", &acct.ID, map[string]any{"app_id": scope.AppID, "tenant_id": scope.TenantID, "document_id": value.ID, "operation_id": value.OperationID, "amount_millicents": value.AmountMillicents})
+		s.Host.EmitAudit(r.Context(), "product.billing.credited", &acct.ID, map[string]any{"app_id": scope.AppID, "tenant_id": scope.TenantID, "document_id": value.ID, "operation_id": value.OperationID, "credit_target": value.CreditTarget, "amount_millicents": value.AmountMillicents})
 	}
 	billingRespond(w, value, err)
 }

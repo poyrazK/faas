@@ -948,6 +948,15 @@ func (d runDeps) run(ctx context.Context, log *slog.Logger) error {
 	for _, base := range agentBases {
 		log.Info("imaged agent base ready", "digest", base.ConfigDigest, "skipped", base.Skipped)
 	}
+	// ADR-20261204214006 §5: drive1 of database task VMs, published only
+	// on the exact opt-in.
+	taskLayer, err := h.EnsurePostgresDatabaseTaskLayer(ctx, arch, getenv)
+	if err != nil {
+		return err
+	}
+	if taskLayer != "" {
+		log.Info("imaged database task layer ready", "key", taskLayer)
+	}
 	if prestageOnlyFromEnv(getenv) {
 		// ADR-20261024191249: the rolled vmmd must be able to boot every
 		// runtime base the release configures, not only those of the apps

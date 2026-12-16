@@ -81,6 +81,13 @@ func SandboxLayerForArch(arch string) string {
 	return "base/sandbox-layer-v1-" + arch + ".ext4"
 }
 
+// PostgresDatabaseTaskLayerForArch is where imaged publishes the platform
+// database task layer: drive1 holding only guest-init's app task marker and
+// a placeholder app manifest, with no customer code (ADR-20261204214006 §5).
+func PostgresDatabaseTaskLayerForArch(arch string) string {
+	return "base/postgres-database-task-layer-v1-" + arch + ".ext4"
+}
+
 // AppLayer is the key of a per-app drive1 ext4 layer:
 // apps/<slug>/<deploymentID>.ext4.
 func AppLayer(slug, deploymentID string) string {

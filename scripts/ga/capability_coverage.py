@@ -431,6 +431,8 @@ PRIORITY_RULES = [
     # Runtime guides: sizing and health checks have their own inventory rows.
     (r"^app-sizing$", "Resource sizing"),
     (r"^health-checks$", "Health probes"),
+    # Gregale's own status page guide.
+    (r"^platform-status$", "Public status page"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres

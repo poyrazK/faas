@@ -6039,6 +6039,41 @@
       ]
     },
     {
+      "id": "sandbox-checkpoints",
+      "name": "Sandbox checkpoints",
+      "category": "runtime",
+      "description": "Capture a sandbox session's memory and disk once as a named checkpoint and start any number of sessions from it. Needs apid's FAAS_SANDBOX_CHECKPOINTS switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261209094558-sandbox-checkpoints-and-named-volumes",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
+      "parent": "agents",
+      "routes": [
+        "/v1/sandbox-checkpoints",
+        "/v1/sandboxes/{}/checkpoints"
+      ],
+      "cli": [
+        "sandbox-checkpoints"
+      ]
+    },
+    {
+      "id": "sandbox-named-volumes",
+      "name": "Named sandbox volumes",
+      "category": "runtime",
+      "description": "Storage sandbox sessions share: one writer at a time or many readers of a stored version, kept until deleted. Needs apid's FAAS_SANDBOX_NAMED_VOLUMES switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261209094558-sandbox-checkpoints-and-named-volumes",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
+      "parent": "agents",
+      "routes": [
+        "/v1/sandbox-volumes"
+      ],
+      "cli": [
+        "sandbox-volumes"
+      ]
+    },
+    {
       "id": "saved-insights",
       "name": "Saved insights",
       "category": "observability",

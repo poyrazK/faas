@@ -722,8 +722,8 @@ A plan can charge a monthly fee besides its run prices
   whose month owes a fee gets a statement without runs, and billing runs bill
   such customers too. The invoice item reads "Monthly fee for plan pro", with
   ", prorated from 2026-10-21" when partial.
-- **Credits.** Credit notes still credit runs only. Refund a fee in your billing
-  provider.
+- **Credits.** A credit note can credit the month's fee with `statements credit
+  --fee` (below): any amount up to the fees the statement charged.
 - **Release gate.** Plan fees need the same `product_control_plan_pricing_enabled`
   setting as included starts, because an earlier apid would finalize statements
   without them.
@@ -1528,9 +1528,19 @@ gregale product statements handoff-status --app exports --tenant TENANT_UUID --p
   --document DOCUMENT_UUID --json
 ```
 
-Credit notes are separate documents with negative amounts. Their cumulative
-amount cannot exceed the target run's original charge, including concurrent
-requests. They never rewrite a finalized statement. A repeated credit UUID must
+To credit the month's plan fee instead of a run, pass `--fee` and no
+`--operation` (API: `"target": "fee"`;
+[ADR-20261215162338 amendment 1](../adr/20261215162338-product-control-stripe-credit-notes.md)):
+
+```sh
+gregale product statements credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --id CREDIT_UUID --fee --amount-millicents 1450000 --reason 'Half the September fee: outage'
+```
+
+Credit notes are separate documents with negative amounts. A run credit's
+cumulative amount cannot exceed the target run's original charge, and a
+statement's fee credits cannot exceed the plan fees it charged, including
+concurrent requests. Documents show `credit_target` (`run` or `fee`). They never rewrite a finalized statement. A repeated credit UUID must
 retain its original customer, period, operation, amount and reason; otherwise it
 conflicts. Credit reasons are visible to the customer and must contain no secrets.
 
@@ -1616,7 +1626,7 @@ with `{"tenant_id"}` and the matching `GET` with `tenant_id`.
   uncollectible invoice, a Paddle or Lago export, or a statement handed off by
   hand answers 409; hand those credits off by hand.
 - **It credits the run's invoice line** (the line for the run's feature, plan and
-  price), so the line's tax treatment applies; the amount is the credit rounded
+  price; for a fee credit, the plan-fee line), so the line's tax treatment applies; the amount is the credit rounded
   half up to the currency's smallest unit, before tax. A credit that rounds to
   zero answers 422.
 - **Nothing is refunded.** Up to the invoice's amount remaining, the credit lowers

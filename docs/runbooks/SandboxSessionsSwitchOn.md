@@ -218,6 +218,8 @@ to refuse new placements.
   `{"preset":"desktop"}` on a Pro account (`SandboxDesktopEnabled`) reaches
   `ready`, an action with `screenshot: true` keeps a JPEG, and
   `POST /v1/sandboxes/{id}/live` returns a link that opens the noVNC view.
+- **Checkpoints and named volumes:** see
+  [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`
@@ -227,9 +229,10 @@ to refuse new placements.
   `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
   node pulls the image. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
-  Turning on `faas_sandbox_ubuntu` also launches hosted repair (GitHub repair
-  proposals and promotion repair patches on paid accounts run in Ubuntu
-  repair sandboxes): it has no switch of its own.
+  Hosted repair (GitHub repair proposals and promotion repair patches on
+  paid accounts, in Ubuntu repair sandboxes) has its own switch,
+  `faas_sandbox_repair` (apid `FAAS_SANDBOX_REPAIR`), which needs
+  `faas_sandbox_ubuntu` on.
 
 ## Sandbox CLI
 
