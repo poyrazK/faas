@@ -174,6 +174,17 @@ func (s *PgStore) ReopenPRPreview(ctx context.Context, appID string, expiresAt t
 	if err != nil {
 		return App{}, err
 	}
+	app, err = reopenPRPreviewTx(ctx, tx, app, expiresAt, limits)
+	if err != nil {
+		return App{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return App{}, fmt.Errorf("state: commit preview reopen: %w", err)
+	}
+	return app, nil
+}
+
+func reopenPRPreviewTx(ctx context.Context, tx pgx.Tx, app App, expiresAt time.Time, limits api.Limits) (App, error) {
 	if !reopenablePRPreview(app) {
 		return App{}, ErrNotFound
 	}
@@ -184,13 +195,10 @@ func (s *PgStore) ReopenPRPreview(ctx context.Context, appID string, expiresAt t
 			return App{}, err
 		}
 	}
-	app, err = scanApp(tx.QueryRow(ctx, `update apps set preview_pr_state = $2, preview_expires_at = $3
-		where id = $1 returning `+appsSelectColumns, appID, PreviewPrStateOpen, expiresAt))
+	app, err := scanApp(tx.QueryRow(ctx, `update apps set preview_pr_state = $2, preview_expires_at = $3
+		where id = $1 returning `+appsSelectColumns, app.ID, PreviewPrStateOpen, expiresAt))
 	if err != nil {
 		return App{}, fmt.Errorf("state: reopen preview: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return App{}, fmt.Errorf("state: commit preview reopen: %w", err)
 	}
 	return app, nil
 }
@@ -198,8 +206,16 @@ func (s *PgStore) ReopenPRPreview(ctx context.Context, appID string, expiresAt t
 func (m *MemStore) ReopenPRPreview(_ context.Context, appID string, expiresAt time.Time, limits api.Limits) (App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	app, ok := m.apps[appID]
-	if !ok || !reopenablePRPreview(app) {
+	app, err := m.preparePRPreviewReopenLocked(m.apps[appID], expiresAt, limits)
+	if err != nil {
+		return App{}, err
+	}
+	m.apps[appID] = app
+	return app, nil
+}
+
+func (m *MemStore) preparePRPreviewReopenLocked(app App, expiresAt time.Time, limits api.Limits) (App, error) {
+	if !reopenablePRPreview(app) {
 		return App{}, ErrNotFound
 	}
 	if app.PreviewPrState != PreviewPrStateOpen {
@@ -211,7 +227,6 @@ func (m *MemStore) ReopenPRPreview(_ context.Context, appID string, expiresAt ti
 	}
 	app.PreviewPrState = PreviewPrStateOpen
 	app.PreviewExpiresAt = &expiresAt
-	m.apps[appID] = app
 	return app, nil
 }
 

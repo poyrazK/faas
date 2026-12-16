@@ -9658,6 +9658,20 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		d.projectDeployProjectID = app.ProjectID
 		proposed[d.ID] = d
 	}
+	var reopenedPreview App
+	if reviewedPreview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		now := time.Now().UTC()
+		renew, err := reviewedPreview.needsRenewal(d, app, now)
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+		if renew {
+			reopenedPreview, err = m.preparePRPreviewReopenLocked(app, now.Add(reviewedPreview.renewFor), reviewedPreview.limits)
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+		}
+	}
 	m.recordRecoveryPredecessorLocked(d)
 	if reviewedSpec.ID != "" {
 		m.projectEnvironmentWorkloadSpecs[reviewedSpec.ID] = reviewedSpec
@@ -9743,6 +9757,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	}
 	d.StageState = m.deployments[d.ID].StageState
 	m.pinPRPreviewFixTracksLocked(d)
+	if reopenedPreview.ID != "" {
+		m.apps[app.ID] = reopenedPreview
+	}
 	return d, outboxID, nil
 }
 

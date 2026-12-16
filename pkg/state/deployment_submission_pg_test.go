@@ -103,6 +103,69 @@ func TestDeploymentSubmissionPGReceiptFailureRollsBack(t *testing.T) {
 	}
 }
 
+func TestDeploymentSubmissionPGRenewsReviewedPreviewAtomically(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	acct, err := store.CreateAccount(ctx, "reviewed-preview@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	app, err := store.CreateApp(ctx, state.App{
+		AccountID: acct.ID, Slug: "reviewed-preview-pr-42", Visibility: api.AppVisibilityInternal,
+		PreviewOfSlug: "reviewed-preview", PreviewPrNumber: 42, PreviewPrState: state.PreviewPrStateClosed, PreviewExpiresAt: &expired,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run after lease renewal. A late transactional failure must roll back
+	// the lease, the deployment, and the receipt together.
+	_, err = pool.Exec(ctx, `CREATE FUNCTION reject_preview_renewal() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN RAISE EXCEPTION 'preview renewal commit fault'; END $$;
+	CREATE CONSTRAINT TRIGGER reject_preview_renewal AFTER UPDATE OF preview_expires_at ON apps
+	DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_preview_renewal();`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := strings.Repeat("d", 32)
+	submit := state.ContextWithDeploymentSubmission(ctx, attempt)
+	limits := api.MustLimitsFor(acct.Plan)
+	input := state.Deployment{AppID: app.ID, Kind: state.DeploymentKindPreview, PRNumber: 42}
+	if _, err := store.CreateDeployment(state.ContextWithReviewedPRPreview(submit, 0, limits), input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("review without renewal permission accepted an expired preview: %v", err)
+	}
+	renew := state.ContextWithReviewedPRPreview(submit, time.Hour, limits)
+	if _, err := store.CreateDeployment(renew, input); err == nil || !strings.Contains(err.Error(), "preview renewal commit fault") {
+		t.Fatalf("acceptance with a deferred write failure: %v", err)
+	}
+	unchanged, err := store.AppByID(ctx, app.ID)
+	if err != nil || unchanged.PreviewPrState != state.PreviewPrStateClosed || unchanged.PreviewExpiresAt == nil ||
+		!unchanged.PreviewExpiresAt.Equal(expired) {
+		t.Fatalf("failed acceptance changed the lease: %s, %v, %v", unchanged.PreviewPrState, unchanged.PreviewExpiresAt, err)
+	}
+	if _, err := store.DeploymentSubmission(ctx, app.ID, attempt); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("failed acceptance retained a receipt: %v", err)
+	}
+	if deps, err := store.ListDeploymentsForApp(ctx, app.ID, 10, 0); err != nil || len(deps) != 0 {
+		t.Fatalf("failed acceptance retained deployments: %v, %v", deps, err)
+	}
+	if _, err := pool.Exec(ctx, `DROP TRIGGER reject_preview_renewal ON apps`); err != nil {
+		t.Fatal(err)
+	}
+	dep, err := store.CreateDeployment(renew, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := store.DeploymentSubmission(ctx, app.ID, attempt)
+	if err != nil || receipt.DeploymentID != dep.ID {
+		t.Fatalf("renewed preview receipt: %+v, %v", receipt, err)
+	}
+	reopened, err := store.AppByID(ctx, app.ID)
+	if err != nil || reopened.PreviewPrState != state.PreviewPrStateOpen || reopened.PreviewExpiresAt == nil ||
+		!reopened.PreviewExpiresAt.After(time.Now()) {
+		t.Fatalf("acceptance did not renew the lease: %s, %v, %v", reopened.PreviewPrState, reopened.PreviewExpiresAt, err)
+	}
+}
+
 func TestDeploymentSubmissionPGReceiptPurge(t *testing.T) {
 	store, pool, ctx := pgStoreWithPool(t)
 	acct, err := store.CreateAccount(ctx, "receipt-purge@example.test", api.PlanPro)

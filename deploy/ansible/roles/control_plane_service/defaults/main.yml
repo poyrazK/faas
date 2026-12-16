@@ -255,3 +255,19 @@ faas_schedd_sandbox_measured_charge: false
 # ephemeral sessions survive a lost stream. Turn on together with agentd's
 # faas_agentd_sandbox_ephemeral_detach, after a release with both binaries.
 faas_schedd_sandbox_ephemeral_detach: false
+
+# The sandbox preset images apid boots. An operator's
+# faas_sandbox_<preset>_image_override wins when it is defined, even empty
+# (a mirror, a rollback, or no image); otherwise the release manifest's pin
+# (faas_release_sandbox_<preset>_image, passed by control-plane convergence),
+# otherwise group_vars' pin (group_vars/control_plane/sandbox_presets.yml).
+faas_sandbox_code_interpreter_image_effective: >-
+  {{ faas_sandbox_code_interpreter_image_override
+     if faas_sandbox_code_interpreter_image_override is defined
+     else ((faas_release_sandbox_code_interpreter_image | default('', true))
+           or (faas_sandbox_code_interpreter_image | default(''))) }}
+faas_sandbox_ubuntu_image_effective: >-
+  {{ faas_sandbox_ubuntu_image_override
+     if faas_sandbox_ubuntu_image_override is defined
+     else ((faas_release_sandbox_ubuntu_image | default('', true))
+           or (faas_sandbox_ubuntu_image | default(''))) }}

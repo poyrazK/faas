@@ -77,10 +77,11 @@ def ready():
 
 type firstPreviewGitHubFixture struct {
 	sourceRefFake
-	head      atomic.Pointer[string]
-	archive   []byte
-	streams   atomic.Int32
-	prLookups atomic.Int32
+	head        atomic.Pointer[string]
+	archive     []byte
+	streams     atomic.Int32
+	prLookups   atomic.Int32
+	failArchive atomic.Bool
 }
 
 func (g *firstPreviewGitHubFixture) GetCIPullRequest(_ context.Context, _ string, installation int64, repo string, number int64) (githubdgrpc.CIPullRequest, error) {
@@ -112,6 +113,9 @@ func (g *firstPreviewGitHubFixture) StreamSourceRef(_ context.Context, _ string,
 		return nil, fmt.Errorf("unexpected source target %s@%s", repo, commit)
 	}
 	g.streams.Add(1)
+	if g.failArchive.Load() {
+		return nil, errors.New("fixture source archive unavailable")
+	}
 	return &StreamSourceRefResult{Body: io.NopCloser(bytes.NewReader(g.archive)),
 		Stats: &StreamSourceRefStats{BytesStreamed: int64(len(g.archive)), ResolvedCommitSHA: commit}}, nil
 }
@@ -260,9 +264,25 @@ func testFirstGitPreviewAfterExpiry(t *testing.T) {
 	if err != nil || firstGitPreviewOpen(expired, time.Now()) {
 		t.Fatalf("review renewed the expired lease before approval: %v", err)
 	}
+	g.failArchive.Store(true)
+	_, err = client.ApplyFirstGitPreview(ctx, renewal.OperationID)
+	g.failArchive.Store(false)
+	var failure *api.APIError
+	if !errors.As(err, &failure) || failure.Problem.Code != api.CodeSourceRefUnavailable {
+		t.Fatalf("apply with an unavailable archive: %v", err)
+	}
+	afterFailure, err := store.AppByID(ctx, first.AppID)
+	if err != nil || afterFailure.PreviewExpiresAt == nil || !afterFailure.PreviewExpiresAt.Equal(*expired.PreviewExpiresAt) {
+		t.Fatalf("failed apply changed the expired lease: %v, %v", afterFailure.PreviewExpiresAt, err)
+	}
+	assertStale(original)
 	renewed := apply(renewal)
 	if renewed.AppID != first.AppID || renewed.ID == first.ID {
 		t.Fatal("approval did not renew the existing app with a new deployment")
+	}
+	afterAccept, err := store.AppByID(ctx, first.AppID)
+	if err != nil || !firstGitPreviewOpen(afterAccept, time.Now()) {
+		t.Fatalf("accepting the reviewed deployment did not renew the lease: %v", err)
 	}
 	if err := store.DeleteApp(ctx, renewed.AppID); err != nil {
 		t.Fatal(err)

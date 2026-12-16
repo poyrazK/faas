@@ -8734,6 +8734,11 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 			return Deployment{}, 0, err
 		}
 	}
+	if reviewedPreview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		if err := acceptReviewedPRPreviewTx(ctx, tx, d, reviewedPreview); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	if d.eventSubscriptionIntent != nil || d.eventSubscriptionConfig != nil {
 		if err := recordDeploymentEventSubscriptionIntentTx(ctx, tx, created, d.eventSubscriptionIntent, d.eventSubscriptionConfig); err != nil {
 			return Deployment{}, 0, err

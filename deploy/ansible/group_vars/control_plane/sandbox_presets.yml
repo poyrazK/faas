@@ -7,7 +7,15 @@
 # to :latest from main 352b9b23e0 (2026-12-14). Pin the linux/amd64 child
 # manifest, not the index, as release.yml does for agent-base. A node pulls
 # the image on a session's first start (code interpreter 192 MiB, Ubuntu
-# 349 MiB compressed).
+# 349 MiB compressed). A release manifest that carries
+# release.sandbox_code_interpreter_digest or release.sandbox_ubuntu_digest
+# pins the image that release was built with, and control-plane convergence
+# renders that one instead (faas_release_sandbox_*_image); these pins are the
+# fallback for releases that carry none, and for a hand-run
+# bootstrap-control-plane, which has no release manifest: it renders these
+# pins until the next release converge. To boot another image whatever the
+# release pins, set faas_sandbox_<preset>_image_override (code_interpreter or
+# ubuntu); it wins even empty.
 
 # ADR-20261027090013 step 14: preset code-interpreter, Jupyter kernels behind
 # run_code (E2B Code Interpreter).
@@ -15,10 +23,6 @@ faas_sandbox_code_interpreter: false
 faas_sandbox_code_interpreter_image: "ghcr.io/poyrazk/sandbox-code-interpreter@sha256:6abafc7d037b84453386a50147f00c073f1ef4635ab492fcc7e82f306a729748"
 
 # ADR-20261128180407: preset ubuntu, the glibc sandbox computer.
-# Turning this on also launches hosted repair: apid's RepairReady() is true
-# once it has an Ubuntu image, which opens GitHub repair proposals and
-# promotion repair patches on paid accounts, each in a 360 s Ubuntu repair
-# sandbox (pkg/apid/sandboxes/repair.go). Repair has no switch of its own.
 faas_sandbox_ubuntu: false
 faas_sandbox_ubuntu_image: "ghcr.io/poyrazk/sandbox-ubuntu@sha256:0b1894e4f6a99fea3f5108a1a5939072dc00298cc253eed09603cb5fb3f4b90a"
 
@@ -32,3 +36,9 @@ faas_sandbox_ubuntu_image: "ghcr.io/poyrazk/sandbox-ubuntu@sha256:0b1894e4f6a99f
 # (FAAS_SCHEDD_SANDBOX_BASES=desktop, FAAS_SCHEDD_SANDBOX_BASE_NODES) and apid
 # admits the preset (FAAS_SANDBOX_DESKTOP_BASE=1).
 faas_sandbox_desktop: false
+
+# Hosted repair (GitHub repair proposals and promotion repair patches on paid
+# accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).
+# apid's FAAS_SANDBOX_REPAIR; it needs faas_sandbox_ubuntu, which no longer
+# launches repair by itself.
+faas_sandbox_repair: false

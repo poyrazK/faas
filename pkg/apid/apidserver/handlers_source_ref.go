@@ -85,7 +85,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		}
 	}
 	firstPreview, _ := r.Context().Value(firstGitPreviewContextKey{}).(*firstGitPreviewPlan)
-	if firstPreview != nil && (!firstPreview.matchesPreviewIdentity(app) || !firstGitPreviewOpen(app, time.Now())) {
+	if firstPreview != nil && (!firstPreview.matchesPreviewIdentity(app) || !firstGitPreviewCanSubmit(app, firstPreview.ReopenPRPreview)) {
 		api.WriteProblem(w, api.ErrSourceRefStale("the private first preview changed before submission"))
 		return
 	}
@@ -467,6 +467,13 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	deploymentKind := state.DeploymentKindGitHub
 	if firstPreview != nil {
 		deploymentKind = state.DeploymentKindPreview
+		if firstPreview.PR > 0 {
+			var renewFor time.Duration
+			if firstPreview.ReopenPRPreview {
+				renewFor = previewCreateDefaultTTL
+			}
+			deployCtx = state.ContextWithReviewedPRPreview(deployCtx, renewFor, limits)
+		}
 	}
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
 		OperationID:                 operationID,
@@ -559,6 +566,17 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 				// The submission may have committed. A replay uses its saved
 				// source and does not reapply manifest settings.
 				manifestCommitted, sourceAccepted = true, true
+			}
+		}
+		if firstPreview != nil && firstPreview.PR > 0 {
+			var quota *state.QuotaError
+			switch {
+			case errors.Is(err, state.ErrReviewedPRPreviewChanged):
+				api.WriteProblem(w, api.ErrSourceRefStale("the first preview has closed or expired; review the pull request again"))
+				return
+			case errors.As(err, &quota):
+				api.WriteProblem(w, previewQuotaProblem(quota, acct.Plan))
+				return
 			}
 		}
 		s.writeDeploymentCreateError(w, err)

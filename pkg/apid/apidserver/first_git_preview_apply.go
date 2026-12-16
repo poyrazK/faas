@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/responsecheck"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
-	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -252,24 +250,14 @@ func (s *server) firstGitPreviewApp(r *http.Request, acct state.Account, desired
 	if _, problem := appaccess.AuthorizeRoute(r, s.store, nil, acct, app, "POST /v1/apps/{slug}/deployments/source-ref"); problem != nil {
 		return app, problem
 	}
-	if app.PreviewOfSlug == "" || firstGitPreviewOpen(app, time.Now()) {
-		return app, nil
+	if app.PreviewOfSlug != "" && !firstGitPreviewCanSubmit(app, reopen) {
+		return app, api.ErrSourceRefStale("the first preview has closed or expired; review the pull request again")
 	}
-	if store, ok := s.store.(state.PRPreviewReopenStore); ok && reopen && canReopenFirstGitPRPreview(app) {
-		refreshed, err := store.ReopenPRPreview(ctx, app.ID, *desired.PreviewExpiresAt, limits)
-		var quota *state.QuotaError
-		switch {
-		case err == nil:
-			_ = s.notif.Notify(ctx, db.NotifyAppChanged,
-				fmt.Sprintf(`{"kind":"updated","slug":"%s","app_id":"%s","lifecycle_changed":false}`, refreshed.Slug, refreshed.ID))
-			return refreshed, nil
-		case errors.As(err, &quota):
-			return app, previewQuotaProblem(quota, acct.Plan)
-		case !errors.Is(err, state.ErrNotFound):
-			return app, api.ErrCapacity("could not reopen the private pull request preview")
-		}
-	}
-	return app, api.ErrSourceRefStale("the first preview has closed or expired; review the pull request again")
+	return app, nil
+}
+
+func firstGitPreviewCanSubmit(app state.App, reopen bool) bool {
+	return firstGitPreviewOpen(app, time.Now()) || reopen && canReopenFirstGitPRPreview(app)
 }
 
 func firstGitPreviewOpen(app state.App, now time.Time) bool {
