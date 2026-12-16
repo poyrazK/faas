@@ -419,6 +419,7 @@ var ProductControlContract = productControlContract
 var ProductIncludedStartsContract = productIncludedStartsContract
 var ProductDeploymentPilot = productDeploymentPilot
 var ProductHelpContract = productHelpContract
+var ProductCustomerKeysContract = productCustomerKeysContract
 var ProductNotificationAttention = productNotificationAttention
 var ProductNotificationBounds = productNotificationBounds
 var ProductNotificationContract = productNotificationContract
