@@ -665,7 +665,11 @@ or `production` (refused for branches).
   `environment branch` unless that view hides it; `FAAS_ENVIRONMENT_BRANCHES_ENABLED=0`
   hides it everywhere. Evidence on prod: `TestEnvironmentBranches` (2026-12-10, all pass),
   and on rc.405 (2026-12-15) `TestEnvironmentBranchData` (11/11) and `TestEnvironmentBranchPRPreviews` (7/7).
-  Plan limits are unchanged (Hobby 2, Pro 5, Scale 20 branches at once).
+  Plan limits: Hobby 2, Pro 5, Scale 20 branches at once; Free 0, so Free is refused in
+  code whatever the flags say (beta maturity alone would default the flag on for every
+  plan). `environment-branches` is a child of `environments`, which is still preview: an
+  account sees branches only while both flags are on for it, so the rollout releases
+  `environments` to the same plans.
 
 ### 9. Slices
 

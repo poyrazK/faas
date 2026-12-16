@@ -7,9 +7,9 @@ starts until a workload is called. Use a branch to try a change, run a
 migration or a destructive test, or show a reviewer a working copy, then
 delete it or let it expire.
 
-Environment branches are in beta on the Hobby, Pro and Scale plans. On the
-Free plan `gregale environment branch` is hidden and the branch routes answer
-`404`.
+Environment branches are in beta on the Hobby, Pro and Scale plans. The Free
+plan includes no branches: `gregale environment branch` is hidden there, and
+creating one is refused with the plan's branch limit.
 
 ## Create a branch
 
