@@ -209,6 +209,7 @@ func TestFirstGitPreviewReconnectsToExactPrivateFastAPI(t *testing.T) {
 	t.Run("configured", func(t *testing.T) { testFirstGitPreviewReconnect(t, false) })
 	t.Run("missing_preview_secret", func(t *testing.T) { testFirstGitPreviewReconnect(t, true) })
 	t.Run("expired_pull_request", testFirstGitPreviewAfterExpiry)
+	t.Run("pull_request_closes_during_build_resume", testFirstGitPreviewClosesDuringBuildResume)
 }
 
 func testFirstGitPreviewAfterExpiry(t *testing.T) {
@@ -405,9 +406,10 @@ func testFirstGitPreviewReconnect(t *testing.T, needsSecret bool) {
 }
 
 type firstGitInterruptedBuildStore struct {
-	MemStore *state.MemStore
-	failNext atomic.Bool
-	loseRead atomic.Bool
+	MemStore    *state.MemStore
+	failNext    atomic.Bool
+	loseRead    atomic.Bool
+	beforeQueue func(context.Context, string) error
 }
 
 func (s *firstGitInterruptedBuildStore) DeploymentByID(ctx context.Context, id string) (state.Deployment, error) {
@@ -417,20 +419,89 @@ func (s *firstGitInterruptedBuildStore) DeploymentByID(ctx context.Context, id s
 	return s.MemStore.DeploymentByID(ctx, id)
 }
 
-func (s *firstGitInterruptedBuildStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, logPath string) (state.Build, error) {
+func (s *firstGitInterruptedBuildStore) checkQueue(ctx context.Context, deploymentID string) error {
 	if s.failNext.Swap(false) {
 		s.loseRead.Store(true)
-		return state.Build{}, errors.New("fixture interrupted before queue commit")
+		return errors.New("fixture interrupted before queue commit")
+	}
+	if s.beforeQueue != nil {
+		return s.beforeQueue(ctx, deploymentID)
+	}
+	return nil
+}
+
+func (s *firstGitInterruptedBuildStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, logPath string) (state.Build, error) {
+	if err := s.checkQueue(ctx, deploymentID); err != nil {
+		return state.Build{}, err
 	}
 	return s.MemStore.CreateBuildWithID(ctx, id, deploymentID, kind, size, logPath)
 }
 
 func (s *firstGitInterruptedBuildStore) CreateBuildWithIDAndActivity(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, logPath string, activity state.OrgActivity) (state.Build, int64, error) {
-	if s.failNext.Swap(false) {
-		s.loseRead.Store(true)
-		return state.Build{}, 0, errors.New("fixture interrupted before queue commit")
+	if err := s.checkQueue(ctx, deploymentID); err != nil {
+		return state.Build{}, 0, err
 	}
 	return s.MemStore.CreateBuildWithIDAndActivity(ctx, id, deploymentID, kind, size, logPath, activity)
+}
+
+func testFirstGitPreviewClosesDuringBuildResume(t *testing.T) {
+	ctx := t.Context()
+	head, archive, _ := firstPreviewFixtureArchive(t, false)
+	g := &firstPreviewGitHubFixture{archive: archive}
+	g.head.Store(&head)
+	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
+	closeDeadline := time.Now().Add(state.PRPreviewClosedGrace)
+	var closeOnQueue atomic.Bool
+	interrupted := &firstGitInterruptedBuildStore{MemStore: store, beforeQueue: func(ctx context.Context, deploymentID string) error {
+		if !closeOnQueue.Swap(false) {
+			return nil
+		}
+		d, err := store.DeploymentByID(ctx, deploymentID)
+		if err != nil {
+			return err
+		}
+		_, err = store.ClosePRPreview(ctx, d.AppID, closeDeadline)
+		return err
+	}}
+	s.store = statetest.NewMem(interrupted)
+	var target atomic.Pointer[firstPreviewGatewayTarget]
+	var probes atomic.Int32
+	var wrong atomic.Bool
+	s.WithGatewaydControlURL(firstPreviewTestGateway(t, &target, &probes, &wrong).URL)
+	backend := httptest.NewServer(s.handler())
+	t.Cleanup(backend.Close)
+	client := api.NewClient(backend.URL, token)
+	review, err := client.PlanFirstGitPreview(ctx, api.FirstGitPreviewPlanRequest{PullRequest: firstPreviewTestPR, SourceRoot: "api", CheckPath: "/ready"})
+	if err != nil || review.Status != "review_required" {
+		t.Fatalf("review preview: %s, %v", review.Status, err)
+	}
+	interrupted.failNext.Store(true)
+	if _, err := client.ApplyFirstGitPreview(ctx, review.OperationID); err == nil {
+		t.Fatal("expected interruption before the build was queued")
+	}
+	plan, problem := decodeFirstGitPreview(review.OperationID, hostHMACKeyBytes(), acct)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	appID := plan.previewID().String()
+	receipt, err := store.DeploymentSubmission(ctx, appID, plan.AttemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeOnQueue.Store(true)
+	_, err = client.ApplyFirstGitPreview(ctx, review.OperationID)
+	var response *api.APIError
+	if !errors.As(err, &response) || response.Problem.Code != api.CodeSourceRefStale || closeOnQueue.Load() {
+		t.Fatalf("resume did not reject the close at build queueing: %v", err)
+	}
+	dep, err := store.DeploymentByID(ctx, receipt.DeploymentID)
+	if err != nil || dep.Status != state.DeployPending || dep.BuildID != "" {
+		t.Fatalf("resume queued or changed the deployment: %s %s, %v", dep.Status, dep.BuildID, err)
+	}
+	app, err := store.AppByID(ctx, appID)
+	if err != nil || app.PreviewPrState != state.PreviewPrStateClosed || app.PreviewExpiresAt == nil || !app.PreviewExpiresAt.Equal(closeDeadline) {
+		t.Fatalf("resume changed the closed lease: %s %v, %v", app.PreviewPrState, app.PreviewExpiresAt, err)
+	}
 }
 
 func TestFirstGitApplyRecoversInterruptedBuildAndRestages(t *testing.T) {

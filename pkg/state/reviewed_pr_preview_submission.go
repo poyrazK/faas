@@ -25,7 +25,7 @@ type reviewedPRPreview struct {
 	limits                api.Limits
 }
 
-// ContextWithReviewedPRPreview checks the lease when the submission is accepted.
+// ContextWithReviewedPRPreview checks the lease at acceptance and build queueing.
 // Only a review that approved reopening can renew the lease observed by the
 // handler before it checked the PR state on GitHub.
 func ContextWithReviewedPRPreview(ctx context.Context, observed App, renewFor time.Duration, limits api.Limits) context.Context {
@@ -36,10 +36,45 @@ func ContextWithReviewedPRPreview(ctx context.Context, observed App, renewFor ti
 	})
 }
 
+// ContextWithReviewedPRPreviewBuild pins the open lease observed while
+// resuming an accepted build. Any close since that read invalidates the enqueue,
+// even if the preview has since reopened.
+func ContextWithReviewedPRPreviewBuild(ctx context.Context, observed App) context.Context {
+	return context.WithValue(ctx, reviewedPRPreviewKey{}, reviewedPRPreview{
+		appID: observed.ID, observedCloseRevision: observed.PreviewCloseRevision,
+	})
+}
+
+func (p reviewedPRPreview) matchesPreview(d Deployment, app App) bool {
+	return app.ID == p.appID && d.AppID == app.ID && app.PreviewCloseRevision == p.observedCloseRevision &&
+		d.Kind == DeploymentKindPreview && d.PRNumber > 0 && d.PRNumber == app.PreviewPrNumber &&
+		app.PreviewOfSlug != "" && app.Status == AppActive && app.Visibility == api.AppVisibilityInternal
+}
+
+func (p reviewedPRPreview) checkBuildLease(d Deployment, app App, now time.Time) error {
+	if !p.matchesPreview(d, app) || app.PreviewPrState != PreviewPrStateOpen ||
+		app.PreviewExpiresAt == nil || !app.PreviewExpiresAt.After(now) {
+		return ErrReviewedPRPreviewChanged
+	}
+	return nil
+}
+
+func checkReviewedPRPreviewBuildTx(ctx context.Context, tx pgx.Tx, deploymentID string, preview reviewedPRPreview) error {
+	var d Deployment
+	if err := tx.QueryRow(ctx, `select app_id, kind, coalesce(pr_number, 0) from deployments where id = $1`, deploymentID).
+		Scan(&d.AppID, &d.Kind, &d.PRNumber); err != nil {
+		return mapErr(err)
+	}
+	// Serialize the build write with the app row update made by ClosePRPreview.
+	app, err := readAppForConfigUpdateTx(ctx, tx, d.AppID)
+	if err != nil {
+		return err
+	}
+	return preview.checkBuildLease(d, app, time.Now())
+}
+
 func (p reviewedPRPreview) needsRenewal(d Deployment, app App, now time.Time) (bool, error) {
-	if app.ID != p.appID || app.PreviewCloseRevision != p.observedCloseRevision ||
-		d.submissionAttemptID == "" || d.Kind != DeploymentKindPreview || d.PRNumber == 0 || d.PRNumber != app.PreviewPrNumber ||
-		app.PreviewOfSlug == "" || app.Status != AppActive || app.Visibility != api.AppVisibilityInternal {
+	if d.submissionAttemptID == "" || !p.matchesPreview(d, app) {
 		return false, ErrReviewedPRPreviewChanged
 	}
 	switch app.PreviewPrState {

@@ -13560,6 +13560,11 @@ func (m *MemStore) createBuildWithID(ctx context.Context, id, deploymentID strin
 	if _, exists := m.builds[id]; exists {
 		return Build{}, 0, ErrConflict
 	}
+	if preview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		if err := preview.checkBuildLease(dep, m.apps[dep.AppID], time.Now()); err != nil {
+			return Build{}, 0, err
+		}
+	}
 	var normalized OrgActivity
 	if activity != nil {
 		var err error

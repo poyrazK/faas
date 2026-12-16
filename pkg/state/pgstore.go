@@ -14761,6 +14761,11 @@ func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID st
 	if _, err := tx.Exec(ctx, `select 1 from accounts where id=(select a.account_id from deployments d join apps a on a.id=d.app_id where d.id=$1) for no key update`, deploymentID); err != nil {
 		return Build{}, 0, err
 	}
+	if preview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		if err := checkReviewedPRPreviewBuildTx(ctx, tx, deploymentID, preview); err != nil {
+			return Build{}, 0, err
+		}
+	}
 	access, err := applyBuildManifestAccessTx(ctx, tx, deploymentID)
 	if err != nil {
 		return Build{}, 0, err

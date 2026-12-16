@@ -34,6 +34,9 @@ func (s *server) resumeFirstGitBuild(r *http.Request, acct state.Account, p firs
 	}
 	ctx, cancel := reqbudget.Detached(r.Context(), uploadCommitProcessTimeout(dep.SourceBytes))
 	defer cancel()
+	if kind == state.DeploymentKindPreview && p.PR > 0 {
+		ctx = state.ContextWithReviewedPRPreviewBuild(ctx, app)
+	}
 	if problem := s.enforceSecurityPostureGate(ctx, app); problem != nil {
 		return problem
 	}
@@ -68,6 +71,9 @@ func (s *server) resumeFirstGitBuild(r *http.Request, acct state.Account, p firs
 		OperationDefinitions:      operations,
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, dep.Scope, operations),
 	}, dep)
+	if errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		return api.ErrSourceRefStale("the first preview lease changed before its build was queued; review the pull request again")
+	}
 	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
 		// Another request may already have finished the handoff, or a
 		// terminal transition may have won while the archive was read.

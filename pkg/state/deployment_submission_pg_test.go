@@ -3,11 +3,13 @@
 package state_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -195,6 +197,39 @@ func TestDeploymentSubmissionPGRenewsReviewedPreviewAtomically(t *testing.T) {
 	if err != nil || reopened.PreviewPrState != state.PreviewPrStateOpen || reopened.PreviewExpiresAt == nil ||
 		!reopened.PreviewExpiresAt.After(time.Now()) {
 		t.Fatalf("acceptance did not renew the lease: %s, %v, %v", reopened.PreviewPrState, reopened.PreviewExpiresAt, err)
+	}
+
+	resumeBuild := state.ContextWithReviewedPRPreviewBuild(ctx, reopened)
+	buildID := uuid.NewString()
+	queue := func(ctx context.Context) (state.Build, error) {
+		return store.CreateBuildWithID(ctx, buildID, dep.ID, dep.Kind, 100, "")
+	}
+	if _, err := store.ClosePRPreview(ctx, app.ID, closeDeadline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue(resumeBuild); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("resume queued a build after close: %v", err)
+	}
+	fresh, err := store.RefreshPRPreview(ctx, app.ID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue(resumeBuild); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("resume ignored a close followed by reopen: %v", err)
+	}
+	if _, err := queue(renew); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("initial queue ignored a close after acceptance: %v", err)
+	}
+	if _, err := store.BuildByDeployment(ctx, dep.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("stale queue attempts left a build: %v", err)
+	}
+	pending, err := store.DeploymentByID(ctx, dep.ID)
+	if err != nil || pending.Status != state.DeployPending || pending.BuildID != "" {
+		t.Fatalf("stale queue attempts changed the deployment: %s %s, %v", pending.Status, pending.BuildID, err)
+	}
+	build, err := queue(state.ContextWithReviewedPRPreviewBuild(ctx, fresh))
+	if err != nil || build.ID != buildID || build.DeploymentID != dep.ID || build.Status != state.BuildQueued {
+		t.Fatalf("resume under the current lease did not queue the same deployment: %+v, %v", build, err)
 	}
 }
 

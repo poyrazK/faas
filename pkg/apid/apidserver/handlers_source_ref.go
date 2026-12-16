@@ -572,7 +572,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			var quota *state.QuotaError
 			switch {
 			case errors.Is(err, state.ErrReviewedPRPreviewChanged):
-				api.WriteProblem(w, api.ErrSourceRefStale("the first preview lease changed before acceptance; review the pull request again"))
+				api.WriteProblem(w, api.ErrSourceRefStale("the first preview lease changed while applying; review the pull request again"))
 				return
 			case errors.As(err, &quota):
 				api.WriteProblem(w, previewQuotaProblem(quota, acct.Plan))
