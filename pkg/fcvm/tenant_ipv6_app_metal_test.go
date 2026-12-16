@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -75,6 +76,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 		t.Fatal("the app's network has IPv6 off")
 	}
 	primeSrc := netns.TenantIPv6Addr(prime.Net.HostIP)
+	dumpIPv6AppNetns(t, prime)
 	sources.waitFor(t, primeSrc, 30*time.Second)
 	t.Logf("cold-booted app reached %s from %s", ipv6MetalHost, primeSrc)
 
@@ -124,6 +126,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 			t.Fatalf("%s: restored with IPv6 off", inst.Lease.Instance)
 		}
 		src := netns.TenantIPv6Addr(inst.Net.HostIP)
+		dumpIPv6AppNetns(t, inst)
 		if srcs[src.String()] {
 			t.Fatalf("%s: source %s already used by another VM", inst.Lease.Instance, src)
 		}
@@ -141,4 +144,28 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 		}
 		t.Logf("restore %s reached %s from %s", inst.Lease.Instance, ipv6MetalHost, src)
 	}
+}
+
+// dumpIPv6AppNetns logs, for a failed run, the VM's namespace (IPv6 links,
+// routes, nft rules with counters) and the host's way back to it.
+func dumpIPv6AppNetns(t *testing.T, inst *Instance) {
+	ns := inst.Net.Netns
+	src := netns.TenantIPv6Addr(inst.Net.HostIP).String()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		for _, args := range [][]string{
+			{"ip", "netns", "exec", ns, "ip", "-6", "addr"},
+			{"ip", "netns", "exec", ns, "ip", "-6", "route"},
+			{"ip", "netns", "exec", ns, "sysctl", "net.ipv6.conf.all.forwarding"},
+			{"ip", "netns", "exec", ns, "nft", "list", "ruleset"},
+			{"ip", "-6", "route", "get", src},
+			{"ip", "-6", "addr", "show", "dev", netns.TenantBridge},
+			{"ip", "-6", "neigh", "show", "dev", netns.TenantBridge},
+		} {
+			out, err := exec.Command(args[0], args[1:]...).CombinedOutput()
+			t.Logf("%s: %v (err %v)\n%s", inst.Lease.Instance, args, err, out)
+		}
+	})
 }
