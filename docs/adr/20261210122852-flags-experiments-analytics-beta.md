@@ -199,8 +199,11 @@ with `feature-flags` in the flip. It owns:
 Everything else under those paths, including tenant billing, plans, holds,
 credits, usage, statements, credentials, access tokens, webhooks and consumer
 usage, stays with `platform-tenants` and `api-consumers` and stays
-`internal`. Production release acceptance checks consumer auth when
-`flag-customers` is released, instead of `api-consumers`.
+`internal`; bulk onboarding (`/v1/account/platform-tenants/apply`) is
+pinned to `platform-tenants` by its own exact route. Production release
+acceptance checks consumer auth when `flag-customers` is released, instead of
+`api-consumers`, and skips it when an apid of the previous release still
+refuses the setting with `capability_not_released`.
 
 **Free.** Tenant and consumer key creation are bounded by
 `ConsumerKeysPerAccount` and `ConsumerKeysPerApp`, which are 0 on Free. Free

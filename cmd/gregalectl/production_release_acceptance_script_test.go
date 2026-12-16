@@ -128,7 +128,7 @@ case "$1" in
         --route-metrics) route_metrics=true ;;
         --no-route-metrics) route_metrics=false ;;
         --consumer-auth-mode)
-          if [[ "$2" == required ]]; then refuse flag-customers; fi
+          if [[ "$2" == required ]]; then refuse "${TEST_CONSUMER_AUTH_OWNER:-flag-customers}"; fi
           consumer_auth="$2"; shift ;;
       esac
       shift
@@ -217,7 +217,7 @@ if [[ "$*" == *"--write-out"* ]]; then
   count=$((count + 1))
   printf '%s\n' "$count" >"$count_file"
   # Without the consumer auth leg the WebSocket probe is the third request.
-  if [[ ",${TEST_HIDDEN_CAPS:-}," == *",flag-customers,"* && "$count" -ge 3 ]]; then count=$((count + 2)); fi
+  if [[ ",${TEST_HIDDEN_CAPS:-}," == *",${TEST_CONSUMER_AUTH_OWNER:-flag-customers},"* && "$count" -ge 3 ]]; then count=$((count + 2)); fi
   case "$count" in
     1) status=503; response='{"code":"app_maintenance_mode"}'; extra='Retry-After: 60' ;;
     2|4) status=200; response='{}'; extra='' ;;
@@ -281,11 +281,15 @@ fi
 	// rc.302/rc.303: consumer auth and route metrics belong to internal
 	// capabilities. While one is hidden from the acceptance account apid
 	// answers its setting with 403, so that check is skipped and every other
-	// policy check still runs.
-	for _, tt := range []struct{ hidden, skipped string }{
-		{"flag-customers", "consumer auth check skipped"},
-		{"route-insights", "route metrics check skipped"},
-		{"flag-customers,route-insights", "route metrics check skipped"},
+	// policy check still runs. An apid of the previous release does not know
+	// flag-customers, never lists it hidden, and refuses consumer auth by
+	// api-consumers instead: that refusal skips the check too
+	// (ADR-20261210122852 amendment 2).
+	for _, tt := range []struct{ hidden, owner, skipped string }{
+		{"flag-customers", "", "consumer auth check skipped"},
+		{"api-consumers", "api-consumers", "consumer auth check skipped"},
+		{"route-insights", "", "route metrics check skipped"},
+		{"flag-customers,route-insights", "", "route metrics check skipped"},
 	} {
 		hiddenCmd := exec.Command("bash", script)
 		hiddenCmd.Env = append(os.Environ(),
@@ -295,6 +299,7 @@ fi
 			"TEST_DEPLOY_LOG="+filepath.Join(t.TempDir(), "deploys"),
 			"TEST_CURL_LOG="+filepath.Join(t.TempDir(), "curls"),
 			"TEST_REVOKE_LOG="+filepath.Join(t.TempDir(), "revokes"), "TEST_HIDDEN_CAPS="+tt.hidden,
+			"TEST_CONSUMER_AUTH_OWNER="+tt.owner,
 		)
 		hiddenOutput, err := hiddenCmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(hiddenOutput), tt.skipped) ||

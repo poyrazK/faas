@@ -451,11 +451,25 @@ func (v capabilityView) releasedPart(command cliCommand) (cliCommand, bool) {
 	}
 	command.Subcommands = subs
 	command.Examples = slices.DeleteFunc(slices.Clone(command.Examples), func(line string) bool {
-		return !slices.ContainsFunc(subs, func(sub cliSub) bool { return strings.Contains(line, " "+sub.Name) })
+		return v.hidesPath(exampleCommandPath(line))
 	})
 	command.HelpNotes = nil
 	command.Flags = v.discoverableFlags(command.Flags)
 	return command, true
+}
+
+// exampleCommandPath is the command path a help example runs, resolved like
+// a typed command: tree words (`api consumer key create`) rewrite to today's
+// command first.
+func exampleCommandPath(line string) string {
+	words := strings.Fields(line)
+	if len(words) > 0 && words[0] == "gregale" {
+		words = words[1:]
+	}
+	if rewritten, err := rewriteTreePath(words); err == nil {
+		words = rewritten
+	}
+	return commandCapabilityPath(words)
 }
 
 func (v capabilityView) discoverableSubcommands(parent string, subs []cliSub) []cliSub {

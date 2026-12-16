@@ -2778,7 +2778,7 @@
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/flags",
-      "acceptance_test": "tests/journeys/flags_free_plan_test.go::TestFlagsFreePlan",
+      "acceptance_test": "pkg/apid/apidserver/capability_gate_test.go::TestFlagCustomersFollowFeatureFlags",
       "parent": "feature-flags",
       "inherits_flag": true,
       "settings": [
@@ -4652,7 +4652,8 @@
         "/v1/account/platform-tenant-overdue-holds",
         "/v1/account/platform-tenant-plans",
         "/v1/account/platform-tenants",
-        "/v1/platform-tenant-self"
+        "/v1/platform-tenant-self",
+        "=/v1/account/platform-tenants/apply"
       ],
       "cli": [
         "platform-tenants"
