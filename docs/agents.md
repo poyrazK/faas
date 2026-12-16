@@ -134,24 +134,33 @@ agent key instead; see
 
 ## Install the Claude Code plugin
 
-The `gregale` plugin connects Claude Code to the hosted MCP server and adds
-two skills:
+The hosted plugin adds `/gregale:diagnose` for read-only investigations
+and `/gregale:deploy` for planning, verifying and rolling back releases.
+It connects to Gregale’s MCP server without a separate CLI installation
+or a second MCP setup.
 
-```sh
-claude plugin marketplace add poyrazK/faas-web
-claude plugin install gregale@gregale
+[Open Gregale in the Claude directory](https://claude.ai/plugins/id/aabb57ff-2d04-464a-8bb4-dc628bb4d365%40anthropic-plugin-directory?via=directory)
+and select **Add**, or run this once inside Claude Code 2.1.275 or later.
+
+```text
+/plugin install gregale --marketplace gregale-dev/gregale-claude-code-plugin
 ```
 
-- `/gregale:deploy` deploys the current project, verifies an application response
-  and rolls back if the new release fails.
-- `/gregale:diagnose` finds why an app is failing from its deployments,
-  health, errors and logs.
+Use one method. If the older CLI-based plugin is enabled, disable that
+copy in `/plugin` first. Open `/mcp`, select Gregale and sign in through
+your browser. Choose **Inspect only** and replace `my-api` with an app
+you can inspect.
 
-The first time Claude Code connects, you sign in to Gregale in the browser as
-above. Choose "Diagnose and recover" there if you want `/gregale:diagnose` to
-use the request and regression tools; with "Core tools" it runs the matching
-`gregale` CLI commands instead. The skills deploy with the `gregale` CLI, so
-install it and log in or set `GREGALE_TOKEN` first.
+```text
+/gregale:diagnose Which release is serving my-api? Check its health without changing anything.
+```
+
+For request timelines, grant diagnostic access to the selected app.
+The **Diagnose and recover** toolset adds latency and regression checks.
+Choose **Deploy and manage apps** when you want to make changes. Review
+the target, files and traffic effect before approving deployment.
+[Try the local review](claude-code.md#install-the-gregale-plugin) if
+you have no deployed app yet.
 
 ## Project instructions for agents
 
