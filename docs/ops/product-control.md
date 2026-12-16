@@ -756,8 +756,8 @@ on top of its per-run price
   `usage_price_millicents` for each unit beyond its included ones. Included
   units are allocated at admission, in start order, from what the month has
   left. During a free trial the run and its units are free and use no included
-  units. `monthly_units` ranges from 1 to 10,000,000,000 and
-  `usage_price_millicents` from 0 to 100,000,000.
+  units. `monthly_units` ranges from 1 to 1,000,000,000 and
+  `usage_price_millicents` from 0 to 10,000,000.
 - **Confirmation.** When the grant includes units, the quote binds the included
   units left, so a start that another start beat to them is refused with 409
   `product_quote_changed`. `gregale product quote --max-units N` shows the unit

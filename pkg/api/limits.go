@@ -1165,11 +1165,13 @@ const (
 	// ProductControlMaxUnitsPerStart bounds the max_units one start of a
 	// usage-priced feature declares, ProductControlMaxMonthlyUnits a grant's
 	// monthly_units and ProductControlMaxUsagePriceMillicents its
-	// usage_price_millicents (ADR-20261216100339). Their products stay well
-	// inside int64.
+	// usage_price_millicents (ADR-20261216100339). One feature's month of
+	// units is at most 1e16 millicents, so a statement of every feature
+	// (ProductControlMaxFeatures) with starts and fee stays below 4e17,
+	// well inside int64 and Postgres bigint.
 	ProductControlMaxUnitsPerStart        int64 = 1000000000
-	ProductControlMaxMonthlyUnits         int64 = 10000000000
-	ProductControlMaxUsagePriceMillicents int64 = 100000000
+	ProductControlMaxMonthlyUnits         int64 = 1000000000
+	ProductControlMaxUsagePriceMillicents int64 = 10000000
 	// ProductControlMaxRunChargeMillicents bounds one run's charge, its
 	// per-run price and its units together, and so a run credit.
 	ProductControlMaxRunChargeMillicents = ProductControlMaxUnitPriceMillicents + ProductControlMaxUnitsPerStart*ProductControlMaxUsagePriceMillicents

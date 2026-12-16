@@ -28,7 +28,7 @@ BEGIN
       (max_units = 0 AND usage_unit = '' AND usage_result_field = '' AND usage_price_millicents = 0 AND included_units = 0
         AND units = 0 AND NOT units_reported AND NOT units_capped AND usage_amount_millicents = 0)
       OR (max_units BETWEEN 1 AND 1000000000 AND usage_unit <> '' AND usage_result_field <> ''
-        AND usage_price_millicents BETWEEN 0 AND 100000000 AND included_units BETWEEN 0 AND max_units
+        AND usage_price_millicents BETWEEN 0 AND 10000000 AND included_units BETWEEN 0 AND max_units
         AND units BETWEEN 0 AND max_units AND usage_amount_millicents >= 0
         AND (resolved_state = 'succeeded' OR (units = 0 AND NOT units_reported AND NOT units_capped AND usage_amount_millicents = 0)))) NOT VALID;
   END IF;

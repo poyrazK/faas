@@ -58,6 +58,12 @@ type ProductRunCharge struct {
 	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
 }
 
+// ChargeMillicents is a successful run's charge: its per-run price and its
+// units (ADR-20261216100339).
+func (c ProductRunCharge) ChargeMillicents() int64 {
+	return c.UnitPriceMillicents + c.UsageAmountMillicents
+}
+
 type ProductRunStatement struct {
 	ID        string    `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
