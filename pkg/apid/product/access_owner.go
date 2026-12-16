@@ -56,7 +56,7 @@ func (s *Service) OwnerAccessReview(w http.ResponseWriter, r *http.Request, acct
 	if !ok {
 		return
 	}
-	f, err := ownerParseForm(w, r, []string{"csrf_token", "head", "role", "view_work", "run_work", "view_billing", "manage_plan", "manage_team", "manage_billing", "action"})
+	f, err := ownerParseForm(w, r, []string{"csrf_token", "head", "role", "view_work", "run_work", "view_billing", "manage_plan", "manage_team", "manage_billing", "manage_keys", "action"})
 	if err == nil {
 		err = s.ownerVerify(r, c, "access_review", acct.ID+"/"+c.app.ID)
 	}
@@ -78,7 +78,7 @@ func ownerAccessPreview(r *http.Request, c *ownerContext, f url.Values) (api.Pro
 	if !accessRevision(f.Get("head")) || !productcontrol.ValidAccessRole(f.Get("role")) || f.Get("action") != "set" && f.Get("action") != "remove" {
 		return api.ProductAccessChangePreview{}, state.ErrInvalidArgument
 	}
-	for _, field := range []string{"view_work", "run_work", "view_billing", "manage_plan", "manage_team", "manage_billing"} {
+	for _, field := range []string{"view_work", "run_work", "view_billing", "manage_plan", "manage_team", "manage_billing", "manage_keys"} {
 		if f.Has(field) && f.Get(field) != "true" {
 			return api.ProductAccessChangePreview{}, state.ErrInvalidArgument
 		}
