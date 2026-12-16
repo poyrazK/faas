@@ -59,20 +59,20 @@ type ProductBillingLine struct {
 // Documents are immutable. Credit notes reduce a finalized statement without
 // rewriting it. Each document is handed to the owner's invoicer independently.
 type ProductBillingDocument struct {
-	ID               string                `json:"id"`
-	Kind             string                `json:"kind"`
-	TenantID         string                `json:"tenant_id"`
-	Period           string                `json:"period"`
-	Currency         string                `json:"currency"`
-	AmountMillicents int64                 `json:"amount_millicents"`
-	StatementID      string                `json:"statement_id,omitempty"`
-	OperationID      string                `json:"operation_id,omitempty"`
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	TenantID         string `json:"tenant_id"`
+	Period           string `json:"period"`
+	Currency         string `json:"currency"`
+	AmountMillicents int64  `json:"amount_millicents"`
+	StatementID      string `json:"statement_id,omitempty"`
+	OperationID      string `json:"operation_id,omitempty"`
 	// CreditTarget is a credit note's target: run or fee
 	// (ADR-20261215162338 amendment 1).
-	CreditTarget string `json:"credit_target,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	CreatedAt        time.Time             `json:"created_at"`
-	Snapshot         *ProductBillingReview `json:"snapshot,omitempty"`
+	CreditTarget string                `json:"credit_target,omitempty"`
+	Reason       string                `json:"reason,omitempty"`
+	CreatedAt    time.Time             `json:"created_at"`
+	Snapshot     *ProductBillingReview `json:"snapshot,omitempty"`
 	// Invoice is a statement's export to the account's billing provider
 	// (ADR-20261018212918); nil until an export starts.
 	Invoice *ProductDocumentInvoice `json:"invoice,omitempty"`

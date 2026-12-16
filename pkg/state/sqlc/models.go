@@ -15141,6 +15141,7 @@ type ProductControlBillingDocument struct {
 	Reason           string
 	Snapshot         []byte
 	CreatedAt        pgtype.Timestamptz
+	CreditTarget     string
 }
 
 type ProductControlCreditNoteExport struct {

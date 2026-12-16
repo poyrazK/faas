@@ -340,3 +340,22 @@ func TestCreditNoteLineKey(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261215162338
+func TestCreditNoteFeeLineKey(t *testing.T) {
+	unit, err := billing.StripeMinorUnit("EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := api.ProductBillingLine{Feature: "export", Plan: "pro", UnitPriceMillicents: 1500, Starts: 2, Succeeded: 2, AmountMillicents: 3000}
+	withFee := api.ProductBillingDocument{Kind: "statement", Currency: "EUR", AmountMillicents: 3000 + 2900000, Snapshot: &api.ProductBillingReview{
+		Lines: []api.ProductBillingLine{run}, Fees: []api.ProductBillingFee{{Plan: "pro", MonthlyFeeMillicents: 2900000, AmountMillicents: 2900000}}}}
+	key, found, err := CreditNoteFeeLineKey(withFee, unit)
+	if err != nil || !found || key != "1" {
+		t.Fatalf("fee line = %q %v %v; want the line after the run", key, found, err)
+	}
+	noFee := api.ProductBillingDocument{Kind: "statement", Currency: "EUR", AmountMillicents: 3000, Snapshot: &api.ProductBillingReview{Lines: []api.ProductBillingLine{run}}}
+	if _, found, err := CreditNoteFeeLineKey(noFee, unit); err != nil || found {
+		t.Fatalf("statement without a fee has a fee line: %v %v", found, err)
+	}
+}
