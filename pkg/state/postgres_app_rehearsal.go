@@ -54,6 +54,8 @@ func (m *MemStore) RecentPostgresAppRehearsals(_ context.Context, accountID, org
 
 // PostgresAppRehearsalEvidenceStore selects the latest attempt and latest
 // passing deleted sandbox for one app, database and environment lifetime.
+// The sandbox's parent tag records its original slug. Both manifest app IDs
+// identify the parent across renames.
 // The caller still verifies the HTTP receipt, cleanup and current source.
 type PostgresAppRehearsalEvidenceStore interface {
 	PostgresAppRehearsalEvidence(ctx context.Context, parent App, databaseID string, review api.AppReleaseReview) ([]App, error)
@@ -63,13 +65,13 @@ func (s *PgStore) PostgresAppRehearsalEvidence(ctx context.Context, parent App, 
 	rows, err := s.pool.Query(ctx, `
 		with scoped as (
 			select id, status, created_at from apps
-			where account_id = $1 and org_id is not distinct from $2::uuid and preview_of_slug = $3
-				and manifest #>> '{api_sandbox_replay,parent_app_id}' = $4
-				and manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,app_id}' = $4
-				and manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,source_database_id}' = $5
-				and coalesce(nullif(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,scope}', ''), 'default') = $6
-				and coalesce(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,project_id}', '') = $7
-				and coalesce(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,environment_id}', '') = $8
+			where account_id = $1 and org_id is not distinct from $2::uuid and preview_of_slug like 'api-sandbox:%'
+				and manifest #>> '{api_sandbox_replay,parent_app_id}' = $3
+				and manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,app_id}' = $3
+				and manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,source_database_id}' = $4
+				and coalesce(nullif(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,scope}', ''), 'default') = $5
+				and coalesce(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,project_id}', '') = $6
+				and coalesce(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,environment_id}', '') = $7
 		), latest as (
 			select id from scoped order by created_at desc, id desc limit 1
 		), last_pass as (
@@ -79,7 +81,7 @@ func (s *PgStore) PostgresAppRehearsalEvidence(ctx context.Context, parent App, 
 		)
 		select `+appsSelectColumns+` from apps where id in (select id from latest union select id from last_pass)
 		order by created_at desc, id desc`, uuidToPgtype(parent.AccountID), uuidToPgtype(parent.OrgID),
-		APISandboxPreviewParent(parent.Slug), parent.ID, databaseID, review.Scope, review.ProjectID, review.EnvironmentID)
+		parent.ID, databaseID, review.Scope, review.ProjectID, review.EnvironmentID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +106,7 @@ func (m *MemStore) PostgresAppRehearsalEvidence(_ context.Context, parent App, d
 	}
 	for _, app := range m.apps {
 		if !IsPostgresAppRehearsal(app) || app.AccountID != parent.AccountID || app.OrgID != parent.OrgID ||
-			app.PreviewOfSlug != APISandboxPreviewParent(parent.Slug) {
+			!strings.HasPrefix(app.PreviewOfSlug, apiSandboxParentPrefix) {
 			continue
 		}
 		replay := app.Manifest.APISandboxReplay

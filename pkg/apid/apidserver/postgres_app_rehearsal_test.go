@@ -431,6 +431,17 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	if verdict := check("1ns"); verdict.Status != "stale" || verdict.Passed || verdict.Code != "rehearsal_evidence_too_old" {
 		t.Fatalf("old rehearsal qualified: %+v", verdict)
 	}
+	parent, err = e.store.RenameApp(ctx, parent.AccountID, parent.Slug, "rehearsal-renamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict := check("24h"); !verdict.Passed || verdict.EvidenceRunID != id ||
+		verdict.LastSuccess == nil || verdict.LastSuccess.ID != id {
+		t.Fatalf("renaming the app hid its passing rehearsal: %+v", verdict)
+	}
+	if rec := probe(database.ID, environment.ID); rec.Code != http.StatusOK {
+		t.Fatalf("renamed app could not reuse its saved probe: %d %s", rec.Code, rec.Body)
+	}
 	_, pendingID := reserve(request)
 	if verdict := check("24h"); verdict.Status != "pending" || verdict.Passed ||
 		verdict.LatestAttempt == nil || verdict.LatestAttempt.ID != pendingID ||
