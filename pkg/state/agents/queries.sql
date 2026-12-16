@@ -3387,3 +3387,57 @@ INSERT INTO sandbox_storage_billing_periods (account_id, period_start, period_en
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz, sqlc.arg(stored_byte_hours),
     sqlc.arg(included_byte_hours), sqlc.arg(millicents_per_gib_month), sqlc.arg(storage_millicents))
 ON CONFLICT (account_id, period_start) DO NOTHING;
+
+-- name: TryLockSandboxRunningBilling :one
+-- ADR-20261214155209 amendment 1: one apid meters at a time, for the
+-- transaction.
+SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_billing'))::boolean AS locked;
+
+-- name: MeterSandboxRunningUse :one
+-- ADR-20261214155209 amendment 1: meters each session's billable use not yet
+-- metered, in whole MB-seconds (the remainder waits for the next pass), under
+-- the billing mode in effect: off advances the cursor only, shadow adds it to
+-- the account's shadow month, live writes it into the usage_minutes row of
+-- meter_kind 'sandbox' for the minute of the frame that reported it, scaled
+-- by the conversion factor: use is dated when it was measured, not when the
+-- sweep ran, so it counts in its own month. Use measured under one mode is
+-- never metered again under another. Sessions with no frame in the last
+-- week were metered before (the migration seeded older ones' cursors).
+WITH due AS (
+  SELECT u.sandbox_id, u.account_id, date_trunc('minute', u.updated_at) AS minute,
+         ((u.billable_mb_ms - coalesce(b.metered_mb_ms, 0)) / 1000) * 1000 AS delta_mb_ms
+    FROM sandbox_session_usage u
+    LEFT JOIN sandbox_session_billing b ON b.sandbox_id = u.sandbox_id
+   WHERE u.updated_at > now() - interval '7 days'
+     AND u.billable_mb_ms - coalesce(b.metered_mb_ms, 0) >= 1000
+   ORDER BY u.updated_at
+   LIMIT sqlc.arg(batch)::integer
+), cursor AS (
+  INSERT INTO sandbox_session_billing AS c (sandbox_id, account_id, metered_mb_ms, shadow_mb_ms, billed_mb_ms, updated_at)
+  SELECT sandbox_id, account_id, delta_mb_ms,
+         CASE WHEN sqlc.arg(mode)::text = 'shadow' THEN delta_mb_ms ELSE 0 END,
+         CASE WHEN sqlc.arg(mode)::text = 'live' THEN delta_mb_ms ELSE 0 END,
+         now()
+    FROM due
+  ON CONFLICT (sandbox_id) DO UPDATE SET metered_mb_ms = c.metered_mb_ms + EXCLUDED.metered_mb_ms,
+         shadow_mb_ms = c.shadow_mb_ms + EXCLUDED.shadow_mb_ms,
+         billed_mb_ms = c.billed_mb_ms + EXCLUDED.billed_mb_ms, updated_at = now()
+  RETURNING sandbox_id
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT account_id, date_trunc('month', minute AT TIME ZONE 'UTC')::date,
+         sum(delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint)::bigint, now()
+    FROM due WHERE sqlc.arg(mode)::text = 'shadow'
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT account_id, sandbox_id, minute,
+         delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint, 'sandbox', sandbox_id
+    FROM due WHERE sqlc.arg(mode)::text = 'live'
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
+       coalesce((SELECT sum(delta_mb_ms) FROM due), 0)::bigint AS metered_mb_ms;

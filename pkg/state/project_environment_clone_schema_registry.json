@@ -20130,6 +20130,28 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_running_shadow_usage",
+    "columns": [
+      "account_id",
+      "mb_seconds",
+      "month",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_session_billing",
+    "columns": [
+      "account_id",
+      "billed_mb_ms",
+      "metered_mb_ms",
+      "sandbox_id",
+      "shadow_mb_ms",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_session_budget_charges",
     "columns": [
       "charged_millicents",
@@ -23390,6 +23412,7 @@
       "org_id",
       "paused_mb_seconds",
       "requests",
+      "sandbox_id",
       "tail_seconds",
       "tx_bytes"
     ],

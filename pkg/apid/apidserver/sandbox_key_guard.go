@@ -23,6 +23,8 @@ const (
 	sandboxKeyGuardInterval = 30 * time.Second
 	// sandboxKeyGuardBatch bounds the dead keys one pass closes.
 	sandboxKeyGuardBatch = 100
+	// sandboxRunningBillingBatch bounds the sessions one pass meters.
+	sandboxRunningBillingBatch = 1000
 
 	sandboxKeyRevokedMessage = "the API key that created this sandbox was revoked or expired"
 	sandboxBudgetMessage     = "the agent key that created this sandbox reached its monthly budget"
@@ -33,6 +35,7 @@ type sandboxKeyGuardStore interface {
 	CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, message string) ([]agentstore.SandboxRef, error)
 	DeadKeysWithOpenSandboxes(ctx context.Context, limit int) ([]string, error)
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
+	MeterSandboxRunningUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
 }
 
 func (s *server) sandboxKeyGuard() sandboxKeyGuardStore { return s.sandboxKeys }
@@ -65,6 +68,7 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 	for _, keyID := range dead {
 		s.closeKeySandboxes(ctx, st, keyID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
 	}
+	s.meterSandboxRunningUse(ctx, st)
 	charges, err := st.ChargeSandboxBudgets(ctx, api.OverageMillicentsPerGBHour, api.ScopeAgent, api.MCPLoginKeyLabel)
 	if err != nil {
 		s.log.Warn("sandbox_key_guard.charge", "err", err)
@@ -72,6 +76,19 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 	}
 	for _, c := range charges {
 		s.enforceSandboxBudget(ctx, st, c)
+	}
+}
+
+// meterSandboxRunningUse meters running sessions' use under the
+// sandbox_running_billing_mode in effect (ADR-20261214155209 amendment 1),
+// a batch per pass; a backlog drains over later passes.
+func (s *server) meterSandboxRunningUse(ctx context.Context, st sandboxKeyGuardStore) {
+	mode := api.SandboxRunningBillingOff
+	if s.runtimeConfig != nil {
+		mode = s.runtimeConfig.sandboxRunningBillingMode()
+	}
+	if _, err := st.MeterSandboxRunningUse(ctx, mode, sandboxRunningBillingBatch); err != nil {
+		s.log.Warn("sandbox_key_guard.meter_running", "mode", mode, "err", err)
 	}
 }
 
