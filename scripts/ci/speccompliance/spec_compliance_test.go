@@ -2601,6 +2601,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "consumer_credentials.go"), // ADR-20261206150000 per-consumer upstream credentials
 		filepath.Join(root, "pkg", "api", "mcp_seller_stats.go"),     // ADR-20261126082046 seller stats
 		filepath.Join(root, "pkg", "api", "mcp_listing.go"),          // ADR-20261126175800 server listing
+		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 seller server status
+		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email setting
 		filepath.Join(root, "pkg", "api", "mcp_contract.go"),         // ADR-20261127191645 tool contract gate
 		filepath.Join(root, "pkg", "api", "consumer_credit_packs.go"),
 		filepath.Join(root, "pkg", "api", "consumer_credits.go"),      // ADR-1306 prepaid credit and spend caps
