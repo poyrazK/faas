@@ -111,8 +111,13 @@ func TestPgAppWakeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("legacy company hold", company, api.CodeAccountAbuseHold)
-	if _, err := pool.Exec(ctx, "update orgs set resource_ownership_enabled=true where id=$1", org.ID); err != nil {
+	// The database enables shared ownership on the free plan. Direct
+	// writes to the flag are overwritten by the ownership trigger.
+	if err := store.UpdateOrgPlan(ctx, org.ID, api.PlanFree); err != nil {
 		t.Fatal(err)
+	}
+	if current, err := store.OrgByID(ctx, org.ID); err != nil || !current.ResourceOwnershipEnabled {
+		t.Fatalf("expected shared ownership after plan change, err=%v", err)
 	}
 	check("shared owner hold", company, api.CodeAccountAbuseHold)
 	if _, err := store.ReleaseAccountAbuseHold(ctx, org.ID); err != nil {
