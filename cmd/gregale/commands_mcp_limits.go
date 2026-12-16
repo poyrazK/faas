@@ -11,7 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const mcpLimitsUsage = "usage: gregale mcp connection limits <id> | --self [--sandboxes N|default] [--run-sandboxes N|default] [--writes-per-minute N|default] [--default] [--resume]"
+const mcpLimitsUsage = "usage: gregale mcp connection configure <id> | --self [--sandboxes N|default] [--run-sandboxes N|default] [--writes-per-minute N|default] [--default] [--resume]"
 
 // cmdMCPConnectionLimits shows or sets an agent connection's runaway
 // guardrails (ADR-20261213183141 §5).

@@ -685,6 +685,7 @@ func TestPostgresRestoreDrillCLIScheduleReplaceChecks(t *testing.T) {
 			}
 			out.ScheduleRevision, out.CheckNames = newRevision, []string{"kept", "added"}
 			out.UpdateVerification = out.VerifyReplacementChecksArgs("acme")
+			out.UpdateVerification.PinnedCheckCommandTemplate = nil // Legacy servers return only the unpinned template.
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
 			http.NotFound(w, r)

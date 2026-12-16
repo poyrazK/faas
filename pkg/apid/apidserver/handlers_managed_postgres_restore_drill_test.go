@@ -576,6 +576,11 @@ func TestManagedPostgresRestoreDrillScheduleRunNowHTTP(t *testing.T) {
 		replaced.ScheduleRevision == schedule.ScheduleRevision || replaced.UpdateVerification == nil ||
 		!slices.Contains(replaced.UpdateVerification.RunNowCommandArgs, replaced.ScheduleRevision) ||
 		!slices.Contains(replaced.UpdateVerification.StrictCheckCommandTemplate, "--require-scheduled-checks") ||
+		slices.Contains(replaced.UpdateVerification.StrictCheckCommandTemplate, "--schedule-revision") ||
+		!slices.Equal(replaced.UpdateVerification.PinnedCheckCommandTemplate, []string{
+			"gregale", "postgres", "drill", "check", source.ID, "--max-age", "<MAX_AGE>",
+			"--require-scheduled-checks", "--schedule-revision", replaced.ScheduleRevision, "--json",
+		}) ||
 		strings.Contains(rec.Body.String(), "fixture-10") {
 		t.Fatalf("replacement omitted verification or echoed a key: %d %s (%v)", rec.Code, rec.Body, err)
 	}

@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- Legacy policy writers only update evaluate_at. Preserve strict mode and
 -- let the strict evaluator pick up the newly edited policy at that time.
 -- +goose StatementBegin
-CREATE FUNCTION managed_postgres_recovery_alert_legacy_policy_update() RETURNS trigger
+CREATE OR REPLACE FUNCTION managed_postgres_recovery_alert_legacy_policy_update() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
@@ -21,7 +21,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER managed_postgres_recovery_alert_legacy_policy_update
+CREATE OR REPLACE TRIGGER managed_postgres_recovery_alert_legacy_policy_update
     BEFORE UPDATE OF evaluate_at ON managed_postgres_recovery_alert_policies
     FOR EACH ROW EXECUTE FUNCTION managed_postgres_recovery_alert_legacy_policy_update();
 

@@ -4,11 +4,11 @@
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE managed_postgres_restore_drill_schedules
-    ADD COLUMN check_definitions jsonb,
-    ADD COLUMN checked_run_id uuid;
+    ADD COLUMN IF NOT EXISTS check_definitions jsonb,
+    ADD COLUMN IF NOT EXISTS checked_run_id uuid;
 
 ALTER TABLE managed_postgres_restore_drills
-    ADD COLUMN schedule_revision uuid;
+    ADD COLUMN IF NOT EXISTS schedule_revision uuid;
 
 -- +goose Down
 ALTER TABLE managed_postgres_restore_drills

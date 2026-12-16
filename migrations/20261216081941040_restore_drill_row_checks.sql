@@ -2,17 +2,30 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE managed_postgres_restore_drills
-    ADD COLUMN row_check_state jsonb,
-    ADD CONSTRAINT managed_postgres_restore_drills_confirm_row_checks
-        CHECK (status <> 'passed' OR row_check_state IS NULL OR
-               (NOT (row_check_state ? 'definitions') AND row_check_state ? 'results' AND
-                (row_check_state -> 'results') <> '[]'::jsonb)) NOT VALID;
+ALTER TABLE managed_postgres_restore_drills ADD COLUMN IF NOT EXISTS row_check_state jsonb;
+
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'managed_postgres_restore_drills'::regclass
+          AND conname = 'managed_postgres_restore_drills_confirm_row_checks'
+    ) THEN
+        ALTER TABLE managed_postgres_restore_drills
+            ADD CONSTRAINT managed_postgres_restore_drills_confirm_row_checks
+            CHECK (status <> 'passed' OR row_check_state IS NULL OR
+                   (NOT (row_check_state ? 'definitions') AND row_check_state ? 'results' AND
+                    (row_check_state -> 'results') <> '[]'::jsonb)) NOT VALID;
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
 
 -- A previous worker can clean up a checked drill after rollback. Keep its
 -- unfinished row checks as failed evidence even if its table-only test passed.
 -- +goose StatementBegin
-CREATE FUNCTION managed_postgres_restore_drill_legacy_cleanup() RETURNS trigger
+CREATE OR REPLACE FUNCTION managed_postgres_restore_drill_legacy_cleanup() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
@@ -43,7 +56,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER managed_postgres_restore_drill_legacy_cleanup
+CREATE OR REPLACE TRIGGER managed_postgres_restore_drill_legacy_cleanup
     BEFORE UPDATE OF step ON managed_postgres_restore_drills
     FOR EACH ROW EXECUTE FUNCTION managed_postgres_restore_drill_legacy_cleanup();
 

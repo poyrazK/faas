@@ -226,6 +226,8 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"mcp server deploy", "mcp deploy"},
+		{"mcp connection configure --self --json", "mcp connections limits --self --json"},
+		{"mcp connection limits --self --json", "mcp connections limits --self --json"},
 		{"mcp client call tool", "mcp call tool"},
 		{"mcp serve", "mcp serve"},
 		{"open dashboard", "dashboard"},

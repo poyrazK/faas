@@ -158,6 +158,7 @@ func (p *ManagedPostgresRestoreDrillScheduleUpdatePreview) WithChecksFile(path s
 type ManagedPostgresRestoreDrillScheduleVerification struct {
 	RunNowCommandArgs          []string `json:"run_now_command_args"`
 	StrictCheckCommandTemplate []string `json:"strict_check_command_args_template"`
+	PinnedCheckCommandTemplate []string `json:"pinned_check_command_args_template,omitempty"`
 }
 
 func (s ManagedPostgresRestoreDrillSchedule) VerifyReplacementChecksArgs(organization string) *ManagedPostgresRestoreDrillScheduleVerification {
@@ -166,9 +167,11 @@ func (s ManagedPostgresRestoreDrillSchedule) VerifyReplacementChecksArgs(organiz
 		prefix = append(prefix, "--org", organization)
 	}
 	prefix = append(prefix, "postgres", "drill")
+	strict := append(slices.Clone(prefix), "check", s.SourceDatabaseID, "--max-age", "<MAX_AGE>", "--require-scheduled-checks", "--json")
 	return &ManagedPostgresRestoreDrillScheduleVerification{
-		RunNowCommandArgs:          append(slices.Clone(prefix), "schedule", "run-now", s.SourceDatabaseID, "--schedule-revision", s.ScheduleRevision, "--wait", "--json"),
-		StrictCheckCommandTemplate: append(prefix, "check", s.SourceDatabaseID, "--max-age", "<MAX_AGE>", "--require-scheduled-checks", "--json"),
+		RunNowCommandArgs:          append(prefix, "schedule", "run-now", s.SourceDatabaseID, "--schedule-revision", s.ScheduleRevision, "--wait", "--json"),
+		StrictCheckCommandTemplate: strict,
+		PinnedCheckCommandTemplate: slices.Insert(slices.Clone(strict), len(strict)-1, "--schedule-revision", s.ScheduleRevision),
 	}
 }
 
@@ -378,15 +381,13 @@ func (c *Client) UpdateManagedPostgresRestoreDrillSchedule(ctx context.Context, 
 		org, ok := backupReadActionOrganization(&ManagedPostgresRecoveryAction{CommandArgs: verification.RunNowCommandArgs}, organization)
 		want := out.VerifyReplacementChecksArgs(org)
 		if !ok || !slices.Equal(want.RunNowCommandArgs, verification.RunNowCommandArgs) ||
-			!slices.Equal(want.StrictCheckCommandTemplate, verification.StrictCheckCommandTemplate) {
+			!slices.Equal(want.StrictCheckCommandTemplate, verification.StrictCheckCommandTemplate) ||
+			(verification.PinnedCheckCommandTemplate != nil && !slices.Equal(want.PinnedCheckCommandTemplate, verification.PinnedCheckCommandTemplate)) {
 			return ManagedPostgresRestoreDrillSchedule{}, ErrValidation("the schedule update did not confirm follow-up verification")
 		}
-		// The server template remains compatible with older clients. New
-		// clients add the revision to the validated follow-up.
-		verification.StrictCheckCommandTemplate = slices.Insert(
-			verification.StrictCheckCommandTemplate, len(verification.StrictCheckCommandTemplate)-1,
-			"--schedule-revision", out.ScheduleRevision,
-		)
+		// Derive the pin for older servers and preserve the CLI's pinned output.
+		verification.PinnedCheckCommandTemplate = want.PinnedCheckCommandTemplate
+		verification.StrictCheckCommandTemplate = slices.Clone(want.PinnedCheckCommandTemplate)
 	}
 	return out, nil
 }

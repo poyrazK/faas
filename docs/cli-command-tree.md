@@ -531,6 +531,7 @@ touch them. The tables below map each earlier name.
 | `gregale mcp config` | `gregale mcp server export` |
 | `gregale mcp connections approvals` | `gregale mcp connection approval get` |
 | `gregale mcp connections approvals` | `gregale mcp connection approval set` |
+| `gregale mcp connections limits` | `gregale mcp connection configure` |
 | `gregale mcp connections` | `gregale mcp connection` |
 | `gregale mcp invocation-run` | `gregale mcp server invocation run` |
 | `gregale mcp monitor provider-check` | `gregale mcp server monitor check` |

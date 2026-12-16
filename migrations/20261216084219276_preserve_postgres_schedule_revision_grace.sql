@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- Older writers replace the schedule UUID and cadence without updating the
 -- revision start or invalidating the checked occurrence.
 -- +goose StatementBegin
-CREATE FUNCTION managed_postgres_restore_drill_schedule_revision_grace() RETURNS trigger
+CREATE OR REPLACE FUNCTION managed_postgres_restore_drill_schedule_revision_grace() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
@@ -22,7 +22,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER managed_postgres_restore_drill_schedule_revision_grace
+CREATE OR REPLACE TRIGGER managed_postgres_restore_drill_schedule_revision_grace
     BEFORE UPDATE OF schedule_id ON managed_postgres_restore_drill_schedules
     FOR EACH ROW EXECUTE FUNCTION managed_postgres_restore_drill_schedule_revision_grace();
 

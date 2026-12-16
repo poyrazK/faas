@@ -14,5 +14,9 @@ export type ManagedPostgresRestoreDrillScheduleVerification = {
    * Replace the MAX_AGE placeholder with the freshness limit.
    */
   strict_check_command_args_template: Array<string>;
+  /**
+   * Checks the revision created by the update. Replace the MAX_AGE placeholder with the freshness limit.
+   */
+  pinned_check_command_args_template?: Array<string>;
 };
 

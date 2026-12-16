@@ -1140,9 +1140,9 @@ revision, due time and evidence.
 A changed replacement starts a new revision and needs fresh evidence.
 Use `update_verification.run_now_command_args` to run that revision
 immediately. Replace `<MAX_AGE>` in
-`update_verification.strict_check_command_args_template` with your CI
-freshness limit, such as `48h`. The CLI pins the template to the revision
-created by the update.
+`update_verification.pinned_check_command_args_template` with your CI
+freshness limit, such as `48h`. The template checks the revision created by
+the update.
 
 #### Verify a reviewed schedule revision
 

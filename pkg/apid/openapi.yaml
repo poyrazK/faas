@@ -114356,6 +114356,7 @@ components:
       properties:
         run_now_command_args: { type: array, items: { type: string }, description: Runs the revision created by the update. }
         strict_check_command_args_template: { type: array, items: { type: string }, description: Replace the MAX_AGE placeholder with the freshness limit. }
+        pinned_check_command_args_template: { type: array, items: { type: string }, description: Checks the revision created by the update. Replace the MAX_AGE placeholder with the freshness limit. }
     ManagedPostgresRestoreDrillScheduleUpdatePreview:
       description: Proposed configuration and exact CLI arguments for applying a partial schedule update.
       type: object

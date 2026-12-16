@@ -43,16 +43,16 @@ Neither carries a request or response body.
 ## See and change an agent's limits
 
 ```sh
-gregale mcp connection limits <id>
-gregale mcp connection limits <id> --sandboxes 3 --writes-per-minute 30
-gregale mcp connection limits <id> --run-sandboxes default
-gregale mcp connection limits <id> --default
-gregale mcp connection limits <id> --resume
+gregale mcp connection configure <id>
+gregale mcp connection configure <id> --sandboxes 3 --writes-per-minute 30
+gregale mcp connection configure <id> --run-sandboxes default
+gregale mcp connection configure <id> --default
+gregale mcp connection configure <id> --resume
 ```
 
 `--resume` ends a pause now. A value goes up to the plan's max. Changing
 limits needs an admin credential. An agent reads its own with
-`gregale mcp connection limits --self`, or
+`gregale mcp connection configure --self`, or
 `GET /v1/agent-connections/self/limits`.
 
 The API is `GET` and `PUT /v1/agent-connections/{id}/limits`. In `PUT`, a
