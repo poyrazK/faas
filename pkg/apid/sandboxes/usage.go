@@ -65,6 +65,7 @@ func SandboxUsageBilledMBSeconds(billableMBMillis int64) int64 {
 // sandboxUsageView renders a usage record; with none, every figure is zero.
 func sandboxUsageView(id string, u agentstore.SandboxUsage, found bool) api.SandboxUsage {
 	rate := int64(api.OverageMillicentsPerGBHour)
+	//nolint:staticcheck // the estimate is served one more release for older clients
 	out := api.SandboxUsage{SandboxID: id, Estimate: api.SandboxUsageEstimate{RateMillicentsPerGBHour: rate,
 		Basis: api.SandboxUsageEstimateBasisOverage},
 		Charge: api.SandboxUsageCharge{RateMillicentsPerGBHour: rate, Basis: api.SandboxUsageChargeOverage}}
@@ -83,7 +84,7 @@ func sandboxUsageView(id string, u agentstore.SandboxUsage, found bool) api.Sand
 		at := u.UpdatedAt.UTC()
 		out.UpdatedAt = &at
 	}
-	out.Estimate.AmountMillicents = api.SandboxUsageEstimateMillicents(u.BillableMBMillis, rate)
+	out.Estimate.AmountMillicents = api.SandboxUsageEstimateMillicents(u.BillableMBMillis, rate) //nolint:staticcheck // served one more release
 	out.Charge.AmountMillicents = api.OverageMillicentsForBillableMBSeconds(SandboxUsageBilledMBSeconds(u.BillableMBMillis))
 	return out
 }

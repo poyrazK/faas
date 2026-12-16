@@ -87,7 +87,7 @@ func TestSandboxUsageCharge(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e.s.SetRuntimeValueForTest(t, apidserver.RuntimeConfigSandboxRunningBillingModeKey, json.RawMessage(`"`+tc.mode+`"`))
+			e.s.SetRuntimeValueForTest(t, apidserver.RuntimeConfigSandboxRunningBillingModeKey, json.RawMessage(`"`+tc.mode+`"`)) //nolint:contextcheck // the helper uses t.Context()
 			got, err := e.s.SandboxUsageChargeForTest(ctx, e.acct, tc.session)
 			tc.want.RateMillicentsPerGBHour = api.OverageMillicentsPerGBHour
 			if err != nil || got != tc.want {
@@ -100,7 +100,7 @@ func TestSandboxUsageCharge(t *testing.T) {
 		if err := e.store.AppendUsage(ctx, e.acct.ID, sandboxBillingSessionID, sandboxBillingSessionID, now, gbHours(150), 0, 0, 0, 0, 0, 0, 0); err != nil {
 			t.Fatal(err)
 		}
-		e.s.SetRuntimeValueForTest(t, apidserver.RuntimeConfigSandboxRunningBillingModeKey, json.RawMessage(`"live"`))
+		e.s.SetRuntimeValueForTest(t, apidserver.RuntimeConfigSandboxRunningBillingModeKey, json.RawMessage(`"live"`)) //nolint:contextcheck // the helper uses t.Context()
 		got, err := e.s.SandboxUsageChargeForTest(ctx, e.acct, gbHours(150))
 		want := api.SandboxUsageCharge{Basis: "overage", AmountMillicents: overage(50), RateMillicentsPerGBHour: api.OverageMillicentsPerGBHour, Billed: true}
 		if err != nil || got != want {

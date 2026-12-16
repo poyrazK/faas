@@ -454,7 +454,7 @@ func printSandboxUsage(u api.SandboxUsage) {
 func sandboxChargeText(u api.SandboxUsage) string {
 	c := u.Charge
 	if c.Basis == "" {
-		e := u.Estimate
+		e := u.Estimate //nolint:staticcheck // an apid older than the charge sends only the estimate
 		return fmt.Sprintf("%s at %s/GB-hour, not billed", formatOverageUSD(e.AmountMillicents), formatOverageUSD(e.RateMillicentsPerGBHour))
 	}
 	var text string
