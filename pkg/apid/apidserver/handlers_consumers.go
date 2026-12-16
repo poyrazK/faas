@@ -17,7 +17,22 @@ import (
 // Consumer control-plane handlers (ADR-120). Consumer identities are scoped
 // to one app and keys are shown in plaintext only from the create response.
 
+// consumerFeatureAllowed gates the API products built on consumers and
+// platform tenants (monetization, sandboxes, credentials, signup). Free
+// does not include them (api.Limits.APIProductsAllowed).
 func (s *server) consumerFeatureAllowed(w http.ResponseWriter, acct state.Account) bool {
+	if acct.Plan.APIProductsAllowed() {
+		return true
+	}
+	api.WriteProblem(w, api.ErrConsumerKeysNotAllowed(acct.Plan))
+	return false
+}
+
+// flagCustomerAllowed gates the flag-customer basics: consumer and key
+// CRUD and tenant create, list, get, status and consumer link. Every plan
+// with a consumer key quota has them, Free included (ADR-20261210122852
+// amendment 3).
+func (s *server) flagCustomerAllowed(w http.ResponseWriter, acct state.Account) bool {
 	if acct.Plan.ConsumerKeysPerApp() > 0 {
 		return true
 	}
@@ -136,7 +151,7 @@ func consumerKeyResponse(k state.ConsumerKey, plaintext string) api.ConsumerKeyR
 }
 
 func (s *server) listAPIConsumers(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.consumerFeatureAllowed(w, acct) {
+	if !s.flagCustomerAllowed(w, acct) {
 		return
 	}
 	app, ok := s.consumerApp(w, r, acct)
@@ -164,7 +179,7 @@ func (s *server) listAPIConsumers(w http.ResponseWriter, r *http.Request, acct s
 }
 
 func (s *server) createAPIConsumer(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.consumerFeatureAllowed(w, acct) {
+	if !s.flagCustomerAllowed(w, acct) {
 		return
 	}
 	app, ok := s.consumerApp(w, r, acct)
@@ -182,6 +197,9 @@ func (s *server) createAPIConsumer(w http.ResponseWriter, r *http.Request, acct 
 	}
 	if !s.validCreateAPIConsumer(w, acct.ID, environment, &req) {
 		return
+	}
+	if req.TrialDays != 0 && !s.consumerFeatureAllowed(w, acct) {
+		return // a trial is an API product, not a flag-customer basic
 	}
 	c, err := s.createAPIConsumerIn(r, environments, acct.ID, app.ID, environment, req)
 	if err != nil {
@@ -201,7 +219,7 @@ func (s *server) createAPIConsumer(w http.ResponseWriter, r *http.Request, acct 
 }
 
 func (s *server) getAPIConsumer(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.consumerFeatureAllowed(w, acct) {
+	if !s.flagCustomerAllowed(w, acct) {
 		return
 	}
 	app, ok := s.consumerApp(w, r, acct)
@@ -217,7 +235,7 @@ func (s *server) getAPIConsumer(w http.ResponseWriter, r *http.Request, acct sta
 }
 
 func (s *server) revokeAPIConsumer(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.consumerFeatureAllowed(w, acct) {
+	if !s.flagCustomerAllowed(w, acct) {
 		return
 	}
 	app, ok := s.consumerApp(w, r, acct)
@@ -241,7 +259,7 @@ func (s *server) revokeAPIConsumer(w http.ResponseWriter, r *http.Request, acct 
 }
 
 func (s *server) listConsumerKeys(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.consumerFeatureAllowed(w, acct) {
+	if !s.flagCustomerAllowed(w, acct) {
 		return
 	}
 	app, ok := s.consumerApp(w, r, acct)
@@ -323,7 +341,7 @@ func (s *server) releasedConsumerKeyScopes(acct state.Account, scopes []string) 
 }
 
 func (s *server) createConsumerKey(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.consumerFeatureAllowed(w, acct) {
+	if !s.flagCustomerAllowed(w, acct) {
 		return
 	}
 	app, ok := s.consumerApp(w, r, acct)
@@ -401,7 +419,7 @@ func (s *server) issueConsumerKey(ctx context.Context, acct state.Account, c sta
 }
 
 func (s *server) revokeConsumerKey(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	if !s.consumerFeatureAllowed(w, acct) {
+	if !s.flagCustomerAllowed(w, acct) {
 		return
 	}
 	app, ok := s.consumerApp(w, r, acct)

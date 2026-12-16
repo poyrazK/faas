@@ -24,8 +24,8 @@ func ErrInvalidConsumerAuthMode(mode string) *Problem {
 
 func ErrConsumerKeysNotAllowed(p Plan) *Problem {
 	return NewProblem(http.StatusPaymentRequired, CodeConsumerKeysNotAllowed,
-		"Consumer keys unavailable on this plan",
-		fmt.Sprintf("the %s plan does not include consumer keys; upgrade to Hobby or above to authenticate your API customers.", p)).
+		"API products unavailable on this plan",
+		fmt.Sprintf("the %s plan does not include API products (monetization, API sandboxes, partner credentials, consumer signup); upgrade to Hobby or above. Registering flag customers and their keys is included.", p)).
 		WithLimit(0, 0).WithDocs(docsBase + "/plans")
 }
 

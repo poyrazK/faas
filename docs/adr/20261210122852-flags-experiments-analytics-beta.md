@@ -209,4 +209,41 @@ refuses the setting with `capability_not_released`.
 `ConsumerKeysPerAccount` and `ConsumerKeysPerApp`, which are 0 on Free. Free
 therefore still cannot register a customer, and its rules match no one,
 until the owner decides on a Free quota. Changing that quota is a plan limit
-change in `pkg/api/limits.go` and needs its own amendment.
+change in `pkg/api/limits.go` and needs its own amendment (amendment 3 sets it).
+
+## Amendment 3 (2026-12-16): Free registers flag customers
+
+**Decision (owner, 2026-12-16).** Free gets a small consumer key quota:
+`ConsumerKeysPerApp` 10 and `ConsumerKeysPerAccount` 10 in
+`pkg/api/limits.go`. Platform tenant creation is bounded by the
+per-account number, so Free can also register up to 10 tenants. With this
+quota, a Free account can register the customers its flag rules target.
+
+**Plan predicate split.** Until now, `ConsumerKeysPerApp() > 0` meant "the
+plan includes everything built on consumers". A new plan limit,
+`APIProductsAllowed` (false on Free, true on Hobby, Pro and Scale), now
+gates the API products:
+
+- monetization: plans, rate cards, usage, statements, billing runs and
+  consumer trials;
+- API sandboxes and partners;
+- tenant credentials, policies, usage and the other tenant extras;
+- consumer signup and controls;
+- Gregale Auth organization sync and durable entities scoped to a tenant;
+- product onboarding.
+
+The flag-customer basics stay on the consumer key quota, so Free has them:
+
+- consumer and key CRUD;
+- tenant create, list, get and status update;
+- linking a consumer to a tenant;
+- the `consumer_auth_mode` and `platform_tenant_required` app settings,
+  including `platform_tenant_required` in a repo-scan plan.
+
+These are the routes and settings `flag-customers` owns (amendment 2).
+
+Refusals of API products on Free keep the stable code
+`consumer_keys_not_allowed` (402), so existing clients don't break. The
+title and detail now say the plan lacks API products rather than consumer
+keys. Exceeding the 10-key quota answers
+`403 plan_consumer_key_quota_reached`, as on the other plans.
