@@ -141,7 +141,10 @@ func cloneCoordinatorErrorCode(err error) string {
 	case errors.Is(err, state.ErrProjectEnvironmentCloneTargetsDraining):
 		return "clone_targets_draining"
 	case errors.Is(err, errCloneTargetDatabaseFailed):
-		return "target_database_failed"
+		if code := cloneDatabaseRefusalCode(err); code != "" {
+			return code
+		}
+		return state.CloneFailureTargetDatabase
 	case errors.Is(err, state.ErrProjectEnvironmentCloneTargetDatabasesRemaining):
 		return "clone_target_databases_deleting"
 	case errors.Is(err, errCloneTargetBucketsDeleting):

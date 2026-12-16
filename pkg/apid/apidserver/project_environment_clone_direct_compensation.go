@@ -48,6 +48,9 @@ func directCloneFailure(op state.ProjectEnvironmentCloneOperation, stepErr error
 	case errors.Is(stepErr, errCloneTargetDeploymentFailed):
 		return state.CloneFailureTargetDeployment
 	case errors.Is(stepErr, errCloneTargetDatabaseFailed):
+		if code := cloneDatabaseRefusalCode(stepErr); code != "" {
+			return code
+		}
 		return state.CloneFailureTargetDatabase
 	case errors.Is(stepErr, state.ErrProjectEnvironmentCloneSourceChanged):
 		return state.CloneFailureSourceChanged
