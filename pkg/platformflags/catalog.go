@@ -58,6 +58,10 @@ const (
 	// AppHealthWorkers assesses worker pools in app health
 	// (ADR-20261102091500) for the accounts it releases.
 	AppHealthWorkers = "app_health_workers"
+	// IssueRuntimeFailures opens Issues from runtime failures (OOM kills,
+	// failed boots, liveness failures, restart-loop parks;
+	// ADR-20261215205834) for the accounts it releases.
+	IssueRuntimeFailures = "issue_runtime_failures"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -454,6 +458,16 @@ var catalog = []Spec{
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-03-31",
+	},
+	{
+		Key:         IssueRuntimeFailures,
+		Label:       "Runtime failure issues",
+		Description: "Open Gregale Issues from an app's runtime failures: OOM kills, failed boots, liveness failures and restart-loop parks, leaving out failures the node rule blames on the platform. Needs the issues and issue-ingest capabilities too. Off, runtime failures open no issues, as before.",
+		ADR:         "ADR-20261215205834",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "issues",
 	},
 	{
 		Key:         PostgresSchemaRuns,
