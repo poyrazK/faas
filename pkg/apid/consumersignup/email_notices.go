@@ -33,7 +33,11 @@ const (
 	noticeClaimBatch  = 100
 	noticeClaimLease  = 5 * time.Minute
 	noticeSendTimeout = 30 * time.Second
-	noticeRetention   = 30 * 24 * time.Hour
+	// A finish that fails after a send is retried this many times, waiting
+	// attempt × noticeFinishBackoff between tries.
+	noticeFinishAttempts = 4
+	noticeFinishBackoff  = 2 * time.Second
+	noticeRetention      = 30 * 24 * time.Hour
 )
 
 // Notices runs the queue and the sender.
@@ -110,11 +114,20 @@ func (n *Notices) send(ctx context.Context, store state.APIConsumerEmailNoticeSt
 		ids[i] = notice.ID
 	}
 	app, err := n.Service.Host.Store().AppByID(ctx, d.AppID)
-	if errors.Is(err, state.ErrNotFound) || (err == nil && !n.Service.Host.ServerStatusReleased(ctx, d.AccountID)) {
+	if errors.Is(err, state.ErrNotFound) {
 		return store.FinishAPIConsumerEmailNotices(ctx, ids, "", now)
 	}
 	if err != nil {
 		return fmt.Errorf("consumer email: app: %w", err)
+	}
+	// A read error keeps the claim so the digest runs again after the
+	// lease; only a real no skips it.
+	released, err := n.Service.Host.ServerStatusReleased(ctx, d.AccountID)
+	if err != nil {
+		return fmt.Errorf("consumer email: release: %w", err)
+	}
+	if !released {
+		return store.FinishAPIConsumerEmailNotices(ctx, ids, "", now)
 	}
 	name := app.Slug
 	if signups, ok := n.Service.Host.Store().(state.APIConsumerSignupStore); ok {
@@ -128,7 +141,7 @@ func (n *Notices) send(ctx context.Context, store state.APIConsumerEmailNoticeSt
 	}
 	changelog := n.Service.Host.PublicOrigin() + "/v1/consumer-signup/" + url.PathEscape(app.Slug) + "/listing/page"
 	msg := ConsumerEmail{To: d.Email, Subject: name + " changed its tools", Text: noticeText(name, d.Notices, changelog, unsubscribe),
-		MessageID: digestMessageID(ids), Headers: map[string]string{
+		MessageID: digestMessageID(d.AppID, d.ConsumerID, now), Headers: map[string]string{
 			"List-Unsubscribe":      "<" + unsubscribe + ">",
 			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 		}}
@@ -139,14 +152,31 @@ func (n *Notices) send(ctx context.Context, store state.APIConsumerEmailNoticeSt
 	}
 	n.Service.Host.Audit(ctx, "api_consumer.email_sent", d.AccountID, map[string]any{"app_id": d.AppID, "consumer_id": d.ConsumerID,
 		"notices": len(ids)})
-	return store.FinishAPIConsumerEmailNotices(ctx, ids, msg.MessageID, now)
+	// The email is out: retry the bookkeeping rather than let the claim
+	// lapse and the digest go out again.
+	var finishErr error
+	for attempt := range noticeFinishAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return errors.Join(finishErr, ctx.Err())
+			case <-time.After(time.Duration(attempt) * noticeFinishBackoff):
+			}
+		}
+		if finishErr = store.FinishAPIConsumerEmailNotices(ctx, ids, msg.MessageID, now); finishErr == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("consumer email: finish after send: %w", finishErr)
 }
 
-// digestMessageID is stable for one set of notices.
-func digestMessageID(ids []string) string {
-	sorted := slices.Clone(ids)
-	slices.Sort(sorted)
-	sum := sha256.Sum256([]byte(strings.Join(sorted, ",")))
+// digestMessageID is the provider's idempotency key. Each consumer gets at
+// most one email per app per UTC day, so the key is that day: a digest
+// claimed again after a lost finish, even with notices queued since, is
+// not sent twice.
+func digestMessageID(appID, consumerID string, now time.Time) string {
+	day := now.UTC().Format(time.DateOnly)
+	sum := sha256.Sum256([]byte(appID + "," + consumerID + "," + day))
 	return "consumer-email-" + hex.EncodeToString(sum[:16])
 }
 

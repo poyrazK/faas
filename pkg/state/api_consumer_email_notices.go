@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Consumer email notices (ADR-20261209184217 §5). apid queues one notice per
@@ -85,7 +86,23 @@ func apiConsumerBreakingTools(changes json.RawMessage) []string {
 		}
 	}
 	sort.Strings(out)
-	return out
+	return capNoticeTools(out)
+}
+
+// capNoticeTools keeps the first tools that fit api.ConsumerEmailNoticeMaxTools
+// and api.ConsumerEmailNoticeToolsMaxBytes of JSON, so one release that
+// breaks many long-named tools cannot fail the notices column's size CHECK
+// (and with it every app's queue).
+func capNoticeTools(tools []string) []string {
+	size := 2 // []
+	for i, t := range tools {
+		b, _ := json.Marshal(t)
+		if i >= api.ConsumerEmailNoticeMaxTools || size+len(b)+1 > api.ConsumerEmailNoticeToolsMaxBytes {
+			return tools[:i]
+		}
+		size += len(b) + 1
+	}
+	return tools
 }
 
 // QueueAPIConsumerContractNotices implements APIConsumerEmailNoticeStore.

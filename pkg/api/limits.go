@@ -2321,9 +2321,14 @@ const (
 	APIStatusMaxPendingRows    = 50_000
 	// Consumer email (§5): Gregale sends at most ConsumerEmailsPerAppPerDay
 	// emails a UTC day for one app, at most one a day to each consumer. An
-	// unsubscribe link stays valid for ConsumerEmailUnsubscribeTTL.
-	ConsumerEmailsPerAppPerDay  = 1000
-	ConsumerEmailUnsubscribeTTL = 365 * 24 * time.Hour
+	// unsubscribe link stays valid for ConsumerEmailUnsubscribeTTL. A
+	// breaking-change notice names at most ConsumerEmailNoticeMaxTools
+	// tools in at most ConsumerEmailNoticeToolsMaxBytes of JSON (the
+	// column's CHECK allows 16 KiB); the email links the full changelog.
+	ConsumerEmailsPerAppPerDay       = 1000
+	ConsumerEmailUnsubscribeTTL      = 365 * 24 * time.Hour
+	ConsumerEmailNoticeMaxTools      = 50
+	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
 
 // Call outcomes a consumer usage event reports for the app's status

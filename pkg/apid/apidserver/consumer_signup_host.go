@@ -2,6 +2,8 @@ package apidserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -31,13 +33,17 @@ func (h consumerSignupHost) CreatorBills(ctx context.Context, app state.App) boo
 func (h consumerSignupHost) Released(accountID string) bool { return h.s.apiMonetizationFor(accountID) }
 
 // ServerStatusReleased decides mcp_server_status for the account and its
-// plan (ADR-20261209184217); an account that cannot be read is not released.
-func (h consumerSignupHost) ServerStatusReleased(ctx context.Context, accountID string) bool {
+// plan (ADR-20261209184217). A deleted account is not released; any other
+// read error is returned so a caller can retry rather than act on a no.
+func (h consumerSignupHost) ServerStatusReleased(ctx context.Context, accountID string) (bool, error) {
 	acct, err := h.s.store.AccountByID(ctx, accountID)
-	if err != nil {
-		return false
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
 	}
-	return h.s.platformFlagFor(platformflags.MCPServerStatus, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)})
+	if err != nil {
+		return false, fmt.Errorf("server status release: account: %w", err)
+	}
+	return h.s.platformFlagFor(platformflags.MCPServerStatus, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}), nil
 }
 
 func (h consumerSignupHost) AppRoute(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, bool) {

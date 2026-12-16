@@ -219,7 +219,7 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 	if h.oauthConsumers == nil || authenticated.ConsumerID != "" || !h.APIMonetizationEnabledFor(app.AccountID) {
 		return false
 	}
-	e, err := h.oauthConsumer(r.Context(), app, oauthIssuer(rule, claims), claims.Subject, oauthEmail(claims))
+	e, err := h.oauthConsumer(r.Context(), app, oauthIssuer(rule, claims), claims.Subject, oauthEmail(rule, claims))
 	switch {
 	case errors.Is(err, apidgrpc.ErrOAuthConsumerSignupLimit):
 		w.Header().Set("Retry-After", "3600")
@@ -260,8 +260,24 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 	return false
 }
 
-// oauthEmail is the token's email claim and whether its issuer verified it.
-// The verifier passes a boolean email_verified claim as "true".
-func oauthEmail(claims *JWTClaims) apidgrpc.OAuthEmail {
-	return apidgrpc.OAuthEmail{Address: claims.Custom["email"], Verified: claims.Custom["email_verified"] == "true"}
+// emailVerifyingIssuers are the identity providers whose email_verified
+// claim Gregale trusts enough to email the address (ADR-20261209184217 §5),
+// keyed by issuer with the JWKS that must have signed the token. The seller
+// configures the rule's issuer and JWKS, so a claim from any other rule is
+// the seller's word: a seller could mint tokens naming anyone's address and
+// have Gregale mail them. Both must match, or a rule that names Google's
+// issuer with the seller's own keys would pass.
+var emailVerifyingIssuers = map[string]string{
+	"https://accounts.google.com": "https://www.googleapis.com/oauth2/v3/certs",
+	"accounts.google.com":         "https://www.googleapis.com/oauth2/v3/certs",
+	"https://appleid.apple.com":   "https://appleid.apple.com/auth/keys",
+}
+
+// oauthEmail is the token's email claim and whether a trusted provider
+// verified it. The verifier passes a boolean email_verified claim as
+// "true".
+func oauthEmail(rule *EdgeRuleJWTResolved, claims *JWTClaims) apidgrpc.OAuthEmail {
+	jwks, known := emailVerifyingIssuers[oauthIssuer(rule, claims)]
+	trusted := known && rule != nil && strings.TrimRight(rule.JWKSURL, "/") == jwks
+	return apidgrpc.OAuthEmail{Address: claims.Custom["email"], Verified: trusted && claims.Custom["email_verified"] == "true"}
 }

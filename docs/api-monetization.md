@@ -1093,9 +1093,10 @@ gregale mcp server email get --app my-mcp
   override (a tool changed incompatibly or was removed), each consumer gets
   an email naming the tools, with a link to your listing's changelog.
   Changes released before you turned email on are never sent.
-- Only trusted addresses are mailed: an OAuth sign-in whose issuer marked
-  the email verified (`email_verified`). Addresses typed into the sign-up
-  form are never mailed.
+- Only trusted addresses are mailed: an OAuth sign-in through Google or
+  Apple (your JWT rule verifying with that provider's own keys) whose token
+  marks the email verified (`email_verified`). Addresses from your own
+  identity provider, or typed into the sign-up form, are never mailed.
 - Every email has a one-click unsubscribe link. It stops email from your
   server to that consumer only, and changes nothing else.
 - At most 1,000 emails a day per server, and at most one a day to each

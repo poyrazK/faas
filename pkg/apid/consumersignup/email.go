@@ -45,7 +45,12 @@ func (s *Service) PutConsumerEmail(w http.ResponseWriter, r *http.Request, acct 
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", "send {\"enabled\": true|false}"))
 		return
 	}
-	if *req.Enabled && !s.Host.ServerStatusReleased(r.Context(), acct.ID) {
+	released, err := s.Host.ServerStatusReleased(r.Context(), acct.ID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("consumer email"))
+		return
+	}
+	if *req.Enabled && !released {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Consumer email unavailable",
 			"consumer email is not enabled for this account").
 			WithHint("An operator releases consumer email with MCP server status, account by account. Your credentials are not the cause."))
@@ -113,12 +118,8 @@ type unsubscribeView struct {
 // UnsubscribePage shows the unsubscribe button; it changes nothing, so a
 // mail scanner that follows the link does not unsubscribe anyone.
 func (s *Service) UnsubscribePage(w http.ResponseWriter, r *http.Request) {
-	app, token, ok := s.unsubscribeRequest(w, r)
+	app, token, _, ok := s.unsubscribeRequest(w, r)
 	if !ok {
-		return
-	}
-	if claims, err := s.verifyUpgrade(unsubscribeTokenPrefix, token, time.Now()); err != nil || claims.AppID != app.ID {
-		writeUnsubscribePage(w, http.StatusBadRequest, unsubscribeView{Server: app.Slug, Invalid: true})
 		return
 	}
 	writeUnsubscribePage(w, http.StatusOK, unsubscribeView{Server: app.Slug, Token: token})
@@ -127,17 +128,12 @@ func (s *Service) UnsubscribePage(w http.ResponseWriter, r *http.Request) {
 // Unsubscribe records the consumer's opt-out. A mail client's one-click
 // POST (RFC 8058) and the page's button both land here.
 func (s *Service) Unsubscribe(w http.ResponseWriter, r *http.Request) {
-	app, token, ok := s.unsubscribeRequest(w, r)
+	app, _, claims, ok := s.unsubscribeRequest(w, r)
 	if !ok {
 		return
 	}
-	claims, err := s.verifyUpgrade(unsubscribeTokenPrefix, token, time.Now())
-	if err != nil || claims.AppID != app.ID {
-		writeUnsubscribePage(w, http.StatusBadRequest, unsubscribeView{Server: app.Slug, Invalid: true})
-		return
-	}
 	store := s.Host.Store().(state.APIConsumerEmailStore)
-	err = store.OptOutAPIConsumerEmail(r.Context(), app.ID, claims.ConsumerID)
+	err := store.OptOutAPIConsumerEmail(r.Context(), app.ID, claims.ConsumerID)
 	if err != nil && !errors.Is(err, state.ErrNotFound) {
 		http.Error(w, "Could not unsubscribe; try again", http.StatusServiceUnavailable)
 		return
@@ -150,18 +146,17 @@ func (s *Service) Unsubscribe(w http.ResponseWriter, r *http.Request) {
 	writeUnsubscribePage(w, http.StatusOK, unsubscribeView{Server: app.Slug, Done: true})
 }
 
-// unsubscribeRequest resolves the app and the token from the query or the
-// form. Unsubscribing works whatever the app's sign-up or release state.
-func (s *Service) unsubscribeRequest(w http.ResponseWriter, r *http.Request) (state.App, string, bool) {
+// unsubscribeRequest verifies the token from the query or the form and
+// resolves the app it names. The link lives for a year and apps can be
+// renamed, so the app comes from the signed token; the slug in the path is
+// only for people reading the link. Unsubscribing works whatever the app's
+// sign-up or release state.
+func (s *Service) unsubscribeRequest(w http.ResponseWriter, r *http.Request) (state.App, string, upgradeClaims, bool) {
 	if _, ok := s.Host.Store().(state.APIConsumerEmailStore); !ok {
 		httpkit.NoSuchRoute(w)
-		return state.App{}, "", false
+		return state.App{}, "", upgradeClaims{}, false
 	}
-	app, err := s.Host.Store().AppBySlug(r.Context(), r.PathValue("slug"))
-	if err != nil {
-		httpkit.NoSuchRoute(w)
-		return state.App{}, "", false
-	}
+	shown := r.PathValue("slug")
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	token := r.URL.Query().Get("t")
 	if r.Method == http.MethodPost {
@@ -169,11 +164,26 @@ func (s *Service) unsubscribeRequest(w http.ResponseWriter, r *http.Request) (st
 			token = r.PostForm.Get("t")
 		}
 	}
-	if token == "" || len(token) > 1024 {
-		writeUnsubscribePage(w, http.StatusBadRequest, unsubscribeView{Server: app.Slug, Invalid: true})
-		return state.App{}, "", false
+	invalid := func() (state.App, string, upgradeClaims, bool) {
+		writeUnsubscribePage(w, http.StatusBadRequest, unsubscribeView{Server: shown, Invalid: true})
+		return state.App{}, "", upgradeClaims{}, false
 	}
-	return app, token, true
+	if token == "" || len(token) > 1024 {
+		return invalid()
+	}
+	claims, err := s.verifyUpgrade(unsubscribeTokenPrefix, token, time.Now())
+	if err != nil {
+		return invalid()
+	}
+	app, err := s.Host.Store().AppByID(r.Context(), claims.AppID)
+	if errors.Is(err, state.ErrNotFound) {
+		return invalid()
+	}
+	if err != nil {
+		http.Error(w, "Could not unsubscribe; try again", http.StatusServiceUnavailable)
+		return state.App{}, "", upgradeClaims{}, false
+	}
+	return app, token, claims, true
 }
 
 func writeUnsubscribePage(w http.ResponseWriter, status int, v unsubscribeView) {

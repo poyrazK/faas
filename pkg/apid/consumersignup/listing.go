@@ -83,7 +83,7 @@ func (s *Service) Listing(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Changelog = s.listingChangelog(r.Context(), app)
 	out.ToolScan = s.listingToolScan(r.Context(), app, listing)
-	if listing.ShowStatus && s.Host.ServerStatusReleased(r.Context(), app.AccountID) {
+	if released, err := s.Host.ServerStatusReleased(r.Context(), app.AccountID); listing.ShowStatus && err == nil && released {
 		out.Status = s.listingStatus(r.Context(), app)
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
