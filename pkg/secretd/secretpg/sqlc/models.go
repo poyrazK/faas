@@ -169,6 +169,19 @@ type McpListing struct {
 	ProbeSecret string
 }
 
+type PostgresDatabaseTask struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	DatabaseID           pgtype.UUID
+	Status               string
+	LeaseToken           pgtype.UUID
+	LeaseOwner           pgtype.Text
+	LeaseExpiresAt       pgtype.Timestamptz
+	CancelRequestedAt    pgtype.Timestamptz
+	CredentialCiphertext []byte
+	LoginDisabledAt      pgtype.Timestamptz
+}
+
 type ProjectEnvironment struct {
 	ProjectID pgtype.UUID
 	Slug      string
@@ -245,13 +258,14 @@ type SecretGroupValue struct {
 }
 
 type SecretOpenAudit struct {
-	ID       int64
-	NodeID   pgtype.UUID
-	AppID    pgtype.UUID
-	JobID    pgtype.UUID
-	Via      string
-	Entries  int32
-	OpenedAt pgtype.Timestamptz
+	ID                     int64
+	NodeID                 pgtype.UUID
+	AppID                  pgtype.UUID
+	JobID                  pgtype.UUID
+	PostgresDatabaseTaskID pgtype.UUID
+	Via                    string
+	Entries                int32
+	OpenedAt               pgtype.Timestamptz
 }
 
 type SecretVerificationAudit struct {

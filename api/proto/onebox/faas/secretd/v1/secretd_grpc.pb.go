@@ -22,23 +22,24 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Secretd_VerifyPostgresCutover_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
-	Secretd_OpenAppSecrets_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
-	Secretd_GrantPeer_FullMethodName                  = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
-	Secretd_OpenCaptureKey_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
-	Secretd_OpenSidecarEnv_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
-	Secretd_OpenLogDrainHeader_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
-	Secretd_OpenTriggerConfig_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
-	Secretd_OpenEdgeHeaderSecret_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
-	Secretd_OpenConsumerCredential_FullMethodName     = "/onebox.faas.secretd.v1.Secretd/OpenConsumerCredential"
-	Secretd_RegistryFetch_FullMethodName              = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
-	Secretd_MintInternalServiceToken_FullMethodName   = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
-	Secretd_MintWorkflowIdentity_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
-	Secretd_GrantStorageObjects_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
-	Secretd_OpenVerificationSecrets_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
-	Secretd_OpenAppSecretsForDeveloper_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
-	Secretd_CheckRegistryImages_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
-	Secretd_SealSandboxCredential_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
+	Secretd_VerifyPostgresCutover_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/VerifyPostgresCutover"
+	Secretd_OpenAppSecrets_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/OpenAppSecrets"
+	Secretd_GrantPeer_FullMethodName                     = "/onebox.faas.secretd.v1.Secretd/GrantPeer"
+	Secretd_OpenCaptureKey_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/OpenCaptureKey"
+	Secretd_OpenSidecarEnv_FullMethodName                = "/onebox.faas.secretd.v1.Secretd/OpenSidecarEnv"
+	Secretd_OpenLogDrainHeader_FullMethodName            = "/onebox.faas.secretd.v1.Secretd/OpenLogDrainHeader"
+	Secretd_OpenTriggerConfig_FullMethodName             = "/onebox.faas.secretd.v1.Secretd/OpenTriggerConfig"
+	Secretd_OpenEdgeHeaderSecret_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/OpenEdgeHeaderSecret"
+	Secretd_OpenConsumerCredential_FullMethodName        = "/onebox.faas.secretd.v1.Secretd/OpenConsumerCredential"
+	Secretd_RegistryFetch_FullMethodName                 = "/onebox.faas.secretd.v1.Secretd/RegistryFetch"
+	Secretd_MintInternalServiceToken_FullMethodName      = "/onebox.faas.secretd.v1.Secretd/MintInternalServiceToken"
+	Secretd_MintWorkflowIdentity_FullMethodName          = "/onebox.faas.secretd.v1.Secretd/MintWorkflowIdentity"
+	Secretd_GrantStorageObjects_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/GrantStorageObjects"
+	Secretd_OpenVerificationSecrets_FullMethodName       = "/onebox.faas.secretd.v1.Secretd/OpenVerificationSecrets"
+	Secretd_OpenAppSecretsForDeveloper_FullMethodName    = "/onebox.faas.secretd.v1.Secretd/OpenAppSecretsForDeveloper"
+	Secretd_CheckRegistryImages_FullMethodName           = "/onebox.faas.secretd.v1.Secretd/CheckRegistryImages"
+	Secretd_SealSandboxCredential_FullMethodName         = "/onebox.faas.secretd.v1.Secretd/SealSandboxCredential"
+	Secretd_OpenPostgresDatabaseTaskLogin_FullMethodName = "/onebox.faas.secretd.v1.Secretd/OpenPostgresDatabaseTaskLogin"
 )
 
 // SecretdClient is the client API for Secretd service.
@@ -144,6 +145,13 @@ type SecretdClient interface {
 	// and returns it sealed to the fleet recipient in the credential set's
 	// namespace. The plaintext never leaves secretd.
 	SealSandboxCredential(ctx context.Context, in *SealSandboxCredentialRequest, opts ...grpc.CallOption) (*SealSandboxCredentialResponse, error)
+	// OpenPostgresDatabaseTaskLogin opens a database task's console login for
+	// the task VM (ADR-20261204214006 amendment 2). secretd reads the task's
+	// sealed login itself and answers only the node that owns the task's
+	// unexpired lease, named by lease_token, while the task is starting and has
+	// no cancel request. The envelope must be bound to the task's account and
+	// hold only DATABASE_URL. secretd records the open first.
+	OpenPostgresDatabaseTaskLogin(ctx context.Context, in *OpenPostgresDatabaseTaskLoginRequest, opts ...grpc.CallOption) (*OpenPostgresDatabaseTaskLoginResponse, error)
 }
 
 type secretdClient struct {
@@ -333,6 +341,16 @@ func (c *secretdClient) SealSandboxCredential(ctx context.Context, in *SealSandb
 	return out, nil
 }
 
+func (c *secretdClient) OpenPostgresDatabaseTaskLogin(ctx context.Context, in *OpenPostgresDatabaseTaskLoginRequest, opts ...grpc.CallOption) (*OpenPostgresDatabaseTaskLoginResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(OpenPostgresDatabaseTaskLoginResponse)
+	err := c.cc.Invoke(ctx, Secretd_OpenPostgresDatabaseTaskLogin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecretdServer is the server API for Secretd service.
 // All implementations must embed UnimplementedSecretdServer
 // for forward compatibility.
@@ -436,6 +454,13 @@ type SecretdServer interface {
 	// and returns it sealed to the fleet recipient in the credential set's
 	// namespace. The plaintext never leaves secretd.
 	SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error)
+	// OpenPostgresDatabaseTaskLogin opens a database task's console login for
+	// the task VM (ADR-20261204214006 amendment 2). secretd reads the task's
+	// sealed login itself and answers only the node that owns the task's
+	// unexpired lease, named by lease_token, while the task is starting and has
+	// no cancel request. The envelope must be bound to the task's account and
+	// hold only DATABASE_URL. secretd records the open first.
+	OpenPostgresDatabaseTaskLogin(context.Context, *OpenPostgresDatabaseTaskLoginRequest) (*OpenPostgresDatabaseTaskLoginResponse, error)
 	mustEmbedUnimplementedSecretdServer()
 }
 
@@ -496,6 +521,9 @@ func (UnimplementedSecretdServer) CheckRegistryImages(context.Context, *CheckReg
 }
 func (UnimplementedSecretdServer) SealSandboxCredential(context.Context, *SealSandboxCredentialRequest) (*SealSandboxCredentialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SealSandboxCredential not implemented")
+}
+func (UnimplementedSecretdServer) OpenPostgresDatabaseTaskLogin(context.Context, *OpenPostgresDatabaseTaskLoginRequest) (*OpenPostgresDatabaseTaskLoginResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenPostgresDatabaseTaskLogin not implemented")
 }
 func (UnimplementedSecretdServer) mustEmbedUnimplementedSecretdServer() {}
 func (UnimplementedSecretdServer) testEmbeddedByValue()                 {}
@@ -817,6 +845,24 @@ func _Secretd_SealSandboxCredential_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Secretd_OpenPostgresDatabaseTaskLogin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OpenPostgresDatabaseTaskLoginRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecretdServer).OpenPostgresDatabaseTaskLogin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Secretd_OpenPostgresDatabaseTaskLogin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecretdServer).OpenPostgresDatabaseTaskLogin(ctx, req.(*OpenPostgresDatabaseTaskLoginRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Secretd_ServiceDesc is the grpc.ServiceDesc for Secretd service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -887,6 +933,10 @@ var Secretd_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SealSandboxCredential",
 			Handler:    _Secretd_SealSandboxCredential_Handler,
+		},
+		{
+			MethodName: "OpenPostgresDatabaseTaskLogin",
+			Handler:    _Secretd_OpenPostgresDatabaseTaskLogin_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
