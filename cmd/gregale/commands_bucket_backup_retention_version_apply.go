@@ -160,10 +160,10 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 		result.ArchiveVersionID = retirement.ArchiveVersionID
 		result.Outcomes = append(result.Outcomes, outcome)
 	}
-	for batch, payloads := range slices.Chunk(plan.Payloads, bucketBackupCleanupBatchSize) {
-		offset := batch * bucketBackupCleanupBatchSize
-		outcomes := completed.outcomes[offset : offset+len(payloads)]
-		checkpointed := offset+len(payloads) <= completed.checkpointed
+	for offset := 0; offset < len(plan.Payloads); offset += bucketBackupCleanupBatchSize {
+		end := min(offset+bucketBackupCleanupBatchSize, len(plan.Payloads))
+		payloads, outcomes := plan.Payloads[offset:end], completed.outcomes[offset:end]
+		checkpointed := end <= completed.checkpointed
 		for i, payload := range payloads {
 			if outcomes[i].State != "" {
 				continue
@@ -175,7 +175,7 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			outcomes[i] = outcome
 		}
 		if !checkpointed {
-			if err := journal.savePayloadBatch(ctx, batch, outcomes); err != nil {
+			if err := journal.savePayloadBatch(ctx, offset/bucketBackupCleanupBatchSize, outcomes); err != nil {
 				return result, err
 			}
 		}

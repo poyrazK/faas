@@ -51,7 +51,10 @@ func (j bucketBackupVersionCleanupJournal) savePayloadBatch(ctx context.Context,
 func (j bucketBackupVersionCleanupJournal) loadPayloadBatches(ctx context.Context, payloads []bucketBackupVersionCandidate,
 	listed map[bucketBackupPayloadVersion]bool, progress *bucketBackupCleanupProgress,
 ) error {
-	for batch, reviewed := range slices.Chunk(payloads, bucketBackupCleanupBatchSize) {
+	for progress.checkpointed < len(payloads) {
+		offset := progress.checkpointed
+		batch := offset / bucketBackupCleanupBatchSize
+		reviewed := payloads[offset:min(offset+bucketBackupCleanupBatchSize, len(payloads))]
 		outcomes, _, err := readBucketBackupRecord[[]bucketBackupVersionDeletionOutcome](ctx, j.store, j.payloadBatchKey(batch), bucketBackupCleanupBatchMax)
 		if errors.Is(err, s3backup.ErrMissing) {
 			return nil
