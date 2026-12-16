@@ -38278,6 +38278,59 @@ COMMENT ON TABLE public.agent_callback_revocations IS 'ADR-20261030125501 agent 
 
 
 --
+-- Name: agent_connection_limits; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_connection_limits (
+    key_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    sandboxes integer,
+    run_sandboxes integer,
+    writes_per_minute integer,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_connection_limits_run_sandboxes_check CHECK (((run_sandboxes IS NULL) OR ((run_sandboxes >= 0) AND (run_sandboxes <= 100000)))),
+    CONSTRAINT agent_connection_limits_sandboxes_check CHECK (((sandboxes IS NULL) OR ((sandboxes >= 0) AND (sandboxes <= 100000)))),
+    CONSTRAINT agent_connection_limits_writes_per_minute_check CHECK (((writes_per_minute IS NULL) OR ((writes_per_minute >= 1) AND (writes_per_minute <= 100000))))
+);
+
+
+--
+-- Name: TABLE agent_connection_limits; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_connection_limits IS 'ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.';
+
+
+--
+-- Name: agent_connection_pauses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_connection_pauses (
+    key_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    paused_at timestamp with time zone DEFAULT now() NOT NULL,
+    paused_until timestamp with time zone NOT NULL,
+    failures integer NOT NULL,
+    last_method text NOT NULL,
+    last_path text NOT NULL,
+    last_status integer NOT NULL,
+    notified_at timestamp with time zone,
+    CONSTRAINT agent_connection_pauses_check CHECK ((paused_until > paused_at)),
+    CONSTRAINT agent_connection_pauses_failures_check CHECK ((failures >= 1)),
+    CONSTRAINT agent_connection_pauses_last_method_check CHECK ((last_method = ANY (ARRAY['POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text]))),
+    CONSTRAINT agent_connection_pauses_last_path_check CHECK (((char_length(last_path) >= 1) AND (char_length(last_path) <= 512))),
+    CONSTRAINT agent_connection_pauses_last_status_check CHECK (((last_status >= 400) AND (last_status <= 599)))
+);
+
+
+--
+-- Name: TABLE agent_connection_pauses; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_connection_pauses IS 'ADR-20261213183141 §4: the failure breaker''s pause of one agent connection; apid is the only writer.';
+
+
+--
 -- Name: agent_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -38446,6 +38499,42 @@ CREATE TABLE public.agent_key_budgets (
     updated_by uuid,
     CONSTRAINT agent_key_budgets_monthly_cents_check CHECK (((monthly_cents IS NULL) OR ((monthly_cents >= 0) AND (monthly_cents <= 100000000))))
 );
+
+
+--
+-- Name: agent_pause_notifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_pause_notifications (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    key_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    agent_name text NOT NULL,
+    paused_until timestamp with time zone NOT NULL,
+    failures integer NOT NULL,
+    last_method text NOT NULL,
+    last_path text NOT NULL,
+    last_status integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_pause_notifications_agent_name_check CHECK ((char_length(agent_name) <= 256)),
+    CONSTRAINT agent_pause_notifications_attempts_check CHECK ((attempts >= 0)),
+    CONSTRAINT agent_pause_notifications_failures_check CHECK ((failures >= 1)),
+    CONSTRAINT agent_pause_notifications_last_method_check CHECK ((last_method = ANY (ARRAY['POST'::text, 'PUT'::text, 'PATCH'::text, 'DELETE'::text]))),
+    CONSTRAINT agent_pause_notifications_last_path_check CHECK (((char_length(last_path) >= 1) AND (char_length(last_path) <= 512))),
+    CONSTRAINT agent_pause_notifications_last_status_check CHECK (((last_status >= 400) AND (last_status <= 599))),
+    CONSTRAINT agent_pause_notifications_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE agent_pause_notifications; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_pause_notifications IS 'ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.';
 
 
 --
@@ -42376,7 +42465,7 @@ CREATE TABLE public.app_webhooks (
     data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -74339,6 +74428,7 @@ CREATE TABLE public.sandbox_sessions (
     browser_request_rules jsonb,
     browser_request_rules_revision bigint DEFAULT 0 NOT NULL,
     browser_request_rules_applied bigint DEFAULT 0 NOT NULL,
+    created_by_run_token_id uuid,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -74523,6 +74613,13 @@ COMMENT ON COLUMN public.sandbox_sessions.network_credentials_update IS 'ADR-202
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.network_live_lease IS 'ADR-20261210094342 the lease token that recorded network_live_update and network_credentials_update; they hold only under it.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.created_by_run_token_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.created_by_run_token_id IS 'ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.';
 
 
 --
@@ -78420,6 +78517,22 @@ ALTER TABLE ONLY public.agent_callback_revocations
 
 
 --
+-- Name: agent_connection_limits agent_connection_limits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_connection_limits
+    ADD CONSTRAINT agent_connection_limits_pkey PRIMARY KEY (key_id);
+
+
+--
+-- Name: agent_connection_pauses agent_connection_pauses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_connection_pauses
+    ADD CONSTRAINT agent_connection_pauses_pkey PRIMARY KEY (key_id);
+
+
+--
 -- Name: agent_deliveries agent_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -78473,6 +78586,14 @@ ALTER TABLE ONLY public.agent_github_subscriptions
 
 ALTER TABLE ONLY public.agent_key_budgets
     ADD CONSTRAINT agent_key_budgets_pkey PRIMARY KEY (key_id);
+
+
+--
+-- Name: agent_pause_notifications agent_pause_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_pause_notifications
+    ADD CONSTRAINT agent_pause_notifications_pkey PRIMARY KEY (id);
 
 
 --
@@ -96270,6 +96391,13 @@ CREATE INDEX agent_github_subscriptions_endpoint_idx ON public.agent_github_subs
 --
 
 CREATE INDEX agent_github_subscriptions_repository_idx ON public.agent_github_subscriptions USING btree (account_id, repository, expires_at);
+
+
+--
+-- Name: agent_pause_notifications_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_pause_notifications_due_idx ON public.agent_pause_notifications USING btree (available_at) WHERE (state = 'pending'::text);
 
 
 --
@@ -119954,6 +120082,22 @@ ALTER TABLE ONLY public.agent_callback_revocations
 
 
 --
+-- Name: agent_connection_limits agent_connection_limits_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_connection_limits
+    ADD CONSTRAINT agent_connection_limits_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_connection_pauses agent_connection_pauses_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_connection_pauses
+    ADD CONSTRAINT agent_connection_pauses_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_deliveries agent_deliveries_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120007,6 +120151,14 @@ ALTER TABLE ONLY public.agent_github_subscriptions
 
 ALTER TABLE ONLY public.agent_key_budgets
     ADD CONSTRAINT agent_key_budgets_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_pause_notifications agent_pause_notifications_key_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_pause_notifications
+    ADD CONSTRAINT agent_pause_notifications_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
 
 
 --

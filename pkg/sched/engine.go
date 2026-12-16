@@ -2792,20 +2792,15 @@ func (e *Engine) ensureWake(ctx context.Context, appID, deploymentID string, wak
 	var verifyStarted time.Time
 	if lifecycleChanged {
 		verifyStarted = time.Now()
-		latestApp, readErr := e.store.AppByID(leaderCtx, appID)
+		lifecycle, readErr := state.ReadAppWakeLifecycle(leaderCtx, e.store, appID)
 		if readErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify app lifecycle after boot: %w", readErr)
+			out.Err = fmt.Errorf("sched: EnsureWake: %w", readErr)
 			return out, out.Err
 		}
-		latestAccount, accountErr := state.AppResourceAccount(leaderCtx, e.store, latestApp)
-		if accountErr != nil {
-			out.Err = fmt.Errorf("sched: EnsureWake: verify account lifecycle after boot: %w", accountErr)
-			return out, out.Err
-		}
-		if latestApp.Status != state.AppActive || !latestAccount.Active() {
+		if lifecycle.Status != state.AppActive || lifecycle.InactiveOwner != nil {
 			_, parkErr := e.ParkApp(context.WithoutCancel(leaderCtx), appID)
-			if !latestAccount.Active() {
-				out.Err = errors.Join(ErrPermanentWake, latestAccount.InactiveProblem(), parkErr)
+			if lifecycle.InactiveOwner != nil {
+				out.Err = errors.Join(ErrPermanentWake, lifecycle.InactiveOwner, parkErr)
 			} else {
 				out.Err = errors.Join(ErrPermanentWake, api.NewProblem(http.StatusConflict, api.CodeConflict,
 					"App was parked during wake", "the newer park request took precedence"), parkErr)
