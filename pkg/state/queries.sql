@@ -33947,7 +33947,8 @@ JOIN apps parent ON parent.id = sqlc.arg(parent_app_id)::uuid
     AND parent.slug = preview.preview_of_slug AND parent.preview_of_slug IS NULL AND parent.deleted_at IS NULL
     AND parent.root_dir IS NOT DISTINCT FROM preview.root_dir
 WHERE preview.id = sqlc.arg(preview_app_id)::uuid AND preview.account_id = sqlc.arg(account_id)::uuid
-  AND preview.slug = sqlc.arg(preview_slug)::text AND preview.preview_pr_number IS NULL
+  -- The app writer stores 0 for previews created without a pull request.
+  AND preview.slug = sqlc.arg(preview_slug)::text AND coalesce(preview.preview_pr_number, 0) = 0
   AND preview.visibility = 'internal' AND preview.project_id IS NULL AND preview.preview_pr_state = 'open'
   AND preview.deleted_at IS NULL AND preview.preview_expires_at > now()
   AND d.id = sqlc.arg(deployment_id)::uuid AND d.app_id = preview.id AND d.pr_number IS NULL

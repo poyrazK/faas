@@ -107666,7 +107666,8 @@ JOIN apps parent ON parent.id = $7::uuid
     AND parent.slug = preview.preview_of_slug AND parent.preview_of_slug IS NULL AND parent.deleted_at IS NULL
     AND parent.root_dir IS NOT DISTINCT FROM preview.root_dir
 WHERE preview.id = $2::uuid AND preview.account_id = $3::uuid
-  AND preview.slug = $4::text AND preview.preview_pr_number IS NULL
+  -- The app writer stores 0 for previews created without a pull request.
+  AND preview.slug = $4::text AND coalesce(preview.preview_pr_number, 0) = 0
   AND preview.visibility = 'internal' AND preview.project_id IS NULL AND preview.preview_pr_state = 'open'
   AND preview.deleted_at IS NULL AND preview.preview_expires_at > now()
   AND d.id = $5::uuid AND d.app_id = preview.id AND d.pr_number IS NULL
