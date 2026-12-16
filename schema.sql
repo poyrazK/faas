@@ -54937,6 +54937,36 @@ CREATE TABLE public.issue_resolutions (
 
 
 --
+-- Name: issue_runtime_log_evidence; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.issue_runtime_log_evidence (
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    instance_id uuid NOT NULL,
+    failed_at timestamp with time zone NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    lines jsonb DEFAULT '[]'::jsonb NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT issue_runtime_log_evidence_attempts_chk CHECK ((attempts >= 0)),
+    CONSTRAINT issue_runtime_log_evidence_lines_chk CHECK (((jsonb_typeof(lines) = 'array'::text) AND (jsonb_array_length(lines) <= 20) AND (octet_length((lines)::text) <= 65536))),
+    CONSTRAINT issue_runtime_log_evidence_status_chk CHECK ((status = ANY (ARRAY['pending'::text, 'attached'::text, 'none'::text])))
+);
+
+
+--
+-- Name: TABLE issue_runtime_log_evidence; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.issue_runtime_log_evidence IS 'Redacted last log lines of the instance behind a runtime failure occurrence (ADR-20261215205834).';
+
+
+--
 -- Name: issue_slack_action_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -65548,12 +65578,22 @@ CREATE TABLE public.product_control_receipts (
     admission_evidence jsonb,
     resolved_state text DEFAULT ''::text NOT NULL,
     resolved_at timestamp with time zone,
+    max_units bigint DEFAULT 0 NOT NULL,
+    usage_unit text DEFAULT ''::text NOT NULL,
+    usage_result_field text DEFAULT ''::text NOT NULL,
+    usage_price_millicents bigint DEFAULT 0 NOT NULL,
+    included_units bigint DEFAULT 0 NOT NULL,
+    units bigint DEFAULT 0 NOT NULL,
+    units_reported boolean DEFAULT false NOT NULL,
+    units_capped boolean DEFAULT false NOT NULL,
+    usage_amount_millicents bigint DEFAULT 0 NOT NULL,
     CONSTRAINT product_control_receipts_admission_evidence_check CHECK (((admission_evidence IS NULL) OR (jsonb_typeof(admission_evidence) = 'object'::text))),
     CONSTRAINT product_control_receipts_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT product_control_receipts_period_check CHECK ((period ~ '^[0-9]{4}-[0-9]{2}$'::text)),
     CONSTRAINT product_control_receipts_resolved_state_check CHECK ((resolved_state = ANY (ARRAY[''::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT product_control_receipts_unit_price_millicents_check CHECK (((unit_price_millicents >= 0) AND (unit_price_millicents <= 1000000000))),
-    CONSTRAINT product_receipt_resolution CHECK (((resolved_state = ''::text) = (resolved_at IS NULL)))
+    CONSTRAINT product_receipt_resolution CHECK (((resolved_state = ''::text) = (resolved_at IS NULL))),
+    CONSTRAINT product_receipt_usage CHECK ((((max_units = 0) AND (usage_unit = ''::text) AND (usage_result_field = ''::text) AND (usage_price_millicents = 0) AND (included_units = 0) AND (units = 0) AND (NOT units_reported) AND (NOT units_capped) AND (usage_amount_millicents = 0)) OR (((max_units >= 1) AND (max_units <= 1000000000)) AND (usage_unit <> ''::text) AND (usage_result_field <> ''::text) AND ((usage_price_millicents >= 0) AND (usage_price_millicents <= 10000000)) AND ((included_units >= 0) AND (included_units <= max_units)) AND ((units >= 0) AND (units <= max_units)) AND (usage_amount_millicents >= 0) AND ((resolved_state = 'succeeded'::text) OR ((units = 0) AND (NOT units_reported) AND (NOT units_capped) AND (usage_amount_millicents = 0))))))
 );
 
 
@@ -85526,6 +85566,14 @@ ALTER TABLE ONLY public.issue_resolutions
 
 
 --
+-- Name: issue_runtime_log_evidence issue_runtime_log_evidence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_runtime_log_evidence
+    ADD CONSTRAINT issue_runtime_log_evidence_pkey PRIMARY KEY (app_id, deployment_id, event_id);
+
+
+--
 -- Name: issue_slack_action_messages issue_slack_action_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -101905,6 +101953,13 @@ CREATE INDEX issue_ingest_tokens_app_idx ON public.issue_ingest_tokens USING btr
 --
 
 CREATE INDEX issue_ingest_tokens_expiry_idx ON public.issue_ingest_tokens USING btree (expires_at, id);
+
+
+--
+-- Name: issue_runtime_log_evidence_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX issue_runtime_log_evidence_due_idx ON public.issue_runtime_log_evidence USING btree (next_attempt_at) WHERE (status = 'pending'::text);
 
 
 --
@@ -128253,6 +128308,14 @@ ALTER TABLE ONLY public.issue_releases
 
 ALTER TABLE ONLY public.issue_resolutions
     ADD CONSTRAINT issue_resolutions_issue_id_fkey FOREIGN KEY (issue_id) REFERENCES public.app_issues(id) ON DELETE CASCADE;
+
+
+--
+-- Name: issue_runtime_log_evidence issue_runtime_log_evidence_app_id_deployment_id_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.issue_runtime_log_evidence
+    ADD CONSTRAINT issue_runtime_log_evidence_app_id_deployment_id_event_id_fkey FOREIGN KEY (app_id, deployment_id, event_id) REFERENCES public.issue_events(app_id, deployment_id, event_id) ON DELETE CASCADE;
 
 
 --

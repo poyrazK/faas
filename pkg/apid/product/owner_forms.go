@@ -148,7 +148,7 @@ func ownerValidateAction(a ownerAction, confirmed bool) error {
 		}
 	case "credit":
 		amount, err := strconv.ParseInt(a.Amount, 10, 64)
-		if err != nil || amount <= 0 || amount > api.ProductControlMaxUnitPriceMillicents || strconv.FormatInt(amount, 10) != a.Amount || !ownerUUID(a.Operation) || !ownerText(a.Reason, api.ProductControlBillingReasonMaxBytes) || (confirmed && !ownerUUID(a.ID)) {
+		if err != nil || amount <= 0 || amount > api.ProductControlMaxRunChargeMillicents || strconv.FormatInt(amount, 10) != a.Amount || !ownerUUID(a.Operation) || !ownerText(a.Reason, api.ProductControlBillingReasonMaxBytes) || (confirmed && !ownerUUID(a.ID)) {
 			return state.ErrInvalidArgument
 		}
 	case "issue_invoice", "send_stripe_reminder":

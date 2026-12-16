@@ -16,18 +16,25 @@ import (
 // the price of the next start, so a concurrent start that uses the last
 // included one, or the trial ending, makes the confirmation stale
 // (ADR-20261021154511, ADR-20261021195901). paidStarts are the month's
-// starts outside the trial.
-func Quote(account, app, tenant, feature string, catalog api.ProductCatalog, customer api.ProductCustomer, period string, paidStarts int64, now time.Time) string {
+// starts outside the trial. When the grant includes units of a usage-priced
+// feature it also binds the included units left, which a concurrent start
+// can take (ADR-20261216100339).
+func Quote(account, app, tenant, feature string, catalog api.ProductCatalog, customer api.ProductCustomer, period string, paidStarts, includedUnitsUsed int64, now time.Time) string {
 	grant := catalog.Spec.Plans[customer.Plan].Features[feature]
-	var next *int64
+	var next, unitsLeft *int64
 	if price, _, bind := StartPrice(grant, customer, paidStarts, now); bind {
 		next = &price
+	}
+	if grant.IncludedUnits > 0 {
+		left := max(0, grant.IncludedUnits-includedUnitsUsed)
+		unitsLeft = &left
 	}
 	encoded, _ := json.Marshal(struct {
 		Account, App, Tenant, Feature, Revision, Plan, Currency, Period string
 		Grant                                                           api.ProductFeatureGrant
 		NextPrice                                                       *int64 `json:",omitempty"`
-	}{account, app, tenant, feature, catalog.Revision, customer.Plan, catalog.Spec.Currency, period, grant, next})
+		IncludedUnitsLeft                                               *int64 `json:",omitempty"`
+	}{account, app, tenant, feature, catalog.Revision, customer.Plan, catalog.Spec.Currency, period, grant, next, unitsLeft})
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
 }

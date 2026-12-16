@@ -7,9 +7,9 @@ starts until a workload is called. Use a branch to try a change, run a
 migration or a destructive test, or show a reviewer a working copy, then
 delete it or let it expire.
 
-Environment branches are not yet available to every account. While they are
-off, `gregale environment branch` is hidden and the API answers
-`409 environment_branch_unavailable`.
+Environment branches are in beta on the Hobby, Pro and Scale plans. The Free
+plan includes no branches: `gregale environment branch` is hidden there, and
+creating one is refused with the plan's branch limit.
 
 ## Create a branch
 
@@ -202,17 +202,16 @@ missing in the branch, so the app may fail to start until you set it.
 - Branches you make yourself with `gregale environment branch` are not pull
   request previews: they copy production's secrets.
 
-Branch previews are not yet available to every account. While environment
-branches are off for your account, a project on branch previews gets
-preview apps, with nothing about branches on the pull request, and
-switching a project to `--preview-mode branch` is refused with
-`409 environment_branch_unavailable` while they are off on the platform.
+Branch previews need environment branches, so they are in beta on the
+Hobby, Pro and Scale plans too. On the Free plan a project on branch
+previews gets preview apps, with nothing about branches on the pull
+request.
 
 ## Plans and limits
 
 | Plan | Branches at once |
 | --- | ---: |
-| Free | 1 |
+| Free | — (not in the beta) |
 | Hobby | 2 |
 | Pro | 5 |
 | Scale | 20 |

@@ -1,4 +1,4 @@
--- filename: 20261216081142100_sandbox_running_billing.sql
+-- filename: 20261216175027100_sandbox_running_billing.sql
 -- migration-compat: expand
 --
 -- ADR-20261214155209 amendment 1: running sandbox sessions bill through

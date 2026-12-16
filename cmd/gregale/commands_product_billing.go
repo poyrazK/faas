@@ -81,7 +81,7 @@ func validateProductBillingCommand(c productCommand) error {
 		if !validID(c.operation) {
 			return errors.New("--operation UUID is required (or --fee to credit the plan fee)")
 		}
-		if c.verb == "statements credit" && (!validID(c.billingID) || c.amountMillicents <= 0 || c.amountMillicents > api.ProductControlMaxUnitPriceMillicents) {
+		if c.verb == "statements credit" && (!validID(c.billingID) || c.amountMillicents <= 0 || c.amountMillicents > api.ProductControlMaxRunChargeMillicents) {
 			return errors.New("--id must be a stable credit UUID and --amount-millicents must fit the per-operation price limit")
 		}
 	case "statements handoff", "statements handoff-status", "statements export", "statements export-status", "statements export-credit", "statements export-credit-status":

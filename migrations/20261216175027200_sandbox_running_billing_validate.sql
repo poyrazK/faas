@@ -1,8 +1,8 @@
--- filename: 20261216081142200_sandbox_running_billing_validate.sql
+-- filename: 20261216175027200_sandbox_running_billing_validate.sql
 -- migration-compat: expand
 --
 -- ADR-20261214155209 amendment 1, step 2: prove the wider usage checks added
--- by 20261216081142100 and drop the v2 ones they replace. Existing rows
+-- by 20261216175027100 and drop the v2 ones they replace. Existing rows
 -- satisfy both; only after this may the sweep write meter_kind 'sandbox'.
 
 -- +goose Up
@@ -19,7 +19,7 @@ ALTER TABLE usage_daily DROP CONSTRAINT IF EXISTS usage_daily_meter_kind_check_v
 ALTER TABLE usage_daily DROP CONSTRAINT IF EXISTS usage_daily_job_identity_check_v2;
 
 -- +goose Down
--- The v2 checks come back NOT VALID before 20261216081142100's down drops
+-- The v2 checks come back NOT VALID before 20261216175027100's down drops
 -- the v3 ones, so usage rows are never unchecked.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin

@@ -193,6 +193,32 @@ type IssueOccurrence struct {
 	DebugRequestID           string                    `json:"debug_request_id,omitempty"`
 	Attribution              string                    `json:"attribution"`
 	GroupingExplanation      *IssueGroupingExplanation `json:"grouping_explanation,omitempty"`
+	// RuntimeLogs are the instance's last log lines before a runtime failure
+	// (ADR-20261215205834). Only occurrence detail carries them; webhooks,
+	// Slack and email never do.
+	RuntimeLogs *IssueRuntimeLogs `json:"runtime_logs,omitempty"`
+}
+
+// Runtime log evidence states.
+const (
+	IssueRuntimeLogsPending  = "pending"
+	IssueRuntimeLogsAttached = "attached"
+	IssueRuntimeLogsNone     = "none"
+)
+
+// IssueRuntimeLogs is a runtime occurrence's log evidence: pending until the
+// archive is read, then attached with lines, or none when nothing was
+// archived in time.
+type IssueRuntimeLogs struct {
+	Status string                `json:"status"`
+	Lines  []IssueRuntimeLogLine `json:"lines"`
+}
+
+// IssueRuntimeLogLine is one redacted line, oldest first.
+type IssueRuntimeLogLine struct {
+	At     time.Time `json:"at"`
+	Stream string    `json:"stream"`
+	Line   string    `json:"line"`
 }
 
 // IssueGroupingFrame is canonical evidence selected from an occurrence's frames.

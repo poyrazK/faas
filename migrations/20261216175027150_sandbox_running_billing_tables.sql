@@ -1,8 +1,8 @@
--- filename: 20261216081142150_sandbox_running_billing_tables.sql
+-- filename: 20261216175027150_sandbox_running_billing_tables.sql
 -- migration-compat: expand
 --
 -- ADR-20261214155209 amendment 1: the billing sweep's per-session cursor and
--- the shadow month. Separate from 20261216081142100 so neither transaction
+-- the shadow month. Separate from 20261216175027100 so neither transaction
 -- locks more than three existing tables.
 
 -- +goose Up
