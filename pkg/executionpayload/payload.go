@@ -306,7 +306,7 @@ func cloneFiles(files []api.ExecutionFile) []api.ExecutionFile {
 }
 
 func identityForKID(identities []*agekey.Identity, kid string) *agekey.Identity {
-	if strings.TrimSpace(kid) != kid || kid == "" || len(kid) > 255 {
+	if strings.TrimSpace(kid) != kid || kid == "" || len(kid) > api.AgeRecipientMaxBytes {
 		return nil
 	}
 	for _, identity := range identities {
