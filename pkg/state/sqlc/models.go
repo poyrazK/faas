@@ -634,6 +634,15 @@ type AgentHumanInput struct {
 	NextAttemptAt  pgtype.Timestamptz
 }
 
+type AgentInboxPayload struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	AppID      pgtype.UUID
+	EndpointID pgtype.UUID
+	Body       []byte
+	CreatedAt  pgtype.Timestamptz
+}
+
 type AgentKeyBudget struct {
 	KeyID        pgtype.UUID
 	MonthlyCents pgtype.Int8

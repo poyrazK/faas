@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -91,6 +92,19 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 	}
 	if problem == nil && caller != nil {
 		_, problem = caller.endpoint(ctx, h.Inbox, g.EndpointID)
+	}
+	// Check before dispatch, including reads, unknown operations and
+	// argument refusals. Only the original queue handler can replay a wait.
+	if problem == nil && h.WorkQueues != nil && len(inv.ID) <= 512 && !strings.ContainsRune(inv.ID, 0) {
+		owner, err := h.WorkQueues.AgentWaitOwner(ctx, g.EndpointID, g.ThreadID, inv.ID)
+		switch {
+		case err != nil:
+			problem = api.ErrCapacity("could not check pending tool calls")
+		case owner != "" && inv.Operation != "gregale_"+owner:
+			problem = toolCallConflict()
+		case owner != "":
+			inv.reserved = true
+		}
 	}
 	if problem == nil {
 		problem = handle(ctx, g, inv, caller)

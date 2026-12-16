@@ -525,6 +525,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
 	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,

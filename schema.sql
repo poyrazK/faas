@@ -39280,6 +39280,21 @@ CREATE TABLE public.agent_human_inputs (
 
 
 --
+-- Name: agent_inbox_payloads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_inbox_payloads (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    body bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT agent_inbox_payloads_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 8192)))
+);
+
+
+--
 -- Name: agent_key_budgets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -79031,6 +79046,14 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 
 --
+-- Name: agent_inbox_payloads agent_inbox_payloads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_payloads
+    ADD CONSTRAINT agent_inbox_payloads_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_key_budgets agent_key_budgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -96954,6 +96977,34 @@ CREATE INDEX agent_human_input_gc ON public.agent_human_inputs USING btree (clos
 --
 
 CREATE INDEX agent_human_input_pending ON public.agent_human_inputs USING btree (account_id, expires_at) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: agent_inbox_payloads_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_payloads_account_idx ON public.agent_inbox_payloads USING btree (account_id);
+
+
+--
+-- Name: agent_inbox_payloads_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_payloads_app_idx ON public.agent_inbox_payloads USING btree (app_id);
+
+
+--
+-- Name: agent_inbox_payloads_cleanup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_payloads_cleanup_idx ON public.agent_inbox_payloads USING btree (created_at);
+
+
+--
+-- Name: agent_inbox_payloads_endpoint_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_inbox_payloads_endpoint_idx ON public.agent_inbox_payloads USING btree (endpoint_id);
 
 
 --
@@ -121006,6 +121057,30 @@ ALTER TABLE ONLY public.agent_human_inputs
 
 ALTER TABLE ONLY public.agent_human_inputs
     ADD CONSTRAINT agent_human_inputs_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_inbox_payloads agent_inbox_payloads_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_payloads
+    ADD CONSTRAINT agent_inbox_payloads_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_inbox_payloads agent_inbox_payloads_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_payloads
+    ADD CONSTRAINT agent_inbox_payloads_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_inbox_payloads agent_inbox_payloads_endpoint_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_inbox_payloads
+    ADD CONSTRAINT agent_inbox_payloads_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
 
 
 --

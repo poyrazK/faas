@@ -463,3 +463,10 @@ INFINITY_TEST_DATABASE_URL=postgres://localhost/agent_test?sslmode=disable cargo
 
 The second command also runs the store contract and a two-step agent against
 a real Postgres.
+
+## Private inbox delivery
+
+The runtime resolves private tool replies through the configured Gregale API
+with the app's workload token. Keep the new runtime in place while private
+messages are pending. The control plane retains encrypted bodies for 48
+hours. Your app still owns the conversation data it saves in Postgres.

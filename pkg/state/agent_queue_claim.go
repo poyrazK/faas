@@ -223,6 +223,16 @@ func extendAgentClaim(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, acct
 	return out, nil
 }
 
+// AgentWaitOwner also covers waits that have leased work but still need
+// their inbox append acknowledged.
+func (s *PgStore) AgentWaitOwner(ctx context.Context, endpoint, thread, call string) (string, error) {
+	owner, err := sqlc.New().AgentWaitOwner(ctx, s.pool, sqlc.AgentWaitOwnerParams{EndpointID: mustPgUUID(endpoint), ThreadID: thread, ToolCallID: call})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return owner, err
+}
+
 // A waiter is a single pending RAP result, never a long-running VM or
 // open connection. Multiple apid workers take disjoint batches.
 func (s *PgStore) ClaimAgentQueueWaiters(ctx context.Context, n int32) ([]AgentQueueRequest, error) {
@@ -247,6 +257,9 @@ func (s *PgStore) AckAgentQueueWaiter(ctx context.Context, id string) error {
 }
 
 func (s *PgStore) SweepAgentQueueCalls(ctx context.Context, now time.Time) error {
+	if err := sqlc.New().SweepAgentInboxPayloads(ctx, s.pool); err != nil {
+		return err
+	}
 	if err := sqlc.New().ExpireHeldAgentWork(ctx, s.pool); err != nil {
 		return err
 	}

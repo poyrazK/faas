@@ -262,6 +262,7 @@ var registry = []Spec{
 		// include validation details, so its receipt is sealed as well.
 		cols("agent_handoffs", "request_body", "result_body"),
 		cols("agent_human_inputs", "definition", "answer"),
+		cols("agent_inbox_payloads", "body"),
 		cols("agent_webhook_receipts", "event_body"),
 		cols("agent_queue_calls", "receipt"),
 		cols("agent_work_checkpoints", "state_data"),

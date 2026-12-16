@@ -183,6 +183,19 @@ func (f *eventFixture) wakeQueue(t *testing.T, want int) {
 	}
 }
 
+func TestParkedQueueCallOwnsInboxUntilDelivery(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	f.parkQueue(t, "worker", "wait")
+	expectToolCallConflict(t, f, "worker", "queue_status", "wait", map[string]any{"queue": "jobs"})
+	expectToolCallConflict(t, f, "worker", "claim_work", "wait", map[string]any{"queue": "jobs", "wait_seconds": -1})
+	expectToolCallConflict(t, f, "worker", "claim_work", "wait", map[string]any{"queue": "missing"})
+	expectToolCallConflict(t, f, "worker", "unknown", "wait", map[string]any{})
+	queueResult(t, f.call(t, "sender", "enqueue", "put", map[string]any{"queue": "jobs", "payload": "job"}), "queued")
+	f.wakeQueue(t, 1)
+	queueResult(t, resultText(t, f.inbox.messages[1]), "claimed")
+	f.wakeQueue(t, 0)
+}
+
 func TestAgentQueueWakeRetriesCapabilityLookup(t *testing.T) {
 	f, _ := newAgentQueueFixture(t)
 	f.parkQueue(t, "worker", "wait")

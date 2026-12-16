@@ -26,6 +26,7 @@ const (
 )
 
 type WorkQueueStore interface {
+	AgentWaitOwner(context.Context, string, string, string) (string, error)
 	AgentQueue(context.Context, state.AgentQueueRequest) (state.AgentQueueResult, error)
 	ClaimAgentQueueWaiters(context.Context, int32) ([]state.AgentQueueRequest, error)
 	AckAgentQueueWaiter(context.Context, string) error
@@ -129,6 +130,9 @@ func (h *Handler) queueTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	}
 	in, err := parseQueueTool(inv)
 	if err != nil {
+		if inv.reserved {
+			return toolCallConflict()
+		}
 		noteQueueResult(ctx, "invalid_arguments")
 		return h.answerTool(ctx, g, inv, err.Error())
 	}
@@ -147,7 +151,7 @@ func (h *Handler) queueTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	in.IssuerOrg, in.IssuerAccount, in.IssuerRevision = g.IssuerOrgID, g.IssuerAccountID, g.IssuerOrgVersion
 	in.IssuedAt, in.RevokedBefore = g.IssuedAt, revoked
 	out, err := h.WorkQueues.AgentQueue(ctx, in)
-	if errors.Is(err, state.ErrAgentQueueCall) {
+	if errors.Is(err, state.ErrAgentQueueCall) || inv.reserved && err != nil && queueToolError(err) != "" {
 		return toolCallConflict()
 	}
 	if err != nil {
@@ -248,6 +252,9 @@ func (h *Handler) resumeQueueClaim(ctx context.Context, in state.AgentQueueReque
 	operation := toolClaimWork
 	if inv.Operation == toolWaitForResults {
 		operation = toolWaitForResults
+	}
+	if operation == toolClaimWork && err == nil {
+		ctx = privateInbox(ctx, g)
 	}
 	if err := h.appendToolReply(ctx, g, operation, post); err != nil {
 		// A prior append can outlive both its acknowledgement and the

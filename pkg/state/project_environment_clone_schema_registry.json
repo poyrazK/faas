@@ -24526,6 +24526,18 @@
     "kind": "operational"
   },
   {
+    "table": "agent_inbox_payloads",
+    "columns": [
+      "account_id",
+      "app_id",
+      "body",
+      "created_at",
+      "endpoint_id",
+      "id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_resource_locks",
     "columns": [
       "account_id",

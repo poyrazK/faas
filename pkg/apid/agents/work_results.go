@@ -324,6 +324,11 @@ func parseWorkResultTool(inv rapInvocation, in state.AgentQueueRequest) (state.A
 
 // Measure the entire escaped RAP post before advancing the page cursor.
 func (h *Handler) answerQueueTool(ctx context.Context, g CallbackToken, inv rapInvocation, out state.AgentQueueResult) *api.Problem {
+	switch inv.Operation {
+	case toolClaimWork, toolGetWorkResult, toolGetBatch, toolGetDependencyResults, toolGetWorkContract,
+		toolGetWorkValidationErrors, toolValidateWorkOutput, toolCompleteWork, toolGetWorkCheckpoint:
+		ctx = privateInbox(ctx, g)
+	}
 	for {
 		body, err := json.Marshal(out)
 		if err != nil {

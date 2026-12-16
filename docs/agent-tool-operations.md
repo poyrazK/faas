@@ -49,6 +49,42 @@ status 1 means a mismatch. Exit status 2 means invalid input.
 | Events, handoffs, human input, locks and memory | Agent store, callback delivery, thread revocation and cleanup |
 | Queues and pools | PostgreSQL queue store, pull binding and configured worker endpoint |
 
+## Deliver private inbox messages
+
+Upgrade the agent runtime before enabling the new tools. The bundled Rust
+and Node starters accept both ordinary callbacks and private references.
+Custom consumers must resolve references before handing data to the RAP
+bridge. Keep resolution available throughout a rollback until outstanding
+messages have drained.
+
+For a private tool result or event, the decoded inbox data contains only
+`{"gregale_inbox_payload":"<uuid>"}`. The consumer group and trigger
+ledger carry that reference. The control plane seals the original body
+with the account key in the same transaction as the inbox append. A retry
+reuses the same message sequence and reference.
+
+Send a `POST` to `/v1/agent-tools/inbox/resolve` on your configured Gregale API
+origin with the app's `gregale:agents` workload token. Copy the endpoint
+from the trigger record and the other routing fields from its metadata.
+
+```json
+{
+  "gregale_inbox_payload": "<uuid>",
+  "endpoint_id": "<endpoint uuid>",
+  "thread_id": "triage",
+  "message_id": "<message id>",
+  "kind": "tool_result"
+}
+```
+
+Use the returned JSON as the original callback. The same request accepts
+`kind` set to `event` for subscriptions. Retry temporary failures before
+acknowledging delivery. A missing, revoked, mismatched or expired reference
+returns HTTP 404. References expire 48 hours after publication. A consumer
+that stores the resolved text in its own conversation history is responsible
+for protecting that copy. The migration applies to new deliveries and leaves
+existing history unchanged.
+
 ## Canary a job before rollout
 
 Discovery proves which tools are offered. Verify execution separately with

@@ -123,6 +123,8 @@ func TestAgentWorkWait(t *testing.T) {
 	f, _ := newAgentQueueFixture(t)
 	b := submitBatch(t, f, "one", "two")
 	parkResults(t, f, b.BatchID, "first-ready", "any")
+	expectToolCallConflict(t, f, "producer", "queue_status", "first-ready", map[string]any{"queue": "jobs"})
+	expectToolCallConflict(t, f, "producer", "wait_for_results", "first-ready", map[string]any{"queue": "jobs"})
 	expectToolCallConflict(t, f, "producer", "wait_for_results", "first-ready", map[string]any{
 		"queue": "jobs", "batch_id": b.BatchID, "mode": "all", "wait_seconds": 120,
 	})

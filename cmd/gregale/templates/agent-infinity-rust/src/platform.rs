@@ -108,6 +108,23 @@ impl Platform {
         Ok(token)
     }
 
+    pub async fn resolve_inbox(
+        &self,
+        request: serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, PlatformError> {
+        let res = self
+            .http
+            .post(format!("{}{TOOLSET_PATH}/inbox/resolve", self.api_url))
+            .bearer_auth(self.token().await?)
+            .json(&request)
+            .send()
+            .await?;
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None); // expired or revoked
+        }
+        Ok(Some(res.error_for_status()?.json().await?))
+    }
+
     async fn call(
         &self,
         path: &str,

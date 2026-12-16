@@ -530,6 +530,32 @@ func (q *Queries) AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg Agent
 	return items, nil
 }
 
+const agentWaitOwner = `-- name: AgentWaitOwner :one
+SELECT operation FROM agent_queue_calls c
+ WHERE c.endpoint_id=$1 AND c.thread_id=$2
+ AND c.tool_call_id=$3 AND c.wait_until IS NOT NULL
+UNION ALL
+SELECT operation FROM agent_result_calls c
+ WHERE c.endpoint_id=$1 AND c.thread_id=$2
+ AND c.tool_call_id=$3 AND c.wait_until IS NOT NULL
+LIMIT 1
+`
+
+type AgentWaitOwnerParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+}
+
+// A parked call owns its callback even before it has a result. Reads and
+// argument refusals share the same ID namespace as queue writes.
+func (q *Queries) AgentWaitOwner(ctx context.Context, db DBTX, arg AgentWaitOwnerParams) (string, error) {
+	row := db.QueryRow(ctx, agentWaitOwner, arg.EndpointID, arg.ThreadID, arg.ToolCallID)
+	var operation string
+	err := row.Scan(&operation)
+	return operation, err
+}
+
 const agentWorkArtifactLineage = `-- name: AgentWorkArtifactLineage :many
 SELECT o.id,o.name,o.artifact_id,o.published_at,u.consumer_id,u.imported_at
  FROM agent_work_publications o LEFT JOIN agent_work_artifact_uses u ON u.publication_id=o.id
@@ -2366,6 +2392,32 @@ func (q *Queries) QueueLeasesByInstance(ctx context.Context, db DBTX, appID pgty
 	return items, nil
 }
 
+const readAgentInboxPayload = `-- name: ReadAgentInboxPayload :one
+SELECT p.body FROM agent_inbox_payloads p JOIN managed_realtime_endpoints e
+ ON e.id=p.endpoint_id AND e.app_id=p.app_id AND e.account_id=p.account_id
+WHERE p.id=$1 AND p.account_id=$2 AND p.app_id=$3 AND p.endpoint_id=$4
+ AND p.created_at > statement_timestamp() - interval '48 hours'
+`
+
+type ReadAgentInboxPayloadParams struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	AppID      pgtype.UUID
+	EndpointID pgtype.UUID
+}
+
+func (q *Queries) ReadAgentInboxPayload(ctx context.Context, db DBTX, arg ReadAgentInboxPayloadParams) ([]byte, error) {
+	row := db.QueryRow(ctx, readAgentInboxPayload,
+		arg.ID,
+		arg.AccountID,
+		arg.AppID,
+		arg.EndpointID,
+	)
+	var body []byte
+	err := row.Scan(&body)
+	return body, err
+}
+
 const readQueueLeaseReceipt = `-- name: ReadQueueLeaseReceipt :one
 SELECT invocation_id, attempt, replay_generation, token_hash, issued_at, lease_expires_at FROM invocation_queue_lease_receipts WHERE invocation_id=$1
 `
@@ -2467,6 +2519,35 @@ func (q *Queries) RetryQueueLeaseInvocation(ctx context.Context, db DBTX, arg Re
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveAgentInboxPayload = `-- name: SaveAgentInboxPayload :one
+INSERT INTO agent_inbox_payloads(id,account_id,app_id,endpoint_id,body)
+SELECT $1::uuid,e.account_id,e.app_id,e.id,$2::bytea
+FROM managed_realtime_endpoints e
+WHERE e.id=$3::uuid AND e.account_id=$4::uuid AND e.app_id=$5::uuid
+RETURNING id
+`
+
+type SaveAgentInboxPayloadParams struct {
+	ID         pgtype.UUID
+	Body       []byte
+	EndpointID pgtype.UUID
+	AccountID  pgtype.UUID
+	AppID      pgtype.UUID
+}
+
+func (q *Queries) SaveAgentInboxPayload(ctx context.Context, db DBTX, arg SaveAgentInboxPayloadParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, saveAgentInboxPayload,
+		arg.ID,
+		arg.Body,
+		arg.EndpointID,
+		arg.AccountID,
+		arg.AppID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const saveAgentQueueResult = `-- name: SaveAgentQueueResult :exec
@@ -2636,6 +2717,17 @@ UPDATE agent_worker_pools SET next_check_at=expires_at WHERE id=$1
 
 func (q *Queries) StopAgentPoolChecks(ctx context.Context, db DBTX, id pgtype.UUID) error {
 	_, err := db.Exec(ctx, stopAgentPoolChecks, id)
+	return err
+}
+
+const sweepAgentInboxPayloads = `-- name: SweepAgentInboxPayloads :exec
+DELETE FROM agent_inbox_payloads WHERE id IN (
+ SELECT id FROM agent_inbox_payloads WHERE created_at <= statement_timestamp() - interval '48 hours'
+ ORDER BY created_at LIMIT 2048 FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) SweepAgentInboxPayloads(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, sweepAgentInboxPayloads)
 	return err
 }
 

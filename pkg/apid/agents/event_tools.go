@@ -116,6 +116,9 @@ func (h *Handler) eventTool(ctx context.Context, grant CallbackToken, inv rapInv
 			return h.problem(caller.Account, inv.Operation, err)
 		}
 	}
+	if inv.Operation == toolGetEvents {
+		ctx = privateInbox(ctx, grant)
+	}
 	body, err := json.Marshal(value)
 	if err != nil {
 		return api.ErrCapacity("could not encode subscription result")

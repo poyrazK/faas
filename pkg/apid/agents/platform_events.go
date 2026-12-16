@@ -113,6 +113,7 @@ func (h *Handler) publishSubscriptionEvent(ctx context.Context, grant CallbackTo
 	if problem := checkCallbackPost(grant, post); problem != nil {
 		return problem
 	}
+	ctx = privateInbox(ctx, grant)
 	_, problem := h.publish(ctx, grant, post)
 	return problem
 }

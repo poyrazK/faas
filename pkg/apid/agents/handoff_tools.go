@@ -209,6 +209,7 @@ func (h *Handler) handoffTool(ctx context.Context, grant CallbackToken, inv rapI
 	if err != nil {
 		return api.ErrCapacity("could not encode handoff")
 	}
+	ctx = privateInbox(ctx, grant)
 	// An idle Infinity thread otherwise revokes its callbacks after the
 	// initial inspection, before the recipient can choose to accept.
 	watching := inv.Operation == toolHandoff || inv.Operation == toolAcceptHandoff ||

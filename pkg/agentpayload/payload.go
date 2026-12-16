@@ -14,6 +14,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
 
+// ErrIdentity indicates a valid envelope bound to a different record.
+var ErrIdentity = errors.New("agent payload identity mismatch")
+
 // Keys resolves recipients and identities on use so rotation takes effect
 // without retaining a private key on a store or in a serialized request.
 type Keys struct {
@@ -55,7 +58,7 @@ func (k Keys) Open(ctx context.Context, field string, data []byte, ids ...string
 		return nil, err
 	}
 	if tag != namespace(field, ids) {
-		return nil, errors.New("agent payload identity mismatch")
+		return nil, ErrIdentity
 	}
 	return raw, nil
 }

@@ -77,7 +77,10 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.StartTask = func(ctx context.Context, acct state.Account, request api.InvokeExecutionTaskRequest, key string, callback *state.ExecutionTaskCallback) (state.Execution, bool, error) {
 		return s.executionTaskService(nil).Invoke(ctx, runtasks.Access{Account: acct, Wide: true}, request, key, callback)
 	}
-	if inbox, ok := s.store.(agents.CallbackInbox); ok {
+	if inbox, ok := h.WorkQueues.(agents.CallbackInbox); ok {
+		// Use the same account-domain key resolver for inbox writes and reads.
+		h.Inbox = inbox
+	} else if inbox, ok := s.store.(agents.CallbackInbox); ok {
 		h.Inbox = inbox
 	}
 	if access, ok := s.store.(agents.CallbackAccess); ok {

@@ -143,6 +143,9 @@ func (h *Handler) memoryTool(ctx context.Context, g CallbackToken, inv rapInvoca
 			return h.problem(caller.Account, inv.Operation, err)
 		}
 	}
+	if inv.Operation == toolRecall || inv.Operation == toolSearchMemory {
+		ctx = privateInbox(ctx, g)
+	}
 	if inv.Operation == toolSearchMemory || inv.Operation == toolListMemories {
 		return h.memoryPage(ctx, g, inv, rows)
 	}

@@ -63,6 +63,7 @@ var errCallbackGone = api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not
 // rapInvocation is the part of a RAP tool invocation the toolset reads (RAP
 // spec, "Tool Invocation").
 type rapInvocation struct {
+	reserved    bool            // an outstanding queue call owns this result ID
 	Operation   string          `json:"operation"`
 	Arguments   json.RawMessage `json:"arguments"`
 	ID          string          `json:"id"`

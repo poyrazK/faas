@@ -1,0 +1,77 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// Only propagate the original authority, never the callback URL or its signature.
+func privateInbox(ctx context.Context, g CallbackToken) context.Context {
+	return state.WithPrivateAgentInbox(ctx, state.AgentInboxGrant{AccountID: g.AccountID, IssuedAt: g.IssuedAt,
+		IssuerOrg: g.IssuerOrgID, IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion})
+}
+
+type inboxReader interface {
+	AgentInboxPayload(context.Context, state.AgentInboxAddress, string) (state.AgentInboxPayload, error)
+}
+
+// ResolveInboxPayload serves the owning app. The opaque ID alone grants
+// nothing. Check the actual endpoint, delivery lane and original issuer.
+func (h *Handler) ResolveInboxPayload(w http.ResponseWriter, r *http.Request, caller CallbackCaller) {
+	w.Header().Set("Cache-Control", "no-store")
+	store, ok := h.Inbox.(inboxReader)
+	if !ok || !h.callbacksConfigured() {
+		api.WriteProblem(w, api.ErrCapacity("private inbox unavailable"))
+		return
+	}
+	var req struct {
+		ID         string `json:"gregale_inbox_payload"`
+		EndpointID string `json:"endpoint_id"`
+		ThreadID   string `json:"thread_id"`
+		MessageID  string `json:"message_id"`
+		Kind       string `json:"kind"`
+	}
+	if !httpkit.DecodeJSONLimit(w, r, &req, callbackRequestMaxBytes) {
+		return
+	}
+	if !eventUUID(req.ID) || !eventUUID(req.EndpointID) || !ValidCallbackID(req.ThreadID, api.AgentCallbackThreadIDMaxBytes) ||
+		!ValidCallbackID(req.MessageID, api.AgentCallbackMessageIDMaxBytes) ||
+		(req.Kind != api.AgentCallbackKindToolResult && req.Kind != api.AgentCallbackKindEvent) {
+		http.NotFound(w, r)
+		return
+	}
+	ep, problem := caller.endpoint(r.Context(), h.Inbox, req.EndpointID)
+	if problem != nil {
+		writeCallbackProblem(w, r, problem)
+		return
+	}
+	a := state.AgentInboxAddress{AccountID: caller.Account.ID, AppID: ep.AppID, EndpointID: req.EndpointID, ThreadID: req.ThreadID, MessageID: req.MessageID, Kind: req.Kind}
+	payload, err := store.AgentInboxPayload(r.Context(), a, req.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not open inbox message"))
+		return
+	}
+	g := payload.Grant
+	_, err = h.liveToolOwner(r.Context(), agentstore.EventOwner{AccountID: a.AccountID, EndpointID: a.EndpointID, ThreadID: a.ThreadID,
+		IssuerOrg: g.IssuerOrg, IssuerAccount: g.IssuerAccount, IssuerRevision: g.IssuerRevision}, g.IssuedAt)
+	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, state.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not verify inbox owner"))
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, json.RawMessage(payload.Data))
+}

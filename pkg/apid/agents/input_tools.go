@@ -189,6 +189,7 @@ func (h *Handler) inputTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	if inv.Operation == toolAskHuman {
 		return h.publishInputReceipt(ctx, g, inv, row)
 	}
+	ctx = privateInbox(ctx, g)
 	body, err := json.Marshal(row.Input)
 	if err != nil {
 		return api.ErrCapacity("could not encode input result")

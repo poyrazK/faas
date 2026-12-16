@@ -630,3 +630,33 @@ FROM production_invocation_work p
 SELECT d.* FROM dead_letter_events d JOIN production_dead_letter_events p ON p.id=d.id
  WHERE d.source='invocation' AND d.source_id=$1 AND d.account_id=$2 AND d.app_id=$3
  AND d.replayed_at IS NULL FOR UPDATE OF d SKIP LOCKED;
+
+-- A parked call owns its callback even before it has a result. Reads and
+-- argument refusals share the same ID namespace as queue writes.
+-- name: AgentWaitOwner :one
+SELECT operation FROM agent_queue_calls c
+ WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
+ AND c.tool_call_id=sqlc.arg(tool_call_id) AND c.wait_until IS NOT NULL
+UNION ALL
+SELECT operation FROM agent_result_calls c
+ WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
+ AND c.tool_call_id=sqlc.arg(tool_call_id) AND c.wait_until IS NOT NULL
+LIMIT 1;
+
+-- name: SaveAgentInboxPayload :one
+INSERT INTO agent_inbox_payloads(id,account_id,app_id,endpoint_id,body)
+SELECT sqlc.arg(id)::uuid,e.account_id,e.app_id,e.id,sqlc.arg(body)::bytea
+FROM managed_realtime_endpoints e
+WHERE e.id=sqlc.arg(endpoint_id)::uuid AND e.account_id=sqlc.arg(account_id)::uuid AND e.app_id=sqlc.arg(app_id)::uuid
+RETURNING id;
+
+-- name: ReadAgentInboxPayload :one
+SELECT p.body FROM agent_inbox_payloads p JOIN managed_realtime_endpoints e
+ ON e.id=p.endpoint_id AND e.app_id=p.app_id AND e.account_id=p.account_id
+WHERE p.id=$1 AND p.account_id=$2 AND p.app_id=$3 AND p.endpoint_id=$4
+ AND p.created_at > statement_timestamp() - interval '48 hours';
+
+-- name: SweepAgentInboxPayloads :exec
+DELETE FROM agent_inbox_payloads WHERE id IN (
+ SELECT id FROM agent_inbox_payloads WHERE created_at <= statement_timestamp() - interval '48 hours'
+ ORDER BY created_at LIMIT 2048 FOR UPDATE SKIP LOCKED);

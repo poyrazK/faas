@@ -237,3 +237,33 @@ test("artifact delivery helpers use app-owned routes after continuation", async 
   assert.deepEqual(requests.map(r => r.path), ["/v1/apps/reports/run-artifact-deliveries/reports", "/v1/apps/reports/run-artifact-deliveries/reports/delivery", "/v1/apps/reports/run-artifact-deliveries/reports/delivery/download-url"]);
   assert.deepEqual(requests[0].body, intent);
 });
+
+test("private results resolve once and transient errors leave the turn uncommitted", async () => {
+  const { deps } = fixture();
+  const msg = parseRecord(record("tool_result", "private-1", { gregale_inbox_payload: "ref" }));
+  let calls = 0;
+  deps.platform.resolveInbox = async (m) => {
+    assert.equal(m.messageId, "private-1");
+    if (++calls === 1) throw new Error("temporary");
+    return { text: "delivered" };
+  };
+  deps.model = { next: (_, m) => ({ text: m.content.text, final: true }) };
+  await assert.rejects(runSlice(msg, deps), /temporary/);
+  assert.equal(deps.store.rows.length, 0);
+  await runSlice(msg, deps);
+  assert.deepEqual(deps.store.rows[0].content, { text: "delivered" });
+  await runSlice(msg, deps);
+  assert.equal(calls, 2);
+});
+
+test("private events preserve their delivery kind and revoked references are skipped", async () => {
+  const { deps } = fixture();
+  assert.equal(parseRecord(record("event", "unrelated", { text: "other" })), null);
+  const msg = parseRecord(record("event", "private-2", { gregale_inbox_payload: "ref" }));
+  deps.platform.resolveInbox = async (m) => {
+    assert.equal(m.kind, "event");
+    return null;
+  };
+  assert.equal((await runSlice(msg, deps)).skipped, true);
+  assert.equal(deps.store.rows.length, 0);
+});
