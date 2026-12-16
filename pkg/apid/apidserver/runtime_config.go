@@ -64,6 +64,7 @@ const (
 	runtimeConfigFrontendHostingAnalytics           = "frontend_hosting_analytics_enabled"
 	runtimeConfigFrontendHostingDomains             = "frontend_hosting_domains_enabled"
 	runtimeConfigAPIMonetization                    = "api_monetization_enabled"
+	runtimeConfigSandboxRunningBillingMode          = "sandbox_running_billing_mode"
 	runtimeConfigProductControlPlanPricing          = "product_control_plan_pricing_enabled"
 	runtimeConfigProductControlSignup               = "product_control_signup_enabled"
 	runtimeConfigPlatformReleasePause               = runtimeconfig.KeyPlatformReleasePause
@@ -234,6 +235,7 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: "request_idle_timeout", Label: "Request idle timeout", Description: "HTTP keep-alive idle timeout.", Category: "HTTP listener", Kind: "duration", Default: json.RawMessage(`"120s"`), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
 	{Key: "listen_addr", Label: "API listen address", Description: "Bootstrap listener address; changes use a rolling listener transition.", Category: "Bootstrap", Kind: "string", Default: json.RawMessage(`"127.0.0.1:8081"`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
 	{Key: "metrics_addr", Label: "Metrics listen address", Description: "Bootstrap metrics listener address; changes use a rolling listener transition.", Category: "Bootstrap", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
+	{Key: runtimeConfigSandboxRunningBillingMode, Label: "Sandbox running-time billing", Description: "What apid does with a running sandbox session's measured use (ADR-20261214155209 amendment 1). off only records how far it has metered; shadow records it as would-have-been-billed on statements; live bills it at k = 1 against the plan's included GB-hours, then as overage. Use measured under one mode is never billed under another.", Category: "Billing", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSandboxRunningBillingMode},
 	{Key: "billing_provider", Label: "Billing provider", Description: "Provider selection is changed through a rolling deployment with credential preflight.", Category: "Billing", Kind: "enum", Default: json.RawMessage(`"polar"`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
 	{Key: "db_url", Label: "Database endpoint", Description: "Database endpoint and credentials are bootstrap secrets and are never edited in the web console.", Category: "Bootstrap", Kind: "secret_reference", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyBreakGlass, Mutable: false, Sensitive: true},
 	{Key: "role", Label: "Daemon role", Description: "Daemon topology identity is deployment-managed.", Category: "Bootstrap", Kind: "enum", Default: json.RawMessage(`"single_box"`), ApplyMode: state.RuntimeConfigApplyBreakGlass, Mutable: false},
@@ -825,6 +827,27 @@ func validateSnapshotRefresh(value json.RawMessage) error {
 		return fmt.Errorf("%q is not off, shadow or on", mode)
 	}
 	return nil
+}
+
+func validateSandboxRunningBillingMode(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.SandboxRunningBillingMode(mode).Valid() {
+		return fmt.Errorf("%q is not off, shadow or live", mode)
+	}
+	return nil
+}
+
+// sandboxRunningBillingMode is the mode in effect; an unreadable value
+// reads as off.
+func (m *runtimeConfigManager) sandboxRunningBillingMode() api.SandboxRunningBillingMode {
+	mode, err := runtimeconfig.String(m.Value(runtimeConfigSandboxRunningBillingMode))
+	if err != nil || !api.SandboxRunningBillingMode(mode).Valid() {
+		return api.SandboxRunningBillingOff
+	}
+	return api.SandboxRunningBillingMode(mode)
 }
 
 func validateBuilderElasticSlots(value json.RawMessage) error {
