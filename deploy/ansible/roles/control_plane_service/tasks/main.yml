@@ -558,6 +558,15 @@
     mode: "0644"
   notify: restart faas-outboundd
 
+- name: control_plane_service — switch outboundd's sandbox extraction worker (ADR-20261210083758)
+  ansible.builtin.template:
+    src: 98-faas-outboundd-sandbox-extract.conf.j2
+    dest: /etc/systemd/system/faas-outboundd.service.d/98-faas-outboundd-sandbox-extract.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-outboundd
+
 - name: control_plane_service — open or close outboundd's AI access-token listener (ADR-1431)
   ansible.builtin.template:
     src: 98-faas-outboundd-public.conf.j2
