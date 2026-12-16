@@ -85,6 +85,10 @@ func TestAppManifestMarshalJSON(t *testing.T) {
 	if b, err := (state.AppManifest{}).MarshalJSON(); err != nil || string(b) != "{}" {
 		t.Fatalf("zero manifest = %s, %v", b, err)
 	}
+	declared := state.AppManifest{DeclaredAccess: api.ServiceAccessPublic}
+	if b, err := declared.MarshalJSON(); err != nil || string(b) != `{"declared_access":"public"}` {
+		t.Fatalf("access-only manifest = %s, %v", b, err)
+	}
 	// Populated → full JSON round-trip.
 	m := state.AppManifest{Entrypoint: []string{"node", "server.js"}, Env: map[string]string{"PORT": "8080"}, Port: 8080, Healthz: "/healthz"}
 	b, err := m.MarshalJSON()
