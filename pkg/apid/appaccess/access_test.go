@@ -175,3 +175,45 @@ func TestSharedAppRefusesPersonalOrgKeys(t *testing.T) {
 		t.Fatalf("status=%d body=%s; want 404", w.Code, w.Body)
 	}
 }
+
+// The key `gregale login` mints is the person at the terminal
+// (ADR-20261205155648 amendment 3): bound to the holder's personal org, it
+// reaches the company's app with the holder's membership. Other personal-org
+// keys, the MCP login key included, and another account's login key still
+// stop at their own org.
+func TestSharedAppAdmitsOnlyTheHoldersLoginKey(t *testing.T) {
+	store, owner, _, _, app := fixture(t, state.OrgRoleDeveloper)
+	ownerID := owner.ID
+	personal, err := store.CreateOrg(t.Context(), state.Org{Slug: "personal-login", Name: "Personal", Plan: api.PlanPro, Personal: true, PersonalOwnerAccountID: &ownerID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	strangerID := "00000000-0000-4000-8000-00000000beef"
+	foreign, err := store.CreateOrg(t.Context(), state.Org{Slug: "personal-stranger", Name: "Stranger", Plan: api.PlanPro, Personal: true, PersonalOwnerAccountID: &strangerID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		key   state.APIKey
+		reach bool
+	}{
+		{"cli login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel}, true},
+		{"mcp login key", state.APIKey{OrgID: personal.ID, Label: api.MCPLoginKeyLabel}, false},
+		{"customer key", state.APIKey{OrgID: personal.ID, Label: "ci"}, false},
+		{"project-limited login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel, ProjectLimited: true}, false},
+		{"app-bound login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel, AppID: app.ID}, false},
+		{"another account's login key", state.APIKey{OrgID: foreign.ID, Label: api.CLILoginKeyLabel}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := tc.key
+			reached := false
+			r := request(owner, &key, "GET /v1/apps/{slug}", "/v1/apps/team-api", app.Slug, "")
+			w := httptest.NewRecorder()
+			Wrap(store, nil, func(http.ResponseWriter, *http.Request, state.Account) { reached = true })(w, r, owner)
+			if reached != tc.reach {
+				t.Fatalf("reached=%v want %v (status=%d body=%s)", reached, tc.reach, w.Code, w.Body)
+			}
+		})
+	}
+}
