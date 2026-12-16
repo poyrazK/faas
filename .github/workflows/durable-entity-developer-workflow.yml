@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           # Keep a workflow-specific cache including the API race build, rather
           # than repeatedly restoring an immutable dependency-only cache.
           cache-dependency-path: |
@@ -85,8 +85,8 @@ jobs:
           # This job's Go version on either runner image (setup-go keys carry
           # both); a broader prefix restores ~0.9 GB of unusable entries.
           restore-keys: |
-            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.11-
-            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.11-
+            setup-go-${{ runner.os }}-x64-ubuntu26-go-1.26.12-
+            setup-go-${{ runner.os }}-x64-ubuntu24-go-1.26.12-
       - name: Verify generated durable entity protocol contracts
         run: |
           python3 scripts/gen-durable-entity-contract.py

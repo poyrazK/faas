@@ -17871,6 +17871,8 @@
       "app_id",
       "currency",
       "feature",
+      "included_units",
+      "max_units",
       "operation_id",
       "period",
       "plan",
@@ -17879,7 +17881,14 @@
       "revision",
       "succeeded_at",
       "tenant_id",
-      "unit_price_millicents"
+      "unit_price_millicents",
+      "units",
+      "units_capped",
+      "units_reported",
+      "usage_amount_millicents",
+      "usage_price_millicents",
+      "usage_result_field",
+      "usage_unit"
     ],
     "kind": "operational"
   },

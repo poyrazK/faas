@@ -1,10 +1,11 @@
 package main
 
-// adr: 20261031193635 — environment branches are dark: apid refuses them
-// until environment_branches_enabled is on. Until they are released, the CLI
-// keeps `environment branch` out of every customer surface: help,
-// completions, man pages, the generated reference and dispatch. Setting
-// FAAS_ENVIRONMENT_BRANCHES_ENABLED in the shell shows it.
+// adr: 20261031193635 — environment branches are in beta for paid plans.
+// apid decides who may branch (the environment-branches capability flag and
+// environment_branches_enabled); the CLI shows `environment branch` unless
+// the account's capability view hides it, like any other capability.
+// FAAS_ENVIRONMENT_BRANCHES_ENABLED=0 in the shell hides it everywhere,
+// including the generated reference.
 
 import (
 	"os"
@@ -13,10 +14,10 @@ import (
 
 func environmentBranchCLI() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("FAAS_ENVIRONMENT_BRANCHES_ENABLED"))) {
-	case "1", "true", "yes", "on":
-		return true
+	case "0", "false", "no", "off":
+		return false
 	}
-	return false
+	return true
 }
 
 // withoutEnvironmentBranches is command as the CLI shows it while branches

@@ -7499,6 +7499,11 @@ type Querier interface {
 	ProductControlSetTrialEnd(ctx context.Context, db DBTX, arg ProductControlSetTrialEndParams) error
 	ProductControlSettleReceipt(ctx context.Context, db DBTX, arg ProductControlSettleReceiptParams) error
 	ProductControlTrialStartsByFeature(ctx context.Context, db DBTX, arg ProductControlTrialStartsByFeatureParams) ([]ProductControlTrialStartsByFeatureRow, error)
+	ProductControlUnitsByFeature(ctx context.Context, db DBTX, arg ProductControlUnitsByFeatureParams) ([]ProductControlUnitsByFeatureRow, error)
+	// ADR-20261216100339: a usage feature's month at admission. Unsettled runs
+	// hold their maximum and included allocation; succeeded runs what they
+	// billed; failed, cancelled and waived runs nothing.
+	ProductControlUnitsInUse(ctx context.Context, db DBTX, arg ProductControlUnitsInUseParams) (ProductControlUnitsInUseRow, error)
 	// Ended trials not resolved yet, oldest first, each with what its plan
 	// requires in the customer's own revision and whether the customer was
 	// assigned another plan after the trial ended (ADR-20261022180921). The

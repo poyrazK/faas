@@ -26,6 +26,18 @@ var ErrProductAccess = errors.New("state: Product Control entitlement denied")
 var ErrProductQuoteChanged = errors.New("state: Product Control confirmed terms changed")
 var ErrProductBindingUnavailable = errors.New("state: Product Control Operation binding unavailable")
 
+// ErrProductMaxUnits refuses a start whose max_units is missing or out of
+// range for a usage-priced feature, or given for any other
+// (ADR-20261216100339).
+var ErrProductMaxUnits = fmt.Errorf("%w: max_units is required, from 1 to %d, for a usage-priced feature and refused for any other", ErrInvalidArgument, api.ProductControlMaxUnitsPerStart)
+
+// productMonthCounts are a customer's month of one feature at admission:
+// starts, those during the trial, and a usage feature's units in use and
+// included units used (ADR-20261216100339).
+type productMonthCounts struct {
+	starts, trialStarts, unitsInUse, includedUnitsUsed int64
+}
+
 type ProductFeatureRequest struct {
 	AccountID, AppID, TenantID, Feature, IdempotencyKey string
 	Input                                               json.RawMessage
@@ -131,20 +143,63 @@ func productUsageLines(lines map[string]api.ProductUsageLine) []api.ProductUsage
 // checking the independent Product Control idempotency namespace.
 // starts are the month's starts of the feature; trialStarts those admitted
 // during the customer's trial, which count toward no included starts.
-func prepareProductReceipt(op *Operation, admission OperationAdmission, catalog api.ProductCatalog, customer api.ProductCustomer, grant api.ProductFeatureGrant, starts, trialStarts int64, now time.Time) error {
-	paid := starts - trialStarts
-	quote := productcontrol.Quote(op.AccountID, op.AppID, op.PlatformTenantID, admission.ProductFeature, catalog, customer, productcontrol.Period(now), paid, now)
+func prepareProductReceipt(op *Operation, admission OperationAdmission, catalog api.ProductCatalog, customer api.ProductCustomer, grant api.ProductFeatureGrant, n productMonthCounts, now time.Time) error {
+	starts, paid := n.starts, n.starts-n.trialStarts
+	usage := catalog.Spec.Features[admission.ProductFeature].Usage
+	if (usage != nil) != (admission.ProductMaxUnits != 0) || admission.ProductMaxUnits < 0 || admission.ProductMaxUnits > api.ProductControlMaxUnitsPerStart {
+		return ErrProductMaxUnits
+	}
+	quote := productcontrol.Quote(op.AccountID, op.AppID, op.PlatformTenantID, admission.ProductFeature, catalog, customer, productcontrol.Period(now), paid, n.includedUnitsUsed, now)
 	if (admission.RequireProductQuote || admission.ExpectedProductQuote != "") && admission.ExpectedProductQuote != quote {
 		return ErrProductQuoteChanged
 	}
 	if starts >= grant.MonthlyStarts {
 		return NewOperationLimitError("product_monthly_starts", grant.MonthlyStarts, starts+1)
 	}
+	if usage != nil && n.unitsInUse+admission.ProductMaxUnits > grant.MonthlyUnits {
+		return NewOperationLimitError("product_usage_limit", grant.MonthlyUnits, n.unitsInUse+admission.ProductMaxUnits)
+	}
 	op.ProductControl = productReceipt(catalog, customer, admission.ProductFeature, grant, starts, paid, *op, now)
+	if usage != nil {
+		reserveProductUnits(op.ProductControl, usage, grant, admission.ProductMaxUnits, n.includedUnitsUsed)
+	}
 	if admission.ExpectedProductQuote != "" {
 		op.ProductControl.Admission.ConfirmedQuote = quote
 	}
 	return nil
+}
+
+// productUnitsInUse collects usage features' month for ProductUsage
+// (ADR-20261216100339).
+type productUnitsInUse struct{ inUse, included map[string]int64 }
+
+func (u *productUnitsInUse) add(feature string, inUse, included int64) {
+	if u.inUse == nil {
+		u.inUse, u.included = map[string]int64{}, map[string]int64{}
+	}
+	u.inUse[feature] += inUse
+	u.included[feature] += included
+}
+
+// reserveProductUnits records a usage start's reservation: max units, and
+// included units from what the month has left, both free during a trial,
+// which uses no included units (ADR-20261216100339).
+func reserveProductUnits(r *api.ProductOperationReceipt, usage *api.ProductUsageMeter, grant api.ProductFeatureGrant, maxUnits, includedUsed int64) {
+	r.MaxUnits, r.Unit, r.ResultField = maxUnits, usage.Unit, usage.ResultField
+	if r.Admission != nil && r.Admission.Trial {
+		return
+	}
+	r.UsagePriceMillicents = grant.UsagePriceMillicents
+	r.IncludedUnits = min(maxUnits, max(0, grant.IncludedUnits-includedUsed))
+}
+
+// settleProductUnits bills a succeeded usage run from its result
+// (ADR-20261216100339); a run that did not succeed bills none.
+func settleProductUnits(r *api.ProductOperationReceipt, state api.OperationState, result json.RawMessage) {
+	if state != api.OperationSucceeded {
+		return
+	}
+	r.Units, r.UnitsReported, r.UnitsCapped, r.UsageAmountMillicents = productcontrol.SettleUnits(*r, result)
 }
 
 func validateProductCustomerIdentity(customer api.ProductCustomer) error {
