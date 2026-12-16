@@ -26,11 +26,12 @@ import (
 
 // ipv6AppDial keeps dialing the stand-in IPv6 host from the app guest, before
 // and after every snapshot restore.
-// The first three rounds also print the guest's IPv6 view to its console,
-// which the test log carries, for a failed run.
-const ipv6AppDial = "( i=0; while :; do if [ $i -lt 3 ]; then /bin/busybox id; /bin/busybox ip -6 addr; /bin/busybox ip -6 route; " +
-	"/bin/busybox nc -w 2 " + ipv6MetalHost + " 443 </dev/null; echo v6diag nc rc=$?; i=$((i+1)); " +
-	"else /bin/busybox nc -w 2 " + ipv6MetalHost + " 443 </dev/null >/dev/null 2>&1; fi; /bin/busybox sleep 1; done ) &\n"
+// Every fifth round also prints the guest's IPv6 view (links, routes,
+// neighbours) to its console, which the test log carries, so a failed run
+// shows the guest both before the snapshot and after a restore.
+const ipv6AppDial = "( i=0; while :; do if [ $((i % 5)) -eq 0 ]; then /bin/busybox ip -6 addr; /bin/busybox ip -6 route; " +
+	"/bin/busybox ip -6 neigh; /bin/busybox nc -w 2 " + ipv6MetalHost + " 443 </dev/null; echo v6diag round $i nc rc=$?; " +
+	"else /bin/busybox nc -w 2 " + ipv6MetalHost + " 443 </dev/null >/dev/null 2>&1; fi; i=$((i+1)); /bin/busybox sleep 1; done ) &\n"
 
 func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 	kernel, _, _ := metalImages(t)
@@ -175,6 +176,9 @@ func dumpIPv6AppNetns(t *testing.T, inst *Instance) {
 			{"ip", "netns", "exec", ns, "ip", "-6", "route"},
 			{"ip", "netns", "exec", ns, "sysctl", "net.ipv6.conf.all.forwarding"},
 			{"ip", "netns", "exec", ns, "nft", "list", "ruleset"},
+			{"ip", "netns", "exec", ns, "ip", "-6", "neigh"},
+			{"ip", "netns", "exec", ns, "ip", "link", "show", "dev", "tap0"},
+			{"ip", "netns", "exec", ns, "timeout", "4", "tcpdump", "-c", "12", "-enni", "tap0", "ip6"},
 			{"ip", "-6", "route", "get", src},
 			{"ip", "-6", "addr", "show", "dev", netns.TenantBridge},
 			{"ip", "-6", "neigh", "show", "dev", netns.TenantBridge},
