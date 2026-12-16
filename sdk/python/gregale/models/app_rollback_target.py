@@ -23,7 +23,7 @@ class AppRollbackTarget:
     layer_bytes: int
     revision: int
     health: str
-    """ Historical production health, one of healthy, failed, stale or unknown. """
+    """Historical production health, one of healthy, failed, stale or unknown."""
     ready: bool
     manual_until: datetime.datetime | Unset = UNSET
     automatic_until: datetime.datetime | Unset = UNSET

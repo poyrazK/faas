@@ -31,8 +31,8 @@ class DatabaseSwitch:
     scope: str
     """The deployment scope the rollback restores."""
     phase: DatabaseSwitchPhase
-    """The app resumes before checking_health. A terminal health_failed result means the database switch
-    committed and serving health could not be confirmed."""
+    """The app resumes before checking_health. A terminal health_failed result means the database switch committed
+    and serving health could not be confirmed."""
     target_deployment_id: UUID
     """The rollback target."""
     undone_deployment_ids: list[UUID]
@@ -50,8 +50,8 @@ class DatabaseSwitch:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     health_status: str | Unset = UNSET
-    """Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped.
-    Absent for older switches and switches that keep the release."""
+    """Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped. Absent
+    for older switches and switches that keep the release."""
     verification: DatabaseSwitchVerification | Unset = UNSET
     from_deployment_id: UUID | Unset = UNSET
     """The release serving when the switch was requested; the switch aborts if another one serves before it

@@ -17,20 +17,20 @@ class RollbackRegressionGuard:
     """Relative comparison decision for an acknowledged partial rollback split."""
 
     status: str
-    """ One of checking, passed or failed. """
+    """One of checking, passed or failed."""
     reason: str | Unset = UNSET
     method: str | Unset = UNSET
     path: str | Unset = UNSET
     metric: str | Unset = UNSET
-    """ The affected signal, either 5xx or p95, when available. """
+    """The affected signal, either 5xx or p95, when available."""
     route_generation: int | Unset = UNSET
-    """ The routing generation whose gateways acknowledged the split. """
+    """The routing generation whose gateways acknowledged the split."""
     observe_after: datetime.datetime | Unset = UNSET
-    """ The gateway acknowledgement time that anchors both comparison windows. """
+    """The gateway acknowledgement time that anchors both comparison windows."""
     window_start: datetime.datetime | Unset = UNSET
-    """ Inclusive start of the extended comparison windows, when used. """
+    """Inclusive start of the extended comparison windows, when used."""
     window_end: datetime.datetime | Unset = UNSET
-    """ Exclusive end of the extended comparison windows, when used. """
+    """Exclusive end of the extended comparison windows, when used."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

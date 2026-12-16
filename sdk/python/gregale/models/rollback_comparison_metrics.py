@@ -19,10 +19,10 @@ class RollbackComparisonMetrics:
     server_errors: int
     latency_requests: int
     http_5xx_rate_pct: float | Unset = UNSET
-    """ Percentage in the range 0 to 100. Absent if fewer than 20 requests were observed. """
+    """Percentage in the range 0 to 100. Absent if fewer than 20 requests were observed."""
     p95_latency_ms: float | Unset = UNSET
-    """ Estimated p95 in milliseconds. Absent if fewer than 100 eligible latency samples or the percentile is
-    unavailable. """
+    """Estimated p95 in milliseconds. Absent if fewer than 100 eligible latency samples or the percentile is
+    unavailable."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

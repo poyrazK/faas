@@ -45,46 +45,46 @@ class RollbackOperation:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     progressive: bool | Unset = UNSET
-    """ The target receives 10%, 50% and then 100% of traffic, subject to health and route budgets. """
+    """The target receives 10%, 50% and then 100% of traffic, subject to health and route budgets."""
     guard_regressions: bool | Unset = UNSET
-    """ Both partial splits require healthy comparisons against the predecessor. """
+    """Both partial splits require healthy comparisons against the predecessor."""
     traffic_window_seconds: int | Unset = UNSET
-    """ Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions
-    when nonzero. """
+    """Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions
+    when nonzero."""
     routing: RollbackRouting | Unset = UNSET
-    """ Gateway acknowledgement of one routing generation. """
+    """Gateway acknowledgement of one routing generation."""
     restoration: RollbackRouting | Unset = UNSET
-    """ Gateway acknowledgement of one routing generation. """
+    """Gateway acknowledgement of one routing generation."""
     stages: list[RollbackStage] | Unset = UNSET
-    """ Partial traffic splits in order. The operation stays ready until full cutover. """
+    """Partial traffic splits in order. The operation stays ready until full cutover."""
     live_traffic: RollbackLiveTraffic | Unset = UNSET
-    """ Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a
-    breached route or the route closest to its p95 budget on success. """
+    """Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a
+    breached route or the route closest to its p95 budget on success."""
     undo_on_live_traffic_failure: bool | Unset = UNSET
-    """ With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the
-    same route again. """
+    """With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the
+    same route again."""
     undo_on_latency_failure: bool | Unset = UNSET
-    """ Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same
-    p95 breach and the predecessor met that route budget in both accepted 50% windows. """
+    """Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same
+    p95 breach and the predecessor met that route budget in both accepted 50% windows."""
     undo_on_health_failure: bool | Unset = UNSET
-    """ With verify, allow one protected undo after the first production verification fails with a confirmed 5xx
-    from the target revision. Disabled by default. """
+    """With verify, allow one protected undo after the first production verification fails with a confirmed 5xx
+    from the target revision. Disabled by default."""
     auto_undo_status: str | Unset = UNSET
-    """ A pending decision can become started, blocked or skipped. If started, follow undo_operation_id for the
-    separate undo result. """
+    """A pending decision can become started, blocked or skipped. If started, follow undo_operation_id for the
+    separate undo result."""
     auto_undo_code: str | Unset = UNSET
-    """ Reason automatic undo is pending, skipped or blocked. """
+    """Reason automatic undo is pending, skipped or blocked."""
     auto_undo_next_check_at: datetime.datetime | Unset = UNSET
-    """ Earliest time of the next p95 confirmation check while automatic undo is pending. """
+    """Earliest time of the next p95 confirmation check while automatic undo is pending."""
     auto_undo_deadline: datetime.datetime | Unset = UNSET
-    """ Fixed deadline for p95 confirmation and the protected automatic undo cutover. """
+    """Fixed deadline for p95 confirmation and the protected automatic undo cutover."""
     cutover_deadline: datetime.datetime | Unset = UNSET
-    """ Routing deadline, including partial stages for progressive rollbacks. Expiry yields status failed and code
-    rollback_cutover_expired. """
+    """Routing deadline, including partial stages for progressive rollbacks. Expiry yields status failed and code
+    rollback_cutover_expired."""
     stopped_at: datetime.datetime | Unset = UNSET
-    """ When cancellation or deadline expiry stopped this operation before cutover. """
+    """When cancellation or deadline expiry stopped this operation before cutover."""
     cancelled_by: UUID | Unset = UNSET
-    """ Account that cancelled this rollback. """
+    """Account that cancelled this rollback."""
     undo_of: UUID | Unset = UNSET
     undo_operation_id: UUID | Unset = UNSET
     undo_until: datetime.datetime | Unset = UNSET
@@ -92,35 +92,34 @@ class RollbackOperation:
     code: str | Unset = UNSET
     blockers: list[BindingCheckFinding] | Unset = UNSET
     project_rollback_id: UUID | Unset = UNSET
-    """ Project operation holding this exact rollback for coordinated cutover. """
+    """Project operation holding this exact rollback for coordinated cutover."""
     completed_at: datetime.datetime | None | Unset = UNSET
     audit_id: str | Unset = UNSET
     promotion_attempt_id: str | Unset = UNSET
-    """ Failed promotion that supplied the original production GET. """
+    """Failed promotion that supplied the original production GET."""
     comparison_id: UUID | Unset = UNSET
-    """ Comparison repair whose failed production GET is being verified on the restored predecessor. """
+    """Comparison repair whose failed production GET is being verified on the restored predecessor."""
     restore_last_passing: bool | Unset = UNSET
-    """ The target was selected from a confirmed production regression boundary. """
+    """The target was selected from a confirmed production regression boundary."""
     pre_cutover_health: RollbackPreCutoverHealth | Unset = UNSET
-    """ Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh
-    evidence for every saved path. """
+    """Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh
+    evidence for every saved path."""
     verification: DatabaseSwitchVerification | Unset = UNSET
     verification_paths: list[str] | Unset = UNSET
-    """ Production GET paths captured at admission. Routing can be complete while verification is still checking.
-    """
+    """Production GET paths captured at admission. Routing can be complete while verification is still checking."""
     verification_path: str | Unset = UNSET
-    """ App-relative GET checked against the restored release. """
+    """App-relative GET checked against the restored release."""
     serving_verification: PromotionServingVerification | Unset = UNSET
-    """ The observed production response and its serving deployment after promotion. """
+    """The observed production response and its serving deployment after promotion."""
     trigger: RollbackOperationTrigger | Unset = UNSET
-    """ What started a plain rollback or an automatic event-loss checked rollback. """
+    """What started a plain rollback or an automatic event-loss checked rollback."""
     recovery_ms: int | Unset = UNSET
-    """ Milliseconds from the plain rollback request until its target served. Present once a plain rollback is
-    complete. """
+    """Milliseconds from the plain rollback request until its target served. Present once a plain rollback is
+    complete."""
     error: str | Unset = UNSET
-    """ Why a failed plain rollback did not restore the previous release; code carries the stable error code. """
+    """Why a failed plain rollback did not restore the previous release; code carries the stable error code."""
     cache: RollbackCacheStatus | Unset = UNSET
-    """ Background cache work tied to the exact production rollback. The traffic switch completes independently. """
+    """Background cache work tied to the exact production rollback. The traffic switch completes independently."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

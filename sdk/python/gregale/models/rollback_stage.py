@@ -24,23 +24,23 @@ class RollbackStage:
     """One partial traffic split in a progressive rollback. The 100% result is recorded on the operation."""
 
     traffic_percent: int
-    """ Percentage assigned to the target during this stage, either 10 or 50. """
+    """Percentage assigned to the target during this stage, either 10 or 50."""
     started_at: datetime.datetime
     successes: int
-    """ Consecutive healthy probe rounds on the exact target at this split. """
+    """Consecutive healthy probe rounds on the exact target at this split."""
     traffic: RollbackLiveTraffic
-    """ Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a
-    breached route or the route closest to its p95 budget on success. """
+    """Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a
+    breached route or the route closest to its p95 budget on success."""
     healthy_since: datetime.datetime | Unset = UNSET
     last_healthy_at: datetime.datetime | Unset = UNSET
     routing: RollbackRouting | Unset = UNSET
-    """ Gateway acknowledgement of one routing generation. """
+    """Gateway acknowledgement of one routing generation."""
     comparison: RollbackStageComparison | Unset = UNSET
-    """ Diagnostic comparison of the target and predecessor during a confirmed partial split. """
+    """Diagnostic comparison of the target and predecessor during a confirmed partial split."""
     regression_guard: RollbackRegressionGuard | Unset = UNSET
-    """ Relative comparison decision for an acknowledged partial rollback split. """
+    """Relative comparison decision for an acknowledged partial rollback split."""
     restored_at: datetime.datetime | Unset = UNSET
-    """ When the gateways confirmed that the predecessor returned to 100%. """
+    """When the gateways confirmed that the predecessor returned to 100%."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

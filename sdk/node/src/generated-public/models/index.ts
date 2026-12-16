@@ -1892,6 +1892,7 @@ export type { RollbackHealthRecheckRequest } from './RollbackHealthRecheckReques
 export type { RollbackLiveTraffic } from './RollbackLiveTraffic.js';
 export type { RollbackOperation } from './RollbackOperation.js';
 export type { RollbackPreCutoverHealth } from './RollbackPreCutoverHealth.js';
+export type { RollbackRegressionGuard } from './RollbackRegressionGuard.js';
 export type { RollbackRequest } from './RollbackRequest.js';
 export type { RollbackRouteComparison } from './RollbackRouteComparison.js';
 export type { RollbackRouting } from './RollbackRouting.js';

@@ -13,13 +13,13 @@ T = TypeVar("T", bound="AppRollbackUndoRequest")
 @_attrs_define
 class AppRollbackUndoRequest:
     expected_audit_id: str
-    """ Routing audit ID of the original checked rollback from the preview. """
+    """Routing audit ID of the original checked rollback from the preview."""
     cutover_within_seconds: int | Unset = UNSET
-    """ Server-side time limit in seconds from admission to routing for a checked code rollback. Omit to leave the
-    cutover period unlimited. """
+    """Server-side time limit in seconds from admission to routing for a checked code rollback. Omit to leave the
+    cutover period unlimited."""
     verify: bool | Unset = UNSET
     verify_before_cutover: bool | Unset = UNSET
-    """ Probe the prepared revision before moving traffic. Requires verify. """
+    """Probe the prepared revision before moving traffic. Requires verify."""
 
     def to_dict(self) -> dict[str, Any]:
         expected_audit_id = self.expected_audit_id

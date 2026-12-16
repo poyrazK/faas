@@ -20,11 +20,11 @@ class RollbackLiveTraffic:
     """
 
     status: str
-    """ One of pending, checking, passed, failed, skipped or stopped. A withdrawn stage may be stopped before enough
-    traffic arrives. """
+    """One of pending, checking, passed, failed, skipped or stopped. A withdrawn stage may be stopped before enough
+    traffic arrives."""
     monitor_revision: int
     verify_latency: bool | Unset = UNSET
-    """ Require p95 verification in addition to any configured 5xx budgets. """
+    """Require p95 verification in addition to any configured 5xx budgets."""
     reason: str | Unset = UNSET
     route_generation: int | Unset = UNSET
     deadline: datetime.datetime | Unset = UNSET
@@ -39,9 +39,9 @@ class RollbackLiveTraffic:
     server_errors: list[int] | Unset = UNSET
     max_p95_ms: int | Unset = UNSET
     p95_latency_ms: list[float] | Unset = UNSET
-    """ Estimated p95 in milliseconds for each window, oldest first. """
+    """Estimated p95 in milliseconds for each window, oldest first."""
     latency_requests: list[int] | Unset = UNSET
-    """ Eligible request counts corresponding to the two p95 values. """
+    """Eligible request counts corresponding to the two p95 values."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -18,11 +18,11 @@ class RollbackRouting:
 
     generation: int
     status: str
-    """ One of awaiting_gateways, applied, expired or superseded. """
+    """One of awaiting_gateways, applied, expired or superseded."""
     expected_gateways: int
     acknowledged_gateways: int
     applied_at: datetime.datetime | Unset = UNSET
-    """ When all expected gateways confirmed the split. """
+    """When all expected gateways confirmed the split."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

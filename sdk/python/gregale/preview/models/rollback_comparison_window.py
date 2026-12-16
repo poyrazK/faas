@@ -21,13 +21,13 @@ class RollbackComparisonWindow:
     start: datetime.datetime
     end: datetime.datetime
     target: RollbackComparisonMetrics
-    """ Request and latency metrics for one deployment in the window. """
+    """Request and latency metrics for one deployment in the window."""
     predecessor: RollbackComparisonMetrics
-    """ Request and latency metrics for one deployment in the window. """
+    """Request and latency metrics for one deployment in the window."""
     error_status: str
-    """ Observed when both sides have enough requests to compare 5xx rates. """
+    """Observed when both sides have enough requests to compare 5xx rates."""
     latency_status: str
-    """ Observed when both sides have enough eligible latency samples to compare p95. """
+    """Observed when both sides have enough eligible latency samples to compare p95."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

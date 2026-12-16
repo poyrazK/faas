@@ -37,6 +37,8 @@ class RollbackDatabaseRestorePreview:
     reused_database_id: UUID | Unset = UNSET
     """Ready permanent copy to reuse instead of creating a database."""
     restore_readiness: ManagedPostgresRestoreReadiness | Unset = UNSET
+    """Evidence about restore bounds from the single-database metadata read. Provider retention settings establish
+    a time limit. Recovering data at a given point is verified by restoring a copy."""
     databases_used: int | Unset = UNSET
     """Databases counted against the plan when checking a new copy."""
     database_limit: int | Unset = UNSET

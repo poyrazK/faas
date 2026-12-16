@@ -96,9 +96,9 @@ def sync_detailed(
 ) -> Response[Problem | RollbackOperation]:
     """Cancel a pending checked app rollback, including a partial traffic split.
 
-     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split
-    is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation
-    returns the original receipt. After cutover, use undo if eligible.
+     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is
+    unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the
+    original receipt. After cutover, use undo if eligible.
 
     Args:
         slug (str):
@@ -132,9 +132,9 @@ def sync(
 ) -> Problem | RollbackOperation | None:
     """Cancel a pending checked app rollback, including a partial traffic split.
 
-     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split
-    is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation
-    returns the original receipt. After cutover, use undo if eligible.
+     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is
+    unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the
+    original receipt. After cutover, use undo if eligible.
 
     Args:
         slug (str):
@@ -163,9 +163,9 @@ async def asyncio_detailed(
 ) -> Response[Problem | RollbackOperation]:
     """Cancel a pending checked app rollback, including a partial traffic split.
 
-     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split
-    is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation
-    returns the original receipt. After cutover, use undo if eligible.
+     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is
+    unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the
+    original receipt. After cutover, use undo if eligible.
 
     Args:
         slug (str):
@@ -197,9 +197,9 @@ async def asyncio(
 ) -> Problem | RollbackOperation | None:
     """Cancel a pending checked app rollback, including a partial traffic split.
 
-     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split
-    is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation
-    returns the original receipt. After cutover, use undo if eligible.
+     Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is
+    unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the
+    original receipt. After cutover, use undo if eligible.
 
     Args:
         slug (str):

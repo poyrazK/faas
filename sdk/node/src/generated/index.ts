@@ -4044,8 +4044,8 @@ export type { RollbackFeatureFlagsRequest } from './models/RollbackFeatureFlagsR
 export type { RollbackHealthRecheckRequest } from './models/RollbackHealthRecheckRequest.js';
 export type { RollbackLiveTraffic } from './models/RollbackLiveTraffic.js';
 export type { RollbackOperation } from './models/RollbackOperation.js';
-export type { RollbackPreCutoverHealth } from './models/RollbackPreCutoverHealth.js';
 export type { RollbackOperatorRuntimeConfigRequest } from './models/RollbackOperatorRuntimeConfigRequest.js';
+export type { RollbackPreCutoverHealth } from './models/RollbackPreCutoverHealth.js';
 export type { RollbackRegressionGuard } from './models/RollbackRegressionGuard.js';
 export type { RollbackRequest } from './models/RollbackRequest.js';
 export type { RollbackRouteComparison } from './models/RollbackRouteComparison.js';

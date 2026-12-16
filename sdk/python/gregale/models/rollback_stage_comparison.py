@@ -22,9 +22,9 @@ class RollbackStageComparison:
 
     route_generation: int
     observe_after: datetime.datetime
-    """ Gateway confirmation that starts the observation period. """
+    """Gateway confirmation that starts the observation period."""
     status: str
-    """ Observed or insufficient_evidence. This status is independent of the routing decision. """
+    """Observed or insufficient_evidence. This status is independent of the routing decision."""
     reason: str | Unset = UNSET
     routes: list[RollbackRouteComparison] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -12,7 +12,7 @@ T = TypeVar("T", bound="AppRollbackProtectionRequest")
 @_attrs_define
 class AppRollbackProtectionRequest:
     target_deployment_id: str
-    """ Deployment UUID or vN revision. """
+    """Deployment UUID or vN revision."""
     ttl_seconds: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

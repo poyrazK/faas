@@ -13,7 +13,7 @@ T = TypeVar("T", bound="RollbackHealthRecheckRequest")
 @_attrs_define
 class RollbackHealthRecheckRequest:
     expected_run_id: UUID
-    """ ID of the latest failed verification run on this rollback. """
+    """ID of the latest failed verification run on this rollback."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -24,7 +24,7 @@ class RollbackPreCutoverHealth:
     """
 
     status: str
-    """ One of pending, checking, passed or failed. """
+    """One of pending, checking, passed or failed."""
     started_at: datetime.datetime | Unset = UNSET
     checked_at: datetime.datetime | Unset = UNSET
     probes: list[DatabaseSwitchProbe] | Unset = UNSET

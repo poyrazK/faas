@@ -2314,7 +2314,7 @@ export class DeploymentsService {
      */
     slug: string,
   }): CancelablePromise<AppRollbackTargets | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/rollbacks/targets',
       path: {
@@ -2357,7 +2357,7 @@ export class DeploymentsService {
     slug: string,
     requestBody: AppRollbackProtectionRequest,
   }): CancelablePromise<AppRollbackProtection | Problem> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/rollbacks/protect',
       path: {
@@ -2510,7 +2510,7 @@ export class DeploymentsService {
      */
     operation: string,
   }): CancelablePromise<RollbackOperation> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/rollbacks/{operation}/cancel',
       path: {
@@ -2556,7 +2556,7 @@ export class DeploymentsService {
      */
     operation: string,
   }): CancelablePromise<AppRollbackUndoPreview> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/rollbacks/{operation}/undo/preview',
       path: {
@@ -2604,7 +2604,7 @@ export class DeploymentsService {
     operation: string,
     requestBody: AppRollbackUndoRequest,
   }): CancelablePromise<RollbackOperation> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/rollbacks/{operation}/undo',
       path: {
@@ -2655,7 +2655,7 @@ export class DeploymentsService {
     operation: string,
     requestBody: RollbackHealthRecheckRequest,
   }): CancelablePromise<Problem | RollbackOperation> {
-    return __request(OpenAPI, {
+    return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/rollbacks/{operation}/recheck',
       path: {
