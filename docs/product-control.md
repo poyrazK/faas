@@ -52,6 +52,20 @@ can charge a monthly fee and offer a free trial:
 }
 ```
 
+A feature can also charge for the work each run did, such as rows exported.
+Name the unit and the field of your Operation's result that reports it, and
+give each plan a price per unit, the units it includes and a monthly ceiling:
+
+```json
+"features": {"export": {"label": "Export", "operation": {"name": "export", "scope": "default"}, "usage": {"unit": "row", "result_field": "rows"}}},
+"plans": {"pro": {"label": "Pro", "features": {"export": {"monthly_starts": 1000, "unit_price_millicents": 1000, "usage_price_millicents": 10, "included_units": 10000, "monthly_units": 1000000}}}}
+```
+
+Your customer then starts each run with `--max-units`, the most they will pay
+for, and is billed what the run's result reports, never more than that. A
+result that doesn't report the field bills no units, and the run's receipt says
+so. Each start reserves its maximum against `monthly_units` until it settles.
+
 Every `apply` publishes a new catalog revision. Customers stay on the revision
 they were assigned until you assign them again, so a price change never reaches
 an existing customer by surprise.
@@ -121,6 +135,14 @@ gregale product statements credit --app exports --tenant TENANT_UUID --period 20
   --reason 'Service credit for the delayed export'
 ```
 
+To credit the month's plan fee instead, pass `--fee` and no `--operation`: any
+amount up to the fee the statement charged.
+
+```sh
+gregale product statements credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --id CREDIT_UUID --fee --amount-millicents 1450000 --reason 'Half the September fee: outage'
+```
+
 The reason is shown to your customer. Choose the credit's UUID once and reuse
 it on every retry.
 
@@ -145,7 +167,8 @@ gregale product statements export-credit --app exports --tenant TENANT_UUID --pe
   --document CREDIT_NOTE_UUID
 ```
 
-The Stripe credit note credits the run's line on that invoice, so its tax is
+The Stripe credit note credits the run's line (or, for a fee credit, the plan
+fee's line) on that invoice, so its tax is
 handled the same way. Gregale never refunds: what the customer still owes is
 reduced, and anything they already paid goes to their Stripe customer balance
 for their next invoice. The invoice must be sent or finalized in Stripe first.

@@ -147,7 +147,7 @@ func validateProductCredit(req api.ProductCreditRequest) error {
 	}
 	switch req.CreditTarget() {
 	case api.ProductCreditTargetRun:
-		if !validProductUUID(req.OperationID) || req.AmountMillicents > api.ProductControlMaxUnitPriceMillicents {
+		if !validProductUUID(req.OperationID) || req.AmountMillicents > api.ProductControlMaxRunChargeMillicents {
 			return ErrInvalidArgument
 		}
 	case api.ProductCreditTargetFee:

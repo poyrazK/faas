@@ -104,8 +104,38 @@ func TestCapabilityGateAccountRuleRevealsPreview(t *testing.T) {
 		Enabled: true,
 		Rules:   []platformflags.Rule{{ID: "design-partner", Accounts: []string{acct}, Value: &allow}},
 	})
-	if r := do(http.MethodGet, "/v1/account/platform-tenants"); missingRoute(r) {
+	if r := do(http.MethodGet, "/v1/account/platform-tenants/t1/activity"); missingRoute(r) {
 		t.Fatalf("an account rule must release the preview to that account: %d %s", r.Code, r.Body)
+	}
+}
+
+// The customer basics flag rules target are released with feature flags,
+// while tenant billing and the rest of API monetization stay hidden
+// (ADR-20261210122852 amendment 2).
+func TestFlagCustomersFollowFeatureFlags(t *testing.T) {
+	srv, do, _ := gatedServer(t)
+	basics := []string{"/v1/account/platform-tenants", "/v1/apps/shop/consumers", "/v1/apps/shop/consumers/c1/keys"}
+	// Not API monetization paths, so only the capability gate hides them.
+	stillInternal := []string{"/v1/account/platform-tenants/t1/activity", "/v1/account/platform-tenants/t1/offboardings", "/v1/apps/shop/consumers/c1/usage"}
+	for _, path := range append(basics, stillInternal...) {
+		if r := do(http.MethodGet, path); !missingRoute(r) {
+			t.Errorf("with feature flags off, %s = %d %s, want the missing-route answer", path, r.Code, r.Body)
+		}
+	}
+	srv.SeedPlatformFlag(capabilityFlag(t, "feature-flags"), platformflags.Definition{Enabled: true, Default: true})
+	for _, path := range basics {
+		if r := do(http.MethodGet, path); missingRoute(r) {
+			t.Errorf("with feature flags on, %s = %d %s, want it released", path, r.Code, r.Body)
+		}
+	}
+	for _, path := range stillInternal {
+		if r := do(http.MethodGet, path); !missingRoute(r) {
+			t.Errorf("with feature flags on, %s = %d %s, want it still hidden", path, r.Code, r.Body)
+		}
+	}
+	// Bulk onboarding shares the tenant path's wildcard depth but stays internal.
+	if r := do(http.MethodPost, "/v1/account/platform-tenants/apply"); !missingRoute(r) {
+		t.Errorf("with feature flags on, POST /v1/account/platform-tenants/apply = %d %s, want it still hidden", r.Code, r.Body)
 	}
 }
 

@@ -114,10 +114,8 @@ execution_*
 executions_*
 image_run_*
 
-# Environment branches and environment GitOps (dark or preview; docs
-# unpublished).
-environment_branch_*
-environment_has_branches
+# Environment GitOps (preview; docs unpublished). Environment branches are
+# beta with a published page, so their codes are listed.
 environment_gitops_*
 environment_git_*
 environment_field_git_managed

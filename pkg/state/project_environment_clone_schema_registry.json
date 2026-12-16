@@ -10775,6 +10775,24 @@
     "kind": "operational"
   },
   {
+    "table": "issue_runtime_log_evidence",
+    "columns": [
+      "account_id",
+      "app_id",
+      "attempts",
+      "created_at",
+      "deployment_id",
+      "event_id",
+      "failed_at",
+      "instance_id",
+      "lines",
+      "next_attempt_at",
+      "status",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "issue_slack_action_messages",
     "columns": [
       "consumed_at",
@@ -17853,6 +17871,8 @@
       "app_id",
       "currency",
       "feature",
+      "included_units",
+      "max_units",
       "operation_id",
       "period",
       "plan",
@@ -17861,7 +17881,14 @@
       "revision",
       "succeeded_at",
       "tenant_id",
-      "unit_price_millicents"
+      "unit_price_millicents",
+      "units",
+      "units_capped",
+      "units_reported",
+      "usage_amount_millicents",
+      "usage_price_millicents",
+      "usage_result_field",
+      "usage_unit"
     ],
     "kind": "operational"
   },
@@ -20094,6 +20121,28 @@
       "first_seen",
       "refused",
       "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_running_shadow_usage",
+    "columns": [
+      "account_id",
+      "mb_seconds",
+      "month",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_session_billing",
+    "columns": [
+      "account_id",
+      "billed_mb_ms",
+      "metered_mb_ms",
+      "sandbox_id",
+      "shadow_mb_ms",
+      "updated_at"
     ],
     "kind": "operational"
   },
@@ -23358,6 +23407,7 @@
       "org_id",
       "paused_mb_seconds",
       "requests",
+      "sandbox_id",
       "tail_seconds",
       "tx_bytes"
     ],
@@ -25833,6 +25883,9 @@
   {
     "table": "flag_experiment_units",
     "columns": [
+      "ai_cost_millicents",
+      "ai_requests",
+      "ai_tokens",
       "converted_at",
       "crossed",
       "customer_id",
@@ -25840,6 +25893,8 @@
       "errors",
       "experiment_id",
       "first_exposed_at",
+      "issue_days",
+      "issue_events",
       "latency_requests",
       "pre_value",
       "requests",
@@ -25883,6 +25938,7 @@
       "percentile",
       "project_id",
       "rule_id",
+      "spend_through",
       "started_at",
       "status",
       "stop_reason",
