@@ -171,6 +171,11 @@ type Handler struct {
 	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
 	// them. They need Persistent too. Off, they are sandbox_unsupported.
 	NamedVolumes bool
+	// CapabilityOn decides a product capability's flag for an account
+	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
+	// the agents capability, so a create from a checkpoint or with named
+	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes.
+	CapabilityOn func(acct state.Account, capability string) bool
 	// CodeInterpreterImage is FAAS_SANDBOX_CODE_INTERPRETER_IMAGE: the
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.

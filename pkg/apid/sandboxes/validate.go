@@ -107,7 +107,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
 		},
 		func() *api.Problem { return h.validDocker(acct.Plan, h.ephemeralShape(acct.Plan), &a, in) },
-		func() *api.Problem { return h.validVolumes(acct.Plan, &a, in.Volumes) },
+		func() *api.Problem { return h.validVolumes(acct, &a, in.Volumes) },
 		func() *api.Problem { return resourcelabels.Problem(labels.Change{Set: in.Labels}.Validate()) },
 	}
 	for _, check := range checks {
