@@ -5664,6 +5664,9 @@ func (m *MemStore) CreateApp(ctx context.Context, app App) (App, error) {
 	app.ScalingPolicyRevision = 1
 	app.ScalingRevision = 1
 	app.Visibility = api.NormalizeAppVisibility(app.Visibility)
+	if app.PreviewPrivate {
+		app.Visibility = api.AppVisibilityInternal
+	}
 	if app.CPUMillicores == 0 {
 		app.CPUMillicores = api.DefaultAppCPUMillicores
 	}
@@ -5943,6 +5946,9 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	app.ScalingPolicyRevision = 1
 	app.ScalingRevision = 1
 	app.Visibility = api.NormalizeAppVisibility(app.Visibility)
+	if app.PreviewPrivate {
+		app.Visibility = api.AppVisibilityInternal
+	}
 	if app.CPUMillicores == 0 {
 		app.CPUMillicores = api.DefaultAppCPUMillicores
 	}

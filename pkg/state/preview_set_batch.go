@@ -311,6 +311,7 @@ func (s *PgStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, a
 					return nil, err
 				}
 			}
+			desired.PreviewPrivate = desired.PreviewPrivate || app.PreviewPrivate
 			if err := refreshPreviewGatesTx(ctx, tx, app.ID, desired); err != nil {
 				return nil, err
 			}
@@ -376,7 +377,10 @@ func refreshPreviewGatesTx(ctx context.Context, tx pgx.Tx, id string, desired Ap
 	if consumerAuth == "" {
 		consumerAuth = ConsumerAuthModeOptional
 	}
-	visibility := string(api.NormalizeAppVisibility(desired.Visibility))
+	visibility := api.NormalizeAppVisibility(desired.Visibility)
+	if desired.PreviewPrivate {
+		visibility = api.AppVisibilityInternal
+	}
 	declaredRoutes, err := json.Marshal(previewDeclaredRoutes(desired.DeclaredRoutes))
 	if err != nil {
 		return fmt.Errorf("state: encode PR preview declared routes: %w", err)
@@ -385,18 +389,19 @@ func refreshPreviewGatesTx(ctx context.Context, tx pgx.Tx, id string, desired Ap
 			update apps set require_authn = $2, public_auth_mode = $3, public_auth_basic = $4,
 			       public_auth_ip_allowlist = $5, consumer_auth_mode = $6, require_signed = $7,
 			       egress_allowlist = $8, visibility = $9, only_declared_routes = $10, declared_routes = $11::jsonb,
-			       websocket_enabled = $12, streaming_enabled = $13, platform_tenant_required = $14, security_policy = $15
+			       websocket_enabled = $12, streaming_enabled = $13, platform_tenant_required = $14, security_policy = $15,
+			       preview_private = $16
 			where id = $1
 			  and (require_authn, public_auth_mode, public_auth_basic, public_auth_ip_allowlist,
 			       consumer_auth_mode, require_signed, egress_allowlist, visibility, only_declared_routes, declared_routes,
-			       websocket_enabled, streaming_enabled, platform_tenant_required, security_policy)
-			      is distinct from ($2, $3, $4::bytea, $5::cidr[], $6, $7, $8::cidr[], $9, $10, $11::jsonb, $12, $13, $14, $15)
+			       websocket_enabled, streaming_enabled, platform_tenant_required, security_policy, preview_private)
+			      is distinct from ($2, $3, $4::bytea, $5::cidr[], $6, $7, $8::cidr[], $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
 			returning id)
 		select pg_notify('app_changed', id::text) from changed`,
 		id, desired.RequireAuthn, publicAuthMode, desired.PublicAuthBasicSealed,
 		cidrPrefixesToArray(desired.PublicAuthIPAllowlist), string(consumerAuth), desired.RequireSigned,
-		cidrPrefixesToArray(desired.EgressAllowlist), visibility, desired.OnlyAllowDeclaredRoutes, string(declaredRoutes),
-		desired.WebSocketEnabled, desired.StreamingEnabled, desired.PlatformTenantRequired, string(previewSecurityPolicy(desired.SecurityPolicy)))
+		cidrPrefixesToArray(desired.EgressAllowlist), string(visibility), desired.OnlyAllowDeclaredRoutes, string(declaredRoutes),
+		desired.WebSocketEnabled, desired.StreamingEnabled, desired.PlatformTenantRequired, string(previewSecurityPolicy(desired.SecurityPolicy)), desired.PreviewPrivate)
 	if err != nil {
 		return fmt.Errorf("state: refresh PR preview gates: %w", err)
 	}
@@ -412,7 +417,11 @@ func copyPreviewGates(row, desired App) App {
 	row.ConsumerAuthMode = desired.ConsumerAuthMode
 	row.RequireSigned = desired.RequireSigned
 	row.EgressAllowlist = append([]netip.Prefix(nil), desired.EgressAllowlist...)
+	row.PreviewPrivate = row.PreviewPrivate || desired.PreviewPrivate
 	row.Visibility = desired.Visibility
+	if row.PreviewPrivate {
+		row.Visibility = api.AppVisibilityInternal
+	}
 	row.OnlyAllowDeclaredRoutes = desired.OnlyAllowDeclaredRoutes
 	row.DeclaredRoutes = previewDeclaredRoutes(desired.DeclaredRoutes)
 	row.WebSocketEnabled = desired.WebSocketEnabled

@@ -2136,6 +2136,7 @@ CREATE TABLE public.apps (
     github_ci_gate jsonb,
     managed_kind text,
     github_native_preview_required boolean DEFAULT false NOT NULL,
+    preview_private boolean DEFAULT false NOT NULL,
     CONSTRAINT apps_app_cpu_policy_revision_positive CHECK ((app_cpu_policy_revision > 0)),
     CONSTRAINT apps_app_protocol_chk CHECK ((app_protocol = ANY (ARRAY['http1'::text, 'http2'::text, 'grpc'::text]))),
     CONSTRAINT apps_autoscale_target_cpu_pct_range CHECK (((autoscale_target_cpu_pct IS NULL) OR ((autoscale_target_cpu_pct >= 0) AND (autoscale_target_cpu_pct <= 100)))),
@@ -23997,6 +23998,20 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: keep_private_preview_internal(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_private_preview_internal() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.visibility := 'internal';
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -111173,6 +111188,13 @@ CREATE TRIGGER apps_egress_allowlist_cidr BEFORE INSERT OR UPDATE OF egress_allo
 --
 
 CREATE TRIGGER apps_fence_deployment_policy_changes BEFORE UPDATE OF manifest ON public.apps FOR EACH ROW EXECUTE FUNCTION public.fence_deployment_policy_changes();
+
+
+--
+-- Name: apps apps_keep_private_preview_internal; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER apps_keep_private_preview_internal BEFORE INSERT OR UPDATE OF visibility, preview_private ON public.apps FOR EACH ROW WHEN ((new.preview_private AND (new.visibility IS DISTINCT FROM 'internal'::text))) EXECUTE FUNCTION public.keep_private_preview_internal();
 
 
 --

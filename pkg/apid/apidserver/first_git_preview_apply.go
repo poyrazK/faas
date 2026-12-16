@@ -164,6 +164,7 @@ func (s *server) prepareFirstGitPreview(r *http.Request, acct state.Account, p f
 	}
 	preview := previewAppFromParent(parent, p.Receipt.PreviewApp, p.PR, time.Now().UTC().Add(ttl))
 	preview.ID = p.previewID().String()
+	preview.PreviewPrivate = true
 	preview, problem = s.firstGitPreviewApp(r, acct, preview, limits)
 	if problem != nil {
 		return problem

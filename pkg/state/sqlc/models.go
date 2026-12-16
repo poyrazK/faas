@@ -1643,6 +1643,7 @@ type App struct {
 	GithubCiGate                      []byte
 	ManagedKind                       pgtype.Text
 	GithubNativePreviewRequired       bool
+	PreviewPrivate                    bool
 }
 
 type AppApiRoute struct {

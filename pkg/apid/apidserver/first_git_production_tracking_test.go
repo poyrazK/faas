@@ -128,6 +128,7 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 
 	previewApp := previewAppFromParent(app, plan.Receipt.PreviewApp, 0, time.Now().Add(time.Hour))
 	previewApp.ID = plan.previewID().String()
+	previewApp.PreviewPrivate = true
 	previewApp, err = store.CreateAppIfUnderQuota(ctx, previewApp, api.MustLimitsFor(acct.Plan))
 	must(err)
 	preview, err := store.CreateDeployment(state.ContextWithDeploymentSubmission(ctx, plan.AttemptID), state.Deployment{
@@ -226,6 +227,11 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 	if !activated.Verified || activated.DeploymentID != a.ID {
 		t.Fatalf("first FastAPI release didn't activate: %+v", activated)
 	}
+	privateAfterActivation, err := store.AppByID(ctx, previewApp.ID)
+	must(err)
+	if !privateAfterActivation.PreviewPrivate || privateAfterActivation.Visibility != api.AppVisibilityInternal {
+		t.Fatalf("production activation changed preview visibility to %s", privateAfterActivation.Visibility)
+	}
 	if _, err := api.NewClient(backend.URL, unprivileged).FirstGitProductionTracking(ctx, api.FirstGitTrackingRequest{OperationID: op}); err == nil {
 		t.Fatal("deploy scope alone managed the GitHub binding")
 	}
@@ -312,7 +318,7 @@ func TestFirstGitProductionTrackingFastAPI(t *testing.T) {
 		kind := state.DeploymentKindGitHub
 		if spec.PRNumber != 0 {
 			kind = state.DeploymentKindPreview
-			if spec.App.Visibility != api.AppVisibilityInternal {
+			if !spec.App.PreviewPrivate || spec.App.Visibility != api.AppVisibilityInternal {
 				t.Fatalf("approved PR preview inherited public visibility: %s", spec.App.Visibility)
 			}
 		}

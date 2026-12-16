@@ -2164,6 +2164,7 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 	previewApp = withParentAccessGates(applyGitHubRootPolicy(previewApp, policy), parentApp)
 	if target.firstPreview {
 		previewApp.Visibility = api.AppVisibilityInternal
+		previewApp.PreviewPrivate = true
 	}
 	// Resolve the account server-side so the separate, bounded PR-preview
 	// allowance comes from the plan table, including dependency previews. It

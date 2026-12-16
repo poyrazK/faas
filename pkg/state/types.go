@@ -1953,6 +1953,8 @@ type App struct {
 	// an ad-hoc developer preview (and is also the Go zero value on
 	// production apps, where PreviewOfSlug is empty).
 	PreviewPrNumber int
+	// PreviewPrivate keeps a first Git preview internal when its parent is published.
+	PreviewPrivate bool
 	// PreviewPrState is the closed-set lifecycle label on a
 	// preview row. NULL on production apps. The
 	// closed → stale → torn_down transitions are driven by the
