@@ -394,6 +394,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/apps/{slug}/product/billing/receipts/{operation}/waive":        true,
 	"POST /v1/apps/{slug}/product/billing/statements/finalize":               true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/invoice":       true,
+	"GET /v1/apps/{slug}/product/billing/documents/{document}/credit-note":   true,
 	"GET /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"PUT /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"DELETE /v1/apps/{slug}/product/billing/overdue-policy":                  true,
@@ -407,6 +408,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/product-control/customer/{slug}/payment-method/complete":       true,
 	"GET /v1/product-control/portal-signup.js":                               true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	"POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note":  true,
 	// ADR-20261209093623: Customer 360 is internal until it joins preview;
 	// absent from the public SDK contract like the ADR-1712 overview.
 	"GET /v1/account/customers":                                     true,
@@ -545,6 +547,7 @@ var routeExclude = map[string]bool{
 	"PATCH /v1/sandbox-volumes/{id}":                         true,
 	"DELETE /v1/sandbox-volumes/{id}":                        true,
 	"GET /v1/sandbox-storage":                                true,
+	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
 	"DELETE /v1/sandbox-snapshots/{id}":                      true,
@@ -576,6 +579,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":               true,
 	"GET /v1/sandboxes/{id}/egress":                          true,
 	"PATCH /v1/sandboxes/{id}/network":                       true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
+	"GET /v1/sandboxes/{id}/browser/request-rules":           true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
+	"PUT /v1/sandboxes/{id}/browser/request-rules":           true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
 	"GET /v1/sandbox-egress-policy":                          true,
 	"PUT /v1/sandbox-egress-policy":                          true,
 	"GET /v1/sandbox-egress-proxies":                         true,
@@ -1457,7 +1462,7 @@ var schemaSpecOnly = map[string]bool{
 	"FlagRule": true, "FlagCondition": true, "FlagLifecycle": true, "FlagLifecycleReport": true, "FlagVariant": true, "ProgressiveRollout": true, "FeatureFlag": true, "FlagsConfig": true,
 	"FlagsBundle": true, "FeatureFlagVersion": true, "FlagEvent": true, "FlagEventsRequest": true, "FlagEventsResponse": true, "FlagExperimentCreateRequest": true, "FlagExperiment": true, "FlagExperimentList": true, "FlagExperimentArm": true, "FlagExperimentVariantResult": true, "FlagExperimentResults": true, "FlagExperimentGuardrail": true, "FlagExperimentGuardrailRequest": true, "FlagExperimentGuardrailSetting": true, "FlagExperimentGuardrailSettings": true, "FlagExperimentGuardrailVariant": true, "FlagExperimentGuardrailsRequest": true, "FlagExperimentLatency": true, "FlagExperimentRecommendation": true, "FlagExperimentShipRequest": true, "FlagExperimentShipResponse": true,
 	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
-	"FlagExperimentBandit": true, "FlagExperimentBanditArm": true, "FlagExperimentHoldout": true, "FlagExperimentHoldoutReport": true, "FlagExperimentLayer": true, "FlagExperimentLayerList": true, "FlagExperimentLayerRequest": true, "FlagExperimentLayerSlice": true, "FlagExperimentSegment": true, "FlagExposure": true, "FlagHoldout": true, "FlagLayer": true, "FlagRolloutMetric": true, "FlagRuleExperiment": true,
+	"FlagExperimentBandit": true, "FlagExperimentBanditArm": true, "FlagExperimentHoldout": true, "FlagExperimentHoldoutReport": true, "FlagExperimentLayer": true, "FlagExperimentLayerList": true, "FlagExperimentLayerRequest": true, "FlagExperimentLayerSlice": true, "FlagExperimentSegment": true, "FlagExperimentSpend": true, "FlagExperimentAISpend": true, "FlagExperimentIssuesSpend": true, "FlagExposure": true, "FlagHoldout": true, "FlagLayer": true, "FlagRolloutMetric": true, "FlagRuleExperiment": true,
 	"FlagDecision": true, "FlagEvidence": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
 	"InspectFeatureFlagRequest": true, "FlagRolloutPromotionRequest": true, "FlagRolloutPromotion": true,
@@ -2018,6 +2023,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "api_sandbox_scenario.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_suite.go"),
 		filepath.Join(root, "pkg", "api", "api_sandbox_webhook_partner.go"),
+		filepath.Join(root, "pkg", "api", "app_resources.go"),
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
@@ -2046,6 +2052,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "config_files.go"),         // ADR-20261206120000 Compose configs baked into the app layer.
 		filepath.Join(root, "pkg", "api", "guest_hosts.go"),          // ADR-20261208090000 Compose hostname and extra_hosts.
 		filepath.Join(root, "pkg", "api", "ulimits.go"),              // ADR-20261208170000 Compose ulimits.
+		filepath.Join(root, "pkg", "api", "container_options.go"),    // ADR-20261213183620 Compose sysctls, capabilities, shm_size and tmpfs.
 		filepath.Join(root, "pkg", "api", "environment_gitops.go"),
 		filepath.Join(root, "pkg", "api", "environment_gitops_explanation.go"),
 		filepath.Join(root, "pkg", "api", "environment_workload_retirement.go"), // ADR-1331 retained workload retirement and recovery DTO
@@ -2690,6 +2697,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "agent_approvals.go"),        // ADR-20261104140058: approvals for risky agent actions
 		filepath.Join(root, "pkg", "api", "agent_activity.go"),         // ADR-20261107220000: agent activity log
 		filepath.Join(root, "pkg", "api", "agent_budget.go"),           // ADR-20261111114059: agent budgets
+		filepath.Join(root, "pkg", "api", "agent_guardrails.go"),       // ADR-20261213183141: agent runaway guardrails
 		filepath.Join(root, "pkg", "api", "agent_github_actions.go"),   // ADR-20261211105719: keyless CI agents
 		filepath.Join(root, "pkg", "api", "agent_undo.go"),             // ADR-20261112080601: agent undo
 		filepath.Join(root, "pkg", "api", "account_health.go"),         // ADR-20261112210000: customer account health

@@ -3788,6 +3788,35 @@ groups:
           description: "Ready job tasks kept failing to start for 15m because of node capacity, an unavailable compute authority or a wake error. Customer concurrency caps, spend caps, budgets and capability flags are not counted."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasJobsQueueBacklog.md"
 
+      # ADR-20261215090000 (jobs over a prefix, beta gate): a listing that
+      # keeps failing or retrying stops prefix runs from starting; a task
+      # that cannot get its run-scoped credential or object list fails.
+      # Customer refusals (refused, not_enabled, bucket_unavailable, limit),
+      # cancellations and lost leases are in neither side of either ratio.
+      - alert: FaasJobPrefixRunsFailing
+        expr: |
+          (
+            sum(rate(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_listings_total{result=~"listed|empty|failed|retrying"}[10m])), 1e-9) > 0.05
+            and sum(increase(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m])) >= 2
+          )
+          or
+          (
+            sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_task_requests_total{result=~"served|unavailable"}[10m])), 1e-9) > 0.05
+            and sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m])) > 0.01
+          )
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: job_dispatch
+          public_status: internal
+        annotations:
+          summary: "Prefix-run listings or task credentials are failing"
+          description: "More than 5% of prefix-run listings failed or retried, or more than 5% of task credential and object-list requests apid should have served failed, over 10m. Prefix runs start late or their tasks fail without reaching the bucket."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasWorkflowsAndJobs.md"
+
       - alert: FaasWorkflowDispatchSaturated
         expr: min_over_time(workflow_dispatch_slots_busy[5m]) >= workflow_dispatch_slots
         for: 10m
@@ -5961,6 +5990,40 @@ groups:
           summary: "Request telemetry rows are being lost"
           description: "Gateways or apid lost request telemetry rows in the last 15m. Analytics for the affected apps read incomplete, and canaries and 5xx rollbacks hold over windows that lost rows. Drill-down: `sum by (instance) (increase(gateway_request_telemetry_platform_dropped_total[15m]))` (publisher gave up: apid unreachable or slow), `increase(gateway_request_telemetry_overwritten_total[15m])` (ring full: publisher behind), `sum by (outcome) (increase(apid_request_telemetry_recorded_total[15m]))` (db_error: insert failures; invalid: rows apid will never take, logged as `request telemetry row refused`)."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryLoss.md"
+
+      - alert: FaasRequestTelemetryUnaccounted
+        # Requests the gateways counted that never reached apid as
+        # telemetry, whatever the cause: the loss no drop counter sees (a
+        # gateway killed before its final drain, a path that records no row,
+        # a publisher that stopped). FaasRequestTelemetryLoss reads only the
+        # drops the pipeline counts itself. Compared as totals: apid's
+        # node_id is the serving instance's node, not the shipping gateway's
+        # (runbook step 3), and app="-" (no-app 404s) never gets telemetry.
+        # Healthy reads received at or above counted (prod 7 d to 2026-12-15:
+        # 36,041 received, 35,383 counted), because increase() misses the
+        # first count of every gateway series a restart creates again; the
+        # minute collapse lags received by about a minute, well under 5% of
+        # the hour. No apid series (apid unscraped) means no result here:
+        # apid's own alerts cover that.
+        expr: |
+          (
+            sum(increase(gateway_requests_total{app!="-"}[1h]))
+            - sum(increase(apid_request_telemetry_received_requests_total[1h]))
+          ) > 100
+          and
+          (
+            sum(increase(gateway_requests_total{app!="-"}[1h]))
+            - sum(increase(apid_request_telemetry_received_requests_total[1h]))
+          ) > 0.05 * sum(increase(gateway_requests_total{app!="-"}[1h]))
+        for: 30m
+        labels:
+          severity: warn
+          component: gatewayd-internal
+          family: request_telemetry
+        annotations:
+          summary: "Gateways counted requests that never reached apid as telemetry"
+          description: "Over the last hour apid received {{ $value | humanize }} fewer requests as telemetry than the gateways counted for apps (more than 100 and more than 5%). No drop counter accounts for them. Analytics totals for the affected apps read low. Compare `sum(increase(gateway_requests_total{app!=\"-\"}[1h]))` with `sum(increase(apid_request_telemetry_received_requests_total[1h]))`, and check gateway restarts without a clean `request telemetry final drain`."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryUnaccounted.md"
 
       # request_telemetry is range-partitioned by received_at. meterd
       # reconciles the current month and two future months at startup and
@@ -11436,3 +11499,21 @@ groups:
           summary: "agentproxyd on {{ $labels.gateway }} refuses connections from unregistered agent VMs"
           description: "Agent VMs are connecting without a live registration, so the proxy cannot name them and refuses them. vmmd's registrations or renewals are not arriving over wg-agent; check vmmd's journal on the nodes for agent egress registration renewal failed and the wg-agent handshakes."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+  - name: faas_sandboxes
+    interval: 60s
+    rules:
+      # ADR-20261209094558 amendment 1: a paused writer whose pause stored no
+      # named volume version and whose node has not come back resumes only
+      # once its owner accepts the older version. info, not warn: the count
+      # stays up until owners act, and must not hold agentd's rollouts.
+      - alert: FaasSandboxSessionsVolumeBehind
+        expr: max(sandbox_sessions_volume_behind{job="agentd"}) > 0
+        for: 15m
+        labels:
+          severity: info
+          component: agentd
+          family: sandboxes
+        annotations:
+          summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
+          description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"

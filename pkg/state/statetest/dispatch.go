@@ -27,6 +27,7 @@ import (
 
 // memDispatched lists the methods Mem forwards to its override.
 var memDispatched = map[string]bool{
+	"RelayAppWebhookEventOutboxSource":       true,
 	"AlertDeferredFireRecipients":            true,
 	"CountDeploymentOutcomesSince":           true,
 	"UpdateAlertDeliveryStatus":              true,
@@ -237,6 +238,7 @@ var memDispatched = map[string]bool{
 	"RouteAwakeSourceMinutes":                                 true,
 	"RouteAwakeWorkMinutes":                                   true,
 	"RuntimeAppValuesForDeployment":                           true,
+	"ProjectMigrationDeploymentRetired":                       true,
 	"RuntimeScalingStateForDeployment":                        true,
 	"SafeReleaseWorkerLeaseHealth":                            true,
 	"SetAccountPassword":                                      true,
@@ -333,6 +335,15 @@ var memDispatched = map[string]bool{
 	"ListConsumerKeysForApp":                        true,
 	"GetSLO":                                        true,
 	"CountOpenAPIDocsByAccount":                     true,
+}
+
+func (s *Mem) RelayAppWebhookEventOutboxSource(ctx context.Context, event state.AppWebhookEvent, sourceID string) (bool, error) {
+	if override, ok := s.over.(interface {
+		RelayAppWebhookEventOutboxSource(context.Context, state.AppWebhookEvent, string) (bool, error)
+	}); ok {
+		return override.RelayAppWebhookEventOutboxSource(ctx, event, sourceID)
+	}
+	return s.MemStore.RelayAppWebhookEventOutboxSource(ctx, event, sourceID)
 }
 
 func (s *Mem) UpdateAlertDeliveryStatus(ctx context.Context, id string, status state.AlertDeliveryStatus, attempts, code int, detail string, deliveredAt *time.Time) error {
@@ -1862,6 +1873,13 @@ func (s *Mem) RuntimeAppValuesForDeployment(p0 context.Context, p1 string, p2 st
 		return o.RuntimeAppValuesForDeployment(p0, p1, p2, p3)
 	}
 	return s.MemStore.RuntimeAppValuesForDeployment(p0, p1, p2, p3)
+}
+
+func (s *Mem) ProjectMigrationDeploymentRetired(ctx context.Context, id string) (bool, error) {
+	if o, ok := s.over.(state.ProjectMigrationFenceReader); ok {
+		return o.ProjectMigrationDeploymentRetired(ctx, id)
+	}
+	return s.MemStore.ProjectMigrationDeploymentRetired(ctx, id)
 }
 
 func (s *Mem) RuntimeScalingStateForDeployment(p0 context.Context, p1 string, p2 string, p3 string) (state.RuntimeScalingState, error) {

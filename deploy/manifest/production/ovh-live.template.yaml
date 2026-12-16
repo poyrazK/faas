@@ -222,11 +222,22 @@ egress:
   overlay_exceptions:
     - 10.20.0.0/24
   # Owner 2026-12-06 (ADR-20261112121456 §3 amendment 1): web-mode sandbox
-  # sessions leave from their node's own address; production has no egress
-  # gateway. To move them to a dedicated host later, declare agent_gateway,
-  # turn on vmmd FAAS_AGENT_EGRESS_GATEWAY (it takes precedence), then drop
-  # this line.
+  # sessions leave from their node's own address. Until vmmd's
+  # FAAS_AGENT_EGRESS_GATEWAY is on for every node (it takes precedence, one
+  # node at a time: docs/runbooks/agent-egress-production-rollout.md step 5),
+  # this stays; drop it after.
   sandbox_node_egress: true
+  # Owner 2026-12-16: the agent egress gateway runs on every compute node
+  # (ADR-20261117185346 N1/N5, per_node), in its faas-agentgw namespace, and
+  # agent traffic leaves from the node's own address. The converge builds the
+  # gateway and the node's wg-agent client; no session uses it until vmmd's
+  # switch is on for that node. proxy puts agentproxyd in the path (caps,
+  # blocklist, connection log) and carries customer egress proxies
+  # (ADR-20261202083459). A dedicated host later replaces per_node (N3).
+  agent_gateway:
+    per_node: true
+    tunnel_cidr: 10.78.0.0/16
+    proxy: true
 
 # Branded S3 gateway (ADR 20261025111015). `managed` installs and health-gates
 # s3-gatewayd on the control-plane node from these operator-local files on the
@@ -498,11 +509,11 @@ outbound_relay:
   enabled: true
 
 # ADR-1431: the AI gateway's public host (ai.gregale.dev) for AI access
-# tokens used outside Gregale. Off until the proxied Cloudflare record for
-# ai.gregale.dev points where api.gregale.dev does: apid lists the tokens as
-# available as soon as the control plane converges with this on.
-# ai_gateway:
-#   public_host: true
+# tokens used outside Gregale. The proxied Cloudflare record (CNAME ai →
+# api.gregale.dev) exists since 2026-12-16. Customers see the tokens only once
+# the ai_access_tokens platform flag releases them.
+ai_gateway:
+  public_host: true
 
 # Workload-identity tokens for queue workers (ADR-1141). Off until an
 # operator runs `gregalectl workload-identity init --out DIR` on the

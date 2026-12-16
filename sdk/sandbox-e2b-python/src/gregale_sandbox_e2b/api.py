@@ -24,6 +24,7 @@ from .errors import (
     SandboxNotFoundException,
     TimeoutException,
     UnsupportedException,
+    VolumeVersionBehindException,
 )
 
 DEFAULT_API_BASE = "https://api.gregale.dev"
@@ -92,6 +93,8 @@ def to_sandbox_error(err: BaseException, what: str) -> BaseException:
         return SandboxNotFoundException(detail)
     if err.code == "sandbox_entry_not_found" or err.status == 404:
         return NotFoundException(detail)
+    if err.code == "sandbox_volume_version_behind":
+        return VolumeVersionBehindException(detail)
     if err.code == "sandbox_unsupported":
         return UnsupportedException(what, str(err))
     if err.status == 507:

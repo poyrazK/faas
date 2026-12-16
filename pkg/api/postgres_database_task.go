@@ -155,6 +155,22 @@ func canonicalIntIn(s string, lo, hi int) (int, bool) {
 // database task's one credential under (ADR-20261204214006 §4).
 const PostgresDatabaseTaskEnvKey = "DATABASE_URL"
 
+// PostgresDatabaseTaskManifest is the app.json imaged bakes into the
+// platform database task layer (ADR-20261204214006 §5). guest-init's app task
+// mode loads an app manifest before it runs a command, and a database task VM
+// has no app. The entrypoint is never run: the layer also carries the app task
+// marker, so guest-init never starts an app, and schedd sends only the SQL
+// built-in. It sets no environment, so the task's credential is the only
+// value the built-in can read.
+func PostgresDatabaseTaskManifest() AppManifest {
+	return AppManifest{
+		Entrypoint: []string{"/bin/postgres-database-task-placeholder"},
+		Port:       DefaultAppPort,
+		Healthz:    "/healthz",
+		HealthPath: "/healthz",
+	}
+}
+
 // PostgresDatabaseTaskAuditAction is the audit action apid records for an
 // admitted database task.
 const PostgresDatabaseTaskAuditAction = "postgres.database_task"
@@ -169,6 +185,10 @@ const (
 	// CodePostgresDatabaseNotReady refuses a database task on a database
 	// that is provisioning, failed or being deleted.
 	CodePostgresDatabaseNotReady = "postgres_database_not_ready"
+	// CodePostgresDatabaseTaskUnsupported refuses a database task on a
+	// database whose backend cannot issue the console login a task runs as
+	// (ADR-20261204214006 §4).
+	CodePostgresDatabaseTaskUnsupported = "postgres_database_task_unsupported"
 )
 
 // CreatePostgresDatabaseTaskRequest asks to run a script on a managed
@@ -282,4 +302,13 @@ func ErrPostgresDatabaseNotReady(state string) *Problem {
 	return NewProblem(http.StatusConflict, CodePostgresDatabaseNotReady, "Database is not ready",
 		"this database is "+state+"; a database task runs only on a ready database").
 		WithHint("Check its state with `gregale postgres get <database>` and try again once it is ready.")
+}
+
+// ErrPostgresDatabaseTaskUnsupported refuses a database task on a database
+// whose backend cannot issue a task its own login.
+func ErrPostgresDatabaseTaskUnsupported() *Problem {
+	return NewProblem(http.StatusNotImplemented, CodePostgresDatabaseTaskUnsupported, "Database tasks are not supported",
+		"this database's backend cannot issue the login a database task runs as").
+		WithHint("Bind the database to an app and use `gregale postgres query <database> --app <app>`.").
+		WithDocs(PostgresDatabaseTaskDocsURL)
 }

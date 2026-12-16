@@ -460,6 +460,28 @@
     - faas-meterd
     - faas-outboundd
 
+# A preset switch renders its image into apid's environment, so the image
+# must be digest-pinned (group_vars/control_plane/sandbox_presets.yml).
+- name: control_plane_service — check the sandbox preset images are pinned
+  ansible.builtin.assert:
+    that:
+      - not (faas_sandbox_code_interpreter | default(false) | bool) or (faas_sandbox_code_interpreter_image_effective | trim) is match('^[a-z0-9./-]+@sha256:[0-9a-f]{64}$')
+      - not (faas_sandbox_ubuntu | default(false) | bool) or (faas_sandbox_ubuntu_image_effective | trim) is match('^[a-z0-9./-]+@sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      faas_sandbox_code_interpreter and faas_sandbox_ubuntu need their
+      image pinned by digest (registry/name@sha256:<64 hex>).
+
+- name: control_plane_service — check the sandbox preview domain
+  ansible.builtin.assert:
+    that:
+      - (faas_sandbox_preview_domain | default('', true) or gatewayd_apps_domain | default('')) is match('^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$')
+    fail_msg: >-
+      faas_sandbox_previews needs a preview domain: set
+      faas_sandbox_preview_domain or gatewayd_apps_domain.
+  when:
+    - faas_environment == 'production'
+    - faas_sandbox_previews | default(false) | bool
+
 - name: control_plane_service — set apid's deployment environment
   notify: restart faas-apid
   ansible.builtin.template:
@@ -469,6 +491,32 @@
     group: root
     mode: "0644"
   when: faas_environment | length > 0
+
+# The 2026-12-06 hand drop-ins for sandbox web mode and browser sessions:
+# retire each once the environment drop-in renders its settings.
+- name: control_plane_service — retire apid's hand sandbox web drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/60-sandbox-web.conf
+    hand_dropin_keys: [FAAS_SANDBOX_WEB_NETWORK]
+    hand_dropin_notify: restart faas-apid
+  when:
+    - faas_environment == 'production'
+    - faas_sandbox_web_network | default(false) | bool
+
+- name: control_plane_service — retire apid's hand sandbox browser drop-in
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: /etc/systemd/system/faas-apid.service.d/60-sandbox-browser.conf
+    hand_dropin_keys:
+      - FAAS_SANDBOX_BROWSER
+      - FAAS_SANDBOX_BROWSER_ACTIONS_API
+      - FAAS_SANDBOX_BROWSER_PROFILES
+      - FAAS_SANDBOX_BROWSER_RECORDING
+    hand_dropin_notify: restart faas-apid
+  when:
+    - faas_environment == 'production'
+    - faas_sandbox_browser | default(false) | bool
 
 - name: control_plane_service — remove apid's deployment environment when unset
   notify: restart faas-apid
@@ -505,6 +553,15 @@
   ansible.builtin.template:
     src: 98-faas-outboundd-handoff.conf.j2
     dest: /etc/systemd/system/faas-outboundd.service.d/98-faas-outboundd-handoff.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart faas-outboundd
+
+- name: control_plane_service — switch outboundd's sandbox extraction worker (ADR-20261210083758)
+  ansible.builtin.template:
+    src: 98-faas-outboundd-sandbox-extract.conf.j2
+    dest: /etc/systemd/system/faas-outboundd.service.d/98-faas-outboundd-sandbox-extract.conf
     owner: root
     group: root
     mode: "0644"
@@ -962,6 +1019,8 @@
       - FAAS_SCHEDD_SANDBOXES
       - FAAS_SCHEDD_SANDBOX_MEASURED_CHARGE
       - FAAS_SANDBOX_EPHEMERAL_DETACH
+      - FAAS_SCHEDD_SANDBOX_BASES
+      - FAAS_SCHEDD_SANDBOX_BASE_NODES
   ansible.builtin.assert:
     that:
       - faas_schedd_hand_agent_keys | difference(faas_schedd_managed_agent_keys) | length == 0

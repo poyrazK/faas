@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // A run over a bucket prefix lists the bucket after it is accepted, skips
@@ -29,6 +30,8 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}, nil)
 	(*e.S()).WithObjectStorage(apidserver.ObjectRegistry(t, provider, newStorageTestObjectProvider(nil, nil), "external"))
 	apidserver.SetS3Flag(t, e, true)
+	metrics := prometheus.NewRegistry()
+	(*e.S()).WithJobPrefixMetrics(metrics)
 	store, ctx := *e.Store(), t.Context()
 	bucket := apidserver.ReserveRecoveryBucket(t, e)
 	if _, err := store.ClaimObjectBucket(ctx, bucket.AccountID, bucket.AppID, bucket.ID, "prefix-seed", "provisioning"); err != nil {
@@ -39,6 +42,15 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}
 	apidserver.QualifyObjectAccounting(t, e, bucket.ID)
 	name := apidserver.SeedJob(t, e, "thumbnails", "registry.example/worker:v1")
+	// A replay needs the job's image ready and captured by the source run.
+	seeded, err := store.JobGetByName(ctx, bucket.AccountID, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.JobSetImageMaterialization(ctx, seeded.ID, seeded.ImageRef, "ready",
+		"sha256:"+strings.Repeat("a", 64), "jobs/thumbnails.ext4", ""); err != nil {
+		t.Fatal(err)
+	}
 	path := "/v1/jobs/" + name + "/runs"
 	uri := fmt.Sprintf("obj://%s/%s/images/", bucket.AppID, bucket.ID)
 	request := api.CreateJobRunRequest{InputPrefix: &api.JobPrefixInput{URI: uri, Include: []string{"**/*.jpg"},
@@ -76,11 +88,6 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 		!strings.HasSuffix(tasks.Tasks[1].InputRef, "/images/sub/c.jpg") {
 		t.Fatalf("task inputs = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := e.Do(t, http.MethodPost, path+"/"+run.ID+"/replay-failed", nil, nil); rec.Code != http.StatusConflict ||
-		!strings.Contains(rec.Body.String(), api.CodeJobPrefixReplayUnsupported) {
-		t.Fatalf("replay of a prefix run = %d: %s", rec.Code, rec.Body.String())
-	}
-
 	instanceID, lease := uuid.NewString(), uuid.NewString()
 	if err := store.JobTaskMarkClaimed(ctx, run.ID, 0, instanceID, lease, time.Now().Add(10*time.Minute), "test-node"); err != nil {
 		t.Fatal(err)
@@ -132,8 +139,54 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	if rec := e.Do(t, http.MethodGet, runtime+"object-credentials", nil, map[string]string{"Authorization": capability}); rec.Code != http.StatusForbidden {
 		t.Fatalf("credential after the attempt = %d: %s", rec.Code, rec.Body.String())
 	}
+	// ADR-20261215090000: the beta gate's metrics count the listing and every
+	// task request, a refusal apart from what was served.
+	for _, tc := range []struct {
+		name   string
+		labels map[string]string
+		want   float64
+	}{
+		{"apid_job_prefix_listings_total", map[string]string{"result": "listed"}, 1},
+		{"apid_job_prefix_listings_total", map[string]string{"result": "failed"}, 0},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "objects", "result": "served"}, 1},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "credentials", "result": "served"}, 2},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "credentials", "result": "refused"}, 1},
+		{"apid_job_prefix_task_requests_total", map[string]string{"route": "credentials", "result": "unavailable"}, 0},
+	} {
+		if got := metricValue(t, metrics, tc.name, tc.labels); got != tc.want {
+			t.Errorf("%s%v = %v, want %v", tc.name, tc.labels, got, tc.want)
+		}
+	}
+	if n := histogramCount(t, metrics, "apid_job_prefix_listing_duration_seconds"); n != 1 {
+		t.Errorf("listing durations observed = %d, want 1", n)
+	}
 
-	// A run cancelled while it lists never gets tasks.
+	// Replaying the run's failed inputs (ADR-20261211103408 amendment 2)
+	// reruns only the unfinished task, over the same objects, with the
+	// source's listing and listing time.
+	if _, err := store.JobRunCancel(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	replay := decodeRun(t, e.Do(t, http.MethodPost, path+"/"+run.ID+"/replay-failed", nil, nil), http.StatusCreated)
+	replay = decodeRun(t, e.Do(t, http.MethodGet, path+"/"+replay.ID, nil, nil), http.StatusOK)
+	rl := replay.InputListing
+	if replay.Tasks != 1 || rl == nil || rl.Status != "listed" || rl.Selected != 1 || rl.Tasks != 1 || rl.ListedAt == nil || !rl.ListedAt.Equal(*l.ListedAt) {
+		t.Fatalf("replay run = %+v listing %+v (source listed at %v)", replay, rl, l.ListedAt)
+	}
+	replayInstance, replayLease := uuid.NewString(), uuid.NewString()
+	if err := store.JobTaskMarkClaimed(ctx, replay.ID, 0, replayInstance, replayLease, time.Now().Add(10*time.Minute), "test-node"); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.Do(t, http.MethodGet, fmt.Sprintf("/v1/runtime/job-runs/%s/tasks/0/objects", replay.ID), nil,
+		map[string]string{"Authorization": state.JobPrefixTaskCapability(replay.ID, 0, replayInstance, replayLease)})
+	var replayObjects api.JobPrefixTaskObjectsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &replayObjects) != nil || len(replayObjects.Objects) != 1 ||
+		replayObjects.Objects[0].Key != "images/sub/c.jpg" || replayObjects.OutputPrefix != "thumbs/" {
+		t.Fatalf("replay task objects = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A run cancelled while it lists never gets tasks, and has no inputs
+	// to replay.
 	cancelled := decodeRun(t, e.Do(t, http.MethodPost, path, request, nil), http.StatusCreated)
 	if rec := e.Do(t, http.MethodPost, path+"/"+cancelled.ID+"/cancel", nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("cancel listing = %d: %s", rec.Code, rec.Body.String())
@@ -143,6 +196,10 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 	}
 	if got := decodeRun(t, e.Do(t, http.MethodGet, path+"/"+cancelled.ID, nil, nil), http.StatusOK); got.AggregateStatus != "cancelled" || got.Tasks != 0 {
 		t.Fatalf("cancelled listing = %+v", got)
+	}
+	if rec := e.Do(t, http.MethodPost, path+"/"+cancelled.ID+"/replay-failed", nil, nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), api.CodeJobPrefixReplayUnsupported) {
+		t.Fatalf("replay of a run whose listing never finished = %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Run lists merge listings in by creation time and keep the page size.
@@ -155,11 +212,48 @@ func TestJobPrefixRunListsDispatchesAndIssuesCredential(t *testing.T) {
 		}
 		return page
 	}
-	if page := listRuns("?limit=10"); len(page.Runs) != 2 || page.Runs[0].ID != cancelled.ID || page.Runs[1].ID != run.ID {
+	if page := listRuns("?limit=10"); len(page.Runs) != 3 || page.Runs[0].ID != cancelled.ID || page.Runs[1].ID != replay.ID || page.Runs[2].ID != run.ID {
 		t.Fatalf("run list = %+v", page.Runs)
 	}
-	if page := listRuns("?limit=1"); len(page.Runs) != 1 || page.Runs[0].ID != run.ID {
+	if page := listRuns("?limit=1"); len(page.Runs) != 1 || page.Runs[0].ID != replay.ID {
 		t.Fatalf("a one-run page = %+v", page.Runs)
+	}
+
+	// A replay doesn't list, so the plan's object cap is checked against the
+	// source's selection: a run that selected more than the account's plan
+	// now allows is not replayed.
+	source, err := store.JobPrefixListing(ctx, bucket.AccountID, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := state.JobPrefixListing{RunID: uuid.NewString(), JobID: seeded.ID, AccountID: bucket.AccountID, TriggerKind: "manual",
+		Spec: source.Spec, RunRequest: []byte(`{}`)}
+	if err := store.CreateJobPrefixListing(ctx, big); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := store.ClaimJobPrefixListing(ctx, time.Minute)
+	if err != nil || !ok || claimed.RunID != big.RunID {
+		t.Fatalf("claim = %+v %v %v", claimed, ok, err)
+	}
+	if err := store.RecordJobPrefixListingResult(ctx, big.RunID, claimed.LeaseToken, state.JobPrefixListingResult{
+		Listed: 5000, Selected: 5000, Tasks: 1, BucketName: bucket.Name, ListedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.JobRunCreate(ctx, seeded.ID, bucket.AccountID, "manual", nil, nil, nil, nil, 1, state.JobRunOptions{ID: big.RunID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishJobPrefixListing(ctx, big.RunID, claimed.LeaseToken, state.JobPrefixListingListed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.JobRunCancel(ctx, big.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAccountPlan(ctx, bucket.AccountID, api.PlanHobby); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.Do(t, http.MethodPost, path+"/"+big.RunID+"/replay-failed", nil, nil); rec.Code != http.StatusForbidden ||
+		!strings.Contains(rec.Body.String(), api.CodeJobPrefixTooLarge) {
+		t.Fatalf("replay over the plan's object cap = %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -232,4 +326,46 @@ func decodeRun(t *testing.T, rec interface {
 		t.Fatalf("run response = %d, want %d", res.StatusCode, want)
 	}
 	return run
+}
+
+// metricValue reads the counter name{labels} from reg.
+func metricValue(t *testing.T, reg *prometheus.Registry, name string, labels map[string]string) float64 {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() != name {
+			continue
+		}
+	metrics:
+		for _, m := range f.GetMetric() {
+			if len(m.GetLabel()) != len(labels) {
+				continue
+			}
+			for _, l := range m.GetLabel() {
+				if l.GetValue() != labels[l.GetName()] {
+					continue metrics
+				}
+			}
+			return m.GetCounter().GetValue()
+		}
+	}
+	t.Fatalf("no series %s%v", name, labels)
+	return 0
+}
+
+func histogramCount(t *testing.T, reg *prometheus.Registry, name string) uint64 {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() == name && len(f.GetMetric()) == 1 {
+			return f.GetMetric()[0].GetHistogram().GetSampleCount()
+		}
+	}
+	return 0
 }

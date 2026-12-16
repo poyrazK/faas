@@ -24,21 +24,27 @@ import (
 
 // sessionNamedVolumes reads the named volumes a session attached, for its
 // start. pinnedSince: a written one's pauses stored no version since then,
-// so only the pause's node holds the copy the capture expects.
-func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) (out []*scheddpb.SandboxRunNamedVolume, pinnedSince time.Time, err error) {
+// so only the pause's node holds the copy the capture expects. accepted:
+// the owner accepted, for every such volume, resuming from its newest
+// stored version (ADR-20261209094558 amendment 1).
+func (s *Sandboxes) sessionNamedVolumes(ctx context.Context, sessionID string) (out []*scheddpb.SandboxRunNamedVolume, pinnedSince time.Time, accepted bool, err error) {
 	atts, err := s.store.SandboxVolumeAttachments(ctx, sessionID)
 	if err != nil || len(atts) == 0 {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, false, err
 	}
 	out = make([]*scheddpb.SandboxRunNamedVolume, 0, len(atts))
+	accepted = true
 	for _, a := range atts {
-		if at := a.PauseVersionMissingAt; a.Mode == "rw" && !at.IsZero() && (pinnedSince.IsZero() || at.Before(pinnedSince)) {
-			pinnedSince = at
+		if at := a.PauseVersionMissingAt; a.Mode == "rw" && !at.IsZero() {
+			if pinnedSince.IsZero() || at.Before(pinnedSince) {
+				pinnedSince = at
+			}
+			accepted = accepted && a.Accepted()
 		}
 		out = append(out, &scheddpb.SandboxRunNamedVolume{VolumeId: a.VolumeID, Mode: a.Mode, VersionId: a.VersionID,
 			MountPath: a.MountPath, SizeGb: int32(a.SizeGB), LatestVersionId: a.LatestVersionID}) //nolint:gosec // G115: bounded volume size.
 	}
-	return out, pinnedSince, nil
+	return out, pinnedSince, accepted && !pinnedSince.IsZero(), nil
 }
 
 // sandboxVolumeVersionRetry is how long agentd waits for the versions it
@@ -116,6 +122,11 @@ func (s *Sandboxes) recordNamedVolumeVersion(ctx context.Context, ss *session, n
 // deletes a deleted volume's writer copy from its node.
 func (s *Sandboxes) sweepNamedVolumes(ctx context.Context) error {
 	var errs []error
+	if n, err := s.store.CountSandboxSessionsVolumeBehind(ctx); err != nil {
+		errs = append(errs, err)
+	} else {
+		s.metrics.volumeBehind(n)
+	}
 	if n, err := s.store.ReleaseEndedSandboxNamedVolumeWriters(ctx); err != nil {
 		errs = append(errs, err)
 	} else if n > 0 {

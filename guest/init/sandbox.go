@@ -258,10 +258,12 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.dockerStart(ctx, req)
 	case sandboxproto.OpSessionState:
 		return s.sessionState(), nil
+	case sandboxproto.OpFsUsage:
+		return sandboxFsUsage(sandboxWorkspace)
 	case sandboxproto.OpSync:
 		syscall.Sync()
 		return sandboxproto.SyncResult{Synced: true}, nil
-	case sandboxproto.OpCodeRun:
+	case sandboxproto.OpCodeRun, sandboxproto.OpCodeRunStream:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:
 		return s.codeContext(ctx, req)

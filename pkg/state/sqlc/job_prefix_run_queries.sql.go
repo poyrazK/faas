@@ -11,6 +11,63 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const environmentJobPrefixBucket = `-- name: EnvironmentJobPrefixBucket :one
+SELECT id, account_id, state
+FROM object_buckets
+WHERE app_id = $1 AND scope = $2 AND name = $3 AND state <> 'deleted'
+`
+
+type EnvironmentJobPrefixBucketParams struct {
+	AppID pgtype.UUID
+	Scope string
+	Name  string
+}
+
+type EnvironmentJobPrefixBucketRow struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	State     string
+}
+
+// The live bucket a GitOps schedule's input_prefix names
+// (ADR-20261211103408 amendment 1).
+func (q *Queries) EnvironmentJobPrefixBucket(ctx context.Context, db DBTX, arg EnvironmentJobPrefixBucketParams) (EnvironmentJobPrefixBucketRow, error) {
+	row := db.QueryRow(ctx, environmentJobPrefixBucket, arg.AppID, arg.Scope, arg.Name)
+	var i EnvironmentJobPrefixBucketRow
+	err := row.Scan(&i.ID, &i.AccountID, &i.State)
+	return i, err
+}
+
+const environmentJobPrefixStored = `-- name: EnvironmentJobPrefixStored :one
+SELECT p.spec, p.incremental, b.app_id AS bucket_app_id, b.scope AS bucket_scope, b.name AS bucket_name
+FROM job_input_prefixes p
+LEFT JOIN object_buckets b ON b.id::text = p.spec->>'bucket_id'
+WHERE p.job_id = $1
+`
+
+type EnvironmentJobPrefixStoredRow struct {
+	Spec        []byte
+	Incremental bool
+	BucketAppID pgtype.UUID
+	BucketScope pgtype.Text
+	BucketName  pgtype.Text
+}
+
+// A managed Job's stored prefix and the bucket it names, for the GitOps
+// readiness check (ADR-20261211103408 amendment 1).
+func (q *Queries) EnvironmentJobPrefixStored(ctx context.Context, db DBTX, jobID pgtype.UUID) (EnvironmentJobPrefixStoredRow, error) {
+	row := db.QueryRow(ctx, environmentJobPrefixStored, jobID)
+	var i EnvironmentJobPrefixStoredRow
+	err := row.Scan(
+		&i.Spec,
+		&i.Incremental,
+		&i.BucketAppID,
+		&i.BucketScope,
+		&i.BucketName,
+	)
+	return i, err
+}
+
 const jobInputPrefixDelete = `-- name: JobInputPrefixDelete :execrows
 DELETE FROM job_input_prefixes WHERE job_id = $1 AND account_id = $2
 `
@@ -158,7 +215,8 @@ WHERE l.run_id = (
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
-RETURNING l.run_id, l.job_id, l.account_id, l.trigger_kind, l.spec, l.run_request, l.attempts, l.created_at
+RETURNING l.run_id, l.job_id, l.account_id, l.trigger_kind, l.spec, l.run_request, l.attempts, l.created_at,
+          l.scheduled_for, l.schedule_revision
 `
 
 type JobPrefixListingClaimParams struct {
@@ -167,14 +225,16 @@ type JobPrefixListingClaimParams struct {
 }
 
 type JobPrefixListingClaimRow struct {
-	RunID       pgtype.UUID
-	JobID       pgtype.UUID
-	AccountID   pgtype.UUID
-	TriggerKind string
-	Spec        []byte
-	RunRequest  []byte
-	Attempts    int32
-	CreatedAt   pgtype.Timestamptz
+	RunID            pgtype.UUID
+	JobID            pgtype.UUID
+	AccountID        pgtype.UUID
+	TriggerKind      string
+	Spec             []byte
+	RunRequest       []byte
+	Attempts         int32
+	CreatedAt        pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 // Lease the oldest due listing. A lapsed lease is reclaimed.
@@ -190,6 +250,8 @@ func (q *Queries) JobPrefixListingClaim(ctx context.Context, db DBTX, arg JobPre
 		&i.RunRequest,
 		&i.Attempts,
 		&i.CreatedAt,
+		&i.ScheduledFor,
+		&i.ScheduleRevision,
 	)
 	return i, err
 }
@@ -276,7 +338,7 @@ func (q *Queries) JobPrefixListingForDispatch(ctx context.Context, db DBTX, runI
 const jobPrefixListingGet = `-- name: JobPrefixListingGet :one
 SELECT run_id, job_id, account_id, trigger_kind, spec, status, attempts, listed_count, selected_count,
        skipped_existing, tasks, listing_started_at, listed_at, bucket_name, endpoint, region, versioned,
-       error_code, error_detail, created_at, finished_at
+       error_code, error_detail, created_at, finished_at, scheduled_for, schedule_revision
 FROM job_prefix_listings
 WHERE run_id = $1 AND account_id = $2
 `
@@ -308,6 +370,8 @@ type JobPrefixListingGetRow struct {
 	ErrorDetail      pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 func (q *Queries) JobPrefixListingGet(ctx context.Context, db DBTX, arg JobPrefixListingGetParams) (JobPrefixListingGetRow, error) {
@@ -335,22 +399,27 @@ func (q *Queries) JobPrefixListingGet(ctx context.Context, db DBTX, arg JobPrefi
 		&i.ErrorDetail,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.ScheduledFor,
+		&i.ScheduleRevision,
 	)
 	return i, err
 }
 
 const jobPrefixListingInsert = `-- name: JobPrefixListingInsert :exec
-INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request, scheduled_for, schedule_revision)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8)
 `
 
 type JobPrefixListingInsertParams struct {
-	RunID       pgtype.UUID
-	JobID       pgtype.UUID
-	AccountID   pgtype.UUID
-	TriggerKind string
-	Spec        []byte
-	RunRequest  []byte
+	RunID            pgtype.UUID
+	JobID            pgtype.UUID
+	AccountID        pgtype.UUID
+	TriggerKind      string
+	Spec             []byte
+	RunRequest       []byte
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 func (q *Queries) JobPrefixListingInsert(ctx context.Context, db DBTX, arg JobPrefixListingInsertParams) error {
@@ -361,6 +430,8 @@ func (q *Queries) JobPrefixListingInsert(ctx context.Context, db DBTX, arg JobPr
 		arg.TriggerKind,
 		arg.Spec,
 		arg.RunRequest,
+		arg.ScheduledFor,
+		arg.ScheduleRevision,
 	)
 	return err
 }
@@ -430,6 +501,43 @@ func (q *Queries) JobPrefixListingRenew(ctx context.Context, db DBTX, arg JobPre
 	return held, err
 }
 
+const jobPrefixListingReplayCopy = `-- name: JobPrefixListingReplayCopy :execrows
+INSERT INTO job_prefix_listings (run_id, job_id, account_id, trigger_kind, spec, run_request, status,
+    listed_count, selected_count, skipped_existing, tasks, listing_started_at, listed_at,
+    bucket_name, endpoint, region, versioned, finished_at)
+SELECT $1::uuid, s.job_id, s.account_id, 'manual', s.spec, s.run_request, 'listed',
+    s.listed_count,
+    (SELECT count(*) FROM job_run_objects o
+     WHERE o.run_id = s.run_id AND o.task_index = ANY($2::int[]))::int,
+    0, $3::int, s.listing_started_at, s.listed_at, s.bucket_name, s.endpoint, s.region, s.versioned, now()
+FROM job_prefix_listings s
+WHERE s.run_id = $4::uuid AND s.status = 'listed'
+`
+
+type JobPrefixListingReplayCopyParams struct {
+	RunID             pgtype.UUID
+	SourceTaskIndexes []int32
+	Tasks             int32
+	SourceRunID       pgtype.UUID
+}
+
+// A replay's listing (ADR-20261211103408 amendment 2): the source's spec,
+// bucket and listing time, finished as listed. Keeping the source's
+// listed_at makes the checkpoint a succeeded replay sets the one the
+// source would have set.
+func (q *Queries) JobPrefixListingReplayCopy(ctx context.Context, db DBTX, arg JobPrefixListingReplayCopyParams) (int64, error) {
+	result, err := db.Exec(ctx, jobPrefixListingReplayCopy,
+		arg.RunID,
+		arg.SourceTaskIndexes,
+		arg.Tasks,
+		arg.SourceRunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const jobPrefixListingRetry = `-- name: JobPrefixListingRetry :execrows
 UPDATE job_prefix_listings
 SET lease_token = NULL, lease_expires_at = NULL, next_attempt_at = $1,
@@ -457,10 +565,23 @@ func (q *Queries) JobPrefixListingRetry(ctx context.Context, db DBTX, arg JobPre
 	return result.RowsAffected(), nil
 }
 
+const jobPrefixListingStatusForReplay = `-- name: JobPrefixListingStatusForReplay :one
+SELECT status FROM job_prefix_listings WHERE run_id = $1 FOR SHARE
+`
+
+// A replayed run's listing, held while its replay copies it
+// (ADR-20261211103408 amendment 2).
+func (q *Queries) JobPrefixListingStatusForReplay(ctx context.Context, db DBTX, runID pgtype.UUID) (string, error) {
+	row := db.QueryRow(ctx, jobPrefixListingStatusForReplay, runID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const jobPrefixListingsForJob = `-- name: JobPrefixListingsForJob :many
 SELECT run_id, job_id, account_id, trigger_kind, spec, status, attempts, listed_count, selected_count,
        skipped_existing, tasks, listing_started_at, listed_at, bucket_name, endpoint, region, versioned,
-       error_code, error_detail, created_at, finished_at
+       error_code, error_detail, created_at, finished_at, scheduled_for, schedule_revision
 FROM job_prefix_listings
 WHERE job_id = $1 AND account_id = $2
 ORDER BY created_at DESC
@@ -495,6 +616,8 @@ type JobPrefixListingsForJobRow struct {
 	ErrorDetail      pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	FinishedAt       pgtype.Timestamptz
+	ScheduledFor     pgtype.Timestamptz
+	ScheduleRevision pgtype.Int4
 }
 
 func (q *Queries) JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobPrefixListingsForJobParams) ([]JobPrefixListingsForJobRow, error) {
@@ -528,6 +651,8 @@ func (q *Queries) JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobP
 			&i.ErrorDetail,
 			&i.CreatedAt,
 			&i.FinishedAt,
+			&i.ScheduledFor,
+			&i.ScheduleRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -537,6 +662,72 @@ func (q *Queries) JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobP
 		return nil, err
 	}
 	return items, nil
+}
+
+const jobPrefixOccurrenceRecord = `-- name: JobPrefixOccurrenceRecord :exec
+WITH linked_run AS (
+    SELECT r.id, r.aggregate_status, r.finished_at,
+        (SELECT min(t.started_at) FROM job_tasks t WHERE t.run_id = r.id) AS first_started
+    FROM job_runs r
+    WHERE r.id = $1::uuid
+), recorded AS (
+    INSERT INTO schedule_occurrences (account_id, job_id, schedule_revision, scheduled_for, start_deadline_at,
+        schedule_policy, status, reason, job_run_id, started_at, finished_at)
+    SELECT $2::uuid, $3::uuid, $4::bigint,
+        $5::timestamptz, $6::timestamptz, $7::jsonb,
+        CASE
+            WHEN lr.id IS NULL THEN $8::text
+            WHEN lr.aggregate_status IN ('queued', 'running', 'succeeded', 'cancelled') THEN lr.aggregate_status
+            ELSE 'failed' END,
+        $9::text, lr.id,
+        CASE WHEN lr.id IS NULL THEN $10::timestamptz ELSE lr.first_started END,
+        CASE
+            WHEN lr.id IS NULL THEN $10::timestamptz
+            WHEN lr.aggregate_status IN ('succeeded', 'failed', 'cancelled', 'dead_letter')
+                THEN COALESCE(lr.finished_at, clock_timestamp())
+            ELSE NULL END
+    FROM (SELECT 1) AS one
+    LEFT JOIN linked_run lr ON true
+    ON CONFLICT (job_id, schedule_revision, scheduled_for) WHERE job_id IS NOT NULL DO NOTHING
+    RETURNING id, job_run_id
+)
+UPDATE job_runs r SET occurrence_id = recorded.id
+FROM recorded
+WHERE r.id = recorded.job_run_id AND r.occurrence_id IS NULL
+`
+
+type JobPrefixOccurrenceRecordParams struct {
+	JobRunID         pgtype.UUID
+	AccountID        pgtype.UUID
+	JobID            pgtype.UUID
+	ScheduleRevision int64
+	ScheduledFor     pgtype.Timestamptz
+	StartDeadlineAt  pgtype.Timestamptz
+	SchedulePolicy   []byte
+	Status           string
+	Reason           string
+	FinishedAt       pgtype.Timestamptz
+}
+
+// A scheduled listing's occurrence (ADR-20261211103408 amendment 1), linked
+// to its run when there is one; the job_runs trigger then moves it with the
+// run. A linked occurrence starts at the run's current status, because a run
+// cancelled before the link never changes status again. A retried listing
+// finds the occurrence already recorded.
+func (q *Queries) JobPrefixOccurrenceRecord(ctx context.Context, db DBTX, arg JobPrefixOccurrenceRecordParams) error {
+	_, err := db.Exec(ctx, jobPrefixOccurrenceRecord,
+		arg.JobRunID,
+		arg.AccountID,
+		arg.JobID,
+		arg.ScheduleRevision,
+		arg.ScheduledFor,
+		arg.StartDeadlineAt,
+		arg.SchedulePolicy,
+		arg.Status,
+		arg.Reason,
+		arg.FinishedAt,
+	)
+	return err
 }
 
 const jobRunObjectsDelete = `-- name: JobRunObjectsDelete :one
@@ -642,6 +833,31 @@ func (q *Queries) JobRunObjectsInsertBatch(ctx context.Context, db DBTX, arg Job
 	var held bool
 	err := row.Scan(&held)
 	return held, err
+}
+
+const jobRunObjectsReplayCopy = `-- name: JobRunObjectsReplayCopy :execrows
+INSERT INTO job_run_objects (run_id, ordinal, task_index, key, version_id, size, etag, last_modified)
+SELECT $1::uuid, o.ordinal,
+    array_position($2::int[], o.task_index) - 1,
+    o.key, o.version_id, o.size, o.etag, o.last_modified
+FROM job_run_objects o
+WHERE o.run_id = $3::uuid AND o.task_index = ANY($2::int[])
+`
+
+type JobRunObjectsReplayCopyParams struct {
+	RunID             pgtype.UUID
+	SourceTaskIndexes []int32
+	SourceRunID       pgtype.UUID
+}
+
+// A replay's objects: those of the source's replayed tasks, the task at
+// source_task_indexes[i] (1-based) becoming the replay's task i-1.
+func (q *Queries) JobRunObjectsReplayCopy(ctx context.Context, db DBTX, arg JobRunObjectsReplayCopyParams) (int64, error) {
+	result, err := db.Exec(ctx, jobRunObjectsReplayCopy, arg.RunID, arg.SourceTaskIndexes, arg.SourceRunID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const jobTaskRuntimeAuthority = `-- name: JobTaskRuntimeAuthority :one

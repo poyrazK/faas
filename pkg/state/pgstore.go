@@ -5573,6 +5573,12 @@ var appPurgeSteps = []appPurgeStep{
 	// remove them.
 	{"snapshot_storage_daily", `delete from snapshot_storage_daily where app_id = $1`},
 	{"request_telemetry", `delete from request_telemetry where app_id = $1`},
+	// Analytics rollups of the app's requests: no FK to apps either, so
+	// they outlived the purge until the retention sweep (prod 2026-12-04:
+	// 37 purged apps' hourly rows, up to 14 days on).
+	{"request_analytics_minutes", `delete from request_analytics_minutes where app_id = $1`},
+	{"request_analytics_hours", `delete from request_analytics_hours where app_id = $1`},
+	{"request_analytics_rollup_gaps", `delete from request_analytics_rollup_gaps where app_id = $1`},
 	{"log_events", `delete from log_events where app_id = $1`},
 	{"debug_regression_observations", `delete from debug_regression_observations where app_id = $1`},
 	{"mirror_invocation_results", `delete from mirror_invocation_results where app_id = $1`},
@@ -24062,7 +24068,7 @@ func (s *PgStore) UsageByMonth(ctx context.Context, accountID string, month time
 		    and minute_rows > 0
 		    and $2 >= (select tracked_from from tracking)
 		 union all
-		 select account_id, coalesce(app_id, job_id, account_id) as app_id,
+		 select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id,
 		        $2::timestamptz as month,
 		        sum(mb_seconds)::bigint     as mb_seconds,
 		        sum(cpu_usec)::bigint       as cpu_usec,
@@ -24076,7 +24082,7 @@ func (s *PgStore) UsageByMonth(ctx context.Context, accountID string, month time
 		    and minute >= $2
 		    and minute <  $3
 		    and $2 < coalesce((select tracked_from from tracking), 'infinity'::timestamptz)
-		  group by account_id, coalesce(app_id, job_id, account_id)
+		  group by account_id, coalesce(app_id, job_id, sandbox_id, account_id)
 		  order by app_id`,
 		accountID, monthStart, monthEnd)
 	if err != nil {
@@ -24981,7 +24987,7 @@ func (s *PgStore) CurrentMonthOverageCents(ctx context.Context, accountID string
 // per-hour egress dashboards feed off this without a re-roll.
 func (s *PgStore) UsageByHour(ctx context.Context, accountID string, start, end time.Time) ([]Usage, error) {
 	rows, err := s.pool.Query(ctx,
-		`select account_id, coalesce(app_id, job_id, account_id) as app_id,
+		`select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id,
 		        date_trunc('hour', minute AT TIME ZONE 'UTC') as hour,
 		        sum(mb_seconds)::bigint      as mb_seconds,
 		        sum(cpu_usec)::bigint        as cpu_usec,
@@ -24992,8 +24998,8 @@ func (s *PgStore) UsageByHour(ctx context.Context, accountID string, start, end 
 		        sum(cold_boot_count)::bigint as cold_boot_count
 		 from usage_minutes
 		 where account_id = $1 and minute >= $2 and minute < $3
-		 group by account_id, coalesce(app_id, job_id, account_id), hour
-		 order by coalesce(app_id, job_id, account_id)`,
+		 group by account_id, coalesce(app_id, job_id, sandbox_id, account_id), hour
+		 order by coalesce(app_id, job_id, sandbox_id, account_id)`,
 		accountID, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
@@ -30040,6 +30046,13 @@ func (s *PgStore) DeleteAccount(ctx context.Context, id string) error {
 	for _, step := range []struct{ name, sql string }{
 		{"request_telemetry", `delete from request_telemetry where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 		{"log_events", `delete from log_events where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		{"request_analytics_minutes", `delete from request_analytics_minutes where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		{"request_analytics_hours", `delete from request_analytics_hours where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		{"request_analytics_rollup_gaps", `delete from request_analytics_rollup_gaps where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
+		// Rollups of the account's apps purged before the purge removed
+		// rollups: the app row is gone, but the rows still name the account.
+		{"request_analytics_minutes", `delete from request_analytics_minutes m where m.account_id = $1 and not exists (select 1 from apps a where a.id = m.app_id)`},
+		{"request_analytics_hours", `delete from request_analytics_hours h where h.account_id = $1 and not exists (select 1 from apps a where a.id = h.app_id)`},
 		// No FK either: the app purge deletes it, account erasure did not.
 		{"debug_regression_observations", `delete from debug_regression_observations where app_id in (select id from apps where account_id = $1 and (org_id is null or org_id in (select id from orgs where personal_org)))`},
 	} {
@@ -30533,20 +30546,20 @@ func (s *PgStore) UsageByAccount(ctx context.Context, accountID string, since ti
 	var err error
 	if since.IsZero() {
 		rows, err = s.pool.Query(ctx,
-			`select account_id, coalesce(app_id, job_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
+			`select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
 			        sum(mb_seconds)::bigint, sum(requests)::bigint
 			 from usage_minutes
 			 where account_id = $1
-			 group by account_id, coalesce(app_id, job_id, account_id), month
-			 order by coalesce(app_id, job_id, account_id), month`, accountID)
+			 group by account_id, coalesce(app_id, job_id, sandbox_id, account_id), month
+			 order by coalesce(app_id, job_id, sandbox_id, account_id), month`, accountID)
 	} else {
 		rows, err = s.pool.Query(ctx,
-			`select account_id, coalesce(app_id, job_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
+			`select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
 			        sum(mb_seconds)::bigint, sum(requests)::bigint
 			 from usage_minutes
 			 where account_id = $1 and minute >= $2
-			 group by account_id, coalesce(app_id, job_id, account_id), month
-			 order by coalesce(app_id, job_id, account_id), month`, accountID, since.UTC())
+			 group by account_id, coalesce(app_id, job_id, sandbox_id, account_id), month
+			 order by coalesce(app_id, job_id, sandbox_id, account_id), month`, accountID, since.UTC())
 	}
 	if err != nil {
 		return nil, err

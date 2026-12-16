@@ -12,7 +12,7 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
-const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay,
+const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
 const masked = (opcode, text, fin = true) => {
@@ -87,6 +87,48 @@ test('act reads the kinds ADR-20261128180713 adds', () => {
     ['tab_open', '--', 'javascript:alert(1)'], ['tab_switch'], ['tab_close', '--tab', '0']]) {
     assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
   }
+});
+
+test('act reads the form and page actions ADR-20261211201414 adds', () => {
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  assert.equal(actArgs(['click', '--selector-b64', b64('#buy -- now')]).selector, '#buy -- now');
+  const dbl = actArgs(['click', '--ref', '2', '--button', 'right', '--clicks', '2']);
+  assert.equal(dbl.button, 'right');
+  assert.equal(dbl.clicks, 2);
+  const drag = actArgs(['drag', '--selector-b64', b64('.card'), '--to-selector-b64', b64('#done')]);
+  assert.deepEqual([drag.selector, drag.toSelector], ['.card', '#done']);
+  assert.equal(actArgs(['drag', '--ref', '1', '--to-ref', '4']).toRef, 4);
+  assert.equal(actArgs(['check', '--ref', '3', '--checked', 'false']).checked, false);
+  assert.equal(actArgs(['check', '--selector-b64', b64('#terms'), '--checked', 'true']).checked, true);
+  assert.equal(actArgs(['type', '--selector-b64', b64('input[name=q]'), '--', 'shoes']).value, 'shoes');
+  assert.equal(actArgs(['wait', '--for', 'selector', '--selector-b64', b64('.results li')]).selector, '.results li');
+  assert.equal(actArgs(['wait', '--for', 'network_idle']).waitFor, 'network_idle');
+  for (const bad of [
+    ['click', '--ref', '2', '--selector-b64', b64('#buy')],
+    ['click', '--ref', '2', '--clicks', '4'],
+    ['click', '--ref', '2', '--button', 'back'],
+    ['hover', '--ref', '2', '--button', 'right'],
+    ['drag', '--ref', '1'],
+    ['drag', '--ref', '1', '--to-ref', '2', '--to-selector-b64', b64('#done')],
+    ['click', '--ref', '1', '--to-ref', '2'],
+    ['check', '--ref', '1'],
+    ['check', '--ref', '1', '--checked', 'yes'],
+    ['click', '--ref', '1', '--checked', 'true'],
+    ['wait', '--for', 'selector'],
+    ['wait', '--for', 'text', '--selector-b64', b64('a'), '--', 'x'],
+    ['navigate', '--selector-b64', b64('a'), '--', 'https://example.com/'],
+    ['click', '--selector-b64', b64('a\nb')],
+    ['click', '--selector-b64', b64('a'.repeat(501))],
+    ['click', '--selector-b64', '!!notbase64'],
+  ]) {
+    assert.throws(() => actArgs(bad), /gregale-browser act/, bad.join(' '));
+  }
+});
+
+test('pointScript and refQuery keep caller text out of page script', () => {
+  assert.equal(refQuery('3"]; alert(1); //'), '[data-gregale-ref="NaN"]');
+  assert.match(pointScript('[data-gregale-target]'), /document\.querySelector\('\[data-gregale-target\]'\)/);
+  assert.doesNotThrow(() => new Function(pointScript(refQuery(2))));
 });
 
 test('upload takes only clean paths under /workspace', () => {
@@ -1585,4 +1627,206 @@ test('extract output stays within the action output cap, escapes and all', () =>
   assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 100_000);
   assert.equal(p.truncated, true);
   assert.ok(p.text.length > 10_000);
+});
+
+// ---- Request control (ADR-20261214102716) ----------------------------------
+
+const rr = await import('./gregale-browser.mjs');
+
+test('request rule globs match the whole URL', () => {
+  const re = rr.ruleGlob('*://api.example.com/v1/**');
+  assert.ok(re.test('https://api.example.com/v1/items?x=1'));
+  assert.ok(re.test('https://api.example.com/v1/a/b/c'));
+  assert.ok(!re.test('https://api.example.com/v2/items'));
+  assert.ok(!re.test('https://evil.test/?u=https://api.example.com/v1/'), '* never crosses a /');
+  assert.ok(rr.ruleGlob('**/*.png').test('https://cdn.test/img/a.png'));
+  assert.ok(!rr.ruleGlob('https://a.test/*.js').test('https://a.test/x/y.js'));
+  assert.ok(rr.ruleGlob('https://a.test/p?q=1').test('https://a.test/p?q=1'), '? is literal');
+  assert.ok(!rr.ruleGlob('https://a.test/p?q=1').test('https://a.test/pXq=1'));
+  assert.ok(!rr.ruleGlob('https://a.test/a.b').test('https://a.test/aXb'), 'a dot is literal');
+  assert.equal(rr.ruleGlob(''), null);
+});
+
+test('the first matching rule handles a request', () => {
+  const rules = rr.compileRules([
+    { id: 'api', url: '*://api.test/**', methods: ['POST'], action: 'mock', body: '{}' },
+    { id: 'img', resource_types: ['image', 'font'], action: 'block' },
+    { id: 'all', url: '**', action: 'modify', set_headers: { 'X-A': '1' } },
+  ]);
+  assert.equal(rr.matchRule(rules, { url: 'https://api.test/x', resourceType: 'XHR', method: 'POST' }).id, 'api');
+  assert.equal(rr.matchRule(rules, { url: 'https://api.test/x', resourceType: 'XHR', method: 'GET' }).id, 'all');
+  assert.equal(rr.matchRule(rules, { url: 'https://cdn.test/a.png', resourceType: 'Image', method: 'GET' }).id, 'img');
+  assert.equal(rr.matchRule(rr.compileRules([{ id: 'f', resource_types: ['other'], action: 'block' }]),
+    { url: 'https://a.test/', resourceType: 'Ping', method: 'POST' }).id, 'f', 'unknown types are other');
+  assert.equal(rr.matchRule([], { url: 'https://a.test/', resourceType: 'Document', method: 'GET' }), null);
+});
+
+test('modify sets and removes headers case-insensitively', () => {
+  const h = rr.modifiedHeaders({ Accept: 'text/html', 'X-Old': 'a', authorization: 'x' },
+    { set_headers: { 'x-tenant': 'acme', Authorization: 'Bearer gregale_ph_x' }, remove_headers: ['x-old'] });
+  assert.deepEqual(h, [{ name: 'Accept', value: 'text/html' }, { name: 'Authorization', value: 'Bearer gregale_ph_x' }, { name: 'x-tenant', value: 'acme' }]);
+});
+
+test('a mock body comes from body, body_base64 or a workspace file', () => {
+  const warned = [];
+  const [a, b, c, d] = rr.compileRules([
+    { id: 'a', url: '*', action: 'mock', body: 'hi' },
+    { id: 'b', url: '*', action: 'mock', body_base64: Buffer.from([0, 1]).toString('base64') },
+    { id: 'c', url: '*', action: 'mock', body_path: '/workspace/m.json' },
+    { id: 'd', url: '*', action: 'mock', body_path: '/workspace/missing.json' },
+  ], { read: (p) => { if (p.endsWith('m.json')) { return Buffer.from('{"ok":1}'); } throw new Error('ENOENT'); }, warn: (m) => warned.push(m) });
+  assert.equal(Buffer.from(a.mockBody, 'base64').toString(), 'hi');
+  assert.deepEqual([...Buffer.from(b.mockBody, 'base64')], [0, 1]);
+  assert.equal(Buffer.from(c.mockBody, 'base64').toString(), '{"ok":1}');
+  assert.equal(d.mockBody, '');
+  assert.match(warned[0], /request rule d: ENOENT; it answers with an empty body/);
+});
+
+test('a body_path read is lazy: a file that lands after the rules is served', () => {
+  const warned = [];
+  let present = false;
+  let reads = 0;
+  const [m] = rr.compileRules([{ id: 'm', url: '*', action: 'mock', body_path: '/workspace/late.json' }], {
+    read: () => { reads++; if (!present) { throw new Error('ENOENT'); } return Buffer.from('late'); }, warn: (w) => warned.push(w) });
+  assert.equal(reads, 0, 'compiling reads nothing');
+  assert.equal(m.mockBody, '');
+  assert.equal(m.mockBody, '');
+  assert.equal(warned.length, 1, 'the same failure warns once');
+  present = true;
+  assert.equal(Buffer.from(m.mockBody, 'base64').toString(), 'late');
+  assert.equal(Buffer.from(m.mockBody, 'base64').toString(), 'late');
+  assert.equal(reads, 3, 'a read body is kept');
+});
+
+test('a resync replaces the rules whatever revision the browser holds', async () => {
+  const store = rr.requestRuleStore({ rules: [{ id: 'a', url: '*', action: 'block' }], revision: 5 });
+  assert.equal((await store.set([], 2)).revision, 5, 'an older change is ignored');
+  const v = await store.set([{ id: 'b', url: '*', action: 'block' }], 2, { resync: true });
+  assert.equal(v.revision, 2);
+  assert.deepEqual(v.rules.map((r) => r.id), ['b']);
+  assert.deepEqual(rr.requestRulesArgs(['request_rules', '--revision', '2', '--rules-b64', Buffer.from('[]').toString('base64'), '--resync']),
+    { get: false, revision: 2, rules: [], resync: true });
+});
+
+test('a mock answers only hosts egress would let out', async () => {
+  let t = 0;
+  const asked = [];
+  const gate = rr.mockGate({ lookup: async (h) => { asked.push(h); if (h === 'refused.test') { throw new Error('ENOTFOUND'); } }, now: () => t, ttl: 30_000 });
+  assert.equal(await gate('http://localhost:3000/x'), true);
+  assert.equal(await gate('http://127.0.0.1/x'), true);
+  assert.equal(await gate('http://[::1]/x'), true);
+  assert.equal(await gate('http://10.0.0.1/x'), false, 'an address is refused');
+  assert.equal(await gate('https://ok.test/a'), true);
+  assert.equal(await gate('https://refused.test/a'), false);
+  assert.equal(await gate('https://ok.test/b'), true);
+  assert.deepEqual(asked, ['ok.test', 'refused.test'], 'cached per name');
+  t = 31_000;
+  await gate('https://ok.test/c');
+  assert.deepEqual(asked, ['ok.test', 'refused.test', 'ok.test'], 'the cache expires');
+  assert.equal(await gate('not a url'), false);
+});
+
+test('the rule store decides, counts hits and keeps a newer list', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gb-rules-'));
+  const sent = [];
+  const store = rr.requestRuleStore({ rules: [{ id: 'img', resource_types: ['image'], action: 'block' }], dir,
+    gate: async (u) => !u.includes('refused') });
+  assert.deepEqual(store.pageCommands(), [['Fetch.enable', { patterns: rr.FETCH_PATTERNS }]]);
+  store.attach('s1', async (m, p, s) => sent.push([m, s]));
+  const paused = (url, resourceType = 'Document', method = 'GET', headers = {}) => ({ requestId: 'r', resourceType, request: { url, method, headers } });
+  assert.deepEqual(await store.decide(paused('https://a.test/x.png', 'Image')),
+    ['Fetch.failRequest', { requestId: 'r', errorReason: 'BlockedByClient' }, 'img', 'blocked']);
+  assert.deepEqual(await store.decide(paused('https://a.test/')), ['Fetch.continueRequest', { requestId: 'r' }, '', '']);
+
+  await store.set([
+    { id: 'm', url: '*://api.test/**', action: 'mock', status: 201, headers: { 'Content-Type': 'application/json' }, body: '[]' },
+    { id: 'r', url: '*://refused.test/**', action: 'mock' },
+    { id: 'h', url: '**', action: 'modify', set_headers: { 'X-T': '1' }, redirect_url: 'https://b.test/' },
+  ], 2);
+  const [m, p, id, how] = await store.decide(paused('https://api.test/v1'));
+  assert.deepEqual([m, id, how, p.responseCode, p.responseHeaders, Buffer.from(p.body, 'base64').toString()],
+    ['Fetch.fulfillRequest', 'm', 'mocked', 201, [{ name: 'Content-Type', value: 'application/json' }], '[]']);
+  assert.deepEqual((await store.decide(paused('https://refused.test/'))).slice(1),
+    [{ requestId: 'r', errorReason: 'NameNotResolved' }, 'r', 'mock_refused']);
+  assert.deepEqual(await store.decide(paused('https://c.test/', 'Document', 'GET', { A: 'b' })),
+    ['Fetch.continueRequest', { requestId: 'r', headers: [{ name: 'A', value: 'b' }, { name: 'X-T', value: '1' }], url: 'https://b.test/' }, 'h', 'modified']);
+  assert.deepEqual(store.view().hits, [{ id: 'm', hits: 1 }, { id: 'r', hits: 1 }, { id: 'h', hits: 1 }]);
+  assert.equal((await store.set([], 1)).revision, 2, 'an older revision is ignored');
+  assert.equal(store.view().rules.length, 3);
+
+  const again = rr.requestRuleStore({ rules: [], dir });
+  assert.equal(again.revision, 2, 'a restarted start keeps the list');
+  assert.equal(again.view().rules[0].id, 'm');
+
+  await store.set([], 3);
+  assert.equal(store.active, false);
+  assert.deepEqual(store.pageCommands(), []);
+  assert.deepEqual(sent, [['Fetch.enable', 's1'], ['Fetch.disable', 's1']], 'live sessions follow the list');
+});
+
+test('a paused request is let go when the rules never answer', async () => {
+  const handlers = {};
+  const sent = [];
+  const cdp = { on: (e, f) => { handlers[e] = f; }, send: async (m, p, s) => { sent.push([m, p.requestId, s]); } };
+  const marks = [];
+  rr.watchRequestRules(cdp, { decide: async () => ['Fetch.failRequest', { requestId: 'x', errorReason: 'BlockedByClient' }, 'b', 'blocked'] },
+    { handled: (k, id, how) => marks.push([k, id, how]) });
+  handlers['Fetch.requestPaused']({ requestId: 'x', networkId: 'n1' }, 's');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(sent, [['Fetch.failRequest', 'x', 's']]);
+  assert.deepEqual(marks, [['s:n1', 'b', 'blocked']]);
+  sent.length = 0;
+  rr.watchRequestRules(cdp, { decide: async () => { throw new Error('boom'); } }, null);
+  handlers['Fetch.requestPaused']({ requestId: 'y' }, 's');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(sent, [['Fetch.continueRequest', 'y', 's']]);
+});
+
+test('capture marks requests a rule handled, before or after they are logged', () => {
+  const store = rr.captureStore();
+  store.handled('s:1', 'img', 'blocked');
+  store.request('s:1', 't', { request: { url: 'https://a.test/a.png', method: 'GET', headers: {} }, timestamp: 1 });
+  store.request('s:2', 't', { request: { url: 'https://a.test/api', method: 'GET', headers: {} }, timestamp: 1 });
+  store.handled('s:2', 'm', 'mocked');
+  const entries = store.networkPage({ after: 0 }).entries;
+  assert.deepEqual(entries.map((e) => [e.rule, e.handled]), [['img', 'blocked'], ['m', 'mocked']]);
+});
+
+test('act request_rules reads its flags', () => {
+  const b64 = Buffer.from(JSON.stringify([{ id: 'a', url: '*', action: 'block' }])).toString('base64');
+  assert.deepEqual(rr.requestRulesArgs(['request_rules', '--revision', '4', '--rules-b64', b64, '--action-id', 'x']),
+    { get: false, revision: 4, rules: [{ id: 'a', url: '*', action: 'block' }], resync: false });
+  assert.equal(rr.requestRulesArgs(['request_rules', '--get']).get, true);
+  assert.throws(() => rr.requestRulesArgs(['request_rules', '--revision', '0', '--rules-b64', b64]), /--revision N/);
+  assert.throws(() => rr.requestRulesArgs(['request_rules', '--rules-b64', Buffer.from('{}').toString('base64'), '--revision', '1']), /JSON list/);
+  assert.throws(() => rr.requestRulesArgs(['request_rules', '--nope']), /unknown flag/);
+});
+
+test('the environment gives the rules and the revision they start at', () => {
+  const env = (v) => ({ [rr.REQUEST_RULES_ENV]: Buffer.from(JSON.stringify(v)).toString('base64') });
+  const rules = [{ id: 'ads', url: '**/ads/**', action: 'block' }];
+  assert.deepEqual(rr.requestRulesFromEnv(env({ revision: 4, rules })), { rules, revision: 4 });
+  assert.deepEqual(rr.requestRulesFromEnv({}), { rules: [], revision: 0 });
+  // A bare list carries no revision, so it is refused.
+  assert.deepEqual(rr.requestRulesFromEnv(env(rules)), { rules: [], revision: 0 });
+  assert.deepEqual(rr.requestRulesFromEnv({ [rr.REQUEST_RULES_ENV]: 'not base64 json' }), { rules: [], revision: 0 });
+  const store = rr.requestRuleStore({ ...rr.requestRulesFromEnv(env({ revision: 4, rules })) });
+  return store.set([], 3).then((v) => assert.equal(v.revision, 4, 'an older live change does not replace the start rules'));
+});
+
+test('the capture socket gets and sets request rules', async () => {
+  const socket = join(mkdtempSync(join(tmpdir(), 'gb-rsock-')), 'capture.sock');
+  const rules = rr.requestRuleStore({ rules: [] });
+  const server = rr.captureServer(rr.captureStore(), socket, undefined, null, rules);
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const big = 'x'.repeat(40_000);
+    const set = await rr.captureWrite('/request-rules', { revision: 1, rules: [{ id: 'm', url: '*', action: 'mock', body: big }] }, socket);
+    assert.deepEqual([set.revision, set.hits], [1, [{ id: 'm', hits: 0 }]]);
+    const got = await rr.captureRead('/request-rules', socket);
+    assert.equal(got.rules[0].body.length, 40_000, 'a list larger than a URL fits');
+    await assert.rejects(rr.captureWrite('/request-rules', { rules: 'no' }, socket), /revision, rules/);
+  } finally {
+    server.close();
+  }
 });

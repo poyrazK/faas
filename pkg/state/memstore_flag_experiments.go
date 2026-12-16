@@ -27,6 +27,10 @@ type memFlagExperimentUnit struct {
 	customer    string
 	subjectHash []byte
 	denSum      int64
+	// AI use and issue events folded since first exposure
+	// (ADR-20261215190241).
+	aiRequests, aiTokens, aiCost int64
+	issueEvents, issueDays       int64
 }
 
 func (fe *memFlagEvents) experimentsLocked() map[string]*FlagExperiment {
@@ -195,7 +199,7 @@ func (m *MemStore) FlagExperimentArms(_ context.Context, x FlagExperiment, minUn
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.flagEventsLocked().experimentsLocked()
-	if x.MetricKind == flags.ExperimentMetricMean {
+	if flags.NumericMetric(x.MetricKind) {
 		return m.memMeanArmsLocked(x, minUnits)
 	}
 	byVariant := map[string]*flags.Arm{}
@@ -266,6 +270,12 @@ func (m *MemStore) memMeanArmsLocked(x FlagExperiment, minUnits int64) ([]flags.
 	for customer, u := range m.flagEvents.units[x.ID] {
 		if u.crossed {
 			crossed++
+			continue
+		}
+		if x.MetricKind == flags.ExperimentMetricAICost {
+			if u.subjectHash == nil {
+				vals = append(vals, val{u.variant, float64(u.aiCost)})
+			}
 			continue
 		}
 		v := float64(u.valueSum)

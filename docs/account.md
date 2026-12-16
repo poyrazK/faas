@@ -11,6 +11,16 @@ gregale org members list ORG_ID
 
 Use organization-scoped keys for automation and grant members the smallest role that supports their work. `gregale org members list ORG_ID` lists current membership; invitations and role changes are explicit subcommands under `gregale orgs`.
 
+## Guides
+
+- [Invite people to an organization](account-invite-members.md)
+- [Change roles, remove members and add owners](account-member-roles.md)
+- [Create API keys for an organization](account-org-api-keys.md)
+- [Move a project or app to another organization](account-move-projects.md)
+- [Secure your Gregale sign-in](account-sign-in-security.md)
+- [Change your email or password](account-change-email-password.md)
+- [Export your data or delete your account](account-export-delete.md)
+
 ## Feature availability
 
 Run `gregale feature list` to inspect the features available to the authenticated
@@ -32,38 +42,34 @@ operation still enforces its own authorization and admission checks.
 
 ## Profile, sign-in and sessions
 
+See [Change your email or password](account-change-email-password.md) and
+[Secure your Gregale sign-in](account-sign-in-security.md) for the
+step-by-step versions.
+
 - **Display name:** `gregale account update --name "Ada Lovelace"` (at most 80
   characters; `--clear-name` removes it).
-- **Sign-in email:** change it from the account page (`gregale account email
-  update` opens it). Confirm with your current password, or a fresh
-  authenticator code when two-factor authentication is on. Your current
-  address is told about the request straight away, with how to stop it. The
-  link mailed to the new address is valid for 1 hour; confirming signs out
-  every browser, cancels any password-reset link sent to the previous
-  address, and your previous address gets a notice. If someone else changed
-  it, Gregale support can move the account back within 30 days after checking
-  your identity. API keys keep working. Your billing email
-  moves too, and so does the billing email of any organization that billed to
-  your previous address; if the billing provider refuses, you get an email
-  saying which one to update. Wrong passwords count
-  against the same limits as sign-in.
+- **Sign-in email:** `gregale account email update` opens the account page.
+  Confirm with your current password, or a fresh authenticator code when
+  two-factor authentication is on. Your current address is told about the
+  request straight away. The link mailed to the new address is valid for 1
+  hour; confirming signs out every browser, cancels any password-reset link
+  sent to the previous address, and moves your billing email and that of any
+  organization that billed to the previous address. Gregale support can move
+  the account back within 30 days after checking your identity. API keys keep
+  working. Wrong passwords count against the same limits as sign-in.
 - **Failed passwords:** after 20 wrong passwords for one email address within
   an hour from one network (an IPv4 /24 or IPv6 /48), password checks for
-  that address pause on that network until the hour is over, and you get one
-  email; someone guessing from elsewhere does not lock you out. After 300
-  wrong passwords within an hour from all networks together, checks pause
-  everywhere. Sign-in, changing your password or email, and turning off
-  two-factor authentication all count and all pause. A password reset lifts
-  the pause on your network and the overall one.
+  that address pause on that network until the hour is over; after 300 within
+  an hour from all networks together, checks pause everywhere. Sign-in,
+  changing your password or email, and turning off two-factor authentication
+  all count and all pause. A password reset lifts the pause on your network
+  and the overall one.
 - **Password:** `gregale account password update` opens the form. A new
   password needs at least 12 characters and is refused when it is a common
-  breached password (checked against a list built into Gregale, without
-  sending the password anywhere), one repeated character or a plain
-  sequence such as `123456789012`. A reset
-  (**Forgot password**) signs out every browser and revokes the keys that
-  sign-ins created. API keys you created by hand keep working; the reset
-  emails you a list of them and the account page shows it, so you can revoke
-  any you do not recognise.
+  breached password (checked against a list built into Gregale), one repeated
+  character or a plain sequence. A reset (**Forgot password**) signs out every
+  browser and revokes the keys that sign-ins created; API keys you created by
+  hand keep working, and the reset emails you a list of them.
 - **Recovery cancels pending grants:** resetting or changing the password,
   confirming an email change, signing out everywhere and claiming an
   unverified address with an email link also cancel a pending email change,
@@ -75,14 +81,12 @@ operation still enforces its own authorization and admission checks.
   are linked. Remove a linked provider from the account page or with an API
   key (`DELETE /v1/account/sign-in-methods/{provider}`); the last way to sign
   in cannot be removed. **Link Google** / **Link GitHub** on the account page
-  links whichever provider account you sign in with, even if its email
-  differs from your Gregale email; it is also the only way to add back a
-  provider you removed ("Continue with Google" with the same email is refused
-  after a removal). Linking needs a verified email and, like removing, a
-  code from the last 5 minutes when two-factor authentication is on, else a
-  sign-in from the last 15 minutes. Linking or removing a provider emails you.
-  Signing in with a provider verifies your email only when the provider's
-  verified email is your Gregale email.
+  links whichever provider account you sign in with, and is the only way to
+  add back a provider you removed. Linking needs a verified email and, like
+  removing, a code from the last 5 minutes when two-factor authentication is
+  on, else a sign-in from the last 15 minutes. Signing in with a provider
+  verifies your email only when the provider's verified email is your Gregale
+  email.
 - **Recovery removes unknown provider sign-ins:** a password reset, claiming
   an unverified address with an email link, and an operator's email revert or
   two-factor reset remove every linked provider whose email is not your
@@ -103,14 +107,13 @@ operation still enforces its own authorization and admission checks.
   signs in again and comes back to the same code. With the one-click
   `gregale login`, the page shows the login's code and the port it hands
   the sign-in to: approve only when your terminal shows the same.
-- **Two-factor changes:** turning two-factor authentication on signs out
-  every other browser and revokes CLI and agent sign-in keys; hand-made API
-  keys keep working. Turning it off with your password also needs a code
-  from the last 5 minutes; without your authenticator, use a recovery code
-  or the emailed disable link. While an emailed disable is waiting out its
-  24 hours, the two-factor page shows it with a **Cancel** button (only to a
-  session that passed two-factor), and signing in with your authenticator
-  or a recovery code cancels it; either way you get an email.
+- **Two-factor changes:** `gregale account mfa enroll` opens setup in the
+  browser. Turning it on signs out every other browser and revokes CLI and
+  agent sign-in keys; hand-made API keys keep working. Turning it off with
+  your password also needs a code from the last 5 minutes; without your
+  authenticator, use a recovery code or the emailed disable link, which waits
+  24 hours and is cancelled by a sign-in with your authenticator or a recovery
+  code.
 - **Sign-in keys and recovery:** CLI and agent sign-in keys are also revoked
   when you confirm an email change and when an operator signs out your
   browsers or resets your two-factor authentication.
@@ -118,12 +121,10 @@ operation still enforces its own authorization and admission checks.
   revoke SESSION_ID`, or `--all` to sign out every browser. A sign-in from a
   browser and network none of your recent sessions used sends an email. A
   browser session lasts at most 7 days and ends after 48 hours without use.
-- **Remembered browsers:** with two-factor authentication on, tick **Remember
-  this browser for 30 days** when you enter the sign-in code, and that browser
-  skips the code at sign-in until then. Sensitive actions still ask for a
-  code. The account page lists remembered browsers (at most 10) with
-  **Forget** and **Forget all browsers**; changing your password or email, or
-  signing out everywhere, forgets them all.
+- **Remembered browsers:** with two-factor authentication on, **Remember this
+  browser for 30 days** skips the code at sign-in on that browser. The account
+  page lists them (at most 10); changing your password or email, or signing
+  out everywhere, forgets them all.
 - **Security activity:** the account page's **Security activity** table and
   `gregale account activity list` (`GET /v1/account/security-activity`, a
   full-access key) show sign-ins, API keys, CLI and agent sign-ins, and
@@ -207,54 +208,33 @@ role. An action your role does not allow fails with `403 org_role_forbidden`.
 ### Invitations
 
 `gregale org members invite` emails the person a link to accept and prints a
-single-use invitation token once. They open the link and sign in with the
-invited email address (someone without an account signs up with that
-address first, then opens the link again), or run
-`gregale org invitation peek TOKEN` to see the organization and role, then
-`gregale org invitation accept TOKEN` while signed in as the invited email
-address. `--no-email` skips the mail, for you to send the token yourself; past
-20 invitation mails in an hour the invitation is still created but not mailed. An invitation expires after 14 days. Accepting an expired, revoked
-or already used token fails with `410 org_invitation_invalid`; send a new
-invitation.
-
-Owners and admins can invite. Only the owner can invite an admin.
-
-```bash
-gregale org invitation list --org acme                  # pending invitations
-gregale org invitation revoke --org acme --invitation ID
-```
-
-Resetting your password, confirming an email change or signing out everywhere
-also cancels the invitations you sent that were not yet accepted.
+single-use invitation token once; `--no-email` skips the mail, and past 20
+invitation mails in an hour the invitation is still created but not mailed.
+The person signs in with the invited email address and opens the link, or
+runs `gregale org invitation accept TOKEN` (`peek` shows the organization and
+role first). An invitation expires after 14 days; an expired, revoked or used
+token fails with `410 org_invitation_invalid`. Owners and admins can invite,
+and only an owner can invite an admin. `gregale org invitation list|revoke
+--org SLUG` manages pending invitations. See [Invite people to an
+organization](account-invite-members.md).
 
 ### Changing roles, removing members and ownership
 
-Only owners change roles and remove members:
-
-```bash
-gregale org members update --org acme --user USER_ID --role viewer
-gregale org members rm --org acme --user USER_ID
-gregale org owner grant --org acme --member USER_ID   # another owner
-gregale org owner revoke --org acme --member USER_ID  # the owner becomes an admin
-gregale org owner set --org acme --to USER_ID         # hand over; you become an admin
-```
-
-An organization can have several owners, and every owner can do everything
-the others can, so add a second owner before the first is away. Invitations
-and `members update` cannot grant `owner`: an owner adds an existing member
-as an owner with `gregale org owner grant`. `gregale org owner set` transfers
-ownership: the member becomes an owner and you become an admin. Every owner is
-emailed when an owner is added, removed or changes.
+Only owners change roles (`gregale org members update`) and remove members
+(`gregale org members rm`). An organization can have several equal
+owners: invitations and `members update` cannot grant `owner`, so an owner
+adds an existing member with `gregale org owner grant`, demotes one with
+`owner revoke`, or transfers ownership with `owner set` (you become an
+admin). Every
+owner is emailed when an owner is added, removed or changes.
 
 Adding, removing or demoting an owner, transferring ownership and deleting the
 organization need a signed-in browser, so an API key alone cannot do any of
-them. `gregale org owner grant|revoke|set` and `gregale org delete SLUG` open a
-confirm page in your browser, where you type the organization's slug; the
-organization's page offers the same as **Add as owner**, **Remove as owner**
-and **Make owner** next to each member, and **delete the organization**.
-Delete an organization's apps before deleting it; a deleted organization
-cannot be restored. The last owner cannot step down, be removed or leave
-(`409 org_last_owner`); another owner can leave with `gregale org leave`.
+them; the commands open a confirm page where you type the organization's
+slug. Delete an organization's apps before deleting it; a deleted
+organization cannot be restored. The last owner cannot step down, be removed
+or leave (`409 org_last_owner`). See [Change roles, remove members and add
+owners](account-member-roles.md).
 
 ### Member limits
 
@@ -267,141 +247,80 @@ cannot be restored. The last owner cannot step down, be removed or leave
 
 The plan is the organization's own plan. `gregale org usage --org acme` shows
 how many seats are used. The owner holds a seat; on Free it is the only one.
-
-An invitation is refused when it could never be accepted:
-- when the members and pending invitations already fill the seats, or past
-  the pending limit: `403 org_invitation_cap_exceeded`;
-- when the email already has a pending invitation (`409 conflict`; revoke it
-  first) or belongs to a member (`409 org_already_member`).
-
-Accepting an invitation when the organization is full fails with
-`403 org_member_cap_exceeded`. Accepting while signed in with another email
-fails with `403 org_invitation_email_mismatch`, which names the account to
-use.
+A full organization refuses invitations with `403 org_invitation_cap_exceeded`
+and acceptances with `403 org_member_cap_exceeded`; an email with a pending
+invitation gets `409 conflict`, a member's email `409 org_already_member`, and
+accepting with another email `403 org_invitation_email_mismatch`.
 
 A plan change must fit the team. Moving to a plan with fewer seats than the
 organization has members, or a smaller pending limit than its pending
 invitations, fails with `409 conflict`, which says how many to remove or
-revoke first. Besides its personal organization,
-an account can own one team organization on the Free plan; creating or taking
-over another fails with `403 org_free_limit_exceeded` until one is upgraded.
+revoke first. Besides its personal organization, an account can own one team
+organization on the Free plan; creating or taking over another fails with
+`403 org_free_limit_exceeded` until one is upgraded.
 
 ### Organization API keys
 
 Owners and admins create keys that belong to the organization rather than to
-a person:
-
-```bash
-gregale org key create ci-deploy --org acme --scopes deploy:write
-gregale org key list --org acme
-gregale org key rotate --org acme KEY_ID
-gregale org key delete --org acme KEY_ID
-```
-
-Creating one emails the owner. Scopes, lifetime and rotation work as for
-personal keys; see [API keys](auth.md#api-keys).
-
-A key acts with its creator's role, or a narrower one you pick with
-`--role developer` (or `viewer`, `billing`); `gregale org key list` shows
-each key's role. While its creator is a member it follows their role and
-never does more than they can. It keeps working when its creator
-leaves or is removed, at most as an admin, so CI does not break; revoke the
-keys a departing member made with `gregale org key delete` if they may still
-hold them. Transferring ownership and deleting the organization always need
-a signed-in browser. A key cannot make its creator leave the organization.
+a person, with `gregale org key create|list|rotate|delete --org SLUG`.
+Creating one emails the owners. Scopes, lifetime and rotation work as for
+personal keys; see [API keys](auth.md#api-keys). A key acts with its creator's
+role, or a narrower one picked with `--role developer` (or `viewer`,
+`billing`), and never does more than its creator can while they are a member.
+It keeps working when its creator leaves or is removed, at most as an admin;
+revoke the keys a departing member made if they may still hold them.
+Transferring ownership and deleting the organization always need a signed-in
+browser. See [Create API keys for an organization](account-org-api-keys.md).
 
 ### Moving a project or app into another organization
 
-A project moves with every app in it; an app that is not in a project moves
-on its own. Use this when work that started on a personal account belongs to
-a team organization now, or to move it back.
+`gregale project move shop --to-org acme` moves a project with every app in
+it, and `gregale app move api --to-org acme` moves an app that is not in a
+project (`--from-org` defaults to the app's own organization, or your
+personal account for a project). The command opens a confirm page; you must
+be an owner or admin of both organizations, signed in recently.
 
-```bash
-gregale project move shop --to-org acme
-gregale app move api --to-org acme
-gregale project move shop --from-org acme --to-org acme-labs
-```
+The apps' crons, custom domains, alert rules, buckets, queue bindings,
+managed PostgreSQL databases (with their backup schedules), caches, secrets
+and environment variables move with them. A database restored from one that
+is being deleted takes that source along. Storage namespaces, bucket contents
+and secret values do not change, and running instances keep running. Usage up
+to the move stays with the old organization.
 
-The command opens a confirm page in your browser. You must be an owner or
-admin of both organizations, signed in recently. The page lists the apps and
-managed PostgreSQL databases that move and asks you to type the project or
-app name. `--from-org` defaults to the app's own organization, or to your
-personal account for a project.
-
-What moves with the apps: their crons, custom domains, alert rules, object
-buckets, queue bindings, managed PostgreSQL databases (with their backup
-schedules), caches, secrets and environment variables. A database restored
-from one that is being deleted takes that source along. Storage namespaces, bucket contents and secret values do not change, and
-running instances keep running. Usage up to the move stays with the old
-organization; usage after it bills the new one.
-
-The target plan must fit what moves: app count, RAM per app, crons, alert
-rules and managed PostgreSQL databases and classes. Databases, crons and
-alert rules count against the same plan as ones created there: the
-organization's once it pays for its resources, otherwise the plan of the
-account that created them. Otherwise
-the move is refused with the limit it exceeds. Nothing moves out of an
-organization that is suspended, past due or being deleted. If an app or
-database is added or removed while the move runs, nothing moves and you can
-try again. These keep a move from happening until you
-deal with them, and the page names each one:
-
-- a database, cache grant, backup bucket or redirecting domain shared with an
-  app that stays behind;
-- a running restore drill, or a project held for an environment clone;
-- a static egress IP, an open pull request preview, an application standard
-  the old organization assigned, or a queue binding an enforcing Git source
-  manages;
-- a project slug the target organization already uses;
-- a personal account as the target for an app another member created: a
-  personal account holds only its owner's apps.
-
-There is no undo window. To undo a move, move the project or app back; the
-same checks apply. Both organizations' activity feeds record the move, and
-the owners of both organizations get an email about it.
+The target plan must fit what moves (app count, RAM per app, crons, alert
+rules, managed PostgreSQL databases and classes), counted against the
+organization's plan once it pays for its resources, otherwise the plan of the
+account that created them. Nothing moves out of an organization that is
+suspended, past due or being deleted, and a concurrent change to its apps or
+databases makes the move stop with nothing moved. The confirm page names
+anything that blocks the move: shared databases, cache grants, backup buckets
+or redirecting domains, a running restore drill or environment clone, a
+static egress IP, an open PR preview, an application standard the old
+organization assigned, a queue binding an enforcing Git source manages, a
+project slug the target uses, or a personal account as the target for an app
+another member created. There is no undo window: move it back. Both
+organizations' activity feeds record the move and their owners are emailed.
+See [Move a project or app to another organization](account-move-projects.md).
 
 ### Converting an organization to a personal account
 
-When you are the only member left, convert the organization instead of
-keeping it: everything in it moves into your personal account and the
-organization is deleted.
-
-```bash
-gregale org convert --org acme
-```
-
-The command opens a confirm page in your browser. You must be the
-organization's only member and its owner, signed in recently. The page lists
-every project and app that moves and asks you to type the organization's
-slug. One step moves them all, with the same things a single move carries;
-either everything moves or nothing does.
-
-- Your personal plan must fit everything at once: app count, RAM per app,
-  crons, alert rules and managed PostgreSQL databases. Upgrade it first if it
-  does not.
-- The organization's API keys and pending invitations are revoked, and the
-  people who created the keys get an email. Make new keys on your personal
-  account for CI.
-- The organization's subscription ends at the end of the billing period.
-  Usage up to the conversion stays with the organization.
-
-The conversion is refused, naming each one, while the organization holds:
-
-- an app or project another account created: a personal account holds only
-  its owner's apps. Delete it or move it to another organization first;
-- a managed PostgreSQL database or object bucket bound to no app, since
-  nothing carries it. Delete it or bind it to an app first;
-- anything that keeps a single move from happening (listed above).
-
-A conversion cannot be undone in one step. To go back, create an organization
-and move projects into it.
+When you are its owner and only member, `gregale org convert --org acme` moves
+every project and app into your personal account in one step and deletes the
+organization; either everything moves or nothing does. Your personal plan
+must fit everything at once. The organization's API keys and pending
+invitations are revoked (the key creators are emailed), and its subscription
+ends at the end of the billing period. The conversion is refused while the
+organization holds an app or project another account created, a managed
+PostgreSQL database or bucket bound to no app, or anything that blocks a
+single move. To go back, create an organization and move projects into it.
 
 ### Require two-factor authentication
 
 The owner can require every member to use two-factor authentication with
 `PUT /v1/orgs/{slug}/security-policy` and `{"require_mfa": true}`. The owner
 needs it turned on first. Members without it get `403 org_mfa_required` until
-they turn it on.
+they turn it on. See [Secure your Gregale
+sign-in](account-sign-in-security.md#require-two-factor-authentication-in-an-organization).
 
 ## Export and deletion
 
@@ -415,4 +334,8 @@ and delete it when no longer needed.
 Delete your account with `gregale account delete`. Deletion waits 30 days, and
 until then `gregale account restore` (or **Restore** on the account page)
 cancels it. Cancelling needs a full-access API key or a browser sign-in, and
-emails you. Confirm the target account or organization in the command output before continuing, and revoke tokens first. The API rejects cross-organization resource references so a valid user cannot accidentally read or mutate another tenant's data.
+emails you. Confirm the target account or organization in the command output
+before continuing, and revoke tokens first. The API rejects
+cross-organization resource references so a valid user cannot accidentally
+read or mutate another tenant's data. See [Export your data or delete your
+account](account-export-delete.md).

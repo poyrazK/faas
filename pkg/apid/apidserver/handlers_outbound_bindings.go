@@ -39,12 +39,15 @@ func outboundOfferResponse(offer state.OutboundIntegrationOffer) api.OutboundInt
 		// ADR-994 per-end-user limits.
 		AIUserDailyTokenLimit:          copyOutboundDailyLimit(offer.AIUserDailyTokenLimit),
 		AIUserDailyCostLimitMillicents: copyOutboundDailyLimit(offer.AIUserDailyCostLimit),
-		AIRequestLogContent:            offer.AIRequestLogContent,
-		AIContentPolicy:                offer.AIContentPolicy.Normalized(),
-		AILogExport:                    offer.AILogExport,
-		AIAllowUnmetered:               offer.AIAllowUnmetered,
-		AIAutoPromptCache:              offer.AIAutoPromptCache,
-		AISemanticCache:                offer.AISemanticCache,
+		// ADR-20261212122309 per-customer limits.
+		AICustomerDailyTokenLimit:          copyOutboundDailyLimit(offer.AICustomerDailyTokenLimit),
+		AICustomerDailyCostLimitMillicents: copyOutboundDailyLimit(offer.AICustomerDailyCostLimit),
+		AIRequestLogContent:                offer.AIRequestLogContent,
+		AIContentPolicy:                    offer.AIContentPolicy.Normalized(),
+		AILogExport:                        offer.AILogExport,
+		AIAllowUnmetered:                   offer.AIAllowUnmetered,
+		AIAutoPromptCache:                  offer.AIAutoPromptCache,
+		AISemanticCache:                    offer.AISemanticCache,
 		// ADR 20261020202035 per-trace limits.
 		AITraceMaxCalls:             copyOutboundDailyLimit(offer.AITraceMaxCalls),
 		AITraceMaxCostMillicents:    copyOutboundDailyLimit(offer.AITraceMaxCostMillicents),

@@ -986,7 +986,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	} else {
 		fw, ver, err = b.detector.DetectWithVersionAtRoot(dep.SourcePath, dep.SourceRoot)
 		if err != nil {
-			b.markFailed(ctx, build, state.FailureUserError, "framework detect: "+err.Error(), buildStart)
+			b.markDetectFailed(ctx, build, dep.SourceRoot, err, buildStart)
 			return BuildResult{}, err
 		}
 		b.emitBuildLog(ctx, build.ID, "detected framework: "+string(fw)+"\n")
@@ -1120,6 +1120,11 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		var secretsErr error
 		buildSecrets, secretsErr = loadBuildSecrets(ctx, b.store, app, dep, buildSecretRefs(dockerfileBuild))
 		if secretsErr != nil {
+			var missing *buildSecretsMissing
+			if errors.As(secretsErr, &missing) {
+				b.markBuildSecretsMissing(ctx, build, missing, buildStart)
+				return BuildResult{}, secretsErr
+			}
 			class := state.FailureInfra
 			if errors.Is(secretsErr, errBuildSecretMissing) {
 				class = state.FailureUserError
@@ -2084,10 +2089,11 @@ func (b *Builderd) failBuild(ctx context.Context, claim state.Build, fc state.Fa
 // gets error_code + error_hint/why/fix/relevant_logs stamped in
 // place of the bare error text flip.
 //
-// pkg is the package-manager discriminator for dep_install_failed
-// (the only cluster code that has one); empty for all other codes.
-// It flows through as the whycopy.Observed argument so the catalog
-// can render "npm install failed" vs "pip install failed" copy.
+// pkg is the observed value: the package-manager discriminator for
+// dep_install_failed, or the configured source root for
+// build_undetected; empty for all other codes. It flows through as the
+// whycopy.Observed argument so the catalog can render "npm install
+// failed" vs "pip install failed" copy.
 func (b *Builderd) markFailedEx(ctx context.Context, claim state.Build, fc state.FailureClass, code, pkg, msg string, buildStart time.Time) {
 	// 1. Run the legacy build-row / counters / metering path unchanged
 	// so all downstream observers (metrics, dashboard, build row
@@ -2111,6 +2117,34 @@ func (b *Builderd) markBuildExitFailed(ctx context.Context, claim state.Build, f
 	b.explainBuildFailureDetail(ctx, claim, code, pkg, msg, detail)
 }
 
+// markDetectFailed fails a build whose framework detection failed. No app at
+// the source root is build_undetected, with copy naming the root searched and
+// the files looked for: build_failed's copy would send the customer to a
+// build step that never ran. Any other detection error stays build_failed.
+func (b *Builderd) markDetectFailed(ctx context.Context, claim state.Build, sourceRoot string, err error, buildStart time.Time) {
+	msg := "framework detect: " + err.Error()
+	if !errors.Is(err, errNoAppMarkers) {
+		b.markFailed(ctx, claim, state.FailureUserError, msg, buildStart)
+		return
+	}
+	if isArchiveRoot(sourceRoot) {
+		sourceRoot = "" // the catalog's static copy names the repository root
+	}
+	b.markFailedEx(ctx, claim, state.FailureUserError, api.CodeBuildUndetected, sourceRoot, msg, buildStart)
+}
+
+// markBuildSecretsMissing fails a build whose mounted secrets are not set.
+// It stays build_failed, with copy that names the missing secrets and where
+// to set them in place of the catalog's "a build step exited non-zero".
+func (b *Builderd) markBuildSecretsMissing(ctx context.Context, claim state.Build, missing *buildSecretsMissing, buildStart time.Time) {
+	msg := missing.Error()
+	if !b.failBuild(ctx, claim, state.FailureUserError, msg, buildStart) {
+		return
+	}
+	hint, why, fix := missing.copy()
+	b.explainBuildFailureDetail(ctx, claim, api.CodeBuildFailed, "", msg, buildFailureDetail{Hint: hint, Why: why, Fix: fix})
+}
+
 // explainBuildFailure stamps code and its whycopy prose on the failed
 // deployment row.
 func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, code, pkg, msg string) {
@@ -2119,7 +2153,8 @@ func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, c
 
 // explainBuildFailureDetail is explainBuildFailure with what the build's
 // output showed: a proven cause replaces the generic build_failed hint and
-// fix, and the failed step's output becomes the relevant logs.
+// fix (and its why, when the cause is known before a step ran), and the
+// failed step's output becomes the relevant logs.
 func (b *Builderd) explainBuildFailureDetail(ctx context.Context, claim state.Build, code, pkg, msg string, detail buildFailureDetail) {
 	depID, buildID := claim.DeploymentID, claim.ID
 	// 2. Lift the customer-facing prose from the whycopy catalog.
@@ -2138,6 +2173,9 @@ func (b *Builderd) explainBuildFailureDetail(ctx context.Context, claim state.Bu
 	_ = whycopy.Decorate(problem, code, observed)
 	if code == api.CodeBuildFailed && detail.Hint != "" {
 		problem.Hint, problem.Fix = detail.Hint, detail.Fix
+		if detail.Why != "" {
+			problem.Why = detail.Why
+		}
 	}
 	// 3. Persist the prose on the deployment row. Best-effort: a
 	// failure here is logged but does not block the legacy

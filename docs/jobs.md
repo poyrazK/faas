@@ -318,8 +318,9 @@ A run selects at most 1,000 objects on Hobby, 25,000 on Pro and 100,000 on
 Scale. Its tasks must also fit the plan's tasks per run. A larger selection
 fails the run with the limit and the count it saw, and nothing is truncated.
 If too many tasks is the problem, the error names the `--per-task` that
-fits. Prefix runs can't be replayed; run the prefix again with
-`--skip-if-exists` instead.
+fits. `gregale job replay` reruns a prefix run's failed tasks over the
+objects the run selected; it doesn't list the prefix again. To pick up new
+objects, run the prefix again with `--skip-if-exists`.
 
 ### Reading and writing the objects
 
@@ -378,7 +379,40 @@ stored prefix.
 Scheduled runs of such a job follow its schedule policy: with
 `overlap: skip`, an occurrence is skipped while an earlier scheduled run
 is still listing or running. A job whose schedule is bound to an exclusive
-operation policy cannot store a prefix.
+operation policy cannot store a prefix. Each scheduled occurrence appears
+in the schedule's history: an occurrence with nothing to process is
+recorded as succeeded without a run.
+
+### A prefix in an environment definition
+
+A scheduled workload of a GitOps environment definition can name the
+prefix under `schedule.input_prefix`, by bucket name rather than by ID:
+
+```yaml
+workloads:
+  thumbs:
+    runtime: { execution_mode: job }
+    schedule:
+      cron: "*/15 * * * *"
+      input_prefix:
+        workload: web        # the workload whose app owns the bucket; default: this one
+        bucket: uploads
+        prefix: incoming/
+        include: ["**/*.jpg"]
+        skip_if_exists: thumbs/{key}
+        output_prefix: thumbs/
+        incremental: true
+```
+
+It takes the same fields as `--prefix` and the stored prefix, plus
+`workload` and `scope` (the bucket's scope, the environment's slug
+unless set: that is the scope gregale.yaml creates an environment's
+buckets in). `workload` must name a workload of the definition.
+Gregale resolves the bucket when the environment's workloads have
+deployed. The release doesn't activate until the bucket resolves. It
+reports serving after a scheduled prefix run succeeds, so a schedule
+whose bucket stays empty doesn't reach serving. See
+[environment GitOps](environment-gitops.md).
 
 ## Flexible start windows
 
@@ -450,7 +484,8 @@ outcome of each completed attempt; its output follows the
 inputs from a terminal run, call
 `POST /v1/jobs/{name}/runs/{id}/replay-failed`. This creates a linked standard
 run with a fresh attempt budget. Each replay task includes `source_task_index`
-so its original input can be traced. Replay runs the source run's captured command and settings, not
+so its original input can be traced. A prefix run's replay reruns the
+objects its failed tasks had. Replay runs the source run's captured command and settings, not
 the job's current ones: after `gregale job update --command` fixes a failing
 command, start a new run with `gregale job run`. `gregale job replay --dry-run`
 shows the command a replay runs. Replay requires the current ready job

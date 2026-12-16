@@ -819,6 +819,21 @@ const (
 // (Gregale-Agent-Reason, ADR-20261110182236), in characters.
 const MaxAgentReasonChars = 280
 
+// Failure breaker for agent connections (ADR-20261213183141 §4):
+// AgentFailureBreakerThreshold failed writes in a row (status 400–599 but
+// 429) pause a connection's writes for AgentFailureBreakerCooldown. A
+// success resets the count, and so does AgentFailureBreakerWindow without a
+// failure. Its person hears at most once per
+// AgentFailureBreakerNotifyCooldown. AgentLimitsCacheTTL is how long an
+// apid instance trusts what it read of a connection's settings and pause.
+const (
+	AgentFailureBreakerThreshold      = 25
+	AgentFailureBreakerWindow         = 5 * time.Minute
+	AgentFailureBreakerCooldown       = 10 * time.Minute
+	AgentFailureBreakerNotifyCooldown = time.Hour
+	AgentLimitsCacheTTL               = 10 * time.Second
+)
+
 // Agent activity (ADR-20261107220000): an agent key's write requests are
 // kept AgentActivityRetention; a page holds DefaultAgentActivityPage rows
 // unless ?limit asks for up to MaxAgentActivityPage.
@@ -1147,6 +1162,21 @@ const (
 	// ProductControlMaxMonthlyFeeMillicents bounds a plan's monthly fee
 	// (ADR-20261021154511): 100,000 in the catalog currency's major unit.
 	ProductControlMaxMonthlyFeeMillicents int64 = 10000000000
+	// ProductControlMaxUnitsPerStart bounds the max_units one start of a
+	// usage-priced feature declares, ProductControlMaxMonthlyUnits a grant's
+	// monthly_units and ProductControlMaxUsagePriceMillicents its
+	// usage_price_millicents (ADR-20261216100339). One feature's month of
+	// units is at most 1e16 millicents, so a statement of every feature
+	// (ProductControlMaxFeatures) with starts and fee stays below 4e17,
+	// well inside int64 and Postgres bigint.
+	ProductControlMaxUnitsPerStart        int64 = 1000000000
+	ProductControlMaxMonthlyUnits         int64 = 1000000000
+	ProductControlMaxUsagePriceMillicents int64 = 10000000
+	// ProductControlMaxRunChargeMillicents bounds one run's charge, its
+	// per-run price and its units together, and so a run credit.
+	ProductControlMaxRunChargeMillicents = ProductControlMaxUnitPriceMillicents + ProductControlMaxUnitsPerStart*ProductControlMaxUsagePriceMillicents
+	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
+	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner
 	// can extend one from its start (ADR-20261021195901).
 	ProductControlMaxTrialDays = 90
@@ -2348,6 +2378,10 @@ const (
 const (
 	ProductControlTrialResolutionInterval = time.Minute
 	ProductControlTrialResolutionBatch    = 100
+	// Members who can manage billing get an inbox update this long before
+	// such a trial ends, and again at the final reminder (amendment 1).
+	ProductControlTrialFirstReminder = 3 * 24 * time.Hour
+	ProductControlTrialFinalReminder = 24 * time.Hour
 )
 
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
@@ -3792,6 +3826,19 @@ const (
 	// before a guardrail can breach, and that control needs before its p95
 	// latency is fixed as the latency threshold.
 	FlagExperimentGuardrailMinRequests = 1000
+	// FlagExperimentSpendFoldLag is how long the reconciler waits before it
+	// folds a minute of AI gateway use and issue events into experiment
+	// units, so late settlements and attributions land
+	// (ADR-20261215190241 §2).
+	FlagExperimentSpendFoldLag = 5 * time.Minute
+	// FlagExperimentAICostGuardrailMinCustomers is how many customers with
+	// AI use each arm needs before the AI cost guardrail can breach
+	// (ADR-20261215190241 §5).
+	FlagExperimentAICostGuardrailMinCustomers = 50
+	// FlagExperimentAICostMaxIncreaseMin and Max bound the AI cost
+	// guardrail's tolerance, a relative increase of the mean (5% to 1000%).
+	FlagExperimentAICostMaxIncreaseMin = 0.05
+	FlagExperimentAICostMaxIncreaseMax = 10.0
 )
 
 // Progressive rollout controls are structural bounds, not plan allowances.
@@ -4004,6 +4051,34 @@ const (
 	OutboundAITagsPerDay       = 1_000
 	OutboundAITagLimitsMax     = 20
 	OutboundAITagUsagePageMax  = 1_000
+	// AI spend per customer (ADR-20261212122309): how long the per-tenant
+	// UTC-day rollups stay, the page size of their listing, and how long
+	// outboundd trusts a resolved X-Gregale-AI-Customer value (a suspended
+	// tenant stops resolving within this). Each gateway process caches at
+	// most OutboundAICustomerCacheEntries resolutions.
+	OutboundAICustomerUsageRetentionDays = 90
+	OutboundAICustomerUsagePageMax       = 1_000
+	OutboundAICustomerCacheSeconds       = 30
+	OutboundAICustomerCacheEntries       = 10_000
+	// OutboundAICustomerMissCacheSeconds is how long outboundd remembers a
+	// value that named no active tenant, so a caller sending many unknown
+	// values cannot look each one up on every call (code review of #8792);
+	// short, so a tenant created a moment ago resolves soon. At most
+	// OutboundAICustomerCacheEntries misses are kept, apart from the hits.
+	OutboundAICustomerMissCacheSeconds = 5
+	// OutboundAICustomerLimitsPerIntegration caps the customers one AI
+	// integration gives limits of their own (ADR-20261212122309 slice 4).
+	OutboundAICustomerLimitsPerIntegration = 1_000
+	// OutboundAICustomerThresholdPercent is the share of a customer's daily
+	// limit whose first crossing publishes ai.customer_limit_threshold;
+	// the once-a-day markers behind both customer limit events are kept
+	// OutboundAICustomerLimitEventRetentionDays.
+	OutboundAICustomerThresholdPercent        = 80
+	OutboundAICustomerLimitEventRetentionDays = 2
+	// PlatformTenantAIMarkupMaxBasisPoints caps a tenant rate card's
+	// ai_markup_basis_points (ADR-20261212122309 slice 6): 100,000 basis
+	// points bills AI gateway cost at 11 times cost; 0 bills it at cost.
+	PlatformTenantAIMarkupMaxBasisPoints = 100_000
 	// AI traces (ADR 20261020202035): the new traces one integration
 	// records per UTC day (with trace limits set, later new traces are
 	// refused), the distinct models a trace lists, the tool names kept per
@@ -7970,7 +8045,7 @@ var planLimits = map[Plan]Limits{
 		Plan:                      PlanFree,
 		DeployedApps:              1,
 		PreviewApps:               1,
-		EnvironmentBranches:       1,
+		EnvironmentBranches:       0, // beta on paid plans only (ADR-20261031193635 amendment 2026-12-15)
 		OutboundRequestsPerDayMax: 100_000,
 		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
@@ -12839,6 +12914,26 @@ var (
 	// AgentRunVCPUMax caps a run's vCPUs (ADR-20261027090014 §3).
 	AgentRunVCPUMax = [4]int{0, 1, 2, 2}
 
+	// Runaway guardrails for agent connections (ADR-20261213183141). A
+	// person may set a connection's own value up to the ceiling.
+	//
+	// AgentConnectionSandboxesDefault caps the open sandbox sessions one
+	// connection created (§1); its ceiling is the account's own capacity,
+	// AgentConnectionSandboxesMax. Free has no sandboxes.
+	AgentConnectionSandboxesDefault = [4]int{0, 4, 15, 60}
+	AgentConnectionSandboxesMax     = [4]int{0, 22, 105, 1020}
+
+	// KeylessRunSandboxesDefault caps the open sessions one keyless CI run
+	// created across its attempts and tokens (§2); its ceiling is the
+	// connection's sandbox cap.
+	KeylessRunSandboxesDefault = [4]int{0, 2, 5, 20}
+
+	// AgentConnectionWritesPerMinuteDefault is a connection's write rate
+	// (§3): a token bucket that holds and refills this many writes a minute.
+	// AgentConnectionWritesPerMinuteMax is the ceiling a person may set.
+	AgentConnectionWritesPerMinuteDefault = [4]int{20, 60, 120, 300}
+	AgentConnectionWritesPerMinuteMax     = [4]int{60, 300, 600, 1200}
+
 	// Sandbox sessions (ADR-20261027090013 §7). Free is 0 everywhere (D9):
 	// a plan whose SandboxMaxLifetimeSec is 0 creates no session. A
 	// session's RAM follows AgentRunRAMMBMax, and sessions count against
@@ -12933,6 +13028,27 @@ var (
 	SandboxBrowserDialogTextMaxChars  = 1000
 	SandboxBrowserDialogClientGraceMs = 10_000
 	SandboxBrowserDialogLogMax        = 100
+	// ADR-20261214102716 §7: a browser session's request rules. At most
+	// SandboxBrowserRequestRulesMax rules, the whole list at most
+	// SandboxBrowserRequestRulesMaxBytes as JSON (it travels in the start
+	// command's environment); a URL glob at most
+	// SandboxBrowserRequestRuleGlobMaxChars; at most
+	// SandboxBrowserRequestRuleHeadersMax headers a rule, each value at most
+	// SandboxBrowserRequestRuleHeaderValueMaxChars; a mock body inline at
+	// most SandboxBrowserRequestRuleMockBodyMaxBytes, from a /workspace file
+	// at most SandboxBrowserRequestRuleMockFileMaxBytes. The live route
+	// waits SandboxBrowserRequestRulesWaitSec for the guest to apply a list;
+	// the guest caches a mock host's resolver answer for
+	// SandboxBrowserRequestRuleResolveCacheSec.
+	SandboxBrowserRequestRulesMax                = 100
+	SandboxBrowserRequestRulesMaxBytes           = 64 << 10
+	SandboxBrowserRequestRuleGlobMaxChars        = 2048
+	SandboxBrowserRequestRuleHeadersMax          = 32
+	SandboxBrowserRequestRuleHeaderValueMaxChars = 4096
+	SandboxBrowserRequestRuleMockBodyMaxBytes    = 16 << 10
+	SandboxBrowserRequestRuleMockFileMaxBytes    = 5 << 20
+	SandboxBrowserRequestRulesWaitSec            = 10
+	SandboxBrowserRequestRuleResolveCacheSec     = 30
 	// ADR-20261206194509 §7: a storage state file, imported or exported, is
 	// at most SandboxBrowserStorageStateMaxBytes, with at most
 	// SandboxBrowserStorageStateCookiesMax cookies (Chromium's own cap per
@@ -12985,6 +13101,15 @@ var (
 	SandboxBrowserExtractErrorDetailMaxBytes   = 2_000
 	SandboxBrowserExtractInvalidAnswerMaxBytes = 4 << 10
 	SandboxExtractWorkersPerNode               = 8
+	// ADR-20261211201414 §1–§5 (browser form and page actions): a CSS
+	// selector targeting an element is at most SandboxBrowserSelectorMaxChars
+	// characters; a click clicks at most SandboxBrowserClickCountMax times; a
+	// drag moves in SandboxBrowserDragSteps steps; a network_idle wait ends
+	// after SandboxBrowserNetworkIdleMS with no request in flight.
+	SandboxBrowserSelectorMaxChars = 500
+	SandboxBrowserClickCountMax    = 3
+	SandboxBrowserDragSteps        = 10
+	SandboxBrowserNetworkIdleMS    = 500
 	// ADR-20261128180713 §3: GET …/actions/{seq}?wait= long-polls at most
 	// SandboxActionWaitMaxSec; GET …/actions lists SandboxActionListDefault
 	// actions a page unless limit asks for up to SandboxActionListMax.
@@ -13396,8 +13521,14 @@ var (
 	SandboxRegistryCacheStreamsPerAccount = 64
 	SandboxRegistryCacheIdleSec           = 15
 	// SandboxPausedBytesFreePerAccount is the stored bytes of paused sessions
-	// (captures and volume backups) an account keeps free each month (§8).
-	SandboxPausedBytesFreePerAccount = [4]int64{0, 5 << 30, 25 << 30, 100 << 30}
+	// (captures, volume backups, browser profiles and recordings) an account
+	// keeps free each month (§8). Bytes above it are billed at
+	// SandboxStorageMillicentsPerGiBMonth (ADR-20261122132055 §8 amendment 2).
+	SandboxPausedBytesFreePerAccount = [4]int64{0, 10 << 30, 50 << 30, 250 << 30}
+	// SandboxStorageMillicentsPerGiBMonth prices stored sandbox bytes above
+	// SandboxPausedBytesFreePerAccount: the object-storage rate, $0.03 per
+	// GiB-month, so the product has one storage rate (owner, 2026-12-13).
+	SandboxStorageMillicentsPerGiBMonth = ObjectStorageMillicentsPerGiBMonth
 	// SandboxExposedPortsMax, SandboxPreviewRequestsPerSec and
 	// SandboxPublicPreview govern preview URLs (§11): ports per session,
 	// requests per second per session, and whether a port may be public.
@@ -13528,6 +13659,11 @@ const (
 	// proposed; open questions 2 and 3). vmmd's usage record applies it to
 	// billable_mb_ms; nothing bills that yet (rollout step 2).
 	AgentRunUsageFloorMB = 256
+	// AgentUsedRAMConversion is k (ADR-20261027090011): plan GB-hours billed
+	// per measured GB-hour of billable private memory. 1 for sandbox sessions
+	// (owner, 2026-12-16; ADR-20261214155209 amendment 1): at the $0.05/GB-h
+	// overage, break-even is about 0.4. Agent runs share it when they bill.
+	AgentUsedRAMConversion = 1
 	// AgentRunUsageSampleMillis is how often vmmd samples an agent run VM's
 	// private memory (ADR-20261027090011 Measurement).
 	AgentRunUsageSampleMillis = 1000
@@ -13535,6 +13671,14 @@ const (
 	// VM's cumulative usage (ADR-20261027090013 step 11). A report lost
 	// with vmmd costs at most this much measurement.
 	SandboxUsageReportSec = 60
+	// SandboxStatsSampleSec is how often vmmd samples a running session
+	// VM's CPU, memory and network for its live stats, and
+	// SandboxStatsHistory how many samples it keeps in memory (one hour;
+	// ADR-20261214155209 §2). SandboxStatsDiskSec is how often it asks the
+	// guest how full /workspace is, never while the VM is frozen.
+	SandboxStatsSampleSec = 5
+	SandboxStatsHistory   = 720
+	SandboxStatsDiskSec   = 30
 	// SandboxWarmSnapshotsMax bounds the warm session snapshot slots one
 	// schedd keeps across nodes (ADR-20261027090013 §12); a shape past it
 	// cold-boots every session.
@@ -17962,6 +18106,27 @@ const (
 	IssueHTTPBatchMaxCount int64 = 1_000_000_000
 )
 
+// Runtime failure log evidence (ADR-20261215205834 decision 4): the last lines
+// an instance wrote before it failed, read from the log archive on a second
+// pass and redacted like an SDK message.
+const (
+	IssueRuntimeLogLinesMax     = 20
+	IssueRuntimeLogLineMaxBytes = 1024
+	// IssueRuntimeLogLinesMaxBytes bounds the stored JSON array (the
+	// issue_runtime_log_evidence CHECK).
+	IssueRuntimeLogLinesMaxBytes = 64 << 10
+	// IssueRuntimeLogLookback is how far before the failure lines are kept.
+	IssueRuntimeLogLookback = 5 * time.Minute
+	// IssueRuntimeLogFirstAttempt waits one archive flush (5 min) plus slack
+	// so the instance's final lines, spilled at teardown, are shipped.
+	IssueRuntimeLogFirstAttempt = 6 * time.Minute
+	// IssueRuntimeLogRetryInterval spaces later attempts.
+	IssueRuntimeLogRetryInterval = 3 * time.Minute
+	// IssueRuntimeLogDeadline is when an occurrence stops waiting and
+	// records that no lines were archived.
+	IssueRuntimeLogDeadline = 15 * time.Minute
+)
+
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).
 const (
 	IssueGroupingEvaluationCasesMax         = 10000
@@ -22132,6 +22297,16 @@ const BuildOnlyRetireBatch = 50
 // there from it and the largest plan's SecretValueMaxBytes.
 const SecretFilesMax = 16
 
+// Compose container options a service's guest applies
+// (ADR-20261213183620): at most ComposeTmpfsMountsMax tmpfs mounts and
+// ComposeSysctlsMax sysctls, each value at most ComposeSysctlValueMaxLen
+// bytes.
+const (
+	ComposeTmpfsMountsMax    = 8
+	ComposeSysctlsMax        = 32
+	ComposeSysctlValueMaxLen = 256
+)
+
 // ConfigFilesMax caps the Compose configs one service bakes into its app
 // layer (ADR-20261206120000). ConfigFileMaxBytes caps one file and
 // ConfigFilesTotalMaxBytes all of a service's files together, and
@@ -22954,8 +23129,9 @@ const UnclaimedDeployTTLDefault = UnclaimedDeployTTLHoursDefault * time.Hour
 // its pause may take SandboxNamedVolumePauseSecPerGB longer per GB it writes.
 //
 // A resume pinned to its pause's node for a named volume that has no pause
-// version waits SandboxPinnedResumeWaitSec for that node, then boots from the
-// newest version without the capture.
+// version waits SandboxPinnedResumeWaitSec for that node, then is refused
+// (sandbox_volume_version_behind) until the owner accepts booting from the
+// newest version without the capture (ADR-20261209094558 amendment 1).
 const (
 	SandboxNamedVolumePauseSecPerGB = 15
 	SandboxPinnedResumeWaitSec      = 1800

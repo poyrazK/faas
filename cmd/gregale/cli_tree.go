@@ -217,10 +217,16 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox browser pdf generate", "sandbox-browser pdf"},
 	{"sandbox browser screenshot capture", "sandbox-browser screenshot"},
 	{"sandbox browser data extract", "sandbox-browser extract"},
+	// ADR-20261211201414 §7: any page action.
+	{"sandbox browser action run", "sandbox-browser act"},
 	{"sandbox browser watch", "sandbox-browser live"},
 	{"sandbox browser captcha", "sandbox-browser captcha-channels"},
+	// ADR-20261214102716 §6: a session's request rules.
+	{"sandbox browser rule", "sandbox-browser rules"},
 	{"sandbox browser", "sandbox-browser"},
 	{"sandbox desktop", "sandbox-desktop"},
+	// ADR-20261211105334: the account's default web-mode egress policy.
+	{"sandbox egress policy", "sandbox-egress-policy"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -251,6 +257,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"environment env push", "projects environments env push"},
 	{"environment env unset", "projects environments env unset"},
 	{"environment env history", "projects environments env history"},
+	{"environment env version purge", "projects environments env purge-history"},
 	{"domain default set", "domains set-default"},
 	{"domain", "domains"},
 	{"edge rule", "edge-rules"},
@@ -753,6 +760,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"ai content-policy set", "ai content-policy"},
 	{"ai tag-limit get", "ai tag-limits"},
 	{"ai tag-limit set", "ai tag-limits"},
+	{"ai customer-limit get", "ai customer-limits"},
+	{"ai customer-limit set", "ai customer-limits"},
 	{"ai app-limit get", "ai app-limit"},
 	{"ai app-limit set", "ai app-limit"},
 	{"redis exec", "redis cli"},

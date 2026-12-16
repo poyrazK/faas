@@ -66,6 +66,13 @@ func (m *MemStore) SetOutboundAIPolicy(_ context.Context, accountID, integration
 	}
 	offer.AIUserDailyTokenLimit = copyInt64Ptr(policy.UserDailyTokenLimit)
 	offer.AIUserDailyCostLimit = copyInt64Ptr(policy.UserDailyCostLimit)
+	switch {
+	case policy.Provider == "":
+		offer.AICustomerDailyTokenLimit, offer.AICustomerDailyCostLimit = nil, nil
+	case !policy.KeepCustomerLimits:
+		offer.AICustomerDailyTokenLimit = copyInt64Ptr(policy.CustomerDailyTokenLimit)
+		offer.AICustomerDailyCostLimit = copyInt64Ptr(policy.CustomerDailyCostLimit)
+	}
 	offer.AITraceMaxCalls = copyInt64Ptr(policy.TraceMaxCalls)
 	offer.AITraceMaxCostMillicents = copyInt64Ptr(policy.TraceMaxCost)
 	offer.AITraceMaxRepeatedToolCalls = copyInt64Ptr(policy.TraceMaxRepeatedToolCalls)

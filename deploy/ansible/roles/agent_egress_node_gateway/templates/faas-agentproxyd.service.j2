@@ -16,6 +16,12 @@ Type=simple
 User=faas-agentproxyd
 Group=faas-agentproxyd
 NetworkNamespacePath=/run/netns/{{ faas_agent_egress_node_netns }}
+# The host's /etc/resolv.conf names systemd-resolved's stub on 127.0.0.53,
+# which the namespace cannot reach. agentproxyd resolves a customer egress
+# proxy's host name (ADR-20261202083459 §1), so it reads the stub's upstream
+# servers instead; it reaches them over the uplink like its other traffic.
+# A host without systemd-resolved keeps its own /etc/resolv.conf.
+BindReadOnlyPaths=-/run/systemd/resolve/resolv.conf:/etc/resolv.conf
 ExecStart=/opt/faas/current/bin/agentproxyd \
   -tunnel-cidr {{ faas_agent_egress_tunnel_cidr }} \
   -node-prefix {{ faas_agent_egress_node_prefix }} \

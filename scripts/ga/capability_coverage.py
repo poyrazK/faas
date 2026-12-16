@@ -231,11 +231,21 @@ RULES = [
     (r"gdpr|account/export|account-export|dpa|subprocessor|deletion|account-restore|deleted-account", "GDPR export"),
     (r"application-auth|gotrue|/v1/auth/|^auth$|auth-admin|auth-sdk|^/auth/|application_auth|end-user-auth", "Application Auth"),
     (r"application-standard|productstandards|^standards|org-standard", "Org application standards"),
+    # Account guides: moving projects is an org feature, and the email and
+    # password guide is about sign-in, not notification mail.
+    (r"^account-move-projects$", "Orgs:"),
+    (r"^account-change-email-password$", "Signup, login"),
+    # Stored workflow guides: the dashboard and webhook guides are about
+    # building and starting stored workflows, not the dashboard or outbound
+    # webhooks.
+    (r"^stored-workflows-", "Stored workflows:"),
     (r"orgs?$|^/v1/orgs|org-|organization|members|invitation|seat|transfer-ownership|iam-|roles?$|ownership", "Orgs:"),
     (r"keys?$|api-key|^/v1/keys|scopes|service-caller-key|key-pool", "API keys"),
     (r"^mail$|mail|email|notification-email|magic-link|postmark|resend", "Customer notification emails"),
+    # The binding connection guide says "verify", which the auth rule below claims.
+    (r"^service-bindings-verify-connection$", "Service bindings"),
     (r"signup|login|logout|mfa|password|session|cli-auth|email-verif|verify|whoami|account|oauth-links|link$|unlink|^claim$", "Signup, login"),
-    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Customer feature flags"),
+    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag-customers$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Customer feature flags"),
     # --- developer tools
     (r"mcp-management|mcpmanagement|docsindex|mcp[-_]?openapi|agent-connections|agentconnections|agent-policy|mcp-serve|oauth-authorization|oauth-protected|/oauth/(authorize|consent|register|revoke|token)|well-known/oauth|jwks", "Gregale management MCP server"),
     (r"security\.txt|security/|pgp|docs-links|customer-pages|docs-content|^/docs|subprocessor-md|^docs$|security-advisories|^/(terms|privacy|acceptable-use)$|^legal$|legal[-_]pages|^legal-acceptances$", "Docs site and trust pages"),
@@ -293,6 +303,7 @@ RULES = [
     (r"delayed", "Delayed tasks"),
     (r"workflow|recovery-polic|recovery-review", "Workflows:"),
     (r"cron", "Crons, fire-now"),
+    (r"prefixmatch", "Jobs, including"),  # jobs over a bucket prefix (ADR-20261211103408)
     (r"job", "Jobs, including"),
     # --- edge and networking
     (r"route-source-impact|routeimpact|source-impact", "Route source impact"),
@@ -319,7 +330,8 @@ RULES = [
     (r"retry", "Gateway request retry"),
     (r"circuit", "Circuit breaking"),
     (r"static-egress|reserved-ip|egress-ip", "Static egress IP"),
-    (r"egress-allowlist|egress-extra|egress", "Egress allowlist"),
+    # ADR-20261213134629: tenant IPv6 egress (vmmd FAAS_TENANT_IPV6).
+    (r"egress-allowlist|egress-extra|egress|tenant-ipv6", "Egress allowlist"),
     (r"data-placement|data-upstream", "Data upstream discovery"),
     (r"tcp|host-port", "TCP listeners"),
     (r"udp", "UDP listeners"),
@@ -344,6 +356,8 @@ RULES = [
     (r"mcp", "MCP hosting"),
     (r"execution|disposable|image-run|interactive-run|run-artifact-deliver|run-(tasks|controls|history)|gregale-run-roadmap|^run(env|file|filestore|task)$", "Disposable isolated runs"),
     (r"companion|sidecar|extension", "Application companions"),
+    # Requests per function worker is a runtime setting, not autoscaling.
+    (r"^functions-concurrency$", "Function runtimes"),
     (r"reserved-concurrency|eviction-priority", "Reserved concurrency"),
     (r"warm-pool|warm-snapshot|warmpool", "Warm pool"),
     (r"scratch|disk-io|cpu-millicore|workload-class|vcpu|ram-mb|cpu-weight|cpu-quota|cpu-period|replica|node-sizing|resource-shape", "Resource sizing"),
@@ -414,6 +428,11 @@ PRIORITY_RULES = [
     (r"^scale-to-zero-(reconnect-after-wake|before-snapshot)$", "Snapshot lifecycle hooks"),
     (r"^scale-to-zero-faster-wakes$", "Warm pool and warm snapshots"),
     (r"^scale-to-zero-keep-warm$", "Autoscaling and min instances"),
+    # Runtime guides: sizing and health checks have their own inventory rows.
+    (r"^app-sizing$", "Resource sizing"),
+    (r"^health-checks$", "Health probes"),
+    # Gregale's own status page guide.
+    (r"^platform-status$", "Public status page"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
@@ -423,7 +442,13 @@ PRIORITY_RULES = [
     # ADR-20261208115402: managed prompts and access tokens stay preview while
     # the AI gateway is beta, so they have their own inventory row.
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
+    # ADR-20261207194149: tracker integrations stay preview while the rest of
+    # Issues is beta, so they have their own inventory row.
+    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
+    # ADR-20261031193635: environment branches are beta while environments
+    # stay preview, so they have their own inventory row.
+    (r"environment-branch|/environments/\{[^}]*\}/branch|environments branch|^environment branch", "Environment branches: a lazy copy"),
     # Edge rule task guides; without this, rate-limits reads as infra and
     # rule-testing as tooling, and the others match no rule.
     (r"^edge-(ip-rules|maintenance|request-validation|rate-limits|rule-testing)$", "Edge rules (incl"),
@@ -555,7 +580,7 @@ def collect():
     src["platform_flags"] = set(re.findall(r'^\s+[A-Z][A-Za-z]+\s+=\s+"([a-z_.]+)"', pf, re.M))
     src["feature_env_flags"] = {e.replace("FAAS_", "").replace("GREGALE_", "") for e in envs}
     src["catalog"] = {c["id"] for c in json.load(open(os.path.join(ROOT, "pkg/productcap/catalog.json")))["capabilities"]}
-    sdk_go = glob.glob(os.path.join(ROOT, "sdk/go/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/preview/*.go"))
+    sdk_go = glob.glob(os.path.join(ROOT, "sdk/go/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/preview/*.go")) + glob.glob(os.path.join(ROOT, "sdk/go/flags/*.go"))
     src["sdk_go"] = {os.path.splitext(os.path.basename(p))[0] for p in sdk_go if not p.endswith("_test.go")}
     schema = open(os.path.join(ROOT, "schema.sql")).read()
     src["tables"] = {t.split(".")[-1] for t in re.findall(r"^CREATE TABLE (?:IF NOT EXISTS )?([a-z_0-9.]+)", schema, re.M)}

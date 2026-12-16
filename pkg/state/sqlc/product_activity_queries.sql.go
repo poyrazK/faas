@@ -16,13 +16,13 @@ WITH onboardings AS (
  SELECT o.id, o.account_id, o.app_id, o.tenant_id, o.auth_app_id, o.auth_organization_id, o.fingerprint, o.receipt, o.created_at, o.access_verified_at FROM product_control_onboardings o
  WHERE o.account_id=$6 AND o.app_id=$7 AND o.tenant_id=$8
 ), receipts AS (
- SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at,jsonb_build_object('revision',r.revision,'feature',r.feature,'plan',r.plan,'currency',r.currency,
+ SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents,jsonb_build_object('revision',r.revision,'feature',r.feature,'plan',r.plan,'currency',r.currency,
   'period',r.period,'unit_price_millicents',r.unit_price_millicents,'admitted_at',r.admitted_at,
   'admission',nullif(r.admission_evidence,'{}'::jsonb)) AS terms
  FROM product_control_receipts r
  WHERE r.account_id=$6 AND r.app_id=$7 AND r.tenant_id=$8
 ), documents AS (
- SELECT d.id, d.account_id, d.app_id, d.tenant_id, d.period, d.kind, d.currency, d.amount_millicents, d.statement_id, d.operation_id, d.reason, d.snapshot, d.created_at,jsonb_build_object('id',d.id,'kind',d.kind,'tenant_id',d.tenant_id,'period',d.period,'currency',d.currency,
+ SELECT d.id, d.account_id, d.app_id, d.tenant_id, d.period, d.kind, d.currency, d.amount_millicents, d.statement_id, d.operation_id, d.reason, d.snapshot, d.created_at, d.credit_target,jsonb_build_object('id',d.id,'kind',d.kind,'tenant_id',d.tenant_id,'period',d.period,'currency',d.currency,
   'amount_millicents',d.amount_millicents,'statement_id',d.statement_id,'operation_id',d.operation_id,
   'reason',d.reason,'created_at',d.created_at) AS document
  FROM product_control_billing_documents d

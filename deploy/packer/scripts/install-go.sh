@@ -3,16 +3,16 @@
 #
 # ADR-111 + ADR-005: image bakes a Go toolchain at a specific version so the
 # compiled daemons are reproducible across boxes. Version matches CI's
-# pinned GO_VERSION (1.26.11) so the gofmt byte-equivalence gate holds.
+# pinned GO_VERSION (1.26.12) so the gofmt byte-equivalence gate holds.
 #
 # Pattern: curl + sha256 + tar (no `curl | tar -xz`; mirrors the
 # codeql-go-clear-text-logging-obfuscator-barrier lesson).
 set -euo pipefail
 
-GO_VERSION="${GO_VERSION:-1.26.11}"
-# SHA-256 of go1.26.11.linux-amd64.tar.gz from https://go.dev/dl/.
+GO_VERSION="${GO_VERSION:-1.26.12}"
+# SHA-256 of go1.26.12.linux-amd64.tar.gz from https://go.dev/dl/.
 # Pinned; CI install-golang uses the same value (action v5).
-GO_SHA="9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec"
+GO_SHA="625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f"
 URL="https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
 
 TMP="$(mktemp -d)"

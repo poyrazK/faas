@@ -19,7 +19,13 @@ test('pool metrics expose only the pinned integer counters and preserve lazy poo
   assert.deepEqual(parsePoolMetrics(metrics(1, 0), 1), { capacity: 1, available: 0, waiting: 0, timeouts_total: 0 })
   assert.equal(parsePoolMetrics(metrics(2), 1), null)
   assert.equal(parsePoolMetrics(metrics(2, 3), 2), null)
-  for (const replacement of ['', '-1', '0.5', 'NaN', '+Inf', '1e309', '9007199254740992', '0x2', '2 12345', '{secret="private"} 1']) {
+  // PostgREST 14.3 counts available below zero after the database drops its
+  // connections; that reads as none idle, never as unknown.
+  assert.deepEqual(parsePoolMetrics(metrics(4, -3, 1), 4), { capacity: 4, available: 0, waiting: 1, timeouts_total: 0 })
+  assert.equal(parsePoolMetrics(metrics(2, 1, -1), 2), null)
+  assert.equal(parsePoolMetrics(metrics(2, 1, 0, -1), 2), null)
+  assert.equal(parsePoolMetrics(metrics(-2, 0), -2), null)
+  for (const replacement of ['', '-0.5', '-1e309', '-', '0.5', 'NaN', '+Inf', '1e309', '9007199254740992', '0x2', '2 12345', '{secret="private"} 1']) {
     const body = metrics().replace('pgrst_db_pool_available 1.0', `pgrst_db_pool_available ${replacement}`)
     assert.equal(parsePoolMetrics(body, 2), null, replacement)
   }

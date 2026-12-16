@@ -61,6 +61,8 @@ func (m *Manager) adoptBootingEgressLocked(inst *Instance) {
 	if inst.resolvedEgressGeneration == "" {
 		inst.resolvedEgressGeneration = owner.resolvedEgressGeneration
 	}
+	// The guest confirmed its IPv6 link while booting (watchGuestIPv6Boot).
+	inst.guestIPv6 = inst.guestIPv6 || owner.guestIPv6 && inst.Net.IPv6 && !inst.ipv6Revoked
 	if inst.networkPolicyMu == nil {
 		inst.networkPolicyMu = owner.networkPolicyMu
 	}

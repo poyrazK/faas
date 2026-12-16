@@ -84,12 +84,17 @@ export type { AgentApprovalWebhookPayload } from './models/AgentApprovalWebhookP
 export type { AgentBudgetRequest } from './models/AgentBudgetRequest.js';
 export type { AgentBudgetResponse } from './models/AgentBudgetResponse.js';
 export type { AgentClientRequest } from './models/AgentClientRequest.js';
+export type { AgentConnectionLimitsRequest } from './models/AgentConnectionLimitsRequest.js';
+export type { AgentConnectionLimitsResponse } from './models/AgentConnectionLimitsResponse.js';
+export type { AgentConnectionPausedWebhookPayload } from './models/AgentConnectionPausedWebhookPayload.js';
+export type { AgentConnectionPauseView } from './models/AgentConnectionPauseView.js';
 export type { AgentConnectionResponse } from './models/AgentConnectionResponse.js';
 export type { AgentConnectionsResponse } from './models/AgentConnectionsResponse.js';
 export type { AgentConnectionsRevokeAllResponse } from './models/AgentConnectionsRevokeAllResponse.js';
 export type { AgentExecutionFileGrant } from './models/AgentExecutionFileGrant.js';
 export type { AgentGitHubActionsTrustRequest } from './models/AgentGitHubActionsTrustRequest.js';
 export type { AgentGitHubActionsTrustResponse } from './models/AgentGitHubActionsTrustResponse.js';
+export type { AgentLimitValue } from './models/AgentLimitValue.js';
 export type { AgentUndoItem } from './models/AgentUndoItem.js';
 export type { AgentUndoPlan } from './models/AgentUndoPlan.js';
 export type { AgentUndoRequest } from './models/AgentUndoRequest.js';
@@ -260,6 +265,7 @@ export type { AppHealthRequestPolicy } from './models/AppHealthRequestPolicy.js'
 export type { AppHealthRequests } from './models/AppHealthRequests.js';
 export type { AppHealthResponse } from './models/AppHealthResponse.js';
 export type { AppHealthTriage } from './models/AppHealthTriage.js';
+export type { AppInstanceResources } from './models/AppInstanceResources.js';
 export type { ApplicationStandardAdoption } from './models/ApplicationStandardAdoption.js';
 export type { ApplicationStandardAssignment } from './models/ApplicationStandardAssignment.js';
 export type { ApplicationStandardAssignmentList } from './models/ApplicationStandardAssignmentList.js';
@@ -625,6 +631,7 @@ export type { ConsumerSignupResponse } from './models/ConsumerSignupResponse.js'
 export type { ConsumerSignupSettingsResponse } from './models/ConsumerSignupSettingsResponse.js';
 export type { ConsumerUpgradeResponse } from './models/ConsumerUpgradeResponse.js';
 export type { ConsumerUpgradeResult } from './models/ConsumerUpgradeResult.js';
+export type { ContainerOptions } from './models/ContainerOptions.js';
 export type { ControlApplicationStandardOperationRequest } from './models/ControlApplicationStandardOperationRequest.js';
 export type { ControlDataPipelineRequest } from './models/ControlDataPipelineRequest.js';
 export type { ControlEventExecutionLineageCaseBackfillRequest } from './models/ControlEventExecutionLineageCaseBackfillRequest.js';
@@ -729,6 +736,7 @@ export type { CreatePlatformTenantRequest } from './models/CreatePlatformTenantR
 export type { CreatePlatformTenantSelfConsumerRequest } from './models/CreatePlatformTenantSelfConsumerRequest.js';
 export type { CreatePlatformTenantSelfHostnameRequest } from './models/CreatePlatformTenantSelfHostnameRequest.js';
 export type { CreatePlatformTenantWebhookRequest } from './models/CreatePlatformTenantWebhookRequest.js';
+export type { CreatePostgresDatabaseTaskRequest } from './models/CreatePostgresDatabaseTaskRequest.js';
 export type { CreatePreviewRequest } from './models/CreatePreviewRequest.js';
 export type { CreatePrivateNetworkPeeringRequest } from './models/CreatePrivateNetworkPeeringRequest.js';
 export type { CreatePrivateNetworkRequest } from './models/CreatePrivateNetworkRequest.js';
@@ -1204,6 +1212,7 @@ export type { EnvironmentGitRevisionApproval } from './models/EnvironmentGitRevi
 export type { EnvironmentGitSource } from './models/EnvironmentGitSource.js';
 export type { EnvironmentGitSourceSpec } from './models/EnvironmentGitSourceSpec.js';
 export type { EnvironmentGitSourceUpdate } from './models/EnvironmentGitSourceUpdate.js';
+export type { EnvironmentJobInputPrefix } from './models/EnvironmentJobInputPrefix.js';
 export type { EnvironmentJobSchedule } from './models/EnvironmentJobSchedule.js';
 export type { EnvironmentJobSmoke } from './models/EnvironmentJobSmoke.js';
 export type { EnvironmentPolicy } from './models/EnvironmentPolicy.js';
@@ -1513,6 +1522,7 @@ export type { FlagEventsResponse } from './models/FlagEventsResponse.js';
 export type { FlagEvidence } from './models/FlagEvidence.js';
 export type { FlagEvidencePage } from './models/FlagEvidencePage.js';
 export type { FlagExperiment } from './models/FlagExperiment.js';
+export type { FlagExperimentAISpend } from './models/FlagExperimentAISpend.js';
 export type { FlagExperimentArm } from './models/FlagExperimentArm.js';
 export type { FlagExperimentBandit } from './models/FlagExperimentBandit.js';
 export type { FlagExperimentBanditArm } from './models/FlagExperimentBanditArm.js';
@@ -1528,6 +1538,7 @@ export type { FlagExperimentGuardrailsRequest } from './models/FlagExperimentGua
 export type { FlagExperimentGuardrailVariant } from './models/FlagExperimentGuardrailVariant.js';
 export type { FlagExperimentHoldout } from './models/FlagExperimentHoldout.js';
 export type { FlagExperimentHoldoutReport } from './models/FlagExperimentHoldoutReport.js';
+export type { FlagExperimentIssuesSpend } from './models/FlagExperimentIssuesSpend.js';
 export type { FlagExperimentKey } from './models/FlagExperimentKey.js';
 export type { FlagExperimentLatency } from './models/FlagExperimentLatency.js';
 export type { FlagExperimentLayer } from './models/FlagExperimentLayer.js';
@@ -1541,6 +1552,7 @@ export type { FlagExperimentRetention } from './models/FlagExperimentRetention.j
 export type { FlagExperimentSegment } from './models/FlagExperimentSegment.js';
 export type { FlagExperimentShipRequest } from './models/FlagExperimentShipRequest.js';
 export type { FlagExperimentShipResponse } from './models/FlagExperimentShipResponse.js';
+export type { FlagExperimentSpend } from './models/FlagExperimentSpend.js';
 export type { FlagExperimentVariantResult } from './models/FlagExperimentVariantResult.js';
 export type { FlagExposure } from './models/FlagExposure.js';
 export type { FlagHoldout } from './models/FlagHoldout.js';
@@ -1696,6 +1708,8 @@ export type { IssueRelease } from './models/IssueRelease.js';
 export type { IssueReleaseComparison } from './models/IssueReleaseComparison.js';
 export type { IssueReleaseHealth } from './models/IssueReleaseHealth.js';
 export type { IssueRouteCount } from './models/IssueRouteCount.js';
+export type { IssueRuntimeLogLine } from './models/IssueRuntimeLogLine.js';
+export type { IssueRuntimeLogs } from './models/IssueRuntimeLogs.js';
 export type { IssueSavedView } from './models/IssueSavedView.js';
 export type { IssueSavedViewFilters } from './models/IssueSavedViewFilters.js';
 export type { IssueSourceMapArtifact } from './models/IssueSourceMapArtifact.js';
@@ -2954,6 +2968,10 @@ export type { OutboundAIBudgetAlertList } from './models/OutboundAIBudgetAlertLi
 export type { OutboundAIBudgetThresholdWebhookPayload } from './models/OutboundAIBudgetThresholdWebhookPayload.js';
 export type { OutboundAIContentBody } from './models/OutboundAIContentBody.js';
 export type { OutboundAIContentPolicy } from './models/OutboundAIContentPolicy.js';
+export type { OutboundAICustomerLimit } from './models/OutboundAICustomerLimit.js';
+export type { OutboundAICustomerLimits } from './models/OutboundAICustomerLimits.js';
+export type { OutboundAICustomerUsageItem } from './models/OutboundAICustomerUsageItem.js';
+export type { OutboundAICustomerUsageResponse } from './models/OutboundAICustomerUsageResponse.js';
 export type { OutboundAIEvaluation } from './models/OutboundAIEvaluation.js';
 export type { OutboundAIEvaluationItem } from './models/OutboundAIEvaluationItem.js';
 export type { OutboundAIEvaluationList } from './models/OutboundAIEvaluationList.js';
@@ -3056,6 +3074,7 @@ export type { PlatformTenantActivationSurfaceResponse } from './models/PlatformT
 export type { PlatformTenantActivityFilters } from './models/PlatformTenantActivityFilters.js';
 export type { PlatformTenantActivityItem } from './models/PlatformTenantActivityItem.js';
 export type { PlatformTenantActivityResponse } from './models/PlatformTenantActivityResponse.js';
+export type { PlatformTenantAIUsageResponse } from './models/PlatformTenantAIUsageResponse.js';
 export type { PlatformTenantBillingPolicyResponse } from './models/PlatformTenantBillingPolicyResponse.js';
 export type { PlatformTenantConsumerProvisioningPolicyResponse } from './models/PlatformTenantConsumerProvisioningPolicyResponse.js';
 export type { PlatformTenantCredentialIntent } from './models/PlatformTenantCredentialIntent.js';
@@ -3130,6 +3149,8 @@ export type { PostgresBackupVerificationRunID } from './models/PostgresBackupVer
 export type { PostgresChangeFeed } from './models/PostgresChangeFeed.js';
 export type { PostgresChangesPendingInstall } from './models/PostgresChangesPendingInstall.js';
 export type { PostgresChangesResponse } from './models/PostgresChangesResponse.js';
+export type { PostgresDatabaseTask } from './models/PostgresDatabaseTask.js';
+export type { PostgresDatabaseTaskID } from './models/PostgresDatabaseTaskID.js';
 export type { PostgresEvidenceEnvironment } from './models/PostgresEvidenceEnvironment.js';
 export type { PostgresEvidenceProjectSlug } from './models/PostgresEvidenceProjectSlug.js';
 export type { PostgresEvidencePromotionID } from './models/PostgresEvidencePromotionID.js';
@@ -3667,6 +3688,7 @@ export type { PutJobRegistryCredentialRequest } from './models/PutJobRegistryCre
 export type { PutManagedPostgresCustomRoleRequest } from './models/PutManagedPostgresCustomRoleRequest.js';
 export type { PutMCPListingRequest } from './models/PutMCPListingRequest.js';
 export type { PutOperationWebhookBindingRequest } from './models/PutOperationWebhookBindingRequest.js';
+export type { PutOutboundAICustomerLimitRequest } from './models/PutOutboundAICustomerLimitRequest.js';
 export type { PutOutboundAIFeedbackRequest } from './models/PutOutboundAIFeedbackRequest.js';
 export type { PutOutboundAIPolicyRequest } from './models/PutOutboundAIPolicyRequest.js';
 export type { PutOutboundAIPricesRequest } from './models/PutOutboundAIPricesRequest.js';
@@ -4541,6 +4563,7 @@ export type { SweepStuckBuildsResponse } from './models/SweepStuckBuildsResponse
 export type { SyntheticCheckResponse } from './models/SyntheticCheckResponse.js';
 export type { SyntheticCheckResults } from './models/SyntheticCheckResults.js';
 export type { SyntheticCheckRun } from './models/SyntheticCheckRun.js';
+export type { Sysctl } from './models/Sysctl.js';
 export type { TaskReleaseReview } from './models/TaskReleaseReview.js';
 export type { TaskReviewLimits } from './models/TaskReviewLimits.js';
 export type { TaskToolQuarantine } from './models/TaskToolQuarantine.js';
@@ -4576,6 +4599,7 @@ export type { TestNotificationChannelResponse } from './models/TestNotificationC
 export type { ThrottlePreviewRow } from './models/ThrottlePreviewRow.js';
 export type { ThrottleSuggestionRow } from './models/ThrottleSuggestionRow.js';
 export type { ThrottleSuggestionsResponse } from './models/ThrottleSuggestionsResponse.js';
+export type { TmpfsMount } from './models/TmpfsMount.js';
 export type { ToolGrantAccess } from './models/ToolGrantAccess.js';
 export type { ToolGrantCredential } from './models/ToolGrantCredential.js';
 export type { ToolGrantIntent } from './models/ToolGrantIntent.js';

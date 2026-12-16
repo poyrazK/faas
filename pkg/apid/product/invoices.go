@@ -8,20 +8,31 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// errDocumentExported refuses a manual handoff for a statement whose export
-// has started: the export records its provider invoice as the handoff
-// (ADR-20261018212918).
+// errDocumentExported refuses a manual handoff for a statement or credit note
+// whose export has started: the export records its provider invoice or credit
+// note as the handoff (ADR-20261018212918, ADR-20261215162338).
 var errDocumentExported = fmt.Errorf("%w: statement exported to a billing provider", state.ErrConflict)
 
 // withInvoices attaches each statement's export and payment status
 // (ADR-20261018212918). Customers see completed exports only.
 func (s *Service) withInvoices(ctx context.Context, accountID string, docs *api.ProductBillingDocuments, owner bool) error {
-	if s.DocumentInvoice == nil {
+	if s.DocumentInvoice == nil && s.DocumentCreditNote == nil {
 		return nil
 	}
 	for i := range docs.Documents {
 		doc := &docs.Documents[i]
+		if doc.Kind == "credit_note" && owner && s.DocumentCreditNote != nil {
+			note, err := s.DocumentCreditNote(ctx, accountID, doc.ID)
+			if err != nil {
+				return err
+			}
+			doc.CreditNote = note
+			continue
+		}
 		if doc.Kind != "statement" {
+			continue
+		}
+		if s.DocumentInvoice == nil {
 			continue
 		}
 		export, err := s.DocumentInvoice(ctx, accountID, doc.ID)
@@ -57,15 +68,26 @@ func documentInvoice(e *api.StatementInvoiceExportResponse, owner bool) *api.Pro
 // statement's export has started.
 func (s *Service) handoffManually(ctx context.Context, billing state.ProductBillingStore, accountID string, scope state.ProductBillingScope,
 	document, reference string) (api.ProductInvoiceHandoff, error) {
-	if s.DocumentInvoice != nil {
+	if s.DocumentInvoice != nil || s.DocumentCreditNote != nil {
 		if _, err := billing.GetProductBillingDocument(ctx, scope, document); err != nil {
 			return api.ProductInvoiceHandoff{}, err
 		}
+	}
+	if s.DocumentInvoice != nil {
 		export, err := s.DocumentInvoice(ctx, accountID, document)
 		if err != nil {
 			return api.ProductInvoiceHandoff{}, err
 		}
 		if export != nil {
+			return api.ProductInvoiceHandoff{}, errDocumentExported
+		}
+	}
+	if s.DocumentCreditNote != nil {
+		note, err := s.DocumentCreditNote(ctx, accountID, document)
+		if err != nil {
+			return api.ProductInvoiceHandoff{}, err
+		}
+		if note != nil && (note.CreditNoteID == "" || note.CreditNoteID != reference) {
 			return api.ProductInvoiceHandoff{}, errDocumentExported
 		}
 	}

@@ -141,6 +141,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-browser` | `gregale sandbox browser` |
 | `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
+| `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
@@ -187,6 +188,8 @@ touch them. The tables below map each earlier name.
 | `gregale ai app-limit` | `gregale ai app-limit set` |
 | `gregale ai content-policy` | `gregale ai content-policy get` |
 | `gregale ai content-policy` | `gregale ai content-policy set` |
+| `gregale ai customer-limits` | `gregale ai customer-limit get` |
+| `gregale ai customer-limits` | `gregale ai customer-limit set` |
 | `gregale ai integrations` | `gregale ai integration delete` |
 | `gregale ai integrations` | `gregale ai integration list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
@@ -673,6 +676,7 @@ touch them. The tables below map each earlier name.
 | `gregale projects environments backup-refresh` | `gregale environment backup refresh` |
 | `gregale projects environments env history` | `gregale environment env history` |
 | `gregale projects environments env list` | `gregale environment env list` |
+| `gregale projects environments env purge-history` | `gregale environment env version purge` |
 | `gregale projects environments env push` | `gregale environment env push` |
 | `gregale projects environments env set` | `gregale environment env set` |
 | `gregale projects environments env unset` | `gregale environment env unset` |
@@ -716,11 +720,13 @@ touch them. The tables below map each earlier name.
 | `gregale run environments build` | `gregale sandbox environment publish` |
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
+| `gregale sandbox-browser act` | `gregale sandbox browser action run` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
 | `gregale sandbox-browser extract` | `gregale sandbox browser data extract` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
 | `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
 | `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
+| `gregale sandbox-browser rules` | `gregale sandbox browser rule` |
 | `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
 | `gregale sandbox-browser screenshot` | `gregale sandbox browser screenshot capture` |
 | `gregale sandbox-jobs artifact` | `gregale sandbox job artifact get` |

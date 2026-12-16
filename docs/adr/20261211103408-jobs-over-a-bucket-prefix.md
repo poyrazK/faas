@@ -8,6 +8,8 @@
   workload credential table of ADR-20261122191423 slice 2 (a credential may
   belong to a job task instead of an app instance), the key scope gate of
   ADR-20261106114500 (a separate write prefix).
+- **Beta:** ADR-20261215090000 sets the gate (production journey, load run,
+  listing and task-request metrics) for moving the capability to beta.
 
 ## Context
 
@@ -126,9 +128,9 @@ cancels it.
 A prefix run cannot be submitted as an exclusive (locked) operation. For
 the same reason, a job whose schedule is bound to an exclusive operation
 policy cannot store a prefix, and a job that stores one cannot be bound:
-the policy submits one-task runs that cannot list. A prefix run cannot be
-replayed (`job_prefix_replay_unsupported`): a new run
-over the prefix with `skip_if_exists` does the remaining work.
+the policy submits one-task runs that cannot list. A prefix run's failed
+inputs can be replayed (amendment 2); a run whose listing didn't finish
+can't (`job_prefix_replay_unsupported`).
 
 Listing is not billed. Tasks bill as job tasks do today.
 
@@ -282,18 +284,16 @@ Credentials without a write prefix are unchanged.
   update` takes the same flags with `--input-prefix`, plus `--incremental`,
   `--clear-input-prefix` and `--reset-checkpoint`. `job run` without a task
   selection runs over the job's stored prefix.
-- **gregale.yaml (follow-up):** a job's `input_prefix:` block, with the same
-  fields. It rides the environment workload-intent machinery, which must
-  resolve app and bucket names to IDs when it materializes a job, so it
-  ships after the preview; until then the CLI and API set a job's prefix.
+- **Environment definitions:** a scheduled workload's `schedule.input_prefix`
+  (amendment 1).
 - **Docs:** `docs/jobs.md` gets a "Jobs over a bucket prefix" section.
 - **Journey:** `TestJobOverBucketPrefix` uploads objects, runs a
   job with `skip_if_exists` and an output prefix, checks the outputs and
   that the run's credential cannot write outside the output prefix, re-runs
   and checks that nothing is redone.
 
-Replaying a prefix run's failed inputs is refused at first
-(`job_prefix_replay_unsupported`). It is a follow-up.
+Replaying a prefix run's failed inputs was refused at first
+(`job_prefix_replay_unsupported`); amendment 2 adds it.
 
 ## Consequences
 
@@ -314,7 +314,7 @@ Replaying a prefix run's failed inputs is refused at first
   the same listing. A run stays a listing until apid lists it, so apid
   being down delays cron prefix runs but doesn't lose them. Scheduled
   prefix runs do not carry the occurrence metadata that ordinary scheduled
-  runs record (`scheduled_for`); that is a follow-up.
+  runs record (`scheduled_for`); amendment 1 adds it.
 - A task needs `GREGALE_API_URL`; a scheduler without one refuses to start
   a prefix run's tasks (`job_prefix_context_unavailable`).
 
@@ -329,3 +329,99 @@ Replaying a prefix run's failed inputs is refused at first
   large prefix, and schedd can't list for cron runs.
 - **One HEAD per object for `skip_if_exists`.** Rejected, because a listing
   of the output prefix is one request per 1,000 keys.
+
+## Amendment 1 (2026-12-12) · A GitOps schedule may name a prefix
+
+Owner, 2026-12-12: declarative prefixes go in the GitOps environment
+definition, not in an app's `gregale.yaml`. Apps don't declare jobs; the
+only declarative job is a scheduled workload of an environment definition
+(ADR-20261017190802).
+
+1. **Shape.** `EnvironmentJobSchedule` gains `input_prefix`:
+
+   | Field | Meaning |
+   |---|---|
+   | `bucket` | the bucket's name (required) |
+   | `workload` | the workload whose app owns the bucket, declared in the same definition; default, the scheduled workload itself |
+   | `scope` | the bucket's scope in that app; default the environment's slug, the scope gregale.yaml gives an environment deploy's buckets |
+   | `prefix` | key prefix; empty lists the whole bucket |
+   | `include`, `min_size`, `max_size`, `modified_after`, `skip_if_exists`, `per_task`, `output_prefix`, `presign`, `incremental` | as in §1 and §6 |
+
+   The definition compiler validates it with the same rules as the API.
+   It belongs to `schedule`, so it freezes with the schedule in the
+   workload intent and changes in the same plan field.
+
+2. **Resolution.** A bucket is unique per owning app, scope and name.
+   When the controller creates or updates the managed Job, it resolves
+   `workload` through the environment's workload identities and the bucket
+   by (app, scope, name), then upserts the Job's stored prefix in the same
+   transaction. A missing workload or bucket, or a bucket in another
+   account or not `ready`, doesn't fail the apply: the bucket is often
+   created by the deploy that follows it (a new workload's app is created in
+   the apply itself), and failing would roll that app back. The Job then
+   has no stored prefix. Graph activation, which runs after the
+   candidates deployed, resolves the prefix again in its transaction; the
+   graph doesn't activate until it resolves and the stored prefix equals
+   the intent. Removing `input_prefix` deletes the stored prefix. The preview capability is
+   checked when a listing runs (§8): without it, scheduled listings fail
+   with `job_prefix_unavailable`.
+
+3. **Scheduled prefix runs record their occurrence.** A scheduled listing
+   keeps the occurrence's `scheduled_for` and schedule revision. Before
+   the lister marks the listing `listed` it records a `schedule_occurrences`
+   row linked to the run, so the existing trigger moves the occurrence with
+   the run; schedd doesn't dispatch a prefix run's tasks before its listing
+   is `listed` (§2), so the occurrence exists before the run can start. The
+   linked occurrence starts at the run's current status, because a run
+   cancelled before the link never changes status again. An `empty`
+   listing records a `succeeded` occurrence without a run, after the
+   listing commits as empty (a listing that fails to finish may be retried
+   and find objects); a failed or cancelled one records `failed` or
+   `cancelled`. Scheduled listings
+   carry the Job's environment overrides as the run's, as ordinary
+   scheduled runs do.
+
+4. **GitOps checks accept a prefix run.** A managed Job whose intent has
+   `input_prefix` is ready only if its stored prefix equals the resolved
+   intent. Dispatch (§6 of ADR-20261017190802) and the scheduled-run
+   serving proof (`environment_workload_scheduled_job_acks`) accept, for
+   that Job only, a run with one or more tasks and an input digest,
+   provided the run is the `listed` listing of the Job's current stored
+   prefix. Input manifests stay refused. Every other condition is
+   unchanged.
+
+5. **Consequences.** A release whose scheduled prefix Job has nothing to
+   process can't prove serving until a scheduled run selects at least one
+   object, because the proof needs a run. Customers with an empty bucket
+   should drop `incremental` or seed an object for the first run.
+
+## Amendment 2 (2026-12-13) · Replaying a prefix run's failed inputs
+
+`POST /v1/jobs/{name}/runs/{id}/replay-failed` (`gregale job replay`) now
+accepts a prefix run. It replays what the source run selected, not what the
+prefix holds now:
+
+1. **The replay reuses the source's listing.** In the transaction that
+   creates the replay run and its tasks (failed, timed-out, OOM-killed and
+   cancelled ones, as for any replay), the store copies the source's listing
+   to the replay: same spec, bucket, endpoint, region and versioning,
+   `trigger_kind` `manual`, no occurrence, finished as `listed` with the
+   source's `listed_at`. It copies the objects of the replayed tasks,
+   with their version IDs, under the replay's task indexes. The lister never
+   sees the replay, and dispatch, task objects and task credentials read it
+   like any listed run. Objects aren't listed again, and `skip_if_exists`
+   isn't checked again; a task that must not redo finished work checks its
+   own output.
+2. **Checkpoint.** The replay's listing keeps the source's `listed_at`, so
+   when the replay succeeds an incremental job's checkpoint (§4) moves to
+   the time the source listed, which is where the source would have moved
+   it had it succeeded. A replay never moves it past objects the source
+   didn't see.
+3. **Refusals.** The replay needs the preview to be enabled for the account and the
+   caller's key to reach the listing's bucket, as a new prefix run does. A
+   run whose listing didn't finish `listed` (it failed, was cancelled, or
+   found nothing) has no inputs to replay and is refused with
+   `job_prefix_replay_unsupported`. Every other replay rule (terminal source,
+   same ready image, plan limits) is unchanged.
+4. **No schema change.** The replay is a listing row and object rows of the
+   existing tables.

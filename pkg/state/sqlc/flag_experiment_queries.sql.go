@@ -307,7 +307,7 @@ SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid,
     $17::text, $18::text, $19::int, $20::text,
     $21::text, $22::int, $23::uuid[]
 WHERE (SELECT count(*) FROM flag_experiments x WHERE x.environment_id = $4::uuid) < $24::bigint
-RETURNING id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids
+RETURNING id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids, spend_through
 `
 
 type CreateFlagExperimentParams struct {
@@ -404,6 +404,7 @@ func (q *Queries) CreateFlagExperiment(ctx context.Context, db DBTX, arg CreateF
 		&i.DenominatorEvent,
 		&i.Percentile,
 		&i.NotifyChannelIds,
+		&i.SpendThrough,
 	)
 	return i, err
 }
@@ -542,6 +543,54 @@ func (q *Queries) FeatureFlagRolloutMetricArms(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const fillFlagExperimentAICostPreValues = `-- name: FillFlagExperimentAICostPreValues :execrows
+WITH pending AS (
+    SELECT customer_id FROM flag_experiment_units
+    WHERE experiment_id = $1::uuid AND pre_value IS NULL AND subject_hash IS NULL
+    ORDER BY customer_id
+    LIMIT $2::int
+), cost AS (
+    SELECT p.customer_id, COALESCE(sum(m.cost_millicents), 0)::float8 AS total
+    FROM pending p
+    LEFT JOIN platform_tenant_ai_usage_minutes m
+      ON m.account_id = $3::uuid AND m.platform_tenant_id = p.customer_id
+     AND m.window_start >= $4::timestamptz AND m.window_start < $5::timestamptz
+     AND m.app_id IN (SELECT a.id FROM apps a WHERE a.project_id = $6::uuid)
+    GROUP BY p.customer_id
+)
+UPDATE flag_experiment_units u
+SET pre_value = cost.total
+FROM cost
+WHERE u.experiment_id = $1::uuid AND u.customer_id = cost.customer_id AND u.pre_value IS NULL
+`
+
+type FillFlagExperimentAICostPreValuesParams struct {
+	ExperimentID pgtype.UUID
+	MaxRows      int32
+	AccountID    pgtype.UUID
+	PreFrom      pgtype.Timestamptz
+	PreUntil     pgtype.Timestamptz
+	ProjectID    pgtype.UUID
+}
+
+// Sets the CUPED covariate of up to max_rows units without one: the
+// customer's AI cost in millicents from the project's apps in
+// [pre_from, pre_until), 0 when it had none (ADR-20261215190241 §4).
+func (q *Queries) FillFlagExperimentAICostPreValues(ctx context.Context, db DBTX, arg FillFlagExperimentAICostPreValuesParams) (int64, error) {
+	result, err := db.Exec(ctx, fillFlagExperimentAICostPreValues,
+		arg.ExperimentID,
+		arg.MaxRows,
+		arg.AccountID,
+		arg.PreFrom,
+		arg.PreUntil,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const flagConversionAccounts = `-- name: FlagConversionAccounts :many
 SELECT DISTINCT d.account_id, a.plan::text AS plan
 FROM flag_conversion_daily d JOIN accounts a ON a.id = d.account_id
@@ -603,6 +652,140 @@ func (q *Queries) FlagEventNamesKnown(ctx context.Context, db DBTX, arg FlagEven
 			return nil, err
 		}
 		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const flagExperimentAICostArms = `-- name: FlagExperimentAICostArms :many
+WITH v AS (
+    SELECT variant, ai_cost_millicents::float8 AS val
+    FROM flag_experiment_units
+    WHERE experiment_id = $1::uuid AND NOT crossed AND subject_hash IS NULL
+), caps AS (
+    SELECT percentile_cont(0.01) WITHIN GROUP (ORDER BY val) AS lo,
+           percentile_cont(0.99) WITHIN GROUP (ORDER BY val) AS hi, count(*) AS n
+    FROM v
+), w AS (
+    SELECT v.variant, v.val,
+           CASE WHEN caps.n >= $2::bigint THEN LEAST(GREATEST(v.val, caps.lo), caps.hi) ELSE v.val END AS capped
+    FROM v CROSS JOIN caps
+)
+SELECT variant, count(*)::bigint AS exposed, (count(*) FILTER (WHERE val <> 0))::bigint AS nonzero,
+       COALESCE(sum(capped), 0)::float8 AS total, COALESCE(sum(capped * capped), 0)::float8 AS total_sq
+FROM w
+GROUP BY variant
+ORDER BY variant
+`
+
+type FlagExperimentAICostArmsParams struct {
+	ExperimentID pgtype.UUID
+	MinUnits     int64
+}
+
+type FlagExperimentAICostArmsRow struct {
+	Variant string
+	Exposed int64
+	Nonzero int64
+	Total   float64
+	TotalSq float64
+}
+
+// Per-variant count, count with AI use, sum and sum of squares of the
+// units' folded AI cost in millicents, clamped to the 1st and 99th
+// percentile once there are min_units units (ADR-20261215190241 §4).
+func (q *Queries) FlagExperimentAICostArms(ctx context.Context, db DBTX, arg FlagExperimentAICostArmsParams) ([]FlagExperimentAICostArmsRow, error) {
+	rows, err := db.Query(ctx, flagExperimentAICostArms, arg.ExperimentID, arg.MinUnits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FlagExperimentAICostArmsRow{}
+	for rows.Next() {
+		var i FlagExperimentAICostArmsRow
+		if err := rows.Scan(
+			&i.Variant,
+			&i.Exposed,
+			&i.Nonzero,
+			&i.Total,
+			&i.TotalSq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const flagExperimentAICostCupedArms = `-- name: FlagExperimentAICostCupedArms :many
+WITH v AS (
+    SELECT variant, ai_cost_millicents::float8 AS val, pre_value
+    FROM flag_experiment_units
+    WHERE experiment_id = $1::uuid AND NOT crossed AND subject_hash IS NULL
+), caps AS (
+    SELECT percentile_cont(0.01) WITHIN GROUP (ORDER BY val) AS lo,
+           percentile_cont(0.99) WITHIN GROUP (ORDER BY val) AS hi, count(*) AS n
+    FROM v
+), w AS (
+    SELECT v.variant, v.pre_value,
+           CASE WHEN caps.n >= $2::bigint THEN LEAST(GREATEST(v.val, caps.lo), caps.hi) ELSE v.val END AS y
+    FROM v CROSS JOIN caps
+)
+SELECT variant, count(*)::bigint AS n,
+       COALESCE(sum(y), 0)::float8 AS sum_y, COALESCE(sum(y * y), 0)::float8 AS sum_y2,
+       COALESCE(sum(pre_value), 0)::float8 AS sum_x, COALESCE(sum(pre_value * pre_value), 0)::float8 AS sum_x2,
+       COALESCE(sum(pre_value * y), 0)::float8 AS sum_xy,
+       count(*) FILTER (WHERE pre_value IS NULL)::bigint AS pending
+FROM w
+GROUP BY variant
+ORDER BY variant
+`
+
+type FlagExperimentAICostCupedArmsParams struct {
+	ExperimentID pgtype.UUID
+	MinUnits     int64
+}
+
+type FlagExperimentAICostCupedArmsRow struct {
+	Variant string
+	N       int64
+	SumY    float64
+	SumY2   float64
+	SumX    float64
+	SumX2   float64
+	SumXy   float64
+	Pending int64
+}
+
+// FlagExperimentAICostArms' winsorized unit costs with each unit's
+// pre-period cost, summed per variant for CUPED.
+func (q *Queries) FlagExperimentAICostCupedArms(ctx context.Context, db DBTX, arg FlagExperimentAICostCupedArmsParams) ([]FlagExperimentAICostCupedArmsRow, error) {
+	rows, err := db.Query(ctx, flagExperimentAICostCupedArms, arg.ExperimentID, arg.MinUnits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FlagExperimentAICostCupedArmsRow{}
+	for rows.Next() {
+		var i FlagExperimentAICostCupedArmsRow
+		if err := rows.Scan(
+			&i.Variant,
+			&i.N,
+			&i.SumY,
+			&i.SumY2,
+			&i.SumX,
+			&i.SumX2,
+			&i.SumXy,
+			&i.Pending,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1325,6 +1508,66 @@ func (q *Queries) FlagExperimentSegmentArms(ctx context.Context, db DBTX, arg Fl
 	return items, nil
 }
 
+const flagExperimentSpendArms = `-- name: FlagExperimentSpendArms :many
+SELECT variant::text AS variant,
+       count(*)::bigint AS exposed,
+       (count(*) FILTER (WHERE ai_requests > 0))::bigint AS customers_with_ai,
+       COALESCE(sum(ai_requests), 0)::bigint AS ai_requests,
+       COALESCE(sum(ai_tokens), 0)::bigint AS ai_tokens,
+       COALESCE(sum(ai_cost_millicents), 0)::bigint AS ai_cost_millicents,
+       (count(*) FILTER (WHERE issue_events > 0))::bigint AS customers_with_issues,
+       COALESCE(sum(issue_events), 0)::bigint AS issue_events,
+       COALESCE(sum(issue_days), 0)::bigint AS issue_days
+FROM flag_experiment_units
+WHERE experiment_id = $1::uuid AND NOT crossed AND subject_hash IS NULL
+GROUP BY variant
+ORDER BY variant
+`
+
+type FlagExperimentSpendArmsRow struct {
+	Variant             string
+	Exposed             int64
+	CustomersWithAi     int64
+	AiRequests          int64
+	AiTokens            int64
+	AiCostMillicents    int64
+	CustomersWithIssues int64
+	IssueEvents         int64
+	IssueDays           int64
+}
+
+// Per variant: exposed customer units (crossed ones left out) and their
+// folded AI use and issue events (ADR-20261215190241 §3).
+func (q *Queries) FlagExperimentSpendArms(ctx context.Context, db DBTX, experimentID pgtype.UUID) ([]FlagExperimentSpendArmsRow, error) {
+	rows, err := db.Query(ctx, flagExperimentSpendArms, experimentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FlagExperimentSpendArmsRow{}
+	for rows.Next() {
+		var i FlagExperimentSpendArmsRow
+		if err := rows.Scan(
+			&i.Variant,
+			&i.Exposed,
+			&i.CustomersWithAi,
+			&i.AiRequests,
+			&i.AiTokens,
+			&i.AiCostMillicents,
+			&i.CustomersWithIssues,
+			&i.IssueEvents,
+			&i.IssueDays,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const flagExperimentUnitValues = `-- name: FlagExperimentUnitValues :many
 WITH v AS (
     SELECT u.variant, (u.value_sum + COALESCE(o.total, 0))::float8 AS val,
@@ -1420,6 +1663,55 @@ func (q *Queries) FlagExperimentUnitsWithoutPreValue(ctx context.Context, db DBT
 	return items, nil
 }
 
+const foldFlagExperimentAISpend = `-- name: FoldFlagExperimentAISpend :execrows
+UPDATE flag_experiment_units u
+SET ai_requests = u.ai_requests + s.requests,
+    ai_tokens = u.ai_tokens + s.tokens,
+    ai_cost_millicents = u.ai_cost_millicents + s.cost
+FROM (
+    SELECT u2.customer_id, sum(m.requests)::bigint AS requests,
+           sum(m.input_tokens + m.output_tokens)::bigint AS tokens,
+           sum(m.cost_millicents)::bigint AS cost
+    FROM flag_experiment_units u2
+    JOIN platform_tenant_ai_usage_minutes m
+      ON m.account_id = $2::uuid AND m.platform_tenant_id = u2.customer_id
+    JOIN apps a ON a.id = m.app_id
+    WHERE u2.experiment_id = $1::uuid AND u2.subject_hash IS NULL
+      AND a.project_id = $3::uuid
+      AND m.window_start >= $4::timestamptz
+      AND m.window_start < $5::timestamptz
+      AND m.window_start >= date_trunc('minute', u2.first_exposed_at)
+    GROUP BY u2.customer_id
+) s
+WHERE u.experiment_id = $1::uuid AND u.customer_id = s.customer_id AND u.subject_hash IS NULL
+`
+
+type FoldFlagExperimentAISpendParams struct {
+	ExperimentID pgtype.UUID
+	AccountID    pgtype.UUID
+	ProjectID    pgtype.UUID
+	WindowFrom   pgtype.Timestamptz
+	WindowUntil  pgtype.Timestamptz
+}
+
+// Adds the AI gateway use of minutes in [window_from, window_until) to each
+// customer unit: calls from the experiment's project's apps, from the
+// minute of first exposure on (ADR-20261215190241 §1). Calls from outside
+// Gregale have no app and are left out.
+func (q *Queries) FoldFlagExperimentAISpend(ctx context.Context, db DBTX, arg FoldFlagExperimentAISpendParams) (int64, error) {
+	result, err := db.Exec(ctx, foldFlagExperimentAISpend,
+		arg.ExperimentID,
+		arg.AccountID,
+		arg.ProjectID,
+		arg.WindowFrom,
+		arg.WindowUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const foldFlagExperimentDenominators = `-- name: FoldFlagExperimentDenominators :execrows
 UPDATE flag_experiment_units u
 SET den_sum = u.den_sum + s.total
@@ -1452,6 +1744,60 @@ func (q *Queries) FoldFlagExperimentDenominators(ctx context.Context, db DBTX, a
 		arg.EventName,
 		arg.FromDay,
 		arg.ThroughDay,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const foldFlagExperimentIssueSpend = `-- name: FoldFlagExperimentIssueSpend :execrows
+UPDATE flag_experiment_units u
+SET issue_events = u.issue_events + s.events,
+    issue_days = u.issue_days + s.days
+FROM (
+    SELECT u2.customer_id, sum(e.occurrence_count)::bigint AS events,
+           (count(*) FILTER (WHERE NOT EXISTS (
+               SELECT 1 FROM issue_events p
+               WHERE p.issue_id = e.issue_id AND p.verified_platform_tenant_id = e.verified_platform_tenant_id
+                 AND p.received_at >= GREATEST(u2.first_exposed_at,
+                       date_trunc('day', e.received_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                 AND (p.received_at, p.id) < (e.received_at, e.id))))::bigint AS days
+    FROM flag_experiment_units u2
+    JOIN issue_events e ON e.verified_platform_tenant_id = u2.customer_id
+    JOIN apps a ON a.id = e.app_id
+    JOIN deployments d ON d.id = e.deployment_id
+    WHERE u2.experiment_id = $1::uuid AND u2.subject_hash IS NULL
+      AND a.project_id = $2::uuid
+      AND (d.scope = $3::text OR (d.scope = 'default' AND $3::text = 'production'))
+      AND e.received_at >= $4::timestamptz
+      AND e.received_at < $5::timestamptz
+      AND e.received_at >= u2.first_exposed_at
+    GROUP BY u2.customer_id
+) s
+WHERE u.experiment_id = $1::uuid AND u.customer_id = s.customer_id AND u.subject_hash IS NULL
+`
+
+type FoldFlagExperimentIssueSpendParams struct {
+	ExperimentID    pgtype.UUID
+	ProjectID       pgtype.UUID
+	EnvironmentSlug string
+	WindowFrom      pgtype.Timestamptz
+	WindowUntil     pgtype.Timestamptz
+}
+
+// Adds the issue events received in [window_from, window_until) to each
+// customer unit: events of the customer from the experiment environment's
+// deployments, from first exposure on. An issue-day counts at the
+// customer's first event of that issue in that UTC day, so it is counted
+// once however the windows split the day (ADR-20261215190241 §2).
+func (q *Queries) FoldFlagExperimentIssueSpend(ctx context.Context, db DBTX, arg FoldFlagExperimentIssueSpendParams) (int64, error) {
+	result, err := db.Exec(ctx, foldFlagExperimentIssueSpend,
+		arg.ExperimentID,
+		arg.ProjectID,
+		arg.EnvironmentSlug,
+		arg.WindowFrom,
+		arg.WindowUntil,
 	)
 	if err != nil {
 		return 0, err
@@ -1501,7 +1847,7 @@ func (q *Queries) FoldFlagExperimentValues(ctx context.Context, db DBTX, arg Fol
 }
 
 const getFlagExperiment = `-- name: GetFlagExperiment :one
-SELECT id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids FROM flag_experiments
+SELECT id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids, spend_through FROM flag_experiments
 WHERE environment_id = $1::uuid AND key = $2::text
 `
 
@@ -1552,12 +1898,13 @@ func (q *Queries) GetFlagExperiment(ctx context.Context, db DBTX, arg GetFlagExp
 		&i.DenominatorEvent,
 		&i.Percentile,
 		&i.NotifyChannelIds,
+		&i.SpendThrough,
 	)
 	return i, err
 }
 
 const listFlagExperiments = `-- name: ListFlagExperiments :many
-SELECT id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids FROM flag_experiments
+SELECT id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids, spend_through FROM flag_experiments
 WHERE environment_id = $1::uuid
 ORDER BY created_at DESC, key
 `
@@ -1610,6 +1957,7 @@ func (q *Queries) ListFlagExperiments(ctx context.Context, db DBTX, environmentI
 			&i.DenominatorEvent,
 			&i.Percentile,
 			&i.NotifyChannelIds,
+			&i.SpendThrough,
 		); err != nil {
 			return nil, err
 		}
@@ -1622,7 +1970,7 @@ func (q *Queries) ListFlagExperiments(ctx context.Context, db DBTX, environmentI
 }
 
 const listRunningFlagExperiments = `-- name: ListRunningFlagExperiments :many
-SELECT x.id, x.account_id, x.project_id, x.environment_id, x.key, x.flag_key, x.rule_id, x.control, x.metric_event, x.metric_kind, x.status, x.mixing_lift, x.weights, x.min_p_values, x.telemetry_cursor, x.created_by, x.created_at, x.started_at, x.stopped_at, x.guardrails, x.latency_threshold_ms, x.stop_reason, x.breach, x.value_through_day, x.metric_definition, x.cuped, x.min_cuped_p_values, x.unit, x.layer, x.traffic, x.layer_from, x.layer_to, x.allocation, x.bandit, x.bandit_weighted_at, x.denominator_event, x.percentile, x.notify_channel_ids, e.slug AS environment_slug, a.plan::text AS plan
+SELECT x.id, x.account_id, x.project_id, x.environment_id, x.key, x.flag_key, x.rule_id, x.control, x.metric_event, x.metric_kind, x.status, x.mixing_lift, x.weights, x.min_p_values, x.telemetry_cursor, x.created_by, x.created_at, x.started_at, x.stopped_at, x.guardrails, x.latency_threshold_ms, x.stop_reason, x.breach, x.value_through_day, x.metric_definition, x.cuped, x.min_cuped_p_values, x.unit, x.layer, x.traffic, x.layer_from, x.layer_to, x.allocation, x.bandit, x.bandit_weighted_at, x.denominator_event, x.percentile, x.notify_channel_ids, x.spend_through, e.slug AS environment_slug, a.plan::text AS plan
 FROM flag_experiments x
 JOIN project_environments e ON e.id = x.environment_id
 JOIN accounts a ON a.id = x.account_id
@@ -1675,6 +2023,7 @@ type ListRunningFlagExperimentsRow struct {
 	DenominatorEvent   string
 	Percentile         int32
 	NotifyChannelIds   []pgtype.UUID
+	SpendThrough       pgtype.Timestamptz
 	EnvironmentSlug    string
 	Plan               string
 }
@@ -1727,6 +2076,7 @@ func (q *Queries) ListRunningFlagExperiments(ctx context.Context, db DBTX, arg L
 			&i.DenominatorEvent,
 			&i.Percentile,
 			&i.NotifyChannelIds,
+			&i.SpendThrough,
 			&i.EnvironmentSlug,
 			&i.Plan,
 		); err != nil {
@@ -1918,6 +2268,28 @@ func (q *Queries) SetFlagExperimentPreValues(ctx context.Context, db DBTX, arg S
 	return result.RowsAffected(), nil
 }
 
+const setFlagExperimentSpendThrough = `-- name: SetFlagExperimentSpendThrough :execrows
+UPDATE flag_experiments SET spend_through = $1::timestamptz
+WHERE id = $2::uuid AND status = 'running'
+  AND spend_through IS NOT DISTINCT FROM $3::timestamptz
+`
+
+type SetFlagExperimentSpendThroughParams struct {
+	SpendThrough    pgtype.Timestamptz
+	ID              pgtype.UUID
+	ExpectedThrough pgtype.Timestamptz
+}
+
+// Advances the fold cursor only from the value the fold started at, so two
+// reconcilers never fold one window twice.
+func (q *Queries) SetFlagExperimentSpendThrough(ctx context.Context, db DBTX, arg SetFlagExperimentSpendThroughParams) (int64, error) {
+	result, err := db.Exec(ctx, setFlagExperimentSpendThrough, arg.SpendThrough, arg.ID, arg.ExpectedThrough)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setFlagExperimentValueThrough = `-- name: SetFlagExperimentValueThrough :exec
 UPDATE flag_experiments SET value_through_day = $1::date
 WHERE id = $2::uuid AND status = 'running'
@@ -1940,7 +2312,7 @@ SET status = 'running', started_at = $1::timestamptz,
     weights = $2::jsonb, layer_from = $3::int, layer_to = $4::int
 WHERE x.environment_id = $5::uuid AND x.key = $6::text AND x.status = 'draft'
   AND (SELECT count(*) FROM flag_experiments r WHERE r.environment_id = $5::uuid AND r.status = 'running') < $7::bigint
-RETURNING id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids
+RETURNING id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids, spend_through
 `
 
 type StartFlagExperimentParams struct {
@@ -2008,6 +2380,7 @@ func (q *Queries) StartFlagExperiment(ctx context.Context, db DBTX, arg StartFla
 		&i.DenominatorEvent,
 		&i.Percentile,
 		&i.NotifyChannelIds,
+		&i.SpendThrough,
 	)
 	return i, err
 }
@@ -2017,7 +2390,7 @@ UPDATE flag_experiments
 SET status = 'stopped', stopped_at = $1::timestamptz, stop_reason = $2::text,
     breach = $3::jsonb
 WHERE environment_id = $4::uuid AND key = $5::text AND status = 'running'
-RETURNING id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids
+RETURNING id, account_id, project_id, environment_id, key, flag_key, rule_id, control, metric_event, metric_kind, status, mixing_lift, weights, min_p_values, telemetry_cursor, created_by, created_at, started_at, stopped_at, guardrails, latency_threshold_ms, stop_reason, breach, value_through_day, metric_definition, cuped, min_cuped_p_values, unit, layer, traffic, layer_from, layer_to, allocation, bandit, bandit_weighted_at, denominator_event, percentile, notify_channel_ids, spend_through
 `
 
 type StopFlagExperimentParams struct {
@@ -2076,6 +2449,7 @@ func (q *Queries) StopFlagExperiment(ctx context.Context, db DBTX, arg StopFlagE
 		&i.DenominatorEvent,
 		&i.Percentile,
 		&i.NotifyChannelIds,
+		&i.SpendThrough,
 	)
 	return i, err
 }

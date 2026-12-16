@@ -41,12 +41,17 @@ type fakeVmmd struct {
 	// persists are the persist requests seen; persistErr fails them.
 	persists   []*vmmdpb.PersistSandboxWorkspaceRequest
 	persistErr error
+	// oldCodeGuest answers code_run_stream as a guest from before it does.
+	oldCodeGuest bool
 	// noWorkspace makes the guest's image lack the workspace directory.
 	noWorkspace bool
 	// profileSaves are the browser profile saves seen; profileErr fails
 	// them.
 	profileSaves []*vmmdpb.SaveSandboxBrowserProfileRequest
 	profileErr   error
+	// stats answers SandboxStats, or statsErr fails it.
+	stats    *vmmdpb.SandboxStatsResponse
+	statsErr error
 }
 
 func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
@@ -153,9 +158,15 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 		return sandboxproto.Command{Handle: req.Handle, Running: true, TTY: true}, nil
 	case sandboxproto.OpSessionEnv:
 		return sandboxproto.SessionEnvResult{Names: []string{"TOKEN"}}, nil
-	case sandboxproto.OpCodeRun:
+	case sandboxproto.OpCodeRun, sandboxproto.OpCodeRunStream:
+		if req.Op == sandboxproto.OpCodeRunStream && f.oldCodeGuest {
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: `unknown op "code_run_stream"`}
+		}
 		_, _ = call.Stdout().Write([]byte("hi\n"))
 		count := 3
+		if req.Op == sandboxproto.OpCodeRunStream {
+			_ = call.CodeOutput(sandboxproto.CodeOutput{Data: map[string]json.RawMessage{"text/plain": json.RawMessage(`"42"`)}, IsMainResult: true})
+		}
 		return sandboxproto.CodeRunResult{Results: []sandboxproto.CodeOutput{{Data: map[string]json.RawMessage{"text/plain": json.RawMessage(`"42"`)},
 			IsMainResult: true}}, ExecutionCount: &count}, nil
 	case sandboxproto.OpCodeContext:
@@ -417,8 +428,15 @@ func TestCodeRoutes(t *testing.T) {
 		t.Fatalf("guest request = %+v", req)
 	}
 	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/code", tok, strings.NewReader(`{"code":"1"}`), "Accept", "text/event-stream")
-	if body := rec.Body.String(); !strings.Contains(body, "event: stdout\ndata: \"hi\\n\"") || !strings.Contains(body, `"execution_count":3`) {
+	// Each rich output streams as it comes, before the execution that lists
+	// it again.
+	streamed := "event: output\ndata: {\"data\":{\"text/plain\":\"42\"},\"is_main_result\":true}\n\n"
+	if body := rec.Body.String(); !strings.Contains(body, "event: stdout\ndata: \"hi\\n\"") || !strings.Contains(body, streamed) ||
+		strings.Index(body, streamed) > strings.Index(body, "event: result") || !strings.Contains(body, `"execution_count":3`) {
 		t.Fatalf("stream %q", body)
+	}
+	if req := f.vmmd.requests()[1]; req.Op != sandboxproto.OpCodeRunStream {
+		t.Fatalf("streamed run op = %q, want %q", req.Op, sandboxproto.OpCodeRunStream)
 	}
 	for _, tc := range []struct {
 		method, path, body string
@@ -564,5 +582,24 @@ func TestIsSandboxDataPath(t *testing.T) {
 		if got := api.IsSandboxDataPath(path); got != want {
 			t.Errorf("IsSandboxDataPath(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// adr: 20261027090013 step 14 — a session image from before
+// code_run_stream answers "unknown op" before running anything, so a
+// streamed run goes as code_run: its outputs come only in the execution.
+func TestCodeRunStreamFallsBackForAnOlderGuest(t *testing.T) {
+	f := newFixture(t)
+	f.vmmd.oldCodeGuest = true
+	tok := f.token(t, placed())
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/code", tok, strings.NewReader(`{"code":"1"}`), "Accept", "text/event-stream")
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(body, "event: output") || strings.Contains(body, "event: error") ||
+		!strings.Contains(body, "event: stdout") || !strings.Contains(body, `"results":[{"data":{"text/plain":"42"}`) {
+		t.Fatalf("status = %d, stream %q", rec.Code, body)
+	}
+	seen := f.vmmd.requests()
+	if len(seen) != 2 || seen[0].Op != sandboxproto.OpCodeRunStream || seen[1].Op != sandboxproto.OpCodeRun || seen[1].Code != "1" {
+		t.Fatalf("guest requests = %+v", seen)
 	}
 }

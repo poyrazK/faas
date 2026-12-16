@@ -70,6 +70,17 @@ The same values are in `effective_limits` on the app's API response
 Use `gregale invocation run APP` for a smoke request and `gregale invocation get ID`
 for an async result. Runtime-specific limits are in [plans](plans.md).
 
+## Guides
+
+- [Deploy several functions from one project](functions-several-in-one-project.md)
+- [Declare a function's settings in its handler file](functions-config-in-code.md)
+- [Run functions on a schedule, a queue, a bucket or a webhook](functions-triggers.md)
+- [Set RAM, timeouts, env and secrets for each function](functions-per-function-settings.md)
+- [Serve several functions from one address](functions-one-address.md)
+- [Call one function from another](functions-call-another.md)
+- [Run a function as a durable workflow](functions-durable-workflow.md)
+- [Let one function worker serve several requests at once](functions-concurrency.md)
+
 ## Several functions in one project
 
 List the functions in `gregale.yaml`. `gregale deploy` deploys each one as
@@ -111,10 +122,10 @@ gregale deploy --dry-run  # previews each function without changing anything
 ```
 
 The project part of each name is the name a plain deploy would use: `--name`,
-or the directory's name. Functions deploy in the order listed. If one fails,
-the rest are not attempted and the summary says which functions are live; run
-the deploy again once it is fixed. Inside a monorepo workspace, a function's
-build includes the workspace, so functions can share packages.
+or the directory's name. Functions deploy in the order listed; if one fails,
+the rest are not attempted and the summary says which are live. Inside a
+monorepo workspace, a function's build includes the workspace, so functions
+can share packages.
 
 ### Config in code
 
@@ -132,46 +143,22 @@ export default {
 };
 ```
 
-```python
-# functions/thumbs/handler.py
-config = {"queue": "thumbs", "request_timeout_s": 60}
+`gregale add function NAME --trigger http|cron|queue|bucket|webhook` writes
+such a directory with a handler and a test (`--lang python` for Python).
+With the SDK, use `defineConfig({...})` from `@gregale/sdk-node` or
+`@function(cron="0 8 * * *")` from `gregale`.
 
-def handler(event, ctx):
-    return {"status": 200, "body": {"ok": True}}
-```
-
-`gregale add function NAME --trigger http|cron|queue|bucket|webhook`
-writes such a directory for you, with a handler, a test beside it and, for
-Node, a `package.json`; `--lang python` picks Python. Nothing is created
-remotely until you deploy:
-
-```bash
-gregale add function digest --trigger cron --schedule "0 8 * * *"
-node --test functions/digest/handler.test.js
-gregale deploy
-```
-
-With the SDK installed you can use the typed helpers instead:
-`export const config = defineConfig({...})` from `@gregale/sdk-node`, or
-`@function(cron="0 8 * * *")` from `gregale` on `handler`.
-
-- **Keys** are the `functions:` entry fields above, in snake_case or
-  camelCase, plus two shorthands: `cron` (a schedule or list, called on
-  path `/`) and `queue` (a queue name or list, pushed to the function).
+- **Keys** are the `functions:` entry fields, in snake_case or camelCase,
+  plus `cron` (called on path `/`) and `queue` (pushed to the function).
   `name`, `root` and `handler` come from where the file is.
-- **Literals only**: strings, numbers, booleans, null, lists and objects.
-  A variable or `process.env.X` is an error naming the file and line; put
-  values that change between deploys in `env` or secrets.
+- **Literals only**: a variable or `process.env.X` is an error naming the
+  file and line; put values that change between deploys in `env` or secrets.
 - **Discovery**: with no `functions:` key in `gregale.yaml` (or no
-  `gregale.yaml`), every `functions/<name>/` directory whose `handler.js`,
-  `handler.mjs` or `handler.py` declares a config deploys as function
-  `<name>`. Directories without a config are left alone.
-- **gregale.yaml wins**: for a function listed in `functions:`, each field
-  the entry sets is kept and the code fills only the rest. Any cron trigger
-  for the function in `triggers:` replaces the code's `cron`.
-- `gregale deploy --plan` and every deploy list the settings that came from
-  code. Pushes to a connected repository read config in code too where your
-  account can [deploy functions from GitHub](#deploy-a-functions-project-from-github).
+  `gregale.yaml`), every `functions/<name>/` directory whose handler declares
+  a config deploys as function `<name>`.
+- **gregale.yaml wins**: fields a `functions:` entry sets are kept and the
+  code fills only the rest; a cron trigger in `triggers:` replaces the code's
+  `cron`. `gregale deploy --plan` lists the settings that came from code.
 
 ### Functions sharing one source tree
 
@@ -188,61 +175,27 @@ functions:
     runtime: python313            # optional; .js → node22, .py → python312
 ```
 
-Each function uploads and builds the shared tree, and its handler file is
-loaded where it lives, so relative imports keep working. A Node handler is a
-`.js` or `.mjs` file and a Python handler a `.py` file, using the same
-`handler(event, ctx)` or Fetch API exports as a single function. Go functions
-are each built from their own `main`, so give every Go function its own
-`root:`. Two functions may share a root only when their handlers differ.
+Each handler file is loaded where it lives, so relative imports keep working.
+Go functions are each built from their own `main`, so give every Go function
+its own `root:`.
 
 After each function deploys, Gregale applies its manifest settings:
 
 - **`idle_timeout_s`**: how long the function stays warm after a request.
-- **Cron triggers**: the function's crons match `triggers:` exactly. Removing
-  one from the file removes it.
-- **Realtime triggers**: a `kind: realtime` trigger runs the function for each
-  message of a realtime consumer group (see
-  [function triggers](realtime.md#function-triggers)). Once a function declares
-  one, its realtime triggers match `triggers:` by `slug`; a changed endpoint,
-  channel or group replaces the trigger. A function that declares none keeps
-  realtime triggers created with `gregale trigger create`.
+- **Cron triggers** match `triggers:` exactly; removing one removes it.
+- **Realtime triggers** (`kind: realtime`, see
+  [function triggers](realtime.md#function-triggers)) match `triggers:` by
+  `slug` once a function declares one.
 - **`bucket_events`**: notifications from that bucket go to the function.
-  Gregale changes only the notification rules it created for this function
-  and leaves every other rule on the bucket alone. Configuring notifications
-  needs the same permissions as `gregale bucket notifications set`. Use
-  `app:` to manage the bucket through the app that holds its write grant.
-- **`webhooks`**: an inbound webhook endpoint delivering to the function. The
-  first deploy creates it from the signing secret in the named environment
-  variable and prints the endpoint URL once; register that URL with the
-  provider. Later deploys update the delivery path. Endpoints that are no
-  longer listed are reported but never deleted, because deleting one would
-  break the URL the provider calls.
-- **`queue_bindings`**: queues whose messages are pushed to the function,
-  with the same fields as an app's `queue_bindings:` (`name`, `queue_name`,
-  `max_concurrency`, `enabled`, `retry_policy`). A function consumes by
-  push, so `mode` defaults to `push` and `workload_class` to `http`, as it
-  does for a single function app's top-level `queue_bindings:` and for
-  `gregale queue bindings create` on a function app. The
-  function's bindings match the list by name: one you remove is deleted,
-  and `queue_bindings: []` removes them all. Without the key, bindings
-  made by hand are left alone.
-- **`event_triggers`**: event subscriptions that deliver to the function,
-  with the same fields as a top-level `event_triggers:` entry except `app:`.
-  They are added and updated on each deploy but, as for any app, never
-  removed by one.
-
-```yaml
-functions:
-  - name: invoices
-    root: functions/invoices
-    queue_bindings:
-      - name: jobs
-        queue_name: invoice-jobs
-        max_concurrency: 4
-    event_triggers:
-      - source: billing.*
-        type: invoice.paid
-```
+  Gregale changes only the rules it created for this function and needs the
+  permissions of `gregale bucket notifications set`.
+- **`webhooks`**: the first deploy creates an inbound endpoint and prints its
+  URL once. Endpoints no longer listed are reported but never deleted.
+- **`queue_bindings`**: queues pushed to the function, with an app's
+  `queue_bindings:` fields; `mode` defaults to `push`. Bindings match the
+  list by name, and `queue_bindings: []` removes them all.
+- **`event_triggers`**: event subscriptions delivering to the function, added
+  and updated on each deploy but never removed by one.
 
 ### Per-function settings
 
@@ -263,18 +216,11 @@ functions:
     secrets_from_env: [DATABASE_URL, STRIPE_KEY]
 ```
 
-- An omitted key leaves the app's current setting alone.
-- **`env`** sets plain values. Keys the manifest does not list are kept;
-  remove one with `gregale env unset`, or set `prune_env: true` to make
-  `env:` the function's whole env: each deploy then removes every other
-  key and prints which. Secrets and environment-scoped values are never
-  removed this way.
-- **`secrets_from_env`** names secrets whose values are read from your
-  environment when you deploy and sealed; the values never go in the file.
-  A name you have not exported keeps the secret the app already has. A
-  secret the app has never had stops that function before it deploys.
-- **`concurrency`** is the function's `function_concurrency`; see
-  [Concurrent requests](#concurrent-requests-per-worker).
+An omitted key leaves the app's setting alone. `env:` keeps keys it does not
+list unless `prune_env: true`. `secrets_from_env` reads each value from your
+environment at deploy time and seals it; the values never go in the file.
+`concurrency` is the function's `function_concurrency`; see
+[Concurrent requests](#concurrent-requests-per-worker).
 
 ### One address for a function set
 
@@ -291,17 +237,11 @@ functions:
   - name: users
     root: functions/users
     routes: ["/users", "/users/*"]
-  - name: admin
-    root: functions/admin
-    routes: ["/users/admin/*"]    # the more specific route wins
 ```
 
 `/users/*` matches anything below `/users/`; `/users/**` also matches
-`/users` itself. Routes take effect once every function has deployed. Each is
-a `kind=route` edge rule on the entry app named `functions:<function>`;
-`gregale edge rule list --app <entry app>` shows them. Rules you add by hand keep the default
-priority and are checked first; Gregale only changes and removes the rules it
-named. Add a custom domain to the entry app and deploy again to route it too.
+`/users` itself, and the more specific route wins. Each route is a
+`kind=route` edge rule on the entry app named `functions:<function>`.
 
 Pass `--no-triggers` to deploy code without changing crons, bucket events or
 webhooks. A function removed from the list keeps its app; the deploy names
@@ -407,68 +347,19 @@ export default async function handler(event) {
 
 In Python, use `from gregale.functions_runtime import functions` and
 `await functions.users.call(...)`, or `call_sync` and `send_sync` in a
-synchronous handler.
+synchronous handler. A Go function uses `functions.Call` and `functions.Send`
+from `github.com/gregale-dev/gregale-go/functions`.
 
-- `call(input)` POSTs the input as JSON and returns the parsed output. If the
-  callee answers with an error status, it raises `FunctionCallError`, which
-  carries the problem's `code`.
-- `send(input)` enqueues a durable async invocation of the callee and returns
-  its id at once. The callee runs it with the same retries and dead letters as
-  any async invocation, and `gregale invocation get <id>` shows it. A send
-  from staging runs on the callee's staging release.
-- The invocation a send returns has `wait()` and `status()`. `wait()`
-  long-polls until the callee finishes and returns its output, or raises
-  `FunctionCallError` with code `function_invocation_failed` when it failed
-  for good (`function_invocation_pending` when your timeout passes first).
-  Only the function that sent an invocation can read it.
-- `send(input, { onComplete: 'name' })` (Python `on_complete="name"`) asks the
-  platform to call another function, or `'self'`, when the invocation
-  finishes. The target must be one this function may call. It receives a
-  `POST /` with the header `X-Gregale-Invocation-Completion: <id>` and the
-  body `{invocation_id, app_id, status, outcome, attempts, result | error}`,
-  where `status` is `succeeded` or the failure outcome. The completion is an
-  async invocation with its own retries. Only Gregale sets that header:
-  a public request that carries it has it removed before your function
-  sees the request, so a request with the header is a real completion.
+- `call(input)` returns the callee's parsed output, or raises
+  `FunctionCallError` with the problem's `code`.
+- `send(input)` enqueues a durable async invocation and returns its id at
+  once; `wait()` and `status()` read it, and `{ onComplete: 'name' }` calls
+  another function when it finishes.
 - `input` and `output` are JSON Schema. The callee checks each call's body
-  against its own `input` before the handler runs, and answers 422
-  `function_input_invalid` naming the field at fault. Only calls from these
-  clients are checked; browsers, webhooks and other service calls never are.
-  A repository push keeps the schema set by the last `gregale deploy`.
-
-A Go function uses the `functions` package of the Go SDK:
-
-```go
-import "github.com/gregale-dev/gregale-go/functions"
-
-user, err := functions.Call[UserInput, User](ctx, "users", UserInput{Email: "a@example.com"})
-sent, err := functions.Send(ctx, "billing-api", Charge{User: user.ID},
-	functions.WithOnComplete("self"))
-var receipt Receipt
-err = sent.Wait(ctx, &receipt) // ctx's deadline bounds the wait
-```
-
-A callee's error comes back as `*functions.Error` with its `Code`. A Go
-callee checks typed calls against its `input` schema like Node and Python
-callees do.
-
-`gregale function types` writes each function's typed client into its root:
-`gregale-functions.d.ts` for a Node function, `gregale_functions.py` for a
-Python one and `gregale_functions.go` for a Go one. The Go file declares a
-struct per schema and a `functions` value with a method pair per callee
-(`functions.Users(ctx, in)` and `functions.SendUsers(ctx, in)`). Each covers the functions that function may call, typed from their
-schemas. In Python, import `functions` from `gregale_functions` instead of the
-SDK to get the types. Siblings without a schema and `calls:` apps get unknown
-(`Any`) types. `gregale deploy` refreshes files that already exist when a
-schema changed. In CI, `gregale function types --check` fails without writing
-anything when a file is out of date.
-
-`gregale dev --local` runs the same calls between the functions it serves:
-`call()` reaches the local sibling, `send()` answers at once and runs the call
-in the background, `wait()`, `status()` and completions work between local
-functions, and the callee checks its `input` schema as it does when
-deployed. It also refreshes generated type files that are out of date.
-`calls:` apps are not served locally.
+  against its `input` and answers 422 `function_input_invalid`.
+- `gregale function types` writes typed clients into each function's root;
+  `--check` fails in CI when one is out of date.
+- `gregale dev --local` runs the same calls between the functions it serves.
 
 ## Durable workflow functions
 
@@ -486,72 +377,14 @@ functions:
     workflow: true            # or {timeout: 60s, retry: {max_attempts: 5}, trigger: {...}}
 ```
 
-```js
-// functions/order-followup/handler.js
-export const config = { workflow: true };   // the same, declared in code
-
-export default async function handler(order, wf) {
-  const charge = await wf.step('charge', ({ idempotencyKey }) =>
-    payments.charge(order.id, { idempotencyKey }));
-  await wf.sleep('delivery_delay', '3d');
-  const approval = await wf.waitForEvent('refund_approval', { event: 'approved', timeout: '7d' });
-  const label = await wf.call('shipping-label', { order: order.id });  // a sibling function
-  return { charge: charge.id, approved: approval !== null, label };
-}
-```
-
-In Python, write `async def handler(input, wf)` with the same operations
-(`wf.wait_for_event`). A Go workflow function serves
-`faas.ServeWorkflows(...)` from its `main`, as in
-[Code-first workflows](code-workflows.md#go).
-
-- `wf.call('name', input)` calls another function the workflow may call and
-  returns its output. The run parks while the callee runs, so a long call
-  holds no VM; the callee checks its `input` schema and keeps its own
-  retries. A failed call throws `WorkflowCallError`. Wrapping
-  `functions.name.call()` in a `wf.step` still works for quick calls.
-- Another function starts a run with `start()` and gets a handle back:
-
-  ```js
-  import { functions } from '@gregale/sdk-node';
-  const run = await functions['order-followup'].start(order, { idempotencyKey: order.id });
-  await run.signal('refund_approval', { approved: true });   // a wf.waitForEvent takes it
-  const result = await run.wait({ timeoutMs: 30_000 });      // or run.status()
-  ```
-
-  Python: `run = await functions.order_followup.start(order, idempotency_key=...)`,
-  then `await run.wait()`, `await run.status()`, `await run.signal(event, payload)`.
-  Go: `run, err := functions.Start(ctx, "order-followup", order)`, then
-  `run.Wait`, `run.Status`, `run.Signal`. Generated types give `start()` the
-  workflow's input and `wait()` its output. The run starts in the caller's
-  environment under the plan's run quotas; only the function that started a
-  run can read or signal it.
-- The workflow is named after the function and runs on the function's app.
-  Start a run with
-  `gregale workflow run order-followup --app <project>-order-followup --input '{...}'`;
-  `trigger` in the mapping starts runs on a schedule or an event as well.
-- `timeout` bounds each call of the handler, `retry` is the default step
-  retry policy and `max_concurrent_runs` caps parallel runs, as for any code
-  workflow. The rules for workflow code (determinism, operation names) and
-  the limits are the same.
-- A Node or Python workflow function needs the SDK in its dependencies
-  (`@gregale/sdk-node` in `package.json`, `gregale-sdk` in
-  `requirements.txt` or `pyproject.toml`); `gregale deploy` refuses it
-  otherwise. Workflows are available on Hobby and higher plans.
-- A workflow function runs only through workflow runs. A plain request to
-  its URL, or a sibling's `call()`, answers `404`
-  `workflow_function_not_invocable`; start a run with
-  `functions.<name>.start()` or `gregale workflow run`. Its deploy checks
-  that its route answers rather than calling the handler.
-
-`gregale dev --local` drives workflow functions in process: steps and
-`wf.call` really run against the local functions, sleeps finish at once
-(`--workflow-sleep-scale 0.01` runs them at 1% of their length instead), and an
-event wait lasts until the event arrives. Start a run and wait for its output
-with `gregale dev trigger --local workflow order-followup --data '{"id":1}'`,
-send the latest unfinished run an event with
-`gregale dev trigger --local workflow order-followup --event refund_approval --data '{"approved":true}'`,
-or use `start()` and the run handle from another local function.
+`wf.call('name', input)` calls another function and parks the run while it
+runs. Another function starts a run with
+`functions['order-followup'].start(input)` and gets a handle with `wait()`,
+`status()` and `signal()`; `gregale workflow run order-followup --app <project>-order-followup --input '{...}'`
+starts one from the CLI. A workflow function answers plain requests with
+`404` `workflow_function_not_invocable`. Node and Python workflow functions
+need the SDK in their dependencies, and workflows are available on Hobby and
+higher plans. `gregale dev --local` drives them in process.
 
 ## Snapshot hooks
 
@@ -647,58 +480,28 @@ or `concurrency: 16` in a `functions:` entry. Each worker then takes up to
 16 requests at once, and a second worker starts only when the first is full.
 The value can be up to your plan's limit: Free 4, Hobby 5, Pro 25, Scale 80.
 
-- Requests on one worker share its module state. Keep per-request data in
-  local variables, not globals.
-- Node runs any handler this way. CPU-heavy handlers block the event loop
-  for every request on the worker, so leave them at 1.
-- Python runs an `async def handler` as one asyncio task per request, and a
-  plain `def handler` on one thread per request. Threads share Python's
-  global interpreter lock, so this helps handlers that wait, not ones that
-  compute.
-- A request whose client goes away or that runs out of time is cancelled
-  cooperatively. Node aborts `ctx.signal` and a Fetch handler's
-  `request.signal`; pass the signal to downstream I/O. Python cancels an
-  async handler's task. A sync handler may poll `ctx.cancelled.is_set()`;
-  its thread cannot be forcibly interrupted. Cancelled output is suppressed.
-  The slot stays occupied through handler and stream cleanup, including
-  async `finally` blocks. A handler that cannot finish cancellation within
-  five seconds causes its worker to restart, failing its other in-flight
-  requests too.
+- Requests on one worker share its module state; keep per-request data in
+  local variables. CPU-heavy Node handlers block the event loop, so leave
+  them at 1.
+- Python runs an `async def handler` as one asyncio task per request and a
+  plain `def handler` on one thread per request, which helps handlers that
+  wait, not ones that compute.
+- Cancellation is cooperative: Node aborts `ctx.signal` and
+  `request.signal`, and Python cancels an async handler's task. A handler
+  that cannot finish cancelling within five seconds restarts its worker.
 - Go SDK functions keep one request per process. A `binary` function's
   handler can serve several by advertising them in its ready line (see the
   [`binary` runtime](runtimes/binary.md)).
 
-
 ### Database requests and cancellation
 
-Keep one database adapter at module scope and pass each request's own signal.
-`gregale init --template rest-api-postgres` provides `database.js` and its
-vendored `runtime/` (the SDK's `PostgresPoolBinding` and secret coordinator):
-
-```js
-import pg from 'pg';
-import {createDatabase, poolConfig} from './database.js';
-
-const db = createDatabase(
-  config => new pg.Pool({...poolConfig(config.connectionString), max: 4}),
-  {maxInFlight: 4, readinessQuery: 'SELECT 1'},
-);
-const started = db.start();
-
-export async function handler(event, ctx) {
-  await started;
-  const result = await db.query('SELECT id FROM notes LIMIT 20', [], {signal: ctx.signal});
-  return {body: result.rows};
-}
-```
-
-The SQL connection limit and `maxInFlight` apply per worker process. Budget
-for up to four workers per VM and all live instances. `database_busy` means
-the local admission bound was reached. Cancellation closes the checked-out
-connection; PostgreSQL may keep executing until it notices the disconnect or
-the statement deadline. An uncommitted single-query transaction rolls back,
-but cancellation cannot undo an already committed write. The adapter never
-replays SQL; use application idempotency when retrying an uncertain COMMIT.
+Keep one database adapter at module scope and pass each request's own
+signal; `gregale init --template rest-api-postgres` provides `database.js`
+and its vendored `runtime/`. The SQL connection limit and `maxInFlight` apply
+per worker process, so budget for up to four workers per VM and all live
+instances. `database_busy` means the local admission bound was reached.
+Cancellation closes the checked-out connection but cannot undo a committed
+write, and the adapter never replays SQL.
 
 Configured function lifecycle endpoints can inspect `ctx.lifecycle_hook`,
 which is `before_checkpoint`, `after_restore` or an empty string. The runner

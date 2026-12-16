@@ -41,3 +41,16 @@ LIMIT sqlc.arg(lim)::int;
 -- name: LockSecretRotationPolicies :exec
 -- Serializes one owner's policy writes so the count limit holds.
 SELECT pg_advisory_xact_lock(hashtextextended('secret_rotation_policies:' || sqlc.arg(account_id)::uuid::text, 0));
+
+-- name: ClaimSecretRotationDigestNotice :execrows
+-- Claims one weekly digest for a direct send (ADR-20261205144951 amendment
+-- 2026-12-10); zero rows when this owner, recipient and week was mailed.
+INSERT INTO secret_rotation_digest_notices (owner_account_id, recipient_account_id, week_start, mailed_at)
+VALUES (sqlc.arg(owner_account_id)::uuid, sqlc.arg(recipient_account_id)::uuid, sqlc.arg(week_start)::date, sqlc.arg(mailed_at)::timestamptz)
+ON CONFLICT DO NOTHING;
+
+-- name: ReleaseSecretRotationDigestNotice :execrows
+-- Gives a claim back after its send failed, so the next pass retries it.
+DELETE FROM secret_rotation_digest_notices
+WHERE owner_account_id = sqlc.arg(owner_account_id)::uuid AND recipient_account_id = sqlc.arg(recipient_account_id)::uuid
+  AND week_start = sqlc.arg(week_start)::date AND mailed_at = sqlc.arg(mailed_at)::timestamptz;
