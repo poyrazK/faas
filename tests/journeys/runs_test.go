@@ -23,7 +23,7 @@ import (
 const runsImage = "alpine:3.20"
 
 // TestDisposableCodeRuns is a customer running untrusted source with
-// `gregale run --runtime`: a Python and a Node run with their output, the
+// `gregale run --runtime`: a run in each of the four runtimes with its output, the
 // sandbox has no network, a failing program reports failure, and a detached
 // run can be listed, read and cancelled.
 func TestDisposableCodeRuns(t *testing.T) {
@@ -65,6 +65,22 @@ func TestDisposableCodeRuns(t *testing.T) {
 			t.Fatalf("node run = %s", compact(doc))
 		}
 	})
+
+	// ADR-171: all four runtimes are offered. node24 runs twice: it is the
+	// runtime production captures templates for, so with capture on the
+	// second run can restore from one (the API does not say which path ran).
+	for _, rt := range []struct{ step, name, src, want string }{
+		{"python312_run", "python312", "import sys\nprint('" + marker + "-py312', sys.version_info[0], sys.version_info[1])\n", marker + "-py312 3 12"},
+		{"node24_run", "node24", "console.log('" + marker + "-node24', process.versions.node.split('.')[0])\n", marker + "-node24 24"},
+		{"node24_second_run", "node24", "console.log('" + marker + "-node24', process.versions.node.split('.')[0])\n", marker + "-node24 24"},
+	} {
+		s.check(rt.step, func(t *testing.T) {
+			doc := object(t, tg.ok(t, 3*time.Minute, "run", "--runtime", rt.name, "--source", rt.src, "--wait").stdout)
+			if str(doc, "status") != "succeeded" || !strings.Contains(str(doc, "stdout"), rt.want) {
+				t.Fatalf("%s run = %s", rt.name, compact(doc))
+			}
+		})
+	}
 
 	s.check("no_network", func(t *testing.T) {
 		// ADR-171: runs are networkless. Any outbound connection must fail.

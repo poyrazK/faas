@@ -24553,6 +24553,54 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_desktop_run_steps",
+    "columns": [
+      "acted_at",
+      "ai_request_id",
+      "content",
+      "created_at",
+      "input_tokens",
+      "n",
+      "note",
+      "output_tokens",
+      "results",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_desktop_runs",
+    "columns": [
+      "account_id",
+      "answer",
+      "cache_read_tokens",
+      "calls",
+      "claimed_at",
+      "created_at",
+      "data",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "goal",
+      "help_asked_at",
+      "help_reason",
+      "id",
+      "idempotency_key",
+      "input_tokens",
+      "integration_id",
+      "max_steps",
+      "model",
+      "output_tokens",
+      "schema",
+      "session_id",
+      "state",
+      "steps",
+      "typed_credentials",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_extractions",
     "columns": [
       "account_id",
