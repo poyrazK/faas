@@ -8,7 +8,7 @@
 faas_code_runs_enabled: true
 # The dedicated active Scale platform account that owns template captures.
 # Empty leaves templates off: every run cold boots.
-faas_execution_template_account_id: "REPLACE_WITH_TEMPLATE_ACCOUNT_UUID"
+faas_execution_template_account_id: ""  # fill in after the account is created (owner OK)
 faas_execution_template_shapes:
   - runtime: node24
     memory_mb: 512
