@@ -4242,6 +4242,7 @@ export type { SandboxHeldDeploymentID } from './SandboxHeldDeploymentID.js';
 export type { SandboxScenarioExpectedRevision } from './SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './SandboxSourceDeploymentID.js';
+export type { SandboxUsageSummaryResponse } from './SandboxUsageSummaryResponse.js';
 export type { SaveProfileDeploymentPolicyRequest } from './SaveProfileDeploymentPolicyRequest.js';
 export type { SaveProfileInvestigationRequest } from './SaveProfileInvestigationRequest.js';
 export type { SaveReleasePerformanceSnapshotRequest } from './SaveReleasePerformanceSnapshotRequest.js';

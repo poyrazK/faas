@@ -36,7 +36,7 @@ func TestUsageSummaryShowsSandboxes(t *testing.T) {
 	var buf bytes.Buffer
 	main.RenderUsageSummary(&buf, api.UsageSummaryResponse{Month: "2026-12",
 		Sandboxes: &api.SandboxUsageSummaryResponse{BillingMode: "live", Sessions: 3, GBHours: 1.5, ShadowGBHours: 0.25}})
-	for _, want := range []string{"Sandboxes:     1.500 GB-hours across 3 sessions (in Used)", "Sandboxes:     0.250 GB-hours would have been billed (not billed)"} {
+	for _, want := range []string{"Sandboxes:    1.500 GB-hours across 3 sessions (in Used)", "Sandboxes:    0.250 GB-hours would have been billed (not billed)"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("summary lacks %q:\n%s", want, buf.String())
 		}
