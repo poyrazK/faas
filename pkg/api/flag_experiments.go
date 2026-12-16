@@ -339,10 +339,10 @@ type FlagExperimentSpend struct {
 // first exposure, from the project's apps. Cost is USD millicents at each
 // integration's price list.
 type FlagExperimentAISpend struct {
-	CustomersWithAI    int64   `json:"customers_with_ai"`
-	Requests           int64   `json:"requests"`
-	Tokens             int64   `json:"tokens"`
-	CostMillicents     int64   `json:"cost_millicents"`
+	CustomersWithAI int64 `json:"customers_with_ai"`
+	Requests        int64 `json:"requests"`
+	Tokens          int64 `json:"tokens"`
+	CostMillicents  int64 `json:"cost_millicents"`
 	// MeanCostMillicents is CostMillicents per exposed customer, rounded
 	// half up.
 	MeanCostMillicents int64 `json:"mean_cost_millicents"`

@@ -11,6 +11,8 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -34,7 +36,7 @@ func TestFlagExperimentResultsReportAISpendPerVariant(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := f.create(t, api.FlagExperimentCreateRequest{Key: "spend", Flag: "checkout", RuleID: "weighted", Control: "legacy",
-		MetricEvent: "order_completed", Start: true, NoGuardrails: true})
+		MetricEvent: "order_completed", Start: true})
 	start := x.StartedAt.UTC().Truncate(time.Minute)
 	minute := func(appID string, at time.Duration, tokens, cost int64) state.PlatformTenantAIUsageMinute {
 		return state.PlatformTenantAIUsageMinute{AppID: appID, IntegrationID: uuid.NewString(), WindowStart: start.Add(at), Tokens: tokens, CostMillicents: cost}
@@ -99,6 +101,20 @@ func TestFlagExperimentResultsReportAISpendPerVariant(t *testing.T) {
 // attribution, so their results carry no spend.
 func TestFlagExperimentSubjectResultsOmitSpend(t *testing.T) {
 	f := newFlagExperimentTestEnv(t)
+	(*f.e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	everyone := 10000
+	cur, err := f.mem.GetFeatureFlags(context.Background(), f.scope, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mem.UpdateFeatureFlags(context.Background(), state.FeatureFlagUpdate{Scope: f.scope, Actor: f.scope.AccountID, ExpectedVersion: cur.Version,
+		Config: flags.Config{Groups: map[string][]string{}, Flags: []flags.Flag{
+			{Key: "checkout", Type: "variant", Enabled: true, Default: "legacy", Variants: []flags.FlagVariant{{Key: "legacy", Weight: 5000}, {Key: "new", Weight: 5000}},
+				Rules: []flags.Rule{{ID: "weighted", Customers: []string{uuid.NewString()}, RolloutUnit: "subject", Rollout: &everyone}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	f.create(t, api.FlagExperimentCreateRequest{Key: "subjects", Flag: "checkout", RuleID: "weighted", Control: "legacy",
 		MetricEvent: "order_completed", Unit: "subject"})
 	code, body := f.do(t, http.MethodGet, f.base+"/subjects/results", nil)
