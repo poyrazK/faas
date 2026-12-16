@@ -129,9 +129,12 @@ The owner decided these on 2026-12-05.
    expired change; mail to the requester on a decision or expiry; and
    `--wait` on `gregale environment change get`, which the held deploy
    prints, since a held deploy has already returned (amendment 2).
-2. Rollbacks.
-3. Configuration, secret and feature-flag changes (7).
-4. Scaling and routing.
+2. Rollbacks. Built (amendment 5): app rollbacks, plain and checked, are
+   held; database-restoring and project rollbacks are refused until they can
+   be held.
+3. Configuration, secret and feature-flag changes (7). Refused to callers
+   who do not act directly until built (amendment 4).
+4. Scaling and routing. Refused the same way until built (amendment 4).
 
 ## Amendment 1 (2026-12-08): held deploys refuse setting changes
 
@@ -205,12 +208,47 @@ It covers app env and secret writes, config rollback, app settings, scaling
 and route fixes, and project environment secrets, config, flags, flag
 rollback and rollout promotion, and workload routes. Pausing and maintenance
 mode are never held (decision 5) and pass. Routes decision 5 never holds
-(aborts, auto rollbacks, pause, owner and admin actions) or that slices 1–2
-already gate (deploys, promotions, release sets, rollbacks) are listed as
-exempt with a reason. `TestProtectedChangeRoutesCoverHeldFamilies` fails
+(aborts, automatic rollbacks, pause, owner and admin actions) or that their
+handlers gate (deploys, promotions, release sets, and from amendment 5
+rollbacks) are listed as exempt with a reason. `TestProtectedChangeRoutesCoverHeldFamilies` fails
 when a new write route in those families is in neither list. Domains,
 traffic splits and secret-group links live outside the app and project
 prefixes and are not covered yet.
+
+## Amendment 5 (2026-12-16): held rollbacks (slice 2)
+
+Decision 5 holds rollbacks a person or key asks for. Before this, a
+developer's rollback to a release that had served before was not checked at
+all; only a release that never served met the held-traffic check.
+
+With the flag on, a rollback (`POST /v1/apps/{slug}/rollback`, plain or
+checked) by someone who does not act directly in a protected environment
+records a held change of kind `rollback` and answers 202 with
+`held_change`; nothing moves. The change names its target release in its
+own column (`rollback_deployment_id`, `rollback_to` in the API), so a
+release running beside this one never takes it for a held deploy, and its
+summary records the release serving when it was asked for. A newer held
+rollback of the same app and environment supersedes the older pending one.
+
+Approving it lets the rollback run, as approving a deploy lets its release
+start: the approver's `gregale environment change approve` runs
+`POST /v1/apps/{slug}/rollback` to the target at once (`--no-start` skips
+it), and the ordinary rollback checks apply. Until then anyone who may roll
+back can run it, but only while the release it replaces still serves and
+within the environment's change expiry from the approval; after that the
+approval no longer applies, so it cannot be replayed later.
+
+Automatic rollbacks (the 5xx breaker, post-release watches, route monitors,
+event-watch rollbacks) carry no caller and never wait. A rollback that
+restores databases, a project rollback and a project rollback's undo cannot
+be held yet; in a protected environment they are refused with
+`project_environment_approval_required` to callers who do not act directly,
+as Amendment 4 does for configuration. With the flag off nothing changes.
+
+Channel notices go through the release-approval event outbox, which keeps
+one event per release and event name, so a second held rollback to the same
+target in the same state is announced to channels only once; the requester
+is still mailed each decision.
 
 ## Rejected alternatives
 

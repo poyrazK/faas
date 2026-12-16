@@ -23,7 +23,7 @@ var Events = map[string]string{
 // comment describe a decision.
 func Notice(v api.EnvironmentChange, event, actor, comment string) alertchannels.ReleaseNotice {
 	n := alertchannels.ReleaseNotice{
-		Event: Events[event], App: v.App, DeploymentID: v.Deployment, DeployedBy: v.RequestedBy,
+		Event: Events[event], App: v.App, DeploymentID: ChangeDeployment(v), DeployedBy: v.RequestedBy,
 		Actor: actor, Comment: comment, ReviewURL: v.URL, Project: v.Project, Environment: v.Environment,
 	}
 	var summary DeploySummary
@@ -36,10 +36,22 @@ func Notice(v api.EnvironmentChange, event, actor, comment string) alertchannels
 	return n
 }
 
+// ChangeDeployment is the release a held change is about: the staged
+// release of a deploy, the target of a rollback.
+func ChangeDeployment(v api.EnvironmentChange) string {
+	if v.Deployment != "" {
+		return v.Deployment
+	}
+	return v.RollbackTo
+}
+
 // OutcomeMail is the mail telling a held change's requester how it ended;
 // ok is false for an event the requester is not mailed about.
 func OutcomeMail(v api.EnvironmentChange, event, actor, comment string) (subject, body string, ok bool) {
 	where := fmt.Sprintf("%s in the %s environment of project %s", v.App, v.Environment, v.Project)
+	if v.Kind == string(state.EnvironmentChangeRollback) {
+		return rollbackOutcomeMail(v, where, event, actor, comment)
+	}
 	var outcome string
 	switch event {
 	case state.ReleaseApprovalEventEnvironmentChangeApproved:
@@ -55,13 +67,35 @@ func OutcomeMail(v api.EnvironmentChange, event, actor, comment string) (subject
 	default:
 		return "", "", false
 	}
-	body = outcome + "\n"
+	return "[Gregale] " + subject, outcomeBody(v, outcome, comment, "this release"), true
+}
+
+func rollbackOutcomeMail(v api.EnvironmentChange, where, event, actor, comment string) (subject, body string, ok bool) {
+	var outcome string
+	switch event {
+	case state.ReleaseApprovalEventEnvironmentChangeApproved:
+		subject = "Rollback approved: " + v.App + " in " + v.Environment
+		outcome = fmt.Sprintf("%s approved your rollback of %s. The approver usually runs it at once; if not, run `gregale rollback %s --to %s` while the release it replaces still serves.",
+			actor, where, v.App, v.RollbackTo)
+	case state.ReleaseApprovalEventEnvironmentChangeRejected:
+		subject = "Rollback rejected: " + v.App + " in " + v.Environment
+		outcome = fmt.Sprintf("%s rejected your rollback of %s. The current release keeps serving.", actor, where)
+	case state.ReleaseApprovalEventEnvironmentChangeExpired:
+		subject = "Rollback approval timed out: " + v.App + " in " + v.Environment
+		outcome = fmt.Sprintf("Nobody decided your rollback of %s in time. The current release keeps serving; roll back again to ask for approval.", where)
+	default:
+		return "", "", false
+	}
+	return "[Gregale] " + subject, outcomeBody(v, outcome, comment, "this rollback"), true
+}
+
+func outcomeBody(v api.EnvironmentChange, outcome, comment, what string) string {
+	body := outcome + "\n"
 	if comment != "" {
 		body += "\nComment: " + comment + "\n"
 	}
 	if v.URL != "" {
 		body += "\nThe change: " + v.URL + "\n"
 	}
-	body += "\nYou receive this because you asked for this release.\n"
-	return "[Gregale] " + subject, body, true
+	return body + "\nYou receive this because you asked for " + what + ".\n"
 }

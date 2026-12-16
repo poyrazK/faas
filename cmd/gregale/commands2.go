@@ -5678,6 +5678,9 @@ func cmdRollback(args []string) int {
 	if err != nil {
 		return printErr("Rollback failed", err)
 	}
+	if code, held := outputHeldRollback(dep); held {
+		return code
+	}
 	// ADR-1446: a plain rollback waits until the previous release actually
 	// serves again and reports the measured recovery. An older server that
 	// returns no receipt keeps the request-only output below.

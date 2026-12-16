@@ -1,11 +1,11 @@
 -- name: InsertChange :one
 INSERT INTO environment_changes (
     id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary,
-    requested_by_account_id, requested_by_principal, expires_at, created_at
+    requested_by_account_id, requested_by_principal, expires_at, created_at, rollback_deployment_id
 ) VALUES (
     sqlc.arg(id), sqlc.arg(account_id), sqlc.arg(project_id), sqlc.arg(environment_id), sqlc.arg(kind),
     sqlc.narg(app_id), sqlc.narg(deployment_id), sqlc.arg(summary), sqlc.narg(requested_by_account_id),
-    sqlc.arg(requested_by_principal), sqlc.arg(expires_at), sqlc.arg(created_at)
+    sqlc.arg(requested_by_principal), sqlc.arg(expires_at), sqlc.arg(created_at), sqlc.narg(rollback_deployment_id)
 )
 RETURNING *;
 
@@ -17,6 +17,24 @@ SET state = 'superseded', decided_at = sqlc.arg(now)::timestamptz
 WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_id)::uuid
   AND kind = 'deploy' AND state = 'pending'
 RETURNING id;
+
+-- name: SupersedePendingRollbacks :many
+-- A newer held rollback of the same app and environment replaces the older
+-- pending one.
+UPDATE environment_changes
+SET state = 'superseded', decided_at = sqlc.arg(now)::timestamptz
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_id)::uuid
+  AND kind = 'rollback' AND state = 'pending'
+RETURNING id;
+
+-- name: ApprovedRollback :one
+-- The latest approved rollback of an app in an environment to one release.
+SELECT * FROM environment_changes
+WHERE app_id = sqlc.arg(app_id)::uuid AND environment_id = sqlc.arg(environment_id)::uuid
+  AND rollback_deployment_id = sqlc.arg(rollback_deployment_id)::uuid
+  AND kind = 'rollback' AND state = 'approved'
+ORDER BY decided_at DESC, id DESC
+LIMIT 1;
 
 -- name: ChangeByID :one
 SELECT * FROM environment_changes WHERE id = $1;

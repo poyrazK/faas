@@ -27,4 +27,5 @@ type EnvironmentChange struct {
 	CreatedAt            pgtype.Timestamptz
 	DecidedAt            pgtype.Timestamptz
 	ExpiryNotifiedAt     pgtype.Timestamptz
+	RollbackDeploymentID pgtype.UUID
 }

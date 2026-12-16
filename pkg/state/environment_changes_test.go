@@ -141,6 +141,55 @@ func testEnvironmentChanges(t *testing.T, store state.Store) {
 	}
 
 	testEnvironmentChangePolicy(t, changes, acct.ID, project.ID, env)
+	testEnvironmentChangeRollbacks(t, changes, state.EnvironmentChange{AccountID: acct.ID, ProjectID: project.ID,
+		EnvironmentID: env.ID, AppID: app.ID, RequestedByAccountID: acct.ID, RequestedByPrincipal: "dev@example.test"}, second.ID)
+}
+
+// testEnvironmentChangeRollbacks pins held rollbacks (slice 2): a newer one
+// supersedes the older pending one, only an approved one is found, and a
+// rollback to a release never shows up as that release's held deploy.
+func testEnvironmentChangeRollbacks(t *testing.T, changes state.EnvironmentChangeStore, base state.EnvironmentChange, target string) {
+	t.Helper()
+	ctx := context.Background()
+	hold := func() state.DeploymentHoldResult {
+		t.Helper()
+		c := base
+		c.RollbackDeploymentID, c.Summary, c.ExpiresAt = target, []byte(`{"from":"v2","to":"v1"}`), time.Now().Add(time.Hour)
+		held, err := changes.HoldRollback(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	if _, err := changes.HoldRollback(ctx, base); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("holding a rollback with no target = %v, want ErrInvalidArgument", err)
+	}
+	first := hold()
+	if c := first.Created; c.Kind != state.EnvironmentChangeRollback || c.RollbackDeploymentID != target || c.DeploymentID != "" ||
+		c.State != state.EnvironmentChangePending || len(first.Superseded) != 0 {
+		t.Fatalf("first held rollback = %+v", first)
+	}
+	if _, err := changes.ApprovedRollback(ctx, base.AppID, base.EnvironmentID, target); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("pending rollback found as approved: %v", err)
+	}
+	second := hold()
+	if len(second.Superseded) != 1 || second.Superseded[0] != first.Created.ID {
+		t.Fatalf("second held rollback superseded %v, want [%s]", second.Superseded, first.Created.ID)
+	}
+	if _, err := changes.DecideEnvironmentChange(ctx, state.EnvironmentChangeDecision{ID: second.Created.ID, Approve: true,
+		DecidedByPrincipal: "admin", Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := changes.ApprovedRollback(ctx, base.AppID, base.EnvironmentID, target)
+	if err != nil || got.ID != second.Created.ID || got.State != state.EnvironmentChangeApproved {
+		t.Fatalf("approved rollback = %+v %v", got, err)
+	}
+	if _, err := changes.ApprovedRollback(ctx, base.AppID, base.EnvironmentID, base.AppID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("approved rollback to another release = %v, want ErrNotFound", err)
+	}
+	if deploy, err := changes.EnvironmentChangeForDeployment(ctx, target); err != nil || deploy.Kind != state.EnvironmentChangeDeploy {
+		t.Fatalf("target's held deploy = %+v %v, want its deploy change", deploy, err)
+	}
 }
 
 // testEnvironmentChangePolicy pins an environment's own expiry and channels.

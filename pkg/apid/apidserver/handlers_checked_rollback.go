@@ -25,6 +25,20 @@ func (s *server) plainRollbacks() *release.Rollbacks {
 }
 
 func (s *server) startCheckedRollback(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, req api.RollbackRequest) {
+	if s.mightHoldRollback(r.Context(), app) {
+		selection, problem := s.inspectCheckedRollback(r.Context(), app, req)
+		if problem == nil {
+			var held *heldRollback
+			if held, problem = s.rollbackHoldFor(r.Context(), app, selection.target, selection.currentID); held != nil && problem == nil {
+				s.holdRollback(w, r, acct, app, held)
+				return
+			}
+		}
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
 	operation, target, problem := s.prepareCheckedRollback(r.Context(), acct, app, req)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -107,6 +121,12 @@ func (s *server) prepareCheckedRollback(ctx context.Context, acct state.Account,
 	selection, problem := s.inspectCheckedRollback(ctx, app, req)
 	if problem != nil {
 		return api.RollbackOperation{}, selection.target, problem
+	}
+	if held, p := s.rollbackHoldFor(ctx, app, selection.target, selection.currentID); p != nil || held != nil {
+		if p == nil {
+			p = rollbackNeedsApprovalProblem(held, "rolling back")
+		}
+		return api.RollbackOperation{}, selection.target, p
 	}
 	if req.AcknowledgeReleases {
 		ctx = state.WithCheckedRollbackReleaseReview(ctx, selection.crossed)

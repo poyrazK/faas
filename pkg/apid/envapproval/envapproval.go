@@ -127,6 +127,39 @@ func EncodeSummary(s DeploySummary) json.RawMessage {
 	return b
 }
 
+// RollbackSummary is what the approver sees of a held rollback. From is the
+// release serving when it was asked for: an approved rollback runs only
+// while that release still serves, so it cannot be replayed later.
+type RollbackSummary struct {
+	Release        string `json:"release"`
+	From           string `json:"from,omitempty"`
+	FromDeployment string `json:"from_deployment,omitempty"`
+	To             string `json:"to"`
+}
+
+// EncodeRollbackSummary encodes a rollback summary for storage.
+func EncodeRollbackSummary(s RollbackSummary) json.RawMessage {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return b
+}
+
+// ApprovedRollbackApplies reports whether an approved rollback lets someone
+// who does not act directly roll back now: the release it replaces still
+// serves and it was approved within ttl.
+func ApprovedRollbackApplies(c state.EnvironmentChange, currentID string, ttl time.Duration, now time.Time) bool {
+	if c.Kind != state.EnvironmentChangeRollback || c.State != state.EnvironmentChangeApproved || c.DecidedAt == nil {
+		return false
+	}
+	var summary RollbackSummary
+	if json.Unmarshal(c.Summary, &summary) != nil || summary.FromDeployment != currentID {
+		return false
+	}
+	return now.Sub(*c.DecidedAt) < ttl
+}
+
 // Names are the slugs a view shows in place of ids.
 type Names struct {
 	Project     string
@@ -140,7 +173,7 @@ type Names struct {
 func View(c state.EnvironmentChange, n Names, now time.Time) api.EnvironmentChange {
 	v := api.EnvironmentChange{
 		ID: c.ID, Project: n.Project, Environment: n.Environment, Kind: string(c.Kind),
-		State: string(c.Status(now)), App: n.App, Deployment: c.DeploymentID, Summary: c.Summary,
+		State: string(c.Status(now)), App: n.App, Deployment: c.DeploymentID, RollbackTo: c.RollbackDeploymentID, Summary: c.Summary,
 		RequestedBy: c.RequestedByPrincipal, DecidedBy: c.DecidedByPrincipal, Comment: c.DecisionComment,
 		CreatedAt: c.CreatedAt, ExpiresAt: c.ExpiresAt, DecidedAt: c.DecidedAt,
 	}

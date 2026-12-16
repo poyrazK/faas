@@ -104,3 +104,30 @@ func ProtectedChangeTablesForTest() (held map[string]string, exempt map[string]s
 	}
 	return held, protectedChangeExempt
 }
+
+// RollbackHoldForTest runs the protected-environment rollback decision
+// (ADR-20261205155648 slice 2): whether a rollback of app to target while
+// currentID serves waits for approval.
+func (s *server) RollbackHoldForTest(ctx context.Context, app state.App, target state.Deployment, currentID string) (bool, *api.Problem) {
+	held, p := s.rollbackHoldFor(ctx, app, target, currentID)
+	return held != nil, p
+}
+
+// HoldRollbackForTest records a held rollback for r's caller and returns
+// the response it writes.
+func (s *server) HoldRollbackForTest(w http.ResponseWriter, r *http.Request, app state.App, target state.Deployment, currentID string) {
+	held, p := s.rollbackHoldFor(r.Context(), app, target, currentID)
+	if p != nil || held == nil {
+		api.WriteProblem(w, api.ErrValidation("rollback is not held"))
+		return
+	}
+	s.holdRollback(w, r, state.Account{ID: app.AccountID}, app, held)
+}
+
+// ProjectRollbackHoldProblemForTest runs the protected-environment check a
+// project rollback start meets.
+func (s *server) ProjectRollbackHoldProblemForTest(ctx context.Context, steps []api.ProjectRollbackStep) *api.Problem {
+	var plan state.ProjectRollbackRecord
+	plan.Steps = steps
+	return s.projectRollbackHoldProblem(ctx, plan, "a project rollback")
+}

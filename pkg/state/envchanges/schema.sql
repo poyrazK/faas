@@ -18,7 +18,8 @@ CREATE TABLE environment_changes (
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     decided_at timestamptz,
-    expiry_notified_at timestamptz
+    expiry_notified_at timestamptz,
+    rollback_deployment_id uuid
 );
 
 CREATE TABLE projects (

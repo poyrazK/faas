@@ -146,6 +146,9 @@ func cmdCheckedRollback(slug, target, current, reason string, acknowledgeRelease
 	if err != nil {
 		return checkedRollbackCLIError(signalCtx, "Rollback request failed", err)
 	}
+	if code, held := outputHeldRollback(response); held {
+		return code
+	}
 	operation := response.RollbackOperation
 	if operation == nil || operation.ID == "" || operation.Scope == "" || operation.Scope != response.Scope || operation.CreatedAt.IsZero() || operation.UpdatedAt.IsZero() || operation.AppID != app.ID || !sameBindingDeployment(response.ID, targetID) || response.AppID != app.ID || !sameBindingDeployment(operation.TargetDeploymentID, targetID) || !sameBindingDeployment(operation.CurrentDeploymentID, currentID) || !freshRollbackReceiptStatus(operation.Status) {
 		return printErr("Invalid rollback receipt", fmt.Errorf("server did not confirm durable intent for the exact deployment pair"))

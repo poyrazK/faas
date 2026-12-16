@@ -25,13 +25,16 @@ type EnvironmentChange struct {
 	ID          string `json:"id"`
 	Project     string `json:"project"`
 	Environment string `json:"environment"`
-	// Kind is "deploy": a release staged without traffic that starts once
-	// approved.
+	// Kind is "deploy", a release staged without traffic that starts once
+	// approved, or "rollback", a rollback to an earlier release that runs
+	// once approved.
 	Kind  string `json:"kind"`
 	State string `json:"state"`
 	App   string `json:"app,omitempty"`
 	// Deployment is the staged release a held deploy starts.
 	Deployment string `json:"deployment,omitempty"`
+	// RollbackTo is the earlier release a held rollback restores.
+	RollbackTo string `json:"rollback_to,omitempty"`
 	// Summary describes the change for the approver: for a deploy, its
 	// source and commit. It never holds a secret value.
 	Summary     json.RawMessage `json:"summary,omitempty"`

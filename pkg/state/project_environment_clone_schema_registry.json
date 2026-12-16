@@ -26582,6 +26582,7 @@
       "project_id",
       "requested_by_account_id",
       "requested_by_principal",
+      "rollback_deployment_id",
       "state",
       "summary"
     ],

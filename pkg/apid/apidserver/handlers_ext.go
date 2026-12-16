@@ -2825,6 +2825,9 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 	if req.AlertRuleID != nil && *req.AlertRuleID != "" {
 		trigger = state.RollbackTriggerAlert
 	}
+	if s.heldPlainRollback(w, r, acct, app, req) {
+		return
+	}
 	target, operation, problem := s.rollbackAppCore(r, acct, app, req, trigger)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -3026,6 +3029,14 @@ func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.
 	plan, problem := s.planRollback(r, acct, app, req)
 	if problem != nil {
 		return state.Deployment{}, nil, problem
+	}
+	if personRollbackTrigger(trigger) {
+		if held, p := s.rollbackHoldFor(ctx, app, plan.target, plan.current.ID); p != nil || held != nil {
+			if p == nil {
+				p = rollbackNeedsApprovalProblem(held, "rolling back")
+			}
+			return state.Deployment{}, nil, p
+		}
 	}
 	target, current, mode, crossed := plan.target, plan.current, plan.mode, plan.crossed
 	var err error

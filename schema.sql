@@ -48780,12 +48780,14 @@ CREATE TABLE public.environment_changes (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
     expiry_notified_at timestamp with time zone,
+    rollback_deployment_id uuid,
     CONSTRAINT environment_changes_comment_check CHECK ((length(decision_comment) <= 1000)),
     CONSTRAINT environment_changes_decided_check CHECK (((state = 'pending'::text) = (decided_at IS NULL))),
     CONSTRAINT environment_changes_deploy_check CHECK (((kind <> 'deploy'::text) OR ((app_id IS NOT NULL) AND (deployment_id IS NOT NULL)))),
     CONSTRAINT environment_changes_expiry_check CHECK ((expires_at > created_at)),
-    CONSTRAINT environment_changes_kind_check CHECK ((kind = 'deploy'::text)),
+    CONSTRAINT environment_changes_kind_v2_check CHECK ((kind = ANY (ARRAY['deploy'::text, 'rollback'::text]))),
     CONSTRAINT environment_changes_principal_check CHECK (((length(requested_by_principal) >= 1) AND (length(requested_by_principal) <= 200))),
+    CONSTRAINT environment_changes_rollback_check CHECK ((((kind = 'rollback'::text) = (rollback_deployment_id IS NOT NULL)) AND ((kind <> 'rollback'::text) OR ((app_id IS NOT NULL) AND (deployment_id IS NULL))))),
     CONSTRAINT environment_changes_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'superseded'::text])))
 );
 
@@ -99598,6 +99600,13 @@ CREATE INDEX environment_changes_pending_app_idx ON public.environment_changes U
 
 
 --
+-- Name: environment_changes_pending_rollback_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX environment_changes_pending_rollback_uniq ON public.environment_changes USING btree (app_id, environment_id) WHERE ((kind = 'rollback'::text) AND (state = 'pending'::text));
+
+
+--
 -- Name: environment_deployment_cron_activations_prepared_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -125159,6 +125168,14 @@ ALTER TABLE ONLY public.environment_changes
 
 ALTER TABLE ONLY public.environment_changes
     ADD CONSTRAINT environment_changes_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: environment_changes environment_changes_rollback_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.environment_changes
+    ADD CONSTRAINT environment_changes_rollback_deployment_id_fkey FOREIGN KEY (rollback_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --

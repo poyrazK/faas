@@ -146106,13 +146106,16 @@ components:
         environment: { type: string }
         kind:
           type: string
-          enum: [deploy]
-          description: deploy is a release staged with no traffic that starts once approved.
+          enum: [deploy, rollback]
+          description: deploy is a release staged with no traffic that starts once approved; rollback is a rollback to an earlier release that runs once approved, while the release it replaces still serves.
         state: { type: string, enum: [pending, approved, rejected, superseded, expired] }
         app: { type: string }
         deployment:
           type: string
           description: The staged release a held deploy starts.
+        rollback_to:
+          type: string
+          description: The earlier release a held rollback restores.
         summary:
           type: object
           additionalProperties: true
