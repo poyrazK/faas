@@ -53,7 +53,12 @@ func prepareMissingReplica(t *testing.T) (Store, *qualificationFixture, APIPlace
 
 func runRepairTestWorker(t *testing.T, worker Worker, policyID string) {
 	t.Helper()
-	if worked, err := worker.RunOnce(t.Context(), policyID); err != nil || !worked {
+	runRepairTestWorkerContext(t.Context(), t, worker, policyID)
+}
+
+func runRepairTestWorkerContext(ctx context.Context, t *testing.T, worker Worker, policyID string) {
+	t.Helper()
+	if worked, err := worker.RunOnce(ctx, policyID); err != nil || !worked {
 		t.Fatalf("worker did not process replication work: %t, %v", worked, err)
 	}
 }

@@ -20,7 +20,7 @@ func TestMultipartReplicationRepairResumesPartAndCompletionAcknowledgments(t *te
 	m.dropAcks = false
 	placement := APIPlacement{Client: m, ScratchDir: t.TempDir()}
 	payload := bytes.Repeat([]byte{0x9a}, 65<<20)
-	source := f.publishBytes(t, "large-repair", true, payload)
+	source := f.publishBytes(ctx, t, "large-repair", true, payload)
 	runRepairTestWorker(t, Worker{Store: store, Placement: placement}, policy.ID)
 
 	m.mu.Lock()
@@ -58,8 +58,8 @@ func TestMultipartReplicationRepairResumesPartAndCompletionAcknowledgments(t *te
 
 	run := func(wantCode string) {
 		t.Helper()
-		mustExec(t, pool, "UPDATE object_replication_repairs SET multipart_available_at=now() WHERE id=$1", job.ID)
-		runRepairTestWorker(t, Worker{Store: Store{Pool: pool}, Placement: placement}, policy.ID)
+		mustExecContext(ctx, t, pool, "UPDATE object_replication_repairs SET multipart_available_at=now() WHERE id=$1", job.ID)
+		runRepairTestWorkerContext(ctx, t, Worker{Store: Store{Pool: pool}, Placement: placement}, policy.ID)
 		got, err := repair.Plan(ctx, request, false)
 		if err != nil || got.ID != job.ID || got.Code != wantCode {
 			t.Fatalf("expected %s after resume: %+v, %v", wantCode, got, err)

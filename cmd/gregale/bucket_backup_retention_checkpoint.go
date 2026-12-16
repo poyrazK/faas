@@ -104,12 +104,13 @@ func openBucketBackupRetentionCheckpoint(options bucketBackupRetentionScanOption
 		return nil, nil, errors.Join(errors.New("retention scan state belongs to a different policy, destination or inventory mode"), err)
 	}
 	raw, err := json.Marshal(struct {
-		Scope    bucketBackupRetentionCheckpointScope
-		Source   bucketBackupPolicy
-		Revision string
-		Latest   *bucketBackupVerifiedRun
-		RunIDs   []string
-	}{scope, policy, guardRevision, latest, runIDs})
+		Scope              bucketBackupRetentionCheckpointScope
+		Source             bucketBackupPolicy
+		Revision           string
+		Latest             *bucketBackupVerifiedRun
+		RunIDs             []string
+		ObservationVersion int
+	}{scope, policy, guardRevision, latest, runIDs, 2})
 	if err != nil {
 		closeLock()
 		return nil, nil, err

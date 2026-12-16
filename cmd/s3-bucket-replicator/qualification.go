@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/internal/localfile"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/s3replication"
 )
@@ -131,7 +132,7 @@ func runQualificationCheck(args []string) error {
 	if flags.NArg() != 0 || *path == "" {
 		return errors.New("provide --evidence, --commit, and both backend IDs and fingerprints")
 	}
-	f, err := os.Open(*path)
+	f, err := localfile.OpenRegular(*path)
 	if err != nil {
 		return err
 	}

@@ -115,10 +115,10 @@ func (r ReplicaReadinessRunner) IssueRecoveryReads(ctx context.Context, req Repl
 		})
 		if err != nil {
 			// The capability response and transport errors can contain bearer URLs.
-			return report, fmt.Errorf("Gregale could not issue an audited recovery read for %q", key)
+			return report, fmt.Errorf("could not issue an audited recovery read for %q", key)
 		}
 		if !validRecoveryCapability(signed, head.TargetVersionID, req.ExpiresIn) {
-			return report, fmt.Errorf("Gregale did not return a valid audited recovery read for %q", key)
+			return report, fmt.Errorf("received an invalid audited recovery read for %q", key)
 		}
 		report.Downloads = append(report.Downloads, ReplicaRecoveryDownload{
 			Key: key, VersionID: head.TargetVersionID, SizeBytes: head.SizeBytes, SHA256: head.Sha256,

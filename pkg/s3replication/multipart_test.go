@@ -229,7 +229,7 @@ func TestMultipartReplicationResumesAfterLostAcknowledgments(t *testing.T) {
 	fixture := newMultipartFixture(t, newFixturePlacement(t, pool, policy, account, app))
 	payload := bytes.Repeat([]byte("r"), singlePutLimit+1024)
 	payload[32<<20], payload[singlePutLimit] = 's', 't'
-	fixture.publishBytes(t, "large-version", true, payload)
+	fixture.publishBytes(ctx, t, "large-version", true, payload)
 	placement := APIPlacement{Client: fixture, ScratchDir: t.TempDir()}
 	healthy := Worker{Store: store, Placement: placement}
 	interrupted := Worker{Store: interruptedFinish{store}, Placement: placement}

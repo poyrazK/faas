@@ -56,7 +56,7 @@ func TestSourceReplayCopiesMissedWriteAndClearsCoverageGap(t *testing.T) {
 		t.Fatalf("apply did not enqueue the missed write: %+v, %v", applied, err)
 	}
 	workID := applied.Items[0].WorkID
-	recaptureSourceReplayWrite(t, store, missed.ID)
+	recaptureSourceReplayWrite(ctx, t, store, missed.ID)
 	repeated, err := runner.PlanBatch(ctx, req, true)
 	if err != nil || len(repeated.Items) != 1 || repeated.Items[0].Disposition != "existing" || repeated.Items[0].WorkID != workID {
 		t.Fatalf("late capture or repeated apply lost replay identity: %+v, %v", repeated, err)
@@ -127,7 +127,7 @@ func TestSourceReplayConvergesWithLiveCaptureAndSkipsOverwrittenSource(t *testin
 		if req.Prefix == late.Key && bucket == policy.SourceBucket && capturedID == 0 {
 			// This happens after replay has found no existing work, but
 			// before its guarded insert selects the same version.
-			recaptureSourceReplayWrite(t, store, late.ID)
+			recaptureSourceReplayWrite(ctx, t, store, late.ID)
 			if err := pool.QueryRow(ctx, "SELECT id FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, late.ID).Scan(&capturedID); err != nil {
 				t.Fatal(err)
 			}
@@ -208,9 +208,9 @@ func completedSourceReplayAudit(t *testing.T, runner SourceAuditRunner, policyID
 	return id
 }
 
-func recaptureSourceReplayWrite(t *testing.T, store Store, version string) {
+func recaptureSourceReplayWrite(ctx context.Context, t *testing.T, store Store, version string) {
 	t.Helper()
-	tag, err := store.Pool.Exec(t.Context(), `INSERT INTO event_fanout_outbox (account_id,source,event_id,event_type,event_data)
+	tag, err := store.Pool.Exec(ctx, `INSERT INTO event_fanout_outbox (account_id,source,event_id,event_type,event_data)
 SELECT account_id,source,event_id,event_type,event_data FROM event_fanout_outbox
 WHERE source='gregale.storage' AND event_type='object.created' AND event_data->>'version_id'=$1`, version)
 	if err != nil || tag.RowsAffected() != 1 {

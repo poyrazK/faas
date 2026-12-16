@@ -18,7 +18,7 @@ func TestMultipartCorruptionRepairResumesAndRetainsDamagedVersion(t *testing.T) 
 	f.dropAcks = false
 	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
 	payload := bytes.Repeat([]byte{0x7a}, singlePutLimit+1024)
-	f.publishBytes(t, "corrupt-multipart-replica", true, payload)
+	f.publishBytes(ctx, t, "corrupt-multipart-replica", true, payload)
 	runRepairTestWorker(t, Worker{Store: store, Placement: placement}, policy.ID)
 
 	const key = "docs/file"
@@ -80,14 +80,14 @@ func TestMultipartCorruptionRepairResumesAndRetainsDamagedVersion(t *testing.T) 
 
 	run := func(wantCode string) {
 		t.Helper()
-		mustExec(t, pool, "UPDATE object_replication_repairs SET multipart_corruption_available_at=now() WHERE id=$1", job.ID)
+		mustExecContext(ctx, t, pool, "UPDATE object_replication_repairs SET multipart_corruption_available_at=now() WHERE id=$1", job.ID)
 		var legacyDue bool
 		err := pool.QueryRow(ctx, `SELECT coalesce(corruption_available_at,multipart_available_at,available_at)<=now()
 FROM object_replication_repairs WHERE id=$1`, job.ID).Scan(&legacyDue)
 		if err != nil || legacyDue {
 			t.Fatalf("an older worker could claim multipart corruption repair: %t, %v", legacyDue, err)
 		}
-		runRepairTestWorker(t, Worker{Store: Store{Pool: pool}, Placement: placement}, policy.ID)
+		runRepairTestWorkerContext(ctx, t, Worker{Store: Store{Pool: pool}, Placement: placement}, policy.ID)
 		got, err := runner.PlanCorruption(ctx, req, false)
 		if err != nil || got.ID != job.ID || got.Code != wantCode {
 			t.Fatalf("expected %q after resume: %+v, %v", wantCode, got, err)

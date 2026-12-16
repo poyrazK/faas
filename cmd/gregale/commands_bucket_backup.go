@@ -197,7 +197,7 @@ func cmdBucketBackup(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	var progress io.Writer = osStderr
+	progress := osStderr
 	if jsonOutput {
 		progress = io.Discard
 	}
@@ -572,7 +572,7 @@ func backupBucketObject(ctx context.Context, source bucketTransferClient, target
 	record, err := checkpoints.load(ctx, name)
 	switch {
 	case err == nil:
-		if !validBucketFileHash(record.SHA256) || !record.bucketBackupMetadata.valid() {
+		if !validBucketFileHash(record.SHA256) || !record.valid() {
 			return errors.New("invalid backup object checkpoint")
 		}
 		version, err := verifyBucketBackupObjectWrite(ctx, target, checkpoints, name, key, object.Source.SizeBytes, record.SHA256, "", versioned)
@@ -669,7 +669,7 @@ func validateBucketBackupManifest(manifest bucketBackupManifest) error {
 		relative := bucketSyncPullPath(manifest.Prefix, object.Key)
 		if relative == "" || object.Source.DeleteMarker || object.Source.SizeBytes < 0 ||
 			!validBucketSyncPullObject(&object.Source) || !validBucketFileHash(object.SHA256) ||
-			!object.bucketBackupMetadata.valid() {
+			!object.valid() {
 			return fmt.Errorf("object %q cannot be verified and restored to a local file", object.Key)
 		}
 		if manifest.AsOf.IsZero() && object.Source.VersionID != "" ||

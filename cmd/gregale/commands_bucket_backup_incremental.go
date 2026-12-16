@@ -26,7 +26,7 @@ type bucketBackupTransferStats struct {
 }
 
 func transferStatsForBucketBackup(manifest bucketBackupManifest) bucketBackupTransferStats {
-	if manifest.Version != bucketBackupIncrementalVersion && !(manifest.Version == bucketBackupPinnedVersion && manifest.Incremental) {
+	if manifest.Version != bucketBackupIncrementalVersion && (manifest.Version != bucketBackupPinnedVersion || !manifest.Incremental) {
 		return bucketBackupTransferStats{}
 	}
 	stats := bucketBackupTransferStats{Recorded: true}
@@ -116,7 +116,7 @@ func (c *bucketBackupIncrementalCopy) selectPayload(ctx context.Context, object 
 		return nil
 	}
 	if !validBucketUploadID(saved.PayloadBackupID) || saved.PayloadBackupID == c.current ||
-		!validBucketFileHash(saved.SHA256) || !saved.bucketBackupMetadata.valid() ||
+		!validBucketFileHash(saved.SHA256) || !saved.valid() ||
 		c.versioned && !s3backup.ValidVersionID(saved.PayloadVersionID) || !c.versioned && saved.PayloadVersionID != "" {
 		return errors.New("invalid durable backup payload selection")
 	}

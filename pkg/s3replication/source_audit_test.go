@@ -144,7 +144,7 @@ func TestReplicationSourceAuditRechecksSuspectedGaps(t *testing.T) {
 			switch req.Prefix {
 			case "docs/late-capture":
 				object := objects[req.Prefix]
-				mustExec(t, pool, `INSERT INTO object_replication_work
+				mustExecContext(ctx, t, pool, `INSERT INTO object_replication_work
 (policy_id,event_id,object_key,source_version_id,source_etag,size_bytes) VALUES ($1,'write:late-capture',$2,$3,$4,$5)`,
 					policy.ID, object.Key, object.ID, object.ETag, object.Size)
 			case "docs/overwritten":

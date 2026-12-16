@@ -192,7 +192,7 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 	allowMissingGuard := !policy.Guarded && scan.StateDir == "" && scan.guardOwner == ""
 	if scan.StateDir != "" || scan.Versioned {
 		guardRevision, err = readBucketBackupRetentionGuardRevision(ctx, target, name, scan.guardOwner)
-		if err != nil && !(allowMissingGuard && errors.Is(err, s3backup.ErrMissing)) {
+		if err != nil && (!allowMissingGuard || !errors.Is(err, s3backup.ErrMissing)) {
 			return report, err
 		}
 	}
@@ -429,19 +429,17 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 	}
 	run.receipt, run.CapturedAt, run.ManifestSHA256 = &receipt, receipt.CapturedAt, receipt.ManifestSHA256
 	run.ManifestVersionID = receipt.ManifestVersionID
-	var manifest bucketBackupManifest
-	if receipt.ManifestVersionID != "" {
-		manifest, err = readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, receipt.ManifestVersionID)
-		if errors.Is(err, s3backup.ErrMissing) {
+	manifest, err := readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, receipt.ManifestVersionID)
+	if errors.Is(err, s3backup.ErrMissing) {
+		if receipt.ManifestVersionID != "" {
 			manifest, err = readBucketBackupVersionRetirement(ctx, target, name, run)
-		}
-	} else {
-		manifest, _, err = readBucketBackupManifestAt(ctx, target, bucketBackupRetiredManifestKey(name, id), receipt.ID, receipt.ManifestSHA256, "")
-		switch {
-		case err == nil:
-			run.State = "retired"
-		case errors.Is(err, s3backup.ErrMissing):
-			manifest, err = readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, "")
+		} else {
+			// Cleanup archives ownership before removing the live manifest.
+			// Only a missing live manifest makes the archive authoritative.
+			manifest, _, err = readBucketBackupManifestAt(ctx, target, bucketBackupRetiredManifestKey(name, id), receipt.ID, receipt.ManifestSHA256, "")
+			if err == nil {
+				run.State = "retired"
+			}
 		}
 	}
 	if err != nil {

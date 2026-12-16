@@ -58,31 +58,31 @@ func replicationTestDB(t *testing.T) (*pgxpool.Pool, string, string, Policy) {
 		t.Fatal(err)
 	}
 	for _, file := range []string{
-		"20261215203801010_object_replication_pilot.sql",
-		"20261215203801015_object_replication_capture.sql",
-		"20261215203801020_object_replication_multipart.sql",
-		"20261215203801030_object_replication_backfill.sql",
-		"20261215203801040_object_replication_delete_markers.sql",
-		"20261215203801050_object_replication_marker_guard.sql",
-		"20261215203801060_object_replication_marker_validate.sql",
-		"20261215203801070_object_replication_observations.sql",
-		"20261215203801080_object_replication_retry_state.sql",
-		"20261215203801090_object_replication_audits.sql",
-		"20261215203801100_object_replication_repairs.sql",
-		"20261215203801110_object_replication_multipart_repairs.sql",
-		"20261215203801120_object_replication_repair_observations.sql",
-		"20261215203801140_object_replication_audit_schedules.sql",
-		"20261215203801150_object_replication_source_audits.sql",
-		"20261215203801160_object_replication_source_audit_schedules.sql",
-		"20261215203801170_object_replication_scrubs.sql",
-		"20261215203801180_object_replication_scrub_schedules.sql",
-		"20261215203801190_object_replication_corruption_repairs.sql",
-		"20261215203801200_object_replication_corruption_repairs_validate.sql",
-		"20261215203801210_object_replication_multipart_corruption_repairs.sql",
-		"20261215203801220_object_replication_multipart_corruption_repairs_validate.sql",
-		"20261215203801230_object_replication_repair_preview_schedules.sql",
-		"20261215203801240_object_replication_auto_repair_schedules.sql",
-		"20261215203801250_object_replication_integrity_findings.sql",
+		"20261216064923010_object_replication_pilot.sql",
+		"20261216064923020_object_replication_capture.sql",
+		"20261216064923030_object_replication_multipart.sql",
+		"20261216064923040_object_replication_backfill.sql",
+		"20261216064923050_object_replication_delete_markers.sql",
+		"20261216064923060_object_replication_marker_guard.sql",
+		"20261216064923070_object_replication_marker_validate.sql",
+		"20261216064923080_object_replication_observations.sql",
+		"20261216064923090_object_replication_retry_state.sql",
+		"20261216064923100_object_replication_audits.sql",
+		"20261216064923110_object_replication_repairs.sql",
+		"20261216064923120_object_replication_multipart_repairs.sql",
+		"20261216064923130_object_replication_repair_observations.sql",
+		"20261216064923150_object_replication_audit_schedules.sql",
+		"20261216064923160_object_replication_source_audits.sql",
+		"20261216064923170_object_replication_source_audit_schedules.sql",
+		"20261216064923180_object_replication_scrubs.sql",
+		"20261216064923190_object_replication_scrub_schedules.sql",
+		"20261216064923200_object_replication_corruption_repairs.sql",
+		"20261216064923210_object_replication_corruption_repairs_validate.sql",
+		"20261216064923220_object_replication_multipart_corruption_repairs.sql",
+		"20261216064923230_object_replication_multipart_corruption_repairs_validate.sql",
+		"20261216064923240_object_replication_repair_preview_schedules.sql",
+		"20261216064923250_object_replication_auto_repair_schedules.sql",
+		"20261216064923260_object_replication_integrity_findings.sql",
 	} {
 		migration, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
@@ -112,7 +112,12 @@ func replicationTestDB(t *testing.T) (*pgxpool.Pool, string, string, Policy) {
 
 func mustExec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	t.Helper()
-	if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+	mustExecContext(t.Context(), t, pool, sql, args...)
+}
+
+func mustExecContext(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, sql, args...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -285,11 +290,11 @@ INSERT INTO object_upload_completions VALUES($1,$2,$3,$4,$5,$6,'','pending','pre
 	return signed, err
 }
 
-func (f *fixturePlacement) publish(t *testing.T, name string, visible bool) fixtureObject {
-	return f.publishBytes(t, name, visible, []byte(name))
+func (f *fixturePlacement) publish(ctx context.Context, t *testing.T, name string, visible bool) fixtureObject {
+	return f.publishBytes(ctx, t, name, visible, []byte(name))
 }
 
-func (f *fixturePlacement) publishBytes(t *testing.T, name string, visible bool, payload []byte) fixtureObject {
+func (f *fixturePlacement) publishBytes(ctx context.Context, t *testing.T, name string, visible bool, payload []byte) fixtureObject {
 	t.Helper()
 	v := Version{ID: uuid.NewString(), ETag: `"` + name + `"`}
 	object := fixtureObject{version: v, data: payload, proof: Proof{
@@ -305,7 +310,7 @@ func (f *fixturePlacement) publishBytes(t *testing.T, name string, visible bool,
 	receipt := uuid.NewString()
 	size := int64(len(object.data))
 	key := "docs/file"
-	mustExec(t, f.pool, "INSERT INTO object_upload_completions VALUES($1,$2,$3,$4,$5,$6,$7,'completed','settled',$8)",
+	mustExecContext(ctx, t, f.pool, "INSERT INTO object_upload_completions VALUES($1,$2,$3,$4,$5,$6,$7,'completed','settled',$8)",
 		receipt, f.account, f.appID, f.policy.SourceBucket, key, size, v.ETag, v.ID)
 	data, err := json.Marshal(api.ObjectStorageEvent{ReceiptID: receipt, AppID: f.appID, BucketID: f.policy.SourceBucket,
 		Key: key, VersionID: v.ID, ETag: v.ETag, SizeBytes: &size})
@@ -314,7 +319,7 @@ func (f *fixturePlacement) publishBytes(t *testing.T, name string, visible bool,
 	}
 	// The second delivery cannot create another work record.
 	for range 2 {
-		mustExec(t, f.pool, "INSERT INTO event_fanout_outbox VALUES($1,'gregale.storage',$2,'object.created',$3)",
+		mustExecContext(ctx, t, f.pool, "INSERT INTO event_fanout_outbox VALUES($1,'gregale.storage',$2,'object.created',$3)",
 			f.account, "write:"+receipt, data)
 	}
 	return object
@@ -339,7 +344,7 @@ func TestReplicateVersionAfterLostWorkerAndLateDelivery(t *testing.T) {
 		t.Fatal("enrolled a reverse policy over the same buckets")
 	}
 	f := newFixturePlacement(t, pool, policy, account, app)
-	first := f.publish(t, "first", true)
+	first := f.publish(t.Context(), t, "first", true)
 	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
 	firstWorker := Worker{Store: interruptedFinish{store}, Placement: placement}
 	if worked, err := firstWorker.RunOnce(t.Context(), policy.ID); !worked || err == nil {
@@ -366,8 +371,8 @@ func TestReplicateVersionAfterLostWorkerAndLateDelivery(t *testing.T) {
 	if puts != 1 || !bytes.Equal(copied.data, first.data) {
 		t.Fatal("replay repeated the destination write")
 	}
-	latest := f.publish(t, "next", true)
-	f.publish(t, "late-older-event", false)
+	latest := f.publish(t.Context(), t, "next", true)
+	f.publish(t.Context(), t, "late-older-event", false)
 	for range 2 {
 		if worked, err := replacement.RunOnce(t.Context(), policy.ID); !worked || err != nil {
 			t.Fatalf("queued overwrite or late event failed: %t %v", worked, err)
@@ -387,7 +392,7 @@ func TestReplicateVersionAfterLostWorkerAndLateDelivery(t *testing.T) {
 	if puts != 2 || !bytes.Equal(copied.data, latest.data) {
 		t.Fatal("late delivery replaced the newer destination object")
 	}
-	third := f.publish(t, "third", true)
+	third := f.publish(t.Context(), t, "third", true)
 	if worked, err := replacement.RunOnce(t.Context(), policy.ID); !worked || err != nil {
 		t.Fatalf("could not observe a competing destination version: %t %v", worked, err)
 	}

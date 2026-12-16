@@ -189,7 +189,7 @@ func (p APIPlacement) prepare(ctx context.Context, w Work, proof Proof, file *os
 		if err != nil {
 			return err
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 			return errors.New("destination write was not acknowledged")
 		}
@@ -264,7 +264,7 @@ func (p APIPlacement) read(ctx context.Context, app, bucket, key, version, etag 
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusPreconditionFailed {
 		return "", errRevisionChanged
 	}

@@ -127,8 +127,11 @@ func (p *backupVersionProbe) verifyDeletion(ctx context.Context) error {
 	if body != nil {
 		_ = body.Close()
 	}
+	if err == nil {
+		return fmt.Errorf("deleted version %q is still readable", p.older)
+	}
 	if !errors.Is(err, ErrMissing) {
-		return fmt.Errorf("deleted version %q is still readable or absence could not be established: %v", p.older, err)
+		return fmt.Errorf("could not establish absence of deleted version %q: %w", p.older, err)
 	}
 	if err := p.checkPayload(ctx, p.newer); err != nil {
 		return err
@@ -137,8 +140,11 @@ func (p *backupVersionProbe) verifyDeletion(ctx context.Context) error {
 	if body != nil {
 		_ = body.Close()
 	}
+	if err == nil {
+		return errors.New("probe key is no longer hidden by its delete marker")
+	}
 	if !errors.Is(err, ErrMissing) {
-		return fmt.Errorf("probe key is no longer hidden by its delete marker or visibility could not be established: %v", err)
+		return fmt.Errorf("could not establish probe key visibility: %w", err)
 	}
 	return nil
 }
@@ -148,7 +154,7 @@ func (p *backupVersionProbe) checkPayload(ctx context.Context, version string) e
 	if err != nil {
 		return fmt.Errorf("read probe version %q: %w", version, err)
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(body, int64(len(p.body))+1))
 	if err != nil {
 		return fmt.Errorf("read probe version %q body: %w", version, err)

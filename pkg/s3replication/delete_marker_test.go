@@ -94,7 +94,7 @@ func TestDeleteMarkerReplicationResumesAndKeepsHistory(t *testing.T) {
 			t.Fatalf("worker step: %t, %v", worked, err)
 		}
 	}
-	original := f.publish(t, "original", true)
+	original := f.publish(ctx, t, "original", true)
 	step(worker)
 	f.mu.Lock()
 	oldTarget := f.dstHead
@@ -124,7 +124,7 @@ SELECT source_version_id::text FROM object_replication_heads WHERE policy_id=$1 
 	}
 
 	// The marker remains in history while a new live version restores the key.
-	newer := f.publish(t, "replacement", true)
+	newer := f.publish(ctx, t, "replacement", true)
 	step(worker)
 	// A delayed earlier marker receipt cannot hide it.
 	f.sourceMarker(t, false, "", nil)
@@ -157,7 +157,7 @@ func TestDeleteMarkerResumeDiscardsUnsubmittedSupersededMarker(t *testing.T) {
 	f := &markerCopyFixture{fixturePlacement: newFixturePlacement(t, pool, policy, account, app),
 		receipts: make(map[string]api.ObjectDeletion)}
 	worker := Worker{Store: store, Placement: APIPlacement{Client: f, ScratchDir: t.TempDir()}}
-	f.publish(t, "original", true)
+	f.publish(ctx, t, "original", true)
 	runRepairTestWorker(t, worker, policy.ID)
 	f.sourceMarker(t, true, "", nil)
 	work, err := store.Claim(ctx, policy.ID)
@@ -171,7 +171,7 @@ func TestDeleteMarkerResumeDiscardsUnsubmittedSupersededMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, pool, "UPDATE object_replication_work SET available_at=now() WHERE id=$1", work.Sequence)
-	newer := f.publish(t, "replacement", true)
+	newer := f.publish(ctx, t, "replacement", true)
 	runRepairTestWorker(t, worker, policy.ID)
 	if status, err := store.Status(ctx, policy.ID); err != nil || status.Superseded != 1 || status.Pending != 1 {
 		t.Fatalf("superseded marker did not release the replacement: %+v, %v", status, err)

@@ -21,7 +21,7 @@ func TestReplicationMetricsDrainAfterWorkerInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFixturePlacement(t, pool, policy, account, app)
-	f.publish(t, "metrics-probe", true)
+	f.publish(ctx, t, "metrics-probe", true)
 	mustExec(t, pool, "UPDATE object_replication_work SET enqueued_at=now()-interval '12 minutes' WHERE policy_id=$1", policy.ID)
 	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
 	handler := NewMetricsHandler(store)

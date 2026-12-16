@@ -77,7 +77,7 @@ func (p APIPlacement) SendPart(ctx context.Context, w Work, number int32, body i
 	if err != nil {
 		return VerifiedPart{}, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	etags, checksums := response.Header.Values("ETag"), response.Header.Values("X-Amz-Checksum-Sha256")
 	if response.StatusCode != http.StatusOK || len(etags) != 1 || !validETag(etags[0]) ||
 		len(checksums) != 1 || checksums[0] != checksum {

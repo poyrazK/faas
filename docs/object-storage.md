@@ -933,7 +933,7 @@ incremental run copies any objects whose earlier backups lack version pins.
 
 Keep the receipt's `manifest_version_id` with its backup ID and SHA-256.
 Pass it as `--manifest-version-id` to `bucket backup restore` or
-`bucket backup restore-to-bucket-plan`. The saved recovery plan carries
+`bucket backup recovery plan`. The saved recovery plan carries
 the ID into apply. Scheduled verification and restore drills use the
 version in the policy receipt. Payloads are always read at their recorded
 version and checked against the manifest's size and SHA-256.
@@ -953,7 +953,7 @@ the offsite bucket. The selected Gregale connection reads the replacement
 bucket during planning and needs read and write access when applying a plan.
 
 ```sh
-gregale bucket backup restore-to-bucket-plan BACKUP_ID \
+gregale bucket backup recovery plan BACKUP_ID \
   --manifest-sha256 MANIFEST_SHA256 \
   --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
   --target-app replacement-app --target-bucket REPLACEMENT_BUCKET_ID \
@@ -977,7 +977,7 @@ The plan reports upload limits and requires conditional
 multipart support for objects above the single-upload limit.
 
 ```sh
-gregale bucket backup restore-to-bucket-apply recovery.json --confirm \
+gregale bucket backup recovery apply recovery.json --confirm \
   --plan-sha256 REVIEWED_PLAN_SHA256 --state ./recovery-state --json
 ```
 
@@ -1138,14 +1138,14 @@ and request charges.
 
 #### Rehearse an offsite restore
 
-`bucket backup restore-drill` selects the policy's latest verified snapshot
+`bucket backup drill run` selects the policy's latest verified snapshot
 once, then restores its files to a private temporary directory. It uses
 read-only backup credentials and the same checksum, file creation, and
 publication checks as a regular restore. The CLI removes the drill workspace
 after success, failure, or interruption.
 
 ```sh
-gregale bucket backup restore-drill nightly-reports \
+gregale bucket backup drill run nightly-reports \
   --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
   --scratch /var/tmp --max-bytes 1073741824 --timeout 20m \
   --out ./restore-drill.json --json
@@ -1169,7 +1169,7 @@ and cleanup. Run this entrypoint with read-only backup credentials:
 gregale job create reports-restore-drill --image BACKUP_DRILL_IMAGE \
   --schedule '0 7 * * 0' --timezone UTC --timeout 1800 --retries 0 \
   --schedule-policy '{"version":1,"overlap":"skip","start_deadline_seconds":120,"missed_runs":"skip"}' \
-  -- /usr/local/bin/backup-drill-entrypoint bucket backup restore-drill nightly-reports \
+  -- /usr/local/bin/backup-drill-entrypoint bucket backup drill run nightly-reports \
   --endpoint https://s3.example.net --region us-east-1 --destination my-backups \
   --max-bytes 1073741824 --timeout 20m --out /tmp/restore-drill.json --json
 ```
@@ -1210,7 +1210,7 @@ Use read-only destination credentials with list and read access under
 `gregale-backups/` to inspect one scheduled policy:
 
 ```sh
-gregale bucket backup retention-preview nightly-reports --keep-last 7 --keep-days 30 \
+gregale bucket backup retention review nightly-reports --keep-last 7 --keep-days 30 \
   --endpoint https://s3.example.net --region us-east-1 --destination my-backups --json
 ```
 
@@ -1239,7 +1239,7 @@ completed observation locally. With `--state`, run the scan while the backup
 policy guard is idle.
 
 ```sh
-gregale bucket backup retention-preview nightly-reports --keep-last 7 \
+gregale bucket backup retention review nightly-reports --keep-last 7 \
   --state ./retention-state --batch-runs 128 \
   --endpoint https://s3.example.net --region us-east-1 --destination my-backups --json
 ```
@@ -1264,7 +1264,7 @@ Use `--versioned` to show which exact payload versions a policy could reclaim
 after its expired runs are retired.
 
 ```sh
-gregale bucket backup retention-preview nightly-reports --versioned --keep-last 7 \
+gregale bucket backup retention review nightly-reports --versioned --keep-last 7 \
   --keep-days 30 --endpoint https://s3.example.net --region us-east-1 \
   --destination my-backups --json
 ```
@@ -1291,7 +1291,7 @@ byte and SHA-256 evidence, and estimated reclaimable payload bytes. The command
 prints a separate SHA-256 digest for the saved plan file.
 
 ```sh
-gregale bucket backup retention-plan nightly-reports --versioned \
+gregale bucket backup retention plan nightly-reports --versioned \
   --backup-id BACKUP_ID --keep-last 7 --keep-days 30 --out versioned-cleanup.json \
   --endpoint https://s3.example.net --region us-east-1 --destination my-backups
 ```
@@ -1422,10 +1422,10 @@ writes a private local file. Review the policy, destination, manifest, and
 payload identities, then use the printed SHA-256 to confirm the plan.
 
 ```sh
-gregale bucket backup retention-plan nightly-reports --backup-id BACKUP_ID \
+gregale bucket backup retention plan nightly-reports --backup-id BACKUP_ID \
   --keep-last 7 --keep-days 30 --out cleanup.json \
   --endpoint https://s3.example.net --region us-east-1 --destination my-backups
-gregale bucket backup retention-apply cleanup.json --confirm --plan-sha256 PLAN_SHA256
+gregale bucket backup retention apply cleanup.json --confirm --plan-sha256 PLAN_SHA256
 ```
 
 Apply needs permission to read bucket versioning and to read, list, write,
@@ -1452,8 +1452,9 @@ policy, pause and drain older backup workers before the first apply and pass
 `--confirm-legacy-writers-stopped`. Once migrated, the policy uses the guarded
 format. Apply archives the verified manifest under the policy before removing
 the live manifest and unreferenced payloads. The archive keeps the ownership
-evidence used by future previews and by resumable backup runs. Shared
-payloads remain available to newer restore manifests.
+evidence used by future previews and by resumable backup runs. Cleanup
+preserves shared payloads referenced by any backup whose manifest is still live,
+including a backup whose cleanup stopped after archiving its manifest.
 
 Apply journals confirmed deletion outcomes. Retry an interrupted apply with
 the same file and SHA-256 to reconcile results and recheck references.
@@ -1464,7 +1465,7 @@ crashed guard owner leaves its guard in place. Confirm that the original
 worker and its requests have stopped, then release only the reported owner:
 
 ```sh
-gregale bucket backup retention-unlock nightly-reports --owner GUARD_OWNER \
+gregale bucket backup guard clear nightly-reports --owner GUARD_OWNER \
   --confirm-stopped --endpoint https://s3.example.net --region us-east-1 \
   --destination my-backups
 ```

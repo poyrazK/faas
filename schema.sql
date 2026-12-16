@@ -65708,6 +65708,43 @@ CREATE TABLE public.product_control_billing_documents (
 
 
 --
+-- Name: product_control_credit_note_exports; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_control_credit_note_exports (
+    document_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    period text NOT NULL,
+    statement_id uuid NOT NULL,
+    provider text NOT NULL,
+    provider_invoice_id text NOT NULL,
+    livemode boolean NOT NULL,
+    currency text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    provider_credit_note_id text DEFAULT ''::text NOT NULL,
+    invoice_line_id text DEFAULT ''::text NOT NULL,
+    amount_minor bigint DEFAULT 0 NOT NULL,
+    total_minor bigint DEFAULT 0 NOT NULL,
+    customer_balance_minor bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    completed_at timestamp with time zone,
+    CONSTRAINT product_control_credit_note_expor_provider_credit_note_id_check CHECK ((octet_length(provider_credit_note_id) <= 255)),
+    CONSTRAINT product_control_credit_note_exports_amount_minor_check CHECK ((amount_minor >= 0)),
+    CONSTRAINT product_control_credit_note_exports_check CHECK (((customer_balance_minor >= 0) AND (customer_balance_minor <= total_minor))),
+    CONSTRAINT product_control_credit_note_exports_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT product_control_credit_note_exports_invoice_line_id_check CHECK ((octet_length(invoice_line_id) <= 255)),
+    CONSTRAINT product_control_credit_note_exports_period_check CHECK ((period ~ '^[0-9]{4}-[0-9]{2}$'::text)),
+    CONSTRAINT product_control_credit_note_exports_provider_check CHECK ((provider = 'stripe'::text)),
+    CONSTRAINT product_control_credit_note_exports_provider_invoice_id_check CHECK (((provider_invoice_id <> ''::text) AND (octet_length(provider_invoice_id) <= 255))),
+    CONSTRAINT product_control_credit_note_exports_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'completed'::text]))),
+    CONSTRAINT product_control_credit_note_exports_total_minor_check CHECK ((total_minor >= 0)),
+    CONSTRAINT product_credit_note_export_state CHECK ((((status = 'pending'::text) AND (provider_credit_note_id = ''::text) AND (completed_at IS NULL)) OR ((status = 'completed'::text) AND (provider_credit_note_id <> ''::text) AND (invoice_line_id <> ''::text) AND (amount_minor > 0) AND (completed_at IS NOT NULL))))
+);
+
+
+--
 -- Name: product_control_customer_changes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -90591,6 +90628,14 @@ ALTER TABLE ONLY public.product_control_billing_documents
 
 
 --
+-- Name: product_control_credit_note_exports product_control_credit_note_exports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_credit_note_exports
+    ADD CONSTRAINT product_control_credit_note_exports_pkey PRIMARY KEY (document_id);
+
+
+--
 -- Name: product_control_customer_changes product_control_customer_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -106253,6 +106298,13 @@ CREATE INDEX private_networks_account_idx ON public.private_networks USING btree
 --
 
 CREATE INDEX product_control_billing_period ON public.product_control_receipts USING btree (account_id, app_id, tenant_id, period, operation_id);
+
+
+--
+-- Name: product_control_credit_note_exports_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_control_credit_note_exports_account ON public.product_control_credit_note_exports USING btree (account_id);
 
 
 --
@@ -133859,6 +133911,22 @@ ALTER TABLE ONLY public.product_control_billing_documents
 
 ALTER TABLE ONLY public.product_control_billing_documents
     ADD CONSTRAINT product_control_billing_documents_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_credit_note_exports product_control_credit_note_exports_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_credit_note_exports
+    ADD CONSTRAINT product_control_credit_note_exports_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_credit_note_exports product_control_credit_note_exports_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_credit_note_exports
+    ADD CONSTRAINT product_control_credit_note_exports_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.product_control_billing_documents(id) ON DELETE CASCADE;
 
 
 --

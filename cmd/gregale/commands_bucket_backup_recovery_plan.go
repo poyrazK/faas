@@ -246,19 +246,21 @@ func readBackupRecoveryHeads(ctx context.Context, client bucketBackupRecoveryPla
 	}) {
 		return nil, errors.New("replacement metadata did not match the requested keys")
 	}
-	for i, object := range response.Entries {
-		if entries[i].StoredHTTPMetadata && !response.HTTPMetadataSupported {
+	for _, entry := range entries {
+		if entry.StoredHTTPMetadata && !response.HTTPMetadataSupported {
 			return nil, errors.New("the replacement bucket API cannot verify stored HTTP metadata")
 		}
-		if entries[i].StoredEncodingAndLanguage && !response.EncodingAndLanguageSupported {
+		if entry.StoredEncodingAndLanguage && !response.EncodingAndLanguageSupported {
 			return nil, errors.New("the replacement bucket API cannot verify Content-Encoding and Content-Language")
 		}
-		if entries[i].UserMetadata != nil && !response.UserMetadataSupported {
+		if entry.UserMetadata != nil && !response.UserMetadataSupported {
 			return nil, errors.New("the replacement bucket API cannot verify stored user metadata")
 		}
-		if entries[i].Tags != nil && !response.TagsSupported {
+		if entry.Tags != nil && !response.TagsSupported {
 			return nil, errors.New("the replacement bucket API cannot verify stored object tags")
 		}
+	}
+	for _, object := range response.Entries {
 		switch {
 		case object.Status == api.ObjectSyncHeadMissing && object.ETag == "" && object.SizeBytes == nil:
 		case object.Status == api.ObjectSyncHeadObserved && objectstorage.ValidExactETag(object.ETag) &&

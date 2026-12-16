@@ -37,7 +37,7 @@ func TestBackfillResumesAndKeepsNewerVerifiedReplica(t *testing.T) {
 	store := Store{Pool: pool}
 	ctx := t.Context()
 	f := newFixturePlacement(t, pool, policy, account, app)
-	baseline := f.publish(t, "before-enrollment", true)
+	baseline := f.publish(ctx, t, "before-enrollment", true)
 	if err := store.Enroll(ctx, policy); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestBackfillResumesAndKeepsNewerVerifiedReplica(t *testing.T) {
 				// The inventory observes this baseline just before an overwrite.
 				page := api.ObjectVersionList{Items: []api.ObjectVersion{listedFixture(baseline)},
 					NextKeyMarker: "docs/file", NextVersionIDMarker: baseline.version.ID}
-				newer = f.publish(t, "after-enrollment", true)
+				newer = f.publish(ctx, t, "after-enrollment", true)
 				if worked, err := worker.RunOnce(ctx, policy.ID); !worked || err != nil {
 					t.Fatalf("live worker could not verify the overwrite during inventory: %t, %v", worked, err)
 				}
@@ -145,7 +145,7 @@ func TestBackfillReusesLiveWorkAndRollsBackInvalidPage(t *testing.T) {
 	if err := store.Enroll(ctx, policy); err != nil {
 		t.Fatal(err)
 	}
-	live := f.publish(t, "live", true)
+	live := f.publish(ctx, t, "live", true)
 	scan, err := store.readBackfill(ctx, policy.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestBackfillCopiesPreEnrollmentObject(t *testing.T) {
 	store := Store{Pool: pool}
 	ctx := t.Context()
 	f := newFixturePlacement(t, pool, policy, account, app)
-	baseline := f.publish(t, "existing-object", true)
+	baseline := f.publish(ctx, t, "existing-object", true)
 	if err := store.Enroll(ctx, policy); err != nil {
 		t.Fatal(err)
 	}

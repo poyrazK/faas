@@ -12,26 +12,34 @@ import (
 )
 
 func TestBucketBackupRetentionApplyProtectsOtherLiveExpiredRun(t *testing.T) {
-	data, old, middle, _ := seedBucketBackupRetentionWithExpiredReference(t, true)
-	data.allowCleanup = true
-	target := serveBucketBackupRetention(t, data, false)
-	configureBucketBackupRetentionTest(t, target)
-	options := []string{"--endpoint", target.URL, "--region", "test", "--destination", "backups"}
-	planPath, digest := saveRetentionCleanupFixture(t, old.ID, options)
-	if code, _, stderr := runCLI(t, "bucket", "backup", "retention-apply", planPath,
-		"--confirm", "--plan-sha256", digest, "--confirm-legacy-writers-stopped"); code != 0 {
-		t.Fatalf("apply cleanup plan: %d %s", code, stderr)
-	}
-	if retentionFixtureContains(data, old.ManifestKey) || retentionFixtureContains(data, retentionTestPayloadKey(old.ID, "docs/old-only")) {
-		t.Fatal("cleanup did not retire the selected backup and its unshared payload")
-	}
-	restore := t.TempDir()
-	args := append([]string{"bucket", "backup", "restore", middle.ID, restore, "--manifest-sha256", middle.ManifestSHA256}, options...)
-	if code, _, stderr := runCLI(t, args...); code != 0 {
-		t.Fatalf("restore the other live backup: %d %s", code, stderr)
-	}
-	if got, err := os.ReadFile(filepath.Join(restore, "shared")); err != nil || string(got) != "kept" {
-		t.Fatalf("restored shared payload = %q, %v", got, err)
+	for name, interrupted := range map[string]bool{"live": false, "archived before manifest deletion": true} {
+		t.Run(name, func(t *testing.T) {
+			data, old, middle, _ := seedBucketBackupRetentionWithExpiredReference(t, true)
+			if interrupted {
+				archive := "gregale-backups/policies/reports/runs/" + middle.RunID + "/retired-manifest.json"
+				data.entries[archive] = slices.Clone(data.entries[middle.ManifestKey])
+			}
+			data.allowCleanup = true
+			target := serveBucketBackupRetention(t, data, false)
+			configureBucketBackupRetentionTest(t, target)
+			options := []string{"--endpoint", target.URL, "--region", "test", "--destination", "backups"}
+			planPath, digest := saveRetentionCleanupFixture(t, old.ID, options)
+			if code, _, stderr := runCLI(t, "bucket", "backup", "retention-apply", planPath,
+				"--confirm", "--plan-sha256", digest, "--confirm-legacy-writers-stopped"); code != 0 {
+				t.Fatalf("apply cleanup plan: %d %s", code, stderr)
+			}
+			if retentionFixtureContains(data, old.ManifestKey) || retentionFixtureContains(data, retentionTestPayloadKey(old.ID, "docs/old-only")) {
+				t.Fatal("cleanup did not retire the selected backup and its unshared payload")
+			}
+			restore := t.TempDir()
+			args := append([]string{"bucket", "backup", "restore", middle.ID, restore, "--manifest-sha256", middle.ManifestSHA256}, options...)
+			if code, _, stderr := runCLI(t, args...); code != 0 {
+				t.Fatalf("restore the other live backup: %d %s", code, stderr)
+			}
+			if got, err := os.ReadFile(filepath.Join(restore, "shared")); err != nil || string(got) != "kept" {
+				t.Fatalf("restored shared payload = %q, %v", got, err)
+			}
+		})
 	}
 }
 

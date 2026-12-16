@@ -116,7 +116,7 @@ func cmdBucketBackupRun(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	policy := bucketBackupPolicy{Version: bucketBackupVersion, APIBase: endpoint, App: app, Bucket: bucket, Prefix: *prefix, Guarded: true}
-	var progress io.Writer = osStderr
+	progress := osStderr
 	if jsonOutput {
 		progress = io.Discard
 	}

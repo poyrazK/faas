@@ -31,9 +31,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/internal/localfile"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/appmetrics"
 	"github.com/onebox-faas/faas/pkg/secretscan"
@@ -707,39 +707,7 @@ func renderEnvPushScanNotes(findings []secretscan.Finding, w io.Writer) {
 // and the path to the file that passed the pre-open check. Parent directory
 // symlinks are supported, including macOS's /var alias.
 func openCustomerFile(path string) (*os.File, error) {
-	absIn, err := filepath.Abs(path)
-	if err != nil {
-		return nil, fmt.Errorf("could not absolutize %q: %w", path, err)
-	}
-	preInfo, err := os.Lstat(absIn)
-	if err != nil {
-		return nil, err
-	}
-	if preInfo.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("refusing to follow symlink at %q", path)
-	}
-	if !preInfo.Mode().IsRegular() {
-		return nil, fmt.Errorf("refusing non-regular file %q (mode %s)", path, preInfo.Mode())
-	}
-	f, err := os.OpenFile(absIn, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	postInfo, err := os.Lstat(absIn)
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(preInfo, opened) || !os.SameFile(opened, postInfo) {
-		_ = f.Close()
-		return nil, fmt.Errorf("refusing changed or non-regular file %q", path)
-	}
-	return f, nil
+	return localfile.OpenRegular(path)
 }
 
 // --- app scale / rename (called from cmdAppDispatch) ------------------------

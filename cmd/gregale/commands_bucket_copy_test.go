@@ -181,10 +181,10 @@ func (c *bucketCopyTestClient) GetObjectMultipartUpload(_ context.Context, _, bu
 	return c.session, nil
 }
 
-func (c *bucketCopyTestClient) SignObjectMultipartPart(_ context.Context, _, bucket, id string, number int,
+func (c *bucketCopyTestClient) SignObjectMultipartPart(ctx context.Context, _, bucket, id string, number int,
 	_ api.ObjectMultipartPartSignRequest,
 ) (api.ObjectSignedRequest, error) {
-	if _, err := c.GetObjectMultipartUpload(context.Background(), "", bucket, id); err != nil {
+	if _, err := c.GetObjectMultipartUpload(ctx, "", bucket, id); err != nil {
 		return api.ObjectSignedRequest{}, err
 	}
 	if number == 2 && c.interrupt.Swap(false) {

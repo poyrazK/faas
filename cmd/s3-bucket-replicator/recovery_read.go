@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/onebox-faas/faas/internal/localfile"
 	"github.com/onebox-faas/faas/pkg/s3replication"
 )
 
@@ -47,7 +48,7 @@ func runRecoveryRead(ctx context.Context, store s3replication.Store, flags recov
 		}
 		return fmt.Errorf("check recovery output: %w", err)
 	}
-	file, err := os.Open(flags.receipt)
+	file, err := localfile.OpenRegular(flags.receipt)
 	if err != nil {
 		return fmt.Errorf("open drill receipt: %w", err)
 	}

@@ -78,7 +78,7 @@ func (f *repairFlags) validate(flags *flag.FlagSet, policyID string) error {
 			hasMaxBytes = true
 		}
 	})
-	if hasMaxBytes && !(hasScrub && f.batch) {
+	if hasMaxBytes && (!hasScrub || !f.batch) {
 		return errors.New("--max-bytes requires --scrub-id and --batch")
 	}
 	if hasScrub {
