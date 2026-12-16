@@ -89,7 +89,10 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 		return result, errors.New("drain older backup writers and pass --confirm-legacy-writers-stopped to migrate this policy")
 	}
 
-	journal := bucketBackupVersionCleanupJournal{store: target, base: base + digest + "/", policy: plan.Policy, guardOwner: guard.Owner}
+	journal := bucketBackupVersionCleanupJournal{
+		store: target, base: base + digest + "/", policy: plan.Policy,
+		guardOwner: guard.Owner, pageCache: cache,
+	}
 	intent, _, err := readBucketBackupRecord[string](ctx, target, journal.base+"intent.json", bucketBackupPolicyRecordMax)
 	resume := err == nil
 	switch {
@@ -129,7 +132,7 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			}
 		}
 	}
-	report, completed, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume, cache)
+	report, completed, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume)
 	if err != nil {
 		return result, err
 	}
@@ -186,10 +189,10 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 }
 
 func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackupVersionCleanupJournal,
-	plan bucketBackupVersionCleanupPlan, retirement bucketBackupVersionRetirement, resume bool, cache *bucketBackupApplyPageCache,
+	plan bucketBackupVersionCleanupPlan, retirement bucketBackupVersionRetirement, resume bool,
 ) (bucketBackupRetentionReport, bucketBackupCleanupProgress, error) {
 	var progress bucketBackupCleanupProgress
-	scan := bucketBackupRetentionScanOptions{Versioned: true, guardOwner: journal.guardOwner, applyPages: cache}
+	scan := bucketBackupRetentionScanOptions{Versioned: true, guardOwner: journal.guardOwner, applyPages: journal.pageCache}
 	report, err := inspectBucketBackupRetention(ctx, journal.store, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, scan, plan.BackupID)
 	if err != nil {
 		return report, progress, err

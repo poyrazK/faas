@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,8 +23,12 @@ type applyPageTestStore struct {
 	stallListing bool
 }
 
-func (s *applyPageTestStore) OpenWithETag(ctx context.Context, key string) (io.ReadCloser, string, error) {
+func (s *applyPageTestStore) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	s.reads = append(s.reads, key)
+	return s.largeBackupStore.Open(ctx, key)
+}
+
+func (s *applyPageTestStore) OpenWithETag(ctx context.Context, key string) (io.ReadCloser, string, error) {
 	body, err := s.Open(ctx, key)
 	return body, cleanupRetryETag(s.current[key]), err
 }
@@ -175,6 +180,128 @@ func TestBucketBackupApplyFallsBackWhenPageListingStalls(t *testing.T) {
 			}
 			if !bytes.Equal(raw.Bytes(), body) || !slices.Equal(store.reads, []string{key}) {
 				t.Fatalf("expected verified provider GET, got %q from reads %v", raw.Bytes(), store.reads)
+			}
+		})
+	}
+}
+
+func TestBucketBackupApplyKeepsVerifiedPageWhenCacheWriteFails(t *testing.T) {
+	cache, err := openBucketBackupApplyPageCache(filepath.Join(t.TempDir(), "cleanup-state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bucketBackupManifestPageKey(uuid.NewString(), 0)
+	body := []byte("reviewed page")
+	store := &applyPageTestStore{largeBackupStore: largeBackupStore{current: map[string][]byte{key: body}}}
+	page := bucketBackupManifestPage{Size: int64(len(body)), SHA256: bucketBackupDigest(body)}
+	etag := cleanupRetryETag(body)
+	if err := os.Mkdir(cache.path(key, page.SHA256, etag), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var raw bytes.Buffer
+	if err := cache.read(t.Context(), store, key, page, etag, &raw); err != nil || !bytes.Equal(raw.Bytes(), body) {
+		t.Fatalf("verified provider page was rejected due to a local cache error: %q (%v)", raw.Bytes(), err)
+	}
+	store.current[key] = []byte("replaced page")
+	raw.Reset()
+	if err := cache.read(t.Context(), store, key, page, etag, &raw); !errors.Is(err, errBucketBackupPayloadMismatch) {
+		t.Fatalf("cache fallback accepted a changed provider page: %v", err)
+	}
+}
+
+type archivePageTestStore struct {
+	*cleanupRetryStore
+	pages *applyPageTestStore
+}
+
+func (s archivePageTestStore) OpenVersion(ctx context.Context, key, version string) (io.ReadCloser, error) {
+	return s.pages.OpenVersion(ctx, key, version)
+}
+
+func (s archivePageTestStore) OpenCurrentVersion(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	body, err := s.pages.OpenVersion(ctx, key, "initial")
+	return body, "initial", err
+}
+
+func (s archivePageTestStore) PutVersion(ctx context.Context, key string, raw io.Reader, size int64) (string, error) {
+	return s.pages.PutVersion(ctx, key, raw, size)
+}
+
+func (s archivePageTestStore) ListVersions(ctx context.Context, prefix, delimiter string, cursor s3backup.VersionCursor) (s3backup.VersionPage, error) {
+	return s.pages.ListVersions(ctx, prefix, delimiter, cursor)
+}
+
+func TestBucketBackupArchiveReusesVerifiedManifestPages(t *testing.T) {
+	for _, mode := range []string{"unversioned", "pinned"} {
+		t.Run(mode, func(t *testing.T) {
+			const policy = "reports"
+			run := uuid.NewString()
+			id := bucketBackupPolicyID(policy, run)
+			store := &applyPageTestStore{largeBackupStore: largeBackupStore{
+				current: map[string][]byte{}, exact: map[string][]byte{},
+			}}
+			cache, err := openBucketBackupApplyPageCache(filepath.Join(t.TempDir(), "cleanup-state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			payloadSHA := bucketBackupDigest([]byte("payload"))
+			manifest := bucketBackupManifest{
+				ID: id, PlanSHA256: payloadSHA, App: "demo", Bucket: uuid.NewString(), Prefix: "docs/",
+				Version: bucketBackupVersion, Objects: make([]bucketBackupObject, bucketBackupLegacyPolicyMaxObjects+1),
+			}
+			if mode == "pinned" {
+				manifest.Version = bucketBackupPinnedVersion
+			}
+			for i := range manifest.Objects {
+				object := bucketBackupObject{Key: fmt.Sprintf("docs/%05d", i), SHA256: payloadSHA,
+					Source: bucketSyncRemoteObject{SizeBytes: 7, ETag: `"source"`}}
+				if mode == "pinned" {
+					object.PayloadVersionID = "initial"
+				}
+				manifest.Objects[i] = object
+			}
+			checkpoints := remoteBucketBackupCheckpoints{target: store, base: bucketBackupPolicyKey(policy) + "runs/" + run + "/"}
+			ctx := t.Context()
+			receipt, err := publishBucketBackupPolicyManifest(ctx, store, manifest, checkpoints, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := bucketBackupManifestKey(id)
+			if _, _, err := readBucketBackupManifestAt(ctx, store, key, id, receipt.ManifestSHA256, receipt.ManifestVersionID, cache); err != nil {
+				t.Fatalf("warm manifest page cache: %v", err)
+			}
+
+			store.reads = nil
+			if mode == "pinned" {
+				records, journal := newCleanupRetryJournal(t)
+				journal.store, journal.pageCache = archivePageTestStore{cleanupRetryStore: records, pages: store}, cache
+				plan := bucketBackupVersionCleanupPlan{
+					Policy: policy, RunID: run, BackupID: id, ManifestKey: key,
+					ManifestSHA256: receipt.ManifestSHA256, ManifestVersionID: receipt.ManifestVersionID,
+				}
+				retirement, err := journal.prepareArchive(ctx, plan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if recovered, err := journal.loadArchive(ctx, plan); err != nil || recovered != retirement {
+					t.Fatalf("verify saved archive on retry: %+v (%v)", recovered, err)
+				}
+			} else {
+				plan := bucketBackupCleanupPlan{Policy: policy, RunID: run, BackupID: id, ManifestSHA256: receipt.ManifestSHA256}
+				for range 2 {
+					if err := retainBucketBackupOwnership(ctx, store, plan, cache); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			archive := bucketBackupRetiredManifestKey(policy, run)
+			if !slices.Contains(store.reads, archive) {
+				t.Fatal("cleanup did not read back the archived root")
+			}
+			for _, key := range store.reads {
+				if strings.Contains(key, "/manifest-pages/") {
+					t.Fatalf("archive verification reread provider page %s after a successful cached preflight", key)
+				}
 			}
 		})
 	}

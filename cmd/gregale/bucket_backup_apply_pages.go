@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
@@ -16,6 +17,7 @@ import (
 // manifest root. The cache contains no run observations or deletion evidence.
 type bucketBackupApplyPageCache struct {
 	directory string
+	warnWrite sync.Once
 }
 
 func openBucketBackupApplyPageCache(state string) (*bucketBackupApplyPageCache, error) {
@@ -135,7 +137,12 @@ func (c *bucketBackupApplyPageCache) read(ctx context.Context, target bucketBack
 		}
 		identity = etag
 	}
-	return persistBucketCheckpoint(c.path(key, page.SHA256, identity), "backup cleanup page", raw.Bytes())
+	if err := persistBucketCheckpoint(c.path(key, page.SHA256, identity), "backup cleanup page", raw.Bytes()); err != nil && !jsonOutput {
+		c.warnWrite.Do(func() {
+			PrintWarn(osStderr, "Could not save a verified manifest page in the retry cache (%s)", redactErrorText(err.Error()))
+		})
+	}
+	return ctx.Err()
 }
 
 func (c *bucketBackupApplyPageCache) path(key, digest, identity string) string {

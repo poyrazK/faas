@@ -82,16 +82,24 @@ func cmdBucketBackupRetentionApply(args []string) int {
 	if err != nil {
 		return printErr("Invalid backup destination", err)
 	}
-	result, err := applyBucketBackupCleanup(ctx, target, plan, observed, *legacy, cache)
-	if err != nil {
-		return printErr("Backup cleanup stopped", err)
+	result, applyErr := applyBucketBackupCleanup(ctx, target, plan, observed, *legacy, cache)
+	if applyErr == nil || len(result.Outcomes) > 0 {
+		var outputErr error
+		if jsonOutput {
+			outputErr = writeJSON(result)
+		} else if applyErr != nil {
+			_, outputErr = fmt.Fprintf(osStdout, "Verified %d completed deletion records for backup %s before cleanup stopped\n",
+				len(result.Outcomes), result.BackupID)
+		} else {
+			_, outputErr = fmt.Fprintf(osStdout, "Verified cleanup of backup %s with %d completed deletion records\n",
+				result.BackupID, len(result.Outcomes))
+		}
+		if outputErr != nil {
+			return printErr("Could not write backup cleanup result", errors.Join(applyErr, outputErr))
+		}
 	}
-	if jsonOutput {
-		return jsonOut(writeJSON(result))
-	}
-	if _, err := fmt.Fprintf(osStdout, "Verified cleanup of backup %s with %d completed deletion records\n",
-		result.BackupID, len(result.Outcomes)); err != nil {
-		return printErr("Could not write backup cleanup result", err)
+	if applyErr != nil {
+		return printErr("Backup cleanup stopped", applyErr)
 	}
 	return 0
 }
@@ -154,7 +162,7 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 			return result, errors.New("cleanup intent does not match the reviewed plan")
 		}
 	}
-	if err := retainBucketBackupOwnership(ctx, target, plan); err != nil {
+	if err := retainBucketBackupOwnership(ctx, target, plan, cache); err != nil {
 		return result, err
 	}
 	if plan.Manifest != nil {
@@ -177,11 +185,16 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 			outcome, err := deleteBucketBackupWithJournal(ctx, target, journal, deletion)
 			return checkedDeletion{outcome: outcome, err: err}
 		})
+		var failures []error
 		for _, item := range outcomes {
 			if item.err != nil {
-				return result, item.err
+				failures = append(failures, item.err)
+			} else {
+				result.Outcomes = append(result.Outcomes, item.outcome)
 			}
-			result.Outcomes = append(result.Outcomes, item.outcome)
+		}
+		if err := errors.Join(failures...); err != nil {
+			return result, err
 		}
 	}
 	return result, nil
@@ -259,18 +272,18 @@ func enableBucketBackupGuardProtocol(ctx context.Context, target bucketBackupPol
 	return nil
 }
 
-func retainBucketBackupOwnership(ctx context.Context, target bucketBackupCleanupStore, plan bucketBackupCleanupPlan) error {
+func retainBucketBackupOwnership(ctx context.Context, target bucketBackupStore, plan bucketBackupCleanupPlan, cache *bucketBackupApplyPageCache) error {
 	key := bucketBackupRetiredManifestKey(plan.Policy, plan.RunID)
-	_, _, err := readBucketBackupManifestAt(ctx, target, key, plan.BackupID, plan.ManifestSHA256, "")
+	_, _, err := readBucketBackupManifestAt(ctx, target, key, plan.BackupID, plan.ManifestSHA256, "", cache)
 	if !errors.Is(err, s3backup.ErrMissing) {
 		return err
 	}
-	_, data, err := readBucketBackupManifestAt(ctx, target, bucketBackupManifestKey(plan.BackupID), plan.BackupID, plan.ManifestSHA256, "")
+	_, data, err := readBucketBackupManifestAt(ctx, target, bucketBackupManifestKey(plan.BackupID), plan.BackupID, plan.ManifestSHA256, "", cache)
 	if err != nil {
 		return err
 	}
 	putErr := target.Put(ctx, key, bytes.NewReader(data), int64(len(data)))
-	if _, _, err := readBucketBackupManifestAt(ctx, target, key, plan.BackupID, plan.ManifestSHA256, ""); err != nil {
+	if _, _, err := readBucketBackupManifestAt(ctx, target, key, plan.BackupID, plan.ManifestSHA256, "", cache); err != nil {
 		return fmt.Errorf("could not verify the retired backup ownership record: %w", errors.Join(putErr, err))
 	}
 	return nil
@@ -319,16 +332,28 @@ func validBucketBackupDeletionOutcome(value string) bool {
 	return value == "deleted" || value == "verified_absent"
 }
 
-func qualifyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupStore, key string) error {
+func qualifyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupStore, key string) (err error) {
 	body := []byte("gregale-retention-condition-check-" + uuid.NewString())
-	if err := target.Put(ctx, key, bytes.NewReader(body), int64(len(body))); err != nil {
-		return err
+	other := []byte("gregale-condition-must-reject-" + uuid.NewString())
+	seedErr := target.Put(ctx, key, bytes.NewReader(body), int64(len(body)))
+	if errors.Is(seedErr, s3backup.ErrPrecondition) {
+		return seedErr
+	}
+	// The initial PUT may have committed even when its response was lost.
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if cleanupErr := removeBucketBackupCleanupProbe(cleanupCtx, target, key, body, other); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("clean up qualification key %q: %w", key, cleanupErr))
+		}
+	}()
+	if seedErr != nil {
+		return seedErr
 	}
 	identity, err := target.Head(ctx, key)
 	if err != nil {
 		return err
 	}
-	other := []byte("gregale-condition-must-reject-" + uuid.NewString())
 	badETag := "\"" + bucketBackupDigest(other)[:32] + "\""
 	if badETag == identity.ETag {
 		return errors.New("could not generate a different probe ETag")
@@ -337,16 +362,32 @@ func qualifyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupS
 	replaceErr := target.Replace(ctx, key, badETag, bytes.NewReader(other), int64(len(other)))
 	deleteErr := target.DeleteMatch(ctx, key, badETag)
 	present, headErr := target.Head(ctx, key)
-	if headErr == nil {
-		cleanupErr := target.DeleteMatch(ctx, key, present.ETag)
-		_, goneErr := target.Head(ctx, key)
-		if !errors.Is(goneErr, s3backup.ErrMissing) {
-			headErr = errors.Join(cleanupErr, goneErr, errors.New("cleanup probe still exists"))
-		}
-	}
 	if !errors.Is(putErr, s3backup.ErrPrecondition) || !errors.Is(replaceErr, s3backup.ErrPrecondition) ||
 		!errors.Is(deleteErr, s3backup.ErrPrecondition) || headErr != nil || present != identity {
 		return errors.Join(errors.New("destination failed a conditional write or delete probe"), headErr)
+	}
+	return nil
+}
+
+func removeBucketBackupCleanupProbe(ctx context.Context, target bucketBackupCleanupStore, key string, initial, alternate []byte) error {
+	body, etag, err := target.OpenWithETag(ctx, key)
+	if errors.Is(err, s3backup.ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, int64(max(len(initial), len(alternate)))+1))
+	closeBucketResource(body)
+	if err != nil {
+		return err
+	}
+	if !s3backup.ValidExactETag(etag) || (!bytes.Equal(raw, initial) && !bytes.Equal(raw, alternate)) {
+		return errors.New("qualification object no longer matches the probe")
+	}
+	deleteErr := target.DeleteMatch(ctx, key, etag)
+	if _, err := target.Head(ctx, key); !errors.Is(err, s3backup.ErrMissing) {
+		return errors.Join(deleteErr, err, errors.New("cleanup probe still exists"))
 	}
 	return nil
 }

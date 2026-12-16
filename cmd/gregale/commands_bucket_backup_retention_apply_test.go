@@ -260,9 +260,31 @@ func TestBucketBackupRetentionBatchesUnversionedPayloadRequests(t *testing.T) {
 		t.Fatalf("plan cleanup for two payloads: %d %s %s (%v)", code, stdout, stderr, err)
 	}
 	applying.Store(true)
+	payloadKeys := []string{retentionTestPayloadKey(middle.ID, "docs/pending-a"), retentionTestPayloadKey(middle.ID, "docs/pending-b")}
+	slices.Sort(payloadKeys)
+	data.mu.Lock()
+	data.failDelete = payloadKeys[0]
+	data.mu.Unlock()
+	apply := []string{"bucket", "backup", "retention-apply", path, "--timeout", "10s", "--json",
+		"--confirm", "--plan-sha256", plan.SHA256, "--confirm-legacy-writers-stopped"}
+	code, stdout, stderr = runCLI(t, apply...)
+	var partial struct {
+		Outcomes []struct {
+			Key   string `json:"key"`
+			State string `json:"state"`
+		} `json:"outcomes"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &partial); err != nil || code == 0 ||
+		!strings.Contains(stderr, "could not confirm deletion") || len(partial.Outcomes) != 2 ||
+		partial.Outcomes[0].Key != middle.ManifestKey ||
+		partial.Outcomes[1].Key != payloadKeys[1] || partial.Outcomes[1].State != "deleted" {
+		t.Fatalf("cleanup did not report the manifest and successful sibling from the failed batch: %d %s %s (%v)", code, stdout, stderr, err)
+	}
+	data.mu.Lock()
+	data.failDelete = ""
+	data.mu.Unlock()
 	for range 2 {
-		code, _, stderr := runCLI(t, "bucket", "backup", "retention-apply", path, "--timeout", "10s",
-			"--confirm", "--plan-sha256", plan.SHA256, "--confirm-legacy-writers-stopped")
+		code, _, stderr := runCLI(t, apply...)
 		if code != 0 {
 			t.Fatalf("apply cleanup plan or reconcile its outcomes: %d %s", code, stderr)
 		}
@@ -271,5 +293,31 @@ func TestBucketBackupRetentionBatchesUnversionedPayloadRequests(t *testing.T) {
 		if retentionFixtureContains(data, retentionTestPayloadKey(middle.ID, key)) {
 			t.Errorf("reviewed payload %s survived cleanup", key)
 		}
+	}
+}
+
+func TestBucketBackupRetentionRemovesProbeAfterFailedHead(t *testing.T) {
+	data, old, _, _ := seedBucketBackupRetention(t)
+	data.allowCleanup, data.failProbeHeadOnce = true, true
+	target := serveBucketBackupRetention(t, data, false)
+	configureBucketBackupRetentionTest(t, target)
+	options := []string{"--endpoint", target.URL, "--region", "test", "--destination", "backups"}
+	path, digest := saveRetentionCleanupFixture(t, old.ID, options)
+	apply := []string{"bucket", "backup", "retention-apply", path, "--confirm", "--plan-sha256", digest, "--confirm-legacy-writers-stopped"}
+	if code, _, stderr := runCLI(t, apply...); code == 0 || !strings.Contains(stderr, "destination conditional requests are unverified") {
+		t.Fatalf("cleanup did not surface the failed probe HEAD: %d %s", code, stderr)
+	}
+	if !retentionFixtureContains(data, old.ManifestKey) {
+		t.Fatal("a failed qualification retired the backup")
+	}
+	data.mu.Lock()
+	for key := range data.entries {
+		if strings.Contains(key, "/cleanup/probes/") {
+			t.Errorf("unversioned qualification left a probe behind: %s", key)
+		}
+	}
+	data.mu.Unlock()
+	if code, _, stderr := runCLI(t, apply...); code != 0 {
+		t.Fatalf("cleanup could not retry after the failed probe: %d %s", code, stderr)
 	}
 }

@@ -30,6 +30,7 @@ type bucketBackupVersionCleanupJournal struct {
 	base       string
 	policy     string
 	guardOwner string
+	pageCache  *bucketBackupApplyPageCache
 }
 
 func saveExactVersionCleanupRecord[T comparable](ctx context.Context, target bucketBackupPolicyStore, key string, record T) error {
@@ -69,7 +70,7 @@ func (j bucketBackupVersionCleanupJournal) loadArchive(ctx context.Context, plan
 
 func (j bucketBackupVersionCleanupJournal) prepareArchive(ctx context.Context, plan bucketBackupVersionCleanupPlan) (bucketBackupVersionRetirement, error) {
 	record := bucketBackupVersionRetirement{ManifestVersionID: plan.ManifestVersionID}
-	_, data, err := readBucketBackupManifestAt(ctx, j.store, plan.ManifestKey, plan.BackupID, plan.ManifestSHA256, plan.ManifestVersionID)
+	_, data, err := readBucketBackupManifestAt(ctx, j.store, plan.ManifestKey, plan.BackupID, plan.ManifestSHA256, plan.ManifestVersionID, j.pageCache)
 	if err != nil {
 		return record, err
 	}
@@ -123,7 +124,7 @@ func (j bucketBackupVersionCleanupJournal) verifyArchive(ctx context.Context, pl
 		return errors.New("cleanup archive does not match the reviewed manifest version")
 	}
 	_, _, err := readBucketBackupManifestAt(ctx, j.store, bucketBackupRetiredManifestKey(plan.Policy, plan.RunID),
-		plan.BackupID, plan.ManifestSHA256, record.ArchiveVersionID)
+		plan.BackupID, plan.ManifestSHA256, record.ArchiveVersionID, j.pageCache)
 	if err != nil {
 		return fmt.Errorf("verify versioned ownership archive: %w", err)
 	}

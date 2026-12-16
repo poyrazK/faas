@@ -147,6 +147,7 @@ type retentionTestObjects struct {
 	entries                map[string][]byte
 	allowCleanup           bool
 	failDelete             string
+	failProbeHeadOnce      bool
 	ignoreDeleteConditions bool
 	runsPerPage            int
 	runReceiptReads        int
@@ -281,6 +282,11 @@ func serveBucketBackupRetention(t *testing.T, data *retentionTestObjects, broken
 		}
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
+			if r.Method == http.MethodHead && data.failProbeHeadOnce && strings.Contains(key, "/cleanup/probes/") {
+				data.failProbeHeadOnce = false
+				writeError(http.StatusInternalServerError, "InternalError")
+				return
+			}
 			if !found {
 				writeError(http.StatusNotFound, "NoSuchKey")
 				return
