@@ -435,9 +435,9 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict := check("24h"); !verdict.Passed || verdict.EvidenceRunID != id ||
-		verdict.LastSuccess == nil || verdict.LastSuccess.ID != id {
-		t.Fatalf("renaming the app hid its passing rehearsal: %+v", verdict)
+	if verdict := check("24h"); verdict.Status != "stale" || verdict.Passed || verdict.Code != "rehearsal_configuration_changed" ||
+		verdict.LatestAttempt == nil || verdict.LatestAttempt.ID != id || verdict.LastSuccess == nil || verdict.LastSuccess.ID != id {
+		t.Fatalf("renaming the app should preserve its passing rehearsal and flag configuration drift: %+v", verdict)
 	}
 	if rec := probe(database.ID, environment.ID); rec.Code != http.StatusOK {
 		t.Fatalf("renamed app could not reuse its saved probe: %d %s", rec.Code, rec.Body)

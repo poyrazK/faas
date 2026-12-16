@@ -12,7 +12,7 @@ import unittest
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from gregale_sandbox_e2b import NotFoundException, Sandbox, UnsupportedException, Volume
+from gregale_sandbox_e2b import AsyncSandbox, AsyncVolume, NotFoundException, Sandbox, UnsupportedException, Volume
 
 
 class _Response:
@@ -102,6 +102,47 @@ class StorageTest(unittest.TestCase):
             Volume.delete("data", **hidden)
         with self.assertRaises(NotFoundException):
             Sandbox.delete_checkpoint("warm", **hidden)
+
+
+class AsyncStorageTest(unittest.IsolatedAsyncioTestCase):
+    async def test_async_checkpoints_and_volumes(self) -> None:
+        k = {"id": "kp-1", "name": "warm", "state": "ready"}
+
+        def answer(method: str, path: str, body: Any) -> Tuple[int, Any]:
+            routes = {
+                ("GET", "/v1/sandbox-checkpoints"): (200, {"items": [k]}),
+                ("GET", "/v1/sandbox-checkpoints/warm"): (200, k),
+                ("DELETE", "/v1/sandbox-checkpoints/warm"): (204, None),
+                ("POST", "/v1/sandbox-volumes"): (201, VOL),
+                ("GET", "/v1/sandbox-volumes"): (200, {"items": [VOL]}),
+                ("GET", "/v1/sandbox-volumes/data"): (200, VOL),
+                ("GET", "/v1/sandbox-volumes/data/versions"): (200, {"items": []}),
+                ("POST", "/v1/sandbox-volumes/data/versions"): (202, VOL),
+                ("PATCH", "/v1/sandbox-volumes/data"): (200, {**VOL, "size_gb": 20}),
+                ("DELETE", "/v1/sandbox-volumes/data"): (204, None),
+            }
+            return routes.get((method, path), (404, {"code": "sandbox_volume_not_found"}))
+
+        calls, opts = fake(answer)
+        self.assertEqual((await AsyncSandbox.list_checkpoints(**opts))[0].name, "warm")
+        self.assertEqual((await AsyncSandbox.get_checkpoint("warm", **opts)).state, "ready")
+        self.assertTrue(await AsyncSandbox.delete_checkpoint("warm", **opts))
+        self.assertEqual((await AsyncVolume.create("data", size_gb=10, **opts))["id"], "v-1")
+        self.assertEqual(len(await AsyncVolume.list(**opts)), 1)
+        self.assertEqual((await AsyncVolume.get("data", **opts))["name"], "data")
+        self.assertEqual(await AsyncVolume.list_versions("data", **opts), [])
+        self.assertEqual((await AsyncVolume.publish("data", **opts))["id"], "v-1")
+        self.assertEqual((await AsyncVolume.grow("data", 20, **opts))["size_gb"], 20)
+        self.assertTrue(await AsyncVolume.delete("data", **opts))
+        self.assertFalse(await AsyncVolume.delete("gone", **opts))
+        self.assertEqual(len(calls), 11)
+
+    async def test_async_off_for_the_account(self) -> None:
+        _, off = fake(lambda m, p, b: (422, {"code": "sandbox_unsupported", "detail": "volumes: not available"}))
+        with self.assertRaises(UnsupportedException):
+            await AsyncVolume.create("data", **off)
+        with self.assertRaises(UnsupportedException):
+            await AsyncSandbox.list_checkpoints(**off)
 
 
 if __name__ == "__main__":

@@ -191,6 +191,11 @@ type Handler struct {
 	// session booting the platform Ubuntu base that agent-pool imaged
 	// stages, ahead of UbuntuImage (ADR-20261128180407 amendment 2).
 	UbuntuBase bool
+	// Repair is FAAS_SANDBOX_REPAIR=1: hosted repair (GitHub repair
+	// proposals and promotion repair patches) runs in Ubuntu repair
+	// sandboxes. It needs the Ubuntu preset (UbuntuImage or UbuntuBase), so
+	// the operator turns the preset on without launching repair.
+	Repair bool
 	// EphemeralShape returns the operator's sandbox_ephemeral_shape for a
 	// plan (ADR-20261128180407 §3); nil or a disabled shape keeps today's
 	// caps.
