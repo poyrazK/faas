@@ -1923,6 +1923,17 @@ test-sandbox-e2b: ## @gregale/sandbox-e2b (E2B-compatible client, ADR-2026102709
 test-sandbox-e2b-python: ## gregale-sandbox-e2b (E2B-compatible Python client, ADR-20261027090013 §12) unit tests; needs Python 3.12+, no packages
 	@cd sdk/sandbox-e2b-python && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -m unittest discover -s tests
 
+.PHONY: test-langchain-gregale
+test-langchain-gregale: ## langchain-gregale (Deep Agents sandbox backend, ADR-20261027090013 §12) unit tests against the pinned Deep Agents; needs Python 3.12+ and network for pip
+	@cd sdk/langchain-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
+.PHONY: test-mastra-sandbox
+test-mastra-sandbox: ## @gregale/mastra-sandbox (Mastra workspace sandbox, ADR-20261027090013 §12) unit tests against the pinned @mastra/core; needs Node 22.13+ and npm
+	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
+	@cd sdk/mastra-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
 .PHONY: auth-staging-check auth-staging-canary
 auth-staging-check: ## Application Auth canary harness contracts without provider calls (ADR-1190)
 	@node --test tests/auth/staging/*.test.mjs
