@@ -688,7 +688,7 @@ This describes group identity, without establishing an incident's root cause.
 
 ### Runtime failure occurrences
 
-Runtime failures (ADR-20261215205834) arrive with `source_kind: "runtime"` and
+Runtime failures arrive with `source_kind: "runtime"` and
 `grouping_strategy: "runtime-v1"` (grouping version 5). The `exception_type`
 is the failure kind, and it alone is the group identity within an app:
 
