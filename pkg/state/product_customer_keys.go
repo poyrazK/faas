@@ -36,8 +36,8 @@ type ProductCustomerKeyStore interface {
 
 func validProductCustomerKeyRecord(r ProductCustomerKeyRecord) error {
 	k := r.Key
-	if !validProductUUID(k.ID) || !validProductUUID(r.AccountID) || !validProductUUID(r.AppID) || !validProductUUID(k.TenantID) ||
-		!validProductUUID(r.AuthAppID) || !validProductUUID(r.OrganizationID) || !productcontrol.ValidKeyPrefix(k.Prefix) ||
+	if !validProductUUID(k.ID) || !productKeyOwnerID(r.AccountID) || !productKeyOwnerID(r.AppID) || !validProductUUID(k.TenantID) ||
+		!productKeyOwnerID(r.AuthAppID) || !validProductUUID(r.OrganizationID) || !productcontrol.ValidKeyPrefix(k.Prefix) ||
 		len(r.Hash) != 64 || !productcontrol.ValidKeyName(k.Name) || len(k.Permissions) == 0 ||
 		!slices.Equal(k.Permissions, productcontrol.KeyPermissionList(productcontrol.KeyPermissionSet(k.Permissions))) ||
 		len(k.Features) > api.ProductControlMaxFeatures || k.CreatedBy.ActorID == "" || len(k.CreatedBy.ActorID) > 128 ||
@@ -56,7 +56,14 @@ func validProductCustomerKeyRecord(r ProductCustomerKeyRecord) error {
 }
 
 func validProductCustomerKeyScope(account, app, tenant string) bool {
-	return validProductUUID(account) && validProductUUID(app) && validProductUUID(tenant)
+	return productKeyOwnerID(account) && productKeyOwnerID(app) && validProductUUID(tenant)
+}
+
+// productKeyOwnerID accepts an account or app ID in either form the stores
+// issue, as operationUUID does.
+func productKeyOwnerID(id string) bool {
+	_, err := operationUUID(id)
+	return err == nil
 }
 
 func productCustomerKeyRevoker(by string) bool {
