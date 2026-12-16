@@ -171449,8 +171449,8 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
@@ -171477,6 +171477,28 @@ components:
             debug_request_id: { type: string, format: uuid }
             attribution: { type: string }
             grouping_explanation: { $ref: '#/components/schemas/IssueGroupingExplanation' }
+            runtime_logs: { $ref: '#/components/schemas/IssueRuntimeLogs' }
+
+    IssueRuntimeLogs:
+      description: "A runtime failure occurrence's last log lines: pending until the instance's log archive is read, attached with up to 20 redacted lines from the five minutes before the failure (oldest first), or none when nothing was archived within 15 minutes. Present only in issue detail; never sent in webhooks, Slack, email or tracker tickets."
+      type: object
+      readOnly: true
+      required: [status, lines]
+      properties:
+        status: { type: string, enum: [pending, attached, none] }
+        lines:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/IssueRuntimeLogLine' }
+
+    IssueRuntimeLogLine:
+      description: "One archived log line the instance wrote before a runtime failure."
+      type: object
+      required: [at, stream, line]
+      properties:
+        at: { type: string, format: date-time }
+        stream: { type: string, enum: [stdout, stderr] }
+        line: { type: string, maxLength: 1024, description: "Redacted and capped at 1 KiB, like an exception message." }
 
     IssueRelease:
       description: "Immutable deployment metadata and aggregate observations for one issue."

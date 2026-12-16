@@ -1838,6 +1838,8 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// ADR-20261018083536 slice C: build and deploy events into the ledger.
 		go logsearch.NewProjector(srv.store, time.Now, ops.Registry(), log).Run(ctx)
 	}
+	// ADR-20261215205834: runtime failures open Gregale Issues.
+	srv.startRuntimeIssueProjector(ctx, ops.Registry(), log)
 	// ADR-20261024222102: lets the vmmd forwarding alert tell a failure from
 	// the refusals apid answers while log search is off.
 	logIngest := prometheus.NewGauge(prometheus.GaugeOpts{
