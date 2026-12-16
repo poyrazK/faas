@@ -1,6 +1,6 @@
 import unittest
 
-from verify import check, INVENTORY, INVOKE
+from verify import check, INVENTORY, INVOKE, REQUIRED
 
 
 class ReleaseInventory(unittest.TestCase):
@@ -10,7 +10,8 @@ class ReleaseInventory(unittest.TestCase):
             "name": "gregale",
             "endpoint": self.origin + INVOKE,
             "tools": [{"name": name, "description": "test",
-                       "inputSchema": {"type": "object", "properties": {}}}
+                       "inputSchema": {"type": "object", "required": REQUIRED[name],
+                                       "properties": {k: {} for k in REQUIRED[name]}}}
                       for name in INVENTORY["core"]],
         }
 
@@ -37,17 +38,17 @@ class ReleaseInventory(unittest.TestCase):
     def test_enqueue_compatibility(self):
         self.manifest["tools"].append({"name": "gregale_enqueue", "description": "enqueue",
             "inputSchema": {"type": "object", "properties": {
-                "result_schema": {}, "required_artifacts": {"type": "array"}},
-                "required": ["result_schema"]}})
+                "queue": {}, "payload": {}, "result_schema": {}, "required_artifacts": {"type": "array"}},
+                "required": ["queue", "payload", "result_schema"]}})
         report = check(self.manifest, None, self.origin)
         self.assertIn("gregale_enqueue missing optional result_schema", report["errors"])
 
     def test_enqueue_contract_matches_publication_profile(self):
         for name in ("gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"):
             with self.subTest(tool=name):
-                props = {"result_schema": {}}
+                props = {"result_schema": {}, **{k: {} for k in REQUIRED[name]}}
                 self.manifest["tools"].append({"name": name, "description": "enqueue",
-                    "inputSchema": {"type": "object", "properties": props}})
+                    "inputSchema": {"type": "object", "properties": props, "required": REQUIRED[name]}})
                 self.assertEqual(check(self.manifest, ["queues"], self.origin)["errors"], [])
                 self.assertIn(name + " missing optional required_artifacts",
                               check(self.manifest, None, self.origin)["errors"])
@@ -56,6 +57,25 @@ class ReleaseInventory(unittest.TestCase):
                 self.assertIn(name + " advertises required_artifacts without publication support",
                               check(self.manifest, ["queues"], self.origin)["errors"])
                 self.manifest["tools"].pop()
+
+    def test_every_tool_has_a_contract(self):
+        self.assertEqual(set(REQUIRED), {name for group in INVENTORY.values() for name in group})
+
+    def test_missing_or_weakened_arguments(self):
+        for name in ("gregale_enqueue", "gregale_enqueue_after", "gregale_enqueue_batch",
+                     "gregale_claim_work", "gregale_ask_human", "gregale_run"):
+            for field in REQUIRED[name]:
+                with self.subTest(name=name, field=field):
+                    props = {k: {} for k in REQUIRED[name]}
+                    props["result_schema"] = {}
+                    schema = {"type": "object", "properties": props,
+                              "required": [k for k in REQUIRED[name] if k != field]}
+                    self.manifest["tools"].append({"name": name, "description": "test", "inputSchema": schema})
+                    for _ in range(2):
+                        errors = check(self.manifest, ["queues"], self.origin)["errors"]
+                        self.assertTrue(any(e.startswith(name + " ") for e in errors))
+                        props.pop(field, None)
+                    self.manifest["tools"].pop()
 
     def test_invalid_response(self):
         for manifest in (None, [], {}, {"name": "gregale", "tools": [None]}):

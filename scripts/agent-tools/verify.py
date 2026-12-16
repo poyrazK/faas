@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 INVENTORY = json.loads(Path(__file__).with_name("inventory.json").read_text())
+REQUIRED = json.loads(Path(__file__).with_name("required.json").read_text())
 INVOKE = "/v1/agent-tools/invoke"
 
 
@@ -36,6 +37,13 @@ def check_schema(name, schema, publications):
         if name in {"gregale_validate_work_output", "gregale_complete_work"}:
             if "result" not in props or "result" in required:
                 return "missing optional result"
+    expected = REQUIRED.get(name)
+    if expected is None:
+        return "no required argument contract"
+    if sorted(required) != sorted(expected):
+        return "expected required arguments " + str(expected)
+    if any(not isinstance(props[key], dict) for key in required):
+        return "invalid required property schema"
     return None
 
 

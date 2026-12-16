@@ -28,7 +28,7 @@ func cmdMCPConnections(args []string) int {
 		return cmdMCPConnectionBudget(args[1:])
 	}
 	if len(args) > 0 && args[0] == "limits" {
-		return cmdMCPConnectionLimits(args[1:])
+		return cmdMCPConnectionLimits("", args[1:])
 	}
 	if len(args) > 0 && args[0] == "approvals" {
 		return cmdMCPConnectionApprovals(args[1:])

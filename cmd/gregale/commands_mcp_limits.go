@@ -15,7 +15,7 @@ const mcpLimitsUsage = "usage: gregale mcp connection limit get <id> | --self or
 
 // cmdMCPConnectionLimits shows or sets an agent connection's runaway
 // guardrails (ADR-20261213183141 §5).
-func cmdMCPConnectionLimits(args []string) int {
+func cmdMCPConnectionLimits(verb string, args []string) int {
 	fs := newFlagSet("mcp-connections-limits", flag.ContinueOnError)
 	self := fs.Bool("self", false, "the calling agent's own limits (with its agent key)")
 	sandboxes := fs.String("sandboxes", "", "open sandboxes the agent may hold, or default")
@@ -34,6 +34,20 @@ func cmdMCPConnectionLimits(args []string) int {
 	body, err := limitsChange(map[string]string{"sandboxes": *sandboxes, "run_sandboxes": *runSandboxes, "writes_per_minute": *writes}, *def, *resume)
 	if err != nil {
 		return printErr("Agent limits", err)
+	}
+	if verb == "get" {
+		writeFlag := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name != "self" {
+				writeFlag = true
+			}
+		})
+		if writeFlag {
+			return printErr("Agent limits", errors.New("limit get accepts no change flags. Use limit set to change limits"))
+		}
+	}
+	if verb == "set" && len(body) == 0 {
+		return printErr("Agent limits", errors.New("limit set requires at least one change"))
 	}
 	if len(body) > 0 && *self {
 		return printErr("Agent limits", errors.New("an agent cannot change its own limits; a person runs this with the connection id"))
