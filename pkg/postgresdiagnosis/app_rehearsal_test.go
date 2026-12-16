@@ -54,6 +54,7 @@ func TestAppRecoveryRehearsalPlanPinsCurrentServingInputs(t *testing.T) {
 		{name: "history from a replacement environment", status: "unknown", code: "rehearsal_probe_history_unavailable", latest: true, probeHistory: "replaced"},
 		{name: "future completion time", status: "unknown", code: "rehearsal_probe_history_unavailable", latest: true, probeHistory: "future"},
 		{name: "latest policy-only suggestion", status: "unknown", code: "restore_history_bounds_unverified", latest: true, history: "policy"},
+		{name: "latest pins native candidate", status: "ready", code: "rehearsal_preflight_ready", execution: "requires_approval", latest: true, history: "native policy"},
 		{name: "latest suggestion outside confirmed bounds", status: "unknown", code: "restore_window_unknown", latest: true, history: "outside range"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,12 +99,13 @@ func TestAppRecoveryRehearsalPlanPinsCurrentServingInputs(t *testing.T) {
 						EnvironmentID: environmentID, Kind: "databases", Total: int64(len(items)), Items: items})
 				case "/v1/orgs/commerce/postgres/databases/" + databaseID + "/restore-drill-runs/plan":
 					restoreReads.Add(1)
-					if query := r.URL.Query(); tc.latest && query.Has("point_in_time") || !tc.latest && query.Get("point_in_time") != point {
+					if query := r.URL.Query(); query.Get("app_rehearsal") != "true" ||
+						tc.latest && query.Has("point_in_time") || !tc.latest && query.Get("point_in_time") != point {
 						t.Errorf("wrong restore point query %s", r.URL.RawQuery)
 					}
 					result := api.ManagedPostgresRestoreDrillPlan{SourceDatabaseID: databaseID, EvaluatedAt: req.PointInTime.Add(time.Hour),
-						PointInTime: &req.PointInTime, Status: "ready", Code: "restore_drill_ready", NextAction: "start_restore_drill",
-						CopyTTLSeconds: 7200, Billing: "standard_branch_usage", CommandArgs: []string{"gregale", "postgres"},
+						PointInTime: &req.PointInTime, Status: "ready", Code: "rehearsal_restore_ready", NextAction: "review_rehearsal_plan",
+						CopyTTLSeconds: 7200, Billing: "standard_branch_usage",
 						BranchCapacity: &api.ManagedPostgresRestoreDrillBranchCapacity{Limit: 2, Used: 1, Available: 1}}
 					if tc.latest {
 						result.RestoreReadiness = &api.ManagedPostgresRestoreReadiness{Status: "available", Code: "restore_window_available",
@@ -115,6 +117,10 @@ func TestAppRecoveryRehearsalPlanPinsCurrentServingInputs(t *testing.T) {
 						result.Status, result.Code, result.NextAction = "unknown", "restore_history_bounds_unverified", "verify_restore_point"
 						result.RestoreReadiness.Status, result.RestoreReadiness.Code, result.RestoreReadiness.Range = "unknown", result.Code, nil
 						result.CommandArgs = nil
+					case "native policy":
+						result.Code = api.RestoreRehearsalPolicyCandidate
+						result.RestoreReadiness.Status, result.RestoreReadiness.Code, result.RestoreReadiness.Range = "unknown", "restore_window_unknown", nil
+						result.RestoreReadiness.ConfiguredWindowSeconds = int64((24 * time.Hour).Seconds())
 					case "outside range":
 						result.RestoreReadiness.Range.Latest = point
 					}

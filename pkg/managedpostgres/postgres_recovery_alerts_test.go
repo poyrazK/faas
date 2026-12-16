@@ -373,6 +373,25 @@ func TestPostgresRecoveryAlertsRequireCurrentScheduledChecks(t *testing.T) {
 		!slices.Equal(command.CommandArgs, []string{"gregale", "postgres", "drill", "schedule", "run-now", source.ID, "--schedule-revision", edited, "--wait", "--json"}) {
 		t.Fatalf("wrong stale-evidence command: %+v", command)
 	}
+	// The old policy writer changes the legacy deadline alongside the policy.
+	// Keep the new evaluator active when that request hits an older replica.
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_recovery_alert_policies
+		SET max_age_seconds=900, backup_grace_seconds=120, evaluate_at=$2
+		WHERE source_database_id=$1`, source.ID, clock); err != nil {
+		t.Fatalf("legacy settings update rejected the strict policy: %v", err)
+	}
+	var legacyBlocked bool
+	var scheduledAt time.Time
+	if err := pool.QueryRow(ctx, `SELECT evaluate_at='infinity'::timestamptz, scheduled_evaluate_at
+		FROM managed_postgres_recovery_alert_policies WHERE source_database_id=$1`, source.ID).Scan(&legacyBlocked, &scheduledAt); err != nil ||
+		!legacyBlocked || !scheduledAt.Equal(clock) {
+		t.Fatalf("legacy write did not reschedule the strict evaluator: %t %s (%v)", legacyBlocked, scheduledAt, err)
+	}
+	view = evaluate()
+	if view.Policy == nil || !view.Policy.RequiresScheduledChecks() || view.Policy.MaxAgeSeconds != 900 ||
+		view.Policy.BackupGraceSeconds == nil || *view.Policy.BackupGraceSeconds != 120 {
+		t.Fatalf("legacy write lost the requested policy or strict mode: %+v", view.Policy)
+	}
 	required = false
 	view = setPolicy(&required)
 	if view.Policy.RequireScheduledChecks != nil && *view.Policy.RequireScheduledChecks ||

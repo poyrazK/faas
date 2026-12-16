@@ -12871,6 +12871,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RestoreDrillPlanPoint'
         - $ref: '#/components/parameters/RestoreDrillPlanTable'
+        - $ref: '#/components/parameters/RestoreDrillPlanAppRehearsal'
       responses:
         '200':
           description: Personal database drill plan and its suggested next action
@@ -89038,6 +89039,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RestoreDrillPlanPoint'
         - $ref: '#/components/parameters/RestoreDrillPlanTable'
+        - $ref: '#/components/parameters/RestoreDrillPlanAppRehearsal'
       responses:
         '200':
           description: Organization database drill plan with its proposed restore point and capacity evidence
@@ -93605,6 +93607,11 @@ components:
       in: query
       description: Optional unquoted schema.table name for the future SQL check.
       schema: { type: string, pattern: '^[a-z_][a-z_0-9]{0,62}\.[a-z_][a-z_0-9]{0,62}$' }
+    RestoreDrillPlanAppRehearsal:
+      name: app_rehearsal
+      in: query
+      description: Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+      schema: { type: boolean, default: false }
     RestoreDrillMaxAge:
       name: max_age
       in: query

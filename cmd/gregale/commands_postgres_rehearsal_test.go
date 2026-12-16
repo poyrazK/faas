@@ -65,9 +65,9 @@ func TestPostgresRehearsalPlanCLI(t *testing.T) {
 				t.Errorf("latest was sent as a timestamp: %s", r.URL)
 			}
 			_ = json.NewEncoder(w).Encode(api.ManagedPostgresRestoreDrillPlan{SourceDatabaseID: databaseID,
-				EvaluatedAt: confirmed.Add(time.Hour), PointInTime: &confirmed, Status: "ready", Code: "restore_drill_ready",
-				NextAction: "start_restore_drill", CopyTTLSeconds: 7200, Billing: "standard_branch_usage",
-				CommandArgs: []string{"gregale", "postgres"}, RestoreReadiness: &api.ManagedPostgresRestoreReadiness{
+				EvaluatedAt: confirmed.Add(time.Hour), PointInTime: &confirmed, Status: "ready", Code: "rehearsal_restore_ready",
+				NextAction: "review_rehearsal_plan", CopyTTLSeconds: 7200, Billing: "standard_branch_usage",
+				RestoreReadiness: &api.ManagedPostgresRestoreReadiness{
 					Status: "available", Range: &api.ManagedPostgresRestoreRange{
 						Earliest: confirmed.Add(-time.Hour).Format(time.RFC3339Nano), Latest: confirmed.Add(time.Minute).Format(time.RFC3339Nano)}}})
 		case "/v1/apps/checkout/postgres/app-recovery-rehearsals/check":

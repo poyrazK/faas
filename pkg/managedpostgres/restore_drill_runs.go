@@ -57,6 +57,10 @@ type restoreDrillStore interface {
 	saveRestoreDrill(context.Context, restoreDrillRun, bool) error
 	listRestoreDrills(context.Context, Database, int, string) (api.ManagedPostgresRestoreDrillList, error)
 	restoreDrillSummary(context.Context, Database) (attempt, success *api.ManagedPostgresRestoreDrillRun, err error)
+	restoreDrillBranchCounter
+}
+
+type restoreDrillBranchCounter interface {
 	readBranchAllowanceUsed(context.Context, Database) (int64, error)
 }
 
@@ -164,6 +168,10 @@ func (s *Service) restoreDrillAdmission(ctx context.Context, source Database) (i
 	if _, ok := backend.Provider.(ReadOnlyQuerier); !ok || backend.Capabilities.SupportsCredentialAccess(CredentialReadOnly) != nil {
 		return 0, ErrUnsupported
 	}
+	return s.admitRestoreCheckCopy(ctx, source)
+}
+
+func (s *Service) admitRestoreCheckCopy(ctx context.Context, source Database) (int, error) {
 	definition := RestoreSourceDefinition{Spec: source.Spec, BackendID: source.BackendID, BackendFingerprint: source.BackendFingerprint,
 		ProviderResourceID: source.ProviderResourceID, DataResourceID: source.DataResourceID}
 	if _, err := s.AdmitRestoreReservation(ctx, source.AccountID, definition); err != nil {

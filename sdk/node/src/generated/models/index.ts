@@ -4011,6 +4011,7 @@ export type { ResourceStatus } from './ResourceStatus.js';
 export type { RestoreDrillCursor } from './RestoreDrillCursor.js';
 export type { RestoreDrillMaxAge } from './RestoreDrillMaxAge.js';
 export type { RestoreDrillPageLimit } from './RestoreDrillPageLimit.js';
+export type { RestoreDrillPlanAppRehearsal } from './RestoreDrillPlanAppRehearsal.js';
 export type { RestoreDrillPlanPoint } from './RestoreDrillPlanPoint.js';
 export type { RestoreDrillPlanTable } from './RestoreDrillPlanTable.js';
 export type { RestoreMCPReadinessPolicyRequest } from './RestoreMCPReadinessPolicyRequest.js';

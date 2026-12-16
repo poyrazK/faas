@@ -135,12 +135,7 @@ func (s *MemoryStore) Reserve(ctx context.Context, database Database, limit int)
 		// A short-lived branch takes a place in the branch allowance, never
 		// the database limit or the restore slot (ADR-20261106103654
 		// amendment 1).
-		held := 0
-		for _, existing := range s.databases {
-			if s.sameQuotaOwner(ctx, existing, database) && existing.CountsTowardLimit() && existing.InBranchAllowance() {
-				held++
-			}
-		}
+		held := s.branchAllowanceUsedLocked(ctx, database)
 		if allowance := branchLimit(ctx); allowance < 1 || held >= allowance {
 			return Database{}, false, ErrBranchLimit
 		}
@@ -211,6 +206,22 @@ func (s *MemoryStore) Get(ctx context.Context, accountID, databaseID string) (Da
 		return Database{}, ErrNotFound
 	}
 	return cloneDatabase(database), nil
+}
+
+func (s *MemoryStore) readBranchAllowanceUsed(ctx context.Context, source Database) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int64(s.branchAllowanceUsedLocked(ctx, source)), nil
+}
+
+func (s *MemoryStore) branchAllowanceUsedLocked(ctx context.Context, owner Database) int {
+	held := 0
+	for _, existing := range s.databases {
+		if s.sameQuotaOwner(ctx, existing, owner) && existing.CountsTowardLimit() && existing.InBranchAllowance() {
+			held++
+		}
+	}
+	return held
 }
 
 func (s *MemoryStore) List(ctx context.Context, accountID string) ([]Database, error) {

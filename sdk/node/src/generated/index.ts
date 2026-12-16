@@ -4018,6 +4018,7 @@ export type { RestoredObjectProbe } from './models/RestoredObjectProbe.js';
 export type { RestoreDrillCursor } from './models/RestoreDrillCursor.js';
 export type { RestoreDrillMaxAge } from './models/RestoreDrillMaxAge.js';
 export type { RestoreDrillPageLimit } from './models/RestoreDrillPageLimit.js';
+export type { RestoreDrillPlanAppRehearsal } from './models/RestoreDrillPlanAppRehearsal.js';
 export type { RestoreDrillPlanPoint } from './models/RestoreDrillPlanPoint.js';
 export type { RestoreDrillPlanTable } from './models/RestoreDrillPlanTable.js';
 export type { RestoreManagedPostgresDatabaseRequest } from './models/RestoreManagedPostgresDatabaseRequest.js';

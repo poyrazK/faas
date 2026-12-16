@@ -46,10 +46,10 @@ func (p composeTestProvider) Capabilities() managedpostgres.Capabilities {
 // provider, and returns their store so tests can inspect what apply created.
 func attachTestManagedPostgres(t *testing.T, srv *server, maxDatabases int) *managedpostgres.MemoryStore {
 	t.Helper()
-	return attachManagedPostgresProvider(t, srv, maxDatabases, "test", composeTestProvider{})
+	return attachManagedPostgresProvider(t, srv, maxDatabases, "test", composeTestProvider{}, managedpostgres.ServiceOptions{})
 }
 
-func attachManagedPostgresProvider(t *testing.T, srv *server, maxDatabases int, driver string, provider managedpostgres.Provider) *managedpostgres.MemoryStore {
+func attachManagedPostgresProvider(t *testing.T, srv *server, maxDatabases int, driver string, provider managedpostgres.Provider, options managedpostgres.ServiceOptions) *managedpostgres.MemoryStore {
 	t.Helper()
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion: "eu", Defaults: map[string]string{"eu": "test"},
@@ -65,7 +65,8 @@ func attachManagedPostgresProvider(t *testing.T, srv *server, maxDatabases int, 
 		t.Fatalf("managed postgres registry: %v", err)
 	}
 	store := managedpostgres.NewMemoryStore()
-	service, err := managedpostgres.NewService(registry, store, managedpostgres.ServiceOptions{ProvisioningEnabled: func() bool { return true }})
+	options.ProvisioningEnabled = func() bool { return true }
+	service, err := managedpostgres.NewService(registry, store, options)
 	if err != nil {
 		t.Fatalf("managed postgres service: %v", err)
 	}

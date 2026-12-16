@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -282,12 +284,46 @@ func cmdPostgresRestoreDrillScheduleRunNow(args []string) int {
 	}
 	run, err := client.RunManagedPostgresRestoreDrillSchedule(ctx, org, id, req)
 	if err != nil {
-		return printErr(fmt.Sprintf("Could not start scheduled restore drill (request %s)", req.RequestID), err)
+		var apiError *api.APIError
+		if errors.As(err, &apiError) && apiError.Problem.Status >= 400 && apiError.Problem.Status < 500 && apiError.Problem.Status != http.StatusRequestTimeout {
+			return printErr("Could not start scheduled restore drill", err)
+		}
+		args := append(restoreDrillCommandPrefix(org), "schedule", "run", id, "--request-id", req.RequestID)
+		if req.ScheduleRevision != "" {
+			args = append(args, "--schedule-revision", req.ScheduleRevision)
+		}
+		if *wait {
+			args = append(args, "--wait", "--timeout", timeout.String(), "--poll-interval", interval.String())
+		}
+		return reportUnconfirmedRestoreDrillStart(id, req, append(args, "--json"), err)
 	}
 	if !*wait {
 		return printPostgresRestoreDrill(run)
 	}
 	return finishPostgresRestoreDrill(ctx, client, org, id, run, *timeout, *interval)
+}
+
+func reportUnconfirmedRestoreDrillStart(database string, request api.RunManagedPostgresRestoreDrillScheduleRequest, resume []string, err error) int {
+	if jsonOutput {
+		if code := jsonOut(writeJSON(struct {
+			Status           string   `json:"status"`
+			Code             string   `json:"code"`
+			SourceDatabaseID string   `json:"source_database_id"`
+			RequestID        string   `json:"request_id"`
+			RunID            string   `json:"run_id"`
+			ScheduleRevision string   `json:"schedule_revision,omitempty"`
+			ResumeArgs       []string `json:"resume_command_args"`
+		}{
+			Status: "interrupted", Code: "restore_drill_schedule_run_unconfirmed",
+			SourceDatabaseID: database, RequestID: request.RequestID, RunID: request.RunID(database),
+			ScheduleRevision: request.ScheduleRevision, ResumeArgs: resume,
+		})); code != 0 {
+			return code
+		}
+	} else {
+		_, _ = fmt.Fprintf(osStderr, "Scheduled restore drill submission is unconfirmed. Retry with %s\n", devSetupShellCommand(resume))
+	}
+	return printErr("Could not confirm scheduled restore drill submission", err)
 }
 
 func printPostgresRestoreDrillSchedule(schedule api.ManagedPostgresRestoreDrillSchedule) {

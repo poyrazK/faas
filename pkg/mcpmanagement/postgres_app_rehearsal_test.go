@@ -75,8 +75,8 @@ func TestPostgresAppRehearsalPlanRechecksBindingConsent(t *testing.T) {
 			}
 			plan := api.ManagedPostgresRestoreDrillPlan{
 				SourceDatabaseID: databaseID, EvaluatedAt: at.Add(time.Hour), PointInTime: &at,
-				Status: "ready", Code: "restore_drill_ready", NextAction: "start_restore_drill", CopyTTLSeconds: 7200,
-				Billing: "standard_branch_usage", CommandArgs: []string{"gregale", "postgres"},
+				Status: "ready", Code: "rehearsal_restore_ready", NextAction: "review_rehearsal_plan", CopyTTLSeconds: 7200,
+				Billing:        "standard_branch_usage",
 				BranchCapacity: &api.ManagedPostgresRestoreDrillBranchCapacity{Limit: 1, Available: 1},
 				RestoreReadiness: &api.ManagedPostgresRestoreReadiness{Status: "available", Range: &api.ManagedPostgresRestoreRange{
 					Earliest: at.Add(-time.Hour).Format(time.RFC3339Nano), Latest: at.Add(time.Minute).Format(time.RFC3339Nano)}},

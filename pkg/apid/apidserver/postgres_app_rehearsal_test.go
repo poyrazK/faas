@@ -161,7 +161,11 @@ func (p rehearsalAdmissionProvider) Capabilities() managedpostgres.Capabilities 
 
 func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	e := setup(t, api.PlanPro)
-	pgStore := attachManagedPostgresProvider(t, e.s, 3, "firecracker", rehearsalAdmissionProvider{})
+	clock := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Microsecond)
+	pgStore := attachManagedPostgresProvider(t, e.s, 3, "firecracker", rehearsalAdmissionProvider{}, managedpostgres.ServiceOptions{
+		Now:                   func() time.Time { return clock },
+		MaxBranchesPerAccount: func(context.Context, string) (int, error) { return 1, nil },
+	})
 	ctx := t.Context()
 	project, err := e.store.CreateProject(ctx, state.Project{
 		AccountID: e.acct.ID, Slug: "rehearsal-project", ScanSource: state.ProjectScanSourceCompose,
@@ -206,7 +210,7 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	database, err := e.s.managedPostgres.Create(ctx, managedpostgres.CreateRequest{
 		AccountID: e.acct.ID, Name: "rehearsal-orders",
 		Spec: managedpostgres.Spec{Region: "eu", PostgresMajor: 17, Class: managedpostgres.ClassDevelopment,
-			Availability: managedpostgres.AvailabilitySingleZone, ScaleToZero: true, StorageLimitBytes: 1 << 30},
+			Availability: managedpostgres.AvailabilitySingleZone, ScaleToZero: true, StorageLimitBytes: 1 << 30, RestoreWindowSeconds: 3600},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -222,9 +226,10 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 		Approved: true, Scope: environment.Slug, ProjectID: project.ID, EnvironmentID: environment.ID,
 		AppID: parent.ID, DeploymentID: release.ID, ConfigurationHash: review.ConfigurationHash,
 		SourceDatabaseID: database.ID, SourceBindingID: binding.ID, EnvironmentKey: binding.EnvironmentKey,
-		PointInTime: time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute),
+		PointInTime: clock.Add(time.Minute),
 		ProbePath:   "/proof", ExpectedSHA256: strings.Repeat("b", 64),
 	}
+	clock = clock.Add(2 * time.Minute)
 	readToken, readHash, err := api.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +271,16 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	}
 	if rows, err := pgStore.List(ctx, e.acct.ID); err != nil || len(rows) != 1 || rows[0].ID != database.ID {
 		t.Fatalf("admission changed the database inventory: %+v (%v)", rows, err)
+	}
+
+	planPath := "/v1/postgres/databases/" + database.ID + "/restore-drill-runs/plan"
+	var nativePlan api.ManagedPostgresRestoreDrillPlan
+	planned := e.do(t, http.MethodGet, planPath+"?app_rehearsal=true", nil, nil)
+	if err := json.Unmarshal(planned.Body.Bytes(), &nativePlan); err != nil || planned.Code != http.StatusOK ||
+		nativePlan.Status != "ready" || nativePlan.Code != api.RestoreRehearsalPolicyCandidate ||
+		nativePlan.PointInTime == nil || !nativePlan.PointInTime.Equal(clock.Add(-managedpostgres.LatestRestoreLag)) ||
+		nativePlan.RestoreReadiness == nil || nativePlan.RestoreReadiness.Range != nil || len(nativePlan.CommandArgs) != 0 {
+		t.Fatalf("native app restore plan: %d %s (%v)", planned.Code, planned.Body, err)
 	}
 
 	check := func(maxAge string) api.PostgresAppRehearsalCheck {
@@ -310,7 +325,21 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	if _, err := e.store.CreateAPISandboxDeployment(ctx, e.acct.ID, sandbox.ID, release.ID); !errors.Is(err, state.ErrReleaseReviewChanged) {
 		t.Fatalf("different environment lifetime seeded a sandbox: %v", err)
 	}
-	sandbox, id := reserve(request)
+	if err := e.store.MarkAccountEmailVerified(ctx, e.acct.ID); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	submitPath := "/v1/apps/" + parent.Slug + "/postgres/app-recovery-rehearsals/" + id
+	var submitted api.PostgresAppRehearsal
+	submission := e.do(t, http.MethodPut, submitPath, request, nil)
+	if err := json.Unmarshal(submission.Body.Bytes(), &submitted); err != nil || submission.Code != http.StatusAccepted ||
+		submitted.ID != id || !submitted.PointInTime.Equal(request.PointInTime) {
+		t.Fatalf("native rehearsal submission: %d %s (%v)", submission.Code, submission.Body, err)
+	}
+	sandbox, err = e.store.AppBySlugIncludingDeleted(ctx, apiSandboxSlug(id))
+	if err != nil {
+		t.Fatal(err)
+	}
 	probe := func(databaseID, environmentID string) *httptest.ResponseRecorder {
 		t.Helper()
 		q := url.Values{"database_id": {databaseID}, "scope": {environment.Slug},
@@ -377,6 +406,19 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	expected := &api.DatabaseRestoreSwitchTarget{AppID: parent.ID, DeploymentID: release.ID, ProjectID: project.ID, EnvironmentID: environment.ID}
 	if evidence, err := e.s.inspectRestoreSwitchRehearsal(ctx, parent, selection, id, expected); err != nil || evidence.Status != "matched" {
 		t.Fatalf("same-environment switch did not match completed evidence: %+v (%v)", evidence, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switchPreview, _, problem := e.s.inspectRestoreSwitch(req, e.acct, parent, api.CreateDatabaseSwitchRequest{
+		DatabaseID: database.ID, Name: "rehearsal-orders-restored", Scope: environment.Slug,
+		PointInTime: request.PointInTime.Format(time.RFC3339Nano), RehearsalRunID: id,
+		ExpectedRehearsalTarget: expected,
+	}, e.store)
+	if problem != nil || switchPreview.Status != "ready" || switchPreview.PlanHash == "" ||
+		switchPreview.RestoreReadiness == nil || switchPreview.RestoreReadiness.Range != nil {
+		t.Fatalf("successful native rehearsal did not qualify its exact restore point: %+v (%v)", switchPreview, problem)
 	}
 	wrongEnvironment := *expected
 	wrongEnvironment.EnvironmentID = uuid.NewString()

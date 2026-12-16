@@ -93,8 +93,8 @@ type AppRehearsalPlan struct {
 }
 
 // ReadAppRehearsalPlan checks the selected release, scoped runtime binding,
-// and the existing SQL drill's restore preflight. Its verdict describes
-// eligibility evidence. Hosted execution is a separate capability.
+// and restore eligibility for an isolated copy. Hosted execution is a separate
+// capability.
 func ReadAppRehearsalPlan(ctx context.Context, client *api.Client, target IncidentTarget, request AppRehearsalRequest) (AppRehearsalPlan, error) {
 	request.PointInTime = request.PointInTime.UTC().Truncate(time.Microsecond)
 	if err := request.validate(); err != nil {
@@ -183,7 +183,7 @@ func ReadAppRehearsalPlan(ctx context.Context, client *api.Client, target Incide
 	}
 
 	restore, err := client.PlanManagedPostgresRestoreDrill(ctx, target.Organization, target.DatabaseID, api.ManagedPostgresRestoreDrillPlanRequest{
-		PointInTime: request.PointInTime,
+		PointInTime: request.PointInTime, AppRehearsal: true,
 	})
 	if err != nil {
 		return result("unknown", "restore_preflight_unavailable", "Gregale could not read restore eligibility for the selected database.", "review_restore_readiness")
@@ -197,9 +197,9 @@ func ReadAppRehearsalPlan(ctx context.Context, client *api.Client, target Incide
 		return result(restore.Status, code, restore.Detail, restore.NextAction)
 	}
 	if request.selectLatest {
-		point, confirmed := confirmedAppRehearsalPoint(restore)
-		if !confirmed {
-			return result("unknown", "restore_window_unknown", "Gregale could not confirm the suggested restore point is within usable restore bounds.", "review_restore_readiness")
+		point, valid := plannedAppRehearsalPoint(restore)
+		if !valid {
+			return result("unknown", "restore_window_unknown", "Gregale could not verify the proposed restore point against the reported restore window.", "review_restore_readiness")
 		}
 		plan.PointInTime = point
 		plan.selectLatest = false
@@ -264,7 +264,7 @@ func ReadAppRehearsalPlan(ctx context.Context, client *api.Client, target Incide
 		}
 	}
 	plan.ExecutionStatus, plan.Admission = admission.Status, &admission
-	return result("ready", "rehearsal_preflight_ready", "The serving release, runtime binding and restore drill preflight support the proposed inputs.", admission.NextAction)
+	return result("ready", "rehearsal_preflight_ready", "The serving release, runtime binding and restore preflight support the proposed inputs.", admission.NextAction)
 }
 
 // RehearsalRestorePoint returns the exact timestamp accepted by restore-switch
@@ -277,19 +277,28 @@ func RehearsalRestorePoint(receipt api.PostgresAppRehearsal) (string, error) {
 	return point.Format(time.RFC3339Nano), nil
 }
 
-// A policy-only suggestion can be verified separately by a SQL drill.
-// A rehearsal using latest requires confirmed history around the chosen point.
-func confirmedAppRehearsalPoint(restore api.ManagedPostgresRestoreDrillPlan) (time.Time, bool) {
+func plannedAppRehearsalPoint(restore api.ManagedPostgresRestoreDrillPlan) (time.Time, bool) {
 	readiness := restore.RestoreReadiness
-	if restore.PointInTime == nil || readiness == nil || readiness.Range == nil ||
-		(readiness.Status != "available" && readiness.Status != "limited") {
+	if restore.PointInTime == nil || readiness == nil {
+		return time.Time{}, false
+	}
+	point := restore.PointInTime.UTC()
+	if point.IsZero() || !point.Equal(point.Truncate(time.Microsecond)) || !point.Before(restore.EvaluatedAt) {
+		return time.Time{}, false
+	}
+	if readiness.Range == nil && restore.Code == api.RestoreRehearsalPolicyCandidate && readiness.Status == "unknown" {
+		window := readiness.ConfiguredWindowSeconds
+		if readiness.EffectiveWindowSeconds != nil {
+			window = *readiness.EffectiveWindowSeconds
+		}
+		return point, window > 0 && restore.EvaluatedAt.Sub(point).Seconds() <= float64(window)
+	}
+	if readiness.Range == nil || (readiness.Status != "available" && readiness.Status != "limited") {
 		return time.Time{}, false
 	}
 	first, firstErr := time.Parse(time.RFC3339Nano, readiness.Range.Earliest)
 	last, lastErr := time.Parse(time.RFC3339Nano, readiness.Range.Latest)
-	point := restore.PointInTime.UTC()
-	return point, firstErr == nil && lastErr == nil && !point.IsZero() && point.Equal(point.Truncate(time.Microsecond)) &&
-		!point.Before(first) && point.Before(last) && point.Before(restore.EvaluatedAt)
+	return point, firstErr == nil && lastErr == nil && !point.Before(first) && point.Before(last)
 }
 
 func rehearsalReleaseMatches(review api.AppReleaseReview, target IncidentTarget, app api.AppResponse) bool {

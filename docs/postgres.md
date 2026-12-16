@@ -1175,9 +1175,11 @@ gregale postgres drill schedule run orders --wait --json
 The run uses standard branch allowance and billing and preserves the next
 recurring slot. It requires a regular credential with `postgres:manage`.
 Automation can read `schedule_revision` from status and pass it as
-`--schedule-revision UUID`. Reuse `--request-id UUID` after a disconnect to
-recover the same run. With `--wait`, the command exits 0 after the check
-passes and cleanup finishes.
+`--schedule-revision UUID`. If the API response is lost, JSON output includes
+the attempted `request_id`, the expected `run_id`, and
+`resume_command_args`. Retry with the same request ID to recover the same
+run. With `--wait`, the command exits 0 after the check passes and cleanup
+finishes.
 
 Read status with `postgres:read`. JSON includes `next_due_at`,
 `last_run_id` for the latest scheduled attempt, and `last_success` for the
@@ -1202,11 +1204,11 @@ plan. Use a regular UTF-8 file up to 4096 bytes, the hosted response check's
 body limit. The digest includes every byte, including a trailing newline.
 Provide `--expect-sha256` instead when you already have the digest.
 
-`latest` uses the restore-drill preflight to find a point within confirmed
-history and records its exact timestamp in `point_in_time`. When the
-preflight cannot confirm a point, the plan leaves that field unset and
-returns its blocker and next action. Supply an exact RFC3339 timestamp to
-review a particular point.
+`latest` uses the rehearsal restore preflight and records an exact
+timestamp in `point_in_time`. When the provider cannot confirm historical
+coverage, the plan evaluates a candidate against the configured retention
+window. The isolated restore tests whether history is available at that
+point. Supply an exact RFC3339 timestamp to review a particular point.
 
 For repeat rehearsals, `--probe-from last-passing` selects the last completed
 passing HTTP check for the same app, bound database and environment.
@@ -1231,7 +1233,7 @@ Use `--env staging` or the app's named environment to pin its project and
 environment IDs in the plan. For a company database, select its organization
 with `gregale --org` when planning. The plan checks a single serving
 deployment, one runtime PostgreSQL binding,
-and the database's existing restore drill preflight. A release-only migration
+and the database's restore eligibility and branch capacity. A release-only migration
 binding can coexist with the runtime binding. If the release or binding changes
 while planning, request a fresh plan.
 

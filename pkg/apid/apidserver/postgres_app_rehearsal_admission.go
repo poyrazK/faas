@@ -20,8 +20,8 @@ type hostedPostgresRehearsalInputs struct {
 }
 
 // checkHostedPostgresRehearsal checks the hosted runner and reviewed workload
-// without reserving anything. The restore drill check and the transactional
-// app reservation still run on submission.
+// and restore eligibility without reserving anything. Submission calls it
+// again before reserving a private app.
 func (s *server) checkHostedPostgresRehearsal(ctx context.Context, store state.ReleaseReviewStore, acct state.Account, parent state.App, target api.PostgresAppRehearsalTarget) (hostedPostgresRehearsalInputs, *api.Problem) {
 	var out hostedPostgresRehearsalInputs
 	if parent.OrgID != "" {
@@ -44,6 +44,18 @@ func (s *server) checkHostedPostgresRehearsal(ctx context.Context, store state.R
 	source, database, binding, problem := s.checkPostgresAppRehearsal(ctx, store, parent, target)
 	if problem != nil {
 		return out, problem
+	}
+	restore, err := s.managedPostgres.PlanRestoreDrill(ctx, acct.ID, database.ID, api.ManagedPostgresRestoreDrillPlanRequest{
+		PointInTime: target.PointInTime, AppRehearsal: true,
+	}, func(source managedpostgres.Database) bool { return restoreDrillWithinPlan(acct.Plan, source) })
+	if err != nil {
+		return out, api.ErrCapacity("could not confirm restore eligibility for the rehearsal")
+	}
+	switch restore.Status {
+	case "blocked":
+		return out, rehearsalConflict(restore.Code, restore.Detail)
+	case "unknown":
+		return out, api.NewProblem(http.StatusServiceUnavailable, restore.Code, "Rehearsal restore preflight unavailable", restore.Detail)
 	}
 	out = hostedPostgresRehearsalInputs{runtimeApp: parent, source: source, database: database, binding: binding}
 	if target.EnvironmentID != "" {

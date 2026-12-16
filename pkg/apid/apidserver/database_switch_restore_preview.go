@@ -105,7 +105,11 @@ func (s *server) inspectRestoreSwitch(r *http.Request, acct state.Account, app s
 	}
 
 	preview.Status, preview.Code, preview.Detail = "ready", "restore_switch_ready", "The selected point is within the reported restore bounds and the app can be switched."
-	if readiness.Range == nil {
+	if readiness.Range == nil && preview.Rehearsal != nil {
+		// A matched rehearsal directly verified this exact restore point on
+		// the same source. Admission still checks the configured window.
+		preview.Detail = "The completed rehearsal verified this restore point and the app can be switched."
+	} else if readiness.Range == nil {
 		preview.Status, preview.Code, preview.Detail = "unknown", readiness.Code, readiness.Detail
 		// A retention policy permits a reviewed attempt within that policy.
 		// Without either a policy or observed bounds, there is nothing to approve.

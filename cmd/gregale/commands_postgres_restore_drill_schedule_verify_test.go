@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -263,5 +264,65 @@ func TestPostgresRestoreDrillCLIScheduleVerify(t *testing.T) {
 				t.Fatalf("verification requests %v, want %v", events, want)
 			}
 		})
+	}
+}
+
+func TestPostgresRestoreDrillCLIScheduleRunRecoversLostResponse(t *testing.T) {
+	const database = "51942b2f-7d08-4d07-ac6e-b973fe20dfae"
+	const revision = "60f67df8-8b56-4e98-aae6-d3675b459e07"
+	path := "/v1/orgs/acme/postgres/databases/" + database + "/restore-drill-runs/schedule/run-now"
+	var mu sync.Mutex
+	var requests []api.RunManagedPostgresRestoreDrillScheduleRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var request api.RunManagedPostgresRestoreDrillScheduleRequest
+		if req.Method != http.MethodPost || req.URL.Path != path || json.NewDecoder(req.Body).Decode(&request) != nil {
+			t.Errorf("unexpected request: %s %s", req.Method, req.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requests = append(requests, request)
+		if len(requests) == 1 {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		now := time.Now().UTC()
+		_ = json.NewEncoder(w).Encode(api.ManagedPostgresRestoreDrillRun{
+			SourceDatabaseID: database, RunID: request.RunID(database), ScheduleRevision: request.ScheduleRevision,
+			Status: "passed", Step: "complete", CheckedAt: &now, CleanedAt: &now,
+		})
+	}))
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	code, stdout, stderr := runHTTPDebugCLI(t, "--org", "acme", "--json", "postgres", "drill", "schedule", "run",
+		database, "--schedule-revision", revision, "--wait", "--timeout", "9m", "--poll-interval", "1ms")
+	var receipt struct {
+		Code      string   `json:"code"`
+		RequestID string   `json:"request_id"`
+		RunID     string   `json:"run_id"`
+		Resume    []string `json:"resume_command_args"`
+	}
+	err := json.Unmarshal([]byte(stdout), &receipt)
+	mu.Lock()
+	first := slices.Clone(requests)
+	mu.Unlock()
+	if code != 3 || !strings.Contains(stderr, "transport_error") || err != nil || len(first) != 1 ||
+		receipt.Code != "restore_drill_schedule_run_unconfirmed" || receipt.RequestID != first[0].RequestID ||
+		receipt.RunID != first[0].RunID(database) || !slices.Contains(receipt.Resume, "--wait") ||
+		!slices.Contains(receipt.Resume, "9m0s") || !slices.Contains(receipt.Resume, "1ms") {
+		t.Fatalf("lost submission receipt: exit=%d stdout=%s stderr=%s requests=%+v (%v)", code, stdout, stderr, first, err)
+	}
+	code, stdout, stderr = runHTTPDebugCLI(t, receipt.Resume[1:]...)
+	mu.Lock()
+	defer mu.Unlock()
+	if code != 0 || len(requests) != 2 || requests[0] != requests[1] || !strings.Contains(stdout, receipt.RunID) {
+		t.Fatalf("resume did not recover the original run: exit=%d stdout=%s stderr=%s requests=%+v", code, stdout, stderr, requests)
 	}
 }

@@ -24861,6 +24861,26 @@ END $$;
 
 
 --
+-- Name: managed_postgres_recovery_alert_legacy_policy_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.managed_postgres_recovery_alert_legacy_policy_update() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+    IF OLD.scheduled_evaluate_at IS NOT NULL
+        AND NEW.scheduled_evaluate_at IS NOT DISTINCT FROM OLD.scheduled_evaluate_at
+        AND NEW.evaluate_at <> 'infinity'::timestamptz THEN
+        NEW.scheduled_evaluate_at := NEW.evaluate_at;
+        NEW.evaluate_at := 'infinity'::timestamptz;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: managed_postgres_restore_drill_legacy_cleanup(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -114967,6 +114987,13 @@ CREATE TRIGGER managed_postgres_instance_admission_guard BEFORE INSERT OR UPDATE
 --
 
 CREATE TRIGGER managed_postgres_permanent_cutover_target BEFORE INSERT OR UPDATE OF state, target_database_id ON public.managed_postgres_cutovers FOR EACH ROW EXECUTE FUNCTION public.guard_managed_postgres_permanent_cutover_target();
+
+
+--
+-- Name: managed_postgres_recovery_alert_policies managed_postgres_recovery_alert_legacy_policy_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_recovery_alert_legacy_policy_update BEFORE UPDATE OF evaluate_at ON public.managed_postgres_recovery_alert_policies FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_recovery_alert_legacy_policy_update();
 
 
 --

@@ -798,6 +798,10 @@ HTTP 409 Conflict · Deployment is not in a cancellable state
 
 See [Deploys](deploys.md#cancel).
 
+### `deployment_changed`
+
+HTTP 409 Conflict · Reviewed deployment changed
+
 ### `deployment_check_policy_changed`
 
 HTTP 409 Conflict · Deployment check policy changed; Deployment check settings changed
@@ -1761,6 +1765,10 @@ HTTP 400 Bad Request · Many operations send this code; the response's `title` a
 ### `invalid_resource_profile`
 
 HTTP 422 Unprocessable Entity · Conflicting resource profile; Invalid resource profile
+
+### `invalid_restore_switch_plan`
+
+HTTP 400 Bad Request · Invalid restore switch plan
 
 ### `invalid_scheduled_at`
 
@@ -4362,9 +4370,141 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
 
+### `restore_drill_policy_bindings_changed`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_database_coverage_changed`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_environment_changed`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_invalid`
+
+HTTP 400 Bad Request · Invalid restore drill policy
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_drill_policy_inventory_incomplete`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_policy_inventory_invalid`
+
+HTTP 400 Bad Request · Restore drill policy coverage could not be confirmed
+
+Run postgres drill policy plan again and review the destination bindings before updating the policy.
+
+### `restore_drill_schedule_already_configured`
+
+HTTP 409 Conflict · Restore drill schedule already configured
+
+### `restore_drill_schedule_disabled`
+
+HTTP 409 Conflict · Restore drill schedule disabled
+
 ### `restore_drill_schedule_requires_regular_credential`
 
 HTTP 403 Forbidden · A regular credential is required
+
+### `restore_drill_schedule_review_changed`
+
+HTTP 409 Conflict · Restore drill schedule review changed
+
+### `restore_drill_schedule_revision_changed`
+
+HTTP 409 Conflict · Restore drill schedule changed
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_drill_source_busy`
+
+HTTP 409 Conflict · Restore drill already pending
+
+### `restore_drill_verification_receipt_invalid`
+
+HTTP 400 Bad Request · Invalid restore drill verification receipt
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_drill_verification_receipt_target_mismatch`
+
+HTTP 400 Bad Request · Restore drill verification receipt target mismatch
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_switch_binding_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_environment_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_plan_changed`
+
+HTTP 409 Conflict · Restore switch plan changed
+
+Run the dry run again and review the new plan.
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_switch_plan_context_mismatch`
+
+HTTP 409 Conflict · Restore switch plan context changed
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_switch_plan_expired`
+
+HTTP 409 Conflict · Restore switch plan expired
+
+See [Managed PostgreSQL](postgres.md).
+
+### `restore_switch_point_outside_window`
+
+HTTP 409 Conflict · Restore point is outside the reported bounds; Restore point is outside the retention policy
+
+### `restore_switch_probe_missing`
+
+HTTP 404 Not Found · Restore switch probe missing
+
+### `restore_switch_rehearsal_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_release_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_target_busy`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_target_changed`
+
+HTTP 409 Conflict · App recovery rehearsal blocked
+
+### `restore_switch_target_evidence_missing`
+
+HTTP 404 Not Found · Target evidence missing
+
+### `restore_switch_target_exists`
+
+HTTP 409 Conflict · Restore target name is taken
+
+Choose a new name for the restored database.
 
 ### `restored_object_policy_expired`
 

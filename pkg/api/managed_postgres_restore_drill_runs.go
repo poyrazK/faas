@@ -202,9 +202,14 @@ func (c ManagedPostgresRestoreDrillCheck) ScheduledRunNowArgs(organization strin
 
 // ManagedPostgresRestoreDrillPlanRequest selects an optional restore point and table check.
 type ManagedPostgresRestoreDrillPlanRequest struct {
-	PointInTime time.Time
-	ExpectTable string
+	PointInTime  time.Time
+	ExpectTable  string
+	AppRehearsal bool
 }
+
+// RestoreRehearsalPolicyCandidate identifies a point selected from the configured
+// retention window. Restoring the rehearsal copy still has to prove recoverability.
+const RestoreRehearsalPolicyCandidate = "rehearsal_restore_policy_candidate"
 
 func ParseManagedPostgresRestoreDrillPlanRequest(point, table string) (ManagedPostgresRestoreDrillPlanRequest, error) {
 	req := ManagedPostgresRestoreDrillPlanRequest{ExpectTable: table}
@@ -397,6 +402,9 @@ func (c *Client) PlanManagedPostgresRestoreDrill(ctx context.Context, organizati
 	if req.ExpectTable != "" {
 		params.Set("expect_table", req.ExpectTable)
 	}
+	if req.AppRehearsal {
+		params.Set("app_rehearsal", "true")
+	}
 	if len(params) != 0 {
 		path += "?" + params.Encode()
 	}
@@ -407,8 +415,9 @@ func (c *Client) PlanManagedPostgresRestoreDrill(ctx context.Context, organizati
 		out.Code == "" || out.NextAction == "" || out.CopyTTLSeconds <= 0 || out.Billing != "standard_branch_usage" ||
 		out.Status != "ready" && out.Status != "blocked" && out.Status != "unknown" ||
 		out.PointInTime != nil && !req.PointInTime.IsZero() && !out.PointInTime.Equal(req.PointInTime.Truncate(time.Microsecond)) ||
-		out.Status == "ready" && (out.PointInTime == nil || len(out.CommandArgs) < 2 || out.CommandArgs[0] != "gregale") ||
-		out.Status != "ready" && len(out.CommandArgs) != 0 || !out.validVerificationCommand(organization) {
+		out.Status == "ready" && (out.PointInTime == nil || !req.AppRehearsal && (len(out.CommandArgs) < 2 || out.CommandArgs[0] != "gregale")) ||
+		out.Status != "ready" && len(out.CommandArgs) != 0 || !out.validVerificationCommand(organization) ||
+		req.AppRehearsal && (len(out.CommandArgs) != 0 || len(out.VerificationCommandArgs) != 0) {
 		return ManagedPostgresRestoreDrillPlan{}, ErrValidation("restore drill plan response did not match the requested database or inputs")
 	}
 	return out, nil

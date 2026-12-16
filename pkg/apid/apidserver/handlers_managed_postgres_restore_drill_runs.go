@@ -145,6 +145,13 @@ func (s *server) planManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.
 		managedPostgresProblem(w, fmt.Errorf("%w: %w", managedpostgres.ErrInvalid, err))
 		return
 	}
+	if values, present := params["app_rehearsal"]; present {
+		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			managedPostgresProblem(w, fmt.Errorf("%w: app_rehearsal must be true or false", managedpostgres.ErrInvalid))
+			return
+		}
+		req.AppRehearsal = values[0] == "true"
+	}
 	plan, err := s.managedPostgres.PlanRestoreDrill(r.Context(), acct.ID, r.PathValue("id"), req, func(source managedpostgres.Database) bool {
 		return restoreDrillWithinPlan(acct.Plan, source)
 	})
@@ -163,7 +170,7 @@ func (s *server) planManagedPostgresRestoreDrill(w http.ResponseWriter, r *http.
 		organization = grant.Org.Slug
 	}
 	switch {
-	case plan.Status == "ready":
+	case plan.Status == "ready" && !req.AppRehearsal:
 		plan.CommandArgs = plan.StartCommandArgs(organization, uuid.NewString())
 	case plan.CanVerifyPolicyPoint():
 		plan.VerificationCommandArgs = plan.StartCommandArgs(organization, uuid.NewString())

@@ -908,6 +908,7 @@ export class ManagedPostgresService {
     id,
     pointInTime,
     expectTable,
+    appRehearsal = false,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
@@ -921,6 +922,10 @@ export class ManagedPostgresService {
      * Optional unquoted schema.table name for the future SQL check.
      */
     expectTable?: string,
+    /**
+     * Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+     */
+    appRehearsal?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillPlan | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -931,6 +936,7 @@ export class ManagedPostgresService {
       query: {
         'point_in_time': pointInTime,
         'expect_table': expectTable,
+        'app_rehearsal': appRehearsal,
       },
     });
   }
@@ -2473,6 +2479,7 @@ export class ManagedPostgresService {
     id,
     pointInTime,
     expectTable,
+    appRehearsal = false,
   }: {
     /**
      * Organization whose database and branch allowance are assessed.
@@ -2490,6 +2497,10 @@ export class ManagedPostgresService {
      * Optional unquoted schema.table name for the future SQL check.
      */
     expectTable?: string,
+    /**
+     * Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+     */
+    appRehearsal?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillPlan | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2501,6 +2512,7 @@ export class ManagedPostgresService {
       query: {
         'point_in_time': pointInTime,
         'expect_table': expectTable,
+        'app_rehearsal': appRehearsal,
       },
     });
   }

@@ -69,18 +69,6 @@ func (s *server) startPostgresAppRehearsal(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	source, database, binding := inputs.source, inputs.database, inputs.binding
-	preflight, err := s.managedPostgres.PlanRestoreDrill(ctx, acct.ID, database.ID, api.ManagedPostgresRestoreDrillPlanRequest{
-		PointInTime: request.PointInTime,
-	}, func(source managedpostgres.Database) bool { return restoreDrillWithinPlan(acct.Plan, source) })
-	if err != nil {
-		managedPostgresProblem(w, err)
-		return
-	}
-	if preflight.Status != "ready" {
-		api.WriteProblem(w, rehearsalConflict(preflight.Code, preflight.Detail))
-		return
-	}
-
 	scenario := productionReplayScenario(id, request.ProbePath, []byte("{}"))
 	scenario.Name = "Postgres app recovery rehearsal"
 	app, problem := s.buildProductionReplayApp(acct, inputs.runtimeApp, source, id, scenario, state.APISandboxReplayBinding{
