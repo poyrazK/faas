@@ -28,6 +28,9 @@ type cleanupRetryStore struct {
 }
 
 func (s *cleanupRetryStore) OpenWithETag(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
 	if key == s.stalledRecord {
 		<-ctx.Done()
 		return nil, "", ctx.Err()
@@ -261,5 +264,33 @@ func TestArchiveIndexCanAppendAfterUnreadableTail(t *testing.T) {
 				t.Fatal("cleanup overwrote the unreadable archive index page")
 			}
 		})
+	}
+}
+
+func TestBucketBackupArchiveIndexPublishesWhenCursorStalls(t *testing.T) {
+	store, journal := newCleanupRetryJournal(t)
+	store.stalledRecord = bucketBackupPolicyKey(journal.policy) + "cleanup/reclaimed-scan-cursor.json"
+	retiredRun := func() bucketBackupRetentionRun {
+		id := uuid.NewString()
+		return bucketBackupRetentionRun{
+			RunID: id, BackupID: bucketBackupPolicyID(journal.policy, id), State: "retired",
+			CapturedAt: time.Now().UTC(), ManifestSHA256: bucketBackupDigest(nil),
+			ManifestVersionID: "original", ArchiveVersionID: "archive",
+		}
+	}
+	verified := retiredRun()
+	candidates := make([]*observedBucketBackupRun, bucketBackupRetentionParallelism+1)
+	for i := range candidates {
+		candidates[i] = &observedBucketBackupRun{bucketBackupRetentionRun: retiredRun()}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	journal.warmRetiredIndex(ctx, bucketBackupRetentionReport{
+		archiveIndex: bucketBackupRetiredIndex{pagesListed: true},
+		reclaimed:    []bucketBackupRetentionRun{verified}, archiveIndexCandidates: candidates,
+	})
+	index, err := readBucketBackupRetiredIndex(t.Context(), store, journal.policy)
+	if err != nil || index.runs[verified.RunID] != verified || len(index.runs) != 1+bucketBackupRetentionParallelism {
+		t.Fatalf("archive indexing after the cursor stalled got %d runs and %v", len(index.runs), err)
 	}
 }

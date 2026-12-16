@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -139,18 +140,33 @@ func planBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupPlan
 	case !errors.Is(err, s3backup.ErrMissing) || run.State != "retired":
 		return plan, fmt.Errorf("read backup manifest identity: %w", err)
 	}
+	var candidates []bucketBackupRetentionPayload
 	for _, payload := range report.Payloads {
-		if payload.BackupID != id || payload.State != "reclaim_candidate" {
-			continue
+		if payload.BackupID == id && payload.State == "reclaim_candidate" {
+			candidates = append(candidates, payload)
 		}
-		identity, err := target.Head(ctx, payload.Key)
-		if err != nil {
-			return plan, fmt.Errorf("read payload identity for %s: %w", payload.Key, err)
+	}
+	type checkedCandidate struct {
+		deletion bucketBackupDeletion
+		err      error
+	}
+	for batch := range slices.Chunk(candidates, bucketBackupRetentionParallelism) {
+		checked := readBucketBackupRetentionBatch(batch, func(payload bucketBackupRetentionPayload) checkedCandidate {
+			identity, err := target.Head(ctx, payload.Key)
+			if err != nil {
+				return checkedCandidate{err: fmt.Errorf("read payload identity for %s: %w", payload.Key, err)}
+			}
+			if identity.SizeBytes != payload.SizeBytes {
+				return checkedCandidate{err: errors.New("payload size changed during the preview")}
+			}
+			return checkedCandidate{deletion: bucketBackupDeletion{Key: payload.Key, Identity: identity}}
+		})
+		for _, item := range checked {
+			if item.err != nil {
+				return plan, item.err
+			}
+			plan.Payloads = append(plan.Payloads, item.deletion)
 		}
-		if identity.SizeBytes != payload.SizeBytes {
-			return plan, errors.New("payload size changed during the preview")
-		}
-		plan.Payloads = append(plan.Payloads, bucketBackupDeletion{Key: payload.Key, Identity: identity})
 	}
 	if plan.Manifest == nil && len(plan.Payloads) == 0 {
 		return plan, errors.New("the selected backup is retired and has no reclaim candidates")

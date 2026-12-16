@@ -155,11 +155,14 @@ func (j bucketBackupVersionCleanupJournal) warmRetiredIndex(ctx context.Context,
 	warmCtx, cancel := bucketBackupRetiredIndexContext(ctx, bucketBackupRetiredIndexStepTime)
 	defer cancel()
 	reclaimed := report.reclaimed
-	candidates := j.nextRetiredIndexCandidates(warmCtx, report.archiveIndexCandidates)
-	// Reserve time for publishing the archives that were verified, even
-	// when some listings consume their entire probe window.
+	// Budget cursor maintenance and probing separately so a stalled cursor
+	// leaves time to inspect candidates and publish verified retirements.
 	deadline, _ := warmCtx.Deadline()
-	probeCtx, stopProbes := context.WithTimeout(warmCtx, time.Until(deadline)/2)
+	probeBudget := time.Until(deadline) / 2
+	probeCtx, stopProbes := context.WithTimeout(warmCtx, probeBudget)
+	cursorCtx, stopCursor := context.WithTimeout(probeCtx, probeBudget/2)
+	candidates := j.nextRetiredIndexCandidates(cursorCtx, report.archiveIndexCandidates)
+	stopCursor()
 	empty := readBucketBackupRetentionBatch(candidates, func(run *observedBucketBackupRun) bool {
 		present, err := listBucketBackupArchivedPayloads(probeCtx, j.store, run, true)
 		return err == nil && len(present) == 0

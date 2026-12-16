@@ -151,6 +151,7 @@ type retentionTestObjects struct {
 	runsPerPage            int
 	runReceiptReads        int
 	payloadReads           int
+	beforeRequest          func(*http.Request)
 }
 
 func seedBucketBackupRetention(t *testing.T) (*retentionTestObjects, retentionTestReceipt, retentionTestReceipt, retentionTestReceipt) {
@@ -242,6 +243,9 @@ func seedBucketBackupRetentionWithExpiredReference(t *testing.T, expiredReferenc
 func serveBucketBackupRetention(t *testing.T, data *retentionTestObjects, brokenCursor bool) *httptest.Server {
 	t.Helper()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if data.beforeRequest != nil {
+			data.beforeRequest(r)
+		}
 		data.mu.Lock()
 		defer data.mu.Unlock()
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=backup-test-key/") ||

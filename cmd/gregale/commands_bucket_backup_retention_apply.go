@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -165,12 +166,23 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 		}
 		result.Outcomes = append(result.Outcomes, outcome)
 	}
-	for _, deletion := range plan.Payloads {
-		outcome, err := deleteBucketBackupWithJournal(ctx, target, journal, deletion)
-		if err != nil {
-			return result, err
+	// Each reviewed payload has its own key and outcome record. Bound the
+	// work per batch so retries can get past already completed deletions.
+	type checkedDeletion struct {
+		outcome bucketBackupDeletionOutcome
+		err     error
+	}
+	for batch := range slices.Chunk(plan.Payloads, bucketBackupRetentionParallelism) {
+		outcomes := readBucketBackupRetentionBatch(batch, func(deletion bucketBackupDeletion) checkedDeletion {
+			outcome, err := deleteBucketBackupWithJournal(ctx, target, journal, deletion)
+			return checkedDeletion{outcome: outcome, err: err}
+		})
+		for _, item := range outcomes {
+			if item.err != nil {
+				return result, item.err
+			}
+			result.Outcomes = append(result.Outcomes, item.outcome)
 		}
-		result.Outcomes = append(result.Outcomes, outcome)
 	}
 	return result, nil
 }
@@ -200,17 +212,25 @@ func recheckBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupP
 	for _, payload := range report.Payloads {
 		current[payload.Key] = payload
 	}
-	for _, deletion := range plan.Payloads {
-		payload, listed := current[deletion.Key]
-		if listed && (payload.State != "reclaim_candidate" || payload.SizeBytes != deletion.Identity.SizeBytes) {
-			return fmt.Errorf("payload %s is no longer a reclaim candidate", deletion.Key)
-		}
-		identity, err := target.Head(ctx, deletion.Key)
-		if !listed && resume && errors.Is(err, s3backup.ErrMissing) {
-			continue
-		}
-		if err != nil || !listed || identity != deletion.Identity {
-			return errors.Join(fmt.Errorf("payload identity changed for %s", deletion.Key), err)
+	for batch := range slices.Chunk(plan.Payloads, bucketBackupRetentionParallelism) {
+		checked := readBucketBackupRetentionBatch(batch, func(deletion bucketBackupDeletion) error {
+			payload, listed := current[deletion.Key]
+			if listed && (payload.State != "reclaim_candidate" || payload.SizeBytes != deletion.Identity.SizeBytes) {
+				return fmt.Errorf("payload %s is no longer a reclaim candidate", deletion.Key)
+			}
+			identity, err := target.Head(ctx, deletion.Key)
+			if !listed && resume && errors.Is(err, s3backup.ErrMissing) {
+				return nil
+			}
+			if err != nil || !listed || identity != deletion.Identity {
+				return errors.Join(fmt.Errorf("payload identity changed for %s", deletion.Key), err)
+			}
+			return nil
+		})
+		for _, err := range checked {
+			if err != nil {
+				return err
+			}
 		}
 	}
 	manifest, err := target.Head(ctx, bucketBackupManifestKey(plan.BackupID))

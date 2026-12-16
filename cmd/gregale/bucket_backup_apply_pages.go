@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
 )
@@ -41,6 +42,8 @@ func openBucketBackupApplyPageCache(state string) (*bucketBackupApplyPageCache, 
 	return &bucketBackupApplyPageCache{directory: dir}, nil
 }
 
+const bucketBackupApplyPageListTimeout = 2 * time.Second
+
 // One list request usually confirms the identity of every page. Fetch any
 // unlisted page directly, including when listing is unavailable or truncated.
 func (c *bucketBackupApplyPageCache) list(ctx context.Context, target bucketBackupReader, index bucketBackupManifestWire) map[string]string {
@@ -53,12 +56,19 @@ func (c *bucketBackupApplyPageCache) list(ctx context.Context, target bucketBack
 		expected[bucketBackupManifestPageKey(index.ID, n)] = page
 	}
 	found := make(map[string]string, len(index.Pages))
+	// Leave time for verified GETs if a provider stalls while listing pages.
+	budget := bucketBackupApplyPageListTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/4)
+	}
+	listCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	if index.PayloadFormat == bucketBackupPinnedVersion {
 		reader, ok := target.(bucketBackupVersionInventoryReader)
 		if !ok {
 			return nil
 		}
-		list, err := reader.ListVersions(ctx, prefix, "", s3backup.VersionCursor{})
+		list, err := reader.ListVersions(listCtx, prefix, "", s3backup.VersionCursor{})
 		if err != nil {
 			return nil
 		}
@@ -74,7 +84,7 @@ func (c *bucketBackupApplyPageCache) list(ctx context.Context, target bucketBack
 	if !ok {
 		return nil
 	}
-	list, err := reader.List(ctx, prefix, "", "")
+	list, err := reader.List(listCtx, prefix, "", "")
 	if err != nil {
 		return nil
 	}

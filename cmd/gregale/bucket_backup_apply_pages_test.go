@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/s3backup"
@@ -17,7 +18,8 @@ import (
 
 type applyPageTestStore struct {
 	largeBackupStore
-	reads []string
+	reads        []string
+	stallListing bool
 }
 
 func (s *applyPageTestStore) OpenWithETag(ctx context.Context, key string) (io.ReadCloser, string, error) {
@@ -31,7 +33,11 @@ func (s *applyPageTestStore) OpenVersion(ctx context.Context, key, version strin
 	return s.largeBackupStore.OpenVersion(ctx, key, version)
 }
 
-func (s *applyPageTestStore) List(_ context.Context, prefix, _, _ string) (s3backup.ListPage, error) {
+func (s *applyPageTestStore) List(ctx context.Context, prefix, _, _ string) (s3backup.ListPage, error) {
+	if s.stallListing {
+		<-ctx.Done()
+		return s3backup.ListPage{}, ctx.Err()
+	}
 	var page s3backup.ListPage
 	for key, raw := range s.current {
 		if strings.HasPrefix(key, prefix) {
@@ -41,7 +47,11 @@ func (s *applyPageTestStore) List(_ context.Context, prefix, _, _ string) (s3bac
 	return page, nil
 }
 
-func (s *applyPageTestStore) ListVersions(_ context.Context, prefix, _ string, _ s3backup.VersionCursor) (s3backup.VersionPage, error) {
+func (s *applyPageTestStore) ListVersions(ctx context.Context, prefix, _ string, _ s3backup.VersionCursor) (s3backup.VersionPage, error) {
+	if s.stallListing {
+		<-ctx.Done()
+		return s3backup.VersionPage{}, ctx.Err()
+	}
 	var page s3backup.VersionPage
 	for entry, raw := range s.exact {
 		key, version, _ := strings.Cut(entry, "#")
@@ -126,6 +136,45 @@ func TestBucketBackupApplyReusesVerifiedPagesAfterInterruptedRead(t *testing.T) 
 				if _, err := read(cache, 0); !errors.Is(err, errBucketBackupPayloadMismatch) {
 					t.Fatalf("cached page hid a same-size replacement: %v", err)
 				}
+			}
+		})
+	}
+}
+
+func TestBucketBackupApplyFallsBackWhenPageListingStalls(t *testing.T) {
+	for _, mode := range []string{"unversioned", "pinned"} {
+		t.Run(mode, func(t *testing.T) {
+			cache, err := openBucketBackupApplyPageCache(filepath.Join(t.TempDir(), "cleanup-state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := uuid.NewString()
+			key := bucketBackupManifestPageKey(id, 0)
+			body := []byte("verified manifest page")
+			page := bucketBackupManifestPage{Size: int64(len(body)), SHA256: bucketBackupDigest(body)}
+			format := bucketBackupVersion
+			if mode == "pinned" {
+				format, page.VersionID = bucketBackupPinnedVersion, "initial"
+			}
+			index := bucketBackupManifestWire{
+				bucketBackupManifest: bucketBackupManifest{ID: id}, PayloadFormat: format,
+				Pages: []bucketBackupManifestPage{page},
+			}
+			store := &applyPageTestStore{
+				largeBackupStore: largeBackupStore{
+					current: map[string][]byte{key: body}, exact: map[string][]byte{key + "#initial": body},
+				},
+				stallListing: true,
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			listed := cache.list(ctx, store, index)
+			var raw bytes.Buffer
+			if err := cache.read(ctx, store, key, page, listed[key], &raw); err != nil {
+				t.Fatalf("verify page after list timed out: %v", err)
+			}
+			if !bytes.Equal(raw.Bytes(), body) || !slices.Equal(store.reads, []string{key}) {
+				t.Fatalf("expected verified provider GET, got %q from reads %v", raw.Bytes(), store.reads)
 			}
 		})
 	}

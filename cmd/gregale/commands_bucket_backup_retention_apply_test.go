@@ -1,11 +1,14 @@
 package main_test
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -199,4 +202,74 @@ func retentionFixtureContains(data *retentionTestObjects, key string) bool {
 	defer data.mu.Unlock()
 	_, present := data.entries[key]
 	return present
+}
+
+func TestBucketBackupRetentionBatchesUnversionedPayloadRequests(t *testing.T) {
+	data, _, middle, _ := seedBucketBackupRetention(t)
+	for key := range data.entries {
+		if strings.HasSuffix(key, "/snapshot.json") {
+			delete(data.entries, key)
+		}
+	}
+	data.allowCleanup = true
+
+	// Each stage has to dispatch both independent payload requests before
+	// either reply is available.
+	requestPair := func() func(context.Context) {
+		var requests atomic.Int32
+		ready := make(chan struct{})
+		return func(ctx context.Context) {
+			if requests.Add(1) == 2 {
+				close(ready)
+			}
+			select {
+			case <-ready:
+			case <-ctx.Done():
+			}
+		}
+	}
+	planHeads, applyHeads, applyDeletes := requestPair(), requestPair(), requestPair()
+	var applying atomic.Bool
+	data.beforeRequest = func(r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/backups/gregale-backups/"+middle.ID+"/objects/") {
+			return
+		}
+		switch r.Method {
+		case http.MethodHead:
+			if applying.Load() {
+				applyHeads(r.Context())
+			} else {
+				planHeads(r.Context())
+			}
+		case http.MethodDelete:
+			applyDeletes(r.Context())
+		}
+	}
+
+	target := serveBucketBackupRetention(t, data, false)
+	configureBucketBackupRetentionTest(t, target)
+	path := filepath.Join(t.TempDir(), "cleanup.json")
+	code, stdout, stderr := runCLI(t, "bucket", "backup", "retention-plan", "reports",
+		"--backup-id", middle.ID, "--keep-last", "1", "--out", path, "--json", "--timeout", "10s",
+		"--endpoint", target.URL, "--region", "test", "--destination", "backups")
+	var plan struct {
+		SHA256 string `json:"plan_sha256"`
+		Count  int    `json:"payload_count"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &plan); err != nil || code != 0 || plan.Count != 2 {
+		t.Fatalf("plan cleanup for two payloads: %d %s %s (%v)", code, stdout, stderr, err)
+	}
+	applying.Store(true)
+	for range 2 {
+		code, _, stderr := runCLI(t, "bucket", "backup", "retention-apply", path, "--timeout", "10s",
+			"--confirm", "--plan-sha256", plan.SHA256, "--confirm-legacy-writers-stopped")
+		if code != 0 {
+			t.Fatalf("apply cleanup plan or reconcile its outcomes: %d %s", code, stderr)
+		}
+	}
+	for _, key := range []string{"docs/pending-a", "docs/pending-b"} {
+		if retentionFixtureContains(data, retentionTestPayloadKey(middle.ID, key)) {
+			t.Errorf("reviewed payload %s survived cleanup", key)
+		}
+	}
 }
