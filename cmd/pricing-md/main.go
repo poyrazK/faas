@@ -154,7 +154,7 @@ func renderSandboxRunningTime(b *strings.Builder) {
 	b.WriteString("\n## Sandbox running time\n\n")
 	fmt.Fprintf(b, "A running sandbox session counts as compute, like an app or a job: GiB of private memory held for an hour, with a %d MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the %s per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap).\n\n",
 		api.AgentRunUsageFloorMB, formatPrice(api.OverageMillicentsPerGBHour))
-	fmt.Fprintf(b, "Sandbox running time is not billed yet. Accounts that ran sessions in the last %d days get an email with the date billing starts at least %d days before it does. Until then, `gregale sandbox session usage <id>` (`GET /v1/sandboxes/{id}/usage`, field `charge`) shows what a session would cost with `billed: false`, and `gregale usage summary` shows the month's sandbox GB-hours that would have been billed.\n",
+	fmt.Fprintf(b, "Sandbox running time is not billed yet. Accounts that ran sessions in the last %d days get an email with the date billing starts at least %d days before it does. Until then, `gregale sandbox session usage <id>` (`GET /v1/sandboxes/{id}/usage`, field `charge`) shows what a session would cost with `billed: false`, and `gregale billing usage summary` shows the month's sandbox GB-hours that would have been billed.\n",
 		api.SandboxRunningBillingNoticeRecentDays, api.SandboxRunningBillingNoticeDays)
 }
 

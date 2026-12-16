@@ -156192,7 +156192,7 @@ components:
         kind:
           type: string
           enum: [sandbox]
-          description: "sandbox when the row is a sandbox session's running time and app_id is the session's id (ADR-20261214155209 amendment 1); absent for apps."
+          description: "sandbox when the row is a sandbox session's running time and app_id is the session's id; absent for apps."
           x-since: "2026-12"
         mb_seconds: { type: integer, format: int64 }
         requests: { type: integer, format: int64 }
@@ -159846,7 +159846,7 @@ components:
       x-issue: "execution-usage-ledger"
 
     SandboxUsageSummaryResponse:
-      description: "One UTC calendar month of sandbox session running time (ADR-20261214155209 amendment 1)."
+      description: "One UTC calendar month of sandbox session running time."
       type: object
       required: [billing_mode, sessions, gb_hours, shadow_gb_hours]
       properties:

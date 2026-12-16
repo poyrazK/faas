@@ -38,7 +38,7 @@ From %s, sandbox sessions are billed:
   recordings) above %d GiB a month bill at $%.2f per GiB-month.
 
 Until then nothing is billed. See what a session would cost with
-gregale sandbox session usage <id>, and your month with gregale usage summary.
+gregale sandbox session usage <id>, and your month with gregale billing usage summary.
 
 — Gregale
 `, safeRecipient(email), api.SandboxRunningBillingNoticeRecentDays, day, api.AgentRunUsageFloorMB, included,

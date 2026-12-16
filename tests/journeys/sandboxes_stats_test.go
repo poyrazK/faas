@@ -95,8 +95,8 @@ func (j *sandboxJourney) usageAndStats(t *testing.T) {
 // setting, so the journey reads it rather than sets it:
 //   - the session's charge names its basis (included or overage) at the
 //     overage rate, and costs nothing while included;
-//   - with billing live, the charge is billed, `gregale usage summary`
-//     shows billed sandbox GB-hours and `gregale usage` names the session's
+//   - with billing live, the charge is billed, `gregale billing usage summary`
+//     shows billed sandbox GB-hours and `gregale billing usage` names the session's
 //     row as a sandbox;
 //   - otherwise the charge is not billed and the summary never says live.
 //
@@ -131,7 +131,7 @@ func (j *sandboxJourney) runningTimeBilling(t *testing.T) {
 		t.Errorf("charge %+v: want included, or overage with an amount", charge)
 	}
 	if !charge.Billed {
-		res := j.tg.run(t, time.Minute, "usage", "summary", "--json")
+		res := j.tg.run(t, time.Minute, "billing", "usage", "summary", "--json")
 		var summary api.UsageSummaryResponse
 		if res.exit != 0 || json.Unmarshal(res.stdout, &summary) != nil {
 			t.Fatalf("usage summary: %s", res.problem())
@@ -144,7 +144,7 @@ func (j *sandboxJourney) runningTimeBilling(t *testing.T) {
 	}
 	// Live: apid's sweep meters the session's use within a pass or two.
 	eventually(t, "billed sandbox time on the usage pages", 3*time.Minute, 10*time.Second, func() (bool, string) {
-		res := j.tg.run(t, time.Minute, "usage", "summary", "--json")
+		res := j.tg.run(t, time.Minute, "billing", "usage", "summary", "--json")
 		var summary api.UsageSummaryResponse
 		if res.exit != 0 || json.Unmarshal(res.stdout, &summary) != nil {
 			return false, "usage summary: " + res.problem()
@@ -152,7 +152,7 @@ func (j *sandboxJourney) runningTimeBilling(t *testing.T) {
 		if sb := summary.Sandboxes; sb == nil || sb.BillingMode != string(api.SandboxRunningBillingLive) || sb.GBHours <= 0 || sb.Sessions < 1 {
 			return false, "no billed sandbox line yet: " + tail(string(res.stdout), 300)
 		}
-		res = j.tg.run(t, time.Minute, "usage", "--json")
+		res = j.tg.run(t, time.Minute, "billing", "usage", "--json")
 		if res.exit != 0 {
 			return false, "usage: " + res.problem()
 		}
