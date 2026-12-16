@@ -1146,6 +1146,46 @@ HTTP 400 Bad Request · Env var not set
 
 See [Environment variables](env.md).
 
+### `environment_branch_contained_objects_unsupported`
+
+HTTP 409 Conflict · Contained environment branch cannot use object storage
+
+See [Environment branches](environment-branches.md).
+
+### `environment_branch_data_pending`
+
+HTTP 409 Conflict · Environment branch data is still being copied
+
+See [Environment branches](environment-branches.md).
+
+### `environment_branch_depth_exceeded`
+
+HTTP 409 Conflict · Environment branch is too deep
+
+See [Environment branches](environment-branches.md).
+
+### `environment_branch_lifetime_exceeded`
+
+HTTP 409 Conflict · Environment branch lifetime exceeded
+
+Reset the branch (`gregale environment branch <project> <branch> --reset`) to start a new lifetime.
+
+See [Environment branches](environment-branches.md#status-extend-and-reset).
+
+### `environment_branch_managed_data_unsupported`
+
+HTTP 409 Conflict · Environment branch cannot copy the parent's managed data
+
+### `environment_branch_not_simulated`
+
+HTTP 409 Conflict · Environment branch is not simulated
+
+### `environment_branch_unavailable`
+
+HTTP 409 Conflict · Branch previews are unavailable; Contained environment branches are unavailable; Environment branches are unavailable
+
+See [Environment branches](environment-branches.md).
+
 ### `environment_change_held`
 
 HTTP 409 Conflict · Release waits for approval; Release was not approved
@@ -1177,6 +1217,12 @@ HTTP 409 Conflict · Field ownership conflict
 ### `environment_full_clone_unavailable`
 
 HTTP 409 Conflict · Full environment clone unavailable
+
+### `environment_has_branches`
+
+HTTP 409 Conflict · Environment branch has branches; Environment has branches
+
+See [Environment branches](environment-branches.md).
 
 ### `environment_promotion_attempt_accepted`
 
@@ -2420,7 +2466,7 @@ HTTP 403 Forbidden · Application standards mutation forbidden; Approver not all
 
 Ask a teammate the policy lets approve to approve this promotion, then promote with their approval.
 
-See [Account and organization management](account.md#roles), [Release approvals, freezes and schedules](release-controls.md#release-approvals).
+See [Account and organization management](account.md#roles), [Release approvals, freezes and schedules](release-controls.md#release-approvals), [Environment branches](environment-branches.md).
 
 ### `org_slug_invalid`
 
@@ -3070,7 +3116,7 @@ See [Apps](apps.md#task-history).
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md), [Environment branches](environment-branches.md).
 
 ### `plan_limit_build_minutes`
 
@@ -4467,6 +4513,10 @@ HTTP 409 Conflict · Binding changed; Suggestion changed
 ### `route_split_in_flight`
 
 HTTP 409 Conflict · Split in flight; Undo in progress
+
+### `route_split_route_app`
+
+HTTP 409 Conflict · App serves a route of another app
 
 ### `route_split_rule_conflict`
 
