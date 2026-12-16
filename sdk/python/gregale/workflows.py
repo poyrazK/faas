@@ -555,4 +555,13 @@ from .workflow_agents import (  # noqa: E402, F401 - re-exported
     openai,
     run_agent,
 )
-from .workflow_desktop import desktop_tool  # noqa: E402, F401 - re-exported
+
+
+def __getattr__(name: str) -> Any:
+    # Lazy: .workflow_desktop imports this module, so an eager import here
+    # would fail when user code imports gregale.workflow_desktop first.
+    if name == "desktop_tool":
+        from .workflow_desktop import desktop_tool
+
+        return desktop_tool
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

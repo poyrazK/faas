@@ -238,9 +238,11 @@ async def support_flow(input, wf):
   hosted computer-use run (`POST /v1/sandboxes/{id}/runs`) on that desktop session
   and returns the run's answer as text (JSON text with `schema`). It needs an
   API key with `sandboxes:write` in `GREGALE_API_KEY`. A run can take
-  minutes, or up to 30 more when it asks a person for help, so set the
-  workflow's `code.timeout` high; a retried step waits on the same run, and
-  the tool retries 25 times by default.
+  minutes, or up to 30 more when it asks a person for help. Each attempt of
+  the tool's step waits on the run for `attemptSeconds` (default 20; keep it a
+  few seconds under `code.timeout`), then the next attempt waits on the same
+  run; after 25 attempts (`retry`) the tool cancels the run. For long goals,
+  raise `code.timeout` and `attemptSeconds` together.
 - **Result.** `{ text, stopReason, turns, usage, messages }`. `stopReason` is
   the model's own reason, `max_turns` or `journal_limit`.
 - **Testing.** `runWorkflowLocally` runs an agent with a scripted

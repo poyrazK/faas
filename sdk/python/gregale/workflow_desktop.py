@@ -12,8 +12,12 @@ the screen and acts; workflow agent tools return text only.
         tools=[desktop_tool(sandbox_id, integration_id=integration_id, model="claude-sonnet-5-5")],
     )
 
-The run is keyed to the step's idempotency key, so a retried step (a deploy,
-a step timeout) waits on the same run instead of starting another.
+The run is keyed to the step's idempotency key, so every attempt of the
+tool's step waits on the same run. One attempt must end inside one call of the
+workflow's entry handler (``code.timeout``, 30 s by default), so an attempt
+waits at most ``attempt_seconds`` and then fails as retryable; the next
+attempt picks the run up again. The last attempt cancels a run that is still
+going.
 
 Import these names from ``gregale.workflows``.
 """
@@ -22,20 +26,24 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote, urljoin
 
 import httpx
 
-from .workflow_agents import Tool
-from .workflows import NonRetryableError, RetryPolicy, StepContext
+# .workflows first: it loads .workflow_agents, which imports .workflows back.
+from .workflows import NonRetryableError, RetryPolicy, StepContext  # isort: skip
+from .workflow_agents import Tool  # isort: skip
 
 __all__ = ["desktop_tool"]
 
 _DEFAULT_API_URL = "https://api.gregale.dev"
 _ENDED = frozenset({"succeeded", "failed", "cancelled"})
 _POLL_SECONDS = 25
+_DEFAULT_ATTEMPT_SECONDS = 20
+_HTTP_TIMEOUT = _POLL_SECONDS + 15
 _RETRYABLE_4XX = frozenset({408, 429})
 
 _DESCRIPTION = (
@@ -55,6 +63,7 @@ def desktop_tool(
     schema: Mapping[str, Any] | None = None,
     requires_approval: bool = False,
     retry: RetryPolicy | None = None,
+    attempt_seconds: float = _DEFAULT_ATTEMPT_SECONDS,
     api_key: str | None = None,
     api_url: str | None = None,
     http_client: httpx.AsyncClient | None = None,
@@ -64,13 +73,17 @@ def desktop_tool(
     ``integration_id`` names one of the account's Anthropic AI gateway
     integrations; the run's ``model`` (one that takes the computer toolset)
     is called through it. ``schema`` makes the answer JSON text matching it.
-    ``retry`` defaults to 25 attempts with fixed back-off: a run outlives one
-    call of the entry handler (``code.timeout``), and every retry waits on the
-    same run again, so attempts bound how long the tool waits.
+    ``retry`` defaults to 25 attempts with fixed back-off; every attempt
+    waits on the same run for at most ``attempt_seconds`` (default 20; keep
+    it a few seconds under the workflow's ``code.timeout``, and raise both for
+    long goals), so attempts x attempt_seconds bound how long the tool waits.
     ``api_key`` needs sandboxes:write and defaults to ``GREGALE_API_KEY``.
     """
     if not sandbox_id or not integration_id or not model:
         raise ValueError("desktop_tool needs sandbox_id, integration_id and model")
+    if attempt_seconds < 5:
+        raise ValueError("desktop_tool attempt_seconds must be at least 5")
+    policy = retry or RetryPolicy(max_attempts=25, backoff="fixed")
 
     async def run(tool_input: Any, ctx: StepContext) -> str:
         goal = str((tool_input or {}).get("goal", "")) if isinstance(tool_input, Mapping) else ""
@@ -87,12 +100,28 @@ def desktop_tool(
         if max_steps:
             body["max_steps"] = max_steps
         owned = http_client is None
-        http = http_client or httpx.AsyncClient(timeout=_POLL_SECONDS + 15)
+        http = http_client or httpx.AsyncClient()
         try:
             run_view = await _call(http, "POST", runs, key, body=body, idempotency_key=ctx.idempotency_key)
+            deadline = time.monotonic() + attempt_seconds
             while run_view.get("state") not in _ENDED:
-                params = {"wait": str(_POLL_SECONDS), "state": str(run_view.get("state", ""))}
-                run_view = await _call(http, "GET", f"{runs}/{quote(str(run_view['id']), safe='')}", key, params=params)
+                run_id, state = str(run_view["id"]), str(run_view.get("state", ""))
+                run_url = f"{runs}/{quote(run_id, safe='')}"
+                left = int(deadline - time.monotonic()) - 2
+                if left < 1:
+                    if ctx.attempt < policy.max_attempts:
+                        raise RuntimeError(
+                            f"the desktop run {run_id} is still {state}; the next attempt waits on it again"
+                        )
+                    try:
+                        await _call(http, "POST", f"{run_url}/cancel", key)
+                    except Exception:  # noqa: BLE001 - best effort; the run's own limits end it otherwise
+                        pass
+                    raise NonRetryableError(
+                        f"the desktop run {run_id} did not finish within the tool's {policy.max_attempts} attempts and was cancelled"
+                    )
+                params = {"wait": str(min(_POLL_SECONDS, left)), "state": state}
+                run_view = await _call(http, "GET", run_url, key, params=params)
         finally:
             if owned:
                 await http.aclose()
@@ -105,12 +134,14 @@ def desktop_tool(
             "type": "object",
             "additionalProperties": False,
             "required": ["goal"],
-            "properties": {"goal": {"type": "string", "description": "What to get done on the desktop, and what to report"}},
+            "properties": {
+                "goal": {"type": "string", "description": "What to get done on the desktop, and what to report"}
+            },
         },
         run,
         requires_approval=requires_approval,
         max_result_bytes=64 * 1024,
-        retry=retry or RetryPolicy(max_attempts=25, backoff="fixed"),
+        retry=policy,
     )
 
 
@@ -127,7 +158,7 @@ async def _call(
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
-    response = await http.request(method, url, headers=headers, json=body, params=params)
+    response = await http.request(method, url, headers=headers, json=body, params=params, timeout=_HTTP_TIMEOUT)
     if response.status_code >= 400:
         message = f"desktop run API returned {response.status_code}: {response.text[:500]}"
         if response.status_code < 500 and response.status_code not in _RETRYABLE_4XX:

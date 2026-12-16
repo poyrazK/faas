@@ -9,8 +9,12 @@
 //     tools: [desktopTool({ sandboxId, integrationId, model: 'claude-sonnet-5-5' })],
 //   });
 //
-// The run is keyed to the step's idempotency key, so a retried step (a
-// deploy, a step timeout) waits on the same run instead of starting another.
+// The run is keyed to the step's idempotency key, so every attempt of the
+// tool's step waits on the same run. One attempt must end inside one call of
+// the workflow's entry handler (code.timeout, 30 s by default), so an attempt
+// waits at most `attemptSeconds` and then fails as retryable; the next
+// attempt picks the run up again. The last attempt cancels a run that is
+// still going.
 
 import { NonRetryableError, type RetryPolicy, type StepContext } from './workflows.js';
 import type { Tool } from './workflow-agents.js';
@@ -19,6 +23,7 @@ const DEFAULT_API_URL = 'https://api.gregale.dev';
 const ENDED = new Set(['succeeded', 'failed', 'cancelled']);
 const POLL_SECONDS = 25;
 const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 25, backoff: 'fixed' };
+const DEFAULT_ATTEMPT_SECONDS = 20;
 
 export interface DesktopToolOptions {
   /** The desktop sandbox session the runs use (gregale_create_sandbox preset desktop). */
@@ -36,11 +41,16 @@ export interface DesktopToolOptions {
   /** The tool does not run until a person approves the call. */
   requiresApproval?: boolean;
   /**
-   * Attempts of the tool's step (default 25, fixed back-off). A run outlives
-   * one call of the entry handler (code.timeout); every retry waits on the
-   * same run again, so attempts bound how long the tool waits.
+   * Attempts of the tool's step (default 25, fixed back-off). Every attempt
+   * waits on the same run, so attempts x attemptSeconds bound how long the
+   * tool waits for it.
    */
   retry?: RetryPolicy;
+  /**
+   * How long one attempt waits on the run (default 20). Keep it a few
+   * seconds under the workflow's code.timeout; raise both for long goals.
+   */
+  attemptSeconds?: number;
   /** An API key with sandboxes:write. Defaults to GREGALE_API_KEY. */
   apiKey?: string;
   /** Defaults to GREGALE_API_URL, then https://api.gregale.dev. */
@@ -63,6 +73,10 @@ export function desktopTool(options: DesktopToolOptions): Tool<{ goal: string }>
   if (!options.sandboxId || !options.integrationId || !options.model) {
     throw new Error('desktopTool needs sandboxId, integrationId and model');
   }
+  if (options.attemptSeconds !== undefined && !(options.attemptSeconds >= 5)) {
+    throw new Error('desktopTool attemptSeconds must be at least 5');
+  }
+  const retry = options.retry ?? DEFAULT_RETRY;
   return {
     name: options.name ?? 'use_desktop',
     description:
@@ -77,12 +91,12 @@ export function desktopTool(options: DesktopToolOptions): Tool<{ goal: string }>
     },
     ...(options.requiresApproval ? { requiresApproval: true } : {}),
     maxResultBytes: 64 * 1024,
-    retry: options.retry ?? DEFAULT_RETRY,
-    run: (input, context) => runDesktopGoal(options, String(input?.goal ?? ''), context),
+    retry,
+    run: (input, context) => runDesktopGoal(options, retry, String(input?.goal ?? ''), context),
   };
 }
 
-async function runDesktopGoal(options: DesktopToolOptions, goal: string, context: StepContext): Promise<string> {
+async function runDesktopGoal(options: DesktopToolOptions, retry: RetryPolicy, goal: string, context: StepContext): Promise<string> {
   if (!goal.trim()) throw new NonRetryableError('use_desktop needs a goal');
   const apiKey = options.apiKey ?? env('GREGALE_API_KEY');
   if (!apiKey) throw new NonRetryableError('desktopTool needs an API key with sandboxes:write (apiKey or GREGALE_API_KEY)');
@@ -93,7 +107,7 @@ async function runDesktopGoal(options: DesktopToolOptions, goal: string, context
     const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (key) headers['Idempotency-Key'] = key;
-    const response = await fetcher(url, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const response = await fetcher(url, { method, headers, signal: AbortSignal.timeout((POLL_SECONDS + 15) * 1000), ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) {
       const text = (await response.text()).slice(0, 500);
       const message = `desktop run API returned ${response.status}: ${text}`;
@@ -111,9 +125,17 @@ async function runDesktopGoal(options: DesktopToolOptions, goal: string, context
     ...(options.schema ? { schema: options.schema } : {}),
     ...(options.maxSteps ? { max_steps: options.maxSteps } : {}),
   }, context.idempotencyKey);
+  const deadline = Date.now() + (options.attemptSeconds ?? DEFAULT_ATTEMPT_SECONDS) * 1000;
+  const runURL = (suffix = '') => new URL(`${runs.pathname}/${encodeURIComponent(run.id)}${suffix}`, base);
   while (!ENDED.has(run.state)) {
-    const url = new URL(`${runs.pathname}/${encodeURIComponent(run.id)}`, base);
-    url.searchParams.set('wait', String(POLL_SECONDS));
+    const left = Math.floor((deadline - Date.now()) / 1000) - 2;
+    if (left < 1) {
+      if (context.attempt < retry.maxAttempts) throw new Error(`the desktop run ${run.id} is still ${run.state}; the next attempt waits on it again`);
+      await call('POST', runURL('/cancel')).catch(() => undefined);
+      throw new NonRetryableError(`the desktop run ${run.id} did not finish within the tool's ${retry.maxAttempts} attempts and was cancelled`);
+    }
+    const url = runURL();
+    url.searchParams.set('wait', String(Math.min(POLL_SECONDS, left)));
     url.searchParams.set('state', run.state);
     run = await call('GET', url);
   }

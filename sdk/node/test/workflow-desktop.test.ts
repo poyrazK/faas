@@ -31,7 +31,7 @@ test('desktopTool starts a run keyed to the step and waits for its answer', asyn
     { body: { id: 'run_1', state: 'running' } },
     { body: { id: 'run_1', state: 'succeeded', answer: 'The invoice total is $42.' } },
   ]);
-  const tool = desktopTool({ ...base, maxSteps: 12, fetch: fetcher });
+  const tool = desktopTool({ ...base, maxSteps: 12, attemptSeconds: 60, fetch: fetcher });
   assert.equal(tool.name, 'use_desktop');
   assert.equal(await tool.run({ goal: 'Read the invoice total' }, context), 'The invoice total is $42.');
   assert.equal(seen[0]!.method, 'POST');
@@ -68,3 +68,21 @@ test('desktopTool refuses an empty goal and missing options', async () => {
   await assert.rejects(desktopTool({ ...base, fetch: fakeAPI([]).fetcher }).run({ goal: ' ' }, context) as Promise<unknown>, NonRetryableError);
   assert.throws(() => desktopTool({ ...base, model: '' }), /model/);
 });
+
+for (const [attempt, cancels] of [[1, false], [25, true]] as const) {
+  test(`an attempt waits at most attemptSeconds (attempt ${attempt})`, async (t) => {
+    let now = 0;
+    t.mock.method(Date, 'now', () => (now += 3000));
+    const seen: string[] = [];
+    const fetcher = (async (input: URL | string) => {
+      seen.push(String(input));
+      return new Response(JSON.stringify({ id: 'run_4', state: seen.length === 1 ? 'queued' : 'running' }), { status: 200 });
+    }) as typeof fetch;
+    const tool = desktopTool({ ...base, attemptSeconds: 10, fetch: fetcher });
+    await assert.rejects(tool.run({ goal: 'Wait' }, { ...context, attempt }) as Promise<unknown>,
+      (err: Error) => (err instanceof NonRetryableError) === cancels && (cancels ? /cancelled/ : /still running/).test(err.message));
+    assert.ok(seen.slice(1).every((url) => url.endsWith('/cancel') || Number(new URL(url).searchParams.get('wait')) <= 8));
+    assert.equal(seen.at(-1)!.endsWith('/runs/run_4/cancel'), cancels);
+    assert.equal(tool.retry?.maxAttempts, 25);
+  });
+}
