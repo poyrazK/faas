@@ -248,8 +248,10 @@ evaluate with their own environment and verified customer.
   cost then); not applied to subject, ratio or percentile experiments.
 - Guardrails: `server_error_rate` (default +0.5 points) and `p95_latency`
   (default +2 points), on a 99% always-valid interval once each arm has 100
-  customers and 1,000 requests. A breach serves control and stops the
-  experiment with `stop_reason: guardrail_breach`.
+  customers and 1,000 requests. `ai_cost` (preview, off unless set,
+  `max_increase` 0.05 to 10, relative to control's mean AI cost per
+  customer) needs 100 customers and 50 with AI use per arm. A breach serves
+  control and stops the experiment with `stop_reason: guardrail_breach`.
 - Recommendations: `ship_variant`, `keep_control`, `keep_running`,
   `fix_allocation`, `decide`, `rolled_back`.
 - Bandits keep at least 10% on each variant and move weights at most hourly.

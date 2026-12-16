@@ -59,7 +59,8 @@ class FlagExperimentCreateRequest:
     """mSPRT mixing standard deviation: an absolute conversion-rate lift (default 0.02), or a standardized effect
     size for mean metrics (default 0.1)."""
     guardrails: FlagExperimentGuardrailsRequest | Unset = UNSET
-    """Changes the default guardrails; both are on unless turned off."""
+    """Changes the default guardrails; server error rate and p95 latency are on unless turned off, AI cost is off
+    unless set."""
     start: bool | Unset = UNSET
     """Start the experiment at once."""
     unit: FlagExperimentCreateRequestUnit | Unset = UNSET

@@ -161,6 +161,10 @@ type FlagExperimentGuardrailRequest struct {
 type FlagExperimentGuardrailsRequest struct {
 	ServerErrorRate *FlagExperimentGuardrailRequest `json:"server_error_rate,omitempty"`
 	P95Latency      *FlagExperimentGuardrailRequest `json:"p95_latency,omitempty"`
+	// AICost turns the AI cost guardrail on with max_increase, a relative
+	// increase of the mean AI cost per customer (0.2 = 20%); off unless set
+	// (ADR-20261215190241 §5).
+	AICost *FlagExperimentGuardrailRequest `json:"ai_cost,omitempty"`
 }
 
 // FlagExperimentGuardrailSetting is one guardrail as configured.
@@ -173,6 +177,8 @@ type FlagExperimentGuardrailSetting struct {
 type FlagExperimentGuardrailSettings struct {
 	ServerErrorRate FlagExperimentGuardrailSetting `json:"server_error_rate"`
 	P95Latency      FlagExperimentGuardrailSetting `json:"p95_latency"`
+	// AICost is present only when the AI cost guardrail was turned on.
+	AICost *FlagExperimentGuardrailSetting `json:"ai_cost,omitempty"`
 }
 
 // FlagExperimentShipRequest ships one variant to every customer of the

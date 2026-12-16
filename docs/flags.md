@@ -776,6 +776,19 @@ gregale flag experiment create checkout-v2 ... --max-error-increase 0.01 --max-s
 gregale flag experiment create checkout-v2 ... --no-guardrails
 ```
 
+An AI cost guardrail (in preview, released per account) is off unless you
+set it. It watches the mean AI gateway cost per exposed customer and rolls
+back like the others when a variant costs clearly more than control, by
+more than the tolerance you give:
+
+```bash
+gregale flag experiment create checkout-v2 ... --max-ai-cost-increase 20%
+```
+
+It breaches when a 99% always-valid interval puts the variant's extra cost
+above 20% of control's mean, once each arm has 100 customers, 50 of them
+with AI use, and control spends something.
+
 ### AI cost and issues per variant
 
 Results of a customer experiment also show what each variant costs: AI

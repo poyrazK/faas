@@ -310,7 +310,11 @@ func (r *flagExperimentReconciler) checkGuardrails(ctx context.Context, x state.
 	if err != nil {
 		return err
 	}
-	g, v, breached := flags.Breach(flagExperimentGuardrails(x, errs, slow))
+	aiCost, err := flagExperimentAICostArms(ctx, r.store, x)
+	if err != nil {
+		return err
+	}
+	g, v, breached := flags.Breach(flagExperimentGuardrails(x, errs, slow, aiCost))
 	if !breached {
 		return nil
 	}

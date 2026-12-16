@@ -176,3 +176,54 @@ func TestFlagExperimentAICostMetric(t *testing.T) {
 		t.Fatalf("cuped = %+v; want the pass to fill every pre-period", res.Cuped)
 	}
 }
+
+// ADR-20261215190241 §5: the opt-in AI cost guardrail is refused while its
+// platform flag is off or out of bounds; on, a variant clearly dearer than
+// control by more than the tolerance sends every customer to control and
+// stops the experiment.
+func TestFlagExperimentAICostGuardrailRollsBack(t *testing.T) {
+	f := newFlagExperimentTestEnv(t)
+	tol := 0.2
+	req := api.FlagExperimentCreateRequest{Key: "guarded-cost", Flag: "checkout", RuleID: "weighted", Control: "legacy", MetricEvent: "order_completed",
+		Start: true, Guardrails: &api.FlagExperimentGuardrailsRequest{AICost: &api.FlagExperimentGuardrailRequest{MaxIncrease: &tol}}}
+	if code, body := f.do(t, http.MethodPost, f.base, req); code != http.StatusUnprocessableEntity {
+		t.Fatalf("create with the flag off = %d %s; want 422", code, body)
+	}
+	(*f.e.S()).EnablePlatformFlagForAll(platformflags.FlagExperimentAICost)
+	tiny := 0.01
+	bad := req
+	bad.Guardrails = &api.FlagExperimentGuardrailsRequest{AICost: &api.FlagExperimentGuardrailRequest{MaxIncrease: &tiny}}
+	if code, body := f.do(t, http.MethodPost, f.base, bad); code != http.StatusUnprocessableEntity {
+		t.Fatalf("create with a 1%% tolerance = %d %s; want 422", code, body)
+	}
+	x := f.create(t, req)
+	if !x.Guardrails.AICostOn() || x.Guardrails.AICost.MaxIncrease != tol {
+		t.Fatalf("guardrails = %+v; want the AI cost guardrail at 20%%", x.Guardrails)
+	}
+	now := time.Now()
+	for i := 0; i < 150; i++ {
+		legacy, fresh := uuid.NewString(), uuid.NewString()
+		f.mem.SeedFlagExperimentUnitForTest(x.ID, legacy, "legacy", now, 20, 0, 0, 0, 100)
+		f.mem.SeedFlagExperimentUnitForTest(x.ID, fresh, "new", now, 20, 0, 0, 0, 100)
+		f.mem.SeedFlagExperimentUnitAICostForTest(x.ID, legacy, int64(1000+10*(i%7)))
+		f.mem.SeedFlagExperimentUnitAICostForTest(x.ID, fresh, int64(2000+10*(i%7)))
+	}
+
+	apidserver.RunFlagExperimentPass(*f.e.S(), now)
+
+	if got := f.ruleValue(t); got != "legacy" {
+		t.Fatalf("rule value after breach = %v; want legacy for everyone", got)
+	}
+	code, body := f.do(t, http.MethodGet, f.base+"/guarded-cost/results", nil)
+	var res api.FlagExperimentResults
+	if err := json.Unmarshal([]byte(body), &res); code != http.StatusOK || err != nil {
+		t.Fatalf("results = %d %s", code, body)
+	}
+	if res.Experiment.Status != flags.ExperimentStopped || res.Experiment.StopReason != flags.StopGuardrailBreach ||
+		res.Experiment.Breach["guardrail"] != flags.GuardrailAICost {
+		t.Fatalf("experiment = %+v; want stopped by the AI cost guardrail", res.Experiment)
+	}
+	if a := res.Experiment.Guardrails.AICost; a == nil || !a.Enabled || a.MaxIncrease != tol {
+		t.Fatalf("guardrail settings = %+v; want ai_cost on at 20%%", res.Experiment.Guardrails)
+	}
+}

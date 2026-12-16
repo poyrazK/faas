@@ -268,9 +268,11 @@ type flagExperimentReport struct {
 	arms       []flags.Arm
 	crossed    int64
 	errs, slow []flags.RatioArm
-	latency    map[string]map[int]int64
-	cuped      flagExperimentCupedInput
-	extras     flagExperimentExtras
+	// aiCost is the AI cost guardrail's arms, nil while it is off.
+	aiCost  []flags.Arm
+	latency map[string]map[int]int64
+	cuped   flagExperimentCupedInput
+	extras  flagExperimentExtras
 	// spend is nil when the store cannot fold it or the units are
 	// subjects (ADR-20261215190241).
 	spend []state.FlagExperimentSpendArm
@@ -283,6 +285,9 @@ func loadFlagExperimentReport(ctx context.Context, store state.FlagExperimentSto
 		return in, err
 	}
 	if in.cuped, err = loadFlagExperimentCuped(ctx, store, x, analyticsOn); err != nil {
+		return in, err
+	}
+	if in.aiCost, err = flagExperimentAICostArms(ctx, store, x); err != nil {
 		return in, err
 	}
 	if in.errs, in.slow, err = store.FlagExperimentGuardrailArms(ctx, x.ID); err != nil {
@@ -361,7 +366,7 @@ func flagExperimentResults(x state.FlagExperiment, arms []flags.Arm, cuped flagE
 func flagExperimentResultsResponse(x state.FlagExperiment, in flagExperimentReport, project, environment string) api.FlagExperimentResults {
 	arms, crossed := in.arms, in.crossed
 	res := flagExperimentResultsFor(x, arms, in.cuped, in.extras)
-	guardrails := flagExperimentGuardrails(x, in.errs, in.slow)
+	guardrails := flagExperimentGuardrails(x, in.errs, in.slow, in.aiCost)
 	rec := flags.Recommend(flags.RecommendInput{Results: res, Kind: x.MetricKind, Running: x.Status == flags.ExperimentRunning,
 		StopReason: x.StopReason, Guardrails: guardrails})
 	if x.Allocation == flags.ExperimentAllocationBandit && x.StopReason != flags.StopGuardrailBreach {

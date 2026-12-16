@@ -268,3 +268,36 @@ func TestServeVariant(t *testing.T) {
 		}
 	}
 }
+
+// ADR-20261215190241 §5: the AI cost guardrail breaches when a variant is
+// clearly dearer than control by more than the tolerance, and waits for
+// enough customers with AI use.
+func TestEvaluateAICostGuardrail(t *testing.T) {
+	arm := func(variant string, n int64, mean, sd float64, withAI int64) Arm {
+		// Sum and SumSq for n units with this mean and sample sd.
+		return Arm{Variant: variant, Exposed: n, Converted: withAI, Sum: mean * float64(n),
+			SumSq: sd*sd*float64(n-1) + mean*mean*float64(n)}
+	}
+	for _, tc := range []struct {
+		name    string
+		variant Arm
+		control Arm
+		want    string
+	}{
+		{"twice as dear", arm("b", 400, 2000, 300, 400), arm("a", 400, 1000, 300, 400), GuardrailBreached},
+		{"within tolerance", arm("b", 400, 1050, 300, 400), arm("a", 400, 1000, 300, 400), GuardrailOK},
+		{"cheaper", arm("b", 400, 500, 300, 400), arm("a", 400, 1000, 300, 400), GuardrailOK},
+		{"too few with AI", arm("b", 400, 2000, 300, 20), arm("a", 400, 1000, 300, 400), GuardrailInsufficientData},
+		{"control spends nothing", arm("b", 400, 2000, 300, 400), arm("a", 400, 0, 0, 0), GuardrailInsufficientData},
+	} {
+		got := EvaluateAICostGuardrail(AICostGuardrailInput{Tolerance: 0.2, Control: "a", Arms: []Arm{tc.control, tc.variant},
+			Alpha: 0.01, MinUnits: 100, MinCustomers: 50})
+		if got.Name != GuardrailAICost || got.Status != tc.want || len(got.Variants) != 1 {
+			t.Errorf("%s: %+v; want %s", tc.name, got, tc.want)
+		}
+	}
+	if (GuardrailSettings{}).AICostOn() || !(GuardrailSettings{AICost: &GuardrailSetting{MaxIncrease: 0.2}}).AICostOn() ||
+		(GuardrailSettings{AICost: &GuardrailSetting{MaxIncrease: 0.2, Disabled: true}}).AICostOn() {
+		t.Error("the AI cost guardrail is on only when set and not disabled")
+	}
+}

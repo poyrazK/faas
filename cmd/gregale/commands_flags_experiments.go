@@ -54,6 +54,7 @@ func cmdFlagsExperiments(args []string) int {
 	lift := fs.String("mixing-lift", "", "create: mSPRT mixing lift (absolute, default 0.02; standardized for mean, default 0.1)")
 	maxErrors := fs.String("max-error-increase", "", "create: server error rate guardrail tolerance (absolute, default 0.005)")
 	maxSlow := fs.String("max-slow-increase", "", "create: p95 latency guardrail tolerance, as the share of requests slower than control's p95 (default 0.02)")
+	maxAICost := fs.String("max-ai-cost-increase", "", "create: turn on the AI cost guardrail (preview): the largest increase of mean AI cost per customer, e.g. 20% or 0.2")
 	noGuardrails := fs.Bool("no-guardrails", false, "create: turn both guardrails off")
 	start := fs.Bool("start", false, "create: start at once")
 	var notify repeatedFlag
@@ -119,7 +120,15 @@ func cmdFlagsExperiments(args []string) int {
 			}
 			*n.dst = &v
 		}
-		if *noGuardrails || *maxErrors != "" || *maxSlow != "" {
+		if *maxAICost != "" && !*noGuardrails {
+			v, ok := parseFlagsExperimentIncrease(*maxAICost)
+			if !ok {
+				printCommandValidation(os.Stderr, "gregale %s: --max-ai-cost-increase is a percent such as 20%% or a fraction such as 0.2\n", cliTreeSpellPath("flags experiments create"))
+				return 1
+			}
+			guardrails.AICost = &api.FlagExperimentGuardrailRequest{MaxIncrease: &v}
+		}
+		if *noGuardrails || *maxErrors != "" || *maxSlow != "" || guardrails.AICost != nil {
 			req.Guardrails = guardrails
 		}
 		x, err := client.CreateProjectFlagExperiment(ctx, *project, *environment, req)
@@ -357,6 +366,19 @@ func printFlagsExperimentSpend(res api.FlagExperimentResults) {
 	}
 }
 
+// parseFlagsExperimentIncrease reads a relative increase: "20%" or "0.2".
+func parseFlagsExperimentIncrease(s string) (float64, bool) {
+	div := 1.0
+	if strings.HasSuffix(s, "%") {
+		s, div = strings.TrimSuffix(s, "%"), 100
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || !(v > 0) {
+		return 0, false
+	}
+	return v / div, true
+}
+
 func printFlagsExperimentGuardrails(res api.FlagExperimentResults) {
 	if len(res.Guardrails) == 0 && len(res.Latency) == 0 {
 		return
@@ -365,6 +387,10 @@ func printFlagsExperimentGuardrails(res api.FlagExperimentResults) {
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "GUARDRAIL\tVARIANT\tCONTROL\tVARIANT RATE\tDIFFERENCE\tINTERVAL\tTOLERANCE\tSTATUS")
 	for _, g := range res.Guardrails {
+		if g.Name == "ai_cost" {
+			printFlagsExperimentAICostGuardrail(tw, g)
+			continue
+		}
 		for _, v := range g.Variants {
 			d, interval := "-", "-"
 			if v.Difference != nil {
@@ -380,5 +406,19 @@ func printFlagsExperimentGuardrails(res api.FlagExperimentResults) {
 	}
 	for _, l := range res.Latency {
 		_, _ = fmt.Fprintf(osStdout, "p95 latency %s: %d ms over %d requests\n", l.Variant, l.P95MS, l.Requests)
+	}
+}
+
+// printFlagsExperimentAICostGuardrail prints the AI cost guardrail's rows:
+// mean cost per customer in dollars, tolerance as a relative increase.
+func printFlagsExperimentAICostGuardrail(tw *tabwriter.Writer, g api.FlagExperimentGuardrail) {
+	usd := func(m float64) string { return formatMillicentsUSD(int64(m + 0.5)) }
+	for _, v := range g.Variants {
+		d, interval := "-", "-"
+		if v.Difference != nil {
+			d = fmt.Sprintf("%+.0f mc", *v.Difference)
+			interval = fmt.Sprintf("[%+.0f, %+.0f] mc", *v.Low, *v.High)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t+%.0f%%\t%s\n", g.Name, v.Variant, usd(v.ControlRate), usd(v.VariantRate), d, interval, 100*g.Tolerance, v.Status)
 	}
 }
