@@ -1,7 +1,9 @@
 # Disposable isolated runs
 
 Gregale Runs executes caller-supplied Node.js or Python source in a fresh
-Firecracker microVM. The VM receives loopback-only networking, bounded CPU,
+Firecracker microVM. Code runs are a preview on the Hobby, Pro and Scale plans
+(Free is not included). The runtimes are `node22`, `node24`, `python312` and
+`python313`. The VM receives loopback-only networking, bounded CPU,
 memory, scratch space, and output limits, then is destroyed before the result
 becomes terminal. Runs never expose a customer-mounted disk or preserve guest
 state between requests. A run may include a bounded multi-file source bundle;
@@ -520,9 +522,33 @@ This namespace never falls back to plain `FAAS_EXECUTION_PYTHON313_*` values.
 Dependency profiles require guest protocol v3 and native KVM/leak acceptance;
 see [ADR-383](adr/383-curated-stateless-execution-profiles.md) for rollout.
 
-## Usage accounting
+## Plans, billing and output retention
 
-`GET /v1/usage/summary` (and its `compute` projection in
+| Plan | Unfinished runs (queued or running) | Output kept |
+| --- | --- | --- |
+| Free | not included | — |
+| Hobby | 1 | 7 days |
+| Pro | 5 | 30 days |
+| Scale | 20 | 90 days |
+
+**Billing.** A run is billed like an app instance or a job task: its memory
+plus 8 MB for every second it runs, `(memory_mb + 8) × ceil(wall_time_ms / 1000)`
+MB-seconds. Wall time starts when the VM starts booting or restoring and ends
+when it is torn down. Time spent queued is free, and a run cancelled before it
+starts costs nothing. Every run that reached a VM is billed for the time it
+used, whatever its outcome (succeeded, failed, timed out, out of memory or
+cancelled while running). Run usage counts toward your plan's included
+GB-hours and is charged at the same $0.05/GB-hour overage as other workloads;
+there is no separate price.
+
+**Output retention.** Source and input are erased as soon as a run finishes.
+The result, stdout, stderr and inline artifacts are kept for your plan's log
+window (the table above, the same window as job logs) and then cleared. After
+that, `gregale runs get` still shows the run, its status, failure and usage,
+but its output is empty. Copy anything you need to keep before the window
+ends, for example with `--output-dir` or by storing artifacts.
+
+**Your usage.** `GET /v1/usage/summary` (and its `compute` projection in
 `GET /v1/account/usage`) includes an `executions` object for the requested UTC
 calendar month. It reports terminal run count, summed wall/CPU time, maximum
 peak memory, output bytes, and counts by terminal outcome. These values come
