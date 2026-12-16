@@ -110,13 +110,13 @@ type OperationAdmission struct {
 	// monthly caps apply and the receipt records it (ADR-20261216185411).
 	ProductCustomerKeyID string
 	AccountID            string
-	DefinitionID     string
-	PlatformTenantID string
-	IdempotencyKey   string
-	ReleaseID        string
-	Input            json.RawMessage
-	ExpectedScope    *api.OperationSubmissionScope
-	ExpectedIdentity *api.OperationTenantIdentity
+	DefinitionID         string
+	PlatformTenantID     string
+	IdempotencyKey       string
+	ReleaseID            string
+	Input                json.RawMessage
+	ExpectedScope        *api.OperationSubmissionScope
+	ExpectedIdentity     *api.OperationTenantIdentity
 }
 
 type operationIdentityReceipt struct {

@@ -3,9 +3,9 @@
 --
 -- +goose Up
 -- ADR-20261216185411: a product customer workspace's API keys. Only the
--- public prefix and the SHA-256 of the credential are kept. A receipt names
--- the key that started its run; the column is nullable and has no default,
--- so adding it rewrites nothing.
+-- public prefix and the SHA-256 of the credential are kept. The receipt
+-- column naming a run's key is added by 20261217090000150, so this
+-- transaction locks at most three existing tables.
 SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS product_control_customer_keys (
     id uuid PRIMARY KEY CHECK (id <> '00000000-0000-0000-0000-000000000000'),
@@ -35,9 +35,7 @@ CREATE TABLE IF NOT EXISTS product_control_customer_keys (
 );
 CREATE INDEX IF NOT EXISTS product_control_customer_keys_workspace
 ON product_control_customer_keys(account_id, app_id, tenant_id, created_at DESC, id DESC);
-ALTER TABLE product_control_receipts ADD COLUMN IF NOT EXISTS customer_key_id uuid;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE product_control_receipts DROP COLUMN IF EXISTS customer_key_id;
 DROP TABLE IF EXISTS product_control_customer_keys;
