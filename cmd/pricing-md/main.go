@@ -114,6 +114,7 @@ func render() string {
 		api.RealtimeAccountNodeSharePercent)
 	renderObjectStorage(&b)
 	renderManagedPostgres(&b)
+	renderSandboxRunningTime(&b)
 	renderSandboxStorage(&b)
 	b.WriteString("\n## Choose a plan\n\n")
 	b.WriteString("Start on **Free** for a small public API or a trial. **Hobby** unlocks the paid observability, async, and data surfaces. **Pro** is the normal production tier for teams, while **Scale** raises the app, concurrency, RAM, and usage ceilings. Feature maturity and entitlement are listed in the [capability matrix](capabilities.md).\n\n")
@@ -143,6 +144,18 @@ func renderObjectStorage(b *strings.Builder) {
 	}
 	fmt.Fprintf(b, "\nIncluded storage is the average over the month, so 20 GiB held for half a month uses 10 GiB of it. A lower spend cap lowers how much a paid plan stores: a $0 cap stops at the included storage. Need more than the plan stores? Ask support to raise your account's ceiling; your spend cap still applies. At the ceiling, uploads are refused, and downloads stop while you store more than it until you delete objects. A downgrade waits until your data fits. Every plan stores up to %s objects per account, counting retained versions. Egress counts the bytes Gregale serves from your buckets, through `s3.gregale.dev`, signed URLs and public buckets; a public object served from the CDN's cache does not count. At the egress limit, requests other than deletes are refused until the month ends; at the request limit, every request is refused until the month ends. See [object storage](object-storage.md#limits).\n",
 		formatCount(api.MaxObjectStorageAccountKeys))
+}
+
+// renderSandboxRunningTime prices a running sandbox session's time
+// (ADR-20261214155209 amendment 1): plan GB-hours, then overage. Billing
+// starts on a date announced by email; until then the charge is shown
+// unbilled.
+func renderSandboxRunningTime(b *strings.Builder) {
+	b.WriteString("\n## Sandbox running time\n\n")
+	fmt.Fprintf(b, "A running sandbox session counts as compute, like an app or a job: GiB of private memory held for an hour, with a %d MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the %s per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap).\n\n",
+		api.AgentRunUsageFloorMB, formatPrice(api.OverageMillicentsPerGBHour))
+	fmt.Fprintf(b, "Sandbox running time is not billed yet. Accounts that ran sessions in the last %d days get an email with the date billing starts at least %d days before it does. Until then, `gregale sandbox session usage <id>` (`GET /v1/sandboxes/{id}/usage`, field `charge`) shows what a session would cost with `billed: false`, and `gregale usage summary` shows the month's sandbox GB-hours that would have been billed.\n",
+		api.SandboxRunningBillingNoticeRecentDays, api.SandboxRunningBillingNoticeDays)
 }
 
 // renderSandboxStorage lists each plan's free stored bytes of paused sandbox
