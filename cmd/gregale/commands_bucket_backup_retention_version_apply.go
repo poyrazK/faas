@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
@@ -18,6 +19,8 @@ type bucketBackupVersionCleanupStore interface {
 	OpenCurrentVersion(context.Context, string) (io.ReadCloser, string, error)
 	PutVersion(context.Context, string, io.Reader, int64) (string, error)
 	DeleteVersion(context.Context, string, string) error
+	OpenNullVersion(context.Context, string) (io.ReadCloser, string, error)
+	DeleteNullVersionMatch(context.Context, string, string) error
 	QualifyVersionedCleanup(context.Context, string) error
 }
 
@@ -125,7 +128,7 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			}
 		}
 	}
-	report, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume)
+	report, completed, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume)
 	if err != nil {
 		return result, err
 	}
@@ -134,9 +137,7 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			return result, err
 		}
 	}
-	if err := journal.saveRetiredIndex(ctx, report.archiveIndex, report.reclaimed); err != nil {
-		return result, err
-	}
+	journal.warmRetiredIndex(ctx, report)
 	if !resume {
 		if err := saveExactVersionCleanupRecord(ctx, target, journal.base+"intent.json", digest); err != nil {
 			return result, err
@@ -149,7 +150,7 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 				return result, err
 			}
 		}
-		outcome, err := journal.deleteVersion(ctx, manifest)
+		outcome, err := journal.deleteVersion(ctx, manifest, plan.ManifestSHA256, -1)
 		if err != nil {
 			return result, err
 		}
@@ -159,55 +160,70 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 		result.ArchiveVersionID = retirement.ArchiveVersionID
 		result.Outcomes = append(result.Outcomes, outcome)
 	}
-	for _, payload := range plan.Payloads {
-		outcome, err := journal.deleteVersion(ctx, bucketBackupVersionDeletion{Key: payload.Key, VersionID: payload.VersionID})
-		if err != nil {
-			return result, err
+	for batch, payloads := range slices.Chunk(plan.Payloads, bucketBackupCleanupBatchSize) {
+		offset := batch * bucketBackupCleanupBatchSize
+		outcomes := completed.outcomes[offset : offset+len(payloads)]
+		checkpointed := offset+len(payloads) <= completed.checkpointed
+		for i, payload := range payloads {
+			if outcomes[i].State != "" {
+				continue
+			}
+			outcome, err := journal.deleteVersion(ctx, payload.deletion(), payload.SHA256, payload.SizeBytes)
+			if err != nil {
+				return result, err
+			}
+			outcomes[i] = outcome
 		}
-		result.Outcomes = append(result.Outcomes, outcome)
+		if !checkpointed {
+			if err := journal.savePayloadBatch(ctx, batch, outcomes); err != nil {
+				return result, err
+			}
+		}
+		result.Outcomes = append(result.Outcomes, outcomes...)
 	}
 	return result, nil
 }
 
 func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackupVersionCleanupJournal,
 	plan bucketBackupVersionCleanupPlan, retirement bucketBackupVersionRetirement, resume bool,
-) (bucketBackupRetentionReport, error) {
+) (bucketBackupRetentionReport, bucketBackupCleanupProgress, error) {
+	var progress bucketBackupCleanupProgress
 	scan := bucketBackupRetentionScanOptions{Versioned: true, guardOwner: journal.guardOwner}
 	report, err := inspectBucketBackupRetention(ctx, journal.store, plan.Policy, plan.KeepLast, plan.KeepDays, plan.EvaluatedAt, scan, plan.BackupID)
 	if err != nil {
-		return report, err
+		return report, progress, err
 	}
 	run, err := bucketBackupCleanupRun(report, plan.BackupID)
 	if err != nil {
-		return report, err
+		return report, progress, err
 	}
 	if report.selectedBaseInUse {
-		return report, errors.New("selected backup is the frozen base of a resumable run")
+		return report, progress, errors.New("selected backup is the frozen base of a resumable run")
 	}
 	if run.RunID != plan.RunID || run.ManifestSHA256 != plan.ManifestSHA256 ||
 		run.ManifestVersionID != plan.ManifestVersionID || report.Source != plan.Source {
-		return report, errors.New("selected run or manifest changed after the plan was saved")
+		return report, progress, errors.New("selected run or manifest changed after the plan was saved")
 	}
 	switch {
 	case plan.ArchiveVersionID != "" && run.ArchiveVersionID != plan.ArchiveVersionID:
-		return report, errors.New("archived manifest version changed after the plan was saved")
+		return report, progress, errors.New("archived manifest version changed after the plan was saved")
 	case plan.ArchiveVersionID == "" && run.ArchiveVersionID != "" &&
 		(!resume || run.ArchiveVersionID != retirement.ArchiveVersionID):
-		return report, errors.New("retired manifest does not match the cleanup journal")
+		return report, progress, errors.New("retired manifest does not match the cleanup journal")
 	}
 	if !resume {
 		raw, err := json.Marshal(report)
 		if err != nil {
-			return report, err
+			return report, progress, err
 		}
 		if bucketBackupDigest(raw) != plan.InventorySHA {
-			return report, errors.New("versioned retention inventory changed; review a fresh plan")
+			return report, progress, errors.New("versioned retention inventory changed; review a fresh plan")
 		}
 	}
 
 	candidates, err := bucketBackupVersionCleanupCandidates(report, plan.ArchiveVersionID == "")
 	if err != nil {
-		return report, err
+		return report, progress, err
 	}
 	eligible := make(map[bucketBackupPayloadVersion]bucketBackupVersionCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -217,21 +233,32 @@ func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackup
 	for _, payload := range report.Payloads {
 		listed[bucketBackupPayloadVersion{payload.Key, payload.VersionID}] = true
 	}
-	for _, payload := range plan.Payloads {
-		id := bucketBackupPayloadVersion{payload.Key, payload.VersionID}
-		if current, ok := eligible[id]; ok && current == payload {
-			continue
+	progress.outcomes = make([]bucketBackupVersionDeletionOutcome, len(plan.Payloads))
+	if resume {
+		if err := journal.loadPayloadBatches(ctx, plan.Payloads, listed, &progress); err != nil {
+			return report, progress, err
 		}
-		if resume && !listed[id] {
-			requested, err := journal.requested(ctx, bucketBackupVersionDeletion{Key: payload.Key, VersionID: payload.VersionID})
-			if err != nil {
-				return report, err
-			}
-			if requested {
-				continue
-			}
-		}
-		return report, fmt.Errorf("payload %q version %q is no longer a reviewed reclaim candidate", id.key, id.versionID)
 	}
-	return report, nil
+	offset := progress.checkpointed
+	for batch := range slices.Chunk(plan.Payloads[offset:], bucketBackupRetentionParallelism) {
+		checked := readBucketBackupRetentionBatch(batch, func(payload bucketBackupVersionCandidate) bucketBackupCleanupRecheck {
+			id := bucketBackupPayloadVersion{payload.Key, payload.VersionID}
+			if current, ok := eligible[id]; ok && current == payload {
+				return bucketBackupCleanupRecheck{}
+			}
+			if resume && !listed[id] {
+				outcome, err := journal.recoverAbsentPayload(ctx, payload.deletion())
+				return bucketBackupCleanupRecheck{outcome: outcome, err: err}
+			}
+			return bucketBackupCleanupRecheck{err: fmt.Errorf("payload %q version %q is no longer a reviewed reclaim candidate", id.key, id.versionID)}
+		})
+		for i, check := range checked {
+			if check.err != nil {
+				return report, progress, check.err
+			}
+			progress.outcomes[offset+i] = check.outcome
+		}
+		offset += len(batch)
+	}
+	return report, progress, nil
 }

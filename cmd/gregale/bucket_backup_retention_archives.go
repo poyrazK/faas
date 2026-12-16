@@ -17,10 +17,15 @@ func observeBucketBackupRetirement(ctx context.Context, target bucketBackupReten
 	var version string
 	if run.ManifestVersionID != "" {
 		retirement, err := readBucketBackupVersionRetirement(ctx, target, name, run)
-		if err != nil {
+		switch {
+		case err == nil:
+			version = retirement.ArchiveVersionID
+		case run.ManifestVersionID == s3backup.NullVersionID && errors.Is(err, s3backup.ErrMissing):
+			// Unversioned cleanup archives also predate versioning.
+			version = s3backup.NullVersionID
+		default:
 			return err
 		}
-		version = retirement.ArchiveVersionID
 	}
 	wire, _, err := readBucketBackupManifestRoot(ctx, target, bucketBackupRetiredManifestKey(name, run.RunID),
 		run.BackupID, run.ManifestSHA256, version)
@@ -34,7 +39,7 @@ func observeBucketBackupRetirement(ctx context.Context, target bucketBackupReten
 	if format == bucketBackupPagedManifestVersion {
 		format, count = wire.PayloadFormat, wire.ObjectCount
 	}
-	if (format == bucketBackupPinnedVersion) != (run.ManifestVersionID != "") ||
+	if (format == bucketBackupPinnedVersion) != (run.receipt.ManifestVersionID != "") ||
 		wire.App != policy.App || wire.Bucket != policy.Bucket || wire.Prefix != policy.Prefix || count != run.receipt.ObjectCount {
 		return errors.New("archived manifest differs from the backup policy or receipt")
 	}
@@ -87,13 +92,6 @@ func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRet
 			return nil
 		}
 		if !fullEvidence && !scope.includesOwner(run.BackupID) {
-			// Check legacy out-of-scope archives during guarded apply so
-			// empty namespaces can be recorded for future scans.
-			if indexReclaimed && report.Versioned && run.ManifestVersionID != "" {
-				present, err := listBucketBackupArchivedPayloads(ctx, target, run, true)
-				run.reclaimed = err == nil && len(present) == 0
-				return err
-			}
 			return nil
 		}
 		return loadBucketBackupRetiredRun(ctx, target, policy, report.Policy, run, report.Versioned, fullEvidence)
@@ -109,8 +107,13 @@ func loadBucketBackupRetiredEvidence(ctx context.Context, target bucketBackupRet
 				report.observe("archived manifest for "+run.BackupID, err)
 				continue
 			}
-			if run.reclaimed {
-				report.reclaimed = append(report.reclaimed, run.bucketBackupRetentionRun)
+			if indexReclaimed && s3backup.ValidVersionID(run.ManifestVersionID) {
+				if run.reclaimed {
+					report.reclaimed = append(report.reclaimed, run.bucketBackupRetentionRun)
+				} else if !scope.includesOwner(run.BackupID) && !full[run.BackupID] &&
+					len(report.archiveIndexCandidates) < bucketBackupRetentionParallelism {
+					report.archiveIndexCandidates = append(report.archiveIndexCandidates, run)
+				}
 			}
 			scope.filter(run.manifest)
 			if err := evidence.intern(run.manifest); err != nil {
@@ -129,7 +132,7 @@ func loadBucketBackupRetiredRun(ctx context.Context, target bucketBackupRetentio
 		var err error
 		present, err = listBucketBackupArchivedPayloads(ctx, target, run, versioned)
 		if err != nil || len(present) == 0 {
-			run.reclaimed = err == nil && versioned && run.ManifestVersionID != ""
+			run.reclaimed = err == nil && versioned && s3backup.ValidVersionID(run.ManifestVersionID)
 			return err
 		}
 	}

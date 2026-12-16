@@ -60,7 +60,7 @@ type bucketBackupVersionEvidence struct {
 }
 
 func hasVersionedBucketBackupRun(run *observedBucketBackupRun) bool {
-	return run.ManifestVersionID != "" || run.snapshot != nil && (run.snapshot.Versioned || run.snapshot.Base.ManifestVersionID != "")
+	return s3backup.ValidVersionID(run.ManifestVersionID) || run.snapshot != nil && (run.snapshot.Versioned || run.snapshot.Base.ManifestVersionID != "")
 }
 
 func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBackupRetentionReader, runs []*observedBucketBackupRun,
@@ -76,9 +76,6 @@ func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBack
 			continue
 		}
 		for _, object := range run.manifest.Objects {
-			if object.VersionID == "" {
-				evidence.legacy[object.Key] = true
-			}
 			if object.OwnerID == run.BackupID {
 				evidence.owned[object.version()] = object.proof()
 			}
@@ -126,6 +123,9 @@ func (e *bucketBackupVersionEvidence) protect(manifest *bucketBackupRetentionMan
 	unknown := false
 	for _, object := range manifest.Objects {
 		id, proof := object.version(), object.proof()
+		if id.versionID == "" {
+			e.legacy[id.key] = true
+		}
 		owned, ok := e.owned[id]
 		if !ok || owned != proof {
 			unknown = true
@@ -172,11 +172,18 @@ func (e *bucketBackupVersionEvidence) collectRun(ctx context.Context, target buc
 			}
 			if id.key == manifestKey && id.versionID == run.ManifestVersionID {
 				sawManifest = true
+				if id.versionID == s3backup.NullVersionID && !version.Latest {
+					return errors.New("the original null backup manifest is no longer current")
+				}
 			}
 			if !isPayload {
 				continue
 			}
 			proof, owned := e.owned[id]
+			current := bucketBackupPayloadVersion{key: id.key}
+			if id.versionID == s3backup.NullVersionID && version.Latest {
+				proof, owned = e.owned[current]
+			}
 			required, exact := e.required[id]
 			state := "unverified"
 			switch {
@@ -190,7 +197,6 @@ func (e *bucketBackupVersionEvidence) collectRun(ctx context.Context, target buc
 			if exact && version.SizeBytes == required.size {
 				delete(e.required, id)
 			}
-			current := bucketBackupPayloadVersion{key: id.key}
 			if legacy, ok := e.required[current]; ok && version.Latest && version.SizeBytes == legacy.size {
 				delete(e.required, current)
 			}
@@ -234,8 +240,13 @@ func readBucketBackupVersionRetirement(ctx context.Context, target bucketBackupR
 	if err != nil {
 		return retirement, fmt.Errorf("missing original manifest version and no readable retirement receipt: %w", err)
 	}
-	if retirement.ManifestVersionID != run.ManifestVersionID || !s3backup.ValidVersionID(retirement.ArchiveVersionID) {
+	if retirement.ManifestVersionID != run.ManifestVersionID || !validBucketBackupRetirementArchive(retirement) {
 		return retirement, errors.New("retirement receipt differs from the verified manifest version")
 	}
 	return retirement, nil
+}
+
+func validBucketBackupRetirementArchive(record bucketBackupVersionRetirement) bool {
+	return s3backup.ValidVersionID(record.ArchiveVersionID) ||
+		record.ManifestVersionID == s3backup.NullVersionID && record.ArchiveVersionID == s3backup.NullVersionID
 }

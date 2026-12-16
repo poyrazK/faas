@@ -223,9 +223,16 @@ func serveVersionedRetentionTest(t *testing.T, data *retentionTestObjects, versi
 			for _, version := range versions[key] {
 				if version.ID == id && !version.marker {
 					w.Header().Set("X-Amz-Version-Id", id)
+					w.Header().Set("ETag", bucketBackupTestETag(version.body))
 					_, _ = w.Write(version.body)
 					return
 				}
+			}
+			if body, found := data.entries[key]; id == "null" && len(versions[key]) == 0 && found {
+				w.Header().Set("X-Amz-Version-Id", id)
+				w.Header().Set("ETag", bucketBackupTestETag(body))
+				_, _ = w.Write(body)
+				return
 			}
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, "<Error><Code>NoSuchVersion</Code></Error>")
@@ -279,10 +286,19 @@ func writeTestRetentionVersions(w http.ResponseWriter, r *http.Request, entries 
 				keys = append(keys, key)
 			}
 		}
+		for key := range entries {
+			if len(versions[key]) == 0 && strings.HasPrefix(key, prefix) {
+				keys = append(keys, key)
+			}
+		}
 		slices.Sort(keys)
 		var candidates []retentionTestVersion
 		for _, key := range keys {
-			candidates = append(candidates, versions[key]...)
+			if history := versions[key]; len(history) > 0 {
+				candidates = append(candidates, history...)
+			} else {
+				candidates = append(candidates, retentionTestVersion{Key: key, ID: "null", Latest: true, Size: len(entries[key])})
+			}
 		}
 		if key := q.Get("key-marker"); key != "" {
 			index := slices.IndexFunc(candidates, func(version retentionTestVersion) bool {

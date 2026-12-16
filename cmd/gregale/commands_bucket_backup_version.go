@@ -72,6 +72,16 @@ func openBucketBackupObject(ctx context.Context, target bucketBackupReader, key,
 	if version == "" {
 		return target.Open(ctx, key)
 	}
+	if version == s3backup.NullVersionID {
+		reader, ok := target.(interface {
+			OpenNullVersion(context.Context, string) (io.ReadCloser, string, error)
+		})
+		if !ok {
+			return nil, errors.New("backup destination does not support reading null versions")
+		}
+		body, _, err := reader.OpenNullVersion(ctx, key)
+		return body, err
+	}
 	reader, ok := target.(bucketBackupVersionReader)
 	if !ok {
 		return nil, errors.New("backup destination does not support reading exact versions")

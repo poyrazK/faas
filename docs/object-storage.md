@@ -931,6 +931,16 @@ verification and recovery need `s3:GetObjectVersion` to fetch exact
 versions. Keep the same flag when resuming a backup. The first versioned
 incremental run copies any objects whose earlier backups lack version pins.
 
+Pause unversioned writers and finish or abandon their incomplete runs before
+enabling versioning on an existing destination. Keep versioning enabled after
+the switch. Use `retention-plan --versioned` and the usual reviewed apply to
+retire pre-versioning runs as they age out. The plan uses the explicit S3
+`null` version for their original manifests and still-current payloads. Apply
+checks the bytes against the recorded checksums and sends an ETag condition
+with each null-version deletion. The destination must support those exact
+conditional deletes. Other versions and keys still needed by live backups are
+preserved.
+
 Keep the receipt's `manifest_version_id` with its backup ID and SHA-256.
 Pass it as `--manifest-version-id` to `bucket backup restore` or
 `bucket backup recovery plan`. The saved recovery plan carries

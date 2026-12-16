@@ -32,24 +32,25 @@ type bucketBackupRetentionReader interface {
 }
 
 type bucketBackupRetentionReport struct {
-	Policy            string                         `json:"policy"`
-	Versioned         bool                           `json:"versioned,omitempty"`
-	Source            bucketBackupPolicy             `json:"source"`
-	Latest            string                         `json:"latest_backup_id,omitempty"`
-	KeepLast          int                            `json:"keep_last"`
-	KeepDays          int                            `json:"keep_days,omitempty"`
-	Complete          bool                           `json:"complete"`
-	Runs              []bucketBackupRetentionRun     `json:"runs"`
-	Payloads          []bucketBackupRetentionPayload `json:"payloads"`
-	Reclaimable       bucketBackupRetentionTotals    `json:"reclaimable"`
-	Protected         bucketBackupRetentionTotals    `json:"protected"`
-	Unverified        bucketBackupRetentionTotals    `json:"unverified"`
-	Progress          *bucketBackupRetentionProgress `json:"progress,omitempty"`
-	Issues            []string                       `json:"issues,omitempty"`
-	selected          *observedBucketBackupRun
-	selectedBaseInUse bool
-	archiveIndex      bucketBackupRetiredIndex
-	reclaimed         []bucketBackupRetentionRun
+	Policy                 string                         `json:"policy"`
+	Versioned              bool                           `json:"versioned,omitempty"`
+	Source                 bucketBackupPolicy             `json:"source"`
+	Latest                 string                         `json:"latest_backup_id,omitempty"`
+	KeepLast               int                            `json:"keep_last"`
+	KeepDays               int                            `json:"keep_days,omitempty"`
+	Complete               bool                           `json:"complete"`
+	Runs                   []bucketBackupRetentionRun     `json:"runs"`
+	Payloads               []bucketBackupRetentionPayload `json:"payloads"`
+	Reclaimable            bucketBackupRetentionTotals    `json:"reclaimable"`
+	Protected              bucketBackupRetentionTotals    `json:"protected"`
+	Unverified             bucketBackupRetentionTotals    `json:"unverified"`
+	Progress               *bucketBackupRetentionProgress `json:"progress,omitempty"`
+	Issues                 []string                       `json:"issues,omitempty"`
+	selected               *observedBucketBackupRun
+	selectedBaseInUse      bool
+	archiveIndex           bucketBackupRetiredIndex
+	archiveIndexCandidates []*observedBucketBackupRun
+	reclaimed              []bucketBackupRetentionRun
 }
 
 type bucketBackupRetentionProgress struct {
@@ -204,10 +205,10 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		report.Latest = latest.ID
 	}
 	if scan.Versioned && policy.Guarded {
-		report.archiveIndex, err = readBucketBackupRetiredIndex(ctx, target, name)
-		if err != nil {
-			return report, err
-		}
+		// The index only avoids redundant reads of already reclaimed archives.
+		indexCtx, cancel := bucketBackupRetiredIndexContext(ctx)
+		report.archiveIndex, _ = readBucketBackupRetiredIndex(indexCtx, target, name)
+		cancel()
 	}
 	runIDs, inventoryErr := listBucketBackupRetentionRuns(ctx, target, base, scan.Versioned)
 	report.observe("run inventory", inventoryErr)
@@ -449,7 +450,10 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 	}
 	run.receipt, run.CapturedAt, run.ManifestSHA256 = &receipt, receipt.CapturedAt, receipt.ManifestSHA256
 	run.ManifestVersionID = receipt.ManifestVersionID
-	manifest, err := readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, receipt.ManifestVersionID)
+	if versioned && run.ManifestVersionID == "" {
+		run.ManifestVersionID = s3backup.NullVersionID
+	}
+	manifest, err := readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, run.ManifestVersionID)
 	if errors.Is(err, s3backup.ErrMissing) {
 		return run, observeBucketBackupRetirement(ctx, target, policy, name, run)
 	}
@@ -464,7 +468,7 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 }
 
 func validateBucketBackupRetentionManifest(policy bucketBackupPolicy, run *observedBucketBackupRun, manifest bucketBackupManifest) error {
-	if (manifest.Version == bucketBackupPinnedVersion) != (run.ManifestVersionID != "") {
+	if (manifest.Version == bucketBackupPinnedVersion) != (run.receipt.ManifestVersionID != "") {
 		return errors.New("backup manifest version pin differs from the receipt")
 	}
 	if manifest.App != policy.App || manifest.Bucket != policy.Bucket || manifest.Prefix != policy.Prefix ||

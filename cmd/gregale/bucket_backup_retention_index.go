@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
 )
@@ -43,6 +44,36 @@ func readBucketBackupRetiredIndex(ctx context.Context, target bucketBackupRecord
 		return bucketBackupRetiredIndex{}, errors.New("invalid reclaimed backup index")
 	}
 	return bucketBackupRetiredIndex{runs: runs, etag: etag}, nil
+}
+
+func bucketBackupRetiredIndexContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget := 2 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/10)
+	}
+	return context.WithTimeout(ctx, budget)
+}
+
+// Limit optional indexing to a small fraction of the remaining apply window.
+// The guarded inventory already proved the deletions selected by this plan.
+func (j bucketBackupVersionCleanupJournal) warmRetiredIndex(ctx context.Context, report bucketBackupRetentionReport) {
+	if len(report.reclaimed) == 0 && len(report.archiveIndexCandidates) == 0 {
+		return
+	}
+	warmCtx, cancel := bucketBackupRetiredIndexContext(ctx)
+	defer cancel()
+	reclaimed := report.reclaimed
+	empty := readBucketBackupRetentionBatch(report.archiveIndexCandidates, func(run *observedBucketBackupRun) bool {
+		present, err := listBucketBackupArchivedPayloads(warmCtx, j.store, run, true)
+		return err == nil && len(present) == 0
+	})
+	for i, verified := range empty {
+		if verified {
+			reclaimed = append(reclaimed, report.archiveIndexCandidates[i].bucketBackupRetentionRun)
+		}
+	}
+	// A failed cache write leaves the receipts and archives available.
+	_ = j.saveRetiredIndex(warmCtx, report.archiveIndex, reclaimed)
 }
 
 // Only exact-version archives qualify. Their original manifest version is

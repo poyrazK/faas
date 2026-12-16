@@ -97,7 +97,7 @@ func planBucketBackupVersionCleanup(ctx context.Context, target bucketBackupRete
 		return plan, errors.New("selected backup is the frozen base of a resumable run")
 	}
 	if run.ManifestVersionID == "" || report.selected == nil || report.selected.manifest == nil {
-		return plan, errors.New("versioned cleanup plans require a version-pinned manifest")
+		return plan, errors.New("versioned cleanup plans require a verified original or archived manifest")
 	}
 	raw, err := json.Marshal(report)
 	if err != nil {
@@ -131,7 +131,11 @@ func bucketBackupVersionCleanupCandidates(report bucketBackupRetentionReport, in
 	selected := make(map[bucketBackupPayloadVersion]*bucketBackupRetentionReference, len(report.selected.manifest.Objects))
 	for _, object := range report.selected.manifest.Objects {
 		if object.OwnerID == report.selected.BackupID || includeArchivedReferences && archived[object.OwnerID] {
-			selected[object.version()] = object
+			id := object.version()
+			if id.versionID == "" {
+				id.versionID = s3backup.NullVersionID
+			}
+			selected[id] = object
 		}
 	}
 	versions := make([]bucketBackupVersionCandidate, 0)
@@ -154,8 +158,8 @@ func validateBucketBackupVersionCleanupPlan(plan bucketBackupVersionCleanupPlan)
 	if plan.Version != bucketBackupVersionCleanupPlanVersion || !api.ValidAppSlug(plan.Policy) || !validBucketUploadID(plan.RunID) ||
 		plan.BackupID != bucketBackupPolicyID(plan.Policy, plan.RunID) || plan.EvaluatedAt.IsZero() ||
 		plan.ManifestKey != bucketBackupManifestKey(plan.BackupID) || !validBucketFileHash(plan.InventorySHA) ||
-		!validBucketFileHash(plan.ManifestSHA256) || !s3backup.ValidVersionID(plan.ManifestVersionID) ||
-		plan.ArchiveVersionID != "" && !s3backup.ValidVersionID(plan.ArchiveVersionID) ||
+		!validBucketFileHash(plan.ManifestSHA256) || !validBucketBackupCleanupVersion(plan.ManifestVersionID) ||
+		plan.ArchiveVersionID != "" && !validBucketBackupCleanupVersion(plan.ArchiveVersionID) ||
 		!validBucketBackupCleanupRules(plan.KeepLast, plan.KeepDays) ||
 		plan.Payloads == nil || len(plan.Payloads) > bucketBackupPolicyMaxObjects ||
 		plan.ArchiveVersionID != "" && len(plan.Payloads) == 0 {
@@ -167,7 +171,7 @@ func validateBucketBackupVersionCleanupPlan(plan bucketBackupVersionCleanupPlan)
 		relative, namespaced := strings.CutPrefix(payload.Key, bucketBackupNamespace)
 		owner, hash, object := strings.Cut(relative, "/objects/")
 		if !namespaced || !object || !validBucketUploadID(owner) || !validBucketFileHash(hash) ||
-			payload.Key <= previous || !s3backup.ValidVersionID(payload.VersionID) ||
+			payload.Key <= previous || !validBucketBackupCleanupVersion(payload.VersionID) ||
 			!validBucketFileHash(payload.SHA256) || payload.SizeBytes < 0 || payload.SizeBytes > api.MaxObjectUploadBytes {
 			return errors.New("invalid or repeated versioned cleanup payload")
 		}
@@ -178,4 +182,8 @@ func validateBucketBackupVersionCleanupPlan(plan bucketBackupVersionCleanupPlan)
 		return errors.New("inconsistent versioned cleanup byte total")
 	}
 	return nil
+}
+
+func validBucketBackupCleanupVersion(id string) bool {
+	return id == s3backup.NullVersionID || s3backup.ValidVersionID(id)
 }

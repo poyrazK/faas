@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -72,13 +73,44 @@ func (t *Target) DeleteMatch(ctx context.Context, key, etag string) error {
 	return conditionalRequestError(err)
 }
 
+// NullVersionID identifies objects that predate bucket versioning. It is
+// deliberately excluded from ValidVersionID and from new backup manifests.
+const NullVersionID = "null"
+
+func (t *Target) OpenNullVersion(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	out, err := t.get(ctx, key, NullVersionID)
+	if err != nil {
+		return nil, "", err
+	}
+	etag := aws.ToString(out.ETag)
+	if aws.ToBool(out.DeleteMarker) || aws.ToString(out.VersionId) != NullVersionID || !ValidExactETag(etag) {
+		_ = out.Body.Close()
+		return nil, "", errors.New("destination did not return the requested null backup version and ETag")
+	}
+	return out.Body, etag, nil
+}
+
+func (t *Target) DeleteNullVersionMatch(ctx context.Context, key, etag string) error {
+	if key == "" || !ValidExactETag(etag) {
+		return errors.Join(ErrVersionDeleteRejected, errors.New("null version deletion requires a key and an exact ETag"))
+	}
+	if err := t.RequireVersioned(ctx); err != nil {
+		return errors.Join(ErrVersionDeleteRejected, err)
+	}
+	return t.deleteVersion(ctx, key, NullVersionID, &etag)
+}
+
 // DeleteVersion permanently deletes one immutable backup object version.
 func (t *Target) DeleteVersion(ctx context.Context, key, version string) error {
 	if key == "" || !ValidVersionID(version) {
 		return errors.New("backup deletion requires a key and an immutable version ID")
 	}
+	return t.deleteVersion(ctx, key, version, nil)
+}
+
+func (t *Target) deleteVersion(ctx context.Context, key, version string, match *string) error {
 	out, err := t.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: &t.bucket, Key: &key, VersionId: &version,
+		Bucket: &t.bucket, Key: &key, VersionId: &version, IfMatch: match,
 	})
 	if err != nil {
 		var response *smithyhttp.ResponseError

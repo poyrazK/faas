@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
@@ -67,6 +70,22 @@ func (j bucketBackupVersionCleanupJournal) prepareArchive(ctx context.Context, p
 		return record, err
 	}
 	key := bucketBackupRetiredManifestKey(plan.Policy, plan.RunID)
+	if plan.ManifestVersionID == s3backup.NullVersionID {
+		// An unversioned cleanup could have archived the manifest before
+		// the bucket was switched to versioned mode.
+		body, _, err := j.store.OpenNullVersion(ctx, key)
+		if err == nil {
+			closeBucketResource(body)
+			record.ArchiveVersionID = s3backup.NullVersionID
+			if err := j.verifyArchive(ctx, plan, record); err != nil {
+				return record, err
+			}
+			return record, saveExactVersionCleanupRecord(ctx, j.store, j.base+"archive.json", record)
+		}
+		if !errors.Is(err, s3backup.ErrMissing) {
+			return record, err
+		}
+	}
 	body, version, err := j.store.OpenCurrentVersion(ctx, key)
 	if errors.Is(err, s3backup.ErrMissing) {
 		var putErr error
@@ -93,7 +112,7 @@ func (j bucketBackupVersionCleanupJournal) prepareArchive(ctx context.Context, p
 }
 
 func (j bucketBackupVersionCleanupJournal) verifyArchive(ctx context.Context, plan bucketBackupVersionCleanupPlan, record bucketBackupVersionRetirement) error {
-	if record.ManifestVersionID != plan.ManifestVersionID || !s3backup.ValidVersionID(record.ArchiveVersionID) {
+	if record.ManifestVersionID != plan.ManifestVersionID || !validBucketBackupRetirementArchive(record) {
 		return errors.New("cleanup archive does not match the reviewed manifest version")
 	}
 	_, _, err := readBucketBackupManifestAt(ctx, j.store, bucketBackupRetiredManifestKey(plan.Policy, plan.RunID),
@@ -134,15 +153,10 @@ func (j bucketBackupVersionCleanupJournal) requested(ctx context.Context, deleti
 }
 
 func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
-	deletion bucketBackupVersionDeletion,
+	deletion bucketBackupVersionDeletion, digest string, size int64,
 ) (bucketBackupVersionDeletionOutcome, error) {
-	key := j.base + "outcomes/" + deletion.recordID() + ".json"
-	outcome, _, err := readBucketBackupRecord[bucketBackupVersionDeletionOutcome](ctx, j.store, key, bucketBackupPolicyRecordMax)
-	recorded := err == nil
-	if recorded && (outcome.bucketBackupVersionDeletion != deletion || outcome.VerifiedAt.IsZero() || !validBucketBackupDeletionOutcome(outcome.State)) {
-		return outcome, errors.New("cleanup outcome differs from the reviewed version")
-	}
-	if err != nil && !errors.Is(err, s3backup.ErrMissing) {
+	outcome, recorded, err := j.readOutcome(ctx, deletion)
+	if err != nil {
 		return outcome, err
 	}
 	requested, err := j.requested(ctx, deletion)
@@ -172,7 +186,7 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 				return outcome, err
 			}
 		}
-		deleteErr := j.store.DeleteVersion(ctx, deletion.Key, deletion.VersionID)
+		deleteErr := j.deleteReviewedVersion(ctx, deletion, digest, size)
 		if errors.Is(deleteErr, s3backup.ErrVersionDeleteRejected) {
 			return outcome, fmt.Errorf("delete %q version %q: %w", deletion.Key, deletion.VersionID, deleteErr)
 		}
@@ -185,7 +199,60 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 		}
 	}
 	outcome.bucketBackupVersionDeletion, outcome.VerifiedAt = deletion, time.Now().UTC()
-	return outcome, saveExactVersionCleanupRecord(ctx, j.store, key, outcome)
+	return outcome, saveExactVersionCleanupRecord(ctx, j.store, j.outcomeKey(deletion), outcome)
+}
+
+// A null version is not immutable across bucket versioning changes. Confirm
+// its bytes against the manifest and protect the delete with the exact ETag.
+func (j bucketBackupVersionCleanupJournal) deleteReviewedVersion(ctx context.Context, deletion bucketBackupVersionDeletion,
+	digest string, size int64,
+) error {
+	if deletion.VersionID != s3backup.NullVersionID {
+		return j.store.DeleteVersion(ctx, deletion.Key, deletion.VersionID)
+	}
+	body, etag, err := j.store.OpenNullVersion(ctx, deletion.Key)
+	if err != nil {
+		return errors.Join(s3backup.ErrVersionDeleteRejected, err)
+	}
+	defer closeBucketResource(body)
+	limit := size
+	if size < 0 {
+		limit = bucketBackupManifestMax
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(body, limit+1))
+	if err != nil {
+		return errors.Join(s3backup.ErrVersionDeleteRejected, err)
+	}
+	if n > limit || size >= 0 && n != size || hex.EncodeToString(hash.Sum(nil)) != digest {
+		return errors.Join(s3backup.ErrVersionDeleteRejected, errors.New("null backup version differs from the reviewed checksum or size"))
+	}
+	if err := j.checkGuard(ctx); err != nil {
+		return errors.Join(s3backup.ErrVersionDeleteRejected, err)
+	}
+	return j.store.DeleteNullVersionMatch(ctx, deletion.Key, etag)
+}
+
+func (j bucketBackupVersionCleanupJournal) outcomeKey(deletion bucketBackupVersionDeletion) string {
+	return j.base + "outcomes/" + deletion.recordID() + ".json"
+}
+
+func (j bucketBackupVersionCleanupJournal) readOutcome(ctx context.Context, deletion bucketBackupVersionDeletion,
+) (bucketBackupVersionDeletionOutcome, bool, error) {
+	outcome, _, err := readBucketBackupRecord[bucketBackupVersionDeletionOutcome](ctx, j.store, j.outcomeKey(deletion), bucketBackupPolicyRecordMax)
+	switch {
+	case errors.Is(err, s3backup.ErrMissing):
+		return outcome, false, nil
+	case err != nil:
+		return outcome, false, err
+	case !outcome.matches(deletion):
+		return outcome, false, errors.New("cleanup outcome differs from the reviewed version")
+	}
+	return outcome, true, nil
+}
+
+func (o bucketBackupVersionDeletionOutcome) matches(deletion bucketBackupVersionDeletion) bool {
+	return o.bucketBackupVersionDeletion == deletion && !o.VerifiedAt.IsZero() && validBucketBackupDeletionOutcome(o.State)
 }
 
 // Verify absence through both exact-version reads and version listings. An

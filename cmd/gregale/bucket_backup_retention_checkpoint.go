@@ -112,7 +112,7 @@ func openBucketBackupRetentionCheckpoint(options bucketBackupRetentionScanOption
 		Latest             *bucketBackupVerifiedRun
 		RunIDs             []string
 		ObservationVersion int
-	}{scope, policy, guardRevision, latest, runIDs, 4})
+	}{scope, policy, guardRevision, latest, runIDs, 5})
 	if err != nil {
 		closeLock()
 		return nil, nil, err

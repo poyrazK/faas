@@ -125,6 +125,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	payload := retentionVersionDelete{expired, expiredID}
 	archiveKey := policy + "runs/" + old.RunID + "/retired-manifest.json"
 	fixture.failArchivePut = archiveKey
+	fixture.failListForKey = "gregale-backups/" + cold.ID + "/"
 	fixture.interrupt = manifest
 	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "could not confirm deletion") {
 		t.Fatalf("expected the first apply to stop after the manifest delete: %d %s", code, stderr)
@@ -137,6 +138,14 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 			fixture.backupDeletes, versions[archiveKey], data.entries[retirementKey])
 	}
 
+	if data.entries[policy+"cleanup/reclaimed-runs.json"] != nil {
+		t.Fatal("cleanup indexed an archive whose optional version listing failed")
+	}
+	fixture.blocked = payload
+	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "AccessDenied") ||
+		fixture.backupDeletes[manifest] != 1 || fixture.backupDeletes[payload] != 1 || len(data.entries[retirementKey]) == 0 {
+		t.Fatalf("resume should finish retirement and stop at the denied payload delete: %d %s %+v", code, stderr, fixture.backupDeletes)
+	}
 	var index map[string]json.RawMessage
 	if err := json.Unmarshal(data.entries[policy+"cleanup/reclaimed-runs.json"], &index); err != nil || index[cold.RunID] == nil {
 		t.Fatalf("guarded apply did not index the empty historical archive: %v", err)
@@ -144,11 +153,6 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	coldReads := fixture.reads[coldReceiptKey]
 	if coldReads == 0 {
 		t.Fatal("first apply indexed retirement without reading the run receipt")
-	}
-	fixture.blocked = payload
-	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "AccessDenied") ||
-		fixture.backupDeletes[manifest] != 1 || fixture.backupDeletes[payload] != 1 || len(data.entries[retirementKey]) == 0 {
-		t.Fatalf("resume should finish retirement and stop at the denied payload delete: %d %s %+v", code, stderr, fixture.backupDeletes)
 	}
 	fixture.blocked = retentionVersionDelete{}
 
@@ -167,9 +171,13 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 		result.Outcomes[1].VersionID != payload.id || result.Outcomes[1].State != "deleted" {
 		t.Fatalf("resume did not verify both reviewed versions: %d %s %s (%v)", code, stdout, stderr, err)
 	}
+	payloadReads := fixture.reads[payload.key]
 	if code, replay, stderr := runCLI(t, apply...); code != 0 || replay != stdout ||
 		fixture.backupDeletes[manifest] != 1 || fixture.backupDeletes[payload] != 2 || len(fixture.backupDeletes) != 2 {
 		t.Fatalf("completed replay repeated a deletion or changed the receipt: %d %s %s %+v", code, replay, stderr, fixture.backupDeletes)
+	}
+	if fixture.reads[payload.key] != payloadReads {
+		t.Fatal("completed payload batch was rechecked with a per-payload read")
 	}
 	if fixture.reads[coldReceiptKey] != coldReads {
 		t.Fatal("cleanup retries fetched the previously indexed archive")
@@ -205,6 +213,65 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	}
 }
 
+func TestBucketBackupVersionedApplyRetiresLegacyNullVersions(t *testing.T) {
+	data, old, _, _ := seedBucketBackupRetention(t)
+	versions := make(map[string][]retentionTestVersion)
+	const policy = retentionVersionTestPolicy
+	putRetentionTestVersion(data, versions, policy+"guard.json", uuid.NewString(),
+		marshalRetentionVersionTest(t, map[string]string{"revision": uuid.NewString()}), false)
+	// Both the legacy manifest and its payloads had null versions when the
+	// bucket was enabled. The latest receipt still references the shared key.
+	original := data.entries[old.ManifestKey]
+	putRetentionTestVersion(data, versions, old.ManifestKey, "null", original, false)
+	archiveKey := policy + "runs/" + old.RunID + "/retired-manifest.json"
+	putRetentionTestVersion(data, versions, archiveKey, "null", original, false)
+	shared := retentionTestPayloadKey(old.ID, "docs/shared")
+	putRetentionTestVersion(data, versions, shared, "null", data.entries[shared], false)
+	expired := retentionTestPayloadKey(old.ID, "docs/old-only")
+	payload := data.entries[expired]
+	putRetentionTestVersion(data, versions, expired, "historical-sibling", payload, false)
+	putRetentionTestVersion(data, versions, expired, "null", payload, false)
+	fixture := &retentionVersionApplyFixture{
+		data: data, versions: versions, reads: make(map[string]int), backupDeletes: make(map[retentionVersionDelete]int),
+	}
+	target := fixture.serve(t)
+	path := filepath.Join(t.TempDir(), "legacy.json")
+	if code, _, stderr := runCLI(t, "bucket", "backup", "retention-plan", "reports", "--versioned", "--keep-last", "1",
+		"--backup-id", old.ID, "--out", path, "--endpoint", target.URL, "--region", "test", "--destination", "backups"); code != 0 {
+		t.Fatalf("could not plan retirement of the legacy backup: %d %s", code, stderr)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan retentionTestVersionedPlan
+	if err := json.Unmarshal(raw, &plan); err != nil || plan.ManifestVersionID != "null" ||
+		len(plan.Payloads) != 1 || plan.Payloads[0].Key != expired || plan.Payloads[0].VersionID != "null" {
+		t.Fatalf("legacy plan selected versions other than the original and unshared payload: %s (%v)", raw, err)
+	}
+	digest := sha256.Sum256(raw)
+	apply := []string{"bucket", "backup", "retention-apply", path, "--confirm", "--plan-sha256", hex.EncodeToString(digest[:]),
+		"--confirm-legacy-writers-stopped", "--json"}
+
+	data.entries[expired] = bytes.Repeat([]byte("!"), len(payload))
+	versions[expired][0].body = data.entries[expired]
+	if code, stderr := runVersionedRetentionError(t, apply...); code == 0 || !strings.Contains(stderr, "reviewed checksum or size") ||
+		fixture.backupDeletes[retentionVersionDelete{expired, "null"}] != 0 {
+		t.Fatalf("legacy cleanup accepted bytes that differ from the manifest: %d %s", code, stderr)
+	}
+	data.entries[expired], versions[expired][0].body = payload, payload
+	if code, _, stderr := runCLI(t, apply...); code != 0 {
+		t.Fatalf("could not finish the reviewed legacy cleanup: %d %s", code, stderr)
+	}
+	if fixture.backupDeletes[retentionVersionDelete{old.ManifestKey, "null"}] != 1 ||
+		fixture.backupDeletes[retentionVersionDelete{expired, "null"}] != 1 ||
+		len(versions[expired]) != 1 || versions[expired][0].ID != "historical-sibling" ||
+		len(versions[shared]) != 1 || versions[shared][0].ID != "null" ||
+		len(versions[archiveKey]) != 1 || versions[archiveKey][0].ID != "null" {
+		t.Fatalf("legacy cleanup touched a shared key or sibling version: %+v", fixture.backupDeletes)
+	}
+}
+
 func (f *retentionVersionApplyFixture) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	base := serveVersionedRetentionTest(t, f.data, f.versions)
@@ -230,7 +297,7 @@ func (f *retentionVersionApplyFixture) serve(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodPut && object:
 			f.put(t, w, r, key)
 		case r.Method == http.MethodDelete && object:
-			f.delete(t, w, key, q.Get("versionId"))
+			f.delete(t, w, key, q.Get("versionId"), r.Header.Get("If-Match"))
 		default:
 			base.Config.Handler.ServeHTTP(w, r)
 		}
@@ -270,7 +337,7 @@ func (f *retentionVersionApplyFixture) put(t *testing.T, w http.ResponseWriter, 
 	w.Header().Set("ETag", bucketBackupTestETag(data))
 }
 
-func (f *retentionVersionApplyFixture) delete(t *testing.T, w http.ResponseWriter, key, id string) {
+func (f *retentionVersionApplyFixture) delete(t *testing.T, w http.ResponseWriter, key, id, match string) {
 	t.Helper()
 	probe := strings.Contains(key, "/cleanup/probes/")
 	if id == "" {
@@ -298,6 +365,10 @@ func (f *retentionVersionApplyFixture) delete(t *testing.T, w http.ResponseWrite
 	i := slices.IndexFunc(versions, func(version retentionTestVersion) bool { return version.ID == id })
 	if i == -1 {
 		retentionVersionApplyError(w, 404, "NoSuchVersion")
+		return
+	}
+	if id == "null" && (i != 0 || match != bucketBackupTestETag(versions[i].body)) {
+		retentionVersionApplyError(w, 412, "PreconditionFailed")
 		return
 	}
 	if versions[i].marker && !probe {
