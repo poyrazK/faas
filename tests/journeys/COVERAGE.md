@@ -254,6 +254,15 @@ fill a form (ADR-20261211201414); a `confirm()` is answered by the policy
 and its check skips: request rules are left out of the create, form actions
 skip their checks.
 
+`TestSandboxBrowserRecording` (full tier) starts a browser session with
+`record: true` (ADR-20261201081510), loads a few pages it serves on the
+guest's loopback, closes the session and waits for the recording to finish:
+it has frames and segments, its timeline joins the navigate actions with no
+gaps, a segment downloads as gzip, the replay page is HTML, `gregale sandbox
+browser recordings get` shows it, and `DELETE …/recording` removes it (then
+`browser_recording_not_found`). Where recordings are off or the plan has
+none, it skips.
+
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
 (`sandbox.ready`, `sandbox.ended`), points an account webhook receiver
