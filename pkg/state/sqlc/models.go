@@ -1143,8 +1143,8 @@ type ApiConsumerIdentity struct {
 	Email         string
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
-	EmailVerified bool
 	MemberID      pgtype.UUID
+	EmailVerified bool
 }
 
 // People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.

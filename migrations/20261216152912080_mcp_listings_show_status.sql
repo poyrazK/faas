@@ -1,4 +1,4 @@
--- filename: 20261216151546300_mcp_listings_show_status.sql
+-- filename: 20261216152912080_mcp_listings_show_status.sql
 -- migration-compat: expand
 -- ADR-20261209184217 §3: a seller opts a listing into the public status
 -- block. A constant default adds the column without rewriting the table.

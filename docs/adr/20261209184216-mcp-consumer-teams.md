@@ -145,7 +145,7 @@ Each invite carries a random token (stored hashed, valid
 
 1. Schema (members, plan `max_members`, key and identity `member_id`,
    member usage days), limits, state store with Mem/Pg contract tests.
-   Built: migrations `20261215120000100`–`400`, `api.ConsumerTeam*` in
+   Built: migrations `20261216152912010`–`050`, `api.ConsumerTeam*` in
    `pkg/api/limits.go`, `state.APIConsumerTeamStore`
    (`pkg/state/api_consumer_members.go`). The store creates the owner row
    lazily inside the first invite, retires expired invites before counting

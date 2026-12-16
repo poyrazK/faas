@@ -1,4 +1,4 @@
--- filename: 20261216151546700_api_consumer_email_notices.sql
+-- filename: 20261216152912120_api_consumer_email_notices.sql
 -- migration-compat: expand
 -- ADR-20261209184217 §5: one row per consumer to tell about one breaking
 -- production deploy. apid's sender folds a consumer's pending rows into one
