@@ -441,10 +441,20 @@ func (view capabilityView) discoverableCommands(commands []cliCommand) []cliComm
 	return discoverable
 }
 
-// releasedPart is a hidden command cut down to the subcommands the view
-// shows, with only the examples that run one of them; false when it shows
-// none.
+// splitCommands are the commands whose verbs another capability carves out
+// to release on its own (flag-customers under api-consumers and
+// platform-tenants, ADR-20261210122852 amendment 2). Only these show their
+// released verbs while hidden: elsewhere a verb owned by a shared capability
+// (`cron status` by resource-conditions) still needs its command released.
+var splitCommands = map[string]bool{"consumers": true, "platform-tenants": true}
+
+// releasedPart is a hidden split command cut down to the subcommands the
+// view shows, with only the examples that run one of them; false when it
+// shows none or the command is not split.
 func (v capabilityView) releasedPart(command cliCommand) (cliCommand, bool) {
+	if !splitCommands[command.Name] {
+		return cliCommand{}, false
+	}
 	subs := v.discoverableSubcommands(command.Name, command.Subcommands)
 	if len(subs) == 0 {
 		return cliCommand{}, false
