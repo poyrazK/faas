@@ -27,6 +27,16 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	}
 	now := time.Now().UTC()
 	token := func() []byte { return []byte(uuid.NewString()) }
+	seats := func(want int) {
+		t.Helper()
+		if n, err := teams.APIConsumerTeamSeatsInUse(ctx, accountID, consumer.ID, now); err != nil || n != want {
+			t.Fatalf("seats in use = %d, %v; want %d", n, err, want)
+		}
+	}
+	seats(1)
+	if _, err := teams.APIConsumerTeamSeatsInUse(ctx, accountID, uuid.NewString(), now); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("seats of an unknown consumer: %v", err)
+	}
 	invite := func(email string, role state.APIConsumerMemberRole, hash []byte) (state.APIConsumerMember, error) {
 		return teams.InviteAPIConsumerMember(ctx, state.APIConsumerMemberInvite{AccountID: accountID, ConsumerID: consumer.ID,
 			Email: email, Role: role, TokenHash: hash, Now: now})
@@ -97,6 +107,7 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	if _, err := invite("cy@example.com", state.APIConsumerMemberMember, token()); !errors.As(err, &capErr) || capErr.Limit != 3 || capErr.Observed != 3 {
 		t.Fatalf("invite past three seats: %v", err)
 	}
+	seats(3)
 
 	if _, err := teams.AcceptAPIConsumerInvite(ctx, aliceToken, "", now.Add(api.ConsumerTeamInviteTTL+time.Second)); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("accept an expired invite: %v", err)
@@ -104,12 +115,21 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	if _, err := teams.AcceptAPIConsumerInvite(ctx, token(), "", now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("accept an unknown token: %v", err)
 	}
+	if got, err := teams.APIConsumerInviteByToken(ctx, aliceToken, now); err != nil || got.ID != alice.ID {
+		t.Fatalf("invite by token = %+v, %v", got, err)
+	}
+	if _, err := teams.APIConsumerInviteByToken(ctx, aliceToken, now.Add(api.ConsumerTeamInviteTTL+time.Second)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("expired invite by token: %v", err)
+	}
 	alice, err = teams.AcceptAPIConsumerInvite(ctx, aliceToken, "", now)
 	if err != nil || alice.Status != state.APIConsumerMemberActive || alice.JoinedAt == nil || alice.InviteExpiresAt != nil {
 		t.Fatalf("accepted = %+v, %v", alice, err)
 	}
 	if _, err := teams.AcceptAPIConsumerInvite(ctx, aliceToken, "", now); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("accept twice: %v", err)
+	}
+	if _, err := teams.APIConsumerInviteByToken(ctx, aliceToken, now); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("accepted invite by token: %v", err)
 	}
 
 	member := state.APIConsumerMemberMember
@@ -139,6 +159,15 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	}
 	if err := teams.SetConsumerKeyMember(ctx, accountID, key.ID, alice.ID); err != nil {
 		t.Fatal(err)
+	}
+	if m, err := teams.ConsumerKeyMemberID(ctx, accountID, key.ID); err != nil || m != alice.ID {
+		t.Fatalf("alice's key member = %q, %v", m, err)
+	}
+	if m, err := teams.ConsumerKeyMemberID(ctx, accountID, ownerKey.ID); err != nil || m != "" {
+		t.Fatalf("owner's key member = %q, %v", m, err)
+	}
+	if _, err := teams.ConsumerKeyMemberID(ctx, uuid.NewString(), key.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("key member on another account: %v", err)
 	}
 
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -184,6 +213,7 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	if _, n, err := teams.RemoveAPIConsumerMember(ctx, accountID, alice.ID, now); err != nil || n != 0 {
 		t.Fatalf("remove twice = %d, %v", n, err)
 	}
+	seats(2)
 	if _, err := teams.UpdateAPIConsumerMember(ctx, accountID, alice.ID, state.APIConsumerMemberUpdate{MonthlyUnitCap: &capUnits}); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("update a removed member: %v", err)
 	}
@@ -201,6 +231,9 @@ func checkAPIConsumerTeams(t *testing.T, ctx context.Context, st state.Store, ac
 	}
 	if err := teams.TransferAPIConsumerOwnership(ctx, accountID, consumer.ID, bob.ID); err != nil {
 		t.Fatal(err)
+	}
+	if m, err := teams.ConsumerKeyMemberID(ctx, accountID, ownerKey.ID); err != nil || m != owner.ID {
+		t.Fatalf("old owner's key after transfer = %q, %v; want pinned to %s", m, err, owner.ID)
 	}
 	members, err := teams.ListAPIConsumerMembers(ctx, accountID, consumer.ID)
 	if err != nil || len(members) != 4 {

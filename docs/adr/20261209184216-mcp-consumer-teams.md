@@ -153,6 +153,18 @@ Each invite carries a random token (stored hashed, valid
    not carry `member_id`, because members are not cloned.
 2. apid: plan `--members`, consumer team API, invites, join page for key
    apps, hosted team page, CLI.
+   Built: `pkg/apid/consumerteam` (consumer API `/v1/consumer-team/APP/…`,
+   join at `/v1/consumer-signup/APP/join`, hosted page at
+   `/v1/consumer-signup/APP/team`), `gregale api consumer plan-update
+   --members N` for the seller, and `gregale mcp server team
+   list|invite|remove|role|cap|transfer|usage` for members, next to the
+   other consumer-key verbs under `mcp server` instead of the `consumer
+   team` the Surfaces section names. A plan change that leaves the team with
+   more seats than the plan allows is refused on all three paths (seller
+   assignment, upgrade page, billing self-service). A member's first key
+   takes the sign-up key scopes, or on an API without self-serve sign-up the
+   owner's key scopes without `admin` and `billing`. Members manage no keys
+   of their own yet: consumers have no key API today.
 3. Gateway attribution (`MemberID` on lookups and usage events), member
    usage rollup, member caps in admission, OAuth join on verified email.
 4. Invite email (needs ADR-20261209184217 §5), webhooks, docs, journey

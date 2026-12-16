@@ -123,6 +123,9 @@ type APIConsumerTeamStore interface {
 	// AcceptAPIConsumerInvite activates the unexpired invite with this token
 	// hash, optionally bound to an OAuth identity. ErrNotFound otherwise.
 	AcceptAPIConsumerInvite(ctx context.Context, tokenHash []byte, identityID string, now time.Time) (APIConsumerMember, error)
+	// APIConsumerInviteByToken returns the pending, unexpired invite whose
+	// token hashes to tokenHash, without accepting it.
+	APIConsumerInviteByToken(ctx context.Context, tokenHash []byte, now time.Time) (APIConsumerMember, error)
 	// UpdateAPIConsumerMember changes a live non-owner member.
 	UpdateAPIConsumerMember(ctx context.Context, accountID, memberID string, u APIConsumerMemberUpdate) (APIConsumerMember, error)
 	// RemoveAPIConsumerMember removes a non-owner member (or withdraws an
@@ -137,6 +140,13 @@ type APIConsumerTeamStore interface {
 	// SetConsumerKeyMember assigns a key to an active member of its
 	// consumer; "" gives it back to the owner.
 	SetConsumerKeyMember(ctx context.Context, accountID, keyID, memberID string) error
+	// ConsumerKeyMemberID returns the member a key belongs to; "" is the
+	// owner (every key issued before teams, and keys never given a member).
+	ConsumerKeyMemberID(ctx context.Context, accountID, keyID string) (string, error)
+	// APIConsumerTeamSeatsInUse counts the seats a consumer holds at now:
+	// active members plus unexpired invites, and at least 1 (the owner of a
+	// consumer that never formed a team).
+	APIConsumerTeamSeatsInUse(ctx context.Context, accountID, consumerID string, now time.Time) (int, error)
 	// AddAPIConsumerMemberUsage adds counts to the member's UTC day.
 	AddAPIConsumerMemberUsage(ctx context.Context, accountID string, u APIConsumerMemberUsageDay) error
 	// ListAPIConsumerMemberUsage returns the consumer's member days in
@@ -434,8 +444,16 @@ func (m *MemStore) TransferAPIConsumerOwnership(_ context.Context, accountID, co
 	if target.Status != APIConsumerMemberActive {
 		return ErrConflict
 	}
+	m.memberMapsLocked()
 	for id, mem := range m.apiConsumerMembers {
 		if mem.ConsumerID == consumerID && mem.Role == APIConsumerMemberOwner {
+			// Keys without a member follow the owner; pin them to the
+			// outgoing one so they do not move to the new owner.
+			for keyID, k := range m.consumerKeys {
+				if _, pinned := m.consumerKeyMembers[keyID]; !pinned && k.ConsumerID == consumerID {
+					m.consumerKeyMembers[keyID] = id
+				}
+			}
 			mem.Role = APIConsumerMemberAdmin
 			m.apiConsumerMembers[id] = mem
 		}
@@ -785,6 +803,13 @@ func (s *PgStore) TransferAPIConsumerOwnership(ctx context.Context, accountID, c
 	if target.Status != APIConsumerMemberActive {
 		return ErrConflict
 	}
+	// Keys without a member follow the owner; pin them to the outgoing one
+	// so they do not move to the new owner.
+	if _, err := tx.Exec(ctx, `update consumer_keys set member_id = (select id from api_consumer_members
+		     where consumer_id = $1::uuid and role = 'owner')
+		 where consumer_id = $1::uuid and member_id is null`, consumerID); err != nil {
+		return fmt.Errorf("pin owner keys: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `update api_consumer_members set role = 'admin'
 		 where consumer_id = $1::uuid and role = 'owner'`, consumerID); err != nil {
 		return fmt.Errorf("demote consumer owner: %w", err)
@@ -903,4 +928,99 @@ func (s *PgStore) DeleteAPIConsumerMemberUsage(ctx context.Context, before time.
 		return 0, fmt.Errorf("prune member usage: %w", err)
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+func (m *MemStore) ConsumerKeyMemberID(_ context.Context, accountID, keyID string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k, ok := m.consumerKeys[keyID]
+	if !ok || k.AccountID != accountID {
+		return "", ErrNotFound
+	}
+	return m.consumerKeyMembers[keyID], nil
+}
+
+func (m *MemStore) APIConsumerTeamSeatsInUse(_ context.Context, accountID, consumerID string, now time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.apiConsumers[consumerID]; !ok || c.AccountID != accountID {
+		return 0, ErrNotFound
+	}
+	used := 0
+	for _, mem := range m.apiConsumerMembers {
+		if mem.ConsumerID == consumerID && memberHoldsSeat(mem.APIConsumerMember, now) {
+			used++
+		}
+	}
+	return max(used, 1), nil
+}
+
+// memberHoldsSeat reports whether a member row counts against the plan's
+// seats at now.
+func memberHoldsSeat(mem APIConsumerMember, now time.Time) bool {
+	switch mem.Status {
+	case APIConsumerMemberActive:
+		return true
+	case APIConsumerMemberInvited:
+		return mem.InviteExpiresAt != nil && mem.InviteExpiresAt.After(now)
+	}
+	return false
+}
+
+func (s *PgStore) ConsumerKeyMemberID(ctx context.Context, accountID, keyID string) (string, error) {
+	if !validUUIDs(accountID, keyID) {
+		return "", ErrNotFound
+	}
+	var memberID string
+	err := s.pool.QueryRow(ctx, `select coalesce(member_id::text, '') from consumer_keys
+		 where id = $2::uuid and account_id = $1::uuid`, accountID, keyID).Scan(&memberID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read consumer key member: %w", err)
+	}
+	return memberID, nil
+}
+
+func (s *PgStore) APIConsumerTeamSeatsInUse(ctx context.Context, accountID, consumerID string, now time.Time) (int, error) {
+	if !validUUIDs(accountID, consumerID) {
+		return 0, ErrNotFound
+	}
+	var found bool
+	var used int
+	err := s.pool.QueryRow(ctx, `select exists (select 1 from api_consumers where id = $2::uuid and account_id = $1::uuid),
+		  (select count(*) from api_consumer_members
+		    where consumer_id = $2::uuid and account_id = $1::uuid
+		      and (status = 'active' or (status = 'invited' and invite_expires_at > $3::timestamptz)))`,
+		accountID, consumerID, now).Scan(&found, &used)
+	if err != nil {
+		return 0, fmt.Errorf("count consumer team seats: %w", err)
+	}
+	if !found {
+		return 0, ErrNotFound
+	}
+	return max(used, 1), nil
+}
+
+func (m *MemStore) APIConsumerInviteByToken(_ context.Context, tokenHash []byte, now time.Time) (APIConsumerMember, error) {
+	if len(tokenHash) == 0 {
+		return APIConsumerMember{}, ErrNotFound
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, mem := range m.apiConsumerMembers {
+		if mem.Status == APIConsumerMemberInvited && bytes.Equal(mem.tokenHash, tokenHash) && mem.InviteExpiresAt.After(now) {
+			return mem.APIConsumerMember, nil
+		}
+	}
+	return APIConsumerMember{}, ErrNotFound
+}
+
+func (s *PgStore) APIConsumerInviteByToken(ctx context.Context, tokenHash []byte, now time.Time) (APIConsumerMember, error) {
+	if len(tokenHash) == 0 {
+		return APIConsumerMember{}, ErrNotFound
+	}
+	return scanAPIConsumerMember(s.pool.QueryRow(ctx, `select `+apiConsumerMemberCols+` from api_consumer_members
+		where invite_token_hash = $1 and status = 'invited' and invite_expires_at > $2::timestamptz`, tokenHash, now))
 }

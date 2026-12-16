@@ -150,6 +150,9 @@ const (
 	// errors, latency from real calls) to its seller and, opted in, its
 	// listing, and consumer email (ADR-20261209184217).
 	MCPServerStatus = "mcp_server_status"
+	// APIConsumerTeams lets a seller give consumer plans more than one seat,
+	// so one subscription has members (ADR-20261209184216).
+	APIConsumerTeams = "api_consumer_teams"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
@@ -795,6 +798,16 @@ var catalog = []Spec{
 		Description: "Show a sold MCP server's availability, error rate and latency from its consumers' real calls to the seller, " +
 			"and on its listing once the seller opts in. Off, the status reads are refused; apid keeps recording calls.",
 		ADR:        "ADR-20261209184217",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   APIConsumerTeams,
+		Label: "API consumer teams",
+		Description: "Let a seller give a consumer plan more than one seat, so one subscription has an owner, admins and members " +
+			"who share its usage pool. Off, apid refuses new seats above 1 and new invites; existing teams keep working.",
+		ADR:        "ADR-20261209184216",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

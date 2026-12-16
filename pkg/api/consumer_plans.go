@@ -42,6 +42,9 @@ type UpdateAPIConsumerPlanLimitsRequest struct {
 	// RouteLimits is optional: omitted keeps the plan's route limits, an
 	// empty object clears them.
 	RouteLimits *map[string]APIConsumerPlanRouteLimit `json:"route_limits,omitempty"`
+	// MaxMembers is optional: the plan's seats (ADR-20261209184216), 1 to
+	// ConsumerTeamMembersMax; above 1 needs the api_consumer_teams flag.
+	MaxMembers *int `json:"max_members,omitempty"`
 }
 
 // APIConsumerPlanResponse is one consumer plan.
@@ -56,8 +59,10 @@ type APIConsumerPlanResponse struct {
 	AlertThresholdsPercent []int32 `json:"alert_thresholds_percent"`
 	// RouteLimits are the plan's per-route caps; empty means none.
 	RouteLimits map[string]APIConsumerPlanRouteLimit `json:"route_limits"`
-	CreatedAt   time.Time                            `json:"created_at"`
-	UpdatedAt   time.Time                            `json:"updated_at"`
+	// MaxMembers is the plan's seats; 1 (omitted) is a single-user consumer.
+	MaxMembers int       `json:"max_members,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // APIConsumerPlanListResponse lists an app's plans by name.
