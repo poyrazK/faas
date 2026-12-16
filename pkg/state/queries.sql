@@ -25160,7 +25160,8 @@ WHERE s.retry_at <= sqlc.arg(as_of) ORDER BY s.retry_at, s.source_database_id LI
 UPDATE managed_postgres_restore_drill_schedules
 SET retry_at=sqlc.arg(new_retry_at), code=sqlc.arg(code), next_action=sqlc.arg(next_action)
 WHERE source_database_id=sqlc.arg(source_database_id) AND schedule_id=sqlc.arg(schedule_id)
-  AND next_due_at=sqlc.arg(expected_due_at) AND retry_at=sqlc.arg(expected_retry_at);
+  AND next_due_at=sqlc.arg(expected_due_at) AND retry_at=sqlc.arg(expected_retry_at)
+  AND last_run_id IS NOT DISTINCT FROM sqlc.narg(expected_last_run_id)::uuid;
 
 -- name: AdvanceManagedPostgresRestoreDrillSchedule :execrows
 UPDATE managed_postgres_restore_drill_schedules
@@ -25171,7 +25172,8 @@ WHERE source_database_id=sqlc.arg(source_database_id) AND schedule_id=sqlc.arg(s
 
 -- name: RecordManagedPostgresRestoreDrillScheduleRunNow :execrows
 UPDATE managed_postgres_restore_drill_schedules
-SET last_run_id=sqlc.arg(run_id), checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN sqlc.arg(run_id)::uuid END
+SET last_run_id=sqlc.arg(run_id), checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN sqlc.arg(run_id)::uuid END,
+    code='', next_action=''
 WHERE source_database_id=sqlc.arg(source_database_id) AND schedule_id=sqlc.arg(schedule_id)
   AND account_id=sqlc.arg(account_id) AND org_id=sqlc.arg(org_id);
 

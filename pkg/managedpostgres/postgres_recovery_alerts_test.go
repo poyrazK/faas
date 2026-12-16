@@ -382,14 +382,14 @@ func TestPostgresRecoveryAlertsRequireCurrentScheduledChecks(t *testing.T) {
 	}
 	var legacyBlocked bool
 	var scheduledAt time.Time
-	if err := pool.QueryRow(ctx, `SELECT evaluate_at='infinity'::timestamptz, scheduled_evaluate_at
-		FROM managed_postgres_recovery_alert_policies WHERE source_database_id=$1`, source.ID).Scan(&legacyBlocked, &scheduledAt); err != nil ||
-		!legacyBlocked || !scheduledAt.Equal(clock) {
-		t.Fatalf("legacy write did not reschedule the strict evaluator: %t %s (%v)", legacyBlocked, scheduledAt, err)
+	var backupGrace int
+	if err := pool.QueryRow(ctx, `SELECT evaluate_at='infinity'::timestamptz, scheduled_evaluate_at, backup_grace_seconds
+		FROM managed_postgres_recovery_alert_policies WHERE source_database_id=$1`, source.ID).Scan(&legacyBlocked, &scheduledAt, &backupGrace); err != nil ||
+		!legacyBlocked || !scheduledAt.Equal(clock) || backupGrace != 120 {
+		t.Fatalf("legacy write did not preserve the strict deadline and backup grace: %t %s %d (%v)", legacyBlocked, scheduledAt, backupGrace, err)
 	}
 	view = evaluate()
-	if view.Policy == nil || !view.Policy.RequiresScheduledChecks() || view.Policy.MaxAgeSeconds != 900 ||
-		view.Policy.BackupGraceSeconds == nil || *view.Policy.BackupGraceSeconds != 120 {
+	if view.Policy == nil || !view.Policy.RequiresScheduledChecks() || view.Policy.MaxAgeSeconds != 900 {
 		t.Fatalf("legacy write lost the requested policy or strict mode: %+v", view.Policy)
 	}
 	required = false

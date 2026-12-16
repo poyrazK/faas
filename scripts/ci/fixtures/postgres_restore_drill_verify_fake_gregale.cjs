@@ -71,9 +71,10 @@ function verify() {
     }
     remote.requests.push(saved?.request_id ?? request);
   }
-  const passed = recoveryOnly ? remote.key === key && remote.admitted === 1 : Boolean(saved);
-  const status = passed ? 'passed' : recoveryOnly ? 'blocked' : 'interrupted';
-  const code = passed ? 'restore_drill_schedule_verified' :
+  const terminalFailure = env.FIXTURE_TERMINAL_FAILURE === 'true';
+  const passed = !terminalFailure && (recoveryOnly ? remote.key === key && remote.admitted === 1 : Boolean(saved));
+  const status = terminalFailure ? 'failed' : passed ? 'passed' : recoveryOnly ? 'blocked' : 'interrupted';
+  const code = terminalFailure ? 'restore_drill_verify_run_failed' : passed ? 'restore_drill_schedule_verified' :
     recoveryOnly ? 'restore_drill_recovery_run_missing' : 'fixture_admission_response_lost';
   if (passed) remote.completed = true;
   writeJSON(env.FIXTURE_REMOTE, remote);
@@ -86,7 +87,7 @@ function verify() {
   }
   const row = {
     database_id: database, schedule_revision: revision, receipt_path: file, status, passed, code,
-    request_id: request, run_id: run, run_origin: recoveryOnly ? 'recovered' : passed ? 'resumed' : 'started', resumable: !passed,
+    request_id: request, run_id: run, run_origin: recoveryOnly ? 'recovered' : passed ? 'resumed' : 'started', resumable: !terminalFailure && !passed,
     detail: env.FIXTURE_VERIFY_KEY,
   };
   console.log(JSON.stringify({

@@ -87,7 +87,7 @@ func (s *server) startPostgresAppRehearsal(w http.ResponseWriter, r *http.Reques
 	app.PublicAuthMode = api.AppPublicAuthModeInternalOnly
 	expires := time.Now().UTC().Add(apiSandboxSetupTimeout)
 	app.PreviewExpiresAt = &expires
-	app, err = s.store.CreateAppIfUnderQuota(ctx, app, api.MustLimitsFor(acct.Plan))
+	app, err := s.store.CreateAppIfUnderQuota(ctx, app, api.MustLimitsFor(acct.Plan))
 	if errors.Is(err, state.ErrConflict) {
 		if existing, readErr := s.store.AppBySlugIncludingDeleted(ctx, apiSandboxSlug(id)); readErr == nil {
 			s.writePostgresAppRehearsal(w, ctx, store, parent, existing, id, &request, http.StatusOK)

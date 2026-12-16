@@ -357,6 +357,19 @@ func TestPostgresScheduledRestoreDrillRequiresCurrentRowEvidence(t *testing.T) {
 		failure.LatestAttempt.CheckResults[1].Code != "restore_drill_row_unexpected" || failure.LastSuccess != nil {
 		t.Fatalf("gate used the old revision or hid the failed check: %+v", failure)
 	}
+	recurring, err := store.getRestoreDrillSchedule(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryAt := recurring.nextDue.Add(restoreDrillScheduleRetry)
+	if err := store.deferRestoreDrillSchedule(ctx, recurring, retryAt, "restore_drill_branch_limit", "free_branch_slot"); err != nil {
+		t.Fatal(err)
+	}
+	deferred, err := store.getRestoreDrillSchedule(ctx, source)
+	if err != nil || deferred.code != "restore_drill_branch_limit" || !deferred.retryAt.Equal(retryAt) {
+		t.Fatalf("schedule was not deferred: %+v %v", deferred, err)
+	}
+
 	delete(provider.rowExists, unexpected)
 	again := immediate
 	again.RequestID = uuid.NewString()
@@ -364,8 +377,18 @@ func TestPostgresScheduledRestoreDrillRequiresCurrentRowEvidence(t *testing.T) {
 	if err != nil || !created || successful.ScheduleRevision != edited.ScheduleRevision {
 		t.Fatalf("updated scheduled run: %+v created=%t err=%v", successful, created, err)
 	}
+	// A scheduler that read the blocker before the manual reservation must not restore it.
+	if err := store.deferRestoreDrillSchedule(ctx, deferred, retryAt.Add(time.Minute), "restore_drill_branch_limit", "free_branch_slot"); err != nil {
+		t.Fatal(err)
+	}
 	sweep()
 	gate("passed", edited.ScheduleRevision)
+	if scheduled := getSchedule(); scheduled.Status != "scheduled" || scheduled.Code != "restore_drill_schedule_active" {
+		t.Fatalf("successful manual run left the schedule blocked: %+v", scheduled)
+	}
+	if updated, err := store.getRestoreDrillSchedule(ctx, source); err != nil || !updated.retryAt.Equal(retryAt) {
+		t.Fatalf("run-now changed the recurring retry deadline: %+v %v", updated, err)
+	}
 	if receipt, created, err := service.RunRestoreDrillSchedule(ctx, account, source.ID, again); err != nil || created ||
 		receipt.RunID != successful.RunID || receipt.Step != "complete" || receipt.CleanedAt == nil {
 		t.Fatalf("completed scheduled replay: %+v created=%t err=%v", receipt, created, err)

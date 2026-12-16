@@ -15850,16 +15850,18 @@ UPDATE managed_postgres_restore_drill_schedules
 SET retry_at=$1, code=$2, next_action=$3
 WHERE source_database_id=$4 AND schedule_id=$5
   AND next_due_at=$6 AND retry_at=$7
+  AND last_run_id IS NOT DISTINCT FROM $8::uuid
 `
 
 type DeferManagedPostgresRestoreDrillScheduleParams struct {
-	NewRetryAt       pgtype.Timestamptz
-	Code             string
-	NextAction       string
-	SourceDatabaseID pgtype.UUID
-	ScheduleID       pgtype.UUID
-	ExpectedDueAt    pgtype.Timestamptz
-	ExpectedRetryAt  pgtype.Timestamptz
+	NewRetryAt        pgtype.Timestamptz
+	Code              string
+	NextAction        string
+	SourceDatabaseID  pgtype.UUID
+	ScheduleID        pgtype.UUID
+	ExpectedDueAt     pgtype.Timestamptz
+	ExpectedRetryAt   pgtype.Timestamptz
+	ExpectedLastRunID pgtype.UUID
 }
 
 func (q *Queries) DeferManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg DeferManagedPostgresRestoreDrillScheduleParams) error {
@@ -15871,6 +15873,7 @@ func (q *Queries) DeferManagedPostgresRestoreDrillSchedule(ctx context.Context, 
 		arg.ScheduleID,
 		arg.ExpectedDueAt,
 		arg.ExpectedRetryAt,
+		arg.ExpectedLastRunID,
 	)
 	return err
 }
@@ -106595,7 +106598,8 @@ func (q *Queries) RecordManagedPostgresProviderResource(ctx context.Context, db 
 
 const recordManagedPostgresRestoreDrillScheduleRunNow = `-- name: RecordManagedPostgresRestoreDrillScheduleRunNow :execrows
 UPDATE managed_postgres_restore_drill_schedules
-SET last_run_id=$1, checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN $1::uuid END
+SET last_run_id=$1, checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN $1::uuid END,
+    code='', next_action=''
 WHERE source_database_id=$2 AND schedule_id=$3
   AND account_id=$4 AND org_id=$5
 `

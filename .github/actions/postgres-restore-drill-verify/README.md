@@ -51,11 +51,16 @@ verification and recovery. It defaults to 1. Each attempt shares one
 
 ## Resume a failed verification
 
-Use **Re-run failed jobs** on the same workflow run. The producer restores
+Use **Re-run failed jobs** on the same workflow run to resume an interrupted
+verification. The producer restores
 the previous attempt's checkpoints and verifies the workflow run, commit,
 organization, and exact plan and policy contents before starting the CLI.
 The CLI reuses the saved request or run IDs. GitHub increments the attempt
 number when a workflow is rerun. [GitHub retry behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
+A drill that finished with a failed verdict keeps its original receipt.
+Review the failure, resume any pending requests, and start a new workflow
+run with the reviewed plan and policy if fresh evidence is still missing.
 
 Each attempt that reaches the upload step saves its report and checkpoints
 as `postgres-drill-checkpoint-<review-hash>-<attempt>`. If the download fails or the

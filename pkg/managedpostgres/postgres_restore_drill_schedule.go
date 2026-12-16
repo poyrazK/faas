@@ -134,7 +134,8 @@ func (s *PostgresStore) deferRestoreDrillSchedule(ctx context.Context, schedule 
 	err := sqlc.New().DeferManagedPostgresRestoreDrillSchedule(ctx, s.catalog, sqlc.DeferManagedPostgresRestoreDrillScheduleParams{
 		SourceDatabaseID: databaseNullableUUID(schedule.sourceID), ScheduleID: databaseNullableUUID(schedule.id),
 		ExpectedDueAt: databaseNullableTime(schedule.nextDue), ExpectedRetryAt: databaseNullableTime(schedule.retryAt),
-		NewRetryAt: databaseNullableTime(retryAt), Code: code, NextAction: nextAction,
+		ExpectedLastRunID: databaseNullableUUID(schedule.lastRunID),
+		NewRetryAt:        databaseNullableTime(retryAt), Code: code, NextAction: nextAction,
 	})
 	return mapPostgresError(err)
 }
