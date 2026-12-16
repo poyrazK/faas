@@ -210,7 +210,10 @@ async def support_flow(input, wf):
   `ANTHROPIC_API_KEY` and `OPENAI_BASE_URL`/`OPENAI_API_KEY`. Run
   `gregale add ai --app my-app --provider anthropic` once and the app calls the
   model through the [AI gateway](ai-gateway.md) with no key of its own. For any
-  other provider, pass `customModel(fn)` (`custom_model` in Python).
+  other provider, pass `customModel(fn)` (`custom_model` in Python). A model
+  call is a step and must end inside one call of the entry handler
+  (`code.timeout`, 30 s by default), so the adapters give up after 25 s
+  (`timeoutMs`, `timeout=` in Python); raise both together for long answers.
 - **Tools** of one turn run at the same time, each as its own step, and retry
   under the tool's `retry` policy (default 3 attempts). Pass the step's
   `idempotencyKey` to APIs with side effects. A tool that still fails, an
@@ -224,13 +227,18 @@ async def support_flow(input, wf):
   ```
 
   The event is `agent.<agent>.approval.<turn>.<call>`; `notify` gets it, so it
-  can link to it. A denial (`{"approved": false, "reason": "..."}`) or a
-  timeout (default 1 day) gives the model a "not approved" result instead.
+  can link to it. A denial (`{"approved": false, "reason": "..."}`), a
+  timeout (default 1 day) or a `notify` that still fails after its retries
+  gives the model a "not approved" result instead. A workflow that runs the
+  same agent twice must pass a distinct `name` to each run, so an approval
+  for one run cannot approve a call of the other; without one the second
+  run fails.
 - **Limits.** A run records at most 1.5 MiB and 1,000 operations (see
   [Limits](#limits)). Tool results are cut to `maxResultBytes` (default 16 KiB)
   before they are recorded, an agent stops after `maxTurns` (default 20)
   turns, and it stops with `stopReason: "journal_limit"` before it would pass
-  the run's limits. Keep large data in your database or a bucket and give the
+  the run's limits. A turn runs only as many of the model's tool calls as fit
+  what is left; the others get a "not run" result and the agent stops. Keep large data in your database or a bucket and give the
   model an ID.
 - **Desktop.** `desktopTool({ sandboxId, integrationId, model })`
   (`desktop_tool(sandbox_id, integration_id=..., model=...)` in Python) gives

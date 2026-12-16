@@ -28,6 +28,8 @@ const NON_RETRYABLE_STATUS = new Set([400, 401, 403, 404, 422]);
 
 export const DEFAULT_AGENT_MAX_TURNS = 20;
 export const DEFAULT_TOOL_MAX_RESULT_BYTES = 16 * 1024;
+/** A model call must answer inside one call of the entry handler (code.timeout, 30 s by default). */
+export const DEFAULT_MODEL_TIMEOUT_MS = 25_000;
 export const DEFAULT_AGENT_JOURNAL_BUDGET_BYTES = 1 << 20;
 export const DEFAULT_AGENT_OPERATION_BUDGET = 900;
 const DEFAULT_APPROVAL_TIMEOUT: Duration = '1d';
@@ -115,9 +117,16 @@ export interface AgentResult {
 }
 
 export interface RunAgentOptions {
-  /** Replaces the agent name in operation and event names, for a workflow that runs the same agent more than once. */
+  /**
+   * Replaces the agent name in operation and event names. A workflow that
+   * runs the same agent more than once must give each run its own name, so
+   * an approval sent to one run can never approve a call of another.
+   */
   name?: string;
 }
+
+// The agent run names each workflow invocation has used (see runAgent).
+const runNames = new WeakMap<WorkflowContext, Set<string>>();
 
 export function defineTool<I = any>(tool: Tool<I>): Tool<I> {
   if (!TOOL_NAME.test(tool.name)) throw new Error(`invalid tool name "${tool.name}": use 1-64 of A-Z a-z 0-9 _ -`);
@@ -147,6 +156,12 @@ interface RecordedTurn {
 export async function runAgent(wf: WorkflowContext, agent: Agent, input: unknown, options: RunAgentOptions = {}): Promise<AgentResult> {
   if (options.name !== undefined && !AGENT_NAME.test(options.name)) throw new Error(`invalid agent run name "${options.name}"`);
   const prefix = `agent.${options.name ?? agent.name}`;
+  const used = runNames.get(wf) ?? new Set<string>();
+  runNames.set(wf, used);
+  if (used.has(prefix)) {
+    throw new Error(`agent "${options.name ?? agent.name}" already ran in this workflow; pass a distinct { name } to runAgent for each run, so approval events cannot cross between runs`);
+  }
+  used.add(prefix);
   const adapter = agent.model;
   const tools = new Map((agent.tools ?? []).map((tool) => [tool.name, tool]));
   const specs: ToolSpec[] = (agent.tools ?? []).map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema }));
@@ -157,7 +172,7 @@ export async function runAgent(wf: WorkflowContext, agent: Agent, input: unknown
   let turn = 0;
   while (turn < maxTurns) {
     turn++;
-    if (overBudget(agent, messages, operations, specs.length)) {
+    if (overBudget(agent, messages, operations)) {
       return { text: lastText(messages), stopReason: 'journal_limit', turns: turn - 1, usage, messages };
     }
     const request: ModelRequest = { ...(agent.system ? { system: agent.system } : {}), messages: [...messages], tools: specs };
@@ -177,9 +192,14 @@ export async function runAgent(wf: WorkflowContext, agent: Agent, input: unknown
     usage.outputTokens += recorded.usage?.output_tokens ?? 0;
     const calls = recorded.tool_calls ?? [];
     if (calls.length === 0) return { text: recorded.text ?? '', stopReason: recorded.stop_reason || 'end_turn', turns: turn, usage, messages };
-    const { results, ops } = await runToolCalls(wf, agent, prefix, tools, turn, calls);
+    const budget = {
+      ops: (agent.operationBudget ?? DEFAULT_AGENT_OPERATION_BUDGET) - operations,
+      bytes: (agent.journalBudgetBytes ?? DEFAULT_AGENT_JOURNAL_BUDGET_BYTES) - Buffer.byteLength(JSON.stringify(messages)),
+    };
+    const { results, ops, full } = await runToolCalls(wf, agent, prefix, tools, turn, calls, budget);
     operations += ops;
     messages.push(...adapter.toolResultsMessages(results));
+    if (full) return { text: lastText(messages), stopReason: 'journal_limit', turns: turn, usage, messages };
   }
   return { text: lastText(messages), stopReason: 'max_turns', turns: turn, usage, messages };
 }
@@ -191,34 +211,72 @@ export async function runAgent(wf: WorkflowContext, agent: Agent, input: unknown
 // would differ between calls. Phases keep it fixed: (1) tools that need no
 // approval and the notify steps of those that do, (2) the approval waits,
 // (3) the approved tools.
-async function runToolCalls(wf: WorkflowContext, agent: Agent, prefix: string, tools: Map<string, Tool>, turn: number, calls: ToolCall[]): Promise<{ results: ToolResult[]; ops: number }> {
+//
+// A turn may ask for any number of calls, so they are admitted in order while
+// their operations and their largest results fit what is left of the agent's
+// budgets; the rest get an error result and do not run, and the loop then
+// stops with journal_limit. Admission depends only
+// on the journal, so every replay admits the same calls.
+async function runToolCalls(wf: WorkflowContext, agent: Agent, prefix: string, tools: Map<string, Tool>, turn: number, calls: ToolCall[], budget: { ops: number; bytes: number }): Promise<{ results: ToolResult[]; ops: number; full: boolean }> {
   const results: (ToolResult | undefined)[] = new Array(calls.length);
   const plain: number[] = [];
   const gated: number[] = [];
+  const notify = agent.approval?.notify;
+  let { ops: opsLeft, bytes: bytesLeft } = budget;
+  let full = false;
   calls.forEach((call, index) => {
     const tool = tools.get(call.name);
     const input = call.input as Record<string, unknown> | null;
-    if (!tool) results[index] = { id: call.id, name: call.name, content: `unknown tool "${call.name}"`, isError: true };
-    else if (input && typeof input === 'object' && '__invalid_arguments__' in input) results[index] = { id: call.id, name: call.name, content: `invalid tool arguments: ${String(input.__invalid_arguments__)}`, isError: true };
-    else if (tool.requiresApproval) gated.push(index);
-    else plain.push(index);
+    if (!tool) {
+      results[index] = { id: call.id, name: call.name, content: `unknown tool "${call.name}"`, isError: true };
+      return;
+    }
+    if (input && typeof input === 'object' && '__invalid_arguments__' in input) {
+      results[index] = { id: call.id, name: call.name, content: `invalid tool arguments: ${String(input.__invalid_arguments__)}`, isError: true };
+      return;
+    }
+    const cost = tool.requiresApproval ? (notify ? 3 : 2) : 1;
+    const bytes = tool.maxResultBytes ?? DEFAULT_TOOL_MAX_RESULT_BYTES;
+    full ||= cost > opsLeft || bytes > bytesLeft;
+    if (full) {
+      results[index] = { id: call.id, name: call.name, content: 'not run: this agent run is near its workflow journal limit; the tool did not run', isError: true };
+      return;
+    }
+    opsLeft -= cost;
+    bytesLeft -= bytes;
+    (tool.requiresApproval ? gated : plain).push(index);
   });
   const event = (index: number) => `${prefix}.approval.${turn}.${index}`;
-  const notify = agent.approval?.notify;
   const phase1 = [...plain, ...(notify ? gated : [])].sort((a, b) => a - b);
   const first = await Promise.all(phase1.map((index) => {
     const call = calls[index]!;
     if (plain.includes(index)) return toolStep(wf, prefix, tools.get(call.name)!, turn, index, call);
     const request: ApprovalRequest = { runId: wf.runId, event: event(index), tool: call.name, input: call.input, turn };
-    return wf.step(`${prefix}.notify.${turn}.${index}`, async (context) => { await notify!(request, context); return null; });
+    // A notify that keeps failing denies its call: nobody was asked.
+    return wf.step(`${prefix}.notify.${turn}.${index}`, async (context) => { await notify!(request, context); return null; }).then(
+      () => null,
+      (error: unknown) => {
+        if (!(error instanceof WorkflowStepError)) throw error;
+        return `the approval request could not be sent (notify failed after ${error.attempts} attempt(s): ${error.message})`;
+      },
+    );
   }));
-  phase1.forEach((index, i) => { if (plain.includes(index)) results[index] = first[i] as ToolResult; });
+  const unsent = new Set<number>();
+  phase1.forEach((index, i) => {
+    const call = calls[index]!;
+    if (plain.includes(index)) results[index] = first[i] as ToolResult;
+    else if (typeof first[i] === 'string') {
+      unsent.add(index);
+      results[index] = { id: call.id, name: call.name, content: `not approved: ${first[i]}; the tool did not run`, isError: true };
+    }
+  });
   let ops = phase1.length;
 
-  const decisions = await Promise.all(gated.map((index) => wf.waitForEvent<{ approved?: unknown; reason?: unknown }>(event(index), { timeout: agent.approval?.timeout ?? DEFAULT_APPROVAL_TIMEOUT })));
-  ops += gated.length;
+  const waiting = gated.filter((index) => !unsent.has(index));
+  const decisions = await Promise.all(waiting.map((index) => wf.waitForEvent<{ approved?: unknown; reason?: unknown }>(event(index), { timeout: agent.approval?.timeout ?? DEFAULT_APPROVAL_TIMEOUT })));
+  ops += waiting.length;
   const approved: number[] = [];
-  gated.forEach((index, i) => {
+  waiting.forEach((index, i) => {
     const decision = decisions[i];
     const call = calls[index]!;
     if (decision && typeof decision === 'object' && decision.approved === true) {
@@ -232,7 +290,7 @@ async function runToolCalls(wf: WorkflowContext, agent: Agent, prefix: string, t
   const ran = await Promise.all(approved.map((index) => toolStep(wf, prefix, tools.get(calls[index]!.name)!, turn, index, calls[index]!)));
   ops += approved.length;
   approved.forEach((index, i) => { results[index] = ran[i]; });
-  return { results: results.filter((result): result is ToolResult => result !== undefined), ops };
+  return { results: results.filter((result): result is ToolResult => result !== undefined), ops, full };
 }
 
 async function toolStep(wf: WorkflowContext, prefix: string, tool: Tool, turn: number, index: number, call: ToolCall): Promise<ToolResult> {
@@ -248,10 +306,10 @@ async function toolStep(wf: WorkflowContext, prefix: string, tool: Tool, turn: n
   }
 }
 
-function overBudget(agent: Agent, messages: unknown[], operations: number, toolCount: number): boolean {
-  // A turn records one model step, and at most three operations per tool
-  // call it asks for; assume one call per tool for the estimate.
-  if (operations + 1 + 3 * Math.max(toolCount, 1) > (agent.operationBudget ?? DEFAULT_AGENT_OPERATION_BUDGET)) return true;
+function overBudget(agent: Agent, messages: unknown[], operations: number): boolean {
+  // A turn needs its model step and room for at least one tool call (at most
+  // three operations); runToolCalls admits only the calls that still fit.
+  if (operations + 1 + 3 > (agent.operationBudget ?? DEFAULT_AGENT_OPERATION_BUDGET)) return true;
   return Buffer.byteLength(JSON.stringify(messages)) > (agent.journalBudgetBytes ?? DEFAULT_AGENT_JOURNAL_BUDGET_BYTES);
 }
 
@@ -295,6 +353,12 @@ export interface HttpModelOptions {
   apiKey?: string;
   /** Extra request body fields, e.g. `{ temperature: 0 }`. */
   extra?: Record<string, unknown>;
+  /**
+   * Milliseconds a model call may take (default 25 s). The call is a step
+   * that must end inside one call of the workflow's entry handler
+   * (code.timeout, 30 s by default); raise both together for long answers.
+   */
+  timeoutMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -303,8 +367,16 @@ function env(name: string): string | undefined {
   return value ? value : undefined;
 }
 
-async function post(fetcher: typeof fetch, url: string, headers: Record<string, string>, body: unknown): Promise<any> {
-  const response = await fetcher(url, { method: 'POST', headers, body: JSON.stringify(body) });
+async function post(fetcher: typeof fetch, url: string, headers: Record<string, string>, body: unknown, timeoutMs = DEFAULT_MODEL_TIMEOUT_MS): Promise<any> {
+  let response: Response;
+  try {
+    response = await fetcher(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    if ((error as Error)?.name === 'TimeoutError') {
+      throw new Error(`model API did not answer within ${timeoutMs} ms; raise the workflow's code.timeout and the adapter's timeoutMs together`);
+    }
+    throw error;
+  }
   if (!response.ok) {
     const message = `model API returned ${response.status}: ${(await response.text()).slice(0, 500)}`;
     if (NON_RETRYABLE_STATUS.has(response.status)) throw new NonRetryableError(message);
@@ -326,7 +398,7 @@ export function anthropic(options: HttpModelOptions): ModelAdapter {
       const body: Record<string, unknown> = { model: options.model, max_tokens: options.maxTokens ?? 4096, messages: request.messages, ...options.extra };
       if (request.system) body.system = request.system;
       if (request.tools.length > 0) body.tools = request.tools;
-      const data = await post(options.fetch ?? fetch, `${base}/v1/messages`, { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body);
+      const data = await post(options.fetch ?? fetch, `${base}/v1/messages`, { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body, options.timeoutMs);
       const content: any[] = data.content ?? [];
       return {
         message: { role: 'assistant', content },
@@ -358,7 +430,7 @@ export function openai(options: HttpModelOptions): ModelAdapter {
       };
       if (options.maxTokens !== undefined) body.max_completion_tokens = options.maxTokens;
       if (request.tools.length > 0) body.tools = request.tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.input_schema } }));
-      const data = await post(options.fetch ?? fetch, `${base}/chat/completions`, { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body);
+      const data = await post(options.fetch ?? fetch, `${base}/chat/completions`, { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body, options.timeoutMs);
       const choice = data.choices?.[0] ?? {};
       const message = choice.message ?? {};
       const toolCalls: ToolCall[] = (message.tool_calls ?? []).map((call: any) => {
