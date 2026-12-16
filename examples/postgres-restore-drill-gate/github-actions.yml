@@ -41,6 +41,7 @@ jobs:
           artifact-ids: ${{ inputs.verification-artifact-id }}
           name: ${{ !inputs.verification-artifact-id && 'postgres-drill-verification' || '' }}
           path: recovery-evidence
+          merge-multiple: true
       - name: Check PostgreSQL restore drill evidence
         id: drill
         uses: poyrazK/faas/.github/actions/postgres-restore-drill-check@PINNED_RELEASE_COMMIT_SHA

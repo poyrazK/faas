@@ -200,6 +200,14 @@ func resolveRestoreDrillBatchReceiptPaths(policy *restoreDrillPolicy, inputs ...
 		seen[path] = true
 		target.VerificationReceipt = path
 	}
+	for path := range seen {
+		for parent := filepath.Dir(path); parent != path; parent = filepath.Dir(parent) {
+			if seen[parent] {
+				return invalidRestoreDrillPolicy("A receipt path conflicts with the directory needed for another receipt or input file.")
+			}
+			path = parent
+		}
+	}
 	return nil
 }
 
@@ -208,10 +216,19 @@ func absoluteRestoreDrillReceiptPath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
-		abs = filepath.Join(dir, filepath.Base(abs))
+	for parent := filepath.Dir(abs); ; parent = filepath.Dir(parent) {
+		dir, err := filepath.EvalSymlinks(parent)
+		if err == nil {
+			suffix, err := filepath.Rel(parent, abs)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(dir, suffix), nil
+		}
+		if !os.IsNotExist(err) || filepath.Dir(parent) == parent {
+			return "", err
+		}
 	}
-	return abs, nil
 }
 
 func verifyRestoreDrillPolicyTarget(ctx context.Context, client *api.Client, target restoreDrillPolicyTarget, row restoreDrillPolicyPlanResult, options restoreDrillPolicyVerifyOptions, batch *restoreDrillPolicyBatch) restoreDrillPolicyVerificationRow {

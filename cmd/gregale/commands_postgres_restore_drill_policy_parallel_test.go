@@ -42,7 +42,7 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 
 	pollingFirst, checkedThird := make(chan struct{}), make(chan struct{})
 	var firstPoll, thirdCheck sync.Once
-	var recovering, firstComplete, secondComplete atomic.Bool
+	var recovering, firstComplete, secondComplete, thirdComplete atomic.Bool
 	var admitted atomic.Pointer[api.RunManagedPostgresRestoreDrillScheduleRequest]
 	var admissions, recoveredLookups atomic.Int32
 	run := func(database, id string, complete bool) api.ManagedPostgresRestoreDrillRun {
@@ -71,7 +71,11 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 			attempt = run(id, existing, secondComplete.Load())
 		case 2:
 			if recovering.Load() {
-				attempt = run(id, existing, true)
+				attempt = run(id, existing, thirdComplete.Load())
+				if !thirdComplete.Load() {
+					attempt.Status, attempt.Step, attempt.CheckedAt = "running", "restore", nil
+					attempt.CheckResults[0].Status = "pending"
+				}
 			} else {
 				thirdCheck.Do(func() {
 					data, err := os.ReadFile(filepath.Join(proof, ids[1]+".json"))
@@ -92,7 +96,12 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 			}
 		}
 		if attempt.RunID != "" {
-			out.Passed, out.Status, out.Code, out.LatestAttempt = true, "passed", "restore_drill_fresh", &attempt
+			out.LatestAttempt = &attempt
+			if attempt.Status == "passed" {
+				out.Passed, out.Status, out.Code = true, "passed", "restore_drill_fresh"
+			} else {
+				out.Status, out.Code = "pending", "restore_drill_pending"
+			}
 		}
 		return out
 	}
@@ -150,6 +159,9 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 				secondComplete.Store(true)
 				_ = json.NewEncoder(w).Encode(run(id, existing, true))
 			}
+		case req.Method == http.MethodGet && i == 2 && route == "/"+existing && recovering.Load():
+			thirdComplete.Store(true)
+			_ = json.NewEncoder(w).Encode(run(id, existing, true))
 		case req.Method == http.MethodGet && recovering.Load():
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "fixture_run_missing", "Run missing", "This target used scheduled evidence."))
 		default:
@@ -210,6 +222,10 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 		recovered.RunID != first.Databases[0].RunID || recovered.RequestID != first.Databases[0].RequestID ||
 		admissions.Load() != 1 || recoveredLookups.Load() != 1 {
 		t.Fatalf("a fresh runner did not recover the exact admission: %s", &stdout)
+	}
+	if joined := retry.Databases[2]; !joined.Passed || joined.RunOrigin != "joined" || joined.RunID != existing ||
+		joined.RequestID != "" || !thirdComplete.Load() {
+		t.Fatalf("recovery did not rejoin the active scheduled drill: %s", &stdout)
 	}
 	stdout.Reset()
 	if exit := main.Run([]string{"--org", "acme", "postgres", "drill", "check", "--policy", policyPath, "--json"}); exit != 0 ||

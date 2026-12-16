@@ -192,8 +192,9 @@ func (v *restoreDrillVerifier) recover(ctx context.Context, requestID, runID str
 	}
 	var problem *api.APIError
 	if errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound {
-		// A target that reused evidence may never have needed an admission.
-		if r.Evidence.Passed && r.Evidence.LatestAttempt != nil {
+		// The earlier attempt may have reused evidence or joined a run
+		// started outside this verification.
+		if attempt := r.Evidence.LatestAttempt; attempt != nil && (r.Evidence.Passed || attempt.Step != "complete") {
 			v.followEvidence(ctx)
 			return
 		}

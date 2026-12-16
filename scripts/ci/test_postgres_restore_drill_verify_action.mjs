@@ -113,9 +113,14 @@ test('a fresh runner resumes the lost admission and the release gate consumes it
   assert.equal(resumed.report.databases[0].receipt_path, receiptPath);
   assert.match(resumed.markdown, /restore_drill_schedule_verified.*resumed/);
 
+  const gateWorkflow = readFileSync(new URL('../../examples/postgres-restore-drill-gate/github-actions.yml', import.meta.url), 'utf8');
+  const downloadStep = gateWorkflow.split(/^      - /m).find(step => step.includes('artifact-ids:'));
+  assert.match(downloadStep ?? '', /^          merge-multiple: true$/m);
+  const downloaded = join(directory, 'recovery-evidence');
+  cpSync(join(resumed.outputs['checkpoint-directory'], 'evidence'), downloaded, { recursive: true });
   const gate = runner(2);
   const gated = gate(consumer + '/src/check.mjs', [], {
-    INPUT_POLICY: join(resumed.outputs['checkpoint-directory'], 'evidence', 'recovery-gate.json'), INPUT_API_KEY: readKey,
+    INPUT_POLICY: join(downloaded, 'recovery-gate.json'), INPUT_API_KEY: readKey,
   });
   assert.equal(gated.exit, 0, gated.stderr);
   assert.equal(gated.report.code, 'restore_drill_policy_passed');

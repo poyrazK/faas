@@ -172,6 +172,24 @@ func TestPostgresRestoreDrillCLIPolicyPreflight(t *testing.T) {
 	if files, err := os.ReadDir(filepath.Dir(receiptPath)); err != nil || len(files) != 1 || reads.Load() != 14 {
 		t.Fatalf("preflight made extra reads or receipt files: reads=%d files=%v error=%v", reads.Load(), files, err)
 	}
+
+	if err := os.Symlink(filepath.Join(work, "proof"), filepath.Join(work, "proof-alias")); err != nil {
+		t.Fatal(err)
+	}
+	for _, paths := range [][2]string{
+		{"proof/receipt.json", "proof/receipt.json/child.json"},
+		{"proof/receipt.json/child.json", "proof/receipt.json"},
+		{"proof/receipt.json", "proof-alias/receipt.json/child.json"},
+		{"plan.json/child.json", "proof/receipt.json"},
+	} {
+		inputs[0]["verification_receipt"], inputs[1]["verification_receipt"] = paths[0], paths[1]
+		saveInputs(inputs[:2], planned[len(planned)-2:])
+		stdout.Reset()
+		if exit := main.Run([]string{"--org", "acme", "postgres", "drill", "policy", "verify", "--json",
+			"--plan", planPath, "--policy", policyPath, "--max-new-drills", "1"}); exit != 1 || reads.Load() != 14 || stdout.Len() != 0 {
+			t.Fatalf("conflicting paths %q reached verification (exit %d): %s", paths, exit, &stdout)
+		}
+	}
 }
 
 func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
