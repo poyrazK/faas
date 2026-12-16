@@ -1163,7 +1163,9 @@
     # agent_base_digest, when it carries one, wins over that pin. Empty
     # stages nothing. The same imaged stages the sandbox desktop base beside
     # it (imaged_sandbox_desktop_base_ref, ADR-20261124075005 amendment 2);
-    # the manifest's sandbox_desktop_digest wins over that pin the same way.
+    # the manifest's sandbox_desktop_digest wins over that pin the same way,
+    # and an operator's imaged_sandbox_desktop_base_ref_override (defined,
+    # even empty) wins over both.
     - name: Install the agent base image imaged stages
       ansible.builtin.copy:
         dest: /etc/systemd/system/faas-imaged.service.d/zz-faas-agent-base.conf
@@ -1173,7 +1175,7 @@
         content: |
           [Service]
           Environment=FAAS_AGENT_BASE_REF={{ (faas_join_agent_base_ref | default('')) or (imaged_agent_base_ref | default('')) }}
-          Environment=FAAS_SANDBOX_DESKTOP_BASE_REF={{ (faas_join_sandbox_desktop_base_ref | default('')) or (imaged_sandbox_desktop_base_ref | default('')) }}
+          Environment=FAAS_SANDBOX_DESKTOP_BASE_REF={{ imaged_sandbox_desktop_base_ref_override if imaged_sandbox_desktop_base_ref_override is defined else ((faas_join_sandbox_desktop_base_ref | default('')) or (imaged_sandbox_desktop_base_ref | default(''))) }}
 
     - name: Pin imaged guest-init to the active release
       ansible.builtin.copy:

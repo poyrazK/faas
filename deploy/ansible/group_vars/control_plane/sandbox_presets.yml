@@ -11,7 +11,11 @@
 # release.sandbox_code_interpreter_digest or release.sandbox_ubuntu_digest
 # pins the image that release was built with, and control-plane convergence
 # renders that one instead (faas_release_sandbox_*_image); these pins are the
-# fallback for releases that carry none.
+# fallback for releases that carry none, and for a hand-run
+# bootstrap-control-plane, which has no release manifest: it renders these
+# pins until the next release converge. To boot another image whatever the
+# release pins, set faas_sandbox_<preset>_image_override (code_interpreter or
+# ubuntu); it wins even empty.
 
 # ADR-20261027090013 step 14: preset code-interpreter, Jupyter kernels behind
 # run_code (E2B Code Interpreter).
