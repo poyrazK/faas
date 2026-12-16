@@ -90,6 +90,9 @@ type Service struct {
 	// PlanPricingEnabled reads the product_control_plan_pricing_enabled
 	// release gate (ADR-20261021154511); nil is off.
 	PlanPricingEnabled func() bool
+	// UsagePricingEnabled reads the product_control_usage_pricing_enabled
+	// release gate (ADR-20261216100339 amendment 1); nil is off.
+	UsagePricingEnabled func() bool
 	// SignupEnabled reads the product_control_signup_enabled switch
 	// (ADR-20261022100735); nil is off.
 	SignupEnabled func() bool
@@ -108,7 +111,16 @@ type Service struct {
 // them (ADR-20261021154511).
 var errPlanPricingUnavailable = fmt.Errorf("%w: plan pricing is not enabled", state.ErrConflict)
 
+// errUsagePricingUnavailable refuses a catalog with a usage-priced feature
+// until its own release gate is on: a previous apid release would neither
+// reserve nor bill units, and the plan pricing gate may already be on
+// (ADR-20261216100339 amendment 1).
+var errUsagePricingUnavailable = fmt.Errorf("%w: usage pricing is not enabled", state.ErrConflict)
+
 func (s *Service) checkPlanPricing(spec api.ProductCatalogSpec) error {
+	if productcontrol.UsesUsagePricing(spec) && (s.UsagePricingEnabled == nil || !s.UsagePricingEnabled()) {
+		return errUsagePricingUnavailable
+	}
 	if productcontrol.UsesPlanPricing(spec) && (s.PlanPricingEnabled == nil || !s.PlanPricingEnabled()) {
 		return errPlanPricingUnavailable
 	}
@@ -505,6 +517,9 @@ func respond(w http.ResponseWriter, value any, err error) {
 		api.WriteProblem(w, api.ErrValidation("invalid product catalog, customer assignment or usage selector"))
 	case errors.Is(err, state.ErrProductTrialUnavailable):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductTrialUnavailable, "Trial unavailable", "the customer has no running trial; a customer gets one trial per app"))
+	case errors.Is(err, errUsagePricingUnavailable):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductUsagePricingUnavailable, "Usage pricing unavailable",
+			"usage-priced features are released by the operator's product_control_usage_pricing_enabled setting; publish the catalog without them"))
 	case errors.Is(err, errPlanPricingUnavailable):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeProductPlanPricingUnavailable, "Plan pricing unavailable",
 			"plan fees and included starts are released by the operator's product_control_plan_pricing_enabled setting; publish the catalog without them"))
