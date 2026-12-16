@@ -162,6 +162,25 @@ which a held deploy prints next to the approve command. It waits until the
 change is decided or expires (or `--timeout`), and exits 3 when it stops
 with the change still pending.
 
+## Amendment 3 (2026-12-16): the CLI login reaches company projects and apps
+
+Decision 4 has an owner deploy from the CLI and act directly, and decision 11
+has an approver run `gregale environment change approve`. Neither could
+happen: the key `gregale login` mints is bound to the holder's personal
+organization, and project and app authorization (`projectaccess`,
+`appaccess`, #4982) answers 404 to any key bound to another organization.
+The approvals journey found it on prod: an owner's
+`gregale --org acme deploy --project` answered "no such project resource".
+
+The owner chose to let only that key through. A key labelled `cli-login`
+(a label no customer key may take, `reservedKeyLabelProblem`), bound to the
+caller's personal organization, with no app or project limit, reaches a
+company organization's projects and apps with the caller's membership and
+role, as a browser session does. Every other key bound to the personal
+organization, MCP login keys and the holder's own keys included, still
+stops at it; company keys remain the way to give automation company access.
+Account inventories (`app list` without `--org`) do not change.
+
 ## Rejected alternatives
 
 - **A second setting next to `protected`.** Two overlapping ideas ("protected"

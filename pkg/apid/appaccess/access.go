@@ -209,7 +209,7 @@ func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor sta
 		return authorizeSupport(r, store, actor, key, app, support)
 	}
 	// A key limited to projects reaches only their apps (ADR-20261104085712).
-	if key != nil && (key.AppID != "" && key.AppID != app.ID || key.OrgID != "" && app.OrgID != "" && key.OrgID != app.OrgID || authmw.AppOutsideKeyProjects(key, app)) {
+	if key != nil && (key.AppID != "" && key.AppID != app.ID || key.OrgID != "" && app.OrgID != "" && key.OrgID != app.OrgID && !LoginKeyActsAsPerson(r.Context(), store, key, actor.ID) || authmw.AppOutsideKeyProjects(key, app)) {
 		return state.Account{}, notFound(r)
 	}
 	if app.OrgID == "" {
@@ -322,9 +322,26 @@ func personalSuspension(r *http.Request, actor state.Account) *api.Problem {
 	return authmw.SuspendedProblem()
 }
 
-func personalKey(ctx context.Context, store Store, orgID, actorID string) bool {
+func personalKey(ctx context.Context, store orgReader, orgID, actorID string) bool {
 	org, err := store.OrgByID(ctx, orgID)
 	return err == nil && org.Personal && org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == actorID
+}
+
+type orgReader interface {
+	OrgByID(context.Context, string) (state.Org, error)
+}
+
+// LoginKeyActsAsPerson reports whether key is the key `gregale login` minted
+// for actor: bound to actor's personal organization and labelled
+// api.CLILoginKeyLabel, a label no customer-minted key may take
+// (reservedKeyLabelProblem). That key is the person signed in at a terminal,
+// so it reaches the company organizations actor belongs to with actor's
+// membership, as a browser session does (ADR-20261205155648 decision 4).
+// Other keys bound to the personal organization, MCP login keys included,
+// stay inside it.
+func LoginKeyActsAsPerson(ctx context.Context, store orgReader, key *state.APIKey, actorID string) bool {
+	return key != nil && key.AppID == "" && !key.ProjectLimited && key.Label == api.CLILoginKeyLabel &&
+		key.OrgID != "" && actorID != "" && personalKey(ctx, store, key.OrgID, actorID)
 }
 
 // notFound answers absent and foreign resources alike. Each route family
