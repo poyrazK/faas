@@ -444,7 +444,13 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 			if scenario == "guard_latency_undo_slow" {
 				predecessorMS = 750
 			}
-			for i, w := range windows {
+			sampleWindows := windows
+			if scenario == "pass" {
+				// The next minute can settle while the test is moving between stages.
+				start := windows[len(windows)-1].End
+				sampleWindows = append(windows, api.RouteHealthWindowEvidence{Start: start, End: start.Add(api.RouteHealthWindow)})
+			}
+			for i, w := range sampleWindows {
 				at := w.Start.Add(time.Second)
 				switch {
 				case scenario == "guard_long_short_breach" || scenario == "guard_long_spike" && i == 0:
@@ -563,9 +569,13 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				t.Fatalf("invalid 10%% comparison %+v", comparison)
 			}
 			if scenario == "pass" {
+				offset := comparison.Routes[0].Windows[0].Start.Sub(windows[0].Start)
+				if offset != 0 && offset != api.RouteHealthWindow {
+					t.Fatalf("comparison outside the seeded telemetry windows: %+v", comparison)
+				}
 				for i, window := range comparison.Routes[0].Windows {
 					target, prior := window.Target, window.Predecessor
-					if comparison.Status != "observed" || !window.Start.Equal(windows[i].Start) || !window.End.Equal(windows[i].End) ||
+					if comparison.Status != "observed" || !window.Start.Equal(windows[i].Start.Add(offset)) || !window.End.Equal(windows[i].End.Add(offset)) ||
 						target.Requests != 120 || target.P95LatencyMS == nil || *target.P95LatencyMS != 450 ||
 						prior.Requests != 200 || prior.ServerErrors != 5 || prior.HTTP5xxRatePct == nil || *prior.HTTP5xxRatePct != 2.5 ||
 						prior.P95LatencyMS == nil || *prior.P95LatencyMS != 180 {
